@@ -92,6 +92,10 @@ let bodyClasses: Set<string>;
 /** the modes UI as project-ui.js drives it: the modes it was asked to show */
 let modesAsked: string[];
 let withModes: boolean;
+/** what the page showed on the image, and the label documents it was asked about before a save */
+let shown: string[];
+let asked: string[][];
+let mayNames: boolean;
 /** code for the Python editor that a load offered to the review panel (shell.js) */
 let offered: { code: string; source: string }[];
 
@@ -105,6 +109,9 @@ beforeEach(() => {
   modesAsked = [];
   withModes = true;
   offered = [];
+  shown = [];
+  asked = [];
+  mayNames = true;
   const el = (id: string): El =>
     (els[id] ??= { textContent: '', style: { color: '' }, checked: false, value: '', disabled: false, open: false, files: [] });
   el('proj-names').checked = true;
@@ -137,6 +144,11 @@ beforeEach(() => {
     hook: () => current,
     uiState: () => ({}),
     restore: async () => {},
+    sayNames: async (texts: string[]) => {
+      asked.push(texts);
+      return mayNames;
+    },
+    failed: (text: string) => shown.push(text),
     banner: { log: () => {} },
     assets: [],
     offerEditorCode: (code: string, source: string) => offered.push({ code, source }),
@@ -345,5 +357,44 @@ describe('project file in the modes UI', () => {
     expect(dialogs.filter((d) => !/^Load the project file/.test(d))).toEqual([]);
     expect(els.pycode?.value ?? '').toBe('');
     expect(modesAsked).toEqual(['annotate']); // Workbench comes when the person puts the code in the editor (shell.js)
+  });
+});
+
+describe('what a person sees of a save', () => {
+  it('shows on the image that it failed, and why, until the next try', async () => {
+    trace().paint();
+    trace().exportJson = async () => {
+      throw new Error('KeyError: 0');
+    };
+    await project.save();
+    expect(project.last).toEqual({ ok: false, msg: 'KeyError: 0' });
+    expect(shown.at(-1)).toBe('The file was not saved: KeyError: 0.');
+    expect(downloads).toHaveLength(0);
+    trace().exportJson = async () => FIRST;
+    await save();
+    expect(shown.at(-1)).toBe('');
+  });
+  it('shows a file that cannot be opened, cut and with its invisible characters shown', async () => {
+    await project.load(new File([new Uint8Array(10)], `${'x'.repeat(400)}\u202e.zip`));
+    expect(project.last?.ok).toBe(false);
+    expect(shown.at(-1)).toMatch(/^The file was not opened: /);
+    expect(shown.at(-1)!.length).toBeLessThan(340);
+    expect(shown.at(-1)).not.toContain('\u202e');
+  });
+  it('asks before names typed for shapes go into the file, about every document in it, and saves nothing when the answer is no', async () => {
+    await project.load(
+      await file([
+        { name: 'trace', text: FIRST },
+        { name: 'second', text: SECOND },
+      ]),
+    );
+    mayNames = false;
+    await project.save();
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toHaveLength(2);
+    expect(downloads).toHaveLength(0);
+    expect(project.last).toEqual({ ok: true, msg: 'not saved' });
+    mayNames = true;
+    expect(Object.keys(await save()).sort()).toEqual(['second', 'trace']);
   });
 });

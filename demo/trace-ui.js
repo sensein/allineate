@@ -101,7 +101,10 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const sentence = (t) => { const x = t.replace(/^trace( error)?: /, ''); return x.charAt(0).toUpperCase() + x.slice(1) + (/[.!?)]$/.test(x) ? '' : '.'); };
   const note = (t, plain = sentence(t), kind = '', id = '') => { status = t; say(t); told = { n: told.n + 1, text: plain, kind, id }; heard(); };
   // one label has one color: the one that its shapes were given (null: the color of the class)
-  const colorOfLabel = (l, but = null) => { const k = labelKey(l); return (store.shapes.find((s) => s.id !== but && s.color && labelKey(s.label) === k) || {}).color || null; };
+  const colorOfLabel = (l, but = null) => {
+    const k = labelKey(l), same = store.shapes.filter((s) => s.id !== but && labelKey(s.label) === k), given = same.find((s) => s.color); if (given) return given.color;
+    return l.source !== 'list' && same[0] && same[0].cls !== l.class ? outlineColor(same[0]) : null;   // an own label in a second label set, with another class there: it keeps its color
+  };
   const named = (l) => (l.source === 'list' ? l.text.replace(/_/g, ' ') : l.text);
   const NOTHING_THERE = (why) => `nothing can be drawn on this plane, because its image is not there: ${why}`;
 

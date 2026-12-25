@@ -3,6 +3,7 @@ import {
   factLines,
   groupShapes,
   iconOf,
+  inOrder,
   kindText,
   nameShapes,
   planeText,
@@ -46,6 +47,28 @@ describe('names of shapes', () => {
   });
 });
 
+describe('the order of shapes', () => {
+  const at = (id: string, created?: string) => shape(id, cortex, { created });
+  const drawn = [
+    at('z', '2026-12-01T10:00:00.000Z'),
+    at('b', '2026-12-01T10:00:05.000Z'),
+    at('a', '2026-12-01T11:00:07.000+01:00'), // the same day, written in another time zone
+    at('c', '2026-12-02T09:00:00.000Z'),
+  ];
+  const names = (l: PanelRegion[]) => Object.fromEntries(nameShapes(inOrder(l)));
+  it('is that of drawing, so that a shape keeps its number whatever the order of the file', () => {
+    expect(names(drawn)).toEqual({ z: 'Cortex 1', b: 'Cortex 2', a: 'Cortex 3', c: 'Cortex 4' });
+    expect(names([drawn[2]!, drawn[0]!, drawn[3]!, drawn[1]!])).toEqual(names(drawn));
+    expect(names([...drawn].reverse())).toEqual(names(drawn));
+  });
+  it('puts shapes without a time first, and lets the ids decide at the same time', () => {
+    const odd = [at('n'), at('m', ''), at('k', 'no time'), ...drawn, at('y', drawn[3]!.created)];
+    expect(inOrder(odd).map((r) => r.id)).toEqual(['k', 'm', 'n', 'z', 'b', 'a', 'c', 'y']);
+    expect(inOrder([...odd].reverse()).map((r) => r.id)).toEqual(['k', 'm', 'n', 'z', 'b', 'a', 'c', 'y']);
+    expect(odd[0]!.id).toBe('n'); // the list that came in stays as it is
+  });
+});
+
 describe('the list by label', () => {
   const three = [
     shape('a', own, { color: '#123456' }),
@@ -84,21 +107,17 @@ describe('the list by label', () => {
 
 describe('text and numbers of shapes that a file or a link can bring', () => {
   it('groups thousands of shapes, each with a label of its own, in one pass', () => {
-    // compared with a tenth of them, so that a slow computer does not fail it: one pass takes about ten times as long, a pass for
-    // each label a hundred times
-    const many = (n: number) => Array.from({ length: n }, (_, i) => shape(`s${i}`, { source: 'text', text: `label ${i}` }));
-    const time = (n: number) => {
-      const of = many(n);
-      let best = Infinity;
-      for (let i = 0; i < 5; i++) {
-        const t = performance.now();
-        expect(groups(of).length).toBe(n + 1);
-        best = Math.min(best, performance.now() - t);
-      }
-      return best;
-    };
-    time(1000);
-    expect(time(10000) / time(1000)).toBeLessThan(40);
+    // how often the labels are read, not how long it takes: a busy computer must not fail it. A pass over the shapes for each label
+    // would read them n * n times
+    const n = 3000;
+    let reads = 0;
+    const many = Array.from({ length: n }, (_, i) => {
+      const label: Label = { source: 'text', text: `label ${i}` };
+      return Object.defineProperty(shape(`s${i}`, label), 'label', { get: () => (reads++, label) });
+    });
+    expect(groups(many).length).toBe(n + 1);
+    expect(reads).toBeGreaterThanOrEqual(n);
+    expect(reads).toBeLessThan(10 * n);
   });
   it('cuts a long author, and shows characters that would turn the line around', () => {
     const r = shape('a', cortex, { drawnHere: false, loaded: true });

@@ -28,6 +28,8 @@ export interface PanelRegion extends Region {
   drawnHere: boolean;
   saved: boolean;
   author?: string;
+  /** when it was drawn (ISO time), as stored; a file may not say it */
+  created?: string;
   area?: number;
   length?: number;
   unit?: 'mm' | 'px';
@@ -35,7 +37,18 @@ export interface PanelRegion extends Region {
 const labelKey = (l: Label): string => key(l as Parameters<typeof key>[0]);
 export type Filter = 'all' | 'here' | 'new';
 
-/** the name of each shape: its own, or its label with a number in the order of drawing */
+/**
+ * the shapes in the order they were drawn, whatever the order of a file or a link: "Cortex 1" is the same shape before and after a save.
+ * One without a time comes first; at the same time the ids decide
+ */
+export function inOrder(regions: readonly PanelRegion[]): PanelRegion[] {
+  const at = (r: PanelRegion) => Date.parse(r.created ?? '') || 0;
+  return regions
+    .map((r) => ({ r, t: at(r) }))
+    .sort((a, b) => a.t - b.t || (a.r.id < b.r.id ? -1 : a.r.id > b.r.id ? 1 : 0))
+    .map((x) => x.r);
+}
+/** the name of each shape: its own, or its label with a number in the order given (see inOrder) */
 export function nameShapes(regions: readonly PanelRegion[]): Map<string, string> {
   const n = new Map<string, number>();
   const out = new Map<string, string>();
@@ -340,16 +353,20 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
     if (now === boxSig) return;
     const at = document.activeElement;
     const typing = at instanceof HTMLInputElement && at.id === 'hw-name' && box.contains(at);
-    if (typing && box.dataset.id === r.id) return; // drawn again when the name is done
+    // drawn again when the name is done, or the page's question is answered: the keyboard goes back to the name then
+    if ((typing || document.querySelector('dialog[open]')) && box.dataset.id === r.id) return;
     if (typing) commitName();
     const held = box.dataset.id === r.id && at && box.contains(at) ? at.id : '';
     boxSig = now;
     box.dataset.id = r.id;
     const edit = (op: Record<string, unknown>) => {
-      d.edit(r.id, op).then(
-        () => render(true),
-        () => render(true), // the page says what went wrong; the box shows what is
-      );
+      // the box is drawn again also when nothing changed: a name that was cleared is the one after the label again. When it failed
+      // the page says what went wrong, and the box shows what is
+      const after = () => {
+        boxSig = '';
+        render(true);
+      };
+      d.edit(r.id, op).then(after, after);
     };
     const input = h('input', {
       type: 'text',
@@ -361,20 +378,20 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       'aria-label': 'Name',
       title: 'The name of this shape. Leave it empty to name it after its label',
     });
-    let sent = false;
+    let last = name; // what the page has of this box: a name that is taken again changes nothing
     const done = () => {
       const v = input.value.trim();
-      if (sent || v === name) {
+      if (v === last) {
         boxSig = '';
         return;
       }
-      sent = true;
+      last = v;
       edit({ op: 'name', name: v || null });
     };
     input.addEventListener('blur', done);
     input.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' && e.key !== 'Escape') return;
-      if (e.key === 'Escape') input.value = name;
+      if (e.key === 'Escape') input.value = last;
       e.stopPropagation();
       input.blur();
       render(true);
@@ -433,7 +450,7 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
   function render(force = false) {
     const found = d.regions(); // null: no view yet, or another one is being opened
     if (!found) known = null;
-    const all = found ?? [];
+    const all = inOrder(found ?? []);
     const names = nameShapes(all);
     const shown = groupShapes({
       regions: all,
@@ -522,7 +539,7 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       render(true);
     },
     colorOf,
-    nameOf: (id) => nameShapes(d.regions() ?? []).get(id),
+    nameOf: (id) => nameShapes(inOrder(d.regions() ?? [])).get(id),
     dispose: () => resized.disconnect(),
   };
 }

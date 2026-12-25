@@ -16,7 +16,7 @@ import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText } from './chan
 import { specOf, shorten, withoutSources, imageLevels, withVoxel, fileNgState, fileVolumeAddress, ownImage, zarrSourceUrl, filesIn, zarrsIn } from './image.js';
 import { installProject } from './project-ui.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
-import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers } from './share.js';
+import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames } from './share.js';
 import { createStateGuard, watchRunConsent } from './state-guard.js';
 import { fitTo, installSetBar, mriFor, readViewSet } from './view-sets.js';
 
@@ -778,8 +778,12 @@ $('copy').onclick = async () => {
         focus: 'without', note: FRAGMENT_NOTE });                                // Enter copies without the code
       if (!r.button || r.button === 'cancel') { banner.log('copy link: canceled'); return; }
       choice = { python: r.button === 'with', unapproved: !!r.checks.unapproved };
+    } else if (newNames('link', c.names)) {                                      // names that a person typed for shapes
+      const r = await askChoice({ doc: document, id: 'share-dialog', title: 'Copy link to this view', intro: 'The link carries:', lines: describeLink(c),
+        buttons: [{ id: 'copy', label: 'Copy link', primary: true }, { id: 'cancel', label: 'Cancel' }], note: `Clear a name in the box of its shape to leave it out. ${FRAGMENT_NOTE}` });
+      if (r.button !== 'copy') { banner.log('copy link: canceled'); return; }
     }
-    const { url: u, left } = shareInfo(choice); await navigator.clipboard.writeText(u).catch((e) => { throw waited ? new Error('the last shape is finished now, but the browser wants a new click. Press Copy link again') : e; }); lastCopied = u;
+    const { url: u, left } = shareInfo(choice); await navigator.clipboard.writeText(u).catch((e) => { throw waited ? new Error('the last shape is finished now, but the browser wants a new click. Press Copy link again') : e; }); lastCopied = u; nowSaid('link', c.names);
     banner.log(`copied a link with the full view (${(u.length / 1024).toFixed(1)} KB), even illumination ${$('even').checked ? 'on' : 'off'}; segmentations are regenerated when it is opened`);
     const why = { code: 'Python code layer', points: 'Python annotation points', 'not approved': 'code not approved on this page' };
     if (left.length) banner.log(`the link leaves out ${left.map((x) => `${x.name} (${why[x.why]})`).join(', ')}`);
@@ -849,13 +853,13 @@ const traceOpts = () => ({ label: pickedLabel(), on: $('trace-on').checked, tool
 // what just happened, on the image and not in the far corner: a few seconds, a hint as long as the shape is being drawn
 let toldN = 0, tellTimer = 0;
 /** a message on the image. After a shape was made or changed it can be taken back there, and a new one be edited (`id`) */
-function tell(text, kind = '', id = '') {
+function tell(text, kind = '', id = '', ms = { hint: 0, error: 9000, added: 6000, undo: 6000 }[kind] ?? 4000) {   // ms 0: until the next one
   const el = $('told'), act = (name, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = name; b.onclick = () => { tell(''); traceDo(f); }; return b; };
   el.replaceChildren(text);
   if (kind === 'added' && id) el.append(act('Edit it', async (t) => { const r = t.regions().find((x) => x.id === id); if (!r) return; $('trace-tool').value = 'edit'; $('trace-tool').dispatchEvent(new Event('change')); goToShape(r); }));
   if (kind === 'added' || kind === 'undo') el.append(act('Undo', (t) => t.undo()));
   el.dataset.kind = kind; el.hidden = !text; clearTimeout(tellTimer);
-  if (text && kind !== 'hint') tellTimer = setTimeout(() => { el.hidden = true; }, kind === 'error' ? 9000 : kind === 'added' || kind === 'undo' ? 6000 : 4000);
+  if (text && ms) tellTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
 function hear(t) { const m = t.told; if (m.n !== toldN) { toldN = m.n; if (window.__modes && window.__modes.mode === 'annotate') tell(m.text, m.kind, m.id); } }
 const traceApi = () => { const h = hook(); return h && h.trace; };
@@ -886,6 +890,19 @@ async function askName(t) {
   return true;
 }
 $('who-cancel').onclick = () => $('who').close('');
+// A name typed for a shape is free text, and may be the name of a person. It is said before it leaves the page (issue #76): once for each
+// name and way out, a project file or a link. A label file says all that it holds each time.
+const saidNames = { file: new Set(), link: new Set() };
+const newNames = (way, names) => names.some((n) => !saidNames[way].has(n));
+const nowSaid = (way, names) => { for (const n of names) saidNames[way].add(n); };
+/** before a project file is made of these label documents; false: do not save */
+async function sayNames(texts) {
+  const names = texts.flatMap((t) => typedNames(JSON.parse(t))); if (!newNames('file', names)) return true;
+  const r = await askChoice({ doc: document, id: 'names-dialog', title: 'Save project', intro: 'The file carries:', lines: [namesLine(names)],
+    buttons: [{ id: 'save', label: 'Save', primary: true }, { id: 'cancel', label: 'Cancel' }], note: 'They are in the file also without "include names". Clear a name in the box of its shape to leave it out.' });
+  if (r.button !== 'save') return false;
+  nowSaid('file', names); return true;
+}
 // Before a label file is written, say what it records (the labels, the annotator name and the export time, provenance that came with
 // loaded labels) and offer to omit the current name (issue #76). "Omit my current name" writes the file exported with the panel's
 // name replaced by "anonymous" (the provenance it adds, and the author of the shapes drawn here under that name); the names still
@@ -1143,7 +1160,7 @@ function openedSlab() {
 }
 window.__shell = { chooseLabel, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
-installProject({ $, shapesDone, askName, sources: imageSources, hook, uiState, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
+installProject({ $, shapesDone, askName, sayNames, failed: (m) => { if (m) tell(m, 'error', '', 0); else if ($('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds
 // them all). A link opens the mode it names (ui.app or ?app=), else Explore. Should the module fail to load, the controls stay
 // in the sidebar, with the error in the status line.

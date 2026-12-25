@@ -76,7 +76,7 @@ for (const [size, width, height, touch] of SIZES) {
   if (size === '1440x790') {
     const author = () => p.evaluate(() => [...new Set(window.__shell.hook().trace.shapes().map((s) => s.author))].join()), files = []; p.on('download', (d) => files.push(d));
     await p.click('#hw-save-project'); await p.waitForSelector('#who[open]'); await p.keyboard.press('Escape'); await sleep(500); check('no file when the question is canceled', !files.length && await author() === 'anonymous');
-    await p.click('#hw-save-project'); await p.waitForSelector('#who[open]'); await p.keyboard.type('AB'); await p.keyboard.press('Enter'); await wait(() => /^saved /.test(document.getElementById('proj-status').textContent)); await sleep(300);
+    await p.click('#hw-save-project'); await p.waitForSelector('#who[open]'); await p.keyboard.type('AB'); await p.keyboard.press('Enter'); await wait(() => /^saved /.test(document.getElementById('proj-status').textContent)); await wait(() => document.getElementById('hw-unsaved').hidden);
     check('the first save asks for a name and keeps it with the shapes', files.length === 1 && await author() === 'AB' && await p.isHidden('#hw-unsaved'), await author());
     await p.keyboard.press('Control+z'); await p.keyboard.press('Control+Shift+z'); await sleep(300); check('undo does not take the name away', await author() === 'AB');
     await p.click('#hw-save-project'); await sleep(2500); check('the next save does not ask', files.length === 2 && !(await p.isVisible('#who')), files.length);

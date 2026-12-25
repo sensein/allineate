@@ -1588,7 +1588,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
   /** a label from the list of annotations, or its number key: what is drawn next. The tool stays as it is */
   function chooseLabel(l: Label) {
-    if (l.source !== 'list' && l.class !== undefined) setControl('trace-cls', String(l.class)); // the class that its fill is stored with
+    // the class that its fill is stored with, when this label set has it
+    if (l.source !== 'list' && l.class !== undefined) setControl('trace-cls', String(l.class));
     shell.chooseLabel?.(l);
     session.annotate.task = byId<HTMLSelectElement>('trace-task')?.value ?? session.annotate.task;
     session.annotate.cls = +(byId<HTMLSelectElement>('trace-cls')?.value ?? session.annotate.cls);
@@ -2305,6 +2306,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
 
   // ------------------------------------------------------------ keys (also inside the Neuroglancer frame, before its own bindings)
+  /** The name that is being typed (of a shape, or the person's own) belongs into the file. The person can type on. */
+  function finishName() {
+    const at = document.activeElement;
+    if (!(at instanceof HTMLInputElement) || !at.matches('#hw-name, #trace-annotator')) return;
+    at.blur();
+    at.focus({ preventScroll: true });
+  }
   /** Undo, redo and save, wherever the last click was. A text field keeps its own undo. */
   function onCommand(e: KeyboardEvent) {
     if (!(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector('dialog[open]')) return;
@@ -2320,7 +2328,11 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (save) {
       if (session.mode === 'review' && structures.open) {
         if (!e.repeat) structures.save(); // the answers of the review, also while a comment is written
-      } else if (!e.repeat && project.offsetParent) byId<HTMLButtonElement>('proj-save')?.click(); // not where the page hides the project file
+      } else if (!e.repeat && project.offsetParent) {
+        // not where the page hides the project file
+        finishName();
+        byId<HTMLButtonElement>('proj-save')?.click();
+      }
     } else if (undo) t!.undo?.();
     else t!.redo?.();
   }

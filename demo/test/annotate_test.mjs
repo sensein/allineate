@@ -1,9 +1,11 @@
 // Annotate as a person uses it, with real mouse and key events: undo, redo and save by key after a click anywhere on the page; one number
 // for a plane in the list, the messages and the navigator; outlines in the color of their class; a warning before labels get planes that
-// are many image planes thick; the reference overlay says what is on the image. Env: SITE, SHOT_DIR, PORT
+// are many image planes thick; the reference overlay says what is on the image; names that a person types are kept, and are said before
+// they leave the page; a label of one's own in two label sets; a save that fails is seen. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
-import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { filled, label } from './controls.mjs';
+import { readProject } from '../project.js';
 const PORT = +(process.env.PORT || 8463), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -111,4 +113,58 @@ check('the message on the image is plain', /^\S.* added to the list\./.test(awai
 
 // ---- the panel is short, and Neuroglancer's own panel is closed until it is asked for
 { const q = await p.evaluate(() => { const e = document.querySelector('.hw-panel[data-for="annotate"][data-area="right"]'); return [e.scrollHeight, e.clientHeight]; }); check('the panel needs no scrolling', q[0] <= q[1] + 1, q.join()); } const side = () => p.evaluate(() => window.__shell.hook().core.viewer.selectedLayer.visible); await p.click('#hw-modeswitch button[data-mode="compare"]'); await sleep(800); check("Neuroglancer's panel starts closed", !(await side())); await p.click('.hw-panel[data-for="compare"] .hw-ng-panel'); await sleep(300); check('and opens with one click', await side());
+// ---- names that a person types, and what leaves the page with them; then an own label in two label sets
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true, permissions: ['clipboard-read', 'clipboard-write'] }), q = await ctx.newPage();
+  q.on('pageerror', (e) => check('page error', false, e.message)); q.on('dialog', (d) => d.accept());
+  await q.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'tester'); } catch { /* a frame */ } });
+  const up = () => q.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h !== window.__before && h.ready && h.trace; }, null, { timeout: 120000 }).then(() => sleep(1500));
+  await q.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`); await up();
+  const wait = (f, a, timeout = 10000) => q.waitForFunction(f, a, { timeout }).then(() => true, () => false), row = (id) => `#regions-list li[data-id="${id}"] .region-go`;
+  const listed = () => q.$$eval('#regions-list li[data-id]', (l) => Object.fromEntries(l.map((e) => [e.dataset.id, e.querySelector('.region-label').textContent])));
+  const typed = () => q.evaluate(() => window.__shell.hook().trace.shapes().map((s) => s.name ?? null).join()), unsaved = () => q.evaluate(() => window.__shell.unsavedCount);
+  const dialog = (id, ms = 5000) => q.waitForSelector(`#${id}[open]`, { timeout: ms }).then((d) => d.innerText(), () => null);
+  /** `press` saves: what the page says first (null: nothing; Enter goes on), and the file (null: none) */
+  const save = async (press, answer = 'save') => {
+    const got = q.waitForEvent('download', { timeout: answer === 'save' ? 20000 : 3000 }).catch(() => null); await press(); const said = await dialog('names-dialog');
+    if (said) { await q.screenshot({ path: path.join(SHOTS, 'annotate_names.png') }); await (answer === 'save' ? q.keyboard.press('Enter') : q.click(`#names-dialog-${answer}`)); }
+    const d = await got, file = d && path.join(SHOTS, d.suggestedFilename()); if (d) await d.saveAs(file); await sleep(300);
+    return { said, file, names: file && (await readProject(new Uint8Array(fs.readFileSync(file)))).labels[0].doc.annotations.map((a) => a.properties.name).filter(Boolean).sort().join(), status: await q.textContent('#proj-status') };
+  };
+  const button = () => q.click('#hw-save-project');
+  // the ids are in another order than the shapes were drawn: a file has its shapes in the order of their ids
+  for (const [i, id] of ['sz', 'sm', 'sa'].entries()) { await q.evaluate(([i, id]) => { const h = window.__shell.hook(), n = h.core.dimensionNames(), c = h.core.position(), at = (dx, dy) => c.map((v, k) => v + (n[k] === 'x' ? dx + 1500 * (i - 1) : n[k] === 'y' ? dy : 0));
+    return h.trace.trace([at(-500, -500), at(500, -500), at(500, 500), at(-500, 500)], 'z', {}, { kind: 'polygon', fill: false, meta: { id } }).then(() => true); }, [i, id]); await sleep(20); }
+  await wait(() => document.querySelectorAll('#regions-list li[data-id]').length === 3); check('shapes have a number in the order of drawing', JSON.stringify(await listed()) === '{"sz":"Cortex 1","sm":"Cortex 2","sa":"Cortex 3"}', JSON.stringify(await listed()));
+  await q.click(row('sz')); await q.fill('#hw-name', 'Left edge'); let r = await save(() => q.keyboard.press('Control+s'));
+  check('Ctrl+S while a name is typed saves the file with the name', r.names === 'Left edge' && (await unsaved()) === 0 && (await typed()).startsWith('Left edge'), JSON.stringify([r.names, await unsaved(), await typed()])); check('and the person can type on', (await q.evaluate(() => document.activeElement.id)) === 'hw-name');
+  check('before the file is made, the page says that a typed name goes into it', /names typed for 1 shape: free text/.test(r.said || ''), r.said); r = await save(button); check('once for each name', !r.said && r.names === 'Left edge', r.said);
+  await q.click(row('sm')); await q.fill('#hw-name', ''); await q.keyboard.press('Enter'); check('a name that is cleared is the one after the label again', await wait(() => document.getElementById('hw-name').value === 'Cortex 2', null, 3000), await q.inputValue('#hw-name'));
+  await q.fill('#hw-name', 'Right edge'); await q.keyboard.press('Enter'); check('and the next name that is typed is kept', await wait(() => window.__shell.hook().trace.shapes()[1].name === 'Right edge', null, 3000), await typed());
+  await q.fill('#hw-name', 'Right edge'); await q.keyboard.press('Enter'); await wait(() => window.__shell.hook().trace.shapes()[1].name === 'Right edge', null, 3000);
+  await q.evaluate(() => { document.getElementById('proj-names').checked = false; }); r = await save(button, 'cancel'); check('without "include names" the page says it too, and Cancel saves nothing', /names typed for 2 shapes: free text/.test(r.said || '') && !r.file && (await unsaved()) === 1, JSON.stringify([r.said, r.file, await unsaved()]));
+  r = await save(button); check('and the summary of the file says it', r.names === 'Left edge,Right edge' && /names typed for 2 shapes/.test(r.status), r.status); await q.evaluate(() => { document.getElementById('proj-names').checked = true; });
+  const copied = () => q.evaluate(() => window.__shell.lastCopied), share = async (answer) => { await q.click('#copy'); const said = await dialog('share-dialog', 4000); if (said) { await q.screenshot({ path: path.join(SHOTS, 'annotate_share.png') }); await q.click(`#share-dialog-${answer}`); } await sleep(500); return said; };
+  let said = await share('cancel'); check('Share says that typed names go into the link, and Cancel copies nothing', /names typed for 2 shapes: free text/.test(said || '') && !(await copied()), said); await share('copy'); check('then it copies the link with them', /Left%20edge/.test((await copied()) || ''), ((await copied()) || '').length); check('and does not ask again for the same names', (await share('cancel')) === null);
+  await q.evaluate(() => document.getElementById('trace-export').click()); said = await dialog('export-dialog', 60000); check('so does the notice before a label file', /names typed for 2 shapes: free text/.test(said || ''), said); await q.click('#export-dialog-cancel');
+
+  // ---- a save that fails
+  const told = () => q.evaluate(() => { const e = document.getElementById('told'), b = e.getBoundingClientRect(); return b.width && b.height ? e.textContent : ''; }); await q.evaluate(() => { const t = window.__shell.hook().trace; window.__export = t.exportJson; t.exportJson = async () => { throw new Error('no room for the file'); }; });
+  r = await save(button, 'cancel'); check('a save that fails says so on the image, and why', !r.file && (await told()) === 'The file was not saved: no room for the file.', JSON.stringify([r.file, await told()])); await q.screenshot({ path: path.join(SHOTS, 'annotate_failed.png') });
+  await q.evaluate(() => { window.__shell.hook().trace.exportJson = window.__export; }); r = await save(button); check('the next one takes the message away', !!r.file && !(await told()), await told());
+
+  // ---- a label of one's own, drawn with in one label set and then in another one that lacks its class
+  const box = await (await q.$('#ng')).boundingBox(), draw = async (dx, dy) => { await q.click('#hw-rail button[data-tool="freehand"]'); const [x, y] = [box.x + box.width / 2 + dx, box.y + box.height / 2 + dy], n = await q.evaluate(() => window.__shell.hook().trace.shapes().length); await q.mouse.move(x, y); await q.mouse.down(); for (const [a, b] of [[70, 0], [70, 60], [0, 60], [0, 4]]) await q.mouse.move(x + a, y + b, { steps: 6 }); await q.mouse.up(); await wait((k) => window.__shell.hook().trace.shapes().length > k, n, 60000); await sleep(600); };
+  const last = () => q.evaluate(() => { const r = window.__shell.hook().trace.regions().at(-1); return [r.label.text, r.task, r.cls, r.color]; });
+  await q.click('#hw-label'); await q.fill('#trace-label-q', 'hilus'); await wait(() => [...document.querySelectorAll('#trace-label-results button')].some((b) => b.dataset.kind === 'text')); await q.click('#trace-label-results button[data-kind="text"]'); await q.keyboard.press('Escape'); await draw(-250, -200); const first = await last();
+  await q.click('#hw-label'); await q.selectOption('#trace-task', 'tissue'); await q.keyboard.press('Escape'); await q.click('#regionspanel h2'); await sleep(1000); await q.keyboard.press('1'); await draw(-250, 150); const other = await last();
+  await q.click('#regions-list .region-head:has-text("hilus")'); await sleep(300); await draw(150, 150); const second = await last(); await q.screenshot({ path: path.join(SHOTS, 'annotate_label_sets.png') });
+  check('a label of one\'s own stays the label in another label set, with a class of that set', first.slice(0, 3).join() === 'hilus,regions,5' && other[0] === 'tissue' && second.slice(0, 3).join() === 'hilus,tissue,4', JSON.stringify([first, other, second])); check('and it keeps its color', first[3] === second[3], `${first[3]} ${second[3]}`);
+  r = await save(button); check('and the file is saved', !!r.file && (await unsaved()) === 0, `${r.status} ${await told()}`);
+
+  // ---- the file, opened again
+  const before = await listed(); await q.evaluate(() => { window.__before = window.__shell.hook(); }); if (r.file) { await q.setInputFiles('#proj-load', r.file); await up(); await wait((n) => document.querySelectorAll('#regions-list li[data-id]').length === n, Object.keys(before).length, 60000); }
+  const after = await listed(); check('a file that is opened has the same names and numbers', !!r.file && Object.keys(before).length === 6 && Object.entries(before).every(([id, name]) => after[id] === name), JSON.stringify([before, after])); await q.screenshot({ path: path.join(SHOTS, 'annotate_opened.png') });
+  await ctx.close();
+}
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : `all passed (${wide && wide.planes} planes at the first zoom)`); process.exit(fails ? 1 : 0);
