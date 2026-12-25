@@ -269,7 +269,7 @@ jobs:
         with: { path: "${{ runner.temp }}/weights", key: "onnx-weights-${{ steps.weights.outputs.sha256 }}" }
       # Each step's `if` names its shard; docs/dev/E2E.md, "Shards", lists them with their times. Smoke comes first in shard 1.
       # -- smoke, the preview path, vector shapes, opening files, state checks
-      - name: Smoke test (page, service worker, Python self-test, hello and blob demos, the stable hier_regions model on a small view)
+      - name: Smoke test (page, service worker, Python self-test, hello and blob demos, the retired hier_regions model, named by a link, on a small view)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/smoke_test.mjs
