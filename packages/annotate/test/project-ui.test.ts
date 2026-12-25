@@ -92,6 +92,14 @@ let bodyClasses: Set<string>;
 /** the modes UI as project-ui.js drives it: the modes it was asked to show */
 let modesAsked: string[];
 let withModes: boolean;
+/** what the page showed on the image, and the label documents it was asked about before a save */
+let shown: string[];
+let close: () => void;
+let asked: string[][];
+let mayNames: boolean;
+/** pairs are marked to align two images, and what the page said on the image */
+let marking: boolean;
+let told: string[];
 /** code for the Python editor that a load offered to the review panel (shell.js) */
 let offered: { code: string; source: string }[];
 
@@ -104,7 +112,12 @@ beforeEach(() => {
   bodyClasses = new Set();
   modesAsked = [];
   withModes = true;
+  marking = false;
+  told = [];
   offered = [];
+  shown = [];
+  asked = [];
+  mayNames = true;
   const el = (id: string): El =>
     (els[id] ??= { textContent: '', style: { color: '' }, checked: false, value: '', disabled: false, open: false, files: [] });
   el('proj-names').checked = true;
@@ -137,6 +150,14 @@ beforeEach(() => {
     hook: () => current,
     uiState: () => ({}),
     restore: async () => {},
+    sayNames: async (texts: string[]) => {
+      asked.push(texts);
+      return mayNames;
+    },
+    failed: (text, read) => {
+      shown.push(text);
+      close = read;
+    },
     banner: { log: () => {} },
     assets: [],
     offerEditorCode: (code: string, source: string) => offered.push({ code, source }),
@@ -149,6 +170,8 @@ beforeEach(() => {
             setMode: (m: string) => modesAsked.push(m),
           }
         : null,
+    marking: () => marking,
+    tell: (t: string) => told.push(t),
   });
   project = (g.window as { __project: typeof project }).__project;
 });
@@ -261,6 +284,18 @@ describe('project file in the page: saving a loaded project keeps every label do
     trace().paint();
     expect(Object.keys(await save())).toEqual(['trace']);
   });
+
+  it('pairs that are marked to align two images are not in the file, and that is said while they are marked', async () => {
+    const said = 'The marked pairs are not in the file until you press Done.';
+    trace().paint();
+    await save();
+    expect(project.last?.msg).not.toContain('marked pairs');
+    expect(told).toEqual([]);
+    marking = true;
+    await save();
+    expect(project.last?.msg).toContain(said);
+    expect(told).toEqual([said]);
+  });
 });
 
 describe('project file in the modes UI', () => {
@@ -344,5 +379,66 @@ describe('project file in the modes UI', () => {
     expect(dialogs.filter((d) => !/^Load the project file/.test(d))).toEqual([]);
     expect(els.pycode?.value ?? '').toBe('');
     expect(modesAsked).toEqual(['annotate']); // Workbench comes when the person puts the code in the editor (shell.js)
+  });
+});
+
+describe('what a person sees of a save', () => {
+  it('shows on the image that it failed, and why, until one works', async () => {
+    trace().paint();
+    trace().exportJson = async () => {
+      throw new Error('KeyError: 0');
+    };
+    await project.save();
+    expect(project.last).toEqual({ ok: false, msg: 'KeyError: 0' });
+    expect(shown.at(-1)).toBe('The file was not saved: KeyError: 0.');
+    expect(downloads).toHaveLength(0);
+    trace().exportJson = async () => FIRST;
+    mayNames = false;
+    await project.save(); // not saved: the person said no
+    expect(shown.at(-1)).toBe('The file was not saved: KeyError: 0.');
+    mayNames = true;
+    await save();
+    expect(shown.at(-1)).toBe('');
+  });
+  it('a file that cannot be opened is said next to a save that failed, until the person has read both', async () => {
+    trace().paint();
+    trace().exportJson = async () => {
+      throw new Error('no room');
+    };
+    await project.save();
+    await project.load(new File([new Uint8Array(10)], 'other.zip'));
+    expect(shown.at(-1)).toMatch(/^The file was not saved: no room\. The file was not opened: /);
+    trace().exportJson = async () => FIRST;
+    await project.load(new File([FIRST], 'labels.json'));
+    expect(project.last?.msg).toMatch(/^loaded labels/);
+    expect(shown.at(-1)).toBe('The file was not saved: no room.'); // the work is still in no file
+    await project.load(new File([new Uint8Array(10)], 'other.zip'));
+    close();
+    mayNames = false;
+    await project.save();
+    expect(shown.at(-1)).toBe('');
+  });
+  it('shows a file that cannot be opened, cut and with its invisible characters shown', async () => {
+    await project.load(new File([new Uint8Array(10)], `${'x'.repeat(400)}\u202e.zip`));
+    expect(project.last?.ok).toBe(false);
+    expect(shown.at(-1)).toMatch(/^The file was not opened: /);
+    expect(shown.at(-1)!.length).toBeLessThan(340);
+    expect(shown.at(-1)).not.toContain('\u202e');
+  });
+  it('asks before names typed for shapes go into the file, about every document in it, and saves nothing when the answer is no', async () => {
+    await project.load(
+      await file([
+        { name: 'trace', text: FIRST },
+        { name: 'second', text: SECOND },
+      ]),
+    );
+    mayNames = false;
+    await project.save();
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toHaveLength(2);
+    expect(downloads).toHaveLength(0);
+    expect(project.last).toEqual({ ok: true, msg: 'not saved' });
+    mayNames = true;
+    expect(Object.keys(await save()).sort()).toEqual(['second', 'trace']);
   });
 });
