@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest';
+import { acquisitionsOf } from '../src/modes/catalog.js';
+import { parseTarget } from '../src/dandi.js';
+import { leftText, readLink } from '../src/pasted-link.js';
+
+const A = '0bda7c93-58c4-4b4e-b1b8-1de2ff0bbd1f';
+const B = '1bda7c93-58c4-4b4e-b1b8-1de2ff0bbd1f';
+const zarr = (id: string) => `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${id}/`;
+const link = (state: unknown) => `https://neuroglancer-demo.appspot.com/#!${encodeURIComponent(JSON.stringify(state))}`;
+
+describe('a pasted link of Neuroglancer', () => {
+  it('names its images once, in order, in every form a source has', () => {
+    const l = link({ layers: [{ source: zarr(B) }, { source: { url: zarr(A) } }, { source: [zarr(A), { url: zarr(B) }] }] });
+    expect(readLink(l)).toEqual({ zarrs: [B, A], others: 0 });
+    expect(parseTarget(l)).toBeNull(); // so it is read as a link, not as an address of the archive
+  });
+  it('counts what is not in the archive, but not drawn layers', () => {
+    const l = link({
+      layers: [{ source: zarr(A) }, { source: 'precomputed://gs://x/y' }, { source: { url: 'local://annotations' } }, null],
+    });
+    expect(readLink(l)).toEqual({ zarrs: [A], others: 1 });
+    expect(readLink(link({ layers: [{ source: 'precomputed://gs://x/y' }] }))).toEqual({ zarrs: [], others: 1 });
+  });
+  it('reads one that is not encoded, and a dashboard that has the addresses in its own way', () => {
+    expect(readLink(`https://x.org/#!{"layers":[{"source":"${zarr(A)}"}]}`)?.zarrs).toEqual([A]);
+    expect(readLink(`https://x.org/?a=${encodeURIComponent(zarr(A))}&b=${encodeURIComponent(zarr(B))}`)?.zarrs).toEqual([A, B]);
+  });
+  it('says when the view is on another server, and is null for other text', () => {
+    expect(readLink('https://x.org/#!https://y.org/state.json')?.elsewhere).toBe(true);
+    for (const t of ['', '000108', 'https://example.org/', 'https://x.org/#!%', 'javascript:alert(1)', link({ layers: 3 }), link(null)])
+      expect(readLink(t)).toBeNull();
+  });
+  it('says how many images stay out', () => {
+    expect(leftText(0)).toBe('');
+    expect(leftText(1)).toContain('1 image more, which is');
+    expect(leftText(3)).toContain('3 images more, which are');
+  });
+});
+
+describe('acquisitions of a slab', () => {
+  const row = (session: string, chunk: number, more = {}) => ({
+    zarr: `${session}-${chunk}`,
+    sub: 'S',
+    sample: '1',
+    stain: 'YO',
+    session,
+    chunk,
+    ...more,
+  });
+  const rows = [
+    row('20210101', 2),
+    row('20210101', 1),
+    row('20220101', 1),
+    row('20220101', 2),
+    row('20230101', 1),
+    row('20210101', 1, { stain: 'NN' }),
+  ];
+  it('has the whole ones first, the newest of them first, strips in order', () => {
+    const got = acquisitionsOf(rows, { sub: 'S', sample: '1', stain: 'YO' });
+    expect(got.map((a) => a.session)).toEqual(['20220101', '20210101', '20230101']);
+    expect(got[1]!.strips.map((r) => r.chunk)).toEqual([1, 2]);
+  });
+  it('has the time too when two are of one day, and counts a strip that was imaged twice once', () => {
+    const two = [row('20220112h22m50s21', 1), row('20220112h22m50s21', 1), row('20220112h23m46s43', 1)];
+    const got = acquisitionsOf(two, { sub: 'S', sample: '1', stain: 'YO' });
+    expect(got.map((a) => [a.when, a.count])).toEqual([
+      ['2022-01-12 23:46', 1],
+      ['2022-01-12 22:50', 1],
+    ]);
+  });
+  it('leaves out incomplete strips', () => {
+    expect(acquisitionsOf(rows, { sub: 'S', sample: '1', stain: 'YO' }, ['20220101-2'])[0]!.session).toBe('20210101');
+  });
+});

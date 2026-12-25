@@ -1,23 +1,17 @@
-// UI modes (issue #19): mode state, the mode in links, switching plans, the Compare layout, the Annotate keys, Review.
+// UI modes (issue #19): mode state, the mode in links, switching plans, the Annotate keys, Review.
 import { describe, expect, it } from 'vitest';
 import { readableView } from '../../core/src/shared-view.js';
-import { isValidLayout, setLayersVisible, setLayout, setUiVisibility, type NgLayoutViewerLike } from '../../core/src/layout.js';
+import { setLayersVisible, setLayout, setUiVisibility, type NgLayoutViewerLike } from '../../core/src/layout.js';
 import {
   MODES,
   blindHides,
-  compareLayout,
   decodeAnnotate,
   decodeModes,
-  defaultPairing,
   encodeModes,
+  isResultLayer,
   newSession,
-  opensOnStains,
-  pairingFor,
-  pairingOf,
   paletteKeys,
   planSwitch,
-  parkedLayers,
-  unpark,
   type ModeName,
 } from '../src/modes/state.js';
 import {
@@ -49,35 +43,37 @@ describe('the mode in links', () => {
     expect(decodeModes({}, '?ui=modes').session.mode).toBe('explore'); // the old flag is harmless
   });
   it('opens the mode a link names (the short form or ui.app)', () => {
-    expect(decodeModes({}, '?app=compare').session.mode).toBe('compare');
+    expect(decodeModes({}, '?app=annotate').session.mode).toBe('annotate');
     expect(decodeModes({ app: 'review' }, '').session.mode).toBe('review');
   });
   it('opens an unknown mode in Explore with a notice', () => {
     const d = decodeModes({ app: 'paint' }, '');
     expect(d.session.mode).toBe('explore');
     expect(d.notice).toMatch(/unknown mode/);
+    // a mode that is gone, in an old link: like any other name that the page does not know
+    expect(decodeModes({ app: 'compare' }, '')).toMatchObject({
+      session: { mode: 'explore' },
+      notice: expect.stringMatching(/unknown mode/),
+    });
   });
   it('round-trips every mode and its per-mode state', () => {
     for (const m of MODES) {
       const s = newSession(m);
       s.annotate = { task: 'layers', cls: 9, stroke: 'subtract', blind: true };
-      s.compare = { a: ['x'], b: ['y', 'z'], link: ['position', 'plane'] };
       s.review = { seed: 1234, i: 6 };
       const back = decodeModes(JSON.parse(JSON.stringify({ sub: 'MITU01', mode: 'slab', ...encodeModes(s) })), '').session;
       expect(back.mode).toBe(m);
       expect(back.annotate).toEqual(s.annotate);
-      expect(back.compare).toEqual(s.compare);
       expect(back.review).toEqual(s.review);
     }
   });
   it('is among the choices that a link is read for: nothing that the page writes is left out', () => {
     for (const m of MODES) {
       const s = newSession(m);
-      s.compare = { a: ['x'], b: ['y'], link: ['position'] };
       s.review = { seed: 1234, i: 6 };
       s.explore = { group: ['subject'], order: 'date', filter: { region: 'cortex' } };
       const ui = JSON.parse(JSON.stringify(encodeModes(s))) as Record<string, unknown>;
-      expect(Object.keys(ui).sort()).toEqual(['annotate', 'app', 'compare', 'explore', 'review']);
+      expect(Object.keys(ui).sort()).toEqual(['annotate', 'app', 'explore', 'review']);
       expect(readableView({ ui })).toEqual({ view: { ui }, problems: [] });
       for (const key of Object.keys(ui)) {
         const read = readableView({ ui: { ...ui, [key]: [{ toString: 1, valueOf: 1 }] } });
@@ -91,13 +87,11 @@ describe('the mode in links', () => {
       {
         app: 'annotate',
         annotate: { task: 7, cls: 999, stroke: 'paint', blind: 'yes' },
-        compare: { a: 'one', b: [1, 'two'], link: ['zoom', 'nope'] },
         review: { seed: -1 },
       },
       '',
     );
     expect(d.session.annotate).toEqual(newSession().annotate);
-    expect(d.session.compare).toEqual({ a: ['one'], b: ['two'], link: ['zoom'] });
     expect(d.session.review).toBeNull();
   });
   it("restores Annotate's choices from a project file over the current ones, field by field (#253)", () => {
@@ -112,91 +106,38 @@ describe('the mode in links', () => {
     expect(decodeAnnotate(undefined)).toEqual(newSession().annotate);
   });
   it('keeps the link small', () => {
-    expect(JSON.stringify(encodeModes(newSession('compare'))).length).toBeLessThan(1024);
+    expect(JSON.stringify(encodeModes(newSession('annotate'))).length).toBeLessThan(1024);
   });
 });
 
 describe('switching', () => {
-  const cmp = compareLayout(['a'], ['b'], ['position', 'zoom', 'plane'], {});
   it('remembers the layout of the mode it leaves and restores it on return', () => {
     let s = newSession('explore');
-    let p = planSwitch(s, 'annotate', '4panel', cmp);
+    let p = planSwitch(s, 'annotate', '4panel');
     expect(p.layout).toBe('xy');
     expect(p.ui.showLayerPanel).toBe(false);
     s = p.session;
-    p = planSwitch(s, 'explore', 'xz', cmp);
+    p = planSwitch(s, 'explore', 'xz');
     expect(p.layout).toBe('4panel');
     expect(p.session.layouts.annotate).toBe('xz');
-    p = planSwitch(p.session, 'annotate', '4panel', cmp);
+    p = planSwitch(p.session, 'annotate', '4panel');
     expect(p.layout).toBe('xz');
   });
-  it("Explore and Workbench keep the current layout, but never Compare's groups", () => {
-    expect(planSwitch(newSession('annotate'), 'workbench', 'xy-3d', cmp).layout).toBeNull();
-    const fromCompare = planSwitch(newSession('compare'), 'explore', cmp, cmp);
-    expect(fromCompare.layout).toBe('xy');
+  it('Explore and Workbench keep the current layout, but never one of several views', () => {
+    expect(planSwitch(newSession('annotate'), 'workbench', 'xy-3d').layout).toBeNull();
+    const row = { type: 'row', children: [] };
+    expect(planSwitch(newSession('annotate'), 'explore', row).layout).toBe('xy');
   });
   it('is idempotent', () => {
     for (const m of MODES as readonly ModeName[]) {
-      const a = planSwitch(newSession(m), m, 'xy', cmp);
-      const b = planSwitch(a.session, m, 'xy', cmp);
+      const a = planSwitch(newSession(m), m, 'xy');
+      const b = planSwitch(a.session, m, 'xy');
       expect(b).toEqual(a);
     }
   });
   it('Review hides the chrome, the others follow the embedder', () => {
-    expect(planSwitch(newSession(), 'review', 'xy', cmp).ui).toEqual({ showTopBar: false, showLayerPanel: false });
-    expect(planSwitch(newSession('review'), 'explore', 'xy', cmp).ui).toEqual({ showTopBar: null, showLayerPanel: null });
-  });
-});
-
-describe('Compare', () => {
-  it('builds a row of two linked layer groups', () => {
-    const l = compareLayout(['A1'], ['B1', 'B2'], ['position', 'zoom', 'plane'], { position: [1, 2, 3], crossSectionScale: 4 });
-    expect(l).toEqual({
-      type: 'row',
-      children: [
-        { type: 'viewer', layers: ['A1'], layout: 'xy' },
-        { type: 'viewer', layers: ['B1', 'B2'], layout: 'xy' },
-      ],
-    });
-    expect(isValidLayout(l)).toBe(true);
-    expect(pairingOf(l)).toEqual({ a: ['A1'], b: ['B1', 'B2'] });
-  });
-  it('unlinks a key with the current value', () => {
-    const l = compareLayout(['A'], ['B'], ['plane'], { position: [1, 2, 3], crossSectionScale: 4 }) as {
-      children: Record<string, unknown>[];
-    };
-    expect(l.children[0]!.position).toEqual({ link: 'unlinked', value: [1, 2, 3] });
-    expect(l.children[1]!.crossSectionScale).toEqual({ link: 'unlinked', value: 4 });
-    expect(l.children[0]!.crossSectionOrientation).toBeUndefined();
-  });
-  it('pairs A = image and labels, B = image and model results by default, and only names layers that exist', () => {
-    expect(defaultPairing(LAYERS)).toEqual({
-      a: ['slab (10 strips, stitched)', 'trace: regions', 'trace outlines'],
-      b: ['slab (10 strips, stitched)', 'allineate hier_regions', 'python blobs'], // the cells are hidden
-    });
-    expect(pairingFor({ a: ['gone', 'python blobs'], b: ['trace outlines'], link: [] }, LAYERS)).toEqual({
-      a: ['python blobs'],
-      b: ['trace outlines'],
-    });
-    expect(pairingFor({ a: ['gone'], b: [], link: [] }, LAYERS)).toEqual(defaultPairing(LAYERS));
-  });
-});
-
-describe('Compare opens on two stains', () => {
-  const YO = { name: 'YO slab', type: 'image' };
-  const NN = { name: 'NN slab', type: 'image', visible: false };
-  const CH = [
-    { stain: 'YO', layer: 'YO slab' },
-    { stain: 'NN', layer: 'NN slab' },
-  ];
-  it('when there are two, and no result to compare', () => {
-    expect(opensOnStains([YO, NN], CH)).toBe(true);
-    expect(opensOnStains([YO, NN, { name: 'trace: regions', type: 'segmentation' }], CH)).toBe(true);
-    expect(opensOnStains([YO], CH.slice(0, 1))).toBe(false);
-    expect(opensOnStains([YO, NN, { name: 'allineate cells', type: 'segmentation' }], CH)).toBe(false);
-  });
-  it('and a hidden stain is on neither side of the plain pairing', () => {
-    expect(defaultPairing([YO, NN])).toEqual({ a: ['YO slab'], b: ['YO slab'] });
+    expect(planSwitch(newSession(), 'review', 'xy').ui).toEqual({ showTopBar: false, showLayerPanel: false });
+    expect(planSwitch(newSession('review'), 'explore', 'xy').ui).toEqual({ showTopBar: null, showLayerPanel: null });
   });
 });
 
@@ -207,23 +148,9 @@ describe('result layers of links made before the rename (#177)', () => {
     { name: 'hwseg detections', type: 'annotation' },
     { name: 'trace outlines', type: 'annotation' },
   ];
-  it('pairs and hides `hwseg ...` layers as model results, like `allineate ...` ones', () => {
-    expect(defaultPairing(OLD)).toEqual({
-      a: ['slab (10 strips, stitched)', 'trace outlines'],
-      b: ['slab (10 strips, stitched)', 'hwseg regions (hierarchical): depth bands / white matter', 'hwseg detections'],
-    });
+  it('knows and hides `hwseg ...` layers as model results, like `allineate ...` ones', () => {
+    expect(OLD.filter((l) => isResultLayer(l)).map((l) => l.name)).toEqual([OLD[1]!.name, OLD[2]!.name]);
     expect(blindHides(OLD)).toEqual(['hwseg regions (hierarchical): depth bands / white matter', 'hwseg detections']);
-  });
-});
-
-describe('Compare keeps every layer', () => {
-  const layers = [{ name: 'img', type: 'image' }, { name: 'NN', type: 'image' }, { name: 'trace: regions' }, { name: 'allineate cells' }];
-  it('parks the layers neither group lists (Neuroglancer would drop them)', () => {
-    expect(parkedLayers(layers, ['img'], ['img', 'allineate cells'])).toEqual(['NN', 'trace: regions']);
-    expect(parkedLayers(layers, ['img', 'NN', 'trace: regions'], ['allineate cells'])).toEqual([]);
-  });
-  it("reads the person's A list back without the parked layers", () => {
-    expect(unpark({ a: ['img', 'NN', 'trace: regions'], b: ['img'] }, ['NN', 'trace: regions'])).toEqual({ a: ['img'], b: ['img'] });
   });
 });
 

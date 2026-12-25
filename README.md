@@ -15,10 +15,10 @@ The pilot this grew out of is archived in [`pilot/`](pilot/README.md).
 
 - **Front page.** The bare address says what allineate is for and lists featured datasets ([`demo/collections/index.json`](demo/collections/index.json));
   a link to a view skips it.
-- **Modes.** The page is laid out in five modes around our own Neuroglancer build (pinned commit), switched from the top
+- **Modes.** The page is laid out in four modes around our own Neuroglancer build (pinned commit), switched from the top
   bar without reloading the viewer: **Explore** browses DANDI 000108 sample by sample and opens one with
-  its stains as channels; **Annotate** holds the tracing and shape tools and the regions list; **Compare** puts two sets
-  of layers side by side; **Review** steps through items with the keyboard; **Workbench** has every data, model and display
+  its stains as channels, or side by side with other stains, samples and results; **Annotate** holds the tracing and shape
+  tools and the regions list; **Review** steps through items with the keyboard; **Workbench** has every data, model and display
   control, Python on the view and the layer list. A link opens the mode it was copied in, an older link opens in Explore ([`docs/design/UI-MODES.md`](docs/design/UI-MODES.md)).
 - **Viewing.** You choose subject, stain, sample and acquisition. Adjacent strips of a slab are stitched in the browser
   into one virtual volume, served to Neuroglancer by a service worker. Only the chunks in view are fetched from DANDI's S3

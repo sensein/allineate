@@ -111,11 +111,19 @@ try {
 
   await page.evaluate(() => window.__modes.setMode('annotate')); await page.waitForTimeout(600); await on(page, 2); await page.evaluate(() => { const t = document.getElementById('trace-on'); if (t && !t.checked) t.click(); window.__shell.hook().core.viewer.navigationState.zoomFactor.value /= 4; });
   const n = () => page.evaluate(() => { const l = window.__shell.hook().core.layers().find((q) => q.name === 'trace outlines'); return l && l.annotations ? l.annotations.length : 0; });
-  const drag = async (i) => { const b = await f().locator('.hwv').nth(i).boundingBox(), c = [b.x + b.width / 2, b.y + b.height / 2]; await page.mouse.move(c[0] - 60, c[1] - 40); await page.mouse.down(); for (const [x, y] of [[60, -40], [60, 40], [-60, 40], [-60, -38]]) await page.mouse.move(c[0] + x, c[1] + y, { steps: 6 }); await page.mouse.up(); };
+  const drag = async (i, down = 0) => { const b = await f().locator('.hwv').nth(i).boundingBox(), c = [b.x + b.width / 2, b.y + b.height / 2 + down]; await page.mouse.move(c[0] - 60, c[1] - 40); await page.mouse.down(); for (const [x, y] of [[60, -40], [60, 40], [-60, 40], [-60, -38]]) await page.mouse.move(c[0] + x, c[1] + y, { steps: 6 }); await page.mouse.up(); };
   { const at = () => page.evaluate(() => window.__shell.hook().core.position().slice(0, 2).map(Math.round).join()), was = await at(); await drag(0); check('Select moves the image, in the MRI too', (await at()) !== was, `${was} to ${await at()}`); } await freehand(page);
-  await drag(0); await page.waitForTimeout(500); const said = await ng(page).evaluate(() => [...document.querySelectorAll('.hwv-none')].filter((e) => e.style.display !== 'none').map((e) => e.textContent).join()); await page.waitForTimeout(3000);
+  // the note about thick planes lies over the first view, in a small or narrow window over most of it, and the line about the tool above it. Both step back while the view answers a press, and come back after
+  { const big = page.viewportSize(), note = () => page.evaluate(() => { const e = document.getElementById('hw-coarse'); return !e.hidden && getComputedStyle(e).visibility === 'visible'; });
+    for (const [width, height] of [[1280, 720], [600, 900]]) { await page.setViewportSize({ width, height }); await page.waitForSelector('#hw-coarse:not([hidden])', { timeout: 60000 }); await page.waitForTimeout(1500);
+      // the answer stands there for 2.5 s from the press on, and on a busy machine a drag takes longer: looked for while the drag runs
+      const was = await note(), heard = page.waitForFunction(() => { const g = document.getElementById('ng'), o = g.getBoundingClientRect(), e = [...g.contentDocument.querySelectorAll('.hwv-none')].find((q) => q.style.display !== 'none' && /^Draw in/.test(q.textContent)); if (!e) return null;
+        const b = e.getBoundingClientRect(), over = ['hw-coarse', 'hw-chip', 'draft', 'told'].filter((id) => { const q = document.getElementById(id), r = q && q.getBoundingClientRect(); return r && r.width && getComputedStyle(q).visibility === 'visible' && r.left < b.right + o.left && r.right > b.left + o.left && r.top < b.bottom + o.top && r.bottom > b.top + o.top; }); return { text: e.textContent, over: over.join() }; }, null, { timeout: 20000, polling: 50 }).then((v) => v.jsonValue(), () => ({ text: 'nothing', over: '' }));
+      const b = await f().locator('.hwv').nth(0).boundingBox(); if (b.height > 250) await drag(0, 75); else { await page.mouse.move(b.x + 60, b.y + b.height - 12); await page.mouse.down(); await page.mouse.move(b.x + 100, b.y + b.height - 20, { steps: 4 }); await page.mouse.up(); }   // below the note
+      const s = await heard; check(`one cannot draw in the MRI, and is told where (${width} x ${height})`, (await n()) === 0 && /^Draw in a view of a stain\b/.test(s.text), `${await n()} ${s.text}`); check('   nothing of the page covers the answer', was && s.text !== 'nothing' && !s.over, `${was} ${s.over}`); await page.screenshot({ path: path.join(OUT, `slab_mri_said_${width}.png`) });
+      await page.waitForTimeout(3000); check('   nothing is drawn after it, and the note is back', (await n()) === 0 && await note()); }
+    await page.setViewportSize(big); await page.waitForTimeout(1500); }
   { const w = await f().locator('.hwv-what').first().boundingBox(), c = await page.locator('#hw-chip').boundingBox(); check('the line about the tool leaves what the MRI says about its place free', !!w && !!c && c.y >= w.y + w.height && c.y < w.y + w.height + 30, JSON.stringify([w, c])); }
-  check('one cannot draw in the MRI, and is told where', (await n()) === 0 && /^Draw in a view of a stain\b/.test(said), `${await n()} ${said}`);
   await drag(1); for (let i = 0; i < 40 && !(await n()); i++) await page.waitForTimeout(500); check('but in the view of the stains', (await n()) > 0); await page.screenshot({ path: path.join(OUT, 'slab_mri_annotate.png') }); 
   // a shape is changed in the views of stains only: in the MRI a drag on its corner moves the image, with the mouse and with a finger
   { const cdp = await page.context().newCDPSession(page), T = (g) => page.evaluate(`(() => { const t = window.__shell.hook().trace; return ${g}; })()`), form = () => T('JSON.stringify(t.shapes()[0].vertices)'), at = () => page.evaluate(() => window.__shell.hook().core.position().slice(0, 2).map(Math.round).join());
@@ -125,6 +133,7 @@ try {
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 }); await rest();
     await page.mouse.click(...await mid(1)); await page.waitForTimeout(600);
     const corner = async (i) => { let q = null; for (let k = 0; k < 300 && !(q = await f().locator('[data-trace-edit] circle').first().boundingBox()); k++) await page.waitForTimeout(100);   // the corners are hidden for a moment after a change
+      if (!q) return null;
       const [a, b] = [await box(1), await box(i)]; return [q.x + q.width / 2 - a.x + b.x, q.y + q.height / 2 - a.y + b.y]; };
     const touch = (type, l) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: l.map(([x, y]) => ({ x, y, id: 0 })) });
     // what the page got during a drag, and where the image went: printed when a check here fails
@@ -132,7 +141,8 @@ try {
       for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) window.addEventListener(t, (e) => got.push(t + (e.target.isConnected ? '' : ' (its view is gone)')), true); });
     for (const how of ['mouse', 'finger']) for (const i of [0, 1]) {
       if (how === 'finger') await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });
-      const [x, y] = await corner(i), was = await form(), before = await at(), failed = fails; await ng(page).evaluate(() => { window.__got.length = 0; });
+      const c = await corner(i); if (!c) { check(`the corners of the shape are there (${how}, view ${i + 1})`, false, 'none came within 30 s'); continue; }
+      const [x, y] = c, was = await form(), before = await at(), failed = fails; await ng(page).evaluate(() => { window.__got.length = 0; });
       if (how === 'mouse') { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 40, y + 30, { steps: 8 }); await page.mouse.up(); } else { await touch('touchStart', [[x, y]]); for (let k = 1; k < 9; k++) { await touch('touchMove', [[x + 5 * k, y + 4 * k]]); await page.waitForTimeout(20); } await touch('touchEnd', []); }
       if (i) await page.waitForFunction((v) => JSON.stringify(window.__shell.hook().trace.shapes()[0].vertices) !== v, was, { timeout: 30000 }).catch(() => {}); else await page.waitForTimeout(2500);
       check(i ? `but in the view of the stains it does (${how})` : `a corner dragged in the MRI stays, the image moves (${how})`, i ? (await form()) !== was && (await at()) === before : (await form()) === was && (await at()) !== before, `${before} to ${await at()}, ${(await form()) === was ? 'same shape' : 'changed'}`);
@@ -195,7 +205,8 @@ try {
     const wide = async (first, then) => { const { n, x, y } = await ready(first), [, zoom] = await view(), count = () => ev(() => window.__shell.hook().trace.shapes().length), was = await count(), at = async (l) => { for (const [u, v] of l) await page.mouse.move(x + u, y + v, { steps: 5 }); };
       await page.mouse.move(x - 80, y - 20); await page.mouse.down(); await at([[-40, -30], [0, -30]]); const during = await higher(then); await at([[80, -20], [80, 30], [-70, 30], [-80, -15]]); await page.mouse.up(); for (let i = 0; i < 40 && (await count()) === was; i++) await page.waitForTimeout(500);
       return [n, during, await ev((k) => { const s = window.__shell.hook().trace.shapes(), x = s.length > k ? s.at(-1).vertices.map((v) => v[1]) : [0, 0]; return Math.max(...x) - Math.min(...x); }, was) / zoom]; };
-    await freehand(page); const [plain, more, fewer] = [await wide(four, four), await wide(four, one), await wide(one, four)], same = (w) => plain[2] > 0 && Math.abs(w[2] / plain[2] - 1) < 0.05;
+    await freehand(page); await page.click('#hw-coarse-ok');   // in one low view the note lies over the place of the first press
+    const [plain, more, fewer] = [await wide(four, four), await wide(four, one), await wide(one, four)], same = (w) => plain[2] > 0 && Math.abs(w[2] / plain[2] - 1) < 0.05;
     check('an outline keeps its width when the number of views changes while it is drawn', same(more) && same(fewer) && [plain, more, fewer].map((w) => w.slice(0, 2)).join('|') === '4,4|4,4|1,1', JSON.stringify([plain, more, fewer])); await page.context().close(); }
 
   const other = await start(url.replace(/^.*index\.html/, BASE)); await on(other, 2); check('a link brings the MRI back', await loaded(other) && await names(other) === 'MRI | YO,NN,LEC'); await other.context().close();

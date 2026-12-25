@@ -5,7 +5,7 @@
 // - the person's layers, the link and the saved view stay as they were; the set stands in the link and comes back from it, and from a file;
 // - the bar on every view is as long as it says; views move together, or each by itself, and that comes back from a link too;
 // - a name's menu, the boxes, x, + View, "changed" and Back to, enlarging (button, Enter, double-click, Escape), F in one view;
-// - the set stays on the next slab and in Annotate (where a shape is drawn in the second view), Compare puts it aside; a slab with one
+// - the set stays on the next slab and in Annotate (where a shape is drawn in the second view), Review puts it aside; a slab with one
 //   stain says so, and the set comes back after it;
 // - on a small screen one view is shown and F goes to the next view.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
@@ -169,8 +169,8 @@ try {
     await freehand(page); await page.mouse.move(c[0] - 60, c[1] - 40); await page.mouse.down(); for (const [x, y] of [[60, -40], [60, 40], [-60, 40], [-60, -38]]) await page.mouse.move(c[0] + x, c[1] + y, { steps: 6 }); await page.mouse.up(); for (let i = 0; i < 40 && (await n()) <= was; i++) await page.waitForTimeout(500);
     check('a shape drawn in the second view is there, in all of them', (await n()) > was && await ng(page).evaluate(() => [...window.__hwNg.core.viewer.display.panels].filter((p) => p.sliceView).every((p) => p.sliceView.layerManager.managedLayers.some((l) => l.name === 'trace outlines'))), `${was} to ${await n()}`);
     check('the views stay right after it', right(await views(page))); await page.screenshot({ path: path.join(OUT, 'view_sets_annotate.png') }); }
-  await mode(page, 'compare'); await page.waitForFunction(() => !window.__shell.hook().sets.on, null, { timeout: 20000 }); await page.waitForTimeout(800);
-  check('Compare has its two sides', await page.evaluate(() => !window.__shell.hook().core.viewer.layerManager.managedLayers.some((l) => l.name.startsWith('view: ')) && document.getElementById('setbar').hidden));
+  await mode(page, 'review'); await page.waitForFunction(() => !window.__shell.hook().sets.on, null, { timeout: 20000 }); await page.waitForTimeout(800);
+  check('Review has one view', await page.evaluate(() => !window.__shell.hook().core.viewer.layerManager.managedLayers.some((l) => l.name.startsWith('view: ')) && document.getElementById('setbar').hidden));
   await mode(page, 'explore'); await on(page, 4); check('and the set comes back after it', right(await views(page)));
   // a set that begins in one mode and ends in the other: the scale bar and the lines over the image are those of the mode on screen
   { const o = await start(`${BASE}?app=explore&sub=MITU01&stain=NN&sample=99`), quiet = () => o.waitForTimeout(1000), pick = async (name) => { await o.click('#set-menu'); await o.locator('.vs-pop button', { hasText: new RegExp(`^${name}$`) }).click(); };

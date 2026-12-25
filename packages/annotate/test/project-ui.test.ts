@@ -344,7 +344,6 @@ describe('project file in the modes UI', () => {
   it('a loaded project opens in the mode it was saved in, Annotate instead of Explore', async () => {
     expect(modeAfterLoad({ app: 'review' })).toBe('review');
     expect(modeAfterLoad({ app: 'workbench' })).toBe('workbench');
-    expect(modeAfterLoad({ app: 'compare' })).toBe('compare');
     expect(modeAfterLoad({ app: 'explore' })).toBe('annotate');
     expect(modeAfterLoad({})).toBe('annotate');
     expect(modeAfterLoad({ app: 'nonsense' })).toBe('annotate');

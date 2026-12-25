@@ -1,6 +1,7 @@
 // The MRI of the same brain in the space of a slab (issue #306): demo/slab-places.json says where it lies (scripts/slab_places.py), this
 // makes the layer that Neuroglancer cuts in the plane of the slab, and the words that go with it. Pure.
 import type { LayerSpec } from '@hwseg/core';
+import type { Role } from './view-set.js';
 
 type Row = [number, number, number, number];
 /** a matrix 3 x 4: um in the MRI (x, y, z) -> um as the files of the slab state them */
@@ -39,7 +40,9 @@ export interface SlabGrid {
 }
 /** A picture that stands beside the stains in a view of its own. */
 export interface Beside {
-  role: 'mri';
+  role: Role;
+  /** what stands over the view; left out: what the role says */
+  name?: string;
   /** without a name: the views give it one */
   layer: LayerSpec;
   /** what it is and how sure its place is */
@@ -99,6 +102,31 @@ const trust = (stain: string, off?: number | null) =>
     ? `For ${stain} of this slab the error is about ${off} mm. That number counts here. `
     : `For ${stain} of this slab the error is not known. `) +
   'In four slabs checked at the corrected places, half of the outline lies within 0.7 to 1.9 mm of the MRI, and some places are off by more than 4 mm.';
+/**
+ * Which fit places a slab: `by`, and how far it is moved `down` the page. At the corrected places all stains stand where one of them does.
+ * At the places of the files it is the stain's own fit, or that of another one, since all stains of an acquisition share the space of
+ * their files. Null: no fit tells where this stain lies.
+ */
+function fitted(p: SlabPlaces, at: Pick<SlabGrid, 'sample' | 'session' | 'stain' | 'corrected'>): { by: string; place: Affine } | null {
+  const slab = p.slabs[`${at.sample} ${at.session}`];
+  if (!slab || (at.corrected && !slab.page)) return null;
+  const { stains, page } = slab;
+  const fixed = at.corrected ? page : undefined;
+  if (!fixed && isMisplaced(stains[at.stain]?.no)) return null;
+  const by = fixed?.by ?? (stains[at.stain]?.slab_from_mri_um ? at.stain : Object.keys(stains).find((s) => stains[s]!.slab_from_mri_um));
+  const m = by && stains[by]?.slab_from_mri_um;
+  if (!by || !m) return null;
+  const down = fixed?.down_um ?? 0;
+  return { by, place: m.map((r, i) => (i === 1 ? [r[0], r[1], r[2], r[3] + down] : r)) as unknown as Affine };
+}
+const isMisplaced = (no: string | undefined) => /wrong places/.test(no ?? '');
+/** The fit counts in the voxel size of the files: at their places, a slab that is drawn with another one does not fit. */
+const otherSize = (at: SlabGrid, high?: number | null) => !at.corrected && !!high && Math.abs(at.sp[1]! / high - 1) > 0.05;
+export function placeOf(p: SlabPlaces, at: SlabGrid): Affine | null {
+  const fit = fitted(p, at);
+  return fit && !otherSize(at, p.slabs[`${at.sample} ${at.session}`]!.stains[fit.by]!.voxel_height_um) ? fit.place : null;
+}
+
 /** The MRI for the slab on screen; or why there is none (`no`, to say when a person asks for it). Null: nothing is known of this slab. */
 export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | null {
   const slab = p.slabs[`${at.sample} ${at.session}`];
@@ -106,7 +134,7 @@ export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | n
   const { stains, page, warn, doubt } = slab;
   const own = stains[at.stain];
   const fixed = at.corrected ? page : undefined; // all stains then stand at the places of one of them
-  const misplaced = Object.keys(stains).filter((s) => /wrong places/.test(stains[s]!.no ?? ''));
+  const misplaced = Object.keys(stains).filter((s) => isMisplaced(stains[s]!.no));
   if (own?.no && !fixed && misplaced.includes(at.stain))
     return {
       no:
@@ -119,25 +147,22 @@ export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | n
         ? `${warn} Its place in the MRI is not known.`
         : 'The MRI cannot be shown at the corrected places of the strips. With even illumination off, it is shown at the places in the files.',
     };
-  // all stains of an acquisition share the space of their files, so another one will do
-  const by = fixed?.by ?? (own?.slab_from_mri_um ? at.stain : Object.keys(stains).find((s) => stains[s]!.slab_from_mri_um));
-  if (!by) {
+  const fit = fitted(p, at);
+  const by = fit?.by;
+  if (!fit || !by) {
     const why = own?.no ?? Object.values(stains)[0]?.no ?? 'its place is not known';
     return { no: warn ? `${warn} Its place in the MRI is not known.` : `The MRI cannot be shown for this slab: ${why}.` };
   }
-  const { slab_from_mri_um: m, strips_elsewhere: out, voxel_height_um: high } = stains[by]!;
-  // the fit counts in the voxel size of the files: a slab drawn with another one does not fit
-  if (!at.corrected && high && Math.abs(at.sp[1]! / high - 1) > 0.05)
+  const { strips_elsewhere: out, voxel_height_um: high } = stains[by]!;
+  if (otherSize(at, high))
     return {
       no: `The MRI cannot be shown for this image: its voxels are drawn ${+at.sp[1]!.toFixed(3)} µm high, and the fit has ${high} µm.`,
     };
   // the error of the stain on screen, also where it stands at the places of another one
   const [off, of] = own?.off_mm ? [own.off_mm, at.stain] : [stains[by]!.off_mm, by];
   const error = off ? `about ${off} mm off${of === by ? '' : ` in ${of}`}` : 'error not known';
-  const down = fixed?.down_um ?? 0;
   const moved = (!fixed && own?.moved_mm) || [];
   const away = fixed ? [] : (out ?? []).filter((n) => !moved.some((q) => q[0] === n));
-  const affine = m!.map((r, i) => (i === 1 ? [r[0], r[1], r[2], r[3] + down] : r)) as Affine;
   const beside = fixed ? [] : misplaced.filter((s) => s !== at.stain);
   const text = [
     'MRI, cut in this plane.',
@@ -154,7 +179,7 @@ export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | n
     role: 'mri',
     layer: {
       type: 'image',
-      source: { url: p.mri.url, transform: sourceTransform(affine, p.mri.axes, p.mri.origin_um, at) },
+      source: { url: p.mri.url, transform: sourceTransform(fit.place, p.mri.axes, p.mri.origin_um, at) },
       shader: `#uicontrol invlerp normalized(range=[${p.mri.range.join(', ')}])\nvoid main() { emitGrayscale(normalized()); }`,
       opacity: 1,
       blend: 'default',
