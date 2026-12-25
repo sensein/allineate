@@ -23,7 +23,7 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
-import { ctl, press } from './controls.mjs';
+import { runNamed } from './controls.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8451), DSF = +(process.env.DSF || 1);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
@@ -315,8 +315,7 @@ check('overlay visibility and opacity reach Neuroglancer', seg.visible === false
 await ovRow.locator('.ov-vis').check();
 await removeSegs(A);
 if (process.env.MODEL) {                                                        // a real model result for the docs (slow on SwiftShader)
-  // no model is stable or selected by default (#203): hier_regions is listed behind the toggle; set the controls as the modes UI does
-  await ctl(A.page, '#showexp', true); await ctl(A.page, '#model', 'hier_regions'); await press(A.page, '#run');
+  await runNamed(A.page, 'hier_regions');                                       // by name: it left the menu (#177)
   const t0 = Date.now(); let s = '';
   while (Date.now() - t0 < 900000) {
     await sleep(3000); s = await A.page.evaluate(() => window.__shell.hook().status); if (/hierarchical regions|error/.test(s)) break;

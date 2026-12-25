@@ -442,6 +442,20 @@ def test_ci_carries_the_previews_into_main_deployments_without_a_token_in_build(
     i = steps.index(dl[0])
     assert _step_index(steps, r"assemble_pages\.sh") < i < steps.index(_steps_using(build, "actions/upload-pages-artifact")[0])
     assert not _mentions_a_token(build), "same-run artifacts need no token"
+    # they go into the finished site, just before it is uploaded: what a preview leaves out is compared with this very site (#378)
+    place = steps[i + 1]
+    assert "pr_previews.py place" in place["run"] and '--site "$RUNNER_TEMP/site"' in place["run"], place
+    assert dl[0]["id"] == "previews" and place["if"] == "steps.previews.outcome == 'success'" and place["continue-on-error"] is True
+    assert _uses(steps[i + 2], "actions/upload-pages-artifact"), "nothing changes the site in between"
+
+
+def test_a_preview_deployment_compares_the_previews_with_the_live_site_it_holds():
+    steps = _preview()["jobs"]["assemble"]["steps"]
+    order = [_step_index(steps, rf"pr_previews\.py {c} ") for c in ("production", "previews", "place")]
+    upload = steps.index(_steps_using(_preview()["jobs"]["assemble"], "actions/upload-pages-artifact")[0])
+    assert order == sorted(order) and upload == order[-1] + 1, "nothing changes the site after the comparison"
+    assert '--out "$RUNNER_TEMP/site"' in steps[order[0]]["run"] and '--site "$RUNNER_TEMP/site"' in steps[order[2]]["run"]
+    assert steps[order[2]]["id"] == "previews", "the comments name what was placed"
 
 
 def test_site_artifacts_outlive_the_previews_that_use_them():
