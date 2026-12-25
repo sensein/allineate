@@ -19,6 +19,7 @@ import {
   openOmeZarrs,
   Reader,
   ReadError,
+  wholeFile,
   type ImageHandle,
   type Input,
   type OpenedInfo,
@@ -1399,13 +1400,20 @@ export function installOpenData(o: OpenDataOptions) {
       }
       return shownFrom(s, await filesOfSpec({ files: [...(s.files as SpecAsset[]), ...(s.beside ?? [])] }, get), view);
     },
-    /** One image of the archive that the page draws beside another: read here, not shown. In pixels; the page says where it lies. */
-    async readAsset(a: SpecAsset, stop?: AbortSignal): Promise<{ info: VolumeInfo; files: FileRef[] }> {
-      const files = await filesOfSpec({ files: [a] }, (url, _, most) => get(url, stop, most));
+    /**
+     * One image of the archive that the page draws beside another, read whole and not shown: the page hands the file to the viewer. In
+     * pixels; the page says where it lies. `part` hears how much of it has come (0 to 1).
+     */
+    async readAsset(
+      a: SpecAsset,
+      more: { stop?: AbortSignal; part?: (part: number) => void } = {},
+    ): Promise<{ info: VolumeInfo; file: File }> {
+      const files = await filesOfSpec({ files: [a] }, (url, _, most) => get(url, more.stop, most));
       refuseTooLarge(files);
-      const im = await openFiles(files);
+      const file = await wholeFile(inputOf(files[0]!), more);
+      const im = await reader.open([file], { known: files });
       try {
-        return { info: describe(im.info, { voxel: [1, 1, 1] }), files };
+        return { info: describe(im.info, { voxel: [1, 1, 1] }), file };
       } finally {
         im.close();
       }

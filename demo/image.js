@@ -423,6 +423,9 @@ function hintFromUm(um3, why) {
   return um3 > 0 && Number.isFinite(um3) && !isPrintDpi(25400 / um3) ? { um: +um3.toPrecision(6), why } : void 0;
 }
 
+// packages/readers/src/remote.ts
+var BLOCK = 1 << 20;
+
 // packages/readers/src/blocks.ts
 var Collect = class {
   constructor(limit) {
@@ -653,11 +656,57 @@ function exifOrientation(a) {
   return null;
 }
 var pngPlane = async (f, h) => decodePng(await bytes(f), f.name, h.channels);
-async function jpegPlane(f, h) {
+function plainJpeg(b) {
+  const out = new Uint8Array(b.length);
+  let n = 0;
+  const add = (part) => {
+    out.set(part, n);
+    n += part.length;
+  };
+  add(b.subarray(0, 2));
+  let i = 2;
+  while (i + 4 <= b.length && b[i] === 255 && b[i + 1] !== 218) {
+    if (b[i + 1] === 255) {
+      i++;
+      continue;
+    }
+    const end = i + 2 + (b[i + 2] << 8 | b[i + 3]);
+    if (b[i + 1] !== 225 && b[i + 1] !== 226) add(b.subarray(i, end));
+    i = end;
+  }
+  add(b.subarray(i));
+  return out.subarray(0, n);
+}
+async function byBrowser(data, w, h, channels) {
+  if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") return null;
+  let m = null;
+  try {
+    m = await createImageBitmap(new Blob([plainJpeg(data)], { type: "image/jpeg" }), { colorSpaceConversion: "none" });
+    const rows = Math.min(h, 256);
+    const on = new OffscreenCanvas(w, rows).getContext("2d", { alpha: false, willReadFrequently: true });
+    if (!on || m.width !== w || m.height !== h) return null;
+    const out = new Uint8Array(w * h * channels);
+    for (let y = 0; y < h; y += rows) {
+      const n = Math.min(rows, h - y);
+      on.drawImage(m, 0, -y);
+      const rgba = on.getImageData(0, 0, w, n).data;
+      for (let c = 0; c < channels; c++) for (let i = c, o = (c * h + y) * w, end = o + w * n; o < end; i += 4, o++) out[o] = rgba[i];
+    }
+    return out;
+  } catch {
+    return null;
+  } finally {
+    m?.close();
+  }
+}
+async function jpegPlane(f, h, quick) {
   const data = await bytes(f);
   let scans = 0;
   for (let i = data.indexOf(255); i >= 0; i = data.indexOf(255, i + 1)) if (data[i + 1] === 218) scans++;
   if (scans > READ_LIMITS.jpegScans) throw new ReadError(`${f.name} has ${scans} scans: the file is damaged`);
+  const stored = h.orientation >= 5 ? [h.height, h.width] : [h.width, h.height];
+  const fast = quick && await byBrowser(data, ...stored, h.channels);
+  if (fast) return turned({ width: stored[0], height: stored[1], data: fast }, h.orientation, h.channels);
   const m = await import("./vendor/jpeg-js.js");
   const decode = m.decode ?? m.default.decode;
   const mp = READ_LIMITS.jpegPixels / 1e6;
@@ -667,14 +716,13 @@ async function jpegPlane(f, h) {
   } catch (e) {
     throw new ReadError(`${f.name} could not be decoded: it is damaged or an unusual JPEG (${e.message})`);
   }
-  const stored = h.orientation >= 5 ? [h.height, h.width] : [h.width, h.height];
   if (p.width !== stored[0] || p.height !== stored[1]) throw new ReadError(`${f.name} is damaged: its parts give different sizes`);
   const n = p.width * p.height;
   const out = new Uint8Array(n * h.channels);
   for (let c = 0; c < h.channels; c++) for (let i = 0, o = c * n; i < n; i++, o++) out[o] = p.data[i * 3 + c];
   return turned({ width: p.width, height: p.height, data: out }, h.orientation, h.channels);
 }
-var opener = (format, head, headBytes, plane) => async (files) => {
+var opener = (format, head, headBytes, plane) => async (files, _, quick) => {
   const f = files[0];
   const h = head(await bytes(f, Math.min(headBytes, f.size)), f.name);
   checkSize(h.width, h.height, 1, h.channels, h.dtype);
@@ -695,7 +743,7 @@ var opener = (format, head, headBytes, plane) => async (files) => {
       ...turn ? { planes: [{ name: f.name, orientation: h.orientation }] } : {},
       ...h.hint ? { hint: h.hint } : {}
     },
-    plane: () => plane(f, h)
+    plane: () => plane(f, h, quick)
   };
 };
 var openPng = opener("PNG", pngHead, 1 << 16, pngPlane);

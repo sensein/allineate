@@ -29,13 +29,15 @@ export class RemoteFile implements Readable {
     private readonly get: typeof fetch = (...a) => fetch(...a),
     private readonly wait: readonly number[] = WAIT,
     private readonly stalled = STALLED,
+    /** `stop` ends the reading; `part` hears how much of a file has come that is read in one request (0 to 1) */
+    private readonly more: { stop?: AbortSignal; part?: (part: number) => void } = {},
   ) {
     if (!DANDI_BLOB.test(ref.url)) throw new ReadError(`${ref.name}: only files of the DANDI archive are read`);
     if (!Number.isSafeInteger(ref.size) || ref.size <= 0) throw new ReadError(`${ref.name}: the size of the file is not known`);
     ({ name: this.name, size: this.size, url: this.url } = ref);
   }
   /** the bytes of an answer when there are `length` of them, else what is wrong. It is not read further when more come */
-  private async bytes(r: Response, length: number): Promise<Uint8Array | string> {
+  private async bytes(r: Response, from: number, length: number): Promise<Uint8Array | string> {
     const b = new Uint8Array(length);
     let n = 0;
     const body = r.body?.getReader();
@@ -49,18 +51,19 @@ export class RemoteFile implements Readable {
       }
       b.set(value, n);
       n += value.length;
+      this.more.part?.((from + n) / this.size);
     }
     return n === length ? b : `${n} bytes instead of ${length}`;
   }
   private async request(from: number, to: number): Promise<Uint8Array> {
     for (let t = 0; ; t++) {
       let why: string;
-      const limit = timeLimit(undefined, this.stalled);
+      const limit = timeLimit(this.more.stop, this.stalled);
       this.limits.add(limit);
       try {
         const r = await this.get(this.url, { headers: { Range: `bytes=${from}-${to - 1}` }, signal: limit.signal });
         if (r.status === 206 || (r.status === 200 && from === 0 && to === this.size)) {
-          const b = await this.bytes(r, to - from);
+          const b = await this.bytes(r, from, to - from);
           if (typeof b !== 'string') return b;
           why = b;
         } else {
@@ -71,7 +74,7 @@ export class RemoteFile implements Readable {
           why = `HTTP ${r.status}`;
         }
       } catch (e) {
-        if (e instanceof ReadError) throw e;
+        if (e instanceof ReadError || this.more.stop?.aborted) throw e;
         why = (e as Error).message;
       } finally {
         limit.done();
@@ -126,4 +129,10 @@ export class RemoteFile implements Readable {
   arrayBuffer(): Promise<ArrayBuffer> {
     return this.range(0, this.size);
   }
+}
+
+/** A file of the archive, read whole: who opens it then asks the archive for nothing more. */
+export async function wholeFile(ref: RemoteRef, more: { stop?: AbortSignal; part?: (part: number) => void } = {}): Promise<File> {
+  const f = new RemoteFile(ref, undefined, undefined, undefined, more);
+  return new File([await f.arrayBuffer()], ref.name);
 }
