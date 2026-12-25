@@ -155,6 +155,18 @@ try {
 
   const other = await start(url.replace(/^.*index\.html/, BASE)); await on(other, 2); check('a link brings the MRI back', await loaded(other) && await names(other) === 'MRI | YO,NN,LEC'); await other.context().close();
 
+  // a tablet, with touch on from the start (above it is turned on later, and the bars of the views were made for a mouse): the bars are whole, held either way
+  for (const [width, height] of [[1194, 834], [834, 1194]]) {
+    const o = await (await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true })).newPage(); o.on('pageerror', (e) => errs.push(e.message)); await o.goto(`${BASE}?app=annotate&sub=MITU01&stain=NN&sample=99`); await ready(o);
+    const mri = o.locator('.vs-pop button', { hasText: /^MRI$/ });
+    await o.waitForSelector('#set-menu'); for (let i = 0; i < 30; i++) { await o.click('#set-menu'); if (await mri.count()) break; await o.keyboard.press('Escape'); await o.waitForTimeout(1000); }   // it is in the menu once the places are read
+    await mri.click(); await on(o, 2); await loaded(o); await o.waitForTimeout(1500);
+    const v = await ng(o).evaluate(() => { const box = (e) => e.getBoundingClientRect(), panels = [...window.viewer.display.panels].filter((q) => q.sliceView).map((q) => box(q.element)); return [...document.querySelectorAll('.hwv-head')].map((e) => { const h = box(e); return { head: [h.x, h.y, h.width, h.height].map(Math.round), buttons: [...e.querySelectorAll('button')].filter((q) => box(q).width).map((q) => { const r = box(q); return [r.top - h.top, h.bottom - r.bottom, r.left - h.left, h.right - r.right, r.height].map(Math.round); }), below: Math.min(...panels.filter((q) => Math.abs(q.left - h.left) < 3 && q.top >= h.top).map((q) => Math.round(q.top - h.bottom))) }; }); });
+    const chip = await o.locator('#hw-chip').boundingBox(), top = (await o.locator('#ng').boundingBox()).y;
+    check(`${width} x ${height}: with touch from the start, the bars of the two views are whole and their buttons fit a finger`, v.length === 2 && v.every((q) => q.buttons.length > 1 && q.head[1] >= 0 && q.below >= -1 && q.buttons.every(([a, b, c, d, high]) => Math.min(a, b, c, d) >= 0 && high >= 44)), JSON.stringify(v));
+    check('and the line about the tool stands under the first', !!chip && chip.y - top >= Math.min(...v.map((q) => q.head[1] + q.head[3])), JSON.stringify([chip, top])); await o.screenshot({ path: path.join(OUT, `slab_mri_touch_${width}x${height}.png`) }); await o.context().close();
+  }
+
   // what does not come is said, and holds up nothing else
   const with_ = async (glob, how) => { const c = await browser.newContext({ viewport: { width: 1440, height: 900 } }); await c.route(glob, how); const q = await c.newPage(); await q.goto(`${BASE}?app=explore&sub=MITU01&stain=NN&sample=99`); await ready(q); return q; };
   { const q = await with_('**/slab-places.json', () => {}); await q.click('#set-stains'); const t = Date.now(); await on(q, 4); check('the stains do not wait for the places of the MRI', Date.now() - t < 15000, `${Date.now() - t} ms`); await q.context().close(); }
