@@ -304,13 +304,18 @@ export class VolumeHost {
         port.onmessage = (q) => {
           if ((q.data as { kind?: unknown } | null)?.kind === 'hw-cancel') gone.abort();
         };
-        const r = await this.serve(
-          { which: m.which, id: m.ids, path: m.path, token },
-          isClaimRank(m.rank) ? m.rank : undefined,
-          gone.signal,
-        );
-        port.onmessage = null;
-        port.postMessage(r, [r.body]);
+        const send = (r: VolumeReply) => {
+          port.onmessage = null;
+          port.postMessage(r, [r.body]);
+        };
+        const rank = isClaimRank(m.rank) ? m.rank : undefined;
+        try {
+          send(await this.serve({ which: m.which, id: m.ids, path: m.path, token }, rank, gone.signal));
+        } catch (e) {
+          // sending it may need memory that the device does not have; without any answer the worker waits for minutes (#442)
+          this.options.short?.(e);
+          send(errorReply(503, 'the answer could not be sent'));
+        }
       } else if (m.kind === 'hw-volume-error' && onNotice && (token === null || this.isMine(token))) onNotice(m as VolumeErrorNotice);
     };
     container.addEventListener('message', handler);
