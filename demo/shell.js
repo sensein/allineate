@@ -1,6 +1,6 @@
 // Neuroglancer shell: sidebar (sample / model selection) + an embedded Neuroglancer (our build, /ng/) whose hook runs the
 // weight-programmed models on exactly the visible field of view with WebGPU and writes the results back as annotation layers.
-import { Zarr, Slab, lacking, resized, statedPlace } from './zarr.js';
+import { Zarr, Slab, Line, lacking, resized, statedPlace } from './zarr.js';
 import { UNPACK } from './unpack.js';
 import { ngState, ngStateVirtual } from './ng-state.js';
 import { banner } from './banner.js';
@@ -186,7 +186,7 @@ let opens = 0, leaveView = () => {}, viewLeft = null;                          /
 /** `none`: said in place of the name of a slab, when none is chosen: a link to other data */
 function clearView(waiting, none = '') {
   if (none) document.body.dataset.hwNone = none; else delete document.body.dataset.hwNone;
-  const wasImage = !!(current && current.image); opens++; current = null; guard.clear(); if (wasImage) fillModels(); leaveView(); viewLeft = new Promise((res) => { leaveView = res; });
+  const wasImage = !!(current && current.image); opens++; current = null; guard.clear(); lack.stop.abort(); if (wasImage) fillModels(); leaveView(); viewLeft = new Promise((res) => { leaveView = res; });
   const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; $('ng').replaceWith(f);   // a new, empty frame: the old viewer is gone now, not when a page has loaded
   if (runTask) { banner.finish(runTask, true, 'stopped: another slab was chosen'); runTask = null; }
   channels.reset(); evenKey = depthKey = placeKey = ''; evenView = null; $('evenstate').textContent = waiting && !none ? READING : ''; $('evenstate').dataset.state = 'wait'; nameNote = '';
@@ -501,31 +501,52 @@ function admitView(ng, what, src, ids, base) {
 // The strips of the slabs on screen that the archive does not hold completely (zarr.js, lacking). A strip that is in the
 // acquisition but not in the layer is looked up once.
 // A strip in the layer can hold no image at all; the slab keeps its place, black.
-const looked = new Set();
+const looked = new Set(), silent = new Set();                                  // silent: the archive gave no answer for these; they are asked for again (#395)
+let lack = { stop: new AbortController() };                                    // the look at the strips on screen: it stops with their slab
 /** zarr ids of the strips of a slab that are left out because the archive states them on top of others; `p`: its places (ng-hook.js) */
 const notShown = (s, p) => (s.joined && p.known ? p.over.filter((id) => !p.back.includes(id)) : p.over);
 const chunkOf = (id) => (assets.find((a) => a.zarr === id) || {}).chunk;
 const names = (n) => `strip${n.length > 1 ? 's' : ''} ${n.join(', ').replace(/, (\d+)$/, ' and $1')}`;
-async function updateLacking(h, on) {
-  const lines = [];
-  for (const s of on) {
-    const a = assets.find((q) => q.zarr === s.ids[0]); if (!a) continue;
-    const rows = assets.filter((q) => q.sub === a.sub && q.session === a.session && q.sample === a.sample && q.stain === a.stain);
-    await Promise.all(rows.filter((q) => !s.ids.includes(q.zarr) && !looked.has(q.zarr) && !lacking.has(q.zarr))
-      .map((q) => new Zarr(q.zarr).init().then(() => looked.add(q.zarr), () => {})));
-    await Promise.all(s.ids.filter((id) => !looked.has(id) && !lacking.has(id)).map(async (id) => {
-      let z = current && current.members.find((m) => m.base.endsWith(id));
-      try { if (!z) { z = new Zarr(id); await z.init(); } const has = await z.held(); if (has === 'none') lacking.set(id, 'image'); else if (has === 'part') lacking.set(id, 'part'); else if (has) looked.add(id); } catch (e) { /* not known: said nowhere */ }
-    }));
+/** looks up the strips of the slabs `on`; `show` gets the note when all are known, and before that what is known so far */
+function updateLacking(h, on, show) {
+  const key = JSON.stringify(on.map((s) => [s.ids, s.joined])); if (h === lack.h && key === lack.key) return;
+  lack.stop.abort(); const stop = new AbortController(), { signal } = stop, strips = new Map(); lack = { h, key, stop };
+  const slabs = on.map((s) => ({ s, a: assets.find((q) => q.zarr === s.ids[0]) })).filter(({ a }) => a)
+    .map(({ s, a }) => ({ s, a, rows: assets.filter((q) => q.sub === a.sub && q.session === a.session && q.sample === a.sample && q.stain === a.stain) }));
+  for (const { s, rows } of slabs) for (const q of rows) strips.set(q.zarr, strips.get(q.zarr) || s.ids.includes(q.zarr));   // true: in a layer
+  let said = '', timer = 0;
+  const write = async () => { clearTimeout(timer); timer = 0; const text = await lackingText(h, slabs); if (!signal.aborted) show(said = text); };
+  const soon = () => { timer ||= setTimeout(write, said ? 5000 : 1000); };       // several strips at once: a screen reader reads the whole note at each change
+  const look = async (id) => {
+    if (looked.has(id) || lacking.has(id)) return;
+    try {
+      let z = current && current.members.find((m) => m.base.endsWith(id)); if (!z) { z = new Zarr(id); await z.init(); }
+      const has = strips.get(id) ? await z.held(signal) : 'all'; silent.delete(id);
+      if (has === 'none') lacking.set(id, 'image'); else if (has === 'part') lacking.set(id, 'part'); else if (has) looked.add(id);
+    } catch (e) { if (signal.aborted) return; if (e.lacks) silent.delete(id); else silent.add(id); }
+    soon();
+  };
+  const line = new Line(Math.min(6, Math.max(1, ...slabs.map(({ s }) => s.ids.length))));   // so many at once: a browser has six connections to the archive
+  const ask = async (ids) => {
+    await Promise.all(ids.map((id) => line.go(0, () => look(id), signal).catch(() => {}))); if (signal.aborted) return;
+    await write(); const again = ids.filter((id) => silent.has(id)); if (again.length) setTimeout(() => { if (!signal.aborted) ask(again); }, EVEN_AGAIN);
+  };
+  soon(); ask([...strips.keys()]);
+}
+async function lackingText(h, slabs) {
+  const lines = [], places = await Promise.all(slabs.map(({ s }) => h.places(s.ids).catch(() => null)));
+  for (const [i, { s, a, rows }] of slabs.entries()) {
     for (const [what, text, which] of [['data', 'The archive does not hold all of', ' in the version this app uses'], ['place', 'The archive gives no voxel size and position for', '']]) {
       const n = rows.filter((q) => lacking.get(q.zarr) === what).map((q) => q.chunk).sort((x, y) => x - y);
       if (n.length) lines.push(`${text} ${names(n)} of this slab (${a.stain})${which}: left out, and the place stays black where no other strip covers it.`);
     }
     for (const q of rows.filter((x) => s.ids.includes(x.zarr) && resized.has(x.zarr))) { const { said, used } = resized.get(q.zarr); lines.push(`The file of strip ${q.chunk} of this slab (${a.stain}) states a voxel size of ${sizeText(said)}. All other strips state ${sizeText(used)}, so the page uses that for it too.`); }
-    const p = await h.places(s.ids).catch(() => null), off = p ? notShown(s, p) : [];
+    const p = places[i], off = p ? notShown(s, p) : [];
     const shown = (what) => rows.filter((q) => s.ids.includes(q.zarr) && !off.includes(q.zarr) && lacking.get(q.zarr) === what).map((q) => q.chunk).sort((x, y) => x - y), none = shown('image'), part = shown('part');
     if (none.length) lines.push(`The archive has no image data for ${names(none)} of this slab (${a.stain}): the place stays black where no other strip covers it.`);
     if (part.length) lines.push(`${names(part).replace(/^s/, 'S')} of this slab (${a.stain}) ${part.length > 1 ? 'are' : 'is'} incomplete in the archive: parts are missing, also at some zoom levels. Black areas there are missing data, not empty tissue.`);
+    const unknown = rows.filter((q) => silent.has(q.zarr) && !off.includes(q.zarr)).map((q) => q.chunk).sort((x, y) => x - y);
+    if (unknown.length) lines.push(`The archive did not answer for ${names(unknown)} of this slab (${a.stain}), so it is not known whether parts of ${unknown.length > 1 ? 'them' : 'it'} are missing.`);
   }
   return lines.join(' ');
 }
@@ -647,7 +668,7 @@ async function updateEven(h) {
   evenKey = key; evenView = h;
   if (on.length && evenAsked) { evenAsked = false; swapEven(h); evenKey = ''; return; }   // the next poll reads the new layers
   if (fresh && on.length) $('even').checked = on.some((s) => s.even);            // the switch says what the layers show
-  updateLacking(h, on).then((t) => { if (key === evenKey && h === evenView) { const say = [nameNote, t].filter(Boolean).join(' '); $('missnote').textContent = say; $('missnote').hidden = !say; } });
+  updateLacking(h, on, (t) => { const n = $('missnote'), say = [nameNote, t].filter(Boolean).join(' '); if (n.textContent !== say) n.textContent = say; n.hidden = !say; });
   if (!on.length) return evenSay(current && current.image ? 'For the built-in slabs only: this image is shown as stored.' : 'For whole slabs only: a single strip is shown as stored.', []);
   if (!evenAgain && on.some((s) => s.even)) { $('evennote').textContent = 'The correction is being read.'; $('evenstate').textContent = READING; $('evenstate').dataset.state = 'wait'; }
   evenAgain = false;
