@@ -1058,6 +1058,7 @@ $('regions-plane').onchange = () => renderRegions(true);
 new ResizeObserver(() => { const li = $('regions-list').querySelector('li[aria-current]'); if (li) li.scrollIntoView({ block: 'nearest' }); }).observe($('regions-list'));
 const listNow = () => { if ($('regionspanel').dataset.live === '1') renderRegions(); };
 setInterval(listNow, 500);
+new MutationObserver(listNow).observe($('regionspanel'), { attributeFilter: ['data-live'] });   // drawn as Annotate opens: on a page that is busy the timer can come many seconds later (#268)
 // buttons for a shape that is placed point by point with a finger or a pen: there is no Enter, Backspace or Esc
 function draftBar(t) { const i = t.info(); $('draft').hidden = !(i.placing && i.byHand); $('draft').classList.toggle('up', i.low); $('draft-finish').disabled = !i.ready; }
 for (const [id, key] of [['draft-finish', 'Enter'], ['draft-back', 'Backspace'], ['draft-cancel', 'Escape']]) $(id).onclick = () => { const t = traceApi(); if (t) { t.draftPress(key); draftBar(t); } };
