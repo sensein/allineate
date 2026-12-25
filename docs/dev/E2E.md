@@ -107,26 +107,27 @@ runs where headless Chromium cannot reach the Hub.
 
 Issue #182. CI runs the tests in eight parallel jobs, `End-to-end shard <k>/8` (job `e2e_shards`, a matrix). Each shard
 downloads the build job's site artifact, installs Playwright (about 20 s) and runs the test steps whose
-`if: matrix.shard == <k>` names it. The times are medians of the test steps in eight passing runs of 23 December 2026,
-open_zarr from its first one (setup adds about half a minute; a slow runner takes up to a third longer):
+`if: matrix.shard == <k>` names it. The times add up the median of each test in 21 passing runs of 25 December 2026; the
+runtime test's is an estimate from its smaller runs (issue #386). Setup adds about half a minute, and a slow runner takes up
+to a third longer:
 
 | Shard | Tests | Test time |
 | ----- | ----- | --------- |
-| 1 | smoke (first), preview_path, unsaved, state_guard, link_restore, one_panel, vendor, about, color, align3d, scene | ~15 min |
-| 2 | trace_plane, channels, trace, open_data, explore_datasets, onnx_csp, touch, strips | ~15 min |
+| 1 | smoke (first), preview_path, unsaved, link_restore, one_panel, vendor, about, color, align3d, scene | ~16 min |
+| 2 | trace_plane, channels, trace, open_data, explore_datasets, onnx_csp, touch, strips | ~17 min |
 | 3 | annotate, ui_modes, first_paint, review_panel, viewer_core, sw_routing, py_pane, hier_seg, label_sources, view_sets, project_settings, sandbox | ~16 min |
-| 4 | py_demos, csp, jpegxl, fresh_link, align_points, compare_images, regions_list, shape_edit, link_contents, front, slab_mri | ~17 min |
-| 5 | runtime (the segmentation runtime test, alone) | ~14 min |
-| 6 | project (the project file round trip: model runs regenerated in three fresh profiles), shapes_files, fill_wait | ~15 min |
-| 7 | shapes, even, latest_choice, file_volume, missing, folder, ep_badge, view_beside, draw_plane, close_fill, open_together, preview_runtimes | ~16 min |
-| 8 | open_zarr, explore, structures, zoom_out, annotate_layout | ~15 min |
+| 4 | py_demos, csp, jpegxl, fresh_link, align_points, compare_images, regions_list, shape_edit, link_contents, front | ~15 min |
+| 5 | runtime (the segmentation runtime test), slab_mri, state_guard | ~15 min |
+| 6 | structures, fill_wait | ~14 min |
+| 7 | shapes, even, latest_choice, file_volume, missing, folder, ep_badge, view_beside, draw_plane, close_fill, open_together, preview_runtimes | ~18 min |
+| 8 | open_zarr, explore, zoom_out, annotate_layout, shapes_files, project (the project file round trip: model runs regenerated in three fresh profiles) | ~18 min |
 
-The longest shard, runtime, sets the length of a run: about 17 minutes after the build.
+The longest shards, 7 and 8, set the length of a run: about 18 minutes after the build.
 `fail-fast` is off, so every shard reports and one run shows every failing test. Screenshots are uploaded per shard
 (`e2e-screenshots-<k>`). The job `e2e`, `End-to-end (Playwright, software WebGPU)`, sums the shards up under the old
 check name. It fails if any shard failed, was cancelled or did not run. `tests/test_ci_workflows.py` checks that every
-CI test is in exactly one shard, that every shard has tests, and that the runtime test has a shard of its own. When a
-shard grows past the others, move a test: the step times are in each run's job log.
+CI test is in exactly one shard and that every shard has tests. When a shard grows past the others, move a test: the step
+times are in each run's job log.
 
 On `main`, the shards (and the Python and JavaScript jobs) are skipped when the merged tree already passed in full on its
 pull request run (docs/dev/DEPLOY.md, "Skipping a tree that already passed"). That is why to rebase right before merging.
@@ -144,7 +145,7 @@ If a check fails, the job fails and opens an issue titled "Nightly live-site che
 The text comes from `scripts/live_check_issue.py`: the run link and the names of the failing tests and checks, reduced to
 plain words. It never quotes logs or page output, so text the page can influence cannot add Markdown, links or @-mentions
 (security review #26, L4 / F10; `tests/test_live_check_issue.py`). The logs and screenshots are in the run's `live-check`
-artifact. The project-file round trip named in issue #5 is checked in CI (shard 6, `project_test.mjs`), not by the live check.
+artifact. The project-file round trip named in issue #5 is checked in CI (shard 8, `project_test.mjs`), not by the live check.
 
 ## Real-GPU recipe (ORCD)
 

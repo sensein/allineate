@@ -576,8 +576,6 @@ def test_every_ci_e2e_test_runs_in_exactly_one_shard():
     every = {p.name[: -len("_test.mjs")] for p in (ROOT / "demo/test").glob("*_test.mjs")}
     assert sorted(in_shards) == sorted(every - slurm - js_only), set(in_shards) ^ (every - slurm - js_only)
     assert per_shard[shards[0]][0] == "smoke", "smoke runs first in shard 1"
-    longest = [k for k, v in per_shard.items() if "runtime" in v]
-    assert per_shard[longest[0]] == ["runtime"], "the segmentation runtime test (~14 min) has a shard of its own"
 
 
 def test_each_shard_gets_the_site_and_uploads_its_own_screenshots():
