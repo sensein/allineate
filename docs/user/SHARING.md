@@ -118,6 +118,22 @@ and #129.
   who opens it (issue #67).
 - A link cannot leave out traced outlines; remove that layer first if it should not travel.
 
+## A Neuroglancer link opened by itself
+
+The viewer in the page is Neuroglancer. It also opens by itself, at `https://sensein.github.io/allineate/ng/index.html`, with a
+Neuroglancer state after `#!`. The page checks such a link before anything in it loads. It cannot ask you about single layers
+there: layers with data from another site are left out, and a custom shader is replaced by the default one. The box at the
+bottom left says what was left out. **Copy link** makes links to the full page, which can ask.
+
+| After `#!` | What happens |
+|---|---|
+| a state as JSON (`{"layers":[...],...}`) | it opens |
+| a state in Neuroglancer's URL-safe form (`{'layers':[...]_...}`, with `'` for `"` and `_` for the comma) | it opens |
+| the address of a stored state (`https://...`) | it is not fetched. The box says "the link names a state stored at ...: not loaded". Open the state in Neuroglancer yourself, and copy the link that holds all of it |
+| anything else, for example a state written as Python (`True`, `(1, 2)`) | it is not loaded. The box says "the link was not loaded: the state is neither JSON nor Neuroglancer's URL-safe form of it" |
+
+The view appears a moment after the page, once it is checked. If the page cannot check a link, it loads nothing and says so.
+
 ## Links to a dandiset or one of its images
 
 For a dataset's own page. These links name only a public dandiset and an image in it:
