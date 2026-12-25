@@ -7,6 +7,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { failedRequests } from './failed_requests.mjs';
 import { ctl, linkWith, press } from './controls.mjs';   // the page is the modes UI (#176): controls set as it sets them
 const LIVE = process.env.LIVE, ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8421);
 let srv = null, base = LIVE;
@@ -26,7 +27,7 @@ const csp = watchCsp(browser);                                            // the
 const page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
 const problems = [];
 page.on('pageerror', (e) => problems.push('pageerror: ' + e.message.slice(0, 200)));
-page.on('response', (r) => { if (r.status() >= 400 && !/favicon|\.map$/.test(r.url())) problems.push(`http ${r.status()}: ${r.url().slice(0, 120)}`); });
+failedRequests(page, problems);
 const checks = [];
 const check = (name, ok, detail = '', s = null) => {   // s: seconds the check took, when timed
   checks.push({ name, ok: !!ok, ...(s === null ? {} : { s: +s.toFixed(1) }) });
