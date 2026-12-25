@@ -138,8 +138,8 @@ const NAMED: Record<number, [MarkKind, string, string]> = {
   0x3164: ['invisible', 'HF', 'HANGUL FILLER'],
   0xfeff: ['invisible', 'BOM', 'ZERO WIDTH NO-BREAK SPACE (byte order mark)'],
   0xffa0: ['invisible', 'HWHF', 'HALFWIDTH HANGUL FILLER'],
-  0x2028: ['linebreak', 'LS', 'LINE SEPARATOR (may look like a line break; Python does not read it as one)'],
-  0x2029: ['linebreak', 'PS', 'PARAGRAPH SEPARATOR (may look like a line break; Python does not read it as one)'],
+  0x2028: ['linebreak', 'LS', 'LINE SEPARATOR (may look like a line break, and is not read as one)'],
+  0x2029: ['linebreak', 'PS', 'PARAGRAPH SEPARATOR (may look like a line break, and is not read as one)'],
   0x0085: ['linebreak', 'NEL', 'NEXT LINE (a control character that may look like a line break)'],
   0x00a0: ['space', 'NBSP', 'NO-BREAK SPACE'],
   0x1680: ['space', 'OGSP', 'OGHAM SPACE MARK'],
@@ -248,7 +248,7 @@ export function scanCode(code: string): CodeScan {
         cp: 13,
         kind: 'linebreak',
         short: 'CR',
-        name: 'CARRIAGE RETURN (U+000D): Python reads it as a line break',
+        name: 'CARRIAGE RETURN (U+000D): read as a line break',
       });
     if ([...text].length > LONG_LINE) longLines.push(line);
     if (gap.test(text)) gapLines.push(line);
@@ -268,16 +268,28 @@ export function scanCode(code: string): CodeScan {
 /** A line cut into the pieces the panel renders: plain text, and marked characters (never the raw character). */
 export type LinePiece = { text: string } | { mark: CodeMark };
 
-/** Pieces of one line (`marks` of that line, in order). Marked characters are replaced by their marker; others stay text. */
-export function linePieces(text: string, marks: readonly CodeMark[]): LinePiece[] {
+/** Stands for a marked character that gets no marker of its own (linePieces, `max`): visible, and never the character itself. */
+export const MARK_STAND_IN = '\u25af'; // WHITE VERTICAL RECTANGLE
+
+/**
+ * Pieces of one line (`marks` of that line, in order). Marked characters are replaced by their marker; others stay text. After
+ * `max` markers the rest of the line is one piece of text, in which each marked character is MARK_STAND_IN (a non-ASCII letter or
+ * symbol, which can be seen, stays itself): a text made of marked characters would otherwise take seconds to draw.
+ */
+export function linePieces(text: string, marks: readonly CodeMark[], max = Infinity): LinePiece[] {
   const out: LinePiece[] = [];
+  const rest: string[] = [];
   let at = 0;
-  for (const m of marks) {
-    if (m.col > at) out.push({ text: text.slice(at, m.col) });
-    out.push({ mark: m });
+  marks.forEach((m, i) => {
+    const before = m.col > at ? text.slice(at, m.col) : '';
+    if (i < max) {
+      if (before) out.push({ text: before });
+      out.push({ mark: m });
+    } else rest.push(before, m.kind === 'nonascii' ? m.short : MARK_STAND_IN);
     at = m.col + (m.cp === 13 && m.col >= text.length ? 0 : String.fromCodePoint(m.cp).length);
-  }
-  if (at < text.length) out.push({ text: text.slice(at) });
+  });
+  if (at < text.length) rest.push(text.slice(at));
+  if (rest.length) out.push({ text: rest.join('') });
   return out;
 }
 
@@ -286,13 +298,11 @@ export function scanWarnings(s: CodeScan): string[] {
   const n = (k: number, one: string, many = one + 's') => `${k} ${k === 1 ? one : many}`;
   const w: string[] = [];
   if (s.counts.bidi)
-    w.push(
-      `${n(s.counts.bidi, 'bidirectional control character')}: text can display in another order than Python reads it (marked in red)`,
-    );
+    w.push(`${n(s.counts.bidi, 'bidirectional control character')}: text can display in another order than it is read (marked in red)`);
   if (s.counts.invisible) w.push(`${n(s.counts.invisible, 'invisible or format character')} (marked in red)`);
   if (s.counts.control) w.push(`${n(s.counts.control, 'control character')} (marked in red)`);
   if (s.counts.linebreak)
-    w.push(`${n(s.counts.linebreak, 'unusual line break')}: lines may look split or joined differently than Python reads them (marked)`);
+    w.push(`${n(s.counts.linebreak, 'unusual line break')}: lines may look split or joined differently than they are read (marked)`);
   if (s.counts.space) w.push(`${n(s.counts.space, 'unusual space character')} (marked)`);
   if (s.longLines.length)
     w.push(`${n(s.longLines.length, 'line')} longer than ${LONG_LINE} characters (wrapped here, flagged in the margin)`);

@@ -1,11 +1,12 @@
 // UI modes (issue #19): mode state, the mode in links, switching plans, the Annotate keys, Review.
 import { describe, expect, it } from 'vitest';
+import { readableView } from '../../core/src/shared-view.js';
 import { setLayersVisible, setLayout, setUiVisibility, type NgLayoutViewerLike } from '../../core/src/layout.js';
 import {
   MODES,
   blindHides,
   classForKey,
-  COMPARE_GONE,
+  decodeAnnotate,
   decodeModes,
   encodeModes,
   isResultLayer,
@@ -50,7 +51,11 @@ describe('the mode in links', () => {
     const d = decodeModes({ app: 'paint' }, '');
     expect(d.session.mode).toBe('explore');
     expect(d.notice).toMatch(/unknown mode/);
-    expect(decodeModes({ app: 'compare' }, '')).toMatchObject({ session: { mode: 'explore' }, notice: COMPARE_GONE });
+    // a mode that is gone, in an old link: like any other name that the page does not know
+    expect(decodeModes({ app: 'compare' }, '')).toMatchObject({
+      session: { mode: 'explore' },
+      notice: expect.stringMatching(/unknown mode/),
+    });
   });
   it('round-trips every mode and its per-mode state', () => {
     for (const m of MODES) {
@@ -61,6 +66,21 @@ describe('the mode in links', () => {
       expect(back.mode).toBe(m);
       expect(back.annotate).toEqual(s.annotate);
       expect(back.review).toEqual(s.review);
+    }
+  });
+  it('is among the choices that a link is read for: nothing that the page writes is left out', () => {
+    for (const m of MODES) {
+      const s = newSession(m);
+      s.review = { seed: 1234, i: 6 };
+      s.explore = { group: ['subject'], order: 'date', filter: { region: 'cortex' } };
+      const ui = JSON.parse(JSON.stringify(encodeModes(s))) as Record<string, unknown>;
+      expect(Object.keys(ui).sort()).toEqual(['annotate', 'app', 'explore', 'review']);
+      expect(readableView({ ui })).toEqual({ view: { ui }, problems: [] });
+      for (const key of Object.keys(ui)) {
+        const read = readableView({ ui: { ...ui, [key]: [{ toString: 1, valueOf: 1 }] } });
+        expect(read.problems).toHaveLength(1);
+        expect(decodeModes(read.view!.ui, '').session.mode).toBe(key === 'app' ? 'explore' : m); // and what is left opens
+      }
     }
   });
   it('drops malformed per-mode state instead of trusting it', () => {
@@ -74,6 +94,17 @@ describe('the mode in links', () => {
     );
     expect(d.session.annotate).toEqual(newSession().annotate);
     expect(d.session.review).toBeNull();
+  });
+  it("restores Annotate's choices from a project file over the current ones, field by field (#253)", () => {
+    const now = { task: 'layers', cls: 9, stroke: 'subtract' as const, blind: true };
+    expect(decodeAnnotate({ task: 'tissue', cls: 4, stroke: 'add', blind: false, tool: 'polygon' }, now)).toEqual({
+      task: 'tissue',
+      cls: 4,
+      stroke: 'add',
+      blind: false,
+    });
+    expect(decodeAnnotate({ cls: 999, stroke: 'paint' }, now)).toEqual(now); // a broken field keeps the current value
+    expect(decodeAnnotate(undefined)).toEqual(newSession().annotate);
   });
   it('keeps the link small', () => {
     expect(JSON.stringify(encodeModes(newSession('annotate'))).length).toBeLessThan(1024);

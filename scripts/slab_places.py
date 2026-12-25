@@ -77,9 +77,20 @@ def place(entry, strip_number):
     if n * 2 <= len(ms):
         return None, []
     m = json.loads(best)
-    # a strip whose file states 1 um has a matrix of another scale; the page gives it the size of the others (demo/zarr.js), and it is in place
-    same_scale = [abs(q[0][0] / m[0][0] - 1) < 0.2 for q in ms]
-    return m, sorted(strip_number[z] for z, t, ok in zip(entry["strips"], text, same_scale, strict=True) if t != best and ok)
+    out = {strip_number[z] for z, t in zip(entry["strips"], text, strict=True) if t != best}
+    # A strip whose file states 1 um has a matrix of another scale. The page gives it the voxel size of the others (demo/zarr.js), so what
+    # counts is where its middle comes out then.
+    size = None
+    for z, q in zip(entry["strips"], ms, strict=True):
+        if abs(q[0][0] / m[0][0] - 1) < 0.2:
+            continue
+        at, own, shape = stated(z)
+        size = size or next(s for s in (stated(y)[1] for y in entry["strips"]) if s != own)
+        middle = np.array(shape) // 2 + 0.5
+        fit, page = ((np.array(w)[:, :3] @ (np.array(at) + middle * v)[::-1] + np.array(w)[:, 3]) for w, v in ((q, own), (m, size)))
+        if np.linalg.norm(fit - page) <= MOVED_UM:
+            out.remove(strip_number[z])
+    return m, sorted(out)
 
 
 def stated(zarr):

@@ -70,30 +70,28 @@ await page.click('#hw-modeswitch button[data-mode="annotate"]');
 await page.waitForTimeout(800);
 let v = await view(frame);
 check('Annotate: one x-y panel, layer panel hidden, frame not reloaded', (await mode()) === 'annotate' && v.layout === 'xy' && v.ui.showLayerPanel === false && v.marker === 42, JSON.stringify(v.layout));
-check('Annotate: palette, results, plane navigator shown; model menu and Python hidden',
-  await visible('#hw-palette .hw-cls') && !(await visible('#hw-add')) && await visible('#hw-results') && await visible('#hw-planenav') && await visible('#trace-undo')
+check('Annotate: label, plane navigator, scale and zoom shown; model menu and Python hidden',
+  await visible('#hw-label') && !(await visible('#hw-add')) && await visible('#hw-scale') && await visible('#hw-fit') && await visible('#hw-more') && await visible('#hw-planenav') && await visible('#trace-undo')
   && !(await visible('#model')) && !(await visible('#pycode')));
-check('Annotate: only tools that work are shown, each with its key in its tip', await page.$$eval('#hw-rail button[data-tool]', (b) => b.length === 4 && b.every((x) => !x.disabled && /\([VDPL]\)/.test(x.title))));
+check('Annotate: only tools that work are shown, each with its key in its tip', await page.$$eval('#hw-rail button[data-tool]', (b) => b.length === 3 && b.every((x) => !x.disabled && /\([VDP]\)/.test(x.title))));
 check('Annotate: Select is on, no drawing tool', await until(page, () => { const o = window.__shell.hook().trace.options(); return o.on === true && o.tool === 'edit'; }, null, 5000) && !(await visible('#trace-del-shape')));
-check('Annotate: the label picker (#148) and the regions list (#149) are in its panel, About in the top bar',
-  await visible('#trace-label-q') && await visible('#trace-label-current') && await visible('#regionspanel #regions-list') && await visible('#bn-about')
+await page.click('#hw-label'); check('Annotate: the label picker (#148) is under the label, the regions list (#149) in the panel, About under More',
+  await visible('#hw-palette .hw-cls') && await visible('#trace-label-q') && await visible('#trace-label-current') && await visible('#regionspanel #regions-list') && !(await visible('#bn-about'))
   && await page.evaluate(() => !!document.querySelector('.hw-panel[data-for="annotate"] #regionspanel') && !document.querySelector('aside #regionspanel')));
 await page.click('#hw-rail button[data-tool="polygon"]');
 const polyOk = await until(page, () => window.__shell.hook().trace.options().tool === 'polygon' && window.__shell.hook().trace.options().on === true, null, 5000);
-await page.click('#hw-rail button[data-tool="line"]');
-const lineOk = await until(page, () => window.__shell.hook().trace.options().tool === 'line', null, 5000);
 await page.click('#hw-rail button[data-tool="edit"]');
 const editOk = await until(page, () => window.__shell.hook().trace.options().tool === 'edit', null, 5000);
 await page.click('#hw-rail button[data-tool="freehand"]');
-const freeOk = await until(page, () => { const o = window.__shell.hook().trace.options(); return o.on === true && o.tool === 'freehand'; }, null, 5000) && await visible('#hw-add');
-check('Annotate: the rail picks the shape tools (polygon, line, select, freehand)', polyOk && lineOk && editOk && freeOk, JSON.stringify({ polyOk, lineOk, editOk, freeOk }));
+const freeOk = await until(page, () => { const o = window.__shell.hook().trace.options(); return o.on === true && o.tool === 'freehand'; }, null, 5000) && await visible('#hw-fill') && !(await visible('#hw-add'));
+check('Annotate: the rail picks the shape tools (polygon, select, freehand)', polyOk && editOk && freeOk, JSON.stringify({ polyOk, editOk, freeOk }));
 await page.evaluate(() => { const s = document.getElementById('trace-tool'); s.value = 'edit'; s.dispatchEvent(new Event('change')); });   // as a restored link would
 const syncOk = await until(page, () => document.querySelector('#hw-rail button[data-tool="edit"]').getAttribute('aria-pressed') === 'true', null, 5000)
   && await page.evaluate(() => document.getElementById('regionspanel').dataset.live === '1');
 check('Annotate: the rail follows the tool when it is set elsewhere; the regions list is open', syncOk);
 await page.click('#hw-rail button[data-tool="freehand"]');
 await until(page, () => window.__shell.hook().trace.options().tool === 'freehand', null, 5000);
-await page.click('#bn-about');
+await page.click('#hw-more'); await page.click('#bn-about');
 check('About opens from Annotate', await until(page, () => document.getElementById('about').open, null, 5000));
 await page.click('#about-close');
 await page.mouse.move(700, 450); await page.keyboard.press('2');
@@ -102,13 +100,13 @@ check('Annotate: number key 2 picks the second class (white matter) in the shell
 await page.keyboard.press('1');
 await until(page, () => window.__shell.hook().trace.options().cls === 5, null, 5000);
 await page.keyboard.press('s');
-check('Annotate: S switches to subtract, A back to add', await until(page, () => window.__shell.hook().trace.options().mode === 'subtract', null, 5000)
+check('Annotate: S turns the fill on and cuts out, A adds again', await until(page, () => (({ mode, fill }) => mode === 'subtract' && fill)(window.__shell.hook().trace.options()), null, 5000)
   && (await page.keyboard.press('a'), await until(page, () => window.__shell.hook().trace.options().mode === 'add', null, 5000)));
 const z0 = await page.evaluate(() => document.getElementById('hw-plane-z').textContent);
-await page.click('#hw-planenav button[title="Next plane"]');
+await page.click('#hw-planenav button[title^="Next plane"]');
 const z1ok = await until(page, (z) => document.getElementById('hw-plane-z').textContent !== z, z0, 5000);
 check('Annotate: the plane navigator moves one plane', z1ok, `${z0} -> ${await page.evaluate(() => document.getElementById('hw-plane-z').textContent)}`);
-await page.click('#hw-planenav button[title="Previous plane"]');
+await page.click('#hw-planenav button[title^="Previous plane"]');
 const fb = await page.$('#ng').then((e) => e.boundingBox());
 const cx = fb.x + fb.width * 0.45, cy = fb.y + fb.height * 0.5, sq = [[cx - 50, cy - 50], [cx + 50, cy - 50], [cx + 50, cy + 50], [cx - 50, cy + 50], [cx - 50, cy - 48]];
 await page.mouse.move(sq[0][0], sq[0][1]); await page.mouse.down();
@@ -162,6 +160,21 @@ await page.click('#hw-fix'); await page.waitForTimeout(600);
 check('Review: "Fix in Annotate" opens Annotate at the item, "Back to Review" returns to it', (await mode()) === 'annotate' && await visible('#hw-back-review')
   && (await page.click('#hw-back-review'), await page.waitForTimeout(600), (await mode()) === 'review' && (await page.evaluate(() => window.__modes.review.i)) === 2));
 await frame.evaluate(([p, s]) => { window.viewer.position.restoreState(p); window.viewer.crossSectionScale.restoreState(s); }, [vBase.position, vBase.scale]);
+
+// a text box keeps the keyboard while the mouse moves over the image (#363): what is typed then is text, no answer and no key for a shape
+const overImage = async () => { const b = await page.$('#ng').then((e) => e.boundingBox()); await page.mouse.move(5, 5); await page.mouse.move(b.x + b.width / 2, b.y + b.height * 0.7, { steps: 8 }); await page.waitForTimeout(300); };
+const inImage = () => page.evaluate(() => document.activeElement?.id === 'ng');
+const typeOver = async (sel) => { await page.click(sel); await page.keyboard.type('a rk'); await overImage(); await page.keyboard.press('Backspace'); await page.waitForTimeout(300); await page.keyboard.type(' du'); await page.waitForTimeout(300); return page.inputValue(sel); };
+const answers = () => page.evaluate(() => { const r = window.__modes.review; return JSON.stringify([r.i, r.items.map((it) => r.records[it.id]?.decision)]); }), wasAnswers = await answers(), note = await typeOver('#hw-note');
+check('Review: a note keeps the keyboard while the mouse moves over the image, and its letters are no answers', note === 'a r du' && (await answers()) === wasAnswers, JSON.stringify([note, wasAnswers, await answers()]));
+await page.evaluate(() => document.activeElement.blur()); await page.mouse.move(700, 500, { steps: 4 }); await page.waitForTimeout(300);
+check('once nobody types, the mouse on the image gives it the keyboard', await inImage());
+await page.click('#hw-modeswitch button[data-mode="annotate"]'); await page.waitForTimeout(800); await page.click('#hw-rail button[data-tool="edit"]'); await overImage(); check('and so it does after a click on a button', await inImage());
+// with the bars of #338 the labels open under their button, also while a shape is selected, which Backspace would delete
+if (await page.$('#hw-label')) { await page.evaluate(() => { const t = window.__shell.hook().trace; t.select(t.shapes()[0].id); }); await page.click('#hw-label'); }
+const shapesNow = () => page.evaluate(() => { const t = window.__shell.hook().trace; return JSON.stringify([t.options().tool, t.shapes()]); }), wasShapes = await shapesNow();
+const labelText = await typeOver('#trace-label-q'); check('Annotate: the search for a label keeps the keyboard too, and Backspace changes no shape', labelText === 'a r du' && (await shapesNow()) === wasShapes, JSON.stringify([labelText, JSON.parse(await shapesNow()).map((x) => (Array.isArray(x) ? x.length : x))]));
+await page.fill('#trace-label-q', ''); { const b = await page.$('#ng').then((e) => e.boundingBox()); await page.mouse.click(b.x + 40, b.y + b.height * 0.8); } await page.waitForTimeout(300); check('a press on the image takes the keyboard from the text box', await inImage());
 
 // Workbench
 await page.click('#hw-modeswitch button[data-mode="workbench"]'); await page.waitForTimeout(800);

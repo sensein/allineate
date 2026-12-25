@@ -76,7 +76,7 @@ const single = [...stainsAt].find(([k, v]) => v.size === 1 && v.has('YO') && ![.
 
 const lacks = [...stainsAt].find(([k, v]) => v.size === 2 && v.has('YO') && v.has('NN') && ![...stainsAt.keys()].some((q) => q !== k && q.split('|')[0] === k.split('|')[0]))?.[0].split('|')[0];
 try {
-  const page = await start(`${BASE}?app=explore&sub=MITU01&stain=NN&sample=99`), f = () => page.frameLocator('#ng');
+  const page = await start(`${BASE}?app=explore&sub=MITU01&stain=NN&sample=99&even=0`), f = () => page.frameLocator('#ng');
   await page.waitForSelector('#set-stains', { timeout: 30000 }); await page.waitForFunction(() => [...window.__shell.hook().core.viewer.display.panels].filter((p) => p.sliceView).every((p) => p.sliceView.isReady()), null, { timeout: 90000 }).catch(() => {});
   const all = await page.evaluate(() => ({ n: window.__shell.hook().core.viewer.layerManager.managedLayers.length, on: window.__shell.hook().sets.on, bar: !document.getElementById('setbar').hidden, own: window.__shell.hook().core.layers() }));
   check('a slab opens with its own image alone, and the row of views', all.n === 1 && !all.on && all.bar, JSON.stringify([all.n, all.on]));
@@ -134,7 +134,7 @@ try {
   { const hash = url.slice(url.indexOf('#')), j = JSON.parse(decodeURIComponent(hash.slice(3))); check('the link has views that look elsewhere', j.ui.views.views.some((q) => q.own)); j.ui.app = 'annotate';
     const o = await start(BASE + '#s=' + encodeURIComponent(JSON.stringify(j))); await on(o, 4); let w = await views(o); const one = (l) => new Set(l.map((x) => JSON.stringify([x.place, +x.zoom.toPrecision(6)]))).size === 1;
     check('in Annotate they move together, also from such a link', one(w) && (await info(o)).linked, JSON.stringify(w.map((x) => [x.place, x.zoom])));
-    check('no other plane can be picked there', await o.isDisabled('#hw-plane')); await o.click('#set-layout'); check('and no menu lets them go', !/move together/.test(await o.locator('.vs-pop').textContent())); await o.keyboard.press('Escape');
+    check('no other plane can be picked there', await o.isDisabled('#hw-plane')); await o.click('#set-menu'); check('and no menu lets them go', !/move together/.test(await o.locator('.vs-pop').textContent())); await o.keyboard.press('Escape');
     await o.evaluate(() => { const e = document.getElementById('hw-plane-slider'); e.value = String(+e.value + 25); e.dispatchEvent(new Event('input')); window.__hwT = +e.value; const c = window.__shell.hook().core; c.viewer.navigationState.zoomFactor.value /= 6; const t = document.getElementById('trace-on'); if (t && !t.checked) t.click(); }); await o.waitForTimeout(1500);
     w = await views(o); const bar = +(await o.textContent('#hw-plane-z')).match(/z (\d+)/)[1]; check('the plane bar moves all of them', one(w) && w.every((x) => Math.floor(x.place[2]) === bar) && bar === await o.evaluate(() => window.__hwT), `${bar} ${JSON.stringify(w.map((x) => x.place))}`);
     const b = await o.frameLocator('#ng').locator('.hwv').nth(1).boundingBox(), c = [b.x + b.width / 2, b.y + b.height / 2], shapes = () => o.evaluate(() => { const l = window.__shell.hook().core.layers().find((q) => q.name === 'trace outlines'); return (l && l.annotations) || []; });
@@ -172,6 +172,12 @@ try {
   await mode(page, 'review'); await page.waitForFunction(() => !window.__shell.hook().sets.on, null, { timeout: 20000 }); await page.waitForTimeout(800);
   check('Review has one view', await page.evaluate(() => !window.__shell.hook().core.viewer.layerManager.managedLayers.some((l) => l.name.startsWith('view: ')) && document.getElementById('setbar').hidden));
   await mode(page, 'explore'); await on(page, 4); check('and the set comes back after it', right(await views(page)));
+  // a set that begins in one mode and ends in the other: the scale bar and the lines over the image are those of the mode on screen
+  { const o = await start(`${BASE}?app=explore&sub=MITU01&stain=NN&sample=99&even=0`), quiet = () => o.waitForTimeout(1000), pick = async (name) => { await o.click('#set-menu'); await o.locator('.vs-pop button', { hasText: new RegExp(`^${name}$`) }).click(); };
+    const bars = async () => { await o.waitForFunction(() => !window.__shell.hook().sets.on, null, { timeout: 20000 }); await quiet(); return o.evaluate(() => { const v = window.__shell.hook().core.viewer; return [v.showScaleBar.value, v.showAxisLines.value, !!document.getElementById('hw-scale').getClientRects().length].join(); }); };
+    await o.click('#set-stains'); await on(o, 4); await mode(o, 'annotate'); await on(o, 4); await quiet(); await pick('Channels'); let b = await bars(); check('begun in Explore, ended in Annotate: one scale bar, no lines', b === 'false,false,true', b);
+    await mode(o, 'explore'); await quiet(); await mode(o, 'annotate'); await quiet(); await pick('Stains'); await on(o, 4); await mode(o, 'explore'); await on(o, 4); await quiet(); await o.click('#set-channels'); b = await bars(); check('begun in Annotate, ended in Explore: the bar and the lines of the viewer', b === 'true,true,false', b);
+    await o.context().close(); }
 
   // step through in one view
   await page.click('#set-flip'); await on(page, 1); const seen = [names(await views(page))];
@@ -179,10 +185,10 @@ try {
   for (let i = 0; i < 5; i++) { await page.keyboard.press('f'); await on(page, 1); let w = await views(page); for (let k = 0; k < 10 && !good(w); k++) w = await views(page); /* the name follows with the next frame */ seen.push(good(w) ? names(w) : `wrong image (${names(w)}: ${w.map((x) => x.drawn)})`); }
   check('F steps through the stains, the MRI and the photo, and round', new Set(seen).size === 5 && seen[0] === seen[5], seen.join(' > ')); await page.context().close();
 
-  const small = await start(`${BASE}?app=explore&sub=MITU01&stain=YO&sample=99`, { width: 700, height: 600 });
+  const small = await start(`${BASE}?app=explore&sub=MITU01&stain=YO&sample=99&even=0`, { width: 700, height: 600 });
   await small.waitForSelector('#set-menu'); await small.click('#set-menu'); await small.locator('.vs-pop button', { hasText: /^Stains$/ }).click(); await on(small, 1); let w = await views(small); const a = names(w);
   await small.keyboard.press('f'); await on(small, 1); w = await views(small); check('a small screen has one view at a time', a === 'YO' && names(w) === 'NN' && right(w), `${a} > ${names(w)}`);
-  { const o = await (await browser.newContext({ viewport: { width: 820, height: 1100 }, hasTouch: true, isMobile: true })).newPage(); await o.goto(`${BASE}?app=explore&sub=MITU01&stain=YO&sample=99`); await ready(o); await o.evaluate(() => document.querySelector('#set-stains, #set-menu').click()); if (await o.locator('.vs-pop').isVisible()) await o.locator('.vs-pop button', { hasText: /^Stains$/ }).click(); await on(o); await o.waitForTimeout(800);
+  { const o = await (await browser.newContext({ viewport: { width: 820, height: 1100 }, hasTouch: true, isMobile: true })).newPage(); await o.goto(`${BASE}?app=explore&sub=MITU01&stain=YO&sample=99&even=0`); await ready(o); await o.evaluate(() => document.querySelector('#set-stains, #set-menu').click()); if (await o.locator('.vs-pop').isVisible()) await o.locator('.vs-pop button', { hasText: /^Stains$/ }).click(); await on(o); await o.waitForTimeout(800);
     const h = await ng(o).evaluate(() => [...document.querySelectorAll('.hwv-head button')].map((b) => b.getBoundingClientRect()).map((r) => Math.min(r.width, r.height))); check('buttons on the views are large enough for a finger', h.length > 1 && h.every((q) => q >= 44), h.join()); await o.screenshot({ path: path.join(OUT, 'view_sets_touch.png') }); await o.context().close(); }
   await small.screenshot({ path: path.join(OUT, 'view_sets_small.png') });
 } catch (e) { check('the test ran to its end', false, e.stack); for (const c of browser.contexts()) for (const p of c.pages()) { await p.screenshot({ path: path.join(OUT, 'view_sets_fail.png') }).catch(() => {}); console.log(await info(p).catch((x) => x.message)); } }

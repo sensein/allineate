@@ -39,16 +39,51 @@ panel, you chose **Ignore** there, or it was refused) is left out even with **Co
 code you did not run, unless you tick **Also include** in that notice. That box is the only control for it; the review panel
 has none. Whoever opens such a link reviews the code again before it runs.
 
+**A link that is not complete.** A chat or an email program may cut a long link off. The page still opens and says what it could
+not read, for example "The link could not be read: it is not complete, or not a link of this page." The message is over the
+image, in every mode; **OK** closes it. You then see the slab the page starts with, or the one the link names, and can go on
+from there. Ask for the link again, or for a project file.
+
 **Where the link goes.** Browsers never send the part after `#` to a server: the site (GitHub Pages) and DANDI do not see it.
 But the whole link stays wherever you paste it: chat logs, email, browser history, bookmarks, link shorteners. Treat a link
 like the code and the view it contains.
+
+## When you open a link
+
+The view opens at once, and the page asks nothing with a browser prompt. Three kinds of layers wait for your approval:
+
+| What the layer asks for | Until you allow it | Why the page asks |
+| --- | --- | --- |
+| data from another site | it is left out | loading it sends that site your IP address and the time |
+| a custom shader | it shows the default shader | a shader can hide or change what a layer shows |
+| more to compute than a link starts by itself (three layers), model weights to download, or many outlines | it stays empty | it can take long |
+
+A banner under the top bar names what waits. **Review** opens a panel that lists each layer with the site and its full address,
+or the full code of its shader. Characters that hide or reorder text are marked there, as they are for Python code
+([PYTHON-REVIEW.md](PYTHON-REVIEW.md)). Tick the layers you want, then choose:
+
+| Button | What it does |
+| --- | --- |
+| **Allow ticked layers** | Adds the ticked layers to the view on screen. The other layers in the list are not allowed. |
+| **Ignore** | Allows none of them. |
+| **Close** | Decides nothing; the banner stays. |
+
+- **Review again** in the banner lets you allow a layer later. Nothing is kept: a reload, or opening the link again, asks again.
+- What you did not allow is also missing from links you copy and projects you save from this view.
+- The page connects only to the sites on its own list. When a layer's data is on another site, the panel says so: that layer
+  stays empty even if you allow it.
+- A link to images of the archive, one or several together, opens them without asking: it can name only files on DANDI. If it also
+  has an image of another site, that image is always left out, and the page says so. Its other layers wait as above.
+- When another site shows allineate inside its own page, the panel does not let you allow anything. Open allineate in a tab of
+  its own.
+- A project file is checked in the same way.
 
 ## An exported label file
 
 **Export labels (JSON)** first shows what the file records:
 
 - the labels: the label sets with their chunks, and the outlines with their positions in the volume;
-- for your labels, the **annotator name** you gave (it stands under **Project**) and the **export time**;
+- for your labels, the **annotator name** you gave (it stands in the menu ▾ beside **Save**) and the **export time**;
 - for labels loaded from a file, the provenance that came with them (the names and times recorded by whoever made them);
 - version history authors, if the document has any;
 - every name that stays in the file if you omit yours, with the field it is in (see below).
@@ -87,6 +122,22 @@ and #129.
 - The notice does not show the code itself. A link's or a file's code is shown in full in the review panel of the person
   who opens it (issue #67).
 - A link cannot leave out traced outlines; remove that layer first if it should not travel.
+
+## A Neuroglancer link opened by itself
+
+The viewer in the page is Neuroglancer. It also opens by itself, at `https://sensein.github.io/allineate/ng/index.html`, with a
+Neuroglancer state after `#!`. The page checks such a link before anything in it loads. It cannot ask you about single layers
+there: layers with data from another site are left out, and a custom shader is replaced by the default one. The box at the
+bottom left says what was left out. **Copy link** makes links to the full page, which can ask.
+
+| After `#!` | What happens |
+|---|---|
+| a state as JSON (`{"layers":[...],...}`) | it opens |
+| a state in Neuroglancer's URL-safe form (`{'layers':[...]_...}`, with `'` for `"` and `_` for the comma) | it opens |
+| the address of a stored state (`https://...`) | it is not fetched. The box says "the link names a state stored at ...: not loaded". Open the state in Neuroglancer yourself, and copy the link that holds all of it |
+| anything else, for example a state written as Python (`True`, `(1, 2)`) | it is not loaded. The box says "the link was not loaded: the state is neither JSON nor Neuroglancer's URL-safe form of it" |
+
+The view appears a moment after the page, once it is checked. If the page cannot check a link, it loads nothing and says so.
 
 ## Links to a dandiset or one of its images
 

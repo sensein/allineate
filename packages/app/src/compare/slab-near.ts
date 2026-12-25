@@ -7,9 +7,18 @@ export interface NearSlab extends SlabGrid {
   sub: string;
   /** voxels z, y, x */
   shape: readonly number[];
+  /**
+   * Depth of the plane it opens on, um. That plane is inside the tissue. The middle of the box need not be: the files put some strips
+   * far from the others.
+   */
+  plane: number;
 }
 
-const middle = (s: NearSlab) => [2, 1, 0].map((a) => s.off[a]! + ((s.shape[a]! - 1) / 2) * s.sp[a]!) as [number, number, number];
+/** the middle of the slab in its plane, on the plane it opens on: x, y, z */
+const middle = (s: NearSlab): [number, number, number] => {
+  const mid = (a: number) => s.off[a]! + ((s.shape[a]! - 1) / 2) * s.sp[a]!;
+  return [mid(2), mid(1), s.plane];
+};
 const apply = (m: Affine, p: readonly number[]) => m.map((r) => r[0] * p[0]! + r[1] * p[1]! + r[2] * p[2]! + r[3]);
 function inverse(m: Affine): Affine {
   const [a, b, c] = m;
@@ -28,7 +37,7 @@ function inverse(m: Affine): Affine {
 
 /**
  * um of the other slab -> um of the slab on screen, in the plane of the slabs: the turn that is nearest to what the MRI says, and the middle
- * of the other slab at its place. In depth the middles lie on each other. `placed` is false when the MRI does not tell.
+ * of the other slab at its place. In depth the planes on which the two open lie on each other. `placed` is false when the MRI does not tell.
  */
 export function besideMatrix(p: SlabPlaces | null, here: NearSlab, there: NearSlab): { matrix: Affine; placed: boolean } {
   const [a, b] = [middle(here), middle(there)];

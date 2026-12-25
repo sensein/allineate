@@ -2,7 +2,7 @@
 // data type, channels and levels, and what the file does not say. A reader (packages/readers) makes it together with a function that
 // returns the stored values of a box. Pure: no DOM, no network, no decoding.
 import type { DataType, LevelGeometry, PrecomputedInfo } from './volumes.js';
-import type { BesideImage } from './together.js';
+import type { BesideImage, StatedPlace } from './together.js';
 import type { ZarrPart } from './zarrimage.js';
 
 /** `volume`: planes at known distances of one body; `sections`: planes that are not aligned; `plane`: one 2-D image. */
@@ -118,6 +118,8 @@ export interface VolumeInfo {
   apart?: boolean;
   /** other images that are open with this one, each a layer (together.ts). Labels and outlines belong to this one */
   beside?: BesideImage[];
+  /** OME-Zarr: the image's own coordinate system, by its name in the file, and where its voxels lie in it (um) */
+  system?: StatedPlace;
 }
 
 /** The id of an image opened from files: `f` and 64 hex digits. */

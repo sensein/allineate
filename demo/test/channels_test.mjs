@@ -167,7 +167,7 @@ const setMode = async (t, m) => { await t.page.click(`#hw-modeswitch [data-mode=
 
 // ---- 1. a deep link with a second stain
 const ctxA = await newCtx();
-const A = await openShell(ctxA, BASE + 'index.html?sub=MITU01&stain=YO&sample=90&channels=NN', 'A');
+const A = await openShell(ctxA, BASE + 'index.html?sub=MITU01&stain=YO&sample=90&channels=NN&even=0', 'A');
 await openPanel(A);
 await A.frame().evaluate(() => { window.viewer.showAxisLines.value = false; });   // the red / green axis lines would count as color
 let im = await images(A);
@@ -416,7 +416,7 @@ await A.page.close(); await ctxA.close();
 
 // ---- 9. a single-stain view is as before
 const ctxC = await newCtx();
-const C = await openShell(ctxC, BASE + 'index.html?sub=MITU01&stain=YO&sample=90', 'C');
+const C = await openShell(ctxC, BASE + 'index.html?sub=MITU01&stain=YO&sample=90&even=0', 'C');
 await sleep(2000);
 im = await images(C);
 const urlC = await C.page.evaluate(() => window.__shell.shareUrl());
@@ -449,8 +449,8 @@ check('unticking LEC removes it', im.length === 1, im.map((l) => l.name).join(' 
 // zarr). Then again after the service worker is stopped (it forgets which page has which token and asks the pages again).
 {
   const ctxD = await newCtx();
-  const P = await openShell(ctxD, BASE + 'index.html?sub=MITU01&stain=YO&sample=90', 'P');
-  const Q = await openShell(ctxD, BASE + 'index.html?sub=MITU01&stain=YO&sample=90', 'Q');
+  const P = await openShell(ctxD, BASE + 'index.html?sub=MITU01&stain=YO&sample=90&even=0', 'P');
+  const Q = await openShell(ctxD, BASE + 'index.html?sub=MITU01&stain=YO&sample=90&even=0', 'Q');
   const yo = assets.find((a) => a.stain === 'YO' && a.sub === 'MITU01' && a.sample === '90');
   const nnRows = assets.filter((a) => a.stain === 'NN' && a.sub === yo.sub && a.sample === yo.sample && a.session === yo.session)
     .sort((a, b) => a.chunk - b.chunk).map((a) => a.zarr);
@@ -577,7 +577,7 @@ check('unticking LEC removes it', im.length === 1, im.map((l) => l.name).join(' 
 
 // ---- 11. the UI modes (#185): one panel, placed where the mode views the image (docs/design/UI-MODES.md, "Controls per mode")
 const ctxM = await newCtx();
-const M = await openShell(ctxM, BASE + 'index.html?sub=MITU01&stain=YO&sample=90', 'M');   // a link to a sample: Explore's viewing layout
+const M = await openShell(ctxM, BASE + 'index.html?sub=MITU01&stain=YO&sample=90&even=0', 'M');   // a link to a sample: Explore's viewing layout
 {
   const where = () => M.page.evaluate(() => {
     const c = document.getElementById('chanpanel'), r = c.getBoundingClientRect(), p = c.parentElement;
@@ -620,14 +620,14 @@ const M = await openShell(ctxM, BASE + 'index.html?sub=MITU01&stain=YO&sample=90
   check('opening the sample again: one layer per stain (the manager adds no NN next to the one Explore opens)',
     im.length === 2 && im.filter((l) => /^NN/.test(l.name)).length === 1, im.map((l) => l.name).join(' | '));
   const an = await mode('annotate');
-  check('Annotate: the panel waits under Stains in the bar', an.for === 'annotate' && an.open && !an.shown, JSON.stringify(an));
-  await M.page.click('#hw-stains'); await sleep(300); const up = await where();
-  check('Annotate: Stains opens it', up.shown && up.open, JSON.stringify(up));
+  check('Annotate: the panel waits under Brightness', an.slot === 'annotate' && an.open && !an.shown, JSON.stringify(an));
+  await M.page.click('#hw-bright'); await sleep(300); const up = await where();
+  check('Annotate: Brightness opens it', up.shown && up.open, JSON.stringify(up));
   const wb = await mode('workbench');
   check('Workbench: the panel is with the other controls, folded', wb.for === 'workbench' && !wb.open && wb.shown, JSON.stringify(wb));
   const an2 = await mode('annotate'), ex2 = await mode('explore');
-  check('back in Annotate and Explore the panel is open (in Annotate under Stains)',
-    an2.for === 'annotate' && an2.open && ex2.for === 'explore' && ex2.open && ex2.shown, JSON.stringify({ an2, ex2 }));
+  check('back in Annotate and Explore the panel is open (in Annotate under Brightness)',
+    an2.slot === 'annotate' && an2.open && ex2.for === 'explore' && ex2.open && ex2.shown, JSON.stringify({ an2, ex2 }));
 }
 await ctxM.close();
 
