@@ -121,8 +121,9 @@ def _with_url(layer: dict, url: str) -> dict:
 
 
 def encode_params(params: dict) -> str:
-    """Run parameters -> segmentation volume id (base64url of the JSON, no padding), as core's encodeParams."""
-    raw = json.dumps(params, separators=(",", ":"), ensure_ascii=False).encode()
+    """Run parameters -> segmentation volume id (base64url of the JSON, no padding), as core's encodeParams; half a character
+    (a lone surrogate) is written as its escape, as there."""
+    raw = L.json_text(params, separators=(",", ":")).encode()
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
@@ -712,7 +713,13 @@ def _strip_view(ng: dict, include_code: bool) -> tuple[dict, list[dict], dict[st
     return ng, runs, code
 
 
+def _well_formed(text: str) -> str:
+    """Half a character (a lone surrogate) -> U+FFFD, as the page's TextEncoder writes it; a pair split in two is one."""
+    return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+
+
 def _code_ref(text: str, code: dict[str, str], name: str | None = None) -> dict:
+    text = _well_formed(text)
     b = text.encode()
     if len(b) > LIMITS["code_bytes"]:
         raise ProjectError(f"Python code of {len(b)} bytes (limit {LIMITS['code_bytes']})")
@@ -860,6 +867,11 @@ def _migrate(d: dict) -> bytes:
     return _zip(entries, m["created"])
 
 
+def _printable(text: str) -> str:
+    """Half a character (a lone surrogate) from the file, printed as its escape."""
+    return text.encode("utf-8", "backslashreplace").decode()
+
+
 def main(argv: list[str] | None = None) -> int:
     """``python -m hwseg.project info FILE``: what a project file holds (validated; nothing is run)."""
     argv = sys.argv[1:] if argv is None else argv
@@ -869,9 +881,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         p = read(argv[1])
     except ProjectError as e:
-        print(f"invalid project file: {e}", file=sys.stderr)
+        print(_printable(f"invalid project file: {e}"), file=sys.stderr)
         return 1
-    print("\n".join(p.summary()))
+    print(_printable("\n".join(p.summary())))
     return 0
 
 
