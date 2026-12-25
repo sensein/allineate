@@ -61,6 +61,21 @@ describe('what a view of placed images costs', () => {
     expect(cost(...at(3, () => [0, 0, 0]))).toBe(3 * 38 * 24);
     expect(cost(...at(24, (i) => [0, 4800 * Math.floor(i / 6), 4800 * (i % 6)]))).toBeLessThan(VIEW_COST.ask.parts);
     expect(cost(...at(24, (i) => [2000 * i, 0, 0]))).toBeLessThan(VIEW_COST.ask.parts);
+    // the same beside each other in three resolutions, each turned a little: from far away a few are in one view, never all 24
+    const some = Array.from({ length: 24 }, (_, i) => {
+      const [um, a] = [1 + (i % 3) * 0.37, i / 10];
+      const turned: Rows = [
+        [1, 0, 0],
+        [0, Math.cos(a), -Math.sin(a)],
+        [0, Math.sin(a), Math.cos(a)],
+      ];
+      return {
+        image: image([512, 2048, 2048], [64, 64, 64], um, 6),
+        matrix: lay(turned, um, [0, 2300 * (i % 5), 2300 * Math.floor(i / 5)]),
+      };
+    });
+    expect(some.reduce((n, q) => n + placedCost(q.image, q.matrix).parts, 0)).toBeGreaterThan(15000);
+    expect(cost(...some)).toBeLessThan(3000);
   });
   it('a place that only a corner of each image reaches is looked at too', () => {
     const scan = image([200, 20000, 20000], [64, 64, 64], 1, 6);
