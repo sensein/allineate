@@ -193,6 +193,11 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const making = [], work = new Set(), waits = new Set(); let refills = 0;
   /** every wait that is going on hears what was not made: a shape, or a change of one */
   const failed = (what, why) => { for (const w of waits) w.push(`the last ${what} was not kept: ${why}`); };
+  /** Clear: what is being made is gone at once, from the image and the list too. A save that waits for it hears so, a later one does not wait */
+  function endWork() {
+    if (making.length) failed('shape', 'cleared'); if (refills) failed('change', 'cleared'); refills = 0; next = null; work.clear();
+    for (const d of making.splice(0)) { clearTimeout(d.slow); d.ov.svg.remove(); }
+  }
   const track = (p) => { work.add(p); const done = () => work.delete(p); p.then(done, done); return p; };
   /** Until every shape drawn so far is in the labels. Throws when one could not be filled, or is not within `limit` ms: then nothing is written. */
   async function settled(limit = 120000) {
@@ -245,10 +250,11 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const fail = (msg, plain) => { failWhy = msg.replace(/^trace: /, ''); note(msg, plain, 'error'); return null; };
   async function addShape(points, axis, spec, o = {}) { adding++; try { return await makeShape(points, axis, spec, o); } finally { if (!--adding) next = null; } }
   async function makeShape(points, axis, spec, { kind = 'freehand', fill = opt.fill, simplify = opt.simplify, smooth = opt.smooth, idx = null, meta = {}, redraw = false, refresh = true, budget = null, quiet = false } = {}) {
-    failWhy = ''; const at = cleared;
+    failWhy = ''; const at = cleared, gone = () => at !== cleared && !!(failWhy = 'cleared');
     // which image the label was drawn on (#273) and where its strips lay (#295, docs/models/STRIPS.md), kept with the shape's parameters; a link's redrawn shapes keep what they say
     const image = redraw ? null : imageOnScreen(), places = redraw ? null : placesOnScreen(), on = { ...(image ? { image } : {}), ...(places ? { places } : {}) };
     const g = await ensureGrid(redraw), { index, vertices } = pathToPlane(points, axis, idx || dimIdx(), g.off, g.f), ai = AXIS_INDEX[axis], [pa, pb] = inPlaneAxes(axis);
+    if (gone()) return null;
     const closed = isClosedKind(kind), filled = closed && !!fill, what = kind === 'line' ? 'line' : kind === 'polygon' ? 'polygon' : 'outline';
     if (vertices.length < minVertices(kind)) return fail(`trace: ${what} too short`, TOO_SMALL);
     if (vertices.length > MAX_VERTICES) return fail(`trace: ${what} has ${vertices.length} points (limit ${MAX_VERTICES}); draw it in parts`);
@@ -268,7 +274,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       if (budget) budget.left -= boxVox;
       if (boxVox > MAX_BOX) return fail(`trace: this outline spans more than ${MAX_BOX / 1e6}M voxels at label level ${g.level}; zoom in, or clear and start at a coarser zoom`);
       const sim = kind === 'polygon' ? 0 : simplify, smo = kind === 'polygon' ? 0 : smooth, simplifyUm = sim * Math.min(...spacing);   // placed vertices are kept as placed
-      r = await pyFill(vertices, shape2, spacing, simplifyUm, smo);
+      r = await pyFill(vertices, shape2, spacing, simplifyUm, smo); if (gone()) return null;
       for (const v of r.mask) n += v ? 1 : 0;
       if (!n) return fail('trace: the outline encloses no voxel centre', TOO_SMALL);
       e = shapeEdit(store.newId(), spec.task, { ...base, vertices: r.vertices, params: meta.params || { simplify_um: +simplifyUm.toFixed(4), smooth: smo, ...(r.custom_fill ? { custom_fill: true } : {}), ...on } }, r);
@@ -280,7 +286,6 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const params = meta.params || { ...(thin ? { simplify_vox: simplify } : {}), ...on };
       e = shapeEdit(store.newId(), spec.task, { ...base, vertices: vs, ...(Object.keys(params).length ? { params } : {}) }, null);
     }
-    if (at !== cleared) { failWhy = 'cleared'; return null; }
     if (g !== grid && (store.edits.length || store.canUndo)) return fail('trace: the labels changed while the shape was filled: draw it again');
     if (g !== grid) { if (store.canRedo) { const rev = store.rev; store = new TraceStore(); store.rev = rev + 1; e = { ...e, id: store.newId() }; } grid = g; }   // its number is the new store's, or the next shape gets the same one and both are deleted together
     if (redraw) store.addBase(e); else store.add(e);                              // a link's shapes are there from the start, as a file's: undo does not take them off
@@ -354,9 +359,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const d = drawing; drawing = null; d.hover = null; d.fill = opt.fill; d.spec.mode = d.fill ? opt.mode : 'add'; if (!d.fill && !d.clicks) shut = endsAtStart(d.scr.map((q) => q.split(',').map(Number)), reach);
     d.simplify = d.clicks ? 0 : opt.simplify; d.kind = kindNow(d, shut); paint(d.ov, d.kind); render(d); d.id = shapeId(); d.created = drawnAt(); d.label = labelFor(d.spec); d.author = opt.annotator || 'anonymous';
     making.push(d); if (!sel) pick(d.id, true); else heard(); if (!d.clicks) requestAnimationFrame(() => follow(d));   // its outline stays until the filled shape is there
-    const slow = setTimeout(() => note('trace: filling the shape (the first one loads Python and takes some seconds)', 'Filling the shape. The first one takes a few seconds.', 'hint'), 700);
-    track(addShape(d.pts, d.axis, d.spec, { kind: d.kind, fill: d.fill, simplify: d.simplify, meta: { id: d.id, label: d.label, author: d.author, created: d.created } }).then((e) => { if (!e) failed('shape', failWhy); }, (e) => { failed('shape', pyWhy(e)); note('trace error: ' + (e.message || e), `The shape could not be filled: ${pyWhy(e)}.`, 'error'); })
-      .finally(() => { clearTimeout(slow); making.splice(making.indexOf(d), 1); d.ov.svg.remove(); if (chosen === d.id && !store.shapeEdit(d.id)) pick(null); else heard(); }));
+    const at = cleared; d.slow = setTimeout(() => note('trace: filling the shape (the first one loads Python and takes some seconds)', 'Filling the shape. The first one takes a few seconds.', 'hint'), 700);
+    track(addShape(d.pts, d.axis, d.spec, { kind: d.kind, fill: d.fill, simplify: d.simplify, meta: { id: d.id, label: d.label, author: d.author, created: d.created } }).then((e) => { if (!e && at === cleared) failed('shape', failWhy); }, (e) => { if (at !== cleared) return; failed('shape', pyWhy(e)); note('trace error: ' + (e.message || e), `The shape could not be filled: ${pyWhy(e)}.`, 'error'); })
+      .finally(() => { if (at !== cleared) return; clearTimeout(d.slow); making.splice(making.indexOf(d), 1); d.ov.svg.remove(); if (chosen === d.id && !store.shapeEdit(d.id)) pick(null); else heard(); }));
   }
   window.addEventListener('click', (ev) => { if (pressed) { pressed = false; stop(ev); } }, true);   // else a point placed on a corner button also changes the layout
   // Space held, or the middle button: the image moves, with any tool, also while a shape is being placed. The drag is Neuroglancer's own; the
@@ -578,7 +583,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // one edit of shape `id` (a ShapeOp of trace.ts, or { op: 'remove' }): one undo step; the fill is derived again from the new
   // vertices with the page's ng.trace.fill (no simplification or smoothing: the vertices are kept as edited, on the 0.1-voxel grid).
   // Edits run one at a time, in order.
-  function editShape(id, op) { refills++; const run = editing.then(() => applyEdit(id, op)).finally(() => { refills--; }); editing = run.catch((e) => { failed('change', pyWhy(e)); }); track(editing); return run; }
+  function editShape(id, op) { refills++; const at = cleared, run = editing.then(() => applyEdit(id, op)).catch((e) => { if (at === cleared) throw e; return null; }).finally(() => { if (at === cleared) refills--; }); editing = run.catch((e) => { failed('change', pyWhy(e)); }); track(editing); return run; }
   /** how long the straight line is that closes an open one */
   function gapText(s, g) {
     const a = s.vertices[0], b = s.vertices.at(-1), um = Math.hypot(...inPlaneAxes(s.axis).map((x, k) => (a[k] - b[k]) * g.vs[AXIS_INDEX[x]]));
@@ -756,7 +761,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // a file made with the strips of the slab at other places than those on screen (#295); a file that does not say: as the archive states them
   const elsewhere = (vol) => { const on = placesOnScreen(), was = vol.places || 'stated'; return !on || on === was ? '' : `. Of note: these labels were made with the strips at ${was === 'mixed' ? 'different' : was} places, the screen shows ${on} ones, so near the edges of the strips they can lie beside the tissue`; };
   async function loadJson(text) {
-    const d = JSON.parse(text), lab = d && d.schema === 'hwseg.project' ? d.labels : d, vol = lab && lab.volume; if (!vol) throw new Error('not a label document (docs/labels/SCHEMA.md)');
+    const at = cleared, d = JSON.parse(text), lab = d && d.schema === 'hwseg.project' ? d.labels : d, vol = lab && lab.volume; if (!vol) throw new Error('not a label document (docs/labels/SCHEMA.md)');
     checkLabelFile(d);
     const src = imageSource(core.state());
     // a slab was named by some of its strips before, and its grid was smaller (#295)
@@ -775,6 +780,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const r = await pyCall(async (py) => { await withLabels(py); const fn = py.pyimport('ng').trace.load_js, t = fn(text);
       try { const meta = JSON.parse(t.get(0)), m = t.get(1), b = m.getBuffer('u8'); const data = b.data.slice(); b.release(); m.destroy(); return { meta, data }; } finally { t.destroy(); fn.destroy(); } })
       .catch((e) => { throw new Error(pyWhy(e)); });
+    if (at !== cleared) throw new Error('the labels were cleared meanwhile');
     const bid = nextBase++; bases.set(bid, text);
     // loaded voxels are shown as blocks and loaded outlines drawn (never filled: they may be erase or ignore outlines whose voxels are
     // already in the blocks); both are marked, so export keeps the file as it was and links say they cannot carry them
@@ -793,12 +799,13 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
 
   // ---- outlines drawn with Neuroglancer's polyline tool in the "trace outlines" layer
   async function fillPolylines() {
-    const layer = (core.state().layers || []).find((l) => l.name === OUTLINES), idx = dimIdx(), used = new Set(); let n = 0;
+    const layer = (core.state().layers || []).find((l) => l.name === OUTLINES), idx = dimIdx(), used = new Set(), at = cleared; let n = 0;
     for (const a of (layer && layer.annotations) || []) {
       if (a.type !== 'polyline' || /^trace-/.test(a.id || '')) continue;
       const pts = a.points.length > 3 && a.points[0].every((v, i) => Math.abs(v - a.points[a.points.length - 1][i]) < 1e-6) ? a.points.slice(0, -1) : a.points, ax = constantAxis(pts, idx, 0.5);
       if (!ax) { note('trace: a polyline is not on an x-y, x-z or y-z plane; skipped'); continue; }
       if (await addShape(pts, ax, { task: opt.task, cls: opt.cls, mode: opt.mode }, { kind: 'freehand', fill: true, refresh: false })) { used.add(a.id); n++; }
+      if (at !== cleared) return 0;
     }
     refreshLayers(used); if (!n) note('trace: no polylines to fill (draw one with the polyline tool in the "trace outlines" layer)'); return n;
   }
@@ -852,7 +859,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     /** what just happened on the page is the next step for undo: { undo, redo }, or null when it no longer counts */
     aside(s) { aside = s && { ...s, store, place: place(), undone: false }; },
     thickness,
-    clear() { cleared++; if (drawing) endDrawing(); select(null); hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); pinned.clear(); doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
+    clear() { cleared++; endWork(); if (drawing) endDrawing(); select(null); hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); pinned.clear(); doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
     counts: (task = opt.task) => store.counts(task),
     info: () => ({ grid: grid && { level: grid.level, shape: grid.shape, vs: grid.vs, off: grid.off }, edits: store.edits.length, doc, last, loaded: hasLoaded(), drawing: !!drawing, placing: drawing && drawing.clicks ? drawing.pts.length : 0, low: !!drawing && drawing.down.y > innerHeight / 2, ready: !!(drawing && drawing.clicks && drawing.pts.length >= minVertices(kindNow(drawing))), byHand: reach > 1, linkNote, lastTry, rebuildLog }),
     bounds: (task = opt.task) => taskBounds(store.edits, task),
