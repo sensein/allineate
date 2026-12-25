@@ -1,19 +1,22 @@
-"""The slab rules (hwseg.train.context) on whole slabs of DANDI:000108, and what the MRI says about them (issue #80).
+"""Are the snapshot bank's cortex and white matter right? A check against the MRI of the same brain (issue #80).
 
-    python scripts/slab_context.py run --out DIR --key "MITU01|NN|164|20210702h17m19s06" [--key ...]
-    python scripts/slab_context.py check --out DIR [--figure slabs.jpg [--show KEY ...]]
+    python scripts/check_strata_mri.py fetch --out DIR --key "MITU01|NN|164|20210702h17m19s06" [--key ...]
+    python scripts/check_strata_mri.py check --out DIR [--figure slabs.jpg]
 
-``run`` streams a slab at a coarse level (a few MB to 100 MB, no download of whole files), with its strips at the measured
-places (demo/joins.json, docs/models/STRIPS.md), and writes one .npz per slab: labels, log volume and what the rules decided.
+``fetch`` streams a slab of DANDI:000108 at a coarse level (a few MB to 100 MB, no whole files), with its strips at the
+measured places (demo/joins.json, docs/models/STRIPS.md), and writes one .npz per slab.
 
-``check`` compares cortex and white matter with the MRI of the same brain (DANDI:000026), placed in each slab by
-demo/slab-places.json. In that MRI gray matter is bright and white matter dark, so it does not depend on how bright the
-slab is. The MRI is split by software too, and the places are good to 0.5 to 2 mm, so only voxels at least 1 mm from the
-border between the two MRI classes count. Only MITU01 has an MRI. The first time, one level of it is read (466 MB) and kept
-in DIR. Per slab:
+``check`` applies the bank's rule (hwseg.snapshot.tissue_masks) and compares its cortex and white matter with the MRI
+(DANDI:000026), placed in each slab by demo/slab-places.json. In that MRI gray matter is bright and white matter dark, so it
+does not depend on how bright the slab is. The MRI is split by software too, and the places are good to 0.5 to 2 mm, so only
+voxels at least 1 mm from the border between the two MRI classes count. Only MITU01 has an MRI. The first time, one level of
+it is read (466 MB) and kept in DIR. Per slab:
 
 - p_white: chance that a voxel of white matter is brighter than one of cortex. 0.5: no contrast; below: white matter is darker
-- agree: share of the MRI's cortex and white matter that a rule calls the same, mean of the two. 0.5: chance"""
+- agree: share of the MRI's cortex and white matter that the bank's rule calls the same, mean of the two. 0.5: chance;
+  below: swapped
+
+Results: docs/models/SLAB-RULES.md."""
 import argparse
 import dataclasses
 import json
@@ -29,7 +32,6 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 from hwseg import snapshot as S  # noqa: E402
 from hwseg.data import StreamedSlab, StreamedZarr  # noqa: E402
 from hwseg.places import StripPlaces  # noqa: E402
-from hwseg.train import context as X  # noqa: E402
 
 BASE = "https://dandiarchive.s3.amazonaws.com/zarr/"
 MRI_LEVEL = 1                                 # 240 um
@@ -67,23 +69,26 @@ def open_slab(acq, joins, base=BASE):
     return StreamedSlab(ids, members=members), places
 
 
-def run(key, out):
+def coarse_level(levels, um=20.0, voxels=60_000_000):
+    """The finest level with voxels of at least ``um`` in the plane and at most ``voxels`` of them, else the coarsest."""
+    return next((i for i, v in enumerate(levels) if v.spacing_um[2] >= um and np.prod(v.shape) <= voxels), len(levels) - 1)
+
+
+def fetch(key, out):
     acq = S.acquisitions(table("assets.json"))[key]
     joins = table("joins.json")
     slab, places = open_slab(acq, joins)
-    lv = X.context_level(slab.levels, X.CONTEXT_DEFAULTS["target_um"], X.CONTEXT_DEFAULTS["max_voxels"])
+    lv = coarse_level(slab.levels)
     L = slab.levels[lv]
     v = slab.crop(lv, *((0, n) for n in L.shape))
-    labels, stats = X.context_maps(v, L.spacing_um, acq["stain"])
     # per row, true place - the place that the MRI's matrix knows (um; z, y, x): the page's correction, and how far down it moved
     down = joins["slabs"][f"{acq['sub']}/{acq['session']}/{acq['sample']}"].get("down", 0)
     rows = L.tr[1] + (np.arange(L.shape[1]) + 0.5) * L.spacing_um[1]
     off = [(places.warp(places._page_y(y)) + [0, down, 0]).round(1).tolist() for y in rows]
     meta = dict(key=key, stain=acq["stain"], level=lv, tr=[float(x) for x in L.tr], spacing_um=[float(x) for x in L.spacing_um],
-                strips=len(slab.members), of=len(acq["zarrs"]), places=places.version, stats=stats, provenance=S.provenance())
-    np.savez_compressed(os.path.join(out, key.replace("|", "_") + ".npz"), labels=labels, v=v.astype(np.float16),
-                        meta=json.dumps(dict(meta, off_um=off)))
-    print(json.dumps({k: meta[k] for k in ("key", "level", "strips", "of", "stats")}), flush=True)
+                strips=len(slab.members), of=len(acq["zarrs"]), places=places.version, off_um=off)
+    np.savez_compressed(os.path.join(out, key.replace("|", "_") + ".npz"), v=v.astype(np.float16), meta=json.dumps(meta))
+    print(f"{key}: level {lv}, {meta['strips']} of {meta['of']} strips, {v.shape} voxels", flush=True)
 
 
 # -------------------------------------------------------------------------------------------------------- reference
@@ -206,29 +211,29 @@ def agreement(cortex, white, ref):
     return float((cortex[g].mean() + white[w].mean()) / 2) if g.any() and w.any() else None
 
 
-def check(path, mri, places):
+def check(path, mri, slabs):
     """(numbers, picture data) of one slab, or None when it has no place in the MRI."""
     with np.load(path) as d:
-        meta, v, lab = json.loads(str(d["meta"])), d["v"].astype(np.float32), d["labels"]
+        meta, v = json.loads(str(d["meta"])), d["v"].astype(np.float32)
     _, stain, sample, session = meta["key"].split("|")
-    place = places.get(f"{sample} {session}")
+    place = slabs.get(f"{sample} {session}")
     if not place or not place["stains"] or not meta["key"].startswith("MITU01|"):
         return None
-    sp, core = np.array(meta["spacing_um"]), meta["stats"]["core_planes"]
-    zs = [core[len(core) * i // 4] for i in (1, 2, 3)]
-    m = mri_planes(mri, place, meta, v.shape, zs)
-    classes = np.stack([mri_classes(p, sp[1:]) for p in m])
-    outside = (lab == X.EXTERIOR) | (lab == X.ENCLOSED)
-    inside = (lab[zs] >= X.CORTEX) & (X.plane_distance(outside[zs], sp) > 300)
-    ref = np.stack([clear(c, sp[1:]) for c in classes]) * inside
+    sp = np.array(meta["spacing_um"])
     bank = S.tissue_masks(v, sp)
-    st = meta["stats"]
+    cortex, white = bank["cortex"], bank["white_matter"]
+    tissue = cortex | white | bank["edge"]
+    area = tissue.sum(axis=(1, 2))
+    core = np.flatnonzero(area >= 0.7 * area.max())              # not the cut faces, which hold part of the tissue
+    zs = [core[len(core) * i // 4] for i in (1, 2, 3)]
+    planes = mri_planes(mri, place, meta, v.shape, zs)
+    classes = np.stack([mri_classes(p, sp[1:]) for p in planes])
+    v, cortex, white, tissue = v[zs], cortex[zs], white[zs], tissue[zs]
+    inside = np.stack([ndi.distance_transform_edt((x == 0) | t, sampling=sp[1:]) > 300 for x, t in zip(v, tissue)]) & tissue
+    ref = np.stack([clear(c, sp[1:]) for c in classes]) * inside
     row = dict(key=meta["key"], strips=f"{meta['strips']} of {meta['of']}", off_mm=min(e["off_mm"] for e in place["stains"].values()),
-               p_white=p_above(v[zs][ref == 2], v[zs][ref == 1]), rules={1: "brighter", -1: "darker"}.get(st.get("polarity")),
-               passes=st["regions"], pial=st.get("pial_cortex_fraction"),
-               agree_rules=agreement((lab == X.CORTEX)[zs], (lab == X.WM)[zs], ref),
-               agree_bank=agreement(bank["cortex"][zs], bank["white_matter"][zs], ref))
-    return row, (v[zs[1]], lab[zs[1]], m[1], classes[1], sp)
+               p_white=p_above(v[ref == 2], v[ref == 1]), agree=agreement(cortex, white, ref))
+    return row, (v[1], np.where(tissue[1], np.where(cortex[1], 1, np.where(white[1], 2, 3)), 0), planes[1], classes[1], sp)
 
 
 def figure(shown, path):
@@ -237,59 +242,52 @@ def figure(shown, path):
     import matplotlib.pyplot as plt
     from matplotlib.colors import ListedColormap
     from matplotlib.patches import Patch
-    seen = {k for _, (_, lab, *_) in shown for k in np.unique(lab)}
-    names = {0: ("black", None), 1: ("#30304a", "outside"), 2: ("#3b8bd0", "sulcus or hole"), 3: ("#f0a030", "cortex"),
-             4: ("#e8e8f0", "white matter"), 5: ("#60c080", "tissue without a class")}
-    cmap = ListedColormap([c for c, _ in names.values()])
+    names = {"outside": "black", "cortex": "#f0a030", "white matter": "#e8e8f0", "edge of the tissue, no class": "#3b8bd0"}
+    look = dict(cmap=ListedColormap(list(names.values())), vmin=0, vmax=3, interpolation="nearest")
     fig, ax = plt.subplots(len(shown), 4, figsize=(16, 3.4 * len(shown) + 0.4), squeeze=False)
-    for i, (row, (v, lab, m, c, sp)) in enumerate(shown):
-        t, a = lab >= X.CORTEX, sp[1] / sp[2]
+    for i, (row, (v, bank, m, c, sp)) in enumerate(shown):
         _, stain, sample, _ = row["key"].split("|")
-        ax[i, 0].imshow(v, cmap="gray", vmin=np.percentile(v[t], 1), vmax=np.percentile(v[t], 99.5), aspect=a)
-        ax[i, 0].set_title(f"Slab {sample}, {stain}. White matter brighter: {row['p_white']:.2f}")
-        ax[i, 1].imshow(lab, cmap=cmap, vmin=0, vmax=5, interpolation="nearest", aspect=a)
-        ax[i, 1].set_title(f"The rules: cortex is {row['rules']}. Agreement {row['agree_rules']:.2f}")
         q = np.log(np.maximum(m - 15.9, 0.5))
-        ax[i, 2].imshow(q, cmap="gray", vmin=1, vmax=np.percentile(q[c > 0], 99), aspect=a)
+        ax[i, 0].imshow(v, cmap="gray", vmin=np.percentile(v[bank > 0], 1), vmax=np.percentile(v[bank > 0], 99.5))
+        ax[i, 0].set_title(f"Slab {sample}, {stain}. White matter brighter: {row['p_white']:.2f}")
+        ax[i, 1].imshow(bank, **look)
+        ax[i, 1].set_title(f"The bank: brighter is cortex. Agreement {row['agree']:.2f}")
+        ax[i, 2].imshow(q, cmap="gray", vmin=1, vmax=np.percentile(q[c > 0], 99))
         ax[i, 2].set_title("MRI at the same place")
-        ax[i, 3].imshow(np.where(c > 0, c + 2, 0), cmap=cmap, vmin=0, vmax=5, interpolation="nearest", aspect=a)
+        ax[i, 3].imshow(c, **look)
         ax[i, 3].set_title("The MRI, split")
-    for x in ax.ravel():
-        x.set_xticks([])
-        x.set_yticks([])
-    parts = [Patch(facecolor=c, edgecolor="gray", label=n) for k, (c, n) in names.items() if n and k in seen]
-    fig.legend(handles=parts, loc="lower center", ncol=5, frameon=False)
+        for x in ax[i]:
+            x.set(xticks=[], yticks=[], aspect=sp[1] / sp[2])
+    fig.legend(handles=[Patch(facecolor=c, edgecolor="gray", label=n) for n, c in names.items()], loc="lower center", ncol=4, frameon=False)
     fig.tight_layout(rect=(0, 0.4 / fig.get_figheight(), 1, 1))
-    fig.savefig(path, dpi=70, **({"pil_kwargs": {"quality": 85}} if path.endswith((".jpg", ".jpeg")) else {}))
+    fig.savefig(path, dpi=70)
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("run")
+    p = sub.add_parser("fetch")
     p.add_argument("--out", required=True)
     p.add_argument("--key", action="append", required=True, help="subject|stain|sample|session, as in the snapshot bank")
     p = sub.add_parser("check")
     p.add_argument("--out", required=True)
-    p.add_argument("--figure")
-    p.add_argument("--show", action="append", help="keys to draw (default: all)")
+    p.add_argument("--figure", help="picture of all slabs in DIR")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
-    if a.cmd == "run":
+    if a.cmd == "fetch":
         for key in a.key:
-            run(key, a.out)
+            fetch(key, a.out)
         return
-    mri, places, shown = read_mri(os.path.join(a.out, "mri.cache")), table("slab-places.json")["slabs"], {}
+    mri, slabs, shown = read_mri(os.path.join(a.out, "mri.cache")), table("slab-places.json")["slabs"], []
     for name in sorted(n for n in os.listdir(a.out) if n.endswith(".npz")):
-        got = check(os.path.join(a.out, name), mri, places)
+        got = check(os.path.join(a.out, name), mri, slabs)
         if got is None:
             print(json.dumps({"file": name, "mri": None}))
             continue
         print(json.dumps({k: round(v, 3) if isinstance(v, float) else v for k, v in got[0].items()}), flush=True)
-        if a.figure and (not a.show or got[0]["key"] in a.show):
-            shown[got[0]["key"]] = got
+        shown += [got] if a.figure else []
     if shown:
-        figure([shown[k] for k in (a.show or shown) if k in shown], a.figure)
+        figure(shown, a.figure)
 
 
 if __name__ == "__main__":
