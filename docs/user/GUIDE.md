@@ -442,7 +442,8 @@ shapes are not filled, with an option to omit your current name. Then it downloa
 - a provenance record and a reference to the volume.
 
 **Load labels** (in the same place) opens such a file again for the same volume. The evaluation code in `src/hwseg/` reads
-the same format.
+the same format. A label file made before outlines could have holes (label format older than 1.4.0) is not opened: the page
+says so and does not change the file.
 
 ## 7. Compare two views
 

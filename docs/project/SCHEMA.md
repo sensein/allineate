@@ -10,7 +10,7 @@ when. The user guide is [docs/user/PROJECT-FILE.md](../user/PROJECT-FILE.md). Th
 | JSON Schema | [packages/annotate/schema/project-1.schema.json](../../packages/annotate/schema/project-1.schema.json) (draft 2020-12, for `project.json`) |
 | Reader and writer, browser | `packages/annotate/src/project.ts` (built to `demo/project.js`), zip handling in `packages/annotate/src/zip.ts` |
 | Reader and writer, Python | `src/hwseg/project.py` (`python -m hwseg.project info FILE`) |
-| Label documents | `hwseg.labels` 1.x, [docs/labels/SCHEMA.md](../labels/SCHEMA.md) |
+| Label documents | `hwseg.labels` 1.4.0 or later in 1.x, [docs/labels/SCHEMA.md](../labels/SCHEMA.md) |
 | File name | `*.allineate.zip` (a plain ZIP: any unzip tool opens it) |
 
 ## Layout
@@ -57,7 +57,7 @@ Saving without names (the page's "include names" off) changes exactly these fiel
 | every annotation `author` (who drew a traced shape, label schema 1.2) | `anonymous` |
 | provenance `params.identity` (display names and the input records' own annotators, written by `hwseg.merge`) | removed (and `params` too, when nothing else is left in it) |
 | provenance `params.exported_annotator` (where earlier merge drafts put the original annotator) | removed |
-| `version.author` and every `history[].author` | `anonymous`, except `hwseg.labels`: a version the library recorded when it read an older form (label schema, issue #261) is not a person's |
+| `version.author` and every `history[].author` | `anonymous`, except `hwseg.labels`: a version the library recorded when it read another form (a newer patch version of the label schema, issue #261) is not a person's |
 
 Everything else stays as written, and the save report lists what may still identify someone (`report.kept`, shown as
 "kept as written"): free text (provenance `notes`, version and history messages, the free-text labels of annotations,
@@ -73,7 +73,7 @@ version moves to `history`. The document then still verifies, and the version ch
 before (edits since the last commit) is left as it was. The browser computes the hash as `hwseg.labels` does: SHA-256 of
 the canonical JSON (sorted keys, one-space indent) without `version` and `history`, numbers as written, of the document as
 it was written, with its own label schema version (`labelContentHash`, `labelVersionHolds`; `stored_hash`, `verify_stored`).
-The page writes each label document in the form it was read, so a document of an older label schema keeps its version;
+The page writes each label document in the form it was read, so a document of a newer patch version keeps its version;
 `hwseg.labels` records one when it reads that form (docs/labels/SCHEMA.md, "Versions and diffs").
 
 The browser writes the tracing module's export as `trace`. A project it loaded keeps all its label documents: saving it
@@ -158,7 +158,7 @@ Rules a JSON Schema cannot express, which both readers check:
 - layer names are unique;
 - a `py` run that backs a layer has `code`;
 - `params` has no `code` key;
-- label documents: `hwseg.labels` 1.x, semantic sets with `uint8` labels and `uint16` provenance, instance sets with
+- label documents: `hwseg.labels` 1.4.0 or later in 1.x (an older one: the file is not opened, with the reason), semantic sets with `uint8` labels and `uint16` provenance, instance sets with
   `uint32` labels, array shapes equal to `volume.shape`, chunk keys `i.j.k` (whole numbers without leading zeros) inside
   the chunk grid, every chunk entry decompressing to exactly its size and matching its SHA-256. One spelling per chunk
   means a document decodes to at most its grid: `volume.shape` times the bytes per voxel of its arrays.

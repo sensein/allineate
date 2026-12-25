@@ -496,8 +496,9 @@ class trace:
         """Label JSON (a document or a project file) -> (volume dict, blocks, outlines), for display. Blocks: one per (task,
         chunk, provenance id) with class values of semantic sets; outlines: every shape on a plane (polygon annotations,
         and polylines bound to a plane) as {id, task, cls, mode, kind, fill, label, author, created, axis, index,
-        vertices, prov, params}. Older documents (1.0) have no kind, label, author or created: a polygon is then a filled
-        freehand region labelled with its class from its label set's list. Re-export starts from the document itself
+        vertices, prov, params}. A polygon without kind, label, author or created (one of another tool) is a filled
+        freehand region labelled with its class from its label set's list. A document older than label schema 1.4.0 is
+        refused (hwseg.labels OLDEST_VERSION), with the reason, before anything is shown. Re-export starts from the document itself
         (`document(..., base=d)`), so nothing here needs to be complete."""
         from hwseg import labels as L
         # the page's cap on decoded bytes, before anything is decoded: offline readers allow L.LIMITS (2 GiB), but here
