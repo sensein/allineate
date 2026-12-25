@@ -80,15 +80,25 @@ def test_context_level_takes_the_finest_level_that_fits():
 
 
 def write_strip(folder, v, sp, tr):
-    import zarr
-    g = zarr.open_group(str(folder), mode="w")
-    data = []
+    """An OME-Zarr strip as in DANDI:000108 (zarr v2, "/" in the chunk names), written by hand: it does not depend on the zarr version."""
+    c, data = 16, []
     for i in range(2):
         a = v[None, None, ::2 ** i, ::2 ** i, ::2 ** i]
-        g.create_dataset(str(i), data=a, chunks=(1, 1, 16, 16, 16), dimension_separator="/")
+        meta = {"zarr_format": 2, "shape": a.shape, "chunks": [1, 1, c, c, c], "dtype": a.dtype.str, "compressor": None, "fill_value": 0,
+                "order": "C", "filters": None, "dimension_separator": "/"}
+        for z, y, x in np.ndindex(*(-(-n // c) for n in a.shape[2:])):
+            part = a[0, 0, z * c:(z + 1) * c, y * c:(y + 1) * c, x * c:(x + 1) * c]
+            chunk = np.zeros((c, c, c), a.dtype)
+            chunk[tuple(slice(n) for n in part.shape)] = part
+            f = folder / str(i) / "0" / "0" / str(z) / str(y) / str(x)
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(chunk.tobytes())
+        (folder / str(i) / ".zarray").write_text(json.dumps(meta))
         data.append({"path": str(i), "coordinateTransformations": [{"type": "scale", "scale": [1, 1] + [s * 2 ** i for s in sp]},
                                                                     {"type": "translation", "translation": [0, 0] + list(tr)}]})
-    g.attrs["multiscales"] = [{"version": "0.4", "axes": [{"name": n, "type": "space"} for n in "tczyx"], "datasets": data}]
+    (folder / ".zgroup").write_text('{"zarr_format": 2}')
+    (folder / ".zattrs").write_text(json.dumps({"multiscales": [
+        {"version": "0.4", "axes": [{"name": n, "type": "space"} for n in "tczyx"], "datasets": data}]}))
 
 
 def test_strips_are_read_at_their_measured_places(script, tmp_path):
