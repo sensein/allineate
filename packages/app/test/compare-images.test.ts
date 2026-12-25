@@ -21,7 +21,7 @@ import {
   type ImageSize,
   type XY,
 } from '../src/compare/align.js';
-import { MAX_PAIRS, movedPoint, nextPoint, NO_POINTS, pairsOf, placed, withoutPair } from '../src/compare/match.js';
+import { MAX_PAIRS, movedPoint, nextPoint, NO_POINTS, pairsOf, placed, withoutPair, type Match } from '../src/compare/match.js';
 import { outlineOf, roughFit } from '../src/compare/rough.js';
 import { cameraFor, placeOf, readArrangement, scaleBar } from '../src/compare/arrangement.js';
 import { nextStain, pickViews, relation, sectionsOf, stainsAhead, tellApart } from '../src/compare/together.js';
@@ -260,7 +260,7 @@ group('views', () => {
 
 group('matching points', () => {
   it('says which image comes next, and replaces a point whose partner is missing', () => {
-    let m = NO_POINTS;
+    let m: Match = NO_POINTS;
     expect(nextPoint(m)).toEqual({ side: null, number: 1, full: false });
     m = placed(m, 'other', [1, 1]);
     expect(nextPoint(m)).toEqual({ side: 'own', number: 1, full: false });
@@ -273,7 +273,7 @@ group('matching points', () => {
     expect(withoutPair(m, 0)).toEqual(NO_POINTS);
   });
   it('stops at a number of pairs', () => {
-    let m = NO_POINTS;
+    let m: Match = NO_POINTS;
     for (let i = 0; i < MAX_PAIRS; i++) m = placed(placed(m, 'own', [i, 0]), 'other', [i, 1]);
     expect(nextPoint(m).full).toBe(true);
     expect(placed(m, 'own', [9, 9])).toBe(m);

@@ -63,6 +63,191 @@ function setLayersVisible(viewer, names, visible) {
   return changed;
 }
 
+// packages/app/src/compare/align.ts
+var fin = (v, max) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= max ? v : null;
+function readAlign(x) {
+  const o = x && typeof x === "object" ? x : {};
+  const [set, turn, px, py] = [fin(o.set, 1e6), fin(o.turn, 360), fin(o.x, 1e9), fin(o.y, 1e9)];
+  const scale = o.scale === void 0 ? 1 : fin(o.scale, 100);
+  if (set === null || !Number.isInteger(set) || turn === null || px === null || py === null || scale === null || scale < 0.01)
+    return void 0;
+  return {
+    set,
+    turn,
+    ...o.mirror === true ? { mirror: true } : {},
+    ...scale !== 1 ? { scale } : {},
+    x: px,
+    y: py,
+    how: o.how === "outline" ? "outline" : "hand"
+  };
+}
+
+// packages/app/src/compare/arrangement.ts
+function scaleBar(um, px) {
+  const max = um * px;
+  const ten = 10 ** Math.floor(Math.log10(max));
+  const v = [5, 2, 1].map((k) => k * ten).find((k) => k <= max * (1 + 1e-9)) ?? ten;
+  const n = (q) => String(+q.toPrecision(3));
+  return { px: v / um, text: v >= 1e3 ? `${n(v / 1e3)} mm` : v < 1 ? `${n(v * 1e3)} nm` : `${n(v)} µm` };
+}
+
+// packages/app/src/modes/dom.ts
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === void 0 || v === null) continue;
+    if (k === "dataset") Object.assign(el.dataset, v);
+    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
+    else if (k === "className" || k === "textContent" || k === "title" || k === "id" || k === "htmlFor" || k in el)
+      el[k] = v;
+    else el.setAttribute(k, String(v));
+  }
+  for (const c of kids) if (c !== null && c !== void 0 && c !== false) el.append(c);
+  return el;
+}
+var byId = (id) => document.getElementById(id);
+function controlNodes(id) {
+  const el = byId(id);
+  if (!el) return [];
+  const wrap = el.parentElement;
+  if (wrap && wrap.tagName === "LABEL" && wrap.classList.contains("check")) return [wrap];
+  const lab = document.querySelector(`label[for="${id}"]`);
+  return lab ? [lab, el] : [el];
+}
+function adopt(into, ids) {
+  for (const id of ids) for (const n of controlNodes(id)) into.append(n);
+}
+function setControl(id, value) {
+  const el = byId(id);
+  if (!el) return;
+  if (typeof value === "boolean" && el instanceof HTMLInputElement) {
+    if (el.checked === value) return;
+    el.checked = value;
+  } else {
+    if (el.value === String(value)) return;
+    el.value = String(value);
+  }
+  el.dispatchEvent(new Event("change"));
+}
+function section(title, open2 = true, ...kids) {
+  const d = h("details", { className: "hw-sec", open: open2 }, h("summary", {}, title), ...kids);
+  return d;
+}
+function download(name, text3, type) {
+  const a2 = h("a", { download: name });
+  a2.href = URL.createObjectURL(new Blob([text3], { type }));
+  document.body.append(a2);
+  a2.click();
+  a2.remove();
+  setTimeout(() => URL.revokeObjectURL(a2.href), 6e4);
+}
+var isTextField = (t) => {
+  const el = t;
+  if (!el || typeof el.tagName !== "string") return false;
+  if (el.tagName === "INPUT") return !/^(checkbox|radio|range|color|button|submit|reset|file|image)$/.test(el.type);
+  return el.tagName === "TEXTAREA" || el.isContentEditable === true;
+};
+
+// packages/app/src/modes/annotate-bars.ts
+var PATHS = {
+  edit: ["M5 3l12 9-6 1-3 6z"],
+  freehand: ["M2 14c1-9 5-11 7-7s-3 9 1 9 5-8 8-8"],
+  polygon: ["M10 2l8 6-3 9H5L2 8z"],
+  fill: ["M4 13c-3-7 6-11 10-8s6 9 0 11-8-1-10-3z", "M4 13c-1-2-1-4 0-6l13 5c0 2-1 3-3 4-6 2-8-1-10-3z"]
+};
+var NS = "http://www.w3.org/2000/svg";
+function icon(name) {
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 20 20");
+  svg.setAttribute("aria-hidden", "true");
+  for (const [i, d] of (PATHS[name] ?? []).entries()) {
+    const p = document.createElementNS(NS, "path");
+    p.setAttribute("d", d);
+    if (i) p.setAttribute("class", "solid");
+    svg.append(p);
+  }
+  return svg;
+}
+var labelName = (l) => {
+  const t = l.source === "list" ? l.text.replace(/_/g, " ") : l.text;
+  return t.charAt(0).toUpperCase() + t.slice(1);
+};
+var lockedText = (r) => r.loaded ? "Loaded from a file: it cannot be changed yet." : r.filling ? "It is still being filled." : "";
+function fillText(r) {
+  const cut = r.mode === "subtract";
+  if (!r.closed) return cut ? "Close and cut out" : "Close and fill";
+  return r.fill ? cut ? "Remove cut" : "Remove fill" : cut ? "Cut out" : "Fill";
+}
+function chipText(s) {
+  const said = toolText(s);
+  return s.blind ? { ...said, text: `${said.text} Blind: results of software are hidden.` } : said;
+}
+function toolText(s) {
+  if (s.tool === "edit")
+    return s.selected ? {
+      title: `${labelName(s.selected.label)} selected`,
+      text: s.selected.loaded ? lockedText(s.selected) : "Drag a point. Double-click a point to remove it. Drag the outline to add one."
+    } : { title: "Select", text: "Click a shape to select it. Drag to move the image." };
+  const how = s.tool === "polygon" ? s.fill ? "Click the corners. Enter closes and fills." : "Click the corners. Enter ends, the first corner closes." : s.fill ? "Drag around a region. It is closed and filled." : "Drag to draw a line. End where you started to close it.";
+  const tap = s.touch ? how.replace("Click", "Tap").replace(/Enter (ends|closes and fills), ?/, "Finish $1, ").replace("Enter", "Finish") : how;
+  return {
+    title: `${s.tool === "polygon" ? "Polygon" : "Freehand"}: ${s.label}${s.fill && s.cut ? ", cut out" : ""}`,
+    text: `${tap} ${s.touch ? "Two fingers move the image." : "Hold Space to move the image."}`
+  };
+}
+function planeMarks(regions, axis, lo, hi) {
+  const marks = /* @__PURE__ */ new Map();
+  for (const r of regions) {
+    if (r.axis !== axis || r.plane < lo || r.plane > hi) continue;
+    const at = hi > lo ? 100 * (r.plane - lo) / (hi - lo) : 0;
+    const k = Math.round(at * 2);
+    const m = marks.get(k);
+    if (!m) marks.set(k, { plane: r.plane, at, colors: [r.color], n: 1 });
+    else {
+      m.n++;
+      if (!m.colors.includes(r.color) && m.colors.length < 5) m.colors.push(r.color);
+    }
+  }
+  return [...marks.values()].sort((a2, b) => a2.plane - b.plane);
+}
+function drawMarks(into, marks, axis, go) {
+  const key = JSON.stringify([axis, marks]);
+  if (into.dataset.key === key) return;
+  into.dataset.key = key;
+  into.replaceChildren(
+    ...marks.map((m) => {
+      const what = `Plane ${axis} ${m.plane}: ${m.n} annotation${m.n === 1 ? "" : "s"}`;
+      const b = h("button", { type: "button", title: what, "aria-label": what, tabIndex: -1, onclick: () => go(m.plane) });
+      b.style.left = `${m.at}%`;
+      const part = 100 / m.colors.length;
+      b.style.background = `linear-gradient(${m.colors.map((c, i) => `${c} ${i * part}% ${(i + 1) * part}%`).join()})`;
+      return b;
+    })
+  );
+}
+function umPerPixel(v) {
+  const n = v?.navigationState;
+  const info = n?.displayDimensionRenderInfo?.value;
+  const zoom = n?.zoomFactor?.value;
+  if (!info?.canonicalVoxelPhysicalSize || !zoom || info.displayDimensionUnits?.[0] !== "m") return null;
+  return zoom * info.canonicalVoxelPhysicalSize * 1e6;
+}
+function drawScale(bar, um) {
+  bar.hidden = um === null;
+  if (um === null) return;
+  const s = scaleBar(um, 110);
+  bar.style.width = `${s.px}px`;
+  if (bar.textContent !== s.text) bar.textContent = s.text;
+}
+function zoomBy(v, by2) {
+  const z = v?.navigationState?.zoomFactor;
+  if (z && Number.isFinite(z.value)) z.value *= by2;
+}
+var thousands = (n) => Math.floor(n).toLocaleString("en-US");
+function placeText(names, at) {
+  return names.map((n, i) => [n, at[i]]).filter(([n, x]) => (n === "x" || n === "y") && x !== void 0 && Number.isFinite(x)).map(([n, x]) => `${n} ${thousands(x)}`).join("  ");
+}
+
 // packages/app/src/modes/catalog.ts
 var BUILT_IN = {
   id: "000108",
@@ -370,63 +555,6 @@ function liveCatalog(zarrs, sidecars2, snapshot, table, built) {
   };
 }
 
-// packages/app/src/modes/dom.ts
-function h(tag, props = {}, ...kids) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
-    if (v === void 0 || v === null) continue;
-    if (k === "dataset") Object.assign(el.dataset, v);
-    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
-    else if (k === "className" || k === "textContent" || k === "title" || k === "id" || k === "htmlFor" || k in el)
-      el[k] = v;
-    else el.setAttribute(k, String(v));
-  }
-  for (const c of kids) if (c !== null && c !== void 0 && c !== false) el.append(c);
-  return el;
-}
-var byId = (id) => document.getElementById(id);
-function controlNodes(id) {
-  const el = byId(id);
-  if (!el) return [];
-  const wrap = el.parentElement;
-  if (wrap && wrap.tagName === "LABEL" && wrap.classList.contains("check")) return [wrap];
-  const lab = document.querySelector(`label[for="${id}"]`);
-  return lab ? [lab, el] : [el];
-}
-function adopt(into, ids) {
-  for (const id of ids) for (const n of controlNodes(id)) into.append(n);
-}
-function setControl(id, value) {
-  const el = byId(id);
-  if (!el) return;
-  if (typeof value === "boolean" && el instanceof HTMLInputElement) {
-    if (el.checked === value) return;
-    el.checked = value;
-  } else {
-    if (el.value === String(value)) return;
-    el.value = String(value);
-  }
-  el.dispatchEvent(new Event("change"));
-}
-function section(title, open2 = true, ...kids) {
-  const d = h("details", { className: "hw-sec", open: open2 }, h("summary", {}, title), ...kids);
-  return d;
-}
-function download(name, text3, type) {
-  const a2 = h("a", { download: name });
-  a2.href = URL.createObjectURL(new Blob([text3], { type }));
-  document.body.append(a2);
-  a2.click();
-  a2.remove();
-  setTimeout(() => URL.revokeObjectURL(a2.href), 6e4);
-}
-var isTextField = (t) => {
-  const el = t;
-  if (!el || typeof el.tagName !== "string") return false;
-  if (el.tagName === "INPUT") return !/^(checkbox|radio|range|color|button|submit|reset|file|image)$/.test(el.type);
-  return el.tagName === "TEXTAREA" || el.isContentEditable === true;
-};
-
 // packages/app/src/modes/explore.ts
 import { Slab } from "./zarr.js";
 
@@ -696,6 +824,21 @@ var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`
 // packages/core/src/zarrimage.ts
 var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
 
+// packages/core/src/align3d.ts
+var HAND_POINTS = 100;
+var FAR = 1e7;
+function readHand(x) {
+  const o = x && typeof x === "object" ? x : {};
+  const kind = ["rigid", "similar", "affine"].find((k) => k === o.kind);
+  if (!kind || !Array.isArray(o.points) || o.points.length < 3 || o.points.length > HAND_POINTS) return void 0;
+  const place = (p) => Array.isArray(p) && p.length === 3 && p.every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= FAR);
+  const points = o.points.map(
+    (q) => Array.isArray(q) && q.length === 2 && place(q[0]) && place(q[1]) ? [[...q[0]], [...q[1]]] : null
+  );
+  if (!points.every(Boolean)) return void 0;
+  return { kind, points, ...o.mirror === true ? { mirror: true } : {} };
+}
+
 // packages/core/src/chunkvalues.ts
 var VIEW_PIXELS = 512 * 512;
 
@@ -763,25 +906,6 @@ var TRACE_OUTLINE_SHADER = `void main() {
 }`;
 var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
-
-// packages/app/src/compare/align.ts
-var fin = (v, max) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= max ? v : null;
-function readAlign(x) {
-  const o = x && typeof x === "object" ? x : {};
-  const [set, turn, px, py] = [fin(o.set, 1e6), fin(o.turn, 360), fin(o.x, 1e9), fin(o.y, 1e9)];
-  const scale = o.scale === void 0 ? 1 : fin(o.scale, 100);
-  if (set === null || !Number.isInteger(set) || turn === null || px === null || py === null || scale === null || scale < 0.01)
-    return void 0;
-  return {
-    set,
-    turn,
-    ...o.mirror === true ? { mirror: true } : {},
-    ...scale !== 1 ? { scale } : {},
-    x: px,
-    y: py,
-    how: o.how === "outline" ? "outline" : "hand"
-  };
-}
 
 // packages/app/src/dandi.ts
 var BLOBS = "https://dandiarchive.s3.amazonaws.com/blobs";
@@ -884,6 +1008,8 @@ function readSpec(given) {
   if (x.beside !== void 0 && (!Array.isArray(x.beside) || x.beside.length > SPEC_BESIDE || own || assets2.length !== 1))
     return bad("the images beside it");
   const beside = Array.isArray(x.beside) ? x.beside.map(readAsset) : [];
+  if (x.hand !== void 0 && (!Array.isArray(x.hand) || x.hand.length !== beside.length)) return bad("the alignment");
+  const hand = Array.isArray(x.hand) ? x.hand.map((q) => q === null ? null : readHand(q) ?? bad("the alignment")) : [];
   const p = isObj2(x.options) ? x.options : {};
   const count = (v2) => Number.isInteger(v2) && v2 > 0 && v2 < 1e5 ? v2 : 0;
   const options = {
@@ -910,6 +1036,7 @@ function readSpec(given) {
     id: x.id,
     files: own ?? assets2,
     ...beside.length ? { beside } : {},
+    ...hand.some(Boolean) ? { hand } : {},
     ...own ? { folder: text(x.folder, 200) ?? "folder" } : {},
     ...typeof x.content === "string" && x.content.length <= 6 * SPEC_FILES && CONTENT.test(x.content) ? { content: x.content } : {},
     options,
@@ -1005,7 +1132,6 @@ var isOpen = (e, files) => !!e && "assets" in e.open && e.open.assets.length ===
 
 // packages/app/src/modes/state.ts
 var MODES = ["explore", "annotate", "review", "workbench"];
-var COMPARE_GONE = "Compare is gone. Samples and Results, above the image, show images side by side.";
 var isMode = (x) => typeof x === "string" && MODES.includes(x);
 var MODE_SPECS = {
   explore: {
@@ -1014,7 +1140,7 @@ var MODE_SPECS = {
     layout: "keep",
     ui: { showTopBar: null, showLayerPanel: null }
   },
-  annotate: { label: "Annotate", hint: "Trace regions plane by plane", layout: "xy", ui: { showTopBar: null, showLayerPanel: false } },
+  annotate: { label: "Annotate", hint: "Trace regions plane by plane", layout: "xy", ui: { showTopBar: false, showLayerPanel: false } },
   review: {
     label: "Review",
     hint: "Judge labeled structures, or a queue of views",
@@ -1060,7 +1186,6 @@ function decodeModes(ui, search) {
   let notice = "";
   if (raw !== void 0) {
     if (isMode(raw)) session.mode = raw;
-    else if (raw === "compare") notice = COMPARE_GONE;
     else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
   }
   const an = obj2(u.annotate);
@@ -1093,9 +1218,8 @@ function encodeModes(s) {
 }
 var TOOLS = [
   { name: "Select", id: "edit", key: "v", how: "drag to move the image, click a shape to select it, drag its points" },
-  { name: "Freehand", id: "freehand", key: "d", how: "drag around a region" },
-  { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter or a double-click finishes" },
-  { name: "Line", id: "line", key: "l", how: "drag, or click the points; Enter finishes" }
+  { name: "Freehand", id: "freehand", key: "d", how: "drag to draw a line; end where you started to close it" },
+  { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter ends, the first corner closes" }
 ];
 var KEY_LIST = [
   { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
@@ -1105,8 +1229,8 @@ var KEY_LIST = [
       ["Enter", "finish the shape"],
       ["Backspace", "take back the last point"],
       ["Esc", "cancel the shape; once more: back to Select"],
-      ["1 to 9", "choose a class"],
-      ["A or S", "add, or subtract"]
+      ["1 to 9", "choose a label"],
+      ["A or S", "close and fill: add, or cut out"]
     ]
   },
   {
@@ -1114,7 +1238,8 @@ var KEY_LIST = [
     keys: [
       ["Ctrl or Cmd + Z", "undo; with Shift: do it again"],
       ["Shift + drag", "move the selected shape"],
-      ["Delete", "delete the chosen point; with Shift: the shape"],
+      ["Delete", "delete the selected shape, or the point you chose"],
+      ["H", "hide or show the selected shape"],
       ["Ctrl or Cmd + S", "save the project"]
     ]
   },
@@ -1123,7 +1248,8 @@ var KEY_LIST = [
     keys: [
       ["Space + drag", "always moves the image; so does the middle button"],
       ["Ctrl + wheel", "zoom (or pinch)"],
-      ["Wheel or , .", "next plane, plane before"],
+      ["Wheel or , .", "plane before, next plane; with Shift + , . ten planes"],
+      ["F", "next stain"],
       ["M", "hide or show model results"],
       ["I", "even illumination on or off"]
     ]
@@ -1601,7 +1727,7 @@ function buildExplore(d) {
         formatBytes(s.bytes),
         (!entry || s.region) && `region: ${s.region ?? NO_REGION}`,
         s.date && `acquired ${s.date}`,
-        placeText(s)
+        placeText2(s)
       ].filter(Boolean).join(" · ")
     );
     const side = h("p", { className: "hw-ex-side note" });
@@ -1764,7 +1890,7 @@ function buildExplore(d) {
     return li;
   }
   const placed = (s) => s.stains[0]?.entry ? s.stains.find((x) => x.entry?.facts.position !== void 0)?.entry?.facts.from : positions[s.sub]?.[s.sample]?.[1];
-  function placeText(s) {
+  function placeText2(s) {
     const how = placed(s);
     if (how === "measured") return "place along the brain: measured";
     if (how === "assumed") return "place along the brain: from the samples beside it, not measured";
@@ -5427,6 +5553,7 @@ var CLASS_COLORS = {
 var PLANE_AXIS = { xy: "z", xz: "y", yz: "x" };
 var ALL_PLANES = "4panel";
 var SHAPE_INDEX = { z: 0, y: 1, x: 2 };
+var PLANE_KEYS = { ",": -1, ".": 1, "<": -10, ">": 10 };
 async function installModes(o) {
   const decoded = decodeModes(o.ui, o.search);
   let session = decoded.session;
@@ -5478,8 +5605,9 @@ async function installModes(o) {
       title: projPanel ? "Save this session as a project file, or load one (or drop it on the page)" : "Project files are not available",
       onclick: () => showProject(!projOpen)
     },
-    "Project"
+    "▾"
   );
+  project.setAttribute("aria-label", "Project and label files");
   if (projPanel) {
     const close = h("button", { type: "button", id: "hw-projpop-close", onclick: () => showProject(false) }, "Close");
     projPop.append(h("h3", {}, "Project file"), ...[...projPanel.children].filter((n) => n.tagName !== "SUMMARY"), close);
@@ -5526,28 +5654,41 @@ async function installModes(o) {
   const even = byId("evenctl");
   if (even) top.append(even);
   if (copy) {
-    copy.textContent = "Copy link";
+    copy.textContent = "Share";
+    copy.title = "Copy a link to this view";
     top.append(copy);
   }
   const unsavedN = h("span", { id: "hw-unsaved", hidden: true });
+  const savedText = h("span");
+  const saved = h("span", { id: "hw-saved", role: "status" }, "", unsavedN, savedText);
   const save = h(
     "button",
     { type: "button", id: "hw-save-project", disabled: !projPanel, onclick: () => byId("proj-save")?.click() },
-    "Save ",
-    unsavedN
+    "Save"
   );
+  let savedAt = "";
+  let savedSaid = "";
+  let savedKey = "";
   function renderSave() {
     const n = shell.unsavedCount ?? 0;
-    const text3 = String(n);
-    if (unsavedN.textContent === text3 && save.title) return;
-    unsavedN.textContent = text3;
+    const said = byId("proj-status")?.textContent ?? "";
+    if (said !== savedSaid && /^saved /.test(said)) savedAt = (/* @__PURE__ */ new Date()).toTimeString().slice(0, 5);
+    savedSaid = said;
+    const key = `${n} ${savedAt}`;
+    if (key === savedKey) return;
+    savedKey = key;
+    unsavedN.textContent = String(n);
     unsavedN.hidden = !n;
+    savedText.textContent = n ? " not saved" : savedAt ? `Saved ${savedAt}` : "";
+    saved.dataset.n = String(n);
+    save.classList.toggle("on", n > 0);
     const what = n === 0 ? "Nothing new to save." : `${n} change${n === 1 ? " is" : "s are"} not saved.`;
-    save.title = `${what} Saves a project file with this view and your annotations (Ctrl or Cmd + S). Options are under Project.`;
+    save.title = `${what} Saves a project file with this view and your annotations (Ctrl or Cmd + S).`;
     save.setAttribute("aria-label", n ? `Save, ${n} not saved` : "Save");
   }
   renderSave();
-  top.append(save, project);
+  top.append(saved, h("span", { className: "hw-saves" }, save, project));
+  if (copy) top.append(copy);
   document.body.prepend(top);
   document.body.append(projPop);
   const panel = (mode, area, ...kids) => {
@@ -5701,12 +5842,12 @@ async function installModes(o) {
   };
   const selectGroup = toolGroup("Select");
   const drawGroup = toolGroup("Draw");
-  const lookGroup = toolGroup("Look");
   for (const { name, id, key, how } of TOOLS) {
     const b = h(
       "button",
       { type: "button", title: `${name} (${key.toUpperCase()}): ${how}`, dataset: { tool: id }, onclick: () => setTool(id) },
-      name
+      icon(id),
+      h("span", {}, name)
     );
     b.setAttribute("aria-keyshortcuts", key.toUpperCase());
     toolButtons.set(id, b);
@@ -5755,7 +5896,7 @@ async function installModes(o) {
     if (back) button.focus();
     return true;
   }
-  function popButton(id, text3, title, ...kids) {
+  function popButton(id, text3, title, face, ...kids) {
     const pop = h("div", { id: `${id}-pop`, className: "hw-pop", role: "group", "aria-label": text3, hidden: true }, ...kids);
     const button = h(
       "button",
@@ -5763,6 +5904,7 @@ async function installModes(o) {
         type: "button",
         id,
         title,
+        "aria-label": text3,
         "aria-expanded": "false",
         "aria-controls": pop.id,
         onclick: () => {
@@ -5775,7 +5917,7 @@ async function installModes(o) {
           placePop();
         }
       },
-      `${text3} ▾`
+      face
     );
     pop.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && closePop(true)) e.stopPropagation();
@@ -5809,7 +5951,7 @@ async function installModes(o) {
     "Back to Review"
   );
   const palette = h("div", { id: "hw-palette", role: "listbox", "aria-label": "Class" });
-  const labelSec = h("section", { id: "hw-labels" }, h("h3", {}, "Label for new shapes"));
+  const labelSec = h("section", { id: "hw-labels" });
   adopt(labelSec, ["trace-task"]);
   labelSec.append(palette);
   const found = h("div", { id: "hw-pick-found" });
@@ -5829,25 +5971,70 @@ async function installModes(o) {
   const ont = pick.querySelector("#trace-label-ont");
   if (ont)
     ont.title = "Terms come from the EBI Ontology Lookup Service and are kept in this browser. A shape keeps the label, the id and the version of its term.";
-  const addBtn = h("button", { type: "button", id: "hw-add", onclick: () => setStroke("add") }, "Add ", h("kbd", {}, "A"));
-  const subBtn = h("button", { type: "button", id: "hw-sub", onclick: () => setStroke("subtract") }, "Subtract ", h("kbd", {}, "S"));
-  const strokeGroup = h("div", { className: "hw-tools", id: "hw-stroke", role: "group", "aria-label": "How it draws" }, addBtn, subBtn);
+  const chose = () => {
+    if (closePop()) byId("ng")?.focus();
+  };
+  labelSec.addEventListener("click", (e) => {
+    if (e.target.closest(".hw-cls, #trace-label-results button")) chose();
+  });
+  labelSec.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target === search && !search?.value) chose();
+  });
+  const labelPop = popButton("hw-label", "Label", "Label for what you draw next (keys 1 to 9)", "", labelSec);
+  const labelBtn = labelPop.querySelector("button");
+  const labelSwatch = h("i", { className: "hw-swatch" });
+  const labelText = h("span");
+  labelBtn.append(labelSwatch, labelText, h("span", { className: "note" }, "▾"));
+  const fillBtn = h(
+    "button",
+    {
+      type: "button",
+      id: "hw-fill",
+      title: "Off: you get the line you drew. On: each new shape is closed and filled",
+      onclick: () => setFill(!byId("trace-fill")?.checked)
+    },
+    icon("fill"),
+    "Close and fill"
+  );
+  const addBtn = h("button", { type: "button", id: "hw-add", title: "Add (A)", onclick: () => setStroke("add") }, "Add");
+  const subBtn = h(
+    "button",
+    { type: "button", id: "hw-sub", title: "Cut out of what is there (S)", onclick: () => setStroke("subtract") },
+    "Cut out"
+  );
+  const strokeGroup = h("div", { id: "hw-stroke", role: "group", "aria-label": "How it draws" }, fillBtn, addBtn, subBtn);
   adopt(strokeGroup, ["trace-fill"]);
-  strokeGroup.querySelector("label:has(#trace-fill)")?.setAttribute("title", "Fill closed shapes into the label set");
-  const fillText = strokeGroup.querySelector("label:has(#trace-fill)")?.lastChild;
-  if (fillText) fillText.textContent = " Fill";
-  const undoGroup = h("div", { className: "hw-tools", role: "group", "aria-label": "Undo and redo" });
+  const selFill = h("button", { type: "button", id: "hw-sel-fill", onclick: () => fillSelected() });
+  const selGroup = h("div", { id: "hw-sel", role: "group", "aria-label": "The selected shape", hidden: true }, selFill);
+  adopt(selGroup, ["trace-del-shape"]);
+  const delBtn = selGroup.querySelector("#trace-del-shape");
+  if (delBtn) {
+    delBtn.textContent = "Delete";
+    delBtn.title = "Delete the shape (Delete)";
+  }
+  const options = h("div", { id: "hw-opt" }, strokeGroup, selGroup);
+  const undoGroup = h("div", { className: "hw-undo", role: "group", "aria-label": "Undo and redo" });
   adopt(undoGroup, ["trace-undo", "trace-redo"]);
+  for (const [id, sign, word] of [
+    ["trace-undo", "↶", "Undo"],
+    ["trace-redo", "↷", "Redo"]
+  ]) {
+    const b = undoGroup.querySelector(`#${id}`);
+    if (!b) continue;
+    b.replaceChildren(sign, ...id === "trace-undo" ? [h("span", { className: "hw-word" }, " Undo")] : []);
+    b.setAttribute("aria-label", word);
+    b.title = id === "trace-undo" ? "Undo (Ctrl or Cmd + Z)" : "Redo (Ctrl or Cmd + Shift + Z)";
+  }
   const editSec = h("section", { id: "hw-shape" }, h("h3", {}, "Shape you edit"));
   adopt(editSec, ["trace-edit"]);
   editSec.hidden = true;
   const regions = byId("regionspanel");
   const refList = h("div", { id: "hw-ref", role: "group", "aria-label": "Reference overlay" });
   const blind = h("input", { type: "checkbox", id: "hw-blind", onchange: () => setBlind(blind.checked) });
-  const resultsBox = popButton(
-    "hw-results",
-    "Results",
-    "Model results over the image: show, hide, or label blind",
+  const resultsSec = h(
+    "section",
+    {},
+    h("h3", {}, "Results of software"),
     refList,
     h(
       "label",
@@ -5856,10 +6043,10 @@ async function installModes(o) {
         title: "For a gold set: hides model results, Python layers and other labels. The label file does not say that you labeled blind."
       },
       blind,
-      "Label blind"
+      "Hide results of software (blind)"
     )
   );
-  const advSec = h("section", {}, h("h3", {}, "Outlines"));
+  const advSec = h("section", {}, h("h3", {}, "Smooth and simplify new outlines"));
   adopt(advSec, ["trace-simplify", "trace-smooth", "trace-polylines", "trace-clear", "trace-status"]);
   const annSec = h("section", {});
   adopt(annSec, ["trace-annotator"]);
@@ -5871,18 +6058,110 @@ async function installModes(o) {
   adopt(labelFiles, ["trace-export", "trace-load"]);
   const projClose = projPop.querySelector("#hw-projpop-close");
   if (projClose) projClose.before(annSec, labelFiles);
-  lookGroup.append(popButton("hw-stains", "Stains", "Stains, colors and brightness of the image", chanSlot("annotate")), resultsBox);
-  const alignBtn = h(
+  const openData = byId("open-data");
+  const about = byId("bn-about");
+  const bannerRow = openData?.parentElement ?? null;
+  const moreFirst = h("section", { className: "hw-items" });
+  const viewerBtn = h(
     "button",
-    { type: "button", id: "hw-align", disabled: true, onclick: () => byId("cmp-align-open")?.click() },
-    "Align…"
+    {
+      type: "button",
+      id: "hw-ngown",
+      title: "Neuroglancer's own bar and list of layers, for special cases",
+      onclick: () => setNgOwn(!ngOwn)
+    },
+    "Viewer controls (Neuroglancer)"
   );
-  toolGroup("Align", alignBtn);
-  rail.append(strokeGroup, undoGroup);
-  toolGroup("More", popButton("hw-more", "More", "How outlines are kept, and Clear", advSec), keysBtn);
+  const moreLast = h("section", { className: "hw-items" }, viewerBtn);
+  const moreState = h("section", {}, h("h3", {}, "What the page does now"));
+  const morePop = popButton(
+    "hw-more",
+    "More",
+    "More: open data, results, outlines, the viewer, about",
+    "•••",
+    moreFirst,
+    resultsSec,
+    advSec,
+    moreLast,
+    moreState
+  );
+  const listBtn = h(
+    "button",
+    {
+      type: "button",
+      id: "hw-list",
+      title: "Show or hide the list of annotations",
+      "aria-pressed": "true",
+      onclick: () => setList(!listOn)
+    },
+    "List"
+  );
+  const own = h("span", { id: "hw-own" }, listBtn, keysBtn, morePop);
+  top.append(own);
+  let listOn = true;
+  function setList(on) {
+    listOn = on;
+    document.body.classList.toggle("hw-nolist", !on);
+    listBtn.setAttribute("aria-pressed", String(on));
+  }
+  let ngOwn = false;
+  function setNgOwn(on) {
+    ngOwn = on;
+    viewerBtn.setAttribute("aria-pressed", String(on));
+    const v = viewer();
+    if (v) setUiVisibility(v, ngUi(MODE_SPECS.annotate.ui));
+    plainViewer();
+  }
+  const plainViewer = () => byId("ng")?.contentDocument?.body?.classList.toggle("hw-plain", session.mode === "annotate" && !ngOwn);
+  const ngUi = (u) => session.mode === "annotate" && ngOwn ? { showTopBar: null, showLayerPanel: null } : u;
+  const chip = h("div", { id: "hw-chip", role: "status" });
+  const stainBtns = h("span", { id: "hw-stainbtns", role: "group", "aria-label": "Stain" });
+  const brightPop = popButton(
+    "hw-bright",
+    "Brightness and color",
+    "Brightness and color of the image",
+    "☀ Brightness",
+    chanSlot("annotate")
+  );
+  const look2 = h("div", { id: "hw-fl" }, stainBtns, brightPop);
+  const posBtn = h("button", {
+    type: "button",
+    id: "hw-pos",
+    title: "Place under the pointer. Click to copy it",
+    onclick: () => void copyPlace()
+  });
+  const scale = h("span", { id: "hw-scale", role: "img", "aria-label": "Scale bar" });
+  const zoomBtn = (sign, name, by2) => h("button", { type: "button", title: name, "aria-label": name, onclick: () => zoomBy(viewer(), by2) }, sign);
+  const place = h(
+    "div",
+    { id: "hw-fr" },
+    posBtn,
+    scale,
+    zoomBtn("−", "Zoom out", 1.4),
+    zoomBtn("+", "Zoom in", 1 / 1.4),
+    h("button", { type: "button", id: "hw-fit", title: "The whole image", onclick: () => fitView() }, "Fit")
+  );
+  document.querySelector("main")?.append(chip, look2, place);
+  const setbar = byId("setbar");
+  const setbarHome = h("span", { hidden: true });
+  setbar?.before(setbarHome);
+  function placeShared() {
+    const here = session.mode === "annotate";
+    if (here) {
+      if (openData) moreFirst.append(openData);
+      if (about) moreLast.append(about);
+      moreState.append(status);
+      if (even) brightPop.querySelector(".hw-pop").append(even);
+      if (setbar) look2.append(setbar);
+    } else {
+      if (bannerRow) bannerRow.append(...[openData, about].filter((x) => x !== null));
+      dataLine.after(status, ...even ? [even] : []);
+      if (setbar) setbarHome.after(setbar);
+    }
+  }
+  rail.append(labelPop, options, undoGroup);
   app.append(rail);
   const planeLabel = h("b", { id: "hw-plane-z" }, "plane");
-  const planeRange = h("span", { className: "note" });
   const planeSlider = h("input", {
     type: "range",
     id: "hw-plane-slider",
@@ -5892,20 +6171,27 @@ async function installModes(o) {
     oninput: () => goPlane(+planeSlider.value)
   });
   const nav = (txt, d, title) => h("button", { type: "button", title, onclick: () => stepPlane(d) }, txt);
-  const below = h(
+  const marks = h("span", { id: "hw-marks", role: "group", "aria-label": "Planes with annotations" });
+  const track = h("div", { id: "hw-track" }, planeSlider, marks);
+  planeSlider.setAttribute("aria-label", "Plane");
+  const planeNav = h(
     "div",
-    { id: "hw-planenav", className: "hw-panel", dataset: { for: "annotate", area: "below" } },
+    { id: "hw-planenav", role: "group", "aria-label": "Plane" },
+    nav("‹", -1, "Previous plane (,)"),
     planeSel,
-    nav("«", -10, "Back 10 planes"),
-    nav("‹", -1, "Previous plane"),
     planeLabel,
-    planeRange,
-    planeSlider,
-    nav("›", 1, "Next plane"),
-    nav("»", 10, "Forward 10 planes")
+    nav("›", 1, "Next plane (.)"),
+    track
   );
-  app.append(below);
-  panel("annotate", "right", backToReview, labelSec, regions, editSec).id = "hw-side";
+  rail.append(planeNav);
+  const coarse = matchMedia("(pointer: coarse)");
+  const placeTrack = () => {
+    if (coarse.matches) document.querySelector("main")?.append(track);
+    else planeNav.append(track);
+  };
+  placeTrack();
+  coarse.addEventListener("change", placeTrack);
+  panel("annotate", "right", backToReview, regions, editSec).id = "hw-side";
   const coarseBox = h("div", { id: "hw-coarse", role: "status", hidden: true });
   document.querySelector("main")?.append(coarseBox);
   const structures = installStructures({
@@ -6192,7 +6478,10 @@ async function installModes(o) {
     const v = viewer();
     if (!v) return;
     if (plan.layout !== null && !shell.ownsLayout) setLayout(v, plan.layout);
-    setUiVisibility(v, plan.ui);
+    setUiVisibility(v, ngUi(plan.ui));
+    const own2 = v;
+    for (const k of ["showScaleBar", "showAxisLines"]) if (own2[k]) own2[k].value = session.mode !== "annotate";
+    plainViewer();
     shell.modeViews?.(session.mode);
   }
   const ngButtons = [explore.view, displaySec].map((at) => {
@@ -6241,8 +6530,10 @@ async function installModes(o) {
   }
   function render2() {
     document.body.dataset.hwMode = session.mode;
+    closePop();
     placeChannels();
     structures.setActive(session.mode === "review");
+    placeShared();
     explore.setActive(session.mode === "explore");
     checkRoom();
     if (regions) regions.dataset.live = session.mode === "annotate" ? "1" : "0";
@@ -6309,6 +6600,20 @@ async function installModes(o) {
       );
       palette.append(row);
     }
+    renderLabel();
+  }
+  function labelNow() {
+    const own2 = shell.hook()?.trace?.options?.().label;
+    const cls = +(byId("trace-cls")?.value ?? NaN);
+    return labelName(own2 ?? { text: CLASS_NAMES[cls] ?? String(cls), source: "list" });
+  }
+  function renderLabel() {
+    const cls = +(byId("trace-cls")?.value ?? NaN);
+    labelSwatch.style.background = CLASS_COLORS[cls] ?? "#999";
+    const name = labelNow();
+    if (labelText.textContent === name) return;
+    labelText.textContent = name;
+    labelBtn.setAttribute("aria-label", `Label: ${name}`);
   }
   function setClass(cls) {
     setControl("trace-cls", String(cls));
@@ -6321,6 +6626,22 @@ async function installModes(o) {
     addBtn.setAttribute("aria-pressed", String(s === "add"));
     subBtn.setAttribute("aria-pressed", String(s === "subtract"));
   }
+  function setFill(on) {
+    setControl("trace-fill", on);
+    if (!on) setStroke("add");
+    syncTool();
+  }
+  const drawsShape = () => currentTool === "freehand" || currentTool === "polygon";
+  const chosenShape = () => {
+    const t = shell.hook()?.trace;
+    const id = t?.selection?.()?.id;
+    return id && t?.regions?.().find((x) => x.id === id) || null;
+  };
+  function fillSelected() {
+    const x = chosenShape();
+    const run2 = x && shell.hook()?.trace?.edit?.(x.id, x.closed ? { op: "fill", fill: !x.fill } : { op: "close", fill: true });
+    run2?.catch(() => void 0);
+  }
   function setTool(t) {
     currentTool = t;
     setControl("trace-tool", t);
@@ -6331,15 +6652,100 @@ async function installModes(o) {
     const tool = byId("trace-tool")?.value ?? currentTool;
     if (toolButtons.has(tool)) currentTool = tool;
     for (const [k, b] of toolButtons) b.setAttribute("aria-pressed", String(k === currentTool));
-    editSec.hidden = currentTool !== "edit" || !shell.hook()?.trace?.selection?.();
-    strokeGroup.classList.toggle("hw-off", currentTool === "edit");
+    const shape = currentTool === "edit" ? chosenShape() : null;
+    editSec.hidden = !shape;
+    const fill = !!byId("trace-fill")?.checked;
+    strokeGroup.hidden = !drawsShape();
+    fillBtn.setAttribute("aria-pressed", String(fill));
+    addBtn.hidden = subBtn.hidden = !fill;
+    selGroup.hidden = !shape;
+    if (shape) {
+      selFill.textContent = fillText(shape);
+      selFill.title = lockedText(shape);
+      selFill.disabled = !!selFill.title;
+    }
+    const cut = byId("trace-mode")?.value === "subtract";
+    const said = chipText({
+      tool: currentTool,
+      label: labelNow(),
+      fill,
+      cut,
+      selected: shape,
+      touch: coarse.matches,
+      blind: session.annotate.blind
+    });
+    const key = JSON.stringify([said, labelSwatch.style.background, currentTool]);
+    if (chip.dataset.key === key) return;
+    chip.dataset.key = key;
+    const dot = h("i", { className: "hw-swatch", hidden: currentTool === "edit" });
+    dot.style.background = labelSwatch.style.background;
+    chip.replaceChildren(dot, h("b", {}, said.title), h("span", {}, said.text));
   }
-  function syncAlign() {
-    const open2 = byId("cmp-align-open");
-    const can = !!open2 && !open2.disabled && !open2.closest("[hidden]");
-    alignBtn.disabled = !can;
-    alignBtn.title = can ? "Lay one image on another one" : "For two or more images side by side. Open them under Views.";
-    alignBtn.setAttribute("aria-pressed", String(!!shell.hook()?.views?.info?.().align));
+  function placeNow() {
+    const c = core();
+    if (!c) return null;
+    const m = c.viewer.mouseState;
+    return { names: Object.keys(c.state().dimensions ?? {}), at: m?.active && m.position?.length ? m.position : c.position() };
+  }
+  function updatePlace() {
+    const c = core();
+    if (!c) return;
+    const names = planeNames.length ? planeNames : planeNames = Object.keys(c.state().dimensions ?? {});
+    const m = c.viewer.mouseState;
+    const text3 = placeText(names, m?.active && m.position?.length ? m.position : c.position());
+    if (posBtn.textContent !== text3) posBtn.textContent = text3;
+    drawScale(scale, shell.viewSetOn ? null : umPerPixel(c.viewer));
+  }
+  let planeNames = [];
+  async function copyPlace() {
+    const p = placeNow();
+    if (!p) return;
+    const c = core().position();
+    const text3 = p.names.map((n, i) => `${n} ${Math.floor(c[i] ?? 0)}`).join(", ");
+    await navigator.clipboard?.writeText(text3).then(
+      () => shell.tell?.(`Copied: ${text3}`),
+      () => shell.tell?.(text3)
+    );
+  }
+  function fitView() {
+    const p = planeInfo();
+    const v = viewer();
+    const cur = shell.current;
+    const el = [...v?.display?.panels ?? []].find((q) => q.sliceView && q.element?.clientWidth)?.element;
+    const um = umPerPixel(v);
+    if (!v || !cur || !el) return;
+    const axis = p?.axis ?? "z";
+    const names = Object.keys(core().state().dimensions ?? {});
+    const pos = [...core().position()];
+    const side = (n) => (cur.shape[SHAPE_INDEX[n]] ?? 1) * (cur.sp[SHAPE_INDEX[n]] ?? 1);
+    const flat = ["x", "y", "z"].filter((n) => n !== axis);
+    for (const n of flat) {
+      const i = names.indexOf(n);
+      const lo = cur.ids.length > 1 ? 0 : Math.round((cur.off[SHAPE_INDEX[n]] ?? 0) / (cur.sp[SHAPE_INDEX[n]] ?? 1));
+      if (i >= 0) pos[i] = lo + (cur.shape[SHAPE_INDEX[n]] ?? 1) / 2;
+    }
+    const across = axis === "x" ? "z" : "x";
+    const down = flat.find((n) => n !== across);
+    setCamera(v, pos);
+    const z = v.navigationState?.zoomFactor;
+    const now = um ?? z?.value;
+    if (z && now) z.value *= 1.04 * Math.max(side(across) / el.clientWidth, side(down) / el.clientHeight) / now;
+  }
+  let stainKey = "";
+  function renderStains() {
+    const s = shell.stainButtons?.() ?? null;
+    const key = JSON.stringify(s);
+    if (key === stainKey) return;
+    stainKey = key;
+    const held = stainBtns.contains(document.activeElement) ? document.activeElement?.textContent : null;
+    stainBtns.replaceChildren(
+      ...(s?.all ?? []).map((n) => {
+        const b = h("button", { type: "button", title: `Show ${n} (F: next stain)`, onclick: () => shell.showStain?.(n) }, n);
+        b.setAttribute("aria-pressed", String(!!s?.on.includes(n)));
+        return b;
+      })
+    );
+    if (held) [...stainBtns.children].forEach((b) => b.textContent === held && b.focus());
   }
   function straighten() {
     viewer()?.navigationState?.pose?.orientation?.reset();
@@ -6397,7 +6803,6 @@ async function installModes(o) {
   function setBlind(on) {
     session.annotate.blind = on;
     blind.checked = on;
-    resultsBox.querySelector("button").textContent = on ? "Results: blind ▾" : "Results ▾";
     const v = viewer();
     if (!v) return renderRef();
     if (on) {
@@ -6408,6 +6813,7 @@ async function installModes(o) {
       blindHidden = [];
     }
     renderRef();
+    syncTool();
   }
   function enterAnnotate(again = false) {
     const a2 = session.annotate;
@@ -6500,7 +6906,8 @@ async function installModes(o) {
     if (d < 0) return null;
     const slab = cur.ids.length > 1;
     const lo = slab ? 0 : Math.round((cur.off[si] ?? 0) / (cur.sp[si] ?? 1));
-    return { axis, d, lay, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
+    const steps = !document.body.classList.contains("hw-image") || document.body.classList.contains("hw-cut");
+    return { axis, d, lay, steps, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
   }
   function updatePlane() {
     planeSel.disabled = !!shell.viewSetOn;
@@ -6509,8 +6916,9 @@ async function installModes(o) {
     if (document.activeElement !== planeSel && [...planeSel.options].some((q) => q.value === p.lay))
       planeSel.value = PLANE_AXIS[String(p.lay)] ? Object.keys(PLANE_AXIS).find((k) => PLANE_AXIS[k] === p.axis) : String(p.lay);
     const z = Math.floor(p.pos[p.d] ?? 0);
-    planeLabel.textContent = `plane ${p.axis} ${z}`;
-    planeRange.textContent = `of ${p.lo} - ${p.hi}`;
+    planeLabel.textContent = `${p.axis} ${z}`;
+    planeLabel.title = `Plane ${z} of ${p.lo} to ${p.hi}`;
+    drawMarks(marks, planeMarks(shell.hook()?.trace?.regions?.() ?? [], p.axis, p.lo, p.hi), p.axis, goPlane);
     planeSlider.min = String(p.lo);
     planeSlider.max = String(p.hi);
     if (document.activeElement !== planeSlider) planeSlider.value = String(z);
@@ -6582,8 +6990,8 @@ async function installModes(o) {
     }
     const panelPx = byId("ng")?.clientWidth || 800;
     const widthVox = cur.shape[SHAPE_INDEX.x] ?? 1;
-    const scale = Math.min(s.crossSectionScale ?? Infinity, widthVox / 8 / panelPx);
-    return { seed, n: 20, base: [...s.position ?? c.position()], ranges, crossSectionScale: Number.isFinite(scale) ? scale : void 0 };
+    const scale2 = Math.min(s.crossSectionScale ?? Infinity, widthVox / 8 / panelPx);
+    return { seed, n: 20, base: [...s.position ?? c.position()], ranges, crossSectionScale: Number.isFinite(scale2) ? scale2 : void 0 };
   }
   function newQueue(seed = Math.floor(Math.random() * 2 ** 31)) {
     const q = queueSpec(seed);
@@ -6807,6 +7215,7 @@ async function installModes(o) {
       const cls = classForKey(e.key, classes());
       const tool = TOOLS.find((t2) => t2.key === k && !e.shiftKey);
       const t = shell.hook()?.trace;
+      const chosen = k === "h" ? t?.regions?.().find((x) => x.chosen) ?? null : null;
       const draft = !inFrame(e) && !(e.key === "Enter" && onControl(e)) && !e.target.closest?.('[role="dialog"]');
       used = true;
       if (e.key === "Escape" && closePop(true)) {
@@ -6817,11 +7226,17 @@ async function installModes(o) {
         t.select?.(null);
       } else if (k === " " && (inFrame(e) || overImage()) && !onControl(e))
         t?.hand?.(handHeld = true);
-      else if (e.key === "?" || k === "h" && !e.shiftKey) showKeys();
+      else if (e.key === "?") showKeys();
       else if (tool) {
         if (tool.id === currentTool || !t?.hold?.()) setTool(tool.id);
       } else if (cls !== null) setClass(cls);
-      else if (k === "a" || k === "s") setStroke(k === "a" ? "add" : "subtract");
+      else if ((k === "a" || k === "s") && drawsShape()) {
+        setFill(true);
+        setStroke(k === "a" ? "add" : "subtract");
+        syncTool();
+      } else if (k === "h" && chosen) t?.setHidden?.(chosen.id, !chosen.hidden);
+      else if ((e.key === "Delete" || e.key === "Backspace") && !inFrame(e) && t?.selection?.()) t.deleteKey?.(e);
+      else if (PLANE_KEYS[e.key] && planeInfo()?.steps) stepPlane(PLANE_KEYS[e.key]);
       else if (k === "m") flashReference();
       else used = false;
     } else if (session.mode === "review" && structures.open) {
@@ -6849,6 +7264,22 @@ async function installModes(o) {
     toolIn = core();
     syncTool();
   });
+  setInterval(() => {
+    if (session.mode === "annotate" && !covered) updatePlace();
+  }, 120);
+  function placeFeet() {
+    const m = document.querySelector("main");
+    const ng = byId("ng")?.getBoundingClientRect();
+    const r = m.getBoundingClientRect();
+    if (ng) m.style.setProperty("--hw-foot", `${Math.max(0, Math.round(r.bottom - ng.bottom))}px`);
+    let head = 0;
+    const doc = shell.viewSetOn ? byId("ng")?.contentDocument : null;
+    for (const e of doc?.querySelectorAll(".hwv-head, .hwv-what:not(.ask)") ?? []) {
+      const b = e.getBoundingClientRect();
+      if (b.height && b.top < 60) head = Math.max(head, Math.ceil(b.bottom) - (e.className === "hwv-head" ? 0 : 4));
+    }
+    m.style.setProperty("--hw-head", `${head}px`);
+  }
   let seenCore = null;
   const seenPy = /* @__PURE__ */ new Set();
   let tick = 0;
@@ -6862,17 +7293,20 @@ async function installModes(o) {
     const where = at.mode === "strip" ? strip?.selectedOptions[0]?.textContent ?? "one strip" : "whole slab";
     const image = cur?.at?.mode === "image" ? cur.at.name : void 0;
     const none = cur ? void 0 : document.body.dataset.hwNone;
-    dataLine.textContent = image ?? none ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? "" : " …"}`;
+    const full = `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}`;
+    dataLine.title = `${image ?? full}. Click for the samples (Explore)`;
+    dataLine.textContent = session.mode === "annotate" && !image && !none ? `${at.sub} · ${at.sample}${at.mode === "strip" ? ` · ${where}` : ""}${cur ? "" : " …"}` : image ?? none ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? "" : " …"}`;
     syncReview();
     renderSave();
     if (!c) return;
     if (c !== seenCore) {
+      planeNames = [];
       seenCore = c;
       byId("ng")?.contentWindow?.addEventListener("keydown", onKey, true);
       byId("ng")?.contentWindow?.addEventListener("pointerdown", () => closePop(), true);
       blindHidden = [];
-      const own = shell.current?.layout;
-      if (own !== void 0 && !shell.ownsLayout) session.layouts[session.mode] = own;
+      const own2 = shell.current?.layout;
+      if (own2 !== void 0 && !shell.ownsLayout) session.layouts[session.mode] = own2;
       const plan = planSwitch(session, session.mode, void 0);
       applyViewer(session.mode === "review" && structures.open ? { ...plan, layout: null } : plan);
       if (session.mode === "annotate") enterAnnotate(true);
@@ -6886,7 +7320,9 @@ async function installModes(o) {
     if (session.mode === "annotate") {
       updatePlane();
       syncTool();
-      syncAlign();
+      renderLabel();
+      renderStains();
+      placeFeet();
       if (tick % 2 === 0) renderRef();
       void checkThickness();
       const help = viewer()?.helpPanelState?.location;
@@ -6950,7 +7386,6 @@ async function installModes(o) {
 }
 export {
   ARRANGE_KEY,
-  COMPARE_GONE,
   DECISIONS,
   DECISION_KEYS,
   DEFAULT_ANNOTATE,

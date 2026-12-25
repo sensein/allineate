@@ -96,7 +96,7 @@ describe('the MRI in the space of a slab', () => {
     const nn = mriFor(p, { ...at('110', 'NN'), corrected: true }) as Beside;
     const lec = matrix(mriFor(p, at('110', 'LEC')));
     matrix(nn).forEach((row, i) => row.forEach((v, k) => expect(v).toBeCloseTo(lec[i]![k]! + (i === 1 && k === 5 ? 250 / 3.625 : 0), 9)));
-    expect(nn.text).toMatch(/fitted by software for LEC/);
+    expect(nn.text).toMatch(/fitted by software for LEC, about [\d.]+ mm off(?: in NN)?, not checked/);
     expect(nn.text).not.toMatch(/wrong|elsewhere/);
     expect(mriFor(p, at('110', 'NN'))).toEqual({ no: expect.stringMatching(/With even illumination on/) });
     delete p.slabs[key]!.page;
@@ -122,6 +122,16 @@ describe('the MRI in the space of a slab', () => {
     );
     expect(said([[6, 4.5]], true)).not.toMatch(/wrong/);
     expect((mriFor(p, at('162', 'NN')) as Beside).trust).toMatch(/placed automatically.*more than 4 mm/);
+  });
+  it('gives the error of the stain on screen, also at the places of another one', () => {
+    const lec = (corrected: boolean) => mriFor(places, { ...at('72', 'LEC'), corrected }) as Beside;
+    expect(lec(false).text).toContain('fitted by software, about 3.8 mm off, not checked');
+    expect(lec(true).text).toContain('fitted by software for NN, about 3.8 mm off in LEC, not checked');
+    expect(lec(true).trust).toMatch(/For LEC of this slab the error is about 3\.8 mm\. That number counts here\./);
+    expect(lec(true).trust).toMatch(/at the corrected places, half of the outline lies within 0\.7 to 1\.9 mm/);
+  });
+  it('names every strip that lies elsewhere, also one that states another voxel size', () => {
+    expect((mriFor(places, at('154', 'NN')) as Beside).text).toContain('Strips 1, 2, 3 and 10 lie elsewhere.');
   });
   it('shows none where the slab is drawn with another voxel size than the fit has', () => {
     expect(mriFor(places, { ...at('99', 'NN'), sp: [1, 1, 1] })).toEqual({

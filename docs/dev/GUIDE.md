@@ -39,7 +39,7 @@ and so on.
 ## How the page works
 
 1. `demo/index.html` loads `shell.js`. The shell builds the controls and registers the service worker `sw.js`. Then
-   `modes.js` (built from `packages/app/src/modes/`) arranges the controls into the five modes and the top bar.
+   `modes.js` (built from `packages/app/src/modes/`) arranges the controls into the four modes and the top bar.
 2. Explore lists the samples of DANDI 000108 from the DANDI API. If the API does not answer, it uses the snapshot
    `demo/catalog.json`. Opening a sample loads it into our own Neuroglancer build, which runs in an iframe
    (`ng/index.html`). A stitched slab is a virtual volume. The service worker routes its chunk requests to the page that

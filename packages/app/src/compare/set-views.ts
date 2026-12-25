@@ -71,6 +71,8 @@ interface Progress {
 /** a flip keeps the image before on screen until the next one is loaded, for this long at most; it says so after a moment */
 const WAIT = 30_000;
 const SAY = 250;
+/** after this long without a part of a picture beside the stains, the page says that the archive does not answer */
+const LONG = 15_000;
 /** colors that stay apart where stains lie over each other */
 const COLORS: Record<string, string> = { NN: '#4be06b', YO: '#ff5be0', LEC: '#4aa8ff' };
 /** below this width of an image, one view is shown at a time */
@@ -115,6 +117,9 @@ export function installSetViews(o: SetViewsOptions) {
   const has = (): Has => ({ stains: stains.map((s) => s.stain), others: roles((r) => !isNear(r)) as Other[], near: roles(isNear) });
   const roles = (of: (r: Role) => boolean) => beside.map((b) => b.role).filter(of);
   const besideIn = (show: readonly Role[]) => beside.find((b) => b.role === otherIn(show, has()));
+  /** what a view shows, by its name: another slab has one of its own */
+  const nameOf = (show: readonly Role[]) => besideIn(show)?.name ?? viewText(show);
+  const theName = (show: readonly Role[]) => (besideIn(show)?.name ? `Slab ${besideIn(show)!.name}` : `The ${viewText(show)}`);
   /** the view waits for a person to read something */
   const asks = (show: readonly Role[]) => {
     const b = besideIn(show);
@@ -700,14 +705,17 @@ export function installSetViews(o: SetViewsOptions) {
       const wait = (going?.slow && going.view === i) || empty(set!.views[i]!.show);
       const here = performance.now() < noDraw && i === set!.active && !!besideIn(set!.views[i]!.show);
       const lost = failed(set!.views[i]!.show);
-      h.say.style.display = wait || here || lost ? '' : 'none';
-      h.say.textContent = lost
-        ? lost
-        : here
-          ? 'Draw in a view of a stain'
-          : wait
-            ? `Loading ${besideIn(set!.views[i]!.show)?.name ?? viewText(set!.views[i]!.show)}…`
-            : '';
+      const slow = late(set!.views[i]!.show);
+      const name = nameOf(set!.views[i]!.show);
+      h.say.style.display = wait || here || lost || slow ? '' : 'none';
+      h.say.textContent = here
+        ? 'Draw in a view of a stain'
+        : lost ||
+          (slow === 'long'
+            ? `${theName(set!.views[i]!.show)} has not come yet: the archive does not answer, or is slow. The page keeps asking.`
+            : wait || slow
+              ? `Loading ${name}…`
+              : '');
       const at = sp && mouse && mouse.view !== k && panels[mouse.view] ? seenAt(mouse, k, sp) : null;
       h.cross.style.display = at ? '' : 'none';
       if (at) h.cross.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;
@@ -733,7 +741,19 @@ export function installSetViews(o: SetViewsOptions) {
     if (!b) return '';
     const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role)) as unknown as
       { layer?: { dataSources?: readonly { loadState?: { error?: unknown } }[] } | null } | undefined;
-    return l?.layer?.dataSources?.some((d) => d.loadState?.error) ? `The ${viewText(show_)} cannot be read now. Try again later.` : '';
+    return l?.layer?.dataSources?.some((d) => d.loadState?.error) ? `${theName(show_)} cannot be read now. Try again later.` : '';
+  }
+  /** a picture beside the stains that has not come: since when; the archive is asked again and again, without a word */
+  const askedAt = new Map<string, number>();
+  function late(show_: readonly Role[]): 'soon' | 'long' | null {
+    const b = besideIn(show_);
+    if (!b || asks(show_)) return null;
+    const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role)) as unknown as
+      { layer?: { renderLayers: readonly { layerChunkProgressInfo?: Progress }[] } | null } | undefined;
+    const drawn = l?.layer?.renderLayers.length && !empty(show_);
+    if (drawn) askedAt.delete(b.role);
+    else if (!askedAt.has(b.role)) askedAt.set(b.role, performance.now());
+    return drawn ? null : performance.now() - askedAt.get(b.role)! > LONG ? 'long' : 'soon';
   }
   /** no part of an image has come yet */
   function empty(show_: readonly Role[]): boolean {
@@ -864,13 +884,24 @@ export function installSetViews(o: SetViewsOptions) {
       const other_ = quick !== free;
       quick = free;
       if (!set) return;
-      if (was) was.bar = viewer.uiControlVisibilityState?.showLayerPanel?.value;
+      // after the views, the viewer has what the mode on screen shows, not the one they began in: Annotate has a scale bar of its own, and no lines
+      if (was) was = { ...was, bar: viewer.uiControlVisibilityState?.showLayerPanel?.value, scale: free, lines: free };
       chrome(true);
       if (!free) setLinked(true);
       if (other_ && set.views.some((v) => v.over)) changed(); // labels are in every view of Annotate
     },
     onChange(cb: () => void) {
       told = cb;
+    },
+    /** pictures that can stand beside the stains, known only after the set began; the other samples that the views show stay */
+    offer(others: readonly Beside[]) {
+      if (set) beside = [...others.filter((b) => !beside.some((q) => q.role === b.role)), ...beside];
+      told();
+    },
+    /** in the view here no stain is drawn: a picture beside the stains, where shapes are not drawn or changed */
+    noStain(target: EventTarget | null): boolean {
+      const k = set ? viewAt(target) : -1;
+      return k >= 0 && !!besideIn(set!.views[seen()[k]!]!.show);
     },
     start,
     /** one more picture that views can show */
