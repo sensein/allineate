@@ -21,6 +21,7 @@ export class Unpackers {
   constructor(max, start, { quiet = 20000, full = 16 } = {}) {
     this.max = max; this.start = start; this.quiet = quiet; this.most = full;
     this.list = []; this.queue = []; this.serial = 0; this.off = !max; this.paging = false; this.timer = 0;
+    this.onstop = (e) => console.warn(e.message);                               // called once, when the workers are given up
     this.onroom = () => {};                                                     // called when a chunk leaves the queue
   }
   /** whether so many chunks of this level or a coarser one wait that no more should be read */
@@ -65,9 +66,9 @@ export class Unpackers {
     }, this.quiet / 4);
   }
   _stop(err) {   // from now on the page does it; what a worker had is read again (Zarr._load tries again), what waits here is done here
-    this.off = true; clearInterval(this.timer); this.timer = 0; const all = this.list; this.list = [];
+    const first = !this.off; this.off = true; clearInterval(this.timer); this.timer = 0; const all = this.list; this.list = [];
     for (const w of all) { w.port.terminate(); for (const j of w.jobs.values()) j.reject(err); w.jobs.clear(); }
-    this._page();
+    if (first) this.onstop(err); this._page();
   }
   async _page() {   // one after the other, and the page can answer between two
     if (this.paging) return; this.paging = true;

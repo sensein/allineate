@@ -164,13 +164,13 @@ await tool('polygon');
 for (const [dx, dy] of [[20, -70], [80, -70], [80, -20]]) await page.mouse.click(Z.cx + dx, Z.cy + dy);
 await until(page, () => window.__shell.hook().trace.info().placing === 3, null, 5000);
 await page.mouse.dblclick(Z.cx + 30, Z.cy - 25); await after('clicks + double-click', 'polygon', 'z', true, 4);
-await tool('line'); await drag([[Z.cx - 90, Z.cy + 50], [Z.cx - 40, Z.cy + 70], [Z.cx + 10, Z.cy + 45], [Z.cx + 60, Z.cy + 75], [Z.cx + 90, Z.cy + 50]]); await after('drag', 'line', 'z', false);
+await tool('freehand', false); await drag([[Z.cx - 90, Z.cy + 50], [Z.cx - 40, Z.cy + 70], [Z.cx + 10, Z.cy + 45], [Z.cx + 60, Z.cy + 75], [Z.cx + 90, Z.cy + 50]]); await after('drag', 'line', 'z', false);
 // a polygon with fill off: a vector shape only
 await tool('polygon', false);
-for (const [dx, dy] of [[-90, 90], [-50, 90], [-70, 115]]) await page.mouse.click(Z.cx + dx, Z.cy + dy);
-await page.keyboard.press('Enter'); await after('fill off', 'polygon', 'z', false, 3);
+for (const [dx, dy] of [[-90, 90], [-50, 90], [-70, 115], [-90, 90]]) await page.mouse.click(Z.cx + dx, Z.cy + dy);   // back on the first corner: closed
+await after('fill off', 'polygon', 'z', false, 3);
 // x-z panel: line placed by clicks (the first click starts it), Enter; polygon by clicks with Backspace; freehand region
-await tool('line');
+await tool('polygon', false);
 for (const [dx, dy] of [[-80, -dz], [-50, dz], [-20, -dz / 2]]) await page.mouse.click(Y.cx + dx, Y.cy + dy);
 await until(page, () => window.__shell.hook().trace.info().placing === 3, null, 5000);
 await page.keyboard.press('Enter'); await after('clicks + Enter', 'line', 'y', false, 3);

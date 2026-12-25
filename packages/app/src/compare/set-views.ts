@@ -838,7 +838,8 @@ export function installSetViews(o: SetViewsOptions) {
     chrome(free: boolean) {
       quick = free;
       if (!set) return;
-      if (was) was.bar = viewer.uiControlVisibilityState?.showLayerPanel?.value;
+      // after the views, the viewer has what the mode on screen shows, not the one they began in: Annotate has a scale bar of its own, and no lines
+      if (was) was = { ...was, bar: viewer.uiControlVisibilityState?.showLayerPanel?.value, scale: free, lines: free };
       chrome(true);
       if (!free) setLinked(true);
     },
