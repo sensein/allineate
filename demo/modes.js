@@ -6735,8 +6735,8 @@ async function installModes(o) {
     if (closePop()) byId("ng")?.focus();
   };
   labelSec.addEventListener("click", (e) => {
-    const at = e.target.closest(".hw-cls, #trace-label-results button");
-    if (at) chose(!at.classList.contains("hw-cls"));
+    const own2 = e.composedPath().some((x) => x.id === "trace-label-results");
+    if (e.target.closest(own2 ? "button" : ".hw-cls")) chose(own2);
   });
   labelSec.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && e.target === search && !search?.value) chose(true);
@@ -7511,6 +7511,7 @@ async function installModes(o) {
     renderPalette();
   }
   function setClass(cls) {
+    shell.dropPicked?.();
     setControl("trace-cls", String(cls));
     session.annotate.cls = cls;
     renderPalette();
@@ -8282,7 +8283,10 @@ async function installModes(o) {
     session.annotate.cls = classes()[0] ?? session.annotate.cls;
     renderPalette();
   });
-  byId("trace-cls")?.addEventListener("change", () => renderPalette());
+  byId("trace-cls")?.addEventListener("change", (e) => {
+    session.annotate.cls = +e.target.value;
+    renderPalette();
+  });
   byId("trace-tool")?.addEventListener("change", () => {
     toolIn = core();
     syncTool();

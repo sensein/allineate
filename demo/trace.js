@@ -575,6 +575,10 @@ var TraceStore = class {
     const keep = task === void 0 ? [] : this.edits.filter((e) => e.task !== task);
     if (keep.length !== this.edits.length) this.commit(keep);
   }
+  /** how many steps undo can take back */
+  get depth() {
+    return this.at;
+  }
   get canUndo() {
     return this.at > 0;
   }

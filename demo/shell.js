@@ -475,7 +475,7 @@ $('plane-size').onclick = async () => {
 let generic = false;
 function annotateGeneric(on) {
   if (generic === on) return; generic = on; const set = (id, v) => { $(id).value = v; $(id).dispatchEvent(new Event('change')); };
-  set('trace-task', on ? 'tissue' : 'regions'); picked = on ? { source: 'text', text: 'region' } : null; showLabel(); syncTrace();
+  set('trace-task', on ? 'tissue' : 'regions'); picked = on ? { source: 'text', text: 'region' } : null; showLabel(); const t = syncTrace(); if (t) t.aside(null);
 }
 /** planes that are not a volume are shown one at a time: a layout that cuts across them goes back to one plane */
 function onePlane(h) {
@@ -997,12 +997,24 @@ function updateSuggestions() {
     } catch (e) { if (!ctl.signal.aborted) $('trace-label-status').textContent = `Ontology search unavailable (${e.message || e}); recent labels, the class list and free text still work.`; }
   }, 250);
 }
+/** a class takes the place of a label that was typed: Undo brings that label back as it was, before it takes a shape back */
+function dropPicked() {
+  if (!picked) return;
+  const now = () => [$('trace-task').value, $('trace-cls').value, picked], was = now(), t = traceApi(), typed = `"${picked.text.slice(0, 80)}"`; let then;
+  const put = ([task, cls, l]) => {
+    picked = l; if ($('trace-task').value !== task) { $('trace-task').value = task; $('trace-task').dispatchEvent(new Event('change')); }
+    $('trace-cls').value = cls; $('trace-cls').dispatchEvent(new Event('change'));
+  };
+  const said = () => tell(`The label is now ${currentLabel().text.replace(/_/g, ' ')}, not ${typed}.`, 'undo');
+  picked = null; if (!t) return;
+  t.aside({ undo: () => { then = now(); put(was); tell(`The label is ${typed} again.`); }, redo: () => { put(then); said(); } }); queueMicrotask(said);   // the class is set by then
+}
 function chooseLabel(l) {
   if (l.source === 'list') {                                                     // a list item: its label set and class
+    dropPicked();
     if (LISTS[l.list] && $('trace-task').value !== l.list) { $('trace-task').value = l.list; fillTraceCls(); }
     if ([...$('trace-cls').options].some((o) => +o.value === l.class)) $('trace-cls').value = String(l.class);
-    picked = null;
-  } else { picked = { ...l }; delete picked.class; }                           // its class is the selected one
+  } else { picked = { ...l }; delete picked.class; const t = traceApi(); if (t) t.aside(null); }   // its class is the selected one
   kept.set(RECENT_KEY, pushRecent(kept.get(RECENT_KEY, []), currentLabel()));
   $('trace-label-q').value = ''; renderSuggestions([]); showLabel(); syncTrace();
   $('trace-label-status').textContent = `Label for new shapes: ${currentLabel().text}.`;
@@ -1012,7 +1024,7 @@ $('trace-label-q').onfocus = updateSuggestions;
 $('trace-label-q').onblur = () => setTimeout(showLabel, 200);                   // after a click on a suggestion has chosen it
 $('trace-label-q').onkeydown = (ev) => { if (ev.key === 'Enter' && suggestions.length) { ev.preventDefault(); chooseLabel(suggestions[0].label); } else if (ev.key === 'Escape') { $('trace-label-q').value = ''; renderSuggestions([]); $('trace-label-q').blur(); } };
 $('trace-label-ont').onchange = updateSuggestions;
-$('trace-label-reset').onclick = () => { picked = null; showLabel(); syncTrace(); };
+$('trace-label-reset').onclick = () => { dropPicked(); showLabel(); syncTrace(); };
 showLabel();
 
 // ---- the list of annotations (issue #149) is the right panel of Annotate (packages/app/src/modes/annotate-panel.ts); this is what it asks of the page
@@ -1163,7 +1175,7 @@ function openedSlab() {
   for (const a of assets) if (a.sub === sub && a.sample === sample && a.session === session && !(strips[a.stain] || []).includes(a.zarr)) leftOut.push(a.zarr);
   return { dandiset: '000108', subject: sub, sample, session, strips, leftOut, voxel: c.sp };
 }
-window.__shell = { chooseLabel, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
+window.__shell = { chooseLabel, dropPicked, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
 installProject({ $, shapesDone, askName, sayNames, failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds

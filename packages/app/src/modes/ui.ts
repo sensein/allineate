@@ -173,6 +173,8 @@ export interface ShellLike extends ExploreShell {
   /** the label of a class of the label set in use, as it is stored */
   classLabel?(cls: number): Label;
   chooseLabel?(l: Label): void;
+  /** a class takes the place of a typed label; Undo brings the label back */
+  dropPicked?(): void;
   stainOf?(r: PanelRegion): string;
   goToShape?(r: PanelRegion): void;
   /** the page's question before unsaved work goes (demo/shell.js): true when the person goes on without it */
@@ -750,8 +752,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (closePop()) byId('ng')?.focus();
   };
   labelSec.addEventListener('click', (e) => {
-    const at = (e.target as HTMLElement).closest('.hw-cls, #trace-label-results button');
-    if (at) chose(!at.classList.contains('hw-cls'));
+    // a line that was chosen has left the page by now: the way of the click still knows where it was
+    const own = e.composedPath().some((x) => (x as HTMLElement).id === 'trace-label-results');
+    if ((e.target as HTMLElement).closest(own ? 'button' : '.hw-cls')) chose(own);
   });
   labelSec.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && e.target === search && !search?.value) chose(true);
@@ -1598,6 +1601,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     renderPalette();
   }
   function setClass(cls: number) {
+    shell.dropPicked?.();
     setControl('trace-cls', String(cls));
     session.annotate.cls = cls;
     renderPalette();
@@ -2432,7 +2436,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     session.annotate.cls = classes()[0] ?? session.annotate.cls;
     renderPalette();
   });
-  byId('trace-cls')?.addEventListener('change', () => renderPalette());
+  byId('trace-cls')?.addEventListener('change', (e) => {
+    session.annotate.cls = +(e.target as HTMLSelectElement).value;
+    renderPalette();
+  });
   byId('trace-tool')?.addEventListener('change', () => {
     toolIn = core();
     syncTool();
