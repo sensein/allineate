@@ -271,7 +271,11 @@ function fitted(p, at) {
   return { by, place: m.map((r, i) => i === 1 ? [r[0], r[1], r[2], r[3] + down] : r) };
 }
 var isMisplaced = (no) => /wrong places/.test(no ?? "");
-var placeOf = (p, at) => fitted(p, at)?.place ?? null;
+var otherSize = (at, high) => !at.corrected && !!high && Math.abs(at.sp[1] / high - 1) > 0.05;
+function placeOf(p, at) {
+  const fit = fitted(p, at);
+  return fit && !otherSize(at, p.slabs[`${at.sample} ${at.session}`].stains[fit.by].voxel_height_um) ? fit.place : null;
+}
 function mriFor(p, at) {
   const slab = p.slabs[`${at.sample} ${at.session}`];
   if (!slab) return null;
@@ -294,7 +298,7 @@ function mriFor(p, at) {
     return { no: warn ? `${warn} Its place in the MRI is not known.` : `The MRI cannot be shown for this slab: ${why}.` };
   }
   const { strips_elsewhere: out, voxel_height_um: high } = stains[by];
-  if (!at.corrected && high && Math.abs(at.sp[1] / high - 1) > 0.05)
+  if (otherSize(at, high))
     return {
       no: `The MRI cannot be shown for this image: its voxels are drawn ${+at.sp[1].toFixed(3)} µm high, and the fit has ${high} µm.`
     };
