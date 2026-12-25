@@ -43,7 +43,8 @@ In CI each test step has a time limit of its own (issue #95): every e2e shard pr
 node process (`NODE_OPTIONS=--import=...`), which stops a `demo/test/*_test.mjs` still running after `E2E_TEST_MINUTES`
 (default 20, 12 for the runtime test; 0 turns it off) with exit status 124 and a line naming the test. A test that hangs
 late in its shard is stopped earlier, 28 minutes after the shard began (`E2E_JOB_ENDS`): the job itself ends after 30, and
-would not say which test it was. To use it outside CI:
+would not say which test it was. With `scripts/e2e.sh --shard`, `E2E_TEST_MINUTES` set by hand wins over the value in `ci.yml`.
+To use it outside CI:
 `NODE_OPTIONS=--import=$PWD/demo/test/watchdog.mjs node demo/test/smoke_test.mjs`. The `js` job runs its self-test,
 `demo/test/watchdog_test.mjs` (no browser, seconds).
 
@@ -123,8 +124,18 @@ The job page of a run shows how long each step took. The longest shard sets the 
 check name. It fails if any shard failed, was cancelled or did not run. `tests/test_ci_workflows.py` checks that every
 CI test is in exactly one shard and that every shard has tests. When a shard grows past the others, move a test.
 
-On `main`, the shards (and the Python and JavaScript jobs) are skipped when the merged tree already passed in full on its
-pull request run (docs/dev/DEPLOY.md, "Skipping a tree that already passed"). That is why to rebase right before merging.
+### When they are skipped
+
+- **In a pull request that touches nothing the page is made of or tested with** (issue #414). `scripts/ci_browser_tests.py` names
+  the files that are safe: texts and pictures in `docs/`, the sketches in `docs/design/`, `README.md`, `CONTRIBUTING.md`, the tests in
+  Python, and the Python in `src/hwseg/` that the site does not use. Everything else, a new kind of file too, runs every test.
+  - The site is still built, and the Python and JavaScript jobs run.
+  - `main` runs every test before it publishes such a change: the run that skipped them does not count as passed in full.
+  - To run them all the same: **Run workflow** (CI) on the branch.
+  - The list is checked by every other run: it deletes these files before it builds the site and before it tests it. A test
+    that needs one of them fails there. Then take the file off the list.
+- **On `main`, when the merged tree already passed in full** on its pull request run (docs/dev/DEPLOY.md, "Skipping a tree that already
+  passed"), with the Python and JavaScript jobs. That is why to rebase right before merging.
 
 ## The nightly live check
 
