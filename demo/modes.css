@@ -216,6 +216,8 @@ body[data-hw-mode="compare"] .hw-panel[data-area="above"] { display:grid; grid-t
 /* Review of labeled structures (#288): its own panels while a set is open */
 body[data-hw-review="set"] .hw-panel[data-for="review"]:not(.hw-set), body:not([data-hw-review="set"]) .hw-panel.hw-set { display:none !important; }
 body.hw-modes[data-hw-mode="review"][data-hw-review="set"] #app { grid-template-columns:270px minmax(0,1fr) 340px; grid-template-rows:minmax(0,1fr) auto; grid-template-areas:"left main right" "left below right"; }
+body:not([data-hw-mode="annotate"]) #told:not([data-failed]) { display:none; }   /* what it says is about drawing, except that a save or load failed */
+body.hw-pressing iframe { pointer-events:none; }   /* a press on the page that ends over the image */
 .hw-set-entry { padding-bottom:8px; margin-bottom:10px; border-bottom:1px solid var(--line); }
 .hw-set-again, #hw-set-list li button { display:flex; align-items:center; gap:7px; text-align:left; }
 .hw-set-again { justify-content:space-between; }
@@ -232,7 +234,8 @@ body[data-hw-mode="review"][data-hw-review="set"] .hw-set[data-area="left"] { di
 #hw-set-list ul { list-style:none; margin:0; padding:0; }
 #hw-set-list li { display:flex; align-items:center; gap:5px; } #hw-set-list li input { flex:none; width:auto; margin:0; }
 #hw-set-list li button { flex:1; min-width:0; margin:1px 0; padding:4px 7px; border-color:transparent; background:transparent; }
-#hw-set-list li button span:first-of-type { flex:1; min-width:0; }
+#hw-set-list li button span:first-of-type { flex:1; min-width:0; overflow-wrap:anywhere; }
+#hw-set-list li button .hw-badge { flex:0 0 clamp(62px, 42%, 86px); margin:-4px 0; line-height:1.2; text-align:right; overflow-wrap:anywhere; } #hw-set-kept { min-height:3.9em; }   /* room for what an answer adds, so that nothing moves: two short lines are as high as the name */
 #hw-set-list li button small { color:var(--muted); white-space:nowrap; }
 #hw-set-list li button:hover:not(:disabled) { border-color:var(--line); }
 #hw-set-list li button[aria-current] { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 14%, transparent); }

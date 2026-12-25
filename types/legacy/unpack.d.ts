@@ -20,6 +20,8 @@ export class Unpackers {
   /** chunks that no worker has yet */
   queue: { level: number }[];
   list: { jobs: Map<number, unknown> }[];
+  /** called once, when the workers are given up */
+  onstop: (e: Error) => void;
   /** called when a chunk leaves the queue */
   onroom: () => void;
   /** so many chunks of this level or a coarser one wait that no more should be read */
