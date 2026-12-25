@@ -4461,9 +4461,8 @@ function installOpenData(o) {
       if (own.length) siteFacts = factsIn(own);
       if (r.item) lookIn([r.item]);
       if (r.item) {
-        await examine([r.item]);
-        if (link && say.className !== "od-bad")
-          o.log([leftText(link.zarrs.length - 1 + link.others), ONLY_IMAGES].filter(Boolean).join(" "));
+        await examine([r.item], void 0, link ? leftText(link.zarrs.length - 1 + link.others) : "");
+        if (link && say.className !== "od-bad") o.log(ONLY_IMAGES);
         return;
       }
       if (!c || !await list4(c, mine)) return;
@@ -4851,7 +4850,7 @@ function installOpenData(o) {
     openButton.textContent = picked.length > 1 ? `Open ${picked.length} ${picked.some((i) => /\.zarr$/.test(i.name)) ? "together" : "as one stack"}` : "Open";
     all.textContent = picked.length ? "Pick none" : "Pick all shown";
   }
-  async function examine(list5, newest = o.turn?.() ?? (() => true)) {
+  async function examine(list5, newest = o.turn?.() ?? (() => true), note = "") {
     if (!list5.length) return;
     stop();
     const mine = busy = new AbortController();
@@ -4916,10 +4915,10 @@ function installOpenData(o) {
       handle?.close();
       handle = im;
       if (c) madeOf.set(info.id, { list: listKey, ids: items_.map((i) => i.id) });
-      if (complete) return void await put(info, r.files, local, late);
+      if (complete) return void await put(info, r.files, local, late, note);
       tell("");
       ask(info, { opened: im.opened, from, ...thickness ? { thickness } : {} }, async (answer) => {
-        await put(describe(info, answer), r.files, local, late);
+        await put(describe(info, answer), r.files, local, late, note);
       });
     } catch (e) {
       const c = collection;
@@ -4984,12 +4983,12 @@ function installOpenData(o) {
       if (!late()) tell(`The scene cannot be opened: ${e.message}${why}`, true);
     }
   }
-  async function put(info, files, local, late) {
+  async function put(info, files, local, late, note = "") {
     const im = handle;
     const windows = info.rgb ? [] : await im.window(info.shape === "volume" ? Math.floor(info.size[0] / 2) : 0);
     if (late()) return;
     dlg.close();
-    await o.show({ info, files, windows, ...local ? { local } : {} });
+    await o.show({ info, files, windows, ...local ? { local } : {}, ...note ? { say: note } : {} });
   }
   let answered = null;
   function leaveAbout() {
