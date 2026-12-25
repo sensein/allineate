@@ -502,8 +502,8 @@ function admitView(ng, what, src, ids, base) {
 // acquisition but not in the layer is looked up once.
 // A strip in the layer can hold no image at all; the slab keeps its place, black.
 const looked = new Set();
-// Strips of the slabs on screen without a clear answer so far (#395): zarr id -> since when the archive is asked, or 0 when its answer does not
-// tell. The note names them, those that wait after UNCLEAR_AFTER ms: missing data must not pass for empty tissue.
+// Strips of the slabs on screen without a clear answer so far (#395): zarr id -> since when it waits without news from the archive, or 0 when its answer
+// does not tell. The note names them, those that wait after UNCLEAR_AFTER ms: missing data must not pass for empty tissue.
 const unclear = new Map(), UNCLEAR_AFTER = 10000;
 let lack = { stop: new AbortController() };                                    // the look at the strips on screen: it stops with their slab
 /** zarr ids of the strips of a slab that are left out because the archive states them on top of others; `p`: its places (ng-hook.js) */
@@ -523,11 +523,13 @@ function updateLacking(h, on, show) {
   let said = '', due = false;
   const write = async () => { const text = await lackingText(h, slabs); if (!signal.aborted) show(said = text); };
   const soon = () => { if (due) return; due = true; after(said ? 5000 : 1000, () => { due = false; write(); }); };   // several strips at once: a screen reader reads the whole note at each change
+  // a clear answer: those that wait get their time anew, since a slow connection is not a silent archive. A strip that the note names stays named until its own answer
+  const news = () => { const now = Date.now(); for (const [id, since] of unclear) if (now - since < UNCLEAR_AFTER) unclear.set(id, now); after(UNCLEAR_AFTER + 50, write); };
   const look = async (id, again) => {
     const z = strips.get(id);
     try {
       if (!z.levels) await z.init(false, undefined, signal);
-      const has = await z.held(signal, again ? [] : undefined); if (has === null) unclear.set(id, 0); else unclear.delete(id);
+      const has = await z.held(signal, again ? [] : undefined); if (has === null) unclear.set(id, 0); else { unclear.delete(id); news(); }
       if (has === 'all') looked.add(id); else if (has) lacking.set(id, has === 'none' ? 'image' : 'part');
     } catch (e) { if (!e.lacks) throw e; unclear.delete(id); }
     soon();
