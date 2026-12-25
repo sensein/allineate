@@ -7,6 +7,7 @@ import { parseProgram } from './engine.js';
 import { parseHier, isHier } from './hier.js';
 import { loadRegistry } from './registry.js';
 import { Zarr, Slab, clamp } from './zarr.js';
+import { UNPACK } from './unpack.js';
 import { REF, fovNorm } from './nd/nd-seg.js';
 import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, isCancelled, throwIfCancelled, PROGRAM_BACKENDS, REF_BACKENDS } from './runtime.js';
 import { installTrace } from './trace-ui.js';
@@ -37,6 +38,7 @@ const SW_URL = new URL('sw.js', import.meta.url).href;
 // status line: messages before the UI exists (a volume request can arrive first) are kept and shown once it does
 const early = []; let sayImpl = null;
 const say = (t) => { if (sayImpl) sayImpl(t); else early.push(t); };
+UNPACK.onstop = (e) => say(`${e.message}: the page unpacks images itself until it is loaded again, and answers more slowly`);
 let core = null;                                   // the viewer core, once Neuroglancer has created window.viewer
 // A changed URL hash (issue #69): Neuroglancer would restore it at once, unchecked, and a page that opened this one may set it at
 // any time. ng-early.js keeps the change from Neuroglancer (its listener comes first); the hook restores the new state once it is

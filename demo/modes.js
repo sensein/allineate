@@ -2581,6 +2581,51 @@ function reviewCsv(s) {
   return [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\n") + "\n";
 }
 
+// packages/app/src/structures/around.ts
+var DRAWN = 0;
+var WIDE = 1e9;
+function filled(l, view) {
+  if (l.finiteRank >= 3) return l;
+  const t = Array.from(l.transform);
+  for (let d = l.finiteRank; d < 3; d++) {
+    t[12 + d] = view[12 + d] - WIDE / 2;
+    t[5 * d] = WIDE;
+  }
+  return { size: l.size, transform: t, finiteRank: l.finiteRank };
+}
+function touches(l, at, box) {
+  for (let o = 0; o < 3; o++) {
+    let [lo, hi] = [l.transform[12 + o], l.transform[12 + o]];
+    for (let i = 0; i < 3; i++) {
+      const step2 = l.transform[4 * i + o] * l.size[i];
+      const [p, q] = [at[i] * step2, (at[i] + 1) * step2];
+      lo += Math.min(p, q);
+      hi += Math.max(p, q);
+    }
+    if (hi <= box.min[o] || lo >= box.max[o]) return false;
+  }
+  return true;
+}
+var middle = (v) => [v[0], v[1], v[2]].sort((a2, b) => a2 - b)[1];
+function blocksAround(views, layer, box) {
+  const out = /* @__PURE__ */ new Map();
+  for (const v of views)
+    for (const level of v.visibleLayers.get(layer)?.visibleSources ?? []) {
+      const l = filled(level.chunkLayout, v.projectionParameters.value.invViewMatrix);
+      v.forEachVisibleChunk(level, l, (key) => {
+        const at = level.chunkDisplayDimensionIndices.map((d) => d < 0 ? 0 : level.curPositionInChunks[d] ?? 0);
+        while (at.length < 3) at.push(0);
+        if (!touches(l, at, box)) return;
+        const size3 = middle(level.effectiveVoxelSize);
+        const n = out.get(size3) ?? { here: 0, missing: 0 };
+        if (level.source.chunks.get(key)?.state === DRAWN) n.here++;
+        else n.missing++;
+        out.set(size3, n);
+      });
+    }
+  return out;
+}
+
 // packages/annotate/src/trace.ts
 var LABEL_SOURCES = ["list", "ontology", "text"];
 var LABEL_MAX = 256;
@@ -2957,17 +3002,52 @@ var latest = (a2, b) => a2 > b ? a2 : b;
 var sameLabel = (a2, b) => a2?.text === b?.text && a2?.term === b?.term;
 var replaced = (was, next) => was.name !== null && was.name !== next.name || was.outline !== null && was.outline !== next.outline || was.correct_label !== null && !sameLabel(was.correct_label, next.correct_label);
 var EARLIER = 50;
+var said_ = (q) => q.name !== null || q.outline !== null || q.correct_label !== null;
+function lastOf(all) {
+  const drop = new Set([true, false].flatMap((kind) => all.filter((q) => said_(q) === kind).slice(0, -EARLIER)));
+  return all.filter((q) => !drop.has(q));
+}
 var withoutEarlier = (a2) => {
   const q = { ...a2 };
   delete q.earlier;
+  delete q.comment_open;
   return q;
 };
+var DEAD = 12e4;
+var stillOpen = (q, at) => !!q.comment_open && !(Date.parse(at) - Date.parse(q.commented) > DEAD);
+var commentOf = (q) => ({
+  structure: q.structure,
+  name: null,
+  outline: null,
+  correct_label: null,
+  comment: q.comment,
+  shown: q.shown,
+  at: "",
+  judged: "",
+  commented: q.commented,
+  changed: q.commented,
+  seconds: 0,
+  view: null,
+  ...q.comment_from ? { comment_from: q.comment_from } : {},
+  ...q.comment_in ? { comment_in: q.comment_in } : {},
+  ...q.comment_since ? { comment_since: q.comment_since } : {}
+});
+var commentKey = (q) => JSON.stringify([q.comment, q.comment_in ?? "", q.comment_from ?? ""]);
+var sameComment = (p, q) => commentKey(p) === commentKey(q);
+var ownComment = (q, window2) => q.comment_in === window2 && !q.comment_from;
+var steppedTo = (q, p) => !!q.comment_in && p.comment_in === q.comment_in && p.comment_from === q.comment_from && p.commented > q.commented && // (words of before that stand in it count only when it is finished: while it is typed they can go again)
+(!p.comment_open && p.comment.includes(q.comment) || !!p.comment_since && p.comment_since === q.comment_since);
 function answer(a2, s, patch, at) {
   const was = a2.by[s.id];
   const looked = patch.name !== void 0 && patch.name !== null || patch.outline !== void 0 && patch.outline !== null;
   const judges = patch.name !== void 0 || patch.outline !== void 0 || patch.correct_label !== void 0;
   const judged = judges ? after(at.now, was?.judged) : was?.judged ?? "";
   const commented = patch.comment !== void 0 ? after(at.now, was?.commented) : was?.commented ?? "";
+  let back = patch.comment !== void 0 && at.before?.comment === patch.comment && !ownComment(at.before, at.window) ? at.before : null;
+  if (back && was) {
+    for (const q of [was, ...was.earlier ?? []])
+      if (q.comment && q.comment_in === back.comment_in && q.comment_from === back.comment_from && q.commented > back.commented) back = q;
+  }
   const next = {
     structure: s.id,
     name: was?.name ?? null,
@@ -2975,6 +3055,7 @@ function answer(a2, s, patch, at) {
     correct_label: was?.correct_label ?? null,
     comment: was?.comment ?? "",
     ...patch,
+    ...back ? { comment: back.comment } : {},
     shown: { version: shownVersion(s).version, label: s.label },
     at: looked ? at.now : was?.at ?? "",
     judged,
@@ -2984,24 +3065,43 @@ function answer(a2, s, patch, at) {
     view: looked ? at.view : was?.view ?? null,
     ...(judges ? s.id in a2.notesSeen : was?.after_notes) ? { after_notes: true } : {},
     ...!judges && was?.from ? { from: was.from } : {},
-    ...patch.comment === void 0 ? { ...was?.comment_from ? { comment_from: was.comment_from } : {}, ...was?.comment_in ? { comment_in: was.comment_in } : {} } : at.window ? { comment_in: at.window } : {}
+    ...patch.comment === void 0 ? {
+      ...was?.comment_from ? { comment_from: was.comment_from } : {},
+      ...was?.comment_in ? { comment_in: was.comment_in } : {},
+      ...was?.comment_since ? { comment_since: was.comment_since } : {},
+      ...was?.comment_open ? { comment_open: true } : {}
+    } : back ? {
+      ...back.comment_from ? { comment_from: back.comment_from } : {},
+      ...back.comment_in ? { comment_in: back.comment_in, comment_since: commented } : {},
+      ...back.comment_open ? { comment_open: true } : {}
+    } : {
+      ...at.window ? {
+        comment_in: at.window,
+        comment_since: was && ownComment(was, at.window) ? was.comment_since ?? was.commented : commented
+      } : {},
+      ...at.typing ? { comment_open: true } : {}
+    }
   };
   if (next.name === "not there") next.outline = null;
   if (next.name === "right") next.correct_label = null;
   const earlier = [...was?.earlier ?? [], ...was && (replaced(was, next) || judges && was.from) ? [withoutEarlier(was)] : []];
-  if (earlier.length) next.earlier = earlier.slice(-EARLIER);
+  if (was?.comment && next.comment !== was.comment && !ownComment(was, at.window) && !stillOpen(was, commented)) {
+    if (!earlier.some((q) => sameComment(q, was))) earlier.push(commentOf(was));
+  }
+  const others = earlier.filter((q) => said_(q) || !sameComment(q, next));
+  if (others.length) next.earlier = lastOf(others);
   return { ...a2, by: { ...a2.by, [s.id]: next } };
 }
-var judgmentKey = (a2) => JSON.stringify(
-  a2.name === null && a2.outline === null && !a2.correct_label ? [a2.comment] : [a2.judged, a2.name, a2.outline, a2.correct_label?.text, a2.correct_label?.term]
-);
+var judgmentKey = (a2) => said_(a2) ? JSON.stringify([a2.judged, a2.name, a2.outline, a2.correct_label?.text, a2.correct_label?.term]) : commentKey(a2);
 function joinAnswer(a2, b) {
   const [ka, kb] = [judgmentKey(a2), judgmentKey(b)];
-  const said_ = (q) => q.name !== null || q.outline !== null || q.correct_label !== null;
   const [won, lost] = a2.judged > b.judged || a2.judged === b.judged && ka >= kb ? [a2, b] : [b, a2];
   const said = a2.commented > b.commented || a2.commented === b.commented && a2.comment >= b.comment ? a2 : b;
   const chain = /* @__PURE__ */ new Map();
-  for (const q of [...a2.earlier ?? [], ...b.earlier ?? []]) if (!chain.has(judgmentKey(q))) chain.set(judgmentKey(q), q);
+  for (const q of [...a2.earlier ?? [], ...b.earlier ?? []]) {
+    const p = chain.get(judgmentKey(q));
+    if (!p || p.commented < q.commented) chain.set(judgmentKey(q), q);
+  }
   chain.delete(judgmentKey(won));
   if (ka !== kb && said_(lost) && ![won, ...chain.values()].some((q) => lost.judged <= q.judged && !replaced(lost, q)))
     chain.set(judgmentKey(lost), withoutEarlier(lost));
@@ -3009,26 +3109,13 @@ function joinAnswer(a2, b) {
     if (said_(p) && !isDone(p) && [won, ...chain.values()].some((q) => q !== p && said_(q) && p.judged <= q.judged && !replaced(p, q)))
       chain.delete(k);
   const unsaid = said === a2 ? b : a2;
-  chain.delete(JSON.stringify([said.comment]));
-  if (unsaid.comment && !said.comment.includes(unsaid.comment) && (!said.comment_in || said.comment_in !== unsaid.comment_in) && (said.comment_in || unsaid.comment_in || said.comment_from !== unsaid.comment_from) && ![...chain.values()].some((q) => q.comment === unsaid.comment))
-    chain.set(JSON.stringify([unsaid.comment]), {
-      structure: unsaid.structure,
-      name: null,
-      outline: null,
-      correct_label: null,
-      comment: unsaid.comment,
-      shown: unsaid.shown,
-      at: "",
-      judged: "",
-      commented: unsaid.commented,
-      changed: unsaid.commented,
-      seconds: 0,
-      view: null,
-      ...unsaid.comment_from ? { comment_from: unsaid.comment_from } : {},
-      ...unsaid.comment_in ? { comment_in: unsaid.comment_in } : {}
-    });
+  chain.delete(commentKey(said));
+  for (const [k, q] of chain) if (!said_(q) && [said, ...chain.values()].some((p) => p !== q && steppedTo(q, p))) chain.delete(k);
+  for (const q of [unsaid, ...a2.earlier ?? [], ...b.earlier ?? []])
+    if (q.comment && !stillOpen(q, said.commented) && (said.comment_in || q.comment_in || said.comment_from !== q.comment_from) && ![said, ...chain.values()].some((p) => sameComment(p, q) && p.commented >= q.commented || steppedTo(q, p)))
+      chain.set(commentKey(q), commentOf(q));
   const when = (q) => q.judged || q.commented;
-  const earlier = [...chain.values()].sort((p, q) => when(p) < when(q) ? -1 : when(p) > when(q) ? 1 : 0).slice(-EARLIER);
+  const earlier = lastOf([...chain.values()].sort((p, q) => when(p) < when(q) ? -1 : when(p) > when(q) ? 1 : 0));
   return {
     structure: won.structure,
     name: won.name,
@@ -3046,6 +3133,8 @@ function joinAnswer(a2, b) {
     ...won.from ? { from: won.from } : {},
     ...said.comment_from ? { comment_from: said.comment_from } : {},
     ...said.comment_in ? { comment_in: said.comment_in } : {},
+    ...said.comment_since ? { comment_since: said.comment_since } : {},
+    ...said.comment_open ? { comment_open: true } : {},
     ...earlier.length ? { earlier } : {}
   };
 }
@@ -3090,7 +3179,7 @@ function exportAnswers(set, sha256, a2, saved, page = { app: "allineate", images
       saved,
       app: page.app,
       images: page.images,
-      answers: order.filter((id) => a2.by[id] && (isDone(a2.by[id]) || a2.by[id].comment || a2.by[id].name || a2.by[id].outline)).map((id) => a2.by[id]),
+      answers: order.filter((id) => a2.by[id] && (said_(a2.by[id]) || a2.by[id].comment || a2.by[id].earlier?.length)).map((id) => a2.by[id]),
       open: order.filter((id) => !isDone(a2.by[id])),
       notes_seen: a2.notesSeen
     },
@@ -3149,14 +3238,16 @@ function readAnswers(text3, set, sha256) {
       ...v.after_notes === true ? { after_notes: true } : {},
       ...s(v.from, 200) ? { from: s(v.from, 200) } : {},
       ...s(v.comment_from, 200) ? { comment_from: s(v.comment_from, 200) } : {},
-      ...s(v.comment_in, 20) ? { comment_in: s(v.comment_in, 20) } : {}
+      ...s(v.comment_in, 20) ? { comment_in: s(v.comment_in, 20) } : {},
+      ...s(v.comment_since, 40) ? { comment_since: s(v.comment_since, 40) } : {},
+      ...v.comment_open === true ? { comment_open: true } : {}
     };
   };
   const by2 = {};
   for (const v of Array.isArray(j.answers) ? j.answers : []) {
     const a2 = one(v);
     if (!a2) continue;
-    const earlier = (Array.isArray(v.earlier) ? v.earlier : []).slice(0, 100).map(one);
+    const earlier = (Array.isArray(v.earlier) ? v.earlier : []).slice(0, 2 * EARLIER).map(one);
     if (earlier.some((q) => q)) a2.earlier = earlier.filter((q) => !!q);
     by2[a2.structure] = a2;
   }
@@ -3514,7 +3605,31 @@ var open = () => new Promise((res, rej) => {
   r.onblocked = () => rej(new Error("the store is in use"));
   r.onerror = () => rej(r.error ?? new Error("IndexedDB"));
 });
-async function run(mode, stores, f) {
+var PATIENCE = 20;
+var patience = PATIENCE;
+var storeIsSlow = () => patience < PATIENCE;
+var StoreSlow = class extends Error {
+  constructor(done) {
+    super("the store does not answer");
+    this.done = done;
+  }
+  done;
+};
+function run(mode, stores, f) {
+  const work = transact(mode, stores, f).finally(() => patience = PATIENCE);
+  return new Promise((res, rej) => {
+    let left = patience;
+    let timer = 0;
+    const wait = () => {
+      if (left--) return void (timer = window.setTimeout(wait, 250));
+      patience = 2;
+      rej(new StoreSlow(work));
+    };
+    wait();
+    work.then(res, rej).finally(() => clearTimeout(timer));
+  });
+}
+async function transact(mode, stores, f) {
   const db = await open();
   try {
     return await new Promise((res, rej) => {
@@ -3547,10 +3662,18 @@ var keepReview = (sha256, merge) => run("readwrite", [REVIEWS], (t) => {
   return () => void 0;
 });
 var dropReview = (sha256) => run("readwrite", [REVIEWS], (t) => got(t.objectStore(REVIEWS).delete(sha256)));
+function mayGo(r) {
+  if (r.saved || r.done) return r.saved;
+  try {
+    return !JSON.parse(r.answers).answers?.length;
+  } catch {
+    return true;
+  }
+}
 async function tidyReviews() {
   const all = await keptReviews();
   for (const r of all.slice(KEEP))
-    if (r.saved || !r.done) {
+    if (mayGo(r)) {
       all.splice(all.indexOf(r), 1);
       const last = !all.some((q) => setOf(q) === setOf(r));
       await run("readwrite", [REVIEWS, SETS], (t) => {
@@ -3713,6 +3836,7 @@ function whereText(name, f, all) {
 
 // packages/app/src/structures/panel.ts
 var OPEN_KEY = "hw-review-set";
+var WHO_KEY = "hw-review-who";
 var GUEST_KEY = "hw-review-guest";
 var LAYOUT_OF = { z: "xy", y: "xz", x: "yz" };
 var DOWN = { z: "y", y: "z", x: "y" };
@@ -3759,6 +3883,7 @@ function installStructures(o) {
   let goes = 0;
   let saved = true;
   let kept2 = true;
+  let slow = false;
   let outlinesOn = true;
   const switchedOff = /* @__PURE__ */ new Set();
   let others = true;
@@ -3830,7 +3955,7 @@ function installStructures(o) {
     h("button", { type: "button", id: "hw-set-about", onclick: () => showCard("start") }, "About this review"),
     h("button", { type: "button", id: "hw-set-link", onclick: () => void copySet() }, "Copy a link to this set"),
     h("button", { type: "button", id: "hw-set-load", onclick: () => answersFile.click() }, "Load answers from a file"),
-    h("button", { type: "button", id: "hw-set-close", onclick: () => close() }, "Close this review")
+    h("button", { type: "button", id: "hw-set-close", onclick: () => void close() }, "Close this review")
   );
   let answersSaid = "";
   const answersFile = h("input", { type: "file", accept: ".json,application/json", hidden: true, id: "hw-set-answers" });
@@ -3853,7 +3978,7 @@ function installStructures(o) {
         ]);
       }
       if (!answers || how === null || how === "no") return;
-      if (how === "theirs") await become(theirs);
+      if (how === "theirs" && !await become(theirs)) return;
       const before = Object.keys(answers.by).length;
       const NONE = "not named";
       answers = how === "mix" ? { ...mergeAnswers({ ...answers, reviewer: mine || NONE }, { ...a2, reviewer: theirs || NONE }), reviewer: mine } : mergeAnswers(answers, { ...a2, reviewer: answers.reviewer || theirs });
@@ -4107,10 +4232,8 @@ function installStructures(o) {
       const n = Object.keys(answers.by).length;
       const theirs = samePerson(was, to) || !to ? void 0 : await keptReview(reviewKey(sha, to));
       if (samePerson(was, to) || !was && !theirs) await rename(to);
-      else if (!n) {
-        await become(to);
-        moved_ = true;
-      } else {
+      else if (!n) moved_ = await become(to);
+      else {
         const how = !to ? "stay" : await ask(
           `${n === 1 ? "The answer" : `The ${n} answers`} here ${n === 1 ? "is" : "are"} ${was ? `of ${was}` : "without a name"}.`,
           [
@@ -4119,10 +4242,8 @@ function installStructures(o) {
             ["same", was ? `Same person: change the name to ${to}` : `They are of ${to}`]
           ]
         );
-        if (how === "new") {
-          await become(to);
-          moved_ = true;
-        } else if (how === "same") await rename(to);
+        if (how === "new") moved_ = await become(to);
+        else if (how === "same") await rename(to);
         else reviewer.value = answers?.reviewer ?? was;
       }
     }
@@ -4142,13 +4263,13 @@ function installStructures(o) {
     });
   }
   async function become(to) {
-    if (!set || !answers) return;
+    if (!set || !answers) return false;
     flush();
+    await keep();
     if (!mayDrop()) {
       reviewer.value = answers.reviewer;
-      return;
+      return false;
     }
-    await keep();
     const old = await keptReview(reviewKey(sha, to));
     let next_ = newAnswers(now(), to);
     let saved_ = true;
@@ -4169,6 +4290,7 @@ function installStructures(o) {
     } else startText();
     render2();
     void choose(firstId());
+    return true;
   }
   const cardBody = h("div", { className: "hw-card-body" });
   const card = h("div", { id: "hw-set-card", hidden: true, role: "dialog", "aria-label": "About this review" }, cardBody);
@@ -4231,9 +4353,9 @@ function installStructures(o) {
         "dl",
         { className: "hw-keys" },
         ...(window.matchMedia("(pointer: coarse)").matches ? [
-          ["Two fingers", "move and zoom the image"],
-          ["One finger", "up and down: go through the planes"],
-          ["Buttons", "under the image: stains, outlines, zoom"]
+          ["One finger", "moves the image"],
+          ["Two fingers", "zoom, down to single cells"],
+          ["Under the image", "the planes, stains, outlines and zoom"]
         ] : [
           ["Drag", "move the image"],
           ["Wheel", "go through the planes"],
@@ -4279,15 +4401,17 @@ function installStructures(o) {
     history.replaceState(history.state, "", u);
   }
   const mayDrop = () => {
-    const n = set && answers && !kept2 && !saved ? Object.keys(answers.by).length : 0;
-    return !n || window.confirm(
-      `This browser keeps nothing, and ${n} answers are not in a file yet. Go on without them?
+    const all = set && answers && !kept2 && !saved ? Object.keys(answers.by) : [];
+    const last = all.filter((id) => pendingIds.has(id));
+    const what = last.length && last.length < all.length ? `This browser did not keep your last answers (${last.map((id) => byIdOf(id)?.label.text ?? id).join(", ")}), and they` : `This browser keeps nothing, and ${all.length} answers`;
+    return !all.length || window.confirm(`${what} are not in a file yet. Go on without them?
 
-Cancel, and press "Save my answers" to keep them.`
-    );
+Cancel, and press "Save my answers" to keep them.`);
   };
   window.addEventListener("beforeunload", (e) => {
-    if (!set || !answers || kept2 || saved || !Object.keys(answers.by).length) return;
+    flush();
+    if (!set || !answers || saved || !Object.keys(answers.by).length) return;
+    if (kept2 && (noted || !pendingIds.size)) return;
     e.preventDefault();
     e.returnValue = true;
   });
@@ -4307,10 +4431,13 @@ Cancel, and press "Save my answers" to keep them.`
       complain([e instanceof Error ? e.message : String(e)]);
     }
   }
+  const SLOW = "This browser is slow to find the review. Load the page again in a moment, before you start over.";
   async function openKept(sum, who) {
     const text3 = await keptSet(sum);
     if (text3 === void 0)
-      return complain(["This browser does not hold the set any more. Open its file again: your answers are still here."]);
+      return complain([
+        storeIsSlow() ? SLOW : "This browser does not hold the set any more. Open its file again: your answers are still here."
+      ]);
     if (await openText(text3, sum, who)) address(null);
   }
   async function openText(text3, sum, who) {
@@ -4321,10 +4448,16 @@ Cancel, and press "Save my answers" to keep them.`
     }
     flush();
     clearTerm();
-    if (!mayDrop()) return false;
     await writing;
+    if (!mayDrop()) return false;
     const hash = sum ?? await sha256Of(text3);
-    const old = who ? await keptReview(who) : await lastReview(hash);
+    let mine = who;
+    try {
+      const here = sessionStorage.getItem(WHO_KEY);
+      if (here?.startsWith(reviewKey(hash, ""))) mine ??= here;
+    } catch {
+    }
+    const old = (mine ? await keptReview(mine) : void 0) ?? (who ? void 0 : await lastReview(hash));
     goes++;
     card.hidden = true;
     [set, sha] = [read, hash];
@@ -4401,12 +4534,15 @@ Cancel, and press "Save my answers" to keep them.`
   const NOTE = "hw-review-note:";
   const tab = Math.random().toString(36).slice(2, 10);
   const pendingIds = /* @__PURE__ */ new Set();
+  let noted = true;
   function note() {
     if (!set || !answers) return;
     const by2 = Object.fromEntries([...pendingIds].filter((id) => answers.by[id]).map((id) => [id, answers.by[id]]));
     try {
       localStorage.setItem(`${NOTE}${sha}:${tab}`, exportAnswers(set, sha, { ...answers, by: by2 }, now()));
+      noted = true;
     } catch {
+      noted = false;
     }
   }
   const dropNote = (k) => {
@@ -4422,6 +4558,28 @@ Cancel, and press "Save my answers" to keep them.`
       return [];
     }
   };
+  const noteAt = (k) => {
+    try {
+      return localStorage.getItem(k) ?? "";
+    } catch {
+      return "";
+    }
+  };
+  function takeNotes() {
+    const read = [];
+    for (const k of noteKeys(sha)) {
+      if (k === `${NOTE}${sha}:${tab}`) continue;
+      try {
+        const text3 = noteAt(k);
+        const a2 = readAnswers(text3, set, sha);
+        if (!answers || !samePerson(a2.reviewer, answers.reviewer)) continue;
+        answers = mergeAnswers(answers, a2);
+        read.push([k, text3]);
+      } catch {
+      }
+    }
+    return read;
+  }
   const keptAs = (id, of, a2, saved_, at) => {
     const p = progress2(of, a2, showing);
     return {
@@ -4447,12 +4605,21 @@ Cancel, and press "Save my answers" to keep them.`
     if (!set || !answers) return writing;
     const [id, of, who] = [sha, set, reviewKey(sha, answers.reviewer)];
     const same = () => sha === id && !!answers && reviewKey(sha, answers.reviewer) === who;
+    try {
+      sessionStorage.setItem(WHO_KEY, who);
+    } catch {
+    }
     busy = true;
     const write = async () => {
       do {
         more_ = false;
         if (!same()) break;
         const goingIn = /* @__PURE__ */ new Map();
+        const written = () => {
+          if (goingIn.size) windows_?.postMessage(id);
+          for (const [q, a2] of goingIn) if (same() && answers?.by[q] === a2) pendingIds.delete(q);
+          if (same() && !pendingIds.size) dropNote(`${NOTE}${id}:${tab}`);
+        };
         try {
           await keepReview(who, (now_) => {
             if (!same()) return null;
@@ -4474,11 +4641,19 @@ Cancel, and press "Save my answers" to keep them.`
             return keptAs(id, of, all, saved, Date.now());
           });
           kept2 = true;
-          if (goingIn.size) windows_?.postMessage(id);
-          for (const [q, a2] of goingIn) if (same() && answers?.by[q] === a2) pendingIds.delete(q);
-          if (same() && !pendingIds.size) dropNote(`${NOTE}${id}:${tab}`);
-        } catch {
+          written();
+        } catch (e) {
           kept2 = false;
+          slow = e instanceof StoreSlow;
+          const late2 = () => {
+            written();
+            if (!same() || pendingIds.size) return;
+            kept2 = true;
+            renderSaved();
+            startText();
+          };
+          if (e instanceof StoreSlow) e.done.then(late2, () => {
+          });
         }
       } while (more_);
       busy = false;
@@ -4495,10 +4670,15 @@ Cancel, and press "Save my answers" to keep them.`
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && set) void keep();
   });
-  function close() {
+  async function close() {
     flush();
     clearTerm();
-    if (!mayDrop()) return;
+    const it = set;
+    if (pendingIds.size) {
+      saveNote.textContent = "One moment: your last answers are being kept.";
+      await writing;
+    }
+    if (!set || set !== it || !mayDrop()) return;
     goes++;
     quiet(false);
     set = null;
@@ -4509,6 +4689,7 @@ Cancel, and press "Save my answers" to keep them.`
     overlay = null;
     try {
       sessionStorage.removeItem(OPEN_KEY);
+      sessionStorage.removeItem(WHO_KEY);
       sessionStorage.removeItem(GUEST_KEY);
     } catch {
     }
@@ -4522,8 +4703,13 @@ Cancel, and press "Save my answers" to keep them.`
     if (await settleName()) return;
     if (!set || !answers) return;
     flush();
+    const read = takeNotes();
     await keep();
     if (!set || !answers) return;
+    if (kept2) {
+      for (const [k, text3] of read) if (noteAt(k) === text3) dropNote(k);
+    }
+    if (read.length) render2();
     const who = (answers.reviewer || "answers").replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 40);
     download(`review-${set.id}-${who}-${now().slice(0, 10)}.json`, exportAnswers(set, sha, answers, now(), facts), "application/json");
     saved = true;
@@ -4568,36 +4754,68 @@ Cancel, and press "Save my answers" to keep them.`
     skipBtn.hidden = !failed && !nothing;
     if (signText.textContent !== text3) signText.textContent = text3;
   }
-  const PATIENCE = 3e4;
-  const levelCounts = () => {
+  const PATIENCE2 = 3e4;
+  const drawnLayers = () => {
     const on = new Set((shell.current?.channels ?? []).map((c) => c.layer));
     const all = o.core()?.viewer.layerManager?.managedLayers ?? [];
-    return all.filter((m) => m.visible && on.has(m.name)).flatMap((m) => (m.layer?.renderLayers ?? []).map((p) => p.renderScaleHistogram).filter((q) => !!q));
+    return all.filter((m) => m.visible && on.has(m.name)).flatMap((m) => m.layer?.renderLayers ?? []).flatMap((layer) => layer.renderScaleHistogram ? [{ layer, counts: layer.renderScaleHistogram }] : []);
   };
   const framesDrawn = () => {
     try {
-      return new Map(levelCounts().map((q) => [q, q.frameNumber]));
+      return new Map(drawnLayers().map(({ counts: q }) => [q, q.frameNumber]));
     } catch {
       return /* @__PURE__ */ new Map();
     }
   };
+  const aroundOrNull = (...a2) => {
+    try {
+      return blocksAround(...a2);
+    } catch {
+      return null;
+    }
+  };
+  function aroundIt() {
+    const s = byIdOf(chosen);
+    const c = o.core();
+    if (!s || !c) return null;
+    const m = madeShape(s);
+    const b = boxOf(outlinesWith(s, m));
+    const names = c.dimensionNames();
+    const min = [-Infinity, -Infinity, -Infinity];
+    const max = [Infinity, Infinity, Infinity];
+    const shown = c.viewer.navigationState?.pose.displayDimensions.value?.displayDimensionIndices ?? [];
+    for (let i = 0; i < 3; i++) {
+      const k = IN_PLANE[m.axis].indexOf(names[shown[i] ?? -1]);
+      if (k !== 0 && k !== 1) continue;
+      const room = (b.max[k] - b.min[k]) * 0.15;
+      [min[i], max[i]] = [b.min[k] - room, b.max[k] + room];
+    }
+    return { min, max };
+  }
   function pictureNow(before) {
     const layers = [];
     try {
-      for (const q of levelCounts()) {
+      const box = aroundIt();
+      const views = [...o.core()?.viewer.display.panels ?? []].flatMap(
+        (p) => p.sliceView ? [p.sliceView] : []
+      );
+      for (const { layer, counts: q } of drawnLayers()) {
         if (!q.spatialScales.size && q.frameNumber < 0) continue;
-        let [have, asked] = [Infinity, Infinity];
-        if (before?.get(q) !== q.frameNumber)
+        let [have, asked2] = [Infinity, Infinity];
+        if (before?.get(q) !== q.frameNumber) {
+          const near2 = box ? aroundOrNull(views, layer, box) : null;
+          for (const [voxel, n] of near2 ?? []) if (n.here && !n.missing) have = Math.min(have, voxel);
           for (const [voxel, row] of q.spatialScales) {
             let [here, missing] = [0, 0];
             for (let k = 0; k < q.numBins; k++) {
               here += q.value[row * q.numBins * 2 + k];
               missing += q.value[row * q.numBins * 2 + q.numBins + k];
             }
-            if (here && !missing) have = Math.min(have, voxel);
-            asked = Math.min(asked, voxel);
+            if (!near2?.size && here && !missing) have = Math.min(have, voxel);
+            asked2 = Math.min(asked2, voxel);
           }
-        layers.push({ have, asked });
+        }
+        layers.push({ have, asked: asked2 });
       }
     } catch {
     }
@@ -4682,6 +4900,14 @@ Cancel, and press "Save my answers" to keep them.`
       return false;
     }
   };
+  const stale = () => {
+    try {
+      const panels = [...o.core()?.viewer.display.panels ?? []];
+      return panels.some((p) => p.sliceView?.renderingStale === true);
+    } catch {
+      return true;
+    }
+  };
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   async function choose(id, again2 = false) {
     const s = byIdOf(id);
@@ -4697,11 +4923,12 @@ Cancel, and press "Save my answers" to keep them.`
     late = nothing = false;
     failed = "";
     chosen = s.id;
+    if (was !== s) comment.value = answers?.by[s.id]?.comment ?? "";
     const im = imageOf(s);
     ready = ready && !again2 && !!was && imageOf(was) === im && isShown(im, shell.current);
     if (!ready) picture = false;
     notes.open = false;
-    render2();
+    drawNow();
     list2.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
     if (!showing(im)) return;
     const fail = (e) => {
@@ -4778,12 +5005,12 @@ Cancel, and press "Save my answers" to keep them.`
       if (me !== goes || mine !== looks) return;
       const waited = performance.now() - start;
       if (waited > 300 && !right.classList.contains("hw-wait")) render2();
-      const now_ = pictureNow(sharp() || waited > 5e3 ? void 0 : before);
+      const now_ = pictureNow(!stale() && (sharp() || waited > 5e3) ? void 0 : before);
       if (now_.good(need)) break;
       if (now_.voxel !== null) coarse ||= performance.now();
-      late = !!coarse && performance.now() - coarse > PATIENCE;
+      late = !!coarse && performance.now() - coarse > PATIENCE2;
       if (late) break;
-      const none = !coarse && waited > PATIENCE;
+      const none = !coarse && waited > PATIENCE2;
       if (nothing !== none) {
         nothing = none;
         renderSign();
@@ -4831,6 +5058,7 @@ Cancel, and press "Save my answers" to keep them.`
     const good = (same.length ? same : all).filter((q) => points(q) * 4 >= most || q.axis !== p.axis);
     return (good.length ? good : all).reduce((best, q) => Math.abs(q.at - at) < Math.abs(best.at - at) ? q : best);
   };
+  const outlinesWith = (s, m) => shapesOf(s).flatMap((q) => q.axis === m.axis && Math.abs(q.at - m.at) < 0.5 ? q.rings : []);
   async function lookAt(what) {
     const s = byIdOf(chosen);
     const c = o.core();
@@ -4851,7 +5079,7 @@ Cancel, and press "Save my answers" to keep them.`
     const [u, v] = IN_PLANE[p.axis].map(unitOf);
     const place = { center: [p.center[0] / u, p.center[1] / v], field: [p.field[0] / u, p.field[1] / v] };
     if (what === "place" && m.axis === p.axis) return frame(p.axis, m.at, place.center, [place.field[0] * 1.6, place.field[1] * 1.6]);
-    const box = boxOf(shapesOf(s).flatMap((q) => q.axis === m.axis && Math.abs(q.at - m.at) < 0.5 ? q.rings : []));
+    const box = boxOf(outlinesWith(s, m));
     const size3 = [box.max[0] - box.min[0], box.max[1] - box.min[1]];
     const mid = [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2];
     const least = (k) => m.axis === p.axis ? place.field[k] * 0.2 : 0;
@@ -4977,11 +5205,16 @@ Cancel, and press "Save my answers" to keep them.`
       clock += Math.min(t - clockAt, 2e3);
     clockAt = t;
   };
-  function put(patch) {
+  function put(patch, typing = false) {
     const s = byIdOf(chosen);
     if (!s || !answers || !showing(imageOf(s))) return;
+    if (asked !== s) {
+      drawNow();
+      if (patch.comment === void 0) return;
+    }
     tickClock();
-    answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1e3, window: tab });
+    const before = patch.comment === void 0 ? void 0 : commentWas;
+    answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1e3, window: tab, typing, before });
     clock = 0;
     saved = false;
     pendingIds.add(s.id);
@@ -4989,7 +5222,7 @@ Cancel, and press "Save my answers" to keep them.`
     void keep();
   }
   function say(patch) {
-    if (!canAnswer()) return;
+    if (!canAnswer() && (patch.name !== void 0 || patch.outline !== void 0)) return;
     put(patch);
     if (!takesName(answers?.by[chosen ?? ""])) clearTerm();
     render2();
@@ -5022,9 +5255,12 @@ Cancel, and press "Save my answers" to keep them.`
   function soon() {
     const at = chosen;
     (right.contains(document.activeElement) ? document.activeElement : null)?.blur();
-    setTimeout(() => {
-      if (chosen === at) goNext();
-    }, 260);
+    const go = () => {
+      if (chosen !== at) return;
+      if (pressed) return void setTimeout(go, 50);
+      if (document.activeElement !== comment && document.activeElement !== search) goNext();
+    };
+    setTimeout(go, 260);
   }
   function step2(d) {
     const ids = showable();
@@ -5033,18 +5269,27 @@ Cancel, and press "Save my answers" to keep them.`
     if (to) void choose(to);
   }
   let guest = false;
+  const PAUSE = 2e3;
   let commentFor = null;
+  let commentWas;
+  let pausing = 0;
   comment.oninput = () => {
+    if (commentFor !== chosen) commentWas = answers?.by[chosen ?? ""];
     commentFor = chosen;
-    flushComment();
+    takeComment(true);
+    clearTimeout(pausing);
+    pausing = window.setTimeout(flushComment, PAUSE);
   };
-  function flushComment() {
+  const flushComment = () => takeComment(false);
+  function takeComment(typing) {
     if (commentFor === null || commentFor !== chosen || !answers) return;
-    commentFor = null;
-    const text3 = comment.value.trim();
-    if (text3 !== (answers.by[chosen]?.comment ?? "")) {
-      put({ comment: text3 });
+    if (!typing) {
+      clearTimeout(pausing);
+      commentFor = null;
     }
+    const text3 = comment.value.trim();
+    const was = answers.by[chosen];
+    if (text3 !== (was?.comment ?? "") || !typing && was?.comment_open) put({ comment: text3 }, typing);
   }
   function flush() {
     flushComment();
@@ -5141,10 +5386,58 @@ Cancel, and press "Save my answers" to keep them.`
     ].filter(Boolean);
     return parts.length ? [parts.join(", "), a2.name === "wrong" || a2.outline === "off" ? "no" : "unsure"] : ["right", "yes"];
   };
+  let [pressed, owed] = [false, false];
+  const press = (on) => document.body.classList.toggle("hw-pressing", pressed = on);
+  const held = () => pressed && (owed = true);
+  let asked = null;
+  let begunOn = null;
+  const drawNow = () => {
+    press(false);
+    owed = false;
+    render2();
+  };
+  const letGo = () => {
+    if (!pressed) return;
+    press(false);
+    if (owed) setTimeout(() => !pressed && (owed = false, set && render2()));
+  };
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      const at = e.target;
+      const own = [left, right, below, card, sign].some((box) => box.contains(at));
+      begunOn = set && { asked, on: own ? at.closest("button") : null, till: Infinity };
+      press(!!set && e.button === 0 && !at.matches('input[type="range"]'));
+    },
+    true
+  );
+  for (const k of ["pointerup", "pointercancel", "contextmenu"])
+    window.addEventListener(
+      k,
+      (e) => {
+        letGo();
+        if (!begunOn) return;
+        const { on } = begunOn;
+        begunOn.till = e.timeStamp + 500;
+        setTimeout(() => on && document.activeElement === on && on.blur());
+      },
+      true
+    );
+  right.addEventListener(
+    "click",
+    (e) => {
+      if (!e.detail || !begunOn || e.timeStamp > begunOn.till || begunOn.asked === asked) return;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+    true
+  );
+  window.addEventListener("pointermove", (e) => !e.buttons && letGo(), true);
+  window.addEventListener("blur", letGo);
   function renderSaved() {
-    if (!answers) return;
+    if (!answers || held()) return;
     save.classList.toggle("hw-main", !saved);
-    saveNote.textContent = kept2 ? saved ? Object.keys(answers.by).length ? "Your answers are in the saved file, and in this browser." : "Your answers will be kept in this browser." : "Your answers are kept in this browser. Save the file to send them." : "This browser keeps nothing. Save the file before you close the page.";
+    saveNote.textContent = kept2 ? saved ? Object.keys(answers.by).length ? "Your answers are in the saved file, and in this browser." : "Your answers will be kept in this browser." : "Your answers are kept in this browser. Save the file to send them." : slow ? "This browser is slow to keep your answers, and earlier ones may still come. Save the file before you close the page." : "This browser keeps nothing. Save the file before you close the page.";
     if (answersSaid) saveNote.textContent = `${answersSaid} ${saveNote.textContent}`;
     saveNote.classList.toggle("hw-warn", !kept2);
   }
@@ -5200,7 +5493,7 @@ Cancel, and press "Save my answers" to keep them.`
     rows = { of: `${sha} ${refused.size}`, by: by2 };
   }
   function renderList() {
-    if (!set || !answers) return;
+    if (!set || !answers || held()) return;
     if (rows.of !== `${sha} ${refused.size}`) buildList();
     const p = progress2(set, answers, showing);
     title.textContent = set.title;
@@ -5209,7 +5502,7 @@ Cancel, and press "Save my answers" to keep them.`
     for (const [id, { go, badge: mark, on }] of rows.by) {
       const [text3, kind] = badge(answers.by[id]);
       if (mark.textContent !== text3) mark.textContent = text3;
-      mark.title = answers.by[id]?.from ? `Answered by ${answers.by[id].from}` : "";
+      mark.title = [text3, answers.by[id]?.from && `answered by ${answers.by[id].from}`].filter(Boolean).join(", ");
       go.dataset.answer = kind;
       if (id === chosen) go.setAttribute("aria-current", "true");
       else go.removeAttribute("aria-current");
@@ -5229,10 +5522,12 @@ Cancel, and press "Save my answers" to keep them.`
   }
   const coverageText = (s) => s.coverage === "sample" ? `Only some are outlined${s.coverage_note ? `: ${s.coverage_note}` : ""}` : s.coverage_note ?? "";
   function renderRight() {
+    if (held()) return;
     renderSign();
     const can = canAnswer();
     const s = byIdOf(chosen);
     right.classList.toggle("hw-wait", !can);
+    asked = s;
     if (!s || !set || !answers) {
       right.classList.add("hw-none");
       return;
@@ -5288,7 +5583,7 @@ Cancel, and press "Save my answers" to keep them.`
     search.hidden = !!c;
     termSay.hidden = !!c;
     if (document.activeElement !== comment) comment.value = a2?.comment ?? "";
-    comment.disabled = !can;
+    comment.disabled = !can && document.activeElement !== comment;
     back.disabled = ids.indexOf(s.id) <= 0;
     const hid = set.hidden[s.id];
     notes.hidden = !hid || !isDone(a2);
@@ -5305,6 +5600,7 @@ Cancel, and press "Save my answers" to keep them.`
   }
   let belowKey = "";
   function renderBelow() {
+    if (held()) return;
     const s = byIdOf(chosen);
     const v = ready ? overlay?.o.view() : null;
     if (!s || !v) return;
@@ -5363,6 +5659,7 @@ Cancel, and press "Save my answers" to keep them.`
   function key(e) {
     if (!set) return false;
     if (!card.hidden || settling) return false;
+    if (pressed && (e.key.length === 1 || e.key === "Enter")) drawNow();
     const k = e.key.toLowerCase();
     const at = e.target;
     const onButton = !!at && /^(BUTTON|SUMMARY)$/.test(at.tagName) && at.matches(":focus-visible");
@@ -5459,7 +5756,9 @@ Cancel, and press "Save my answers" to keep them.`
         return;
       }
       const text3 = again ? await keptSet(again) : void 0;
-      if (text3 !== void 0) await openText(text3, again);
+      if (text3 !== void 0) return void await openText(text3, again);
+      o.onChange(false);
+      entrySay.textContent = storeIsSlow() ? SLOW : "This browser does not hold the review any more. Open its file again: the answers that the browser kept come back with it.";
     },
     openText,
     setActive(v) {
