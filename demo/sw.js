@@ -113,10 +113,17 @@ function pickOwner(cands, requesterId) {
   return best;
 }
 
+// packages/core/src/nested-site.ts
+var NESTED_SITE = /^(?:pr-\d+|staging)\//;
+function servedPath(href) {
+  const u = new URL(href);
+  u.pathname = u.pathname.replace(/%(?!25|5c)[2-7][0-9a-f]/gi, decodeURIComponent).replace(/\/{2,}/g, "/");
+  return u.pathname;
+}
+
 // packages/core/src/volumes.ts
 var VOLUME_KINDS = ["slab", "seg", "vol"];
 var KINDS = VOLUME_KINDS.join("|");
-var NESTED_SITE = /^pr-\d+\//;
 function scopedPath(url, scope) {
   let u, s;
   try {
@@ -127,7 +134,8 @@ function scopedPath(url, scope) {
   }
   if (u.origin !== s.origin || !u.pathname.startsWith(s.pathname)) return null;
   const rel = u.pathname.slice(s.pathname.length);
-  return NESTED_SITE.test(rel) ? null : rel;
+  const served = servedPath(url).slice(servedPath(scope).length);
+  return NESTED_SITE.test(rel) || NESTED_SITE.test(served) ? null : rel;
 }
 var PAGE_TOKEN = /^[0-9a-f]{32}$/;
 var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
@@ -149,7 +157,7 @@ function virtualRequestOf(url, scope) {
   const m = rel === null ? null : ("/" + rel).match(new RegExp("^" + VIRTUAL_PATH.source));
   return m ? toRequest(m) : null;
 }
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
 var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 var BYTES = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint32: 4, int32: 4, uint64: 8, float32: 4 };
 var bytesPerVoxel = (t) => BYTES[t];
@@ -388,6 +396,14 @@ function createRouter(env2, options = {}) {
     const box = s && clipToScale(ch.box, s);
     return box ? expectedBytes(box, info) : null;
   }
+  async function goneTogether(page, asker) {
+    if (page && await env2.get(page)) return false;
+    for (let ms = 100; ms < 3e4; ms *= 2) {
+      if (!await env2.get(asker)) return true;
+      await env2.sleep(ms);
+    }
+    return !await env2.get(asker);
+  }
   async function routeOnce(req, signal) {
     const key = ownerKey(req);
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -435,7 +451,7 @@ function createRouter(env2, options = {}) {
     }
     return errorReply(503, `virtual volume ${req.which} ${short(req.id)}: its page no longer has it`);
   }
-  async function route(req, signal) {
+  async function route(req, signal, asker) {
     const token = req.token;
     if (!token || !PAGE_TOKEN.test(token))
       return errorReply(
@@ -444,11 +460,13 @@ function createRouter(env2, options = {}) {
       );
     if (pending >= o.maxPending) return errorReply(503, `too many virtual volume requests at once (${o.maxPending}); try again`);
     pending++;
+    let r;
     try {
-      return await routeOnce({ ...req, token }, signal);
+      r = await routeOnce({ ...req, token }, signal);
     } finally {
       pending--;
     }
+    return r.status === 504 && asker && await goneTogether(windowOf.get(token), asker) ? givenUp() : r;
   }
   return { route, register, windowOf: (token) => windowOf.get(token), ownerOf: (req) => owners.get(ownerKey(req))?.id };
 }
@@ -516,7 +534,7 @@ sw.addEventListener("fetch", (e) => {
     return;
   }
   e.respondWith(
-    router.route(req, e.request.signal).then(toResponse).catch(
+    router.route(req, e.request.signal, e.clientId).then(toResponse).catch(
       (err) => new Response(`virtual volume: ${String(err)}`, {
         status: 500,
         headers: { "content-type": "text/plain", ...RESPONSE_HEADERS }

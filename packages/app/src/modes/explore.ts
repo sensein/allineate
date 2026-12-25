@@ -31,6 +31,7 @@ import {
   parsePositions,
   samplesOf,
   slabsOfEntries,
+  acquisitionsOf,
   sessionDate,
   sidecarRows,
   STAIN_NOTES,
@@ -75,18 +76,28 @@ export interface OpenedSample {
   };
 }
 export interface ExploreShell {
+  /** one more view with another slab, beside the one on screen (#306) */
+  showBeside?(role: string): void;
   openSample?(o: {
     sub: string;
     sample: string;
     stain: string;
     session?: string;
+    /** one strip (its Zarr) instead of the whole slab */
+    strip?: string;
     channels?: string[];
     skip?: string[];
     /** called when the slab on screen is about to go; not called when the person stays with it (unsaved work) */
     opening?: () => void;
   }): Promise<OpenedSample | null>;
   /** an image of another dataset (entries.ts), by its assets */
-  openEntry?(o: { assets: readonly SpecAsset[]; facts: readonly Facts[]; opening?: () => void; same?: boolean }): Promise<void>;
+  openEntry?(o: {
+    assets: readonly SpecAsset[];
+    facts: readonly Facts[];
+    opening?: () => void;
+    same?: boolean;
+    say?: string;
+  }): Promise<void>;
 }
 export interface ExploreDeps {
   shell: ExploreShell;
@@ -107,13 +118,15 @@ export interface ExploreDeps {
   onScreen(): OpenedSample['at'] | null;
   /** called when the list or the viewing layout is shown, so the page can relayout */
   onState(state: ExploreState): void;
-  /** switch to another mode ("Show all controls" opens Workbench) */
-  goMode(mode: 'workbench' | 'annotate' | 'compare'): void;
+  /** switch to another mode ("All controls" opens Workbench) */
+  goMode(mode: 'workbench' | 'annotate'): void;
   /** a status message (errors from opening a sample) */
   log(msg: string, kind?: 'info' | 'error'): void;
   catalogUrl: string;
 }
 export type ExploreState = 'browse' | 'view';
+/** a slab that can stand beside the one on screen; or why there is none */
+export type OtherSlab = { sub: string; sample: string; stain: string; session: string; skip: string[] } | { no: string };
 export interface ExploreApi {
   browse: HTMLElement;
   view: HTMLElement;
@@ -129,9 +142,11 @@ export interface ExploreApi {
   /** settles once the catalog is listed (it starts loading the first time the list is shown) */
   ready: Promise<void>;
   /** the first image of the list opens and the list stays; false when none did */
-  openFirst(): Promise<boolean>;
+  openFirst(say?: string): Promise<boolean>;
   /** open the next (1) or the previous (-1) sample of the list */
   go(by: number): void;
+  /** the slab that a view of another sample shows: `next` or `before` in the list, or `slab:<subject>/<sample>/<stain>` */
+  beside(role: string, stain: string): Promise<OtherSlab>;
   /** keep the channel boxes in step with the viewer's own eye toggles */
   tick(): void;
   /** the width of the panel (#272): with thumbnails only, the list stays beside the opened sample */
@@ -446,21 +461,16 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     order.s.value = arrangement.order;
   }
   fillArrange();
+  const orderInWords = () => ORDER_TEXT[arrangement.order as keyof typeof ORDER_TEXT] ?? '';
   const groupsInWords = () => arrangement.group.map((k) => GROUP_TEXT[k as keyof typeof GROUP_TEXT] ?? k).join(', then ');
   const count = h('p', { className: 'note', id: 'hw-ex-count' });
-  const clear = h('button', { type: 'button', id: 'hw-ex-clear', onclick: () => clearFilters() }, 'Clear filters');
+  const clear = h(
+    'button',
+    { type: 'button', id: 'hw-ex-clear', onclick: () => clearFilters(), title: 'Show every sample, without groups' },
+    'Clear',
+  );
   const list = h('ul', { id: 'hw-ex-list', 'aria-label': 'samples' });
   const none = h('p', { className: 'note', id: 'hw-ex-none', hidden: true }, 'No sample matches the filters. › shows them.'); // with thumbnails only
-  const allControls = h(
-    'button',
-    {
-      type: 'button',
-      id: 'hw-ex-all',
-      title: 'The full control panel (data pickers, models, display) is in Workbench',
-      onclick: () => d.goMode('workbench'),
-    },
-    'Show all controls',
-  );
   // the choices behind one button; what is chosen stays in words beside the count
   const chosenText = h('span', { id: 'hw-ex-active' });
   const filterButton = h(
@@ -486,7 +496,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     intro,
     h('div', { className: 'hw-ex-top' }, fText, filterButton),
     filterPanel,
-    h('div', { className: 'hw-ex-bar' }, count, chosenText, clear, allControls),
+    h('div', { className: 'hw-ex-bar' }, count, chosenText, clear),
     none,
     list,
   );
@@ -527,7 +537,6 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       'div',
       { className: 'hw-row hw-ex-next' },
       h('button', { type: 'button', onclick: () => d.goMode('annotate') }, 'Annotate'),
-      h('button', { type: 'button', onclick: () => d.goMode('compare') }, 'Compare'),
       h('button', { type: 'button', onclick: () => d.goMode('workbench') }, 'All controls'),
     ),
   );
@@ -579,6 +588,8 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   function clearFilters() {
     for (const k of Object.keys(filters) as (keyof Filters)[]) delete filters[k];
     fText.value = '';
+    arrangement = { ...arrangement, group: [] };
+    fillArrange();
     fillFilters();
     keepList();
     renderList();
@@ -666,6 +677,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       'p',
       { className: 'hw-ex-meta' },
       [
+        entry && nameOf(s),
         datasets.length > 1 && !filters.dataset && nameOfSet(s.dataset),
         stainsOf(s).some((x) => x.stain) && `${stainsOf(s).length} stain${stainsOf(s).length > 1 ? 's' : ''}`,
         stainsOf(s).length < s.stains.length && 'photo',
@@ -674,13 +686,70 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         formatBytes(s.bytes),
         (!entry || s.region) && `region: ${s.region ?? NO_REGION}`,
         s.date && `acquired ${s.date}`,
+        placeText(s),
       ]
         .filter(Boolean)
         .join(' · '),
     );
     const side = h('p', { className: 'hw-ex-side note' });
     const broken = s.stains.reduce((n, x) => n + x.broken.length, 0);
-    const lost = `${broken} strip${broken > 1 ? 's have' : ' has'} no metadata on DANDI (an incomplete upload) and is left out.`;
+    const lost = `${broken} strip${broken > 1 ? 's have' : ' has'} no metadata on DANDI (an incomplete upload) and ${broken > 1 ? 'are' : 'is'} left out.`;
+    const parts = h('div', { className: 'hw-ex-parts' });
+    /** which acquisition, when there are several, and single strips; read when one asks for the details */
+    const sayParts = () => {
+      const all = acquisitionsOf(assets ?? [], primary, primary.broken);
+      const first = all.find((a) => a.session === primary.sessions[0]) ?? all[0];
+      const many = all.length > 1;
+      const strips = all.flatMap((a) => [
+        many ? h('span', { className: 'note' }, a.when) : null,
+        h(
+          'span',
+          { className: 'hw-ex-strips' },
+          ...a.strips.map((r) =>
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'hw-ex-strip',
+                title: `Open strip ${r.chunk} alone`,
+                'aria-label': `Open strip ${r.chunk} alone${many ? `, ${a.when}` : ''}`,
+                onclick: () => void openNow(s, primary, true, { session: a.session, strip: r.zarr }),
+              },
+              String(r.chunk),
+            ),
+          ),
+        ),
+      ]);
+      parts.replaceChildren(
+        ...(many
+          ? [
+              h(
+                'p',
+                { className: 'note' },
+                `${primary.stain} was acquired ${all.length} times. A click on the sample opens ${first!.when}.`,
+              ),
+              h(
+                'div',
+                { className: 'hw-ex-acqs' },
+                ...all.map((a) =>
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'hw-ex-acq',
+                      title: 'Open this acquisition',
+                      dataset: { session: a.session },
+                      onclick: () => void openNow(s, primary, true, { session: a.session }),
+                    },
+                    `${a.when} · ${a.count} strip${a.count === 1 ? '' : 's'}`,
+                  ),
+                ),
+              ),
+            ]
+          : []),
+        ...(all.length ? [h('details', {}, h('summary', {}, 'Strips'), ...strips)] : []),
+      );
+    };
     const more = h(
       'div',
       { className: 'hw-ex-more', hidden: true },
@@ -688,6 +757,18 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       side,
       broken ? h('p', { className: 'note hw-ex-warn' }, lost) : null,
       notesOf(s) ? h('p', { className: 'note hw-ex-warn' }, notesOf(s)) : null,
+      !entry && d.shell.showBeside
+        ? h(
+            'button',
+            {
+              type: 'button',
+              className: 'hw-ex-beside',
+              onclick: () => d.shell.showBeside!(`slab:${primary.sub}/${primary.sample}/${primary.stain}`),
+            },
+            'Show beside the sample on screen',
+          )
+        : null,
+      parts,
       canOpen(primary)
         ? null
         : h(
@@ -715,7 +796,9 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         onclick: () => {
           more.hidden = !more.hidden;
           details.setAttribute('aria-expanded', String(!more.hidden));
-          if (!more.hidden && !entry) sayFile();
+          if (more.hidden || entry) return;
+          sayFile();
+          sayParts();
         },
       },
       '▾',
@@ -738,7 +821,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
                 {
                   type: 'button',
                   className: 'hw-ex-name hw-ex-open',
-                  title: primary.stain ? `Open with ${primary.stain}` : 'Open',
+                  title: `Open ${nameOf(s)}${primary.stain ? ` (${primary.stain})` : ''}`,
                   onclick: () => void openNow(s, primary),
                 },
                 nameOf(s),
@@ -779,13 +862,18 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     return li;
   }
 
+  const placed = (s: Sample): Facts['from'] =>
+    s.stains[0]?.entry ? s.stains.find((x) => x.entry?.facts.position !== undefined)?.entry?.facts.from : positions[s.sub]?.[s.sample]?.[1];
+  /** how its place along the brain is known */
+  function placeText(s: Sample): string {
+    const how = placed(s);
+    if (how === 'measured') return 'place along the brain: measured';
+    if (how === 'assumed') return 'place along the brain: from the samples beside it, not measured';
+    return `place along the brain: ${how === 'stated' ? 'as the data state it' : 'not known'}`;
+  }
   /** which places along the brain are measured, from the data at hand */
   function sayOrder() {
     const of = samples.filter((s) => !filters.dataset || s.dataset === filters.dataset);
-    const placed = (s: Sample): Facts['from'] =>
-      s.stains[0]?.entry
-        ? s.stains.find((x) => x.entry?.facts.position !== undefined)?.entry?.facts.from
-        : positions[s.sub]?.[s.sample]?.[1];
     const subs = new Map<string, Sample[]>();
     for (const s of of) subs.set(`${s.dataset}/${s.sub}`, [...(subs.get(`${s.dataset}/${s.sub}`) ?? []), s]);
     const all = [...subs.values()];
@@ -828,7 +916,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     about.textContent = one
       ? [one.license && `License: ${one.license}.`, cite].filter(Boolean).join(' ')
       : unlisted
-        ? 'Explore has no list of this dataset. "Clear filters" shows the samples of the others.'
+        ? 'Explore has no list of this dataset. "Clear" shows the samples of the others.'
         : '';
     about.hidden = !about.textContent;
     intro.hidden = !!filters.dataset && filters.dataset !== BUILT_IN.id; // it speaks of the built-in list
@@ -839,11 +927,10 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     shown = filterSamples(samples, filters);
     count.textContent = `${shown.length} of ${samples.length} samples`;
     const { dataset: set, sub, stain: st, region: reg } = filters;
-    chosenText.textContent = [set && nameOfSet(set), sub, st, reg, arrangement.group[0] && `by ${groupsInWords()}`]
+    chosenText.textContent = [set && nameOfSet(set), sub, st, reg, arrangement.group[0] && `by ${groupsInWords()}`, orderInWords()]
       .filter(Boolean)
       .join(' · ');
-    chosenText.title = chosenText.textContent;
-    clear.disabled = !Object.keys(filters).length;
+    clear.disabled = !Object.keys(filters).length && !arrangement.group.length;
     none.hidden = !samples.length || shown.length > 0;
     io?.disconnect(); // the cards being replaced (a filter keystroke, the live listing) stop being watched
     cards = [];
@@ -1040,6 +1127,33 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     );
   }
 
+  async function beside(role: string, stain: string): Promise<OtherSlab> {
+    load();
+    await listed;
+    const found = (s: Sample, p: CatalogSlab): OtherSlab => ({
+      sub: s.sub,
+      sample: p.sample,
+      stain: p.stain,
+      session: p.sessions[0] ?? '',
+      skip: s.stains.flatMap((x) => x.broken),
+    });
+    if (role.startsWith('slab:')) {
+      const [sub, sample, st] = role.slice(5).split('/');
+      const s = samples.find((x) => x.sub === sub && stainsOf(x).some((q) => !q.entry && q.sample === sample));
+      const p = s && (stainsOf(s).find((q) => q.stain === st) ?? stainsOf(s)[0]);
+      return s && p ? found(s, p) : { no: `${sub} ${sample} is not in the list.` };
+    }
+    const at = here();
+    const by = role === 'next' ? 1 : -1;
+    const is = (c: Shown) => c.s.key === at?.key;
+    // each sample once, also in a list by stain
+    const slabs_ = cards.filter((c, i) => stainsOf(c.s).some((q) => !q.entry) && cards.findIndex((q) => q.s === c.s) === i);
+    const to = stepIn(slabs_, is, by);
+    if (!to) return { no: `This sample is not in the list${Object.keys(filters).length ? ': the filters leave it out' : ''}.` };
+    if (is(to)) return { no: `This is the ${by > 0 ? 'last' : 'first'} sample of the list.` };
+    return found(to.s, stainsOf(to.s).find((q) => q.stain === stain) ?? openStain(to.s, stain));
+  }
+
   /** the values to choose from: those of the chosen dataset. A value that the list does not have stays, says so, and can be taken off. */
   function fillFilters() {
     const o = filterOptions(filterSamples(samples, filters.dataset ? { dataset: filters.dataset } : {}));
@@ -1092,7 +1206,14 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   // ------------------------------------------------------------ open
   let openings = 0;
   /** `choice`: the person chose this stain (a card, a stain's button), not a step along the list. `leavesList`: the full list closes */
-  async function openNow(s: Sample, primary: CatalogSlab, choice = true, leavesList = true) {
+  async function openNow(
+    s: Sample,
+    primary: CatalogSlab,
+    choice = true,
+    part?: { session: string; strip?: string },
+    leavesList = true,
+    say = '',
+  ) {
     if (choice) {
       clearTimeout(timer);
       stepping = 0;
@@ -1101,7 +1222,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     if (!d.shell.openSample) return d.log('this page cannot open a sample by name (an older shell)', 'error');
     const e = primary.entry;
     if (e && (!('assets' in e.open) || !d.shell.openEntry)) return d.log('this page cannot open this image yet', 'error');
-    const chans = e ? [] : channelsWith(s, primary).map((x) => x.stain);
+    const chans = e || part?.strip ? [] : channelsWith(s, primary).map((x) => x.stain);
     let n = 0;
     // an image of the same subject in the same dataset: the place stays, when both have the same voxels
     const at = here();
@@ -1112,6 +1233,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       failedAt = '';
       if (e && leavesList) tell('');
       opened = s;
+      openedPart = part;
       asked = { key: s.key, stain: primary.stain };
       if (choice) chosen = primary.stain;
       document.body.dataset.hwExploreOpening = '1';
@@ -1121,7 +1243,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     try {
       if (e && 'assets' in e.open) {
         if (leavesList) tell(`Opening ${nameOf(s)}…`, true); // else the view says it, and the list may have to say something
-        await d.shell.openEntry!({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same });
+        await d.shell.openEntry!({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same, say });
         if (n && n === openings) renderOpened(primary, []);
         else if (!n && said.textContent === `Opening ${nameOf(s)}…`) tell('');
         return;
@@ -1130,7 +1252,8 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         sub: s.sub,
         sample: primary.sample,
         stain: primary.stain,
-        session: primary.sessions[0],
+        session: part?.session ?? primary.sessions[0],
+        ...(part?.strip ? { strip: part.strip } : {}),
         channels: chans,
         skip: s.stains.flatMap((x) => x.broken),
         opening,
@@ -1147,17 +1270,25 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       if (n === openings) delete document.body.dataset.hwExploreOpening;
     }
   }
-  /** the page starts on the list of one of the other datasets: its first image opens beside it. False when none was opened */
-  async function openFirst(): Promise<boolean> {
+  function stripsText(p: CatalogSlab): string {
+    if (!openedPart) return String(p.strips);
+    const { session, strip } = openedPart;
+    const a = acquisitionsOf(assets ?? [], p, p.broken).find((x) => x.session === session);
+    return strip ? `strip ${a?.strips.find((r) => r.zarr === strip)?.chunk ?? ''} of ${a?.count ?? ''}` : String(a?.count ?? '');
+  }
+  /** the page starts on the list of one of the other datasets: its first image opens beside it, and says `say`. False when none was opened */
+  async function openFirst(say = ''): Promise<boolean> {
     load();
     await others_;
     if (openings) return true; // the person was faster
     const first = cards.find((c) => c.s.dataset === filters.dataset && canOpen(c.primary));
     if (!first) return false;
-    await openNow(first.s, first.primary, false, false);
+    await openNow(first.s, first.primary, false, undefined, false, say);
     return openings > 0 && !failedAt && !!d.onScreen();
   }
   let channels: Channel[] = [];
+  /** what was asked for of the sample, when not the usual */
+  let openedPart: { session: string; strip?: string } | undefined;
   function renderOpened(primary: CatalogSlab, ch: Channel[]) {
     const s = opened;
     if (!s) return;
@@ -1177,8 +1308,11 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
           .map((x) => x.stain)
           .join(', '),
       ],
-      ['Acquired', primary.entry?.date ?? primary.sessions.map(sessionDate).filter(Boolean).join(', ')],
-      ['Strips', primary.entry ? '' : String(primary.strips)],
+      [
+        'Acquired',
+        primary.entry?.date ?? (openedPart ? [openedPart.session] : primary.sessions).map(sessionDate).filter(Boolean).join(', '),
+      ],
+      ['Strips', primary.entry ? '' : stripsText(primary)],
       ['Voxel', formatVoxel(primary.voxel)],
       ['Size (this stain)', formatBytes(primary.bytes)],
       ['Region', primary.region ?? (primary.entry ? '' : NO_REGION)],
@@ -1352,6 +1486,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     ready,
     openFirst,
     go,
+    beside,
     tick,
     setWidth,
     setActive,

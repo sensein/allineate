@@ -9,6 +9,7 @@ import jpeg from 'jpeg-js';
 import fs from 'fs'; import os from 'os'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 import { readProject } from '../project.js';
+import { openData } from './controls.mjs';
 const PORT = +(process.env.PORT || 8453), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html?app=annotate`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -59,7 +60,7 @@ const A = await fresh(true); await A.evaluate(async (files) => {
   const top = await (await navigator.storage.getDirectory()).getDirectoryHandle('Colleague', { create: true });
   for (const [f, b64] of files) { const parts = f.split('/'), n = parts.pop(); let d = top; for (const q of parts) d = await d.getDirectoryHandle(q, { create: true }); const w = await (await d.getFileHandle(n, { create: true })).createWritable(); await w.write(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))); await w.close(); }
 }, Object.entries(FILES).map(([f, b]) => [f, b.toString('base64')]));
-await A.click('#open-data'); await shot(A, 'dialog'); check('the dialog says that nothing is uploaded', /Nothing is uploaded/.test(await A.textContent('#od-folder')));
+await openData(A); await shot(A, 'dialog'); check('the dialog says that nothing is uploaded', /Nothing is uploaded/.test(await A.textContent('#od-folder')));
 await A.click('#od-pick'); await found(A, 6); check('the images of the folder, asked for to read only', (await A.evaluate(() => window.__asked.mode)) === 'read' && (await names(A)).length === 6, await say(A));
 const pictures = () => A.evaluate(() => [...document.querySelectorAll('#od-rows canvas')].map((c) => c.getContext('2d').getImageData(48, 48, 1, 1).data[3] === 255 && !c.dataset.none)); for (let i = 0; i < 40 && !(await pictures()).every(Boolean); i++) await sleep(300); check('each has a small picture', (await pictures()).every(Boolean));
 check('a contrast in a name is known, a number alone is not taken for a section', (await facts(A)).filter((f) => /darkfield/.test(f)).length === 2 && !(await facts(A)).some((f) => /section/.test(f)), (await facts(A)).join(' / '));
@@ -77,7 +78,7 @@ await A.evaluate(async () => { const h = window.__shell.hook(), n = h.core.dimen
 await A.click('#plane-size'); await A.click('#od-this-factsbox summary'); const five = '#od-this-factsbox tbody tr:nth-child(5) input[data-fact=section]'; await A.fill(five, '11'); await A.press(five, 'Tab'); await shot(A, 'correct'); await A.click('#od-ok'); await sleep(2500);
 check('a section can be corrected on the image on screen, and no shape moves', /section 11, darkfield, 0\.48 mm \(assumed\)/.test(await A.textContent('#plane-text')) && (await shapes(A)).join() === drawn.join(), await A.textContent('#plane-text'));
 
-await A.click('#open-data'); const told = (p, n) => p.$eval(`#od-rows li:has(input[aria-label="Pick ${SECRET}_${n}.tif"]) small`, (e) => e.textContent); check('and the list has the correction', /^section 11 · darkfield/.test(await told(A, '10_DF')), await told(A, '10_DF'));
+await openData(A); const told = (p, n) => p.$eval(`#od-rows li:has(input[aria-label="Pick ${SECRET}_${n}.tif"]) small`, (e) => e.textContent); check('and the list has the correction', /^section 11 · darkfield/.test(await told(A, '10_DF')), await told(A, '10_DF'));
 await A.click('#od-pick'); await sleep(500); await found(A, 6); check('the remembered folder chosen again is known: what was said is there, one button', /^section 11/.test(await told(A, '10_DF')) && await A.isChecked('#od-keep') && (await A.$$('#od-kept .od-again')).length === 1, (await facts(A)).join(' / ')); await A.click('#od-close');
 
 // ---- links, projects
@@ -87,17 +88,17 @@ const P = (await readProject(new Uint8Array(fs.readFileSync(FILE)))).manifest, S
 check('and the page says so', /names of 6 image files on this computer/.test(await A.textContent('#proj-status')), await A.textContent('#proj-status'));
 
 // ---- the next visit
-await A.reload(); await ready(A); await A.click('#open-data'); await A.click('#od-kept button:has-text("again")'); await found(A, 6); check('the folder is offered again, with what was said about its images', (await facts(A)).filter((f) => /Nissl · at/.test(f)).length === 2 && /^section 11/.test(await told(A, '10_DF')), (await facts(A)).join(' / ')); await A.uncheck('#od-keep'); await sleep(500); check('and forgotten when the person wants it', (await A.$$('#od-kept button')).length === 0);
+await A.reload(); await ready(A); await openData(A); await A.click('#od-kept button:has-text("again")'); await found(A, 6); check('the folder is offered again, with what was said about its images', (await facts(A)).filter((f) => /Nissl · at/.test(f)).length === 2 && /^section 11/.test(await told(A, '10_DF')), (await facts(A)).join(' / ')); await A.uncheck('#od-keep'); await sleep(500); check('and forgotten when the person wants it', (await A.$$('#od-kept button')).length === 0);
 await A.check('#od-keep'); await sleep(500); await A.evaluate(async () => (await navigator.storage.getDirectory()).removeEntry('Colleague', { recursive: true })); await A.click('#od-kept button:has-text("again")'); await A.waitForFunction(() => /no longer where it was/.test(document.getElementById('od-say').textContent), null, { timeout: 20000 }).catch(() => {});
 check('a folder that was deleted is said in plain words', /The folder "Colleague", or a file in it, is no longer where it was/.test(await say(A)), await say(A)); await A.context().close();
 
 // ---- the folder input of other browsers, with the project; a narrow window
-const B = await fresh(false, { width: 760, height: 800 }); await B.click('#open-data'); check('that browser gets the folder input, and a word about "upload"', /may call it an upload/.test(await B.textContent('#od-folder'))); await B.click('#od-close');
+const B = await fresh(false, { width: 760, height: 800 }); await openData(B); check('that browser gets the folder input, and a word about "upload"', /may call it an upload/.test(await B.textContent('#od-folder'))); await B.click('#od-close');
 await B.setInputFiles('#proj-load', FILE); await B.waitForSelector('#od-pick-again', { timeout: 60000 }); check('the project asks for its folder', /Where is the folder "Colleague"/.test(await B.textContent('#od-about')), await B.textContent('#od-about')); await shot(B, 'ask_narrow');
 const choose = async (sel, dir) => { const [c] = await Promise.all([B.waitForEvent('filechooser'), B.click(sel)]); await c.setFiles(dir); };
 await choose('#od-pick-again', WRONG); await B.waitForFunction(() => /not in "Other"/.test(document.getElementById('od-say').textContent), null, { timeout: 30000 }); check('another folder is refused, with the names that are missing', /6 of 6 files are not in "Other"/.test(await say(B)), await say(B)); await shot(B, 'wrong_narrow');
 await choose('#od-pick-again', DISK); await up(B); await B.waitForFunction(() => window.__shell.hook().trace.shapes().length === 1, null, { timeout: 180000 }); check('the right one brings the image, what was said about it, and the shape', (await shapes(B)).join() === drawn.join() && (await B.evaluate(() => window.__shell.current.image.planes[4].section)) === '11', (await shapes(B)).join()); check('in its colors', ...(await color(B, [500, 420, 5], value(10, 'NS')(500, 420)))); await shot(B, 'view_narrow');
-await B.click('#open-data'); await choose('#od-pick', DISK); await found(B, 6); await B.click('#od-list #od-factsbox summary'); await sleep(1500); await shot(B, 'list_narrow'); await B.click('#od-close');
+await openData(B); await choose('#od-pick', DISK); await found(B, 6); await B.click('#od-list #od-factsbox summary'); await sleep(1500); await shot(B, 'list_narrow'); await B.click('#od-close');
 await B.setInputFiles('#proj-load', FILE); await B.waitForSelector('#od-pick-again', { timeout: 60000 }); await B.click('#od-close'); await B.waitForFunction(() => !document.getElementById('openfail').hidden, null, { timeout: 30000 }); check('closing the question shows no image, and says why', /folder was not chosen/.test(await B.textContent('#openfail')) && await B.evaluate(() => !window.__shell.current), await B.textContent('#openfail'));
 await B.context().close();
 
@@ -105,7 +106,7 @@ await B.context().close();
 const C = await fresh(false), PAIR = path.join(TOP, 'Pair'), pickIn = async (dir) => { const [c] = await Promise.all([C.waitForEvent('filechooser'), C.click('#od-pick')]); await c.setFiles(dir); }, inRow = (at, k) => `#od-factsbox tr:has(th[title="${at}"]) input[data-fact=${k}]`;
 const type = async (sel, v) => { await C.fill(sel, v); await C.press(sel, 'Tab'); }, says = () => C.$$eval('#od-rows .od-name', (l) => l.map((e) => e.textContent)), asks = () => C.evaluate(() => (document.getElementById('leave').open ? document.getElementById('leave').textContent : ''));
 for (const [f, v] of [['A/sec_1_DF.tif', 40], ['A/sec_2_DF.tif', 80], ['B/sec_1_DF.tif', 120], ['B/sec_3_DF.tif', 160]]) { fs.mkdirSync(path.dirname(path.join(PAIR, f)), { recursive: true }); fs.writeFileSync(path.join(PAIR, f), tiff(W, H, () => [v])); }
-await C.click('#open-data'); await pickIn(PAIR); await found(C, 4); await C.click('#od-factsbox summary'); let l = await says();
+await openData(C); await pickIn(PAIR); await found(C, 4); await C.click('#od-factsbox summary'); let l = await says();
 check('files with the same name stand with their folder, others without', l.filter((t) => /^[AB]\/sec_1_DF\.tif/.test(t)).length === 2 && l.filter((t) => /^sec_[23]_DF/.test(t)).length === 2, l.join(' / '));
 await type(inRow('A/sec_2_DF.tif', 'section'), '41'); await type(inRow('A/sec_2_DF.tif', 'contrast'), 'Luxol'); await pickIn(PAIR); await sleep(1000); await found(C, 4); l = await says();
 check('the same folder chosen again keeps what was typed, and asks nothing', l.some((t) => /sec_2_DF\.tifsection 41 · Luxol/.test(t)) && !(await asks()), l.join(' / '));
@@ -117,14 +118,14 @@ const go = async (z) => { await C.evaluate((k) => { const e = document.getElemen
 const lines = []; for (const z of [0, 1, 2, 3]) lines.push(await go(z)); check('the line about a plane tells the two apart', lines.some((t) => /A\/sec_1_DF\.tif/.test(t)) && lines.some((t) => /B\/sec_1_DF\.tif/.test(t)), lines.join(' / '));
 const planeOf = (at) => C.evaluate((q) => window.__shell.current.image.files.findIndex((f) => f.local.path === q), at), last = await planeOf('B/sec_3_DF.tif');
 const correct = async (z, v) => { await C.click('#plane-size'); await C.click('#od-this-factsbox summary'); await type(`#od-this-factsbox tbody tr:nth-child(${z + 1}) input[data-fact=section]`, v); await C.click('#od-ok'); await sleep(2500); }; await correct(last, '33');
-await C.click('#open-data'); l = await says(); check('a correction on the image is in the list', l.some((t) => /sec_3_DF\.tifsection 33/.test(t)), l.join(' / ')); await C.click('#od-close');
+await openData(C); l = await says(); check('a correction on the image is in the list', l.some((t) => /sec_3_DF\.tifsection 33/.test(t)), l.join(' / ')); await C.click('#od-close');
 const PF = path.join(SHOTS, 'pair.allineate.zip'), loses = () => C.evaluate(() => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; });
 check('leaving the page asks while they are not saved', await loses()); { const [d] = await Promise.all([C.waitForEvent('download', { timeout: 120000 }), C.evaluate(() => { window.__project.save(); })]); await d.saveAs(PF); await sleep(500); } check('and not once a project file has them', !(await loses()));
 await correct(last, '34'); check('and again after the next correction', await loses());
 
 // not one of the section on screen: those are loaded ahead (#280)
 const lost = await planeOf('B/sec_3_DF.tif'), away = path.join(PAIR, 'B/sec_3_DF.tif'), kept = fs.readFileSync(away); await C.reload(); await ready(C); check('the browser asked', C.leaving === 1, C.leaving);
-await C.click('#open-data'); await pickIn(PAIR); await found(C, 4); await C.selectOption('#od-sort', ''); await C.click('#od-all'); await C.click('#od-open'); await C.waitForSelector('#od-ok', { timeout: 60000 }); await C.fill('#od-px', '1'); await C.click('#od-ok'); await up(C); await go(0); fs.rmSync(away); await go(lost); await sleep(1500); let t = await C.textContent('#openfail');
+await openData(C); await pickIn(PAIR); await found(C, 4); await C.selectOption('#od-sort', ''); await C.click('#od-all'); await C.click('#od-open'); await C.waitForSelector('#od-ok', { timeout: 60000 }); await C.fill('#od-px', '1'); await C.click('#od-ok'); await up(C); await go(0); fs.rmSync(away); await go(lost); await sleep(1500); let t = await C.textContent('#openfail');
 check('a file that went away is said on its plane, by its name', await C.isVisible('#openfail') && t.startsWith(`Plane ${lost + 1} cannot be read: sec_3_DF.tif was changed, moved or deleted`), t); await shot(C, 'gone');
 const draw = (z) => C.evaluate(async (k) => { const h = window.__shell.hook(), n = h.core.dimensionNames(), q = (x, y) => n.map((d) => ({ x, y, z: k + 0.5 })[d]); await h.trace.trace([q(100, 100), q(260, 100), q(260, 220)], 'z', {}, { kind: 'polygon', fill: true }); return h.trace.shapes().length; }, z);
 check('nothing can be drawn there', (await draw(lost)) === 0); await go(0); check('the next plane is fine: no message, and it takes a shape', !(await C.isVisible('#openfail')) && (await draw(0)) === 1);
@@ -134,6 +135,6 @@ await C.setInputFiles('#proj-load', PF); await C.waitForFunction(() => document.
 { const [c] = await Promise.all([C.waitForEvent('filechooser'), C.click('#od-pick-again')]); await c.setFiles(PAIR); } await C.waitForSelector('#imagenote:not([hidden])', { timeout: 60000 }).catch(() => {}); await up(C); t = await C.textContent('#imagenote');
 check('a project finds renamed files by their content, and says which', /2 files have another name than in the project.*sec_1_DF\.tif is now section_01\.tif, sec_2_DF\.tif is now sec_1_DF\.tif/.test(t) && await C.isVisible('#imagenote'), t); check('and that a plane has another section than its name', /The project file says "[^"]+" for the file [^ ]+\./.test(t), t); await shot(C, 'renamed'); 
 const MANY = path.join(TOP, 'Many'); fs.mkdirSync(MANY); for (let i = 1; i <= 503; i++) fs.writeFileSync(path.join(MANY, `x_${i}.tif`), tiff(8, 8, () => [i % 250]));
-await C.click('#open-data'); await pickIn(MANY); await found(C, 503); await C.click('#od-all'); check('"Pick all shown" says where it stops', /The first 500 of 503 images are picked/.test(await say(C)) && /Open 500/.test(await C.textContent('#od-open')), await say(C)); await C.context().close();
+await openData(C); await pickIn(MANY); await found(C, 503); await C.click('#od-all'); check('"Pick all shown" says where it stops', /The first 500 of 503 images are picked/.test(await say(C)) && /Open 500/.test(await C.textContent('#od-open')), await say(C)); await C.context().close();
 check('nothing about the files left the page', sent.length === 0, sent.join(' ; ')); check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill(); fs.rmSync(TOP, { recursive: true, force: true }); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);

@@ -103,10 +103,17 @@ var levelFactor = (levels, l) => {
   return f ? [f[0] ?? 1, f[1] ?? 1, f[2] ?? 1] : 2 ** l;
 };
 
+// packages/core/src/nested-site.ts
+var NESTED_SITE = /^(?:pr-\d+|staging)\//;
+function servedPath(href) {
+  const u = new URL(href);
+  u.pathname = u.pathname.replace(/%(?!25|5c)[2-7][0-9a-f]/gi, decodeURIComponent).replace(/\/{2,}/g, "/");
+  return u.pathname;
+}
+
 // packages/core/src/volumes.ts
 var VOLUME_KINDS = ["slab", "seg", "vol"];
 var KINDS = VOLUME_KINDS.join("|");
-var NESTED_SITE = /^pr-\d+\//;
 function scopedPath(url, scope) {
   let u, s;
   try {
@@ -117,7 +124,8 @@ function scopedPath(url, scope) {
   }
   if (u.origin !== s.origin || !u.pathname.startsWith(s.pathname)) return null;
   const rel = u.pathname.slice(s.pathname.length);
-  return NESTED_SITE.test(rel) ? null : rel;
+  const served = servedPath(url).slice(servedPath(scope).length);
+  return NESTED_SITE.test(rel) || NESTED_SITE.test(served) ? null : rel;
 }
 var PAGE_TOKEN = /^[0-9a-f]{32}$/;
 function newPageToken(random = (a) => crypto.getRandomValues(a)) {
@@ -146,9 +154,26 @@ function virtualRequestOf(url, scope) {
   const m = rel === null ? null : ("/" + rel).match(new RegExp("^" + VIRTUAL_PATH.source));
   return m ? toRequest(m) : null;
 }
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
 function withPageToken(text, site, token) {
-  return text.replace(VIRTUAL_SOURCE, (_m, scheme, kind) => `${scheme}${new URL(`virtual/${token}/${kind}/`, site).href}`);
+  return text.replace(
+    sourceStarts(text),
+    (_m, scheme, kind) => `${scheme}${new URL(`virtual/${token}/${kind}/`, site).href}`
+  );
+}
+var sourceStarts = (text) => new RegExp(`(?<=^|(?<!\\\\)${/["']/.exec(text)?.[0] ?? '"'})${VIRTUAL_SOURCE.source}`, "g");
+var OUR_VOLUMES = /(?<=^|(?<!\\)")((?:precomputed|zarr):\/\/)https?:\/\/[^"]*?\/virtual\//g;
+function onThisSite(state, site) {
+  return JSON.parse(JSON.stringify(state).replace(OUR_VOLUMES, (_m, scheme) => scheme + new URL("virtual/", site).href));
+}
+function layersWithPageToken(layers, site, token) {
+  const own2 = new URL("virtual/", site).href;
+  const point = (url) => typeof url === "string" && /^(?:precomputed|zarr):\/\//.test(url) && url.slice(url.indexOf("://") + 3).startsWith(own2) ? withPageToken(url, site, token) : url;
+  const source = (s) => s && typeof s === "object" && "url" in s ? { ...s, url: point(s.url) } : point(s);
+  return layers.map((l) => {
+    const from = l.source;
+    return from === void 0 ? l : { ...l, source: Array.isArray(from) ? from.map(source) : source(from) };
+  });
 }
 function hashWithPageToken(hash, site, token) {
   if (!hash.startsWith("#!")) return hash;
@@ -1231,6 +1256,65 @@ var Wanted = class {
   }
 };
 
+// packages/core/src/behind.ts
+var Behind = class {
+  /** `shown`: how a volume's layers are; `onLayers`: calls back when the layers change, until the function it returns is called */
+  constructor(shown, onLayers) {
+    this.shown = shown;
+    this.onLayers = onLayers;
+  }
+  shown;
+  onLayers;
+  /** more than one for a key when a volume is opened again while its first read waits */
+  reads = /* @__PURE__ */ new Set();
+  off = null;
+  due = false;
+  /** runs `read`; its signal fires when the read is wanted now */
+  async read(key, read) {
+    const r = { key, now: new AbortController(), ids: /* @__PURE__ */ new Set() };
+    this.reads.add(r);
+    try {
+      return await read(r.now.signal);
+    } finally {
+      this.reads.delete(r);
+      this.follow();
+    }
+  }
+  /** what `key` reads is asked for: by the hidden volume `id`, which can wait until it is shown, or by somebody who wants it now */
+  asked(key, id) {
+    for (const r of this.reads) {
+      if (r.key !== key) continue;
+      if (id === void 0) r.now.abort();
+      else r.ids.add(id);
+    }
+    this.follow();
+  }
+  /** follows the layers as long as a hidden volume waits */
+  follow() {
+    const waits = [...this.reads].some((r) => r.ids.size && !r.now.signal.aborted);
+    if (waits) this.off ??= this.onLayers(() => this.changed());
+    else {
+      this.off?.();
+      this.off = null;
+    }
+  }
+  /** looks once the change is over: while Neuroglancer builds its layer list again, the list is empty for a moment */
+  changed() {
+    if (this.due) return;
+    this.due = true;
+    queueMicrotask(() => {
+      this.due = false;
+      for (const r of this.reads)
+        for (const id of r.ids) {
+          const s = this.shown(id);
+          if (s === "shown") r.now.abort();
+          else if (s === "closed") r.ids.delete(id);
+        }
+      this.follow();
+    });
+  }
+};
+
 // packages/core/src/zarrimage.ts
 var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
 var ZARR_URL = /^(?:zarr:\/\/)?https:\/\/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/(?:[A-Za-z0-9_.-]+\/)*$/;
@@ -1331,6 +1415,25 @@ function zarrIdsOf(source) {
 }
 var besideOf = (source, v) => (v?.beside ?? []).findIndex((b) => readsImage(source, { zarr: [b.zarr] }));
 var readsImage = (source, v) => !!v?.zarr?.length && zarrIdsOf(source)?.join() === v.zarr.map((p) => p.zarr).join();
+
+// packages/core/src/answer.ts
+async function textUpTo(r, most) {
+  const from = r.body?.getReader();
+  if (!from) return "";
+  const words2 = new TextDecoder();
+  let [out, n] = ["", 0];
+  for (; ; ) {
+    const { done, value } = await from.read();
+    if (done) return out + words2.decode();
+    n += value.length;
+    if (n > most) {
+      await from.cancel().catch(() => {
+      });
+      return null;
+    }
+    out += words2.decode(value, { stream: true });
+  }
+}
 
 // packages/core/src/align3d.ts
 var HAND_POINTS = 100;
@@ -1506,6 +1609,10 @@ var box = (m, size) => {
   return [0, 1].map((e) => [0, 1, 2].map((k) => Math[e ? "max" : "min"](...all.map((p) => p[k]))));
 };
 var says = (x) => !!x.own?.some((r, k) => Math.abs(r[3]) > Math.abs(r[k]) && !(x.flat && k === 0));
+function placedBy(all, places) {
+  return all.map((x, i) => ({ ...x, places: [{ space: SCENE, matrix: places[i] }] }));
+}
+var SCENE = "\0scene";
 function groupsOf(all) {
   const left = new Set(all.keys());
   const out = [];
@@ -1563,7 +1670,7 @@ function layTogether(all, first) {
     for (const i of members) {
       if (done.has(i)) continue;
       const rel = compose(back2, place(all[i], space));
-      if (lead === a) laid[i] = { matrix: rel, how: "space", space };
+      if (lead === a) laid[i] = space === SCENE ? { matrix: rel, how: "scene" } : { matrix: rel, how: "space", space };
       else center(i, all[lead], rel);
       done.add(i);
     }
@@ -1608,14 +1715,40 @@ function laidText(beside, first) {
   if (!beside?.length) return "";
   const of = (how) => beside.filter((b) => b.how === how);
   const spaces = [...new Set(of("space").map((b) => b.space))];
-  const [shared, own2, center, hand] = ["space", "own", "center", "hand"].map((h) => of(h).length);
+  const [shared, own2, center, hand, scene] = ["space", "own", "center", "hand", "scene"].map((h) => of(h).length);
   return [
-    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : hand === beside.length ? "" : "The files name no common space.",
+    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : hand + scene === beside.length ? "" : "The files name no common space.",
+    scene ? `${scene === beside.length ? "The images are" : `${count(scene)} ${be(scene)}`} placed by a scene file of the dataset. Look whether they fit: the page does not check it.` : "",
     hand ? `${count(hand)} ${be(hand)} aligned by hand.` : "",
     own2 ? `${count(own2)} ${be(own2)} placed by the numbers in the files, each in its own space. This is not an alignment.` : "",
     center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : "",
     beside.some((b) => b.how === "center" && b.voxel[2] === null) ? "Where the size of a pixel is not known, a pixel is drawn as a pixel." : ""
   ].filter(Boolean).join(" ");
+}
+function reshaped(b, first, to) {
+  const plain = { um: b.voxel, tags: [], text: "" };
+  const { voxel } = first;
+  if (b.how !== "scene" || [...voxel, ...b.voxel].some((u) => u === null)) return plain;
+  const um3 = [0, 1, 2].map((k) => Math.hypot(...b.matrix.map((r, i) => r[k] * voxel[i])));
+  const times = um3.map((u, k) => u / b.voxel[k]);
+  const other = times.some((t) => Math.abs(t - 1) > 0.05);
+  const evenly = times.every((t) => Math.abs(t / times[2] - 1) <= 0.05);
+  const n = (t) => String(+t.toPrecision(3));
+  const way = (m) => {
+    const [z, y, x] = m ?? SAME;
+    const minor = (i, j) => y[i] * x[j] - y[j] * x[i];
+    return Math.sign(z[0] * minor(1, 2) - z[1] * minor(0, 2) + z[2] * minor(0, 1));
+  };
+  const mirrored = way(b.matrix) * way(b.system?.matrix) * way(first.system?.matrix) < 0;
+  const said = [
+    ...!other ? [] : evenly ? [`${n(times[2])} times as large as the files say`] : [`${n(times[2])} times as long in x, ${n(times[1])} in y and ${n(times[0])} in z as the files say`],
+    ...mirrored ? ["mirrored: check left and right"] : []
+  ];
+  return {
+    um: other ? um3 : b.voxel,
+    tags: [...other ? [evenly ? `other size: ${n(times[2])} times` : "other shape"] : [], ...mirrored ? ["mirrored"] : []],
+    text: said.length ? `Next to "${short(to)}", shown ${said.join(", and ")}.` : ""
+  };
 }
 var filesIn = (v) => [...v.files, ...(v.beside ?? []).map((b) => b.file)];
 var zarrsIn = (v) => [...v.zarr ?? [], ...(v.beside ?? []).map((b) => b.zarr)].map((p) => p.zarr);
@@ -2026,6 +2159,100 @@ function contrastPerPart(l, volumes, setOf) {
   }
 }
 
+// packages/core/src/shared-view.ts
+var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+var VIEW_DEPTH = 100;
+function deeperThan(value, max) {
+  let level = [value];
+  for (let depth = 0; ; depth++) {
+    const next = [];
+    for (const v of level) if (v && typeof v === "object") for (const x of Object.values(v)) next.push(x);
+    if (!level.some((v) => v && typeof v === "object")) return false;
+    if (depth >= max) return true;
+    level = next;
+  }
+}
+var isSingle = (x) => typeof x === "string" || typeof x === "number" || typeof x === "boolean";
+var hasViews = (x) => isRecord(x) && Array.isArray(x.views);
+var hasChannels = (x) => isRecord(x) && Array.isArray(x.channels);
+var CHOICES = [
+  ["sub", "subject", isSingle],
+  ["stain", "stain", isSingle],
+  ["sample", "sample", isSingle],
+  ["session", "acquisition", isSingle],
+  ["mode", "slab or strip", isSingle],
+  ["strip", "strip", isSingle],
+  ["imageId", "image", isSingle],
+  ["name", "name of the image", isSingle],
+  ["local", "image of this computer", isSingle],
+  ["app", "mode of the page", isSingle],
+  ["model", "model", isSingle],
+  ["exp", "experimental models", isSingle],
+  ["depth", "depth", isSingle],
+  ["diam", "object diameter", isSingle],
+  ["auto", "run the model again", isSingle],
+  ["alpha", "opacity", isSingle],
+  ["even", "even illumination", isSingle],
+  ["seams", "seams", isSingle],
+  ["places", "places of the strips", isSingle],
+  ["views", "views side by side", hasViews],
+  ["ch", "channels", hasChannels],
+  ["annotate", "Annotate", isRecord],
+  ["review", "Review", isRecord],
+  ["explore", "list of Explore", isRecord]
+];
+function readableChoices(ui) {
+  const out = { ...ui };
+  const lost = [];
+  for (const [key, words2, form] of CHOICES) {
+    if (out[key] === void 0 || form(out[key])) continue;
+    if (out[key] !== null) lost.push(words2);
+    delete out[key];
+  }
+  return { ui: out, lost };
+}
+function readableView(saved) {
+  if (!isRecord(saved)) return { view: null, problems: ["it does not hold a view"] };
+  const problems = [];
+  const part = (key, what) => {
+    const v = saved[key];
+    if (v === void 0 || v === null) return void 0;
+    if (!isRecord(v)) problems.push(`${what} cannot be read`);
+    else if (deeperThan(v, VIEW_DEPTH))
+      problems.push(`${what} ${key === "ui" ? "are" : "is"} nested too deeply (more than ${VIEW_DEPTH} levels)`);
+    else return v;
+    return void 0;
+  };
+  const { ui, lost } = readableChoices(part("ui", "the choices of its view") ?? {});
+  if (lost.length) problems.push(`these choices of its view cannot be read: ${lost.join(", ")}`);
+  let ng = part("ng", "the state of its viewer");
+  if (ng && ng.layers !== void 0 && ng.layers !== null) {
+    const list = Array.isArray(ng.layers) ? ng.layers : null;
+    const layers = (list ?? []).filter(isRecord);
+    if (!list) problems.push("its list of layers cannot be read");
+    else if (layers.length < list.length) {
+      const n = list.length - layers.length;
+      problems.push(`${n} ${n === 1 ? "entry of its list of layers is not a layer" : "entries of its list of layers are not layers"}`);
+    }
+    if (!list || layers.length < list.length) ng = { ...ng, layers };
+  }
+  const view = { ...saved, ui, ng };
+  if (!ng) delete view.ng;
+  return { view, problems };
+}
+function readLinkedView(text) {
+  let saved;
+  try {
+    saved = JSON.parse(text);
+  } catch {
+    return { view: null, problems: ["it is not complete, or not a link of this page"] };
+  }
+  return readableView(saved);
+}
+function problemsText({ view, problems }, what) {
+  return problems.length ? `The ${what} could not be read${view ? " in full" : ""}: ${problems.join("; ")}.` : "";
+}
+
 // packages/core/src/segstore.ts
 var SegmentationStore = class _SegmentationStore {
   constructor(backend, base, maxResults = CACHE_POLICY.MAX_SEG_RESULTS, token = null) {
@@ -2375,9 +2602,14 @@ function createViewerCore(viewer) {
     const taken = new Set(list.map((l) => l.name));
     return (api.viewLayers?.make(list) ?? []).filter((l) => !taken.has(l.name));
   }
+  function toHide(list) {
+    if (!api.viewLayers) return /* @__PURE__ */ new Set();
+    return /* @__PURE__ */ new Set([...list.filter((l) => l.type === "image").map((l) => l.name), ...api.viewLayers.hides?.(list) ?? []]);
+  }
   function withViews(list) {
     made = forViews(list);
-    own2 = new Map(api.viewLayers ? list.filter((l) => l.type === "image").map((l) => [l.name, l.visible !== false]) : []);
+    const hide = toHide(list);
+    own2 = new Map(list.filter((l) => hide.has(l.name)).map((l) => [l.name, l.visible !== false]));
     const at4 = list.reduce((k, l, i) => l.type === "image" ? i + 1 : k, 0);
     const all = list.map((l) => own2.has(l.name) ? { ...l, visible: false } : l);
     return [...all.slice(0, at4), ...made, ...all.slice(at4)];
@@ -2419,11 +2651,20 @@ function createViewerCore(viewer) {
     const list = st.layers ?? [];
     const next = forViews(list);
     const what = (l) => JSON.stringify([l.name, l.type, l.source]);
-    const images2 = list.filter((l) => l.type === "image");
-    const same = !!api.viewLayers && next.map(what).join() === made.map(what).join() && images2.length === own2.size && images2.every((l) => own2.has(l.name));
+    const hide = toHide(list);
+    const same = !!api.viewLayers && next.map(what).join() === made.map(what).join() && list.every((l) => l.type !== "image" || own2.has(l.name));
     if (!same) {
       if (next.length + made.length + own2.size) restoreLayers(cloneState(list), st);
       return;
+    }
+    for (const l of list) {
+      if (hide.has(l.name) === own2.has(l.name)) continue;
+      const visible = own2.has(l.name) ? own2.get(l.name) : false;
+      const ml = liveLayer(l.name, { visible });
+      if (!ml) return restoreLayers(cloneState(list), st);
+      if (own2.has(l.name)) own2.delete(l.name);
+      else own2.set(l.name, l.visible !== false);
+      patchLive(ml, { visible });
     }
     for (const [i, l] of next.entries()) {
       const was = made[i];
@@ -2772,16 +3013,22 @@ var APART_SHADER = `#uicontrol invlerp value
 void main() {
   emitRGB(color * value());
 }`;
+var HOLLOW_SHADER = `#uicontrol invlerp value
+void main() {
+  if (float(toRaw(getDataValue())) == 0.0) discard;
+  emitGrayscale(value());
+}`;
 var squashed = (s) => s.replace(/\s+/g, " ").trim();
 var ownFileShader = (s) => [
   colorShader(false),
   colorShader(true),
   APART_SHADER,
+  HOLLOW_SHADER,
   ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))
 ].find((p) => squashed(p) === squashed(s)) ?? null;
 var fromPage = (url, dims, channels) => channels > 1 ? { url, transform: { outputDimensions: { ...dims, "c^": [1, ""] } } } : url;
 var covers = (b, v) => [1, 2].every((k) => [0, 1, 2].reduce((s, c) => s + Math.abs(b.matrix[k][c]) * b.size[c], 0) > 0.4 * v.size[k]);
-function imageLayers(v, at4, windows, name2, opacity = 1, stack = false) {
+function imageLayers(v, at4, windows, name2, opacity = 1, stack = false, hollow = false) {
   const n = v.channels.length;
   const range = (c) => ({ range: [...windows?.[c] ?? [0, 1]] });
   const colors = n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
@@ -2815,7 +3062,7 @@ function imageLayers(v, at4, windows, name2, opacity = 1, stack = false) {
       // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
       ...at4.place ? { ...at4.place(0), opacity } : {},
       tab: "rendering",
-      shader: fileShader(n, v.rgb, stack),
+      shader: hollow && n === 1 && !v.rgb ? HOLLOW_SHADER : fileShader(n, v.rgb, stack),
       ...Object.keys(controls).length ? { shaderControls: controls } : {}
     }
   ];
@@ -2857,7 +3104,9 @@ function fileNgState(v, url, panel, windows = null) {
           { source: besideSource(b, v), place: (c) => zarrPlace({ zarr: [b.zarr], ...b.apart ? { apart: true } : {} }, c) },
           null,
           (c) => besideName(i, c),
-          covers(b, v) ? 0.5 : 1
+          covers(b, v) ? 0.5 : 1,
+          false,
+          b.hollow
         )
       )
     ]
@@ -2903,6 +3152,19 @@ var WORKER = {
   "worker-src": ["'self'", "blob:"],
   ...LOCKED
 };
+function mayConnect(policy, url, self) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  return (policy["connect-src"] ?? policy["default-src"] ?? []).some((s) => {
+    if (s === "'self'") return u.origin === new URL(self).origin;
+    const m = /^(https?:)\/\/(\*\.)?([^/*]+)$/.exec(s);
+    return !!m && u.protocol === m[1] && (m[2] ? u.host.endsWith("." + m[3]) : u.host === m[3]);
+  });
+}
 var HEADER_ONLY = ["frame-ancestors", "report-uri", "report-to", "sandbox"];
 var REFERRER_POLICY = "strict-origin-when-cross-origin";
 function serialize(policy) {
@@ -3038,6 +3300,16 @@ function runWeights(p, ctx) {
     ...from ? { from } : {},
     ...fp32 && typeof fp32.bytes === "number" ? { fallbackBytes: fp32.bytes } : {}
   };
+}
+
+// packages/core/src/url-safe.ts
+var PIECE = /'([^'\\]*(?:\\.[^'\\]*)*)'|"[^"\\]*(?:\\.[^"\\]*)*"|["'][^]*|[_&]/g;
+function urlSafeToJson(text) {
+  return text.replace(PIECE, (piece, inner) => {
+    if (piece === "_" || piece === "&") return ",";
+    if (inner === void 0) return piece;
+    return `"${inner.replace(/\\.|"/g, (c) => c === '"' ? '\\"' : c === "\\'" ? "'" : c)}"`;
+  });
 }
 
 // packages/core/src/sanitize.ts
@@ -3548,10 +3820,10 @@ function sanitizeState(state, ctx) {
   if (out.layers !== void 0 && !Array.isArray(out.layers)) res.refused.push({ layer: null, reason: "layers is not a list" });
   if (raw.length > limits.layers)
     res.refused.push({ layer: null, reason: `${raw.length - limits.layers} layers over the limit of ${limits.layers}` });
-  const hosts = ctx.consent?.hosts ?? /* @__PURE__ */ new Set();
+  const { items, hosts, shaders: allShaders } = ctx.consent ?? {};
   const kept = [];
   let annotations = 0;
-  for (const l of raw.slice(0, limits.layers)) {
+  for (const [at4, l] of raw.slice(0, limits.layers).entries()) {
     const name2 = isObj(l) && typeof l.name === "string" ? short2(l.name, 80) : null;
     const refuse = (reason) => res.refused.push({ layer: name2, reason });
     if (!isObj(l)) {
@@ -3574,7 +3846,13 @@ function sanitizeState(state, ctx) {
       continue;
     }
     const why = [];
-    const need = [];
+    const asks = [];
+    const ask = (item) => {
+      const own2 = { ...item, layer: l.name, key: JSON.stringify([at4, l.name, item.what, item.where ?? item.host, item.text]) };
+      asks.push(own2);
+      return own2;
+    };
+    let waits = false;
     const runs = [];
     const sources2 = list.map((s) => {
       const obj = isObj(s) ? { ...s } : null;
@@ -3592,8 +3870,14 @@ function sanitizeState(state, ctx) {
       else if (!SOURCES_OF[type].includes(c.kind))
         why.push(`a ${c.kind === "seg" ? "segmentation" : c.kind} source in ${type === "segmentation" ? "a" : "an"} ${type} layer`);
       else if (c.kind === "host") {
-        res.ask.push({ layer: l.name, what: "host", host: c.host, detail: short2(c.url) + (c.note ? ` (${c.note})` : "") });
-        if (!hosts.has(c.host)) need.push(c.host);
+        const { key } = ask({
+          what: "host",
+          host: c.host,
+          text: c.url,
+          ...c.note ? { note: c.note } : {},
+          detail: short2(c.url) + (c.note ? ` (${c.note})` : "")
+        });
+        if (!items?.has(key) && !hosts?.has(c.host)) waits = true;
       } else if (c.kind === "seg") runs.push({ layer: l.name, id: c.id, kind: String(c.params.kind) });
       if (c.kind === "seg" || c.kind === "slab" || c.kind === "file") {
         const before = obj ? obj.url : s;
@@ -3606,7 +3890,6 @@ function sanitizeState(state, ctx) {
       refuse(why.join("; "));
       continue;
     }
-    if (need.length) continue;
     const layer = { ...l };
     const allowed = LAYER_KEYS[type];
     const dropped = Object.keys(layer).filter((k) => !allowed.has(k));
@@ -3622,6 +3905,7 @@ function sanitizeState(state, ctx) {
       res.notes.push({ layer: layer.name, reason: `${k} ${isNum(v) ? `${v} kept within ${lo} to ${hi}` : "ignored (not a number)"}` });
     }
     if (l.source !== void 0) layer.source = Array.isArray(l.source) ? sources2 : sources2[0];
+    let points = 0;
     if ("annotations" in layer) {
       const a = layer.annotations;
       if (type !== "annotation") delete layer.annotations;
@@ -3639,7 +3923,7 @@ function sanitizeState(state, ctx) {
         if (good.length < a.length)
           res.notes.push({ layer: layer.name, reason: `${a.length - good.length} malformed annotations left out` });
         layer.annotations = good;
-        annotations += good.length;
+        points = good.length;
       }
     }
     if (Array.isArray(layer.segments) && layer.segments.length > limits.segments) {
@@ -3670,8 +3954,8 @@ function sanitizeState(state, ctx) {
         continue;
       }
       custom = true;
-      res.ask.push({ layer: layer.name, what: "shader", detail: `a custom ${s.where} (${s.text.length} characters)` });
-      if (!ctx.consent?.shaders) dropShader = true;
+      const { key } = ask({ what: "shader", where: s.where, text: s.text, detail: `a custom ${s.where} (${s.text.length} characters)` });
+      if (!items?.has(key) && !allShaders) dropShader = true;
     }
     if (dropShader) {
       for (const k of ["shader", "shaderControls", "skeletonRendering", "skeletonShader", "segmentColorShader"]) delete layer[k];
@@ -3682,6 +3966,9 @@ function sanitizeState(state, ctx) {
       if (c) layer.shaderControls = c;
       else delete layer.shaderControls;
     }
+    res.ask.push(...asks);
+    if (waits) continue;
+    annotations += points;
     kept.push(layer);
     res.runs.push(...runs);
   }
@@ -3698,13 +3985,97 @@ function parseNgHash(hash) {
   const merge = s.startsWith("!+");
   let state;
   try {
-    state = JSON.parse(decodeURIComponent(s.slice(merge ? 2 : 1)));
+    const text = decodeURIComponent(s.slice(merge ? 2 : 1));
+    try {
+      state = JSON.parse(text);
+    } catch {
+      state = JSON.parse(urlSafeToJson(text));
+    }
   } catch {
-    return { kind: "refused", reason: "the state is not JSON" };
+    return { kind: "refused", reason: "the state is neither JSON nor Neuroglancer's URL-safe form of it" };
   }
+  if (deeperThan(state, VIEW_DEPTH)) return { kind: "refused", reason: `the state is nested too deeply (more than ${VIEW_DEPTH} levels)` };
   return isObj(state) ? { kind: "state", state, merge } : { kind: "refused", reason: "not a Neuroglancer state (an object)" };
 }
 var sanitizePeerState = (state, ctx) => sanitizeState(state, { ...ctx, origin: "peer" });
+
+// packages/core/src/hash-gate.ts
+var withoutHash = (href) => href.replace(/#.*$/s, "");
+var hashIn = (href) => /#.+$/s.exec(href)?.[0] ?? "";
+function resolvedAddress(href) {
+  const u = new URL(href);
+  const path = u.pathname.replace(/%2f/gi, "/").replace(/\/{2,}/g, "/");
+  if (path !== u.pathname) u.pathname = path;
+  return u.href;
+}
+function openedByShell(w) {
+  if (!new URLSearchParams(w.location.search).has("embedded") || w.parent === w) return false;
+  try {
+    const parent = w.parent;
+    return parent.location.origin === w.location.origin && !!parent.__shell;
+  } catch {
+    return false;
+  }
+}
+function checkedByShell(w) {
+  if (!openedByShell(w)) return false;
+  const { hash } = w.location;
+  const src = w.frameElement?.src;
+  return w.history.state?.hwChecked === hash || typeof src === "string" && hashIn(src) === hash;
+}
+function showHash(w, hash, state) {
+  w.history.replaceState(state, "", withoutHash(w.location.href) + hash);
+  if (w.location.hash !== hash) throw new Error("the link could not be taken out of the address bar");
+}
+function installHashGate(w, failed) {
+  const gate = { opened: null, passed: "", hash: null, onHash: null };
+  const orFail = (step2) => {
+    try {
+      step2();
+    } catch (e) {
+      failed(e);
+      throw e;
+    }
+  };
+  orFail(() => {
+    w.__hwHashGate = gate;
+    w.addEventListener(
+      "hashchange",
+      (e) => {
+        e.stopImmediatePropagation();
+        const { newURL } = e;
+        gate.hash = newURL ? new URL(newURL).hash : w.location.hash;
+        gate.onHash?.(gate.hash);
+      },
+      true
+    );
+    Object.defineProperty(w, "viewer", {
+      configurable: true,
+      enumerable: true,
+      get: () => void 0,
+      set: (viewer) => {
+        orFail(() => {
+          const { hash: hash2 } = w.location;
+          if (hash2 === gate.passed) return;
+          showHash(w, gate.passed, w.history.state);
+          gate.hash = hash2;
+        });
+        Object.defineProperty(w, "viewer", { configurable: true, enumerable: true, writable: true, value: viewer });
+      }
+    });
+    const kept = w.history.state?.hwOpened;
+    const hash = w.location.hash.length > 1 ? w.location.hash : typeof kept === "string" ? kept : "";
+    if (!hash) return;
+    if (checkedByShell(w)) {
+      gate.passed = w.location.hash;
+      return;
+    }
+    gate.opened = hash;
+    w.__hwOpenedAt = withoutHash(w.location.href) + hash;
+    showHash(w, "", { hwOpened: hash });
+  });
+  return gate;
+}
 
 // packages/core/src/budget.ts
 var RUN_BUDGET = {
@@ -3768,6 +4139,7 @@ export {
   AheadView,
   BLEND_UM,
   BUILTIN_KINDS,
+  Behind,
   CACHE_POLICY,
   CHANNEL_SHADER,
   CLAIM,
@@ -3783,6 +4155,7 @@ export {
   FINGERPRINT,
   HAND_POINTS,
   HEADER_ONLY,
+  HOLLOW_SHADER,
   HW_PREFIX,
   Joins,
   KINDS,
@@ -3818,6 +4191,7 @@ export {
   TRACE_OUTLINE_SHADER,
   TRACE_TASK_NAMES,
   UUID,
+  VIEW_DEPTH,
   VOLUME_KINDS,
   VolumeError,
   VolumeHost,
@@ -3861,6 +4235,7 @@ export {
   crossOriginFramed,
   cutAxis,
   decodeParams,
+  deeperThan,
   documentHeaders,
   encodeParams,
   ensureSelectionStates,
@@ -3886,6 +4261,7 @@ export {
   imageReady,
   imageSource,
   inViewerSpace,
+  installHashGate,
   inverse,
   isAsStored,
   isClaimRank,
@@ -3904,8 +4280,10 @@ export {
   layByHand,
   layTogether,
   layerSourceUrl,
+  layersWithPageToken,
   levelFactor,
   lookFrom,
+  mayConnect,
   metaPolicy,
   metaTags,
   namePadding,
@@ -3913,8 +4291,10 @@ export {
   newPageToken,
   ngState,
   ngStateVirtual,
+  onThisSite,
   onnxTileRule,
   openParts,
+  openedByShell,
   ownFileShader,
   padRange,
   parseChunkPath,
@@ -3931,11 +4311,15 @@ export {
   pickValues,
   pixelSize,
   pixelsIn,
+  placedBy,
   planeLevels,
   planeOf,
   precisionsOf,
   presetShader,
+  problemsText,
   readHand,
+  readLinkedView,
+  readableView,
   readsImage,
   refillGroups,
   registerVolumeWorker,
@@ -3944,6 +4328,8 @@ export {
   removeLayers,
   replaceLayers,
   replyText,
+  reshaped,
+  resolvedAddress,
   restampSegSources,
   runSource,
   runWaitText,
@@ -3966,7 +4352,9 @@ export {
   sourceUrlsHave,
   splitSegId,
   spreadChunks,
+  textUpTo,
   upsertLayer,
+  urlSafeToJson,
   valueWindow,
   valueWindows,
   viewKey,
@@ -3987,6 +4375,7 @@ export {
   withPageToken,
   withSlabValues,
   withWholeSlabs,
+  withoutHash,
   workerHeaders,
   xPerPixel,
   zarrArray,

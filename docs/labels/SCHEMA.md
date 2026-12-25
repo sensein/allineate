@@ -1,8 +1,9 @@
-# Label schema (v1.3.0)
+# Label schema (v1.4.0)
 
 Status: proposed in PR for issue #10, 2026-12-15; 1.1.0 (vector shapes and label records, issue #145), 2026-12-20;
 1.2.0 (labels from an ontology, a list or free text, issue #148), 2026-12-20; 1.3.0 (annotation-merge conventions, issue
-#25), 2026-12-22.
+#25), 2026-12-22; 1.4.0 (polygons with holes and several pieces, issue #152), 2026-12-24. Label files older than 1.4.0
+are not opened (Compatibility).
 Library: `src/hwseg/labels.py`; tests: `tests/test_labels.py`, `tests/test_trace.py`, `tests/test_merge_versions.py`.
 QA protocol: [QA.md](QA.md). Pseudo-label decision: [DECISION-pseudo-labels.md](DECISION-pseudo-labels.md).
 
@@ -86,8 +87,20 @@ pyramid levels. Types:
 |---|---|
 | point | `position_um: [z, y, x]` (cell centres, seeds) |
 | polyline | `points_um: [[z, y, x], ...]` (>= 2), optional `radius_um` (vessel centrelines); since 1.1.0 optional `plane: {axis, position_um}`, as a polygon's: every point then lies on that plane (an open line drawn on one plane) |
-| polygon | `plane: {axis: z|y|x, position_um}`, `vertices_um: [[a, b], ...]` (>= 3, in the other two axes, in order). MicroDraw polygons map here. |
+| polygon | `plane: {axis: z|y|x, position_um}`, `vertices_um: [[a, b], ...]` (>= 3, in the other two axes, in order); since 1.4.0 optional `rings_um: [[[a, b], ...], ...]`, see below. MicroDraw polygons map here. |
 | box | `min_um`, `max_um` (`min < max` per axis) |
+
+**Holes and pieces (1.4.0).** A polygon is one ring, `vertices_um`, and may have more in `rings_um` (at least one ring there, each of 3 vertices
+or more, on the same plane). A place is inside the polygon when an **odd number of rings** go around it. So a ring inside another one is
+a hole, a ring inside that hole is an island, and a ring beside the others is another piece.
+
+- `vertices_um` is the outer ring of the largest piece. The order of the other rings and the direction of a ring mean nothing.
+- Rings do not cross each other or themselves. This is a rule for whoever writes them; readers do not check it, and the odd number decides anyway.
+- When a painted label set and an outline differ, **the voxels count**. The outline of painted voxels is an approximation: it is at most
+  half a voxel away from their edge. That is half a voxel of the level that was painted (`volume.level`), which can be coarse: at 8 µm per voxel it is 4 µm.
+- A hole is never stored as a second polygon with `properties.mode = "subtract"`. That records that somebody erased, and it would erase other labels too.
+- A program that changes a polygon writes its `rings_um` back, changed with it or as they were. One that cannot handle rings leaves such a
+  polygon unchanged: writing back `vertices_um` alone would fill the holes and drop the other pieces.
 
 Each annotation has `id`, `type`, `class`, `prov`, optional `label_set` + `instance` (link to a voxel instance) and
 free-form `properties`. Since 1.1.0 it may also have:
@@ -96,7 +109,7 @@ free-form `properties`. Since 1.1.0 it may also have:
 |---|---|
 | label | a label record: `source` (`list`, `ontology` or `text`), `text` (what a person sees), and by source `list` (the list id; required for `list`), `term` (a CURIE; required for `ontology`), `iri`, `ontology`, `version`; optional `class` (a class id of the table above: the segmentation class the label drives). Absent: the label is the annotation's `class`. Since 1.2.0, see "Label records" below. |
 | author | who drew it (the provenance record's `annotator` says who exported it) |
-| created | when it was drawn, ISO 8601 date-time |
+| created | when it was drawn, ISO 8601 date-time. When another shape has a later time (the clock of its computer was ahead), just after that: shapes are numbered in this order |
 
 A 1.1 reader keeps annotation keys it does not know and writes them back.
 
@@ -130,6 +143,9 @@ fill on.
 | `polygon`: closed, click-placed vertices | `polygon` | `properties.fill` |
 | `freehand`: closed, dragged | `polygon` | `properties.fill` |
 
+A polygon with `fill: false` is an outline alone. It marks no voxels, and a merge does not count it as an object with an area
+or as a coverage region. On a box, `fill` means nothing.
+
 `properties.params.image` says which image was on screen when the shape was drawn (issue #273): `even` (even illumination),
 `stored`, `seams` (the former seam correction of older links) or `mixed` (visible channels differ). `properties.params.places` says
 where the strips of the slab lay (issue #295, [STRIPS.md](../models/STRIPS.md)): `corrected` and the version of the places (`corrected 3.4`),
@@ -138,11 +154,17 @@ at different places are not merged. `params` is free-form, so no version changes
 
 The shape's id is the annotation's `id`, and its plane index is `round((plane.position_um - origin_um[axis]) /
 voxel_size_um[axis])` on the document's grid (`properties.level` names the pyramid level it was drawn at). A traced shape
-may also carry `properties.color` (`#rrggbb`), the color of its outline set in the regions list (issue #149); the fill keeps
-its class color. Polygons of
-1.0 documents (no `kind`) are filled freehand regions; their label is their `class` from their label set's list.
+may also carry two properties that a person set in Annotate (`properties` is free-form, so no version changes):
 
-**Edited shapes (issue #254).** A traced shape loaded from a document and edited in the viewer keeps its `id`, `author`,
+- `properties.color` (`#rrggbb`): the color of its label. The page gives it to every shape with that label.
+- `properties.name`: a name for this one shape, free text of at most 256 characters. It is there only when somebody typed one. The names that
+  the page shows for other shapes, such as "Cortex 1", are not stored. A typed name may be the name of a person, and it stays in a
+  file that is saved without the annotator's name.
+
+A polygon without `kind` (of another tool) is a filled freehand region; without a label, its label is its `class` from its
+label set's list.
+
+**Edited shapes (issue #254).** A shape loaded from a document and edited in the viewer keeps its `id`, `author`,
 `created`, `label_set` and keys it does not change, and records the edit beside them:
 
 | property | notes |
@@ -156,10 +178,14 @@ schema version of their own: like `properties.color` they sit in the free-form `
 and writes back, so a document of any 1.x version may carry them.
 
 To change a loaded shape's voxels, the viewer splits its label set (`ng.trace.load`, demo/py/ng_prelude.py): it fills every
-filled shape of the set again from its outline (the default fill, as a shared link does), and paints them in the order they
-were drawn (`created`) over the voxels no shape covers. Only when that gives the set back exactly, labels and provenance,
-are a shape's own voxels known; otherwise the set's filled shapes stay as loaded (voxels painted over them by another tool,
-or a custom fill).
+filled shape of the set again from its rings (the default fill, as a shared link does; a polygon with `fill: false` marks
+nothing), and paints them in the order they were drawn (`created`) over the voxels no shape covers. Only when that gives
+the set back exactly, labels and provenance, are a shape's own voxels known; otherwise the set's filled shapes keep their
+outline, class and voxels (voxels painted over them by another tool, or a custom fill), and the viewer says why.
+
+A polygon with `rings_um` keeps them. An edit that leaves its outline as it was (a new name, color or label) writes its
+geometry back unchanged; the viewer does not change such an outline, and the library refuses an edit that would drop
+its rings.
 
 **Erase outlines.** `properties.mode` is `"add"` (default) or `"subtract"`. A `subtract` polygon or box records an
 erase: the annotator removed labels inside it, and `class` names the class that was selected while erasing. It is
@@ -220,7 +246,7 @@ the file first (`PIL.ImageOps.exif_transpose`), or read it with a program that d
 
 ```json
 {
-  "schema": "hwseg.labels", "schema_version": "1.3.0", "doc_id": "...",
+  "schema": "hwseg.labels", "schema_version": "1.4.0", "doc_id": "...",
   "volume": {"shape": [z, y, x], "voxel_size_um": [...], "origin_um": [...], "level": 3, "dandiset": "000108", "asset": "..."},
   "classes": {"1": "background", "2": "nucleus_soma", ...},
   "provenance": [{"id": 1, "source": "human", "annotator": "a1", "date": "2026-12-15", "confidence": 0.9}, ...],
@@ -249,7 +275,7 @@ are stored; chunk keys follow the zarr v2 convention, so each one maps to a zarr
 <name>.labels/
   labels.json         manifest: everything except annotations; per array the chunk list with sha256 per chunk
   annotations.json    the annotation list, canonical JSON (sorted keys, one field per line)
-  arrays/<set>/labels zarr v2 array (DirectoryStore, "." separator, empty chunks not written)
+  arrays/<set>/labels zarr v2 array (a directory, "." separator, blosc lz4, empty chunks not written)
   arrays/<set>/prov   zarr v2 array (semantic sets only)
 ```
 
@@ -295,35 +321,55 @@ says it was made by ...", and nothing verifies it.
 - `commit(doc, author, message)` records a version: `content_hash` is the sha256 of the canonical JSON content
   (version and history excluded), `parent` is the previous version's hash, `number` increments. `verify_version`
   checks the content still matches and the chain is unbroken.
+- **What the hash covers.** A version's `content_hash` covers the document **as it was written**: the canonical JSON
+  (sorted keys, one-space indent, numbers as written; half a character, a lone surrogate such as `\ud83d`, stays that
+  escape, as JavaScript's `JSON.stringify` writes it) of everything but `version` and `history`, its own `schema_version`
+  included. `stored_hash(d)` computes it for a stored document, and `verify_stored(d)` checks a stored document against
+  its version and chain. The page computes the same (`labelContentHash` and `labelVersionHolds` in
+  `packages/annotate/src/project.ts`), so a document verifies alike in both readers.
+- **Versions across schema versions (issue #261).** `hwseg.labels` holds and writes a document in its own form: its
+  `SCHEMA_VERSION` (a newer patch version is written as this one), unknown top-level keys under `extra`, chunks
+  re-encoded. When it reads a document whose stored version held, and that form differs from the stored one, it records
+  the change as a version, the way a save without names does ([docs/project/SCHEMA.md](../project/SCHEMA.md), "Names"):
+  `number` + 1, `parent` the stored hash, `content_hash` the hash of the new form, `author` `hwseg.labels`
+  (`REREAD_AUTHOR`; not a person, so a save without names keeps it), `date` the stored version's date (so reading a file
+  twice gives the same document), and the message `read as label schema 1.4.0 (written as 1.4.2); the version held as
+  written`. So a document saved by another version verifies with this one, what this one writes verifies in both
+  readers, and the chain shows each rewrite. Nothing needs regenerating at a schema bump: the next reader adds its own
+  version on top.
+- A document whose stored version did not hold keeps that version, and does not verify (`stored_version_held` is
+  `False`) until it is committed. That is so even when reading undid the edit, for example a class removed from the
+  `classes` table, which the library always writes in full: an edited file never verifies, whichever library reads it.
+- `content_hash()`, `equals()` and `diff()` compare documents in the library's form, so a document of a newer patch
+  version equals the same content written by this library. A content hash recorded outside the document (a gold-set manifest entry,
+  `hwseg.merge.gold_problems`) is of that form too, and changes at a schema bump.
+- Test fixtures written by older libraries: `tests/fixtures/labels/legacy-1.0.json`, `legacy-1.1.json` and
+  `legacy-1.2.json`, made by `scripts/make_legacy_label_fixtures.py` from `src/hwseg/labels.py` at older commits,
+  `legacy-1.3.json`, legacy-1.0 read and written back by 1.3.0, and `tests/fixtures/project/ts-anon-legacy-v1.allineate.zip`,
+  the page's save of the four. `tests/test_label_versions.py` and the page's tests check that both readers refuse them
+  with the reason. They are never regenerated.
 - `diff(a, b)` reports added, removed and changed provenance records, annotations and instances, and per label set the
   changed chunks, the number of changed voxels and the class transitions (`"cortex->white_matter": 50`).
 
 ## Compatibility
 
-- Same major version: readable. A newer minor or patch version is accepted; unknown top-level keys are kept under
-  `extra` and written back (since 1.1.0, unknown annotation keys too; a 1.0 reader drops 1.1's annotation fields
-  `label`, `author`, `created` when it rewrites a document).
-- 1.1.0 (issue #145) adds: polylines bound to a plane, `properties.kind` / `properties.fill` of traced shapes, and the
-  annotation fields `label`, `author`, `created`. Every 1.0.0 document is a valid 1.1.0 document: the 1.1.0 rules
-  (`label`, `author`, `created`, a polyline's `plane`) apply to documents marked 1.1.0 or later, and `kind` / `fill`
-  are checked only on traced shapes (`properties.tool == "trace"`); `properties` stay free-form for every other tool.
-  When a 1.0 document is read, any of those fields whose value breaks the 1.1.0 rules is moved, unchanged, to the
-  annotation's `legacy_1_0` key, so the document rewritten as 1.1.0 is still valid and loses nothing.
-- 1.2.0 (issue #148) adds the label record rules above (a term is a CURIE, an IRI is http(s), an ontology label names its
-  term, IRI and ontology, lengths are capped). They apply to documents marked 1.2.0 or later: every 1.0 and 1.1 document
-  stays valid. When a 1.1 (or 1.0) document is read, a label that breaks the 1.2.0 rules is moved, unchanged, to the
-  annotation's `legacy_1_1` key (the annotation then has no label, and readers derive one from its class), so the
-  document rewritten as 1.2.0 is still valid and loses nothing.
-- 1.3.0 (issue #25) adds the annotation-merge conventions below. They add no field and change no validation, but they
-  change what some values mean: only a consensus record whose `params.status` is `"accepted"` is truth, a set name with
-  `__` is a merge author or candidate set, and a `background` box or polygon with `properties.complete = true` is a
-  coverage region. They apply to documents marked 1.3.0 or later (`MERGE_RULES` in `hwseg.labels`). A 1.0, 1.1 or 1.2
-  document keeps its meaning: every consensus record in it is truth, `__` in a set name means nothing, and
-  `properties.complete` is free-form. When one is read, so that the document rewritten as 1.3.0 still means the same:
-  - each consensus record gets `params.status = "accepted"`, and `params.legacy_1_2` holds the status it had, unchanged
-    (`{}` when it had none; this also marks the status as set on reading, not given by a reviewer in a merge);
-  - the set names with `__` are listed in the document's `extra.legacy_1_2.set_names`, and stay plain sets;
-  - a `complete` that would make a coverage region is moved, unchanged, to the annotation's `legacy_1_2.properties`.
+- **A label file older than 1.4.0 is not opened.** 1.4.0 changed what an outline marks: `rings_um` adds holes and
+  separate pieces, and a polygon with `properties.fill = false` marks no voxels and is no merge object or coverage region
+  in `hwseg` either (the page never filled it). There is no release before 1.4.0, so an older file is not converted or
+  read in another way. Both readers refuse it with a message that names its version: `hwseg.labels` (`OLDEST_VERSION`;
+  `validate`, `LabelDocument.from_dict`, `read_store`, `from_project`), `hwseg.project`, and the page (`LABELS_OLDEST`
+  in `packages/annotate/src/project.ts`: Load labels, a project file, a 0.x JSON project). The file is not changed. A
+  project file that holds one is not opened at all, so nothing of it is read in another way. Shapes drawn on the page and
+  shared links hold no label file: they open as before.
+- Same major version, from 1.4.0 on: readable up to the minor version that the reader knows. **A newer minor version is
+  refused** with a message that names both versions, because what it adds can change what is labeled: a reader that did
+  not know `rings_um` would fill the holes. A newer patch version is accepted. Unknown top-level keys are kept under
+  `extra` and written back, and so are unknown annotation keys.
+- What each version added: 1.1.0 (issue #145) polylines bound to a plane, `properties.kind` / `properties.fill` of
+  traced shapes, and the annotation fields `label`, `author`, `created` (`kind` / `fill` are checked only on traced
+  shapes, `properties.tool == "trace"`; `properties` stay free-form for every other tool); 1.2.0 (issue #148) the label
+  record rules above; 1.3.0 (issue #25) the annotation-merge conventions below, which add no field but change what some
+  values mean; 1.4.0 (issue #152) `rings_um`, and an outline without its fill marks nothing.
 - A point of a plane-bound polyline may be off its plane by at most 1/100 of a voxel along the plane's axis.
 - Different major version: refused with a `SchemaError`. Class ids never change meaning within a major version; new
   classes take new ids.
@@ -334,9 +380,8 @@ says it was made by ...", and nothing verifies it.
 Status: proposed with the annotation-merge design ([ANNOTATION-MERGE.md](../design/ANNOTATION-MERGE.md), sections 4.1
 and 8.2), not yet adopted by the annotation lead (the design's question 5 asks whether to keep the coverage convention
 or prefer a dedicated annotation type later). These conventions add no field and change no validation (the set-name
-length limit above applies to every document), so every 1.x reader reads a 1.3.0 document. They apply to documents
-marked 1.3.0 or later; older documents keep their meaning (see Compatibility). `hwseg.labels` writes `schema_version`
-1.3.0, and `hwseg.merge` reads and writes the conventions.
+length limit above applies to every document). They apply to every document that `hwseg.labels` reads, since it opens
+1.4.0 or later only (see Compatibility), and `hwseg.merge` reads and writes them.
 
 ### Coverage regions
 
@@ -347,7 +392,8 @@ inside both annotators' coverage; elsewhere it is single-annotator, not a disagr
 
 - The task is the task of the annotation's `label_set`, or else `properties.task` (a task name). A coverage region
   without a task counts for no task.
-- `properties.mode = "subtract"` (an erase outline) is never a coverage region.
+- `properties.mode = "subtract"` (an erase outline) is never a coverage region, nor is a polygon with `properties.fill = false`
+  (an outline alone).
 - The labeled voxels of a task's label sets are coverage too, `background`, `unknown` and `ignore` included (instance
   sets store those as instances). Labels from weak sources (`pseudo`, `program`) are not.
 
@@ -380,18 +426,15 @@ Names live in one removable place, never in free text (issue #129). An author's 
 it differs from the user id>}`; the record's `notes` and other `params` stay as the input had them. Signing records
 (`params.key`, `sig`, `log`, `head`) are copied too. A save without names (the project file, #22) deletes
 `params.identity`, makes every `annotator` and version or history `author` `"anonymous"`, and lists what it keeps:
-free text (notes, version messages), the pseudonymous user ids in set names, and the signing records. It does so for a
-document of any version: removing a name is never wrong, and a set name with `__` in an older document is listed too,
-since it may hold a name. Only an accepted `<task>` set can serve as evaluation truth. Candidate and author sets never
+free text (notes, version messages), the pseudonymous user ids in set names, and the signing records. Only an accepted `<task>` set can serve as evaluation truth. Candidate and author sets never
 do. Inter-annotator agreement is computed from the author sets (design step M2, not built yet).
 
 How `hwseg.labels` enforces this:
 
 - `evaluation_labels(..., strict=True)`, the gold-set gate that `hwseg.evaluate.accuracy.truth_from_documents` uses,
-  refuses a label set whose name contains `__` (`is_merge_set_name`; not the names an older document already had) and
-  any voxel whose provenance is a `consensus` record with a `params.status` other than `"accepted"`. In a 1.3.0
-  document a consensus record without `params.status` counts as not accepted; in an older one every consensus record
-  is truth, as it was (Compatibility). Without `strict`, unaccepted consensus voxels become 0 (not evaluated), as
+  refuses a label set whose name contains `__` (`is_merge_set_name`) and
+  any voxel whose provenance is a `consensus` record with a `params.status` other than `"accepted"`. A consensus
+  record without `params.status` counts as not accepted. Without `strict`, unaccepted consensus voxels become 0 (not evaluated), as
   weak-source voxels do.
 - `training_targets` gives a consensus record that is not accepted `PseudoLabelPolicy.unaccepted_consensus_weight`
   (default 0) instead of the consensus weight, so a candidate never trains as truth.

@@ -17,9 +17,25 @@ import {
   type Layout,
   type NgLayoutViewerLike,
 } from '../../../core/src/layout.js';
+import {
+  chipText,
+  fillText,
+  lockedText,
+  drawMarks,
+  drawScale,
+  icon,
+  labelName,
+  placeText,
+  planeMarks,
+  umPerPixel,
+  zoomBy,
+  type Region,
+  type ZoomViewer,
+} from './annotate-bars.js';
+import { annotatePanel, type Label, type PanelRegion } from './annotate-panel.js';
 import { BUILT_IN } from './catalog.js';
 import { adopt, byId, download, h, isTextField, section, setControl } from './dom.js';
-import { buildExplore, type Channel, type ExploreShell } from './explore.js';
+import { buildExplore, type Channel, type ExploreShell, type OtherSlab } from './explore.js';
 import {
   PANE_KEY,
   PANE_MIN_H,
@@ -56,30 +72,18 @@ import {
 } from './review.js';
 import { installStructures, type ReviewShell, type StructuresApi } from '../structures/panel.js';
 import {
-  COMPARE_EMPTY,
-  COMPARE_EXPLAINER,
-  comparePresets,
-  LINK_KEYS,
   MODE_SPECS,
-  type Preset,
   MODES,
   blindHides,
-  classForKey,
-  compareLayout,
+  decodeAnnotate,
   ARRANGE_KEY,
   decodeModes,
   encodeModes,
   isResultLayer,
-  opensOnStains,
-  pairingFor,
-  pairingOf,
-  parkedLayers,
-  unpark,
   paletteKeys,
   planSwitch,
   KEY_LIST,
   TOOLS,
-  type LinkKey,
   type ModeName,
   type ModeSession,
 } from './state.js';
@@ -114,8 +118,16 @@ interface TraceLike {
   hand?(on: boolean): void;
   draftPress?(key: string): boolean;
   /** the shape that Select works on */
-  selection?(): { id: string } | null;
+  selection?(): { id: string; vertex: number | null } | null;
   select?(id: string | null): unknown;
+  deleteKey?(e: KeyboardEvent): void;
+  /** every shape as the list shows it */
+  regions?(): Region[];
+  setHidden?(id: string, on: boolean): boolean;
+  setHiddenAll?(ids: string[], on: boolean): boolean;
+  showOnly?(ids: string[] | null): void;
+  edit?(id: string, op: Record<string, unknown>): Promise<unknown>;
+  options?(): { label?: { text: string; source?: string } | null };
 }
 interface CoreLike {
   viewer: NgLayoutViewerLike & { display?: { isReady(): boolean } };
@@ -145,6 +157,15 @@ export interface SlabName {
 export interface ShellLike extends ExploreShell {
   openImage?(spec: unknown): Promise<unknown>;
   hook(): HookLike | null | undefined;
+  /** the label of new shapes, and how to choose another (demo/shell.js) */
+  currentLabel?(): Label;
+  /** the label of a class of the label set in use, as it is stored */
+  classLabel?(cls: number): Label;
+  chooseLabel?(l: Label): void;
+  /** a class takes the place of a typed label; Undo brings the label back */
+  dropPicked?(): void;
+  stainOf?(r: PanelRegion): string;
+  goToShape?(r: PanelRegion): void;
   /** the page's question before unsaved work goes (demo/shell.js): true when the person goes on without it */
   askReview?(decisions: number): Promise<boolean | null>;
   askShape?(): Promise<boolean | null>;
@@ -158,8 +179,13 @@ export interface ShellLike extends ExploreShell {
   beforeMode?(to: ModeName): void;
   /** true while a view set shows the images, whatever is ticked in the list of channels (#306) */
   readonly viewSetOn?: boolean;
+  /** the stains of the slab, those on screen, and a stain put on screen in the one view (#306) */
+  stainButtons?(): { all: string[]; on: string[] } | null;
+  showStain?(stain: string): void;
   /** the mode changed: the views follow it */
   modeViews?(mode: ModeName): void;
+  /** a short message on the image */
+  tell?(text: string): void;
   /** what the image on screen shows: even, stored, seams or mixed; null while it is not known */
   readonly imageShown?: string | null;
   readonly current: {
@@ -178,6 +204,8 @@ export interface ShellLike extends ExploreShell {
 export interface ModesApi {
   readonly mode: ModeName;
   setMode(m: ModeName): void;
+  /** Annotate's label set, class, stroke and blind from a project file (`ui.annotate`, checked as a link's are; issue #253) */
+  restoreAnnotate(ui: unknown): void;
   /**
    * An image was opened that Explore's list did not ask for (a link, Open data, a folder): the mode stays, and the list becomes that of
    * its dataset (null: of none), closed beside a view or open (`list`). `keep`: the link says how the list stands.
@@ -186,7 +214,7 @@ export interface ModesApi {
   /** the dataset whose list Explore shows, when that is not the built-in one: nothing of another dataset opens beside it then */
   readonly listOf: { dataset: string; /** no other filter is set */ all: boolean } | null;
   /** its first image opens beside the list; false when there is none, or it did not open */
-  openFirst(): Promise<boolean>;
+  openFirst(say?: string): Promise<boolean>;
   /** the `ui` keys a shared link carries for the modes */
   linkState(): Record<string, unknown>;
   readonly session: ModeSession;
@@ -194,9 +222,13 @@ export interface ModesApi {
   /** decisions of the review that no export holds yet */
   readonly unsavedReview: number;
   /** Annotate shows the panel that looks along this axis: the list goes to a shape on another kind of plane */
+  /** draw the list of annotations again, while it is on screen */
+  panel(): void;
   lookAlong(axis: string): void;
   /** empty the queue and its decisions (the person left its slab) */
   dropReview(): void;
+  /** the slab that a view of another sample shows (#306) */
+  beside(role: string, stain: string): Promise<OtherSlab>;
   /** a message for the status line from reading the link ('' if none) */
   readonly notice: string;
   /** the review of labeled structures (#288) */
@@ -251,6 +283,9 @@ export interface InstallOptions {
 }
 
 /** Build the modes UI around today's controls. Resolves once the style sheet is in, so the frame has its final size. */
+/** planes to go: with Shift ten */
+const PLANE_KEYS: Record<string, number> = { ',': -1, '.': 1, '<': -10, '>': 10 };
+
 export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const decoded = decodeModes(o.ui, o.search);
   let session = decoded.session;
@@ -309,8 +344,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       title: projPanel ? 'Save this session as a project file, or load one (or drop it on the page)' : 'Project files are not available',
       onclick: () => showProject(!projOpen),
     },
-    'Project',
+    '▾',
   );
+  project.setAttribute('aria-label', 'Project and label files');
   if (projPanel) {
     const close = h('button', { type: 'button', id: 'hw-projpop-close', onclick: () => showProject(false) }, 'Close');
     projPop.append(h('h3', {}, 'Project file'), ...[...projPanel.children].filter((n) => n.tagName !== 'SUMMARY'), close);
@@ -358,29 +394,42 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const even = byId('evenctl'); // the one switch for even illumination (#273), the same in every mode
   if (even) top.append(even);
   if (copy) {
-    copy.textContent = 'Copy link';
+    copy.textContent = 'Share';
+    copy.title = 'Copy a link to this view';
     top.append(copy);
   }
   // Save stands in the top bar in every mode, with the number of changes that no file holds yet
   const unsavedN = h('span', { id: 'hw-unsaved', hidden: true });
+  const savedText = h('span');
+  const saved = h('span', { id: 'hw-saved', role: 'status' }, '', unsavedN, savedText);
   const save = h(
     'button',
     { type: 'button', id: 'hw-save-project', disabled: !projPanel, onclick: () => byId<HTMLButtonElement>('proj-save')?.click() },
-    'Save ',
-    unsavedN,
+    'Save',
   );
+  let savedAt = '';
+  let savedSaid = ''; // what the project panel said last: "saved ..." once a file is out
+  let savedKey = '';
   function renderSave() {
     const n = shell.unsavedCount ?? 0;
-    const text = String(n);
-    if (unsavedN.textContent === text && save.title) return;
-    unsavedN.textContent = text;
+    const said = byId('proj-status')?.textContent ?? '';
+    if (said !== savedSaid && /^saved /.test(said)) savedAt = new Date().toTimeString().slice(0, 5);
+    savedSaid = said;
+    const key = `${n} ${savedAt}`;
+    if (key === savedKey) return;
+    savedKey = key;
+    unsavedN.textContent = String(n);
     unsavedN.hidden = !n;
+    savedText.textContent = n ? ' not saved' : savedAt ? `Saved ${savedAt}` : '';
+    saved.dataset.n = String(n);
+    save.classList.toggle('on', n > 0);
     const what = n === 0 ? 'Nothing new to save.' : `${n} change${n === 1 ? ' is' : 's are'} not saved.`;
-    save.title = `${what} Saves a project file with this view and your annotations (Ctrl or Cmd + S). Options are under Project.`;
+    save.title = `${what} Saves a project file with this view and your annotations (Ctrl or Cmd + S).`;
     save.setAttribute('aria-label', n ? `Save, ${n} not saved` : 'Save');
   }
   renderSave();
-  top.append(save, project);
+  top.append(saved, h('span', { className: 'hw-saves' }, save, project));
+  if (copy) top.append(copy);
   document.body.prepend(top);
   document.body.append(projPop);
 
@@ -392,7 +441,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
 
   // The channel manager (#18, demo/channels-ui.js: <details id="chanpanel">) leaves the sidebar. It is one panel, and it goes
   // where the mode views the image (docs/design/UI-MODES.md, "Controls per mode"): beside the view in Explore (open) and
-  // Annotate (folded), in Workbench's controls (folded); Compare and Review do not show it. Each mode keeps it open or folded
+  // Annotate (folded), in Workbench's controls (folded); Review does not show it. Each mode keeps it open or folded
   // as the person last left it there.
   const chan = byId<HTMLDetailsElement>('chanpanel');
   if (chan) {
@@ -410,7 +459,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
 
   // ------------------------------------------------------------ Workbench (left): today's sidebar, in sections ("all controls")
   const dataSec = section('Data', true);
-  adopt(dataSec, ['stain', 'sub', 'sample', 'session', 'mode', 'strip', 'nglink']);
+  adopt(dataSec, ['stain', 'sub', 'sample', 'session', 'mode', 'strip']);
   const modelSec = section('Model', true);
   adopt(modelSec, ['model', 'showexp', 'expwarn', 'modelnote', 'diam', 'depth', 'runrow', 'modelreads', 'auto']);
   const displaySec = section('Display', true);
@@ -555,12 +604,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   };
   const selectGroup = toolGroup('Select');
   const drawGroup = toolGroup('Draw');
-  const lookGroup = toolGroup('Look');
   for (const { name, id, key, how } of TOOLS) {
     const b = h(
       'button',
       { type: 'button', title: `${name} (${key.toUpperCase()}): ${how}`, dataset: { tool: id }, onclick: () => setTool(id) },
-      name,
+      icon(id),
+      h('span', {}, name),
     );
     b.setAttribute('aria-keyshortcuts', key.toUpperCase());
     toolButtons.set(id, b);
@@ -610,7 +659,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (back) button.focus();
     return true;
   }
-  function popButton(id: string, text: string, title: string, ...kids: (Node | null)[]) {
+  function popButton(id: string, text: string, title: string, face: string, ...kids: (Node | null)[]) {
     const pop = h('div', { id: `${id}-pop`, className: 'hw-pop', role: 'group', 'aria-label': text, hidden: true }, ...kids);
     const button = h(
       'button',
@@ -618,6 +667,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         type: 'button',
         id,
         title,
+        'aria-label': text,
         'aria-expanded': 'false',
         'aria-controls': pop.id,
         onclick: () => {
@@ -630,7 +680,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
           placePop();
         },
       },
-      `${text} ▾`,
+      face,
     );
     pop.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && closePop(true)) e.stopPropagation();
@@ -667,7 +717,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   );
   // what new shapes are: the label set with its classes, and a label of one's own from a list, an ontology or free text (#148)
   const palette = h('div', { id: 'hw-palette', role: 'listbox', 'aria-label': 'Class' });
-  const labelSec = h('section', { id: 'hw-labels' }, h('h3', {}, 'Label for new shapes'));
+  const labelSec = h('section', { id: 'hw-labels' });
   adopt(labelSec, ['trace-task']);
   labelSec.append(palette);
   // what the search finds opens over the panel, not in it: nothing moves away under a click when it closes
@@ -689,27 +739,122 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   if (ont)
     ont.title =
       'Terms come from the EBI Ontology Lookup Service and are kept in this browser. A shape keeps the label, the id and the version of its term.';
-  const addBtn = h('button', { type: 'button', id: 'hw-add', onclick: () => setStroke('add') }, 'Add ', h('kbd', {}, 'A'));
-  const subBtn = h('button', { type: 'button', id: 'hw-sub', onclick: () => setStroke('subtract') }, 'Subtract ', h('kbd', {}, 'S'));
-  const strokeGroup = h('div', { className: 'hw-tools', id: 'hw-stroke', role: 'group', 'aria-label': 'How it draws' }, addBtn, subBtn);
+  // a choice in the label's menu closes it; the drawing goes on
+  const chose = (own: boolean) => {
+    if (own || openPop?.button === plusBtn) annots.add(currentLabel()); // it stays in the list, also before its first shape
+    if (closePop()) byId('ng')?.focus();
+  };
+  labelSec.addEventListener('click', (e) => {
+    // a line that was chosen has left the page by now: the way of the click still knows where it was
+    const own = e.composedPath().some((x) => (x as HTMLElement).id === 'trace-label-results');
+    if ((e.target as HTMLElement).closest(own ? 'button' : '.hw-cls')) chose(own);
+  });
+  labelSec.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target === search && !search?.value) chose(true);
+  });
+  const labelPop = popButton('hw-label', 'Label', 'Label for what you draw next (keys 1 to 9)', '', labelSec);
+  const labelBtn = labelPop.querySelector('button')!;
+  /** the labels under another button: the + of the list */
+  function openLabels(button: HTMLButtonElement) {
+    const pop = labelPop.querySelector<HTMLElement>('.hw-pop')!;
+    const was = openPop?.button === button;
+    closePop();
+    if (was) return;
+    openPop = { pop, button };
+    pop.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    placePop();
+    search?.focus();
+  }
+  const labelSwatch = h('i', { className: 'hw-swatch' });
+  const labelText = h('span');
+  labelBtn.append(labelSwatch, labelText, h('span', { className: 'note' }, '▾'));
+  // what the tool in use can do, and nothing else. Close and fill is one setting for Freehand and Polygon
+  const fillBtn = h(
+    'button',
+    {
+      type: 'button',
+      id: 'hw-fill',
+      title: 'Off: you get the line you drew. On: each new shape is closed and filled',
+      onclick: () => setFill(!byId<HTMLInputElement>('trace-fill')?.checked),
+    },
+    icon('fill'),
+    'Close and fill',
+  );
+  const addBtn = h('button', { type: 'button', id: 'hw-add', title: 'Add (A)', onclick: () => setStroke('add') }, 'Add');
+  const subBtn = h(
+    'button',
+    { type: 'button', id: 'hw-sub', title: 'Cut out of what is there (S)', onclick: () => setStroke('subtract') },
+    'Cut out',
+  );
+  const strokeGroup = h('div', { id: 'hw-stroke', role: 'group', 'aria-label': 'How it draws' }, fillBtn, addBtn, subBtn);
   adopt(strokeGroup, ['trace-fill']);
-  strokeGroup.querySelector('label:has(#trace-fill)')?.setAttribute('title', 'Fill closed shapes into the label set');
-  const fillText = strokeGroup.querySelector('label:has(#trace-fill)')?.lastChild;
-  if (fillText) fillText.textContent = ' Fill';
-  const undoGroup = h('div', { className: 'hw-tools', role: 'group', 'aria-label': 'Undo and redo' });
+  const selFill = h('button', { type: 'button', id: 'hw-sel-fill', onclick: () => fillSelected() });
+  const selGroup = h('div', { id: 'hw-sel', role: 'group', 'aria-label': 'The selected shape', hidden: true }, selFill);
+  adopt(selGroup, ['trace-del-shape']);
+  const delBtn = selGroup.querySelector<HTMLElement>('#trace-del-shape');
+  if (delBtn) {
+    delBtn.textContent = 'Delete';
+    delBtn.title = 'Delete the shape (Delete)';
+  }
+  const options = h('div', { id: 'hw-opt' }, strokeGroup, selGroup);
+  const undoGroup = h('div', { className: 'hw-undo', role: 'group', 'aria-label': 'Undo and redo' });
   adopt(undoGroup, ['trace-undo', 'trace-redo']);
-  // shape editing (#147): the shell shows this block while the tool is Edit
-  const editSec = h('section', { id: 'hw-shape' }, h('h3', {}, 'Shape you edit'));
+  for (const [id, sign, word] of [
+    ['trace-undo', '↶', 'Undo'],
+    ['trace-redo', '↷', 'Redo'],
+  ] as const) {
+    const b = undoGroup.querySelector<HTMLElement>(`#${id}`);
+    if (!b) continue;
+    b.replaceChildren(sign, ...(id === 'trace-undo' ? [h('span', { className: 'hw-word' }, ' Undo')] : []));
+    b.setAttribute('aria-label', word);
+    b.title = id === 'trace-undo' ? 'Undo (Ctrl or Cmd + Z)' : 'Redo (Ctrl or Cmd + Shift + Z)';
+  }
+  // what is seldom needed for the selected shape (#147): its points one by one, open and close, fewer points
+  const editSec = h('section', { id: 'hw-points' }, h('h3', {}, 'The selected shape'));
   adopt(editSec, ['trace-edit']);
   editSec.hidden = true;
-  // the regions list (#149) moves out of the sidebar into this panel; the shell refreshes it while it is on screen
-  const regions = byId('regionspanel');
+  // the right panel: the annotations, and the selected one
+  const plusBtn: HTMLButtonElement = h(
+    'button',
+    { type: 'button', id: 'hw-label-add', title: 'New label', 'aria-label': 'New label', onclick: () => openLabels(plusBtn) },
+    '＋',
+  );
+  const listLabel = (cls: number): Label =>
+    shell.classLabel?.(cls) ?? { source: 'list', text: CLASS_NAMES[cls] ?? String(cls), class: cls };
+  const currentLabel = (): Label => shell.currentLabel?.() ?? listLabel(session.annotate.cls);
+  const annots = annotatePanel(
+    {
+      regions: () => (shell.hook()?.trace?.regions?.() as PanelRegion[] | undefined) ?? null,
+      current: currentLabel,
+      classes: () => classes().map(listLabel),
+      classColor: (l) => CLASS_COLORS[l.class ?? NaN] ?? '#999',
+      stain: (r) => shell.stainOf?.(r) ?? '',
+      selected: () => (currentTool === 'edit' ? (shell.hook()?.trace?.selection?.()?.id ?? null) : null),
+      choose: (l) => chooseLabel(l),
+      go: (r) => {
+        const t = shell.hook()?.trace;
+        if (t?.hold?.()) return;
+        setTool('edit');
+        if (r.hidden) t?.setHidden?.(r.id, false);
+        shell.goToShape?.(r);
+      },
+      close: () => shell.hook()?.trace?.select?.(null),
+      edit: async (id, op) => shell.hook()?.trace?.edit?.(id, op),
+      hide: (ids, on) => shell.hook()?.trace?.setHiddenAll?.(ids, on),
+      showOnly: (ids) => shell.hook()?.trace?.showOnly?.(ids),
+    },
+    plusBtn,
+  );
+  const regions = annots.list;
+  // drawn as Annotate opens: on a page that is busy the timer can come many seconds later (#268)
+  new MutationObserver(() => regions.dataset.live === '1' && annots.render()).observe(regions, { attributeFilter: ['data-live'] });
   const refList = h('div', { id: 'hw-ref', role: 'group', 'aria-label': 'Reference overlay' });
   const blind = h('input', { type: 'checkbox', id: 'hw-blind', onchange: () => setBlind(blind.checked) });
-  const resultsBox = popButton(
-    'hw-results',
-    'Results',
-    'Model results over the image: show, hide, or label blind',
+  const resultsSec = h(
+    'section',
+    {},
+    h('h3', {}, 'Results of software'),
     refList,
     h(
       'label',
@@ -718,10 +863,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         title: 'For a gold set: hides model results, Python layers and other labels. The label file does not say that you labeled blind.',
       },
       blind,
-      'Label blind',
+      'Hide results of software (blind)',
     ),
   );
-  const advSec = h('section', {}, h('h3', {}, 'Outlines'));
+  const advSec = h('section', {}, h('h3', {}, 'Smooth and simplify new outlines'));
   adopt(advSec, ['trace-simplify', 'trace-smooth', 'trace-polylines', 'trace-clear', 'trace-status']);
   const annSec = h('section', {});
   adopt(annSec, ['trace-annotator']);
@@ -734,19 +879,120 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   adopt(labelFiles, ['trace-export', 'trace-load']);
   const projClose = projPop.querySelector('#hw-projpop-close');
   if (projClose) projClose.before(annSec, labelFiles);
-  lookGroup.append(popButton('hw-stains', 'Stains', 'Stains, colors and brightness of the image', chanSlot('annotate')), resultsBox);
-  const alignBtn = h(
+  // more: what is not needed all the time. The page's own line of state and its buttons are here in Annotate, and in the bar elsewhere
+  const openData = byId('open-data');
+  const about = byId('bn-about');
+  const bannerRow = openData?.parentElement ?? null;
+  const moreFirst = h('section', { className: 'hw-items' });
+  const viewerBtn = h(
     'button',
-    { type: 'button', id: 'hw-align', disabled: true, onclick: () => byId<HTMLButtonElement>('cmp-align-open')?.click() },
-    'Align…',
+    {
+      type: 'button',
+      id: 'hw-ngown',
+      title: "Neuroglancer's own bar and list of layers, for special cases",
+      onclick: () => setNgOwn(!ngOwn),
+    },
+    'Viewer controls (Neuroglancer)',
   );
-  toolGroup('Align', alignBtn);
-  rail.append(strokeGroup, undoGroup);
-  toolGroup('More', popButton('hw-more', 'More', 'How outlines are kept, and Clear', advSec), keysBtn);
+  const moreLast = h('section', { className: 'hw-items' }, viewerBtn);
+  const moreState = h('section', {}, h('h3', {}, 'What the page does now'));
+  const morePop = popButton(
+    'hw-more',
+    'More',
+    'More: open data, results, outlines, the viewer, about',
+    '•••',
+    editSec,
+    moreFirst,
+    resultsSec,
+    advSec,
+    moreLast,
+    moreState,
+  );
+  const listBtn = h(
+    'button',
+    {
+      type: 'button',
+      id: 'hw-list',
+      title: 'Show or hide the list of annotations',
+      'aria-pressed': 'true',
+      onclick: () => setList(!listOn),
+    },
+    'List',
+  );
+  const own = h('span', { id: 'hw-own' }, listBtn, keysBtn, morePop);
+  top.append(own);
+  let listOn = true;
+  function setList(on: boolean) {
+    listOn = on;
+    document.body.classList.toggle('hw-nolist', !on);
+    listBtn.setAttribute('aria-pressed', String(on));
+  }
+  let ngOwn = false;
+  function setNgOwn(on: boolean) {
+    ngOwn = on;
+    viewerBtn.setAttribute('aria-pressed', String(on));
+    const v = viewer();
+    if (v) setUiVisibility(v, ngUi(MODE_SPECS.annotate.ui));
+    plainViewer();
+  }
+  /** the names of the axes and the layout buttons that Neuroglancer puts on the image */
+  const plainViewer = () =>
+    byId<HTMLIFrameElement>('ng')?.contentDocument?.body?.classList.toggle('hw-plain', session.mode === 'annotate' && !ngOwn);
+  /** Annotate shows none of the viewer's own controls, unless the person wants them */
+  const ngUi = (u: Parameters<typeof setUiVisibility>[1]) =>
+    session.mode === 'annotate' && ngOwn ? { showTopBar: null, showLayerPanel: null } : u;
+  // on the image: what the tool does; stains, brightness and views; place, scale and zoom
+  const chip = h('div', { id: 'hw-chip', role: 'status' });
+  const stainBtns = h('span', { id: 'hw-stainbtns', role: 'group', 'aria-label': 'Stain' });
+  const brightPop = popButton(
+    'hw-bright',
+    'Brightness and color',
+    'Brightness and color of the image',
+    '☀ Brightness',
+    chanSlot('annotate'),
+  );
+  const look = h('div', { id: 'hw-fl' }, stainBtns, brightPop);
+  const posBtn = h('button', {
+    type: 'button',
+    id: 'hw-pos',
+    title: 'Place under the pointer. Click to copy it',
+    onclick: () => void copyPlace(),
+  });
+  const scale = h('span', { id: 'hw-scale', role: 'img', 'aria-label': 'Scale bar' });
+  const zoomBtn = (sign: string, name: string, by: number) =>
+    h('button', { type: 'button', title: name, 'aria-label': name, onclick: () => zoomBy(viewer() as ZoomViewer | null, by) }, sign);
+  const place = h(
+    'div',
+    { id: 'hw-fr' },
+    posBtn,
+    scale,
+    zoomBtn('−', 'Zoom out', 1.4),
+    zoomBtn('+', 'Zoom in', 1 / 1.4),
+    h('button', { type: 'button', id: 'hw-fit', title: 'The whole image', onclick: () => fitView() }, 'Fit'),
+  );
+  document.querySelector('main')?.append(chip, look, place);
+  const setbar = byId('setbar');
+  const setbarHome = h('span', { hidden: true });
+  setbar?.before(setbarHome);
+  /** what the modes share stands in the bar, and in Annotate where it is needed */
+  function placeShared() {
+    const here = session.mode === 'annotate';
+    if (here) {
+      if (openData) moreFirst.append(openData);
+      if (about) moreLast.append(about);
+      moreState.append(status);
+      if (even) brightPop.querySelector('.hw-pop')!.append(even);
+      if (setbar) look.append(setbar);
+    } else {
+      if (bannerRow) bannerRow.append(...[openData, about].filter((x) => x !== null));
+      dataLine.after(status, ...(even ? [even] : []));
+      if (setbar) setbarHome.after(setbar);
+    }
+  }
+  rail.append(labelPop, options, undoGroup);
   app.append(rail);
 
   const planeLabel = h('b', { id: 'hw-plane-z' }, 'plane');
-  const planeRange = h('span', { className: 'note' });
   const planeSlider = h('input', {
     type: 'range',
     id: 'hw-plane-slider',
@@ -756,55 +1002,30 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     oninput: () => goPlane(+planeSlider.value),
   });
   const nav = (txt: string, d: number, title: string) => h('button', { type: 'button', title, onclick: () => stepPlane(d) }, txt);
-  const below = h(
+  const marks = h('span', { id: 'hw-marks', role: 'group', 'aria-label': 'Planes with annotations' });
+  const track = h('div', { id: 'hw-track' }, planeSlider, marks);
+  planeSlider.setAttribute('aria-label', 'Plane');
+  const planeNav = h(
     'div',
-    { id: 'hw-planenav', className: 'hw-panel', dataset: { for: 'annotate', area: 'below' } },
+    { id: 'hw-planenav', role: 'group', 'aria-label': 'Plane' },
+    nav('‹', -1, 'Previous plane (,)'),
     planeSel,
-    nav('«', -10, 'Back 10 planes'),
-    nav('‹', -1, 'Previous plane'),
     planeLabel,
-    planeRange,
-    planeSlider,
-    nav('›', 1, 'Next plane'),
-    nav('»', 10, 'Forward 10 planes'),
+    nav('›', 1, 'Next plane (.)'),
+    track,
   );
-  app.append(below); // before the labels, also for the Tab key
-  panel('annotate', 'right', backToReview, labelSec, regions, editSec).id = 'hw-side';
+  rail.append(planeNav);
+  // with fingers the track lies over the lower part of the image, where there is room to hit it
+  const coarse = matchMedia('(pointer: coarse)');
+  const placeTrack = () => {
+    if (coarse.matches) document.querySelector('main')?.append(track);
+    else planeNav.append(track);
+  };
+  placeTrack();
+  coarse.addEventListener('change', placeTrack);
+  panel('annotate', 'right', backToReview, regions, annots.box).id = 'hw-side';
   const coarseBox = h('div', { id: 'hw-coarse', role: 'status', hidden: true });
   document.querySelector('main')?.append(coarseBox);
-
-  // ------------------------------------------------------------ Compare
-  const pickA = h('div', { className: 'hw-pick', id: 'hw-pick-a' });
-  const pickB = h('div', { className: 'hw-pick', id: 'hw-pick-b' });
-  const linkBoxes = new Map<LinkKey, HTMLInputElement>();
-  const links = h('div', { className: 'hw-links' }, h('span', { className: 'note' }, 'Link'));
-  const LINK_LABEL: Record<LinkKey, string> = { position: 'position', zoom: 'zoom', plane: 'plane orientation' };
-  for (const k of LINK_KEYS) {
-    const c = h('input', { type: 'checkbox', checked: true, onchange: () => setLink(k, c.checked) });
-    linkBoxes.set(k, c);
-    links.append(h('label', { className: 'check' }, c, LINK_LABEL[k]));
-  }
-  // what Compare is for (#151): a one-line explanation, presets that fill both sides, and an empty state
-  const presetRow = h('div', { className: 'hw-presets', id: 'hw-presets', role: 'group', 'aria-label': 'Presets' });
-  const emptyState = h(
-    'div',
-    { id: 'hw-cmp-empty', hidden: true, role: 'status' },
-    h('b', {}, COMPARE_EMPTY),
-    ' ',
-    h('button', { type: 'button', onclick: () => setMode('annotate') }, 'Annotate'),
-    h('button', { type: 'button', onclick: () => setMode('workbench') }, 'Run a model (Workbench)'),
-    h('button', { type: 'button', onclick: () => showData() }, 'Open a sample with several stains (Explore)'),
-  );
-  panel(
-    'compare',
-    'above',
-    h('p', { id: 'hw-cmp-explain' }, COMPARE_EXPLAINER),
-    h('div', { className: 'hw-presets-wrap' }, h('span', { className: 'note' }, 'Presets'), presetRow),
-    emptyState,
-    h('div', { className: 'hw-group' }, h('b', {}, 'A'), pickA),
-    h('div', { className: 'hw-group' }, h('b', {}, 'B'), pickB),
-    h('div', { className: 'hw-cmp-actions' }, links, h('button', { type: 'button', id: 'hw-swap', onclick: () => swap() }, 'Swap A and B')),
-  );
 
   // ------------------------------------------------------------ Review: labeled structures (#288), in place of the queue while a set is open
   const structures = installStructures({
@@ -1109,78 +1330,26 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   };
   const core = () => hook()?.core ?? null;
   const viewer = () => core()?.viewer ?? null;
-  const camera = () => {
-    const s = core()?.state();
-    return s
-      ? {
-          position: s.position,
-          crossSectionScale: s.crossSectionScale,
-          crossSectionOrientation: s.crossSectionOrientation as number[] | undefined,
-        }
-      : {};
-  };
-  // layers no group lists, kept hidden in A (Neuroglancer would drop them); the ones this page hid are shown again later
-  let parked: string[] = [];
-  const parkedHidden = new Set<string>();
-  let sidesChosen = session.compare.a.length > 0 || session.compare.b.length > 0; // by the person, or by the link
-  /** what Compare opens with while nobody has chosen: two stains when there are two, never the same image twice then */
-  function openCompare() {
-    if (sidesChosen) return;
-    const layers = core()?.layers() ?? [];
-    const channels = shell.current?.channels ?? [];
-    session.compare = { ...session.compare, a: [], b: [] };
-    if (!opensOnStains(layers, channels)) return;
-    presetOn = 'two-stains';
-    fillSides(comparePresets(layers, channels).find((p) => p.id === presetOn)!);
-  }
-  const compareNow = (): Layout => {
-    const c = core();
-    const layers = c ? c.layers() : [];
-    const p = pairingFor(session.compare, layers);
-    session.compare = { ...session.compare, a: p.a, b: p.b };
-    parked = parkedLayers(layers, p.a, p.b);
-    const v = viewer();
-    if (v) {
-      for (const n of setLayersVisible(v, parked, false)) parkedHidden.add(n);
-      const back = [...parkedHidden].filter((n) => !parked.includes(n));
-      setLayersVisible(v, back, true);
-      for (const n of back) parkedHidden.delete(n);
-    }
-    return compareLayout([...p.a, ...parked], p.b, session.compare.link, camera());
-  };
-  /** leaving Compare: show the parked layers this page hid, and hide again the ones a preset showed (as they were) */
-  function unparkAll() {
-    const v = viewer();
-    if (v) {
-      setLayersVisible(
-        v,
-        [...parkedHidden].filter((n) => !presetShown.has(n)),
-        true,
-      );
-      setLayersVisible(v, [...presetShown], false);
-    }
-    parkedHidden.clear();
-    presetShown.clear();
-    parked = [];
-  }
 
   function applyViewer(plan: { layout: Layout | null; ui: Parameters<typeof setUiVisibility>[1] }) {
     const v = viewer();
     if (!v) return;
     if (plan.layout !== null && !shell.ownsLayout) setLayout(v, plan.layout);
-    setUiVisibility(v, plan.ui);
+    setUiVisibility(v, ngUi(plan.ui));
+    // Annotate has a scale bar of its own, beside the zoom; and lines through the middle would lie over what one draws
+    const own = v as { showScaleBar?: { value: boolean }; showAxisLines?: { value: boolean } };
+    for (const k of ['showScaleBar', 'showAxisLines'] as const) if (own[k]) own[k].value = session.mode !== 'annotate';
+    plainViewer();
     shell.modeViews?.(session.mode);
   }
 
   // Neuroglancer's own panel for a layer (its program and sliders) starts closed; these buttons open it where a mode has room for it
-  const ngButtons = (['explore', 'compare', 'workbench'] as const).map((m) => {
+  const ngButtons = [explore.view, displaySec].map((at) => {
     const b = h('button', { type: 'button', className: 'hw-ng-panel', onclick: () => toggleNgPanel() }, 'Neuroglancer panel');
     b.title = "Neuroglancer's own controls of a layer: all sliders, and the program that draws it";
-    return [m, b] as const;
+    at.append(b);
+    return b;
   });
-  explore.view.append(ngButtons[0]![1]);
-  byId('hw-swap')?.after(ngButtons[1]![1]);
-  displaySec.append(ngButtons[2]![1]);
   function toggleNgPanel() {
     const l = viewer()?.selectedLayer;
     if (l) l.visible = !l.visible;
@@ -1188,7 +1357,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
   function renderNgPanel() {
     const on = !!viewer()?.selectedLayer?.visible;
-    for (const [, b] of ngButtons) b.setAttribute('aria-pressed', String(on));
+    for (const b of ngButtons) b.setAttribute('aria-pressed', String(on));
   }
 
   // ------------------------------------------------------------ switching
@@ -1196,19 +1365,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const from = session.mode;
     const v = viewer();
     if (from !== to) shell.beforeMode?.(to);
-    if (to === 'compare' && from !== to && !shell.ownsLayout) openCompare();
     if (from === 'annotate' && to !== 'annotate') leaveAnnotate();
-    if (from === 'compare' && to !== 'compare') unparkAll();
-    const plan = planSwitch(session, to, v ? getLayout(v) : undefined, to === 'compare' && !shell.ownsLayout ? compareNow() : 'xy');
+    const plan = planSwitch(session, to, v ? getLayout(v) : undefined);
     session = plan.session;
     applyViewer(plan);
     render();
     if (to === 'annotate') enterAnnotate();
     if (to === 'review') enterReview();
-    if (to === 'compare') {
-      renderPickers();
-      renderPresets(true);
-    }
     if (to === 'workbench') renderWbLayers();
   }
 
@@ -1235,11 +1398,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
 
   function render() {
     document.body.dataset.hwMode = session.mode;
+    closePop();
     placeChannels();
     structures.setActive(session.mode === 'review');
+    placeShared();
     explore.setActive(session.mode === 'explore'); // its catalog and thumbnails load only while its list is on screen
     checkRoom();
-    if (regions) regions.dataset.live = session.mode === 'annotate' ? '1' : '0'; // the shell refreshes the list only while it is on screen
+    regions.dataset.live = session.mode === 'annotate' ? '1' : '0'; // the list is drawn only while it is on screen
     for (const [m, b] of modeButtons) b.setAttribute('aria-pressed', String(m === session.mode));
     planeSel.value =
       typeof session.layouts.annotate === 'string' && PLANE_AXIS[session.layouts.annotate] ? session.layouts.annotate : planeSel.value;
@@ -1311,8 +1476,30 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       );
       palette.append(row);
     }
+    renderLabel();
+  }
+  /** the button of the label: its color and name */
+  function labelNow(): string {
+    return labelName(currentLabel());
+  }
+  function renderLabel() {
+    labelSwatch.style.background = annots.colorOf(currentLabel());
+    const name = labelNow();
+    if (labelText.textContent === name) return;
+    labelText.textContent = name;
+    labelBtn.setAttribute('aria-label', `Label: ${name}`);
+  }
+  /** a label from the list of annotations, or its number key: what is drawn next. The tool stays as it is */
+  function chooseLabel(l: Label) {
+    // the class that its fill is stored with, when this label set has it
+    if (l.source !== 'list' && l.class !== undefined) setControl('trace-cls', String(l.class));
+    shell.chooseLabel?.(l);
+    session.annotate.task = byId<HTMLSelectElement>('trace-task')?.value ?? session.annotate.task;
+    session.annotate.cls = +(byId<HTMLSelectElement>('trace-cls')?.value ?? session.annotate.cls);
+    renderPalette();
   }
   function setClass(cls: number) {
+    shell.dropPicked?.();
     setControl('trace-cls', String(cls));
     session.annotate.cls = cls;
     renderPalette();
@@ -1322,6 +1509,23 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     session.annotate.stroke = s;
     addBtn.setAttribute('aria-pressed', String(s === 'add'));
     subBtn.setAttribute('aria-pressed', String(s === 'subtract'));
+  }
+  /** closed and filled, or only the line. What cuts out is always filled */
+  function setFill(on: boolean) {
+    setControl('trace-fill', on);
+    if (!on) setStroke('add');
+    syncTool();
+  }
+  const drawsShape = () => currentTool === 'freehand' || currentTool === 'polygon';
+  const chosenShape = () => {
+    const t = shell.hook()?.trace;
+    const id = t?.selection?.()?.id;
+    return (id && t?.regions?.().find((x) => x.id === id)) || null;
+  };
+  function fillSelected() {
+    const x = chosenShape();
+    const run = x && shell.hook()?.trace?.edit?.(x.id, x.closed ? { op: 'fill', fill: !x.fill } : { op: 'close', fill: true });
+    run?.catch(() => undefined); // the page says what went wrong (demo/trace-ui.js)
   }
   function setTool(t: string) {
     currentTool = t;
@@ -1334,16 +1538,103 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const tool = byId<HTMLSelectElement>('trace-tool')?.value ?? currentTool;
     if (toolButtons.has(tool)) currentTool = tool;
     for (const [k, b] of toolButtons) b.setAttribute('aria-pressed', String(k === currentTool));
-    editSec.hidden = currentTool !== 'edit' || !shell.hook()?.trace?.selection?.();
-    strokeGroup.classList.toggle('hw-off', currentTool === 'edit');
+    const shape = currentTool === 'edit' ? chosenShape() : null;
+    editSec.hidden = !shape;
+    const fill = !!byId<HTMLInputElement>('trace-fill')?.checked;
+    strokeGroup.hidden = !drawsShape();
+    fillBtn.setAttribute('aria-pressed', String(fill));
+    addBtn.hidden = subBtn.hidden = !fill;
+    selGroup.hidden = !shape;
+    if (shape) {
+      selFill.textContent = fillText(shape);
+      selFill.title = lockedText(shape);
+      selFill.disabled = !!selFill.title;
+    }
+    const cut = byId<HTMLSelectElement>('trace-mode')?.value === 'subtract';
+    const said = chipText({
+      tool: currentTool,
+      label: labelNow(),
+      fill,
+      cut,
+      selected: shape,
+      name: shape ? annots.nameOf(shape.id) : undefined,
+      touch: coarse.matches,
+      blind: session.annotate.blind,
+    });
+    const key = JSON.stringify([said, labelSwatch.style.background, currentTool]);
+    if (chip.dataset.key === key) return;
+    chip.dataset.key = key;
+    const dot = h('i', { className: 'hw-swatch', hidden: currentTool === 'edit' });
+    dot.style.background = labelSwatch.style.background;
+    chip.replaceChildren(dot, h('b', {}, said.title), h('span', {}, said.text));
   }
-  /** Align works on images side by side (demo/open-data.js); its place in the bar is always the same */
-  function syncAlign() {
-    const open = byId<HTMLButtonElement>('cmp-align-open');
-    const can = !!open && !open.disabled && !open.closest('[hidden]');
-    alignBtn.disabled = !can;
-    alignBtn.title = can ? 'Lay one image on another one' : 'For two or more images side by side. Open them under Views.';
-    alignBtn.setAttribute('aria-pressed', String(!!shell.hook()?.views?.info?.().align));
+  // place, scale and zoom
+  function placeNow(): { names: string[]; at: ArrayLike<number> } | null {
+    const c = core();
+    if (!c) return null;
+    const m = (c.viewer as ZoomViewer).mouseState;
+    return { names: Object.keys(c.state().dimensions ?? {}), at: m?.active && m.position?.length ? m.position : c.position() };
+  }
+  function updatePlace() {
+    const c = core();
+    if (!c) return;
+    // the names of the axes stay as they are: reading the whole state for each move would be slow
+    const names = planeNames.length ? planeNames : (planeNames = Object.keys(c.state().dimensions ?? {}));
+    const m = (c.viewer as ZoomViewer).mouseState;
+    const text = placeText(names, m?.active && m.position?.length ? m.position : c.position());
+    if (posBtn.textContent !== text) posBtn.textContent = text;
+    drawScale(scale, shell.viewSetOn ? null : umPerPixel(c.viewer as ZoomViewer)); // each view of a set has its own bar
+  }
+  let planeNames: string[] = [];
+  async function copyPlace() {
+    const p = placeNow();
+    if (!p) return;
+    const c = core()!.position(); // the pointer is on the button: the middle of the view
+    const text = p.names.map((n, i) => `${n} ${Math.floor(c[i] ?? 0)}`).join(', ');
+    await navigator.clipboard?.writeText(text).then(
+      () => shell.tell?.(`Copied: ${text}`),
+      () => shell.tell?.(text),
+    );
+  }
+  function fitView() {
+    const p = planeInfo();
+    const v = viewer() as (NgLayoutViewerLike & ZoomViewer) | null;
+    const cur = shell.current;
+    const el = [...(v?.display?.panels ?? [])].find((q) => q.sliceView && q.element?.clientWidth)?.element;
+    const um = umPerPixel(v);
+    if (!v || !cur || !el) return;
+    const axis = p?.axis ?? 'z';
+    const names = Object.keys(core()!.state().dimensions ?? {});
+    const pos = [...core()!.position()];
+    const side = (n: string) => (cur.shape[SHAPE_INDEX[n]!] ?? 1) * (cur.sp[SHAPE_INDEX[n]!] ?? 1);
+    const flat = ['x', 'y', 'z'].filter((n) => n !== axis);
+    for (const n of flat) {
+      const i = names.indexOf(n);
+      const lo = cur.ids.length > 1 ? 0 : Math.round((cur.off[SHAPE_INDEX[n]!] ?? 0) / (cur.sp[SHAPE_INDEX[n]!] ?? 1));
+      if (i >= 0) pos[i] = lo + (cur.shape[SHAPE_INDEX[n]!] ?? 1) / 2;
+    }
+    const across = axis === 'x' ? 'z' : 'x';
+    const down = flat.find((n) => n !== across)!;
+    setCamera(v, pos);
+    const z = v.navigationState?.zoomFactor;
+    const now = um ?? z?.value; // without a size of the pixels the sides are in pixels too
+    if (z && now) z.value *= (1.04 * Math.max(side(across) / el.clientWidth, side(down) / el.clientHeight)) / now;
+  }
+  let stainKey = '';
+  function renderStains() {
+    const s = shell.stainButtons?.() ?? null;
+    const key = JSON.stringify(s);
+    if (key === stainKey) return;
+    stainKey = key;
+    const held = stainBtns.contains(document.activeElement) ? document.activeElement?.textContent : null;
+    stainBtns.replaceChildren(
+      ...(s?.all ?? []).map((n) => {
+        const b = h('button', { type: 'button', title: `Show ${n} (F: next stain)`, onclick: () => shell.showStain?.(n) }, n);
+        b.setAttribute('aria-pressed', String(!!s?.on.includes(n)));
+        return b;
+      }),
+    );
+    if (held) [...stainBtns.children].forEach((b) => b.textContent === held && (b as HTMLElement).focus());
   }
   /** a view that is turned goes back to straight */
   function straighten() {
@@ -1405,7 +1696,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   function setBlind(on: boolean) {
     session.annotate.blind = on;
     blind.checked = on;
-    resultsBox.querySelector('button')!.textContent = on ? 'Results: blind ▾' : 'Results ▾';
     const v = viewer();
     if (!v) return renderRef();
     if (on) {
@@ -1416,14 +1706,18 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       blindHidden = [];
     }
     renderRef();
+    syncTool();
   }
   /** `again`: the same mode, in a new viewer: a tool that was chosen since it is there stays */
   function enterAnnotate(again = false) {
     const a = session.annotate;
+    const cls = a.cls; // a new label set resets the class (the task's change handler): the one asked for is put back
     if (byId<HTMLSelectElement>('trace-task') && [...byId<HTMLSelectElement>('trace-task')!.options].some((x) => x.value === a.task))
       setControl('trace-task', a.task);
-    if (classes().includes(a.cls)) setControl('trace-cls', String(a.cls));
-    else session.annotate.cls = classes()[0] ?? a.cls;
+    if (classes().includes(cls)) {
+      session.annotate.cls = cls;
+      setControl('trace-cls', String(cls));
+    } else session.annotate.cls = classes()[0] ?? cls;
     setStroke(a.stroke);
     if (again && toolIn === core()) setTool(currentTool);
     else setTool('edit'); // Annotate never opens with a drawing tool on
@@ -1435,6 +1729,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const now = core()?.state();
     if (now && cutAxis(now) === null) straighten();
     updatePlane();
+  }
+  function restoreAnnotate(ui: unknown) {
+    session.annotate = decodeAnnotate(ui, session.annotate);
+    if (session.mode !== 'annotate') return; // entering Annotate (or its next frame) applies them
+    if (!session.annotate.blind && blind.checked) setBlind(false);
+    enterAnnotate();
   }
   function leaveAnnotate() {
     coarseBox.hidden = true; // about drawing; checkThickness shows it again on return
@@ -1529,7 +1829,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (d < 0) return null;
     const slab = cur.ids.length > 1;
     const lo = slab ? 0 : Math.round((cur.off[si] ?? 0) / (cur.sp[si] ?? 1));
-    return { axis, d, lay, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
+    const steps = !document.body.classList.contains('hw-image') || document.body.classList.contains('hw-cut'); // else the bar of the images steps
+    return { axis, d, lay, steps, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
   }
   function updatePlane() {
     planeSel.disabled = !!shell.viewSetOn; // the views of a set show the plane of the slab
@@ -1539,8 +1840,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       // a turned view: the plane that it shows
       planeSel.value = PLANE_AXIS[String(p.lay)] ? Object.keys(PLANE_AXIS).find((k) => PLANE_AXIS[k] === p.axis)! : String(p.lay);
     const z = Math.floor(p.pos[p.d] ?? 0);
-    planeLabel.textContent = `plane ${p.axis} ${z}`;
-    planeRange.textContent = `of ${p.lo} - ${p.hi}`;
+    planeLabel.textContent = `${p.axis} ${z}`;
+    planeLabel.title = `Plane ${z} of ${p.lo} to ${p.hi}`;
+    drawMarks(marks, planeMarks(shell.hook()?.trace?.regions?.() ?? [], p.axis, p.lo, p.hi), p.axis, goPlane);
     planeSlider.min = String(p.lo);
     planeSlider.max = String(p.hi);
     if (document.activeElement !== planeSlider) planeSlider.value = String(z);
@@ -1559,128 +1861,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const p = planeInfo();
     if (p) goPlane(Math.floor(p.pos[p.d] ?? 0) + dz);
   };
-
-  // ------------------------------------------------------------ Compare actions
-  let presets: Preset[] = [];
-  let presetKey = '';
-  let presetOn = '';
-  /** layers a preset made visible (a channel that opened hidden): hidden again on leaving Compare */
-  const presetShown = new Set<string>();
-  function renderPresets(force = false) {
-    const c = core();
-    const layers = c ? c.layers() : [];
-    presets = comparePresets(layers, shell.current?.channels ?? []);
-    const key = JSON.stringify([presets.map((p) => [p.id, p.label, p.enabled, p.hint]), presetOn]);
-    if (key === presetKey && !force) return;
-    presetKey = key;
-    presetRow.replaceChildren(
-      ...presets.map((p) =>
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'hw-preset',
-            dataset: { preset: p.id },
-            disabled: !p.enabled,
-            title: p.hint,
-            'aria-pressed': String(p.id === presetOn),
-            onclick: () => applyPreset(p.id),
-          },
-          p.label,
-          p.id === 'two-annotators' ? h('span', { className: 'hw-needs' }, ' (needs #25)') : null,
-        ),
-      ),
-    );
-    emptyState.hidden = presets.some((p) => p.enabled);
-  }
-  function fillSides(p: Preset) {
-    const v = viewer();
-    if (v) for (const n of setLayersVisible(v, p.show, true)) presetShown.add(n);
-    session.compare = { ...session.compare, a: [...p.a], b: [...p.b] };
-  }
-  /** one click fills both sides: the preset's layers, shown, in A and B */
-  function applyPreset(id: string) {
-    const p = presets.find((x) => x.id === id);
-    const v = viewer();
-    if (!p || !p.enabled || !v) return;
-    presetOn = p.id;
-    sidesChosen = true;
-    fillSides(p);
-    relayoutCompare();
-    renderPresets(true);
-  }
-  let pickerKey = '';
-  function renderPickers(force = false) {
-    const c = core();
-    const layers = c ? c.layers() : [];
-    const names = layers.map((l) => l.name);
-    const hidden = new Set(layers.filter((l) => l.visible === false).map((l) => l.name)); // a tick says that the layer is on screen
-    const key = JSON.stringify([names, [...hidden], session.compare.a, session.compare.b]);
-    if (key === pickerKey && !force) return;
-    pickerKey = key;
-    for (const [box, side] of [
-      [pickA, 'a'],
-      [pickB, 'b'],
-    ] as const) {
-      box.replaceChildren();
-      for (const n of names) {
-        const cb = h('input', {
-          type: 'checkbox',
-          checked: session.compare[side].includes(n) && !hidden.has(n),
-          onchange: () => toggleGroupLayer(side, n, cb.checked),
-        });
-        box.append(h('label', { className: 'check', title: n }, cb, n));
-      }
-    }
-    for (const [k, cb] of linkBoxes) cb.checked = session.compare.link.includes(k);
-  }
-  function relayoutCompare() {
-    const v = viewer();
-    if (v && session.mode === 'compare') setLayout(v, compareNow());
-    renderPickers(true);
-  }
-  function toggleGroupLayer(side: 'a' | 'b', name: string, on: boolean) {
-    presetOn = '';
-    sidesChosen = true;
-    const v = viewer();
-    if (on && v && !parkedHidden.has(name)) for (const n of setLayersVisible(v, [name], true)) presetShown.add(n);
-    const cur = session.compare[side].filter((n) => n !== name);
-    session.compare = { ...session.compare, [side]: on ? [...cur, name] : cur };
-    relayoutCompare();
-  }
-  function setLink(k: LinkKey, on: boolean) {
-    const link = LINK_KEYS.filter((x) => (x === k ? on : session.compare.link.includes(x)));
-    session.compare = { ...session.compare, link };
-    relayoutCompare();
-  }
-  function swap() {
-    sidesChosen = true;
-    session.compare = { ...session.compare, a: session.compare.b, b: session.compare.a };
-    relayoutCompare();
-  }
-  /** keep the pairing in step with Neuroglancer: adopt the person's edits of a group; restore groups a layer-list rebuild emptied */
-  function watchCompare() {
-    const v = viewer();
-    const c = core();
-    if (!v || !c) return;
-    let raw: ReturnType<typeof pairingOf>;
-    try {
-      raw = pairingOf(getLayout(v));
-    } catch {
-      return; // Neuroglancer is rebuilding the layout: look again on the next tick
-    }
-    if (!raw) return;
-    const p = unpark(raw, parked);
-    const names = new Set(c.layers().map((l) => l.name));
-    const lost = (now: string[], want: string[]) => !now.length && want.some((n) => names.has(n));
-    if (lost(p.a, session.compare.a) || lost(p.b, session.compare.b)) setLayout(v, compareNow());
-    else if (JSON.stringify(p) !== JSON.stringify({ a: session.compare.a, b: session.compare.b })) {
-      session.compare = { ...session.compare, ...p };
-      presetOn = ''; // the person edited a group in Neuroglancer: no longer the preset
-      sidesChosen = true;
-    }
-    renderPickers();
-  }
 
   // ------------------------------------------------------------ Review actions
   const slabNow = (): ReviewSlab | null => {
@@ -1917,6 +2097,15 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
 
   // ------------------------------------------------------------ keys (also inside the Neuroglancer frame, before its own bindings)
+  /** The name that is being typed (of a shape, or the person's own) belongs into the file. The person can type on. */
+  function finishName() {
+    const at = document.activeElement;
+    if (!(at instanceof HTMLInputElement) || !at.matches('#hw-name, #trace-annotator')) return;
+    at.blur();
+    at.focus({ preventScroll: true });
+  }
+  byId('proj-save')?.addEventListener('click', finishName, true); // before it saves: the button of the top bar and Ctrl+S press it too
+  document.addEventListener('close', finishName, true); // a dialog answered with the mouse gives the box the focus back, but no caret: letters were lost
   /** Undo, redo and save, wherever the last click was. A text field keeps its own undo. */
   function onCommand(e: KeyboardEvent) {
     if (!(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector('dialog[open]')) return;
@@ -1932,7 +2121,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (save) {
       if (session.mode === 'review' && structures.open) {
         if (!e.repeat) structures.save(); // the answers of the review, also while a comment is written
-      } else if (!e.repeat && project.offsetParent) byId<HTMLButtonElement>('proj-save')?.click(); // not where the page hides the project file
+      } else if (!e.repeat && project.offsetParent) {
+        // not where the page hides the project file
+        byId<HTMLButtonElement>('proj-save')?.click();
+      }
     } else if (undo) t!.undo?.();
     else t!.redo?.();
   }
@@ -1978,9 +2170,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       used = true;
       if (!e.repeat) shell.toggleEven();
     } else if (session.mode === 'annotate') {
-      const cls = classForKey(e.key, classes());
+      const label = annots.labelForKey(e.key);
       const tool = TOOLS.find((t) => t.key === k && !e.shiftKey);
       const t = shell.hook()?.trace;
+      const chosen = k === 'h' ? (t?.regions?.().find((x) => x.chosen) ?? null) : null;
       const draft = !inFrame(e) && !(e.key === 'Enter' && onControl(e)) && !(e.target as HTMLElement).closest?.('[role="dialog"]');
       used = true;
       if (e.key === 'Escape' && closePop(true)) {
@@ -1993,11 +2186,17 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         t.select?.(null);
       } else if (k === ' ' && (inFrame(e) || overImage()) && !onControl(e))
         t?.hand?.((handHeld = true)); // Neuroglancer would change its panels, and a button in focus would be pressed
-      else if (e.key === '?' || (k === 'h' && !e.shiftKey)) showKeys();
+      else if (e.key === '?') showKeys();
       else if (tool) {
         if (tool.id === currentTool || !t?.hold?.()) setTool(tool.id); // another tool would end a shape that is being drawn
-      } else if (cls !== null) setClass(cls);
-      else if (k === 'a' || k === 's') setStroke(k === 'a' ? 'add' : 'subtract');
+      } else if (label) chooseLabel(label);
+      else if ((k === 'a' || k === 's') && drawsShape()) {
+        setFill(true);
+        setStroke(k === 'a' ? 'add' : 'subtract');
+        syncTool();
+      } else if (k === 'h' && chosen) t?.setHidden?.(chosen.id, !chosen.hidden);
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && !inFrame(e) && t?.selection?.()) t.deleteKey?.(e);
+      else if (PLANE_KEYS[e.key] && planeInfo()?.steps) stepPlane(PLANE_KEYS[e.key]!);
       else if (k === 'm') flashReference();
       else used = false;
     } else if (session.mode === 'review' && structures.open) {
@@ -2022,11 +2221,32 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     session.annotate.cls = classes()[0] ?? session.annotate.cls;
     renderPalette();
   });
-  byId('trace-cls')?.addEventListener('change', () => renderPalette());
+  byId('trace-cls')?.addEventListener('change', (e) => {
+    session.annotate.cls = +(e.target as HTMLSelectElement).value;
+    renderPalette();
+  });
   byId('trace-tool')?.addEventListener('change', () => {
     toolIn = core();
     syncTool();
   });
+  setInterval(() => {
+    if (session.mode === 'annotate' && !covered) updatePlace();
+  }, 120);
+  /** a bar under the image, or names above the views, move what lies on the image */
+  function placeFeet() {
+    const m = document.querySelector('main')!;
+    const ng = byId('ng')?.getBoundingClientRect();
+    const r = m.getBoundingClientRect();
+    if (ng) m.style.setProperty('--hw-foot', `${Math.max(0, Math.round(r.bottom - ng.bottom))}px`);
+    // under the bars of the views, and under what an image that is no stain says about itself (how sure its place is, #306)
+    let head = 0;
+    const doc = shell.viewSetOn ? byId<HTMLIFrameElement>('ng')?.contentDocument : null;
+    for (const e of doc?.querySelectorAll<HTMLElement>('.hwv-head, .hwv-what:not(.ask)') ?? []) {
+      const b = e.getBoundingClientRect();
+      if (b.height && b.top < 60) head = Math.max(head, Math.ceil(b.bottom) - (e.className === 'hwv-head' ? 0 : 4));
+    }
+    m.style.setProperty('--hw-head', `${head}px`);
+  }
   let seenCore: CoreLike | null = null;
   const seenPy = new Set<string>();
   let tick = 0;
@@ -2041,30 +2261,29 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const where = at.mode === 'strip' ? (strip?.selectedOptions[0]?.textContent ?? 'one strip') : 'whole slab';
     const image = cur?.at?.mode === 'image' ? cur.at.name : undefined;
     const none = cur ? undefined : document.body.dataset.hwNone; // what is said while no slab is chosen (a link to other data)
-    dataLine.textContent = image ?? none ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? '' : ' …'}`;
+    const full = `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}`;
+    dataLine.title = `${image ?? full}. Click for the samples (Explore)`;
+    dataLine.textContent =
+      session.mode === 'annotate' && !image && !none
+        ? `${at.sub} · ${at.sample}${at.mode === 'strip' ? ` · ${where}` : ''}${cur ? '' : ' …'}`
+        : (image ?? none ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? '' : ' …'}`);
     syncReview();
     renderSave();
     if (!c) return;
     if (c !== seenCore) {
+      planeNames = [];
       seenCore = c; // a new Neuroglancer frame (first load, other data, a link): put this mode's layout, chrome and keys into it
       byId<HTMLIFrameElement>('ng')?.contentWindow?.addEventListener('keydown', onKey, true);
       byId<HTMLIFrameElement>('ng')?.contentWindow?.addEventListener('pointerdown', () => closePop(), true);
       blindHidden = [];
-      parkedHidden.clear(); // the old frame's layers
-      presetShown.clear();
-      parked = [];
       // a link or project file brings the panels it was made with
       const own = shell.current?.layout;
       if (own !== undefined && !shell.ownsLayout) session.layouts[session.mode] = own;
-      const names = new Set(c.layers().map((l) => l.name));
-      if (![session.compare.a, session.compare.b].every((side) => side.some((n) => names.has(n)))) sidesChosen = false; // chosen for another image
-      if (session.mode === 'compare' && !shell.ownsLayout) openCompare();
-      const plan = planSwitch(session, session.mode, undefined, session.mode === 'compare' && !shell.ownsLayout ? compareNow() : 'xy');
+      const plan = planSwitch(session, session.mode, undefined);
       // a review of structures looks along the axis of its structure, and has set that already
       applyViewer(session.mode === 'review' && structures.open ? { ...plan, layout: null } : plan);
       if (session.mode === 'annotate') enterAnnotate(true);
       if (session.mode === 'review') enterReview();
-      if (session.mode === 'compare') renderPickers(true);
     }
     // a view carrying Python code (a link, a project file): it waits in the shell's review panel (#67), whose banner sits under
     // the top bar, and nothing runs until the person allows it there; meanwhile show Workbench with the Python pane open, where
@@ -2077,7 +2296,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (session.mode === 'annotate') {
       updatePlane();
       syncTool();
-      syncAlign();
+      renderLabel();
+      renderStains();
+      placeFeet();
       if (tick % 2 === 0) renderRef();
       void checkThickness();
       const help = viewer()?.helpPanelState?.location;
@@ -2085,10 +2306,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         help.visible = false; // Neuroglancer's list names keys that do other things here
         showKeys();
       }
-    }
-    if (session.mode === 'compare' && !shell.ownsLayout && tick % 2 === 0) {
-      watchCompare();
-      renderPresets();
     }
     structures.tick();
     renderNgPanel();
@@ -2111,6 +2328,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       return session.mode;
     },
     setMode,
+    restoreAnnotate,
     follow: (dataset, { list = false, keep = false } = {}) => {
       if (!keep) explore.follow(dataset);
       explore.show(list ? 'browse' : 'view');
@@ -2132,6 +2350,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     get unsavedReview() {
       return unsavedReview();
     },
+    panel: () => {
+      if (regions.dataset.live === '1') annots.render();
+    },
     lookAlong: (axis) => {
       const now = viewer() && getLayout(viewer()!);
       const to = Object.keys(PLANE_AXIS).find((p) => PLANE_AXIS[p] === axis);
@@ -2140,6 +2361,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       setPlane(to);
     },
     dropReview,
+    beside: explore.beside,
     notice: decoded.notice,
     structures,
   };

@@ -1,6 +1,6 @@
 # Vessels (hand-written v2) (`fable_vessels_v2`)
 
-**Status: experimental** - gates not passed: empty (fail)
+**Status: retired** - hand-written weights; a trained model is to replace it, issue #177
 
 | field | value |
 |---|---|

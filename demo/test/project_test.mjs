@@ -201,8 +201,8 @@ check('A: the Python segmentation runs and adds its layer', ran.ok && made > 0, 
 // CI after 30 s). The drags and clicks on the panel are real pointer events.
 check('A: the page opens in Annotate', (await modeOf(A.page)) === 'annotate', String(await modeOf(A.page)));
 await A.page.click('#hw-project'); await A.page.fill('#trace-annotator', 'e2e annotator'); await A.page.dispatchEvent('#trace-annotator', 'change'); await A.page.click('#hw-project');
-await A.page.selectOption('#trace-task', 'regions'); await press(A.page, '#hw-palette .hw-cls[data-cls="5"]'); await press(A.page, '#hw-add');
-await press(A.page, '#hw-rail button[data-tool="freehand"]');
+await ctl(A.page, '#trace-task', 'regions'); await press(A.page, '#hw-palette .hw-cls[data-cls="5"]'); await press(A.page, '#hw-add');
+await press(A.page, '#hw-rail button[data-tool="freehand"]'); await press(A.page, '#hw-fill');
 await A.page.waitForFunction(() => window.__shell.hook().trace.options().on, null, { timeout: 5000 });
 const panel = await fA.evaluate(() => { const p = [...window.viewer.display.panels].find((q) => q.sliceView && q.element.getBoundingClientRect().width > 100), b = p.element.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; });
 const fb = await (await A.page.$('#ng')).boundingBox(), cx = fb.x + panel.x + panel.w * 0.4, cy = fb.y + panel.y + panel.h * 0.5;
@@ -214,18 +214,18 @@ await press(A.page, '#hw-sub'); await A.page.waitForFunction(() => window.__shel
 await drag(sq(cx, cy, 20)); await edits(2);
 await press(A.page, '#hw-add'); await A.page.waitForFunction(() => window.__shell.hook().trace.options().mode === 'add', null, { timeout: 5000 });
 // a click-placed polygon with a free-text label (ontology search off: no network), then an open line with the class label
-await A.page.click('#trace-label-q'); await A.page.selectOption('#trace-label-ont', ''); await A.page.fill('#trace-label-q', 'e2e free label'); await A.page.press('#trace-label-q', 'Enter');
+await A.page.click('#hw-label'); await A.page.click('#trace-label-q'); await A.page.selectOption('#trace-label-ont', ''); await A.page.fill('#trace-label-q', 'e2e free label'); await A.page.press('#trace-label-q', 'Enter');
 await press(A.page, '#hw-rail button[data-tool="polygon"]');
 for (const [dx, dy] of [[100, -50], [160, -50], [160, 10]]) await A.page.mouse.click(cx + dx, cy + dy);
 await A.page.waitForFunction(() => window.__shell.hook().trace.info().placing === 3, null, { timeout: 5000 }).catch(() => null);
 await A.page.keyboard.press('Enter'); await edits(3);
-await press(A.page, '#trace-label-reset'); await press(A.page, '#hw-rail button[data-tool="line"]');
+await press(A.page, '#trace-label-reset'); await press(A.page, '#hw-rail button[data-tool="freehand"]'); await press(A.page, '#hw-fill');
 await drag([[cx - 130, cy + 90], [cx - 70, cy + 115], [cx - 10, cy + 95], [cx + 40, cy + 120]]); await edits(4);
 await press(A.page, '#hw-rail button[data-tool="edit"]');
 // the line's outline recolored in the regions list (Annotate's panel)
 const lineId = await A.page.evaluate(() => (window.__shell.hook().trace.shapes().find((x) => x.kind === 'line') || {}).id);
-await A.page.waitForSelector(`#regions-list li[data-id="${lineId}"] .region-color`, { timeout: 10000 }).catch(() => null);
-await A.page.$eval(`#regions-list li[data-id="${lineId}"] .region-color`, (el) => { el.value = '#ff8800'; el.dispatchEvent(new Event('change', { bubbles: true })); }).catch(() => null);
+await A.page.click(`#regions-list li[data-id="${lineId}"] .region-go`).catch(() => null); await A.page.waitForSelector('#hw-shape-color', { timeout: 10000 }).catch(() => null);
+await A.page.$eval('#hw-shape-color', (el) => { el.value = '#ff8800'; el.dispatchEvent(new Event('change', { bubbles: true })); }).catch(() => null);
 await A.page.waitForFunction((id) => (window.__shell.hook().trace.shapes().find((x) => x.id === id) || {}).color === '#ff8800', lineId, { timeout: 10000 }).catch(() => null);
 const shapesA = await shapesOf(A.page), kindsA = Object.values(shapesA).map((x) => `${x.kind}:${x.mode}`).sort();
 check('A: four shapes drawn in Annotate (a freehand region, its erase, a polygon with a free-text label, a recolored line)',
@@ -265,7 +265,7 @@ if (P) {
     `${Object.keys(P.labels[0].doc.label_sets)} | ${P.labels[0].doc.annotations.length} annotations | dates ${dA} -> ${dF}`);
   const ann = P.labels[0].doc.annotations, byId = Object.fromEntries(ann.map((a) => [a.id, a]));
   check('the file: every shape as an annotation on its plane, with kind, fill, label record, author, time and color (label schema 1.2)',
-    P.labels[0].doc.schema_version === '1.3.0' && ann.length === 4 && Object.keys(shapesA).every((id) => byId[id] && byId[id].geometry.plane && byId[id].properties.kind === shapesA[id].kind
+    P.labels[0].doc.schema_version === '1.4.0' && ann.length === 4 && Object.keys(shapesA).every((id) => byId[id] && byId[id].geometry.plane && byId[id].properties.kind === shapesA[id].kind
       && byId[id].author === 'e2e annotator' && byId[id].created && isDeepStrictEqual(byId[id].label, shapesA[id].label))
     && byId[lineId] && byId[lineId].type === 'polyline' && byId[lineId].properties.color === '#ff8800',
     JSON.stringify(ann.map((a) => [a.type, a.properties.kind, a.properties.mode, a.label && a.label.text, a.properties.color])));
@@ -349,12 +349,14 @@ check('B: the editor code is shown in the panel and put in the editor from there
   && modeB0 === 'workbench' && modeB === 'workbench' && !/PROJECT-MARKER/.test(await fB.evaluate(() => window.__hwNg.pyOut || '')), `sha ${editorSha}, mode ${modeB0} -> ${modeB}`);
 await B.page.click('#rv-close');
 check('B: the editor shows the code in Workbench', await B.page.isVisible('#pycode'), `mode ${await modeOf(B.page)}`);
-// the shapes in Annotate's regions list, marked as loaded from a file
+// the shapes in Annotate's regions list, marked as loaded from a file, and editable (#254)
 await press(B.page, '#hw-modeswitch button[data-mode="annotate"]');
-await B.page.waitForFunction(() => document.querySelectorAll('#regions-list li').length === 4, null, { timeout: 10000 }).catch(() => null);
-const rowsB = await B.page.$$eval('#regions-list li', (ls) => ls.map((l) => l.textContent));
-check('B: the regions list shows the four shapes from the file, with their labels', rowsB.length === 4 && rowsB.every((r) => /from a file/.test(r)) && rowsB.some((r) => /e2e free label/.test(r)),
-  JSON.stringify(rowsB));
+// the page draws the list in the same turn as it opens Annotate, so no time counts here, however busy the page is with the model (#268)
+const listB = await B.page.waitForFunction(() => document.getElementById('regionspanel').dataset.live === '1', null, { timeout: 180000 }).then(() => true, () => false);
+const rowsB = await B.page.$$eval('#regions-list li[data-id]', (ls) => ls.map((l) => l.textContent));
+await B.page.click('#regions-list .region-go'); await B.page.waitForSelector('#hw-facts', { timeout: 10000 }).catch(() => null); const boxB = await B.page.textContent('#hw-facts'), offB = await B.page.isDisabled('#hw-name');
+check('B: the list shows the four shapes from the file, with their labels, and they can be renamed (#254)', listB && rowsB.length === 4 && rowsB.some((r) => /E2e free label/.test(r)) && /from a file/.test(boxB) && !offB,
+  `${listB ? '' : 'Annotate did not open; '}${JSON.stringify(rowsB)}`);
 t0 = Date.now();
 const hregB = await probeSegPatient(fB, 'hregions');
 check('B: hierarchical regions are recomputed to the same labels', hregB.status === 200 && isDeepStrictEqual(hregB.hist, hregA.hist), `A ${JSON.stringify(hregA.hist)} | B ${JSON.stringify(hregB.hist || hregB)} (${secs(t0)}${hregB.retries ? `, asked ${hregB.retries + 1} times` : ''})`);

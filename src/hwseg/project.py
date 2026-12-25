@@ -43,7 +43,7 @@ from typing import Any
 from . import labels as L
 
 SCHEMA = "hwseg.project"
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
 MANIFEST = "project.json"
 SUFFIX = ".allineate.zip"
 
@@ -57,7 +57,7 @@ LIMITS = {
 shape, provenance records, points per outline), checked before any chunk is decompressed."""
 TRACE_PREFIX, TRACE_OUTLINES = "trace: ", "trace outlines"
 
-_SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+_SEMVER = re.compile(r"(\d{1,9})\.(\d{1,9})\.(\d{1,9})")         # fullmatch: "$" would accept "1.4.0\n"
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -83,7 +83,7 @@ class ProjectError(ValueError):
 
 
 def _version(v) -> tuple[int, int, int] | None:
-    m = _SEMVER.match(v) if isinstance(v, str) else None
+    m = _SEMVER.fullmatch(v) if isinstance(v, str) else None
     return tuple(int(x) for x in m.groups()) if m else None
 
 
@@ -121,8 +121,9 @@ def _with_url(layer: dict, url: str) -> dict:
 
 
 def encode_params(params: dict) -> str:
-    """Run parameters -> segmentation volume id (base64url of the JSON, no padding), as core's encodeParams."""
-    raw = json.dumps(params, separators=(",", ":"), ensure_ascii=False).encode()
+    """Run parameters -> segmentation volume id (base64url of the JSON, no padding), as core's encodeParams; half a character
+    (a lone surrogate) is written as its escape, as there."""
+    raw = L.json_text(params, separators=(",", ":")).encode()
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
@@ -320,7 +321,12 @@ def _label_doc_errors(d: Any, name: str, form: str) -> list[str]:
         e.append(f"{where}.schema: {L.SCHEMA!r} required")
     v = _version(d.get("schema_version"))
     if v is None or v[0] != _version(L.SCHEMA_VERSION)[0]:
-        e.append(f"{where}.schema_version: a {L.SCHEMA_VERSION.split('.')[0]}.x version required")
+        e.append(f"{where}.schema_version: {L.OLDEST_VERSION} or later in {L.SCHEMA_VERSION.split('.')[0]}.x required")
+    elif v[:2] > _version(L.SCHEMA_VERSION)[:2]:  # it may hold what this reader would drop, such as the holes of 1.4.0
+        return [(f"{where}.schema_version: made by a newer version of the label format ({d['schema_version']}); this library reads "
+                 f"up to {L.SCHEMA_VERSION}: update hwseg")]
+    elif v < _version(L.OLDEST_VERSION):     # not opened, so that nothing of the project is read in another way
+        return [f"{where}.schema_version: {L.older_error(d['schema_version'])}"]
     shape = (d.get("volume") or {}).get("shape") if isinstance(d.get("volume"), dict) else None
     if not L.positive_ints(shape, 3):         # integers, not 10.0 or true: the caps count shapes as declared (#77)
         e.append(f"{where}.volume.shape: three positive integers required")
@@ -371,6 +377,72 @@ def _label_doc_errors(d: Any, name: str, form: str) -> list[str]:
                 elif form == "entries" and rec.get("file") != _chunk_entry(name, sname, an, k):
                     e.append(f"{wa}.data[{k}]: file (its chunk entry) required")
     return e
+
+
+# Annotate's settings (version 1.1.0, issue #253): ``view.ui.annotate`` keeps the modes UI's label set, class, stroke and
+# blind (1.0.0, also in links) and, in project files, fill, outline simplification and smoothing, the edit tolerance, the
+# label for new shapes, the ontologies searched and the shapes hidden in the list of annotations. The same checks as
+# readAnnotateSettings in packages/annotate/src/project.ts.
+ANNOTATE_CHOICES = {"simplify": (0, 0.5, 1, 2), "smooth": (0, 1, 2), "edit_tol": (0.5, 1, 2, 4), "ontologies": ("uberon,cl", "uberon", "cl", "")}
+_SETTING_KEYS = ("task", "cls", "stroke", "blind", "fill", "simplify", "smooth", "edit_tol", "label", "ontologies", "hidden")
+_ONLY_FILES = ("fill", "simplify", "smooth", "edit_tol", "label", "ontologies")   # the settings links do not keep
+_LABEL_KEYS = ("source", "text", "list", "class", "term", "iri", "ontology", "version")
+_SHAPE_ID = re.compile(r"[A-Za-z0-9_.-]{1,64}")          # fullmatch: "$" would also match before a final line break
+
+
+def annotate_settings(x: Any) -> tuple[dict, list[str]]:
+    """Annotate's settings from ``view.ui.annotate``, each one checked: ``(settings, dropped)``. A value that breaks its rule
+    is left out and named in ``dropped`` (the file still loads, with the default for it); keys that are not settings are not
+    returned."""
+    out: dict = {}
+    dropped: list[str] = []
+    if x is None:
+        return out, dropped
+    if not isinstance(x, dict):
+        return out, ["view.ui.annotate: an object required"]
+
+    def one(k: str, ok: bool, v: Any, why: str) -> None:
+        if k not in x:
+            return
+        if ok:
+            out[k] = v
+        else:
+            dropped.append(f"view.ui.annotate.{k}: {why}")
+
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    one("task", isinstance(x.get("task"), str) and len(x["task"]) <= 40, x.get("task"), "a label set name (at most 40 characters)")
+    one("cls", isinstance(x.get("cls"), int) and not isinstance(x["cls"], bool) and 0 <= x["cls"] <= 255, x.get("cls"),
+        "a class id from 0 to 255")
+    one("stroke", x.get("stroke") in ("add", "subtract"), x.get("stroke"), "add or subtract")
+    one("blind", isinstance(x.get("blind"), bool), x.get("blind"), "true or false")
+    one("fill", isinstance(x.get("fill"), bool), x.get("fill"), "true or false")
+    for k, allowed in ANNOTATE_CHOICES.items():
+        v = x.get(k)
+        ok = v in allowed and (isinstance(v, str) if k == "ontologies" else num(v))
+        one(k, ok, v, f"one of {json.dumps(list(allowed))}")
+    lab = x.get("label")
+    lab_ok = lab is None or (isinstance(lab, dict) and lab.get("source") in ("ontology", "text") and not L._validate_label(lab, "label"))
+    one("label", lab_ok, None if lab is None else {k: copy.deepcopy(lab[k]) for k in _LABEL_KEYS if isinstance(lab, dict) and k in lab},
+        "null, or an ontology or free-text label (label schema 1.2)")
+    if "hidden" in x:
+        ids = x["hidden"] if isinstance(x["hidden"], list) else None
+        if ids is None or len(ids) > LIMITS["annotations_per_doc"]:
+            dropped.append(f"view.ui.annotate.hidden: a list of at most {LIMITS['annotations_per_doc']} shape ids required")
+        else:
+            ok = [i for i in ids if isinstance(i, str) and _SHAPE_ID.fullmatch(i)]
+            out["hidden"] = list(dict.fromkeys(ok))
+            if len(ok) < len(ids):
+                dropped.append(f"view.ui.annotate.hidden: {len(ids) - len(ok)} entries that are not shape ids")
+    return out, dropped
+
+
+def _with_annotate_settings(ui: dict) -> tuple[dict, list[str]]:
+    """``view.ui`` with its Annotate settings as :func:`annotate_settings` accepts them; other keys of ``ui.annotate`` kept."""
+    if "annotate" not in ui:
+        return ui, []
+    settings, dropped = annotate_settings(ui["annotate"])
+    rest = {k: v for k, v in ui["annotate"].items() if k not in _SETTING_KEYS} if isinstance(ui["annotate"], dict) else {}
+    return {**ui, "annotate": {**rest, **settings}}, dropped
 
 
 # --------------------------------------------------------------------------------------------- the project
@@ -447,6 +519,10 @@ class Project:
                          f"{len(doc.annotations)} annotations ({shapes} traced shapes)")
         if m.get("editor_code"):
             lines.append(f"editor code: {m['editor_code']['entry']} ({m['editor_code']['bytes']} bytes)")
+        an = annotate_settings(m["view"]["ui"].get("annotate"))[0]
+        if any(k in an for k in _ONLY_FILES) or an.get("hidden"):
+            lines.append("Annotate settings" + (f", label {an['label']['text']!r}" if an.get("label") else "")
+                         + (f", {len(an['hidden'])} shapes hidden in the list of annotations" if an.get("hidden") else ""))
         return lines + self.warnings
 
 
@@ -550,6 +626,8 @@ def read(src: str | os.PathLike | bytes, *, limits: dict | None = None) -> Proje
     if errs:
         raise ProjectError(errs)
     used, p = {MANIFEST}, Project(manifest=m)
+    m["view"]["ui"], dropped = _with_annotate_settings(m["view"]["ui"])   # Annotate's settings (1.1.0): a broken one left out
+    p.warnings += [f"a setting was left out ({d})" for d in dropped]
     for ref in [r.get("code") for r in m["model_runs"]] + [m.get("editor_code")]:
         if not ref or ref["entry"] in p.code:
             continue
@@ -635,7 +713,13 @@ def _strip_view(ng: dict, include_code: bool) -> tuple[dict, list[dict], dict[st
     return ng, runs, code
 
 
+def _well_formed(text: str) -> str:
+    """Half a character (a lone surrogate) -> U+FFFD, as the page's TextEncoder writes it; a pair split in two is one."""
+    return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+
+
 def _code_ref(text: str, code: dict[str, str], name: str | None = None) -> dict:
+    text = _well_formed(text)
     b = text.encode()
     if len(b) > LIMITS["code_bytes"]:
         raise ProjectError(f"Python code of {len(b)} bytes (limit {LIMITS['code_bytes']})")
@@ -697,7 +781,7 @@ def build(*, labels: dict[str, L.LabelDocument | dict] | None = None, neuroglanc
                     entries.append((f, base64.b64decode(rec["data"])))
                     a["data"][k] = {"file": f, "sha256": rec["sha256"]}
                 a["encoding"] = "zlib"
-        entries.append((f"labels/{name}/document.json", json.dumps(d, ensure_ascii=False).encode()))
+        entries.append((f"labels/{name}/document.json", L.json_text(d).encode()))
         refs.append({"name": name, "entry": f"labels/{name}/document.json"})
     editor = _code_ref(editor_code, code, "editor") if include_code and editor_code and editor_code.strip() else None
     m = {"schema": SCHEMA, "schema_version": SCHEMA_VERSION,
@@ -716,7 +800,7 @@ def build(*, labels: dict[str, L.LabelDocument | dict] | None = None, neuroglanc
     missing = sorted(referenced - set(code))
     if missing:
         raise ProjectError(f"code entries without their text: {missing}")
-    entries = [(MANIFEST, (json.dumps(m, indent=1, ensure_ascii=False) + "\n").encode())] + entries
+    entries = [(MANIFEST, (L.json_text(m, indent=1) + "\n").encode())] + entries
     entries += [(k, code[k].encode()) for k in sorted(referenced)]
     return m, entries
 
@@ -783,6 +867,11 @@ def _migrate(d: dict) -> bytes:
     return _zip(entries, m["created"])
 
 
+def _printable(text: str) -> str:
+    """Half a character (a lone surrogate) from the file, printed as its escape."""
+    return text.encode("utf-8", "backslashreplace").decode()
+
+
 def main(argv: list[str] | None = None) -> int:
     """``python -m hwseg.project info FILE``: what a project file holds (validated; nothing is run)."""
     argv = sys.argv[1:] if argv is None else argv
@@ -792,9 +881,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         p = read(argv[1])
     except ProjectError as e:
-        print(f"invalid project file: {e}", file=sys.stderr)
+        print(_printable(f"invalid project file: {e}"), file=sys.stderr)
         return 1
-    print("\n".join(p.summary()))
+    print(_printable("\n".join(p.summary())))
     return 0
 
 

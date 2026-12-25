@@ -276,10 +276,20 @@ export interface Shape {
   params?: Record<string, unknown>;
   /** the outline's color, #rrggbb (regions list, #149); absent: the default */
   color?: string;
+  /** a name that a person typed for this one shape; absent: the page names it after its label (Cortex 1) */
+  name?: string;
 }
 
 /** An outline color as shapes store it: #rrggbb, lower case; null for anything else. */
 export const shapeColor = (c: unknown): string | null => (typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c) ? c.toLowerCase() : null);
+
+/** A shape's own name as shapes store it: one line without control characters; null when nothing is left. */
+export function shapeName(n: unknown): string | null {
+  if (typeof n !== 'string') return null;
+  // eslint-disable-next-line no-control-regex
+  const t = n.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').trim();
+  return t.slice(0, LABEL_MAX).trim() || null;
+}
 
 /** A new shape id: 's' and 10 base-36 characters (random; unique enough within one label document). */
 export function shapeId(rand: () => number = Math.random): string {
@@ -333,6 +343,17 @@ export function simplifyOpen(points: readonly (readonly [number, number])[], tol
   return p.filter((_, k) => keep[k]);
 }
 
+/** a line drawn by hand this long (points), whose ends are this near on screen (pixels), is meant as an outline */
+export const SHUT = { points: 12, px: 16, longer: 4 };
+/** a line that ends where it began is closed: its ends are near each other, and it went clearly further than that (`reach`: a finger may miss by more) */
+export function endsAtStart(line: readonly (readonly number[])[], reach = 1): boolean {
+  const far = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!);
+  if (line.length <= SHUT.points) return false;
+  const gap = far(line[0]!, line.at(-1)!);
+  const length = line.slice(1).reduce((n, q, i) => n + far(line[i]!, q), 0);
+  return gap <= SHUT.px * reach && length > SHUT.px && length > SHUT.longer * gap;
+}
+
 /**
  * What a key does while vertices are being placed by clicks: Enter finishes (when there are enough vertices), Escape cancels,
  * Backspace removes the last vertex (cancels when none would be left). null: the key is not ours.
@@ -362,6 +383,7 @@ export function shapeMeta(s: Shape): Record<string, unknown> {
     created: s.created,
     ...(s.params ? { params: s.params } : {}),
     ...(s.color ? { color: s.color } : {}),
+    ...(s.name ? { name: s.name } : {}),
   };
 }
 
@@ -397,6 +419,7 @@ export function shapeFromMeta(
       ? { params: { ...(m.params as Record<string, unknown>) } }
       : {}),
     ...(shapeColor(m.color) ? { color: shapeColor(m.color)! } : {}),
+    ...(shapeName(m.name) ? { name: shapeName(m.name)! } : {}),
   };
 }
 
@@ -775,6 +798,7 @@ const farthestFromFirst = (p: readonly V2[]): number => {
  *   move:     vertex i to v            insert: a new vertex v before index i (so it becomes vertex i)
  *   delete:   vertex i                 translate: every vertex by d = [da, db]
  *   simplify: Douglas-Peucker, tolerance tol voxels       close / open: convert between a closed shape and an open line
+ *   fill:     a closed shape gets its area, or is an outline only
  */
 export type ShapeOp =
   | { op: 'move'; i: number; v: V2 }
@@ -783,7 +807,8 @@ export type ShapeOp =
   | { op: 'translate'; d: V2 }
   | { op: 'simplify'; tol: number }
   | { op: 'close'; fill: boolean }
-  | { op: 'open' };
+  | { op: 'open' }
+  | { op: 'fill'; fill: boolean };
 
 export function applyShapeOp(
   s: Pick<Shape, 'kind' | 'closed' | 'fill' | 'vertices'>,
@@ -824,6 +849,9 @@ export function applyShapeOp(
     case 'open':
       if (!s.closed) return { error: 'the shape is already open' };
       return { kind: 'line', closed: false, fill: false, vertices: vs };
+    case 'fill':
+      if (!s.closed) return { error: 'an open line has no area: close it first' };
+      return { ...same, fill: o.fill, vertices: vs };
   }
 }
 
@@ -869,6 +897,13 @@ export class TraceStore {
     this.commit(list);
     return true;
   }
+  /** Change several edits in place, as one undo step. `f` returns an edit that stays as it is unchanged. False if none changed. */
+  replaceEach(f: (e: Edit) => Edit): boolean {
+    const list = this.edits.map(f);
+    if (list.every((e, i) => e === this.edits[i])) return false;
+    this.commit(list);
+    return true;
+  }
   /** Remove edit `id`: one undo step. False if there is no such edit. */
   remove(id: number): boolean {
     if (!this.edits.some((e) => e.id === id)) return false;
@@ -892,6 +927,10 @@ export class TraceStore {
   clear(task?: string): void {
     const keep = task === undefined ? [] : this.edits.filter((e) => e.task !== task);
     if (keep.length !== this.edits.length) this.commit(keep);
+  }
+  /** how many steps undo can take back */
+  get depth(): number {
+    return this.at;
   }
   get canUndo(): boolean {
     return this.at > 0;
@@ -922,11 +961,16 @@ export class TraceStore {
   }
 }
 
+/** a ring of 2-D points [[a, b], ...] as rescaleLabels moves it */
+const isRing = (r: unknown): r is [number, number][] =>
+  Array.isArray(r) && r.every((p) => Array.isArray(p) && p.length === 2 && p.every((v) => typeof v === 'number'));
+
 /**
  * A label document (its text) for the same image with another voxel size: shapes are at places in the image, so every coordinate in um
  * is worked out again from the pixel it names. `from` and `to`: um per voxel of the label grid (z, y, x). `pixelAxes`: axes whose size is
  * still not known. Radii follow the x axis. Voxels, ids, provenance and everything else stay as they are, but a version record goes: its
- * checksum was that of the other coordinates.
+ * checksum was that of the other coordinates. Only well-formed outlines are moved: anything else is left as it is, for hwseg.labels
+ * to refuse with a reason, and nothing here throws on it.
  */
 export function rescaleLabels(text: string, from: Vec3, to: Vec3, pixelAxes: readonly string[] = []): string {
   const doc = JSON.parse(text) as Record<string, unknown>;
@@ -942,11 +986,12 @@ export function rescaleLabels(text: string, from: Vec3, to: Vec3, pixelAxes: rea
     const g = an.geometry as Record<string, unknown> | undefined;
     if (!g || typeof g !== 'object') continue;
     const plane = g.plane as { axis?: Axis; position_um?: number } | undefined;
-    if (plane && plane.axis !== undefined && typeof plane.position_um === 'number') {
+    if (plane && (plane.axis === 'z' || plane.axis === 'y' || plane.axis === 'x') && typeof plane.position_um === 'number') {
       const [pa, pb] = inPlaneAxes(plane.axis);
       plane.position_um *= k[AXIS_INDEX[plane.axis]]!;
-      if (Array.isArray(g.vertices_um))
-        g.vertices_um = (g.vertices_um as [number, number][]).map(([a, b]) => [a * k[AXIS_INDEX[pa]]!, b * k[AXIS_INDEX[pb]]!]);
+      const ring = (r: [number, number][]) => r.map(([a, b]) => [a * k[AXIS_INDEX[pa]]!, b * k[AXIS_INDEX[pb]]!]);
+      if (isRing(g.vertices_um)) g.vertices_um = ring(g.vertices_um);
+      if (Array.isArray(g.rings_um) && g.rings_um.every(isRing)) g.rings_um = g.rings_um.map(ring);
     }
     if (Array.isArray(g.points_um)) g.points_um = g.points_um.map(zyx);
     for (const q of ['position_um', 'min_um', 'max_um', 'radii_um']) if (q in g) g[q] = zyx(g[q]);

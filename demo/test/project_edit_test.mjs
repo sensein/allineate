@@ -1,12 +1,14 @@
 // Shapes loaded from a project file can be edited (issue #254), end to end in the modes UI. Tab A (annotator "author-a")
 // draws three polygons in Annotate and saves the project. A fresh browser profile (B, annotator "editor-b") loads it: the
 // loaded shapes come with their own voxels and can be edited with the shape tools (#147): B moves the first, inserts a vertex
-// and deletes one, and the fill follows; it deletes the second with the regions list's Delete button; the third is not
+// and deletes one, and the fill follows; it deletes the second with the right panel's Delete button; the third is not
 // touched. B saves. In Node, with the page's reader (demo/project.js): the edited shape keeps its id, author, created time
 // and label, and records who edited it and when (properties.edited_by / edited); the deleted one is gone; the untouched one
 // is written byte for byte as A wrote it; the export that omits the current name names editor-b nowhere, not even as who
 // edited the shape. A third profile (C) loads B's file: the edits come back, voxels included, and
-// the edited shape can be edited again. All of it under the site's Content Security Policy.
+// the edited shape can be edited again. A fourth profile (D) loads B's labels with a hole added to the untouched shape
+// (rings_um, label schema 1.4.0): the right panel says why its outline stays, a move is refused with that reason, a new label
+// is taken, and the file keeps the hole. All of it under the site's Content Security Policy.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import http from 'http';
@@ -53,6 +55,8 @@ const hookReady = (p, before = null) => p.waitForFunction((b) => { const h = win
 const hookId = (p) => p.evaluate(() => { const h = window.__shell.hook(); if (h && !h.id) h.id = Math.random().toString(36).slice(2); return h && h.id; });
 const T = (p) => p.evaluate(() => { const t = window.__shell.hook().trace; return { rev: t.rev, shapes: t.shapes(), regions: t.regions() }; });
 const until = (p, fn, arg, timeout = 60000) => p.waitForFunction(fn, arg, { timeout, polling: 250 }).then(() => true, () => false);
+/** the shape chosen in the right panel's list, its box open */
+const choose = async (p, id) => { await press(p, `#regions-list li[data-id="${id}"] .region-go`); return until(p, (i) => { const b = document.getElementById('hw-shape'); return !b.hidden && b.dataset.id === i; }, id, 10000); };
 const edit = (p, id, op) => p.evaluate(([i, o]) => window.__shell.hook().trace.edit(i, o).then(() => 'ok', (e) => String(e.message || e)), [id, op]);
 /** the painted class of label set regions at label voxel [z, y, x] */
 const at = (p, zyx) => p.evaluate((v) => window.__shell.hook().trace.valueAt('regions', ...v), zyx);
@@ -113,9 +117,13 @@ await until(B.page, () => window.__shell.hook().trace.regions().length === 3, nu
 st = await T(B.page);
 check('B: the three shapes are loaded, none of them fixed', st.regions.length === 3 && st.regions.every((r) => r.loaded && !r.fixed),
   JSON.stringify(st.regions.map((r) => [r.id, !!r.loaded, r.fixed || ''])));
-await until(B.page, () => document.querySelectorAll('#regions-list li .region-delete:not([disabled])').length === 3, null, 10000);
-const enabled = await B.page.$$eval('#regions-list li', (ls) => ls.map((l) => [l.dataset.id, !l.querySelector('.region-delete').disabled, !l.querySelector('.region-relabel').disabled]));
-check('B: the regions list offers recolor, relabel, rename and delete for loaded shapes', enabled.length === 3 && enabled.every(([, d, r]) => d && r), JSON.stringify(enabled));
+await ctl(B.page, '#trace-on', true); await press(B.page, '#hw-rail button[data-tool="edit"]');
+const enabled = [];
+for (const s of [S1, S2, S3]) {
+  const open = await choose(B.page, s.id);
+  enabled.push([open, ...(await B.page.$$eval('#hw-name, #hw-shape-label, #hw-shape-color', (bs) => bs.map((b) => !b.disabled))), await B.page.isHidden('#hw-fixed')]);
+}
+check('B: the right panel offers a name, a label and a color for each loaded shape, and says nothing is fixed', enabled.length === 3 && enabled.every((x) => x.length === 5 && x.every(Boolean)), JSON.stringify(enabled));
 const v0 = [await at(B.page, P1.left), await at(B.page, P1.right), await at(B.page, P2.centre), await at(B.page, P3.centre)];
 check('B: the loaded voxels show (the first shape inside its low edge, not past its high edge; the second, the third)', v0.join() === '5,0,5,5', v0.join());
 // the shape tools (#147) on the first: move it by 5 voxels along b, insert a vertex by its first edge, delete its first vertex
@@ -129,15 +137,16 @@ check('B: it keeps its author and created time, and says who edited it and when'
   && e1.edited_by === 'editor-b' && Date.parse(e1.edited) >= Date.parse(S1.created), e1 && JSON.stringify({ author: e1.author, created: e1.created, edited_by: e1.edited_by, edited: e1.edited }));
 const v1 = [await at(B.page, P1.left), await at(B.page, P1.right)];
 check('B: its fill follows (inside its old low edge is empty, past its old high edge is filled)', v1.join() === '0,5', v1.join());
-// the second, deleted with the regions list's button
+// the second, deleted with the right panel's button
 let del = 'ok';
-try { await press(B.page, `#regions-list li[data-id="${S2.id}"] .region-delete`); } catch (e) { del = String(e.message || e).slice(0, 120); }
+try { await choose(B.page, S2.id); await press(B.page, '#trace-del-shape'); } catch (e) { del = String(e.message || e).slice(0, 120); }
 await until(B.page, (id) => !window.__shell.hook().trace.regions().some((r) => r.id === id), S2.id, 10000);
 st = await T(B.page);
 const v2 = [await at(B.page, P2.centre), await at(B.page, P3.centre)];
-check('B: a loaded shape can be deleted (regions list), its voxels go; the third stays', del === 'ok' && st.regions.length === 2 && v2.join() === '0,5', `${del} | ${st.regions.length} | ${v2.join()}`);
-const metaB = await B.page.$eval(`#regions-list li[data-id="${S1.id}"] .region-more`, (m) => m.textContent).catch(() => '');
-check('B: the regions list says who edited it', /author-a/.test(metaB) && /edited by editor-b/.test(metaB), metaB);
+check('B: a loaded shape can be deleted (right panel), its voxels go; the third stays', del === 'ok' && st.regions.length === 2 && v2.join() === '0,5', `${del} | ${st.regions.length} | ${v2.join()}`);
+await choose(B.page, S1.id);
+const metaB = await B.page.$eval('#hw-facts', (m) => m.textContent).catch(() => '');
+check('B: the right panel says who drew it and who edited it', /by author-a/.test(metaB) && /edited by editor-b/.test(metaB), metaB);
 const countsB = await B.page.evaluate(() => window.__shell.hook().trace.counts('regions'));
 const saveB = await save(B, 'edited.allineate.zip');
 const a1 = saveA.anns[S1.id], b1 = saveB.anns[S1.id];
@@ -176,4 +185,33 @@ const again = await edit(C.page, S1.id, { op: 'translate', d: [0, -5] });
 const v4 = [await at(C.page, P1.centre), await at(C.page, P1.right)];
 check('C: the edited shape can be edited again (moved back)', again === 'ok' && v4.join() === '5,0', `${again} | ${v4.join()}`);
 check('C: no page errors', !C.errs.length, C.errs.slice(0, 3).join(' | '));
+await C.ctx.close();
+
+// ---------------------------------------------------------------- D: B's labels with a hole in the untouched shape
+// The hole lies between voxel centres, so it takes no voxel: the label set still splits into its shapes, and only the rings make
+// the outline stay as it is
+const ringed = JSON.parse(saveB.text), r3 = ringed.annotations.find((a) => a.id === S3.id), vol = ringed.volume;
+{
+  const ax = 'zyx'.indexOf(r3.geometry.plane.axis), [i, j] = [0, 1, 2].filter((k) => k !== ax);
+  const [a, b] = [S3.vertices.reduce((t, v) => t + v[0], 0) / 4, S3.vertices.reduce((t, v) => t + v[1], 0) / 4].map(Math.floor);
+  const um = (p, q) => [+(p * vol.voxel_size_um[i] + vol.origin_um[i]).toFixed(4), +(q * vol.voxel_size_um[j] + vol.origin_um[j]).toFixed(4)];
+  r3.geometry.rings_um = [[um(a + 0.4, b + 0.4), um(a + 0.4, b + 0.6), um(a + 0.6, b + 0.6), um(a + 0.6, b + 0.4)]];
+}
+const ringFile = path.join(OUT, 'ringed-labels.json'); fs.writeFileSync(ringFile, JSON.stringify(ringed));
+const D = await fresh('D', 'editor-d');
+await D.page.setInputFiles('#trace-load', ringFile);
+await until(D.page, () => window.__shell.hook().trace.regions().length === 2, null, 120000);
+await ctl(D.page, '#trace-on', true); await press(D.page, '#hw-rail button[data-tool="edit"]');
+const d3 = (await T(D.page)).regions.find((r) => r.id === S3.id), openD = await choose(D.page, S3.id);
+const why = await D.page.$eval('#hw-fixed', (e) => (e.hidden ? '' : e.textContent)).catch(() => '');
+check('D: a loaded shape with a hole: the right panel says its outline stays, and why', openD && !!d3 && /holes or more than one piece/.test(why) && why === d3.fixed
+  && d3.keeps.join() === 'outline,fill', `${why} | ${JSON.stringify(d3 && d3.keeps)}`);
+const movedD = await edit(D.page, S3.id, { op: 'translate', d: [0, 5] });
+check('D: moving it is refused with that reason', !!d3 && movedD === d3.fixed, movedD);
+const relabel = await edit(D.page, S3.id, { op: 'label', label: { source: 'list', list: 'regions', class: 6, text: 'white_matter' } });
+const out = await D.page.evaluate(() => window.__shell.hook().trace.exportJson()).then((t) => JSON.parse(t), (e) => ({ error: String(e) }));
+const o3 = (out.annotations || []).find((a) => a.id === S3.id);
+check('D: it can be relabeled, and the file keeps its hole', relabel === 'ok' && !!o3 && o3.class === 'white_matter' && o3.properties.edited_by === 'editor-d'
+  && JSON.stringify(o3.geometry) === JSON.stringify(r3.geometry), `${relabel} | ${JSON.stringify(o3 ? { cls: o3.class, geometry: o3.geometry } : out.error)}`);
+check('D: no page errors', !D.errs.length, D.errs.slice(0, 3).join(' | '));
 await finish();

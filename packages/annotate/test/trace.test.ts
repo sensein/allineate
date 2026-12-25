@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  endsAtStart,
   rescaleLabels,
   TraceStore,
   changedVoxels,
@@ -138,6 +139,19 @@ describe('panel geometry', () => {
 const square = (n: number) => new Uint8Array(n * n).fill(1);
 
 describe('TraceStore', () => {
+  it('says how many steps undo can take back; the shapes of a file are none', () => {
+    const s = new TraceStore();
+    const edit = (task: string) => ({ id: s.newId(), task, box: [0, 0, 0, 0, 0, 0] as never, data: new Uint8Array(0), fill: 5 });
+    s.addBase(edit('file'));
+    expect(s.depth).toBe(0);
+    s.add(edit('a'));
+    s.add(edit('b'));
+    expect(s.depth).toBe(2);
+    s.undo();
+    expect(s.depth).toBe(1);
+    s.redo();
+    expect(s.depth).toBe(2);
+  });
   it('keeps the edits of a loaded file through undo and redo', () => {
     const s = new TraceStore();
     const edit = (task: string) => ({ id: s.newId(), task, box: [0, 0, 0, 0, 0, 0] as never, data: new Uint8Array(0), fill: 5 });
@@ -148,6 +162,16 @@ describe('TraceStore', () => {
     expect(s.edits.map((e) => e.task)).toEqual(['file', 'file']);
     expect(s.redo()).toBe(true);
     expect(s.edits.map((e) => e.task)).toEqual(['mine', 'file', 'file']);
+  });
+  it('changes several edits in one undo step, and none when nothing changes', () => {
+    const s = new TraceStore();
+    const edit = (task: string) => ({ id: s.newId(), task, box: [0, 0, 0, 0, 0, 0] as never, data: new Uint8Array(0), fill: 5 });
+    s.add(edit('a'), edit('b'), edit('a'));
+    expect(s.replaceEach((e) => e)).toBe(false);
+    expect(s.replaceEach((e) => (e.task === 'a' ? { ...e, fill: 6 } : e))).toBe(true);
+    expect(s.edits.map((e) => e.fill)).toEqual([6, 5, 6]);
+    s.undo();
+    expect(s.edits.map((e) => e.fill)).toEqual([5, 5, 5]);
   });
   it('places a plane mask on each orientation', () => {
     const m = new Uint8Array([1, 0, 1, 1, 1, 0]); // 2 rows x 3 columns
@@ -306,6 +330,12 @@ describe('another pixel size for the same image (#269)', () => {
             [3 * f, 4 * f],
             [7 * f, 4 * f],
           ],
+          rings_um: [
+            [
+              [f, f],
+              [2 * f, f],
+            ],
+          ],
         },
       },
       { geometry: { points_um: [[1.5, 3 * f, 5 * f]] } },
@@ -319,5 +349,46 @@ describe('another pixel size for the same image (#269)', () => {
     const um = JSON.parse(rescaleLabels(JSON.stringify(px), [1, 2, 2], [1, 50, 50], ['z']));
     expect(um).toEqual({ ...doc(25), volume: { ...doc(25).volume, pixel_axes: ['z'] } }); // the old checksum is gone
     expect(JSON.parse(rescaleLabels(JSON.stringify(um), [1, 50, 50], [1, 2, 2], []))).toEqual(doc(1));
+  });
+  it('leaves outlines that are not rings as they are, for hwseg.labels to refuse, and does not throw on them', () => {
+    const plane = { axis: 'z', position_um: 1.5 };
+    const bad = [
+      { type: 'polyline', geometry: { plane, points_um: [[1.5, 2, 2]], rings_um: [5] } },
+      { type: 'polygon', geometry: { plane, vertices_um: [5], rings_um: [[5]] } },
+      { type: 'polygon', geometry: { plane, vertices_um: [[2, 'a']], rings_um: 'x' } },
+      { type: 'polygon', geometry: { plane: { axis: 'q', position_um: 1.5 }, vertices_um: [[2, 2]] } },
+    ];
+    const out = JSON.parse(rescaleLabels(JSON.stringify({ ...doc(1), annotations: bad }), [1, 2, 2], [1, 4, 4]));
+    expect(
+      out.annotations.map((a: { geometry: { rings_um?: unknown; vertices_um?: unknown } }) => [
+        a.geometry.vertices_um,
+        a.geometry.rings_um,
+      ]),
+    ).toEqual([
+      [undefined, [5]],
+      [[5], [[5]]],
+      [[[2, 'a']], 'x'],
+      [[[2, 2]], undefined],
+    ]);
+    expect(out.annotations[0].geometry.points_um).toEqual([[1.5, 4, 4]]);
+  });
+});
+
+describe('endsAtStart', () => {
+  const line = (n: number, f: (t: number) => [number, number]) => Array.from({ length: n }, (_, i) => f(i / (n - 1)));
+  const ring = (r: number, part = 1) => line(40, (t) => [r * Math.cos(2 * Math.PI * part * t), r * Math.sin(2 * Math.PI * part * t)]);
+  it('closes a line that comes back to its start', () => {
+    expect(endsAtStart(ring(40))).toBe(true);
+    expect(endsAtStart(ring(40, 0.95))).toBe(true); // 12.5 pixels short
+    expect(endsAtStart(ring(40, 0.8))).toBe(false);
+  });
+  it('leaves a short line drawn slowly open', () => {
+    expect(endsAtStart(line(20, (t) => [14 * t, 0]))).toBe(false);
+    expect(endsAtStart(line(20, (t) => [14 * t, 2 * Math.sin(9 * t)]))).toBe(false);
+    expect(endsAtStart(line(30, () => [5, 5]))).toBe(false); // a press that did not move
+  });
+  it('gives a finger more room', () => {
+    expect(endsAtStart(ring(60, 0.94))).toBe(false);
+    expect(endsAtStart(ring(60, 0.94), 2)).toBe(true);
   });
 });

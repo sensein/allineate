@@ -3,8 +3,10 @@ versions and diffs, pseudo-label policy and agreement metrics."""
 import base64
 import copy
 import json
+import os
 import tracemalloc
 import zlib
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -153,7 +155,7 @@ def test_valid_document_has_no_errors():
 
 @pytest.mark.parametrize("mutate,msg", [
     (lambda d: d.update(schema="other"), "schema"),
-    (lambda d: d.update(schema_version="2.0.0"), "major version"),
+    (lambda d: d.update(schema_version="2.0.0"), "1.4.0 or later in 1.x"),
     (lambda d: d["volume"].update(shape=[1, 2]), "volume.shape"),
     (lambda d: d["volume"].update(content="0123456789"), "volume.content"),
     (lambda d: d["volume"].update(content="0123g5......"), "volume.content"),
@@ -318,9 +320,19 @@ def test_deep_validation_catches_orphans_and_missing_provenance():
         L.LabelDocument.from_dict(doc.to_dict())
 
 
-def test_newer_minor_version_is_accepted_and_unknown_keys_kept():
+def test_a_newer_minor_version_is_refused_and_says_so():
+    # what a newer version adds can change what is labeled: a reader that did not know rings_um would fill the holes
     d = make_doc().to_dict()
-    d["schema_version"] = "1.4.0"
+    major, minor, _ = map(int, L.SCHEMA_VERSION.split("."))
+    d["schema_version"] = f"{major}.{minor + 1}.0"
+    with pytest.raises(L.SchemaError, match=rf"newer version of the label format \({major}\.{minor + 1}\.0\).*reads up to"):
+        L.LabelDocument.from_dict(d)
+    d["schema_version"] = f"{major}.{minor}.7"
+    assert L.validate(d) == []
+
+
+def test_unknown_keys_are_kept():
+    d = make_doc().to_dict()
     d["future_field"] = {"x": 1}
     doc = L.LabelDocument.from_dict(d)
     assert doc.extra["future_field"] == {"x": 1}
@@ -379,6 +391,42 @@ def test_store_roundtrip(tmp_path):
     doc3 = L.read_store(tmp_path / "s.labels")
     assert doc3.label_sets["regions"].labels.data == {}
     assert doc3.equals(doc)
+
+
+def small_doc():
+    vol = L.VolumeRef(shape=(6, 20, 20), voxel_size_um=(4.0, 2.0, 2.0), dandiset="000108", asset="sub-X_SPIM.ome.zarr", level=3)
+    doc = L.LabelDocument(vol, doc_id="zarr-2-store")
+    h = doc.add_provenance("human", annotator="annotator-a", date="2026-12-15")
+    doc.add_label_set("regions", "regions", (4, 16, 16))
+    doc.add_label_set("cells", "cells", (4, 16, 16))
+    doc.paint("regions", (slice(0, 6), slice(2, 9), slice(3, 20)), "cortex", h)
+    doc.add_instance("cells", (slice(1, 3), slice(14, 18), slice(5, 9)), "nucleus_soma", h)
+    L.commit(doc, "annotator-a", "first labels", date="2026-12-15T12:00:00Z")
+    return doc
+
+
+def test_a_store_of_zarr_2_opens_and_is_written_the_same(tmp_path):
+    """tests/fixtures/labels_zarr2 is ``L.write_store(small_doc(), ...)`` run with zarr 2.18.7, before the move to zarr 3.
+    Its labels.json was written again the same way for label format 1.4.0 (#357); the arrays did not change."""
+    old, new = Path(__file__).parent / "fixtures" / "labels_zarr2", tmp_path / "s"
+    doc = L.read_store(old)
+    assert doc.equals(small_doc()) and L.verify_version(doc)
+    L.write_store(doc, new)
+
+    def files(d):
+        return {f.relative_to(d).as_posix(): f.read_bytes() for f in d.rglob("*") if f.is_file()}
+    assert "arrays/regions/labels/1.0.1" in files(old) and "arrays/regions/labels/0.1.0" not in files(old)   # an empty chunk
+    assert files(new) == files(old)                          # chunk names, compressor and fill value included
+
+
+@pytest.mark.parametrize("name", ["part#2.labels", "what?.labels", "50%25 a+b.labels"])
+def test_a_store_in_a_folder_with_any_name(tmp_path, name):
+    """zarr 3.4 cuts a path that is given as a text at "#" and "?": the store could not be written, and an older one there lost its files."""
+    doc = make_doc()
+    for _ in range(2):                                       # new, then over itself
+        L.write_store(doc, str(tmp_path / name))
+        assert L.read_store(str(tmp_path / name)).equals(doc)
+    assert os.listdir(tmp_path) == [name]
 
 
 def test_store_detects_tampering(tmp_path):
@@ -453,6 +501,116 @@ def test_polygon_mask_square_and_triangle():
     assert m.sum() == 16 and m[:4, :4].all()
     t = L.polygon_mask([[0, 0], [10, 0], [0, 10]], (12, 12))
     assert 40 <= t.sum() <= 60  # area 50
+
+
+Z = {"axis": "z", "position_um": 8.0}
+SQUARE = [[0, 0], [0, 20], [20, 20], [20, 0]]           # 10 x 10 px at 2 um
+HOLE = [[4, 4], [4, 12], [12, 12], [12, 4]]             # 4 x 4 px inside it
+ISLAND = [[6, 6], [6, 10], [10, 10], [10, 6]]           # 2 x 2 px inside the hole
+PIECE = [[24, 0], [24, 6], [30, 6], [30, 0]]            # 3 x 3 px beside it
+
+
+def test_a_polygon_with_a_hole_and_a_second_piece():
+    doc = make_doc()
+    doc.add_label_set("tissue", "tissue", (4, 16, 16))
+    other = doc.add_annotation("polygon", "background", 1, {"plane": Z, "vertices_um": HOLE})
+    doc.rasterize_annotation(other, "tissue")
+    a = doc.add_annotation("polygon", "tissue", 1, {"plane": Z, "vertices_um": SQUARE, "rings_um": [HOLE, PIECE, ISLAND]})
+    doc = L.LabelDocument.from_dict(json.loads(json.dumps(doc.to_dict())))         # through the file
+    assert doc.annotations[a].geometry["rings_um"] == [HOLE, PIECE, ISLAND]
+    assert doc.rasterize_annotation(a, "tissue") == 100 - 16 + 9 + 4
+    want = np.zeros(doc.volume.shape, np.uint8)
+    want[2, :10, :10] = want[2, 12:15, :3] = L.class_id("tissue")
+    want[2, 2:6, 2:6] = L.class_id("background")                                   # another label in the hole stays
+    want[2, 3:5, 3:5] = L.class_id("tissue")
+    assert np.array_equal(doc.class_and_prov("tissue")[0], want)
+    # what training and evaluation see
+    assert np.array_equal(L.evaluation_labels(doc, "tissue"), want)
+    targets, weights = L.training_targets(doc, "tissue")
+    assert np.array_equal(targets[weights > 0], want[weights > 0]) and np.array_equal(weights > 0, want > 0)
+
+
+def test_an_outline_that_is_not_filled_marks_nothing():
+    doc = make_doc()
+    doc.add_label_set("tissue", "tissue", (4, 16, 16))
+    a = doc.add_annotation("polygon", "tissue", 1, {"plane": Z, "vertices_um": SQUARE}, properties={"fill": False})
+    assert doc.rasterize_annotation(a, "tissue") == 0 and not doc.class_and_prov("tissue")[0].any()
+    doc.annotations[a].properties["fill"] = True
+    assert doc.rasterize_annotation(a, "tissue") == 100
+
+
+@pytest.mark.parametrize("rings", [[], "x", [[[0, 0], [1, 1]]], [[[0, 0], [1, 1], [2]]], None])
+def test_rings_that_are_not_rings_are_refused(rings):
+    with pytest.raises(L.SchemaError, match="rings_um"):
+        make_doc().add_annotation("polygon", "tissue", 1, {"plane": Z, "vertices_um": SQUARE, "rings_um": rings})
+
+
+def test_rings_count_together_and_an_older_document_is_refused():
+    doc = make_doc()
+    doc.add_annotation("polygon", "tissue", 1, {"plane": Z, "vertices_um": SQUARE, "rings_um": [HOLE]}, ann_id="r")
+    d = doc.to_dict()
+    assert L.validate(d) == []
+    for v in ("1.3.0", "1.3.9", "1.0.0"):                                          # rings or not: not opened (#357)
+        assert L.validate({**d, "schema_version": v}) == [f"schema_version: {L.older_error(v)}"]
+    assert L.OLDEST_VERSION == "1.4.0" and L.validate({**d, "schema_version": "1.4.7"}) == []
+    g = next(x for x in d["annotations"] if x["id"] == "r")["geometry"]
+    g["rings_um"] = [HOLE * 1300] * 2                                               # 4 + 2 x 5200 points
+    assert any("10404 points in 3 rings" in e for e in L.validate(d))
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf"), True, "4", None, [4]])
+def test_ring_points_that_are_not_finite_numbers_are_refused(bad):
+    # Python's json module reads NaN and Infinity, so a file can bring them: a ring holds finite numbers only
+    doc = make_doc()
+    doc.add_annotation("polygon", "tissue", 1, {"plane": Z, "vertices_um": SQUARE, "rings_um": [HOLE]}, ann_id="r")
+    d = doc.to_dict()
+    next(x for x in d["annotations"] if x["id"] == "r")["geometry"]["rings_um"][0][1][0] = bad
+    d = json.loads(json.dumps(d))
+    assert any("rings_um: a list of rings" in e for e in L.validate(d))
+    with pytest.raises(L.SchemaError, match="rings_um"):
+        L.LabelDocument.from_dict(d)
+
+
+def test_many_small_rings_count_against_the_point_limit():
+    doc = make_doc()
+    doc.add_annotation("polygon", "tissue", 1, {"plane": Z, "vertices_um": SQUARE, "rings_um": [HOLE]}, ann_id="r")
+    d = doc.to_dict()
+    g = next(x for x in d["annotations"] if x["id"] == "r")["geometry"]
+    g["rings_um"] = [[[0, 0], [0, 2], [2, 0]]] * 3332                              # 4 + 9996 points: at the limit
+    assert L.validate(d) == []
+    g["rings_um"] = g["rings_um"] + [[[0, 0], [0, 2], [2, 0]]]                      # 4 + 9999 points in 3334 rings
+    assert any("10003 points in 3334 rings (limit 10000)" in e for e in L.validate(d))
+
+
+def test_fill_means_nothing_on_a_box():
+    # properties.fill is about polygons (traced shapes): a box with fill false marks its voxels, as before 1.4.0
+    doc = make_doc()
+    doc.add_label_set("tissue", "tissue", (4, 16, 16))
+    box = {"min_um": [0, 0, 0], "max_um": [4, 4, 4]}
+    b = doc.add_annotation("box", "tissue", 1, box, properties={"fill": False})
+    assert not L.is_outline_only(doc.annotations[b]) and doc.rasterize_annotation(b, "tissue") == 4
+
+
+@pytest.mark.parametrize("where", ["a vertex", "a ring point", "the plane", "the voxel size", "the origin", "the schema version"])
+def test_numbers_too_large_are_refused_with_a_reason(where):
+    # 10**400 does not fit a float, and int() refuses a 5000-digit string: both are a SchemaError, not a crash
+    doc = make_doc()
+    doc.add_annotation("polygon", "tissue", 1, {"plane": Z, "vertices_um": SQUARE, "rings_um": [HOLE]}, ann_id="r")
+    d = json.loads(json.dumps(doc.to_dict()))
+    g = next(x for x in d["annotations"] if x["id"] == "r")["geometry"]
+    big = 10 ** 400
+    {"a vertex": lambda: g["vertices_um"][0].__setitem__(0, big),
+     "a ring point": lambda: g["rings_um"][0][0].__setitem__(1, big),
+     "the plane": lambda: g["plane"].__setitem__("position_um", big),
+     "the voxel size": lambda: d["volume"]["voxel_size_um"].__setitem__(1, big),
+     "the origin": lambda: d["volume"].__setitem__("origin_um", [big, 0.0, 0.0]),
+     "the schema version": lambda: d.__setitem__("schema_version", "1." + "9" * 5000 + ".0")}[where]()
+    assert L.validate(d)
+    with pytest.raises(L.SchemaError):
+        L.LabelDocument.from_dict(d)
+    if where == "the schema version":
+        from hwseg import project as P
+        assert P._label_doc_errors(d, "x", "inline")
 
 
 def test_rasterize_polygon_and_box():

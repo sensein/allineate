@@ -9,7 +9,7 @@ var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
 var VOLUME_KINDS = ["slab", "seg", "vol"];
 var KINDS = VOLUME_KINDS.join("|");
 var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
 function splitSegId(idFull) {
   const i = idFull.indexOf(".");
   return i < 0 ? { id: idFull, stamp: null } : { id: idFull.slice(0, i), stamp: idFull.slice(i + 1) };
@@ -129,7 +129,7 @@ function pythonLines(code) {
   return /(\r\n|\r|\n)$/.test(code) ? breaks : breaks + 1;
 }
 function linkContents(ng, approved = () => true) {
-  const c = { images: [], models: [], code: [], pyAnnotations: [], outlines: 0, other: [] };
+  const c = { images: [], models: [], code: [], pyAnnotations: [], outlines: 0, names: [], other: [] };
   for (const l of ng.layers ?? []) {
     const run = runOf(l);
     if (l.type === "image") c.images.push(l.name);
@@ -141,14 +141,25 @@ function linkContents(ng, approved = () => true) {
     else if (run) c.models.push({ name: l.name, kind: String(run.params.kind) });
     else if (l.type === "annotation") {
       const n = Array.isArray(l.annotations) ? l.annotations.length : 0;
-      if (l.name === "trace outlines") c.outlines += n;
-      else if (isPyPointsLayer(l)) c.pyAnnotations.push({ name: l.name, points: n });
+      if (l.name === "trace outlines") {
+        c.outlines += n;
+        c.names.push(...(l.annotations ?? []).map(nameOfOutline).filter((x) => x !== null));
+      } else if (isPyPointsLayer(l)) c.pyAnnotations.push({ name: l.name, points: n });
       else c.other.push(l.name);
     } else c.other.push(l.name);
   }
   return c;
 }
+function nameOfOutline(a) {
+  try {
+    const { name } = JSON.parse(String(a.description));
+    return typeof name === "string" ? name : null;
+  } catch {
+    return null;
+  }
+}
 var plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+var namesLine = (names) => `names typed for ${plural(names.length, "shape")}: free text, as written`;
 function describeLink(c) {
   const out = ["the view: position, zoom, layout, layer settings and the sidebar choices"];
   if (c.images.length) out.push(`${plural(c.images.length, "image layer")} (from the DANDI archive)`);
@@ -160,6 +171,7 @@ function describeLink(c) {
     out.push(`Python code of "${k.name}": ${plural(k.lines, "line")}${k.approved ? "" : " (not approved on this page)"}`);
   for (const a of c.pyAnnotations) out.push(`Python annotation layer "${a.name}": ${plural(a.points, "point")}`);
   if (c.outlines) out.push(`${plural(c.outlines, "traced outline")} (the labels are filled again from them)`);
+  if (c.names.length) out.push(namesLine(c.names));
   if (c.other.length) out.push(`other layers: ${c.other.join(", ")}`);
   return out;
 }
@@ -199,6 +211,13 @@ function describeLabelExport(doc, since, until = (/* @__PURE__ */ new Date()).to
     const v = a?.properties?.params?.image;
     if (typeof v === "string") images.set(shownName(v, 20), (images.get(shownName(v, 20)) ?? 0) + 1);
   }
+  const open = (doc.annotations ?? []).filter((a) => {
+    const p = a?.properties;
+    return p?.tool === "trace" && p.fill === false;
+  }).length;
+  if (open) out.push(`${plural(open, "shape")} ${open === 1 ? "is" : "are"} not filled: outlines only, no area`);
+  const own = typedNames(doc);
+  if (own.length) out.push(namesLine(own));
   if (images.size) out.push(`the image each outline was drawn on: ${[...images].map(([k, n]) => `${k} (${n})`).join(", ")}`);
   const authors = [doc.version?.author, ...(doc.history ?? []).map((h) => h.author)].filter((a) => typeof a === "string");
   if (authors.length) out.push(`version history authors: ${[...new Set(authors)].map((a) => shownName(a)).join(", ")}`);
@@ -241,6 +260,7 @@ function namesInLabels(doc) {
   for (const p of prov) add(p.notes, NOTES_FIELD);
   return [...out].map(([name, fields]) => ({ name, fields }));
 }
+var typedNames = (doc) => (doc.annotations ?? []).map((a) => a?.properties?.name).filter((x) => typeof x === "string");
 function otherIdentifiers(doc) {
   const said = (m) => typeof m === "string" && m !== "" && m !== NAMES_REMOVED_MESSAGE;
   const messages = [doc.version, ...doc.history ?? []].filter((v) => said(v?.message)).length;
@@ -249,6 +269,7 @@ function otherIdentifiers(doc) {
   );
   const signed = (doc.provenance ?? []).filter((p) => p.params && SIGNING_PARAMS.some((k) => k in p.params)).length;
   const out = [];
+  if (typedNames(doc).length) out.push(`names typed for shapes (${typedNames(doc).length})`);
   if (messages) out.push(`version messages (${messages})`);
   if (ids.size) out.push(`pseudonymous author ids in label set names (${[...ids].map((i) => shownName(i, 40)).join(", ")})`);
   if (signed) out.push(`signing keys and signatures (${plural(signed, "provenance record")})`);
@@ -374,8 +395,10 @@ export {
   linkContents,
   linkLayers,
   namesInLabels,
+  namesLine,
   otherIdentifiers,
   pythonLines,
   runOf,
-  shownName
+  shownName,
+  typedNames
 };

@@ -193,6 +193,62 @@ def test_migrates_the_01_draft():
     assert P.read(json.dumps(d).encode()).labels["labels"].equals(L.LabelDocument.from_dict(LABELS))
 
 
+# ---- Annotate's settings and the shapes hidden in the list of annotations (project format 1.1.0, issue #253)
+SETTINGS = UI["annotate"]
+
+
+@pytest.mark.parametrize("name", ["ts-v1.allineate.zip", "python-v1.allineate.zip"])
+def test_annotate_settings_come_back_from_both_writers(name):
+    assert sorted(SETTINGS) == sorted(P._SETTING_KEYS)                 # the fixture holds every setting
+    p = P.read(DATA / name)
+    assert p.manifest["schema_version"] == P.SCHEMA_VERSION == "1.1.0" and p.warnings == []
+    assert p.view["ui"]["annotate"] == SETTINGS and P.annotate_settings(SETTINGS) == (SETTINGS, [])
+    assert any(line.startswith("Annotate settings, label 'pial surface', 1 shapes hidden") for line in p.summary())
+    q = P.read(P.write_project(None, p))                                # written again by Python: the same
+    assert q.view["ui"]["annotate"] == SETTINGS
+
+
+def test_a_broken_setting_is_left_out_with_a_warning():
+    bad = {**SETTINGS, "fill": "yes", "simplify": 3, "smooth": True, "cls": 256,
+           "label": {"source": "list", "list": "regions", "text": "cortex", "class": 5},
+           "hidden": ["s0freehand1", "not an id!", 7, "s0freehand1"], "later": {"kept": 1}}
+    settings, dropped = P.annotate_settings(bad)
+    assert settings == {"task": "regions", "stroke": "add", "blind": False, "edit_tol": 2, "ontologies": "uberon", "hidden": ["s0freehand1"]}
+    assert [d.split(":")[0] for d in dropped] == [f"view.ui.annotate.{k}" for k in ("cls", "fill", "simplify", "smooth", "label", "hidden")]
+    assert P.annotate_settings({"label": None, "hidden": "sA"}) == (
+        {"label": None}, [f"view.ui.annotate.hidden: a list of at most {P.LIMITS['annotations_per_doc']} shape ids required"])
+    assert P.annotate_settings("regions") == ({}, ["view.ui.annotate: an object required"])
+    assert P.annotate_settings({"label": {"source": "text", "text": "x", "junk": 1}})[0] == {"label": {"source": "text", "text": "x"}}
+
+    def edit(files):
+        m = json.loads(files["project.json"]); m["view"]["ui"]["annotate"] = bad; files["project.json"] = json.dumps(m).encode()
+    p = P.read(rezip(project_bytes(), edit))
+    assert p.view["ui"]["annotate"] == {"later": {"kept": 1}, **settings}  # keys that are not settings stay as written
+    assert len(p.warnings) == 6 and p.warnings[0].startswith("a setting was left out (view.ui.annotate.cls: ")
+
+
+def test_a_shape_id_that_ends_in_a_line_break_is_not_one():
+    """The browser reader (project.ts) refuses it; ``$`` in a Python pattern also matches before a final line break."""
+    assert P.annotate_settings({"hidden": ["s0freehand1\n", "s0freehand1"]}) == (
+        {"hidden": ["s0freehand1"]}, ["view.ui.annotate.hidden: 1 entries that are not shape ids"])
+
+
+def test_a_1_0_file_without_settings_still_loads():
+    old = {"task": "layers", "cls": 9, "stroke": "subtract", "blind": True}
+
+    def edit(files):
+        m = json.loads(files["project.json"]); m["schema_version"] = "1.0.0"; m["view"]["ui"]["annotate"] = old
+        files["project.json"] = json.dumps(m).encode()
+    p = P.read(rezip(project_bytes(), edit))
+    assert p.warnings == [] and p.view["ui"]["annotate"] == old and P.annotate_settings(old) == (old, [])
+    assert not any(line.startswith("Annotate settings") for line in p.summary())
+
+    def drop(files):
+        m = json.loads(files["project.json"]); m["view"]["ui"].pop("annotate"); files["project.json"] = json.dumps(m).encode()
+    q = P.read(rezip(project_bytes(), drop))
+    assert q.warnings == [] and "annotate" not in q.view["ui"]
+
+
 def test_refusals():
     good = project_bytes()
     newer = rezip(good, lambda f: f.update({"project.json": json.dumps({**json.loads(f["project.json"]), "schema_version": "2.0.0"}).encode()}))
@@ -454,3 +510,49 @@ def test_set_names_at_the_limit_round_trip_and_one_more_character_is_refused():
         f[doc] = json.dumps(d).encode()
     with pytest.raises(P.ProjectError, match=why):
         P.read(rezip(project_bytes(labels={"trace": with_sets(LONGEST[:1])}), rename))
+
+
+def test_half_a_character_in_a_project_file_is_read_and_written():
+    """Half a character (a lone surrogate, "\\ud83d" in JSON) in a label document and in the manifest: the writer keeps it
+    as its escape, as the page does, and the version of the document holds when the file is read again."""
+    d = copy.deepcopy(LABELS)
+    d["provenance"][0]["notes"] = "half \ud83d of an emoji"
+    d["version"]["content_hash"] = L.stored_hash(d)
+    data = project_bytes(labels={"trace": d}, title="half \ud83d")
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        entries = {n: z.read(n).decode("utf-8") for n in ("project.json", "labels/trace/document.json")}
+    assert all("half \\ud83d" in t for t in entries.values())
+    p = P.read(data)
+    assert p.manifest["title"] == "half \ud83d" and L.verify_version(p.labels["trace"])
+    assert p.labels["trace"].to_dict()["provenance"][0]["notes"] == "half \ud83d of an emoji"
+    other = rezip(data, _with_doc(lambda x: None))                # the document written by another writer: all escapes
+    assert L.verify_version(P.read(other).labels["trace"])
+
+
+def test_info_prints_half_a_character_as_its_escape(tmp_path, capsys):
+    """``info`` printed a name with half a character (a lone surrogate) as it was, and stopped with a UnicodeEncodeError."""
+    f = tmp_path / "half.allineate.zip"
+    f.write_bytes(project_bytes(created_by="half \ud83d"))
+    assert P.main(["info", str(f)]) == 0
+    assert " by half \\ud83d (self-asserted)" in capsys.readouterr().out
+
+
+def test_half_a_character_in_run_parameters_gives_the_volume_id_of_the_page():
+    """The page writes half a character (a lone surrogate) in run parameters as its escape; encode_params stopped there."""
+    params = {"kind": "x", "note": "half \ud83d"}
+    assert P.encode_params(params) == "eyJraW5kIjoieCIsIm5vdGUiOiJoYWxmIFx1ZDgzZCJ9"   # core's encodeParams of the same
+    assert P.decode_params(P.encode_params(params)) == params
+
+
+def test_half_a_character_in_python_code_is_written_as_the_page_writes_it():
+    """Python code of a run with half a character (a lone surrogate) stopped the writer. It is now written with U+FFFD in
+    its place, as the page's TextEncoder writes it."""
+    params = {**orig_params(PY), "code": "print('half \ud83d')\n"}
+    ng = copy.deepcopy(NG)
+    ng["layers"].append({"type": "segmentation", "name": "py: half",
+                         "source": "precomputed://http://127.0.0.1:8000/virtual/seg/" + P.encode_params(params)})
+    p = P.read(project_bytes(neuroglancer=ng))
+    ref = next(r for r in p.model_runs if r["layer"] == "py: half")["code"]
+    with zipfile.ZipFile(io.BytesIO(project_bytes(neuroglancer=ng))) as z:
+        assert z.read(ref["entry"]) == b"print('half \xef\xbf\xbd')\n"
+    assert p.code[ref["entry"]] == "print('half \ufffd')\n"

@@ -1,0 +1,137 @@
+{
+ "classes": {
+  "1": "background",
+  "10": "layer_4",
+  "11": "layer_5",
+  "12": "layer_6",
+  "2": "nucleus_soma",
+  "254": "unknown",
+  "255": "ignore",
+  "3": "vessel_segment",
+  "4": "tissue",
+  "5": "cortex",
+  "6": "white_matter",
+  "7": "layer_1",
+  "8": "layer_2",
+  "9": "layer_3"
+ },
+ "doc_id": "zarr-2-store",
+ "history": [],
+ "label_sets": {
+  "cells": {
+   "arrays": {
+    "labels": {
+     "chunk_sha256": {
+      "0.0.0": "3b37cafc335595b74095ce9c9aaccc5c11ecf1d693bdfd31d2eec0815cfc86de",
+      "0.1.0": "98878068e40b7c3bdffec752fd9802af9d65e2a39920577f19f53dbc08a1082b"
+     },
+     "chunks": [
+      4,
+      16,
+      16
+     ],
+     "dtype": "uint32",
+     "path": "arrays/cells/labels",
+     "shape": [
+      6,
+      20,
+      20
+     ]
+    }
+   },
+   "instances": {
+    "1": {
+     "class": "nucleus_soma",
+     "prov": 1
+    }
+   },
+   "kind": "instance",
+   "task": "cells"
+  },
+  "regions": {
+   "arrays": {
+    "labels": {
+     "chunk_sha256": {
+      "0.0.0": "5e4c1d3f23afe39b6df2408b5c4ca82d78483ca1e0b667ec8ee817318f8e93c8",
+      "0.0.1": "c126db9821e6478a1026b034e02cd89f7b255c6bf5881aea5a4e3f778ce5f6b9",
+      "1.0.0": "ec4a3f490513ec1c94b1e9c6a18b630a18aecc0bc116ce28d9cd81ecae40550d",
+      "1.0.1": "c31add1de13cfa2757d4b1632bef64145681fe8ffff28127d951049d03cc5bfc"
+     },
+     "chunks": [
+      4,
+      16,
+      16
+     ],
+     "dtype": "uint8",
+     "path": "arrays/regions/labels",
+     "shape": [
+      6,
+      20,
+      20
+     ]
+    },
+    "prov": {
+     "chunk_sha256": {
+      "0.0.0": "c217c4b07cbb02b4a254e302413ac6d3ace78d59410ef1743ac1afac87d4744a",
+      "0.0.1": "9ce203a2388f1484f8da2a0d3aa1337dae64fbf9b1c4ef19e429878a7b29a7a0",
+      "1.0.0": "202cca194febbfc6f347645f38450a552a6138bc04c94942a2ac428dc3ee14e3",
+      "1.0.1": "79df36706ffdc8a711e1eef030d417f6f54a5763730ef0ce46995e31755b78b4"
+     },
+     "chunks": [
+      4,
+      16,
+      16
+     ],
+     "dtype": "uint16",
+     "path": "arrays/regions/prov",
+     "shape": [
+      6,
+      20,
+      20
+     ]
+    }
+   },
+   "kind": "semantic",
+   "task": "regions"
+  }
+ },
+ "provenance": [
+  {
+   "annotator": "annotator-a",
+   "date": "2026-12-15",
+   "id": 1,
+   "source": "human"
+  }
+ ],
+ "schema": "hwseg.labels",
+ "schema_version": "1.4.0",
+ "version": {
+  "author": "annotator-a",
+  "content_hash": "1e63c1154c00506e7d85493d0ab860fe21bb09f19e30533ceeb717997b65953e",
+  "date": "2026-12-15T12:00:00Z",
+  "message": "first labels",
+  "number": 1,
+  "parent": null
+ },
+ "volume": {
+  "asset": "sub-X_SPIM.ome.zarr",
+  "axes": "zyx",
+  "dandiset": "000108",
+  "level": 3,
+  "origin_um": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "shape": [
+   6,
+   20,
+   20
+  ],
+  "voxel_size_um": [
+   4.0,
+   2.0,
+   2.0
+  ]
+ }
+}

@@ -133,6 +133,11 @@ function sanitizeLabel(lab, isClass = () => true) {
 }
 var fallbackLabel = (task, cls, name) => task ? listLabel(task, cls, name) : { source: "text", text: name || String(cls), class: cls };
 var shapeColor = (c) => typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c) ? c.toLowerCase() : null;
+function shapeName(n) {
+  if (typeof n !== "string") return null;
+  const t = n.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim();
+  return t.slice(0, LABEL_MAX).trim() || null;
+}
 function shapeId(rand = Math.random) {
   let s = "s";
   for (let i = 0; i < 10; i++) s += Math.floor(rand() * 36).toString(36);
@@ -179,6 +184,14 @@ function simplifyOpen(points, tol) {
   }
   return p.filter((_, k) => keep[k]);
 }
+var SHUT = { points: 12, px: 16, longer: 4 };
+function endsAtStart(line, reach = 1) {
+  const far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  if (line.length <= SHUT.points) return false;
+  const gap = far(line[0], line.at(-1));
+  const length = line.slice(1).reduce((n, q, i) => n + far(line[i], q), 0);
+  return gap <= SHUT.px * reach && length > SHUT.px && length > SHUT.longer * gap;
+}
 function draftKey(key, kind, vertices) {
   if (key === "Escape") return "cancel";
   if (key === "Enter") return vertices >= minVertices(kind) ? "finish" : "short";
@@ -198,7 +211,8 @@ function shapeMeta(s) {
     author: s.author,
     created: s.created,
     ...s.params ? { params: s.params } : {},
-    ...s.color ? { color: s.color } : {}
+    ...s.color ? { color: s.color } : {},
+    ...s.name ? { name: s.name } : {}
   };
 }
 function shapeFromMeta(m, name, isClass = () => true) {
@@ -221,7 +235,8 @@ function shapeFromMeta(m, name, isClass = () => true) {
     author: typeof m.author === "string" ? m.author.slice(0, LABEL_MAX) : "",
     created: typeof m.created === "string" ? m.created.slice(0, 64) : "",
     ...m.params && typeof m.params === "object" && !Array.isArray(m.params) ? { params: { ...m.params } } : {},
-    ...shapeColor(m.color) ? { color: shapeColor(m.color) } : {}
+    ...shapeColor(m.color) ? { color: shapeColor(m.color) } : {},
+    ...shapeName(m.name) ? { name: shapeName(m.name) } : {}
   };
 }
 function axisIndices(names) {
@@ -484,6 +499,9 @@ function applyShapeOp(s, o) {
     case "open":
       if (!s.closed) return { error: "the shape is already open" };
       return { kind: "line", closed: false, fill: false, vertices: vs };
+    case "fill":
+      if (!s.closed) return { error: "an open line has no area: close it first" };
+      return { ...same, fill: o.fill, vertices: vs };
   }
 }
 var TraceStore = class {
@@ -526,6 +544,13 @@ var TraceStore = class {
     this.commit(list);
     return true;
   }
+  /** Change several edits in place, as one undo step. `f` returns an edit that stays as it is unchanged. False if none changed. */
+  replaceEach(f) {
+    const list = this.edits.map(f);
+    if (list.every((e, i) => e === this.edits[i])) return false;
+    this.commit(list);
+    return true;
+  }
   /** Remove edit `id`: one undo step. False if there is no such edit. */
   remove(id) {
     if (!this.edits.some((e) => e.id === id)) return false;
@@ -549,6 +574,10 @@ var TraceStore = class {
   clear(task) {
     const keep = task === void 0 ? [] : this.edits.filter((e) => e.task !== task);
     if (keep.length !== this.edits.length) this.commit(keep);
+  }
+  /** how many steps undo can take back */
+  get depth() {
+    return this.at;
   }
   get canUndo() {
     return this.at > 0;
@@ -578,6 +607,7 @@ var TraceStore = class {
     return countLabels(this.edits, task);
   }
 };
+var isRing = (r) => Array.isArray(r) && r.every((p) => Array.isArray(p) && p.length === 2 && p.every((v) => typeof v === "number"));
 function rescaleLabels(text, from, to, pixelAxes = []) {
   const doc = JSON.parse(text);
   const lab = doc.schema === "hwseg.project" ? doc.labels : doc;
@@ -592,11 +622,12 @@ function rescaleLabels(text, from, to, pixelAxes = []) {
     const g = an.geometry;
     if (!g || typeof g !== "object") continue;
     const plane = g.plane;
-    if (plane && plane.axis !== void 0 && typeof plane.position_um === "number") {
+    if (plane && (plane.axis === "z" || plane.axis === "y" || plane.axis === "x") && typeof plane.position_um === "number") {
       const [pa, pb] = inPlaneAxes(plane.axis);
       plane.position_um *= k[AXIS_INDEX[plane.axis]];
-      if (Array.isArray(g.vertices_um))
-        g.vertices_um = g.vertices_um.map(([a, b]) => [a * k[AXIS_INDEX[pa]], b * k[AXIS_INDEX[pb]]]);
+      const ring = (r) => r.map(([a, b]) => [a * k[AXIS_INDEX[pa]], b * k[AXIS_INDEX[pb]]]);
+      if (isRing(g.vertices_um)) g.vertices_um = ring(g.vertices_um);
+      if (Array.isArray(g.rings_um) && g.rings_um.every(isRing)) g.rings_um = g.rings_um.map(ring);
     }
     if (Array.isArray(g.points_um)) g.points_um = g.points_um.map(zyx);
     for (const q of ["position_um", "min_um", "max_um", "radii_um"]) if (q in g) g[q] = zyx(g[q]);
@@ -611,6 +642,7 @@ export {
   CURIE_RE,
   IRI_RE,
   SHAPE_KINDS,
+  SHUT,
   TraceStore,
   applyShapeOp,
   axisIndices,
@@ -620,6 +652,7 @@ export {
   displayToGlobal,
   displayToViewport,
   draftKey,
+  endsAtStart,
   factorAt,
   fallbackLabel,
   fractionalTransform,
@@ -650,6 +683,7 @@ export {
   shapeGlobal,
   shapeId,
   shapeMeta,
+  shapeName,
   simplifyClosed,
   simplifyOpen,
   strokeEdit,
