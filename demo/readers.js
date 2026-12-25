@@ -666,6 +666,8 @@ var openJpeg = opener("JPEG", jpegHead, 1 << 20, jpegPlane);
 var VIEW_COST = { screen: [1600, 1e3], ask: { parts: 2e3, bytes: 25e8 }, refuse: { parts: 2e4, bytes: 6e9 } };
 var ZYX = ["z", "y", "x"];
 var AXES = [0, 1, 2];
+var PLANES = [[0, 1], [0, 2], [1, 2]];
+var SCREEN = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
 var WIDTH = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint64: 8 };
 function placed({ levels: all, axes, channels, dtype }, m) {
   const back = inverse(m);
@@ -706,36 +708,48 @@ function placed({ levels: all, axes, channels, dtype }, m) {
     high: middle.map((v, k) => v + half[k])
   };
 }
-var cutOff = (shape, k, at, side) => shape.flatMap((p, i) => {
-  const q = shape[(i + 1) % shape.length];
-  const [a, b] = [side * (p[k] - at), side * (q[k] - at)];
-  const cross = a >= 0 !== b >= 0 ? [p.map((v, j) => j === k ? at : v + (q[j] - v) * a / (a - b))] : [];
-  return a >= 0 ? [p, ...cross] : cross;
-});
+function cutOff(shape, k, at, side) {
+  if (shape.every((p) => side * (p[k] - at) >= 0)) return shape;
+  const out = [];
+  shape.forEach((p, i) => {
+    const q = shape[(i + 1) % shape.length];
+    const [a, b] = [side * (p[k] - at), side * (q[k] - at)];
+    if (a >= 0) out.push(p);
+    if (a >= 0 !== b >= 0) out.push(p.map((v, j) => j === k ? at : v + (q[j] - v) * a / (a - b)));
+  });
+  return out;
+}
 function requests({ back, middle, reach }, L, pixel, at) {
   const from = applied(back, at);
-  const far = reach + Math.hypot(...AXES.map((k) => at[k] - middle[k]));
-  const [across, down] = VIEW_COST.screen.map((n) => Math.min(n * pixel / 2, 2 * far));
-  let shape = [
-    [-1, -1],
-    [1, -1],
-    [1, 1],
-    [-1, 1]
-  ].map(([u, v]) => AXES.map((k) => (from[k] + u * across * back[k][2] + v * down * back[k][1]) / L.factor[k]));
+  const far = reach + Math.hypot(at[0] - middle[0], at[1] - middle[1], at[2] - middle[2]);
+  const [across, down] = [Math.min(VIEW_COST.screen[0] * pixel / 2, 2 * far), Math.min(VIEW_COST.screen[1] * pixel / 2, 2 * far)];
+  const corner = (u, v, k) => (from[k] + u * across * back[k][2] + v * down * back[k][1]) / L.factor[k];
+  let shape = SCREEN.map(([u, v]) => [corner(u, v, 0), corner(u, v, 1), corner(u, v, 2)]);
   for (const k of AXES) shape = cutOff(cutOff(shape, k, 0, 1), k, L.shape[k], -1);
   if (!shape.length) return 0;
-  const wide = AXES.map((k) => (Math.max(...shape.map((p) => p[k])) - Math.min(...shape.map((p) => p[k]))) / L.chunk[k]);
-  const borders = wide.map((w) => Math.max(0, Math.ceil(w - 1e-6) - 1));
-  const crossed = AXES.map((k) => {
-    const [i, j] = AXES.filter((q) => q !== k);
-    if (!borders[i] || !borders[j]) return 0;
-    const twice = shape.reduce((s, p, n) => {
+  let parts = 1;
+  const [wide, borders] = [
+    [0, 0, 0],
+    [0, 0, 0]
+  ];
+  for (const k of AXES) {
+    let [low, high] = [Infinity, -Infinity];
+    for (const p of shape) [low, high] = [Math.min(low, p[k]), Math.max(high, p[k])];
+    wide[k] = (high - low) / L.chunk[k];
+    borders[k] = Math.max(0, Math.ceil(wide[k] - 1e-6) - 1);
+    parts += borders[k];
+  }
+  for (const [i, j] of PLANES) {
+    if (!borders[i] || !borders[j]) continue;
+    let twice = 0;
+    const o = shape[0];
+    shape.forEach((p, n) => {
       const q = shape[(n + 1) % shape.length];
-      return s + (p[i] - shape[0][i]) * (q[j] - shape[0][j]) - (q[i] - shape[0][i]) * (p[j] - shape[0][j]);
-    }, 0);
-    return Math.abs(twice) / 2 / L.chunk[i] / L.chunk[j] * borders[i] * borders[j] / wide[i] / wide[j];
-  });
-  return Math.round([...borders, ...crossed].reduce((a, b) => a + b, 1)) * L.times;
+      twice += (p[i] - o[i]) * (q[j] - o[j]) - (q[i] - o[i]) * (p[j] - o[j]);
+    });
+    parts += Math.abs(twice) / 2 / L.chunk[i] / L.chunk[j] * borders[i] * borders[j] / wide[i] / wide[j];
+  }
+  return Math.round(parts) * L.times;
 }
 function placedCost(q, m) {
   const p = placed(q, m);
@@ -751,7 +765,7 @@ function viewCost(levels, axes, channels, dtype, plane = ["x", "y"]) {
     rows.map((a) => [...ZYX.map((b) => a === b ? um(a) : 0), 0])
   );
 }
-var LOOKS = 1e5;
+var LOOKS = 2e5;
 function costTogether(all) {
   const images = all.map((q) => placed(q.image, q.matrix));
   const sum = (l) => l.reduce((a, b) => a + b, 0);
@@ -762,13 +776,23 @@ function costTogether(all) {
   }).sort((a, b) => b.parts - a.parts);
   const most = zooms[0] ?? { parts: 0, each: [] };
   if (!(most.parts > VIEW_COST.ask.parts) || !Number.isFinite(most.parts)) return most;
-  const spots = crowds(images);
-  if (zooms.length * spots.length * images.length > LOOKS) return most;
+  const there = images;
+  const spots = crowds(there);
   let worst = { parts: 0, each: [] };
+  let looks = LOOKS;
   for (const z of zooms) {
     if (z.parts <= worst.parts) break;
-    for (const spot of spots) {
-      const each = images.map((p) => at(p, z.pixel, spot));
+    const half = [0, VIEW_COST.screen[1] * z.pixel / 2, VIEW_COST.screen[0] * z.pixel / 2];
+    const seen = (p, spot) => AXES.every((k) => p.low[k] <= spot[k] + half[k] && spot[k] - half[k] <= p.high[k]);
+    const views = spots.map((spot) => ({ spot, atMost: there.reduce((n, p, i) => seen(p, spot) ? n + z.each[i] : n, 0) })).filter((v) => v.atMost > worst.parts).sort((a, b) => b.atMost - a.atMost);
+    const levels = there.map((p) => p.levels.filter((L) => L.until >= z.pixel).length);
+    for (const { spot, atMost } of views) {
+      if (atMost <= worst.parts) break;
+      const each = there.map((p, i) => {
+        if (!seen(p, spot)) return 0;
+        looks -= levels[i];
+        return looks > 0 ? at(p, z.pixel, spot) : z.each[i];
+      });
       if (sum(each) > worst.parts) worst = { parts: sum(each), each };
     }
   }
