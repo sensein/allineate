@@ -1,5 +1,6 @@
 // Shared links naming an experimental or a retired model (issue #6): the model controls must keep the link's model and say so,
-// never switch silently; an older link opens in Explore (#176). Checks the controls only (no model is run), so it is quick. Env: SITE=<assembled tree>, SHOT_DIR, PORT
+// never switch silently; an older link opens in Explore (#176). A link that cannot be read, or not in full, opens the
+// page with a message, and a long one opens in a short time (#356). Checks the controls only (no model is run), so it is quick. Env: SITE=<assembled tree>, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
@@ -83,6 +84,47 @@ check(`link naming ${hierId}: its model is selected and the toggle is on`, r.mod
   let msg = null; const t0 = Date.now();
   while (!msg && Date.now() - t0 < 25000) { await page.waitForTimeout(1000); msg = await page.evaluate((t) => { const h = window.__shell.hook(); return h && (h.events || []).filter((e) => e.t >= t && /zoom in first|error/.test(e.msg)).map((e) => e.msg).pop(); }, since); }
   check('a run on the whole slab either proceeds or is refused naming the selected model, never another model', !msg || /Tissue \/ depth bands/.test(msg), String(msg).slice(0, 200));
+  await page.close();
+}
+// a link that is not what a link should be (#356): the page opens, says what could not be read, and works; the rest of the link is used
+{
+  const A = 'the state of its viewer is nested too deeply (more than 100 levels)', ui = { sub: 'MITU01', stain: 'YO', sample: '90' }, deep = '['.repeat(20000) + ']'.repeat(20000);
+  const image = { type: 'image', name: 'mine', source: `precomputed://http://127.0.0.1:${PORT}/virtual/slab/${JSON.parse(fs.readFileSync(path.join(ROOT, 'assets.json'), 'utf8')).find((a) => a.stain === 'YO' && a.sub === 'MITU01' && a.sample === '90').zarr}` };
+  const bad = {
+    'text that was cut off': ['{"v":1,"ui":', 'The link could not be read: it is not complete, or not a link of this page.'],
+    'no view at all': ['[7]', 'The link could not be read: it does not hold a view.'],
+    'a list of layers that is a number': [JSON.stringify({ v: 1, ui, ng: { layers: 7 } }), 'The link could not be read in full: its list of layers cannot be read.'],
+    'an empty entry among the layers': [JSON.stringify({ v: 1, ui, ng: { layers: [null, image] } }), 'The link could not be read in full: 1 entry of its list of layers is not a layer.'],
+    'choices that are a number': [JSON.stringify({ v: 1, ui: 7, ng: { layers: [image] } }), 'The link could not be read in full: the choices of its view cannot be read.'],
+    'a very deeply nested view': [`{"v":1,"ui":${JSON.stringify(ui)},"ng":{"layers":[${JSON.stringify(image)}],"title":${deep}}}`, `The link could not be read in full: ${A}.`],
+  };
+  const layersNow = (page) => page.evaluate(() => { try { return JSON.parse(decodeURIComponent(new URL(document.getElementById('ng').src).hash.slice(2))).layers.map((l) => l.name); } catch { return []; } });
+  const noteNow = (page) => page.evaluate(() => { const e = document.getElementById('missnote'); return e.checkVisibility() ? e.textContent : ''; });
+  for (const [what, [text, says]] of Object.entries(bad)) {
+    const page = await browser.newPage(), errs = []; page.on('pageerror', (e) => errs.push(e.message));
+    await page.goto(`http://127.0.0.1:${PORT}/index.html#s=${encodeURIComponent(text)}`);
+    await page.waitForFunction(() => !!window.__modes && !!document.getElementById('ng').src, null, { timeout: 60000 }).catch(() => {});
+    const [note, names] = [await noteNow(page), await layersNow(page)];
+    check(`a link with ${what}: a slab opens, and the page says what could not be read`, note.startsWith(says) && names.some((n) => /mine|slab/.test(n)) && !errs.length, JSON.stringify({ note, names, errs }));
+    if (/entry among/.test(what)) {                                               // and it works: another slab opens, without that note
+      const at = await page.evaluate(() => (window.__shell ? window.__shell.openSample({ stain: 'YO', sub: 'MITU01', sample: '98' }).then((c) => c && c.at.sample, (e) => e.message) : 'the page did not start'));
+      check('the page works after such a link: another slab opens, and the note is gone', at === '98' && !(await noteNow(page)).includes('link') && !errs.length, JSON.stringify({ at, note: await noteNow(page), errs }));
+    }
+    await page.close();
+  }
+  {   // a setting of the view with a wrong value: Neuroglancer names it, in the viewer
+    const page = await browser.newPage(), errs = []; page.on('pageerror', (e) => errs.push(e.message));
+    await page.goto(`http://127.0.0.1:${PORT}/index.html#s=${encodeURIComponent(JSON.stringify({ v: 1, ui, ng: { layers: [image], position: 'x' } }))}`);
+    const said = await page.waitForFunction(() => { const d = document.getElementById('ng')?.contentDocument, e = d && d.getElementById('neuroglancer-status-container'); return e && /Error/.test(e.innerText) ? e.innerText.trim() : null; }, null, { timeout: 60000 }).then((h) => h.jsonValue(), () => '');
+    check('a link with a position that is text: the viewer opens and says so', /"position"/.test(said) && !errs.length, JSON.stringify({ said, errs }));
+    await page.close();
+  }
+  // a long one, with many addresses in it (700 KB): the time to read it grows with its length, not with the square of it
+  const page = await browser.newPage(), long = { v: 1, ui, ng: { layers: [image], title: 'zarr://http://'.repeat(50000) } };
+  const t0 = Date.now(); await page.goto(`http://127.0.0.1:${PORT}/index.html#s=${encodeURIComponent(JSON.stringify(long))}`);
+  await page.waitForFunction(() => !!(window.__shell && window.__shell.hook() && window.__shell.hook().ready), null, { timeout: 120000 }).catch(() => {});   // the viewer's page reads it too
+  const took = Date.now() - t0, names = await layersNow(page);
+  check('a link of 700 KB with many addresses in it opens in a short time', names.includes('mine') && took < 15000, `${took} ms; layers ${names.join(', ')}`);
   await page.close();
 }
 check('no Content Security Policy violations', csp.ok(), csp.summary());

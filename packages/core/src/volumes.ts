@@ -96,7 +96,22 @@ const VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/v
  * host and token they name (a link made in another tab, on another host, or before tokens existed).
  */
 export function withPageToken(text: string, site: string, token: string): string {
-  return text.replace(VIRTUAL_SOURCE, (_m, scheme: string, kind: string) => `${scheme}${new URL(`virtual/${token}/${kind}/`, site).href}`);
+  return text.replace(
+    sourceStarts(text),
+    (_m, scheme: string, kind: string) => `${scheme}${new URL(`virtual/${token}/${kind}/`, site).href}`,
+  );
+}
+/**
+ * VIRTUAL_SOURCE where a string of `text` begins, and nowhere inside one. Tried at every "precomputed://" of a long text, each time to
+ * its end, it took half a minute for a link of 300 KB (issue #356); and an address inside another site's address is that site's. A
+ * string begins after a quote with no backslash before it: a double one in JSON, a single one in the URL-safe form.
+ */
+const sourceStarts = (text: string): RegExp => new RegExp(`(?<=^|(?<!\\\\)${/["']/.exec(text)?.[0] ?? '"'})${VIRTUAL_SOURCE.source}`, 'g');
+
+const OUR_VOLUMES = /(?<=^|(?<!\\)")((?:precomputed|zarr):\/\/)https?:\/\/[^"]*?\/virtual\//g;
+/** The state of a link that may come from another host, with the virtual volumes in it at `site` (their token and id as they are). */
+export function onThisSite<T>(state: T, site: string): T {
+  return JSON.parse(JSON.stringify(state).replace(OUR_VOLUMES, (_m, scheme: string) => scheme + new URL('virtual/', site).href)) as T;
 }
 
 /** `withPageToken` for a Neuroglancer URL hash (`#!` + the state as JSON, raw or percent-encoded); other hashes unchanged. */

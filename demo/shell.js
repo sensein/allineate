@@ -11,7 +11,7 @@ import { viewScale, visibleLabels, visibleText, contentFromRun, runMatchesView }
 import { installChannels } from './channels-ui.js';
 import { installColor } from './color-ui.js';
 import { EvenFields, evenState } from './illumination.js';
-import { cutAxis, Joins, layByHand, parseSlabId, volumeIdOf, withSlabValues, withWholeSlabs } from './core.js';
+import { cutAxis, Joins, layByHand, onThisSite, parseSlabId, problemsText, readableView, readLinkedView, volumeIdOf, withSlabValues, withWholeSlabs } from './core.js';
 import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText } from './channels.js';
 import { specOf, shorten, withoutSources, imageLevels, withVoxel, fileNgState, fileVolumeAddress, ownImage, zarrSourceUrl, filesIn, zarrsIn } from './image.js';
 import { installProject } from './project-ui.js';
@@ -175,7 +175,7 @@ function leave(next, go, stay = () => null) {
 }
 // Opens are numbered. Each one takes the slab before off the screen at once, and only the latest may put one there or report a
 // failure: whatever an older one still finds is dropped.
-let nameNote = '';                                                               // a link or file whose names do not fit its image (named)
+let nameNote = '';                                                               // a link or file whose names do not fit its image (named), or that could not be read in full (sayUnread)
 let opens = 0, leaveView = () => {}, viewLeft = null;                          // viewLeft: settles when the slab on screen is taken off
 /** `none`: said in place of the name of a slab, when none is chosen: a link to other data */
 function clearView(waiting, none = '') {
@@ -362,12 +362,12 @@ async function openList({ dataset, all }) {
   if (!await window.__modes.openFirst() && !current) noImage(dataset, true);
 }
 /** an image as a link or project file names it (packages/app/src/image-spec.ts) */
-async function openSpec(spec, ng, what, arrangement = null) {
+async function openSpec(spec, ng, what, arrangement = null, note = '') {      // note: what the page says about the link or file (nameNote)
   const n = clearView('Opening the image…', 'Opening the image…');
   try { const p = await dataPanel(), im = await p.fromSpec(spec, what); if (!im) throw new Error('its folder was not chosen. Load the project again to choose it'); if (ng && im.info.id !== spec.id) ng = JSON.parse(JSON.stringify(ng).replaceAll(spec.id, im.info.id));   // a view from before the ids were lasting
-    return n === opens ? await showImage(im, ng ? rebase(ng) : null, what, arrangement) : null; } catch (e) {
+    return n === opens ? await showImage({ ...im, say: [note, im.say].filter(Boolean).join(' ') }, ng ? rebase(ng) : null, what, arrangement) : null; } catch (e) {
     if (n !== opens) return null; banner.log(`the image could not be opened: ${e.message}`, 'error');
-    $('openwait').hidden = true; $('openfail').textContent = `The image cannot be shown: ${e.message}.`; $('openfail').hidden = false; return null;
+    $('openwait').hidden = true; $('openfail').textContent = `The image cannot be shown: ${e.message}. ${note}`.trim(); $('openfail').hidden = false; return null;
   }
 }
 // ---- images of a stack side by side (issue #280): packages/app/src/compare. The views live in the Neuroglancer page, their controls in this bar
@@ -795,7 +795,7 @@ $('nglink').onchange = () => {
   const ids = [...new Set([...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1]))], hit = ids.map((id) => assets.find((a) => a.zarr === id)).filter(Boolean);
   if (!hit.length) { banner.log('no known DANDI 000108 zarr sources in that link', 'error'); return; }
   const a = hit[0], at = { sub: a.sub, stain: a.stain, sample: a.sample, session: a.session, ...(ids.length > 1 ? { mode: 'slab' } : { mode: 'strip', strip: a.zarr }) };
-  leave(at, () => { setPickers(at); fillModels(); banner.log(`link: ${ids.length} zarr source(s) -> ${a.stain} sample ${a.sample}`); open(); }, () => { $('nglink').value = ''; });
+  leave(at, () => { setPickers(at); nameNote = ''; fillModels(); banner.log(`link: ${ids.length} zarr source(s) -> ${a.stain} sample ${a.sample}`); open(); }, () => { $('nglink').value = ''; });
 };
 
 const PY_EXAMPLE = `import numpy as np
@@ -1103,11 +1103,10 @@ function offerEditorCode(code, source) {
 
 // deep link: #s=<shared view>, ?stain=YO&sample=98  (or #id=<zarr id>); a project file (demo/project-ui.js) is restored the same way
 const q = new URLSearchParams(location.search), H = new URLSearchParams(location.hash.slice(1));
-let shared = null; try { if (H.get('s')) shared = JSON.parse(H.get('s')); } catch (e) { banner.log('could not read the shared view in the link', 'error'); }
-const rebase = (ng) => {                                                         // the link may come from another host: point our virtual volumes at this site
-  const base = new URL('virtual/', location.href).href;
-  return JSON.parse(JSON.stringify(ng).replace(/((?:precomputed|zarr):\/\/)https?:\/\/[^"]*?\/virtual\//g, '$1' + base));
-};
+const linked = H.get('s') ? readLinkedView(H.get('s')) : { view: null, problems: [] }, shared = linked.view;   // what of it can be read (issue #356)
+const rebase = (ng) => onThisSite(ng, new URL('.', location.href).href);         // the link may come from another host: point our virtual volumes at this site
+/** says what of a link or file could not be read: in the log, and next to the view that opens in its place */
+const sayUnread = (read, what) => { const t = problemsText(read, what); if (t) { banner.log(t, 'error'); nameNote = [t, nameNote].filter(Boolean).join(' '); } };
 /** set the sidebar from a link's (or project's) `ui`; returns the notice about its model, if any */
 function applyUi(ui, pick = {}) {
   const start = assets.find((a) => a.zarr === pick.id) || assets.find((a) => a.stain === (ui.stain || pick.stain || 'YO') && a.sub === (ui.sub || pick.sub || 'MITU01') && a.sample === (ui.sample || pick.sample || '98')) || assets.find((a) => a.stain === 'YO' && a.sub === 'MITU01') || assets[0];
@@ -1138,7 +1137,8 @@ function applyUi(ui, pick = {}) {
  * It does not ask about unsaved work: loading a project file asks before it comes here (project-ui.js).
  */
 async function restore(saved, source = 'This view (a link or a project file)') {
-  viewSource = source; editorOffers.clear(); applyUi(named(saved)); viewSet = readViewSet(saved.ui && saved.ui.views); if (saved.ui && saved.ui.image) return openSpec(saved.ui.image, saved.ng, 'project file', saved.ui.views);
+  const read = readableView(saved); saved = read.view || { ui: {} };
+  viewSource = source; editorOffers.clear(); applyUi(named(saved)); sayUnread(read, 'view'); viewSet = readViewSet(saved.ui && saved.ui.views); if (saved.ui && saved.ui.image) return openSpec(saved.ui.image, saved.ng, 'project file', saved.ui.views, nameNote);
   return open(saved.ng ? rebase(saved.ng) : null, [], [], 'project file');
 }
 /**
@@ -1161,6 +1161,7 @@ channels.restore(ui.ch, q.get('channels'));                                     
 // with ui.even, or ?even=1 next to ?sample= or ?channels=.
 const namesView = shared || H.get('id') || ['stain', 'sub', 'sample', 'channels'].some((k) => q.get(k));
 const linkNotice = applyUi(named(shared || { ui }), { id: H.get('id'), stain: q.get('stain'), sub: q.get('sub'), sample: q.get('sample'), even: shared ? undefined : q.get('even') ? q.get('even') === '1' : !namesView });
+sayUnread(linked, 'link');
 if (shared && shared.ng) viewSource = 'This link';
 // Explore (issue #150): select a slab by (subject, stain, sample[, session]) as the pickers would, then open it whole, with
 // the other stains of its acquisition as channels. One open, not one per picker change.
@@ -1173,7 +1174,7 @@ async function openSample(o) {
   const at = { sub: o.sub, stain: o.stain, sample: o.sample, session: all.includes(o.session) ? o.session : all[0], mode: 'slab' };
   return leave({ ...at, skip }, () => {                                          // null when the person stays
     if (o.opening) o.opening();
-    setPickers(at); fillModels(); legend(); return open(null, (o.channels || []).filter((st) => typeof st === 'string'), skip);
+    setPickers(at); nameNote = ''; fillModels(); legend(); return open(null, (o.channels || []).filter((st) => typeof st === 'string'), skip);
   });
 }
 /** open an image of Explore's list by its assets in the archive (packages/app/src/entries.ts); `facts`: what is known about each; `same`: it is of the sample on screen, and keeps the place if both have the same voxels */
@@ -1199,7 +1200,7 @@ installProject({ $, shapesDone, askName, sources: imageSources, hook, uiState, r
 // in the sidebar, with the error in the status line.
 { try { window.__modes = await (await import('./modes.js')).installModes({ shell: window.__shell, ui, search: location.search, css: new URL('modes.css', location.href).href }); } catch (e) { banner.log('UI modes unavailable: ' + (e.message || e), 'error'); } }
 if (window.__modes && window.__modes.structures.pending && !shared) await window.__modes.structures.start();   // a review set (#288): it opens its own images
-else if (ui.image) await openSpec(ui.image, shared.ng, 'link', ui.views); else if (q.get('data')) {
+else if (ui.image) await openSpec(ui.image, shared.ng, 'link', ui.views, nameNote); else if (q.get('data')) {
   // ?data=<dandiset>[/<version>][/<path>], a link or an asset (docs/user/SHARING.md): a dandiset is listed, one image opens. A plus in a name is a plus. Nothing else is loaded for it, also when the person closes the dialog without an image
   let text = q.get('data'); try { text = decodeURIComponent(/[?&]data=([^&]*)/.exec(location.search)[1]); } catch (e) { /* as the browser reads it */ }
   clearView('', 'Open data'); const p = await dataPanel(); p.dialog.addEventListener('close', () => { const n = opens; setTimeout(() => { if (n === opens && !current) noImage((/(?:^|dandiset\/)(\d{6})(?!\d)/.exec(text) || [])[1] || null); }, 1000); }, { once: true }); p.open(text.slice(0, 1200));
