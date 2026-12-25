@@ -239,6 +239,9 @@ bring one to the page.
 The page reads `id`, `name`, `entries`, `license`, `citation`, `cite_also` and `front` today. The other fields replace what the code
 still says itself about DANDI:000108, one after the other (issue #375).
 
+The code of the app names no dataset, subject or stain. `packages/app/test/dataset-names.test.ts` fails when it does. The places that
+are left are listed there, and that list may only get shorter.
+
 ## Working on ORCD
 
 - **Where.** Installs, builds, test suites, Playwright, gates and training run in Slurm jobs, not on a login node.
