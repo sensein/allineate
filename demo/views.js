@@ -9,7 +9,7 @@ var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
 var VOLUME_KINDS = ["slab", "seg", "vol"];
 var KINDS = VOLUME_KINDS.join("|");
 var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
 var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
 var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
@@ -2066,20 +2066,22 @@ function openMenu(at, title, rows, foot = "") {
       "aria-label": tick.label,
       onchange: (e) => tick.set(e.target.checked)
     });
-    return h("div", { className: "r" }, box, b);
+    const line = h("div", { className: "r" }, box, b);
+    return r.head ? [h("h3", {}, r.head), line] : [line];
   };
   const pop = h(
     "div",
     { className: "vs-pop", role: "group", "aria-label": title },
     h("h3", {}, title),
-    ...rows.map(row),
+    ...rows.flatMap(row),
     foot && h("p", {}, foot)
   );
   doc.body.append(pop);
   const a = at.getBoundingClientRect();
   const view = doc.defaultView;
   pop.style.left = `${Math.max(6, Math.min(a.left, view.innerWidth - pop.offsetWidth - 8))}px`;
-  pop.style.top = `${Math.max(6, Math.min(a.bottom + 4, view.innerHeight - pop.offsetHeight - 8))}px`;
+  const low = a.bottom + 4 + pop.offsetHeight > view.innerHeight - 8;
+  pop.style.top = `${Math.max(6, low ? a.top - pop.offsetHeight - 6 : a.bottom + 4)}px`;
   at.setAttribute("aria-expanded", "true");
   const outside = (e) => {
     if (!pop.contains(e.target) && !at.contains(e.target)) close?.(false);
@@ -2797,7 +2799,7 @@ function installSetViews(o) {
     chrome(free) {
       quick = free;
       if (!set) return;
-      if (was) was.bar = viewer.uiControlVisibilityState?.showLayerPanel?.value;
+      if (was) was = { ...was, bar: viewer.uiControlVisibilityState?.showLayerPanel?.value, scale: free, lines: free };
       chrome(true);
       if (!free) setLinked(true);
     },
@@ -3284,8 +3286,9 @@ function installAlign3d(o) {
       if (e.type !== "keydown") return false;
       if ((e.ctrlKey || e.metaKey) && k === "z" && !e.shiftKey) api.undo();
       else if (e.ctrlKey || e.metaKey || e.altKey) return false;
-      else if ((k === "delete" || k === "backspace") && w.picked !== null) api.remove();
-      else return /^[a-z0-9]$/.test(k);
+      else if (k === "delete" || k === "backspace") {
+        if (w.picked !== null) api.remove();
+      } else return /^[a-z0-9]$/.test(k);
       return true;
     }
   };

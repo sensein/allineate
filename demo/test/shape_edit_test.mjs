@@ -1,6 +1,6 @@
 // Shape editing (issue #147), end to end through the shell's "Trace regions" controls in the 4-panel layout. A polygon on the
 // x-y panel: select it with the "edit" tool, drag one vertex, press on an edge to insert a vertex, double-click to delete it,
-// Delete removes a chosen vertex (only Shift+Delete or the button deletes a whole shape), drag inside to move the whole shape; a freehand region simplified with the Simplify button; a
+// Delete removes a chosen vertex, or the shape when none is chosen, drag inside to move the whole shape; a freehand region simplified with the Simplify button; a
 // polygon turned into an open line and back (Open / close); a shape deleted; a polygon on the x-z panel edited and still bound to
 // its plane. After each edit the fill follows (the painted layer, as the service worker serves it, holds exactly the shape's
 // voxels) and each edit is one undo step: undo walks back through every step and redo forward again. A reload keeps the edited
@@ -19,9 +19,9 @@ const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] });
 const csp = watchCsp(browser);
 const page = await browser.newPage({ viewport: VIEW });
-const problems = [], checks = [];
+const problems = [], checks = [], BUSY = /^too many virtual volume requests/;
 const watch = (p, tag) => { p.on('pageerror', (e) => problems.push(`${tag}pageerror: ${e.message.slice(0, 200)}`));
-  p.on('response', (r) => { if (r.status() >= 400 && !/favicon|\.map$/.test(r.url())) problems.push(`${tag}http ${r.status()}: ${r.url().slice(0, 120)}`); }); };
+  p.on('response', (r) => { if (r.status() >= 400 && !/favicon|\.map$/.test(r.url())) { const why = r.headers()['x-reason'] || ''; if (!BUSY.test(why)) problems.push(`${tag}http ${r.status()}: ${r.url().slice(0, 120)}${why && ` (${why})`}`); } }); };   // the worker takes 512 requests at a time; Neuroglancer asks again for the others (#279)
 watch(page, '');
 const check = (name, ok, detail = '') => { checks.push({ name, ok }); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const done = async () => { check('no Content Security Policy violations', csp.ok(), csp.summary()); await page.screenshot({ path: path.join(OUT, 'shape_edit.png') }).catch(() => {}); await browser.close(); srv.close();
@@ -59,8 +59,10 @@ const AX = { z: 0, y: 1, x: 2 }, IN = { z: ['y', 'x'], y: ['z', 'x'], x: ['z', '
 /** the painted layer through the service worker, as Neuroglancer gets it: class counts in a box (local level voxels z0,y0,x0,z1,y1,x1) */
 const fetchBox = (fr, b, task = 'regions') => fr.evaluate(async ([bb, t]) => {
   const lay = (window.viewer.state.toJSON().layers || []).find((l) => l.name === 'trace: ' + t); if (!lay) return null;
-  const base = (typeof lay.source === 'string' ? lay.source : lay.source.url).replace(/^precomputed:\/\//, ''), info = await (await fetch(base + '/info')).json(), vo = info.scales[0].voxel_offset;
-  const r = await fetch(`${base}/0/${bb[2] + vo[0]}-${bb[5] + vo[0]}_${bb[1] + vo[1]}-${bb[4] + vo[1]}_${bb[0] + vo[2]}-${bb[3] + vo[2]}`);
+  // asks again as Neuroglancer does while the service worker has too many requests, as in shapes_page.mjs
+  const get = async (url) => { for (let i = 0; ; i++) { const r = await fetch(url); if (r.status !== 503 || !/^too many virtual volume requests/.test(r.headers.get('x-reason') || '') || i >= 10) return r; await new Promise((res) => setTimeout(res, 250 * (i + 1))); } };
+  const base = (typeof lay.source === 'string' ? lay.source : lay.source.url).replace(/^precomputed:\/\//, ''), info = await (await get(base + '/info')).json(), vo = info.scales[0].voxel_offset;
+  const r = await get(`${base}/0/${bb[2] + vo[0]}-${bb[5] + vo[0]}_${bb[1] + vo[1]}-${bb[4] + vo[1]}_${bb[0] + vo[2]}-${bb[3] + vo[2]}`);
   if (!r.ok) return { error: r.status };
   const v = new Uint32Array(await r.arrayBuffer()), cnt = {}; for (const q of v) if (q) cnt[q] = (cnt[q] || 0) + 1; return cnt;
 }, [b, task]);
@@ -203,10 +205,13 @@ check('the edited x-z shape fills its own plane only', !!planeOnly && (planeOnly
 // ---------------------------------------------------------------- delete a shape (button), then undo every step back to the first, redo forward
 await page.mouse.click(Z.cx + 70, Z.cy + 60);
 await until(page, (id) => (window.__shell.hook().trace.selection() || {}).id === id, fh.id, 5000);
-// Delete / Backspace with no vertex chosen leave the shape alone; Shift+Delete deletes it (undone here), then the button
-const noSel = await T(); await page.keyboard.press('Backspace'); await page.keyboard.press('Delete'); await new Promise((r) => setTimeout(r, 400)); st = await T();
-check('Delete / Backspace with no vertex chosen do not delete the shape', st.rev === noSel.rev && st.shapes.some((q) => q.id === fh.id) && /Shift\+Delete/.test(st.status), st.status);
-rev = st.rev; await page.keyboard.press('Shift+Delete'); await waitRev(rev); st = await T();
+// Delete with no point chosen deletes the shape, and Shift+Delete too (both undone here), then the button
+rev = (await T()).rev; await page.keyboard.press('Delete'); await waitRev(rev); st = await T();
+check('Delete with no point chosen deletes the selected shape', st.info.last.op === 'remove' && !st.shapes.some((q) => q.id === fh.id), st.status);
+rev = st.rev; await press(page, '#trace-undo'); await waitRev(rev);
+await page.mouse.click(Z.cx + 70, Z.cy + 60);
+await until(page, (id) => (window.__shell.hook().trace.selection() || {}).id === id, fh.id, 5000);
+rev = (await T()).rev; await page.keyboard.press('Shift+Delete'); await waitRev(rev); st = await T();
 check('Shift+Delete deletes the selected shape', st.info.last.op === 'remove' && !st.shapes.some((q) => q.id === fh.id), st.status);
 rev = st.rev; await press(page, '#trace-undo'); await waitRev(rev); st = await T();
 check('... and undo brings it back', same(st.shapes, steps[steps.length - 1].shapes), `${st.shapes.length} shapes`);

@@ -10,14 +10,14 @@ The format is described in [docs/project/SCHEMA.md](../project/SCHEMA.md). This 
 
 ## Save
 
-1. Click **Project** in the top bar. Its panel holds the save options, **Save project** and **Load project**.
+1. Click ▾ beside **Save** in the top bar. Its panel holds the save options, **Save project** and **Load project**.
    **Save** beside it, or Ctrl or Cmd + S, saves at once with the options as they are set there.
 2. Choose what goes in:
    - **include the Python code of segmentation layers** (on by default). A layer you made with
      `ng.segmentation()` in the Python panel can only be recomputed from its code. Turn this off to share a file without
      code: those layers are left out, and the file lists their runs as "saved without code".
    - **include the code in the Python panel** (off by default). Stores what is in the editor. It is never run on load.
-   - **include names** (on by default). Stores the annotator name ("Your name or initials" under **Project**) as the file's author, in the
+   - **include names** (on by default). Stores the annotator name ("Your name or initials" in the same menu) as the file's author, in the
      label provenance and on each shape as the person who drew it. Turn it off and the file's author, the annotators,
      who drew each shape, the version authors and the display names a merge recorded are left out (`anonymous`). Free-text notes and version messages, the pseudonymous author ids of a
      merged document and its signing keys stay as written; the save summary lists them under "kept as written". If the
@@ -40,7 +40,7 @@ What is saved:
 
 ## Load
 
-Use **Load project** (top bar, **Project**) or drop the file anywhere on the page outside the viewer. The page:
+Use **Load project** (▾ beside **Save** in the top bar) or drop the file anywhere on the page outside the viewer. The page:
 
 1. Checks the file before using anything in it: the schema, the version, sizes and entry counts, and that every label chunk
    and code file matches its SHA-256. A file that fails a check is refused with the reason, and nothing changes.
@@ -48,9 +48,9 @@ Use **Load project** (top bar, **Project**) or drop the file anywhere on the pag
    the current view.
 3. Checks the view like a shared link (see "Security notes"). Parts it refuses are left out and named in the log. If the
    view loads data from other sites (anything other than DANDI 000108 zarrs this site lists and this site's own virtual
-   volumes) or uses custom shaders, it lists them and asks. If you cancel, those layers are left out and custom shaders
-   are replaced by the default. If you agree, the site's Content Security Policy (issue #71) still keeps the browser from
-   loading data from a host it does not list.
+   volumes) or uses custom shaders, it opens without those layers and with the default shader, and a banner says what waits.
+   In the review panel you allow the layers you want ([SHARING.md](SHARING.md#when-you-open-a-link)). The site's Content
+   Security Policy (issue #71) still keeps the browser from loading data from a host it does not list.
 4. Shows the mode the file was saved in (Annotate if it was saved in Explore), opens the view in a fresh Neuroglancer frame
    and loads the traced labels and shapes. Annotate shows one plane, so a view saved with several panels opens with one
    there. Built-in model layers are recomputed when Neuroglancer asks for them, at most 3 without asking (it asks about
@@ -103,8 +103,8 @@ security-review branch):
   ...". Nothing verifies it.
 - The view is checked like a shared link before it loads (issue #69; docs/dev/ARCHITECTURE.md, "Shared state"):
   login-flow schemes, `python://`, local-network addresses, malformed or out-of-range run parameters and oversized
-  lists are left out (the log names them); layers from other sites and custom shaders are kept only if you agree (the
-  site's Content Security Policy still blocks data from hosts it does not list). At most
+  lists are left out (the log names them); layers from other sites and custom shaders load only once you allow them in the
+  review panel (the site's Content Security Policy still blocks data from hosts it does not list). At most
   3 segmentation layers are recomputed without asking; more, model weights to download, or many traced outlines are
   asked about first. Up to 20 traced outlines are redrawn without asking, and drawing them first downloads Pyodide and
   numpy (tens of MB from the jsDelivr CDN).
