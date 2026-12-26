@@ -298,6 +298,10 @@ jobs:
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/latest_choice_test.mjs
+      - name: A reload keeps the mode, the image and the place (issue #483; about two minutes)
+        if: matrix.shard == 2
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/reload_test.mjs
       - name: Unsaved labels and review decisions (the page asks before another slab, the queue stays with its slab; about two minutes)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -512,6 +516,10 @@ jobs:
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/align_points_test.mjs
+      - name: Thumbnails of the list (a worker makes them from the coarsest level alone, nothing of them stays, later when memory is short; issue #407; about a minute)
+        if: matrix.shard == 4
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/thumbnails_test.mjs
       - name: Requests that Neuroglancer drops (the archive held up while the view moves twelve times; their places in the service worker come back; issue #279; about a minute)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
