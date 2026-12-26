@@ -26,30 +26,37 @@ export interface DraftStore {
   put(d: Draft): Promise<unknown>;
   remove(id: string): Promise<unknown>;
 }
+// The store stays open: a page that goes has no time to open it, but a change that is given to an open one at that moment is still written
+let opened: Promise<IDBDatabase> | null = null;
 const open = (): Promise<IDBDatabase> =>
-  new Promise((res, rej) => {
+  (opened ??= new Promise<IDBDatabase>((res, rej) => {
     const r = indexedDB.open('allineate-drafts', 1);
     r.onupgradeneeded = () => r.result.createObjectStore(STORE, { keyPath: 'id' });
     r.onsuccess = () => {
-      r.result.onversionchange = () => r.result.close();
+      const again = () => (opened = null);
+      r.result.onversionchange = () => {
+        r.result.close();
+        again();
+      };
+      r.result.onclose = again;
       res(r.result);
     };
     r.onblocked = () => rej(new Error('the store is in use'));
     r.onerror = () => rej(r.error ?? new Error('IndexedDB'));
-  });
+  }).catch((e: unknown) => {
+    opened = null;
+    throw e;
+  }));
 async function run<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const db = await open();
-  try {
-    return await new Promise((res, rej) => {
-      const t = db.transaction(STORE, mode);
-      const r = f(t.objectStore(STORE));
-      // when the transaction is through, not the request: a full disk is told only then
-      t.oncomplete = () => res(r.result);
-      t.onerror = t.onabort = () => rej(t.error ?? new Error('IndexedDB'));
-    });
-  } finally {
-    db.close();
-  }
+  return new Promise((res, rej) => {
+    const t = db.transaction(STORE, mode);
+    const r = f(t.objectStore(STORE));
+    // when the transaction is through, not the request: a full disk is told only then
+    t.oncomplete = () => res(r.result);
+    t.onerror = t.onabort = () => rej(t.error ?? new Error('IndexedDB'));
+    t.commit?.();
+  });
 }
 export const browserDrafts: DraftStore = {
   all: () => run('readonly', (s) => s.getAll() as IDBRequest<Draft[]>),
@@ -145,6 +152,13 @@ export class Drafts {
     this.timer = undefined;
     return (this.work = this.work.then(() => this.write()));
   }
+  private mine(): void {
+    try {
+      this.tab?.setItem(TAB_KEY, this.id);
+    } catch {
+      /* then the page asks after a reload */
+    }
+  }
   private async write(): Promise<void> {
     const mark = this.d.mark();
     if (mark === this.written) return;
@@ -152,9 +166,9 @@ export class Drafts {
     const from = Date.now();
     try {
       if (now) {
+        this.mine(); // first: when the page goes, nothing runs after the write
         await this.store.put({ ...now, id: this.id, v: DRAFT_FORM, at: from });
         this.has = true;
-        this.tab?.setItem(TAB_KEY, this.id);
         this.d.kept?.();
       } else if (this.has) {
         await this.store.remove(this.id);
