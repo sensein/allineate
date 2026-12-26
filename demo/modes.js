@@ -263,6 +263,20 @@ var TRACE_OUTLINE_SHADER = `void main() {
 var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
 
+// packages/core/src/memory.ts
+var MB = 1e6;
+var MEMORY_LIMITS = {
+  computer: { app: 100 * MB, viewer: 300 * MB, models: 500 * MB, system: 2e3 * MB, graphics: 1e3 * MB },
+  // the last two are Neuroglancer's own
+  tablet: { app: 50 * MB, viewer: 150 * MB, models: 150 * MB, system: 600 * MB, graphics: 400 * MB }
+};
+var VIEW_LIMITS = {
+  computer: { system: 3e3 * MB, graphics: 2e3 * MB },
+  tablet: { system: 1e3 * MB, graphics: 800 * MB }
+};
+var LEAST = 200 * MB;
+var STEP = 50 * MB;
+
 // packages/annotate/src/zip.ts
 var DEFAULT_ZIP_LIMITS = { maxEntries: 5e4, maxEntryBytes: 256 << 20, maxTotalBytes: 1 << 30, maxRatio: 1e3 };
 var CRC_TABLE = (() => {
@@ -8347,7 +8361,7 @@ async function installModes(o) {
     const r = m.getBoundingClientRect();
     if (ng) m.style.setProperty("--hw-foot", `${Math.max(0, Math.round(r.bottom - ng.bottom))}px`);
     let head = 0;
-    const doc = shell.viewSetOn ? byId("ng")?.contentDocument : null;
+    const doc = byId("ng")?.contentDocument;
     for (const e of doc?.querySelectorAll(".hwv-head, .hwv-what:not(.ask)") ?? []) {
       const b = e.getBoundingClientRect();
       if (b.height && b.top < 60) head = Math.max(head, Math.ceil(b.bottom) - (e.className === "hwv-head" ? 0 : 4));
