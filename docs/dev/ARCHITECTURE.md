@@ -468,6 +468,15 @@ it also does so once a worker fails, or has work and says nothing for 20 seconds
 (`init(true)`): of 3,873 strips none lacks a level between without lacking one of these. The small pictures of the list wait until
 the image on screen has all it shows, but not longer than a minute.
 
+**Small pictures** (#407). The reader worker (`demo/reader-worker.js`) makes the pictures of both lists, Explore's and "Open
+data", and hands back only the packed picture. A slab's picture needs its coarsest level alone (`init('top')`) and one plane
+of it, so only the blocks of a chunk with that plane are unpacked. Its chunks are never kept (`new Slab(ids, false)`), so they
+do not push those of the slab on screen out of the cache. The worker ends 3 seconds after the last picture. In a browser
+without `OffscreenCanvas` in workers the page packs the pixels, and without the worker it makes a slab's picture itself. After
+a failure for lack of memory its worker ends, and pictures are made one at a time. That one is made again after 10 and after 30
+seconds, then its row says that it has none; the others do not wait for it (`packages/app/src/picture-turn.ts`). A worker that
+ends at its first picture has answered a ping before, so it is not taken for a browser in which none starts.
+
 Layer names are not checked: the app's result layers are `allineate ...`, and links and project files made before #220
 name them `hwseg ...`; both load alike, since the checks read sources, run parameters and shaders (`sanitize.test.ts`).
 
