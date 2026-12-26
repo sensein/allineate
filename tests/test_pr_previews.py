@@ -150,6 +150,7 @@ class FakeGitHub:
         self.unpublished = unpublished   # CI runs on main whose deploy job did not publish
         self.published_at = ["2026-12-20T10:20:00Z"]   # when the others did, once for each attempt that published
         self.files = {}   # what a pull request changes; else a file of the page
+        self.unlisted = []   # open pull requests that the list of open ones lacks
         self.writes = []
 
     def json(self, path, *, paginate=False, method="GET", body=None):
@@ -165,6 +166,8 @@ class FakeGitHub:
             return {"status": "ahead" if self.on_main is None or sha in self.on_main else "diverged"}
         if base == f"repos/{REPO}/pulls":
             return self.closed if "state=closed" in path else self.prs
+        if base.startswith(f"repos/{REPO}/pulls/") and base.split("/")[-1].isdigit():
+            return {"state": "open" if int(base.split("/")[-1]) in self.unlisted + [p["number"] for p in self.prs] else "closed"}
         if base.endswith("/files"):
             return [{"filename": n} for n in self.files.get(int(base.split("/")[-2]), ["demo/shell.js"])]
         if base.endswith("/runs") and "/workflows/" in base:
@@ -256,7 +259,7 @@ def _setup_collect(tmp_path, monkeypatch, prs, runs, arts, download=None):
 
 @pytest.mark.parametrize("prs", [[], [_pr(6, "none")]])
 def test_no_previews_still_gives_a_folder_and_a_manifest(tmp_path, monkeypatch, prs):
-    """ci.yml uploads the folder: with no open pull request, or none with a site, it still exists and holds the manifest."""
+    """`place` reads the folder: with no open pull request, or none with a site, it still exists and holds the manifest."""
     _setup_collect(tmp_path, monkeypatch, prs, [], {})
     out, manifest = tmp_path / "previews", tmp_path / "m.json"
     assert pp.main(["previews", "--out", str(out), "--manifest", str(manifest)]) == 0
@@ -289,6 +292,222 @@ def _broken(kind):
         elif kind == "os error":
             raise PermissionError("no space left")
     return write
+
+
+# ---- right before main publishes: nothing that the live site holds goes missing (#443)
+
+LIVE_SITE = "https://sensein.github.io/allineate/"
+
+
+class Answer(io.BytesIO):
+    """What urlopen gives back; `with` closes it."""
+
+
+@pytest.fixture
+def before_main(tmp_path, monkeypatch):
+    """Pull requests 1 and 2 are open, with a copy each, and the live site holds both. Returns the stand-in for GitHub, the live
+    site's list, and a function that collects as ci.yml does and says what is there and how long it waited in between."""
+    prs = [_pr(1, "a"), _pr(2, "b")]
+    runs = [_run(11, "a", 1, "2026-12-01T00:00:00Z"), _run(12, "b", 2, "2026-12-02T00:00:00Z")]
+    arts = {i: [{"id": 100 + i, "name": pp.ARTIFACT, "expired": False, "size_in_bytes": 1}] for i in (11, 12)}
+    fake = _setup_collect(tmp_path, monkeypatch, prs, runs, arts)
+    live = {"previews": [{"pr": 1, "run_id": 11}, {"pr": 2, "run_id": 12}], "skipped": []}
+    waits = []
+    monkeypatch.setattr(pp.time, "sleep", waits.append)
+
+    def urlopen(url, timeout):
+        assert url == LIVE_SITE + "pr-previews.json" and timeout
+        return Answer(json.dumps(live).encode())
+
+    monkeypatch.setattr(pp.urllib.request, "urlopen", urlopen)
+
+    def run():
+        out, manifest = tmp_path / "previews", tmp_path / "m.json"
+        code = pp.main(["previews", "--out", str(out), "--manifest", str(manifest), "--live", LIVE_SITE])
+        if code:
+            return code, None, waits
+        m = json.loads(manifest.read_text())
+        assert json.loads((out / "pr-previews.json").read_text()) == m, "`place` reads this one"
+        names = sorted(x.name for x in out.iterdir() if x.is_dir())
+        assert names == sorted(f"pr-{p['pr']}" for p in m["previews"]) + (["staging"] if "staging" in m else [])
+        assert not list(tmp_path.glob("previews-*")), "the other tries are gone"
+        return code, names, waits
+
+    return fake, live, run
+
+
+def _fails(monkeypatch, fake, times, art="/112/"):
+    """The download of one copy fails so many times."""
+    left = [times]
+
+    def download(path, dest):
+        if art in path and left[0]:
+            left[0] -= 1
+            raise pp.PreviewError("download failed: HTTP 502")
+        fake.download(path, dest)
+
+    monkeypatch.setattr(pp, "gh_download", download)
+
+
+def test_nothing_missing_is_collected_once(before_main, capsys):
+    assert before_main[2]() == (0, ["pr-1", "pr-2"], [])
+    assert "nothing of the live site is missing" in capsys.readouterr().out
+
+
+def test_a_failed_download_of_a_live_preview_is_tried_again(before_main, monkeypatch, capsys):
+    fake, _, run = before_main
+    _fails(monkeypatch, fake, 1)
+    assert run() == (0, ["pr-1", "pr-2"], [pp.WAIT_S])
+    log = capsys.readouterr()
+    assert "on the live site, but missing here: pr-2" in log.out and "Previews missing" not in log.err
+
+
+def test_an_older_copy_than_the_live_one_is_missing_too(before_main, monkeypatch):
+    """GitHub's list of runs can be behind: the first answer has only the run before."""
+    fake, live, run = before_main
+    fake.runs.insert(0, _run(20, "a", 1, "2026-12-03T00:00:00Z"))
+    fake.artifacts[20] = [{"id": 120, "name": pp.ARTIFACT, "expired": False, "size_in_bytes": 1}]
+    live["previews"][0]["run_id"] = 20
+    lists = []
+
+    def behind(path, **k):
+        got = fake.json(path, **k)
+        if "/workflows/" in path and "branch=a" in path:
+            lists.append(path)
+            if len(lists) == 1:
+                return {"workflow_runs": [r for r in got["workflow_runs"] if r["id"] != 20]}
+        return got
+
+    monkeypatch.setattr(pp, "gh_json", behind)
+    code, names, waits = run()
+    assert (code, names, waits) == (0, ["pr-1", "pr-2"], [pp.WAIT_S])
+
+
+def test_a_newer_copy_than_the_live_one_is_not_missing(before_main):
+    live = before_main[1]
+    live["previews"][0]["run_id"] = 9
+    assert before_main[2]() == (0, ["pr-1", "pr-2"], [])
+
+
+@pytest.mark.parametrize("why", ["closed", "texts", "space", "no branch"])
+def test_what_is_gone_on_purpose_is_not_waited_for(before_main, monkeypatch, capsys, why):
+    fake, live, run = before_main
+    if why == "closed":
+        fake.prs.pop()
+    elif why == "texts":
+        fake.files = {2: ["docs/dev/DEPLOY.md"]}
+    elif why == "space":   # a ready pull request comes first, and leaves no room
+        fake.prs[1]["draft"] = True
+        monkeypatch.setattr(pp, "MB", 1)
+        monkeypatch.setattr(pp, "TOTAL_MB", 5000)
+        monkeypatch.setattr(pp, "MAX_ARTIFACT_MB", 1 << 30)
+        monkeypatch.setattr(pp, "link_same", lambda folder, seen, room: 3000 if room >= 3000 else None)
+    else:
+        live["staging"] = {"run_id": 5}
+    assert run() == (0, ["pr-1", "pr-2"] if why == "no branch" else ["pr-1"], [])
+    assert "::warning" not in capsys.readouterr().err, "the live site's list was read, and nothing in it is missing"
+
+
+@pytest.mark.parametrize("answer", ["open", "no answer"])
+def test_an_open_pull_request_that_githubs_list_lacks_is_missing(before_main, monkeypatch, capsys, answer):
+    fake, _, run = before_main
+    fake.prs.pop()
+    if answer == "open":
+        fake.unlisted = [2]
+
+    def ask(path, **k):
+        if path.endswith("/pulls/2") and answer != "open":
+            raise pp.PreviewError("gh api GET failed: HTTP 502")
+        return fake.json(path, **k)
+
+    monkeypatch.setattr(pp, "gh_json", ask)
+    assert run() == (0, ["pr-1"], [pp.WAIT_S] * (pp.TRIES - 1))
+    assert "::warning title=Previews missing::pr-2: on the live site" in capsys.readouterr().err
+
+
+def test_one_published_while_the_others_are_collected_is_missing(before_main, monkeypatch):
+    """The live site's list is asked after collecting: asked before, it would not have the new run yet."""
+    fake, live, run = before_main
+
+    def download(path, dest):
+        fake.download(path, dest)
+        if len(fake.runs) == 2:   # pull request 1 passes CI again and is published, after its older copy was taken
+            fake.runs.insert(0, _run(20, "a", 1, "2026-12-03T00:00:00Z"))
+            fake.artifacts[20] = [{"id": 120, "name": pp.ARTIFACT, "expired": False, "size_in_bytes": 1}]
+            live["previews"][0]["run_id"] = 20
+
+    monkeypatch.setattr(pp, "gh_download", download)
+    assert run() == (0, ["pr-1", "pr-2"], [pp.WAIT_S])
+
+
+def test_the_sandbox_counts_too(before_main):
+    fake, live, run = before_main
+    live["staging"], fake.branches = {"run_id": 30}, ("main", "staging")   # its run is on no list
+    assert run() == (0, ["pr-1", "pr-2"], [pp.WAIT_S] * (pp.TRIES - 1))
+
+
+def test_after_the_last_try_main_goes_on_with_what_it_has(before_main, monkeypatch, capsys):
+    fake, _, run = before_main
+    _fails(monkeypatch, fake, 99)
+    assert run() == (0, ["pr-1"], [pp.WAIT_S] * (pp.TRIES - 1))
+    assert "::warning title=Previews missing::pr-2: on the live site" in capsys.readouterr().err
+
+
+def test_a_later_try_with_less_is_not_used(before_main, monkeypatch):
+    """Pull request 2 can never be fetched, 1 only at first."""
+    fake, _, run = before_main
+    asked = []
+
+    def download(path, dest):
+        asked.append(path)
+        if "/112/" in path or sum("/111/" in p for p in asked) > 1:
+            raise pp.PreviewError("download failed: HTTP 502")
+        fake.download(path, dest)
+
+    monkeypatch.setattr(pp, "gh_download", download)
+    assert run() == (0, ["pr-1"], [pp.WAIT_S] * (pp.TRIES - 1))
+
+
+@pytest.mark.parametrize("answers_again", [True, False])
+def test_an_answer_of_github_that_fails_does_not_cost_every_preview(before_main, monkeypatch, answers_again):
+    fake, _, run = before_main
+    calls = []
+
+    def breaks(path, **k):
+        if "/pulls?" in path:
+            calls.append(path)
+            if len(calls) == 1 or not answers_again:
+                raise pp.PreviewError("gh api GET failed: HTTP 502")
+        return fake.json(path, **k)
+
+    monkeypatch.setattr(pp, "gh_json", breaks)
+    code, names, _ = run()
+    assert (code, names) == ((0, ["pr-1", "pr-2"]) if answers_again else (1, None)) and len(calls) == (2 if answers_again else pp.TRIES)
+
+
+def test_no_try_starts_late(before_main, monkeypatch):
+    """The step in ci.yml ends after 10 minutes, and would then have no preview at all."""
+    fake, _, run = before_main
+    _fails(monkeypatch, fake, 99)
+    clock = iter([0, pp.LAST_TRY_S + 1])
+    monkeypatch.setattr(pp.time, "monotonic", lambda: next(clock))
+    assert run() == (0, ["pr-1"], [])
+    assert pp.LAST_TRY_S * 2 + pp.WAIT_S < 600
+
+
+@pytest.mark.parametrize("answer", [OSError("HTTP Error 404: Not Found"), b"<html>", b"[]", b'{"previews": [{"pr": "x"}]}'])
+def test_without_the_live_sites_list_nothing_is_compared(before_main, monkeypatch, capsys, answer):
+    fake, _, run = before_main
+    _fails(monkeypatch, fake, 99)
+
+    def urlopen(url, timeout):
+        if isinstance(answer, Exception):
+            raise answer
+        return Answer(answer)
+
+    monkeypatch.setattr(pp.urllib.request, "urlopen", urlopen)
+    assert run() == (0, ["pr-1"], [])
+    assert "::warning title=Previews not compared::the live site's list cannot be read, nothing is compared: " in capsys.readouterr().err
 
 
 UNREADABLE = {"encrypted": "RuntimeError", "unknown compression": "NotImplementedError", "damaged data": "error"}   # the last is zlib's

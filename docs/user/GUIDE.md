@@ -271,7 +271,7 @@ The MRI was placed automatically. The number that each view gives for its own sl
 some places are off by more than 4 mm. The menu of the MRI view says so too.
 
 Shapes are drawn and changed in the views of stains only. In the MRI and the photo, dragging with **Select** moves the image, also on a
-point of a shape.
+point of a shape. With the other tools, hold Space and drag there, or drag with the middle button.
 
 For some slabs the files put strips at wrong places. With **Even illumination** on, the strips stand at corrected places, and the MRI and
 the photo follow them. With it off, the page names each strip that is more than 0.24 mm off (two voxels of the MRI), and says how far.
@@ -560,7 +560,9 @@ Drag the divider to resize the pane, or click its handle to fold it away.
 **show experimental models** to list the experimental ones: drafts for tissue (all stains) and nuclei (YO and NN). There is
 no model for vessels or cortical regions at the moment. A result may cover only part of the view, change with brightness
 or zoom, or find things on an empty image. **Run on this view** runs the selected model on what you see, in your browser,
-and adds the result as a segmentation layer. [docs/models/STATUS.md](../models/STATUS.md) lists every model with its gate
+and adds the result as a segmentation layer. When the view needs more tiles than one run may use, only the middle is run: the page
+says so, in Annotate over the image, and the layer's name ends with "(part of the view)", also in links and project files. Zoom in, or move,
+and run again. [docs/models/STATUS.md](../models/STATUS.md) lists every model with its gate
 results and its card. No result has been checked against human labels yet.
 
 **Python.** The pane runs Python in your browser with [Pyodide](https://pyodide.org). Choose a **Demo** or write your own
