@@ -16,12 +16,13 @@ describe('the first layout', () => {
   it('opens the mode a link names, in the view or the query', () => {
     expect(at('', view({ ui: { app: 'annotate' } })).mode).toBe('annotate');
     expect(at('?app=annotate').mode).toBe('annotate');
-    expect(at('?app=workbench', view({ ui: { app: 'review' } })).mode).toBe('review'); // the view's own wins, as in decodeModes
+    expect(at('?app=explore', view({ ui: { app: 'review' } })).mode).toBe('review'); // the view's own wins, as in decodeModes
   });
   it('opens Workbench only when the address asks for it, not for a link that was made there (#450)', () => {
     const made = view({ ui: { app: 'workbench' } });
     expect(at('?app=workbench').mode).toBe('workbench');
     expect(at('?app=workbench', made).mode).toBe('workbench');
+    expect(at('?app=workbench', view({ ui: { app: 'annotate' } })).mode).toBe('workbench'); // no button leads there
     expect(at('', made).mode).toBe('explore');
     expect(at('?app=annotate', made).mode).toBe('annotate');
   });
