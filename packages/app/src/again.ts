@@ -9,6 +9,8 @@ export const AGAIN_KEY = 'hw-again';
 export interface Start {
   search: string;
   hash: string;
+  /** the part after # that the address had when the page started (front/start.ts) */
+  at?: string;
   /** after a reload only: how Explore stood (its list or a view), and what no file held of an opened image */
   again?: { explore: 'view' | 'browse'; corrected?: boolean; aligned?: boolean };
 }
@@ -66,14 +68,53 @@ export function withMode(search: string, mode: string): string {
   return `?${[`app=${mode}`, ...q].join('&')}`;
 }
 
+/** Says whether the address names another view than the one the page started with (`hash`): a link typed or pasted into the same tab changes
+ *  only the part after #, and the page stays as it is. A reload must open that link. What the page itself writes there does not count. */
+export function otherAddress(hash: string, w: Pick<Window, 'addEventListener' | 'location'> = window): () => boolean {
+  let other = w.location.hash !== hash;
+  w.addEventListener('hashchange', (e) => {
+    other = new URL(e.newURL || w.location.href).hash !== hash;
+  });
+  return () => other;
+}
+
+interface Note {
+  id?: unknown;
+}
 interface Drawn {
   type?: unknown;
+  name?: unknown;
   annotations?: unknown;
 }
-/** the layers without the shapes and annotations of these ids: the person was asked about them, and let them go */
-export const withoutDrawn = <L extends Drawn>(layers: readonly L[], ids: ReadonlySet<string>): L[] =>
-  layers.map((l) =>
-    l.type === 'annotation' && Array.isArray(l.annotations)
-      ? { ...l, annotations: l.annotations.filter((a: { id?: unknown } | null) => !ids.has(String(a?.id))) }
-      : l,
-  );
+const notesOf = (l: Drawn): (Note | null)[] =>
+  l.type === 'annotation' && Array.isArray(l.annotations) ? (l.annotations as (Note | null)[]) : [];
+
+/** The annotations `ours` (ids) of the layer `name` give way to `saved`, their last saved form, in its order; the others stay. The person was
+ *  asked about the changes, and let them go: a moved shape is where it was, a deleted one is back, a new one is gone. */
+export function drawnAsSaved<L extends Drawn>(layers: readonly L[], name: string, ours: ReadonlySet<string>, saved: readonly Note[]): L[] {
+  return layers.map((l) => {
+    if (l.type !== 'annotation' || l.name !== name) return l;
+    const all = notesOf(l);
+    const own = (a: Note | null) => ours.has(String(a?.id));
+    const first = all.findIndex(own);
+    const at = first < 0 ? all.length : first;
+    return { ...l, annotations: [...all.slice(0, at), ...saved, ...all.slice(at).filter((a) => !own(a))] };
+  });
+}
+
+/** The same for annotations drawn with Neuroglancer's own tools. `saved`: each with the layer it was in, which comes back when it is gone;
+ *  `drawn`: whether an annotation of a layer is such a one. */
+export function notesAsSaved<L extends Drawn>(
+  layers: readonly L[],
+  saved: readonly { layer: L; note: Note }[],
+  drawn: (l: L, a: Note | null) => boolean,
+): L[] {
+  const of = (name: unknown) => saved.filter((s) => s.layer.name === name).map((s) => s.note);
+  const out = layers.map((l) => {
+    const back = of(l.name);
+    if (l.type !== 'annotation' || (!back.length && !notesOf(l).some((a) => drawn(l, a)))) return l;
+    return { ...l, annotations: [...notesOf(l).filter((a) => !drawn(l, a)), ...back] };
+  });
+  for (const { layer } of saved) if (!out.some((l) => l.name === layer.name)) out.push({ ...layer, annotations: of(layer.name) });
+  return out;
+}

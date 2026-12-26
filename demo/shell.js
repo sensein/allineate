@@ -18,7 +18,7 @@ import { specOf, shorten, withoutSources, imageLevels, withVoxel, fileNgState, f
 import { installProject } from './project-ui.js';
 import { readAnnotateSettings } from './project.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
-import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, keepStart, withMode, withoutDrawn } from './share.js';
+import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, keepStart, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
 import { createStateGuard } from './state-guard.js';
 import { fitTo, installSetBar, mriFor, photoFor, readViewSet, slabBeside, isNear, isResultLayer, resultOver, resultsAgain } from './view-sets.js';
 
@@ -109,13 +109,14 @@ const setPickers = (at) => {
 // once (in the page, #leave), with the choice to stay; it does not ask when nothing would be lost.
 const OWN_NOTES = /^(allineate|hwseg) |^py: /;                                                 // annotation layers that model runs and Python make
 const noteKey = (l, a) => JSON.stringify([l.name, a.id, a.type, a.point, a.points, a.pointA, a.pointB, a.center, a.radii, a.description]);
-/** the annotations drawn with Neuroglancer's own tools (outlines of traced shapes, `trace-…`, belong to the traced labels) */
-const drawnNotes = (h) => (h.viewState().layers || []).filter((l) => l.type === 'annotation' && !OWN_NOTES.test(l.name)).flatMap((l) => (l.annotations || [])
-  .filter((a) => !/^trace-/.test(a.id || '')).map((a) => noteKey(l, a)));
-let savedNotes = { hook: null, has: new Set() };                                 // those the view was opened with, or the last project file holds
+/** the annotations drawn with Neuroglancer's own tools (outlines of traced shapes, `trace-…`, belong to the traced labels), by their keys */
+const isNote = (l, a) => !!a && !OWN_NOTES.test(l.name) && !/^trace-/.test(a.id || '');
+const notesNow = (h) => new Map((h.viewState().layers || []).filter((l) => l.type === 'annotation').flatMap((l) => (l.annotations || []).filter((a) => isNote(l, a)).map((note) => [noteKey(l, note), { layer: l, note }])));
+const drawnNotes = (h) => [...notesNow(h).keys()];
+let savedNotes = { hook: null, has: new Map() };                                 // those the view was opened with, or the last project file holds
 /** call it before a file is made; the function it returns, once the file is out, says that the file holds the labels and annotations */
 function savePoint(h, all = true) {
-  const t = h.trace, m = t && t.mark(), notes = all && { hook: h, has: new Set(drawnNotes(h)) };
+  const t = h.trace, m = t && t.mark(), notes = all && { hook: h, has: notesNow(h) };
   const c = all && current, im = c && c.image;
   return () => { if (t) t.saved(m); if (notes) savedNotes = notes; if (im && c.image === im) c.corrected = c.aligned = false; if (im && dataNow) dataNow.projectSaved(im); };
 }
@@ -169,17 +170,18 @@ const askShape = () => ask('Another mode ends the shape that you are drawing.', 
 // Reloading or closing the tab: only the browser can ask then, in its own words. The Neuroglancer page's own reload (ng-hook.js)
 // is not a reload of this page, so it asks nothing.
 window.addEventListener('beforeunload', (e) => { if (unsaved({}).length || (dataNow && dataNow.lost().length)) { e.preventDefault(); e.returnValue = true; } });
-// A reload opens what is on screen now: the mode, the image and the place (#483). Shapes and annotations that no file holds are left out, as
-// the browser has asked about them. An image of this computer needs its files again, and a review set knows its own way: for both, the address counts.
+// A reload opens what is on screen now: the mode, the image and the place (#483). Shapes and annotations are as they were last saved, or as the
+// link has them: the browser has asked about the changes. An image of this computer needs its files again, and a review set knows its own way: for both, the address counts.
 let firstView = null;                                                            // `opens` of the view that the page started with, once it is there
 function viewNow() {
+  if (otherLink()) return null;                                                  // a link typed into this tab: the reload opens it
   const m = window.__modes; if (!m || (from.again && firstView === null)) return undefined; if (m.structures.open || isLocal(current && current.image)) return null;
   const again = { explore: document.body.dataset.hwExplore, corrected: !!(current && current.corrected), aligned: !!(current && current.aligned) };
   const as = (ng) => new URL(linkOf(ng)).hash, search = m.mode === 'workbench' ? '?app=workbench' : '';   // a link never names Workbench (#450)
   try {
-    const h = hook(), { ng } = linkView(), t = h.trace, gone = new Set(t ? t.unsavedIds().map((id) => 'trace-' + id) : []);
-    if (savedNotes.hook === h) for (const l of ng.layers) for (const a of (l.type === 'annotation' && l.annotations) || []) if (!/^trace-/.test(a.id || '') && !savedNotes.has.has(noteKey(l, a))) gone.add(String(a.id));
-    ng.layers = withoutDrawn(ng.layers, gone); return { search, hash: as(ng), again };
+    const h = hook(), { ng } = linkView();
+    if (h.trace) { const o = h.trace.savedOutlines(ng.layers); if (!o) return null; ng.layers = drawnAsSaved(ng.layers, o.name, o.ids, o.outlines); }   // null: such a layer was taken away by hand, and the address still has the shapes
+    if (savedNotes.hook === h) ng.layers = notesAsSaved(ng.layers, [...savedNotes.has.values()], isNote); return { search, hash: as(ng), again };
   } catch (e) { /* the image is not there yet */ }
   if (current) return { search, hash: as(shared && shared.ng && (firstView === null || opens === firstView) ? shared.ng : undefined), again };
   return hashS === null ? { search: withMode(from.search, m.mode), hash: '', again } : null;
@@ -730,7 +732,7 @@ setInterval(() => {
   if (!h) return;
   updateEpBadge(h.ep); if (h.memory && h.memory.short) { h.memory.short = 0; sayShort(); freeChunks(false); }
   if (h.memory && h.memory.tooMuch) sayTooMuch();
-  if (h.ready && h !== infoHook) { infoHook = h; $('ng').contentWindow.addEventListener('keydown', setBar.onKey, true); syncSets(); startViews(h).catch((e) => banner.log('images side by side are not available: ' + e.message, 'error')); if (current && current.image) $('ng').contentWindow.addEventListener('keydown', planeKeys, true); if (current && current.image) $('ng').contentWindow.addEventListener('wheel', planeWheel, { capture: true, passive: false }); savedNotes = { hook: h, has: new Set(drawnNotes(h)) }; updateInfo(); if (h.setAuto && $('auto').checked && $('model').value) h.setAuto(true, $('model').value, false); }                // a new viewer is ready: its window (from a link, say) joins the info rows
+  if (h.ready && h !== infoHook) { infoHook = h; $('ng').contentWindow.addEventListener('keydown', setBar.onKey, true); syncSets(); startViews(h).catch((e) => banner.log('images side by side are not available: ' + e.message, 'error')); if (current && current.image) $('ng').contentWindow.addEventListener('keydown', planeKeys, true); if (current && current.image) $('ng').contentWindow.addEventListener('wheel', planeWheel, { capture: true, passive: false }); savedNotes = { hook: h, has: notesNow(h) }; updateInfo(); if (h.setAuto && $('auto').checked && $('model').value) h.setAuto(true, $('model').value, false); }                // a new viewer is ready: its window (from a link, say) joins the info rows
   if (h.ready && fovRules) { const sc = viewScaleNow(h), c = sc && sc.center, key = sc ? `${sc.umPerPx.toPrecision(3)}|${sc.fovUm.toPrecision(3)}|${c ? [c.x, c.y, c.z].map(Math.round).join(',') : ''}` : ''; if (key !== lastScaleKey) { lastScaleKey = key; updateInfo(); } }   // zoom or pan changed: refresh the Visible line
   for (const e of h.events) if (e.n > polled) { polled = e.n; banner.log((/^trace/.test(e.msg) ? '' : 'model: ') + e.msg, /^error|request failed:/.test(e.msg) ? 'error' : /^trace: /.test(e.msg) ? 'quiet' : 'info'); }   // numbered: the hook keeps only the last 200
   if (h.ready && hasSets(current)) { const key = h.core.viewer.layerManager.managedLayers.map((l) => l.name).join('|'); if (key !== layersKey) { layersKey = key; refreshSets(); } fitResults(h); }   // a result or a label came: they can stand side by side
@@ -1256,7 +1258,7 @@ function offerEditorCode(code, source) {
 }
 
 // deep link: #s=<shared view>, ?stain=YO&sample=98  (or #id=<zarr id>); a project file (demo/project-ui.js) is restored the same way
-const from = window.__hwStart || location;                                        // the address; after a reload, what was on screen (#483, packages/app/src/again.ts)
+const from = window.__hwStart || location, otherLink = otherAddress(from.at ?? location.hash);                                        // the address; after a reload, what was on screen (#483, packages/app/src/again.ts)
 const q = new URLSearchParams(from.search), hashS = hashValue(from.hash, 's'), hashId = hashValue(from.hash, 'id');   // each from its own part: a long link is read quickly (#369)
 const linked = hashS !== null ? readLinkedView(hashS) : { view: null, problems: [] }, shared = linked.view;   // what of it can be read (issue #356)
 const rebase = (ng) => onThisSite(ng, new URL('.', location.href).href);         // the link may come from another host: point our virtual volumes at this site

@@ -27,7 +27,7 @@ if (!front) {
   // the page waits for the styles of the modes, and the body (not there yet) is laid out as soon as the parser makes it
   try {
     void modesCss();
-    const from = ((window as unknown as { __hwStart: Start }).__hwStart = readStart()); // before the app reads it (demo/shell.js)
+    const from = ((window as unknown as { __hwStart: Start }).__hwStart = { ...readStart(), at: location.hash }); // before the app reads it (demo/shell.js)
     const first = safeLayout(from.search, from.hash, from.again?.explore);
     new MutationObserver((_, seen) => {
       if (!document.body) return;

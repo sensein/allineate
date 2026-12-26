@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AGAIN_KEY, keepStart, readStart, withMode, withoutDrawn } from '../src/again.js';
+import { AGAIN_KEY, drawnAsSaved, keepStart, notesAsSaved, otherAddress, readStart, withMode } from '../src/again.js';
 import { firstLayout } from '../src/modes/first.js';
 
 const store = () => {
@@ -66,9 +66,53 @@ it('the mode goes into an address, the rest stays as written', () => {
   expect(withMode('?application=1&app', 'review')).toBe('?app=review&application=1');
 });
 
-it('shapes that no file holds are left out, the others stay', () => {
-  const l = [{ type: 'image' }, { type: 'annotation', annotations: [{ id: 'trace-a' }, { id: 'b' }, null] }];
-  expect(withoutDrawn(l, new Set(['trace-a']))).toEqual([{ type: 'image' }, { type: 'annotation', annotations: [{ id: 'b' }, null] }]);
+it('shapes are as they were last saved, in their order, and the others stay', () => {
+  const layer = (...annotations: unknown[]) => [
+    { type: 'image' },
+    { type: 'annotation', name: 'o', annotations },
+    { type: 'annotation', name: 'p', annotations: [{ id: 'a' }] },
+  ];
+  const saved = [{ id: 'a', at: 1 }, { id: 'b' }]; // a was moved, b deleted, c drawn; the others are not shapes of this page
+  const now = layer({ id: 'x' }, { id: 'a', at: 2 }, { id: 'c' }, { id: 'y' }, null);
+  expect(drawnAsSaved(now, 'o', new Set(['a', 'b', 'c']), saved)).toEqual(layer({ id: 'x' }, ...saved, { id: 'y' }, null));
+  expect(drawnAsSaved(layer(), 'o', new Set(['a', 'b']), saved)).toEqual(layer(...saved));
+});
+
+it("Neuroglancer's annotations, too, with a layer that is gone", () => {
+  const saved = [
+    { layer: { type: 'annotation', name: 'n', annotations: [] as unknown[] }, note: { id: 'a' } },
+    { layer: { type: 'annotation', name: 'gone', annotations: [] as unknown[] }, note: { id: 'b' } },
+  ];
+  const drawn = (_: unknown, a: { id?: unknown } | null) => !!a && a.id !== 'py';
+  expect(
+    notesAsSaved(
+      [
+        { type: 'annotation', name: 'n', annotations: [{ id: 'py' }, { id: 'new' }] },
+        { type: 'image', name: 'i', annotations: [] },
+      ],
+      saved,
+      drawn,
+    ),
+  ).toEqual([
+    { type: 'annotation', name: 'n', annotations: [{ id: 'py' }, { id: 'a' }] },
+    { type: 'image', name: 'i', annotations: [] },
+    { type: 'annotation', name: 'gone', annotations: [{ id: 'b' }] },
+  ]);
+});
+
+it('another link typed into the tab is heard, and so is the way back', () => {
+  let heard: (e: { newURL: string }) => void = () => {};
+  const w = {
+    location: { hash: '#a', href: 'https://x.org/#a' },
+    addEventListener: (_: string, f: typeof heard) => (heard = f),
+  } as unknown as Window;
+  const other = otherAddress('#a', w);
+  expect(other()).toBe(false);
+  heard({ newURL: 'https://x.org/#b' });
+  expect(other()).toBe(true);
+  heard({ newURL: 'https://x.org/#a' });
+  expect(other()).toBe(false);
+  expect(otherAddress('#0', w)()).toBe(true); // it came before the page listened
 });
 
 it('after a reload the list of Explore stands as the person left it', () => {
