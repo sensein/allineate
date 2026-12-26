@@ -1,7 +1,7 @@
 // The memory of a page (issue #406): how much each store may hold on which device, and what happens when the device has no more.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CHUNK_CACHE, freeChunks, LINE, outOfMemory, Slab, Zarr } from '@legacy/zarr.js';
-import { isTablet, MEMORY_LIMITS, memoryLimits, ViewerMemory, type ChunkQueueLike } from '../src/memory.js';
+import { isTablet, MEMORY_LIMITS, memoryLimits, VIEW_LIMITS, viewLimits, ViewerMemory, type ChunkQueueLike } from '../src/memory.js';
 import { slabProvider, VolumeHost, type PortLike, type WorkerMessage } from '../src/host.js';
 import { Wanted } from '../src/wanted.js';
 
@@ -23,6 +23,7 @@ describe('the limits', () => {
   ])('%s', (_, p, tablet) => {
     expect(isTablet(p)).toBe(tablet);
     expect(memoryLimits(p)).toBe(MEMORY_LIMITS[tablet ? 'tablet' : 'computer']);
+    expect(viewLimits(p)).toBe(VIEW_LIMITS[tablet ? 'tablet' : 'computer']);
   });
   it('a tablet keeps less in every store, and less than 1.5 GB in all', () => {
     const { tablet, computer } = MEMORY_LIMITS;
@@ -37,7 +38,7 @@ const source = (...chunks: [number, number, number, number][]) => {
   const s = new Float64Array(8 * 9 + 2);
   for (const [state, tier, n, bytes] of chunks) {
     const i = (state * 3 + tier) * 3;
-    [s[i], s[i + 1], s[i + 2]] = [n, bytes, state === 0 ? bytes : 0];
+    [s[i], s[i + 1], s[i + 2]] = [n, bytes, state < 3 ? bytes : 0]; // the size on the card is known once a part is read
   }
   return { s, invalidateCache: vi.fn() };
 };
@@ -83,9 +84,39 @@ describe('what the viewer holds', () => {
   });
   it('never keeps less than the images on screen need', async () => {
     const { queue, limits } = viewer(source([CARD, VISIBLE, 280, 280e6]));
-    const m = new ViewerMemory(queue, { system: 6e8, graphics: 4e8 });
+    const m = new ViewerMemory(queue, { system: 6e8, graphics: 4e8 }, VIEW_LIMITS.tablet);
     for (let i = 0; i < 9; i++) await m.giveBack();
     expect(limits()).toEqual([350, 350]);
+  });
+  it.each([0, 1])('gives a view what it needs, also after %i shortages, and takes it back', async (shortages) => {
+    // one strip at the full size of a tablet: 424 MB, of which the card holds what its limit lets it
+    const strip = source([CARD, VISIBLE, 98, 392e6], [MEMORY, VISIBLE, 8, 32e6]);
+    const { queue, limits } = viewer(strip);
+    const m = new ViewerMemory(queue, MEMORY_LIMITS.tablet, VIEW_LIMITS.tablet);
+    const [system, graphics] = shortages ? [300, 200] : [600, 400];
+    for (let i = 0; i < shortages; i++) await m.giveBack();
+    await m.fit();
+    expect(limits()).toEqual([Math.max(system!, 550), 550]);
+    expect(queue.capacities.gpuMemory.sizeLimit.defaultValue).toBe(550e6); // in no link
+    expect(m.tooMuch).toBe(false);
+    strip.s.fill(0); // another view, which needs little
+    await m.fit();
+    expect(limits()).toEqual([system, graphics]);
+  });
+  it('has an end, and tells when a view needs more than that', async () => {
+    const big = source([CARD, VISIBLE, 200, 800e6], [MEMORY, VISIBLE, 50, 200e6]);
+    const { queue, limits } = viewer(big);
+    const m = new ViewerMemory(queue, MEMORY_LIMITS.tablet, VIEW_LIMITS.tablet);
+    await m.fit();
+    expect([limits(), m.tooMuch]).toEqual([[1000, 800], true]);
+    big.s.fill(0);
+    await m.fit();
+    expect([limits(), m.tooMuch]).toEqual([[600, 400], false]);
+  });
+  it('what no view shows does not raise the limits', async () => {
+    const { queue, limits } = viewer(source([CARD, RECENT, 100, 390e6], [CARD, VISIBLE, 10, 40e6]));
+    await new ViewerMemory(queue, MEMORY_LIMITS.tablet, VIEW_LIMITS.tablet).fit();
+    expect(limits()).toEqual([600, 400]);
   });
   it('asks again a few times only', async () => {
     const mri = source([FAILED, VISIBLE, 1, 0]);

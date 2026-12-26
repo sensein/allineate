@@ -106,7 +106,12 @@ var MEMORY_LIMITS = {
   // the last two are Neuroglancer's own
   tablet: { app: 50 * MB, viewer: 150 * MB, models: 150 * MB, system: 600 * MB, graphics: 400 * MB }
 };
+var VIEW_LIMITS = {
+  computer: { system: 3e3 * MB, graphics: 2e3 * MB },
+  tablet: { system: 1e3 * MB, graphics: 800 * MB }
+};
 var LEAST = 200 * MB;
+var STEP = 50 * MB;
 
 // packages/app/src/share.ts
 var HIDDEN = /[\p{Cc}\p{Cf}\p{Co}\p{Zl}\p{Zp}]/gu;

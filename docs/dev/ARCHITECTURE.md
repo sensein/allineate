@@ -442,7 +442,9 @@ phone, 4 GB on a computer. Five stores share it. Three are chunk caches of `demo
 page, the viewer in it and the models' worker), which drop the least recently used chunk first, whichever zarr holds it. Two are
 Neuroglancer's, in memory and on the graphics card. When a read fails for lack of memory, `freeChunks()` empties the cache and
 halves its limit, the other page does the same, Neuroglancer lets go of what no view shows (`ViewerMemory.giveBack()`), and the
-read is tried again. The page says it once. `window.__hwNg.memory.use()` tells what the viewer's stores hold and may hold.
+read is tried again. The page says it once. A view that needs more than Neuroglancer's limits gets more, up to `VIEW_LIMITS`
+(800 MB on the graphics card of a tablet), and gives it back afterwards (`ViewerMemory.fit()`, each second). Beyond that, parts
+of it stay blurred or empty, and the page says so once. `window.__hwNg.memory.use()` tells what the viewer's stores hold and may hold.
 Images opened from files (`READ_LIMITS`) and results of models (`packages/runtime`) have limits of their own.
 
 **Which chunk of a slab is read first.** The archive answers over HTTP/1.1, so a browser has six connections to it. All strips
