@@ -42,6 +42,10 @@ await p.reload(); await shown('LEC'); await p.waitForFunction(() => window.__she
 await mode('review'); await p.reload(); await shown('LEC'); now = await state(); check('Review stays', now.mode === 'review' && same(was, now), JSON.stringify(now));
 await mode('explore'); was = await state(); await p.reload(); await shown('LEC'); now = await state(); check('Explore stays', now.mode === 'explore' && now.explore === was.explore && same(was, now), JSON.stringify([was, now]));
 
+// Workbench, which has no button (#450)
+await p.evaluate(() => window.__modes.setMode('workbench')); await sleep(800); was = await state(); await p.reload(); await shown('LEC'); now = await state(); check('Workbench stays', now.mode === 'workbench' && same(was, now), JSON.stringify(now));
+await p.goto('about:blank'); await p.goto(URL1.replace('app=explore', 'app=workbench')); await shown('NN'); await p.reload(); await shown('NN'); now = await state(); check('... also when the page came there by its address', now.mode === 'workbench' && same(first, now), JSON.stringify(now));
+
 // any other way in: what the address says
 await mode('annotate'); await p.goto('about:blank'); await p.goto(URL1); await shown('NN'); now = await state(); check('the address opened again, not reloaded: what it says', now.mode === 'explore' && same(first, now), JSON.stringify(now));
 check('no Content Security Policy violations', csp.ok(), csp.summary());
