@@ -32,7 +32,8 @@ if (test) {
     const left = ((Number(process.env.E2E_JOB_ENDS) || Infinity) * 1000 - Date.now()) / 60000, late = left < minutes;
     if (late) minutes = Math.max(left, 0);
     const timer = setTimeout(() => {
-      const msg = late ? `${test[1]} was still running when its job had to end (E2E_JOB_ENDS), after ${minutes.toFixed(1)} min; stopping it`
+      const msg = late && !minutes ? `${test[1]} started when its job already had to end (E2E_JOB_ENDS): the tests before it took too long; stopping it`
+        : late ? `${test[1]} was still running when its job had to end (E2E_JOB_ENDS), after ${minutes.toFixed(1)} min; stopping it`
         : `${test[1]} did not finish within its time limit of ${minutes} min (E2E_TEST_MINUTES); stopping it`;
       if (process.env.GITHUB_ACTIONS === 'true') process.stdout.write(`::error title=End-to-end test time limit::${msg}\n`);
       process.stderr.write(`TIMEOUT  ${msg}\n`);

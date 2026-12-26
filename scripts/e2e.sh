@@ -220,13 +220,13 @@ run_test() {   # $1 name, $2 log: sets rc
 declare -A RETRIED=()
 for n in "${SEL[@]}"; do
   i=$((i + 1)); mkdir -p "$OUT/$n"; rm -f "$OUT/$n.json"
-  set_here=(); [ -z "$SHARD" ] || mapfile -t set_here < <(settings_of "$n")
+  set_here=(); [ -z "$SHARD" ] || mapfile -t set_here < <(settings_of "$n" | if [ -n "${E2E_TEST_MINUTES:-}" ]; then grep -v '^E2E_TEST_MINUTES='; else cat; fi)   # the one set by hand wins
   echo; echo "=== [$i/${#SEL[@]}] $n${set_here[*]:+ (${set_here[*]})}"
   vars=(DEMO_ROOT="$ROOT/demo" SHOT_DIR="$OUT/$n" PORT=$((PORT_BASE + i)) RESULT_JSON="$OUT/$n.json")
   [ -z "$SITE" ] || vars+=(SITE="$SITE")
   [ -z "$LIVE" ] || vars+=(LIVE="$LIVE")
   # the watchdog module puts a time limit on every Playwright call and reports where a hung test was (as in CI); the per-test
-  # limit stays with `timeout` above unless E2E_TEST_MINUTES is set, here or by the step of ci.yml
+  # limit stays with `timeout` above unless E2E_TEST_MINUTES is set, by hand or by the step of ci.yml
   case "${NODE_OPTIONS:-}" in *watchdog.mjs*) ;; *) [ -f "$ROOT/demo/test/watchdog.mjs" ] && vars+=(NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=$ROOT/demo/test/watchdog.mjs") ;; esac
   [ -n "${E2E_TEST_MINUTES:-}" ] || vars+=(E2E_TEST_MINUTES=0)
   vars+=("${set_here[@]}")
