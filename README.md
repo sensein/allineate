@@ -199,3 +199,6 @@ train and evaluate, the models in the app, the publications they come from, how 
 licence files. It renders [`demo/credits.json`](demo/credits.json), the one machine-readable source;
 `tests/test_credits.py` fails when a bundled or vendored package or a registry model has no entry there. To cite
 allineate, use [`CITATION.cff`](CITATION.cff).
+
+This work was supported by the National Institutes of Health awards R24MH117295 (DANDI), UM1MH134812 (BICAN), UM1NS132358
+(LINC), and U24MH136628 (BBQS).
