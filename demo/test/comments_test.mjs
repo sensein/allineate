@@ -4,7 +4,7 @@
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { readProject } from '../project.js';
-import { act, NO_NAME, threadsOf } from '../comments.js';
+import { act, threadsOf } from '../comments.js';
 const PORT = +(process.env.PORT || 8471), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -34,8 +34,8 @@ const row = (id) => `#regions-list li[data-id="${id}"] .region-go`;
 const pick = async (p, id) => { await p.click(row(id)); return until(p, (x) => document.getElementById('hw-shape').dataset.id === x && !document.getElementById('hw-one').hidden, id); };
 const NEW = '#hw-comment-new textarea';
 const write = async (p, text, at = NEW) => { await p.click(at); await p.keyboard.type(text); };
-const said = (p) => p.$$eval('#hw-threads .hw-said', (l) => l.map((e) => [e.querySelector('b')?.textContent ?? '', e.querySelector('p')?.textContent ?? e.textContent, e.classList.contains('re') ? 're' : ''].join('|')));
-const hasSaid = (p, list) => until(p, (want) => [...document.querySelectorAll('#hw-threads .hw-said')].map((e) => [e.querySelector('b')?.textContent ?? '', e.querySelector('p')?.textContent ?? e.textContent, e.classList.contains('re') ? 're' : ''].join('|')).join('\n') === want, list.join('\n'), 10000);
+const said = (p) => p.$$eval('#hw-threads .hw-said', (l) => l.map((e) => [e.querySelector('b')?.textContent ?? '', e.querySelector('p')?.textContent ?? e.textContent.replace(/^(Comment deleted[^,]*), .*$/s, '$1'), e.classList.contains('re') ? 're' : ''].join('|')));
+const hasSaid = (p, list) => until(p, (want) => [...document.querySelectorAll('#hw-threads .hw-said')].map((e) => [e.querySelector('b')?.textContent ?? '', e.querySelector('p')?.textContent ?? e.textContent.replace(/^(Comment deleted[^,]*), .*$/s, '$1'), e.classList.contains('re') ? 're' : ''].join('|')).join('\n') === want, list.join('\n'), 10000);
 /** the scale bar is on the image, inside the window, and says a length */
 const scale = (p) => p.evaluate(() => { const e = document.getElementById('hw-scale'), r = e && e.getBoundingClientRect(), m = document.querySelector('main').getBoundingClientRect(); return { ok: !!r && r.width > 10 && /\d.*m$/.test(e.textContent.trim()) && r.top >= m.top && r.bottom <= Math.min(m.bottom, innerHeight) && r.left >= 0 && r.right <= innerWidth, text: e && e.textContent, main: Math.round(m.height) }; });
 const save = async (p, press = () => p.click('#hw-save-project')) => {
@@ -43,7 +43,7 @@ const save = async (p, press = () => p.click('#hw-save-project')) => {
   await until(p, () => !window.__project.busy || !!document.querySelector('dialog[open]'), null, 60000);
   const ask = await p.evaluate(() => document.querySelector('#names-dialog[open]')?.innerText ?? ''); if (ask) await p.click('#names-dialog-save');
   const d = await got, bytes = d && new Uint8Array(fs.readFileSync(await d.path())), file = bytes && await readProject(bytes);
-  return { ask, bytes, text: file ? file.labels[0].text : '', records: file ? file.labels[0].doc.annotations.flatMap((a) => a.properties.records || []) : [] };
+  return { ask, bytes, text: file ? file.labels[0].text : '', whole: file ? JSON.stringify(file) + file.labels.map((l) => l.text).join() : '', records: file ? file.labels[0].doc.annotations.flatMap((a) => a.properties.records || []) : [] };
 };
 const give = async (p, id, bytes) => { await p.evaluate(() => { window.__project.last && (window.__project.last.old = true); }); await p.setInputFiles(id, { name: 'from-a-colleague.allineate.zip', mimeType: 'application/zip', buffer: Buffer.from(bytes) }); return until(p, () => window.__project.last && !window.__project.last.old && !window.__project.busy, null, 180000); };
 
@@ -62,7 +62,7 @@ await a.click('.hw-said.re [data-talk="menu"]'); await a.click('[data-talk="edit
 check('an edit replaces the text and says so', await hasSaid(a, [FIRST, 'You|Yes. Moved.|re']) && /edited/.test(await a.textContent('.hw-said.re')), JSON.stringify(await said(a)));
 await a.click('[data-talk="resolve"]'); check('a resolved thread folds to one line, and is not counted as open', await until(a, () => !document.querySelector('.hw-said') && /^Resolved: Fits here/.test(document.querySelector('.hw-fold').textContent) && !document.querySelector('.region-talk.open') && document.querySelector('.region-talk').textContent === '2', null, 5000));
 await a.click('.hw-fold'); await a.click('[data-talk="again"]'); check('it can be opened again', await until(a, () => !!document.querySelector('[data-talk="reply"]') && !!document.querySelector('.region-talk.open'), null, 5000));
-await a.click('.hw-said:not(.re) [data-talk="menu"]'); await a.click('[data-talk="delete"]'); check('a deleted comment with replies keeps its place, without its text', await hasSaid(a, ['|Comment deleted|', 'You|Yes. Moved.|re']), JSON.stringify(await said(a)));
+await a.click('.hw-said:not(.re) [data-talk="menu"]'); check('at "Delete" the page says what others still have', /Copies that others have show the text until they take in your update\./.test(await a.textContent('.hw-said:not(.re)'))); await a.click('[data-talk="delete"]'); check('a deleted comment with replies keeps its place, without its text', await hasSaid(a, ['|Comment deleted by you|', 'You|Yes. Moved.|re']), JSON.stringify(await said(a)));
 await a.click('#told button:has-text("Undo")'); check('Undo on the image brings it back', await hasSaid(a, [FIRST, 'You|Yes. Moved.|re']), JSON.stringify(await said(a)));
 // what is typed stays while one looks at another shape, and Escape leaves the shape selected
 await write(a, 'Not sent yet'); await a.keyboard.press('Escape'); check('Escape leaves the field, not the shape', (await T(a, 't.selection()?.id')) === one && (await a.evaluate(() => document.activeElement.tagName)) !== 'TEXTAREA');
@@ -98,8 +98,8 @@ await a.click('#hw-rail #trace-undo'); check('and one Undo takes them away again
 // a file that changes one comment, deletes one and has one of a person whose typed name is "You"; then one with too many
 { const got = a.waitForEvent('download'); await a.evaluate(() => document.getElementById('trace-export').click()); await a.waitForSelector('#export-dialog[open]', { timeout: 120000 }); await a.click('#export-dialog .sh-actions button'); const doc = JSON.parse(fs.readFileSync(await (await got).path(), 'utf8'));
   const its = doc.annotations.find((x) => x.id === one).properties, was = its.records, of = (t) => threadsOf(was).flatMap((x) => [x.head, ...x.replies]).find((c) => c.text === t).id, before = await said(a), file = (records) => { its.records = records; return JSON.stringify(doc); };
-  let l = act(was, one, 'Ben', { op: 'edit', of: of('Meanwhile.'), text: 'Not at all.' }); l = act(l, one, NO_NAME, { op: 'delete', of: of('Yes. Moved.') }); l = act(l, one, 'You', { op: 'add', text: 'Who?' });
-  const ask = await add(a, file(l), 'add', 'changed.json'); check('changed and deleted comments are counted with their writers before the person says yes', /New: 1 comment\. Written by: You/.test(ask) && /Changed: 1 comment\. Written by: Ana/.test(ask) && /Deleted: 1 comment\. Written by: Ana/.test(ask), ask);
+  let l = act(was, one, 'Ben', { op: 'edit', of: of('Meanwhile.'), text: 'Not at all.' }); l = act(l, one, 'Ben', { op: 'delete', of: of('Yes. Moved.') }); l = act(l, one, 'You', { op: 'add', text: 'Who?' });
+  const ask = await add(a, file(l), 'add', 'changed.json'); check('changed and deleted comments are counted with their writers before the person says yes', /New: 1 comment\. Written by: You/.test(ask) && /Changed: 1 comment\. Written by: Ana/.test(ask) && /Deleted by another person: 1 comment\. Written by: Ana/.test(ask), ask);
   const now = JSON.stringify(await said(a)), told = await a.textContent('#told'); check('... and after it', /Changed: 1\. Deleted: 1\./.test(told), told);
   const old = await a.$$eval('.hw-was', (x) => x.map((e) => e.textContent).join(' / ')); check('the earlier texts stay under them', /Meanwhile\./.test(old) && /Yes\. Moved\./.test(old) && /Not at all\./.test(now), JSON.stringify([old, now]));
   check('an edit by another person says who', await a.$$eval('.hw-said .note', (x) => x.some((e) => e.textContent === 'edited by Ben')));
@@ -108,6 +108,16 @@ await a.click('#hw-rail #trace-undo'); check('and one Undo takes them away again
   await a.click('#hw-rail #trace-undo'); await a.click('#hw-rail #trace-undo'); check('Undo brings all back as it was', await hasSaid(a, before), JSON.stringify(await said(a)));
   let many = []; for (let i = 0; i < 200; i++) many = act(many, one, 'Ben', { op: 'add', text: `old ${i}` }, { now: Date.UTC(2020, 0, 1) + i });
   const none = await add(a, file(many), 'add', 'many.json'), box = await a.evaluate(() => document.body.innerText); check('a file with too many comments is refused in plain words, and nobody loses one', none === '' && /more than 200 comments/.test(box) && /nothing was added/.test(box) && JSON.stringify(await said(a)) === JSON.stringify(before), JSON.stringify([none, box.match(/With this file[^\n]*/)?.[0], await said(a)])); }
+
+// two people: Ana changes and deletes a comment that Ben has. Its texts go from his copy, too, and his file never brings them back
+{ await pick(b, one); const S = /Meanwhile|Later on/; await add(b, (await save(a)).bytes); const has = async (p) => S.test(await p.textContent('#hw-threads')), last = (x) => a.click(`.hw-thread:last-child [data-talk="${x}"]`);
+  check('Ben has the comment', await has(b)); await last('menu'); await last('edit'); await a.keyboard.press('Control+A'); await a.keyboard.type('Later on.'); await last('send'); await add(b, (await save(a)).bytes);
+  check('... and its earlier text after the edit', /Later on\./.test(await b.textContent('#hw-threads')) && /Meanwhile\./.test(await b.textContent('.hw-was'))); const bens = (await save(b)).bytes;
+  await last('menu'); await last('delete'); const mine = await said(a), hers = await save(a); check('Ana deletes it: her page and her file have none of its texts', !(await has(a)) && !S.test(hers.whole) && mine.at(-1) === '|Comment deleted by you|', JSON.stringify(mine));
+  await add(a, bens); check('the comments of Ben, who still has it, do not bring it back', !(await has(a)) && !S.test((await save(a)).whole), JSON.stringify(await said(a)));
+  const ask = await add(b, hers.bytes); check('Ben is told whose comment goes', /Deleted by the writer: 1 comment\. Written by: Ana\. The text goes here, too/.test(ask), ask);
+  const his = await save(b); check('then the texts are gone from his page and his file, and the page says who deleted it', !(await has(b)) && !S.test(his.whole) && /"own":true/.test(his.whole.replace(/[\s\\]/g, '')) && (await said(b)).includes('|Comment deleted by Ana|'), JSON.stringify(await said(b))); await b.screenshot({ path: path.join(SHOTS, 'comments_deleted.png') });
+  check('... and nothing comes back to Ana', (await add(a, his.bytes)) === '' || !(await has(a)), JSON.stringify(await said(a))); }
 await a.context().close(); await b.context().close();
 
 // ---- tablets: two tabs, and while one writes the image with its scale bar stays in sight

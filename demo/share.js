@@ -84,14 +84,27 @@ function isKnown(r, max) {
   if (r.kind === WAS) return isId(r.of) && isText(r.text, max);
   if (!KINDS.has(r.kind)) return true;
   if (r.kind === "comment.add") return (r.text === void 0 || isText(r.text, max)) && (r.to === void 0 || isId(r.to));
+  if (r.kind === "comment.delete" && r.own !== void 0 && r.own !== true) return false;
   return isId(r.of) && (r.kind !== "comment.edit" || isText(r.text, max));
 }
-var once = (list) => joinRecs(
-  list,
-  (r) => r.kind === WAS ? `${r.of} ${r.text}` : !KINDS.has(r.kind) || r.kind === "comment.add" ? "" : `${r.of} ${r.kind === "comment.delete" ? "" : r.at}`
+var once = (list) => silent(
+  joinRecs(
+    list,
+    (r) => r.kind === WAS ? `${r.of} ${r.text}` : !KINDS.has(r.kind) || r.kind === "comment.add" ? "" : `${r.of} ${r.kind === "comment.delete" ? "" : r.at}`
+  )
 );
 var later = (a, b) => !a || inTime(a, b) < 0 ? b : a;
-var earlier = (a, b) => !a || inTime(b, a) < 0 ? b : a;
+var byWriter = (add, r) => r.own === true && (r.by === add.by || r.by === NO_NAME || add.by === NO_NAME);
+function deletion(add, a, b) {
+  if (!a) return b;
+  const [x, y] = [byWriter(add, a), byWriter(add, b)];
+  return x === y ? inTime(b, a) < 0 ? b : a : y ? b : a;
+}
+var wiped = (c) => !!c?.gone && byWriter(c.add, c.gone);
+function silent(list) {
+  const said = byComment(list);
+  return list.filter((r) => r.kind !== WAS || !wiped(said.get(r.of)));
+}
 function byComment(list) {
   const all = /* @__PURE__ */ new Map();
   for (const add of list) if (add.kind === "comment.add") all.set(add.id, { add });
@@ -99,7 +112,7 @@ function byComment(list) {
     const c = KINDS.has(r.kind) && r.kind !== "comment.add" && all.get(r.of);
     if (!c) continue;
     if (r.kind === "comment.edit") c.edit = later(c.edit, r);
-    else if (r.kind === "comment.delete") c.gone = earlier(c.gone, r);
+    else if (r.kind === "comment.delete") c.gone = deletion(c.add, c.gone, r);
     else c.state = later(c.state, r);
   }
   return all;
@@ -108,11 +121,10 @@ function standing(list, lim) {
   const out = [];
   const said = [...byComment(list).values()].sort((a, b) => inTime(a.add, b.add)).slice(0, lim.shape);
   for (const { add, edit, gone, state } of said) {
-    const { id, shape, at, kind, to } = add;
-    if (gone) out.push({ id, shape, by: NO_NAME, at, kind, ...to === void 0 ? {} : { to } });
+    if (gone) out.push(without(add, "text"));
     else if (edit) out.push(without(add, "text"), edit);
     else out.push(add);
-    if (gone) out.push({ id: gone.id, shape: gone.shape, by: NO_NAME, at: gone.at, kind: gone.kind, of: id });
+    if (gone) out.push(gone);
     if (state) out.push(state);
   }
   return [...out, ...list.filter((r) => !KINDS.has(r.kind)).slice(0, lim.others)].sort(inTime);
@@ -155,16 +167,15 @@ function threadsOf(list) {
       at: add.at,
       text: gone ? null : (edit ?? add).text,
       ...edit && !gone ? { edited: { by: edit.by, at: edit.at } } : {},
+      ...gone ? { gone: { id: gone.id, by: gone.by, at: gone.at } } : {},
       ...earlierTexts.has(add.id) ? { was: earlierTexts.get(add.id) } : {}
     };
     const head = typeof add.to === "string" ? heads.get(add.to) : void 0;
     heads.set(add.id, head ?? add.id);
-    if (head) {
-      if (!gone || c.was) threads.get(head).replies.push(c);
-    } else
-      threads.set(add.id, { head: c, replies: [], resolved: state?.kind === "thread.resolve" ? { by: state.by, at: state.at } : null });
+    if (head) threads.get(head).replies.push(c);
+    else threads.set(add.id, { head: c, replies: [], resolved: state?.kind === "thread.resolve" ? { by: state.by, at: state.at } : null });
   }
-  return [...threads.values()].filter((t) => t.head.text !== null || t.head.was || t.replies.length);
+  return [...threads.values()];
 }
 var standingIn = (t) => [t.head, ...t.replies].filter((c) => c.text !== null);
 function countComments(list) {
@@ -385,7 +396,8 @@ function newsLines(news) {
   return [
     ...line("New", news.added),
     ...line("Changed", news.changed, '. The text that is here now stays under it as "Earlier text"'),
-    ...line("Deleted", news.deleted, '. The text that is here now stays there as "Earlier text"'),
+    ...line("Deleted by the writer", news.deleted, ". The text goes here, too"),
+    ...line("Deleted by another person", news.deletedByOther, '. The text that is here now stays there as "Earlier text"'),
     ...news.threads ? [`Resolved or opened again: ${plural(news.threads, "thread")}`] : []
   ];
 }

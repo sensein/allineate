@@ -1,7 +1,8 @@
 // Comments on a shape, with one level of replies (issue #462), kept as the records of records.ts:
 //   comment.add     { text, to? }   its id is the id of the comment; `to`: the comment that it answers
 //   comment.edit    { of, text }    the last one counts
-//   comment.delete  { of }          always wins, whatever the times, and holds no name
+//   comment.delete  { of, own? }    always wins, whatever the times. `own`: by the writer of the comment. Then no text of it stays, here or in any copy
+//                                   that takes this in, and no file can bring one back
 //   thread.resolve, thread.open     { of }: the first comment of the thread; the last one counts
 //   comment.was     { of, text }    a text that a file replaced or deleted here (takeIn): the record of that text, under its own id, name and time
 // A list keeps only what still stands: a text that was edited or deleted goes, and of several edits the last one stays. That follows from
@@ -27,6 +28,7 @@ function isKnown(r: Rec, max: number): boolean {
   if (r.kind === WAS) return isId(r.of) && isText(r.text, max);
   if (!KINDS.has(r.kind)) return true;
   if (r.kind === 'comment.add') return (r.text === undefined || isText(r.text, max)) && (r.to === undefined || isId(r.to));
+  if (r.kind === 'comment.delete' && r.own !== undefined && r.own !== true) return false;
   return isId(r.of) && (r.kind !== 'comment.edit' || isText(r.text, max));
 }
 
@@ -38,15 +40,30 @@ interface Said {
 }
 /** each record once. One about a comment is the same only when it is about the same one, and where the last one counts, of the same time */
 const once = (list: readonly Rec[]): Rec[] =>
-  joinRecs(list, (r) =>
-    r.kind === WAS
-      ? `${r.of as string} ${r.text as string}`
-      : !KINDS.has(r.kind) || r.kind === 'comment.add'
-        ? ''
-        : `${r.of as string} ${r.kind === 'comment.delete' ? '' : r.at}`,
+  silent(
+    joinRecs(list, (r) =>
+      r.kind === WAS
+        ? `${r.of as string} ${r.text as string}`
+        : !KINDS.has(r.kind) || r.kind === 'comment.add'
+          ? ''
+          : `${r.of as string} ${r.kind === 'comment.delete' ? '' : r.at}`,
+    ),
   );
 const later = (a: Rec | undefined, b: Rec): Rec => (!a || inTime(a, b) < 0 ? b : a);
-const earlier = (a: Rec | undefined, b: Rec): Rec => (!a || inTime(b, a) < 0 ? b : a);
+/** the writer of the comment deleted it. Names are not checked, but a deletion under another name is not the writer's, whatever it says */
+const byWriter = (add: Rec, r: Rec): boolean => r.own === true && (r.by === add.by || r.by === NO_NAME || add.by === NO_NAME);
+/** the deletion that counts: the writer's goes before that of somebody else, then the earlier one */
+function deletion(add: Rec, a: Rec | undefined, b: Rec): Rec {
+  if (!a) return b;
+  const [x, y] = [byWriter(add, a), byWriter(add, b)];
+  return x === y ? (inTime(b, a) < 0 ? b : a) : y ? b : a;
+}
+const wiped = (c: Said | undefined): boolean => !!c?.gone && byWriter(c.add, c.gone);
+/** without the earlier texts of comments that their writers deleted */
+function silent(list: readonly Rec[]): Rec[] {
+  const said = byComment(list);
+  return list.filter((r) => r.kind !== WAS || !wiped(said.get(r.of as string)));
+}
 /** what stands of each comment. A record about a comment that is not there is left out */
 function byComment(list: readonly Rec[]): Map<string, Said> {
   const all = new Map<string, Said>();
@@ -55,7 +72,7 @@ function byComment(list: readonly Rec[]): Map<string, Said> {
     const c = KINDS.has(r.kind) && r.kind !== 'comment.add' && all.get(r.of as string);
     if (!c) continue;
     if (r.kind === 'comment.edit') c.edit = later(c.edit, r);
-    else if (r.kind === 'comment.delete') c.gone = earlier(c.gone, r);
+    else if (r.kind === 'comment.delete') c.gone = deletion(c.add, c.gone, r);
     else c.state = later(c.state, r);
   }
   return all;
@@ -69,11 +86,10 @@ function standing(list: readonly Rec[], lim: Limits): Rec[] {
   const out: Rec[] = [];
   const said = [...byComment(list).values()].sort((a, b) => inTime(a.add, b.add)).slice(0, lim.shape);
   for (const { add, edit, gone, state } of said) {
-    const { id, shape, at, kind, to } = add;
-    if (gone) out.push({ id, shape, by: NO_NAME, at, kind, ...(to === undefined ? {} : { to }) });
+    if (gone) out.push(without(add, 'text'));
     else if (edit) out.push(without(add, 'text'), edit);
     else out.push(add);
-    if (gone) out.push({ id: gone.id, shape: gone.shape, by: NO_NAME, at: gone.at, kind: gone.kind, of: id });
+    if (gone) out.push(gone);
     if (state) out.push(state);
   }
   return [...out, ...list.filter((r) => !KINDS.has(r.kind)).slice(0, lim.others)].sort(inTime);
@@ -116,14 +132,18 @@ export interface News {
   added: string[];
   /** the text is another one now, or the name */
   changed: string[];
+  /** by their writers: the text goes here, too */
   deleted: string[];
+  /** by somebody else: the text that is here stays as an earlier one */
+  deletedByOther: string[];
   /** threads that were resolved or opened again */
   threads: number;
 }
 const textNow = (c: Said): string | null => (c.gone ? null : ((c.edit ?? c.add).text as string));
 /**
  * The records of a file (`joinAll`) onto those that are here, and what that changes. Nothing is dropped without a word: a text that was here and
- * is replaced or deleted stays as `comment.was`, and `over` says that there would be more than a shape can have. Then nothing is to be taken
+ * is replaced, or deleted by somebody other than its writer, stays as `comment.was`, and `over` says that there would be more than a shape can
+ * have. Then nothing is to be taken
  */
 export function takeIn(
   here: readonly Rec[],
@@ -133,7 +153,8 @@ export function takeIn(
   const all = once([...here, ...file]);
   const before = byComment(here);
   const after = byComment(all);
-  const news: News = { added: [], changed: [], deleted: [], threads: 0 };
+  const news: News = { added: [], changed: [], deleted: [], deletedByOther: [], threads: 0 };
+  const kept = new Set(here.filter((r) => r.kind === WAS).map((r) => r.of));
   const was: Rec[] = [];
   for (const [id, c] of after) {
     const old = before.get(id);
@@ -143,10 +164,14 @@ export function takeIn(
       continue;
     }
     if ((old.state?.kind === 'thread.resolve') !== (c.state?.kind === 'thread.resolve')) news.threads++;
-    if (had === null) continue;
+    if (had === null) {
+      if (kept.has(id) && wiped(c) && !wiped(old)) news.deleted.push(old.add.by); // its earlier text goes now
+      continue;
+    }
     const other = old.add.by !== NO_NAME && old.add.by !== c.add.by;
     if (text === had && !other) continue;
-    news[text === null ? 'deleted' : 'changed'].push(old.add.by);
+    news[wiped(c) ? 'deleted' : text === null ? 'deletedByOther' : 'changed'].push(old.add.by);
+    if (wiped(c)) continue;
     const r = old.edit ?? old.add;
     was.push({ id: r.id, shape: r.shape, by: r.by, at: r.at, kind: WAS, of: id, text: had });
   }
@@ -173,8 +198,10 @@ export interface Comment {
   id: string;
   by: string;
   at: string;
-  /** null: it was deleted, and has replies */
+  /** null: it was deleted */
   text: string | null;
+  /** when and by whom, if it was deleted */
+  gone?: { id: string; by: string; at: string };
   /** when and by whom, if it was edited */
   edited?: { by: string; at: string };
   /** texts that it had before a file replaced or deleted them */
@@ -185,7 +212,7 @@ export interface Thread {
   replies: Comment[];
   resolved: { by: string; at: string } | null;
 }
-/** the threads of a shape in the order of time. A deleted comment is there only while it has replies or an earlier text */
+/** the threads of a shape in the order of time. A deleted comment keeps its place: who deleted it, and when */
 export function threadsOf(list: readonly Rec[]): Thread[] {
   const earlierTexts = new Map<string, NonNullable<Comment['was']>>();
   for (const r of list)
@@ -204,17 +231,16 @@ export function threadsOf(list: readonly Rec[]): Thread[] {
       at: add.at,
       text: gone ? null : ((edit ?? add).text as string),
       ...(edit && !gone ? { edited: { by: edit.by, at: edit.at } } : {}),
+      ...(gone ? { gone: { id: gone.id, by: gone.by, at: gone.at } } : {}),
       ...(earlierTexts.has(add.id) ? { was: earlierTexts.get(add.id)! } : {}),
     };
     // it answers one that was there before it; else it stands alone
     const head = typeof add.to === 'string' ? heads.get(add.to) : undefined;
     heads.set(add.id, head ?? add.id);
-    if (head) {
-      if (!gone || c.was) threads.get(head)!.replies.push(c);
-    } else
-      threads.set(add.id, { head: c, replies: [], resolved: state?.kind === 'thread.resolve' ? { by: state.by, at: state.at } : null });
+    if (head) threads.get(head)!.replies.push(c);
+    else threads.set(add.id, { head: c, replies: [], resolved: state?.kind === 'thread.resolve' ? { by: state.by, at: state.at } : null });
   }
-  return [...threads.values()].filter((t) => t.head.text !== null || t.head.was || t.replies.length);
+  return [...threads.values()];
 }
 /** the comments of a thread that were not deleted */
 export const standingIn = (t: Thread): Comment[] => [t.head, ...t.replies].filter((c) => c.text !== null);
@@ -250,10 +276,9 @@ export const earlierText = (n: number): string => `${n} earlier text${n === 1 ? 
 export const commentsText = ({ comments, shapes }: { comments: number; shapes: number }): string =>
   `${comments} comment${comments === 1 ? '' : 's'} on ${shapes} shape${shapes === 1 ? '' : 's'}`;
 
-/** the records `ids` get the name `to` in place of `from`; one that says that something was deleted holds no name, and stays so */
+/** the records `ids` get the name `to` in place of `from` */
 export function rename(list: readonly Rec[], ids: ReadonlySet<string>, from: string, to: string): Rec[] {
-  const gone = new Set(list.filter((r) => r.kind === 'comment.delete').flatMap((r) => [r.id, r.of as string]));
-  return list.map((r) => (ids.has(r.id) && r.by === from && !gone.has(r.id) ? { ...r, by: to } : r));
+  return list.map((r) => (ids.has(r.id) && r.by === from ? { ...r, by: to } : r));
 }
 
 // ------------------------------------------------------------ what a person does
@@ -278,7 +303,8 @@ export function act(
   shape: string,
   by: string,
   a: CommentAct,
-  { now = Date.now(), id = newId(), lim = COMMENT_LIMITS as Limits } = {},
+  // `wrote`: it is known that this person wrote the comment, also when the name is another one now
+  { now = Date.now(), id = newId(), lim = COMMENT_LIMITS as Limits, wrote = false } = {},
 ): Rec[] {
   // the person takes earlier texts away: with the comment, or alone
   const rest = a.op === 'delete' || a.op === 'forget' ? list.filter((r) => r.kind !== WAS || r.of !== a.of) : list;
@@ -299,7 +325,10 @@ export function act(
     if (a.op === 'add' && said.size >= lim.shape) throw new Error(`This shape has ${lim.shape} comments, and cannot have more.`);
     more.text = text;
   }
-  const who = a.op === 'delete' ? NO_NAME : [...by].slice(0, 200).join('') || NO_NAME;
+  const me = [...by].slice(0, 200).join('') || NO_NAME;
+  const own = a.op === 'delete' && (wrote || (me !== NO_NAME && me === there!.add.by));
+  if (own) more.own = true;
+  const who = own && there!.add.by !== NO_NAME ? there!.add.by : me; // under the name that the comment has
   // Later than what it is about, whatever the clocks say. Of the others only what is near counts: one wrong clock does not date all that follow
   const about = list.filter((x) => target !== undefined && (x.id === target || x.of === target));
   const at = timeAfter([...about, ...list.filter((x) => Date.parse(x.at) < now + NEAR)], now);

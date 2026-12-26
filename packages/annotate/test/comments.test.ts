@@ -85,7 +85,7 @@ describe('joining two copies', () => {
       expect(j(all, b)).toEqual(all);
       expect(readRecords(all, small)).toEqual({ records: all, leftOut: 0 });
       expect(JSON.stringify(j(j(b, e), j(a, c)))).toBe(JSON.stringify(j(j(b, e), j(a, c)))); // and the threads can be shown
-      expect(threadsOf(all).every((t) => t.replies.every((r) => r.text !== null))).toBe(true);
+      expect(threadsOf(all).every((t) => [t.head, ...t.replies].every((r) => (r.text === null) === !!r.gone))).toBe(true);
     }
   });
 
@@ -158,7 +158,7 @@ describe('joining two copies', () => {
     expect(joinRecords(a, nameless)).toEqual(a);
     const gone = say(a, { op: 'delete', of: a[0]!.id });
     expect(joinRecords(a, gone)).toEqual(gone);
-    expect(JSON.stringify(joinRecords(a, gone))).not.toMatch(/cut off|Ana/);
+    expect(JSON.stringify(joinRecords(a, gone))).not.toMatch(/cut off/);
     // an edit on the other side does not bring it back, whatever its time
     const later = say(a, { op: 'edit', of: a[0]!.id, text: 'new' }, 'Ana', T0 + 1e6);
     expect(joinRecords(gone, later)).toEqual(gone);
@@ -196,7 +196,7 @@ describe('what a list keeps', () => {
 });
 
 describe('threads', () => {
-  it('one level of replies; a deleted comment stays only with replies', () => {
+  it('one level of replies; a deleted comment keeps its place', () => {
     let l = say([], { op: 'add', text: 'head' });
     const head = l[0]!.id;
     l = say(l, { op: 'add', text: 'reply', to: head }, 'Ben');
@@ -205,12 +205,12 @@ describe('threads', () => {
     expect(threadsOf(l)).toHaveLength(1);
     expect(threadsOf(l)[0]!.replies.map((c) => c.text)).toEqual(['reply', 'to the reply']);
     l = say(l, { op: 'delete', of: head });
-    expect(threadsOf(l)[0]!.head).toMatchObject({ text: null, by: NO_NAME });
+    expect(threadsOf(l)[0]!.head).toMatchObject({ text: null, gone: { by: 'Ana' } });
     expect(countComments(l)).toEqual({ comments: 2, open: 1 });
     l = say(l, { op: 'resolve', of: head });
     expect(countComments(l)).toEqual({ comments: 2, open: 0 });
     for (const t of threadsOf(l)[0]!.replies) l = say(l, { op: 'delete', of: t.id });
-    expect(threadsOf(l)).toEqual([]);
+    expect(threadsOf(l)[0]!.replies.map((c) => c.text)).toEqual([null, null]);
     expect(countComments(l)).toEqual({ comments: 0, open: 0 });
     expect(() => say(l, { op: 'edit', of: head, text: 'x' })).toThrow('no longer there');
   });
@@ -289,7 +289,8 @@ describe('what a document says of its comments', () => {
     expect(commentsText(commentsIn([{ properties: { records: l } }]))).toBe('2 comments on 1 shape');
     const [gone, two, three] = l.filter((r) => r.kind === 'comment.add') as [Rec, Rec, Rec];
     const named = rename(l, new Set([gone.id, two.id, l.find((r) => r.kind === 'comment.delete')!.id]), NO_NAME, 'Ana');
-    expect(named.filter((r) => r.by === 'Ana').map((r) => r.id)).toEqual([two.id]); // not the deleted one, and not one from elsewhere
+
+    expect(named.filter((r) => r.by === 'Ana').map((r) => r.id)).toEqual([gone.id, two.id, l.find((r) => r.kind === 'comment.delete')!.id]);
     expect(named.find((r) => r.id === three.id)).toBe(three);
     expect(readRecords(named)).toEqual({ records: named, leftOut: 0 });
   });
@@ -306,7 +307,7 @@ describe('the comments of a file', () => {
     expect(takeIn(start, old).over).toBe(true);
     expect(takeIn(start, old.slice(0, -1))).toMatchObject({
       over: false,
-      news: { added: Array(199).fill('Ben'), changed: [], deleted: [] },
+      news: { added: Array(199).fill('Ben'), changed: [], deleted: [], deletedByOther: [] },
     });
     const half = (by: string) => Array.from({ length: 150 }).reduce<Rec[]>((l, _, i) => say(l, { op: 'add', text: `${i}` }, by), []);
     expect(takeIn(half('Ana'), half('Ben')).over).toBe(true);
@@ -322,13 +323,13 @@ describe('the comments of a file', () => {
       [edited, 'CA3'],
     ] as const) {
       const r = takeIn(start, file);
-      expect(r.news).toEqual({ added: [], changed: ['Ana'], deleted: [], threads: 0 });
+      expect(r.news).toEqual({ added: [], changed: ['Ana'], deleted: [], deletedByOther: [], threads: 0 });
       expect(threadsOf(r.records)[0]!.head).toMatchObject({ text: now, was: [{ by: 'Ana', at: start[0]!.at, text: 'this is CA1' }] });
       // through a file, and taken again: nothing more happens
       expect(readRecords(JSON.parse(JSON.stringify(r.records)))).toEqual({ records: r.records, leftOut: 0 });
       expect(takeIn(r.records, file)).toEqual({
         records: r.records,
-        news: { added: [], changed: [], deleted: [], threads: 0 },
+        news: { added: [], changed: [], deleted: [], deletedByOther: [], threads: 0 },
         over: false,
       });
     }
@@ -338,25 +339,59 @@ describe('the comments of a file', () => {
     const mine = takeIn(start, file).records;
     expect(joinRecords(mine, takeIn(start, file).records)).toEqual(mine);
   });
-  it('a deleted one is counted, and its text stays until the person removes it', () => {
-    const r = takeIn(start, say(start, { op: 'delete', of }));
-    expect(r.news).toEqual({ added: [], changed: [], deleted: ['Ana'], threads: 0 });
-    expect(threadsOf(r.records)[0]!.head).toMatchObject({ text: null, was: [{ text: 'this is CA1' }] });
+  const noText = (l: readonly Rec[]) => expect(JSON.stringify(l)).not.toMatch(/CA1|CA3/);
+  it('the writer deletes a comment: its texts go from the copy of a colleague, too, and never come back', () => {
+    const edited = say(start, { op: 'edit', of, text: 'CA3' }, 'Ana', T0 + 5);
+    const ben = takeIn(start, edited).records; // he has both texts
+    expect(threadsOf(ben)[0]!.head.was).toHaveLength(1);
+    const ana = say(edited, { op: 'delete', of }, 'Ana', T0 + 9);
+    noText(ana);
+    // she takes his comments in before he has her deletion
+    const early = takeIn(ana, ben);
+    expect(early.records).toEqual(ana);
+    expect(joinRecords(ana, ben)).toEqual(ana);
+    // he takes hers in, and it goes back to her
+    const r = takeIn(ben, ana);
+    expect(r.news).toEqual({ added: [], changed: [], deleted: ['Ana'], deletedByOther: [], threads: 0 });
+    noText(r.records);
+    expect(threadsOf(r.records)[0]!.head).toMatchObject({ text: null, gone: { by: 'Ana', at: new Date(T0 + 9).toISOString() } });
     expect(countComments(r.records)).toEqual({ comments: 0, open: 0 });
-    expect(earlierIn([{ properties: { records: r.records } }])).toBe(1);
-    const gone = say(r.records, { op: 'forget', of });
-    expect(threadsOf(gone)).toEqual([]);
-    expect(JSON.stringify(gone)).not.toMatch(/CA1/);
+    expect(takeIn(ana, r.records)).toMatchObject({ records: ana, news: { added: [], changed: [], deleted: [] } });
+    // a third person with an old copy, and the same without names
+    for (const old of [start, edited, ben, withoutName(ben)]) noText(takeIn(r.records, old).records);
+    noText(takeIn(ben, withoutName(ana)).records);
+    noText(takeIn(withoutName(ben), ana).records);
   });
-  it('a person who deletes a comment deletes its earlier texts, too', () => {
-    const r = takeIn(start, say(start, { op: 'edit', of, text: 'CA3' }, 'Ana', T0 + 5)).records;
-    expect(JSON.stringify(say(r, { op: 'delete', of }))).not.toMatch(/CA1|CA3/);
+  it('somebody else deletes it: it says who, and the text stays as an earlier one until the person removes it', () => {
+    const byBen = say(start, { op: 'delete', of }, 'Ben', T0 + 9);
+    const r = takeIn(start, byBen);
+    expect(r.news).toEqual({ added: [], changed: [], deleted: [], deletedByOther: ['Ana'], threads: 0 });
+    expect(threadsOf(r.records)[0]!.head).toMatchObject({ text: null, gone: { by: 'Ben' }, was: [{ text: 'this is CA1' }] });
+    expect(earlierIn([{ properties: { records: r.records } }])).toBe(1);
+    noText(say(r.records, { op: 'forget', of }));
+    // then the writer does, too: the text goes, and it is counted
+    const both = takeIn(r.records, say(start, { op: 'delete', of }, 'Ana', T0 + 20));
+    expect(both.news.deleted).toEqual(['Ana']);
+    noText(both.records);
+    expect(threadsOf(both.records)[0]!.head.gone).toMatchObject({ by: 'Ana' });
+  });
+  it("a deletion that says it is the writer's, under another name, is not", () => {
+    const forged = say(start, { op: 'delete', of }, 'Ben').map((r) => (r.kind === 'comment.delete' ? { ...r, own: true } : r));
+    expect(takeIn(start, forged).news).toMatchObject({ deleted: [], deletedByOther: ['Ana'] });
+    expect(readRecords([start[0], { ...forged.find((r) => r.kind === 'comment.delete')!, own: 'yes' }]).leftOut).toBe(1);
+  });
+  it('a person with another name now, or with none, deletes the comment as its writer', () => {
+    const byId = (list: Rec[], by: string) => act(list, SHAPE, by, { op: 'delete', of: list[0]!.id }, { now: T0 + 9, wrote: true });
+    expect(threadsOf(byId(start, 'Ana B.'))[0]!.head.gone).toMatchObject({ by: 'Ana' });
+    const nameless = say([], { op: 'add', text: 'this is CA1' }, NO_NAME);
+    noText(takeIn(nameless, byId(nameless, NO_NAME)).records);
+    noText(takeIn(nameless, byId(nameless, 'Ana')).records);
   });
   it('new ones and resolved threads are counted; what is newer here is not changed', () => {
     const newer = say(start, { op: 'edit', of, text: 'here' }, 'Ana', T0 + 9);
     const file = say(say(start, { op: 'edit', of, text: 'there' }, 'Ana', T0 + 5), { op: 'resolve', of }, 'Ben', T0 + 6);
     const r = takeIn(newer, say(file, { op: 'add', text: 'new' }, 'Ben', T0 + 7));
-    expect(r.news).toEqual({ added: ['Ben'], changed: [], deleted: [], threads: 1 });
+    expect(r.news).toEqual({ added: ['Ben'], changed: [], deleted: [], deletedByOther: [], threads: 1 });
     expect(text(r.records)).toEqual(['here', 'new']);
   });
 });
@@ -384,7 +419,7 @@ describe('small things', () => {
     const of = last[0]!.id;
     expect(() => say(last, { op: 'resolve', of })).toThrow('nothing can follow it');
     expect(() => say(last, { op: 'edit', of, text: 'y' })).toThrow('nothing can follow it');
-    expect(threadsOf(say(last, { op: 'delete', of }))).toEqual([]);
+    expect(threadsOf(say(last, { op: 'delete', of }))[0]!.head.text).toBeNull();
     expect(say(last, { op: 'add', text: 'y' })).toHaveLength(2);
   });
 });

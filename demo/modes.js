@@ -304,7 +304,12 @@ var COMMENT_LIMITS = {
 var WAS = "comment.was";
 var KINDS2 = /* @__PURE__ */ new Set(["comment.add", "comment.edit", "comment.delete", "thread.resolve", "thread.open"]);
 var later = (a2, b) => !a2 || inTime(a2, b) < 0 ? b : a2;
-var earlier = (a2, b) => !a2 || inTime(b, a2) < 0 ? b : a2;
+var byWriter = (add, r) => r.own === true && (r.by === add.by || r.by === NO_NAME || add.by === NO_NAME);
+function deletion(add, a2, b) {
+  if (!a2) return b;
+  const [x, y] = [byWriter(add, a2), byWriter(add, b)];
+  return x === y ? inTime(b, a2) < 0 ? b : a2 : y ? b : a2;
+}
 function byComment(list2) {
   const all = /* @__PURE__ */ new Map();
   for (const add of list2) if (add.kind === "comment.add") all.set(add.id, { add });
@@ -312,7 +317,7 @@ function byComment(list2) {
     const c = KINDS2.has(r.kind) && r.kind !== "comment.add" && all.get(r.of);
     if (!c) continue;
     if (r.kind === "comment.edit") c.edit = later(c.edit, r);
-    else if (r.kind === "comment.delete") c.gone = earlier(c.gone, r);
+    else if (r.kind === "comment.delete") c.gone = deletion(c.add, c.gone, r);
     else c.state = later(c.state, r);
   }
   return all;
@@ -335,16 +340,15 @@ function threadsOf(list2) {
       at: add.at,
       text: gone ? null : (edit ?? add).text,
       ...edit && !gone ? { edited: { by: edit.by, at: edit.at } } : {},
+      ...gone ? { gone: { id: gone.id, by: gone.by, at: gone.at } } : {},
       ...earlierTexts.has(add.id) ? { was: earlierTexts.get(add.id) } : {}
     };
     const head = typeof add.to === "string" ? heads.get(add.to) : void 0;
     heads.set(add.id, head ?? add.id);
-    if (head) {
-      if (!gone || c.was) threads.get(head).replies.push(c);
-    } else
-      threads.set(add.id, { head: c, replies: [], resolved: state?.kind === "thread.resolve" ? { by: state.by, at: state.at } : null });
+    if (head) threads.get(head).replies.push(c);
+    else threads.set(add.id, { head: c, replies: [], resolved: state?.kind === "thread.resolve" ? { by: state.by, at: state.at } : null });
   }
-  return [...threads.values()].filter((t) => t.head.text !== null || t.head.was || t.replies.length);
+  return [...threads.values()];
 }
 var standingIn = (t) => [t.head, ...t.replies].filter((c) => c.text !== null);
 var NEAR = 24 * 3600 * 1e3;
@@ -1194,7 +1198,7 @@ function commentsPanel(d, about) {
     const me = d.me();
     const all = inPlace(threadsOf(list2));
     const there = new Set(all.flatMap((t) => [t.head.id, ...t.replies.map((c) => c.id)]));
-    const heads = new Set(all.filter((t) => !t.resolved).map((t) => t.head.id));
+    const heads = new Set(all.filter((t) => !t.resolved && standingIn(t).length).map((t) => t.head.id));
     if (s.reply && !heads.has(s.reply)) s.reply = null;
     if (s.edit && !there.has(s.edit)) s.edit = null;
     if (s.menu && !there.has(s.menu)) s.menu = null;
@@ -1223,6 +1227,12 @@ function commentsPanel(d, about) {
     const threadEl = (of) => [...threads.children].find((x) => x.dataset.thread === of);
     const mine = (c) => d.wrote(c.id) || me !== NO_NAME && c.by === me;
     const nameOf = (x, own = false) => writerText(x.by, own);
+    const goneText = (c) => {
+      if (!c.gone) return "Comment deleted";
+      const you = c.gone.by === me && (me !== NO_NAME || d.wrote(c.gone.id));
+      const who = you ? " by you" : c.gone.by === NO_NAME ? "" : ` by ${nameOf(c.gone)}`;
+      return `Comment deleted${who}, ${timeText(c.gone.at)}`;
+    };
     const editing = (c) => {
       const f2 = field(`${id} edit ${c.id}`, {
         hint: "Edit the comment",
@@ -1246,7 +1256,8 @@ function commentsPanel(d, about) {
         }),
         button("Remove", "forget", run2({ op: "forget", of: c.id }, t.head.id))
       );
-      if (c.text === null) return h("div", { className: `hw-said gone${re ? " re" : ""}` }, "Comment deleted", before);
+      if (c.text === null)
+        return h("div", { className: `hw-said gone${re ? " re" : ""}`, dataset: { comment: c.id } }, goneText(c), before);
       const own = mine(c);
       const time = h("time", { dateTime: c.at, title: new Date(c.at).toLocaleString("en-US") }, timeText(c.at));
       const edited = c.edited && h(
@@ -1294,13 +1305,14 @@ function commentsPanel(d, about) {
             )
           ),
           button("Delete", "delete", run2({ op: "delete", of: c.id }, t.head.id))
-        )
+        ),
+        s.menu === c.id && s.edit !== c.id && h("p", { className: "hw-copies" }, "Copies that others have show the text until they take in your update.")
       );
     };
     const thread = (t) => {
       const of = t.head.id;
       const open2 = !t.resolved || s.unfolded.has(of);
-      const line = t.resolved ? open2 ? `Resolved by ${t.resolved.by === me && me !== NO_NAME ? "you" : nameOf(t.resolved)}` : `Resolved: ${oneLine(standingIn(t)[0]?.text ?? "Comment deleted")}` : "";
+      const line = t.resolved ? open2 ? `Resolved by ${t.resolved.by === me && me !== NO_NAME ? "you" : nameOf(t.resolved)}` : `Resolved: ${oneLine(standingIn(t)[0]?.text ?? goneText(t.head))}` : "";
       const fold = t.resolved && h(
         "button",
         {
@@ -1331,7 +1343,7 @@ function commentsPanel(d, about) {
             )
           }).el
         );
-      else
+      else if (standingIn(t).length)
         el.append(
           h(
             "div",
@@ -4238,11 +4250,11 @@ function answer(a2, s, patch, at) {
   };
   if (next.name === "not there") next.outline = null;
   if (next.name === "right") next.correct_label = null;
-  const earlier2 = [...was?.earlier ?? [], ...was && (replaced(was, next) || judges && was.from) ? [withoutEarlier(was)] : []];
+  const earlier = [...was?.earlier ?? [], ...was && (replaced(was, next) || judges && was.from) ? [withoutEarlier(was)] : []];
   if (was?.comment && next.comment !== was.comment && !ownComment(was, at.window) && !stillOpen(was, commented)) {
-    if (!earlier2.some((q) => sameComment(q, was))) earlier2.push(commentOf(was));
+    if (!earlier.some((q) => sameComment(q, was))) earlier.push(commentOf(was));
   }
-  const others = earlier2.filter((q) => said_(q) || !sameComment(q, next));
+  const others = earlier.filter((q) => said_(q) || !sameComment(q, next));
   if (others.length) next.earlier = lastOf(others);
   return { ...a2, by: { ...a2.by, [s.id]: next } };
 }
@@ -4269,7 +4281,7 @@ function joinAnswer(a2, b) {
     if (q.comment && !stillOpen(q, said.commented) && (said.comment_in || q.comment_in || said.comment_from !== q.comment_from) && ![said, ...chain.values()].some((p) => sameComment(p, q) && p.commented >= q.commented || steppedTo(q, p)))
       chain.set(commentKey(q), commentOf(q));
   const when = (q) => q.judged || q.commented;
-  const earlier2 = lastOf([...chain.values()].sort((p, q) => when(p) < when(q) ? -1 : when(p) > when(q) ? 1 : 0));
+  const earlier = lastOf([...chain.values()].sort((p, q) => when(p) < when(q) ? -1 : when(p) > when(q) ? 1 : 0));
   return {
     structure: won.structure,
     name: won.name,
@@ -4289,19 +4301,19 @@ function joinAnswer(a2, b) {
     ...said.comment_in ? { comment_in: said.comment_in } : {},
     ...said.comment_since ? { comment_since: said.comment_since } : {},
     ...said.comment_open ? { comment_open: true } : {},
-    ...earlier2.length ? { earlier: earlier2 } : {}
+    ...earlier.length ? { earlier } : {}
   };
 }
 var samePerson = (a2, b) => a2.trim().toLowerCase() === b.trim().toLowerCase();
 function signed(q, who, among) {
   const name = (was) => samePerson(was ?? who, among) ? void 0 : was ?? who;
-  const { from, comment_from, earlier: earlier2, ...rest } = q;
+  const { from, comment_from, earlier, ...rest } = q;
   const [f, c] = [name(from), name(comment_from)];
   return {
     ...rest,
     ...f && (q.name || q.outline || q.correct_label) ? { from: f } : {},
     ...c && q.comment ? { comment_from: c } : {},
-    ...earlier2 ? { earlier: earlier2.map((p) => signed(p, who, among)) } : {}
+    ...earlier ? { earlier: earlier.map((p) => signed(p, who, among)) } : {}
   };
 }
 function mergeAnswers(a2, b_) {
@@ -4401,8 +4413,8 @@ function readAnswers(text3, set, sha256) {
   for (const v of Array.isArray(j.answers) ? j.answers : []) {
     const a2 = one(v);
     if (!a2) continue;
-    const earlier2 = (Array.isArray(v.earlier) ? v.earlier : []).slice(0, 2 * EARLIER).map(one);
-    if (earlier2.some((q) => q)) a2.earlier = earlier2.filter((q) => !!q);
+    const earlier = (Array.isArray(v.earlier) ? v.earlier : []).slice(0, 2 * EARLIER).map(one);
+    if (earlier.some((q) => q)) a2.earlier = earlier.filter((q) => !!q);
     by2[a2.structure] = a2;
   }
   const reviewer = s(j.reviewer, 200);
