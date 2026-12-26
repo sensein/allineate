@@ -2435,6 +2435,7 @@ var PictureTurn = class {
 
 // packages/app/src/modes/state.ts
 var MODES = ["explore", "annotate", "review", "workbench"];
+var SHOWN_MODES = ["explore", "annotate", "review"];
 var isMode = (x) => typeof x === "string" && MODES.includes(x);
 var MODE_SPECS = {
   explore: {
@@ -2484,7 +2485,8 @@ var int = (x, lo, hi) => Number.isInteger(x) && x >= lo && x <= hi ? x : null;
 function decodeModes(ui, search) {
   const q = new URLSearchParams(search);
   const u = obj2(ui);
-  const raw = u.app ?? q.get("app") ?? void 0;
+  const asked = q.get("app");
+  const raw = asked === "workbench" ? asked : (u.app === "workbench" ? null : u.app) ?? asked ?? void 0;
   const session = newSession();
   let notice = "";
   if (raw !== void 0) {
@@ -2516,7 +2518,7 @@ function decodeAnnotate(x, base = DEFAULT_ANNOTATE) {
   return out;
 }
 function encodeModes(s) {
-  const out = { app: s.mode, annotate: { ...s.annotate } };
+  const out = { ...s.mode === "workbench" ? {} : { app: s.mode }, annotate: { ...s.annotate } };
   if (s.review) out.review = { ...s.review };
   const { group, order, filter } = s.explore;
   const filtered = Object.keys(filter).length > 0;
@@ -2858,7 +2860,9 @@ function buildExplore(d) {
   const chanSlot = h("div", { id: "hw-ex-chanslot", className: "hw-chanslot" }, chans);
   const vImages = h("div", { id: "hw-ex-images", className: "hw-ex-stains", role: "group", "aria-label": "images of this sample" });
   const vNote = h("p", { id: "hw-ex-note", className: "note hw-ex-warn" });
+  const metaHead = h("h4", {});
   const vMeta = h("dl", { id: "hw-ex-meta", className: "hw-ex-dl" });
+  const infoSlot = h("div", { id: "hw-ex-info" });
   const sideHead = h("h4", {}, "From the sidecar");
   const vSide = h("dl", { id: "hw-ex-sidecar", className: "hw-ex-dl" });
   const view = h(
@@ -2879,16 +2883,12 @@ function buildExplore(d) {
     vImages,
     vNote,
     chanSlot,
-    h("h4", {}, "Sample"),
+    metaHead,
     vMeta,
+    infoSlot,
     sideHead,
     vSide,
-    h(
-      "div",
-      { className: "hw-row hw-ex-next" },
-      h("button", { type: "button", onclick: () => d.goMode("annotate") }, "Annotate"),
-      h("button", { type: "button", onclick: () => d.goMode("workbench") }, "All controls")
-    )
+    h("div", { className: "hw-row hw-ex-next" }, h("button", { type: "button", onclick: () => d.toAnnotate() }, "Annotate"))
   );
   let active = false;
   let width = "list";
@@ -3531,6 +3531,7 @@ function buildExplore(d) {
     if (!s) return;
     channels = ch;
     vTitle.textContent = nameOf(s);
+    metaHead.textContent = "Sample";
     vImages.replaceChildren(...s.stains.length > 1 ? chips(s, primary) : []);
     vNote.textContent = notesOf(s);
     vNote.hidden = !vNote.textContent;
@@ -3571,7 +3572,11 @@ function buildExplore(d) {
   function renderChannels() {
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
     const list3 = channels.length ? channels : d.currentChannels();
-    if (!opened) vTitle.textContent = "The view you opened";
+    if (!opened) {
+      vTitle.textContent = "The view you opened";
+      metaHead.textContent = "Image";
+      sideHead.hidden = true;
+    }
     const waits = d.viewSetOn();
     chanSig = JSON.stringify([waits, list3.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null])]);
     chans.replaceChildren(
@@ -3680,7 +3685,7 @@ function buildExplore(d) {
         }
         showCatalog(snapshot, snapshot, why);
       } catch (e) {
-        intro.textContent = `The catalog is unavailable (${e instanceof Error ? e.message : String(e)}); the data pickers are in Workbench.`;
+        intro.textContent = `The catalog is unavailable (${e instanceof Error ? e.message : String(e)}); reload the page to try again.`;
       } finally {
         settle();
       }
@@ -3690,6 +3695,7 @@ function buildExplore(d) {
     browse,
     view,
     chanSlot,
+    infoSlot,
     ticks: chans,
     get state() {
       return state;
@@ -7251,7 +7257,7 @@ async function installModes(o) {
   const app = byId("app");
   const modeButtons = /* @__PURE__ */ new Map();
   const switcher = h("nav", { id: "hw-modeswitch", "aria-label": "Mode" });
-  for (const m of MODES) {
+  for (const m of SHOWN_MODES) {
     const b = h("button", {
       type: "button",
       textContent: MODE_SPECS[m].label,
@@ -7392,7 +7398,8 @@ async function installModes(o) {
   adopt(displaySec, ["segalpha", "fit", "regen"]);
   const chanSec = chanSlot("workbench");
   const aboutSec = section("Info and about", true);
-  adopt(aboutSec, ["info", "legend"]);
+  adopt(aboutSec, ["legend"]);
+  const info = byId("info");
   const aside = document.querySelector("aside");
   if (aside) {
     for (const n of [...aside.querySelectorAll(":scope > h1, :scope > p.sub, :scope > p.note")]) aboutSec.append(n);
@@ -7408,6 +7415,7 @@ async function installModes(o) {
       "."
     )
   );
+  panel("workbench", "above", h("span", {}, "Workbench is going away. Models and Python will move to Annotate.")).id = "hw-going";
   panel("workbench", "left", h("h3", {}, "All controls"), dataSec, chanSec, modelSec, displaySec, aboutSec);
   let notice = null;
   const explore = buildExplore({
@@ -7440,7 +7448,7 @@ async function installModes(o) {
       return cur.image ? { ...cur.at, files: cur.image.files.map((f) => ({ asset: f.dandi?.asset ?? "", path: f.dandi?.path ?? "" })) } : cur.at;
     },
     onState: () => render(),
-    goMode: (m) => chooseMode(m),
+    toAnnotate: () => chooseMode("annotate"),
     log: (msg, kind = "info") => {
       notice?.remove();
       notice = h("span", { className: "hw-notice", role: kind === "error" ? "alert" : "status" }, msg);
@@ -8258,6 +8266,7 @@ async function installModes(o) {
     document.body.dataset.hwMode = session.mode;
     closePop();
     placeChannels();
+    if (info) (session.mode === "workbench" ? aboutSec : explore.infoSlot).append(info);
     structures.setActive(session.mode === "review");
     placeShared();
     explore.setActive(session.mode === "explore");
@@ -8288,7 +8297,7 @@ async function installModes(o) {
     const r = document.querySelector("main").getBoundingClientRect();
     const on = session.mode === "annotate" && (r.width < IMAGE_MIN.w || r.height < IMAGE_MIN.h);
     if (on) {
-      small.style.top = `${top.getBoundingClientRect().bottom}px`;
+      small.style.top = `${app.getBoundingClientRect().top}px`;
       const t = shell.hook()?.trace;
       byId("hw-small-kept").hidden = !(t?.shapes?.().length || t?.info?.().drawing);
     }
@@ -8301,6 +8310,7 @@ async function installModes(o) {
   const roomWatch = new ResizeObserver(() => checkRoom());
   roomWatch.observe(document.querySelector("main"));
   roomWatch.observe(top);
+  if (byId("rv-bar")) roomWatch.observe(byId("rv-bar"));
   let blindHidden = [];
   function classes() {
     const sel = byId("trace-cls");
@@ -9115,7 +9125,10 @@ async function installModes(o) {
     }
     structures.tick();
     renderNgPanel();
-    if (session.mode === "explore" && tick % 2 === 0) explore.tick();
+    if (session.mode === "explore" && tick % 2 === 0) {
+      explore.tick();
+      placeFeet();
+    }
     if (session.mode === "workbench" && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
   }, 400);
@@ -9186,6 +9199,7 @@ export {
   MODES,
   MODE_SPECS,
   REASONS,
+  SHOWN_MODES,
   TOOLS,
   blindHides,
   clampIndex,
