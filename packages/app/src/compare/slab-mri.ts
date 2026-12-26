@@ -47,6 +47,10 @@ export interface Beside {
   layer?: LayerSpec;
   /** without a layer: makes it when a view first shows the picture */
   load?: () => Promise<LayerSpec>;
+  /** of a photo: its file in the archive */
+  asset?: string;
+  /** how much of it has come (0 to 1), while it loads */
+  part?: () => number | undefined;
   /** what it is and how sure its place is */
   text: string;
   /** how far to trust its place: in the menu of its view */
