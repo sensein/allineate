@@ -72,7 +72,12 @@ function imageSource(layers, opened) {
 var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
 
 // packages/core/src/chunkvalues.ts
-var AUTO_PARTS = { black: 5e-3, white: 0.998 };
+var AUTO_PARTS = {
+  black: 5e-3,
+  white: 0.998,
+  /** in bright field: the brightest pixels are blends of the glass with the white around the scan, and white must be the glass */
+  glass: 0.98
+};
 var VIEW_PIXELS = 512 * 512;
 
 // packages/core/src/color.ts

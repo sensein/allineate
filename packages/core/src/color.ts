@@ -198,7 +198,8 @@ export function colorLook(data: ArrayLike<number>, n: number, most: number, gray
   if (some - blank < 0.001 * some) return { black: 0, white: 1, gamma: 1, dark: false }; // white all over
   const back = low.mode();
   if (back > 0.5) {
-    const white = low.at(AUTO_PARTS.white);
+    // the tissue can cover more than the glass, so the most common value is not the glass
+    const white = low.at(AUTO_PARTS.glass);
     return { black: Math.max(0, Math.min(low.at(AUTO_PARTS.black), white - 0.05)), white, gamma: 1, dark: false };
   }
   const black = all.at(AUTO_PARTS.black);

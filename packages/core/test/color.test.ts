@@ -125,6 +125,10 @@ describe('automatic black and white point', () => {
     expect(r.black).toBeCloseTo(53 / 255, 1);
     expect(r.dark).toBe(false);
   });
+  it('takes the glass for white, not the blends of glass and white at the edge of the scan', () => {
+    const parts = pixels([10000, [255, 255, 255]], [100, [245, 245, 245]], [3000, [215, 215, 215]], [7000, [150, 140, 160]]);
+    expect(colorLook(parts, 20100, 255)!.white).toBeCloseTo(215 / 255, 1);
+  });
   it('leaves a white image as it is', () => {
     expect(colorLook(pixels([5000, [255, 255, 255]]), 5000, 255)).toEqual({ black: 0, white: 1, gamma: 1, dark: false });
   });
