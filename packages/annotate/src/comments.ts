@@ -2,7 +2,7 @@
 //   comment.add     { text, to? }   its id is the id of the comment; `to`: the comment that it answers
 //   comment.edit    { of, text }    the last one counts
 //   comment.delete  { of, own? }    always wins, whatever the times. `own`: by the writer of the comment. Then no text of it stays, here or in any copy
-//                                   that takes this in, and no file can bring one back
+//                                   that takes this in, and `takeIn` lets no file bring one back
 //   thread.resolve, thread.open     { of }: the first comment of the thread; the last one counts
 //   comment.was     { of, text }    a text that a file replaced or deleted here (takeIn): the record of that text, under its own id, name and time
 // A list keeps only what still stands: a text that was edited or deleted goes, and of several edits the last one stays. That follows from
@@ -139,6 +139,8 @@ export interface News {
   /** threads that were resolved or opened again */
   threads: number;
 }
+/** id, shape, by, at, kind, of: a record that opens or resolves a thread has no other field */
+const STATE_FIELDS = 6;
 const textNow = (c: Said): string | null => (c.gone ? null : ((c.edit ?? c.add).text as string));
 /**
  * The records of a file (`joinAll`) onto those that are here, and what that changes. Nothing is dropped without a word: a text that was here and
@@ -150,8 +152,11 @@ export function takeIn(
   file: readonly Rec[],
   lim: Limits = COMMENT_LIMITS,
 ): { records: Rec[]; news: News; over: boolean } {
-  const all = once([...here, ...file]);
   const before = byComment(here);
+  // What the writer deleted here stays deleted, whatever the file says, also one that somebody changed by hand: of such a comment only
+  // "resolved" and "open" come in
+  const shut = (r: Rec) => wiped(before.get((r.kind === 'comment.add' ? r.id : r.of) as string));
+  const all = once([...here, ...file.filter((r) => !shut(r) || (r.kind.startsWith('thread.') && Object.keys(r).length === STATE_FIELDS))]);
   const after = byComment(all);
   const news: News = { added: [], changed: [], deleted: [], deletedByOther: [], threads: 0 };
   const kept = new Set(here.filter((r) => r.kind === WAS).map((r) => r.of));

@@ -202,8 +202,18 @@ names of the other one stay. A list keeps only what still stands: the text of a 
 and of several edits only the last one stays. Of a deleted comment the page shows who deleted it, and when.
 
 **When the writer deletes a comment, none of its texts stay**, also no `comment.was`: not in this copy, and not in any other that takes the deletion
-in. No file can bring one back. A deletion counts as the writer's when it says `own` and its name is the one on the comment, or one of the two is
-`anonymous`. Names are not checked. After a deletion by somebody else, the text that a copy has stays there as `comment.was`.
+in. In a copy that has the writer's deletion, "Add only the comments" lets no record of a file bring a text of that comment back, also when
+somebody changed the file by hand. A deletion counts as the writer's when it says `own` and its name is the one on the comment, or one of the two
+is `anonymous` (files saved without names need this).
+
+Names are not checked, and records are not signed, so some things cannot be prevented:
+
+- Somebody who uses the writer's name, or changes a file by hand, can delete the text in every copy that takes the file in. The page asks before.
+- A copy that does not have the deletion yet can get, or keep, the text from a file that was changed by hand.
+- Somebody can write the text again as a new comment.
+- Opening a whole file shows what is in it. It replaces what is on the page and is not joined with it.
+
+After a deletion by somebody else, the text that a copy has stays there as `comment.was`.
 
 "Add only the comments" is a join that nobody watches, so it drops nothing without a word. The page first says how many comments are new, changed and
 deleted, and whose. A text that was here and that the file replaces, or that somebody other than its writer deleted, stays as `comment.was`. When a person edits a comment in the page,

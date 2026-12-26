@@ -423,7 +423,8 @@ can edit or delete your own comments. Undo takes back each step. Shapes loaded f
   the file comes in, and a comment that you already have is not added twice. The page first says how many comments
   are new, changed or deleted, and who wrote them. A text that the file changes stays under the comment as **Earlier text**, until you
   **Remove** it. When you delete your own comment, its texts are gone for good, also from the copy of a colleague as soon as they take in your
-  update. **Comment deleted**, with your name and the time, stays. If a shape would get more than 200 comments, nothing is added. It works for shapes that came from the same file.
+  update. **Comment deleted**, with your name and the time, stays. Names are not checked: somebody who uses your name can delete your text in every
+  copy that takes their file in. The page asks before, and Undo takes it back. If a shape would get more than 200 comments, nothing is added. It works for shapes that came from the same file.
 
 The plane numbers in the list, in the messages and under the image are the same: planes of the image. Outlines have the color of
 their class until you give the label another one.
