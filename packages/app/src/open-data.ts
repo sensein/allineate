@@ -59,6 +59,8 @@ import { h } from './modes/dom.js';
 import { leftText as leftOfLink, ONLY_IMAGES, readLink, type PastedLink } from './pasted-link.js';
 import { seenIn } from './layer-list.js';
 import { positive, twoWays } from './numbers.js';
+import { outOfMemory } from '@legacy/zarr.js';
+import { NO_MEMORY, PictureTurn } from './picture-turn.js';
 import { brightnessOf, dressed, leftText, placesAgain, placesOf, readScene, SCENE, sceneOf, spacesText, type Scene } from './scene.js';
 export { describe, planePath, planeText, readSpec, specOf, type ImageSpec } from './image-spec.js';
 export { filesIn };
@@ -93,6 +95,8 @@ export interface OpenDataOptions {
   ask?(why: string, what: string[]): Promise<boolean | null>;
   /** opens the slab of this page's own list that a pasted link names; false when it names none */
   slabOf?(link: PastedLink): Promise<boolean>;
+  /** whether the image on screen is still loading: the small pictures of a list wait for it */
+  loading?(): boolean;
   worker?: () => Worker;
   get?: Get;
   /** reads the metadata of an OME-Zarr */
@@ -197,71 +201,20 @@ export function installOpenData(o: OpenDataOptions) {
     .catch(() => NOTHING_KNOWN);
 
   // ------------------------------------------------------------ small images for the list
-  function small(of: CanvasImageSource, nx: number, ny: number, px: number): Promise<Blob> {
-    const f = Math.min(1, px / Math.max(nx, ny));
-    const s = new OffscreenCanvas(Math.max(1, Math.round(nx * f)), Math.max(1, Math.round(ny * f)));
-    const t = s.getContext('2d')!;
-    t.imageSmoothingQuality = 'high';
-    t.drawImage(of, 0, 0, s.width, s.height);
-    return s.convertToBlob();
-  }
-  async function drawn(im: ImageHandle, px: number): Promise<Blob | null> {
-    const l = im.levels.length - 1;
-    const [, ny, nx] = im.levels[l]!.shape;
-    const n = im.info.channels.length;
-    const [data, win] = await Promise.all([im.read(l, [0, nx, 0, ny, 0, 1]), im.info.rgb ? null : im.window(0)]);
-    const c = new OffscreenCanvas(nx, ny);
-    const g = c.getContext('2d')!;
-    const img = g.createImageData(nx, ny);
-    const size = nx * ny;
-    const max = im.info.dtype === 'uint16' ? 257 : 1;
-    for (let i = 0; i < size; i++) {
-      for (let k = 0; k < 3; k++) {
-        const at = n >= 3 ? k : 0;
-        const v = data[at * size + i]!;
-        const w = win?.[at];
-        img.data[4 * i + k] = w ? (255 * (v - w[0])) / (w[1] - w[0]) : v / max;
-      }
-      img.data[4 * i + 3] = 255;
-    }
-    g.putImageData(img, 0, 0);
-    return small(c, nx, ny, px);
-  }
-  /** the small picture of a file; `key`: what stands for its digest, which the list does not need */
-  async function picture(f: Input, format: unknown, key: string, px: number, signal?: AbortSignal): Promise<Blob | null> {
-    const remote = 'url' in f;
+  /** the small picture of a file, made in a worker (issue #407); `key`: what stands for its digest, which the list does not need */
+  async function picture(f: Input, format: unknown, key: string, px: number): Promise<Blob | null> {
     const jpeg = format === 'JPEG';
-    if (f.size > (!remote ? THUMB.localBytes : jpeg || format === 'PNG' ? THUMB.bytes : THUMB.tiffBytes)) return null;
-    if (jpeg) {
-      // the browser's own decoder: exact values do not matter here, and it is many times faster. It turns photos as the camera noted
-      let b: Blob;
-      if (remote) {
-        const r = await fetch(f.url, signal ? { signal } : {});
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        b = await r.blob();
-      } else b = f;
-      const m = await createImageBitmap(b);
-      try {
-        return await small(m, m.width, m.height, px);
-      } finally {
-        m.close();
-      }
-    }
-    const im = await thumbs.open([f], { known: [{ name: f.name, size: f.size, digest: `list:${key}` }] });
-    try {
-      return await drawn(im, px);
-    } finally {
-      im.close();
-    }
+    if (f.size > (!('url' in f) ? THUMB.localBytes : jpeg || format === 'PNG' ? THUMB.bytes : THUMB.tiffBytes)) return null;
+    return thumbs.call({ op: 'picture', file: f, jpeg, key, px });
   }
-  const thumbnail = async (i: DandiItem, px: number, signal?: AbortSignal) => {
+  const thumbnail = async (i: DandiItem, px: number) => {
     if (i.kind === 'zarr') throw new Error('OME-Zarr images have no small picture yet');
-    return picture({ name: i.name, size: i.size, url: i.url }, i.props.format, i.id, px, signal);
+    return picture({ name: i.name, size: i.size, url: i.url }, i.props.format, i.id, px);
   };
   let checking: (text: string) => void = () => {};
   const tools = {
     fingerprint: (f: File) => checker.fingerprint(f),
-    thumbnail: (f: File, format: unknown, px: number, signal?: AbortSignal) => picture(f, format, f.name, px, signal),
+    thumbnail: (f: File, format: unknown, px: number) => picture(f, format, f.name, px),
     progress: (n: number, of: number) => checking(`Checking the files: ${n} of ${of}…`),
   };
 
@@ -803,11 +756,16 @@ export function installOpenData(o: OpenDataOptions) {
     { root: rows, rootMargin: '100px' },
   );
   let drawing = false;
+  const turn = new PictureTurn(o.loading);
   async function pictures() {
     if (drawing) return;
     drawing = true;
-    for (let e = wanted.entries().next().value; e; e = wanted.entries().next().value) {
-      const [c, i] = e as [HTMLCanvasElement, Item];
+    while (wanted.size) {
+      if (turn.waits()) {
+        await new Promise((r) => setTimeout(r, 300));
+        continue;
+      }
+      const [c, i] = wanted.entries().next().value as [HTMLCanvasElement, Item];
       wanted.delete(c);
       waiting.delete(c);
       watch.unobserve(c);
@@ -870,13 +828,28 @@ export function installOpenData(o: OpenDataOptions) {
       const b = await collection?.thumbnail(i, THUMB.px);
       if (b) {
         const m = await createImageBitmap(b);
+        g.clearRect(0, 0, THUMB.px, THUMB.px); // what an earlier try left
+        delete c.dataset.none;
+        c.title = '';
         g.drawImage(m, (THUMB.px - m.width) / 2, (THUMB.px - m.height) / 2);
         m.close();
         return;
       }
     } catch (e) {
       why = (e as Error).message;
+      if (outOfMemory(e)) {
+        thumbs.stop(); // its memory is free again
+        why = NO_MEMORY;
+        const ms = turn.tryLater(e, c);
+        if (ms !== null)
+          setTimeout(() => {
+            if (!made.get(i.id)?.contains(c)) return; // another list meanwhile
+            waiting.set(c, i);
+            watch.observe(c);
+          }, ms);
+      }
     }
+    if (c.dataset.none) return; // it says so already
     c.dataset.none = c.title = `No preview: ${why}`;
     g.fillStyle = '#bbb';
     g.font = '13px sans-serif';
