@@ -2126,20 +2126,20 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   byId('proj-save')?.addEventListener('click', finishName, true); // before it saves: the button of the top bar and Ctrl+S press it too
   // A dialog answered with the mouse gives the box the focus back, but no caret, and letters are lost until it has one. So the caret comes
   // with the answer. The browser reports a closed dialog only with its next frame, which can be a second later on a busy computer (#414):
-  // that report is for the ways out that are no answer, such as Esc.
-  let answered = false;
+  // that report is for the ways out that are no answer, such as Esc. A dialog that is removed, not closed, has no report: so each has its own.
+  const answered = new WeakSet<EventTarget>();
   const onAnswer = (e: Event) => {
-    if (!(e.target as Element).closest?.('dialog') || document.querySelector('dialog[open]')) return;
-    answered = true;
+    const d = (e.target as Element).closest?.('dialog');
+    if (!d || document.querySelector('dialog[open]')) return;
+    answered.add(d);
     finishName();
   };
   document.addEventListener('click', onAnswer);
   document.addEventListener('submit', onAnswer);
   document.addEventListener(
     'close',
-    () => {
-      if (!answered) finishName(); // else the person may be typing by now: the name is not done yet
-      answered = false;
+    (e) => {
+      if (!e.target || !answered.delete(e.target)) finishName(); // else the person may be typing by now: the name is not done yet
     },
     true,
   );

@@ -8231,19 +8231,19 @@ async function installModes(o) {
     at.focus({ preventScroll: true });
   }
   byId("proj-save")?.addEventListener("click", finishName, true);
-  let answered = false;
+  const answered = /* @__PURE__ */ new WeakSet();
   const onAnswer = (e) => {
-    if (!e.target.closest?.("dialog") || document.querySelector("dialog[open]")) return;
-    answered = true;
+    const d = e.target.closest?.("dialog");
+    if (!d || document.querySelector("dialog[open]")) return;
+    answered.add(d);
     finishName();
   };
   document.addEventListener("click", onAnswer);
   document.addEventListener("submit", onAnswer);
   document.addEventListener(
     "close",
-    () => {
-      if (!answered) finishName();
-      answered = false;
+    (e) => {
+      if (!e.target || !answered.delete(e.target)) finishName();
     },
     true
   );
