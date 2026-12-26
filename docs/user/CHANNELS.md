@@ -103,7 +103,7 @@ opacity. All but **Original** turn **Add the channels up** on.
 
 | Preset | What it shows |
 | --- | --- |
-| **Original** | the colors that a slab opens with: the first channel alone, in gray. Where the views show stains over each other, each stain has the page's own color again |
+| **Original** | what was on screen before you changed colors: the same stains, in the same colors ([below](#back-to-the-start)) |
 | **Gray** | the active channel alone, white (the active channel is the soloed one, else the first shown) |
 | **Fire** | the active channel alone, fire look-up table |
 | **Red-green** | the first two channels, red and green; the others muted |
@@ -113,6 +113,16 @@ The composite palette starts with green and magenta, which stay distinct for peo
 
 <img src="img/channels-redgreen.jpg" alt="Red-green preset: YO red, NN green" width="49%">
 <img src="img/channels-fire.jpg" alt="Fire preset: YO alone with the fire look-up table" width="49%">
+
+### Back to the start
+
+**Original** takes back presets, colors, look-up tables, **S**, **M** and **Add the channels up**. It works in the same way however the
+slab was opened: in gray, as a scene of the home page in colors of its own, or with stains that you added before you changed colors.
+A range, gamma or opacity that you set by hand stays, and the panel says so for range and gamma. The button is marked while the
+original colors are on screen. A link to a view with changed colors holds the start too, so **Original** also works for the person
+who opens it, and after a reload. For a link made before 27 December 2026, the start is what the link shows.
+
+![Slab 98 as the home page opens it, and after Composite and then Original: before, one stain in gray; now, the same picture as at the start](img/channels-original.jpg)
 
 ## Solo, mute and blending
 
@@ -218,7 +228,7 @@ Reading the state (`parseChannelState` in `packages/app/src/channels.ts`) reject
 `channels` array, drops entries that are not channels or overlays (or repeat a layer name), clamps numbers to the ranges of
 the panel's sliders, accepts `#rgb` and a few color names, ignores unknown keys, and keeps at most 16 channels and 64
 overlays. `serializeChannelState` writes it. The Neuroglancer layers stay the source of truth: when a link opens, the panel
-reads the layers and takes only solo, the visibility under it and the preset from `ui.ch`.
+reads the layers and takes only solo, the visibility under it, the preset and `start` (what **Original** goes back to, when colors were changed) from `ui.ch`.
 
 ## Design: one layer per channel
 
