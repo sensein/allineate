@@ -34,7 +34,11 @@ const GONE = (what: string) => `${what} was changed, moved or deleted on the com
 const unreadable = (e: unknown, name: string): never => {
   const x = e as Error & { transient?: boolean };
   if (x instanceof ReadError || x.transient) throw x;
-  throw new ReadError(gone(x) ? GONE(name) : `${name} could not be read: the file is cut short or damaged (${x.message})`);
+  if (gone(x)) throw new ReadError(GONE(name), true);
+  // as Safari and Firefox say it, and as Chrome does
+  if (/out of memory|allocation failed/i.test(x.message))
+    throw new ReadError(`${name} could not be read: the device is out of memory`, true);
+  throw new ReadError(`${name} could not be read: the file is cut short or damaged (${x.message})`);
 };
 /** What a file is, by its first bytes (never by its name). */
 export async function sniff(f: Readable): Promise<Kind | null> {
@@ -190,6 +194,8 @@ export function halve(p: Plane, channels: number): Plane {
 export interface OpenOptions extends ReadOptions {
   /** the files as they are named (in the order given), when that is known: from the archive's listing, or made before. Else each file is hashed. */
   known?: FileRef[];
+  /** a picture that one only looks at: a JPEG is unpacked by the browser, whose values are close to those of the file but not the same everywhere */
+  quick?: boolean;
 }
 export interface OpenedInfo {
   info: VolumeInfo;
@@ -238,7 +244,9 @@ export class OpenedImage {
       ...(options.series ? { series: options.series } : {}),
       ...(options.time ? { time: options.time } : {}),
     };
-    const source = await read(files, opts).catch((e) => unreadable(e, files.length > 1 ? 'one of the files' : files[0]!.name));
+    const source = await read(files, opts, options.quick).catch((e) =>
+      unreadable(e, files.length > 1 ? 'one of the files' : files[0]!.name),
+    );
     const refs = options.known ?? [];
     if (!options.known) for (const f of files) refs.push(await fingerprint(f));
     const { hint, series, times, shapeUnknown, ...d } = source.info;
