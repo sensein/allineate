@@ -4,6 +4,7 @@
 // may not run are left out unless the person keeps them), and a plain-language list of what a label file records (names, times,
 // provenance).
 // The dialogs are share-dialog.ts; both build into demo/share.js.
+import { commentsIn, commentsText, earlierIn, earlierText, NO_NAME, type News } from '../../annotate/src/comments.js';
 import { decodeParams, splitSegId, volumeIdOf, type LayerSpec, type ViewState } from '@hwseg/core';
 
 /** Characters that could reorder or hide the text around a name: bidirectional and other format characters, controls, private-use
@@ -124,6 +125,36 @@ const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? o
 /** What is said of names that a person typed for shapes, before they leave the page in a link, a project file or a label file. */
 export const namesLine = (names: readonly string[]): string => `names typed for ${plural(names.length, 'shape')}: free text, as written`;
 
+/** what is said of comments on shapes before they leave the page in a file; '' for none. A link does not carry them (#462) */
+export function commentsLine(docs: readonly LabelDocLike[]): string {
+  const all = docs.map((d) => commentsIn(d.annotations));
+  const n = { comments: all.reduce((k, x) => k + x.comments, 0), shapes: all.reduce((k, x) => k + x.shapes, 0) };
+  const was = docs.reduce((k, d) => k + earlierIn(d.annotations), 0);
+  const parts = [...(n.comments ? [commentsText(n)] : []), ...(was ? [earlierText(was)] : [])];
+  return parts.length ? `${parts.join(', and ')}: free text, as written` : '';
+}
+
+/** "Ana (2), Ben, no name": whose, those with the most first */
+function whose(by: readonly string[]): string {
+  const n = new Map<string, number>();
+  for (const b of by) n.set(b, (n.get(b) ?? 0) + 1);
+  const all = [...n].sort((a, b) => b[1] - a[1]);
+  const names = all.slice(0, 8).map(([b, k]) => `${b === NO_NAME ? 'no name' : shownName(b, 40)}${k > 1 ? ` (${k})` : ''}`);
+  return [...names, ...(all.length > 8 ? [`${all.length - 8} more`] : [])].join(', ');
+}
+/** what the comments of a file would do to those that are here, one line each, before the person says yes */
+export function newsLines(news: News): string[] {
+  const line = (what: string, by: readonly string[], more = '') =>
+    by.length ? [`${what}: ${plural(by.length, 'comment')}. Written by: ${whose(by)}${more}`] : [];
+  return [
+    ...line('New', news.added),
+    ...line('Changed', news.changed, '. The text that is here now stays under it as "Earlier text"'),
+    ...line("Deleted under the writer's name, or without a name", news.deleted, '. The text goes here, too. Names are not checked'),
+    ...line('Deleted by another person', news.deletedByOther, '. The text that is here now stays there as "Earlier text"'),
+    ...(news.threads ? [`Resolved or opened again: ${plural(news.threads, 'thread')}`] : []),
+  ];
+}
+
 /** Plain-language lines: what a link with these contents carries (besides the view itself: position, zoom, layout, sidebar). */
 export function describeLink(c: LinkContents): string[] {
   const out = ['the view: position, zoom, layout, layer settings and the sidebar choices'];
@@ -235,6 +266,7 @@ export function describeLabelExport(doc: LabelDocLike, since: string, until: str
   if (open) out.push(`${plural(open, 'shape')} ${open === 1 ? 'is' : 'are'} not filled: outlines only, no area`);
   const own = typedNames(doc);
   if (own.length) out.push(namesLine(own));
+  if (commentsLine([doc])) out.push(commentsLine([doc]));
   if (images.size) out.push(`the image each outline was drawn on: ${[...images].map(([k, n]) => `${k} (${n})`).join(', ')}`);
   const authors = [doc.version?.author, ...(doc.history ?? []).map((h) => h.author)].filter((a): a is string => typeof a === 'string');
   if (authors.length) out.push(`version history authors: ${[...new Set(authors)].map((a) => shownName(a)).join(', ')}`);
@@ -291,6 +323,10 @@ export function namesInLabels(doc: LabelDocLike): NameInFile[] {
   for (const h of doc.history ?? []) add(h.author, 'history[].author');
   // who drew each shape (#145): a loaded file's shapes keep their authors; the shapes drawn here are this export's own records
   for (const a of doc.annotations ?? []) if (a && typeof a === 'object') add((a as { author?: unknown }).author, 'annotations[].author');
+  for (const a of doc.annotations ?? []) {
+    const list = (a as { properties?: { records?: unknown } | null } | null)?.properties?.records;
+    for (const r of Array.isArray(list) ? list : []) add((r as { by?: unknown } | null)?.by, 'annotations[].properties.records[].by');
+  }
   for (const p of prov) add(p.notes, NOTES_FIELD);
   return [...out].map(([name, fields]) => ({ name, fields }));
 }
@@ -317,6 +353,9 @@ export function otherIdentifiers(doc: LabelDocLike): string[] {
   const signed = (doc.provenance ?? []).filter((p) => p.params && SIGNING_PARAMS.some((k) => k in p.params!)).length;
   const out: string[] = [];
   if (typedNames(doc).length) out.push(`names typed for shapes (${typedNames(doc).length})`);
+  const talk = commentsIn(doc.annotations).comments;
+  if (talk) out.push(`the texts of comments (${talk})`);
+  if (earlierIn(doc.annotations)) out.push(earlierText(earlierIn(doc.annotations)));
   if (messages) out.push(`version messages (${messages})`);
   if (ids.size) out.push(`pseudonymous author ids in label set names (${[...ids].map((i) => shownName(i, 40)).join(', ')})`);
   if (signed) out.push(`signing keys and signatures (${plural(signed, 'provenance record')})`);
