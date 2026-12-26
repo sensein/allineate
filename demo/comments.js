@@ -51,7 +51,7 @@ function sameRec(a, b) {
   if (a.at !== b.at) return cmp(a.at, b.at) < 0 ? a : b;
   const out = { ...a };
   for (const [k, y] of Object.entries(b)) {
-    const x = out[k];
+    const x = Object.hasOwn(out, k) ? out[k] : void 0;
     if (x === void 0 || k === "by" && x === NO_NAME) out[k] = y;
     else if (!(k === "by" && y === NO_NAME) && (typeof x === "string" && typeof y === "string" ? cmp(y, x) : cmp(textOf(y), textOf(x))) > 0)
       out[k] = y;
@@ -87,15 +87,17 @@ var COMMENT_LIMITS = {
   /** records of other kinds on one shape */
   others: 1e3
 };
+var WAS = "comment.was";
 var KINDS = /* @__PURE__ */ new Set(["comment.add", "comment.edit", "comment.delete", "thread.resolve", "thread.open"]);
 function isKnown(r, max) {
+  if (r.kind === WAS) return isId(r.of) && isText(r.text, max);
   if (!KINDS.has(r.kind)) return true;
   if (r.kind === "comment.add") return (r.text === void 0 || isText(r.text, max)) && (r.to === void 0 || isId(r.to));
   return isId(r.of) && (r.kind !== "comment.edit" || isText(r.text, max));
 }
 var once = (list) => joinRecs(
   list,
-  (r) => !KINDS.has(r.kind) || r.kind === "comment.add" ? "" : `${r.of} ${r.kind === "comment.delete" ? "" : r.at}`
+  (r) => r.kind === WAS ? `${r.of} ${r.text}` : !KINDS.has(r.kind) || r.kind === "comment.add" ? "" : `${r.of} ${r.kind === "comment.delete" ? "" : r.at}`
 );
 var later = (a, b) => !a || inTime(a, b) < 0 ? b : a;
 var earlier = (a, b) => !a || inTime(b, a) < 0 ? b : a;
@@ -145,6 +147,34 @@ function readRecords(v, lim = COMMENT_LIMITS) {
   return { records, leftOut: v.length - good.length + (list.length - fine.length) + over + others };
 }
 var joinRecords = (a, b, lim = COMMENT_LIMITS) => standing(once([...a, ...b]), lim);
+var NO_CUT = { text: Infinity, shape: Infinity, file: Infinity, others: Infinity };
+var joinAll = (a, b) => joinRecords(a, b, NO_CUT);
+var textNow = (c) => c.gone ? null : (c.edit ?? c.add).text;
+function takeIn(here, file, lim = COMMENT_LIMITS) {
+  const all = once([...here, ...file]);
+  const before = byComment(here);
+  const after = byComment(all);
+  const news = { added: [], changed: [], deleted: [], threads: 0 };
+  const was = [];
+  for (const [id, c] of after) {
+    const old = before.get(id);
+    const [text, had] = [textNow(c), old ? textNow(old) : null];
+    if (!old) {
+      if (text !== null) news.added.push(c.add.by);
+      continue;
+    }
+    if (old.state?.kind === "thread.resolve" !== (c.state?.kind === "thread.resolve")) news.threads++;
+    if (had === null) continue;
+    const other = old.add.by !== NO_NAME && old.add.by !== c.add.by;
+    if (text === had && !other) continue;
+    news[text === null ? "deleted" : "changed"].push(old.add.by);
+    const r = old.edit ?? old.add;
+    was.push({ id: r.id, shape: r.shape, by: r.by, at: r.at, kind: WAS, of: id, text: had });
+  }
+  const list = once([...all, ...was]);
+  const over = after.size > lim.shape || list.filter((r) => !KINDS.has(r.kind)).length > lim.others;
+  return { records: standing(list, lim), news, over };
+}
 function limitFile(lists, lim = COMMENT_LIMITS) {
   const adds = lists.flatMap((l, i) => l.filter((r) => r.kind === "comment.add").map((r) => ({ r, i })));
   if (adds.length <= lim.file) return { lists: lists.map((l) => [...l]), leftOut: 0 };
@@ -157,6 +187,12 @@ function limitFile(lists, lim = COMMENT_LIMITS) {
   };
 }
 function threadsOf(list) {
+  const earlierTexts = /* @__PURE__ */ new Map();
+  for (const r of list)
+    if (r.kind === WAS) {
+      const of = r.of;
+      earlierTexts.set(of, [...earlierTexts.get(of) ?? [], { by: r.by, at: r.at, text: r.text }]);
+    }
   const said = byComment(list);
   const all = [...said.values()].sort((a, b) => inTime(a.add, b.add));
   const heads = /* @__PURE__ */ new Map();
@@ -167,22 +203,24 @@ function threadsOf(list) {
       by: add.by,
       at: add.at,
       text: gone ? null : (edit ?? add).text,
-      ...edit && !gone ? { edited: { by: edit.by, at: edit.at } } : {}
+      ...edit && !gone ? { edited: { by: edit.by, at: edit.at } } : {},
+      ...earlierTexts.has(add.id) ? { was: earlierTexts.get(add.id) } : {}
     };
     const head = typeof add.to === "string" ? heads.get(add.to) : void 0;
     heads.set(add.id, head ?? add.id);
     if (head) {
-      if (!gone) threads.get(head).replies.push(c);
+      if (!gone || c.was) threads.get(head).replies.push(c);
     } else
       threads.set(add.id, { head: c, replies: [], resolved: state?.kind === "thread.resolve" ? { by: state.by, at: state.at } : null });
   }
-  return [...threads.values()].filter((t) => t.head.text !== null || t.replies.length);
+  return [...threads.values()].filter((t) => t.head.text !== null || t.head.was || t.replies.length);
 }
+var standingIn = (t) => [t.head, ...t.replies].filter((c) => c.text !== null);
 function countComments(list) {
   const all = threadsOf(list);
   return {
-    comments: all.reduce((n, t) => n + (t.head.text === null ? 0 : 1) + t.replies.length, 0),
-    open: all.filter((t) => !t.resolved).length
+    comments: all.reduce((n, t) => n + standingIn(t).length, 0),
+    open: all.filter((t) => !t.resolved && standingIn(t).length).length
   };
 }
 function commentsIn(annotations = []) {
@@ -195,6 +233,11 @@ function commentsIn(annotations = []) {
   }
   return { comments, shapes };
 }
+var earlierIn = (annotations = []) => annotations.reduce((n, a) => {
+  const list = a?.properties?.records;
+  return n + (list === void 0 ? 0 : readRecords(list).records.filter((r) => r.kind === WAS).length);
+}, 0);
+var earlierText = (n) => `${n} earlier text${n === 1 ? "" : "s"} of comments`;
 var commentsText = ({ comments, shapes }) => `${comments} comment${comments === 1 ? "" : "s"} on ${shapes} shape${shapes === 1 ? "" : "s"}`;
 function rename(list, ids, from, to) {
   const gone = new Set(list.filter((r) => r.kind === "comment.delete").flatMap((r) => [r.id, r.of]));
@@ -207,7 +250,10 @@ var KIND_OF = {
   resolve: "thread.resolve",
   open: "thread.open"
 };
+var NEAR = 24 * 3600 * 1e3;
 function act(list, shape, by, a, { now = Date.now(), id = newId(), lim = COMMENT_LIMITS } = {}) {
+  const rest = a.op === "delete" || a.op === "forget" ? list.filter((r2) => r2.kind !== WAS || r2.of !== a.of) : list;
+  if (a.op === "forget") return [...rest];
   const said = byComment(list);
   const target = a.op === "add" ? a.to : a.of;
   const there = target === void 0 ? void 0 : said.get(target);
@@ -222,9 +268,13 @@ function act(list, shape, by, a, { now = Date.now(), id = newId(), lim = COMMENT
     more.text = text;
   }
   const who = a.op === "delete" ? NO_NAME : [...by].slice(0, 200).join("") || NO_NAME;
-  const r = { id, shape, by: who, at: timeAfter(list, now), kind: KIND_OF[a.op], ...more };
+  const about = list.filter((x) => target !== void 0 && (x.id === target || x.of === target));
+  const at = timeAfter([...about, ...list.filter((x) => Date.parse(x.at) < now + NEAR)], now);
+  if (a.op !== "delete" && about.some((x) => x.at >= at))
+    throw new Error("This comment is dated at the end of 2099, so nothing can follow it. Write a new one.");
+  const r = { id, shape, by: who, at, kind: KIND_OF[a.op], ...more };
   if (!isRec(r)) throw new Error("This comment cannot be kept.");
-  return standing([...list, r], lim);
+  return standing([...rest, r], lim);
 }
 export {
   COMMENT_LIMITS,
@@ -233,9 +283,14 @@ export {
   commentsIn,
   commentsText,
   countComments,
+  earlierIn,
+  earlierText,
+  joinAll,
   joinRecords,
   limitFile,
   readRecords,
   rename,
+  standingIn,
+  takeIn,
   threadsOf
 };

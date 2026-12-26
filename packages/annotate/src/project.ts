@@ -13,7 +13,7 @@
 // every model-run layer's source replaced by `run:<n>`, an index into `model_runs`: the run parameters live in one place,
 // and Python code is never inside the view state. Loading rebuilds the layer URLs from the runs (resolveView).
 import { decodeParams, encodeParams, splitSegId, volumeIdOf, volumeSourceUrl, type LayerSpec, type ViewState } from '@hwseg/core';
-import { commentsIn, commentsText } from './comments.js';
+import { commentsIn, commentsText, earlierIn, earlierText } from './comments.js';
 import { canonicalJsonText, member, parseJsonText, setMember, stringifyJsonText, toJsonNode, type JsonNode } from './jsontext.js';
 import { listZip, readZip, streamInflate, writeZip, ZipError, type Inflate, type ZipEntryIn } from './zip.js';
 import { sanitizeLabel, type ShapeLabel } from './trace.js';
@@ -902,6 +902,7 @@ export function keptIdentifiers(doc: LabelDocJson): string[] {
   if (shapeNames(doc)) out.push(`names typed for ${s(shapeNames(doc), 'shape')}`);
   const talk = commentsIn(doc.annotations);
   if (talk.comments) out.push(`the texts of ${commentsText(talk)}`);
+  if (earlierIn(doc.annotations)) out.push(earlierText(earlierIn(doc.annotations)));
   if (ids.size) out.push(`pseudonymous author ids (${s(ids.size, 'author')}, in label set names)`);
   if (signed) out.push(`signing keys and signatures (${s(signed, 'provenance record')})`);
   return out;

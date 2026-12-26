@@ -22,7 +22,7 @@ import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, dis
   isClosedKind, minVertices, endsAtStart, simplifyClosed, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
   inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeCentre, factorAt, rescaleLabels } from './trace.js';
 import { labelKey } from './labels.js';
-import { COMMENT_LIMITS, act, commentsText, countComments, joinRecords, limitFile, NO_NAME, readRecords, rename } from './comments.js';
+import { COMMENT_LIMITS, act, commentsText, countComments, joinAll, limitFile, NO_NAME, readRecords, rename, takeIn } from './comments.js';
 import { contentChange, levelFactor, xPerPixel } from './core.js';
 import { PROJECT_LIMITS, checkLabelFile, checkLabelFileSize } from './project.js';   // the caps every label and project file reader shares
 
@@ -595,7 +595,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const a = s.vertices[0], b = s.vertices.at(-1), um = Math.hypot(...inPlaneAxes(s.axis).map((x, k) => (a[k] - b[k]) * g.vs[AXIS_INDEX[x]]));
     return um >= 1000 ? `${(um / 1000).toFixed(1)} mm` : `${Math.round(um)} µm`;
   }
-  const SAID = { add: ['Comment added.', ''], edit: ['Comment changed.', 'undo'], delete: ['Comment deleted.', 'undo'], resolve: ['Resolved.', 'undo'], open: ['Open again.', ''] };
+  const SAID = { add: ['Comment added.', ''], edit: ['Comment changed.', 'undo'], delete: ['Comment deleted.', 'undo'], resolve: ['Resolved.', 'undo'], open: ['Open again.', ''], forget: ['Earlier text removed.', 'undo'] };
   /** one act on the comments of a shape (a CommentAct of comments.ts): one undo step. Nothing is drawn again */
   function comment(e, a) {
     const s = e.shape, before = recordsOf(s), had = new Set(before.map((r) => r.id));
@@ -604,8 +604,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     store.replace(e.id, { ...e, shape: withRecords(s, records) });
     last = { op: 'comment', sid: s.id, act: a.op }; note(`trace: comment (${a.op}) on the ${s.kind} on plane ${s.axis} ${planeOf(s)}`, ...SAID[a.op]); return last;
   }
-  /** only the comments of label documents, onto the shapes that are here already (the same ids): one undo step. A shape gets the records of both, each once */
-  function addComments(docs) {
+  /** What the comments of label documents do to the shapes that are here already (the same ids): a shape gets the records of both, each once. Nothing is
+   *  dropped without a word: when there are too many, none is taken */
+  function readComments(docs) {
     if (!grid || !store.shapes.length) throw new Error('There are no shapes here to put comments on. Open the file with the shapes first.');
     const got = new Map(); let elsewhere = 0, leftOut = 0; const img = grid.z.file;
     for (const d of docs) {
@@ -614,17 +615,38 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       for (const a of lab.annotations || []) {
         const list = a && a.properties && a.properties.records; if (list === undefined) continue;
         const r = readRecords(list); leftOut += r.leftOut;
-        if (r.records.length && !store.shapeEdit(a.id)) elsewhere += countComments(r.records).comments; else if (r.records.length) got.set(a.id, joinRecords(got.get(a.id) || [], r.records));
+        if (r.records.length && !store.shapeEdit(a.id)) elsewhere += countComments(r.records).comments; else if (r.records.length) got.set(a.id, joinAll(got.get(a.id) || [], r.records));
       }
     }
-    const shapes = store.shapes, lists = limitFile(shapes.map((s) => (got.has(s.id) ? joinRecords(recordsOf(s), got.get(s.id)) : recordsOf(s)))); leftOut += lists.leftOut;
-    const next = new Map(shapes.map((s, i) => [s.id, lists.lists[i]])), had = new Set(shapes.flatMap((s) => recordsOf(s).map((r) => r.id))), sum = { comments: 0, shapes: 0 }; let more = 0;
-    for (const l of next.values()) { const n = l.filter((r) => r.kind === 'comment.add' && !had.has(r.id)).length; sum.comments += n; if (n) sum.shapes++; more += l.filter((r) => !had.has(r.id)).length; }
-    const changed = store.replaceEach((e) => { if (!e.shape) return e; const l = next.get(e.shape.id); return JSON.stringify(l) === JSON.stringify(recordsOf(e.shape)) ? e : { ...e, shape: withRecords(e.shape, l) }; });
+    const news = { added: [], changed: [], deleted: [], threads: 0 }, next = new Map(), full = []; let shapes = 0, sum = 0;
+    for (const s of store.shapes) {
+      let l = recordsOf(s);
+      if (got.has(s.id)) {
+        const t = takeIn(l, got.get(s.id)); if (t.over) full.push(s); l = t.records; for (const k of ['added', 'changed', 'deleted']) news[k].push(...t.news[k]); news.threads += t.news.threads; if (t.news.added.length) shapes++;
+        if (JSON.stringify(l) !== JSON.stringify(recordsOf(s))) next.set(s.id, l);
+      }
+      sum += l.filter((r) => r.kind === 'comment.add').length;
+    }
+    if (full.length) throw new Error(`With this file ${full.length === 1 ? `${named(full[0].label)} on plane ${full[0].axis} ${planeOf(full[0])}` : `${full.length} shapes`} would have more than ${COMMENT_LIMITS.shape} comments, or too long a history. That is more than a shape can keep, so nothing was added, and your comments are as they were`);
+    if (sum > COMMENT_LIMITS.file) throw new Error('With this file there would be more than 20,000 comments, so nothing was added, and your comments are as they were');
+    return { next, news, shapes, elsewhere, leftOut };
+  }
+  /** only the comments of label documents: one undo step. `ask` gets what they change (News of comments.ts), and nothing happens before it says yes */
+  async function addComments(docs, ask) {
+    let r = readComments(docs), rev;
+    const some = () => r.news.added.length + r.news.changed.length + r.news.deleted.length + r.news.threads > 0;
+    while (some()) {
+      rev = store.rev; const was = store;
+      if (!(await ask(r.news))) { note('trace: the comments of a file were not added', 'Nothing was added.'); return null; }
+      if (store === was && store.rev === rev) break; r = readComments(docs);       // the shapes changed meanwhile: what was said is not true any more
+    }
+    const { next, news, shapes, elsewhere, leftOut } = r, comments = news.added.length, n = (k, what) => (k ? `${what}: ${k}.` : '');
+    const changed = store.replaceEach((e) => (e.shape && next.has(e.shape.id) ? { ...e, shape: withRecords(e.shape, next.get(e.shape.id)) } : e));
+    const told = [comments ? `New: ${commentsText({ comments, shapes })}.` : '', n(news.changed.length, 'Changed'), n(news.deleted.length, 'Deleted'), n(news.threads, 'Resolved or opened again')].filter(Boolean).join(' ');
     const rest = [elsewhere ? `${elsewhere} ${elsewhere === 1 ? 'is' : 'are'} on shapes that are not here.` : '', leftOut ? `${leftOut} could not be read or ${leftOut === 1 ? 'is' : 'are'} over the limit.` : ''].filter(Boolean).join(' ');
-    note(`trace: comments of a file: ${sum.comments} new, ${more} new records, ${elsewhere} on other shapes, ${leftOut} left out`,
-      `${sum.comments ? `New: ${commentsText(sum)}.` : changed ? 'The comments are up to date now.' : 'No new comments in this file.'}${rest ? ' ' + rest : ''}`, changed ? 'undo' : '');
-    return { ...sum, changed, elsewhere, leftOut };
+    note(`trace: comments of a file: ${comments} new, ${news.changed.length} changed, ${news.deleted.length} deleted, ${elsewhere} on other shapes, ${leftOut} left out`,
+      `${told || (changed ? 'The comments are up to date now.' : 'No new comments in this file.')}${rest ? ' ' + rest : ''}`, changed ? 'undo' : '');
+    return { comments, shapes, changed, elsewhere, leftOut, edited: news.changed.length, deleted: news.deleted.length };
   }
   async function applyEdit(id, op) {
     const e = store.shapeEdit(id); if (!e) throw new Error(`no shape ${id} in this view`);

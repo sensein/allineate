@@ -301,6 +301,7 @@ var COMMENT_LIMITS = {
   /** records of other kinds on one shape */
   others: 1e3
 };
+var WAS = "comment.was";
 var KINDS2 = /* @__PURE__ */ new Set(["comment.add", "comment.edit", "comment.delete", "thread.resolve", "thread.open"]);
 var later = (a2, b) => !a2 || inTime(a2, b) < 0 ? b : a2;
 var earlier = (a2, b) => !a2 || inTime(b, a2) < 0 ? b : a2;
@@ -317,6 +318,12 @@ function byComment(list2) {
   return all;
 }
 function threadsOf(list2) {
+  const earlierTexts = /* @__PURE__ */ new Map();
+  for (const r of list2)
+    if (r.kind === WAS) {
+      const of = r.of;
+      earlierTexts.set(of, [...earlierTexts.get(of) ?? [], { by: r.by, at: r.at, text: r.text }]);
+    }
   const said = byComment(list2);
   const all = [...said.values()].sort((a2, b) => inTime(a2.add, b.add));
   const heads = /* @__PURE__ */ new Map();
@@ -327,17 +334,20 @@ function threadsOf(list2) {
       by: add.by,
       at: add.at,
       text: gone ? null : (edit ?? add).text,
-      ...edit && !gone ? { edited: { by: edit.by, at: edit.at } } : {}
+      ...edit && !gone ? { edited: { by: edit.by, at: edit.at } } : {},
+      ...earlierTexts.has(add.id) ? { was: earlierTexts.get(add.id) } : {}
     };
     const head = typeof add.to === "string" ? heads.get(add.to) : void 0;
     heads.set(add.id, head ?? add.id);
     if (head) {
-      if (!gone) threads.get(head).replies.push(c);
+      if (!gone || c.was) threads.get(head).replies.push(c);
     } else
       threads.set(add.id, { head: c, replies: [], resolved: state?.kind === "thread.resolve" ? { by: state.by, at: state.at } : null });
   }
-  return [...threads.values()].filter((t) => t.head.text !== null || t.replies.length);
+  return [...threads.values()].filter((t) => t.head.text !== null || t.head.was || t.replies.length);
 }
+var standingIn = (t) => [t.head, ...t.replies].filter((c) => c.text !== null);
+var NEAR = 24 * 3600 * 1e3;
 
 // packages/annotate/src/zip.ts
 var DEFAULT_ZIP_LIMITS = { maxEntries: 5e4, maxEntryBytes: 256 << 20, maxTotalBytes: 1 << 30, maxRatio: 1e3 };
@@ -1068,6 +1078,12 @@ function timeText(at, now = /* @__PURE__ */ new Date()) {
   const year = d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" };
   return d.toLocaleString("en-US", { month: "short", day: "numeric", ...year, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
+function writerText(by2, own = false) {
+  if (own) return "You";
+  if (by2 === NO_NAME) return "No name";
+  const name = oneLine(by2).trim();
+  return /^(you|no name)$/i.test(name) ? `“${name}” (name)` : name;
+}
 var inPlace = (list2) => [...list2.filter((t) => !t.resolved), ...list2.filter((t) => t.resolved)];
 function commentsPanel(d, about) {
   let shape = null;
@@ -1185,7 +1201,7 @@ function commentsPanel(d, about) {
     const now = JSON.stringify([id, me, all, s.reply, s.edit, s.menu, [...s.unfolded], [...there].filter(d.wrote)]);
     if (!force && now === sig) return;
     sig = now;
-    const n = all.reduce((k, t) => k + (t.head.text === null ? 0 : 1) + t.replies.length, 0);
+    const n = all.reduce((k, t) => k + standingIn(t).length, 0);
     head.textContent = tabs[1].textContent = n ? `Comments ${n}` : "Comments";
     const again = (change, focus) => () => {
       change();
@@ -1206,7 +1222,7 @@ function commentsPanel(d, about) {
     };
     const threadEl = (of) => [...threads.children].find((x) => x.dataset.thread === of);
     const mine = (c) => d.wrote(c.id) || me !== NO_NAME && c.by === me;
-    const nameOf = (x, own = false) => own ? "You" : x.by === NO_NAME ? "No name" : oneLine(x.by);
+    const nameOf = (x, own = false) => writerText(x.by, own);
     const editing = (c) => {
       const f2 = field(`${id} edit ${c.id}`, {
         hint: "Edit the comment",
@@ -1219,10 +1235,25 @@ function commentsPanel(d, about) {
     };
     const one = (c, t) => {
       const re = c !== t.head;
-      if (c.text === null) return h("div", { className: "hw-said gone" }, "Comment deleted");
+      const before = c.was && h(
+        "details",
+        { className: "hw-was" },
+        h("summary", {}, c.was.length === 1 ? "Earlier text" : `${c.was.length} earlier texts`),
+        ...c.was.map((w) => {
+          const p = h("p", {}, plainText(w.text));
+          p.dir = "auto";
+          return h("div", {}, h("span", { className: "note" }, h("bdi", {}, nameOf(w)), `, ${timeText(w.at)}`), p);
+        }),
+        button("Remove", "forget", run2({ op: "forget", of: c.id }, t.head.id))
+      );
+      if (c.text === null) return h("div", { className: `hw-said gone${re ? " re" : ""}` }, "Comment deleted", before);
       const own = mine(c);
       const time = h("time", { dateTime: c.at, title: new Date(c.at).toLocaleString("en-US") }, timeText(c.at));
-      const edited = c.edited && h("span", { className: "note", title: `${nameOf(c.edited)}, ${timeText(c.edited.at)}` }, "edited");
+      const edited = c.edited && h(
+        "span",
+        { className: "note", title: `${nameOf(c.edited)}, ${timeText(c.edited.at)}` },
+        c.edited.by === c.by ? "edited" : `edited by ${nameOf(c.edited)}`
+      );
       const dots = own && s.edit !== c.id && button(
         "•••",
         "menu",
@@ -1250,6 +1281,7 @@ function commentsPanel(d, about) {
           dots
         ),
         s.edit === c.id ? editing(c) : text3,
+        before,
         s.menu === c.id && s.edit !== c.id && h(
           "div",
           { className: "hw-line" },
@@ -1268,7 +1300,7 @@ function commentsPanel(d, about) {
     const thread = (t) => {
       const of = t.head.id;
       const open2 = !t.resolved || s.unfolded.has(of);
-      const line = t.resolved ? open2 ? `Resolved by ${t.resolved.by === me && me !== NO_NAME ? "you" : nameOf(t.resolved)}` : `Resolved: ${oneLine(t.head.text ?? t.replies[0].text)}` : "";
+      const line = t.resolved ? open2 ? `Resolved by ${t.resolved.by === me && me !== NO_NAME ? "you" : nameOf(t.resolved)}` : `Resolved: ${oneLine(standingIn(t)[0]?.text ?? "Comment deleted")}` : "";
       const fold = t.resolved && h(
         "button",
         {

@@ -194,15 +194,20 @@ draft of a shape is described by its own `author`, `created` and `prov`, which n
 | `comment.edit` | `of` (a comment), `text` | the last one |
 | `comment.delete` | `of` | always wins; it holds no name |
 | `thread.resolve`, `thread.open` | `of` (the first comment of a thread) | the last one |
+| `comment.was` | `of` (a comment), `text` | each: a text that the comment had, with the `id`, `by` and `at` of the record that held it |
 
 A record is never changed, and "last" is by `at`, then `id`. Two copies of a shape are joined by taking the records of both, each once (by
 `kind` and `id`), so the order of joining does not matter, and joining twice changes nothing. When one copy was saved without names, the
 names of the other one stay. A list keeps only what still stands: the text of a comment that was edited or deleted goes, a deleted
 comment loses its name, and of several edits only the last one stays.
 
+"Add only the comments" is a join that nobody watches, so it drops nothing without a word. The page first says how many comments are new, changed and
+deleted, and whose. A text that was here and that the file replaces or deletes stays as `comment.was`. When a person edits a comment in the page,
+nothing is kept; when a person deletes one, its earlier texts go, too. If a shape or the file would then be over the limit, nothing is added.
+
 Every reader leaves out the same records, from one file alone and before it joins anything: a record that breaks a rule (whole, it is never
 repaired), a record about a comment that is not there, and what is over the limits. A text has at most 4,000 characters (Unicode code
-points), a shape 200 comments, a file 20,000; the earliest stay, by `at`, then `id`. The same limits hold after joining. The order of joining can matter
+points), a shape 200 comments, a file 20,000; the earliest stay, by `at`, then `id`. A shape has at most 1,000 records of other kinds, `comment.was` included. The same limits hold after joining. The order of joining can matter
 in one case only: somebody changed the time of a comment in a file by hand, and the shape has more than 200 comments. An edit or a
 deletion of that comment can then be lost. The code is `packages/annotate/src/records.ts` and `comments.ts`.
 

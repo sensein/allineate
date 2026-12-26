@@ -83,7 +83,7 @@ export function sameRec(a: Rec, b: Rec): Rec {
   if (a.at !== b.at) return cmp(a.at, b.at) < 0 ? a : b;
   const out: Rec = { ...a };
   for (const [k, y] of Object.entries(b)) {
-    const x = out[k];
+    const x = Object.hasOwn(out, k) ? out[k] : undefined; // not what every object has: a field can be named "constructor"
     if (x === undefined || (k === 'by' && x === NO_NAME)) out[k] = y;
     else if (!(k === 'by' && y === NO_NAME) && (typeof x === 'string' && typeof y === 'string' ? cmp(y, x) : cmp(textOf(y), textOf(x))) > 0)
       out[k] = y;

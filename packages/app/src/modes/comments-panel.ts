@@ -4,6 +4,7 @@
 import {
   COMMENT_LIMITS,
   NO_NAME,
+  standingIn,
   threadsOf,
   type Comment,
   type CommentAct,
@@ -24,6 +25,13 @@ export function timeText(at: string, now: Date = new Date()): string {
   const d = new Date(at);
   const year = d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' as const };
   return d.toLocaleString('en-US', { month: 'short', day: 'numeric', ...year, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+}
+/** the name of a writer as shown. "You" and "No name" are words of this page: a person who typed one of them is shown in quotes */
+export function writerText(by: string, own = false): string {
+  if (own) return 'You';
+  if (by === NO_NAME) return 'No name';
+  const name = oneLine(by).trim();
+  return /^(you|no name)$/i.test(name) ? `\u201c${name}\u201d (name)` : name;
 }
 /** the open threads first, each part in the order of time */
 export const inPlace = (list: readonly Thread[]): Thread[] => [...list.filter((t) => !t.resolved), ...list.filter((t) => t.resolved)];
@@ -195,7 +203,7 @@ export function commentsPanel(d: CommentsDeps, about: HTMLElement): CommentsPane
     const now = JSON.stringify([id, me, all, s.reply, s.edit, s.menu, [...s.unfolded], [...there].filter(d.wrote)]);
     if (!force && now === sig) return;
     sig = now;
-    const n = all.reduce((k, t) => k + (t.head.text === null ? 0 : 1) + t.replies.length, 0);
+    const n = all.reduce((k, t) => k + standingIn(t).length, 0);
     head.textContent = tabs[1]!.textContent = n ? `Comments ${n}` : 'Comments';
 
     const again = (change: () => void, focus?: () => HTMLElement | null | undefined) => () => {
@@ -217,7 +225,7 @@ export function commentsPanel(d: CommentsDeps, about: HTMLElement): CommentsPane
     };
     const threadEl = (of: string) => [...threads.children].find((x) => (x as HTMLElement).dataset.thread === of);
     const mine = (c: Comment) => d.wrote(c.id) || (me !== NO_NAME && c.by === me);
-    const nameOf = (x: { by: string }, own = false) => (own ? 'You' : x.by === NO_NAME ? 'No name' : oneLine(x.by));
+    const nameOf = (x: { by: string }, own = false) => writerText(x.by, own);
 
     const editing = (c: Comment) => {
       const f = field(`${id} edit ${c.id}`, {
@@ -231,10 +239,30 @@ export function commentsPanel(d: CommentsDeps, about: HTMLElement): CommentsPane
     };
     const one = (c: Comment, t: Thread) => {
       const re = c !== t.head;
-      if (c.text === null) return h('div', { className: 'hw-said gone' }, 'Comment deleted');
+      // what a file replaced or deleted stays in sight, until the person removes it
+      const before =
+        c.was &&
+        h(
+          'details',
+          { className: 'hw-was' },
+          h('summary', {}, c.was.length === 1 ? 'Earlier text' : `${c.was.length} earlier texts`),
+          ...c.was.map((w) => {
+            const p = h('p', {}, plainText(w.text));
+            p.dir = 'auto';
+            return h('div', {}, h('span', { className: 'note' }, h('bdi', {}, nameOf(w)), `, ${timeText(w.at)}`), p);
+          }),
+          button('Remove', 'forget', run({ op: 'forget', of: c.id }, t.head.id)),
+        );
+      if (c.text === null) return h('div', { className: `hw-said gone${re ? ' re' : ''}` }, 'Comment deleted', before);
       const own = mine(c);
       const time = h('time', { dateTime: c.at, title: new Date(c.at).toLocaleString('en-US') }, timeText(c.at));
-      const edited = c.edited && h('span', { className: 'note', title: `${nameOf(c.edited)}, ${timeText(c.edited.at)}` }, 'edited');
+      const edited =
+        c.edited &&
+        h(
+          'span',
+          { className: 'note', title: `${nameOf(c.edited)}, ${timeText(c.edited.at)}` },
+          c.edited.by === c.by ? 'edited' : `edited by ${nameOf(c.edited)}`,
+        );
       const dots =
         own &&
         s.edit !== c.id &&
@@ -265,6 +293,7 @@ export function commentsPanel(d: CommentsDeps, about: HTMLElement): CommentsPane
           dots,
         ),
         s.edit === c.id ? editing(c) : text,
+        before,
         s.menu === c.id &&
           s.edit !== c.id &&
           h(
@@ -288,7 +317,7 @@ export function commentsPanel(d: CommentsDeps, about: HTMLElement): CommentsPane
       const line = t.resolved
         ? open
           ? `Resolved by ${t.resolved.by === me && me !== NO_NAME ? 'you' : nameOf(t.resolved)}`
-          : `Resolved: ${oneLine(t.head.text ?? t.replies[0]!.text!)}`
+          : `Resolved: ${oneLine(standingIn(t)[0]?.text ?? 'Comment deleted')}`
         : '';
       const fold =
         t.resolved &&
