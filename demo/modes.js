@@ -3542,17 +3542,17 @@ function reviewAsked(search, hash, session = storage("sessionStorage")) {
   const other = /(^|[#&])(s|id)=/.test(hash) || /[?&](sample|data)=/.test(search);
   return { named, word, again, guest, pending: !!(named || word || again && !other) };
 }
-function firstLayout(search, hash, local = storage("localStorage"), session = storage("sessionStorage")) {
+function firstLayout(search, hash, local = storage("localStorage"), session = storage("sessionStorage"), again) {
   const s = hashValue(hash, "s");
   const ui = s ? readLinkedView(s).view?.ui : null;
   const { mode, explore } = decodeModes(ui, search).session;
   const review = reviewAsked(search, hash, session);
   const listed = !review.pending && !(ui && typeof ui === "object" && ui.image) && !!new URLSearchParams(search).get("data");
   const viewLink = /(^|[#&])s=/.test(hash);
-  const said = viewLink ? Object.keys(explore.filter).length > 0 : new URLSearchParams(search).has("explore");
+  const said = again ? false : viewLink ? Object.keys(explore.filter).length > 0 : new URLSearchParams(search).has("explore");
   return {
     mode: review.pending ? "review" : mode,
-    explore: viewLink || /[?&](sample|id|data)=/.test(search) ? "view" : "browse",
+    explore: again ? again : viewLink || /[?&](sample|id|data)=/.test(search) ? "view" : "browse",
     list: said ? viewLink ? "thumbs" : "list" : parseListWidth(read(local, LIST_KEY)),
     review: review.pending ? "set" : "queue",
     guest: review.guest,
@@ -3561,9 +3561,9 @@ function firstLayout(search, hash, local = storage("localStorage"), session = st
   };
 }
 var PLAIN = { mode: "explore", explore: "browse", list: "list", review: "queue", guest: false, py: "open" };
-function safeLayout(search, hash) {
+function safeLayout(search, hash, again) {
   try {
-    return firstLayout(search, hash);
+    return firstLayout(search, hash, void 0, void 0, again);
   } catch {
     return { ...PLAIN };
   }
@@ -7001,9 +7001,10 @@ var PLANE_KEYS = { ",": -1, ".": 1, "<": -10, ">": 10 };
 async function installModes(o) {
   const decoded = decodeModes(o.ui, o.search);
   let session = decoded.session;
-  if (!/(^|[#&])s=/.test(location.hash) && !new URLSearchParams(o.search).has("explore")) {
+  if (!/(^|[#&])s=/.test(o.again ? location.hash : o.hash) && !new URLSearchParams(o.again ? location.search : o.search).has("explore")) {
     try {
-      session.explore = decodeModes({ explore: JSON.parse(localStorage.getItem(ARRANGE_KEY) ?? "null") }, "").session.explore;
+      const kept2 = decodeModes({ explore: JSON.parse(localStorage.getItem(ARRANGE_KEY) ?? "null") }, "").session.explore;
+      session.explore = o.again ? { ...kept2, filter: session.explore.filter } : kept2;
     } catch {
     }
   }
@@ -7726,7 +7727,7 @@ async function installModes(o) {
     keysInFrame: () => byId("ng")?.contentWindow?.addEventListener("keydown", onKey, true),
     base: new URL(".", o.css).href,
     search: o.search,
-    hash: location.hash,
+    hash: o.hash,
     onChange: (open2) => {
       document.body.dataset.hwReview = open2 ? "set" : "queue";
       if (!open2) showGuest(false);
@@ -8924,7 +8925,7 @@ async function installModes(o) {
     if (session.mode === "workbench" && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
   }, 400);
-  const first = safeLayout(o.search, location.hash);
+  const first = safeLayout(o.search, o.hash, o.again);
   listWidth = first.list;
   applyListWidth();
   explore.show(first.explore);
