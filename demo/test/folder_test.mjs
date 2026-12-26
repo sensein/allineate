@@ -9,7 +9,7 @@ import jpeg from 'jpeg-js';
 import fs from 'fs'; import os from 'os'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 import { readProject } from '../project.js';
-import { openData } from './controls.mjs';
+import { lookOf, openData, zoomThenFit } from './controls.mjs';
 const PORT = +(process.env.PORT || 8453), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html?app=annotate`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -87,9 +87,26 @@ const [dl] = await Promise.all([A.waitForEvent('download', { timeout: 120000 }),
 const P = (await readProject(new Uint8Array(fs.readFileSync(FILE)))).manifest, S = P.sources; check('the project names each file by its path in the folder, size and digest, in order', S.length === 6 && S[0].asset === `light/${SECRET}_2_BF.tif` && S.every((s) => s.computer && s.folder === 'Colleague' && /^sha256:/.test(s.digest) && s.size > W * H) && P.view.ui.image.files.length === 6 && P.view.ui.image.planes[4].section === '11', JSON.stringify(S[0]));
 check('and the page says so', /names of 6 image files on this computer/.test(await A.textContent('#proj-status')), await A.textContent('#proj-status'));
 
+// ---- in Explore: what is known about the images, and Fit (#450)
+await A.click('#hw-modeswitch button[data-mode="explore"]'); await sleep(1000); await A.click('#hw-fit'); await sleep(500); { const text = await A.innerText('#hw-explore-view'), q = await zoomThenFit(A, await lookOf(A)); await shot(A, 'explore');
+  check('Explore has the size, the pixel size, the planes and the format of images from a folder, and nothing about models', text.includes(`${W} x ${H} pixels, 6 planes`) && /^Pixel\s+2 µm$/m.test(text) && /^Format\s+\S/m.test(text) && /the folder "Colleague" on this computer/.test(text) && !/^(Models|Python|Visible)/m.test(text), text.replace(/\n/g, ' / ').slice(-600));
+  check('and Fit shows the whole image again after zooming in', q.ok, q.text); }
+
 // ---- the next visit
-await A.reload(); await ready(A); await openData(A); await A.click('#od-kept button:has-text("again")'); await found(A, 6); check('the folder is offered again, with what was said about its images', (await facts(A)).filter((f) => /Nissl · at/.test(f)).length === 2 && /^section 11/.test(await told(A, '10_DF')), (await facts(A)).join(' / ')); await A.uncheck('#od-keep'); await sleep(500); check('and forgotten when the person wants it', (await A.$$('#od-kept button')).length === 0);
-await A.check('#od-keep'); await sleep(500); await A.evaluate(async () => (await navigator.storage.getDirectory()).removeEntry('Colleague', { recursive: true })); await A.click('#od-kept button:has-text("again")'); await A.waitForFunction(() => /no longer where it was/.test(document.getElementById('od-say').textContent), null, { timeout: 20000 }).catch(() => {});
+await A.reload(); await ready(A); await openData(A); await A.click('#od-kept button:has-text("again")'); await found(A, 6); check('the folder is offered again, with what was said about its images', (await facts(A)).filter((f) => /Nissl · at/.test(f)).length === 2 && /^section 11/.test(await told(A, '10_DF')), (await facts(A)).join(' / ')); await A.uncheck('#od-keep');
+const offers = (n) => A.waitForFunction((k) => document.querySelectorAll('#od-kept .od-again').length === k, n, { timeout: 20000 }).then(() => true, () => false);
+const stored = () => A.evaluate(() => new Promise((ok, no) => { const r = indexedDB.open('allineate-folders'); r.onerror = no; r.onsuccess = () => { const q = r.result.transaction('folders').objectStore('folders').count(); q.onerror = no; q.onsuccess = () => { r.result.close(); ok(q.result); }; }; }));
+check('and forgotten when the person wants it', (await offers(0)) && (await stored()) === 0, await stored());
+// the last wish wins, also while the browser is still looking for the folder in its store (each look takes 1 s here)
+await A.evaluate(() => { const get = IDBObjectStore.prototype.getAll; window.__looks = 0; IDBObjectStore.prototype.getAll = function (...a) { const r = get.apply(this, a); window.__looks++; Object.defineProperty(r, 'onsuccess', { set(f) { r.addEventListener('success', (e) => setTimeout(() => { window.__looks--; f.call(r, e); }, 1000)); } }); return r; }; });
+const quiet = async () => { for (let n = 0; n < 5; await sleep(100)) n = (await A.evaluate(() => window.__looks)) ? 0 : n + 1; }; // no look for half a second
+await A.check('#od-keep'); await A.uncheck('#od-keep'); await quiet(); check('ticked and unticked at once: the folder is not remembered', (await stored()) === 0 && (await offers(0)) && !(await A.isChecked('#od-keep')), await stored());
+await A.check('#od-keep'); await A.uncheck('#od-keep'); await A.check('#od-keep'); await quiet(); check('ticked again at once: it is remembered, once', (await stored()) === 1 && (await offers(1)) && (await A.isChecked('#od-keep')), await stored());
+await A.uncheck('#od-keep'); await A.click('#od-kept button:has-text("again")'); await quiet(); await found(A, 6); check('unticked, and opened again before it is forgotten: it is forgotten, and the box is off', (await stored()) === 0 && !(await A.isChecked('#od-keep')), await stored());
+for (const [what, act] of [['unticked', () => A.uncheck('#od-keep')], ['"forget"', () => A.click('#od-kept button:has-text("forget")')]]) for (const ms of [0, 300]) {
+  await A.check('#od-keep'); await offers(1); await quiet(); const was = await stored(); await A.click('#od-kept button:has-text("again")'); await sleep(ms); await act(); await quiet(); await found(A, 6); await quiet();
+  check(`opened again, and ${what} ${ms} ms later: it is forgotten, and the box is off`, was === 1 && (await stored()) === 0 && (await offers(0)) && !(await A.isChecked('#od-keep')), JSON.stringify([was, await stored(), await A.isChecked('#od-keep')])); }
+await A.check('#od-keep'); await offers(1); await A.evaluate(async () => (await navigator.storage.getDirectory()).removeEntry('Colleague', { recursive: true })); await A.click('#od-kept button:has-text("again")'); await A.waitForFunction(() => /no longer where it was/.test(document.getElementById('od-say').textContent), null, { timeout: 20000 }).catch(() => {});
 check('a folder that was deleted is said in plain words', /The folder "Colleague", or a file in it, is no longer where it was/.test(await say(A)), await say(A)); await A.context().close();
 
 // ---- the folder input of other browsers, with the project; a narrow window
@@ -136,5 +153,11 @@ await C.setInputFiles('#proj-load', PF); await C.waitForFunction(() => document.
 check('a project finds renamed files by their content, and says which', /2 files have another name than in the project.*sec_1_DF\.tif is now section_01\.tif, sec_2_DF\.tif is now sec_1_DF\.tif/.test(t) && await C.isVisible('#imagenote'), t); check('and that a plane has another section than its name', /The project file says "[^"]+" for the file [^ ]+\./.test(t), t); await shot(C, 'renamed'); 
 const MANY = path.join(TOP, 'Many'); fs.mkdirSync(MANY); for (let i = 1; i <= 503; i++) fs.writeFileSync(path.join(MANY, `x_${i}.tif`), tiff(8, 8, () => [i % 250]));
 await openData(C); await pickIn(MANY); await found(C, 503); await C.click('#od-all'); check('"Pick all shown" says where it stops', /The first 500 of 503 images are picked/.test(await say(C)) && /Open 500/.test(await C.textContent('#od-open')), await say(C)); await C.context().close();
+// ---- three of the six files never get memory for their picture (#407): the others do not wait for them, and their rows say it
+const D = await fresh(false); await D.context().route('**/reader-worker.js', (r) => r.fulfill({ contentType: 'text/javascript', body: `{ const s = Blob.prototype.slice; Blob.prototype.slice = function (...a) { if (/_2_/.test(this.name)) throw new RangeError('Array buffer allocation failed'); return s.apply(this, a); }; }\n${fs.readFileSync(path.join(process.env.SITE, 'reader-worker.js'), 'utf8')}` }));
+await openData(D); { const [c] = await Promise.all([D.waitForEvent('filechooser'), D.click('#od-pick')]); await c.setFiles(DISK); } await found(D, 6); const t1 = Date.now();
+const state = () => D.$$eval('#od-rows li', (l) => l.map((e) => { const c = e.querySelector('canvas'); return `${/_2_/.test(e.textContent) ? 'bad' : 'good'} ${c.dataset.none || (c.getContext('2d').getImageData(48, 48, 1, 1).data[3] === 255 ? 'made' : 'blank')}`; }).sort());
+const WANT = [...Array(3).fill('bad No preview: the device has too little free memory'), ...Array(3).fill('good made')].join(); let st = []; while (Date.now() - t1 < 60000 && (st = await state()).join() !== WANT) await sleep(200); const took = Date.now() - t1;
+check('pictures that never get memory hold up no other, and their rows say why', st.join() === WANT && took < 9000, `${took} ms: ${st.join(' / ')}`); await sleep(45000); check('... also after they were tried again', (await state()).join() === WANT); await D.context().close();
 check('nothing about the files left the page', sent.length === 0, sent.join(' ; ')); check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill(); fs.rmSync(TOP, { recursive: true, force: true }); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);
