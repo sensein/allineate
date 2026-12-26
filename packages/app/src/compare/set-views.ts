@@ -75,6 +75,10 @@ const WAIT = 30_000;
 const SAY = 250;
 /** after this long without a part of a picture beside the stains, the page says that the archive does not answer */
 const LONG = 15_000;
+/** until the stains have come, a picture that says how fine it wants to be is this coarse: the stains are what one waits for (issue #473) */
+const ROUGH = 3.5;
+/** but not for longer than this */
+const ROUGH_FOR = 30_000;
 /** a press with a drawing tool in a picture beside the stains: the view says for so long where one can draw */
 const ANSWER = 2500;
 /** colors that stay apart where stains lie over each other */
@@ -107,6 +111,8 @@ export function installSetViews(o: SetViewsOptions) {
   let answers: (ms: number) => void = () => {};
   /** a view keeps showing the image before until the next one is there */
   let going: { view: number; from: Role[]; slow: boolean } | null = null;
+  /** since when the pictures beside the stains are coarse, while the stains load; 0: no longer */
+  let rough = 0;
   /** what the page had before the views */
   let was: { layout: unknown; bar: boolean | undefined; scale: boolean | undefined; lines: boolean | undefined } | null = null;
   /** the colors of the stains where all are combined, in their order */
@@ -199,10 +205,25 @@ export function installSetViews(o: SetViewsOptions) {
     // not there before a view shows it: a hidden layer reads its description
     for (const b of beside)
       if (on.has(other(b.role))) {
-        if (b.layer) out.push({ ...b.layer, name: other(b.role) });
+        if (b.layer) out.push({ ...b.layer, ...(rough && fine(b) ? { crossSectionRenderScale: ROUGH } : {}), name: other(b.role) });
         else bringIn(b);
       }
     return out;
+  }
+  /** how fine a picture beside the stains wants to be, if it says so */
+  const fine = (b: Beside) => (b.layer as { crossSectionRenderScale?: number } | undefined)?.crossSectionRenderScale;
+  /** the stains have come: the pictures beside them get as fine as they want to be, in place */
+  function refine(): void {
+    if (!set || !rough) return;
+    const waits = seen().some((i) => stainsIn(set!.views[i]!.show, has()).length && !ready(i));
+    if (waits && performance.now() - rough < ROUGH_FOR) return;
+    rough = 0;
+    for (const b of beside) {
+      const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role)) as unknown as
+        { layer?: { sliceViewRenderScaleTarget?: { value: number } } | null } | undefined;
+      const target = l?.layer?.sliceViewRenderScaleTarget;
+      if (target && fine(b)) target.value = fine(b)!;
+    }
   }
   /** makes the layer of a picture that is opened when a view first shows it */
   function bringIn(b: Beside): void {
@@ -377,6 +398,7 @@ export function installSetViews(o: SetViewsOptions) {
     going = null;
     enlarged = null;
     set = structuredClone(next);
+    rough = performance.now();
     if (!quick) together(set);
     if (first)
       was = {
@@ -912,6 +934,7 @@ export function installSetViews(o: SetViewsOptions) {
   });
   setInterval(() => {
     if (!set) return;
+    refine();
     if (stale()) return settle();
     if (inUse()) return draw();
     measure();

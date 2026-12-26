@@ -1,6 +1,6 @@
 {
  "about": "Credits for allineate (issue #161): the one machine-readable source for the About panel (demo/about.js). tests/test_credits.py fails when a bundled or vendored package or a registry model has no entry, or a licence file is missing. Citations were checked against Crossref, DataCite, arXiv and the DANDI API on 2026-12-20.",
- "updated": "2026-12-20",
+ "updated": "2026-12-26",
  "project": {
   "name": "allineate",
   "url": "https://github.com/sensein/allineate",
@@ -1101,8 +1101,29 @@
   "contributors_url": "https://github.com/sensein/allineate/graphs/contributors",
   "agents": "Most commits were made with AI coding agents (Claude Code agents, Anthropic); that work is acknowledged as agent-assisted (see How AI was used).",
   "dataset_contributors": "The contributors of DANDI:000108 are listed under Data.",
-  "funding": null,
-  "funding_note": "Funding acknowledgements will be added once provided."
+  "funding": [
+   {
+    "award": "R24MH117295",
+    "title": "DANDI: Distributed Archives for Neurophysiology Data Integration",
+    "url": "https://reporter.nih.gov/project-details/11325089"
+   },
+   {
+    "award": "UM1MH134812",
+    "title": "BICAN: Center for Multi-Scale Multi-Omic Human and non-human primate Brain Atlas",
+    "url": "https://reporter.nih.gov/project-details/11336329"
+   },
+   {
+    "award": "UM1NS132358",
+    "title": "BRAIN CONNECTS: The center for Large-scale Imaging of Neural Circuits (LINC)",
+    "url": "https://reporter.nih.gov/project-details/11387800"
+   },
+   {
+    "award": "U24MH136628",
+    "title": "BBQS AI Resource and Data Coordinating Center (BARD.CC)",
+    "url": "https://reporter.nih.gov/project-details/10888562"
+   }
+  ],
+  "funding_note": "This work was supported by the National Institutes of Health awards R24MH117295 (DANDI), UM1MH134812 (BICAN), UM1NS132358 (LINC), and U24MH136628 (BBQS)."
  },
  "licences": [
   {
