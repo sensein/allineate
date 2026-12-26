@@ -12,7 +12,7 @@ import { viewScale, visibleLabels, visibleText, contentFromRun, runMatchesView }
 import { installChannels } from './channels-ui.js';
 import { installColor } from './color-ui.js';
 import { EvenFields, evenState } from './illumination.js';
-import { cutAxis, hashValue, Joins, layByHand, memoryLimits, onThisSite, parseSlabId, problemsText, readableView, readLinkedView, volumeIdOf, withSlabValues, withWholeSlabs } from './core.js';
+import { cutAxis, hashValue, Joins, layByHand, memoryLimits, onThisSite, packedHash, parseSlabId, problemsText, readableView, readLinkedView, volumeIdOf, withSlabValues, withWholeSlabs } from './core.js';
 import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText } from './channels.js';
 import { specOf, shorten, withoutSources, imageLevels, withVoxel, fileNgState, fileVolumeAddress, ownImage, zarrSourceUrl, filesIn, zarrsIn } from './image.js';
 import { installProject } from './project-ui.js';
@@ -180,7 +180,7 @@ function viewNow() {
   if (otherLink()) return null;                                                  // a link typed into this tab: the reload opens it
   const m = window.__modes; if (!m || (from.again && firstView === null)) return undefined; if (m.structures.open || isLocal(current && current.image)) return null;
   const again = { explore: document.body.dataset.hwExplore, corrected: !!(current && current.corrected), aligned: !!(current && current.aligned) };
-  const as = (ng) => new URL(linkOf(ng)).hash, search = m.mode === 'workbench' ? '?app=workbench' : '';   // a link never names Workbench (#450)
+  const as = (ng) => '#s=' + encodeURIComponent(linkText(ng)), search = m.mode === 'workbench' ? '?app=workbench' : '';   // a link never names Workbench (#450)
   try {
     const h = hook(), { ng } = linkView();
     if (h.trace) { const o = h.trace.savedOutlines(ng.layers); if (!o) return null; ng.layers = drawnAsSaved(ng.layers, o.name, o.ids, o.outlines); }   // null: such a layer was taken away by hand, and the address still has the shapes
@@ -903,15 +903,21 @@ function linkView() {
   const approved = (l) => !h.pyMayRun || h.pyMayRun(l) !== false;               // the viewer's approval record (review panel, issue #67)
   return { ng, approved };
 }
-function linkOf(ng) {
+/** what a link holds, as text: the choices of the page and Neuroglancer's state */
+function linkText(ng) {
   const ch = channels.linkState();                                              // solo and the channels' own visibility (issue #18)
   const ui = uiState(); if (ui.image) { ui.image = shorten(ui.image); ng = ng && { ...ng, layers: withoutSources(ng.layers) }; }   // an opened image: the page writes the addresses again
-  const u = new URL('index.html', location.href); u.search = ''; u.hash = 's=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { ...ui, ...(ch ? { ch } : {}) }, ng })); return u.href;
+  return JSON.stringify({ v: 1, ui: { ...ui, ...(ch ? { ch } : {}) }, ng });
 }
 /** the link to this view and what it leaves out; `choice` = { python: keep Python layers, code and points (default true), unapproved: keep
  *  layers whose code was not approved on this page (default false) } */
-function shareInfo(choice = {}) { const { ng, approved } = linkView(), r = linkLayers(ng.layers, approved, choice); ng.layers = r.layers; return { url: linkOf(ng), left: r.left }; }
-const shareUrl = (choice = {}) => shareInfo(choice).url;
+function shareView(choice = {}) { const { ng, approved } = linkView(), r = linkLayers(ng.layers, approved, choice); ng.layers = r.layers; return { text: linkText(ng), left: r.left }; }
+async function shareInfo(choice = {}) {
+  const { text, left } = shareView(choice), hash = await packedHash(text);     // packed: about a third as long (#466)
+  if (!hash) throw new Error('this view is too large for a link: use "Export labels" to share the labels instead');
+  const u = new URL('index.html', location.href); u.search = ''; u.hash = hash; return { url: u.href, left };
+}
+const shareUrl = async (choice = {}) => (await shareInfo(choice)).url;
 const LINK_WARN = 32 * 1024;                                                    // bigger links break in some chat tools and browsers
 const FRAGMENT_NOTE = 'Everything after # stays in the browser: it is not sent to the site or to DANDI. Chat logs, browser history and link shorteners keep the whole link.';
 let lastCopied = null;                                                          // for tests
@@ -937,7 +943,7 @@ $('copy').onclick = async () => {
         buttons: [{ id: 'copy', label: 'Copy link', primary: true }, { id: 'cancel', label: 'Cancel' }], note: `Clear a name in the box of its shape to leave it out. ${FRAGMENT_NOTE}` });
       if (r.button !== 'copy') { banner.log('copy link: canceled'); return; }
     }
-    const { url: u, left } = shareInfo(choice); await navigator.clipboard.writeText(u).catch((e) => { throw waited ? new Error('the last shape is finished now, but the browser wants a new click. Press Copy link again') : e; }); lastCopied = u; nowSaid('link', c.names);
+    const { url: u, left } = await shareInfo(choice); await navigator.clipboard.writeText(u).catch((e) => { throw waited ? new Error('the last shape is finished now, but the browser wants a new click. Press Copy link again') : e; }); lastCopied = u; nowSaid('link', c.names);
     banner.log(`copied a link with the full view (${(u.length / 1024).toFixed(1)} KB), even illumination ${$('even').checked ? 'on' : 'off'}; segmentations are regenerated when it is opened`);
     const why = { code: 'Python code layer', points: 'Python annotation points', 'not approved': 'code not approved on this page' };
     if (left.length) banner.log(`the link leaves out ${left.map((x) => `${x.name} (${why[x.why]})`).join(', ')}`);
@@ -1268,7 +1274,7 @@ function offerEditorCode(code, source) {
 // deep link: #s=<shared view>, ?stain=YO&sample=98  (or #id=<zarr id>); a project file (demo/project-ui.js) is restored the same way
 const from = window.__hwStart || location, otherLink = otherAddress(from.at ?? location.hash);                                        // the address; after a reload, what was on screen (#483, packages/app/src/again.ts)
 const q = new URLSearchParams(from.search), hashS = hashValue(from.hash, 's'), hashId = hashValue(from.hash, 'id');   // each from its own part: a long link is read quickly (#369)
-const linked = hashS !== null ? readLinkedView(hashS) : { view: null, problems: [] }, shared = linked.view;   // what of it can be read (issue #356)
+const linked = from.unread ? { view: null, problems: [from.unread] } : hashS !== null ? readLinkedView(hashS) : { view: null, problems: [] }, shared = linked.view;   // what of it can be read (issue #356)
 const rebase = (ng) => onThisSite(ng, new URL('.', location.href).href);         // the link may come from another host: point our virtual volumes at this site
 /** says what of a link or file could not be read: in the log, and over the view that opens in its place */
 const sayUnread = (read, what) => { const t = problemsText(read, what); if (t) { banner.log(t, 'error'); nameNote = [t, nameNote].filter(Boolean).join(' '); } };
@@ -1358,7 +1364,7 @@ function openedSlab() {
   for (const a of assets) if (a.sub === sub && a.sample === sample && a.session === session && !(strips[a.stain] || []).includes(a.zarr)) leftOut.push(a.zarr);
   return { dandiset: '000108', subject: sub, sample, session, strips, leftOut, voxel: c.sp };
 }
-window.__shell = { chooseLabel, dropPicked, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, showBeside, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
+window.__shell = { chooseLabel, dropPicked, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, showBeside, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, sharedView: (choice) => JSON.parse(shareView(choice).text), uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
 const project = installProject({ $, shapesDone, askName, sayNames, failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null, marking, tell: (t) => tell(t) });
 window.__shell.takeFile = (f) => project.takes(f);                             // a label or project file dropped in Review (#357)

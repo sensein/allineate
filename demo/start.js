@@ -61,6 +61,53 @@
     }
   }
 
+  // packages/core/src/pack.ts
+  var TooLong = class extends Error {
+  };
+  var WORD = /^[A-Za-z0-9_-]+$/;
+  async function through(bytes, t, max, piece) {
+    const to = t.writable.getWriter();
+    const out = t.readable.getReader();
+    let over = false;
+    void (async () => {
+      for (let i = 0; i < bytes.length && !over; i += piece) await to.write(bytes.slice(i, i + piece));
+      if (!over) await to.close();
+    })().catch(() => {
+    });
+    const parts = [];
+    let n = 0;
+    for (; ; ) {
+      const { done, value } = await out.read();
+      if (done) break;
+      n += value.length;
+      if (n > max) {
+        over = true;
+        void out.cancel().catch(() => {
+        });
+        throw new TooLong(`larger than ${max} bytes`);
+      }
+      parts.push(value);
+    }
+    const all = new Uint8Array(n);
+    let at = 0;
+    for (const p of parts) {
+      all.set(p, at);
+      at += p.length;
+    }
+    return all;
+  }
+  async function unpackText(word, max, form) {
+    try {
+      if (!WORD.test(word)) throw new Error("not a word");
+      const raw = atob(word.replace(/-/g, "+").replace(/_/g, "/"));
+      const b = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await through(b, new DecompressionStream(form), max, 4096));
+    } catch (e) {
+      if (e instanceof TooLong) throw e;
+      throw new Error("the link is cut or changed", { cause: e });
+    }
+  }
+
   // packages/core/src/shared-view.ts
   var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
   var VIEW_DEPTH = 100;
@@ -146,7 +193,26 @@
     const part = hash.replace(/^#/, "").split("&").find((x) => x === key || x.startsWith(`${key}=`));
     return part === void 0 ? null : new URLSearchParams(part).get(key);
   }
+  var VIEW_BYTES = 2e6;
+  var LARGE = "it holds more than a link can (2 MB)";
+  var packedIn = (hash) => {
+    const s = hashValue(hash, "s");
+    return s !== null && WORD.test(s) ? s : null;
+  };
+  async function unpackedHash(hash) {
+    const word = packedIn(hash);
+    if (word === null) return { hash };
+    try {
+      const text = encodeURIComponent(await unpackText(word, VIEW_BYTES, "deflate"));
+      const parts = hash.replace(/^#/, "").split("&");
+      parts[parts.findIndex((p) => p.startsWith("s="))] = `s=${text}`;
+      return { hash: `#${parts.join("&")}` };
+    } catch (e) {
+      return e instanceof TooLong ? { hash, unread: LARGE } : { hash };
+    }
+  }
   function readLinkedView(text) {
+    if (text.length > VIEW_BYTES) return { view: null, problems: [LARGE] };
     let saved;
     try {
       saved = JSON.parse(text);
@@ -563,7 +629,11 @@
   var site = keepStorageApart(window);
   if (site) document.addEventListener("DOMContentLoaded", () => showSiteLabel(site));
   var front = wantsFront(location);
-  document.addEventListener("DOMContentLoaded", () => void (front ? import("./front.js") : import("./shell.js")));
+  var unpacked = Promise.resolve();
+  document.addEventListener(
+    "DOMContentLoaded",
+    () => void unpacked.then(() => front ? import("./front.js") : import("./shell.js"))
+  );
   document.documentElement.dataset.page = front ? "front" : "app";
   if (front) document.title = FRONT_TITLE;
   if (!front) {
@@ -574,15 +644,29 @@
     try {
       void modesCss();
       const from = window.__hwStart = { ...readStart(), at: location.hash };
-      const first = safeLayout(from.search, from.hash, from.again?.explore);
-      new MutationObserver((_, seen) => {
-        if (!document.body) return;
-        seen.disconnect();
-        try {
-          drawFirst(document.body, first);
-        } catch {
-        }
-      }).observe(document.documentElement, { childList: true });
+      const lay = () => {
+        const first = safeLayout(from.search, from.hash, from.again?.explore);
+        const draw = () => {
+          try {
+            drawFirst(document.body, first);
+          } catch {
+          }
+        };
+        if (document.body) return draw();
+        new MutationObserver((_, seen) => {
+          if (!document.body) return;
+          seen.disconnect();
+          draw();
+        }).observe(document.documentElement, { childList: true });
+      };
+      if (packedIn(from.hash) === null) lay();
+      else {
+        const { dataset } = document.documentElement;
+        dataset.hwLink = "wait";
+        unpacked = unpackedHash(from.hash).then((r) => Object.assign(from, r)).catch(() => {
+        }).then(lay).catch(() => {
+        }).then(() => delete dataset.hwLink);
+      }
     } catch {
     }
   }

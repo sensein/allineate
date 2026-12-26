@@ -68,7 +68,7 @@ try {
   await page.waitForTimeout(5500); await short(page, 5); await zoom(page, 1 / 2); await until(async () => await failed(page) === 5, 60000); await whole(page); await page.waitForTimeout(1000);
   const log = await lines(page); check('it is said once, also when it happens again', await said(page) === '' && log.filter((l) => l.includes(TEXT)).length === 1, `${await said(page)} | ${log.filter((l) => l.includes(TEXT)).length} lines`);
   check('and there is no line for each read', !log.some((l) => /request failed|could not read/i.test(l)), log.filter((l) => /request failed|could not read/i.test(l)).slice(0, 2).join(' / '));
-  const link = await page.evaluate(() => decodeURIComponent(window.__shell.shareUrl())); check('a link does not carry the limits of this device', !/MemoryLimit/.test(link));
+  const link = await page.evaluate(() => JSON.stringify(window.__shell.sharedView())); check('a link does not carry the limits of this device', !/MemoryLimit/.test(link));
 
   await page.click('#set-mri'); const why = () => ng(page).evaluate(() => [...document.querySelectorAll('.hwv-none')].filter((e) => e.style.display !== 'none').map((e) => e.textContent).join());
   await until(async () => /not come yet|cannot be read/.test(await why()), 40000); check('an MRI that does not come: the reason is memory, not the archive', /^The MRI .*this device is short of memory/.test(await why()), await why());

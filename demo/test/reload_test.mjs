@@ -3,6 +3,7 @@
 import { chromium } from 'playwright';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
+import { viewIn, withView } from './link.mjs';
 const PORT = +(process.env.PORT || 8443), HERE = path.dirname(fileURLToPath(import.meta.url)), SHOTS = process.env.SHOT_DIR || '.';
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -55,7 +56,7 @@ await p.evaluate(async ([a, b]) => { const h = window.__shell.hook(); await h.tr
 await p.mouse.click(5, 5); await p.reload(); await shown('NN'); await two(); now = await state(); const back = await drawnNow();
 check('shapes of a link that were moved or deleted: after "Leave" they are as the link has them, and saved', JSON.parse(linkHas)[0].length === 2 && JSON.parse(changed)[0].length === 1 && p.asked === 1 && back === linkHas && now.unsaved === 0, JSON.stringify([p.asked, now.unsaved, linkHas, changed, back]));
 // another link typed into the same tab: the page stays, and a reload opens the link
-const other = link.replace(/#s=.*/, (h) => { const v = JSON.parse(decodeURIComponent(h.slice(3))); v.ui.stain = 'LEC'; delete v.ng; return '#s=' + encodeURIComponent(JSON.stringify(v)); });
+const other = withView(link, { ...viewIn(link), ui: { ...viewIn(link).ui, stain: 'LEC' }, ng: undefined });
 await p.evaluate((u) => { location.hash = new URL(u).hash; }, other); await sleep(500); await p.reload(); await shown('LEC').catch(() => {}); now = await state(); check('another link typed into the same tab: a reload opens it', /\/LEC\//.test(now.at) && p.url() === other, JSON.stringify([now.at, p.url() === other]));
 
 // any other way in: what the address says

@@ -9,6 +9,7 @@ import path from 'path'; import { spawn } from 'child_process'; import { fileURL
 import { openData } from './controls.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { makeZarr, serveZarrs } from './zarr_stores.mjs';
+import { viewIn } from './link.mjs';
 const PORT = +(process.env.PORT || 8471), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -102,7 +103,7 @@ await A.click('#layerlist li:nth-child(1) label'); await go(A, PTS[0], 0.4); awa
   const [v] = await held(B, 'image 2', [PTS[0]], 0.3); check('   at the same place', near(v, [brain(world(PTS[0]))], 21), JSON.stringify(v)); await B.context().close();
   // the same link with layers of another site and one with its own shader (issue #119). The images open; the labels of the other site and the shader wait in the
   // review panel. An image layer that the link does not name as its image is left out before that (own-image.ts), and is not offered there.
-  const st = JSON.parse(decodeURIComponent(new URL(link).hash.slice(3))), OWN = 'void main() { setColor(vec3(1.0, 0.0, 0.0)); }', asked = [], prompts = [];
+  const st = viewIn(link), OWN = 'void main() { setColor(vec3(1.0, 0.0, 0.0)); }', asked = [], prompts = [];
   st.ng.layers.push({ type: 'image', name: 'other image', source: 'precomputed://https://foreign.example/vol' }, { type: 'segmentation', name: 'other labels', source: 'precomputed://https://foreign.example/seg' }, { type: 'annotation', name: 'notes', source: { url: 'local://annotations', transform: { outputDimensions: st.ng.dimensions } }, shader: OWN, annotations: [] });
   const W = await fresh('about:blank'); W.on('request', (r) => { if (/foreign\.example/.test(r.url())) asked.push(r.url()); }); W.on('console', (m) => { if (/foreign\.example/.test(m.text())) asked.push(m.text().slice(0, 120)); }); W.on('dialog', (d) => { prompts.push(d.message()); d.dismiss(); });
   await W.goto(`${URL0}#s=${encodeURIComponent(JSON.stringify(st))}`); const w = await up(W, 'coarse'), now = () => W.evaluate(() => ({ waits: window.__stateGuard.entries().filter((e) => e.decision === 'pending').map((e) => e.layer), layers: window.__shell.hook().core.layers().map((l) => l.name).filter((q) => /image|other|notes/.test(q)), note: document.getElementById('imagenote').hidden ? '' : document.getElementById('imagenote').textContent, shader: (window.__shell.hook().core.layers().find((l) => l.name === 'notes') || {}).shader || '' }));

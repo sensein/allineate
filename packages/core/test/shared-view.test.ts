@@ -1,17 +1,22 @@
 // A link that is not what a link should be (packages/core/src/shared-view.ts, issue #356): what of it can be read, what the person is
 // told, and that a long one is read in a short time. The browser side: demo/test/link_restore_test.mjs and
 // link_contents_test.mjs.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { packText } from '../src/pack.js';
 import {
   deeperThan,
   hashValue,
   hashWithPageToken,
   onThisSite,
+  packedHash,
+  packedIn,
   parseNgHash,
   problemsText,
   readableView,
   readLinkedView,
   sanitizeState,
+  unpackedHash,
+  VIEW_BYTES,
   VIEW_DEPTH,
   withPageToken,
   withWholeSlabs,
@@ -153,6 +158,63 @@ describe('one value of the # of an address', () => {
   });
   it('is found at the end of a very long link', () => {
     expect(hashValue('#' + 'x&'.repeat(950_000) + `s=${view}`, 's')).toBe(decodeURIComponent(view));
+  });
+});
+
+describe('a packed link', () => {
+  const text = JSON.stringify({
+    v: 1,
+    ui: { app: 'annotate', name: 'Säule \u2028 "a" & b=c#d' },
+    ng: { layers: Array(40).fill({ type: 'image' }) },
+  });
+  it('gives back the very text, and is much shorter', async () => {
+    const hash = (await packedHash(text))!;
+    expect(hash).toMatch(/^#s=[A-Za-z0-9_-]+$/);
+    expect(hash.length).toBeLessThan(encodeURIComponent(text).length / 3);
+    expect(packedIn(hash)).toBe(hash.slice(3));
+    expect(await unpackedHash(hash)).toEqual({ hash: `#s=${encodeURIComponent(text)}` });
+    expect(hashValue((await unpackedHash(hash)).hash, 's')).toBe(text);
+    expect(await unpackedHash(`#x=1&${hash.slice(1)}&id=${A}`)).toEqual({ hash: `#x=1&s=${encodeURIComponent(text)}&id=${A}` });
+  });
+  it('a view that is written out, and an address without one, stay as they are', async () => {
+    for (const h of ['', '#', '#s=', `#s=${encodeURIComponent(text)}`, `#s=${text}`, `#id=${A}`, '#s=%', '#s=[]']) {
+      expect(packedIn(h)).toBeNull();
+      expect(await unpackedHash(h)).toEqual({ hash: h });
+    }
+  });
+  it('one that is cut or changed is said, not opened', async () => {
+    const hash = (await packedHash(text))!;
+    for (const h of [hash.slice(0, -1), hash.slice(0, -9), hash.slice(0, 20), `#s=${'A'.repeat(50)}`, '#s=5', '#s=null', '#s=x']) {
+      const read = await unpackedHash(h);
+      expect(read).toEqual({ hash: h });
+      expect(readLinkedView(hashValue(read.hash, 's')!).view, h).toBeNull();
+    }
+  });
+  it('one that holds more than a link can is not unpacked to its end, and none is made', async () => {
+    const large = JSON.stringify({ v: 1, ui: { name: 'x'.repeat(VIEW_BYTES) } });
+    expect(await packedHash(large)).toBeNull();
+    const word = await packText(large, Infinity, 'deflate');
+    expect(word.length).toBeLessThan(4000);
+    const read = await unpackedHash(`#s=${word}`);
+    expect(read).toEqual({ hash: `#s=${word}`, unread: 'it holds more than a link can (2 MB)' });
+    expect(readLinkedView(large)).toEqual({ view: null, problems: [read.unread] }); // the same when it is written out
+    const most = JSON.stringify({ v: 1, ui: { name: 'x'.repeat(VIEW_BYTES - 30) } });
+    expect(hashValue((await unpackedHash((await packedHash(most))!)).hash, 's')).toBe(most);
+  });
+  it('one changed character is found, wherever it is', async () => {
+    const word = (await packedHash(text))!.slice(3);
+    for (let i = 0; i < word.length; i++) {
+      const hash = `#s=${word.slice(0, i)}${word[i] === 'A' ? 'B' : 'A'}${word.slice(i + 1)}`;
+      const read = await unpackedHash(hash);
+      if (read.hash !== hash)
+        expect(hashValue(read.hash, 's'), `character ${i}`).toBe(text); // the last one may hold bits that say nothing
+      else expect(readLinkedView(hashValue(hash, 's')!).view, `character ${i}`).toBeNull();
+    }
+  });
+  it('a browser that cannot pack writes the view out', async () => {
+    vi.stubGlobal('CompressionStream', undefined);
+    expect(await packedHash(text)).toBe(`#s=${encodeURIComponent(text)}`);
+    vi.unstubAllGlobals();
   });
 });
 

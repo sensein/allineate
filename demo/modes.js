@@ -116,6 +116,61 @@ var COLOR_DEFAULT = {
 };
 var KEYS = Object.keys(COLOR_DEFAULT);
 
+// packages/core/src/pack.ts
+var TooLong = class extends Error {
+};
+var WORD = /^[A-Za-z0-9_-]+$/;
+async function through(bytes2, t, max, piece) {
+  const to = t.writable.getWriter();
+  const out = t.readable.getReader();
+  let over = false;
+  void (async () => {
+    for (let i = 0; i < bytes2.length && !over; i += piece) await to.write(bytes2.slice(i, i + piece));
+    if (!over) await to.close();
+  })().catch(() => {
+  });
+  const parts = [];
+  let n = 0;
+  for (; ; ) {
+    const { done, value } = await out.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) {
+      over = true;
+      void out.cancel().catch(() => {
+      });
+      throw new TooLong(`larger than ${max} bytes`);
+    }
+    parts.push(value);
+  }
+  const all = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) {
+    all.set(p, at);
+    at += p.length;
+  }
+  return all;
+}
+async function packText(text3, max, form) {
+  const bytes2 = new TextEncoder().encode(text3);
+  if (bytes2.length > max) throw new TooLong(`larger than ${max} bytes`);
+  const b = await through(bytes2, new CompressionStream(form), Infinity, bytes2.length);
+  const s = [];
+  for (let i = 0; i < b.length; i += 8192) s.push(String.fromCharCode(...b.subarray(i, i + 8192)));
+  return btoa(s.join("")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+async function unpackText(word, max, form) {
+  try {
+    if (!WORD.test(word)) throw new Error("not a word");
+    const raw = atob(word.replace(/-/g, "+").replace(/_/g, "/"));
+    const b = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await through(b, new DecompressionStream(form), max, 4096));
+  } catch (e) {
+    if (e instanceof TooLong) throw e;
+    throw new Error("the link is cut or changed", { cause: e });
+  }
+}
+
 // packages/core/src/shared-view.ts
 var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var VIEW_DEPTH = 100;
@@ -201,7 +256,10 @@ function hashValue(hash, key) {
   const part = hash.replace(/^#/, "").split("&").find((x) => x === key || x.startsWith(`${key}=`));
   return part === void 0 ? null : new URLSearchParams(part).get(key);
 }
+var VIEW_BYTES = 2e6;
+var LARGE = "it holds more than a link can (2 MB)";
 function readLinkedView(text3) {
+  if (text3.length > VIEW_BYTES) return { view: null, problems: [LARGE] };
   let saved;
   try {
     saved = JSON.parse(text3);
@@ -5090,44 +5148,15 @@ function readAnswers(text3, set, sha256) {
   return { reviewer: reviewer === "anonymous" ? "" : reviewer, started: s(j.started, 60), by: by2, notesSeen };
 }
 var LINK_MAX = 6e4;
-var through = async (bytes2, t, max) => {
-  const out = new Blob([bytes2]).stream().pipeThrough(t).getReader();
-  const parts = [];
-  let n = 0;
-  for (; ; ) {
-    const { done, value } = await out.read();
-    if (done) break;
-    n += value.length;
-    if (n > max) {
-      await out.cancel();
-      throw new Error("too large");
-    }
-    parts.push(value);
-  }
-  const all = new Uint8Array(n);
-  let at = 0;
-  for (const p of parts) {
-    all.set(p, at);
-    at += p.length;
-  }
-  return all;
-};
 async function packSet(text3) {
-  const b = await through(new TextEncoder().encode(text3), new CompressionStream("deflate-raw"), LIMITS.bytes);
-  if (b.length > LINK_MAX * 3 / 4) return null;
-  let s = "";
-  for (const q of b) s += String.fromCharCode(q);
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const word = await packText(text3, LIMITS.bytes, "deflate-raw").catch(() => null);
+  return word && word.length <= LINK_MAX ? word : null;
 }
 async function unpackSet(word) {
-  if (word.length > LINK_MAX || !/^[A-Za-z0-9_-]+$/.test(word)) throw new Error("the link is cut or changed");
-  try {
-    const raw = atob(word.replace(/-/g, "+").replace(/_/g, "/"));
-    const b = Uint8Array.from(raw, (c) => c.charCodeAt(0));
-    return new TextDecoder("utf-8", { fatal: true }).decode(await through(b, new DecompressionStream("deflate-raw"), LIMITS.bytes));
-  } catch {
+  if (word.length > LINK_MAX) throw new Error("the link is cut or changed");
+  return unpackText(word, LIMITS.bytes, "deflate-raw").catch(() => {
     throw new Error("the link is cut or changed");
-  }
+  });
 }
 async function sha256Of(text3) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text3));
