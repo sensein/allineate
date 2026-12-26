@@ -32,3 +32,4 @@ export * from './sanitize.js';
 export * from './hash-gate.js';
 export * from './url-safe.js';
 export * from './budget.js';
+export * from './memory.js';
