@@ -25,7 +25,7 @@ The pilot this grew out of is archived in [`pilot/`](pilot/README.md).
   bucket. You can also paste a dashboard or Neuroglancer link.
 - **Channels** (issue #18). The Channels panel (in Explore and Annotate) shows the
   other stains of the same acquisition (NN next to YO, or `?channels=NN` in a link) as channel layers, each with its own
-  color, window, gamma and opacity, solo / mute, presets (gray, fire, red-green, composite) and model results as
+  color, black point, white point, gamma and opacity, presets (gray, fire, red-green, composite) and model results as
   overlays. Links keep it. Models run on the first channel. See [`docs/user/CHANNELS.md`](docs/user/CHANNELS.md).
 - **Models on the view.** "Run on this view" runs the selected model on the field of view with WebGPU. The result is added
   as a Neuroglancer segmentation layer. The run's parameters are stored in the layer's URL, so whoever opens a shared link

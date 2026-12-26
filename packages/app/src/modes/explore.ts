@@ -104,14 +104,6 @@ export interface ExploreDeps {
   /** how the list starts, and what it is told when the person changes it (it is part of a link) */
   arrangement: ExploreList;
   onArrange(a: ExploreList): void;
-  /** show or hide image layers by name (the viewer's eye toggle) */
-  setLayersVisible(names: string[], on: boolean): void;
-  /** the layers in the view now, with their visibility */
-  layers(): { name: string; visible?: boolean }[];
-  /** the channels of what the shell opened last (also a link's view) */
-  currentChannels(): Channel[];
-  /** a view set shows the images: the ticks of the channels wait (#306) */
-  viewSetOn(): boolean;
   /** the image on screen is being opened or loads what is in view */
   loading(): boolean;
   /** the slab on screen, or null while one is being opened */
@@ -130,12 +122,10 @@ export type OtherSlab = { sub: string; sample: string; stain: string; session: s
 export interface ExploreApi {
   browse: HTMLElement;
   view: HTMLElement;
-  /** where the viewing layout holds the channel manager (#18); the page moves it in */
+  /** where the viewing layout holds the panel with the settings of the image; the page moves it in */
   chanSlot: HTMLElement;
   /** where the information about the open image stands (demo/shell.js, updateInfo) */
   infoSlot: HTMLElement;
-  /** the stains of the opened sample, each with a box: the first lines of the channel manager while Explore shows it */
-  ticks: HTMLElement;
   readonly state: ExploreState;
   show(s: ExploreState): void;
   /** the samples in the list now (after the filters) */
@@ -506,8 +496,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   // ------------------------------------------------------------ the opened sample
   const back = h('button', { type: 'button', id: 'hw-ex-back', onclick: () => show('browse') }, '‹ All samples');
   const vTitle = h('h3', { id: 'hw-ex-title' });
-  const chans = h('div', { id: 'hw-ex-channels', role: 'group', 'aria-label': 'channels' });
-  const chanSlot = h('div', { id: 'hw-ex-chanslot', className: 'hw-chanslot' }, chans);
+  const chanSlot = h('div', { id: 'hw-ex-chanslot', className: 'hw-chanslot' });
   const vImages = h('div', { id: 'hw-ex-images', className: 'hw-ex-stains', role: 'group', 'aria-label': 'images of this sample' });
   const vNote = h('p', { id: 'hw-ex-note', className: 'note hw-ex-warn' });
   const metaHead = h('h4', {});
@@ -547,7 +536,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     state = s;
     document.body.dataset.hwExplore = s;
     d.onState(s);
-    if (s === 'view') renderChannels();
+    if (s === 'view') nameOpened();
     update();
   }
   function setWidth(w: ListWidth) {
@@ -1237,18 +1226,18 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       asked = { key: s.key, stain: primary.stain };
       if (choice) chosen = primary.stain;
       document.body.dataset.hwExploreOpening = '1';
-      renderOpened(primary, []);
+      renderOpened(primary);
       if (leavesList) show('view');
     };
     try {
       if (e && 'assets' in e.open) {
         if (leavesList) tell(`Opening ${nameOf(s)}…`, true); // else the view says it, and the list may have to say something
         await d.shell.openEntry!({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same, say });
-        if (n && n === openings) renderOpened(primary, []);
+        if (n && n === openings) renderOpened(primary);
         else if (!n && said.textContent === `Opening ${nameOf(s)}…`) tell('');
         return;
       }
-      const cur = await d.shell.openSample({
+      await d.shell.openSample({
         sub: s.sub,
         sample: primary.sample,
         stain: primary.stain,
@@ -1258,7 +1247,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         skip: s.stains.flatMap((x) => x.broken),
         opening,
       });
-      if (n === openings) renderOpened(primary, cur?.channels ?? []);
+      if (n === openings) renderOpened(primary);
     } catch (err) {
       const why = `Could not open ${nameOf(s)}: ${err instanceof Error ? err.message : String(err)}`;
       d.log(why, 'error');
@@ -1286,13 +1275,11 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     await openNow(first.s, first.primary, false, undefined, false, say);
     return openings > 0 && !failedAt && !!d.onScreen();
   }
-  let channels: Channel[] = [];
   /** what was asked for of the sample, when not the usual */
   let openedPart: { session: string; strip?: string } | undefined;
-  function renderOpened(primary: CatalogSlab, ch: Channel[]) {
+  function renderOpened(primary: CatalogSlab) {
     const s = opened;
     if (!s) return;
-    channels = ch;
     vTitle.textContent = nameOf(s);
     metaHead.textContent = 'Sample';
     vImages.replaceChildren(...(s.stains.length > 1 ? chips(s, primary) : []));
@@ -1321,8 +1308,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     ];
     vMeta.replaceChildren(...rows.filter(([, v]) => v).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
     sideHead.hidden = vSide.hidden = !!primary.entry;
-    chans.hidden = !!primary.entry; // one image, one layer
-    if (primary.entry) return renderChannels();
+    if (primary.entry) return;
     vSide.replaceChildren(h('dd', { className: 'note' }, 'Loading…'));
     void sidecar(primary.sidecar).then((j) => {
       if (opened !== s) return;
@@ -1331,33 +1317,13 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         ...(r.length ? r.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]) : [h('dd', { className: 'note' }, 'No sidecar.')]),
       );
     });
-    renderChannels();
   }
-  let chanSig = '';
-  function renderChannels() {
-    const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
-    const list = channels.length ? channels : d.currentChannels();
-    if (!opened) {
-      vTitle.textContent = 'The view you opened';
-      metaHead.textContent = 'Image';
-      sideHead.hidden = true;
-    }
-    const waits = d.viewSetOn();
-    chanSig = JSON.stringify([waits, list.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null])]);
-    chans.replaceChildren(
-      ...list.map((c) => {
-        const cb = h('input', {
-          type: 'checkbox',
-          checked: vis.get(c.layer) ?? false,
-          disabled: waits,
-          dataset: { stain: c.stain },
-          onchange: () => d.setLayersVisible([c.layer], cb.checked),
-        });
-        const title = waits ? 'The row above the image says what the views show. Pick "Channels" there to use these.' : c.layer;
-        return h('label', { className: 'check', title }, cb, c.stain + (STAIN_NOTES[c.stain] ? ` (${STAIN_NOTES[c.stain]})` : ''));
-      }),
-    );
-    if (!list.length) chans.append(h('p', { className: 'note' }, 'Opening…'));
+  /** a view that did not come from the list has no sample to name */
+  function nameOpened() {
+    if (opened) return;
+    vTitle.textContent = 'The view you opened';
+    metaHead.textContent = 'Image';
+    sideHead.hidden = true;
   }
   function tick() {
     mark();
@@ -1366,17 +1332,12 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     const at = here();
     if (opened && at && at.key !== opened.key) {
       opened = null;
-      channels = [];
       vMeta.replaceChildren();
       vSide.replaceChildren();
       vImages.replaceChildren();
       vNote.hidden = true;
-      chans.hidden = false;
-      renderChannels();
+      nameOpened();
     }
-    const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
-    const list = channels.length ? channels : d.currentChannels();
-    if (JSON.stringify([d.viewSetOn(), list.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null])]) !== chanSig) renderChannels();
   }
 
   // ------------------------------------------------------------ load
@@ -1478,7 +1439,6 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     view,
     chanSlot,
     infoSlot,
-    ticks: chans,
     get state() {
       return state;
     },
