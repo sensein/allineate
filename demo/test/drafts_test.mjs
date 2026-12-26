@@ -10,6 +10,8 @@ const URL1 = `http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01h3&stai
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const csp = watchCsp(browser), ctx = await browser.newContext({ viewport: { width: 1300, height: 850 } });
 let fails = 0, asked = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 700) : '')); };
+// as Safari on a tablet, which does not ask before a page is loaded again: the page's own question never comes
+await ctx.addInitScript(() => window.addEventListener('beforeunload', (e) => e.stopImmediatePropagation(), true));
 await ctx.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'tester'); } catch { /* a frame without storage */ } });
 const until = (p, f, a, timeout = 60000) => p.waitForFunction(f, a, { timeout }).then(() => true, () => false);
 const ready = (p) => until(p, () => { const c = window.__shell && window.__modes && window.__shell.current, h = c && window.__shell.hook(); return !!(h && h.ready && h.trace && h.core.layerSourceUrls().length); }, null, 90000);
@@ -28,6 +30,10 @@ await draw(p, 0, true); await draw(p, 800); check('two shapes, one filled, are k
 await p.reload(); await ready(p); await until(p, () => /is back/.test(document.getElementById('told').textContent)); let now = await state(p); await p.screenshot({ path: path.join(SHOTS, 'drafts_back.png') });
 check('after a reload that asked nothing both are back, not saved, and the page says so', asked === 0 && now.shapes === was.shapes && now.counts === was.counts && /[1-9]/.test(now.counts) && now.unsaved === 2 && /^Your unsaved work from \d\d:\d\d is back\.Discard$/.test(now.told) && !now.ask, JSON.stringify([asked, was, now]));
 await draw(p, -800); check('a shape drawn after that is kept, too, and once', await keeps(p, 3), JSON.stringify(await kept(p))); was = await state(p);
+
+// ---- a shape, and the page goes at once
+await p.evaluate(async () => { const t = window.__shell.hook().trace; await t.edit(t.shapes()[2].id, { op: 'translate', d: [3, 3] }); location.reload(); }).catch(() => {}); was.shapes = ''; await sleep(500); await ready(p); await until(p, () => /is back/.test(document.getElementById('told').textContent)); now = await state(p);
+check('a change just before the page goes is kept', now.n === 3 && await p.evaluate(() => { const s = window.__shell.hook().trace.shapes(); return s[2].vertices[0][0] - s[0].vertices[0][0]; }) === 3, JSON.stringify(now)); was = now;
 
 // ---- another tab: not while the first one is open; then the page is ended, and the person is asked
 { const q = await open(); await sleep(3000); check('another tab does not take the work of a page that is open', !(await state(q)).ask && (await state(q)).n === 0); await q.close(); }

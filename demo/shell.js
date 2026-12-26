@@ -1223,7 +1223,8 @@ const drafts = new Drafts({
   mark: () => { const t = traceApi(); return t ? t.draftMark : ''; }, take: () => { const t = traceApi(), d = t && current && t.draft(); return d ? { ...d, name: nameOf(current.at) } : null; }, kept: keepView,
   failed: () => tell('This browser has no room to keep your unsaved work. Save the project before you leave the page.', 'error', '', 15000),
 });
-window.addEventListener('pagehide', () => void drafts.flush()); document.addEventListener('visibilitychange', () => { if (document.hidden) void drafts.flush(); });
+for (const e of ['beforeunload', 'pagehide']) window.addEventListener(e, () => void drafts.flush());   // while the browser asks there is time to write
+document.addEventListener('visibilitychange', () => { if (document.hidden) void drafts.flush(); });
 let offer = null;                                                                // the view that may get a draft: { t, first: the page started with it, asks: it is looked for, or done }
 async function offerDraft(o) {
   const h = hook(), asset = h && h.ready && current && !(window.__project && window.__project.busy) && h.core.layerSourceUrls().length ? o.t.asset : null, mode = window.__modes && window.__modes.mode;

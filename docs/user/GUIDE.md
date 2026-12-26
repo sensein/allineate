@@ -457,6 +457,17 @@ exported. Before anything drops unsaved work (opening another sample or stain, *
 the page lists what would be lost and asks. **Stay** (or Esc) keeps the current view, and **Go on without it** drops the
 work. Closing or reloading the tab makes the browser ask too.
 
+**After a reload.** While you draw, this browser keeps your unsaved shapes and edits for each image. If the page reloads, or a
+tablet drops it, they come back and a line says "Your unsaved work from 14:32 is back", with **Discard**. If you open the image
+in another way, for example from a link, Annotate asks: **Bring it back**, **Not now** or **Delete it**. Nothing you have open is
+replaced before you say yes.
+
+- This is no backup. It stays in this one browser until you save, discard or delete the work. On a shared computer, the next
+  person can see it.
+- Not kept: a polygon that is not finished, annotations drawn with Neuroglancer's own tools, and corrected image facts.
+- Undo starts new after the work is brought back.
+- If the browser has no room, the page says so. Save the project then.
+
 Shapes loaded from a project or a label file cannot be edited yet: their box says "from a file".
 [PROJECT-FILE.md](PROJECT-FILE.md) gives the details: what is saved, the limits on files from others, and how to read a
 project file in Python.

@@ -32,7 +32,7 @@ await p.reload(); await shown('LEC'); now = await state(); check('and after a se
 await p.reload({ waitUntil: 'commit' }); await p.waitForFunction(() => !!window.__shell, null, { timeout: 60000 }); await p.reload(); await shown('LEC'); now = await state(); check('and after a reload while the page was still starting', now.mode === 'annotate' && same(was, now), JSON.stringify(now));
 
 /** what was not saved is back after a reload (#492), and "Discard" on the image takes it away */
-const discard = async () => { await p.waitForFunction(() => /is back/.test(document.getElementById('told').textContent), null, { timeout: 60000 }).catch(() => {}); const s = await state(); await p.click('#told button:has-text("Discard")'); await sleep(800); return s; };
+const discard = async () => { await p.waitForFunction(() => /is back/.test(document.getElementById('told').textContent), null, { timeout: 60000 }).catch(() => {}); const s = await state(); await p.screenshot({ path: path.join(SHOTS, `reload_back_${s.mode}.png`) }); await p.click('#told button:has-text("Discard")'); await sleep(800); return s; };
 // shapes: the browser asks, what was not saved is back, and the person can discard it
 await p.evaluate(async () => { const h = window.__shell.hook(), c = h.core.position(), n = h.core.dimensionNames(), P = [[-300, -300], [300, -300], [300, 300], [-300, 300]].map(([x, y]) => c.map((v, i) => v + (n[i] === 'x' ? x : n[i] === 'y' ? y : 0))); await h.trace.trace(P, 'z', { mode: 'add' }, { kind: 'polygon', fill: false }); });
 now = await state(); check('a shape is drawn and not saved', now.edits === 1 && now.unsaved === 1, JSON.stringify(now)); await p.mouse.click(5, 5); await p.reload(); check('a reload asks about it', p.asked === 1, p.asked);

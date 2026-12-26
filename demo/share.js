@@ -303,28 +303,34 @@ var TAB_KEY = "hw-draft";
 var CHANNEL = "allineate-drafts";
 var ASK = "who is open?";
 var STORE = "drafts";
-var open = () => new Promise((res, rej) => {
+var opened = null;
+var open = () => opened ??= new Promise((res, rej) => {
   const r = indexedDB.open("allineate-drafts", 1);
   r.onupgradeneeded = () => r.result.createObjectStore(STORE, { keyPath: "id" });
   r.onsuccess = () => {
-    r.result.onversionchange = () => r.result.close();
+    const again = () => opened = null;
+    r.result.onversionchange = () => {
+      r.result.close();
+      again();
+    };
+    r.result.onclose = again;
     res(r.result);
   };
   r.onblocked = () => rej(new Error("the store is in use"));
   r.onerror = () => rej(r.error ?? new Error("IndexedDB"));
+}).catch((e) => {
+  opened = null;
+  throw e;
 });
 async function run(mode, f) {
   const db = await open();
-  try {
-    return await new Promise((res, rej) => {
-      const t = db.transaction(STORE, mode);
-      const r = f(t.objectStore(STORE));
-      t.oncomplete = () => res(r.result);
-      t.onerror = t.onabort = () => rej(t.error ?? new Error("IndexedDB"));
-    });
-  } finally {
-    db.close();
-  }
+  return new Promise((res, rej) => {
+    const t = db.transaction(STORE, mode);
+    const r = f(t.objectStore(STORE));
+    t.oncomplete = () => res(r.result);
+    t.onerror = t.onabort = () => rej(t.error ?? new Error("IndexedDB"));
+    t.commit?.();
+  });
 }
 var browserDrafts = {
   all: () => run("readonly", (s) => s.getAll()),
@@ -397,6 +403,12 @@ var Drafts = class {
     this.timer = void 0;
     return this.work = this.work.then(() => this.write());
   }
+  mine() {
+    try {
+      this.tab?.setItem(TAB_KEY, this.id);
+    } catch {
+    }
+  }
   async write() {
     const mark = this.d.mark();
     if (mark === this.written) return;
@@ -404,9 +416,9 @@ var Drafts = class {
     const from = Date.now();
     try {
       if (now) {
+        this.mine();
         await this.store.put({ ...now, id: this.id, v: DRAFT_FORM, at: from });
         this.has = true;
-        this.tab?.setItem(TAB_KEY, this.id);
         this.d.kept?.();
       } else if (this.has) {
         await this.store.remove(this.id);

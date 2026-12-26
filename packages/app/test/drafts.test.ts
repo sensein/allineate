@@ -61,6 +61,12 @@ describe('unsaved work in the browser (#492)', () => {
     b.kept.set(one.id, { ...b.kept.get(one.id)!, v: 99 });
     expect(await again.find('a')).toEqual([]);
   });
+  it('is known to this tab before the write ends: the page may go at once', () => {
+    const b = browser();
+    const p = b.page({ now: 'x' });
+    void p.flush();
+    return Promise.resolve().then(() => expect(b.page({ now: null }).before).toBe(p.id));
+  });
   it('says once that there is no room, and does not stop trying', async () => {
     const b = browser();
     const work = { now: '1' };
