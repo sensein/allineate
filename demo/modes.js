@@ -263,6 +263,20 @@ var TRACE_OUTLINE_SHADER = `void main() {
 var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
 
+// packages/core/src/memory.ts
+var MB = 1e6;
+var MEMORY_LIMITS = {
+  computer: { app: 100 * MB, viewer: 300 * MB, models: 500 * MB, system: 2e3 * MB, graphics: 1e3 * MB },
+  // the last two are Neuroglancer's own
+  tablet: { app: 50 * MB, viewer: 150 * MB, models: 150 * MB, system: 600 * MB, graphics: 400 * MB }
+};
+var VIEW_LIMITS = {
+  computer: { system: 3e3 * MB, graphics: 2e3 * MB },
+  tablet: { system: 1e3 * MB, graphics: 800 * MB }
+};
+var LEAST = 200 * MB;
+var STEP = 50 * MB;
+
 // packages/annotate/src/zip.ts
 var DEFAULT_ZIP_LIMITS = { maxEntries: 5e4, maxEntryBytes: 256 << 20, maxTotalBytes: 1 << 30, maxRatio: 1e3 };
 var CRC_TABLE = (() => {
@@ -1793,7 +1807,8 @@ var int = (x, lo, hi) => Number.isInteger(x) && x >= lo && x <= hi ? x : null;
 function decodeModes(ui, search) {
   const q = new URLSearchParams(search);
   const u = obj2(ui);
-  const raw = (u.app === "workbench" ? null : u.app) ?? q.get("app") ?? void 0;
+  const asked = q.get("app");
+  const raw = asked === "workbench" ? asked : (u.app === "workbench" ? null : u.app) ?? asked ?? void 0;
   const session = newSession();
   let notice = "";
   if (raw !== void 0) {
@@ -7535,6 +7550,7 @@ async function installModes(o) {
     for (const k of ["showScaleBar", "showAxisLines"]) if (own2[k]) own2[k].value = session.mode !== "annotate";
     plainViewer();
     shell.modeViews?.(session.mode);
+    showScale();
   }
   const ngButtons = [explore.view, displaySec].map((at) => {
     const b = h("button", { type: "button", className: "hw-ng-panel", onclick: () => toggleNgPanel() }, "Neuroglancer panel");
@@ -7754,7 +7770,15 @@ async function installModes(o) {
     const m = c.viewer.mouseState;
     const text3 = placeText(names, m?.active && m.position?.length ? m.position : c.position());
     if (posBtn.textContent !== text3) posBtn.textContent = text3;
-    drawScale(scale, shell.viewSetOn ? null : umPerPixel(c.viewer));
+    showScale();
+  }
+  function showScale() {
+    const v = viewer();
+    if (!v || session.mode !== "annotate") return;
+    const um = shell.viewSetOn ? null : umPerPixel(v);
+    drawScale(scale, um);
+    const own2 = shell.ownsLayout ? void 0 : v.showScaleBar;
+    if (own2 && own2.value !== (um === null)) own2.value = um === null;
   }
   let planeNames = [];
   async function copyPlace() {
@@ -8231,7 +8255,22 @@ async function installModes(o) {
     at.focus({ preventScroll: true });
   }
   byId("proj-save")?.addEventListener("click", finishName, true);
-  document.addEventListener("close", finishName, true);
+  const answered = /* @__PURE__ */ new WeakSet();
+  const onAnswer = (e) => {
+    const d = e.target.closest?.("dialog");
+    if (!d || document.querySelector("dialog[open]")) return;
+    answered.add(d);
+    finishName();
+  };
+  document.addEventListener("click", onAnswer);
+  document.addEventListener("submit", onAnswer);
+  document.addEventListener(
+    "close",
+    (e) => {
+      if (!e.target || !answered.delete(e.target)) finishName();
+    },
+    true
+  );
   function onCommand(e) {
     if (!(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector("dialog[open]")) return;
     const k = e.key.toLowerCase();
@@ -8462,6 +8501,7 @@ async function installModes(o) {
     get unsavedReview() {
       return unsavedReview();
     },
+    scaleBar: showScale,
     panel: () => {
       if (regions.dataset.live === "1") annots.render();
     },
