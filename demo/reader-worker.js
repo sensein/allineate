@@ -85,6 +85,25 @@ var COLOR_DEFAULT = {
 };
 var KEYS = Object.keys(COLOR_DEFAULT);
 
+// packages/core/src/gray.ts
+var GRAY_RANGE = {
+  brightness: [-0.5, 0.5, 0.01, 0],
+  contrast: [0.2, 4, 0.05, 1],
+  gamma: [0.2, 3, 0.05, 1]
+};
+var TONES = Object.keys(GRAY_RANGE);
+var MOST = 2n ** 64n - 1n;
+var LIMITS = {
+  uint8: [0, 255],
+  int8: [-128, 127],
+  uint16: [0, 65535],
+  int16: [-32768, 32767],
+  uint32: [0, 2 ** 32 - 1],
+  int32: [-(2 ** 31), 2 ** 31 - 1],
+  uint64: [0, 2 ** 64],
+  float32: [0, 1]
+};
+
 // packages/core/src/csp.ts
 var DATA = "https://dandiarchive.s3.amazonaws.com";
 var WEIGHTS = ["https://huggingface.co", "https://*.hf.co"];
@@ -1366,7 +1385,7 @@ var OpenedImage = class _OpenedImage {
     }
     return out;
   }
-  /** where most values of each channel lie on plane `z` (0.1 to 99.9 percent of them), for the first window of the display */
+  /** where most values of each channel lie on plane `z` (0.1 to 99.9 percent of them), for the first window of the display, and all of them */
   async window(z) {
     const p = await this.plane(this.levels.length - 1, z);
     const n = p.width * p.height;
@@ -1376,7 +1395,8 @@ var OpenedImage = class _OpenedImage {
       const at = (q) => v[Math.min(v.length - 1, Math.floor(q * v.length))];
       const lo = at(1e-3);
       const hi = at(0.999);
-      return hi > lo ? [lo, hi] : [v[0], v[v.length - 1] > v[0] ? v[v.length - 1] : v[0] + 1];
+      const [first2, last] = [v[0], v[v.length - 1] > v[0] ? v[v.length - 1] : v[0] + 1];
+      return hi > lo ? [lo, hi, first2, last] : [first2, last, first2, last];
     });
   }
 };
@@ -1561,7 +1581,7 @@ async function filePicture(file, { jpeg, key, px }) {
 
 // packages/readers/src/slab-picture.ts
 var WIDEST = 320;
-var MOST = 4e6;
+var MOST2 = 4e6;
 function gray(v, width, height) {
   const sample = [];
   const step = Math.max(1, Math.floor(v.length / 2e4));
@@ -1582,7 +1602,7 @@ async function slabPixels(strips) {
   const s = new Slab(strips, false);
   await s.init("top");
   const [nz, ny, nx] = s.levels[s.top].shape;
-  if (ny * nx > MOST) return null;
+  if (ny * nx > MOST2) return null;
   const z = Math.floor(nz / 2);
   return gray(await s.crop(s.top, z, z + 1, 0, ny, 0, nx), nx, ny);
 }
