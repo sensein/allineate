@@ -375,18 +375,20 @@ check('B: ignored, those two layers stay empty and are marked; the layers on the
   (await probe(fB, 'py: review long (wider)')).status === 403 && (await pyLayerNames(fB)).includes('py: review long (wider)' + NA)
   && (await probe(fB, 'py: review long')).status === 200);
 
-// ---- a reload is a new page load: nothing approved before is remembered, so the link's layers wait for review again
+// ---- a reload is a new page load: it opens what was on screen (#483), and nothing approved before is remembered, so every Python layer waits
+// for review again, those of the link and those that came later. The two that are refused for what they ask (hidden code, a stain that is code) stay refused
+const bare = (l) => l.map((n) => n.replace(NA, '')).sort(), onScreen = bare(await pyLayerNames(fB)).filter((n) => !/hidden|\(stain\)/.test(n)), all = `Python for ${onScreen.length} layers`;
 await B.page.reload();
 try { fB = await hookOf(B); } catch (e) { check('B: the viewer starts again after a reload', false, e.message); await finish(); }
 s0 = await seqOf(fB); t0 = Date.now(); bar = await barOf(B.page);
-while (Date.now() - t0 < 120000 && !(bar.shown && bar.state === 'pending' && /3 layers/.test(bar.text))) { await sleep(500); bar = await barOf(B.page); }
+while (Date.now() - t0 < 120000 && !(bar.shown && bar.state === 'pending' && bar.text.includes(all))) { await sleep(500); bar = await barOf(B.page); }
 await sleep(3000); bar = await barOf(B.page);
-const reloaded = await fB.evaluate(() => window.__hwNg.pyReview()), reProbe = await probe(fB, 'py: review long');
+const reloaded = await fB.evaluate(() => window.__hwNg.pyReview()), reProbe = await probe(fB, 'py: review long'), refused = [(await probe(fB, 'py: review hidden')).status, (await probe(fB, 'py: review long (stain)')).status];
 const ranAfter = /LINK-CODE-RAN/.test(await fB.evaluate(() => window.__hwNg.pyOut || '')) || (await eventsSince(fB, 0)).some((m) => /starting regeneration|regenerated segmentation/.test(m));
 check('B: after a reload, the code approved before waits for review again (banner, 403) and nothing runs',
-  bar.shown && bar.state === 'pending' && /^This link carries Python for 3 layers\. Nothing has run\.$/.test(bar.text) && reloaded.length === 2
-  && reloaded.every((i) => i.decision === 'pending') && reProbe.status === 403 && !ranAfter && !(await dialogOpen(B.page)),
-  `bar ${JSON.stringify(bar)} | ${JSON.stringify(reloaded.map((i) => [i.sha256.slice(0, 8), i.decision, i.layers.map((l) => l.name)]))} | probe ${JSON.stringify(reProbe)} | ran ${ranAfter}`);
+  bar.shown && bar.state === 'pending' && onScreen.length > 3 && bar.text === `This view carries ${all}. Nothing has run.` && bare(reloaded.flatMap((i) => i.layers.map((l) => l.name))).join() === onScreen.join()
+  && reloaded.every((i) => i.decision === 'pending') && reProbe.status === 403 && !refused.includes(200) && !ranAfter && !(await dialogOpen(B.page)),
+  `bar ${JSON.stringify(bar)} | ${JSON.stringify(reloaded.map((i) => [i.sha256.slice(0, 8), i.decision, i.layers.map((l) => l.name)]))} | probe ${JSON.stringify(reProbe)} | before ${onScreen} | refused ${refused} | dialog ${await dialogOpen(B.page)} | ran ${ranAfter}`);
 check('B: no native dialog at any point, no page errors', !B.dialogs.length && !B.errs.length, [...B.dialogs, ...B.errs].join(' | ').slice(0, 400));
 await B.ctx.close();
 
