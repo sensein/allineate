@@ -201,6 +201,13 @@ describe('a packed link', () => {
     const most = JSON.stringify({ v: 1, ui: { name: 'x'.repeat(VIEW_BYTES - 30) } });
     expect(hashValue((await unpackedHash((await packedHash(most))!)).hash, 's')).toBe(most);
   });
+  it('a word that is longer than such a view can need is not unpacked at all', async () => {
+    const unpack = vi.fn();
+    vi.stubGlobal('DecompressionStream', unpack);
+    expect((await unpackedHash(`#s=${'A'.repeat(1.4 * VIEW_BYTES + 1)}`)).unread).toBe('it holds more than a link can (2 MB)');
+    expect(unpack).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
   it('one changed character is found, wherever it is', async () => {
     const word = (await packedHash(text))!.slice(3);
     for (let i = 0; i < word.length; i++) {

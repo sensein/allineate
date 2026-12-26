@@ -51,9 +51,13 @@ export async function packText(text: string, max: number, form: Packing): Promis
   return btoa(s.join('')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-/** The very text of a word. Throws TooLong as soon as more than `max` bytes have come out, and another error for a word that is cut or changed. */
+/**
+ * The very text of a word. Throws TooLong for a word that is longer than `max` bytes can need, and as soon as more than `max` bytes have
+ * come out; another error for a word that is cut or changed.
+ */
 export async function unpackText(word: string, max: number, form: Packing): Promise<string> {
   try {
+    if (word.length > 1.4 * max) throw new TooLong(`packed, it is larger than ${max} bytes`); // bytes that do not get shorter need 1.34 characters each
     if (!WORD.test(word)) throw new Error('not a word');
     const raw = atob(word.replace(/-/g, '+').replace(/_/g, '/'));
     const b = Uint8Array.from(raw, (c) => c.charCodeAt(0));

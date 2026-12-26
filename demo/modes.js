@@ -180,6 +180,7 @@ async function packText(text3, max, form) {
 }
 async function unpackText(word, max, form) {
   try {
+    if (word.length > 1.4 * max) throw new TooLong(`packed, it is larger than ${max} bytes`);
     if (!WORD.test(word)) throw new Error("not a word");
     const raw = atob(word.replace(/-/g, "+").replace(/_/g, "/"));
     const b = Uint8Array.from(raw, (c) => c.charCodeAt(0));
