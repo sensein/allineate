@@ -83,8 +83,8 @@ const theirs = await readProject(b.file), all = theirs.labels[0].doc.annotations
 
 /** "Add only the comments": what the page asks before, and then `press`; '' when it asks nothing */
 const add = async (p, bytes, press = 'add', name = 'from-a-colleague.allineate.zip') => {
-  await p.setInputFiles('#trace-comments', { name, mimeType: 'application/octet-stream', buffer: Buffer.from(bytes) });
-  await until(p, () => window.__project.busy || !!document.querySelector('#comments-dialog[open]'), null, 5000); await until(p, () => !window.__project.busy || !!document.querySelector('#comments-dialog[open]'), null, 60000);
+  await p.evaluate(() => { window.__project.last && (window.__project.last.old = true); }); await p.setInputFiles('#trace-comments', { name, mimeType: 'application/octet-stream', buffer: Buffer.from(bytes) });
+  await until(p, () => !!document.querySelector('#comments-dialog[open]') || (window.__project.last && !window.__project.last.old && !window.__project.busy), null, 60000);
   const ask = await p.evaluate(() => document.querySelector('#comments-dialog[open]')?.innerText ?? ''); if (ask) await p.click(`#comments-dialog-${press}`); await until(p, () => !window.__project.busy, null, 60000); return ask;
 };
 // ---- "Add only the comments": the first person goes on meanwhile, and takes only what was said
