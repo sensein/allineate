@@ -100,7 +100,11 @@ export function askChoice(o: ChoiceOptions): Promise<Choice> {
   const act = el('div', 'sh-actions');
   return new Promise<Choice>((resolve) => {
     let done = false;
-    const onClose = () => finish(null);
+    // The browser reports a closed dialog with its next frame, which can be a second later on a busy computer. The question
+    // that was answered before must not close this one then (#414).
+    const onClose = () => {
+      if (!d.open) finish(null);
+    };
     const finish = (button: string | null) => {
       if (done) return;
       done = true;

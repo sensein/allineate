@@ -47,6 +47,18 @@ export const HW_PREFIX = 'allineate ';
 export const LEGACY_HW_PREFIX = 'hwseg ';
 export const isHwLayer = (name: string): boolean => name.startsWith(HW_PREFIX) || name.startsWith(LEGACY_HW_PREFIX);
 
+/** The end of a result layer's name when its run covered only part of the view (issue #421): links and project files keep it. */
+export const PART_OF_VIEW = ' (part of the view)';
+/** Layer names that say so: `part(layer)` true adds PART_OF_VIEW, false takes it away, null leaves the layer as it is. */
+export function markPart(layers: readonly LayerSpec[], part: (l: LayerSpec) => boolean | null): LayerSpec[] {
+  return layers.map((l) => {
+    const is = part(l);
+    const has = l.name.endsWith(PART_OF_VIEW);
+    if (is === null || is === has) return l;
+    return { ...l, name: is ? l.name + PART_OF_VIEW : l.name.slice(0, -PART_OF_VIEW.length) };
+  });
+}
+
 export const isImageLayer = (l: LayerSpec): l is ImageLayerSpec => l.type === 'image';
 export const isSegmentationLayer = (l: LayerSpec): l is SegmentationLayerSpec => l.type === 'segmentation';
 

@@ -36,7 +36,7 @@ import { annotatePanel, type Label, type PanelRegion } from './annotate-panel.js
 import { BUILT_IN } from './catalog.js';
 import { adopt, byId, download, h, isTextField, section, setControl } from './dom.js';
 import { buildExplore, type Channel, type ExploreShell, type OtherSlab } from './explore.js';
-import { safeLayout } from './first.js';
+import { modesCss, safeLayout } from './first.js';
 import {
   PANE_KEY,
   PANE_MIN_H,
@@ -141,6 +141,8 @@ interface HookLike {
   trace?: TraceLike;
   /** images of a stack side by side (#280); while two are aligned, undo is theirs */
   views?: { on: boolean; info(): { align?: unknown } };
+  /** the model run on screen when it covered only part of its view (#421), in tiles */
+  partial?(): { used: number; tiles: number } | null;
 }
 /** The slab on screen (demo/shell.js sets it together with the layers) */
 export interface SlabName {
@@ -303,12 +305,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   let linkSlab: ReviewSlab | null = null; // the slab a link's queue belongs to: the first one on screen
   const { shell } = o;
 
-  // the page has them already: start.js loads them in its head, to draw the page in its mode from the first paint (#367)
-  if (![...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].some((l) => l.href === o.css && l.sheet))
-    await new Promise<void>((res) => {
-      const link = h('link', { rel: 'stylesheet', href: o.css, onload: () => res(), onerror: () => res() });
-      document.head.append(link);
-    });
+  // the styles of the modes: the wait start.js began in the head, to draw the page in its mode from the first paint (#367). The
+  // page is not drawn without them; when they are late, it says so, and goes on when they come (#426)
+  await modesCss();
   document.body.classList.add('hw-modes');
   const app = byId('app')!;
 
@@ -1024,7 +1023,17 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   coarse.addEventListener('change', placeTrack);
   panel('annotate', 'right', backToReview, regions, annots.box).id = 'hw-side';
   const coarseBox = h('div', { id: 'hw-coarse', role: 'status', hidden: true });
-  document.querySelector('main')?.append(coarseBox);
+  // a model result that covers only part of its view: said here, because the messages of a run are in the menu in Annotate (#421)
+  const partBox = h('div', { id: 'hw-part', role: 'status', hidden: true });
+  document.querySelector('main')?.append(h('div', { id: 'hw-notes' }, partBox, coarseBox));
+  function sayPart() {
+    const run = session.mode === 'annotate' ? shell.hook()?.partial?.() : null;
+    partBox.hidden = !run;
+    const text = run ? `${run.used} of ${run.tiles} tiles, from the center out. Zoom in, or move, and run the model again.` : '';
+    if (partBox.dataset.text === text) return;
+    partBox.dataset.text = text;
+    partBox.replaceChildren(h('b', {}, 'Only part of this view was run.'), ' ', text);
+  }
 
   // ------------------------------------------------------------ Review: labeled structures (#288), in place of the queue while a set is open
   const structures = installStructures({
@@ -1738,6 +1747,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     enterAnnotate();
   }
   function leaveAnnotate() {
+    partBox.hidden = true;
     coarseBox.hidden = true; // about drawing; checkThickness shows it again on return
     closePop();
     setControl('trace-on', false);
@@ -2298,6 +2308,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       for (const p of pending) seenPy.add(p.id);
       showPythonPane();
     }
+    sayPart();
     if (session.mode === 'annotate') {
       updatePlane();
       syncTool();
