@@ -33,7 +33,7 @@ import {
   type ZoomViewer,
 } from './annotate-bars.js';
 import { annotatePanel, type Label, type PanelRegion } from './annotate-panel.js';
-import { BUILT_IN, STAIN_NOTES } from './catalog.js';
+import { BUILT_IN } from './catalog.js';
 import { adopt, byId, download, h, isTextField, section, setControl } from './dom.js';
 import { buildExplore, type Channel, type ExploreShell, type OtherSlab } from './explore.js';
 import { modesCss, safeLayout } from './first.js';
@@ -233,8 +233,6 @@ export interface ModesApi {
   dropReview(): void;
   /** the slab that a view of another sample shows (#306) */
   beside(role: string, stain: string): Promise<OtherSlab>;
-  /** what a stain shows, in a word */
-  readonly stainNotes: Readonly<Record<string, string>>;
   /** a message for the status line from reading the link ('' if none) */
   readonly notice: string;
   /** the review of labeled structures (#288) */
@@ -470,7 +468,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const dataSec = section('Data', true);
   adopt(dataSec, ['stain', 'sub', 'sample', 'session', 'mode', 'strip']);
   const modelSec = section('Model', true);
-  adopt(modelSec, ['model', 'showexp', 'expwarn', 'modelnote', 'diam', 'depth', 'runrow', 'modelreads', 'auto']);
+  adopt(modelSec, ['model', 'modelstain', 'showexp', 'expwarn', 'modelnote', 'diam', 'depth', 'runrow', 'modelreads', 'auto']);
   const displaySec = section('Display', true);
   adopt(displaySec, ['segalpha', 'fit', 'regen']);
   const chanSec = chanSlot('workbench');
@@ -2372,7 +2370,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   new MutationObserver(() => renderDataLine()).observe(document.body, { attributes: true, attributeFilter: ['data-hw-none'] });
   if (decoded.notice) status.append(h('span', { className: 'hw-notice', role: 'alert' }, decoded.notice));
   const api: ModesApi = {
-    stainNotes: STAIN_NOTES,
     get mode() {
       return session.mode;
     },

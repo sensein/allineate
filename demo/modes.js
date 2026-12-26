@@ -993,6 +993,9 @@ function annotatePanel(d, addButton) {
   };
 }
 
+// packages/app/src/stains.ts
+var STAIN_NOTES = { YO: "nuclei", NN: "neurons", LEC: "vessels" };
+
 // packages/app/src/modes/catalog.ts
 var BUILT_IN = {
   id: "000108",
@@ -1005,7 +1008,6 @@ var BUILT_IN = {
   ]
 };
 var PRIMARY_STAINS = ["YO", "NN", "LEC"];
-var STAIN_NOTES = { YO: "nuclei", NN: "neurons", LEC: "vessels" };
 var STAIN_WORDS = {
   YO: ["nuclei", "YOYO-1"],
   NN: ["neurons", "NeuN"],
@@ -7382,7 +7384,7 @@ async function installModes(o) {
   const dataSec = section("Data", true);
   adopt(dataSec, ["stain", "sub", "sample", "session", "mode", "strip"]);
   const modelSec = section("Model", true);
-  adopt(modelSec, ["model", "showexp", "expwarn", "modelnote", "diam", "depth", "runrow", "modelreads", "auto"]);
+  adopt(modelSec, ["model", "modelstain", "showexp", "expwarn", "modelnote", "diam", "depth", "runrow", "modelreads", "auto"]);
   const displaySec = section("Display", true);
   adopt(displaySec, ["segalpha", "fit", "regen"]);
   const chanSec = chanSlot("workbench");
@@ -9121,7 +9123,6 @@ async function installModes(o) {
   new MutationObserver(() => renderDataLine()).observe(document.body, { attributes: true, attributeFilter: ["data-hw-none"] });
   if (decoded.notice) status.append(h("span", { className: "hw-notice", role: "alert" }, decoded.notice));
   const api = {
-    stainNotes: STAIN_NOTES,
     get mode() {
       return session.mode;
     },

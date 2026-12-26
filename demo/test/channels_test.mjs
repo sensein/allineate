@@ -371,13 +371,13 @@ if (process.env.DOCS || DSF >= 2) {
 }
 
 // ---- 7. make NN the model input: the first channel swaps, the sample stays
-await D.choose(A.page, 'NN'); await D.more(A.page); await A.page.click('#ci .ch-primary');
+await setMode(A, 'workbench'); check('the settings of the model name the stain it reads', await A.page.inputValue('#modelstain') === 'YO' && (await A.page.$$eval('#modelstain option', (l) => l.map((e) => e.value))).includes('NN')); await A.page.selectOption('#modelstain', 'NN'); await setMode(A, 'explore');
 await A.page.waitForFunction(() => { const h = window.__shell.hook(), im = h && h.ready && h.core.layers().filter((l) => l.type === 'image');
   return im && im.length === 2 && /^NN /.test(im[0].name); }, null, { timeout: 240000 }).catch(() => {});
 await sleep(2000);
 im = await images(A);
 const ui = await A.page.evaluate(() => Object.fromEntries(['stain', 'sample', 'sub'].map((k) => [k, document.getElementById(k).value])));
-check('"make model input": NN becomes the main stain and the first channel, YO the second, same sample',
+check('"Stain it reads": NN becomes the main stain and the first channel, YO the second, same sample',
   ui.stain === 'NN' && ui.sample === '90' && ui.sub === 'MITU01' && im.length === 2 && /^NN/.test(im[0].name) && /^YO/.test(im[1].name),
   JSON.stringify({ ui, names: im.map((l) => l.name) }));
 

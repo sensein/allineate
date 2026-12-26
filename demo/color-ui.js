@@ -75,12 +75,11 @@ export function installColor(o) {
   const presets = ['original', ...PRESETS].map((p) => { const b = el('button', { type: 'button', 'data-preset': p, title: PRESET_NAMES[p][1] }, PRESET_NAMES[p][0]); b.onclick = () => preset(p); return b; });
   const colors = el('div', { class: 'ci-bar', id: 'ch-presets', role: 'group', 'aria-label': 'Colors' }, el('span', {}, 'Colors'), ...presets);
   const adds = el('input', { type: 'checkbox', id: 'ch-additive' }), sums = el('div', { class: 'ci-bar' }, el('label', { title: 'Off: each channel covers the ones before it' }, adds, 'Add the channels up'));
-  const leads = el('button', { type: 'button', class: 'ch-primary', title: 'Models run on this stain then' }, 'Make model input'), lead = el('div', { class: 'ci-bar' }, leads);
   const color = el('input', { type: 'color', id: 'bg-color', title: 'Another color', 'aria-label': 'Another background color' });
   const grounds = GROUNDS.map(([c, t]) => { const b = el('button', { type: 'button', 'data-ground': c }, t); b.onclick = () => ground(c); return b; });
   color.oninput = () => ground(color.value);
   const around = el('div', { class: 'ci-bar', id: 'bgrow', role: 'group', 'aria-label': 'Background' }, el('span', {}, 'Background'), ...grounds, color);
-  const whose = el('p', { class: 'note' }), behind = el('div', {}, whose, grid(rows.filter((r) => BEHIND.includes(r.k))), colors, sums, lead), more = el('details', { id: 'ci-more' }, el('summary', {}, 'More'), behind, slab.parts.results, around);
+  const whose = el('p', { class: 'note' }), behind = el('div', {}, whose, grid(rows.filter((r) => BEHIND.includes(r.k))), colors, sums), more = el('details', { id: 'ci-more' }, el('summary', {}, 'More'), behind, slab.parts.results, around);
   try { more.open = localStorage.getItem(MORE_KEY) === '1'; } catch (e) { /* no storage: closed */ }
   more.ontoggle = () => { try { localStorage.setItem(MORE_KEY, more.open ? '1' : '0'); } catch (e) { /* no storage: for this page only */ } };
   const waits = el('p', { class: 'note', id: 'ci-waits', hidden: '' }, 'The row above the image says what the views show. Pick "Channels" there to choose here.');
@@ -191,7 +190,7 @@ export function installColor(o) {
   auto.onclick = async () => { look(); if (!view) return; if (!view.slab) return fit(view.z, false); busy = true; render(); try { await slab.auto(view.row.layer); } finally { busy = false; tick(); } };
   const back = (all) => { const { row: r, im } = view; if (r.shown === false) patch(r.layer, { visible: true }); patch(r.layer, { shaderControls: withGrayOpened(r.controls, all[im.apart ? r.channel : 0], r.at) }); look(); render(); };
   reset.onclick = () => { look(); if (!view) return; said.textContent = ''; if (view.slab) { slab.reset(view.row.layer); look(); return render(); } if (isColor(view)) { if (!view.row.shown) patch(view.row.layer, { visible: true }); put(null); return; } opening(back); };
-  adds.onchange = () => slab.blend(adds.checked); leads.onclick = () => { look(); if (view && view.slab) slab.lead(view.row.stain); };
+  adds.onchange = () => slab.blend(adds.checked);
   gray.onchange = () => edit({ gray: +gray.value, ...(+gray.value ? {} : { invert: 0 }) });
   invert.onchange = () => edit({ invert: invert.checked ? 1 : 0 });
   function ground(c) { const h = hook(); if (h) { h.background(c); try { sessionStorage.setItem(GROUND_KEY, c); } catch (e) { /* no storage: for this image only */ } render(); } }
@@ -260,7 +259,7 @@ export function installColor(o) {
       }
       grays.hidden = !mine; if (mine) { setVal(gray, d.gray); setVal(invert, d.invert); invert.disabled = !d.gray; needs.hidden = d.gray > 0; }
       colors.hidden = mine || d.color === undefined; const now = colors.hidden ? null : chosenLook(); for (const b of presets) { b.hidden = !many && ['red-green', 'composite'].includes(b.dataset.preset); press(b, b.dataset.preset === now); }
-      sums.hidden = !view.slab || !many; if (view.slab) setVal(adds, slab.state.blend === 'additive'); lead.hidden = !view.slab || !slab.canLead(view.row.own); auto.disabled = busy || d.black === undefined; reset.disabled = busy;
+      sums.hidden = !view.slab || !many; if (view.slab) setVal(adds, slab.state.blend === 'additive'); auto.disabled = busy || d.black === undefined; reset.disabled = busy;
       whose.hidden = !many; tell(whose, view.row.name); brighten.disabled = busy;
       if (view.slab) reset.disabled = busy || slab.isReset(view.row.layer); else {
       const was = mine ? null : view.h.openedAs(view.beside), start = mine ? COLOR_DEFAULT : was && grayDisplay(was[view.im.apart ? view.row.channel : 0], view.row.at, view.im.dtype);

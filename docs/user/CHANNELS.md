@@ -45,8 +45,8 @@ earlier sidebar layout; the panel itself is the same.
 ## Open a multi-channel view
 
 Pick a subject, sample and stain as usual (in Explore), then open **Channels**. The panel
-has a line for each stain imaged in the same acquisition (same subject, sample and session). Tick a stain to show it. One that you
-added comes out again when you untick it, as long as you changed no color. The first line is the main stain, the one you opened. 165 of
+has a line for each stain imaged in the same acquisition (same subject, sample and session). Tick a stain to show it. When a
+second one comes, each gets a color, and they add up. A stain that you added comes out again when you untick it. The first line is the main stain, the one you opened. 165 of
 the 234 acquisitions in the dataset have more than one stain.
 
 A deep link can ask for the extra stains with `channels=` (comma-separated stain names):
@@ -78,7 +78,7 @@ The panel is the same for a slab, a color slide, an MRI, an X-ray volume and sep
 | --- | --- |
 | check box | shows or hides a channel |
 | color swatch | the color of a gray image or a channel |
-| **Only** | shows this channel alone; click again for what was there. With several channels |
+| **Only** | shows this channel alone; click again for what was there, or for all of them. With several channels |
 | **Black point / White point** | what is shown as black and as white. The percent is the place on the slider, from the lowest to the highest value; the stored value stands beside it |
 | **Gamma** | darkens or brightens the middle tones |
 | **Saturation, Gray, Invert** | color images only. **Gray** shows red, green, blue or luminance alone: in dark field one color can show a tracer best. **Invert** needs **Gray** |
@@ -93,7 +93,6 @@ The panel is the same for a slab, a color slide, an MRI, an X-ray volume and sep
 | **Opacity** | how much this stain counts, where several lie over each other |
 | **Colors** | [presets](#presets); **Original** takes the colors of all channels back |
 | **Add the channels up** | on: the colors of the stains add up; off: each stain is drawn over the ones before it |
-| **Make model input** | this stain becomes the main stain and the first channel ([below](#models-and-python-use-the-first-channel)) |
 | **Results of models** | a line for each: shown or not, and how strong ([below](#model-results)) |
 | **Background** | [the color around the image](#the-background) |
 
@@ -195,7 +194,7 @@ visibility and a slider for the opacity of the segments, next to the channels. T
 ## Models and Python use the first channel
 
 Models and Python code run on one stain: the first channel, which is the main stain. The model's exposure window still
-applies to that channel. To run a model on another stain of the view, click its name, then **Make model input** behind **More**: that stain
+applies to that channel. To run a model on another stain of the view, choose it under **Stain it reads** in the settings of the model: that stain
 becomes the main stain and the first channel, the previous one becomes a channel after it, and the sample and session
 stay.
 
