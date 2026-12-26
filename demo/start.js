@@ -30,6 +30,37 @@
     mod
   ));
 
+  // packages/app/src/again.ts
+  var AGAIN_KEY = "hw-again";
+  var session = () => {
+    try {
+      return sessionStorage;
+    } catch {
+      return null;
+    }
+  };
+  var reloaded = () => performance.getEntriesByType("navigation")[0]?.type === "reload";
+  function readStart(at = location, reload = reloaded(), store = session()) {
+    const plain = { search: at.search, hash: at.hash };
+    try {
+      const text = store?.getItem(AGAIN_KEY);
+      if (!text) return plain;
+      const k = JSON.parse(text);
+      if (!reload || k?.href !== at.href || typeof k.search !== "string" || typeof k.hash !== "string") {
+        store?.removeItem(AGAIN_KEY);
+        return plain;
+      }
+      const { explore, corrected, aligned } = k.again ?? { explore: "view" };
+      return {
+        search: k.search,
+        hash: k.hash,
+        again: { explore: explore === "browse" ? "browse" : "view", corrected: !!corrected, aligned: !!aligned }
+      };
+    } catch {
+      return plain;
+    }
+  }
+
   // packages/core/src/shared-view.ts
   var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
   var VIEW_DEPTH = 100;
@@ -177,25 +208,25 @@
     const u = obj(ui);
     const asked = q.get("app");
     const raw = asked === "workbench" ? asked : (u.app === "workbench" ? null : u.app) ?? asked ?? void 0;
-    const session = newSession();
+    const session2 = newSession();
     let notice = "";
     if (raw !== void 0) {
-      if (isMode(raw)) session.mode = raw;
+      if (isMode(raw)) session2.mode = raw;
       else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
     }
-    session.annotate = decodeAnnotate(u.annotate);
+    session2.annotate = decodeAnnotate(u.annotate);
     const rv = obj(u.review);
     const seed = int(rv.seed, 0, 2 ** 31 - 1);
-    if (seed !== null) session.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
+    if (seed !== null) session2.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
     const ex = obj(u.explore ?? parsed(q.get("explore")));
-    session.explore.group = [...new Set(strings(ex.group))].filter((k) => EXPLORE_GROUPS.includes(k)).slice(0, 2);
-    session.explore.order = EXPLORE_ORDERS.find((k) => k === ex.order) ?? EXPLORE_ORDERS[0];
+    session2.explore.group = [...new Set(strings(ex.group))].filter((k) => EXPLORE_GROUPS.includes(k)).slice(0, 2);
+    session2.explore.order = EXPLORE_ORDERS.find((k) => k === ex.order) ?? EXPLORE_ORDERS[0];
     const wanted = obj(ex.filter);
     for (const k of EXPLORE_FILTERS) {
       const v = wanted[k];
-      if (typeof v === "string" && v.trim() && v.length <= 80) session.explore.filter[k] = v.trim();
+      if (typeof v === "string" && v.trim() && v.length <= 80) session2.explore.filter[k] = v.trim();
     }
-    return { session, notice };
+    return { session: session2, notice };
   }
   function decodeAnnotate(x, base = DEFAULT_ANNOTATE) {
     const an = obj(x);
@@ -264,25 +295,25 @@
       return null;
     }
   };
-  function reviewAsked(search, hash, session = storage("sessionStorage")) {
+  function reviewAsked(search, hash, session2 = storage("sessionStorage")) {
     const named = /^[a-z0-9-]{1,60}$/.exec(new URLSearchParams(search).get("review") ?? "")?.[0] ?? null;
     const word = /(?:^#|&)r=([A-Za-z0-9_-]+)/.exec(hash)?.[1] ?? null;
-    const again = read(session, OPEN_KEY);
-    const guest = !!(named || word) || !!again && !!read(session, GUEST_KEY);
+    const again = read(session2, OPEN_KEY);
+    const guest = !!(named || word) || !!again && !!read(session2, GUEST_KEY);
     const other = /(^|[#&])(s|id)=/.test(hash) || /[?&](sample|data)=/.test(search);
     return { named, word, again, guest, pending: !!(named || word || again && !other) };
   }
-  function firstLayout(search, hash, local = storage("localStorage"), session = storage("sessionStorage")) {
+  function firstLayout(search, hash, local = storage("localStorage"), session2 = storage("sessionStorage"), again) {
     const s = hashValue(hash, "s");
     const ui = s ? readLinkedView(s).view?.ui : null;
     const { mode, explore } = decodeModes(ui, search).session;
-    const review = reviewAsked(search, hash, session);
+    const review = reviewAsked(search, hash, session2);
     const listed = !review.pending && !(ui && typeof ui === "object" && ui.image) && !!new URLSearchParams(search).get("data");
     const viewLink = /(^|[#&])s=/.test(hash);
-    const said = viewLink ? Object.keys(explore.filter).length > 0 : new URLSearchParams(search).has("explore");
+    const said = again ? false : viewLink ? Object.keys(explore.filter).length > 0 : new URLSearchParams(search).has("explore");
     return {
       mode: review.pending ? "review" : mode,
-      explore: viewLink || /[?&](sample|id|data)=/.test(search) ? "view" : "browse",
+      explore: again ? again : viewLink || /[?&](sample|id|data)=/.test(search) ? "view" : "browse",
       list: said ? viewLink ? "thumbs" : "list" : parseListWidth(read(local, LIST_KEY)),
       review: review.pending ? "set" : "queue",
       guest: review.guest,
@@ -291,9 +322,9 @@
     };
   }
   var PLAIN = { mode: "explore", explore: "browse", list: "list", review: "queue", guest: false, py: "open" };
-  function safeLayout(search, hash) {
+  function safeLayout(search, hash, again) {
     try {
-      return firstLayout(search, hash);
+      return firstLayout(search, hash, void 0, void 0, again);
     } catch {
       return { ...PLAIN };
     }
@@ -542,7 +573,8 @@
     document.head.append(l);
     try {
       void modesCss();
-      const first = safeLayout(location.search, location.hash);
+      const from = window.__hwStart = { ...readStart(), at: location.hash };
+      const first = safeLayout(from.search, from.hash, from.again?.explore);
       new MutationObserver((_, seen) => {
         if (!document.body) return;
         seen.disconnect();
