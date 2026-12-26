@@ -175,13 +175,13 @@ let firstView = null;                                                           
 function viewNow() {
   const m = window.__modes; if (!m || (from.again && firstView === null)) return undefined; if (m.structures.open || isLocal(current && current.image)) return null;
   const again = { explore: document.body.dataset.hwExplore, corrected: !!(current && current.corrected), aligned: !!(current && current.aligned) };
-  const as = (ng) => new URL(linkOf(ng)).hash;
+  const as = (ng) => new URL(linkOf(ng)).hash, search = m.mode === 'workbench' ? '?app=workbench' : '';   // a link never names Workbench (#450)
   try {
     const h = hook(), { ng } = linkView(), t = h.trace, gone = new Set(t ? t.unsavedIds().map((id) => 'trace-' + id) : []);
     if (savedNotes.hook === h) for (const l of ng.layers) for (const a of (l.type === 'annotation' && l.annotations) || []) if (!/^trace-/.test(a.id || '') && !savedNotes.has.has(noteKey(l, a))) gone.add(String(a.id));
-    ng.layers = withoutDrawn(ng.layers, gone); return { search: '', hash: as(ng), again };
+    ng.layers = withoutDrawn(ng.layers, gone); return { search, hash: as(ng), again };
   } catch (e) { /* the image is not there yet */ }
-  if (current) return { search: '', hash: as(shared && shared.ng && (firstView === null || opens === firstView) ? shared.ng : undefined), again };
+  if (current) return { search, hash: as(shared && shared.ng && (firstView === null || opens === firstView) ? shared.ng : undefined), again };
   return hashS === null ? { search: withMode(from.search, m.mode), hash: '', again } : null;
 }
 const keepView = () => { try { const v = viewNow(); if (v !== undefined) keepStart(v); } catch (e) { /* the page is still starting: what it started from stays */ } };
