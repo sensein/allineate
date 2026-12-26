@@ -1374,7 +1374,7 @@ var BLOCK = 1 << 20;
 
 // packages/readers/src/slab-picture.ts
 var WIDEST = 320;
-var MOST = 4e6;
+var MOST2 = 4e6;
 function gray(v, width, height) {
   const sample = [];
   const step2 = Math.max(1, Math.floor(v.length / 2e4));
@@ -1395,7 +1395,7 @@ async function slabPixels(strips) {
   const s = new Slab2(strips, false);
   await s.init("top");
   const [nz, ny, nx] = s.levels[s.top].shape;
-  if (ny * nx > MOST) return null;
+  if (ny * nx > MOST2) return null;
   const z = Math.floor(nz / 2);
   return gray(await s.crop(s.top, z, z + 1, 0, ny, 0, nx), nx, ny);
 }
@@ -2204,13 +2204,13 @@ var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 var END = "!";
 var PATH2 = 1e3;
-var MOST2 = 2e4;
+var MOST3 = 2e4;
 function unpackNames(text3) {
   const out = [];
   for (const e of text3.split(END)) {
     const [b, pre, suf] = [...e.slice(0, 3)].map((c) => DIGITS.indexOf(c));
     const like = b === 0 ? "" : out[out.length - b];
-    if (e.length < 3 || b < 0 || pre < 0 || suf < 0 || like === void 0 || pre + suf > like.length || out.length >= MOST2)
+    if (e.length < 3 || b < 0 || pre < 0 || suf < 0 || like === void 0 || pre + suf > like.length || out.length >= MOST3)
       return void 0;
     const name = like.slice(0, pre) + e.slice(3) + like.slice(like.length - suf);
     if (name.length > PATH2) return void 0;
@@ -2245,7 +2245,7 @@ function lengthen(x) {
   const p = x.planes;
   let planes = p;
   if (isObj(p)) {
-    const n = Number.isInteger(p.n) && p.n > 0 && p.n <= MOST2 ? p.n : 0;
+    const n = Number.isInteger(p.n) && p.n > 0 && p.n <= MOST3 ? p.n : 0;
     const paths = Array.isArray(files) ? inOrder3(files, n, isObj(x.options) && x.options.reverse === true) : [];
     const cols = COLUMNS.map((k) => [k, unpackColumn(k, p[k], n, paths)]);
     planes = Array.from({ length: n }, (_, i) => Object.fromEntries(cols.map(([k, c]) => [k, c[i] ?? void 0])));
