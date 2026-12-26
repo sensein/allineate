@@ -20,14 +20,14 @@ export class MissingParts {
   async look(): Promise<void> {
     const { asked } = this;
     const all = [...(await this.queue.getStatistics())].filter(([source]) => isImage(source));
-    if (asked !== this.asked) return; // counted before they were asked for again
+    if (asked !== this.asked) return;
     const inView = (state: number) => all.reduce((a, [, s]) => a + partCount(s, state, VISIBLE), 0);
     this.failed = inView(FAILED);
     this.waiting = inView(DOWNLOADING) + inView(QUEUED);
   }
   /** Asks again for what is missing. Neuroglancer can only forget all parts of the same level, so those come again too. */
   async again(): Promise<void> {
-    this.asked++;
+    this.asked++; // here and at the end: a count that began before all of them were asked for again does not tell what is missing now
     this.waiting += this.failed;
     this.failed = 0;
     for (const [source, s] of await this.queue.getStatistics())
