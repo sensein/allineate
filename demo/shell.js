@@ -20,7 +20,7 @@ import { readAnnotateSettings } from './project.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
 import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames } from './share.js';
 import { createStateGuard } from './state-guard.js';
-import { fitTo, installSetBar, mriFor, photoFor, readViewSet, slabBeside, isNear, isResultLayer, resultsAgain } from './view-sets.js';
+import { fitTo, installSetBar, mriFor, photoFor, readViewSet, slabBeside, isNear, isResultLayer, resultOver, resultsAgain } from './view-sets.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -152,7 +152,7 @@ function unsavedCount() {
 }
 let answer = () => {};                                                          // settles the question that is open
 $('leave-stay').onclick = () => $('leave').close('stay'); $('leave-go').onclick = () => $('leave').close('go');
-$('leave').onclose = () => answer($('leave').returnValue === 'go');              // Escape: stay
+$('leave').onclose = () => { if (!$('leave').open) answer($('leave').returnValue === 'go'); };   // Escape: stay. Still open: a late event of the question before (#414)
 /** Put the question: what is lost, and why. True: go on; false: stay; null: another question replaced this one. */
 function ask(why, what) {
   answer(null);                                                                  // not possible by hand: the question covers the page
@@ -337,7 +337,7 @@ function showImage(im, ng = null, what = 'link', arrangement = null) {
     if (own) { listed = null; if (own.opening) own.opening(); }
     if (!swOk) throw new Error('this browser runs no service worker here, which images from other dandisets need');
     const place = own && own.same && !ng ? placeFor(info) : null;
-    clearView(''); const pick = pickers(), bt = banner.start('open', `Opening ${nameOf(at)}`), box = $('ng').getBoundingClientRect(), levels = withVoxel(imageLevels(info), info.voxel);
+    clearView(''); imageEven(); const pick = pickers(), bt = banner.start('open', `Opening ${nameOf(at)}`), box = $('ng').getBoundingClientRect(), levels = withVoxel(imageLevels(info), info.voxel);
     window.__openImages.set(info.id, { info, files: im.local || im.files.map(({ name, size, url }) => ({ name, size, url })) });
     const state = fileNgState(info, zarrSourceUrl('vol', fileVolumeAddress(info.id, info.voxel), new URL('.', location.href).href), { width: box.width - 330, height: box.height }, im.windows.length ? im.windows : null);
     Object.assign(state, place || (ng ? {} : colors.ground()));
@@ -369,7 +369,7 @@ async function openList({ dataset, all }, note) {
 }
 /** an image as a link or project file names it (packages/app/src/image-spec.ts) */
 async function openSpec(spec, ng, what, arrangement = null, note = '') {      // note: what the page says about the link or file (nameNote)
-  const n = clearView('Opening the image…', 'Opening the image…');
+  const n = clearView('Opening the image…', 'Opening the image…'); imageEven();
   try { const p = await dataPanel(), im = await p.fromSpec(spec, what, ng); if (!im) throw new Error('its folder was not chosen. Load the project again to choose it'); if (ng && im.info.id !== spec.id) ng = JSON.parse(JSON.stringify(ng).replaceAll(spec.id, im.info.id));   // a view from before the ids were lasting
     return n === opens ? await showImage({ ...im, say: [note, im.say].filter(Boolean).join(' ') }, ng ? rebase(ng) : null, what, arrangement) : null; } catch (e) {
     if (n !== opens) return null; banner.log(`the image could not be opened: ${e.message}`, 'error');
@@ -405,7 +405,7 @@ function startAgain(h) { const c = current; if (c && c.setting) c.anew = true; e
 const SET_MODES = ['explore', 'annotate'], modeNow = () => window.__modes && window.__modes.mode, setsOn = () => { const h = hook(); return !!(h && h.ready && h.sets && h.sets.on); };
 const isSlab = (c) => !!c && !c.image && c.at.mode === 'slab', hasSets = (c) => isSlab(c) || !!c && (c.image ? !isStack(c.image) && !c.image.beside : c.at.mode === 'strip'), IMAGE = 'Image';   // one image or one strip alone: its results and labels side by side. Not a stack: nothing makes results for one yet
 /** what was drawn and what models found on the image on screen */
-function foundOn(h) { const l = h && h.ready ? h.core.layers() : []; return { labels: l.some((q) => q.name.startsWith('trace: ')), results: l.filter(isResultLayer).map((q) => q.name) }; }
+function foundOn(h) { const l = h && h.ready ? h.core.layers() : []; return { labels: l.some((q) => q.name.startsWith('trace: ')), results: l.filter(isResultLayer).map((q) => resultOver(q.name).slice(7)) }; }
 const has_ = (c) => (isSlab(c) ? { stains: stainsOf(c), first: c.at.stain, ...besideOf(c).has, near: ['next', 'before'], ...foundOn(hook()) } : hasSets(c) ? { stains: [IMAGE], first: IMAGE, ...foundOn(hook()) } : null);
 /** Results is on, and a result or the first label came or went: its views are made again, once nobody draws. Views that the person changed stay. What came and stands in no view is named, and so are labels that Explore does not show. */
 let foundThen = null;
@@ -831,6 +831,8 @@ $('even').onchange = () => {
   if ((places || photoPlaces) && isSlab(current) && current.joins) startAgain(h);   // the MRI and the photo follow the places of the strips
 };
 const toggleEven = () => { $('even').checked = !$('even').checked; $('even').onchange(); };
+/** an image that is not a slab: its state is known at once, so the top bar does not wrap in another way when it is said (#426) */
+function imageEven() { const s = evenState([]); $('evenstate').textContent = s.text; $('evenstate').dataset.state = s.state; }
 const showEven = (on) => { $('evenpop').hidden = !on; $('evenstate').setAttribute('aria-expanded', String(on)); };
 $('evenstate').onclick = () => showEven($('evenpop').hidden);
 $('evenctl').onkeydown = (e) => { if (e.key === 'Escape' && !$('evenpop').hidden) { showEven(false); $('evenstate').focus(); } };
@@ -989,7 +991,7 @@ let nameAsked = false;
 async function askName(t) {
   if (nameAsked || traceOpts().annotator !== 'anonymous' || !t || !t.unsigned || !t.unsigned()) return true;
   const d = $('who'); if (d.open) return false; d.returnValue = ''; $('who-name').value = ''; d.showModal(); $('who-name').focus();
-  await new Promise((r) => { d.onclose = r; }); if (d.returnValue !== 'save') return false;
+  await new Promise((r) => { d.onclose = () => { if (!d.open) r(); }; }); if (d.returnValue !== 'save') return false;
   nameAsked = true; const name = $('who-name').value.trim();
   if (name) { $('trace-annotator').value = name; $('trace-annotator').onchange(); t.sign(name); }
   return true;
@@ -1264,6 +1266,7 @@ function named(saved) {
   return { ...u, ...at };
 }
 const ui = shared && shared.ui || {}; viewSet = readViewSet(ui.views) || (shared ? null : readViewSet({ set: q.get('views'), views: [{ show: ['stains'] }] }));   // ?views=mri: a set by its name, as it is for this slab
+if (ui.image) imageEven();                                                        // a link to an image says so from the start: the top bar keeps its rows (#426)
 channels.restore(ui.ch, q.get('channels'));                                     // channel state of a link; ?channels=NN,LEC adds stains as channels
 // Even illumination is on, also for an address that names a sample, unless it says ?even=0 (#273, #306). A full link keeps what it says.
 const namesView = shared || hashId || ['stain', 'sub', 'sample', 'channels'].some((k) => q.get(k));
