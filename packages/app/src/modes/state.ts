@@ -113,13 +113,15 @@ const int = (x: unknown, lo: number, hi: number): number | null =>
 
 /**
  * Read the mode from a link: the `ui` object of `#s=` and the query string (`?app=<mode>`). Links without a mode, older
- * links included, open in Explore. So does a view that was shared from Workbench: only `?app=workbench` opens that (#450).
+ * links included, open in Explore. So does a view that was shared from Workbench: only `?app=workbench` opens that (#450),
+ * and it does so for any link, as no button leads there.
  * Untrusted input: every field is checked and anything malformed falls back to its default.
  */
 export function decodeModes(ui: unknown, search: string): DecodedModes {
   const q = new URLSearchParams(search);
   const u = obj(ui);
-  const raw = (u.app === 'workbench' ? null : u.app) ?? q.get('app') ?? undefined;
+  const asked = q.get('app');
+  const raw = asked === 'workbench' ? asked : ((u.app === 'workbench' ? null : u.app) ?? asked ?? undefined);
   const session = newSession();
   let notice = '';
   if (raw !== undefined) {

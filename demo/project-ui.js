@@ -13,10 +13,12 @@ import { describeProject, PROJECT_LIMITS, PROJECT_SUFFIX, readAnnotateSettings, 
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** The mode a loaded project opens in: Review if it was saved there, else Annotate (a loaded view is for working on).
+/** The mode a loaded project opens in: Review if it was saved there, else Annotate (a loaded view is for working on). In Workbench the
+ * page stays there: a person came by its address to use a model or Python on the file, and no button leads back (#450).
  * Python layers waiting for review switch to Workbench (the modes UI), as does editor code put in the editor from the review
  * panel (shell.js). */
-export function modeAfterLoad(savedUi) {
+export function modeAfterLoad(savedUi, now = '') {
+  if (now === 'workbench') return now;
   const app = savedUi && typeof savedUi.app === 'string' ? savedUi.app : '';
   return app === 'review' ? app : 'annotate';
 }
@@ -155,7 +157,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
     // the modes UI: the mode the project was saved in, before its view comes (a new viewer gets that mode's layout: Annotate
     // shows one plane)
     const m = modes();
-    if (m && typeof m.setMode === 'function' && m.mode !== modeAfterLoad(p.manifest.view.ui)) m.setMode(modeAfterLoad(p.manifest.view.ui));
+    if (m && typeof m.setMode === 'function' && m.mode !== modeAfterLoad(p.manifest.view.ui, m.mode)) m.setMode(modeAfterLoad(p.manifest.view.ui, m.mode));
     state.project = null; wrong.clear();                                           // the documents of an earlier project go with its view
     let h = hook(), notes = [];
     if (hasView) {

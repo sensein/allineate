@@ -413,6 +413,7 @@ describe('project file in the modes UI', () => {
     expect(modeAfterLoad({ app: 'explore' })).toBe('annotate');
     expect(modeAfterLoad({})).toBe('annotate');
     expect(modeAfterLoad({ app: 'nonsense' })).toBe('annotate');
+    for (const app of ['annotate', 'review', 'workbench']) expect(modeAfterLoad({ app }, 'workbench')).toBe('workbench'); // no way back there
     const order: string[] = [];
     const t = trace();
     const loadJson = t.loadJson.bind(t);
