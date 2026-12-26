@@ -111,7 +111,7 @@ JPEG file is loaded as a whole: from 20 MB on, the page says how large it is bef
   **all**: the three planes and 3-D.
 - **Slides**, one file each, open alone or together, also when their pixel sizes differ. Different sections become one stack. You can then [compare them](#compare-stains-and-sections).
 - **Brightness and color.** A gray image opens with the brightness of the data in its middle, a color image as stored. Black and white
-  point, gamma, color, **Auto** and more are in the [Channels panel](CHANNELS.md#opened-images), the same for every image. A very dark
+  point, gamma, color, **Auto** and more are in the [Channels panel](CHANNELS.md#the-controls), the same for every image. A very dark
   color image offers **Brighten it**.
 - OME-Zarr 0.4, 0.5 and 0.6 are read, with whole numbers of up to 32 bits and 32-bit floats. Of a time series, the first time point
   is shown. When a file cannot be opened, the page says why.
@@ -218,11 +218,10 @@ which. If the content of a file changed, the project does not open.
 
 ![An opened sample: YO and NN of the same acquisition as two channels, with the composite preset.](img/explore-open.jpg)
 
-**Channels.** Tick a stain under **Channels** to add it to the view. Each channel is its own image layer with its own
-color, window (`lo`, `hi`), gamma and opacity. **S** shows one channel alone (solo) and **M** hides it (mute). The
-presets **Gray**, **Fire**, **Red-green** and **Composite** set the colors of every channel at once, and **auto** sets a
-channel's window from the image on screen. The first channel is the main stain: models and Python read it.
-[CHANNELS.md](CHANNELS.md) describes the panel in full.
+**Channels.** The panel **Channels** has a line for each stain of the slab. Tick a stain to see it; with a second one, each gets a color.
+**Only** shows one alone. Click the name of a stain to set its black point, white point and gamma, or press **Auto**, which sets them from
+the image on screen. **More** has brightness, contrast, opacity and color presets. The first stain is the main one: models and Python read it.
+[CHANNELS.md](CHANNELS.md) describes the panel, which is the same for every image.
 
 **Even illumination**, in the top bar of every mode, removes the strips, the fine lines and the change of brightness with
 depth from the display. It is on at first; the switch or the key **I** shows the stored image. Next to it the page says what

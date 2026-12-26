@@ -463,7 +463,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const dataSec = section('Data', true);
   adopt(dataSec, ['stain', 'sub', 'sample', 'session', 'mode', 'strip']);
   const modelSec = section('Model', true);
-  adopt(modelSec, ['model', 'showexp', 'expwarn', 'modelnote', 'diam', 'depth', 'runrow', 'modelreads', 'auto']);
+  adopt(modelSec, ['model', 'modelstain', 'showexp', 'expwarn', 'modelnote', 'diam', 'depth', 'runrow', 'modelreads', 'auto']);
   const displaySec = section('Display', true);
   adopt(displaySec, ['segalpha', 'fit', 'regen']);
   const chanSec = chanSlot('workbench');
@@ -500,13 +500,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       }
     },
     catalogUrl: new URL('catalog.json', o.css).href,
-    setLayersVisible: (names, on) => {
-      const v = viewer();
-      if (v) setLayersVisible(v, names, on);
-    },
-    layers: () => core()?.layers() ?? [],
-    currentChannels: () => shell.current?.channels ?? [],
-    viewSetOn: () => !!shell.viewSetOn,
     loading: () => {
       if (document.body.dataset.hwExploreOpening) return true;
       if (!shell.current) return false;
@@ -1387,9 +1380,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (!chan || !slot || chanMode === session.mode) return;
     chanMode = session.mode;
     slot.append(chan);
-    // one section "Channels": in Explore the ticks of the stains are its first lines
-    if (slot === explore.chanSlot) chan.querySelector(':scope > summary')?.after(explore.ticks);
-    else explore.chanSlot.append(explore.ticks);
     chan.open = chanOpen[session.mode] ?? false;
   }
 

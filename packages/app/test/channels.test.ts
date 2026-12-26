@@ -16,11 +16,14 @@ import {
   channelLayerName,
   channelState,
   controlDefaults,
+  countsAt,
   isShown,
   layerPatches,
   memoryOf,
+  LOG_TRACK,
   normColor,
   offsetTransform,
+  openedDisplay,
   paletteColor,
   parseChannelState,
   parseStainList,
@@ -33,7 +36,9 @@ import {
   setDisplay,
   setMuted,
   setOverlay,
+  setShown,
   setSolo,
+  showOnly,
   stainFromName,
   zarrIdsOf,
   type AssetRow,
@@ -194,6 +199,98 @@ describe('edits', () => {
     expect(setBlend(s0(), 'default').blend).toBe('default');
     const s = setOverlay(s0(), 'hwseg cell segmentation', { visible: false, opacity: 1.4 });
     expect(s.overlays[0]).toEqual({ layer: 'hwseg cell segmentation', visible: false, opacity: 1 });
+  });
+});
+
+describe('show, only and reset (issue #374)', () => {
+  const layer = (s: ChannelState, i: number) => s.channels[i]!.layer;
+  const shown = (s: ChannelState) => s.channels.map((c) => isShown(s, c));
+  /** as Explore opens a sample: its stain alone, the others there but hidden, all drawn in gray */
+  const opened = () => {
+    const nn = ngStateVirtual(NN, { sp }, { cx: 5000, cy: 4000, z: 30, p: 12 }, false, 'http://h/').layers[0]!;
+    return channelState([single(), { ...nn, name: 'NN slab (2 strips, stitched)', visible: false }], { stainOf });
+  };
+
+  it('a second stain gives both a color, and they add up', () => {
+    const s = setShown(opened(), layer(opened(), 1), true);
+    expect(shown(s)).toEqual([true, true]);
+    expect(s.channels.map((c) => c.color)).toEqual([paletteColor(0), paletteColor(1)]);
+    expect(s.blend).toBe('additive');
+    expect(s.channels.every((c) => c.kind === 'channel')).toBe(true);
+    // a color or look-up table that is there stays
+    const own = setDisplay(setMuted(s, layer(s, 1), true), layer(s, 1), { color: '#ff8000' });
+    expect(setShown(own, layer(s, 1), true).channels[1]!.color).toBe('#ff8000');
+    const fire = setDisplay(setMuted(s, layer(s, 1), true), layer(s, 1), { color: '#ffffff', lut: 'fire' });
+    expect(setShown(fire, layer(s, 1), true).channels[1]!).toMatchObject({ color: '#ffffff', lut: 'fire' });
+  });
+
+  it('hiding one of two leaves the other as it is', () => {
+    const s = setShown(opened(), layer(opened(), 1), true);
+    const one = setShown(s, layer(s, 1), false);
+    expect(shown(one)).toEqual([true, false]);
+    expect(one.channels[0]).toEqual(s.channels[0]);
+    expect(setShown(opened(), layer(opened(), 0), false).channels[0]!.kind).toBe('plain'); // nothing else changes
+  });
+
+  it('Only: one alone, and what was shown before when pressed again', () => {
+    const three = setShown(opened(), layer(opened(), 1), true);
+    const only = showOnly(three, layer(three, 1));
+    expect(shown(only)).toEqual([false, true]);
+    expect(shown(showOnly(only, layer(three, 1)))).toEqual([true, true]);
+    // another one meanwhile, then a box ticked beside it
+    expect(shown(showOnly(only, layer(three, 0)))).toEqual([true, false]);
+    const beside = setShown(only, layer(three, 0), true);
+    expect([shown(beside), beside.solo]).toEqual([[true, true], null]);
+    // alone from the start: all of them, in color
+    const all = showOnly(opened(), layer(opened(), 0));
+    expect(shown(all)).toEqual([true, true]);
+    expect(all.channels[1]!.color).toBe(paletteColor(1));
+  });
+
+  it('a box ticked beside "Only" does not bring back the others', () => {
+    const base = channelState(
+      ['A', 'B', 'C'].map((n) => ({ ...single(), name: `${n} slab`, shader: CHANNEL_SHADER })),
+      {},
+    );
+    const s = setShown(showOnly(base, 'A slab'), 'C slab', true);
+    expect(shown(s)).toEqual([true, false, true]);
+  });
+
+  it('Reset: the values a stain opens with, white alone and a color beside others', () => {
+    const s = opened();
+    expect(openedDisplay(s, layer(s, 0))).toEqual({
+      color: '#ffffff',
+      lut: 'color',
+      lo: 4,
+      hi: 9,
+      contrast: 1,
+      brightness: 0,
+      gamma: 1,
+      opacity: 1,
+    });
+    const d = controlDefaults(CHANNEL_SHADER);
+    expect(openedDisplay(s, layer(s, 0))).toMatchObject({
+      lo: d.lo,
+      hi: d.hi,
+      contrast: d.contrast,
+      brightness: d.brightness,
+      gamma: d.gamma,
+    });
+    const two = setShown(s, layer(s, 1), true);
+    expect(two.channels.map((c) => openedDisplay(two, c.layer))).toMatchObject(
+      two.channels.map((c) => ({ color: c.color, lo: c.lo, hi: c.hi })),
+    );
+  });
+
+  it('gray and fire take the channel that is named', () => {
+    const s = setShown(opened(), layer(opened(), 1), true);
+    expect(shown(applyPreset(s, 'gray', layer(s, 1)))).toEqual([false, true]);
+    expect(shown(applyPreset(s, 'gray'))).toEqual([true, false]);
+  });
+
+  it('a place on the slider is a stored count', () => {
+    expect([0, 4, 9, LOG_TRACK[1]].map(countsAt)).toEqual([0, 54, 8102, 65535]);
+    expect(((4 / LOG_TRACK[1]) * 100).toFixed(1)).toBe('36.1');
   });
 });
 

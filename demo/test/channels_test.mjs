@@ -136,11 +136,14 @@ const grayMatterNN = (t) => t.page.evaluate(async () => {
   blocks.sort((p, q) => p.mean - q.mean);
   return blocks.length ? blocks[Math.floor(0.95 * (blocks.length - 1))] : null;
 });
-/** controls of the channel row of `stain` in the channel manager */
-const row = (t, stain) => t.page.locator(`#ch-rows .ch-row[data-layer^="${stain} "]`);
+// the panel (#374): a line per stain with its box, color and "Only"; the sliders are those of the stain whose name was clicked
+const LOG = Math.log(65536), box = (t, stain) => t.page.locator(`#ci-rows [data-show="${stain}"]`), only = (t, stain) => t.page.locator(`#ci-rows [data-only="${stain}"]`);
+const pick = (t, stain) => t.page.click(`#ci-rows .ci-hd:has([data-show="${stain}"]) .ci-name`);
+const preset = async (t, p) => { if (!(await t.page.isVisible('#ci-colors'))) await t.page.click('#ci-more > summary'); await t.page.click(`#ci-colors [data-preset="${p}"]`); };
 const panelState = (t) => t.page.evaluate(() => JSON.parse(JSON.stringify(window.__shell.channels.state)));
 const setValue = (loc, v) => loc.evaluate((el, v) => { el.value = String(v); el.dispatchEvent(new Event('input', { bubbles: true })); }, v);
-const setRange = (t, stain, cls, v) => setValue(row(t, stain).locator('.' + cls), v);
+/** black and white point in the log units of the shader (lo, hi), the others as they are */
+const setRange = async (t, stain, key, v) => { await pick(t, stain); await setValue(t.page.locator(`#ci-${key}`), key === 'black' || key === 'white' ? v / LOG : v); };
 /** shader controls with the channel shader's defaults filled in (Neuroglancer leaves defaults out of its JSON) */
 const DFLT = { color: '#ffffff', fire: false, lo: 4, hi: 9, contrast: 1, brightness: 0, gamma: 1 };
 // sources compared without the page token: each Neuroglancer page puts its own in its volume URLs (issue #73)
@@ -195,99 +198,90 @@ await A.page.locator('#chanpanel').screenshot({ path: shot('channels_panel.png')
 
 // ---- 2. what Neuroglancer draws follows the channels
 await A.frame().evaluate(() => { window.__ml = [...window.viewer.layerManager.managedLayers]; });
-await row(A, 'NN').locator('.ch-mute').click();
+await box(A, 'NN').uncheck();
 const yoOnly = await meanColor(A);
 check('composite: green (YO) and red + blue (NN, magenta) both drawn', both.g > 5 && both.r > 5 && both.b > 5, JSON.stringify(both));
-check('mute NN: pure green (no red or blue left)', yoOnly.r < 2 && yoOnly.b < 2 && yoOnly.g > 5 && yoOnly.magenta < 0.5, JSON.stringify({ both, yoOnly }));
-await row(A, 'NN').locator('.ch-mute').click();
-await row(A, 'NN').locator('.ch-solo').click();
+check('NN switched off: pure green (no red or blue left)', yoOnly.r < 2 && yoOnly.b < 2 && yoOnly.g > 5 && yoOnly.magenta < 0.5, JSON.stringify({ both, yoOnly }));
+await box(A, 'NN').check();
+await only(A, 'NN').click();
 const nnOnly = await meanColor(A);
 im = await images(A);
-check('solo NN: only NN shown in Neuroglancer, and pure magenta drawn',
+check('"Only" at NN: only NN shown in Neuroglancer, and pure magenta drawn',
   im[0].visible === false && im[1].visible !== false && nnOnly.g < 2 && nnOnly.r > 5 && nnOnly.b > 5 && nnOnly.green < 0.5,
   JSON.stringify({ nnOnly, vis: im.map((l) => l.visible) }));
 let ps = await panelState(A);
 check('the panel keeps YO\'s own visibility under the solo', ps.solo && /^NN/.test(ps.solo) && ps.channels[0].visible === true,
   JSON.stringify([ps.solo, ps.channels.map((c) => c.visible)]));
-await row(A, 'NN').locator('.ch-solo').click();
+await only(A, 'NN').click();
 im = await images(A);
-check('solo off: both shown again', im.every((l) => l.visible !== false), JSON.stringify(im.map((l) => l.visible)));
+check('"Only" again: both shown again', im.every((l) => l.visible !== false), JSON.stringify(im.map((l) => l.visible)));
 
 // ---- 3. live edits: no layer-list rebuild
-await setRange(A, 'YO', 'ch-gamma', 0.7);
-await setRange(A, 'YO', 'ch-lo', 4.5);
-await setRange(A, 'NN', 'ch-opacity', 0.8);
-await setValue(row(A, 'NN').locator('.ch-color'), '#ff8000');
+await setRange(A, 'YO', 'gamma', 0.7);
+await setRange(A, 'YO', 'black', 4.5);
+await setRange(A, 'NN', 'opacity', 0.8);
+await setValue(A.page.locator('#ci-rows [data-color="NN"]'), '#ff8000');
 await sleep(800);
 im = await images(A);
 const same = await A.frame().evaluate(() => { const ml = window.viewer.layerManager.managedLayers;
   return ml.every((m, i) => m === window.__ml[i]) && window.__ml.length === ml.length; });
 check('gamma, window, opacity and color reach Neuroglancer',
-  im[0].shaderControls.gamma === 0.7 && im[0].shaderControls.lo === 4.5 && im[1].opacity === 0.8 && im[1].shaderControls.color === '#ff8000',
+  im[0].shaderControls.gamma === 0.7 && Math.abs(im[0].shaderControls.lo - 4.5) < 0.006 && im[1].opacity === 0.8 && im[1].shaderControls.color === '#ff8000',
   JSON.stringify(im.map((l) => [l.shaderControls, l.opacity])));
 check('... as live edits: the same layer objects, the layer list was not rebuilt (image not reloaded)', same);
 
 // ---- 3b. automatic window from the image (the plane in view of the NN slab, at most 512 x 512 voxels, through the service worker)
-await row(A, 'NN').locator('.ch-auto').click();
-const autoDone = () => { const s = document.getElementById('ch-status').textContent; return /auto window/.test(s) && !/reading/.test(s); };
+await A.page.click('#ci-auto');
+const autoDone = () => !document.getElementById('ci-auto').disabled && !/Reading/.test(document.getElementById('ci-status').textContent);
 await A.page.waitForFunction(autoDone, null, { timeout: 120000 }).catch(() => {});
-const autoMsg = await A.page.textContent('#ch-status');
 im = await images(A);
-const nc = { ...DFLT, ...im[1].shaderControls };
-check('auto window: NN gets a window and gamma from its own image',
-  /auto window: [\d.]+\.\.[\d.]+, gamma/.test(autoMsg) && nc.lo < nc.hi && (nc.lo !== 4 || nc.hi !== 9),
-  `${autoMsg} | ${JSON.stringify(nc)}`);
-// the LUT menu of one row: fire on NN alone, then color again
-const fireOf = async () => (await images(A)).map((l) => ({ ...DFLT, ...l.shaderControls }).fire);
-await row(A, 'NN').locator('.ch-lut').selectOption('fire');
-const lutFire = await fireOf();
-await row(A, 'NN').locator('.ch-lut').selectOption('color');
-const lutBack = await fireOf();
-check('LUT menu: fire on NN alone, then color again', lutFire[0] === false && lutFire[1] === true && lutBack.every((f) => f === false),
-  JSON.stringify({ lutFire, lutBack }));
+const nc = { ...DFLT, ...im[1].shaderControls }, said = await A.page.textContent('#ci-status');
+check('Auto: NN gets black and white point and gamma from its own image', !said && nc.lo < nc.hi && (nc.lo !== 4 || nc.hi !== 9), `${said} | ${JSON.stringify(nc)}`);
+const shows = await A.page.evaluate(() => ['black', 'white'].map((k) => [document.getElementById(`ci-${k}-v`).value, document.getElementById(`ci-${k}-stored`).textContent]));
+check('the panel says them in percent, with the stored counts', shows.every(([t, n], i) => Math.abs(parseFloat(t) - (100 * [nc.lo, nc.hi][i]) / LOG) < 0.11
+  && +n.replace(/,/g, '') === Math.round(Math.exp([nc.lo, nc.hi][i]) - 1)), JSON.stringify(shows));
+await A.page.click('#ci-reset');
+const back = { ...DFLT, ...(await images(A))[1].shaderControls };
+check('Reset: NN as it opened, magenta beside YO', back.lo === 4 && back.hi === 9 && back.gamma === 1 && back.color === '#ff00ff' && (await A.page.isDisabled('#ci-reset')), JSON.stringify(back));
 
 // ---- 4. presets and blending
-await A.page.click('#ch-presets [data-preset="fire"]');
+await pick(A, 'YO'); await preset(A, 'fire');
 im = await images(A);
 const fire = await meanColor(A);
 check('fire: YO alone, fire LUT', im[0].shaderControls.fire === true && im[0].visible !== false && im[1].visible === false,
   JSON.stringify(im.map((l) => [l.visible, l.shaderControls.fire])));
 check('fire draws black-red-yellow-white (red > green > blue)', fire.r > fire.g && fire.g >= fire.b, JSON.stringify(fire));
 await A.page.locator('main').screenshot({ path: shot('channels_fire.png') });
-await A.page.click('#ch-presets [data-preset="red-green"]');
+await preset(A, 'red-green');
 im = await images(A);
 check('red-green: YO red, NN green, both shown, no fire',
   im[0].shaderControls.color === '#ff0000' && im[1].shaderControls.color === '#00ff00' && im.every((l) => l.visible !== false && !l.shaderControls.fire),
   JSON.stringify(im.map((l) => [l.visible, l.shaderControls.color, l.shaderControls.fire])));
 await sleep(1500);
 await A.page.locator('main').screenshot({ path: shot('channels_redgreen.png') });
-await A.page.click('#ch-additive');
+await A.page.click('#ci-add');
 im = await images(A);
 check('blending off: default (over) blending on every channel', im.every((l) => (l.blend || 'default') === 'default'),
   JSON.stringify(im.map((l) => l.blend)));
-await A.page.click('#ch-additive');
+await A.page.click('#ci-add');
 im = await images(A);
 check('blending on again: additive on every channel', im.every((l) => l.blend === 'additive'), JSON.stringify(im.map((l) => l.blend)));
-await A.page.click('#ch-additive');
-await A.page.click('#ch-presets [data-preset="composite"]');
+await A.page.click('#ci-add');
+await preset(A, 'composite');
 im = await images(A);
 check('composite: palette colors, additive again',
   im[0].shaderControls.color === '#00ff00' && im[1].shaderControls.color === '#ff00ff' && im.every((l) => l.blend === 'additive'),
   JSON.stringify(im.map((l) => [l.blend, l.shaderControls.color])));
-// the preset buttons and the LUT menu as shown (value = label), then the gray preset: the active channel (YO) alone, white
-const labels = await A.page.evaluate(() => ({
-  presets: [...document.querySelectorAll('#ch-presets [data-preset]')].map((b) => `${b.dataset.preset}=${b.textContent}`),
-  luts: [...document.querySelector('#ch-rows .ch-lut').options].map((o) => `${o.value}=${o.textContent}`) }));
-check('preset buttons Gray / Fire / Red-green / Composite, LUT menu color / fire',
-  JSON.stringify(labels) === JSON.stringify({ presets: ['gray=Gray', 'fire=Fire', 'red-green=Red-green', 'composite=Composite'],
-    luts: ['color=color', 'fire=fire'] }), JSON.stringify(labels));
-await A.page.click('#ch-presets [data-preset="gray"]');
+// the preset buttons as shown (value = label), then the gray preset: the channel that is open (YO) alone, white
+const labels = await A.page.evaluate(() => [...document.querySelectorAll('#ci-colors [data-preset]')].filter((b) => b.offsetParent).map((b) => `${b.dataset.preset}=${b.textContent}`));
+check('preset buttons Gray / Fire / Red-green / Composite', labels.join() === 'gray=Gray,fire=Fire,red-green=Red-green,composite=Composite', labels.join());
+await preset(A, 'gray');
 im = await images(A);
 const grayC = im.map((l) => ({ ...DFLT, ...l.shaderControls }));
 check('gray: YO alone, white, no fire',
   im[0].visible !== false && im[1].visible === false && grayC[0].color === '#ffffff' && grayC[0].fire === false,
   JSON.stringify(im.map((l, i) => [l.visible, grayC[i].color, grayC[i].fire])));
-await A.page.click('#ch-presets [data-preset="composite"]');                     // back to the composite for what follows
+await preset(A, 'composite');                     // back to the composite for what follows
 
 // ---- 5. a model result is listed as an overlay
 await A.frame().evaluate(() => {
@@ -305,14 +299,14 @@ await A.frame().evaluate(() => {
     segmentColors: { 1: '#ffd23c' } });
 });
 await sleep(2500);
-const ovRow = A.page.locator('#ch-ovs .ch-ov[data-layer="hwseg test overlay"]');
-check('the segmentation layer appears as an overlay row', (await ovRow.count()) === 1);
-await setValue(ovRow.locator('.ov-op'), 0.8);
-await ovRow.locator('.ov-vis').uncheck();
+const ovRow = A.page.locator('#ci-results [data-result="hwseg test overlay"]');
+check('the segmentation layer appears among the results of models', (await ovRow.count()) === 1);
+await setValue(ovRow.locator('input[type=range]'), 0.8);
+await ovRow.locator('input[type=checkbox]').uncheck();
 let seg = (await layers(A)).find((l) => l.name === 'hwseg test overlay');
 check('overlay visibility and opacity reach Neuroglancer', seg.visible === false && seg.selectedAlpha === 0.8,
   JSON.stringify([seg.visible, seg.selectedAlpha]));
-await ovRow.locator('.ov-vis').check();
+await ovRow.locator('input[type=checkbox]').check();
 await removeSegs(A);
 if (process.env.MODEL) {                                                        // a real model result for the docs (slow on SwiftShader)
   await runNamed(A.page, 'hier_regions');                                       // by name: it left the menu (#177)
@@ -328,10 +322,10 @@ if (process.env.MODEL) {                                                        
 }
 
 // ---- 6. link round trip in a fresh browser profile
-await A.page.click('#ch-presets [data-preset="red-green"]');
-await setRange(A, 'NN', 'ch-gamma', 0.6);
-await setRange(A, 'YO', 'ch-hi', 10);
-await row(A, 'NN').locator('.ch-solo').click();
+await preset(A, 'red-green');
+await setRange(A, 'NN', 'gamma', 0.6);
+await setRange(A, 'YO', 'white', 10);
+await only(A, 'NN').click();
 await sleep(800);
 const imA = (await images(A)).map(view), psA = await panelState(A);
 const url = await A.page.evaluate(() => window.__shell.shareUrl());
@@ -356,7 +350,7 @@ check('fresh profile: the same channel state in the panel (solo NN, YO visible u
   strip(psB) === strip(psA) ? '' : `${strip(psA)} -> ${strip(psB)}`);
 st = await settle(B);
 check('fresh profile: both slab volumes load without errors', st.length >= 2 && st.every(([, n, e]) => n > 0 && e === 0), JSON.stringify(st));
-await row(B, 'NN').locator('.ch-solo').click();
+await only(B, 'NN').click();
 im = await images(B);
 check('fresh profile: ending the solo shows YO again', im.every((l) => l.visible !== false), JSON.stringify(im.map((l) => l.visible)));
 await B.page.close(); await ctxB.close();
@@ -364,34 +358,34 @@ await B.page.close(); await ctxB.close();
 // ---- 6b. screenshots for docs/user/CHANNELS.md: zoomed into cortex, composite / red-green / fire, the panel
 // (DOCS=1, or DSF >= 2: zoomed views stream much more data)
 if (process.env.DOCS || DSF >= 2) {
-  await row(A, 'NN').locator('.ch-solo').click();                                // end the solo
-  await A.page.click('#ch-presets [data-preset="composite"]');
+  await only(A, 'NN').click();                                // end the solo
+  await preset(A, 'composite');
   const gm = await grayMatterNN(A).catch((e) => { console.log('INFO  no gray-matter location: ' + e.message); return null; });
   console.log('INFO  screenshots at NN block', JSON.stringify(gm));
   if (gm) await goToAbs(A, gm.x, gm.y, 1.2); else await goTo(A, 0.3, 0.42, 1.2);
   await A.page.evaluate(() => document.getElementById('chanpanel').scrollIntoView());
   await settle(A, 150000, 6000);
-  for (const s of ['YO', 'NN']) { await row(A, s).locator('.ch-auto').click(); await sleep(6000); }
+  for (const s of ['YO', 'NN']) { await pick(A, s); await A.page.click('#ci-auto'); await sleep(6000); }
   await settle(A, 60000, 4000);
   await A.page.screenshot({ path: shot('channels_zoom_composite.png') });
   await A.page.locator('#chanpanel').screenshot({ path: shot('channels_panel_zoom.png') });
-  await A.page.click('#ch-presets [data-preset="red-green"]'); await sleep(2500);
+  await preset(A, 'red-green'); await sleep(2500);
   await A.page.locator('main').screenshot({ path: shot('channels_zoom_redgreen.png') });
-  await A.page.click('#ch-presets [data-preset="fire"]'); await sleep(2500);
+  await preset(A, 'fire'); await sleep(2500);
   await A.page.locator('main').screenshot({ path: shot('channels_zoom_fire.png') });
-  await A.page.click('#ch-presets [data-preset="composite"]'); await sleep(1000);
+  await preset(A, 'composite'); await sleep(1000);
 }
 
-// ---- 7. make NN the model input: the first channel swaps, the sample stays
-await row(A, 'NN').locator('.ch-primary').click();
+// ---- 7. models read NN: the first channel swaps, the sample stays. The choice is with the models, in Workbench
+await setMode(A, 'workbench'); const read = await A.page.$$eval('#modelstain option', (l) => l.map((e) => e.value)); await A.page.selectOption('#modelstain', 'NN'); await setMode(A, 'explore');
 await A.page.waitForFunction(() => { const h = window.__shell.hook(), im = h && h.ready && h.core.layers().filter((l) => l.type === 'image');
   return im && im.length === 2 && /^NN /.test(im[0].name); }, null, { timeout: 240000 }).catch(() => {});
 await sleep(2000);
 im = await images(A);
 const ui = await A.page.evaluate(() => Object.fromEntries(['stain', 'sample', 'sub'].map((k) => [k, document.getElementById(k).value])));
-check('"make model input": NN becomes the main stain and the first channel, YO the second, same sample',
-  ui.stain === 'NN' && ui.sample === '90' && ui.sub === 'MITU01' && im.length === 2 && /^NN/.test(im[0].name) && /^YO/.test(im[1].name),
-  JSON.stringify({ ui, names: im.map((l) => l.name) }));
+check('"Stain it reads": NN becomes the main stain and the first channel, YO the second, same sample',
+  read.join() === 'YO,NN,LEC' && ui.stain === 'NN' && ui.sample === '90' && ui.sub === 'MITU01' && im.length === 2 && /^NN/.test(im[0].name) && /^YO/.test(im[1].name),
+  JSON.stringify({ read, ui, names: im.map((l) => l.name) }));
 
 // ---- 8. strip mode: the same strip of each stain (native zarr sources); the View picker is in Workbench's Data section
 await setMode(A, 'workbench'); await A.page.selectOption('#mode', 'strip'); await setMode(A, 'explore');
@@ -404,13 +398,10 @@ const chunkOf = (l) => {
 check('strip mode: the same strip (chunk) of NN and YO',
   im.length === 2 && chunkOf(im[0])?.[1] === chunkOf(im[1])?.[1] && chunkOf(im[0])?.[0] === 'NN' && chunkOf(im[1])?.[0] === 'YO',
   JSON.stringify(im.map(chunkOf)));
-await A.page.evaluate(() => { document.getElementById('ch-status').textContent = ''; });
-await row(A, 'YO').locator('.ch-auto').click();
+await pick(A, 'YO'); await A.page.click('#ci-auto');
 await A.page.waitForFunction(autoDone, null, { timeout: 120000 }).catch(() => {});
-const stripMsg = await A.page.textContent('#ch-status');
-const yc = { ...DFLT, ...(await images(A))[1].shaderControls }, sm = stripMsg.match(/auto window: ([\d.]+)\.\.([\d.]+), gamma ([\d.]+)/);
-check('strip mode: auto window reads the YO strip (zarr) in view and sets what it reports',
-  !!sm && yc.lo < yc.hi && [yc.lo, yc.hi, yc.gamma].map((v) => v.toFixed(2)).join() === sm.slice(1).join(), `${stripMsg} | ${JSON.stringify(yc)}`);
+const yc = { ...DFLT, ...(await images(A))[1].shaderControls }, stripSaid = await A.page.textContent('#ci-status');
+check('strip mode: Auto reads the YO strip (zarr) in view', !stripSaid && yc.lo < yc.hi && (yc.lo !== 4 || yc.hi !== 10), `${stripSaid} | ${JSON.stringify(yc)}`);
 await A.page.close(); await ctxA.close();
 
 // ---- 9. a single-stain view is as before
@@ -422,10 +413,11 @@ const urlC = await C.page.evaluate(() => window.__shell.shareUrl());
 check('no channels asked for: one image layer with the single-stain shader, no ui.ch in links',
   im.length === 1 && !/hwseg channel/.test(im[0].shader) && !JSON.parse(decodeURIComponent(urlC.split('#s=')[1])).ui.ch, im.map((l) => l.name).join(' | '));
 await openPanel(C); await sleep(1200);
-const offered = await C.page.$$eval('#ch-stains input', (els) => els.map((e) => [e.dataset.stain, e.checked, e.disabled]));
-check('the panel offers the other stains of the acquisition (NN, LEC)',
-  JSON.stringify(offered) === JSON.stringify([['YO', true, true], ['NN', false, false], ['LEC', false, false]]), JSON.stringify(offered));
-await C.page.click('#ch-stains input[data-stain="LEC"]');
+const lines = () => C.page.$$eval('#ci-rows .ci-hd', (l) => l.map((e) => { const q = (c) => e.querySelector(c), on = q('[data-show]'); return [on.dataset.show, on.checked, !!q('[data-only]'), q('.ci-name').disabled].join(); }));
+const offered = await lines();
+check('the panel offers the other stains of the acquisition (NN, LEC)', offered.join(' ') === 'YO,true,false,false NN,false,false,true LEC,false,false,true', offered.join(' '));
+check('two colors that need two channels wait for them', await C.page.evaluate(() => { document.getElementById('ci-more').open = true; const off = (p) => document.querySelector(`#ci-colors [data-preset="${p}"]`).disabled; return !off('gray') && !off('fire') && off('red-green') && off('composite'); }));
+await box(C, 'LEC').click();
 await C.page.waitForFunction(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image').length === 2, null, { timeout: 120000 })
   .catch(() => {});
 im = await images(C);
@@ -435,10 +427,11 @@ check('ticking LEC adds it as a channel to the open view (YO becomes a channel t
 st = await settle(C, 90000);
 check('... and its slab volume loads', st.length >= 2 && st.every(([, n, e]) => n > 0 && e === 0), JSON.stringify(st));
 await C.page.locator('main').screenshot({ path: shot('channels_yo_lec.png') });
-await C.page.click('#ch-stains input[data-stain="LEC"]');
+check('... each in a color, and the panel has a line for both, with "Only"', JSON.stringify(im.map((l) => l.shaderControls.color)) === '["#00ff00","#ff00ff"]' && (await lines()).join(' ') === 'YO,true,true,false NN,false,false,true LEC,true,true,false', (await lines()).join(' '));
+await box(C, 'LEC').click();
 await sleep(1500);
 im = await images(C);
-check('unticking LEC removes it', im.length === 1, im.map((l) => l.name).join(' | '));
+check('unticking LEC hides it, and it is not brought along to the next sample', im.length === 2 && im[1].visible === false && im[0].visible !== false && (await C.page.evaluate(() => window.__shell.channels.extras.length)) === 0, JSON.stringify(im.map((l) => [l.name, l.visible])));
 
 // ---- 10. a second stain added to an open stitched view in each of two tabs of one browser (one service worker), then the automatic
 // window over the second strip (issue #134; reviews of #52 and #93). In each tab the NN slab is a test volume that the tab serves
@@ -512,20 +505,19 @@ check('unticking LEC removes it', im.length === 1, im.map((l) => l.name).join(' 
   const nreq = (t) => t.frame().evaluate(() => window.__nnReq.length);
   /** reset NN's window, run Auto, and return the window it set and the status line */
   const autoNN = async (t) => {
-    await setRange(t, 'NN', 'ch-lo', 4); await setRange(t, 'NN', 'ch-hi', 9); await sleep(500);
-    await t.page.evaluate(() => { document.getElementById('ch-status').textContent = ''; });
-    await row(t, 'NN').locator('.ch-auto').click();
+    await setRange(t, 'NN', 'black', 4); await setRange(t, 'NN', 'white', 9); await sleep(500);
+    await t.page.click('#ci-auto');
     await t.page.waitForFunction(autoDone, null, { timeout: 120000 }).catch(() => {});
     const c = { ...DFLT, ...(await images(t)).find((l) => /^NN /.test(l.name)).shaderControls };
-    return { lo: c.lo, hi: c.hi, msg: await t.page.textContent('#ch-status') };
+    return { lo: c.lo, hi: c.hi, msg: await t.page.textContent('#ci-status') };
   };
   const res = {};
   for (const [tag, t] of [['P', P], ['Q', Q]]) {
     await t.page.bringToFront();
     const reg = await serveNN(t, STRIP2[tag]);
     await openPanel(t);
-    await t.page.waitForSelector('#ch-stains input[data-stain="NN"]', { timeout: 60000 });
-    await t.page.click('#ch-stains input[data-stain="NN"]');
+    await t.page.waitForSelector('#ci-rows [data-show="NN"]', { timeout: 60000 });
+    await box(t, 'NN').click();
     await t.page.waitForFunction(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image').length === 2, null, { timeout: 180000 })
       .catch(() => {});
     const ch = await nnChannel(t);
@@ -590,26 +582,27 @@ const M = await openShell(ctxM, BASE + 'index.html?sub=MITU01&stain=YO&sample=90
   check('Explore: the channel manager is beside the view, with the stain boxes, and open',
     ex.mode === 'explore' && ex.for === 'explore' && ex.slot === 'hw-ex-chanslot' && ex.open && ex.shown, JSON.stringify(ex));
   // in one step: the page draws the boxes again when the view is ready, and $$eval finds them first and looks at them later
-  const seen = await M.page.evaluate(() => [...document.querySelectorAll('#hw-ex-channels input, #ch-stains input')].filter((e) => e.offsetParent).map((e) => [e.closest('[id]').id, e.dataset.stain, e.checked]));
-  check('a sample from a link has one row of stain boxes, and YO is on', seen.length > 1 && seen.every((e) => e[0] === 'ch-stains') && seen.filter((e) => e[1] === 'YO' && e[2]).length === 1, JSON.stringify(seen));
+  const stainRows = () => M.page.evaluate(() => [...document.querySelectorAll('#hw-explore-view [data-show]')].filter((e) => e.offsetParent).map((e) => [e.dataset.show, e.checked]));
+  const seen = await stainRows();
+  check('a sample from a link has one row per stain, and YO is on', JSON.stringify(seen) === '[["YO",true],["NN",false],["LEC",false]]', JSON.stringify(seen));
   // the sample opened as Explore's "Open" does: the other stains as hidden layers (issue #150)
   const openSample = () => M.page.evaluate(() => window.__shell.openSample({ sub: 'MITU01', sample: '90', stain: 'YO', channels: ['YO', 'NN'] }));
   await openSample(); await ready(2); await sleep(2000);
   let im = await images(M);
-  const ui1 = await M.page.evaluate(() => ({ boxes: [...document.querySelectorAll('#hw-ex-channels input')].map((e) => [e.dataset.stain, e.checked]),
-    stainBoxes: getComputedStyle(document.getElementById('ch-stains')).display,
-    rows: [...document.querySelectorAll('#ch-rows .ch-row')].map((r) => [r.dataset.layer.split(' ')[0], r.classList.contains('off')]) }));
-  check('Explore opens YO with NN hidden; the panel lists both (NN off) and leaves picking stains to Explore\'s boxes',
-    im.length === 2 && !/^NN/.test(im[0].name) && /^NN/.test(im[1].name) && im[1].visible === false && JSON.stringify(ui1.boxes) === '[["YO",true],["NN",false]]'
-      && ui1.stainBoxes === 'none' && ui1.rows.length === 2 && !ui1.rows[0][1] && ui1.rows[1][0] === 'NN' && ui1.rows[1][1],
-    JSON.stringify({ layers: im.map((l) => [l.name, l.visible]), ...ui1 }));
-  await M.page.click('#hw-ex-chanslot #ch-presets [data-preset="composite"]');
+  const ui1 = await stainRows();
+  check('Explore opens YO with NN hidden; the panel has a line for each, NN off',
+    im.length === 2 && !/^NN/.test(im[0].name) && /^NN/.test(im[1].name) && im[1].visible === false && JSON.stringify(ui1.slice(0, 2)) === '[["YO",true],["NN",false]]',
+    JSON.stringify({ layers: im.map((l) => [l.name, l.visible]), ui1 }));
+  await box(M, 'NN').check(); await sleep(800); im = await images(M);
+  check('Explore: NN switched on beside YO: both in color, added up', im.every((l) => l.visible !== false && l.blend === 'additive') && JSON.stringify(im.map((l) => l.shaderControls.color)) === '["#00ff00","#ff00ff"]', JSON.stringify(im.map((l) => [l.visible, l.shaderControls])));
+  await box(M, 'NN').uncheck();
+  await preset(M, 'composite');
   await M.page.waitForFunction(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image')
     .every((l) => l.visible !== false && /hwseg channel/.test(l.shader || '')), null, { timeout: 30000 }).catch(() => {});
-  await sleep(1500);                                                       // Explore's boxes follow the viewer
+  await sleep(1500);
   im = await images(M);
-  const boxes = await M.page.$$eval('#hw-ex-channels input', (els) => els.map((e) => [e.dataset.stain, e.checked]));
-  check('Explore: the composite preset colors both stains (green, magenta, additive) and Explore\'s NN box follows',
+  const boxes = (await stainRows()).slice(0, 2);
+  check('Explore: the composite preset colors both stains (green, magenta, additive), and both are ticked',
     im.length === 2 && im.every((l) => l.visible !== false && /hwseg channel/.test(l.shader) && l.blend === 'additive')
       && im[0].shaderControls.color === '#00ff00' && im[1].shaderControls.color === '#ff00ff' && JSON.stringify(boxes) === '[["YO",true],["NN",true]]',
     JSON.stringify({ layers: im.map((l) => [l.name, l.visible, (l.shaderControls || {}).color, l.blend]), boxes }));

@@ -1972,6 +1972,7 @@ var CONTROL_RANGE = {
   gamma: [0.2, 3],
   opacity: [0, 1]
 };
+var LOG_TRACK = [0, Math.log(65536)];
 var DIRECTIVE = /^#uicontrol\s+\w+\s+(\w+)\s+\w+\s*\((.*)\)\s*$/;
 function controlDefaults(shader) {
   const out = {};

@@ -4,6 +4,7 @@
 // of that state (links now, the project file later) and the offset of a channel's grid. The channel manager (demo/channels-ui.js)
 // renders it, and the viewer core applies the edits (ViewerCore.patchLayer: no reload of the image data).
 // Why one layer per channel and not one volume with num_channels > 1: see docs/user/CHANNELS.md ("Design").
+export { STAIN_NOTES } from './stains.js';
 import {
   imageSource,
   layerSourceUrl,
@@ -110,6 +111,12 @@ export const CONTROL_RANGE = {
   opacity: [0, 1],
 } as const satisfies Record<string, readonly [number, number]>;
 type NumericKey = keyof typeof CONTROL_RANGE;
+/** The ends of the sliders of black and white point (`lo`, `hi`): nothing, and the highest 16-bit count. */
+export const LOG_TRACK: readonly [number, number] = [0, Math.log(65536)];
+/** The stored count at a place on the scale of `lo` and `hi`. */
+export const countsAt = (l: number): number => Math.round(Math.exp(l) - 1);
+/** What a stain opens with: the defaults of its shader. */
+const OPENED = { lut: 'color', lo: 4, hi: 9, contrast: 1, brightness: 0, gamma: 1, opacity: 1 } as const;
 const NUMERIC: readonly NumericKey[] = ['lo', 'hi', 'contrast', 'brightness', 'gamma', 'opacity'];
 
 // ---- shader controls
@@ -275,6 +282,34 @@ export function setMuted(s: ChannelState, layer: string, muted: boolean): Channe
   return muted && s.solo === layer ? { ...out, solo: null } : out;
 }
 
+/** White is for a stain alone: of several, each one without a color of its own gets one of the palette, and they add up. */
+function colored(s: ChannelState): ChannelState {
+  if (s.channels.filter((c) => c.visible).length < 2) return s;
+  const bare = (c: Channel) => c.kind === 'plain' || (c.kind === 'channel' && c.color === '#ffffff' && c.lut === 'color');
+  const all = s.channels.flatMap((c, i) => (c.visible && bare(c) ? [{ c, i }] : []));
+  if (!all.length) return s;
+  return all.reduce((t, { c, i }) => setDisplay(t, c.layer, { color: paletteColor(i) }), setBlend(s, 'additive'));
+}
+
+/** The check box of a channel. It goes from what is on screen: a channel shown beside a soloed one leaves the others hidden. */
+export function setShown(s: ChannelState, layer: string, on: boolean): ChannelState {
+  const now = withChannels(s, (c) => ({ ...c, visible: isShown(s, c) }));
+  return colored(setMuted({ ...now, solo: null }, layer, !on));
+}
+
+/** "Only": this channel alone. Again: what was shown before, or all of them when this one was alone already. */
+export function showOnly(s: ChannelState, layer: string): ChannelState {
+  const alone = !s.solo && s.channels.every((c) => c.visible === (c.layer === layer));
+  return alone ? colored(withChannels(s, (c) => ({ ...c, visible: true }))) : setSolo(s, layer);
+}
+
+/** The display a channel opens with: white alone, a color of the palette beside others. "Reset" goes back to it. */
+export function openedDisplay(s: ChannelState, layer: string): ChannelDisplay {
+  const several = s.channels.filter((c) => c.visible).length > 1;
+  const i = s.channels.findIndex((c) => c.layer === layer);
+  return { ...OPENED, color: several ? paletteColor(i) : '#ffffff' };
+}
+
 export const setBlend = (s: ChannelState, blend: BlendMode): ChannelState => ({
   ...s,
   blend: blend === 'additive' ? 'additive' : 'default',
@@ -303,14 +338,14 @@ export function activeChannel(s: ChannelState): Channel | undefined {
 
 /**
  * Presets (the blend becomes additive in all of them, solo ends):
- * - `gray`: the active channel alone, white;
+ * - `gray`: the active channel (`active`, else the soloed or first shown one) alone, white;
  * - `fire`: the active channel alone, fire LUT;
  * - `red-green`: the first two channels, red and green (yellow where both are bright), the others muted;
  * - `composite`: every channel, in the palette colors (green, magenta, cyan, ...).
  * Windows, gamma and opacity are kept. A custom-shader channel only changes its visibility.
  */
-export function applyPreset(s: ChannelState, p: Preset): ChannelState {
-  const act = activeChannel(s)?.layer;
+export function applyPreset(s: ChannelState, p: Preset, active?: string): ChannelState {
+  const act = active ?? activeChannel(s)?.layer;
   const pick = (c: Channel, i: number): { visible: boolean; d?: Partial<ChannelDisplay> } => {
     switch (p) {
       case 'gray':
