@@ -9,7 +9,7 @@ import {
   applyPreset,
   backTo,
   isOriginal,
-  keepStart,
+  keepColors,
   rangesKept,
   startWith,
   PRESETS,
@@ -281,16 +281,16 @@ describe('the way back to what was on screen (issue #482)', () => {
   });
   it('the start follows what is on screen until a color changes, and again once the colors are back', () => {
     const open = scene();
-    const first = keepStart(open, null);
+    const first = keepColors(open, null);
     expect(first).toEqual({ start: open, changed: false });
     const fewer = setMuted(open, NN, true);
-    const shown = keepStart(fewer, first);
+    const shown = keepColors(fewer, first);
     expect(shown).toEqual({ start: fewer, changed: false });
     const red = applyPreset(fewer, 'red-green');
-    const kept = keepStart(red, shown);
+    const kept = keepColors(red, shown);
     expect(kept).toEqual({ start: fewer, changed: true });
-    expect(keepStart(setMuted(red, YO, true), kept).start).toBe(fewer);
-    expect(keepStart(backTo(red, fewer), kept).changed).toBe(false);
+    expect(keepColors(setMuted(red, YO, true), kept).start).toBe(fewer);
+    expect(keepColors(backTo(red, fewer), kept).changed).toBe(false);
   });
   it('a range set by hand after the change stays', () => {
     const open = scene();
