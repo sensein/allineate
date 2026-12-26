@@ -175,7 +175,8 @@ label set's list.
 Its `prov` becomes the provenance record of the session that saved the edit (who wrote the change) only when its outline,
 class or voxels change, and those voxels are painted with that record. A new name or color, or a new label of the same
 class, keeps its `prov` and its voxels. When the annotation has no `author`, the annotator of its old record (a `human`
-one) is written as its `author`, so it stays theirs. A shape whose record is not a person's (`pseudo`, `program` or
+one) is written as its `author`, so it stays theirs; after a merge, that is the name in `params.identity.annotator`, as
+the merge keeps it. A shape whose record is not a person's (`pseudo`, `program` or
 `consensus`) keeps its outline and class, because an edit must not turn such voxels into a person's (see "Merging"); it can
 be renamed, recolored and deleted. A color is the color of a label: the viewer gives it to every shape with that label, and
 a shape that only took its label's new color records no editor. Annotations nobody edited are written unchanged, in the
@@ -209,7 +210,8 @@ reads the arrays needs no special handling.
 
 **Comments (issue #462).** What people say about a shape is a list of small records in `properties.records`. `properties` is free-form, so no
 version changes, and a document without records reads as before. The history of a shape (issue #451) uses the same kind of record. The first
-draft of a shape is described by its own `author`, `created` and `prov`, which no record repeats.
+draft of a shape is described by its own `author` and `created`, which no record repeats; its `prov` is the record of its last outline or
+class change (see "Edited shapes").
 
 ```json
 {"id": "k3J9xQ_w0bTz5LrA", "shape": "trace-81c2", "by": "Ana", "at": "2026-12-25T21:18:13.123Z", "kind": "comment.add", "text": "..."}
