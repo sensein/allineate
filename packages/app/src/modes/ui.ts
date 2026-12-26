@@ -444,7 +444,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
   renderSave();
   top.append(saved, h('span', { className: 'hw-saves' }, save, project));
-  if (copy) top.append(copy);
+  if (copy) top.append(copy, byId('copied') ?? '');
   document.body.prepend(top);
   document.body.append(projPop);
 

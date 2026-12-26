@@ -915,14 +915,24 @@ const shareUrl = (choice = {}) => shareInfo(choice).url;
 const LINK_WARN = 32 * 1024;                                                    // bigger links break in some chat tools and browsers
 const FRAGMENT_NOTE = 'Everything after # stays in the browser: it is not sent to the site or to DANDI. Chat logs, browser history and link shorteners keep the whole link.';
 let lastCopied = null;                                                          // for tests
+/** "Link copied" next to Share, for a few seconds (#497): the next message takes the message row at once, and in Annotate that row is in a menu */
+let copiedTimer = 0; const sayCopied = (text, ms = 5000) => { clearTimeout(copiedTimer); $('copied').textContent = text; if (text && ms) copiedTimer = setTimeout(() => sayCopied(''), ms); };
+/** whether the link is on the clipboard; `put`: the clipboard's answer. A browser can refuse, also because the click was too long ago: then the person gets the link in a field, and a button for one more try */
+async function linkCopied(url, put) {
+  for (;; put = navigator.clipboard.writeText(url)) {
+    let why; try { await put; return true; } catch (e) { why = e.message; banner.log('could not copy: ' + why, 'error'); }
+    const r = await askChoice({ doc: document, id: 'share-dialog', title: 'The link is not copied yet', intro: 'The browser did not let the page copy it. Try once more, or copy it from here:', lines: [], field: { label: 'Link to this view', value: url }, buttons: [{ id: 'again', label: 'Copy link', primary: true }, { id: 'close', label: 'Close' }], note: `The browser says: ${why}` });
+    if (r.button !== 'again') return false;
+  }
+}
 $('copy').onclick = async () => {
   if (isLocal(current && current.image)) {
     const r = await askChoice({ doc: document, id: 'share-dialog', title: 'No link for this image', intro: NO_LINK, lines: [], checks: [], buttons: [{ id: 'save', label: 'Save project', primary: true }, { id: 'close', label: 'Close' }], focus: 'save', note: '' });
     if (r.button === 'save') $('proj-save').click(); return;
   }
-  let waited = false;
+  sayCopied('');
   try {
-    waited = !!(traceApi() && traceApi().busy); await shapesDone(hook(), (m) => banner.log('copy link: ' + m), 'link');
+    await shapesDone(hook(), (m) => { banner.log('copy link: ' + m); sayCopied('Wait…', 0); }, 'link').finally(() => sayCopied(''));
     const { ng, approved } = linkView(), c = linkContents(ng, approved); let choice = {};
     if (hasPython(c)) {                                                          // the link would carry Python code or points: say which, offer to leave them out
       const unapproved = c.code.filter((k) => !k.approved);
@@ -937,7 +947,7 @@ $('copy').onclick = async () => {
         buttons: [{ id: 'copy', label: 'Copy link', primary: true }, { id: 'cancel', label: 'Cancel' }], note: `Clear a name in the box of its shape to leave it out. ${FRAGMENT_NOTE}` });
       if (r.button !== 'copy') { banner.log('copy link: canceled'); return; }
     }
-    const { url: u, left } = shareInfo(choice); await navigator.clipboard.writeText(u).catch((e) => { throw waited ? new Error('the last shape is finished now, but the browser wants a new click. Press Copy link again') : e; }); lastCopied = u; nowSaid('link', c.names);
+    const { url: u, left } = shareInfo(choice); if (!await linkCopied(u, navigator.clipboard.writeText(u))) return; lastCopied = u; sayCopied('Link copied'); nowSaid('link', c.names);
     banner.log(`copied a link with the full view (${(u.length / 1024).toFixed(1)} KB), even illumination ${$('even').checked ? 'on' : 'off'}; segmentations are regenerated when it is opened`);
     const why = { code: 'Python code layer', points: 'Python annotation points', 'not approved': 'code not approved on this page' };
     if (left.length) banner.log(`the link leaves out ${left.map((x) => `${x.name} (${why[x.why]})`).join(', ')}`);
@@ -946,7 +956,7 @@ $('copy').onclick = async () => {
     const said = t ? t.regions().reduce((n, r) => n + (r.comments || 0), 0) : 0; if (said) { const m = `${said === 1 ? 'The comment is' : `The ${said} comments are`} not in a link. Save the project and send the file.`; banner.log(`copy link: ${m}`); tell(m); }
     if (ti && ti.loaded) banner.log('this view has labels loaded from a file: links do not carry them (only traced outlines); use "Export labels" to share them', 'error');
     if (u.length > LINK_WARN) banner.log(`the link is ${(u.length / 1024).toFixed(0)} KB (traced outlines are part of it); it may be cut off when pasted: use "Export labels" to share the labels instead`, 'error');
-  } catch (e) { banner.log('could not copy: ' + e.message, 'error'); }
+  } catch (e) { banner.log('could not copy: ' + e.message, 'error'); askChoice({ doc: document, id: 'share-dialog', title: 'The link is not copied', intro: `${e.message.replace(/^./, (c) => c.toUpperCase())}${/[.!?]$/.test(e.message) ? '' : '.'}`, lines: [], buttons: [{ id: 'close', label: 'Close' }] }); }
 };
 $('regen').onclick = async () => { const h = hook(); if (!h) return; const n = await h.regenSeg(); banner.log(n ? `regenerating ${n} segmentation layer(s) from their parameters` : 'no segmentation layers to regenerate', n ? 'info' : 'error'); };
 /** the slab that a pasted link names (packages/app/src/pasted-link.ts), whole or the one strip of the link; false when the list has none of its images. What stays out is said with the view. */

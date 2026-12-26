@@ -33,6 +33,12 @@ body.hw-modes > #banner { display:flex; flex-direction:column; justify-content:c
 .hw-notice { color:#d9822b; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:30vw; }
 #hw-project:disabled { color:var(--muted); }
 #hw-top #hw-save-project { white-space:nowrap; } #hw-unsaved { display:inline-block; min-width:18px; padding:0 5px; margin-left:2px; border-radius:9px; background:#b8640a; color:#fff; font-size:11px; font-weight:600; text-align:center; } #hw-unsaved[hidden] { display:none; }
+/* "Link copied" (#497), in two short lines, stands in the bar where neither Share nor the image moves: before Save, or behind Share where the message row
+   follows and gives it the room (when that is tight, the room of its arrow and dot) */
+#copied:not(:empty) { width:48px; font-size:12px; font-weight:600; line-height:14px; } #copied:empty { position:absolute; }
+body[data-hw-mode="annotate"] #hw-top > :is(.hw-saves, #copy, #hw-own) { order:1; } @media (min-width:1521px) { #hw-top > :is(.hw-saves, #copy) { order:1; } }
+@media (max-width:1520px) { body:not([data-hw-mode="annotate"]) #hw-top:has(#copied:not(:empty)) #hw-status { flex-basis:160px; container:hw-tight / inline-size; } @container hw-tight (max-width:250px) { :is(#bn-toggle, #bn-dot, #bn-meta) { display:none; } } }
+@media (max-width:560px) { body[data-hw-mode="annotate"] #hw-top > :is(.hw-saves, #copy, #hw-own) { order:0; } body[data-hw-mode="annotate"] #copied { order:1; } }
 #hw-project[aria-expanded="true"] { border-color:var(--accent); color:var(--accent); }
 /* the project file's controls (#22), under the top bar's Project button */
 #hw-projpop { position:fixed; top:48px; right:12px; z-index:50; width:min(380px, 94vw); max-height:calc(100vh - 60px); overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:8px; box-shadow:0 6px 24px rgba(0,0,0,.25); padding:10px 12px; }
