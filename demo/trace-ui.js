@@ -837,6 +837,11 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const TOOL_HINT = { pan: 'Drag to move the image.', edit: 'Click a shape to select it. Drag to move the image.', polygon: 'Click the corners. Enter finishes.', freehand: 'Drag to draw.' };
   /** a finger or a pen comes down on the outline of the selected shape: it changes the shape, else it moves the image */
   const onHandle = (target, at) => { api.reach(at.kind); const h = handleAt(slicePanelAt(target), [at.x, at.y]); return !!h && h.part !== 'inside'; };
+  /** a new store with these edits, and what of them is saved. Undo starts here */
+  function restock(edits, kept, rev) {
+    store = new TraceStore(); store.rev = rev + 1; const now = new Map(), fresh = (e) => { if (!now.has(e)) now.set(e, { ...e, id: store.newId() }); return now.get(e); };
+    store.addBase(...edits.map(fresh)); saved = { ...mark(), edits: new Set(kept.map(fresh)) };
+  }
   const api = {
     get told() { return told; },
     get status() { return status; }, get rev() { return store.rev; }, get refreshes() { return refreshes; }, get canUndo() { return store.canUndo || !!(drawing && drawing.clicks) || asideNext('undo'); }, get canRedo() { return store.canRedo || asideNext('redo'); },
@@ -883,6 +888,30 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     get busy() { return work.size > 0; }, settled, loadJson, loadFile,
     // take mark() before an export starts and give it to saved() once the file is out: what was drawn in between stays unsaved
     unsaved, mark, saved(m) { saved = m; heard(); },
+    // ---- unsaved work in the browser (#492, packages/app/src/drafts.ts): all that this module holds, as it is
+    /** changes with everything that draft() gives */
+    get draftMark() { return `${doc} ${store.rev} ${hideRev} ${changes()} ${!!saved.stale}`; },
+    /** the shapes as they are and as they were last saved; null when nothing is unsaved. A shape that is not finished is not in it */
+    draft() {
+      const n = changes(); if (!grid || !(n || saved.stale)) return null;
+      return { asset: grid.asset, count: Math.max(1, n), state: { level: grid.level, shape: [...grid.shape], vs: [...grid.vs], edits: [...store.edits], saved: [...saved.edits], stale: !!saved.stale, bases: [...bases], hidden: [...hidden], drawnOn: [...drawnOn] } };
+    },
+    /** the image on screen, as draft() names it; null while there is none */
+    get asset() { try { return imageSource(core.state()).ids.join('+'); } catch (e) { return null; } },
+    /** the shapes of a draft take the place of those here. pin: outlines of a link that were not redrawn stay (after a reload); false: the person chose the draft */
+    async takeDraft(d, pin) {
+      const at = ++cleared; endWork(); if (drawing) endDrawing(); select(null);
+      const g = await makeGrid(d.level, imageSource(core.state())); if (at !== cleared) throw new Error('another image was opened meanwhile');
+      if (String(g.shape) !== String(d.shape)) throw new Error('the image has another size now');
+      const rev = store.rev, moved = String(g.vs) !== String(d.vs); grid = g; restock(d.edits, d.saved, rev); saved.stale = d.stale || moved;
+      bases.clear(); for (const [k, text] of d.bases) { bases.set(k, moved ? rescaleLabels(text, d.vs, g.vs, pixelAxes(g)) : text); nextBase = Math.max(nextBase, k + 1); }
+      hidden.clear(); for (const id of d.hidden) hidden.add(id); hideRev++; drawnOn.clear(); for (const [id, plane] of d.drawnOn) drawnOn.set(id, plane);
+      const ours = new Set([...store.edits, ...saved.edits].filter((e) => e.shape).map((e) => 'trace-' + e.shape.id)); pinned.clear();
+      if (pin) for (const a of (outlineLayer() || {}).annotations || []) if (/^trace-/.test(a.id || '') && !ours.has(a.id)) pinned.add(a.id);
+      doc = Math.random().toString(36).slice(2, 10); refreshLayers();
+    },
+    /** back to the shapes as they were last saved */
+    dropUnsaved() { cleared++; endWork(); if (drawing) endDrawing(); select(null); restock([...saved.edits], [...saved.edits], store.rev); refreshLayers(); note('trace: the unsaved work was discarded', 'Discarded. The shapes are as they were last saved.'); },
     /** for a reload (#483): the ids of the outlines in `layers` (of a view state) that belong to shapes of this page, and the outlines of the
      *  shapes as they were last saved; null when a layer that these need is gone */
     savedOutlines(layers) {

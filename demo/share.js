@@ -145,14 +145,14 @@ function pythonLines(code) {
 function linkContents(ng, approved = () => true) {
   const c = { images: [], models: [], code: [], pyAnnotations: [], outlines: 0, names: [], other: [] };
   for (const l of ng.layers ?? []) {
-    const run = runOf(l);
+    const run2 = runOf(l);
     if (l.type === "image") c.images.push(l.name);
-    else if (run && run.params.kind === "py") {
-      const code = typeof run.params.code === "string" ? run.params.code : "";
+    else if (run2 && run2.params.kind === "py") {
+      const code = typeof run2.params.code === "string" ? run2.params.code : "";
       c.code.push({ name: l.name, lines: pythonLines(code), bytes: new TextEncoder().encode(code).length, approved: approved(l) });
-    } else if (run && run.params.kind === "trace")
+    } else if (run2 && run2.params.kind === "trace")
       continue;
-    else if (run) c.models.push({ name: l.name, kind: String(run.params.kind) });
+    else if (run2) c.models.push({ name: l.name, kind: String(run2.params.kind) });
     else if (l.type === "annotation") {
       const n = Array.isArray(l.annotations) ? l.annotations.length : 0;
       if (l.name === "trace outlines") {
@@ -225,11 +225,11 @@ function describeLabelExport(doc, since, until = (/* @__PURE__ */ new Date()).to
     const v = a?.properties?.params?.image;
     if (typeof v === "string") images.set(shownName(v, 20), (images.get(shownName(v, 20)) ?? 0) + 1);
   }
-  const open = (doc.annotations ?? []).filter((a) => {
+  const open2 = (doc.annotations ?? []).filter((a) => {
     const p = a?.properties;
     return p?.tool === "trace" && p.fill === false;
   }).length;
-  if (open) out.push(`${plural(open, "shape")} ${open === 1 ? "is" : "are"} not filled: outlines only, no area`);
+  if (open2) out.push(`${plural(open2, "shape")} ${open2 === 1 ? "is" : "are"} not filled: outlines only, no area`);
   const own = typedNames(doc);
   if (own.length) out.push(namesLine(own));
   if (images.size) out.push(`the image each outline was drawn on: ${[...images].map(([k, n]) => `${k} (${n})`).join(", ")}`);
@@ -297,8 +297,59 @@ function describeKeptNames(omitted, current) {
   return { intro, lines };
 }
 
-// packages/app/src/again.ts
-var AGAIN_KEY = "hw-again";
+// packages/app/src/drafts.ts
+var DRAFT_FORM = 1;
+var TAB_KEY = "hw-draft";
+var CHANNEL = "allineate-drafts";
+var ASK = "who is open?";
+var STORE = "drafts";
+var open = () => new Promise((res, rej) => {
+  const r = indexedDB.open("allineate-drafts", 1);
+  r.onupgradeneeded = () => r.result.createObjectStore(STORE, { keyPath: "id" });
+  r.onsuccess = () => {
+    r.result.onversionchange = () => r.result.close();
+    res(r.result);
+  };
+  r.onblocked = () => rej(new Error("the store is in use"));
+  r.onerror = () => rej(r.error ?? new Error("IndexedDB"));
+});
+async function run(mode, f) {
+  const db = await open();
+  try {
+    return await new Promise((res, rej) => {
+      const t = db.transaction(STORE, mode);
+      const r = f(t.objectStore(STORE));
+      t.oncomplete = () => res(r.result);
+      t.onerror = t.onabort = () => rej(t.error ?? new Error("IndexedDB"));
+    });
+  } finally {
+    db.close();
+  }
+}
+var browserDrafts = {
+  all: () => run("readonly", (s) => s.getAll()),
+  put: (d) => run("readwrite", (s) => s.put(d)),
+  remove: (id) => run("readwrite", (s) => s.delete(id))
+};
+var openPages = {
+  hold(id) {
+    const c = new BroadcastChannel(CHANNEL);
+    c.onmessage = (e) => {
+      if (e.data === ASK) c.postMessage(id);
+    };
+  },
+  async ids() {
+    const c = new BroadcastChannel(CHANNEL);
+    const ids = /* @__PURE__ */ new Set();
+    c.onmessage = (e) => {
+      if (typeof e.data === "string" && e.data !== ASK) ids.add(e.data);
+    };
+    c.postMessage(ASK);
+    await new Promise((r) => setTimeout(r, 600));
+    c.close();
+    return ids;
+  }
+};
 var session = () => {
   try {
     return sessionStorage;
@@ -306,7 +357,102 @@ var session = () => {
     return null;
   }
 };
-function keepStart(start, at = location, store = session()) {
+var Drafts = class {
+  constructor(d) {
+    this.d = d;
+    this.store = d.store ?? browserDrafts;
+    this.alive = d.alive ?? openPages;
+    this.tab = d.tab === void 0 ? session() : d.tab;
+    this.wait = d.wait ?? 400;
+    try {
+      this.before = this.tab?.getItem(TAB_KEY) ?? null;
+    } catch {
+    }
+    this.alive.hold(this.id);
+  }
+  d;
+  id = crypto.randomUUID();
+  /** the entry that this tab wrote before it was loaded again */
+  before = null;
+  written = "";
+  has = false;
+  timer;
+  work = Promise.resolve();
+  wait;
+  told = false;
+  store;
+  alive;
+  tab;
+  /** this page has an entry now */
+  get kept() {
+    return this.has;
+  }
+  /** something happened: it is written a little later, and once for many changes in a row */
+  changed() {
+    if (this.timer === void 0 && this.d.mark() !== this.written) this.timer = setTimeout(() => void this.flush(), this.wait);
+  }
+  /** writes now what is not written yet (the page may go) */
+  flush() {
+    clearTimeout(this.timer);
+    this.timer = void 0;
+    return this.work = this.work.then(() => this.write());
+  }
+  async write() {
+    const mark = this.d.mark();
+    if (mark === this.written) return;
+    const now = this.d.take();
+    const from = Date.now();
+    try {
+      if (now) {
+        await this.store.put({ ...now, id: this.id, v: DRAFT_FORM, at: from });
+        this.has = true;
+        this.tab?.setItem(TAB_KEY, this.id);
+        this.d.kept?.();
+      } else if (this.has) {
+        await this.store.remove(this.id);
+        this.has = false;
+      }
+      this.written = mark;
+      this.wait = Math.max(this.d.wait ?? 400, 5 * (Date.now() - from));
+    } catch {
+      this.written = mark;
+      if (now && !this.told) {
+        this.told = true;
+        this.d.failed();
+      }
+    }
+  }
+  /** the entries for this image that no open page has, the latest first. None when the browser keeps nothing */
+  async find(asset) {
+    const all = await this.store.all().catch(() => []);
+    const mine = all.filter((d) => d.v === DRAFT_FORM && d.asset === asset && d.id !== this.id).sort((a, b) => b.at - a.at);
+    if (!mine.length) return [];
+    const open2 = await this.alive.ids();
+    return mine.filter((d) => !open2.has(d.id));
+  }
+  remove(id) {
+    return this.store.remove(id).catch(() => {
+    });
+  }
+};
+function draftTime(at, now = /* @__PURE__ */ new Date()) {
+  const d = new Date(at);
+  const time = d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  if (d.toDateString() === now.toDateString()) return time;
+  const year = d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" };
+  return `${d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...year })}, ${time}`;
+}
+
+// packages/app/src/again.ts
+var AGAIN_KEY = "hw-again";
+var session2 = () => {
+  try {
+    return sessionStorage;
+  } catch {
+    return null;
+  }
+};
+function keepStart(start, at = location, store = session2()) {
   try {
     store?.removeItem(AGAIN_KEY);
     if (start) store?.setItem(AGAIN_KEY, JSON.stringify({ href: at.href, ...start }));
@@ -452,12 +598,14 @@ function askChoice(o) {
   });
 }
 export {
+  Drafts,
   NAME_FIELDS,
   NOTES_FIELD,
   askChoice,
   describeKeptNames,
   describeLabelExport,
   describeLink,
+  draftTime,
   drawnAsSaved,
   hasPython,
   isCodeLayer,

@@ -18,7 +18,7 @@ import { specOf, shorten, withoutSources, imageLevels, withVoxel, fileNgState, f
 import { installProject } from './project-ui.js';
 import { readAnnotateSettings } from './project.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
-import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, keepStart, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
+import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, Drafts, draftTime, keepStart, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
 import { createStateGuard } from './state-guard.js';
 import { fitTo, installSetBar, mriFor, photoFor, readViewSet, slabBeside, isNear, isResultLayer, resultOver, resultsAgain } from './view-sets.js';
 
@@ -1007,12 +1007,13 @@ const traceOpts = () => ({ label: pickedLabel(), on: $('trace-on').checked, tool
 // what just happened, on the image and not in the far corner: a few seconds, a hint as long as the shape is being drawn
 let toldN = 0, tellTimer = 0, failure = null;                                   // failure: a save or load that did not work (project-ui.js): it comes back after each other message, until one works or the person closes it
 /** a message on the image, '': none. After a shape was made or changed it can be taken back there, and a new one be edited (`id`) */
-function tell(text, kind = '', id = '', ms = { hint: 0, error: 9000, added: 6000, undo: 6000 }[kind] ?? 4000) {   // ms 0: until the next one, or the failure
+function tell(text, kind = '', id = '', ms = { hint: 0, error: 9000, added: 6000, undo: 6000, back: 0 }[kind] ?? 4000) {   // ms 0: until the next one, or the failure
   const el = $('told'), act = (name, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = name; b.onclick = () => { tell(''); traceDo(f); }; return b; };
   const stays = !text && failure; if (stays) { text = failure.text; kind = 'error'; ms = 0; }
   el.replaceChildren(text);
   if (kind === 'added' && id) el.append(act('Edit it', async (t) => { const r = t.regions().find((x) => x.id === id); if (!r) return; $('trace-tool').value = 'edit'; $('trace-tool').dispatchEvent(new Event('change')); goToShape(r); }));
   if (kind === 'added' || kind === 'undo') el.append(act('Undo', (t) => t.undo()));
+  if (kind === 'back') el.append(act('Discard', (t) => t.dropUnsaved()));
   if (stays) { const ok = act('OK'); ok.onclick = () => { stays.close(); failure = null; tell(''); }; el.append(ok); }
   el.dataset.kind = kind; el.toggleAttribute('data-failed', !!stays); el.hidden = !text; clearTimeout(tellTimer);
   if (text && (ms || (failure && !stays))) tellTimer = setTimeout(() => tell(''), ms || 6000);
@@ -1216,8 +1217,31 @@ setInterval(listNow, 500);
 function draftBar(t) { const i = t.info(); $('draft').hidden = !(i.placing && i.byHand); $('draft').classList.toggle('up', i.low); $('draft-finish').disabled = !i.ready; }
 for (const [id, key] of [['draft-finish', 'Enter'], ['draft-back', 'Backspace'], ['draft-cancel', 'Escape']]) $(id).onclick = () => { const t = traceApi(); if (t) { t.draftPress(key); draftBar(t); } };
 let traceHook = null;
+// ---- unsaved work stays in this browser (#492): a page that goes without a question, as on a tablet, loses nothing. After a reload it is back at
+// once. Any other time the person is asked, in Annotate, as the image may be open for something else, or by somebody else
+const drafts = new Drafts({
+  mark: () => { const t = traceApi(); return t ? t.draftMark : ''; }, take: () => { const t = traceApi(), d = t && current && t.draft(); return d ? { ...d, name: nameOf(current.at) } : null; }, kept: keepView,
+  failed: () => tell('This browser has no room to keep your unsaved work. Save the project before you leave the page.', 'error', '', 15000),
+});
+window.addEventListener('pagehide', () => void drafts.flush()); document.addEventListener('visibilitychange', () => { if (document.hidden) void drafts.flush(); });
+let offer = null;                                                                // the view that may get a draft: { t, first: the page started with it, asks: it is looked for, or done }
+async function offerDraft(o) {
+  const h = hook(), asset = h && h.ready && current && !(window.__project && window.__project.busy) && h.core.layerSourceUrls().length ? o.t.asset : null, mode = window.__modes && window.__modes.mode;
+  if (o.asks || !asset || !mode || firstView === null || document.querySelector('dialog[open]')) return;
+  const here = () => o.t.info().edits > 0 || (h.core.state().layers || []).some((l) => l.type === 'annotation' && (l.annotations || []).some((a) => /^trace-/.test(a.id || '')));
+  o.asks = true; const all = o.found || (o.found = await drafts.find(asset)), d = all[0]; if (!d || traceApi() !== o.t) return;
+  const own = o.first && d.id === drafts.before && !o.t.unsaved() && (from.again || !here()), when = draftTime(d.at);
+  if (!own && mode !== 'annotate') { o.asks = false; return; }                     // asked once the person annotates
+  if (!own) {
+    const r = await askChoice({ doc: document, id: 'draft-dialog', title: 'Unsaved work on this image', intro: `This browser kept work that was not saved to a file, from ${when}:`, lines: [`${d.count} changed shape${d.count === 1 ? '' : 's'} on ${d.name}`, ...(here() ? ['If you bring it back, it takes the place of the shapes that are here now.'] : [])],
+      buttons: [{ id: 'take', label: 'Bring it back', primary: true }, { id: 'later', label: 'Not now' }, { id: 'delete', label: 'Delete it' }], focus: here() ? 'later' : 'take', note: '"Not now" keeps it, and the page asks again next time.' });
+    if (r.button === 'delete') { await drafts.remove(d.id); tell('The unsaved work was deleted.'); return; } if (r.button !== 'take' || traceApi() !== o.t) return;
+  }
+  try { await o.t.takeDraft(d.state, own); await drafts.flush(); if (drafts.kept) await drafts.remove(d.id); tell(`Your unsaved work from ${when} is back.`, own ? 'back' : ''); } catch (e) { banner.log('draft: ' + (e.message || e), 'error'); tell(`The unsaved work from ${when} could not be brought back: ${e.message || e}. It is still kept in this browser.`, 'error'); }
+}
 setInterval(() => {                                                              // a new Neuroglancer frame (another sample, a link): push the controls into it
-  const t = traceApi(); if (t && t !== traceHook) { traceHook = t; syncTrace(); toldN = t.told.n; tell(''); t.fingers = () => !!window.__modes && ['annotate', 'review'].includes(window.__modes.mode); t.listen(() => { hear(t); listNow(); draftBar(t); }); }
+  const t = traceApi(); if (t && t !== traceHook) { traceHook = t; syncTrace(); toldN = t.told.n; tell(''); t.fingers = () => !!window.__modes && ['annotate', 'review'].includes(window.__modes.mode); t.listen(() => { hear(t); listNow(); draftBar(t); drafts.changed(); }); drafts.changed(); offer = { t, first: offer === null, asks: false }; }
+  if (t && offer && offer.t === t) offerDraft(offer);
   if (t) { $('trace-status').textContent = t.status; $('trace-undo').disabled = !t.canUndo; $('trace-redo').disabled = !t.canRedo;
     const s = t.selection && t.selection(), sh = s && t.shapes().find((x) => x.id === s.id), at = sh && t.regions().find((r) => r.id === s.id);
     for (const id of ['trace-del-shape', 'trace-simplify-shape', 'trace-toggle-closed']) $(id).disabled = !sh;
