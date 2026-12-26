@@ -40,7 +40,7 @@ import {
   type DirHandle,
   type Folder,
 } from './folder.js';
-import { forgetFolder, keepFolder, keptAs, keptFolders, type KeptFolder } from './folder-store.js';
+import { forgetFolder, forgetSame, keepFolder, keptAs, keptFolders, type KeptFolder } from './folder-store.js';
 import {
   describe,
   filesOfSpec,
@@ -549,12 +549,18 @@ export function installOpenData(o: OpenDataOptions) {
             className: 'od-link',
             'aria-label': `Forget the folder ${k.name}`,
             onclick: () => {
-              if (k.key === keptKey) {
+              const drop = () => {
+                if (k.key !== keptKey) return;
                 keptKey = null;
                 keepTick.checked = false;
                 unkept = new Set(said.keys());
-              }
-              void forgetFolder(k.key).then(() => showKept(into, then, only));
+              };
+              drop();
+              void inTurn('forget', async () => {
+                drop(); // a keep before this one may have found this folder meanwhile
+                await forgetFolder(k.key);
+                await showKept(into, then, only);
+              });
             },
           },
           'forget',
@@ -569,9 +575,16 @@ export function installOpenData(o: OpenDataOptions) {
     return !handle_ && !dir && sameFiles(collection.folder, folder, items);
   }
   const readFolder: Chosen = async (folder, handle_, given) => {
-    const before = given ?? (handle_ ? await keptAs(handle_) : undefined);
     const again = await isSame(folder, handle_);
     if (!again && !(await mayReplace())) return;
+    // whether it is remembered. What the person does meanwhile (untick, "forget") comes first: then it looks again, so their last wish wins
+    let before: KeptFolder | undefined;
+    let after: Promise<void>;
+    do {
+      after = keeping;
+      await after;
+      before = given ? (await keptFolders()).find((k) => k.key === given.key) : handle_ ? await keptAs(handle_) : undefined;
+    } while (after !== keeping);
     const held = again ? { said, unkept, listKey } : null; // what was said stays, by path
     const mine = begin();
     const c = new FolderCollection(folder, tools);
@@ -632,29 +645,36 @@ export function installOpenData(o: OpenDataOptions) {
       'Other pages on sensein.group, including test versions of this site, could then read this folder. Do not tick it for confidential data.',
     ),
   );
-  /** keeps the folder with what was said about its images, when the person asked for it */
-  async function keep(changed = false) {
-    try {
-      if (keepTick.checked && dir) {
-        const list = listKey;
-        const d = dir;
-        const key = keptKey ?? (await keptAs(d))?.key ?? Date.now();
-        if (list !== listKey) return; // another list meanwhile
+  // Keeping and forgetting take several steps in the browser's store. They run one after another, so the last wish of the person wins:
+  // a folder that is still being stored when they untick the box is forgotten after that
+  let keeping: Promise<void> = Promise.resolve();
+  const inTurn = (what: 'remember' | 'forget', f: () => Promise<void>): Promise<void> =>
+    (keeping = keeping.then(f).catch((e: unknown) => {
+      keepTick.checked = false;
+      tell(`This browser cannot ${what} the folder (${(e as Error).message}).`, true);
+    }));
+  /** keeps the folder with what was said about its images, when the person asked for it; `changed`: they just ticked or unticked the box */
+  function keep(changed = false): Promise<void> {
+    const [d, list, was] = [dir, listKey, keptKey]; // the folder this is about: another one may be open when it is its turn
+    if (!d || (!changed && !keepTick.checked)) return keeping;
+    const forget = changed && !keepTick.checked;
+    return inTurn(forget ? 'forget' : 'remember', async () => {
+      if (forget) {
+        await forgetSame(d, list === listKey ? keptKey : was);
+        if (list === listKey) {
+          keptKey = null;
+          unkept = new Set(said.keys());
+        }
+      } else {
+        const key = (list === listKey ? keptKey : null) ?? (await keptAs(d))?.key ?? Date.now();
+        if (list !== listKey || !keepTick.checked) return; // another list, or unticked meanwhile
         keptKey = key;
         const now = [...said];
         await keepFolder({ key, name: d.name, handle: d, facts: now });
         if (list === listKey) for (const [k, f] of now) if (said.get(k) === f) unkept.delete(k);
-      } else if (changed && keptKey !== null) {
-        const k = keptKey;
-        keptKey = null;
-        unkept = new Set(said.keys());
-        await forgetFolder(k);
       }
       if (changed) await showKept(kept, readFolder);
-    } catch (e) {
-      keepTick.checked = false;
-      tell(`This browser cannot remember the folder (${(e as Error).message}).`, true);
-    }
+    });
   }
 
   const search = h('input', {

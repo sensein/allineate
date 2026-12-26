@@ -555,9 +555,14 @@ function askChoice(o) {
     const onClose = () => {
       if (!d.open) finish(null);
     };
+    const onCancel = (e) => {
+      e.preventDefault();
+      finish(null);
+    };
     const finish = (button) => {
       if (done) return;
       done = true;
+      d.removeEventListener("cancel", onCancel);
       d.removeEventListener("close", onClose);
       pending.delete(d);
       const checks = {};
@@ -578,6 +583,7 @@ function askChoice(o) {
     if (first) first.autofocus = true;
     d.replaceChildren(body, act);
     d.addEventListener("close", onClose);
+    d.addEventListener("cancel", onCancel);
     d.showModal();
     first?.focus();
   });

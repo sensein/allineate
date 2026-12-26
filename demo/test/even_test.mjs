@@ -4,6 +4,7 @@
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
+import { toWorkbench } from './controls.mjs';
 const PORT = +(process.env.PORT || 8437), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -32,7 +33,7 @@ const view = (page) => page.evaluate(() => { const s = window.__shell.hook().vie
 const page = await open(link({ ...SLAB, mode: 'slab' }));
 let t = await note(page, 'models and Python');
 check('a link that does not say: stored, with the note that models and Python read the stored values', !(await page.isChecked('#even')) && (await urls(page)).every((u) => !u.endsWith('~j')) && /stored values/.test(t) && /soft light or dark patches/.test(t) && (await page.textContent('#evenstate')) === 'stored', t);
-for (const m of ['annotate', 'review', 'workbench', 'explore']) { await page.click(`#hw-modeswitch button[data-mode="${m}"]`); check(`the switch and its state are in the top bar, in Annotate under Brightness: ${m}`, m === 'annotate' ? (await page.click('#hw-bright'), await page.isVisible('#hw-bright-pop #even') && await page.isVisible('#hw-bright-pop #evenstate')) : await page.isVisible('#hw-top #even') && await page.isVisible('#hw-top #evenstate')); }
+for (const m of ['annotate', 'review', 'workbench', 'explore']) { await (m === 'workbench' ? toWorkbench(page) : page.click(`#hw-modeswitch button[data-mode="${m}"]`)); check(`the switch and its state are in the top bar, in Annotate under Brightness: ${m}`, m === 'annotate' ? (await page.click('#hw-bright'), await page.isVisible('#hw-bright-pop #even') && await page.isVisible('#hw-bright-pop #evenstate')) : await page.isVisible('#hw-top #even') && await page.isVisible('#hw-top #evenstate')); }
 check('where a run starts, the page says what it reads', /stored values/.test(await page.textContent('#modelreads')) && /stored values/.test(await page.textContent('#pyreads')));
 await page.click('#evenstate'); check('the note opens from the switch', await page.isVisible('#evennote')); await page.keyboard.press('Escape'); check('... and Escape closes it', !(await page.isVisible('#evennote')));
 await page.evaluate(() => { const v = document.getElementById('ng').contentWindow.viewer, p = v.position.value; v.position.value = Float32Array.from([p[0] + 900, p[1] - 700, p[2]]); v.crossSectionScale.value = 9; });
