@@ -291,7 +291,7 @@ check('Workbench has the old panel, with the data pickers and the models', await
 
 // 6. the listing is kept for the session: a reload asks the API nothing
 const hits0 = api.hits;
-await page.evaluate(() => localStorage.setItem('hw-explore-arrange', '{"group":[],"order":"date"}'));
+await page.evaluate(() => { window.__modes.setMode('explore'); localStorage.setItem('hw-explore-arrange', '{"group":[],"order":"date"}'); });   // a reload stays in its mode (#483)
 await page.reload();
 await until((n) => document.querySelectorAll('#hw-ex-list li').length === n, samples.size, 60000);
 it0 = await intro();
