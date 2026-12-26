@@ -1066,9 +1066,13 @@ async function askAway() {
     buttons: [{ id: 'cancel', label: 'Do not save', primary: true }, { id: 'save', label: 'Save without them' }] });
   return r.button === 'save';
 }
-/** says once for each view what the reload could not bring back; it stays until the person closes it */
+/** says once for each view what the reload could not bring back; it stays until the person closes it, or the comments are here */
 let saidAway = null;
-const sayAway = (t) => { const text = t !== saidAway && t.away(); if (text) { saidAway = t; failure = { text: `${text}. Open the file again to have them.`, close: () => {} }; tell(''); } };
+function sayAway(t) {
+  const text = t.away(), said = failure && failure.away;
+  if (!text) { if (said) { failure = null; if ($('told').dataset.kind === 'error') tell(''); } return; }
+  if (t !== saidAway) { saidAway = t; failure = { text: `${text}. Open the file again to have them.`, close: () => {}, away: true }; tell(''); }
+}
 /** before a project file is made of these label documents; false: do not save */
 async function sayNames(texts) {
   if (!(await askAway())) return false;
