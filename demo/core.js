@@ -399,6 +399,15 @@ var Lru = class {
 var HW_PREFIX = "allineate ";
 var LEGACY_HW_PREFIX = "hwseg ";
 var isHwLayer = (name2) => name2.startsWith(HW_PREFIX) || name2.startsWith(LEGACY_HW_PREFIX);
+var PART_OF_VIEW = " (part of the view)";
+function markPart(layers, part) {
+  return layers.map((l) => {
+    const is = part(l);
+    const has = l.name.endsWith(PART_OF_VIEW);
+    if (is === null || is === has) return l;
+    return { ...l, name: is ? l.name + PART_OF_VIEW : l.name.slice(0, -PART_OF_VIEW.length) };
+  });
+}
 var isImageLayer = (l) => l.type === "image";
 var isSegmentationLayer = (l) => l.type === "segmentation";
 function segLayer(name2, source, alpha, extra = {}) {
@@ -4264,6 +4273,7 @@ export {
   NG_SHADER,
   ONNX_BACKENDS,
   PAGE_TOKEN,
+  PART_OF_VIEW,
   PROGRAM_BACKENDS,
   PROTOCOL_VERSION,
   REFERRER_POLICY,
@@ -4385,6 +4395,7 @@ export {
   layersWithPageToken,
   levelFactor,
   lookFrom,
+  markPart,
   mayConnect,
   memoryLimits,
   metaPolicy,
