@@ -62,9 +62,9 @@ const onPage = (p: Pixels): string =>
 export class SlabPictures {
   private busy = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  /** the worker has answered: it starts in this browser */
-  private works = false;
   private stops = 0;
+  /** its worker had too little memory: it ends with the last picture in work, and the next one gets a new worker */
+  private spent = false;
   /** no worker starts here */
   private off = false;
   /**
@@ -89,17 +89,21 @@ export class SlabPictures {
     const { stops } = this;
     try {
       const got = await this.reader.call({ op: 'slab', strips });
-      this.works = true;
       return got && typeof got !== 'string' ? onPage(got) : got;
     } catch (e) {
       if (this.stops === stops && this.reader.running) {
-        this.works = true; // its answer
-        throw e;
+        const { outOfMemory } = await import('@legacy/zarr.js');
+        this.spent ||= outOfMemory(e);
+        throw e; // its answer
       }
-      if (this.works) throw new Error('the worker of the small pictures ended, as one does that is out of memory', { cause: e });
+      if (this.reader.answered) throw new Error('the worker of the small pictures ended, as one does that is out of memory', { cause: e });
       this.off = true;
     } finally {
-      if (!--this.busy) this.timer = setTimeout(() => this.reader.stop(), this.idleMs);
+      if (!--this.busy) {
+        if (this.spent) this.reader.stop();
+        else this.timer = setTimeout(() => this.reader.stop(), this.idleMs);
+        this.spent = false;
+      }
     }
     return this.here(strips);
   }

@@ -18,17 +18,16 @@ describe('the small pictures of a list', () => {
     loading = true;
     expect(t.waits()).toBe(true);
   });
-  it('wait after one that failed for lack of memory, longer each time, and are never given up', () => {
+  it('one that failed for lack of memory is made again twice, and the others do not wait for it', () => {
     const t = new PictureTurn();
-    expect([t.tryLater(new Error('HTTP 503')), t.waits(), t.lacked]).toEqual([false, false, false]);
-    for (const s of [10, 30, 90, 270, 300, 300]) {
-      expect(t.tryLater(new Error('zarr: could not read chunk 6/0/0/0 (Array buffer allocation failed)'))).toBe(true);
-      expect(t.tryLater(new RangeError('Out of memory'))).toBe(true); // at the same time: counts once
-      vi.advanceTimersByTime(s * 1000 - 1);
-      expect(t.waits()).toBe(true);
-      vi.advanceTimersByTime(1);
-      expect(t.waits()).toBe(false);
-    }
-    expect(t.lacked).toBe(true);
+    const [a, b] = [{}, {}];
+    expect([t.tryLater(new Error('HTTP 503'), a), t.lacked]).toEqual([null, false]);
+    const none = new Error('zarr: could not read chunk 6/0/0/0 (Array buffer allocation failed)');
+    expect(t.tryLater(none, a)).toBe(10_000);
+    expect([t.waits(), t.lacked]).toEqual([false, true]);
+    expect(t.tryLater(new RangeError('Out of memory'), b)).toBe(10_000); // each has its own tries
+    expect(t.tryLater(none, a)).toBe(30_000);
+    expect(t.tryLater(none, a)).toBeNull();
+    expect(t.tryLater(none, b)).toBe(30_000);
   });
 });

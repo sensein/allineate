@@ -226,12 +226,14 @@ let assets: AssetRow[] | null = null;
 const thumbs = new Map<string, Promise<Thumb | null>>();
 // Thumbnails: at most THUMB_CONCURRENCY at a time, those in sight first, each started when the page is idle and only while the
 // list is on screen (listShown); a hidden list pauses the queue (jobs already running finish), showing it again resumes it.
-// They also wait for the image on screen, and for memory (picture-turn.ts).
+// They also wait for the image on screen. One that failed for lack of memory comes again later, after those not yet tried
+// (picture-turn.ts).
 const THUMB_CONCURRENCY = 2;
 const turn = new PictureTurn();
 let look: ReturnType<typeof setTimeout> | undefined;
 let running = 0;
-const queue: { key: string; run: () => Promise<void> }[] = [];
+/** `from`: when a job that failed for lack of memory may run again */
+const queue: { key: string; run: () => Promise<void>; from?: number }[] = [];
 const cardOf = new Map<string, HTMLElement>(); // the card that shows a thumbnail now
 let listShown = false;
 function setListShown(on: boolean): void {
@@ -252,8 +254,15 @@ function inSight(key: string): boolean {
     r.left < Math.min(window.innerWidth, l.right)
   );
 }
+/** the place in the queue of the job that runs next, -1 when none may run now */
+function nextJob(): number {
+  const sight = queue.findIndex((q) => !q.from && inSight(q.key));
+  if (sight >= 0) return sight;
+  const fresh = queue.findIndex((q) => !q.from);
+  return fresh >= 0 ? fresh : queue.findIndex((q) => q.from! <= Date.now());
+}
 function pump(): void {
-  if (listShown && queue.length && turn.waits()) {
+  if (listShown && queue.length && (turn.waits() || nextJob() < 0)) {
     clearTimeout(look);
     look = setTimeout(pump, 300);
     return;
@@ -263,16 +272,8 @@ function pump(): void {
     running++;
     void idle()
       .then(() => {
-        if (!listShown || !queue.length || turn.waits()) return undefined;
-        return queue
-          .splice(
-            Math.max(
-              0,
-              queue.findIndex((q) => inSight(q.key)),
-            ),
-            1,
-          )[0]!
-          .run();
+        const at = listShown && !turn.waits() ? nextJob() : -1;
+        return at < 0 ? undefined : queue.splice(at, 1)[0]!.run();
       })
       .finally(() => {
         running--;
@@ -286,8 +287,10 @@ const limited = <T>(key: string, f: () => Promise<T>): Promise<T> =>
       key,
       run: () =>
         f().then(resolve, (e: unknown) => {
-          if (turn.tryLater(e)) queue.push(job);
-          else reject(e);
+          const ms = turn.tryLater(e, job);
+          if (ms === null) return reject(e);
+          job.from = Date.now() + ms;
+          queue.push(job);
         }),
     };
     queue.push(job);

@@ -1410,9 +1410,9 @@ var SlabPictures = class {
   here;
   busy = 0;
   timer;
-  /** the worker has answered: it starts in this browser */
-  works = false;
   stops = 0;
+  /** its worker had too little memory: it ends with the last picture in work, and the next one gets a new worker */
+  spent = false;
   /** no worker starts here */
   off = false;
   /** the picture of a slab as a data URL, or null when it has none. A worker that ends while it works counts as out of memory. */
@@ -1423,17 +1423,21 @@ var SlabPictures = class {
     const { stops } = this;
     try {
       const got2 = await this.reader.call({ op: "slab", strips });
-      this.works = true;
       return got2 && typeof got2 !== "string" ? onPage(got2) : got2;
     } catch (e) {
       if (this.stops === stops && this.reader.running) {
-        this.works = true;
+        const { outOfMemory: outOfMemory2 } = await import("./zarr.js");
+        this.spent ||= outOfMemory2(e);
         throw e;
       }
-      if (this.works) throw new Error("the worker of the small pictures ended, as one does that is out of memory", { cause: e });
+      if (this.reader.answered) throw new Error("the worker of the small pictures ended, as one does that is out of memory", { cause: e });
       this.off = true;
     } finally {
-      if (!--this.busy) this.timer = setTimeout(() => this.reader.stop(), this.idleMs);
+      if (!--this.busy) {
+        if (this.spent) this.reader.stop();
+        else this.timer = setTimeout(() => this.reader.stop(), this.idleMs);
+        this.spent = false;
+      }
     }
     return this.here(strips);
   }
@@ -1848,6 +1852,8 @@ var Reader = class {
   waiting = /* @__PURE__ */ new Map();
   watch = null;
   heard = 0;
+  /** a worker has answered: they start in this browser */
+  answered = false;
   /** called when the worker was ended: what was open in it is gone */
   onStop = null;
   /** asks the worker for a sign of life while anything waits for it */
@@ -1881,6 +1887,7 @@ var Reader = class {
     const w = this.start();
     w.onmessage = ({ data }) => {
       this.heard = Date.now();
+      this.answered = true;
       if ("pong" in data) return;
       const p = this.waiting.get(data.n);
       this.waiting.delete(data.n);
@@ -1893,6 +1900,7 @@ var Reader = class {
     w.onerror = (e) => {
       this.stop(`the image reader stopped: ${e.message || "it could not start"}`);
     };
+    w.postMessage({ op: "ping" });
     return w;
   }
   get running() {
@@ -2396,20 +2404,18 @@ var isOpen = (e, files) => !!e && "assets" in e.open && e.open.assets.length ===
 // packages/app/src/picture-turn.ts
 import { outOfMemory } from "./zarr.js";
 var IMAGE_MS = 6e4;
-var MEMORY_MS = [1e4, 3e5];
+var MEMORY_MS = [1e4, 3e4];
 var PictureTurn = class {
   constructor(loading = () => false) {
     this.loading = loading;
   }
   loading;
   since = 0;
-  notBefore = 0;
-  memoryMs = MEMORY_MS[0];
+  tries = /* @__PURE__ */ new WeakMap();
   /** the device was out of memory: they are made one at a time from then on */
   lacked = false;
   /** none may start now; look again a little later */
   waits() {
-    if (Date.now() < this.notBefore) return true;
     if (!this.loading()) {
       this.since = 0;
       return false;
@@ -2417,14 +2423,13 @@ var PictureTurn = class {
     this.since ||= Date.now();
     return Date.now() - this.since < IMAGE_MS;
   }
-  /** whether a picture failed for lack of memory. Then all of them wait, and this one is to be made again */
-  tryLater(e) {
-    if (!outOfMemory(e)) return false;
+  /** picture `of` failed: in how many ms it is to be made again, or null when it is not (no lack of memory, or tried often enough) */
+  tryLater(e, of) {
+    if (!outOfMemory(e)) return null;
     this.lacked = true;
-    if (Date.now() < this.notBefore) return true;
-    this.notBefore = Date.now() + this.memoryMs;
-    this.memoryMs = Math.min(3 * this.memoryMs, MEMORY_MS[1]);
-    return true;
+    const n = this.tries.get(of) ?? 0;
+    this.tries.set(of, n + 1);
+    return MEMORY_MS[n] ?? null;
   }
 };
 
@@ -2648,8 +2653,14 @@ function inSight(key) {
   if (!r || !l || !r.width) return false;
   return r.bottom > Math.max(0, l.top) && r.top < Math.min(window.innerHeight, l.bottom) && r.right > Math.max(0, l.left) && r.left < Math.min(window.innerWidth, l.right);
 }
+function nextJob() {
+  const sight = queue.findIndex((q) => !q.from && inSight(q.key));
+  if (sight >= 0) return sight;
+  const fresh = queue.findIndex((q) => !q.from);
+  return fresh >= 0 ? fresh : queue.findIndex((q) => q.from <= Date.now());
+}
 function pump() {
-  if (listShown && queue.length && turn.waits()) {
+  if (listShown && queue.length && (turn.waits() || nextJob() < 0)) {
     clearTimeout(look);
     look = setTimeout(pump, 300);
     return;
@@ -2657,14 +2668,8 @@ function pump() {
   for (let free = Math.min((turn.lacked ? 1 : THUMB_CONCURRENCY) - running, queue.length); listShown && free > 0; free--) {
     running++;
     void idle().then(() => {
-      if (!listShown || !queue.length || turn.waits()) return void 0;
-      return queue.splice(
-        Math.max(
-          0,
-          queue.findIndex((q) => inSight(q.key))
-        ),
-        1
-      )[0].run();
+      const at = listShown && !turn.waits() ? nextJob() : -1;
+      return at < 0 ? void 0 : queue.splice(at, 1)[0].run();
     }).finally(() => {
       running--;
       pump();
@@ -2675,8 +2680,10 @@ var limited = (key, f) => new Promise((resolve, reject) => {
   const job = {
     key,
     run: () => f().then(resolve, (e) => {
-      if (turn.tryLater(e)) queue.push(job);
-      else reject(e);
+      const ms = turn.tryLater(e, job);
+      if (ms === null) return reject(e);
+      job.from = Date.now() + ms;
+      queue.push(job);
     })
   };
   queue.push(job);

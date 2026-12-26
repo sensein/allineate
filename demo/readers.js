@@ -608,9 +608,9 @@ var SlabPictures = class {
   here;
   busy = 0;
   timer;
-  /** the worker has answered: it starts in this browser */
-  works = false;
   stops = 0;
+  /** its worker had too little memory: it ends with the last picture in work, and the next one gets a new worker */
+  spent = false;
   /** no worker starts here */
   off = false;
   /** the picture of a slab as a data URL, or null when it has none. A worker that ends while it works counts as out of memory. */
@@ -621,17 +621,21 @@ var SlabPictures = class {
     const { stops } = this;
     try {
       const got = await this.reader.call({ op: "slab", strips });
-      this.works = true;
       return got && typeof got !== "string" ? onPage(got) : got;
     } catch (e) {
       if (this.stops === stops && this.reader.running) {
-        this.works = true;
+        const { outOfMemory } = await import("./zarr.js");
+        this.spent ||= outOfMemory(e);
         throw e;
       }
-      if (this.works) throw new Error("the worker of the small pictures ended, as one does that is out of memory", { cause: e });
+      if (this.reader.answered) throw new Error("the worker of the small pictures ended, as one does that is out of memory", { cause: e });
       this.off = true;
     } finally {
-      if (!--this.busy) this.timer = setTimeout(() => this.reader.stop(), this.idleMs);
+      if (!--this.busy) {
+        if (this.spent) this.reader.stop();
+        else this.timer = setTimeout(() => this.reader.stop(), this.idleMs);
+        this.spent = false;
+      }
     }
     return this.here(strips);
   }
@@ -1903,6 +1907,8 @@ var Reader = class {
   waiting = /* @__PURE__ */ new Map();
   watch = null;
   heard = 0;
+  /** a worker has answered: they start in this browser */
+  answered = false;
   /** called when the worker was ended: what was open in it is gone */
   onStop = null;
   /** asks the worker for a sign of life while anything waits for it */
@@ -1936,6 +1942,7 @@ var Reader = class {
     const w = this.start();
     w.onmessage = ({ data }) => {
       this.heard = Date.now();
+      this.answered = true;
       if ("pong" in data) return;
       const p = this.waiting.get(data.n);
       this.waiting.delete(data.n);
@@ -1948,6 +1955,7 @@ var Reader = class {
     w.onerror = (e) => {
       this.stop(`the image reader stopped: ${e.message || "it could not start"}`);
     };
+    w.postMessage({ op: "ping" });
     return w;
   }
   get running() {

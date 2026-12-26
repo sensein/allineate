@@ -59,7 +59,8 @@ import { h } from './modes/dom.js';
 import { leftText as leftOfLink, ONLY_IMAGES, readLink, type PastedLink } from './pasted-link.js';
 import { seenIn } from './layer-list.js';
 import { positive, twoWays } from './numbers.js';
-import { PictureTurn } from './picture-turn.js';
+import { outOfMemory } from '@legacy/zarr.js';
+import { NO_MEMORY, PictureTurn } from './picture-turn.js';
 import { brightnessOf, dressed, leftText, placesAgain, placesOf, readScene, SCENE, sceneOf, spacesText, type Scene } from './scene.js';
 export { describe, planePath, planeText, readSpec, specOf, type ImageSpec } from './image-spec.js';
 export { filesIn };
@@ -807,18 +808,28 @@ export function installOpenData(o: OpenDataOptions) {
       const b = await collection?.thumbnail(i, THUMB.px);
       if (b) {
         const m = await createImageBitmap(b);
+        g.clearRect(0, 0, THUMB.px, THUMB.px); // what an earlier try left
+        delete c.dataset.none;
+        c.title = '';
         g.drawImage(m, (THUMB.px - m.width) / 2, (THUMB.px - m.height) / 2);
         m.close();
         return;
       }
     } catch (e) {
-      if (turn.tryLater(e)) {
-        thumbs.stop(); // its memory is free again
-        waiting.set(c, i);
-        return watch.observe(c);
-      }
       why = (e as Error).message;
+      if (outOfMemory(e)) {
+        thumbs.stop(); // its memory is free again
+        why = NO_MEMORY;
+        const ms = turn.tryLater(e, c);
+        if (ms !== null)
+          setTimeout(() => {
+            if (!made.get(i.id)?.contains(c)) return; // another list meanwhile
+            waiting.set(c, i);
+            watch.observe(c);
+          }, ms);
+      }
     }
+    if (c.dataset.none) return; // it says so already
     c.dataset.none = c.title = `No preview: ${why}`;
     g.fillStyle = '#bbb';
     g.font = '13px sans-serif';
