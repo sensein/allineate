@@ -1967,6 +1967,8 @@ var Reader = class {
   waiting = /* @__PURE__ */ new Map();
   watch = null;
   heard = 0;
+  /** a worker has answered: they start in this browser */
+  answered = false;
   /** called when the worker was ended: what was open in it is gone */
   onStop = null;
   /** asks the worker for a sign of life while anything waits for it */
@@ -2000,6 +2002,7 @@ var Reader = class {
     const w = this.start();
     w.onmessage = ({ data }) => {
       this.heard = Date.now();
+      this.answered = true;
       if ("pong" in data) return;
       const p = this.waiting.get(data.n);
       this.waiting.delete(data.n);
@@ -2012,7 +2015,11 @@ var Reader = class {
     w.onerror = (e) => {
       this.stop(`the image reader stopped: ${e.message || "it could not start"}`);
     };
+    w.postMessage({ op: "ping" });
     return w;
+  }
+  get running() {
+    return !!this.worker;
   }
   /** ends the worker; what waits is refused (`passing`: not because of its file), and the next call starts a new one (images opened before are gone) */
   stop(why = "the image reader was closed", passing = true) {
@@ -2412,8 +2419,8 @@ var DandiCollection = class {
         if (!r.next) break;
       }
   }
-  thumbnail(i, px, signal) {
-    return this.makeThumbnail(i, px, signal);
+  thumbnail(i, px) {
+    return this.makeThumbnail(i, px);
   }
   async resolve(items, signal) {
     const got = await inParts(items, 6, (i) => assetOf(i.id, this.get, signal));
@@ -2944,9 +2951,9 @@ var FolderCollection = class {
       ...f.size !== void 0 ? { size: f.size } : {}
     };
   }
-  async thumbnail(i, px, signal) {
+  async thumbnail(i, px) {
     const f = this.files.get(i.id);
-    return f ? this.tools.thumbnail(await f.file(), i.props.format, px, signal) : null;
+    return f ? this.tools.thumbnail(await f.file(), i.props.format, px) : null;
   }
   async resolve(items, signal) {
     let done = 0;
@@ -3990,6 +3997,42 @@ function installLayerList(o) {
   };
 }
 
+// packages/app/src/open-data.ts
+import { outOfMemory as outOfMemory2 } from "./zarr.js";
+
+// packages/app/src/picture-turn.ts
+import { outOfMemory } from "./zarr.js";
+var IMAGE_MS = 6e4;
+var MEMORY_MS = [1e4, 3e4];
+var NO_MEMORY = "the device has too little free memory";
+var PictureTurn = class {
+  constructor(loading = () => false) {
+    this.loading = loading;
+  }
+  loading;
+  since = 0;
+  tries = /* @__PURE__ */ new WeakMap();
+  /** the device was out of memory: they are made one at a time from then on */
+  lacked = false;
+  /** none may start now; look again a little later */
+  waits() {
+    if (!this.loading()) {
+      this.since = 0;
+      return false;
+    }
+    this.since ||= Date.now();
+    return Date.now() - this.since < IMAGE_MS;
+  }
+  /** picture `of` failed: in how many ms it is to be made again, or null when it is not (no lack of memory, or tried often enough) */
+  tryLater(e, of) {
+    if (!outOfMemory(e)) return null;
+    this.lacked = true;
+    const n = this.tries.get(of) ?? 0;
+    this.tries.set(of, n + 1);
+    return MEMORY_MS[n] ?? null;
+  }
+};
+
 // packages/app/src/compare/bar.ts
 var LINKED = 'Views are linked: they move and zoom together. "Let go" on a view moves it alone.';
 var length = (v, sized) => !sized ? `${+v.toPrecision(2)} pixels` : v >= 1e3 ? `${+(v / 1e3).toPrecision(3)} mm` : `${+v.toPrecision(2)} µm`;
@@ -4446,70 +4489,20 @@ function installOpenData(o) {
     };
   }
   const known = (o.known ?? (async () => (await fetch(new URL("open-data.json", import.meta.url))).json()))().then(readKnown).catch(() => NOTHING_KNOWN);
-  function small(of, nx, ny, px) {
-    const f = Math.min(1, px / Math.max(nx, ny));
-    const s = new OffscreenCanvas(Math.max(1, Math.round(nx * f)), Math.max(1, Math.round(ny * f)));
-    const t = s.getContext("2d");
-    t.imageSmoothingQuality = "high";
-    t.drawImage(of, 0, 0, s.width, s.height);
-    return s.convertToBlob();
-  }
-  async function drawn(im, px) {
-    const l = im.levels.length - 1;
-    const [, ny, nx] = im.levels[l].shape;
-    const n = im.info.channels.length;
-    const [data, win] = await Promise.all([im.read(l, [0, nx, 0, ny, 0, 1]), im.info.rgb ? null : im.window(0)]);
-    const c = new OffscreenCanvas(nx, ny);
-    const g = c.getContext("2d");
-    const img = g.createImageData(nx, ny);
-    const size2 = nx * ny;
-    const max = im.info.dtype === "uint16" ? 257 : 1;
-    for (let i = 0; i < size2; i++) {
-      for (let k = 0; k < 3; k++) {
-        const at = n >= 3 ? k : 0;
-        const v = data[at * size2 + i];
-        const w = win?.[at];
-        img.data[4 * i + k] = w ? 255 * (v - w[0]) / (w[1] - w[0]) : v / max;
-      }
-      img.data[4 * i + 3] = 255;
-    }
-    g.putImageData(img, 0, 0);
-    return small(c, nx, ny, px);
-  }
-  async function picture(f, format, key, px, signal) {
-    const remote = "url" in f;
+  async function picture(f, format, key, px) {
     const jpeg = format === "JPEG";
-    if (f.size > (!remote ? THUMB.localBytes : jpeg || format === "PNG" ? THUMB.bytes : THUMB.tiffBytes)) return null;
-    if (jpeg) {
-      let b;
-      if (remote) {
-        const r = await fetch(f.url, signal ? { signal } : {});
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        b = await r.blob();
-      } else b = f;
-      const m = await createImageBitmap(b);
-      try {
-        return await small(m, m.width, m.height, px);
-      } finally {
-        m.close();
-      }
-    }
-    const im = await thumbs.open([f], { known: [{ name: f.name, size: f.size, digest: `list:${key}` }] });
-    try {
-      return await drawn(im, px);
-    } finally {
-      im.close();
-    }
+    if (f.size > (!("url" in f) ? THUMB.localBytes : jpeg || format === "PNG" ? THUMB.bytes : THUMB.tiffBytes)) return null;
+    return thumbs.call({ op: "picture", file: f, jpeg, key, px });
   }
-  const thumbnail = async (i, px, signal) => {
+  const thumbnail = async (i, px) => {
     if (i.kind === "zarr") throw new Error("OME-Zarr images have no small picture yet");
-    return picture({ name: i.name, size: i.size, url: i.url }, i.props.format, i.id, px, signal);
+    return picture({ name: i.name, size: i.size, url: i.url }, i.props.format, i.id, px);
   };
   let checking = () => {
   };
   const tools = {
     fingerprint: (f) => checker.fingerprint(f),
-    thumbnail: (f, format, px, signal) => picture(f, format, f.name, px, signal),
+    thumbnail: (f, format, px) => picture(f, format, f.name, px),
     progress: (n, of) => checking(`Checking the files: ${n} of ${of}…`)
   };
   const say = h("p", { id: "od-say", role: "status" });
@@ -5002,11 +4995,16 @@ function installOpenData(o) {
     { root: rows, rootMargin: "100px" }
   );
   let drawing = false;
+  const turn = new PictureTurn(o.loading);
   async function pictures() {
     if (drawing) return;
     drawing = true;
-    for (let e = wanted.entries().next().value; e; e = wanted.entries().next().value) {
-      const [c, i] = e;
+    while (wanted.size) {
+      if (turn.waits()) {
+        await new Promise((r) => setTimeout(r, 300));
+        continue;
+      }
+      const [c, i] = wanted.entries().next().value;
       wanted.delete(c);
       waiting.delete(c);
       watch.unobserve(c);
@@ -5067,13 +5065,28 @@ function installOpenData(o) {
       const b = await collection?.thumbnail(i, THUMB.px);
       if (b) {
         const m = await createImageBitmap(b);
+        g.clearRect(0, 0, THUMB.px, THUMB.px);
+        delete c.dataset.none;
+        c.title = "";
         g.drawImage(m, (THUMB.px - m.width) / 2, (THUMB.px - m.height) / 2);
         m.close();
         return;
       }
     } catch (e) {
       why = e.message;
+      if (outOfMemory2(e)) {
+        thumbs.stop();
+        why = NO_MEMORY;
+        const ms = turn.tryLater(e, c);
+        if (ms !== null)
+          setTimeout(() => {
+            if (!made.get(i.id)?.contains(c)) return;
+            waiting.set(c, i);
+            watch.observe(c);
+          }, ms);
+      }
     }
+    if (c.dataset.none) return;
     c.dataset.none = c.title = `No preview: ${why}`;
     g.fillStyle = "#bbb";
     g.font = "13px sans-serif";
