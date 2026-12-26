@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { presetShader } from '@hwseg/core';
 import { schemaErrors } from '../../annotate/test/jsonschema-lite.js';
 import { joinDatasets, LIST, readDatasets } from '../../../scripts/datasets.mjs';
 import { parseEntries, parseIndex } from '../src/entries.js';
@@ -219,5 +220,22 @@ describe('DANDI:000108, as Explore has it built in', () => {
     const { dandiset, version } = d.listing!;
     expect(LISTING.endsWith(`/dandisets/${dandiset}/versions/${version}/assets/`)).toBe(true);
     expect([dandiset, slabs.license]).toEqual([BUILT_IN.id, BUILT_IN.license]);
+  });
+});
+
+describe('the views that the front page opens (#374)', () => {
+  /** every shader in the list, with the type of the layer it belongs to */
+  const shaders = (o: unknown, type = ''): [string, string][] =>
+    o === null || typeof o !== 'object'
+      ? []
+      : Object.entries(o).flatMap(([k, v]): [string, string][] =>
+          /shader$/i.test(k) && typeof v === 'string'
+            ? [[(o as { type?: string }).type ?? type, v]]
+            : shaders(v, (o as { type?: string }).type ?? type),
+        );
+  it('have only shaders of the page, as it writes them, so none of them asks for approval', () => {
+    const found = shaders(json(LIST));
+    expect(found.length).toBeGreaterThan(4);
+    for (const [type, s] of found) expect(presetShader(type, s)).toBe(s);
   });
 });

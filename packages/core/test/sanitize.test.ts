@@ -13,6 +13,7 @@ import {
   checkRunParams,
   colorShader,
   fileShader,
+  grayShader,
   classifySource,
   encodeParams,
   isLocalNetworkHost,
@@ -574,7 +575,15 @@ describe('sanitizeState: shaders', () => {
     expect(plain.state.layers![0]!.shaderControls).toEqual({ lo: 4.5, gamma: 0.7 });
   });
   it("the app's own shader is loaded as the app writes it: joined lines, which a comment would switch off, are not kept", () => {
-    const shaders = [NG_SHADER, CHANNEL_SHADER, colorShader(false), colorShader(true), fileShader(2, false)];
+    const shaders = [
+      NG_SHADER,
+      CHANNEL_SHADER,
+      colorShader(false),
+      colorShader(true),
+      fileShader(2, false),
+      grayShader(1),
+      grayShader(1, true),
+    ];
     for (const own of shaders) {
       for (const text of [own.replace(/\n/g, ' '), own.replace(/\n/g, '\n\n  '), own]) {
         const r = sanitizeState(state(image(slabUrl, { shader: text })), ctx);

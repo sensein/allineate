@@ -5,8 +5,8 @@ import zlib from 'zlib';
 
 const CRC = Uint32Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0x82f63b78 : c >>> 1; return c >>> 0; });
 export const crc32c = (b) => { let c = ~0; for (const v of b) c = (c >>> 8) ^ CRC[(c ^ v) & 255]; return ~c >>> 0; };
-const ARRAYS = { uint8: Uint8Array, uint16: Uint16Array, float32: Float32Array, float64: Float64Array };
-const V2 = { uint8: '|u1', uint16: '<u2', float32: '<f4', float64: '<f8' };
+const ARRAYS = { uint8: Uint8Array, uint16: Uint16Array, float32: Float32Array, float64: Float64Array, uint64: BigUint64Array };
+const V2 = { uint8: '|u1', uint16: '<u2', float32: '<f4', float64: '<f8', uint64: '<u8' };
 const count = (s) => s.reduce((a, b) => a * b, 1);
 /** every position of a grid, last dimension fastest */
 function* grid(n) { const p = n.map(() => 0); for (let i = 0; i < count(n); i++) { yield [...p]; for (let d = n.length - 1; d >= 0 && ++p[d] === n[d]; d--) p[d] = 0; } }
@@ -19,15 +19,15 @@ function* grid(n) { const p = n.map(() => 0); for (let i = 0; i < count(n); i++)
  * `into`: { name, affine } of another space that a 0.6 file puts the image into; `version`: of OME-Zarr; `codecName`: gzip, or blosc as in the archive's own scans (here without compression); `damage`: cut every chunk short.
  */
 export function makeZarr({ v = 3, version = v === 2 ? '0.4' : '0.5', axes, shape, dtype = 'uint8', value, chunk, shard = null, scale, place = null, levels = 1, halve = axes.map((a) => a.type === 'space'), omero, gzip = true, damage = false, codecName = 'gzip', separator = '/', into = null, gap = null }) {
-  const out = new Map(), put = (k, x) => out.set(k, Buffer.isBuffer(x) ? x : Buffer.from(JSON.stringify(x))), T = ARRAYS[dtype], six = /^0\.6/.test(version);
+  const out = new Map(), put = (k, x) => out.set(k, Buffer.isBuffer(x) ? x : Buffer.from(JSON.stringify(x))), T = ARRAYS[dtype], as = dtype === 'uint64' ? BigInt : Number, six = /^0\.6/.test(version);
   const pack = (a) => { let b = Buffer.from(a.buffer, a.byteOffset, a.byteLength); if (codecName === 'blosc') { const n = Buffer.alloc(16); n.set([2, 1, 2, a.BYTES_PER_ELEMENT]); [b.length, b.length, b.length + 16].forEach((v_, i) => n.writeUInt32LE(v_, 4 + 4 * i)); b = Buffer.concat([n, b]); } else if (gzip) b = zlib.gzipSync(b); return damage ? b.subarray(0, b.length >> 1) : b; };
   let now = { shape, data: null }; const at = (s, p) => p.reduce((i, q, d) => i * s[d] + q, 0);
-  now.data = new T(count(shape)); { let i = 0; for (const p of grid(shape)) now.data[i++] = value(p); }
+  now.data = new T(count(shape)); { let i = 0; for (const p of grid(shape)) now.data[i++] = as(value(p)); }
   const datasets = [];
   for (let l = 0; l < levels; l++) {
     if (l) {   // means of 2 voxels per halved dimension
       const was = now, s = was.shape.map((n, d) => (halve[d] ? Math.ceil(n / 2) : n)), data = new T(count(s)); let i = 0;
-      for (const p of grid(s)) { let sum = 0, n = 0; for (const q of grid(s.map((_, d) => (halve[d] ? 2 : 1)))) { const r = p.map((x, d) => (halve[d] ? 2 * x : x) + q[d]); if (r.every((x, d) => x < was.shape[d])) { sum += was.data[at(was.shape, r)]; n++; } } data[i++] = dtype.startsWith('float') ? sum / n : Math.round(sum / n); }
+      for (const p of grid(s)) { let sum = 0, n = 0; for (const q of grid(s.map((_, d) => (halve[d] ? 2 : 1)))) { const r = p.map((x, d) => (halve[d] ? 2 * x : x) + q[d]); if (r.every((x, d) => x < was.shape[d])) { sum += Number(was.data[at(was.shape, r)]); n++; } } data[i++] = as(dtype.startsWith('float') ? sum / n : Math.round(sum / n)); }
       now = { shape: s, data };
     }
     const f = halve.map((h) => (h ? 2 ** l : 1)), S = scale.map((s, d) => s * f[d]), P = scale.map((s, d) => (place ? place[d] : 0) + (s * (f[d] - 1)) / 2), path = String(l);
