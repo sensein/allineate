@@ -12,6 +12,8 @@
 // Conventions: label-grid voxel indices are local to the volume (0-based, axes z, y, x); a voxel's centre is at its integer
 // index. Neuroglancer's global voxel k spans [k, k + 1), so level-l voxel i covers global [off + i f, off + (i + 1) f), f = 2^l.
 
+import type { Rec } from './records.js';
+
 export type Axis = 'z' | 'y' | 'x';
 export type Vec3 = [number, number, number];
 
@@ -278,6 +280,8 @@ export interface Shape {
   color?: string;
   /** a name that a person typed for this one shape; absent: the page names it after its label (Cortex 1) */
   name?: string;
+  /** what people said about it (comments.ts); a link does not carry them */
+  records?: readonly Rec[];
 }
 
 /** An outline color as shapes store it: #rrggbb, lower case; null for anything else. */
