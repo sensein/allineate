@@ -373,7 +373,7 @@ class trace:
         return json.dumps(meta), m.reshape(-1)
 
     @staticmethod
-    def document(volume, edits, annotator="anonymous", doc_id=None, base=None):
+    def document(volume, edits, annotator="anonymous", doc_id=None, base=None, records=None):
         """Painted edits -> a hwseg.labels LabelDocument. volume: dict for VolumeRef; edits: list of dicts with task, box
         [z0, y0, x0, nz, ny, nx], data (uint8, C order), fill (class id, 0 = erase, None = data values), optional shape
         {id, kind, closed, fill, mode, cls, label, axis, index, vertices, author, created, params} (issue #145; an older
@@ -384,7 +384,8 @@ class trace:
 
         base: a label document (dict) loaded earlier. It is the starting point and passes through untouched (its
         provenance ids, annotations with their ids, instance sets, points, boxes, polylines, derived_from, version);
-        the edits are applied on top with a new provenance record.
+        the edits are applied on top with a new provenance record. records: {annotation id: the comments on it, as they are now}
+        (issue #462), for annotations of `base` whose comments changed.
 
         Erase outlines are polygons with properties.mode = "subtract": hwseg.labels.rasterize_annotation erases with
         them instead of painting their class (docs/labels/SCHEMA.md)."""
@@ -398,6 +399,10 @@ class trace:
                                     f"({doc.volume.shape}, level {doc.volume.level})")
         else:
             doc = L.LabelDocument(L.VolumeRef.from_dict(volume), doc_id=doc_id)
+        for sid, said in (records or {}).items():
+            a = doc.annotations.get(sid)
+            if a is not None:
+                a.properties = {**{k: v for k, v in a.properties.items() if k != "records"}, **({"records": said} if said else {})}
         now = volume.get("places")
         if base is not None and now and now != (doc.volume.places or "stated"):   # the strips lay elsewhere when the loaded file was made
             doc.volume = dataclasses.replace(doc.volume, places="mixed")
@@ -455,6 +460,8 @@ class trace:
                 props["color"] = st["color"].lower()                    # the outline color (regions list, #149)
             if isinstance(st.get("name"), str) and st["name"].strip():
                 props["name"] = st["name"].strip()[:256]                # a name that a person typed for this shape
+            if st.get("records"):
+                props["records"] = st["records"]                         # what people said about it (docs/labels/SCHEMA.md, "Comments")
             if closed:
                 geom = {"plane": {"axis": st["axis"], "position_um": pos},
                         "vertices_um": [[round(float(a), 4), round(float(b), 4)] for a, b in verts]}
@@ -477,7 +484,7 @@ class trace:
         return doc
 
     @staticmethod
-    def document_js(volume_json, edits_json, data, annotator="anonymous", doc_id=None, base_text=None):
+    def document_js(volume_json, edits_json, data, annotator="anonymous", doc_id=None, base_text=None, records_json=None):
         """Viewer export: edits as JSON (each with `offset` / `length` into the concatenated `data` bytes) and the text of a
         loaded document (or None) -> label JSON text."""
         import json
@@ -490,7 +497,7 @@ class trace:
         if base_text:
             b = json.loads(base_text)
             base = b["labels"] if b.get("schema") == L.PROJECT_SCHEMA else b
-        doc = trace.document(json.loads(volume_json), edits, annotator, doc_id, base)
+        doc = trace.document(json.loads(volume_json), edits, annotator, doc_id, base, json.loads(records_json or "{}"))
         return L.canonical_json(doc.to_dict())
 
     @staticmethod
@@ -556,6 +563,8 @@ class trace:
                 o["color"] = c.lower()
             if traced and isinstance(a.properties.get("name"), str):
                 o["name"] = a.properties["name"]
+            if isinstance(a.properties.get("records"), list):
+                o["records"] = a.properties["records"]                   # checked by the page (packages/annotate/src/comments.ts)
             outlines.append(o)
         return doc.volume.to_dict(), blocks, outlines
 

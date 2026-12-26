@@ -33,6 +33,8 @@ import {
   type ZoomViewer,
 } from './annotate-bars.js';
 import { annotatePanel, type Label, type PanelRegion } from './annotate-panel.js';
+import { commentsPanel } from './comments-panel.js';
+import type { Rec } from '../../../annotate/src/comments.js';
 import { BUILT_IN } from './catalog.js';
 import { adopt, byId, download, h, isTextField, section, setControl } from './dom.js';
 import { buildExplore, type Channel, type ExploreShell, type OtherSlab } from './explore.js';
@@ -127,7 +129,11 @@ interface TraceLike {
   setHiddenAll?(ids: string[], on: boolean): boolean;
   showOnly?(ids: string[] | null): void;
   edit?(id: string, op: Record<string, unknown>): Promise<unknown>;
-  options?(): { label?: { text: string; source?: string } | null };
+  options?(): { label?: { text: string; source?: string } | null; annotator?: string };
+  /** what people said about a shape (#462) */
+  records?(id: string): readonly Rec[];
+  /** a record that was written in this tab */
+  wrote?(id: string): boolean;
 }
 interface CoreLike {
   viewer: NgLayoutViewerLike & { display?: { isReady(): boolean } };
@@ -187,7 +193,7 @@ export interface ShellLike extends ExploreShell {
   /** the mode changed: the views follow it */
   modeViews?(mode: ModeName): void;
   /** a short message on the image */
-  tell?(text: string): void;
+  tell?(text: string, kind?: string): void;
   /** what the image on screen shows: even, stored, seams or mixed; null while it is not known */
   readonly imageShown?: string | null;
   readonly current: {
@@ -223,6 +229,8 @@ export interface ModesApi {
   readonly review: ReviewState;
   /** decisions of the review that no export holds yet */
   readonly unsavedReview: number;
+  /** comments on shapes that were begun and not sent (#462) */
+  readonly unsentComments: number;
   /** Annotate shows the panel that looks along this axis: the list goes to a shape on another kind of plane */
   /** the views beside each other came or went: the scale bar of the page follows at once */
   scaleBar(): void;
@@ -817,6 +825,24 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     { type: 'button', id: 'hw-label-add', title: 'New label', 'aria-label': 'New label', onclick: () => openLabels(plusBtn) },
     '＋',
   );
+  /**
+   * A comment is being written. On a tablet the keyboard then covers the lower part of the page: the page ends above it, and what is
+   * not needed for writing goes, so that the image, its scale bar and the comments are in sight together (demo/modes.css)
+   */
+  let writing = false;
+  function setWriting(on: boolean) {
+    if (on === writing) return;
+    writing = on;
+    document.body.classList.toggle('hw-writing', on);
+    fitKeyboard();
+    if (on) requestAnimationFrame(() => (document.activeElement as HTMLElement | null)?.scrollIntoView?.({ block: 'nearest' }));
+  }
+  function fitKeyboard() {
+    const v = window.visualViewport;
+    const covered = v && writing && v.scale < 1.01 ? Math.max(0, Math.round(innerHeight - v.height)) : 0;
+    document.body.style.setProperty('--hw-kb', `${covered}px`);
+  }
+  window.visualViewport?.addEventListener('resize', fitKeyboard);
   const listLabel = (cls: number): Label =>
     shell.classLabel?.(cls) ?? { source: 'list', text: CLASS_NAMES[cls] ?? String(cls), class: cls };
   const currentLabel = (): Label => shell.currentLabel?.() ?? listLabel(session.annotate.cls);
@@ -840,8 +866,30 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       edit: async (id, op) => shell.hook()?.trace?.edit?.(id, op),
       hide: (ids, on) => shell.hook()?.trace?.setHiddenAll?.(ids, on),
       showOnly: (ids) => shell.hook()?.trace?.showOnly?.(ids),
+      shown: (id) => talk.show(id),
     },
     plusBtn,
+  );
+  const talk = commentsPanel(
+    {
+      records: (id) => shell.hook()?.trace?.records?.(id) ?? [],
+      wrote: (id) => !!shell.hook()?.trace?.wrote?.(id),
+      me: () => shell.hook()?.trace?.options?.().annotator || 'anonymous',
+      act: async (id, act) => {
+        const t = shell.hook()?.trace;
+        if (!t?.edit) throw new Error('The view is not there yet.');
+        await t.edit(id, { op: 'comment', act });
+      },
+      writing: setWriting,
+      close: () => shell.hook()?.trace?.select?.(null),
+      there: (id) =>
+        !!shell
+          .hook()
+          ?.trace?.regions?.()
+          .some((r) => r.id === id),
+      tell: (text) => shell.tell?.(text, 'error'),
+    },
+    annots.box,
   );
   const regions = annots.list;
   // drawn as Annotate opens: on a page that is busy the timer can come many seconds later (#268)
@@ -873,7 +921,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   if (annName) annName.title = 'Kept with the shapes, and in this browser tab only. Not checked.';
   // the name and the label files stand with the project file: what is saved, and as whose
   const labelFiles = h('section', {}, h('h3', {}, 'Label file, for other programs'));
-  adopt(labelFiles, ['trace-export', 'trace-load']);
+  adopt(labelFiles, ['trace-export', 'trace-load', 'trace-comments']);
   const projClose = projPop.querySelector('#hw-projpop-close');
   if (projClose) projClose.before(annSec, labelFiles);
   // more: what is not needed all the time. The page's own line of state and its buttons are here in Annotate, and in the bar elsewhere
@@ -1020,7 +1068,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   };
   placeTrack();
   coarse.addEventListener('change', placeTrack);
-  panel('annotate', 'right', backToReview, regions, annots.box).id = 'hw-side';
+  panel('annotate', 'right', backToReview, regions, talk.box).id = 'hw-side';
   const coarseBox = h('div', { id: 'hw-coarse', role: 'status', hidden: true });
   // a model result that covers only part of its view: said here, because the messages of a run are in the menu in Annotate (#421)
   const partBox = h('div', { id: 'hw-part', role: 'status', hidden: true });
@@ -2392,6 +2440,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     },
     get review() {
       return review;
+    },
+    get unsentComments() {
+      return talk.drafts();
     },
     get unsavedReview() {
       return unsavedReview();
