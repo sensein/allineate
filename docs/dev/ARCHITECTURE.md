@@ -330,7 +330,9 @@ loads, `sanitizeState(state, ctx)` (`packages/core/src/sanitize.ts`, pure) decid
   kept for the page that opens the state to point at itself, #73); `local://annotations`; the app's own shaders
   (presets: the image shader, the line shader of model outlines, and the tracing module's outline shader, which shows an
   outline on its own plane in its color, #145, #149) with numeric controls; the channel shader of a multi-channel view
-  (#18), whose controls also hold its color (`#rrggbb`) and the fire checkbox.
+  (#18), whose controls also hold its color (`#rrggbb`) and the fire checkbox; the shaders of opened images (`color.ts`, and
+  `gray.ts`, #374), whose controls also hold black and white point as numbers, or as digits for
+  64-bit whole numbers (`range`, `window`).
 - **Needs consent** (left out, or loaded with the default shader, until the person agrees): a source on any other
   host (loading from it sends that host the person's IP address); a DANDI zarr this site does not list; any custom
   shader (it can hide or change what a layer shows).
@@ -489,7 +491,7 @@ project's view passes; tampered layers are refused or asked about); e2e `demo/te
 - **Neuroglancer**: `scripts/build_neuroglancer.sh` builds the pinned commit (a full SHA in the script,
   `docs/dev/PINS.md`; in CI only the read-only `build` job) with the patches in `scripts/neuroglancer/` applied
   (`annotation-to-json.patch`, #95; `no-eval.patch` and `numcodecs-no-eval.patch`, see "Neuroglancer without code from
-  strings" below; `zarr3-jpegxl.patch`, see "JPEG XL in Zarr v3" below; `scale-bar.patch`, a darker box behind the scale bar, so that it can be read on white; `dropped-requests.patch`, which tells the service worker of a request that is not needed any more; the CI cache key covers the pin, Neuroglancer's lock file, the build script and
+  strings" below; `zarr3-jpegxl.patch`, see "JPEG XL in Zarr v3" below; `scale-bar.patch`, a darker box behind the scale bar, so that it can be read on white; `server-error-retry.patch`, which reads again after a server error; `dropped-requests.patch`, which tells the service worker of a request that is not needed any more; the CI cache key covers the pin, Neuroglancer's lock file, the build script and
   `scripts/neuroglancer/`); `scripts/assemble_pages.sh` copies `demo/`, adds the pinned runtimes under `vendor/` (see
   below) and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html` (and, since #73,
   `<script src="../ng-token.js">` before Neuroglancer's own scripts: `scripts/inject_ng_scripts.py` puts it right after
