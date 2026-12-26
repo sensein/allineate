@@ -24,8 +24,8 @@ from live_check_issue import inert, read_summary, run_url
 
 SHA = re.compile(r"[0-9a-f]{40}")
 PATCHES = (
-    "annotation-to-json.patch", "no-eval.patch", "zarr3-jpegxl.patch", "scale-bar.patch", "dropped-requests.patch",
-    "numcodecs-no-eval.patch",
+    "annotation-to-json.patch", "no-eval.patch", "zarr3-jpegxl.patch", "scale-bar.patch", "server-error-retry.patch",
+    "dropped-requests.patch", "numcodecs-no-eval.patch",
 )
 STAGES = {
     "fetch": "Neuroglancer's source could not be fetched.",
