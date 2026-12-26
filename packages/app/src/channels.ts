@@ -383,7 +383,8 @@ const NUMBERS = ['lo', 'hi', 'gamma', 'contrast', 'brightness'] as const;
 /** `s` with the shader, the ranges, gamma and opacity that the stains have in `start`. What a person sets does not move the start. */
 export const withNumbers = (s: ChannelState, start: ChannelState): ChannelState =>
   withChannels(s, (c) => {
-    const o = entry(start, c.layer);
+    // a layer that was alone has another name once a second stain is there
+    const o = entry(start, c.layer) ?? start.channels.find((q) => q.stain && q.stain === c.stain);
     return o ? { ...c, ...numbersOf(o), kind: c.color === '#ffffff' && c.lut === 'color' && c.kind !== 'custom' ? o.kind : c.kind } : c;
   });
 const numbersOf = (c: Channel) => ({ ...Object.fromEntries(NUMBERS.map((k) => [k, c[k]])), opacity: c.opacity }) as Partial<Channel>;

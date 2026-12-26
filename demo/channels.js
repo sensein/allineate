@@ -385,7 +385,7 @@ function keepColors(now, was) {
 }
 var NUMBERS = ["lo", "hi", "gamma", "contrast", "brightness"];
 var withNumbers = (s, start) => withChannels(s, (c) => {
-  const o = entry(start, c.layer);
+  const o = entry(start, c.layer) ?? start.channels.find((q) => q.stain && q.stain === c.stain);
   return o ? { ...c, ...numbersOf(o), kind: c.color === "#ffffff" && c.lut === "color" && c.kind !== "custom" ? o.kind : c.kind } : c;
 });
 var numbersOf = (c) => ({ ...Object.fromEntries(NUMBERS.map((k) => [k, c[k]])), opacity: c.opacity });

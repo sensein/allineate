@@ -155,7 +155,8 @@ export function installChannels(o) {
       if (core() !== c) return;                                                // another slab was opened meanwhile
       c.setLayers((cur) => {
         const i = cur.findIndex((l) => l.type === 'image');
-        if (i >= 0 && channelKind(cur[i]) === 'plain') cur[i] = asChannelLayer(cur[i], o.at().stain, paletteColor(0));
+        const sc = i < 0 ? {} : cur[i].shaderControls || {}, kind = i < 0 ? '' : channelKind(cur[i]);
+        if (kind === 'plain' || (kind === 'channel' && !sc.fire && (sc.color || '#ffffff') === '#ffffff')) cur[i] = asChannelLayer(cur[i], o.at().stain, paletteColor(0));
         let last = -1; cur.forEach((l, k) => { if (l.type === 'image') last = k; });
         cur.splice(last + 1, 0, layer); return cur;                            // after the channels, below the model results
       });
@@ -170,7 +171,7 @@ export function installChannels(o) {
     c.removeLayer((l) => names.includes(l.name)); status(`${stain} removed`); read(true);
     if (state && state.channels.length === 1 && state.channels[0].kind === 'channel') {   // one channel left: white again
       const first = start.channels.find((q) => q.layer === state.channels[0].layer), own = !!first && first.color === paletteColor(0) && first.lut === 'color';   // its color at the start was the page's, for a stain among others: alone it starts gray
-      edit((s) => { const g = applyPreset(s, 'gray'); return own ? { ...g, channels: g.channels.map((ch) => ({ ...ch, kind: 'plain' })) } : g; }); if (own) { start = null; changed = false; read(true); }
+      edit((s) => { const g = applyPreset(s, 'gray'); return own ? { ...g, channels: g.channels.map((ch) => ({ ...ch, kind: 'plain' })) } : g; }); if (own) { const was = start; start = null; changed = false; read(true); start = withNumbers(start, was); }
     }
     render();
   }
