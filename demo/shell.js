@@ -152,14 +152,16 @@ function unsavedCount() {
   try { const t = h.trace && h.trace.unsaved(), notes = savedNotes.hook === h ? drawnNotes(h).filter((a) => !savedNotes.has.has(a)).length : 0; return (t ? t.count : 0) + notes + (current && current.corrected ? 1 : 0) + (current && current.aligned ? 1 : 0) + (marking() ? 1 : 0); } catch (e) { return 0; }
 }
 let answer = () => {};                                                          // settles the question that is open
-$('leave-stay').onclick = () => $('leave').close('stay'); $('leave-go').onclick = () => $('leave').close('go');
-$('leave').onclose = () => { if (!$('leave').open) answer($('leave').returnValue === 'go'); };   // Escape: stay. Still open: a late event of the question before (#414)
+// The answer counts at once: the browser reports a closed dialog only with its next frame, which can be a second later on a busy computer (#414)
+const leaveSaid = (go) => { $('leave').close(); answer(go); };
+$('leave-stay').onclick = () => leaveSaid(false); $('leave-go').onclick = () => leaveSaid(true); $('leave').oncancel = (e) => { e.preventDefault(); leaveSaid(false); };   // Escape: stay
+$('leave').onclose = () => { if (!$('leave').open) answer(false); };             // closed in another way. Still open: a late event of the question before
 /** Put the question: what is lost, and why. True: go on; false: stay; null: another question replaced this one. */
 function ask(why, what) {
   answer(null);                                                                  // not possible by hand: the question covers the page
   $('leave-head').textContent = why;
   $('leave-what').replaceChildren(...what.map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
-  const d = $('leave'); d.returnValue = ''; if (!d.open) d.showModal();
+  const d = $('leave'); if (!d.open) d.showModal();
   return new Promise((res) => { answer = res; });
 }
 /** before a new review queue replaces the one with these decisions (Review) */
@@ -423,7 +425,7 @@ let slabHas = null, layersKey = '';                                             
 const setBar = installSetBar({ bar: $('setbar'), has: () => { if (current) slabHas = has_(current); const m = modeNow(); return !m || SET_MODES.includes(m) ? slabHas : null; }, views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate', shown: () => { const h = hook(); return h && h.ready ? h.core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => channels.stainOf(l)) : []; },
   pick(set) { const h = hook(); if (draws(h)) return setBar.say(DRAWN_FIRST); setBar.say(''); viewSet = set; forgetPhotos(PHOTO_LATE); if (h && h.sets && h.sets.on) h.sets.stop(); syncSets(); },
   near: (role) => void showBeside(role) });
-function refreshSets() { setBar.refresh(); document.body.classList.toggle('hw-sets', !$('setbar').hidden); document.body.classList.toggle('hw-views', setsOn()); }
+function refreshSets() { setBar.refresh(); document.body.classList.toggle('hw-sets', !$('setbar').hidden); document.body.classList.toggle('hw-views', setsOn()); if (window.__modes) window.__modes.scaleBar(); }
 // The MRI of the same brain and the photo of the section in the space of a slab: slab-places.json and photo-places.json say where they lie, and are read once, when a slab of
 // that brain is on screen. The photo itself is read when a view shows it.
 let places = null, photoPlaces = null, placesAsked = null, placesFailed = {};
@@ -659,7 +661,8 @@ function updateInfo() {
   const vis = visibleRow(h);
   if (vis) rows.push(['Visible', vis]);
   if (h && h.last) rows.push(['Last run', h.last.hregions ? `${hreg(h.last.counts)} (level ${h.last.level})` : h.last.regions ? `tissue ${h.last.tissuePct.toFixed(0)}%, white matter ${h.last.wmPct.toFixed(0)}% (level ${h.last.level})` : `${h.last.n} detections (${h.last.model}, level ${h.last.level}${h.last.read ? `, read the ${h.last.read === 'seams' ? 'seam-corrected' : 'stored'} values` : ''}${h.last.ref ? `, ${h.last.ref.seconds.toFixed(0)} s, ${Object.values(h.last.ref.ep).join('/')}` : ''})`]);
-  $('info').replaceChildren(...rows.flatMap(([k, v]) => { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k; dd.textContent = String(v); return [dt, dd]; }));   // text only: view-state values come from links
+  const of = { Subject: 'same', 'Voxel (level 0)': 'same', Models: 'run', Python: 'run', 'Window (model)': 'run', Visible: 'run', 'Last run': 'run' };   // Explore's panel leaves these out: said there already, or about runs (modes.css)
+  $('info').replaceChildren(...rows.flatMap(([k, v]) => { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k; dd.textContent = String(v); dt.className = dd.className = of[k] || (k === 'Strips' && !/shown/.test(v) ? 'same' : ''); return [dt, dd]; }));   // text only: view-state values come from links
 }
 
 // Field-of-view visibility (issue #158): label names by the scale rules, checked against the last model run when there is one.
@@ -1025,6 +1028,7 @@ async function askName(t) {
   return true;
 }
 $('who-cancel').onclick = () => $('who').close('');
+$('who').firstElementChild.onsubmit = (e) => { e.preventDefault(); $('who').close('save'); };   // here, not after the event: the page gives the caret back with it
 // A name typed for a shape is free text, and may be the name of a person. It is said before it leaves the page (issue #76): once for each
 // name and way out, a project file or a link. A label file says all that it holds each time.
 const saidNames = { file: new Set(), link: new Set() };

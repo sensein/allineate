@@ -32,6 +32,7 @@ const cells = reg.find((m) => m.role === 'menu' && m.status === 'experimental' &
 const BY_HAND = ['fable_blobs_v2', 'fable_vessels_v2', 'hier_cells', 'hier_vessels', 'hier_regions'];   // left the menu (#177); links made before name them, with the toggle on
 let r = await load({ model: expId, auto: true });
 check('an older link (no mode in it) opens in Explore, the page\'s default mode (#176)', r.mode === 'explore', String(r.mode));
+{ const w = await load({ app: 'workbench' }); check('so does a link that was made in Workbench: nobody lands there without having asked (#450)', w.mode === 'explore', String(w.mode)); }
 check(`experimental link (${expId}) keeps its model and turns on the toggle`, r.model === expId && r.exp && !r.notice && r.auto, JSON.stringify(r));
 r = await load({ model: retId, auto: true });
 check(`retired link (${retId}) keeps its model, labelled, with a notice that says why, and no auto re-run`, r.model === retId && /\[retired\]/.test(r.label) && r.notice.includes('uses the retired model') && r.notice.includes(reg.find((m) => m.id === retId).status_reason) && !r.auto, JSON.stringify(r));
@@ -66,7 +67,7 @@ r = await load({ exp: true });
 check('the toggle lists models, and none with hand-written weights (#177)', r.exp && r.model === '' && r.options.length > 0 && !r.options.some((k) => BY_HAND.includes(k)), JSON.stringify(r.options));
 // the shell and the hook agree (#203): a chosen model survives a refill of the menu; when it goes away, auto stops in the hook too
 {
-  const page = await newPage(); await page.goto(link({ app: 'workbench' })); await page.waitForFunction(() => !!window.__shell && !!window.__shell.hook(), null, { timeout: 60000 });
+  const page = await newPage(); await page.goto(link({}).replace('#', '?app=workbench#')); await page.waitForFunction(() => !!window.__shell && !!window.__shell.hook(), null, { timeout: 60000 });
   await page.waitForTimeout(3000);
   const set = (sel, v) => page.evaluate(([s_, v_]) => { const e = document.querySelector(s_); if (e.type === 'checkbox') e.checked = !!v_; else e.value = v_; e.dispatchEvent(new Event('change', { bubbles: true })); }, [sel, v]);
   // A stain change reopens the view: the Neuroglancer frame reloads, and for a moment its document has no hook controls (#184, as in
@@ -88,7 +89,7 @@ check('the toggle lists models, and none with hand-written weights (#177)', r.ex
 // the user's path (#203): a model chosen, then another slab opened / the whole slab fitted: it must still be that model,
 // and a refusal to run it must name it (it once fell back to the vessels model, "cells and vessels need ...", at 195 um/px)
 {
-  const page = await newPage(); await page.goto(link({ app: 'workbench' })); await page.waitForFunction(() => !!window.__shell && !!window.__shell.hook(), null, { timeout: 60000 });
+  const page = await newPage(); await page.goto(link({}).replace('#', '?app=workbench#')); await page.waitForFunction(() => !!window.__shell && !!window.__shell.hook(), null, { timeout: 60000 });
   await page.waitForFunction(() => !!window.__shell.hook().ready, null, { timeout: 120000 }); await page.waitForTimeout(3000);
   const set = (sel, v) => page.evaluate(([s_, v_]) => { const e = document.querySelector(s_); if (e.type === 'checkbox') e.checked = !!v_; else e.value = v_; e.dispatchEvent(new Event('change', { bubbles: true })); }, [sel, v]);
   const sel = () => page.evaluate(() => document.getElementById('model').value);

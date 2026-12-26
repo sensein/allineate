@@ -7,7 +7,7 @@
 // demo/channels.js, built from packages/app/src/channels.ts. Docs: docs/user/CHANNELS.md.
 import {
   CHANNEL_SHADER, PRESETS, acquisitionStains, applyPreset, asChannelLayer, autoWindow, channelControls, channelKind, channelState, channelVolume,
-  isShown, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState, SP_TOL,
+  isOriginal, isShown, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState, SP_TOL,
   setBlend, setDisplay, setMuted, setOverlay, setSolo, tissueWindow, zarrIdsOf,
 } from './channels.js';
 import { Slab, Zarr } from './zarr.js';
@@ -37,7 +37,7 @@ const CSS = `
 #chanpanel .ch-ov span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #chanpanel .ch-ov input[type=range] { width:90px; margin:0; }
 `;
-const PRESET_LABEL = { gray: 'Gray', fire: 'Fire', 'red-green': 'Red-green', composite: 'Composite' };
+const PRESET_LABEL = { original: 'Original', gray: 'Gray', fire: 'Fire', 'red-green': 'Red-green', composite: 'Composite' };
 const SLIDERS = [['lo', 'window lo', 0, 12, 0.05], ['hi', 'window hi', 0, 12, 0.05], ['gamma', 'gamma', 0.2, 3, 0.05], ['opacity', 'opacity', 0, 1, 0.01]];
 const fmtSp = (sp) => sp.map((x) => x.toFixed(3)).join(' x ');
 /** an element with attributes (strings) and children (elements or text, never parsed as markup) */
@@ -73,7 +73,8 @@ export function installChannels(o) {
     el('p', { class: 'note ch-intro' }, 'Stains imaged in the same acquisition share one voxel grid: add them as channels, blended additively. '
       + 'The first channel is the main stain and the model input.'),
     el('div', { class: 'ch-stains', id: 'ch-stains' }),
-    el('div', { class: 'ch-bar', id: 'ch-presets' }, ...PRESETS.map((p) => el('button', { 'data-preset': p, title: `preset: ${p}` }, PRESET_LABEL[p]))),
+    el('div', { class: 'ch-bar', id: 'ch-presets' }, ...PRESETS.map((p) => el('button', { 'data-preset': p,
+      title: p === 'original' ? 'the colors that a slab opens with' : `preset: ${p}` }, PRESET_LABEL[p]))),
     el('label', { class: 'check', title: 'Off: each channel covers the ones before it' }, el('input', { type: 'checkbox', id: 'ch-additive', checked: '' }),
       ' Add the channels up'),
     el('div', { id: 'ch-rows' }),
@@ -303,7 +304,10 @@ export function installChannels(o) {
       $('ch-ovs').replaceChildren(...(s.overlays.length ? [title] : []), ...s.overlays.map(overlayRow));
     }
     setVal($('ch-additive'), s.blend === 'additive');
-    for (const p of o.root.querySelectorAll('[data-preset]')) p.classList.toggle('on', s.preset === p.dataset.preset);
+    const chosen = isOriginal(s) ? 'original' : s.preset === 'original' ? null : s.preset;   // an edit after it: no longer the original
+    for (const p of o.root.querySelectorAll('[data-preset]')) {
+      p.classList.toggle('on', p.dataset.preset === chosen); p.setAttribute('aria-pressed', String(p.dataset.preset === chosen));
+    }
     for (const ch of s.channels) {
       const row = [...$('ch-rows').children].find((r) => r.dataset.layer === ch.layer); if (!row) continue;
       const q = (c) => row.querySelector('.' + c);

@@ -12,8 +12,9 @@
 // asked about again and does not run (review of PR #87), and after a reload every layer waits for review again. A project file with
 // the same layers (P) is restored through the shell's restore() and its code waits in the panel too, named after the file. A shell framed by
 // a page of another origin (F) refuses approval and says why (with no service worker, as in a browser that refuses service workers
-// to third-party frames: with one, the worker's frame-ancestors 'self' refuses the frame outright, which csp_test checks). In the modes UI (#176) the link opens in Workbench, the banner
-// sits under the top bar, and the page runs under its own Content Security Policy with no violations (#71).
+// to third-party frames: with one, the worker's frame-ancestors 'self' refuses the frame outright, which csp_test checks). In the modes UI (#176) the page goes to
+// Workbench for the link's code, also since no button leads there (#450). The question is seen whichever mode the link names, in
+// each mode a person goes on to, and in a small window; the yes works in each of them. The banner sits under the top bar, and the page runs under its own Content Security Policy with no violations (#71).
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import http from 'http';
@@ -51,8 +52,8 @@ const sha = (s) => createHash('sha256').update(s, 'utf8').digest('hex');
 const finish = async () => { check('no Content Security Policy violations', csp.ok(), csp.summary()); await browser.close(); srv.close(); framer.close(); console.log(`${fails ? `${fails} check(s) failed` : 'all checks passed'} (${secs(T0)})`); process.exit(fails ? 1 : 0); };
 
 /** a fresh profile; native dialogs are recorded and dismissed (there should be none), or accepted when `accept(message)` says so */
-async function fresh(tag, url, init = null, accept = () => false) {
-  const ctx = await browser.newContext({ viewport: VIEW });
+async function fresh(tag, url, init = null, accept = () => false, viewport = VIEW) {
+  const ctx = await browser.newContext({ viewport });
   if (init) await ctx.addInitScript(init.fn, init.arg);
   const page = await ctx.newPage(), t = { ctx, page, tag, errs: [], dialogs: [] };
   page.on('pageerror', (e) => t.errs.push(`pageerror: ${e.message.slice(0, 200)}`));
@@ -151,8 +152,42 @@ const addInPage = (f, L) => f.evaluate((l) => {
 const P2 = { ...P1, name: 'review long', code: LONG }, P3 = { ...P2, encoding: 'another' };
 state.ng.layers.push(withParams(pyL, 'py: review long', P2), withParams(pyL, 'py: review long (copy)', P3));
 const link = linkA.replace(/#.*$/, '#s=' + encodeURIComponent(JSON.stringify(state)));
+check('a link made in Workbench does not name it (#450)', !('app' in state.ui) && !!state.ui.sample, JSON.stringify(state.ui.app));
 check('the link: three Python layers, two pieces of code (one encoded two ways), the long one over 1200 characters',
   LONG.length > 1200 && enc(P2) !== enc(P3) && state.ng.layers.filter((l) => /^py: /.test(l.name)).length === 3, `${LONG.length} characters`);
+
+// ---------------------------------------------------------------- the same link, naming each mode: the question is there, wherever the person goes
+/** what the question says to a person: '' when it is not there, or something lies over its button */
+const asked = (p) => p.evaluate(() => { const b = document.getElementById('rv-bar-review'), r = b && b.getBoundingClientRect();
+  return r && r.width && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b ? document.querySelector('#rv-bar span').textContent : ''; });
+const WAITS = 'This link carries Python for 3 layers. Nothing has run.';
+for (const [app, viewport, tour] of [['explore', undefined, ['annotate', 'review', 'explore']], ['annotate', undefined, ['explore', 'review', 'annotate']], ['review', undefined, ['annotate', 'explore', 'review']],
+  ['workbench', undefined, []], ['annotate', { width: 390, height: 844 }, ['explore', 'review', 'annotate']]]) {
+  const what = `a link that names ${app}${viewport ? ', in a small window' : ''}`, t1 = Date.now();
+  const L = await fresh(what, link.replace(/#.*$/, '#s=' + encodeURIComponent(JSON.stringify({ ...state, ui: { ...state.ui, app } }))), null, undefined, viewport);
+  try {
+    const f = await hookOf(L), nothingRan = async () => (await probe(f, 'py: review long')).status === 403 && !/LINK-CODE-RAN/.test(await f.evaluate(() => window.__hwNg.pyOut || ''))
+      && !(await events(f)).some((m) => /^python: (segmentation|regenerated)|starting regeneration/.test(m)) && !L.dialogs.length;
+    await L.page.waitForFunction((w) => document.querySelector('#rv-bar span')?.textContent === w && document.body.dataset.hwMode === 'workbench', WAITS, { timeout: 120000 }).catch(() => null);
+    const seen = [[await L.page.evaluate(() => document.body.dataset.hwMode), await asked(L.page)]];
+    check(`${what}: the page shows Workbench with the question, and says that Workbench is going away`, seen[0].join() === `workbench,${WAITS}` && await L.page.isVisible('#pycode') && await L.page.$eval('#hw-going span', (n) => { const r = n.getBoundingClientRect(); return /going away/.test(n.innerText)
+        && [r.top + 2, r.bottom - 2].every((y) => document.elementFromPoint(r.left + 4, y) === n); }), JSON.stringify(seen));
+    for (const [i, m] of tour.entries()) {                                          // by mouse and by keyboard
+      const b = L.page.locator(`#hw-modeswitch button[data-mode="${m}"]`); if (i % 2) { await b.focus(); await L.page.keyboard.press('Enter'); } else await b.click();
+      await sleep(1200); seen.push([await L.page.evaluate(() => document.body.dataset.hwMode), await asked(L.page)]);
+    }
+    check(`${what}: the question stays in each mode the person goes on to`, seen.slice(1).join() === tour.map((m) => `${m},${WAITS}`).join(), JSON.stringify(seen.slice(1)));
+    await L.page.screenshot({ path: `${OUT}/review_panel_link_${app}${viewport ? '_small' : ''}.png` });
+    await L.page.click('#rv-bar-review', { timeout: 10000 }); const open = await dialogOpen(L.page), codes = (await panelItems(L.page)).map((i) => i.sha).sort();
+    await L.page.keyboard.press('Escape'); await sleep(300);
+    check(`${what}: its button shows the code, closing that is no yes, and nothing ran`, open && codes.join() === [sha(CODE), sha(LONG)].sort().join() && !(await dialogOpen(L.page)) && (await asked(L.page)) === WAITS && await nothingRan(), JSON.stringify({ open, codes: codes.length, asked: await asked(L.page) }));
+    if (app === 'explore') {                                                         // the yes, in a mode that has no Python pane
+      await L.page.click('#rv-bar-review'); await L.page.waitForFunction(() => !document.getElementById('rv-run').disabled, null, { timeout: 10000 }); await L.page.click('#rv-run');
+      const t2 = Date.now(); let r; while ((r = await probe(f, 'py: review probe')).status !== 200 && Date.now() - t2 < 240000) await sleep(1000);
+      check(`${what}: after the yes in Explore the code runs, and the question is gone`, r.status === 200 && r.labeled > 0 && !(await asked(L.page)) && (await L.page.evaluate(() => document.body.dataset.hwMode)) === 'explore', JSON.stringify(r)); }
+  } catch (e) { check(`${what}: the viewer starts`, false, e.message); }
+  check(`${what}: no page errors`, !L.errs.length, `${L.errs.join(' | ')} (${secs(t1)})`); await L.ctx.close();
+}
 
 // ---------------------------------------------------------------- B: a fresh profile with its own code in the editor opens the link
 const OWN = 'print("OWN-CODE-RAN: the person\'s own code")\n';
