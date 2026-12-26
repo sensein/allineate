@@ -350,7 +350,8 @@ try {
     const until = async (i) => { for (let k = 0; k < 120 && !level.has(i); k++) await q.waitForTimeout(250); await q.waitForTimeout(2500); return which(); };
     await q.context().route(/s3\.amazonaws\.com\/zarr\/[^/]+\/\d+\/[\d/]+$/, async (r) => { await held; await r.continue().catch(() => {}); });   // the parts of the stains, not what says how they are stored
     await q.click('#set-mri'); await on(q, 3);
-    const first = await until(2); free(); const whole = await until(1); await q.evaluate(() => { window.__shell.hook().core.viewer.navigationState.zoomFactor.value /= 4; }); const near = await until(0);
+    const pixel = (mm) => q.evaluate((m) => { const n = window.__shell.hook().core.viewer.navigationState; n.zoomFactor.value = m / 1000 / n.displayDimensionRenderInfo.value.canonicalVoxelPhysicalSize; }, mm);
+    await pixel(0.2); const first = await until(2); free(); const whole = await until(1); await pixel(0.05); const near = await until(0);   // a whole slab has about 0.2 mm in a pixel on a laptop
     check('the MRI is coarse until the stains are there, then as fine as the screen, and the finest level comes with a closer look', first === '2,3' && whole === '1,2,3' && near === '0,1,2,3', `${first} | ${whole} | ${near}`); await q.context().close(); }
   // two stains of 179 were imaged turned over: they lie mirrored against the photo, also with the strips at their corrected places
   { const q = await start(`${BASE}?app=explore&sub=MITU01&stain=LEC&sample=179&views=mri`); await q.waitForFunction(() => /photo cannot be shown.*turned over/.test(document.getElementById('set-note')?.textContent || ''), null, { timeout: 60000 }); const even = await q.evaluate(() => document.getElementById('even').checked && !!window.__shell.current.joins);
