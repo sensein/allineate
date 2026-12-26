@@ -913,7 +913,7 @@ function linkText(ng) {
  *  layers whose code was not approved on this page (default false) } */
 function shareView(choice = {}) { const { ng, approved } = linkView(), r = linkLayers(ng.layers, approved, choice); ng.layers = r.layers; return { text: linkText(ng), left: r.left }; }
 async function shareInfo(choice = {}) {
-  const { text, left } = shareView(choice), hash = await packedHash(text);     // packed: about a third as long (#466)
+  const { text, left } = shareView(choice), hash = await packedHash(text);     // packed: less than half as long (#466)
   if (!hash) throw new Error('this view is too large for a link: use "Export labels" to share the labels instead');
   const u = new URL('index.html', location.href); u.search = ''; u.hash = hash; return { url: u.href, left };
 }
