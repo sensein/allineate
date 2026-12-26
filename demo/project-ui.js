@@ -31,14 +31,16 @@ export function modeAfterLoad(savedUi, now = '') {
  * `failed(text, close)` shows what went wrong on the image, '': no longer; `close()`: the person has read it;
  * `offerEditorCode(code, source)` puts code for the Python editor in the review panel; `modes()` the modes UI (window.__modes: `setMode`), or null without it.
  * `marking()`: pairs are marked to align two images, and "Done" is not pressed yet; `tell(text)` says something on the image for a few seconds.
+ * `started`: the end of the page's start (shell.js). A file that comes before it waits for it, since the start opens its own view (#387).
  * `uiState()` is the `ui` a project file stores, and `applyAnnotate(ui.annotate)` puts back Annotate's settings from one (issue #253): a
  * project file's only, never a link's.
  */
-export function installProject({ $, sources = () => [], hook, uiState, applyAnnotate = () => {}, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, shapesDone = async () => {}, askName = async () => true, sayNames = async () => true, failed = () => {}, banner, assets, offerEditorCode, modes = () => null, marking = () => false, tell = () => {} }) {
+export function installProject({ $, sources = () => [], hook, uiState, applyAnnotate = () => {}, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, shapesDone = async () => {}, askName = async () => true, sayNames = async () => true, failed = () => {}, banner, assets, offerEditorCode, modes = () => null, marking = () => false, tell = () => {}, started = Promise.resolve() }) {
   const site = () => new URL('.', location.href).href;
   // project: the label documents of the last project loaded ({ file, hook, doc, rev, active, docs: [{ name, text }] }); hook,
   // doc and rev identify the tracing store the shown document `active` went into, so a save can tell whether it changed
   const state = { busy: false, last: null, project: null };
+  let begun = false; started.then(() => { begun = true; });
   const say = (msg, ok = true) => {
     $('proj-status').textContent = msg; $('proj-status').style.color = ok ? '' : '#d33';
     banner.log('project: ' + msg, ok ? 'info' : 'error'); state.last = { ok, msg };
@@ -49,7 +51,13 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   const guarded = (f, what) => async (...a) => {
     if (state.busy) { say('busy with the previous file; try again in a moment', false); return; }
     state.busy = true; $('proj-save').disabled = $('proj-load').disabled = true; failed('');
-    try { await f(...a); } catch (e) { fail(what, e.message || String(e)); } finally { state.busy = false; $('proj-save').disabled = $('proj-load').disabled = false; failed([...wrong.values()].join(' '), () => wrong.clear()); }
+    try {
+      if (!begun) {                                                                // the file waits for the page; then it goes on alone
+        say('the file waits until the page has started'); const bt = banner.start('open', 'A file waits until the page has started');
+        try { await started; } finally { banner.finish(bt, true); }
+      }
+      await f(...a);
+    } catch (e) { fail(what, e.message || String(e)); } finally { state.busy = false; $('proj-save').disabled = $('proj-load').disabled = false; failed([...wrong.values()].join(' '), () => wrong.clear()); }
   };
 
   /**
