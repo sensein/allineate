@@ -147,8 +147,10 @@ try {
     await o.context().close(); }
   const saved = await page.evaluate(() => JSON.parse(JSON.stringify({ ui: window.__shell.uiState(), ng: window.__shell.hook().viewState() })));
 
+  // "Back to Stains" is for other images in the views, not for views that look elsewhere: the name of the set puts those together again
+  check('views that look elsewhere do not count as changed', !(await info(page)).linked && !(await page.locator('#set-back, .vs-changed').count()), await page.textContent('#setbar'));
+  await page.click('#set-stains'); await on(page, 4); v = await views(page); check('Stains has them look at one place again', (await info(page)).linked && right(v) && new Set(v.map((x) => JSON.stringify([x.place, x.zoom]))).size === 1, JSON.stringify(v.map((x) => [x.name, x.place, x.zoom])));
   // the next slab, and the one after a slab with one stain
-  await page.click('#set-back').catch(() => page.click('#set-stains')); await on(page, 4);
   await go(page, '60'); await on(page, 4); v = await views(page); check('the set stays on the next slab', right(v) && v.length === 4, names(v));
   // a stain that a slab lacks comes back with the next one, also after something else was changed there
   if (lacks) {

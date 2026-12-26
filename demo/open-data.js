@@ -432,6 +432,25 @@ var COLOR_DEFAULT = {
 };
 var KEYS = Object.keys(COLOR_DEFAULT);
 
+// packages/core/src/gray.ts
+var GRAY_RANGE = {
+  brightness: [-0.5, 0.5, 0.01, 0],
+  contrast: [0.2, 4, 0.05, 1],
+  gamma: [0.2, 3, 0.05, 1]
+};
+var TONES = Object.keys(GRAY_RANGE);
+var MOST = 2n ** 64n - 1n;
+var LIMITS = {
+  uint8: [0, 255],
+  int8: [-128, 127],
+  uint16: [0, 65535],
+  int16: [-32768, 32767],
+  uint32: [0, 2 ** 32 - 1],
+  int32: [-(2 ** 31), 2 ** 31 - 1],
+  uint64: [0, 2 ** 64],
+  float32: [0, 1]
+};
+
 // packages/core/src/ng-state.ts
 var apartName = (i) => i ? `image, channel ${i + 1}` : "image";
 var besideName = (i, c = 0) => `image ${i + 2}${c ? `, channel ${c + 1}` : ""}`;
@@ -3129,13 +3148,13 @@ var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 var END = "!";
 var PATH = 1e3;
-var MOST = 2e4;
+var MOST2 = 2e4;
 function unpackNames(text5) {
   const out = [];
   for (const e of text5.split(END)) {
     const [b, pre, suf] = [...e.slice(0, 3)].map((c) => DIGITS.indexOf(c));
     const like = b === 0 ? "" : out[out.length - b];
-    if (e.length < 3 || b < 0 || pre < 0 || suf < 0 || like === void 0 || pre + suf > like.length || out.length >= MOST)
+    if (e.length < 3 || b < 0 || pre < 0 || suf < 0 || like === void 0 || pre + suf > like.length || out.length >= MOST2)
       return void 0;
     const name = like.slice(0, pre) + e.slice(3) + like.slice(like.length - suf);
     if (name.length > PATH) return void 0;
@@ -3170,7 +3189,7 @@ function lengthen(x) {
   const p = x.planes;
   let planes = p;
   if (isObj(p)) {
-    const n = Number.isInteger(p.n) && p.n > 0 && p.n <= MOST ? p.n : 0;
+    const n = Number.isInteger(p.n) && p.n > 0 && p.n <= MOST2 ? p.n : 0;
     const paths = Array.isArray(files) ? inOrder(files, n, isObj(x.options) && x.options.reverse === true) : [];
     const cols = COLUMNS.map((k) => [k, unpackColumn(k, p[k], n, paths)]);
     planes = Array.from({ length: n }, (_, i) => Object.fromEntries(cols.map(([k, c]) => [k, c[i] ?? void 0])));
@@ -3531,7 +3550,7 @@ function knownPixel(k, assets, planes) {
 }
 
 // packages/app/src/pasted-link.ts
-var MOST2 = { text: 2e6, sources: 2e3 };
+var MOST3 = { text: 2e6, sources: 2e3 };
 var IN_ARCHIVE = /dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![0-9a-f-])/g;
 var decoded = (s) => {
   try {
@@ -3543,12 +3562,12 @@ var decoded = (s) => {
 var idsIn = (s) => [...s.matchAll(IN_ARCHIVE)].map((m) => m[1]);
 function addresses(source2) {
   if (typeof source2 === "string") return [source2];
-  if (Array.isArray(source2)) return source2.slice(0, MOST2.sources).flatMap((x) => Array.isArray(x) ? [] : addresses(x));
+  if (Array.isArray(source2)) return source2.slice(0, MOST3.sources).flatMap((x) => Array.isArray(x) ? [] : addresses(x));
   return source2 && typeof source2 === "object" ? addresses(source2.url) : [];
 }
 function readLink(text5) {
   const t = text5.trim();
-  if (t.length > MOST2.text || !/^[a-z0-9+|]+:\/\//i.test(t)) return null;
+  if (t.length > MOST3.text || !/^[a-z0-9+|]+:\/\//i.test(t)) return null;
   const at = t.search(/#!|#%21/i);
   const view = at < 0 ? "" : decoded(t.slice(at).replace(/^#(!|%21)/i, ""));
   if (view && !view.startsWith("{") && /^[a-z0-9+]+:\/\//i.test(view)) return { zarrs: [], others: 0, elsewhere: true };
@@ -3558,11 +3577,11 @@ function readLink(text5) {
   } catch {
   }
   if (!Array.isArray(layers)) {
-    const zarrs2 = [...new Set(idsIn(decoded(t)))].slice(0, MOST2.sources);
+    const zarrs2 = [...new Set(idsIn(decoded(t)))].slice(0, MOST3.sources);
     return zarrs2.length ? { zarrs: zarrs2, others: 0 } : null;
   }
-  const all = [...new Set(layers.slice(0, MOST2.sources).flatMap((l) => addresses(l?.source)))];
-  const zarrs = [...new Set(all.flatMap(idsIn))].slice(0, MOST2.sources);
+  const all = [...new Set(layers.slice(0, MOST3.sources).flatMap((l) => addresses(l?.source)))];
+  const zarrs = [...new Set(all.flatMap(idsIn))].slice(0, MOST3.sources);
   return { zarrs, others: all.filter((u) => !idsIn(u).length && !u.startsWith("local://")).length };
 }
 var images = (n) => `${n} image${n === 1 ? "" : "s"}`;
