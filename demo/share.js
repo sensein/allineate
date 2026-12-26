@@ -99,6 +99,20 @@ var TRACE_OUTLINE_SHADER = `void main() {
 var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
 
+// packages/core/src/memory.ts
+var MB = 1e6;
+var MEMORY_LIMITS = {
+  computer: { app: 100 * MB, viewer: 300 * MB, models: 500 * MB, system: 2e3 * MB, graphics: 1e3 * MB },
+  // the last two are Neuroglancer's own
+  tablet: { app: 50 * MB, viewer: 150 * MB, models: 150 * MB, system: 600 * MB, graphics: 400 * MB }
+};
+var VIEW_LIMITS = {
+  computer: { system: 3e3 * MB, graphics: 2e3 * MB },
+  tablet: { system: 1e3 * MB, graphics: 800 * MB }
+};
+var LEAST = 200 * MB;
+var STEP = 50 * MB;
+
 // packages/app/src/share.ts
 var HIDDEN = /[\p{Cc}\p{Cf}\p{Co}\p{Zl}\p{Zp}]/gu;
 function shownName(name, max = 120) {
@@ -287,6 +301,57 @@ function describeKeptNames(omitted, current) {
   return { intro, lines };
 }
 
+// packages/app/src/again.ts
+var AGAIN_KEY = "hw-again";
+var session = () => {
+  try {
+    return sessionStorage;
+  } catch {
+    return null;
+  }
+};
+function keepStart(start, at = location, store = session()) {
+  try {
+    store?.removeItem(AGAIN_KEY);
+    if (start) store?.setItem(AGAIN_KEY, JSON.stringify({ href: at.href, ...start }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+function withMode(search, mode) {
+  const q = search.replace(/^\?/, "").split("&").filter((p) => p && !/^app(=|$)/.test(p));
+  return `?${[`app=${mode}`, ...q].join("&")}`;
+}
+function otherAddress(hash, w = window) {
+  let other = w.location.hash !== hash;
+  w.addEventListener("hashchange", (e) => {
+    other = new URL(e.newURL || w.location.href).hash !== hash;
+  });
+  return () => other;
+}
+var notesOf = (l) => l.type === "annotation" && Array.isArray(l.annotations) ? l.annotations : [];
+function drawnAsSaved(layers, name, ours, saved) {
+  return layers.map((l) => {
+    if (l.type !== "annotation" || l.name !== name) return l;
+    const all = notesOf(l);
+    const own = (a) => ours.has(String(a?.id));
+    const first = all.findIndex(own);
+    const at = first < 0 ? all.length : first;
+    return { ...l, annotations: [...all.slice(0, at), ...saved, ...all.slice(at).filter((a) => !own(a))] };
+  });
+}
+function notesAsSaved(layers, saved, drawn) {
+  const of = (name) => saved.filter((s) => s.layer.name === name).map((s) => s.note);
+  const out = layers.map((l) => {
+    const back = of(l.name);
+    if (l.type !== "annotation" || !back.length && !notesOf(l).some((a) => drawn(l, a))) return l;
+    return { ...l, annotations: [...notesOf(l).filter((a) => !drawn(l, a)), ...back] };
+  });
+  for (const { layer } of saved) if (!out.some((l) => l.name === layer.name)) out.push({ ...layer, annotations: of(layer.name) });
+  return out;
+}
+
 // packages/app/src/share-dialog.ts
 var STYLE = `
 dialog.sh-dialog { width:min(720px,94vw); max-height:90vh; padding:0; border:1px solid var(--line,#d9d9d3); border-radius:10px;
@@ -357,9 +422,14 @@ function askChoice(o) {
     const onClose = () => {
       if (!d.open) finish(null);
     };
+    const onCancel = (e) => {
+      e.preventDefault();
+      finish(null);
+    };
     const finish = (button) => {
       if (done) return;
       done = true;
+      d.removeEventListener("cancel", onCancel);
       d.removeEventListener("close", onClose);
       pending.delete(d);
       const checks = {};
@@ -380,6 +450,7 @@ function askChoice(o) {
     if (first) first.autofocus = true;
     d.replaceChildren(body, act);
     d.addEventListener("close", onClose);
+    d.addEventListener("cancel", onCancel);
     d.showModal();
     first?.focus();
   });
@@ -391,16 +462,21 @@ export {
   describeKeptNames,
   describeLabelExport,
   describeLink,
+  drawnAsSaved,
   hasPython,
   isCodeLayer,
   isPyPointsLayer,
+  keepStart,
   linkContents,
   linkLayers,
   namesInLabels,
   namesLine,
+  notesAsSaved,
+  otherAddress,
   otherIdentifiers,
   pythonLines,
   runOf,
   shownName,
-  typedNames
+  typedNames,
+  withMode
 };

@@ -230,7 +230,7 @@ export class DandiCollection implements Collection {
     /** only what is under this folder, or this file */
     readonly under = '',
     private readonly get: Get = getJson,
-    private readonly makeThumbnail: (item: DandiItem, px: number, signal?: AbortSignal) => Promise<Blob | null> = async () => null,
+    private readonly makeThumbnail: (item: DandiItem, px: number) => Promise<Blob | null> = async () => null,
   ) {
     this.id = `dandi:${info.id}/${info.version}`;
     this.title = info.title;
@@ -279,8 +279,8 @@ export class DandiCollection implements Collection {
         if (!r.next) break;
       }
   }
-  thumbnail(i: CollectionItem, px: number, signal?: AbortSignal): Promise<Blob | null> {
-    return this.makeThumbnail(i as DandiItem, px, signal);
+  thumbnail(i: CollectionItem, px: number): Promise<Blob | null> {
+    return this.makeThumbnail(i as DandiItem, px);
   }
   async resolve(items: readonly CollectionItem[], signal?: AbortSignal): Promise<ResolvedItems> {
     const got = await inParts(items, 6, (i) => assetOf(i.id, this.get, signal));

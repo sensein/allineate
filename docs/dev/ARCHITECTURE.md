@@ -39,7 +39,7 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 | `ng-hook.js`: Python bridge, result layers, its small UI | `app` | pilot |
 | `shell.js`, `banner.js`, `index.html`, `py/` | `app`                     | pilot |
 | UI modes (issues #19, #176; the page's only layout) | `app/src/modes/*` -> `demo/modes.js` (+ `demo/modes.css`; Explore lists DANDI 000108 live from the DANDI API, else `demo/catalog.json`, built by `scripts/build_catalog.py`); Neuroglancer layout / chrome setters in `core/src/layout.ts` | new (generated); the shell always loads it |
-| `channels.js` (new: channel state, shader, presets, link form; issue #18) | `app/src/channels.ts` | new (generated); its panel is the pilot module `channels-ui.js`, which the UI modes place beside the view (Explore, Annotate) and in Workbench |
+| `channels.js` (new: channel state, shader, presets, link form; issue #18) | `app/src/channels.ts` | new (generated); its panel is the pilot module `channels-ui.js`, which the UI modes place beside the view (Explore, Annotate) |
 
 **Front page** (issue #289): `app/src/front/start.ts` -> `demo/start.js` decides in the head: the bare address shows the front page
 (`app/src/front/index.ts` -> `demo/front.js`, `demo/front.css`), any other address imports `demo/shell.js`. The datasets are data,
@@ -89,6 +89,7 @@ tracing module (`trace-ui.js`) gets the same core.
 | `segstore.ts` | `SegmentationStore`: segmentations named by their run parameters, kept (LRU) or regenerated from a link | unit, e2e |
 | `wanted.ts` | puts chunks of a slab aside whose voxels are far smaller than a pixel, until a view needs them | unit, e2e |
 | `protocol.ts`, `router.ts`, `sw.ts` | the service worker: routes each request to the page whose token the URL names | unit (fake pages), e2e |
+| `dropped.ts` | in the service worker: ends the requests that Neuroglancer dropped (#279) | unit, e2e |
 | `page-token.ts` | `demo/ng-token.js`: this page's token, and the link in the URL hash pointed at it before Neuroglancer starts | unit (`volumes.ts`), e2e |
 | `nested-site.ts` | the sandbox (`staging/`) and the previews (`pr-<n>/`) under the live site: which one a page belongs to, and storage of its own for it (#377; docs/dev/DEPLOY.md) | unit, e2e |
 | `hash-gate.ts`, `ng-early.ts` | `demo/ng-early.js`: keeps the URL hash from Neuroglancer until the hook has checked it (#69, #120) | unit, e2e |
@@ -279,7 +280,9 @@ How the hook uses it:
   exported networks: the `onnx` backend returns float tiles, and the runner blends them and decodes each core once it is
   final ([ONNX-BROWSER.md](ONNX-BROWSER.md)).
 - **Memory guards** replace the pilot's 100-tile cap: at most 400 tiles and 768 MiB of labels per run, centre first; a run
-  that hits a guard says how many tiles ran and `window.__hwNg.last.complete` is false. A run whose first tile alone would
+  that hits a guard says so in its last message (`partialText`) and `window.__hwNg.last.complete` is false. Its layer's
+  name ends with `(part of the view)`, which links and project files keep, and Annotate shows a note over the image until
+  the next run or until the view is left (`window.__hwNg.partial()`, #421). A run whose first tile alone would
   exceed the cap is refused, and the run box is clipped to the level's shape once the backend has prepared the job (a box
   that does not overlap the level is refused; #112). One budget of 1 GiB (`memoryBytes`) holds the tile cache (at most
   512 MiB of its own) and the result of each run in progress: a run reserves its result's bytes, cached tiles are evicted
@@ -435,16 +438,26 @@ outline redraw is tried again at most 3 times. Redrawing outlines loads Python f
 outlines makes the page download Pyodide and numpy (tens of MB, from the jsDelivr CDN, which sees the person's IP
 address) without asking. Over 20, the panel says that drawing loads Python.
 
-Memory (security review L2): one 1 GB chunk cache for all open zarrs (each strip's cache could reach 700 MB before):
-`CHUNK_CACHE` in `demo/zarr.js` drops the least recently used chunk first, whichever zarr holds it
-(`packages/core/test/chunk-cache.test.ts`).
+**Memory** (issue #406). There is one budget for the whole page, in `packages/core/src/memory.ts`: about 1.3 GB on a tablet or a
+phone, 4 GB on a computer. Five stores share it. Three are chunk caches of `demo/zarr.js` (`CHUNK_CACHE`, one each for the app
+page, the viewer in it and the models' worker), which drop the least recently used chunk first, whichever zarr holds it. Two are
+Neuroglancer's, in memory and on the graphics card. When a read fails for lack of memory, `freeChunks()` empties the cache and
+halves its limit, the other page does the same, Neuroglancer lets go of what no view shows (`ViewerMemory.giveBack()`), and the
+read is tried again. The page says it once. A view that needs more than Neuroglancer's limits gets more, up to `VIEW_LIMITS`
+(800 MB on the graphics card of a tablet), and gives it back afterwards (`ViewerMemory.fit()`, each second). Beyond that, parts
+of it stay blurred or empty, and the page says so once. `window.__hwNg.memory.use()` tells what the viewer's stores hold and may hold.
+Images opened from files (`READ_LIMITS`) and results of models (`packages/runtime`) have limits of their own.
 
 **Which chunk of a slab is read first.** The archive answers over HTTP/1.1, so a browser has six connections to it. All strips
 wait in one line (`LINE` in `demo/zarr.js`): the coarsest level first, then who came first. The first chunk of a slab at a depth
 also brings the whole slab at its coarsest level (about 0.5 MB), so that zooming out has a picture at once. Neuroglancer keeps
 loading what it once asked for when the view goes to a coarser level; `Wanted` puts chunks aside that are two levels finer than any
-view needs, and reads on when a view comes back. What Neuroglancer gives up itself reaches the page through the service
-worker (`hw-cancel`) and is not read either.
+view needs, and reads on when a view comes back. What Neuroglancer gives up itself is not read either, and its place in the
+service worker (512 at most) is free at once (#279). Browsers do not tell a service worker of an aborted fetch, so
+`dropped-requests.patch` does: each request for a part of a volume has a number in a header, and Neuroglancer's worker asks for
+`virtual/dropped?<worker>=<numbers>` when it aborts some. The service worker (`dropped.ts`) ends these requests and tells the page
+(`hw-cancel`). By number and not by address, since the same part can be asked for again at once. Without a service worker, or with
+an older one, that address does not exist, and nothing else happens.
 
 **Opening a slab** (#329). Chunks are unpacked in up to four workers (`demo/unpack.js`, `demo/unpack-worker.js`), so the page
 answers meanwhile. A worker has two chunks at most. The others wait in the page, the coarsest level first, and one that nobody
@@ -452,6 +465,15 @@ wants any more leaves. While 16 wait, no more of that level or a finer one are r
 it also does so once a worker fails, or has work and says nothing for 20 seconds. Of the stains that are not on screen only the finest and the coarsest level are read before the view opens
 (`init(true)`): of 3,873 strips none lacks a level between without lacking one of these. The small pictures of the list wait until
 the image on screen has all it shows, but not longer than a minute.
+
+**Small pictures** (#407). The reader worker (`demo/reader-worker.js`) makes the pictures of both lists, Explore's and "Open
+data", and hands back only the packed picture. A slab's picture needs its coarsest level alone (`init('top')`) and one plane
+of it, so only the blocks of a chunk with that plane are unpacked. Its chunks are never kept (`new Slab(ids, false)`), so they
+do not push those of the slab on screen out of the cache. The worker ends 3 seconds after the last picture. In a browser
+without `OffscreenCanvas` in workers the page packs the pixels, and without the worker it makes a slab's picture itself. After
+a failure for lack of memory its worker ends, and pictures are made one at a time. That one is made again after 10 and after 30
+seconds, then its row says that it has none; the others do not wait for it (`packages/app/src/picture-turn.ts`). A worker that
+ends at its first picture has answered a ping before, so it is not taken for a browser in which none starts.
 
 Layer names are not checked: the app's result layers are `allineate ...`, and links and project files made before #220
 name them `hwseg ...`; both load alike, since the checks read sources, run parameters and shaders (`sanitize.test.ts`).
@@ -465,7 +487,7 @@ project's view passes; tampered layers are refused or asked about); e2e `demo/te
 - **Neuroglancer**: `scripts/build_neuroglancer.sh` builds the pinned commit (a full SHA in the script,
   `docs/dev/PINS.md`; in CI only the read-only `build` job) with the patches in `scripts/neuroglancer/` applied
   (`annotation-to-json.patch`, #95; `no-eval.patch` and `numcodecs-no-eval.patch`, see "Neuroglancer without code from
-  strings" below; `zarr3-jpegxl.patch`, see "JPEG XL in Zarr v3" below; `scale-bar.patch`, a darker box behind the scale bar, so that it can be read on white; the CI cache key covers the pin, Neuroglancer's lock file, the build script and
+  strings" below; `zarr3-jpegxl.patch`, see "JPEG XL in Zarr v3" below; `scale-bar.patch`, a darker box behind the scale bar, so that it can be read on white; `dropped-requests.patch`, which tells the service worker of a request that is not needed any more; the CI cache key covers the pin, Neuroglancer's lock file, the build script and
   `scripts/neuroglancer/`); `scripts/assemble_pages.sh` copies `demo/`, adds the pinned runtimes under `vendor/` (see
   below) and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html` (and, since #73,
   `<script src="../ng-token.js">` before Neuroglancer's own scripts: `scripts/inject_ng_scripts.py` puts it right after
