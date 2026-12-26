@@ -409,6 +409,23 @@ the plane and the stain it was drawn on, and an eye.
   label, so all its shapes change. Type a name if you need one, or leave it empty to have the shape named after its label. A name is free text and is saved in files and links.
 - **Hide** and **Only this** are for this view only. Exports and links keep every shape.
 
+**Comments.** Under the box of the selected shape you can write a comment, and **Reply** to one. On a tablet and in a small window the box has
+two tabs for this, **Shape** and **Comments**. Ctrl+Enter, or Cmd+Enter on a Mac, sends what you typed. **Resolve** folds a thread to one line, and **Open again** opens it. Under **•••** you
+can edit or delete your own comments. Undo takes back each step. Shapes loaded from a file can have comments, too.
+
+![Annotate: an outline on YO is selected, with an open thread of three comments and a resolved one on the right. The scale bar is 10 mm.](img/comments.jpg)
+
+- The row of a shape shows how many comments it has, in bold while a thread is open. The button with the speech bubble over the list
+  leaves only the shapes with open threads.
+- Your name stands on what you write. You type it under ▾ beside **Save**, and nobody checks it.
+- Comments are saved in project files and label files, **not in links**. The page says so before the first file. Without names, the texts stay as written.
+- To get the comments of a colleague onto your own shapes, use **Add only the comments of a file** under ▾ beside **Save**. Nothing else of
+  the file comes in, and a comment that you already have is not added twice. The page first says how many comments
+  are new, changed or deleted, and who wrote them. A text that the file changes stays under the comment as **Earlier text**, until you
+  **Remove** it. When you delete your own comment, its texts are gone for good, also from the copy of a colleague as soon as they take in your
+  update. **Comment deleted**, with your name and the time, stays. Names are not checked: somebody who uses your name can delete your text in every
+  copy that takes their file in. The page asks before, and Undo takes it back. If a shape would get more than 200 comments, nothing is added. It works for shapes that came from the same file.
+
 The plane numbers in the list, in the messages and under the image are the same: planes of the image. Outlines have the color of
 their class until you give the label another one.
 
@@ -457,14 +474,14 @@ exported. Before anything drops unsaved work (opening another sample or stain, *
 the page lists what would be lost and asks. **Stay** (or Esc) keeps the current view, and **Go on without it** drops the
 work. Closing or reloading the tab makes the browser ask too.
 
-**After a reload.** While you draw, this browser keeps your unsaved shapes and edits for each image. If the page reloads, or a
+**After a reload.** While you draw, this browser keeps your unsaved shapes, edits and comments for each image. If the page reloads, or a
 tablet drops it, they come back and a line says "Your unsaved work from 14:32 is back", with **Discard**. If you open the image
 in another way, for example from a link, Annotate asks: **Bring it back**, **Not now** or **Delete it**. Nothing you have open is
 replaced before you say yes.
 
 - This is no backup. It stays in this one browser until you save, discard or delete the work. On a shared computer, the next
   person can see it.
-- Not kept: a polygon that is not finished, annotations drawn with Neuroglancer's own tools, and corrected image facts.
+- Not kept: a polygon that is not finished, a comment that was not sent, annotations drawn with Neuroglancer's own tools, and corrected image facts.
 - Undo starts new after the work is brought back.
 - If the browser has no room, the page says so. Save the project then.
 
@@ -479,7 +496,7 @@ shapes are not filled, with an option to omit your current name. Then it downloa
 [label schema](../labels/SCHEMA.md). It holds:
 
 - every shape as a vector annotation on its plane, with vertices in micrometers, its kind, its label (text, and for a term
-  the CURIE, IRI and ontology release), its class, author and time;
+  the CURIE, IRI and ontology release), its class, author and time, and the comments on it;
 - the painted labels of each label set;
 - a provenance record and a reference to the volume.
 

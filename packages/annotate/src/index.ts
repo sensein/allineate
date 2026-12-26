@@ -3,5 +3,7 @@
 export * from './trace.js';
 export * from './labels.js';
 export * from './jsontext.js';
+export * from './records.js';
+export * from './comments.js';
 export * from './zip.js';
 export * from './project.js';

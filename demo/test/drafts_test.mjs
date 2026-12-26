@@ -1,7 +1,7 @@
 // Unsaved shapes stay in the browser (issue #492): a page that ends without any question loses nothing. After a reload they are back, with
 // "Discard"; in another tab, or beside the shapes of a link, the person is asked. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
-import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 const PORT = +(process.env.PORT || 8449), HERE = path.dirname(fileURLToPath(import.meta.url)), SHOTS = process.env.SHOT_DIR || '.';
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
@@ -35,6 +35,12 @@ await draw(p, -800); check('a shape drawn after that is kept, too, and once', aw
 await p.evaluate(async () => { const t = window.__shell.hook().trace; await t.edit(t.shapes()[2].id, { op: 'translate', d: [3, 3] }); location.reload(); }).catch(() => {}); was.shapes = ''; await sleep(500); await ready(p); await until(p, () => /is back/.test(document.getElementById('told').textContent)); now = await state(p);
 check('a change just before the page goes is kept', now.n === 3 && await p.evaluate(() => { const s = window.__shell.hook().trace.shapes(); return s[2].vertices[0][0] - s[0].vertices[0][0]; }) === 3, JSON.stringify(now)); was = now;
 
+// ---- a comment on a shape (#462) comes back with it, and this browser still knows that it was written here
+const said = () => p.evaluate(() => { const t = window.__shell.hook().trace, l = t.records(t.shapes()[0].id); return JSON.stringify(l.map((r) => [r.id, r.kind, r.text, r.by, t.wrote(r.id)])); });
+await p.evaluate(async () => { const t = window.__shell.hook().trace; await t.edit(t.shapes()[0].id, { op: 'comment', act: { op: 'add', text: 'Is this the edge?' } }); }); const talk = await said();
+await p.evaluate(() => location.reload()).catch(() => {}); await sleep(500); await ready(p); await until(p, () => /is back/.test(document.getElementById('told').textContent)); now = await state(p);
+check('a comment comes back, too, and as written here', /Is this the edge\?","tester",true/.test(talk) && await said() === talk && now.unsaved === 3, JSON.stringify([talk, await said(), now.unsaved])); was = now;
+
 // ---- another tab: not while the first one is open; then the page is ended, and the person is asked
 { const q = await open(); await sleep(3000); check('another tab does not take the work of a page that is open', !(await state(q)).ask && (await state(q)).n === 0); await q.close(); }
 await p.close({ runBeforeUnload: false }); p = await open(); await asks(p); now = await state(p); await p.screenshot({ path: path.join(SHOTS, 'drafts_ask.png') });
@@ -43,7 +49,9 @@ await p.click('#draft-dialog-later'); await p.close({ runBeforeUnload: false });
 check('"Bring it back" does', now.shapes === was.shapes && now.counts === was.counts && now.unsaved === 3, JSON.stringify([was, now])); check('and it is kept once', await keeps(p, 3), JSON.stringify(await kept(p)));
 
 // ---- saved work is not kept; a link with shapes, and unsaved work on the same image
-await p.evaluate(() => { const t = window.__shell.hook().trace; t.saved(t.mark()); }); check('once it is saved, the browser keeps nothing', await keeps(p, ''), JSON.stringify(await kept(p)));
+{ const got = p.waitForEvent('download', { timeout: 120000 }); await p.evaluate(() => document.getElementById('trace-export').click()); await p.waitForSelector('#export-dialog[open]', { timeout: 120000 }); await p.click('#export-dialog-omit'); const text = fs.readFileSync(await (await got).path(), 'utf8');
+  check('a label file with "Omit my current name" has the comment written before the reload, and the name nowhere', /Is this the edge\?/.test(text) && !/tester/.test(text), (text.match(/.{80}tester.{40}/) || [''])[0]); }
+check('once it is saved, the browser keeps nothing', await keeps(p, ''), JSON.stringify(await kept(p)));
 const link = await p.evaluate(() => window.__shell.shareUrl()); await p.evaluate(() => { const t = window.__shell.hook().trace; return t.edit(t.shapes()[0].id, { op: 'remove' }); }); check('a deleted shape is a change, too', await keeps(p, 1), JSON.stringify(await kept(p))); was = await state(p); await p.close({ runBeforeUnload: false });
 p = await open(link); await asks(p); await until(p, () => window.__shell.hook().trace.info().edits === 3); now = await state(p); check('a link with shapes: the person is asked first, and nothing is changed', now.n === 3 && /takes the place of the shapes that are here now/.test(now.ask), JSON.stringify(now));
 await p.click('#draft-dialog-take'); await until(p, () => window.__shell.hook().trace.info().edits === 2); await sleep(1500); now = await state(p); const lines = await p.evaluate(() => window.__shell.hook().viewState().layers.find((l) => l.name === 'trace outlines').annotations.length);
