@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   act,
   COMMENT_LIMITS,
+  commentsIn,
+  commentsText,
   countComments,
   isRec,
   joinRecords,
@@ -9,6 +11,7 @@ import {
   newId,
   NO_NAME,
   readRecords,
+  rename,
   threadsOf,
   timeAfter,
   withoutName,
@@ -267,5 +270,24 @@ describe('limits', () => {
     const cut = limitFile([l.slice(0, 5), mine, l.slice(5, 20)], small);
     expect(cut.leftOut).toBe(11);
     expect(cut.lists.map((x) => x.length)).toEqual([5, 1, 4]);
+  });
+});
+
+describe('what a document says of its comments', () => {
+  it('counts what stands, and names go only where they were written here', () => {
+    let l = say([], { op: 'add', text: 'one' }, NO_NAME);
+    l = say(l, { op: 'add', text: 'two' }, NO_NAME);
+    l = say(l, { op: 'add', to: l[0]!.id, text: 'three' }, NO_NAME);
+    expect(commentsIn([{ properties: { records: l } }, { properties: {} }, null, { properties: { records: [] } }])).toEqual({
+      comments: 3,
+      shapes: 1,
+    });
+    l = say(l, { op: 'delete', of: l[0]!.id });
+    expect(commentsText(commentsIn([{ properties: { records: l } }]))).toBe('2 comments on 1 shape');
+    const [gone, two, three] = l.filter((r) => r.kind === 'comment.add') as [Rec, Rec, Rec];
+    const named = rename(l, new Set([gone.id, two.id, l.find((r) => r.kind === 'comment.delete')!.id]), NO_NAME, 'Ana');
+    expect(named.filter((r) => r.by === 'Ana').map((r) => r.id)).toEqual([two.id]); // not the deleted one, and not one from elsewhere
+    expect(named.find((r) => r.id === three.id)).toBe(three);
+    expect(readRecords(named)).toEqual({ records: named, leftOut: 0 });
   });
 });

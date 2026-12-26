@@ -13,6 +13,7 @@
 // every model-run layer's source replaced by `run:<n>`, an index into `model_runs`: the run parameters live in one place,
 // and Python code is never inside the view state. Loading rebuilds the layer URLs from the runs (resolveView).
 import { decodeParams, encodeParams, splitSegId, volumeIdOf, volumeSourceUrl, type LayerSpec, type ViewState } from '@hwseg/core';
+import { commentsIn, commentsText } from './comments.js';
 import { canonicalJsonText, member, parseJsonText, setMember, stringifyJsonText, toJsonNode, type JsonNode } from './jsontext.js';
 import { listZip, readZip, streamInflate, writeZip, ZipError, type Inflate, type ZipEntryIn } from './zip.js';
 import { sanitizeLabel, type ShapeLabel } from './trace.js';
@@ -708,6 +709,8 @@ export interface LabelSummary {
   annotators: string[];
   /** who drew the annotations (their `author`, label schema 1.1) */
   authors: string[];
+  /** what people said about shapes (#462) */
+  talk: { comments: number; shapes: number };
 }
 
 /** A traced vector shape (docs/labels/SCHEMA.md, "Vector shapes"): an annotation the tracing tools wrote with its kind. */
@@ -737,6 +740,7 @@ export function summarizeLabels(name: string, doc: LabelDocJson): LabelSummary {
     shapes: (doc.annotations ?? []).filter(isTracedShape).length,
     annotators,
     authors,
+    talk: commentsIn(doc.annotations),
   };
 }
 
@@ -831,7 +835,10 @@ async function anonymize(tree: JsonNode, date: string): Promise<void> {
     if (keep.length) prm.e = keep;
     else p.e = p.e.filter(([k]) => k !== 'params');
   }
-  for (const a of list(member(tree, 'annotations'))) changed = anon(a, 'author') || changed;
+  for (const a of list(member(tree, 'annotations'))) {
+    changed = anon(a, 'author') || changed;
+    for (const r of list(member(member(a, 'properties'), 'records'))) changed = anon(r, 'by') || changed; // who wrote a comment (#462)
+  }
   const anonVersion = (v: JsonNode | undefined) => strOf(member(v, 'author')) === REREAD_AUTHOR || anon(v, 'author');
   anonVersion(ver);
   for (const h of list(member(tree, 'history'))) anonVersion(h);
@@ -853,7 +860,10 @@ export function hasNames(doc: LabelDocJson): boolean {
   const byPerson = (v: unknown) => named(v) && v !== REREAD_AUTHOR;
   return (
     (doc.provenance ?? []).some((p) => named(p.annotator) || NAME_PARAMS.some((k) => isObj(p.params) && k in p.params)) ||
-    annotationsList(doc).some((a) => named(a.author)) ||
+    annotationsList(doc).some(
+      (a) =>
+        named(a.author) || (isObj(a.properties) && Array.isArray(a.properties.records) && a.properties.records.some((r) => named(r?.by))),
+    ) ||
     byPerson(doc.version?.author) ||
     (doc.history ?? []).some((h) => byPerson(h?.author))
   );
@@ -866,7 +876,7 @@ const shapeNames = (doc: LabelDocJson): number =>
 /**
  * What still identifies people in a label document after its names are removed (docs/project/SCHEMA.md, "Names"): the
  * save report lists these, so "no names" never claims more than it does. Free text (provenance `notes`, version and
- * history messages, labels typed as free text, names typed for single shapes) is kept as written; pseudonymous author ids
+ * history messages, labels typed as free text, names typed for single shapes, comments) is kept as written; pseudonymous author ids
  * (merge label sets `<task>__<id>`) and signing records (SIGNING_PARAMS) are kept, because attribution and signature checks depend on them.
  */
 export function keptIdentifiers(doc: LabelDocJson): string[] {
@@ -890,6 +900,8 @@ export function keptIdentifiers(doc: LabelDocJson): string[] {
   if (messages) out.push(`version messages (${messages})`);
   if (typed) out.push(`free-text labels (${s(typed, 'annotation')})`);
   if (shapeNames(doc)) out.push(`names typed for ${s(shapeNames(doc), 'shape')}`);
+  const talk = commentsIn(doc.annotations);
+  if (talk.comments) out.push(`the texts of ${commentsText(talk)}`);
   if (ids.size) out.push(`pseudonymous author ids (${s(ids.size, 'author')}, in label set names)`);
   if (signed) out.push(`signing keys and signatures (${s(signed, 'provenance record')})`);
   return out;
@@ -1060,6 +1072,11 @@ export async function buildProject(
   const pythonRuns = runs.filter((r) => r.code).length;
   const names = !!manifest.created_by || namedDocs;
   const own = manifest.sources.filter((s) => s.computer === true).length;
+  const talk = { comments: 0, shapes: 0 };
+  for (const x of summaries) {
+    talk.comments += x.talk.comments;
+    talk.shapes += x.talk.shapes;
+  }
   const contains = [
     'view (position, zoom, layers)',
     ...(runs.length ? [`${runs.length} model run${runs.length > 1 ? 's' : ''} (parameters)`] : []),
@@ -1076,6 +1093,7 @@ export async function buildProject(
         : []),
     ...(!names && kept.length ? [`kept as written: ${kept.join(', ')}`] : []),
     ...(names && namedShapes ? [`names typed for ${namedShapes} shape${namedShapes === 1 ? '' : 's'}`] : []),
+    ...(names && talk.comments ? [commentsText(talk)] : []),
     ...(own ? [`names of ${own} image file${own === 1 ? '' : 's'} on this computer and of their folder (not the images)`] : []),
     'times',
   ];
@@ -1359,7 +1377,8 @@ export function describeProject(p: Project): string[] {
     const sets = Object.entries(s.sets).map(([k, v]) => `${k} (${v.chunks} chunk${v.chunks === 1 ? '' : 's'})`);
     const other = s.annotations - s.shapes;
     const more = other ? ` and ${other} other annotation${other === 1 ? '' : 's'}` : '';
-    lines.push(`labels "${name}": ${sets.join(', ') || 'no label sets'}, ${shapesText(s.shapes)}${more}, level ${s.level}`);
+    const talk = s.talk.comments ? `, ${commentsText(s.talk)}` : '';
+    lines.push(`labels "${name}": ${sets.join(', ') || 'no label sets'}, ${shapesText(s.shapes)}${more}${talk}, level ${s.level}`);
   }
   if (py.length)
     lines.push(`Python code for ${py.length} layer${py.length > 1 ? 's' : ''} (${py.join(', ')}): not run until you approve it`);

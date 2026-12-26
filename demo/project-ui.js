@@ -9,7 +9,7 @@
 // A project can hold several label documents; the page shows one (the one named "trace", else the first). Saving keeps
 // every document of the loaded project under its own name and replaces only the shown one with what the tracing module
 // holds now (byte for byte the same while it is unchanged). Leaving any of them out needs the person's OK (issue #128).
-import { describeProject, PROJECT_LIMITS, PROJECT_SUFFIX, readAnnotateSettings, readProject, resolveView, shownText, sniffProject, writeProject } from './project.js';
+import { checkLabelFileSize, describeProject, PROJECT_LIMITS, PROJECT_SUFFIX, readAnnotateSettings, readProject, resolveView, shownText, sniffProject, writeProject } from './project.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -41,7 +41,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
     banner.log('project: ' + msg, ok ? 'info' : 'error'); state.last = { ok, msg };
   };
   // what went wrong is also said on the image: this panel is closed most of the time, and Save stands in the top bar. It stays until a save or load works
-  const NOT_SAVED = 'The file was not saved', NOT_OPENED = 'The file was not opened', wrong = new Map();
+  const NOT_SAVED = 'The file was not saved', NOT_OPENED = 'The file was not opened', NOT_ADDED = 'The comments were not added', wrong = new Map();
   const fail = (what, why) => { say(why, false); wrong.set(what, `${what}: ${shownText(why, 300)}${/[.!?]$/.test(why) ? '' : '.'}`); };
   const guarded = (f, what) => async (...a) => {
     if (state.busy) { say('busy with the previous file; try again in a moment', false); return; }
@@ -97,8 +97,9 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
     a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
     done(); wrong.clear();
     const docs = said.length ? ` Label documents: ${said.join(', ')}.` : '', pairs = marking() ? 'The marked pairs are not in the file until you press Done.' : '';
-    if (pairs) tell(pairs);                                                        // Save in the top bar: the panel with the text below is closed
-    say(`saved ${name} (${(bytes.length / 1024).toFixed(0)} KB). ${pairs && pairs + ' '}It contains: ${report.contains.join('; ')}.${docs}${h.trace && h.trace.info().drawing ? ' The shape that you are drawing is not in it: finish it and save again.' : ''}`);
+    const begun = (modes() && modes().unsentComments) || 0, unsent = begun ? `${begun === 1 ? 'A comment that you began is' : `${begun} comments that you began are`} not in the file. Send ${begun === 1 ? 'it' : 'them'} and save again.` : '';
+    if (pairs || unsent) tell([pairs, unsent].filter(Boolean).join(' '));                                                        // Save in the top bar: the panel with the text below is closed
+    say(`saved ${name} (${(bytes.length / 1024).toFixed(0)} KB). ${pairs && pairs + ' '}It contains: ${report.contains.join('; ')}.${docs}${unsent && ' ' + unsent}${h.trace && h.trace.info().drawing ? ' The shape that you are drawing is not in it: finish it and save again.' : ''}`);
     return { name, bytes, report };
   }
 
@@ -128,6 +129,15 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   async function loadLabels(file) {
     const r = await (await readyHook()).trace.loadFile(file);
     say(`loaded labels from ${file.name}: ${r.blocks} label blocks, ${r.outlines} outlines`); wrong.delete(NOT_OPENED);
+  }
+  /** "Add only the comments": those of a project or label file go onto the shapes that are on screen, and nothing else of the file comes in (#462) */
+  async function addComments(file) {
+    if (file.size > PROJECT_LIMITS.fileBytes) throw new Error(`${file.name} has ${(file.size / 2 ** 20).toFixed(0)} MB (limit ${PROJECT_LIMITS.fileBytes / 2 ** 20} MB)`);
+    const h = await readyHook(), bytes = new Uint8Array(await file.arrayBuffer());
+    let docs;
+    if (sniffProject(bytes) === 'labels-json') { checkLabelFileSize(file.size, file.name); docs = [JSON.parse(new TextDecoder().decode(bytes))]; } else docs = (await readProject(bytes)).labels.map((l) => l.doc);
+    const r = h.trace.addComments(docs);
+    say(`comments of ${file.name}: ${r.comments} new on ${r.shapes} shape(s), ${r.elsewhere} on shapes that are not here${r.leftOut ? `, ${r.leftOut} left out` : ''}`); wrong.delete(NOT_ADDED);
   }
   /** a file dropped in Review, where a .json is read as a review set: a label or project file is loaded as elsewhere (#357); false: not one */
   async function takes(file) {
@@ -213,6 +223,6 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   };
   const reach = () => { for (const t of ['dragover', 'drop']) $('ng').contentWindow.addEventListener(t, hand, true); };
   reach(); document.addEventListener('load', (e) => { if (e.target === $('ng')) reach(); }, true);
-  window.__project = { save: guarded(save, NOT_SAVED), load: guarded(load, NOT_OPENED), loadLabels: guarded(loadLabels, NOT_OPENED), takes, get busy() { return state.busy; }, get last() { return state.last; } };   // also for tests
+  window.__project = { save: guarded(save, NOT_SAVED), load: guarded(load, NOT_OPENED), loadLabels: guarded(loadLabels, NOT_OPENED), addComments: guarded(addComments, NOT_ADDED), takes, get busy() { return state.busy; }, get last() { return state.last; } };   // also for tests
   return window.__project;
 }
