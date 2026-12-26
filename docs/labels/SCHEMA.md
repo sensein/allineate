@@ -191,7 +191,7 @@ otherwise the set's filled shapes keep their outline, class and voxels (voxels p
 fill, another fill than the viewer's, such as the label library's, or shapes that were never painted), and the viewer says
 why. A coverage region that no tool painted is left out of the split and stays as it is. So that a file opens quickly, no
 set is split when the filled shapes of all sets of the file together are more than 1000, have more than 3000 outlines,
-holes and pieces, span more than 16 million voxels (the box around all pieces of a shape, where that is more than the
+holes and pieces, span more than 64 million voxels (the box around all pieces of a shape, where that is more than the
 boxes of its rings), or cross more than 2 million rows. That is checked from the vertices, before anything is filled, and
 such a file opens with its shapes fixed and the reason. `ng.trace.document` refuses what the viewer refuses.
 

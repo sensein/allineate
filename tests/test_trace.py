@@ -1119,10 +1119,10 @@ def test_a_file_beyond_the_limits_of_the_split_stays_fixed_and_nothing_is_filled
                            "vertices_um": [[r * 3.0 + 1.5, c * 3.0 + 1.5] for r, c in zig]}, ann_id=f"szig{i}", label_set="regions")
     _vol, _blocks, o = loaded(ng, L.canonical_json(doc.to_dict()))
     assert all("too large or too detailed" in x["fixed"] for x in o.values())             # the file's shapes, of both sets
-    doc = L.LabelDocument(L.VolumeRef.from_dict({**VOLUME, "shape": [2, 4100, 4100]}))
+    doc = L.LabelDocument(L.VolumeRef.from_dict({**VOLUME, "shape": [1, 8200, 8200]}))
     doc.add_label_set("regions", "regions")
     doc.add_annotation("polygon", 5, doc.add_provenance("human", annotator="tester"), {"plane": {"axis": "z", "position_um": 3.0},
-                       "vertices_um": [[r * 3.0 + 1.5, c * 3.0 + 1.5] for r, c in square(0, 0, 4099)]}, ann_id="swhole", label_set="regions")
+                       "vertices_um": [[r * 3.0 + 1.5, c * 3.0 + 1.5] for r, c in square(0, 0, 8199)]}, ann_id="swhole", label_set="regions")
     _vol, _blocks, o = loaded(ng, L.canonical_json(doc.to_dict()))
     assert "too large or too detailed" in o["swhole"]["fixed"]
 
@@ -1131,7 +1131,7 @@ def test_the_limits_of_the_split_count_what_a_fill_takes_and_are_never_a_reason_
     """Files that once passed the limits of the split and then took long or were refused (#262, second review): pieces of
     one shape far apart, many sets each within the limits, and many rings. They open as without the split, with the reason."""
     monkeypatch.setattr(ng.trace, "_mask", staticmethod(lambda doc, a: pytest.fail("filled")))
-    big = {**VOLUME, "shape": [2, 4100, 4100]}
+    big = {**VOLUME, "shape": [1, 8200, 8200]}
 
     def opened(doc):
         vol, blocks, o = loaded(ng, L.canonical_json(doc.to_dict()))
@@ -1144,8 +1144,8 @@ def test_the_limits_of_the_split_count_what_a_fill_takes_and_are_never_a_reason_
     doc.add_label_set("regions", "regions")
     p = doc.add_provenance("human", annotator="tester")
     doc.add_annotation("polygon", 5, p, {"plane": {"axis": "z", "position_um": 3.0}, "vertices_um": [[r * 3.0 + 1.5, c * 3.0 + 1.5] for r, c in square(1, 1, 2)],
-                       "rings_um": [[[r * 3.0 + 1.5, c * 3.0 + 1.5] for r, c in square(4095, 4095, 2)]]}, ann_id="sfar", label_set="regions")
-    for r in (1, 4095):
+                       "rings_um": [[[r * 3.0 + 1.5, c * 3.0 + 1.5] for r, c in square(8195, 8195, 2)]]}, ann_id="sfar", label_set="regions")
+    for r in (1, 8195):
         doc.paint("regions", (slice(0, 1), slice(r + 1, r + 3), slice(r + 1, r + 3)), 5, p)
     assert opened(doc) == {"the filled shapes of the file are too large or too detailed to split the file into its shapes here"}
     # more than 1000 filled shapes in two sets, each with fewer
