@@ -13,7 +13,7 @@ The pilot this grew out of is archived in [`pilot/`](pilot/README.md).
 
 ## What works today
 
-- **Front page.** The bare address says what allineate is for and lists featured datasets ([`demo/collections/index.json`](demo/collections/index.json));
+- **Front page.** The bare address says what allineate is for and lists featured datasets ([`datasets/`](datasets/), one file each);
   a link to a view skips it.
 - **Modes.** The page is laid out in four modes around our own Neuroglancer build (pinned commit), switched from the top
   bar without reloading the viewer: **Explore** browses DANDI 000108 sample by sample and opens one with
