@@ -278,8 +278,8 @@ check('composite: palette colors, additive again',
 const labels = await A.page.evaluate(() => ({
   presets: [...document.querySelectorAll('#ch-presets [data-preset]')].map((b) => `${b.dataset.preset}=${b.textContent}`),
   luts: [...document.querySelector('#ch-rows .ch-lut').options].map((o) => `${o.value}=${o.textContent}`) }));
-check('preset buttons Gray / Fire / Red-green / Composite, LUT menu color / fire',
-  JSON.stringify(labels) === JSON.stringify({ presets: ['gray=Gray', 'fire=Fire', 'red-green=Red-green', 'composite=Composite'],
+check('preset buttons Original / Gray / Fire / Red-green / Composite, LUT menu color / fire',
+  JSON.stringify(labels) === JSON.stringify({ presets: ['original=Original', 'gray=Gray', 'fire=Fire', 'red-green=Red-green', 'composite=Composite'],
     luts: ['color=color', 'fire=fire'] }), JSON.stringify(labels));
 await A.page.click('#ch-presets [data-preset="gray"]');
 im = await images(A);
@@ -422,6 +422,30 @@ const urlC = await C.page.evaluate(() => window.__shell.shareUrl());
 check('no channels asked for: one image layer with the single-stain shader, no ui.ch in links',
   im.length === 1 && !/hwseg channel/.test(im[0].shader) && !JSON.parse(decodeURIComponent(urlC.split('#s=')[1])).ui.ch, im.map((l) => l.name).join(' | '));
 await openPanel(C); await sleep(1200);
+// the way back to the colors it opened with (issue #482), at once and in a page opened from a link with changed colors
+await settle(C);
+const looks = async (t) => (await images(t)).map((l) => [l.name, l.visible !== false, l.shader, l.blend || 'default', l.opacity ?? null, { ...DFLT, ...l.shaderControls }]);
+const marked = (t) => t.page.$$eval('#ch-presets .on', (els) => els.map((e) => e.textContent).join());
+const near = (a, b) => ['r', 'g', 'b'].every((k) => Math.abs(a[k] - b[k]) < 0.5);
+const opened = JSON.stringify(await looks(C)), openedColor = await meanColor(C);
+check('a slab opens with "Original" marked, in gray', await marked(C) === 'Original' && openedColor.g > 5 && Math.abs(openedColor.r - openedColor.g) < 0.5, JSON.stringify(openedColor));
+for (const p of ['gray', 'fire', 'red-green', 'composite']) {
+  await C.page.click(`#ch-presets [data-preset="${p}"]`);
+  const other = await marked(C), changed = JSON.stringify(await looks(C)) !== opened;
+  await C.page.click('#ch-presets [data-preset="original"]');
+  const now = JSON.stringify(await looks(C));
+  check(`Original after ${p}: the layer is as it opened`, changed && other !== 'Original' && now === opened && await marked(C) === 'Original', now === opened ? other : now.slice(0, 900));
+}
+check('... and it is drawn as it opened', near(await meanColor(C), openedColor), JSON.stringify([openedColor, await meanColor(C)]));
+{
+  await C.page.click('#ch-presets [data-preset="fire"]');
+  const ctx = await newCtx(), link = (await C.page.evaluate(() => window.__shell.shareUrl())).replace(/^https?:\/\/[^/]+\//, BASE);
+  const R = await openShell(ctx, link, 'R'); await openPanel(R); await settle(R);
+  const first = await meanColor(R); await R.page.click('#ch-presets [data-preset="original"]');
+  const last = await meanColor(R), now = JSON.stringify(await looks(R));
+  check('a page opened with changed colors goes back to the original too', !near(first, openedColor) && near(last, openedColor) && now === opened, `${JSON.stringify([first, last])} ${now === opened ? '' : now.slice(0, 900)}`);
+  await R.page.close(); await ctx.close(); await C.page.click('#ch-presets [data-preset="original"]');
+}
 const offered = await C.page.$$eval('#ch-stains input', (els) => els.map((e) => [e.dataset.stain, e.checked, e.disabled]));
 check('the panel offers the other stains of the acquisition (NN, LEC)',
   JSON.stringify(offered) === JSON.stringify([['YO', true, true], ['NN', false, false], ['LEC', false, false]]), JSON.stringify(offered));

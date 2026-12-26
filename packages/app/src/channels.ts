@@ -7,6 +7,7 @@
 import {
   imageSource,
   layerSourceUrl,
+  NG_SHADER,
   patchLayerSpec,
   type BlendMode,
   type ImageLayerSpec,
@@ -77,7 +78,7 @@ export interface Overlay {
   opacity: number;
 }
 
-export const PRESETS = ['gray', 'fire', 'red-green', 'composite'] as const;
+export const PRESETS = ['original', 'gray', 'fire', 'red-green', 'composite'] as const;
 export type Preset = (typeof PRESETS)[number];
 
 /** Everything the channel manager shows; saved in links (`ui.ch`) and meant for the project file. */
@@ -302,7 +303,9 @@ export function activeChannel(s: ChannelState): Channel | undefined {
 }
 
 /**
- * Presets (the blend becomes additive in all of them, solo ends):
+ * Presets (solo ends, and the blend becomes additive in all but the first):
+ * - `original`: the colors that a slab opens with (issue #482): the first channel alone, as a single stain, and no channel has a color
+ *   of its own. Where the views combine stains, they get the page's own colors again;
  * - `gray`: the active channel alone, white;
  * - `fire`: the active channel alone, fire LUT;
  * - `red-green`: the first two channels, red and green (yellow where both are bright), the others muted;
@@ -313,6 +316,8 @@ export function applyPreset(s: ChannelState, p: Preset): ChannelState {
   const act = activeChannel(s)?.layer;
   const pick = (c: Channel, i: number): { visible: boolean; d?: Partial<ChannelDisplay> } => {
     switch (p) {
+      case 'original':
+        return { visible: i === 0, d: { color: '#ffffff', lut: 'color' } };
       case 'gray':
         return c.layer === act ? { visible: true, d: { color: '#ffffff', lut: 'color' } } : { visible: false };
       case 'fire':
@@ -329,8 +334,15 @@ export function applyPreset(s: ChannelState, p: Preset): ChannelState {
     if (r.d) out = setDisplay(out, c.layer, r.d);
     out = setMuted(out, c.layer, !r.visible);
   });
-  return out;
+  if (p !== 'original') return out;
+  return { ...withChannels(out, (c) => (c.kind === 'channel' ? { ...c, kind: 'plain' } : c)), blend: 'default' };
 }
+
+/** Whether the channels have the colors that a slab opens with, whatever was done to their windows. */
+export const isOriginal = (s: ChannelState): boolean =>
+  !s.solo &&
+  s.blend === 'default' &&
+  s.channels.every((c, i) => c.visible === (i === 0) && (c.kind !== 'channel' || (c.color === '#ffffff' && c.lut === 'color')));
 
 // ---- what the viewer must show
 
@@ -350,6 +362,12 @@ export function channelPatch(s: ChannelState, c: Channel): LayerPatch {
   }
   return base;
 }
+/** What makes a colored channel a single stain again: the shader it opened with, and the window it has now. */
+const plainPatch = ({ lo, hi, contrast, brightness, gamma }: ChannelDisplay): LayerPatch => ({
+  blend: 'default',
+  shader: NG_SHADER,
+  shaderControls: { lo, hi, contrast, brightness, gamma },
+});
 const overlayPatch = (o: Overlay): LayerPatch => ({ visible: o.visible, selectedAlpha: o.opacity });
 
 /**
@@ -365,7 +383,11 @@ export function layerPatches(prev: ChannelState | null, next: ChannelState): { l
     if (Object.keys(patch).length) out.push({ layer, patch });
   };
   const pc = new Map(prev?.channels.map((c) => [c.layer, channelPatch(prev, c)]));
-  for (const c of next.channels) diff(c.layer, prev ? pc.get(c.layer) : undefined, channelPatch(next, c));
+  const before = new Map(prev?.channels.map((c) => [c.layer, c.kind]));
+  for (const c of next.channels) {
+    const back = c.kind === 'plain' && before.get(c.layer) === 'channel';
+    diff(c.layer, prev ? pc.get(c.layer) : undefined, { ...channelPatch(next, c), ...(back ? plainPatch(c) : {}) });
+  }
   const po = new Map(prev?.overlays.map((o) => [o.layer, overlayPatch(o)]));
   for (const o of next.overlays) diff(o.layer, prev ? po.get(o.layer) : undefined, overlayPatch(o));
   return out;
@@ -374,9 +396,10 @@ export function layerPatches(prev: ChannelState | null, next: ChannelState): { l
 /** A layer list showing `s` (for a new view, or the layer-list fallback): each named layer patched, the others kept. */
 export function applyChannelState(layers: readonly LayerSpec[], s: ChannelState): LayerSpec[] {
   const patches = new Map(layerPatches(null, s).map((p) => [p.layer, p.patch]));
+  const plain = new Map(s.channels.filter((c) => c.kind === 'plain').map((c) => [c.layer, plainPatch(c)]));
   return layers.map((l) => {
     const p = patches.get(l.name);
-    return p ? patchLayerSpec(l, p) : l;
+    return p ? patchLayerSpec(l, isChannelShader(l.shader) ? { ...p, ...plain.get(l.name) } : p) : l;
   });
 }
 
