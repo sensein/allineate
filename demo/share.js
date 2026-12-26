@@ -350,7 +350,9 @@ function askChoice(o) {
   const act = el("div", "sh-actions");
   return new Promise((resolve) => {
     let done = false;
-    const onClose = () => finish(null);
+    const onClose = () => {
+      if (!d.open) finish(null);
+    };
     const finish = (button) => {
       if (done) return;
       done = true;

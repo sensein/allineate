@@ -3374,7 +3374,7 @@ function buildExplore(d) {
     sel.replaceChildren(h("option", { value: "" }, all), ...values.map((v) => h("option", { value: v }, v + note(v))));
   }
   let openings = 0;
-  async function openNow(s, primary, choice = true, part, leavesList = true, say = "") {
+  async function openNow(s, primary, choice = true, part, leavesList = true, say2 = "") {
     if (choice) {
       clearTimeout(timer);
       stepping = 0;
@@ -3403,7 +3403,7 @@ function buildExplore(d) {
     try {
       if (e && "assets" in e.open) {
         if (leavesList) tell(`Opening ${nameOf(s)}…`, true);
-        await d.shell.openEntry({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same, say });
+        await d.shell.openEntry({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same, say: say2 });
         if (n && n === openings) renderOpened(primary, []);
         else if (!n && said.textContent === `Opening ${nameOf(s)}…`) tell("");
         return;
@@ -3436,13 +3436,13 @@ function buildExplore(d) {
     const a2 = acquisitionsOf(assets ?? [], p, p.broken).find((x) => x.session === session);
     return strip ? `strip ${a2?.strips.find((r) => r.zarr === strip)?.chunk ?? ""} of ${a2?.count ?? ""}` : String(a2?.count ?? "");
   }
-  async function openFirst(say = "") {
+  async function openFirst(say2 = "") {
     load();
     await others_;
     if (openings) return true;
     const first = cards.find((c) => c.s.dataset === filters.dataset && canOpen(c.primary));
     if (!first) return false;
-    await openNow(first.s, first.primary, false, void 0, false, say);
+    await openNow(first.s, first.primary, false, void 0, false, say2);
     return openings > 0 && !failedAt && !!d.onScreen();
   }
   let channels = [];
@@ -3699,8 +3699,10 @@ function reviewAsked(search, hash, session = storage("sessionStorage")) {
 }
 function firstLayout(search, hash, local = storage("localStorage"), session = storage("sessionStorage")) {
   const s = hashValue(hash, "s");
-  const { mode, explore } = decodeModes(s ? readLinkedView(s).view?.ui : null, search).session;
+  const ui = s ? readLinkedView(s).view?.ui : null;
+  const { mode, explore } = decodeModes(ui, search).session;
   const review = reviewAsked(search, hash, session);
+  const listed = !review.pending && !(ui && typeof ui === "object" && ui.image) && !!new URLSearchParams(search).get("data");
   const viewLink = /(^|[#&])s=/.test(hash);
   const said = viewLink ? Object.keys(explore.filter).length > 0 : new URLSearchParams(search).has("explore");
   return {
@@ -3709,7 +3711,8 @@ function firstLayout(search, hash, local = storage("localStorage"), session = st
     list: said ? viewLink ? "thumbs" : "list" : parseListWidth(read(local, LIST_KEY)),
     review: review.pending ? "set" : "queue",
     guest: review.guest,
-    py: parsePane(read(local, PANE_KEY)).open ? "open" : "closed"
+    py: parsePane(read(local, PANE_KEY)).open ? "open" : "closed",
+    ...listed ? { image: false } : {}
   };
 }
 var PLAIN = { mode: "explore", explore: "browse", list: "list", review: "queue", guest: false, py: "open" };
@@ -3719,6 +3722,60 @@ function safeLayout(search, hash) {
   } catch {
     return { ...PLAIN };
   }
+}
+var CSS_SLOW = 15e3;
+var CSS_NOTE = "A part of this page did not load. Check the connection, then try again.";
+function modesCss(slow = CSS_SLOW) {
+  const root = document.documentElement;
+  if (root.dataset.hwCss === "ok") return Promise.resolve();
+  const there = new Promise((done) => document.addEventListener("hw-css", () => done(), { once: true }));
+  if (root.dataset.hwCss) return there;
+  root.dataset.hwCss = "wait";
+  let link = document.getElementById("hw-css");
+  const blocking = !document.body;
+  const late = setTimeout(() => {
+    say();
+    if (blocking) ask(true);
+  }, slow);
+  ask(false);
+  return there;
+  function ask(again) {
+    if (again || !link) {
+      link?.remove();
+      link = Object.assign(document.createElement("link"), { rel: "stylesheet", id: "hw-css" });
+      document.head.append(link);
+    }
+    const mine = link;
+    mine.addEventListener(
+      "load",
+      () => {
+        clearTimeout(late);
+        document.getElementById("hw-css-note")?.remove();
+        root.dataset.hwCss = "ok";
+        document.dispatchEvent(new Event("hw-css"));
+      },
+      { once: true }
+    );
+    mine.addEventListener(
+      "error",
+      () => {
+        if (link !== mine) return;
+        clearTimeout(late);
+        say();
+        setTimeout(() => ask(true), 5e3);
+      },
+      { once: true }
+    );
+    mine.href = "modes.css";
+  }
+}
+function say() {
+  if (document.getElementById("hw-css-note")) return;
+  const note = Object.assign(document.createElement("div"), { id: "hw-css-note", role: "alert" });
+  const again = Object.assign(document.createElement("button"), { type: "button", textContent: "Try again" });
+  again.addEventListener("click", () => location.reload());
+  note.append(Object.assign(document.createElement("p"), { textContent: CSS_NOTE }), again);
+  (document.body ?? document.documentElement).append(note);
 }
 
 // packages/app/src/modes/review.ts
@@ -5273,7 +5330,7 @@ function installStructures(o) {
   ]) {
     const b = h(
       "button",
-      { type: "button", dataset: { name: k }, onclick: () => say({ name: k }) },
+      { type: "button", dataset: { name: k }, onclick: () => say2({ name: k }) },
       h("span", {}, NAME_TEXT[k]),
       key2 ? h("kbd", {}, key2) : null
     );
@@ -5291,7 +5348,7 @@ function installStructures(o) {
   ]) {
     const b = h(
       "button",
-      { type: "button", dataset: { outline: k }, onclick: () => say({ outline: k }) },
+      { type: "button", dataset: { outline: k }, onclick: () => say2({ outline: k }) },
       h("span", {}, OUTLINE_TEXT[k]),
       key2 ? h("kbd", {}, key2) : null
     );
@@ -5336,6 +5393,7 @@ function installStructures(o) {
     maxLength: 4e3,
     placeholder: "For example: more likely the putamen, because ..."
   });
+  const commentLabel = h("label", { htmlFor: "hw-set-comment" });
   const back = h("button", { type: "button", id: "hw-set-prev", onclick: () => step2(-1) }, "‹ Back ", h("kbd", {}, "K"));
   const next = h("button", { type: "button", id: "hw-set-next", onclick: () => goNext() }, "Next › ", h("kbd", {}, "⏎"));
   const maker = h("p", { className: "note", id: "hw-set-maker" });
@@ -5363,7 +5421,7 @@ function installStructures(o) {
     rule,
     outlineRow,
     unsure,
-    h("label", { htmlFor: "hw-set-comment" }, "Comment (optional; Esc leaves it)"),
+    commentLabel,
     comment,
     h("div", { className: "hw-row" }, back, next),
     notes
@@ -6168,6 +6226,7 @@ Cancel, and press "Save my answers" to keep them.`);
     const s = byIdOf(id);
     if (!s || !set) return;
     flush();
+    answered = null;
     const me = ++goes;
     const was = byIdOf(chosen);
     if (chosen !== id) {
@@ -6274,6 +6333,7 @@ Cancel, and press "Save my answers" to keep them.`);
     nothing = false;
     picture = true;
     render();
+    if (answered) setTimeout(() => me === goes && (answered = null), 1e3);
   }
   function frame(axis, at, center, field) {
     const c = o.core();
@@ -6469,6 +6529,7 @@ Cancel, and press "Save my answers" to keep them.`);
     }
     tickClock();
     const before = patch.comment === void 0 ? void 0 : commentWas;
+    answered = null;
     answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1e3, window: tab, typing, before });
     clock = 0;
     saved = false;
@@ -6476,7 +6537,7 @@ Cancel, and press "Save my answers" to keep them.`);
     note();
     void keep();
   }
-  function say(patch) {
+  function say2(patch) {
     if (!canAnswer() && (patch.name !== void 0 || patch.outline !== void 0)) return;
     put(patch);
     if (!takesName(answers?.by[chosen ?? ""])) clearTerm();
@@ -6493,7 +6554,7 @@ Cancel, and press "Save my answers" to keep them.`);
   }
   function sayRight() {
     if (!canAnswer()) return;
-    say({ name: "right", outline: "right" });
+    say2({ name: "right", outline: "right" });
     soon();
   }
   function sayUnsure() {
@@ -6501,7 +6562,7 @@ Cancel, and press "Save my answers" to keep them.`);
     if (!s || !canAnswer()) return;
     const a2 = answers.by[s.id];
     const none = isDone(a2);
-    say({
+    say2({
       ...none || !a2?.name ? { name: "can't tell" } : {},
       ...none || !a2?.outline ? { outline: "can't tell" } : {}
     });
@@ -6513,7 +6574,9 @@ Cancel, and press "Save my answers" to keep them.`);
     const go = () => {
       if (chosen !== at) return;
       if (pressed) return void setTimeout(go, 50);
-      if (document.activeElement !== comment && document.activeElement !== search) goNext();
+      if (document.activeElement === comment || document.activeElement === search) return;
+      goNext();
+      if (chosen !== at) answered = at;
     };
     setTimeout(go, 260);
   }
@@ -6525,6 +6588,10 @@ Cancel, and press "Save my answers" to keep them.`);
   }
   let guest = false;
   const PAUSE = 2e3;
+  let answered = null;
+  comment.onfocus = () => {
+    if (answered && !nothing && !failed) void choose(answered);
+  };
   let commentFor = null;
   let commentWas;
   let pausing = 0;
@@ -6584,7 +6651,7 @@ Cancel, and press "Save my answers" to keep them.`);
     const hits = searchTerms(lists ?? [], q);
     const pick = (l) => (e) => {
       clearTerm();
-      say({ correct_label: l });
+      say2({ correct_label: l });
       if (e.detail > 0) corrected.focus({ preventScroll: true });
       else comment.focus();
     };
@@ -6829,7 +6896,7 @@ Cancel, and press "Save my answers" to keep them.`);
             type: "button",
             id: "hw-term-clear",
             title: "Take this name away",
-            onclick: () => (say({ correct_label: null }), search.focus())
+            onclick: () => (say2({ correct_label: null }), search.focus())
           },
           "Change"
         )
@@ -6838,7 +6905,8 @@ Cancel, and press "Save my answers" to keep them.`);
     search.hidden = !!c;
     termSay.hidden = !!c;
     if (document.activeElement !== comment) comment.value = a2?.comment ?? "";
-    comment.disabled = !can && document.activeElement !== comment;
+    commentLabel.textContent = `Comment on "${s.label.text}"${twin ? `, ${twin}` : ""} (optional; Esc leaves it)`;
+    comment.disabled = !showing(im) && document.activeElement !== comment;
     back.disabled = ids.indexOf(s.id) <= 0;
     const hid = set.hidden[s.id];
     notes.hidden = !hid || !isDone(a2);
@@ -6924,15 +6992,15 @@ Cancel, and press "Save my answers" to keep them.`);
       return ["r", "u", "y", "m", "w", "n", "t", "g", "h", "o", "l", "f", "z", "b", " ", "enter"].includes(k);
     if (k === "r") sayRight();
     else if (k === "u") sayUnsure();
-    else if (k === "y") say({ name: "right" });
-    else if (k === "w") say({ name: "wrong" });
-    else if (k === "n") say({ name: "not there" });
-    else if (k === "t") say({ name: "can't tell" });
+    else if (k === "y") say2({ name: "right" });
+    else if (k === "w") say2({ name: "wrong" });
+    else if (k === "n") say2({ name: "not there" });
+    else if (k === "t") say2({ name: "can't tell" });
     else if (k === "m") {
-      if (group) say({ name: "some" });
+      if (group) say2({ name: "some" });
     } else if (k === "g" || k === "h" || k === "o" || k === "l") {
       const what = { g: "right", h: "some", o: "off", l: "can't tell" }[k];
-      if ((k !== "h" || group) && (!s || answers?.by[s.id]?.name !== "not there")) say({ outline: what });
+      if ((k !== "h" || group) && (!s || answers?.by[s.id]?.name !== "not there")) say2({ outline: what });
     } else if (k === "f") nextStain(e.shiftKey ? -1 : 1);
     else if (k === "z") void lookAt("all");
     else if (k === "b") void lookAt("structure");
@@ -7099,11 +7167,7 @@ async function installModes(o) {
   let exportedRecords = review.records;
   let linkSlab = null;
   const { shell } = o;
-  if (![...document.querySelectorAll('link[rel="stylesheet"]')].some((l) => l.href === o.css && l.sheet))
-    await new Promise((res) => {
-      const link = h("link", { rel: "stylesheet", href: o.css, onload: () => res(), onerror: () => res() });
-      document.head.append(link);
-    });
+  await modesCss();
   document.body.classList.add("hw-modes");
   const app = byId("app");
   const modeButtons = /* @__PURE__ */ new Map();
@@ -7766,7 +7830,16 @@ async function installModes(o) {
   coarse.addEventListener("change", placeTrack);
   panel("annotate", "right", backToReview, regions, annots.box).id = "hw-side";
   const coarseBox = h("div", { id: "hw-coarse", role: "status", hidden: true });
-  document.querySelector("main")?.append(coarseBox);
+  const partBox = h("div", { id: "hw-part", role: "status", hidden: true });
+  document.querySelector("main")?.append(h("div", { id: "hw-notes" }, partBox, coarseBox));
+  function sayPart() {
+    const run2 = session.mode === "annotate" ? shell.hook()?.partial?.() : null;
+    partBox.hidden = !run2;
+    const text3 = run2 ? `${run2.used} of ${run2.tiles} tiles, from the center out. Zoom in, or move, and run the model again.` : "";
+    if (partBox.dataset.text === text3) return;
+    partBox.dataset.text = text3;
+    partBox.replaceChildren(h("b", {}, "Only part of this view was run."), " ", text3);
+  }
   const structures = installStructures({
     shell,
     core: () => core(),
@@ -8421,6 +8494,7 @@ async function installModes(o) {
     enterAnnotate();
   }
   function leaveAnnotate() {
+    partBox.hidden = true;
     coarseBox.hidden = true;
     closePop();
     setControl("trace-on", false);
@@ -8921,6 +8995,7 @@ async function installModes(o) {
       for (const p of pending) seenPy.add(p.id);
       showPythonPane();
     }
+    sayPart();
     if (session.mode === "annotate") {
       updatePlane();
       syncTool();

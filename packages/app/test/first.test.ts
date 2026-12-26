@@ -138,6 +138,17 @@ describe('the first layout', () => {
     }
     expect(PLAIN).toEqual(at('?app=explore'));
   });
+  it('knows when no image opens: ?data= lists a dandiset, unless a review set or a link opens one first (#426)', () => {
+    expect(at('?data=000108').image).toBe(false);
+    expect(at('?data=').image).toBeUndefined();
+    expect(at('?data=000108', view({ ui: { image: 'x' } })).image).toBeUndefined();
+    expect(at('?data=000108', view({ ui: {} })).image).toBe(false);
+    expect(at('?data=000108&review=set-1').image).toBeUndefined();
+    expect(at('?sample=98').image).toBeUndefined();
+    const body = { classList: { add: () => {} }, dataset: {} as Record<string, string> };
+    drawFirst(body as unknown as HTMLElement, at('?data=000108'));
+    expect(body.dataset.hwImage).toBe('none');
+  });
   it('draws the layout on the body as the modes code does', () => {
     const cls = new Set<string>();
     const body = { classList: { add: (c: string) => cls.add(c) }, dataset: {} as Record<string, string> };
