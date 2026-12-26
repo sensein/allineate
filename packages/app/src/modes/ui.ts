@@ -224,6 +224,8 @@ export interface ModesApi {
   /** decisions of the review that no export holds yet */
   readonly unsavedReview: number;
   /** Annotate shows the panel that looks along this axis: the list goes to a shape on another kind of plane */
+  /** the views beside each other came or went: the scale bar of the page follows at once */
+  scaleBar(): void;
   /** draw the list of annotations again, while it is on screen */
   panel(): void;
   lookAlong(axis: string): void;
@@ -1349,6 +1351,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     for (const k of ['showScaleBar', 'showAxisLines'] as const) if (own[k]) own[k].value = session.mode !== 'annotate';
     plainViewer();
     shell.modeViews?.(session.mode);
+    showScale();
   }
 
   // Neuroglancer's own panel for a layer (its program and sliders) starts closed; these buttons open it where a mode has room for it
@@ -1593,7 +1596,16 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const m = (c.viewer as ZoomViewer).mouseState;
     const text = placeText(names, m?.active && m.position?.length ? m.position : c.position());
     if (posBtn.textContent !== text) posBtn.textContent = text;
-    drawScale(scale, shell.viewSetOn ? null : umPerPixel(c.viewer as ZoomViewer)); // each view of a set has its own bar
+    showScale();
+  }
+  /** An image has one scale bar at any time (#477): each view of a set has its own; else it is ours, or the viewer's where ours has no size */
+  function showScale() {
+    const v = viewer() as (ZoomViewer & { showScaleBar?: { value: boolean } }) | null;
+    if (!v || session.mode !== 'annotate') return;
+    const um = shell.viewSetOn ? null : umPerPixel(v);
+    drawScale(scale, um);
+    const own = shell.ownsLayout ? undefined : v.showScaleBar;
+    if (own && own.value !== (um === null)) own.value = um === null;
   }
   let planeNames: string[] = [];
   async function copyPlace() {
@@ -2116,7 +2128,25 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     at.focus({ preventScroll: true });
   }
   byId('proj-save')?.addEventListener('click', finishName, true); // before it saves: the button of the top bar and Ctrl+S press it too
-  document.addEventListener('close', finishName, true); // a dialog answered with the mouse gives the box the focus back, but no caret: letters were lost
+  // A dialog answered with the mouse gives the box the focus back, but no caret, and letters are lost until it has one. So the caret comes
+  // with the answer. The browser reports a closed dialog only with its next frame, which can be a second later on a busy computer (#414):
+  // that report is for the ways out that are no answer, such as Esc. A dialog that is removed, not closed, has no report: so each has its own.
+  const answered = new WeakSet<EventTarget>();
+  const onAnswer = (e: Event) => {
+    const d = (e.target as Element).closest?.('dialog');
+    if (!d || document.querySelector('dialog[open]')) return;
+    answered.add(d);
+    finishName();
+  };
+  document.addEventListener('click', onAnswer);
+  document.addEventListener('submit', onAnswer);
+  document.addEventListener(
+    'close',
+    (e) => {
+      if (!e.target || !answered.delete(e.target)) finishName(); // else the person may be typing by now: the name is not done yet
+    },
+    true,
+  );
   /** Undo, redo and save, wherever the last click was. A text field keeps its own undo. */
   function onCommand(e: KeyboardEvent) {
     if (!(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector('dialog[open]')) return;
@@ -2372,6 +2402,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     get unsavedReview() {
       return unsavedReview();
     },
+    scaleBar: showScale,
     panel: () => {
       if (regions.dataset.live === '1') annots.render();
     },

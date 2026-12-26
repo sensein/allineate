@@ -1,6 +1,6 @@
 // Neuroglancer shell: sidebar (sample / model selection) + an embedded Neuroglancer (our build, /ng/) whose hook runs the
 // weight-programmed models on exactly the visible field of view with WebGPU and writes the results back as annotation layers.
-import { Zarr, Slab, Line, lacking, resized, statedPlace } from './zarr.js';
+import { Zarr, Slab, Line, lacking, resized, statedPlace, CHUNK_CACHE, freeChunks } from './zarr.js';
 import { UNPACK } from './unpack.js';
 import { ngState, ngStateVirtual } from './ng-state.js';
 import { banner } from './banner.js';
@@ -12,7 +12,7 @@ import { viewScale, visibleLabels, visibleText, contentFromRun, runMatchesView }
 import { installChannels } from './channels-ui.js';
 import { installColor } from './color-ui.js';
 import { EvenFields, evenState } from './illumination.js';
-import { cutAxis, hashValue, Joins, layByHand, onThisSite, parseSlabId, problemsText, readableView, readLinkedView, volumeIdOf, withSlabValues, withWholeSlabs } from './core.js';
+import { cutAxis, hashValue, Joins, layByHand, memoryLimits, onThisSite, parseSlabId, problemsText, readableView, readLinkedView, volumeIdOf, withSlabValues, withWholeSlabs } from './core.js';
 import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText } from './channels.js';
 import { specOf, shorten, withoutSources, imageLevels, withVoxel, fileNgState, fileVolumeAddress, ownImage, zarrSourceUrl, filesIn, zarrsIn } from './image.js';
 import { installProject } from './project-ui.js';
@@ -151,14 +151,16 @@ function unsavedCount() {
   try { const t = h.trace && h.trace.unsaved(), notes = savedNotes.hook === h ? drawnNotes(h).filter((a) => !savedNotes.has.has(a)).length : 0; return (t ? t.count : 0) + notes + (current && current.corrected ? 1 : 0) + (current && current.aligned ? 1 : 0) + (marking() ? 1 : 0); } catch (e) { return 0; }
 }
 let answer = () => {};                                                          // settles the question that is open
-$('leave-stay').onclick = () => $('leave').close('stay'); $('leave-go').onclick = () => $('leave').close('go');
-$('leave').onclose = () => { if (!$('leave').open) answer($('leave').returnValue === 'go'); };   // Escape: stay. Still open: a late event of the question before (#414)
+// The answer counts at once: the browser reports a closed dialog only with its next frame, which can be a second later on a busy computer (#414)
+const leaveSaid = (go) => { $('leave').close(); answer(go); };
+$('leave-stay').onclick = () => leaveSaid(false); $('leave-go').onclick = () => leaveSaid(true); $('leave').oncancel = (e) => { e.preventDefault(); leaveSaid(false); };   // Escape: stay
+$('leave').onclose = () => { if (!$('leave').open) answer(false); };             // closed in another way. Still open: a late event of the question before
 /** Put the question: what is lost, and why. True: go on; false: stay; null: another question replaced this one. */
 function ask(why, what) {
   answer(null);                                                                  // not possible by hand: the question covers the page
   $('leave-head').textContent = why;
   $('leave-what').replaceChildren(...what.map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
-  const d = $('leave'); d.returnValue = ''; if (!d.open) d.showModal();
+  const d = $('leave'); if (!d.open) d.showModal();
   return new Promise((res) => { answer = res; });
 }
 /** before a new review queue replaces the one with these decisions (Review) */
@@ -276,7 +278,7 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
     viewStain = at.stain; $('openwait').hidden = true;
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
     f.src = 'ng/index.html?embedded=1#!' + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
-    current = { at, joins: !!join, opening: ngOverride ? opening : () => z0, ...(ngOverride && state.layout ? { layout: state.layout } : {}), skip, ids, sp, off, dropped: src.dropped || [], lacks: src.lacks || [], members: [...src.members || [], ...src.spare || []], shape: L0.shape, channels: [{ stain: at.stain, layer: state.layers[0].name }, ...extra] }; seen = current; polled = 0; wasBusy = false; refreshSets();
+    current = { at, joins: !!join, opening: ngOverride ? opening : () => z0, ...(ngOverride && state.layout ? { layout: state.layout } : {}), skip, ids, sp, off, dropped: src.dropped || [], lacks: src.lacks || [], members: [...src.members || [], ...src.spare || []], shape: L0.shape, channels: [{ stain: at.stain, layer: state.layers[0].name }, ...extra] }; seen = current; polled = 0; wasBusy = false; refreshSets(); photoAhead(current);
     banner.finish(bt, true, `${ids.length} strip${ids.length > 1 ? 's' : ''}${current.dropped.length ? `, the archive states ${current.dropped.length} of them on top of others` : ''}${current.lacks.length ? `, ${current.lacks.length} not complete in the archive` : ''}, level-0 grid ${L0.shape.join(' x ')}`);
     if (nameNote) { $('missnote').textContent = nameNote; $('missnote').hidden = false; } sayOver(note);
     updateInfo(); legend(); return current;
@@ -422,27 +424,43 @@ let slabHas = null, layersKey = '';                                             
 const setBar = installSetBar({ bar: $('setbar'), has: () => { if (current) slabHas = has_(current); const m = modeNow(); return !m || SET_MODES.includes(m) ? slabHas : null; }, views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate', shown: () => { const h = hook(); return h && h.ready ? h.core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => channels.stainOf(l)) : []; },
   pick(set) { const h = hook(); if (draws(h)) return setBar.say(DRAWN_FIRST); setBar.say(''); viewSet = set; forgetPhotos(PHOTO_LATE); if (h && h.sets && h.sets.on) h.sets.stop(); syncSets(); },
   near: (role) => void showBeside(role) });
-function refreshSets() { setBar.refresh(); document.body.classList.toggle('hw-sets', !$('setbar').hidden); document.body.classList.toggle('hw-views', setsOn()); }
+function refreshSets() { setBar.refresh(); document.body.classList.toggle('hw-sets', !$('setbar').hidden); document.body.classList.toggle('hw-views', setsOn()); if (window.__modes) window.__modes.scaleBar(); }
 // The MRI of the same brain and the photo of the section in the space of a slab: slab-places.json and photo-places.json say where they lie, and are read once, when a slab of
 // that brain is on screen. The photo itself is read when a view shows it.
 let places = null, photoPlaces = null, placesAsked = null, placesFailed = {};
 const placesFile = (key, name, what) => fetch(name, { signal: AbortSignal.timeout(20000) }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))).then((d) => { delete placesFailed[key]; return d; }, (e) => { placesAsked = null; placesFailed[key] = `The page could not read where the ${what} lies. Reload it to try again.`; banner.log(`the place of the ${what} is not available: ${e.message}`, 'error'); return null; });
 const readPlaces = () => (placesAsked ||= Promise.all([places || placesFile('mri', 'slab-places.json', 'MRI'), photoPlaces || placesFile('photo', 'photo-places.json', 'photo')]).then(([m, p]) => { places = m; photoPlaces = p; }));
-const photos = new Map(), photosWait = new Map(), PHOTO_LATE = 15000;   // by asset: what opens it; those that have not come, with the time (ms) and what stops them
-/** gives up the photos that have not come for this long: with the slab, and the late ones when a person chooses the views again, which asks again */
+const photos = new Map(), photosWait = new Map(), PHOTO_LATE = 15000, PHOTOS = 3;   // by asset: what opens it; those that have not come: when something of them came last (ms), how much is there, and what stops them. So many are kept
+/** gives up the photos of which nothing has come for this long: with the slab, and the late ones when a person chooses the views again, which asks again */
 const forgetPhotos = (ms = 0) => { for (const [asset, w] of photosWait) if (Date.now() - w.at >= ms) { photos.delete(asset); photosWait.delete(asset); w.stop.abort(); } };
-/** the photo of a section, opened once */
-function openPhoto(asset) {
-  if (!photos.has(asset)) { const w = { at: Date.now(), stop: new AbortController() }, over = () => { if (photosWait.get(asset) === w) photosWait.delete(asset); }, p = dataPanel().then((d) => d.readAsset({ asset, dandiset: '000108', version: 'draft' }, w.stop.signal)).then(({ info, files }) => { window.__openImages.set(info.id, { info, files: files.map(({ name, size, url }) => ({ name, size, url })) }); return info; }); photos.set(asset, p); photosWait.set(asset, w); p.then(over, () => { over(); if (photos.get(asset) === p) photos.delete(asset); }); }
-  return photos.get(asset).then((info) => ({ url: hook().volumes.imageUrl(info), size: info.size, rgb: !!info.rgb }));
+/** the photo of a section, read once and whole: the viewer gets the file from here */
+function photoFile(asset) {
+  let p = photos.get(asset);
+  if (!p) {
+    const w = { at: Date.now(), part: 0, stop: new AbortController() }, over = () => { if (photosWait.get(asset) === w) photosWait.delete(asset); };
+    p = dataPanel().then((d) => d.readAsset({ asset, dandiset: '000108', version: 'draft' }, { stop: w.stop.signal, part: (part) => { w.at = Date.now(); w.part = part; } })).then(({ info, file }) => { w.stop.signal.throwIfAborted(); window.__openImages.set(info.id, { info, files: [file], quick: true }); return info; });   // quick: one only looks at it
+    photosWait.set(asset, w); p.then(over, (e) => { over(); if (photos.get(asset) === p && !(e.name === 'ReadError' && !e.passing)) photos.delete(asset); });   // a file that can never be shown is not asked for again
+  }
+  photos.delete(asset); photos.set(asset, p);                                    // the one used last stands last
+  for (const [k, old] of [...photos].slice(0, -PHOTOS)) if (!photosWait.has(k)) { photos.delete(k); old.then(({ id }) => { if (window.__openImages.get(id)?.quick) window.__openImages.delete(id); }, () => {}); }
+  return p;
+}
+const openPhoto = (asset) => photoFile(asset).then((info) => ({ url: hook().volumes.imageUrl(info), size: info.size, rgb: !!info.rgb }));
+/** whether the places of the MRI and the photos hold slabs of this subject */
+const hasPlaces = (c) => c.at.sub === 'MITU01';
+/** asks for the photo that the views of a slab will show, before the many parts of the slab take all connections (#411) */
+function photoAhead(c) {
+  const mode = modeNow(); if (!isSlab(c) || !hasPlaces(c) || !viewSet || (mode && !SET_MODES.includes(mode)) || !(viewSet.set === 'mri' && !viewSet.changed || viewSet.views.some((v) => v.show.includes('photo')))) return;
+  readPlaces().then(() => { const b = current === c && besideOf(c).list.find((x) => x.asset); if (b && !b.ask) photoFile(b.asset).catch(() => {}); });   // the view says what is wrong with it
 }
 /** the pictures that can stand beside the stains of a slab: { list, has } (has: for the view sets) */
 function besideOf(c) {
-  if (c.at.sub !== 'MITU01') return { list: [], has: {} };
+  if (!hasPlaces(c)) return { list: [], has: {} };
   const at = { sample: c.at.sample, session: c.at.session, stain: c.at.stain, sp: c.sp, off: c.off, corrected: !!c.joins && $('even').checked };   // even illumination puts the strips at their corrected places (docs/models/STRIPS.md)
   const all = {
     mri: placesFailed.mri ? { no: placesFailed.mri } : places && (mriFor(places, at) || { no: 'The place of this slab in the MRI is not known.' }),
     photo: placesFailed.photo ? { no: placesFailed.photo } : photoPlaces && photoFor(photoPlaces, at, c.shape[0], openPhoto, places) };
+  if (all.photo && all.photo.asset) all.photo.part = () => photosWait.get(all.photo.asset)?.part;
   const list = Object.values(all).filter((b) => b && b.role);
   return { list, has: { others: list.map((b) => b.role), missing: Object.fromEntries(Object.entries(all).filter(([, b]) => b && b.no).map(([k, b]) => [k, b.no])) } };
 }
@@ -479,7 +497,7 @@ async function syncSets(mode = modeNow()) {
   if (!h || !h.ready || !h.sets || !mode || !hasSets(c)) return;
   if (!viewSet || !SET_MODES.includes(mode)) { if (h.sets.on) h.sets.stop(); return refreshSets(); }
   h.sets.chrome(mode !== 'annotate'); if (h.sets.on) return;
-  if (c.setting) return; c.setting = true;
+  if (c.setting) return; c.setting = true; photoAhead(c);
   try {
     if (c.at.sub === 'MITU01' && (viewSet.set === 'mri' || viewSet.views.some((v) => v.show.some((r) => r === 'mri' || r === 'photo')))) await readPlaces();   // the stains do not wait for them
     const found = () => h.core.layers().filter((l) => l.type === 'image').slice(0, isSlab(c) ? 16 : 1).map((l) => ({ stain: isSlab(c) ? channels.stainOf(l) : IMAGE, layer: l.name })), have = new Set(found().map((s) => s.stain));
@@ -682,11 +700,21 @@ function updateEpBadge(e) {
   b.hidden = false; b.dataset.state = state; b.textContent = text; b.title = tip; b.setAttribute('aria-label', `${text}: ${tip}`);
 }
 $('model').addEventListener('change', () => { const h = hook(); if (h && h.epForModel) h.epForModel($('model').value); });   // the badge follows the chosen model
+// ---- memory (issue #406): this page and the viewer in it have one budget. When the device has no more, both empty their caches, and the person is told once
+const memorySaid = new Set(); CHUNK_CACHE.max = memoryLimits(window).app;
+CHUNK_CACHE.onshort = () => { sayShort(); const h = hook(); if (h && h.memory) h.memory.free(); };
+const sayShort = () => sayMemory('This device is short of memory: fewer images are kept, so moving is slower.');
+const sayTooMuch = () => sayMemory('This view needs more memory than the page may take on this device, so parts of it stay blurred or empty. Zoom in, or show fewer images.');
+function sayMemory(text) {
+  if (memorySaid.has(text)) return; memorySaid.add(text);
+  banner.log(text); if (!failure) { failure = { text, close() {} }; tell(''); }
+}
 // ---- bridge to the hook inside the iframe: status events -> banner, busy flag -> a banner task
 setInterval(() => {
   const h = hook(); $('run').disabled = !(h && h.ready) || !$('model').value;
   if (!h) return;
-  updateEpBadge(h.ep);
+  updateEpBadge(h.ep); if (h.memory && h.memory.short) { h.memory.short = 0; sayShort(); freeChunks(false); }
+  if (h.memory && h.memory.tooMuch) sayTooMuch();
   if (h.ready && h !== infoHook) { infoHook = h; $('ng').contentWindow.addEventListener('keydown', setBar.onKey, true); syncSets(); startViews(h).catch((e) => banner.log('images side by side are not available: ' + e.message, 'error')); if (current && current.image) $('ng').contentWindow.addEventListener('keydown', planeKeys, true); if (current && current.image) $('ng').contentWindow.addEventListener('wheel', planeWheel, { capture: true, passive: false }); savedNotes = { hook: h, has: new Set(drawnNotes(h)) }; updateInfo(); if (h.setAuto && $('auto').checked && $('model').value) h.setAuto(true, $('model').value, false); }                // a new viewer is ready: its window (from a link, say) joins the info rows
   if (h.ready && fovRules) { const sc = viewScaleNow(h), c = sc && sc.center, key = sc ? `${sc.umPerPx.toPrecision(3)}|${sc.fovUm.toPrecision(3)}|${c ? [c.x, c.y, c.z].map(Math.round).join(',') : ''}` : ''; if (key !== lastScaleKey) { lastScaleKey = key; updateInfo(); } }   // zoom or pan changed: refresh the Visible line
   for (const e of h.events) if (e.n > polled) { polled = e.n; banner.log((/^trace/.test(e.msg) ? '' : 'model: ') + e.msg, /^error|request failed:/.test(e.msg) ? 'error' : /^trace: /.test(e.msg) ? 'quiet' : 'info'); }   // numbered: the hook keeps only the last 200
@@ -998,6 +1026,7 @@ async function askName(t) {
   return true;
 }
 $('who-cancel').onclick = () => $('who').close('');
+$('who').firstElementChild.onsubmit = (e) => { e.preventDefault(); $('who').close('save'); };   // here, not after the event: the page gives the caret back with it
 // A name typed for a shape is free text, and may be the name of a person. It is said before it leaves the page (issue #76): once for each
 // name and way out, a project file or a link. A label file says all that it holds each time.
 const saidNames = { file: new Set(), link: new Set() };

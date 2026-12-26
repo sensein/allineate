@@ -99,6 +99,20 @@ var TRACE_OUTLINE_SHADER = `void main() {
 var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
 
+// packages/core/src/memory.ts
+var MB = 1e6;
+var MEMORY_LIMITS = {
+  computer: { app: 100 * MB, viewer: 300 * MB, models: 500 * MB, system: 2e3 * MB, graphics: 1e3 * MB },
+  // the last two are Neuroglancer's own
+  tablet: { app: 50 * MB, viewer: 150 * MB, models: 150 * MB, system: 600 * MB, graphics: 400 * MB }
+};
+var VIEW_LIMITS = {
+  computer: { system: 3e3 * MB, graphics: 2e3 * MB },
+  tablet: { system: 1e3 * MB, graphics: 800 * MB }
+};
+var LEAST = 200 * MB;
+var STEP = 50 * MB;
+
 // packages/app/src/share.ts
 var HIDDEN = /[\p{Cc}\p{Cf}\p{Co}\p{Zl}\p{Zp}]/gu;
 function shownName(name, max = 120) {
@@ -353,9 +367,14 @@ function askChoice(o) {
     const onClose = () => {
       if (!d.open) finish(null);
     };
+    const onCancel = (e) => {
+      e.preventDefault();
+      finish(null);
+    };
     const finish = (button) => {
       if (done) return;
       done = true;
+      d.removeEventListener("cancel", onCancel);
       d.removeEventListener("close", onClose);
       pending.delete(d);
       const checks = {};
@@ -376,6 +395,7 @@ function askChoice(o) {
     if (first) first.autofocus = true;
     d.replaceChildren(body, act);
     d.addEventListener("close", onClose);
+    d.addEventListener("cancel", onCancel);
     d.showModal();
     first?.focus();
   });
