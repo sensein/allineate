@@ -268,7 +268,13 @@ describe('the service worker (demo/sw.js, built from sw.ts)', () => {
     vm.runInNewContext(read('demo/sw.js'), box);
     expect(handlers.fetch, 'one fetch handler').toHaveLength(1);
     const dispatch = (url: string, init: { mode?: string; destination?: string } = {}) => {
-      const request = { url, method: 'GET', mode: init.mode ?? 'no-cors', destination: init.destination ?? '' } as unknown as Request;
+      const request = {
+        url,
+        method: 'GET',
+        mode: init.mode ?? 'no-cors',
+        destination: init.destination ?? '',
+        headers: new Headers(),
+      } as unknown as Request;
       let answer: Promise<Response> | null = null;
       handlers.fetch![0]!({ request, clientId: 'c1', respondWith: (r: Promise<Response>) => (answer = r) });
       return answer as Promise<Response> | null;

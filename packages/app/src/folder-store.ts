@@ -44,6 +44,11 @@ export async function keptAs(d: DirHandle): Promise<KeptFolder | undefined> {
   return undefined;
 }
 export const forgetFolder = (key: number): Promise<unknown> => run('readwrite', (s) => s.delete(key));
+/** forgets this folder: the entry `key`, and any other entry of it (another tab may have made one) */
+export async function forgetSame(d: DirHandle, key: number | null): Promise<void> {
+  if (key !== null) await forgetFolder(key);
+  for (const k of await keptFolders()) if (await d.isSameEntry?.(k.handle).catch(() => false)) await forgetFolder(k.key);
+}
 export async function keepFolder(f: KeptFolder): Promise<void> {
   await run('readwrite', (s) => s.put(f));
   for (const old of (await keptFolders()).slice(KEPT)) await forgetFolder(old.key);
