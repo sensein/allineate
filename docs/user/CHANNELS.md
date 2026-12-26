@@ -77,7 +77,7 @@ In strip mode, each channel is the same strip (chunk) of its stain.
 | Control | What it does |
 | --- | --- |
 | stain check boxes | add or remove the stains of this acquisition as channels |
-| **Gray / Fire / Red-green / Composite** | [presets](#presets) |
+| **Original / Gray / Fire / Red-green / Composite** | [presets](#presets) |
 | **Add the channels up** | on: the channels add up (composite); off: each channel is drawn over the ones before it |
 | color swatch | the channel's color (any color) |
 | **S** | solo: show only this channel; click again to end the solo |
@@ -99,11 +99,12 @@ same color, window and gamma; edits made there show up in the panel within a sec
 
 ## Presets
 
-A preset sets colors, look-up tables and visibility in one click. It ends a solo, turns **Add the channels up** on and keeps each
-channel's window, gamma and opacity.
+A preset sets colors, look-up tables and visibility in one click. It ends a solo and keeps each channel's window, gamma and
+opacity. All but **Original** turn **Add the channels up** on.
 
 | Preset | What it shows |
 | --- | --- |
+| **Original** | the colors that a slab opens with: the first channel alone, in gray. Where the views show stains over each other, each stain has the page's own color again |
 | **Gray** | the active channel alone, white (the active channel is the soloed one, else the first shown) |
 | **Fire** | the active channel alone, fire look-up table |
 | **Red-green** | the first two channels, red and green; the others muted |
