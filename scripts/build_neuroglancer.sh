@@ -8,7 +8,7 @@
 # a bump; it must be a full SHA too. $NG_SRC is a build checkout: the pinned commit is checked out over it and its
 # untracked files are removed (ignored ones such as node_modules stay); then HEAD must be that commit and the tree clean,
 # or nothing is built. npm ci runs with --ignore-scripts: no install script of Neuroglancer's dependency tree runs.
-# Six patches in scripts/neuroglancer/ are applied, and the build stops if one does not apply (update it with the pin):
+# Seven patches in scripts/neuroglancer/ are applied, and the build stops if one does not apply (update it with the pin):
 #   annotation-to-json.patch, to the source (issue #95): restoring a layer list can save the state to the URL hash halfway
 #     through (the hash update runs inside a change event once its timer is overdue, i.e. on a busy main thread), and an
 #     annotation layer that is not restored yet then threw in toJSON; Neuroglancer deletes the layer whose restore raised
@@ -20,6 +20,7 @@
 #     crc32c checksums are compared.
 #   scale-bar.patch, to the source: the box behind the scale bar is darker, so that its text can be read on a white background.
 #   server-error-retry.patch, to the source (issue #445): a block that got a server error (500, 502) is read again, 5 tries in all.
+#   dropped-requests.patch, to the source (issue #279): a request that is aborted is told to the site's service worker.
 # The build also stops if the patched code does not give the same bytes as the unpatched code or makes code from strings
 # when run (scripts/neuroglancer/no_eval_test.mjs), or if a built chunk still uses Function or eval outside the known
 # fallbacks (scripts/check_ng_eval.mjs).
@@ -33,6 +34,7 @@ REMOTE="${NG_REMOTE:-https://github.com/google/neuroglancer}"
 ANNOTATION_PATCH="$ROOT/scripts/neuroglancer/annotation-to-json.patch"; PATCH="$ROOT/scripts/neuroglancer/no-eval.patch"
 JXL_PATCH="$ROOT/scripts/neuroglancer/zarr3-jpegxl.patch"; DEPS_PATCH="$ROOT/scripts/neuroglancer/numcodecs-no-eval.patch"
 SCALE_PATCH="$ROOT/scripts/neuroglancer/scale-bar.patch"; RETRY_PATCH="$ROOT/scripts/neuroglancer/server-error-retry.patch"
+DROPPED_PATCH="$ROOT/scripts/neuroglancer/dropped-requests.patch"
 die() { echo "build_neuroglancer: $*" >&2; exit 1; }
 stage() { [ -z "${NG_STAGE_FILE:-}" ] || printf '%s\n' "$1" >"$NG_STAGE_FILE"; }   # the step that runs now
 
@@ -63,6 +65,7 @@ apply_patch "$PATCH" "$head"
 apply_patch "$JXL_PATCH" "$head"
 apply_patch "$SCALE_PATCH" "$head"
 apply_patch "$RETRY_PATCH" "$head"
+apply_patch "$DROPPED_PATCH" "$head"
 stage install
 (cd "$SRC" && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error)
 apply_patch "$DEPS_PATCH" "$head's numcodecs"

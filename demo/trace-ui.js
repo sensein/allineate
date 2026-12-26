@@ -335,7 +335,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // the keys here, the page's own buttons through api.hold), and a point is taken only while that plane is shown.
   const planeIn = (panel, axis) => Math.floor(panel.position()[dimIdx()[axis]] ?? NaN);   // with images side by side each panel has its own
   const HOLD = 'finish the shape first (Enter), or cancel it (Esc)';
-  const hold = (what = 'plane') => { if (!drawing && !drag) return false; note(`trace: the ${what} stays while you draw: ${HOLD}`, `The ${what} stays while you draw. Finish the shape first (Enter), or cancel it (Esc).`, 'hint'); return true; };
+  const hold = (what = 'plane') => { if (!drawing && !drag) return false; if (what) note(`trace: the ${what} stays while you draw: ${HOLD}`, `The ${what} stays while you draw. Finish the shape first (Enter), or cancel it (Esc).`, 'hint'); return true; };
   const offPlane = () => { if (planeIn(drawing.panel, drawing.axis) === drawing.plane) return false; note(`trace: the shape began on another plane: no point is added here. Go back to it, or cancel the shape (Esc)`); return true; };
   window.addEventListener('wheel', (ev) => { if ((drawing || drag) && !ev.ctrlKey && !ev.metaKey && slicePanelAt(ev.target)) { stop(ev); hold(); } }, { capture: true, passive: false });
   function addPoint(ev) {
@@ -365,7 +365,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   }
   window.addEventListener('click', (ev) => { if (pressed) { pressed = false; stop(ev); } }, true);   // else a point placed on a corner button also changes the layout
   // Space held, or the middle button: the image moves, with any tool, also while a shape is being placed. The drag is Neuroglancer's own; the
-  // middle button is given to it as the left one.
+  // middle button is given to it as the left one. Pictures beside the stains, where no tool draws, let such a press through (api.moving, #461).
   let hand = false, lent = false;
   const handStyle = document.createElement('style'); handStyle.textContent = '.trace-hand * { cursor:grab !important; } .hw-plain :is(.neuroglancer-display-dimensions-widget, .neuroglancer-data-panel-layout-controls) { display:none !important; } .hw-plain .neuroglancer-panel:only-child { border-color:#000; } .hw-plain .hwv-scale { bottom:54px; } @media (pointer:coarse) { .hw-plain .hwv-scale { bottom:116px; } }'; document.head.append(handStyle);
   const setHand = (on) => { hand = on; document.body.classList.toggle('trace-hand', on); };
@@ -843,10 +843,12 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     set(o = {}) { const was = opt.on, tool = opt.tool; Object.assign(opt, o); if ('label' in o) opt.label = o.label ? sanitizeLabel(o.label, isClass) : null; if (drawing && (!opt.on || opt.tool !== tool)) cancel('tool changed: shape cancelled'); if (sel && (!opt.on || opt.tool !== 'edit')) sel = drag = null; else if (!sel && chosen && opt.on && opt.tool === 'edit' && tool !== 'edit' && store.shapeEdit(chosen)) select(chosen);
       if (opt.on !== was || (opt.on && opt.tool !== tool && opt.tool === 'edit')) { note(opt.on ? `trace: on (${opt.tool}) - ${opt.tool === 'edit' ? 'click a shape on its plane to select it; drag a vertex, drag an edge to add one, double-click or Delete removes one, drag with Shift to move the shape' : opt.tool === 'polygon' ? 'click to place vertices' : 'drag to outline a region'} on a 2-D panel; Esc cancels` : 'trace: off', TOOL_HINT[opt.on ? opt.tool : 'pan']); if (opt.on && !outlineLayer()) refreshLayers(); } return { ...opt }; },
     options: () => ({ ...opt }),
-    /** true while a shape is drawn or dragged: the page must not go to another plane; the person is told why */
+    /** true while a shape is drawn or dragged: the page must not go to another plane; the person is told why ('': not told) */
     hold,
     /** Space is held (pressed in the page around): a drag moves the image */
     hand: setHand, draftPress,
+    /** the press that comes now moves the image, whatever the tool: Space, the middle button, or a finger after a pen */
+    get moving() { return hand || lent; },
     /** what a finger does at a place of the image (touch-ui.js) */
     set fingers(f) { fingers = f; },
     touchOn(target, at) { const b = target && target.closest && target.closest('button, input, select, label'); return !fingers() || b || !slicePanelAt(target) ? null : opt.on && opt.tool === 'edit' ? { pan: !at || !onHandle(target, at), taps: false, tap: true, own: true } : { pan: !opt.on, taps: opt.on && (opt.tool === 'polygon' || !!(drawing && drawing.clicks)), own: true }; },
@@ -881,6 +883,13 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     get busy() { return work.size > 0; }, settled, loadJson, loadFile,
     // take mark() before an export starts and give it to saved() once the file is out: what was drawn in between stays unsaved
     unsaved, mark, saved(m) { saved = m; heard(); },
+    /** for a reload (#483): the ids of the outlines in `layers` (of a view state) that belong to shapes of this page, and the outlines of the
+     *  shapes as they were last saved; null when a layer that these need is gone */
+    savedOutlines(layers) {
+      const kept = [...saved.edits].filter(drawable), old = layers.find((l) => l.name === OUTLINES), ids = new Set([...store.edits, ...saved.edits].filter((e) => e.shape).map((e) => 'trace-' + e.shape.id));
+      if (kept.length && !(grid && old && kept.every((e) => layers.some((l) => l.name === 'trace: ' + e.task)))) return null;
+      const names = kept.length ? Object.keys(outlineDims(old)) : []; return { name: OUTLINES, ids, outlines: kept.map((e) => outlineAnnotation(e, names)) };
+    },
     // shape editing (#147): the selection, and one edit of a shape (a ShapeOp of trace.ts: move / insert / delete a vertex,
     // translate, simplify (tol in label voxels), close / open; or { op: 'remove' }); each is one undo step
     select(id = null) { if (id !== null && !store.shapeEdit(id)) throw new Error(`no shape ${id} in this view`); select(id); return id; },
