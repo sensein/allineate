@@ -110,9 +110,9 @@ JPEG file is loaded as a whole: from 20 MB on, the page says how large it is bef
 - **Volumes**, such as HiP-CT and MRI, open in the middle plane. The list at the lower left has the other planes, and
   **all**: the three planes and 3-D.
 - **Slides**, one file each, open alone or together, also when their pixel sizes differ. Different sections become one stack. You can then [compare them](#compare-stains-and-sections).
-- The brightness comes from the data in the middle of the image. You can change it in the panel of the layer.
-- **Color images** open as stored. Black and white point, contrast, one color as gray and more are in the
-  [Channels panel](CHANNELS.md#color-images). An image that is very dark offers **Brighten it**.
+- **Brightness and color.** A gray image opens with the brightness of the data in its middle, a color image as stored. Black and white
+  point, gamma, color, **Auto** and more are in the [Channels panel](CHANNELS.md#opened-images), the same for every image. A very dark
+  color image offers **Brighten it**.
 - OME-Zarr 0.4, 0.5 and 0.6 are read, with whole numbers of up to 32 bits and 32-bit floats. Of a time series, the first time point
   is shown. When a file cannot be opened, the page says why.
 
