@@ -108,6 +108,11 @@ export interface JobResult {
   channels?: string[];
 }
 
+/** What is said of a run that left out tiles: how much of the view has a result, and what to do (issue #421). */
+export const partialText = (r: Pick<JobResult, 'nUsed' | 'nTiles' | 'reason'>): string =>
+  `only part of the view was run: ${r.nUsed} of ${r.nTiles} tiles, from the center out${r.reason ? ` (${r.reason})` : ''}. ` +
+  'Zoom in, or move, and run again';
+
 /** The tiles of a prepared job, centre first (one tile over the whole box for a one-pass job). */
 export function tilesFor(job: JobDescription, prep: PreparedJob, center?: readonly [number, number]): Tile[] {
   if (prep.core === null) return [{ index: 0, row: 0, col: 0, core: job.box, read: job.box, priority: 0 }];

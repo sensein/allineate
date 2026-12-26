@@ -36,7 +36,7 @@ import { annotatePanel, type Label, type PanelRegion } from './annotate-panel.js
 import { BUILT_IN } from './catalog.js';
 import { adopt, byId, download, h, isTextField, section, setControl } from './dom.js';
 import { buildExplore, type Channel, type ExploreShell, type OtherSlab } from './explore.js';
-import { safeLayout } from './first.js';
+import { modesCss, safeLayout } from './first.js';
 import {
   PANE_KEY,
   PANE_MIN_H,
@@ -73,7 +73,7 @@ import {
 import { installStructures, type ReviewShell, type StructuresApi } from '../structures/panel.js';
 import {
   MODE_SPECS,
-  MODES,
+  SHOWN_MODES,
   blindHides,
   decodeAnnotate,
   ARRANGE_KEY,
@@ -141,6 +141,8 @@ interface HookLike {
   trace?: TraceLike;
   /** images of a stack side by side (#280); while two are aligned, undo is theirs */
   views?: { on: boolean; info(): { align?: unknown } };
+  /** the model run on screen when it covered only part of its view (#421), in tiles */
+  partial?(): { used: number; tiles: number } | null;
 }
 /** The slab on screen (demo/shell.js sets it together with the layers) */
 export interface SlabName {
@@ -222,6 +224,8 @@ export interface ModesApi {
   /** decisions of the review that no export holds yet */
   readonly unsavedReview: number;
   /** Annotate shows the panel that looks along this axis: the list goes to a shape on another kind of plane */
+  /** the views beside each other came or went: the scale bar of the page follows at once */
+  scaleBar(): void;
   /** draw the list of annotations again, while it is on screen */
   panel(): void;
   lookAlong(axis: string): void;
@@ -278,6 +282,9 @@ export interface InstallOptions {
   /** the `ui` object of the link (`#s=`), or {} */
   ui: unknown;
   search: string;
+  /** what follows # in the address; after a reload, the view that was on screen (../again.ts) */
+  hash: string;
+  again?: 'view' | 'browse';
   /** URL of modes.css (next to modes.js) */
   css: string;
 }
@@ -289,10 +296,11 @@ const PLANE_KEYS: Record<string, number> = { ',': -1, '.': 1, '<': -10, '>': 10 
 export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const decoded = decodeModes(o.ui, o.search);
   let session = decoded.session;
-  if (!/(^|[#&])s=/.test(location.hash) && !new URLSearchParams(o.search).has('explore')) {
+  if (!/(^|[#&])s=/.test(o.again ? location.hash : o.hash) && !new URLSearchParams(o.again ? location.search : o.search).has('explore')) {
     // no link says how Explore's list stands: as the person left it (checked like a link)
     try {
-      session.explore = decodeModes({ explore: JSON.parse(localStorage.getItem(ARRANGE_KEY) ?? 'null') as unknown }, '').session.explore;
+      const kept = decodeModes({ explore: JSON.parse(localStorage.getItem(ARRANGE_KEY) ?? 'null') as unknown }, '').session.explore;
+      session.explore = o.again ? { ...kept, filter: session.explore.filter } : kept; // a reload keeps what was looked for, too
     } catch {
       /* private mode, or not JSON */
     }
@@ -303,19 +311,16 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   let linkSlab: ReviewSlab | null = null; // the slab a link's queue belongs to: the first one on screen
   const { shell } = o;
 
-  // the page has them already: start.js loads them in its head, to draw the page in its mode from the first paint (#367)
-  if (![...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].some((l) => l.href === o.css && l.sheet))
-    await new Promise<void>((res) => {
-      const link = h('link', { rel: 'stylesheet', href: o.css, onload: () => res(), onerror: () => res() });
-      document.head.append(link);
-    });
+  // the styles of the modes: the wait start.js began in the head, to draw the page in its mode from the first paint (#367). The
+  // page is not drawn without them; when they are late, it says so, and goes on when they come (#426)
+  await modesCss();
   document.body.classList.add('hw-modes');
   const app = byId('app')!;
 
   // ------------------------------------------------------------ top bar
   const modeButtons = new Map<ModeName, HTMLButtonElement>();
   const switcher = h('nav', { id: 'hw-modeswitch', 'aria-label': 'Mode' });
-  for (const m of MODES) {
+  for (const m of SHOWN_MODES) {
     const b = h('button', {
       type: 'button',
       textContent: MODE_SPECS[m].label,
@@ -468,7 +473,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   adopt(displaySec, ['segalpha', 'fit', 'regen']);
   const chanSec = chanSlot('workbench');
   const aboutSec = section('Info and about', true);
-  adopt(aboutSec, ['info', 'legend']);
+  adopt(aboutSec, ['legend']);
+  const info = byId('info'); // about the open image: in Explore's panel, and here while this mode is still there
   const aside = document.querySelector('aside');
   if (aside) {
     for (const n of [...aside.querySelectorAll(':scope > h1, :scope > p.sub, :scope > p.note')]) aboutSec.append(n);
@@ -484,6 +490,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       '.',
     ),
   );
+  panel('workbench', 'above', h('span', {}, 'Workbench is going away. Models and Python will move to Annotate.')).id = 'hw-going';
   panel('workbench', 'left', h('h3', {}, 'All controls'), dataSec, chanSec, modelSec, displaySec, aboutSec);
 
   // ------------------------------------------------------------ Explore: the DANDI 000108 browser (#150)
@@ -521,7 +528,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         : cur.at;
     },
     onState: () => render(),
-    goMode: (m) => chooseMode(m),
+    toAnnotate: () => chooseMode('annotate'),
     log: (msg, kind = 'info') => {
       notice?.remove();
       notice = h('span', { className: 'hw-notice', role: kind === 'error' ? 'alert' : 'status' }, msg);
@@ -1022,7 +1029,17 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   coarse.addEventListener('change', placeTrack);
   panel('annotate', 'right', backToReview, regions, annots.box).id = 'hw-side';
   const coarseBox = h('div', { id: 'hw-coarse', role: 'status', hidden: true });
-  document.querySelector('main')?.append(coarseBox);
+  // a model result that covers only part of its view: said here, because the messages of a run are in the menu in Annotate (#421)
+  const partBox = h('div', { id: 'hw-part', role: 'status', hidden: true });
+  document.querySelector('main')?.append(h('div', { id: 'hw-notes' }, partBox, coarseBox));
+  function sayPart() {
+    const run = session.mode === 'annotate' ? shell.hook()?.partial?.() : null;
+    partBox.hidden = !run;
+    const text = run ? `${run.used} of ${run.tiles} tiles, from the center out. Zoom in, or move, and run the model again.` : '';
+    if (partBox.dataset.text === text) return;
+    partBox.dataset.text = text;
+    partBox.replaceChildren(h('b', {}, 'Only part of this view was run.'), ' ', text);
+  }
 
   // ------------------------------------------------------------ Review: labeled structures (#288), in place of the queue while a set is open
   const structures = installStructures({
@@ -1032,7 +1049,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     keysInFrame: () => byId<HTMLIFrameElement>('ng')?.contentWindow?.addEventListener('keydown', onKey, true),
     base: new URL('.', o.css).href,
     search: o.search,
-    hash: location.hash,
+    hash: o.hash,
     onChange: (open) => {
       document.body.dataset.hwReview = open ? 'set' : 'queue';
       if (!open) showGuest(false);
@@ -1338,6 +1355,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     for (const k of ['showScaleBar', 'showAxisLines'] as const) if (own[k]) own[k].value = session.mode !== 'annotate';
     plainViewer();
     shell.modeViews?.(session.mode);
+    showScale();
   }
 
   // Neuroglancer's own panel for a layer (its program and sliders) starts closed; these buttons open it where a mode has room for it
@@ -1397,6 +1415,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     document.body.dataset.hwMode = session.mode;
     closePop();
     placeChannels();
+    if (info) (session.mode === 'workbench' ? aboutSec : explore.infoSlot).append(info);
     structures.setActive(session.mode === 'review');
     placeShared();
     explore.setActive(session.mode === 'explore'); // its catalog and thumbnails load only while its list is on screen
@@ -1433,7 +1452,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const r = document.querySelector('main')!.getBoundingClientRect();
     const on = session.mode === 'annotate' && (r.width < IMAGE_MIN.w || r.height < IMAGE_MIN.h);
     if (on) {
-      small.style.top = `${top.getBoundingClientRect().bottom}px`;
+      small.style.top = `${app.getBoundingClientRect().top}px`; // under the question about code that came with the view, if there is one
       const t = shell.hook()?.trace;
       byId('hw-small-kept')!.hidden = !(t?.shapes?.().length || t?.info?.().drawing);
     }
@@ -1446,6 +1465,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const roomWatch = new ResizeObserver(() => checkRoom());
   roomWatch.observe(document.querySelector('main')!);
   roomWatch.observe(top);
+  if (byId('rv-bar')) roomWatch.observe(byId('rv-bar')!);
 
   // ------------------------------------------------------------ Annotate actions
   let blindHidden: string[] = [];
@@ -1580,7 +1600,16 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const m = (c.viewer as ZoomViewer).mouseState;
     const text = placeText(names, m?.active && m.position?.length ? m.position : c.position());
     if (posBtn.textContent !== text) posBtn.textContent = text;
-    drawScale(scale, shell.viewSetOn ? null : umPerPixel(c.viewer as ZoomViewer)); // each view of a set has its own bar
+    showScale();
+  }
+  /** An image has one scale bar at any time (#477): each view of a set has its own; else it is ours, or the viewer's where ours has no size */
+  function showScale() {
+    const v = viewer() as (ZoomViewer & { showScaleBar?: { value: boolean } }) | null;
+    if (!v || session.mode !== 'annotate') return;
+    const um = shell.viewSetOn ? null : umPerPixel(v);
+    drawScale(scale, um);
+    const own = shell.ownsLayout ? undefined : v.showScaleBar;
+    if (own && own.value !== (um === null)) own.value = um === null;
   }
   let planeNames: string[] = [];
   async function copyPlace() {
@@ -1734,6 +1763,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     enterAnnotate();
   }
   function leaveAnnotate() {
+    partBox.hidden = true;
     coarseBox.hidden = true; // about drawing; checkThickness shows it again on return
     closePop();
     setControl('trace-on', false);
@@ -2102,7 +2132,25 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     at.focus({ preventScroll: true });
   }
   byId('proj-save')?.addEventListener('click', finishName, true); // before it saves: the button of the top bar and Ctrl+S press it too
-  document.addEventListener('close', finishName, true); // a dialog answered with the mouse gives the box the focus back, but no caret: letters were lost
+  // A dialog answered with the mouse gives the box the focus back, but no caret, and letters are lost until it has one. So the caret comes
+  // with the answer. The browser reports a closed dialog only with its next frame, which can be a second later on a busy computer (#414):
+  // that report is for the ways out that are no answer, such as Esc. A dialog that is removed, not closed, has no report: so each has its own.
+  const answered = new WeakSet<EventTarget>();
+  const onAnswer = (e: Event) => {
+    const d = (e.target as Element).closest?.('dialog');
+    if (!d || document.querySelector('dialog[open]')) return;
+    answered.add(d);
+    finishName();
+  };
+  document.addEventListener('click', onAnswer);
+  document.addEventListener('submit', onAnswer);
+  document.addEventListener(
+    'close',
+    (e) => {
+      if (!e.target || !answered.delete(e.target)) finishName(); // else the person may be typing by now: the name is not done yet
+    },
+    true,
+  );
   /** Undo, redo and save, wherever the last click was. A text field keeps its own undo. */
   function onCommand(e: KeyboardEvent) {
     if (!(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector('dialog[open]')) return;
@@ -2235,9 +2283,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const ng = byId('ng')?.getBoundingClientRect();
     const r = m.getBoundingClientRect();
     if (ng) m.style.setProperty('--hw-foot', `${Math.max(0, Math.round(r.bottom - ng.bottom))}px`);
-    // under the bars of the views, and under what an image that is no stain says about itself (how sure its place is, #306)
+    // under the bars of the views, a slab's (#306) or those of compared images (#472), and under what an image that is no stain says about
+    // itself (how sure its place is). They are in the page only while there are views; the bar of a single view is there, but has no height
     let head = 0;
-    const doc = shell.viewSetOn ? byId<HTMLIFrameElement>('ng')?.contentDocument : null;
+    const doc = byId<HTMLIFrameElement>('ng')?.contentDocument;
     for (const e of doc?.querySelectorAll<HTMLElement>('.hwv-head, .hwv-what:not(.ask)') ?? []) {
       const b = e.getBoundingClientRect();
       if (b.height && b.top < 60) head = Math.max(head, Math.ceil(b.bottom) - (e.className === 'hwv-head' ? 0 : 4));
@@ -2294,6 +2343,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       for (const p of pending) seenPy.add(p.id);
       showPythonPane();
     }
+    sayPart();
     if (session.mode === 'annotate') {
       updatePlane();
       syncTool();
@@ -2310,14 +2360,17 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     }
     structures.tick();
     renderNgPanel();
-    if (session.mode === 'explore' && tick % 2 === 0) explore.tick();
+    if (session.mode === 'explore' && tick % 2 === 0) {
+      explore.tick();
+      placeFeet();
+    }
     if (session.mode === 'workbench' && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
   }, 400);
 
   // a link to a view (or ?sample=, ?data=) opens on that view; otherwise Explore starts on the list (and only then loads its catalog).
   // The list's width and the rest are as the page was drawn from its first paint (first.ts, #367).
-  const first = safeLayout(o.search, location.hash);
+  const first = safeLayout(o.search, o.hash, o.again);
   listWidth = first.list;
   applyListWidth();
   explore.show(first.explore);
@@ -2353,6 +2406,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     get unsavedReview() {
       return unsavedReview();
     },
+    scaleBar: showScale,
     panel: () => {
       if (regions.dataset.live === '1') annots.render();
     },

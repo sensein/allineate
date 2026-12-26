@@ -30,6 +30,37 @@
     mod
   ));
 
+  // packages/app/src/again.ts
+  var AGAIN_KEY = "hw-again";
+  var session = () => {
+    try {
+      return sessionStorage;
+    } catch {
+      return null;
+    }
+  };
+  var reloaded = () => performance.getEntriesByType("navigation")[0]?.type === "reload";
+  function readStart(at = location, reload = reloaded(), store = session()) {
+    const plain = { search: at.search, hash: at.hash };
+    try {
+      const text = store?.getItem(AGAIN_KEY);
+      if (!text) return plain;
+      const k = JSON.parse(text);
+      if (!reload || k?.href !== at.href || typeof k.search !== "string" || typeof k.hash !== "string") {
+        store?.removeItem(AGAIN_KEY);
+        return plain;
+      }
+      const { explore, corrected, aligned } = k.again ?? { explore: "view" };
+      return {
+        search: k.search,
+        hash: k.hash,
+        again: { explore: explore === "browse" ? "browse" : "view", corrected: !!corrected, aligned: !!aligned }
+      };
+    } catch {
+      return plain;
+    }
+  }
+
   // packages/core/src/shared-view.ts
   var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
   var VIEW_DEPTH = 100;
@@ -175,26 +206,27 @@
   function decodeModes(ui, search) {
     const q = new URLSearchParams(search);
     const u = obj(ui);
-    const raw = u.app ?? q.get("app") ?? void 0;
-    const session = newSession();
+    const asked = q.get("app");
+    const raw = asked === "workbench" ? asked : (u.app === "workbench" ? null : u.app) ?? asked ?? void 0;
+    const session2 = newSession();
     let notice = "";
     if (raw !== void 0) {
-      if (isMode(raw)) session.mode = raw;
+      if (isMode(raw)) session2.mode = raw;
       else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
     }
-    session.annotate = decodeAnnotate(u.annotate);
+    session2.annotate = decodeAnnotate(u.annotate);
     const rv = obj(u.review);
     const seed = int(rv.seed, 0, 2 ** 31 - 1);
-    if (seed !== null) session.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
+    if (seed !== null) session2.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
     const ex = obj(u.explore ?? parsed(q.get("explore")));
-    session.explore.group = [...new Set(strings(ex.group))].filter((k) => EXPLORE_GROUPS.includes(k)).slice(0, 2);
-    session.explore.order = EXPLORE_ORDERS.find((k) => k === ex.order) ?? EXPLORE_ORDERS[0];
+    session2.explore.group = [...new Set(strings(ex.group))].filter((k) => EXPLORE_GROUPS.includes(k)).slice(0, 2);
+    session2.explore.order = EXPLORE_ORDERS.find((k) => k === ex.order) ?? EXPLORE_ORDERS[0];
     const wanted = obj(ex.filter);
     for (const k of EXPLORE_FILTERS) {
       const v = wanted[k];
-      if (typeof v === "string" && v.trim() && v.length <= 80) session.explore.filter[k] = v.trim();
+      if (typeof v === "string" && v.trim() && v.length <= 80) session2.explore.filter[k] = v.trim();
     }
-    return { session, notice };
+    return { session: session2, notice };
   }
   function decodeAnnotate(x, base = DEFAULT_ANNOTATE) {
     const an = obj(x);
@@ -263,50 +295,99 @@
       return null;
     }
   };
-  function reviewAsked(search, hash, session = storage("sessionStorage")) {
+  function reviewAsked(search, hash, session2 = storage("sessionStorage")) {
     const named = /^[a-z0-9-]{1,60}$/.exec(new URLSearchParams(search).get("review") ?? "")?.[0] ?? null;
     const word = /(?:^#|&)r=([A-Za-z0-9_-]+)/.exec(hash)?.[1] ?? null;
-    const again = read(session, OPEN_KEY);
-    const guest = !!(named || word) || !!again && !!read(session, GUEST_KEY);
+    const again = read(session2, OPEN_KEY);
+    const guest = !!(named || word) || !!again && !!read(session2, GUEST_KEY);
     const other = /(^|[#&])(s|id)=/.test(hash) || /[?&](sample|data)=/.test(search);
     return { named, word, again, guest, pending: !!(named || word || again && !other) };
   }
-  function firstLayout(search, hash, local = storage("localStorage"), session = storage("sessionStorage")) {
+  function firstLayout(search, hash, local = storage("localStorage"), session2 = storage("sessionStorage"), again) {
     const s = hashValue(hash, "s");
-    const { mode, explore } = decodeModes(s ? readLinkedView(s).view?.ui : null, search).session;
-    const review = reviewAsked(search, hash, session);
+    const ui = s ? readLinkedView(s).view?.ui : null;
+    const { mode, explore } = decodeModes(ui, search).session;
+    const review = reviewAsked(search, hash, session2);
+    const listed = !review.pending && !(ui && typeof ui === "object" && ui.image) && !!new URLSearchParams(search).get("data");
     const viewLink = /(^|[#&])s=/.test(hash);
-    const said = viewLink ? Object.keys(explore.filter).length > 0 : new URLSearchParams(search).has("explore");
+    const said = again ? false : viewLink ? Object.keys(explore.filter).length > 0 : new URLSearchParams(search).has("explore");
     return {
       mode: review.pending ? "review" : mode,
-      explore: viewLink || /[?&](sample|id|data)=/.test(search) ? "view" : "browse",
+      explore: again ? again : viewLink || /[?&](sample|id|data)=/.test(search) ? "view" : "browse",
       list: said ? viewLink ? "thumbs" : "list" : parseListWidth(read(local, LIST_KEY)),
       review: review.pending ? "set" : "queue",
       guest: review.guest,
-      py: parsePane(read(local, PANE_KEY)).open ? "open" : "closed"
+      py: parsePane(read(local, PANE_KEY)).open ? "open" : "closed",
+      ...listed ? { image: false } : {}
     };
   }
   var PLAIN = { mode: "explore", explore: "browse", list: "list", review: "queue", guest: false, py: "open" };
-  function safeLayout(search, hash) {
+  function safeLayout(search, hash, again) {
     try {
-      return firstLayout(search, hash);
+      return firstLayout(search, hash, void 0, void 0, again);
     } catch {
       return { ...PLAIN };
     }
   }
-  function modesCss() {
-    const link2 = document.getElementById("hw-css");
-    if (!(link2 instanceof HTMLLinkElement) || link2.sheet) return Promise.resolve();
-    return new Promise((done) => {
-      link2.addEventListener("load", () => done(), { once: true });
-      link2.addEventListener("error", () => done(), { once: true });
-      link2.href = "modes.css";
-    });
+  var CSS_SLOW = 15e3;
+  var CSS_NOTE = "A part of this page did not load. Check the connection, then try again.";
+  function modesCss(slow = CSS_SLOW) {
+    const root = document.documentElement;
+    if (root.dataset.hwCss === "ok") return Promise.resolve();
+    const there = new Promise((done) => document.addEventListener("hw-css", () => done(), { once: true }));
+    if (root.dataset.hwCss) return there;
+    root.dataset.hwCss = "wait";
+    let link2 = document.getElementById("hw-css");
+    const blocking = !document.body;
+    const late = setTimeout(() => {
+      say();
+      if (blocking) ask(true);
+    }, slow);
+    ask(false);
+    return there;
+    function ask(again) {
+      if (again || !link2) {
+        link2?.remove();
+        link2 = Object.assign(document.createElement("link"), { rel: "stylesheet", id: "hw-css" });
+        document.head.append(link2);
+      }
+      const mine = link2;
+      mine.addEventListener(
+        "load",
+        () => {
+          clearTimeout(late);
+          document.getElementById("hw-css-note")?.remove();
+          root.dataset.hwCss = "ok";
+          document.dispatchEvent(new Event("hw-css"));
+        },
+        { once: true }
+      );
+      mine.addEventListener(
+        "error",
+        () => {
+          if (link2 !== mine) return;
+          clearTimeout(late);
+          say();
+          setTimeout(() => ask(true), 5e3);
+        },
+        { once: true }
+      );
+      mine.href = "modes.css";
+    }
+  }
+  function say() {
+    if (document.getElementById("hw-css-note")) return;
+    const note = Object.assign(document.createElement("div"), { id: "hw-css-note", role: "alert" });
+    const again = Object.assign(document.createElement("button"), { type: "button", textContent: "Try again" });
+    again.addEventListener("click", () => location.reload());
+    note.append(Object.assign(document.createElement("p"), { textContent: CSS_NOTE }), again);
+    (document.body ?? document.documentElement).append(note);
   }
   function drawFirst(body, l) {
     body.classList.add("hw-modes");
     Object.assign(body.dataset, { hwMode: l.mode, hwExplore: l.explore, hwList: l.list, hwReview: l.review, hwPy: l.py });
     if (l.guest) body.dataset.hwGuest = "1";
+    if (l.image === false) body.dataset.hwImage = "none";
   }
 
   // packages/app/src/front/address.ts
@@ -492,7 +573,8 @@
     document.head.append(l);
     try {
       void modesCss();
-      const first = safeLayout(location.search, location.hash);
+      const from = window.__hwStart = { ...readStart(), at: location.hash };
+      const first = safeLayout(from.search, from.hash, from.again?.explore);
       new MutationObserver((_, seen) => {
         if (!document.body) return;
         seen.disconnect();

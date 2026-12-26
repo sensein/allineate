@@ -8,8 +8,8 @@ security review finding M1).
 ## The banner
 
 When a view carries Python code that has not run, a yellow banner appears under the top bar, above the viewer, and the page
-shows Workbench with the Python pane open beside the viewer (it opens even if you had collapsed it, and stays as you left it
-next time):
+opens the Python pane beside the viewer (even if you had collapsed it; it stays as you left it next time). The banner stays
+when you go on to another mode:
 
 > This link carries Python for 2 layers. Nothing has run. **Review**
 

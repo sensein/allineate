@@ -2,6 +2,7 @@
 // carry Python code, "Export labels" before a label file is written. Built with createElement and textContent only, into
 // demo/share.js with the pure logic of share.ts (re-exported here).
 export * from './share.js';
+export { drawnAsSaved, keepStart, notesAsSaved, otherAddress, withMode } from './again.js';
 
 export interface ChoiceOptions {
   doc: Document;
@@ -100,10 +101,19 @@ export function askChoice(o: ChoiceOptions): Promise<Choice> {
   const act = el('div', 'sh-actions');
   return new Promise<Choice>((resolve) => {
     let done = false;
-    const onClose = () => finish(null);
+    // The browser reports a closed dialog with its next frame, which can be a second later on a busy computer. The question
+    // that was answered before must not close this one then (#414).
+    const onClose = () => {
+      if (!d.open) finish(null);
+    };
+    const onCancel = (e: Event) => {
+      e.preventDefault(); // Escape is an answer, too: it counts now
+      finish(null);
+    };
     const finish = (button: string | null) => {
       if (done) return;
       done = true;
+      d.removeEventListener('cancel', onCancel);
       d.removeEventListener('close', onClose);
       pending.delete(d);
       const checks: Record<string, boolean> = {};
@@ -124,6 +134,7 @@ export function askChoice(o: ChoiceOptions): Promise<Choice> {
     if (first) first.autofocus = true;
     d.replaceChildren(body, act);
     d.addEventListener('close', onClose);
+    d.addEventListener('cancel', onCancel);
     d.showModal();
     first?.focus(); // not a checkbox or the first button by document order: the button asked for
   });

@@ -6,6 +6,8 @@
 !types/**
 !scripts/
 !scripts/build.mjs
+!scripts/datasets.mjs
+!scripts/datasets.d.mts
 !scripts/vendor_runtime.mjs
 !scripts/vendor_runtime.d.mts
 !scripts/fetch_weights.mjs
@@ -23,6 +25,8 @@
 !scripts/check_syntax.mjs
 !scripts/neuroglancer/
 !scripts/neuroglancer/no_eval_test.mjs
+!datasets/
+!datasets/*.json
 !eslint.config.js
 !vitest.config.ts
 !tsconfig.json

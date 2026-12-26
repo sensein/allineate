@@ -14,6 +14,9 @@ var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
 var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
 
+// packages/core/src/layers.ts
+var PART_OF_VIEW = " (part of the view)";
+
 // packages/core/src/host.ts
 var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
 
@@ -371,6 +374,20 @@ var TRACE_OUTLINE_SHADER = `void main() {
 }`;
 var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
+
+// packages/core/src/memory.ts
+var MB = 1e6;
+var MEMORY_LIMITS = {
+  computer: { app: 100 * MB, viewer: 300 * MB, models: 500 * MB, system: 2e3 * MB, graphics: 1e3 * MB },
+  // the last two are Neuroglancer's own
+  tablet: { app: 50 * MB, viewer: 150 * MB, models: 150 * MB, system: 600 * MB, graphics: 400 * MB }
+};
+var VIEW_LIMITS = {
+  computer: { system: 3e3 * MB, graphics: 2e3 * MB },
+  tablet: { system: 1e3 * MB, graphics: 800 * MB }
+};
+var LEAST = 200 * MB;
+var STEP = 50 * MB;
 
 // packages/app/src/compare/align.ts
 function stackImages(v) {
@@ -2154,7 +2171,7 @@ function openMenu(at, title, rows, foot = "") {
 
 // packages/app/src/compare/view-set.ts
 var LABELS = "labels";
-var resultOver = (layer) => `result:${layer}`;
+var resultOver = (layer) => `result:${layer.endsWith(PART_OF_VIEW) ? layer.slice(0, -PART_OF_VIEW.length) : layer}`;
 var isNear = (role) => role === "next" || role === "before" || role.startsWith("slab:");
 var ALL = "stains";
 var stainRole = (stain) => `stain:${stain}`;
@@ -2197,7 +2214,7 @@ var alone = (stain) => `view: ${stain}`;
 var inColor = (stain) => `view: ${stain} in color`;
 var other = (role) => `view: ${role}, no stain`;
 function installSetViews(o) {
-  const { core } = o;
+  const { core, short } = o;
   const viewer = core.viewer;
   let stains = [];
   let beside = [];
@@ -2777,11 +2794,17 @@ function installSetViews(o) {
       const slow = late(set.views[i].show);
       const name = nameOf2(set.views[i].show);
       h2.say.style.display = wait || here || lost || slow ? "" : "none";
-      h2.say.textContent = here ? isNear(here.role) ? "Draw in a view of the open sample" : "Draw in a view of a stain" : lost || (slow === "long" ? `${theName(set.views[i].show)} has not come yet: the archive does not answer, or is slow. The page keeps asking.` : wait || slow ? `Loading ${name}…` : "");
+      h2.say.textContent = here ? isNear(here.role) ? "Draw in a view of the open sample" : "Draw in a view of a stain" : lost || (slow === "long" ? `${theName(set.views[i].show)} has not come yet: ${why()}. The page keeps asking.` : wait || slow ? loading(set.views[i].show, name) : "");
       const at = sp && mouse && mouse.view !== k && panels[mouse.view] ? seenAt(mouse, k, sp) : null;
       h2.cross.style.display = at ? "" : "none";
       if (at) h2.cross.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;
     });
+  }
+  function loading(show_, name) {
+    const b = besideIn(show_);
+    if (!b?.part) return `Loading ${name}…`;
+    const part = b.part();
+    return `${theName(show_)} is loading…${part ? ` ${Math.floor(100 * part)} %` : ""}`;
   }
   function words(h2, show_) {
     const b = besideIn(show_);
@@ -2797,20 +2820,24 @@ function installSetViews(o) {
     };
     h2.what.replaceChildren(text, ...ask ? [button(`Show the ${viewText(show_)}`, `Show the ${viewText(show_)}`, go)] : []);
   }
+  const why = () => short?.() ? "this device is short of memory" : "the archive does not answer, or is slow";
   function failed(show_) {
     const b = besideIn(show_);
     if (!b) return "";
     const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role));
-    return l?.layer?.dataSources?.some((d) => d.loadState?.error) ? `${theName(show_)} cannot be read now. Try again later.` : "";
+    return l?.layer?.dataSources?.some((d) => d.loadState?.error) ? `${theName(show_)} cannot be read now${short?.() ? ": this device is short of memory. Load the page again." : ". Try again later."}` : "";
   }
   const askedAt = /* @__PURE__ */ new Map();
+  const parts = /* @__PURE__ */ new Map();
   function late(show_) {
     const b = besideIn(show_);
     if (!b || b.lost || asks(show_)) return null;
     const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role));
     const drawn = l?.layer?.renderLayers.length && !empty(show_);
+    const part = b.part?.();
     if (drawn) askedAt.delete(b.role);
-    else if (!askedAt.has(b.role)) askedAt.set(b.role, performance.now());
+    else if (!askedAt.has(b.role) || part !== void 0 && part !== parts.get(b.role)) askedAt.set(b.role, performance.now());
+    if (part !== void 0) parts.set(b.role, part);
     return drawn ? null : performance.now() - askedAt.get(b.role) > LONG ? "long" : "soon";
   }
   function empty(show_) {
