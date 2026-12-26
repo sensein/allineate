@@ -516,6 +516,10 @@ jobs:
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/align_points_test.mjs
+      - name: Thumbnails of the list (a worker makes them from the coarsest level alone, nothing of them stays, later when memory is short; issue #407; about a minute)
+        if: matrix.shard == 4
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/thumbnails_test.mjs
       - name: Requests that Neuroglancer drops (the archive held up while the view moves twelve times; their places in the service worker come back; issue #279; about a minute)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
