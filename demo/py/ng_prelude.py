@@ -512,7 +512,7 @@ class trace:
     # stay fixed with the reason, as without the split
     SPLIT_SHAPES = 1000             # filled shapes
     SPLIT_RINGS = 3000              # their outlines, holes and pieces (rings): each is filled on its own
-    SPLIT_VOXELS = 16_000_000       # voxels in the boxes of their rings, or around all rings of a shape when that is more
+    SPLIT_VOXELS = 64_000_000       # voxels in the boxes of their rings, or around all rings of a shape when that is more
     SPLIT_CROSSINGS = 2_000_000     # rows that the edges of their rings cross: the work of the fill
     _SHAPE_PROPS = ("mode", "tool", "level", "kind", "fill", "params", "color", "name", "edited_by", "edited")
 
