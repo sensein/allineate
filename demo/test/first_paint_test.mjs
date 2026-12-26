@@ -190,9 +190,10 @@ for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
   check('... and "Try again" has the focus', focused);
   await c2.close();
   // around a deploy the browser may keep our files from before for a while (10 minutes), so old and new meet: the page is never blank
-  const mixed = async (name, { css }) => {
+  const mixed = async (name, { css = null, html = null }) => {
     const c = await browser.newContext({ viewport: { width: 1600, height: 900 } });
-    await c.route(/\/modes\.css$/, css);
+    if (css) await c.route(/\/modes\.css$/, css);
+    if (html) await c.route(/\/index\.html$/, (r) => r.fulfill({ contentType: 'text/html', body: html }));
     const m = await c.newPage(); m.on('pageerror', (e) => errs.push(e.message));
     const t0 = Date.now(); await m.goto(link({}), { waitUntil: 'commit' });
     const st = await m.waitForFunction(() => {
@@ -208,6 +209,10 @@ for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
     check('a modes.css from before: the page shows, in its modes', st.modes && !st.note, JSON.stringify(st)); }
   { const st = await mixed('not css', { css: (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>not css</title><p>not css' }) });
     check('a modes.css that is not CSS (200, text/html): the page says so', !st.blank && st.note && !st.modes, JSON.stringify(st)); }
+  // an index.html from before #498 hides the app's page until modes.css shows it, also when nothing is waited for
+  const OLD_HTML = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').replace('html[data-page="app"][data-hw-css="wait"] body {', 'html[data-page="app"] body {');
+  { const st = OLD_HTML.includes('html[data-page="app"] body { visibility:hidden; }') ? await mixed('html', { html: OLD_HTML }) : { old: 'no rule to change' };
+    check('an index.html from before: the page shows, in its modes', st.modes && !st.note, JSON.stringify(st)); }
 }
 // a very long link (#369): start.js, the shell and the modes code each read the view from its own part of it, so the page is drawn
 // and usable about as soon as with a short one
