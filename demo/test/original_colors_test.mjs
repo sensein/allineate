@@ -13,18 +13,19 @@ const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '
 const DESK = { viewport: { width: 1440, height: 900 } }, TABLET = { viewport: { width: 1194, height: 834 }, hasTouch: true, isMobile: true };
 const ready = (p) => p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.sets && window.__shell.current); }, null, { timeout: 180000 });
 
-/** the image area once nothing loads and it stays the same */
+/** the parts in view that Neuroglancer still waits for (its states 2 to 5: read but not handed over, being read, in line, new; of a state's three priorities the first is "visible"), also the finer ones that come after a coarse picture */
+const waiting = (p) => p.evaluate(async () => { const h = window.__shell.hook(), v = h.core.viewer; if (!v.display.isReady() || (h.sets.on && h.sets.info().loading)) return -1; let n = 0; for (const s of (await v.chunkQueueManager.getStatistics()).values()) for (let i = 2; i < 6; i++) n += s[i * 9]; return n; });
+/** the image area once every part in view is there, before and after a picture that is the same as the one before */
 async function picture(p, name) {
-  let last = ''; for (let i = 0; i < 60; i++) {
-    await sleep(1000); const idle = await p.evaluate(() => { const h = window.__shell.hook(); return h.core.viewer.display.isReady() && !(h.sets.on && h.sets.info().loading); }), now = (await p.locator('#ng').screenshot()).toString('base64');
-    if (idle && now === last) break; last = now; }
+  let last = '', idle = false, left = 0; const end = Date.now() + 180000;
+  for (;;) { await sleep(1000); left = await waiting(p); const now = (await p.locator('#ng').screenshot()).toString('base64'), same = now === last; last = now; if (idle && !left && same) break; idle = !left; if (Date.now() > end) { check(`${name}: the picture is loaded in full`, false, `${left} parts still wait`); break; } }
   fs.writeFileSync(path.join(OUT, `original_${name}.png`), Buffer.from(last, 'base64')); return last;
 }
-/** the part of the pixels (percent) that differ by more than 4 of 255 */
-const differ = (a, b) => tool.evaluate(async (two) => {
-  const [x, y] = await Promise.all(two.map(async (s) => { const i = new Image(); i.src = 'data:image/png;base64,' + s; await i.decode(); const c = new OffscreenCanvas(i.width, i.height).getContext('2d'); c.drawImage(i, 0, 0); return c.getImageData(0, 0, i.width, i.height).data; }));
+/** the part of the pixels (percent) that differ by more than 4 of 255; `top`: the first row that counts */
+const differ = (a, b, top = 0) => tool.evaluate(async ([two, from]) => {
+  const [x, y] = await Promise.all(two.map(async (s) => { const i = new Image(); i.src = 'data:image/png;base64,' + s; await i.decode(); const c = new OffscreenCanvas(i.width, i.height).getContext('2d'); c.drawImage(i, 0, 0); return c.getImageData(0, from, i.width, i.height - from).data; }));
   if (x.length !== y.length) return 100; let n = 0; for (let i = 0; i < x.length; i++) if (Math.abs(x[i] - y[i]) > 4) { n++; i |= 3; } return +(400 * n / x.length).toFixed(3);
-}, [a, b]);
+}, [[a, b], top]);
 const choose = (p, c) => press(p, `#ch-presets [data-preset="${c}"]`), marked = (p) => p.$$eval('#ch-presets .on', (l) => l.map((e) => e.textContent).join());
 const PRESETS = ['gray', 'fire', 'red-green', 'composite'];
 /** as a person: a tap where there is touch */
@@ -63,6 +64,11 @@ const CASES = {
   async added() {   // a stain added by hand before the change, and one after it
     const p = await open(SLAB); await shown(p); const tick = async (s, n) => { await p.locator(`#ch-stains input[data-stain="${s}"]`).click(); await p.waitForFunction((k) => window.__shell.hook().core.layers().filter((l) => l.type === 'image').length === k, n, { timeout: 120000 }); await sleep(1500); };
     await tick('YO', 2); await there(p, 'added', { least: 3 }); await choose(p, 'fire'); await tick('LEC', 3); await choose(p, 'original'); check('a stain added after the change stays', /^NN #00ff00,YO #ff00ff,LEC #00ffff$/.test(await layers(p)), await layers(p)); await end(p);
+  },
+  async removed() {   // a stain added by hand and taken away again, before or after the change: one stain is left, and it started gray (its tab, above row 48, keeps the stain's name)
+    const p = await open(SLAB); await shown(p); const start = await picture(p, 'removed_start'), box = '#ch-stains input[data-stain="YO"]', count = (n) => p.waitForFunction((k) => window.__shell.hook().core.layers().filter((l) => l.type === 'image').length === k, n, { timeout: 120000 }), yo = async (n) => { await p.click(box); await count(n); await sleep(1500); };
+    const back = async (name, how) => { await how(); await choose(p, 'original'); const d = await differ(start, await picture(p, `removed_${name.replace(/\W+/g, '_')}`), 48); check(`${name}: the stain that is left is gray again`, d <= 0.02 && await marked(p) === 'Original', `${d} % of the pixels, ${await layers(p)}, marked ${await marked(p)}`); };
+    await back('Fire, add, remove', async () => { await choose(p, 'fire'); await yo(2); await yo(1); }); await back('add, Fire, remove', async () => { await yo(2); await choose(p, 'fire'); await yo(1); }); await back('add, remove, Fire', async () => { await yo(2); await yo(1); await choose(p, 'fire'); }); await end(p);
   },
   async views() { const p = await open(SLAB); await shown(p); await p.click('#set-stains'); await p.waitForFunction(() => { const h = window.__shell.hook(); return h.sets.on && !h.sets.info().loading; }, null, { timeout: 120000 }); await sleep(15000); await there(p, 'views', { least: 2 }); await end(p); },   // side by side, and over each other; the page measures their ranges first
   async beside() { const p = await open(SLAB.replace('=98', '=99') + '&views=mri'); await shown(p); await p.waitForFunction(() => { const h = window.__shell.hook(); return h.sets.on && !h.sets.info().loading && h.sets.info().seen.length === 3; }, null, { timeout: 120000 }); await sleep(20000); await there(p, 'beside', { least: 2 }); await end(p); },   // the MRI, the photo and the stains over each other

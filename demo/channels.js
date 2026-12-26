@@ -351,7 +351,7 @@ var sameColors = (s, start) => s.blend === start.blend && s.channels.every((c) =
   return !o || c.color === o.color && c.lut === o.lut;
 });
 var isOriginal = (s, start) => sameColors(s, start) && s.solo === start.solo && s.channels.every((c) => c.visible === (entry(start, c.layer)?.visible ?? c.visible));
-function keepStart(now, was) {
+function keepColors(now, was) {
   const changed = !!was && (was.changed ? !isOriginal(now, was.start) : !sameColors(now, was.start));
   return { start: changed ? was.start : now, changed };
 }
@@ -666,7 +666,7 @@ export {
   isChannelShader,
   isOriginal,
   isShown,
-  keepStart,
+  keepColors,
   layerPatches,
   memoryOf,
   normColor,

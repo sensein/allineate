@@ -357,7 +357,7 @@ export interface Start {
  * Stores the start: it follows what is on screen (a stain shown, added or removed, a range) until a color changes, here or in
  * Neuroglancer's own panel, and stays until the colors are back.
  */
-export function keepStart(now: ChannelState, was: Start | null): Start {
+export function keepColors(now: ChannelState, was: Start | null): Start {
   const changed = !!was && (was.changed ? !isOriginal(now, was.start) : !sameColors(now, was.start));
   return { start: changed ? was!.start : now, changed };
 }

@@ -7,7 +7,7 @@
 // demo/channels.js, built from packages/app/src/channels.ts. Docs: docs/user/CHANNELS.md.
 import {
   CHANNEL_SHADER, PRESETS, acquisitionStains, applyPreset, asChannelLayer, autoWindow, backTo, channelControls, channelKind, channelState, channelVolume,
-  isOriginal, isShown, keepStart, rangesKept, startWith, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState, SP_TOL,
+  isOriginal, isShown, keepColors, rangesKept, startWith, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState, SP_TOL,
   setBlend, setDisplay, setMuted, setOverlay, setSolo, tissueWindow, zarrIdsOf,
 } from './channels.js';
 import { Slab, Zarr } from './zarr.js';
@@ -64,7 +64,6 @@ export function installChannels(o) {
   let start = null;         // what was on screen before the person changed colors (#482)
   let changed = false;      // they did: `start` stays as it is
   let linked = null;        // `start` of the link that is being opened
-  let given = '';            // the first stain's layer, when the page gave it a color because another stain was added
   let sig = '';             // the layer list `state` was read from
   let rowsKey = '';         // channels and overlays the rows were built for
   let stainsKey = '';
@@ -107,7 +106,7 @@ export function installChannels(o) {
     }
     return true;
   }
-  const follow = () => { ({ start, changed } = keepStart(state, start && { start, changed })); };
+  const follow = () => { ({ start, changed } = keepColors(state, start && { start, changed })); };
   /** back to the stains and colors from before the first change */
   function original() {
     read(); if (!state || !start) return;
@@ -184,7 +183,7 @@ export function installChannels(o) {
       if (core() !== c) return;                                                // another slab was opened meanwhile
       c.setLayers((cur) => {
         const i = cur.findIndex((l) => l.type === 'image');
-        if (i >= 0 && channelKind(cur[i]) === 'plain') { cur[i] = asChannelLayer(cur[i], o.at().stain, paletteColor(0)); given = cur[i].name; }
+        if (i >= 0 && channelKind(cur[i]) === 'plain') cur[i] = asChannelLayer(cur[i], o.at().stain, paletteColor(0));
         let last = -1; cur.forEach((l, k) => { if (l.type === 'image') last = k; });
         cur.splice(last + 1, 0, layer); return cur;                            // after the channels, below the model results
       });
@@ -198,8 +197,8 @@ export function installChannels(o) {
     const names = state.channels.slice(1).filter((ch) => ch.stain === stain).map((ch) => ch.layer);
     c.removeLayer((l) => names.includes(l.name)); status(`${stain} removed`); read(true);
     if (state && state.channels.length === 1 && state.channels[0].kind === 'channel') {   // one channel left: white again
-      const c0 = state.channels[0], own = c0.layer === given && !changed;                    // its color was the page's: that is the start again
-      edit((s) => applyPreset(s, 'gray')); if (own) { start = null; changed = false; follow(); }
+      const first = start.channels.find((q) => q.layer === state.channels[0].layer), own = !!first && first.color === paletteColor(0) && first.lut === 'color';   // its color at the start was the page's, for a stain among others: alone it starts gray
+      edit((s) => { const g = applyPreset(s, 'gray'); return own ? { ...g, channels: g.channels.map((ch) => ({ ...ch, kind: 'plain' })) } : g; }); if (own) { start = null; changed = false; read(true); }
     }
     render();
   }
@@ -361,7 +360,7 @@ export function installChannels(o) {
     rangeOf: async (layer, here = false) => tissueWindow(await samplePlane(layer, !here)),
     /** a new Neuroglancer frame (open()): forget the previous view's layers, and drop their rows (until the new view is read,
      * their controls would act on layers that are gone: "auto" failed with "not a DANDI image") */
-    reset() { state = start = null; changed = false; given = ''; sig = ''; rowsKey = ''; $('ch-rows').replaceChildren(); $('ch-ovs').replaceChildren(); status(''); },
+    reset() { state = start = null; changed = false; sig = ''; rowsKey = ''; $('ch-rows').replaceChildren(); $('ch-ovs').replaceChildren(); status(''); },
     /** channel state for a link (`ui.ch`), or null for a plain single-stain view */
     linkState() {
       read();
