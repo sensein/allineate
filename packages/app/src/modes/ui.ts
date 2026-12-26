@@ -294,10 +294,11 @@ const PLANE_KEYS: Record<string, number> = { ',': -1, '.': 1, '<': -10, '>': 10 
 export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const decoded = decodeModes(o.ui, o.search);
   let session = decoded.session;
-  if (!/(^|[#&])s=/.test(o.hash) && !new URLSearchParams(o.search).has('explore')) {
+  if (!/(^|[#&])s=/.test(o.again ? location.hash : o.hash) && !new URLSearchParams(o.again ? location.search : o.search).has('explore')) {
     // no link says how Explore's list stands: as the person left it (checked like a link)
     try {
-      session.explore = decodeModes({ explore: JSON.parse(localStorage.getItem(ARRANGE_KEY) ?? 'null') as unknown }, '').session.explore;
+      const kept = decodeModes({ explore: JSON.parse(localStorage.getItem(ARRANGE_KEY) ?? 'null') as unknown }, '').session.explore;
+      session.explore = o.again ? { ...kept, filter: session.explore.filter } : kept; // a reload keeps what was looked for, too
     } catch {
       /* private mode, or not JSON */
     }

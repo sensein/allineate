@@ -6569,9 +6569,10 @@ var PLANE_KEYS = { ",": -1, ".": 1, "<": -10, ">": 10 };
 async function installModes(o) {
   const decoded = decodeModes(o.ui, o.search);
   let session = decoded.session;
-  if (!/(^|[#&])s=/.test(o.hash) && !new URLSearchParams(o.search).has("explore")) {
+  if (!/(^|[#&])s=/.test(o.again ? location.hash : o.hash) && !new URLSearchParams(o.again ? location.search : o.search).has("explore")) {
     try {
-      session.explore = decodeModes({ explore: JSON.parse(localStorage.getItem(ARRANGE_KEY) ?? "null") }, "").session.explore;
+      const kept2 = decodeModes({ explore: JSON.parse(localStorage.getItem(ARRANGE_KEY) ?? "null") }, "").session.explore;
+      session.explore = o.again ? { ...kept2, filter: session.explore.filter } : kept2;
     } catch {
     }
   }
