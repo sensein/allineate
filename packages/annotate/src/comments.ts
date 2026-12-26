@@ -6,6 +6,7 @@
 // A list keeps only what still stands: a text that was edited or deleted goes, and of several edits the last one stays. That follows from
 // the records alone, so it does not depend on the order in which copies are joined. Kinds that are not known here stay as they are.
 import { inTime, isId, isRec, isText, joinRecs, newId, NO_NAME, timeAfter, type Rec } from './records.js';
+export { NO_NAME, type Rec } from './records.js';
 
 export const COMMENT_LIMITS = {
   /** characters of one text */
@@ -158,6 +159,27 @@ export function countComments(list: readonly Rec[]): { comments: number; open: n
     comments: all.reduce((n, t) => n + (t.head.text === null ? 0 : 1) + t.replies.length, 0),
     open: all.filter((t) => !t.resolved).length,
   };
+}
+
+/** the comments of a label document, from its `annotations`: how many, and on how many shapes */
+export function commentsIn(annotations: readonly unknown[] = []): { comments: number; shapes: number } {
+  let [comments, shapes] = [0, 0];
+  for (const a of annotations) {
+    const list = (a as { properties?: { records?: unknown } | null } | null)?.properties?.records;
+    const n = list === undefined ? 0 : countComments(readRecords(list).records).comments;
+    comments += n;
+    if (n) shapes++;
+  }
+  return { comments, shapes };
+}
+/** "3 comments on 2 shapes" */
+export const commentsText = ({ comments, shapes }: { comments: number; shapes: number }): string =>
+  `${comments} comment${comments === 1 ? '' : 's'} on ${shapes} shape${shapes === 1 ? '' : 's'}`;
+
+/** the records `ids` get the name `to` in place of `from`; one that says that something was deleted holds no name, and stays so */
+export function rename(list: readonly Rec[], ids: ReadonlySet<string>, from: string, to: string): Rec[] {
+  const gone = new Set(list.filter((r) => r.kind === 'comment.delete').flatMap((r) => [r.id, r.of as string]));
+  return list.map((r) => (ids.has(r.id) && r.by === from && !gone.has(r.id) ? { ...r, by: to } : r));
 }
 
 // ------------------------------------------------------------ what a person does
