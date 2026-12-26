@@ -137,7 +137,7 @@ A new patch in `scripts/neuroglancer/` needs a line here on its state upstream: 
 | `numcodecs-no-eval.patch` | not proposed yet; it belongs to numcodecs.js, not to Neuroglancer (#108) |
 | `zarr3-jpegxl.patch` | the codec itself is in [pull request 1082](https://github.com/google/neuroglancer/pull/1082); the checks of damaged and wrong images are ours |
 | `scale-bar.patch` | not proposed yet (#311); upstream can have a light background too |
-| `server-error-retry.patch` | not proposed yet; the draft is in #445. The rule that leaves out the page's own site stays with us |
+| `server-error-retry.patch` | not proposed yet; the branch `fix/retry-server-errors` of our fork is ready (#458). The rule that leaves out the page's own site stays with us |
 | `dropped-requests.patch` | ours: it tells this site's own service worker which requests are not needed any more (#279) |
 
 ### Building without install scripts
