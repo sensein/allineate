@@ -7,7 +7,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
-import { linkWith } from './controls.mjs';
+import { linkWith, toWorkbench } from './controls.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8439);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
@@ -24,7 +24,7 @@ await page.goto(linkWith(`http://localhost:${PORT}/?app=explore`, { model: 'hier
 const up = await page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready); }, null, { timeout: 150000 }).then(() => true, (e) => { console.log(String(e).slice(0, 300)); return false; });
 check('hook ready', up);
 if (!up) { await browser.close(); srv.close(); process.exit(1); }
-await page.click('#hw-modeswitch button[data-mode="workbench"]');       // Run lives in the Workbench's side panel
+await toWorkbench(page);                                                  // Run lives in the Workbench's side panel
 const badge = () => page.evaluate(() => { const b = document.getElementById('epbadge'); return { hidden: b.hidden, text: b.textContent, state: b.dataset.state, title: b.title }; });
 const report = async (ep) => { await page.evaluate((e) => { window.__shell.hook().ep = e; }, ep);
   await page.waitForFunction((t) => document.getElementById('epbadge').title === t, null, { timeout: 5000 }).catch(() => {}); };

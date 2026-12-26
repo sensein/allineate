@@ -73,7 +73,7 @@ import {
 import { installStructures, type ReviewShell, type StructuresApi } from '../structures/panel.js';
 import {
   MODE_SPECS,
-  MODES,
+  SHOWN_MODES,
   blindHides,
   decodeAnnotate,
   ARRANGE_KEY,
@@ -320,7 +320,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   // ------------------------------------------------------------ top bar
   const modeButtons = new Map<ModeName, HTMLButtonElement>();
   const switcher = h('nav', { id: 'hw-modeswitch', 'aria-label': 'Mode' });
-  for (const m of MODES) {
+  for (const m of SHOWN_MODES) {
     const b = h('button', {
       type: 'button',
       textContent: MODE_SPECS[m].label,
@@ -473,7 +473,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   adopt(displaySec, ['segalpha', 'fit', 'regen']);
   const chanSec = chanSlot('workbench');
   const aboutSec = section('Info and about', true);
-  adopt(aboutSec, ['info', 'legend']);
+  adopt(aboutSec, ['legend']);
+  const info = byId('info'); // about the open image: in Explore's panel, and here while this mode is still there
   const aside = document.querySelector('aside');
   if (aside) {
     for (const n of [...aside.querySelectorAll(':scope > h1, :scope > p.sub, :scope > p.note')]) aboutSec.append(n);
@@ -489,6 +490,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       '.',
     ),
   );
+  panel('workbench', 'above', h('span', {}, 'Workbench is going away. Models and Python will move to Annotate.')).id = 'hw-going';
   panel('workbench', 'left', h('h3', {}, 'All controls'), dataSec, chanSec, modelSec, displaySec, aboutSec);
 
   // ------------------------------------------------------------ Explore: the DANDI 000108 browser (#150)
@@ -526,7 +528,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         : cur.at;
     },
     onState: () => render(),
-    goMode: (m) => chooseMode(m),
+    toAnnotate: () => chooseMode('annotate'),
     log: (msg, kind = 'info') => {
       notice?.remove();
       notice = h('span', { className: 'hw-notice', role: kind === 'error' ? 'alert' : 'status' }, msg);
@@ -1413,6 +1415,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     document.body.dataset.hwMode = session.mode;
     closePop();
     placeChannels();
+    if (info) (session.mode === 'workbench' ? aboutSec : explore.infoSlot).append(info);
     structures.setActive(session.mode === 'review');
     placeShared();
     explore.setActive(session.mode === 'explore'); // its catalog and thumbnails load only while its list is on screen
@@ -1449,7 +1452,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const r = document.querySelector('main')!.getBoundingClientRect();
     const on = session.mode === 'annotate' && (r.width < IMAGE_MIN.w || r.height < IMAGE_MIN.h);
     if (on) {
-      small.style.top = `${top.getBoundingClientRect().bottom}px`;
+      small.style.top = `${app.getBoundingClientRect().top}px`; // under the question about code that came with the view, if there is one
       const t = shell.hook()?.trace;
       byId('hw-small-kept')!.hidden = !(t?.shapes?.().length || t?.info?.().drawing);
     }
@@ -1462,6 +1465,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const roomWatch = new ResizeObserver(() => checkRoom());
   roomWatch.observe(document.querySelector('main')!);
   roomWatch.observe(top);
+  if (byId('rv-bar')) roomWatch.observe(byId('rv-bar')!);
 
   // ------------------------------------------------------------ Annotate actions
   let blindHidden: string[] = [];
@@ -2356,7 +2360,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     }
     structures.tick();
     renderNgPanel();
-    if (session.mode === 'explore' && tick % 2 === 0) explore.tick();
+    if (session.mode === 'explore' && tick % 2 === 0) {
+      explore.tick();
+      placeFeet();
+    }
     if (session.mode === 'workbench' && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
   }, 400);
