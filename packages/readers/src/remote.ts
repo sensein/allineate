@@ -131,8 +131,19 @@ export class RemoteFile implements Readable {
   }
 }
 
-/** A file of the archive, read whole: who opens it then asks the archive for nothing more. */
-export async function wholeFile(ref: RemoteRef, more: { stop?: AbortSignal; part?: (part: number) => void } = {}): Promise<File> {
-  const f = new RemoteFile(ref, undefined, undefined, undefined, more);
-  return new File([await f.arrayBuffer()], ref.name);
+/**
+ * A file of the archive, read whole: who opens it then asks the archive for nothing more. `sha256`: its checksum in the archive, when it is
+ * known. A browser shows a damaged picture without a word.
+ */
+export async function wholeFile(
+  ref: RemoteRef,
+  more: { stop?: AbortSignal; part?: (part: number) => void; sha256?: string } = {},
+): Promise<File> {
+  const b = await new RemoteFile(ref, undefined, undefined, undefined, more).arrayBuffer();
+  if (more.sha256) {
+    const sum = [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].map((v) => v.toString(16).padStart(2, '0')).join('');
+    if (sum !== more.sha256) throw new ReadError(`${ref.name} is damaged: it is not the file that the archive lists`);
+  }
+  more.stop?.throwIfAborted(); // given up at the last moment
+  return new File([b], ref.name);
 }

@@ -134,7 +134,18 @@ export function plainJpeg(b: Uint8Array): Uint8Array<ArrayBuffer> {
   return out.subarray(0, n);
 }
 /**
- * The pixels of a JPEG by the browser's own decoder, which is much faster than the one in JavaScript; null where it is missing or fails.
+ * Whether a canvas gives back what was painted on it. Some browsers give made-up values and no error, so that nobody is recognized by them:
+ * Firefox with `privacy.resistFingerprinting`.
+ */
+function givesBack(on: OffscreenCanvasRenderingContext2D): boolean {
+  const color = [18, 137, 214, 255];
+  on.fillStyle = `rgb(${color.slice(0, 3).join()})`;
+  on.fillRect(0, 0, 8, 8);
+  return on.getImageData(0, 0, 8, 8).data.every((v, i) => v === color[i % 4]);
+}
+/**
+ * The pixels of a JPEG by the browser's own decoder, which is much faster than the one in JavaScript; null where it is missing or fails,
+ * or where the page cannot read them.
  * Its colors differ a little from browser to browser, so it is only for pictures that one looks at. They are taken over in stripes: a
  * second whole copy would need 48 MB for a photo of 12 million pixels, and Safari limits the size of a canvas.
  */
@@ -145,7 +156,7 @@ async function byBrowser(data: Uint8Array, w: number, h: number, channels: numbe
     m = await createImageBitmap(new Blob([plainJpeg(data)], { type: 'image/jpeg' }), { colorSpaceConversion: 'none' });
     const rows = Math.min(h, 256);
     const on = new OffscreenCanvas(w, rows).getContext('2d', { alpha: false, willReadFrequently: true });
-    if (!on || m.width !== w || m.height !== h) return null;
+    if (!on || m.width !== w || m.height !== h || !givesBack(on)) return null;
     const out = new Uint8Array(w * h * channels);
     for (let y = 0; y < h; y += rows) {
       const n = Math.min(rows, h - y);
