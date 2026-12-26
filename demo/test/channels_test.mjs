@@ -449,6 +449,7 @@ check('... and it is drawn as it opened', near(await meanColor(C), openedColor),
 const offered = await C.page.$$eval('#ci-rows input[data-stain]', (els) => els.map((e) => [e.dataset.stain, e.checked, e.disabled]));
 check('the panel offers the other stains of the acquisition (NN, LEC)',
   JSON.stringify(offered) === JSON.stringify([['YO', true, false], ['NN', false, false], ['LEC', false, false]]), JSON.stringify(offered));
+await D.slide(C.page, 'YO', 'white', D.place(7));                                // a range set before a stain is added does not move the start
 await D.show(C.page, 'LEC').click();
 await C.page.waitForFunction(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image').length === 2, null, { timeout: 120000 })
   .catch(() => {});
@@ -463,6 +464,7 @@ await D.show(C.page, 'LEC').click();
 await sleep(1500);
 im = await images(C);
 check('unticking LEC removes it', im.length === 1, im.map((l) => l.name).join(' | '));
+await C.page.click('#ci-reset'); await sleep(800); { const { lo, hi } = { ...DFLT, ...(await images(C))[0].shaderControls }; check('... and Reset still goes to the range the slab opened with', lo === 4 && hi === 9, `${lo} ${hi}`); }
 
 // ---- 10. a second stain added to an open stitched view in each of two tabs of one browser (one service worker), then the automatic
 // window over the second strip (issue #134; reviews of #52 and #93). In each tab the NN slab is a test volume that the tab serves
