@@ -401,10 +401,13 @@ var READ_LIMITS = {
   xmlChars: 16e6
 };
 var ReadError = class extends Error {
-  constructor(message) {
+  /** `passing`: the file is not the reason, so it can be read another time (no memory, or the reader was stopped) */
+  constructor(message, passing = false) {
     super(message);
+    this.passing = passing;
     this.name = "ReadError";
   }
+  passing;
 };
 var BYTES = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint32: 4, int32: 4, float32: 4 };
 function checkSize(width, height, planes, channels, dtype) {

@@ -437,7 +437,7 @@ function photoFile(asset) {
   if (!p) {
     const w = { at: Date.now(), part: 0, stop: new AbortController() }, over = () => { if (photosWait.get(asset) === w) photosWait.delete(asset); };
     p = dataPanel().then((d) => d.readAsset({ asset, dandiset: '000108', version: 'draft' }, { stop: w.stop.signal, part: (part) => { w.at = Date.now(); w.part = part; } })).then(({ info, file }) => { w.stop.signal.throwIfAborted(); window.__openImages.set(info.id, { info, files: [file], quick: true }); return info; });   // quick: one only looks at it
-    photosWait.set(asset, w); p.then(over, (e) => { over(); if (photos.get(asset) === p && e.name !== 'ReadError') photos.delete(asset); });   // one that can never be shown is not asked for again
+    photosWait.set(asset, w); p.then(over, (e) => { over(); if (photos.get(asset) === p && !(e.name === 'ReadError' && !e.passing)) photos.delete(asset); });   // a file that can never be shown is not asked for again
   }
   photos.delete(asset); photos.set(asset, p);                                    // the one used last stands last
   for (const [k, old] of [...photos].slice(0, -PHOTOS)) if (!photosWait.has(k)) { photos.delete(k); old.then(({ id }) => { if (window.__openImages.get(id)?.quick) window.__openImages.delete(id); }, () => {}); }

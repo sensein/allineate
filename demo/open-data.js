@@ -532,10 +532,13 @@ var READ_LIMITS = {
   xmlChars: 16e6
 };
 var ReadError = class extends Error {
-  constructor(message) {
+  /** `passing`: the file is not the reason, so it can be read another time (no memory, or the reader was stopped) */
+  constructor(message, passing = false) {
     super(message);
+    this.passing = passing;
     this.name = "ReadError";
   }
+  passing;
 };
 var BYTES = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint32: 4, int32: 4, float32: 4 };
 function checkSize(width, height, planes, channels, dtype) {
@@ -1962,7 +1965,8 @@ var Reader = class {
           this.watch = null;
         } else if (Date.now() - this.heard > this.silent)
           this.stop(
-            `reading was stopped: the file kept the page working for more than ${Math.round(this.silent / 1e3)} s; it is damaged or too large`
+            `reading was stopped: the file kept the page working for more than ${Math.round(this.silent / 1e3)} s; it is damaged or too large`,
+            false
           );
         else w.postMessage({ op: "ping" });
       },
@@ -1988,7 +1992,7 @@ var Reader = class {
       if (data.ok) p?.res(data.value);
       else
         p?.rej(
-          data.name === "ReadError" ? new ReadError(data.message) : Object.assign(new Error(data.message), { name: data.name }, data.transient ? { transient: true } : {})
+          data.name === "ReadError" ? new ReadError(data.message, data.passing) : Object.assign(new Error(data.message), { name: data.name }, data.transient ? { transient: true } : {})
         );
     };
     w.onerror = (e) => {
@@ -1996,8 +2000,8 @@ var Reader = class {
     };
     return w;
   }
-  /** ends the worker; what waits is refused, and the next call starts a new one (images opened before are gone) */
-  stop(why = "the image reader was closed") {
+  /** ends the worker; what waits is refused (`passing`: not because of its file), and the next call starts a new one (images opened before are gone) */
+  stop(why = "the image reader was closed", passing = true) {
     this.worker?.terminate();
     this.worker = null;
     if (this.watch) clearInterval(this.watch);
@@ -2005,7 +2009,7 @@ var Reader = class {
     const waiting = [...this.waiting.values()];
     this.waiting.clear();
     this.onStop?.();
-    for (const p of waiting) p.rej(new ReadError(why));
+    for (const p of waiting) p.rej(new ReadError(why, passing));
   }
   /** the name, size and digest of a file on the computer (a large file is sampled) */
   fingerprint(file) {

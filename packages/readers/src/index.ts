@@ -81,6 +81,7 @@ export class Reader {
         } else if (Date.now() - this.heard > this.silent)
           this.stop(
             `reading was stopped: the file kept the page working for more than ${Math.round(this.silent / 1000)} s; it is damaged or too large`,
+            false,
           );
         else w.postMessage({ op: 'ping' });
       },
@@ -108,7 +109,7 @@ export class Reader {
       else
         p?.rej(
           data.name === 'ReadError'
-            ? new ReadError(data.message)
+            ? new ReadError(data.message, data.passing)
             : Object.assign(new Error(data.message), { name: data.name }, data.transient ? { transient: true } : {}),
         );
     };
@@ -117,8 +118,8 @@ export class Reader {
     };
     return w;
   }
-  /** ends the worker; what waits is refused, and the next call starts a new one (images opened before are gone) */
-  stop(why = 'the image reader was closed'): void {
+  /** ends the worker; what waits is refused (`passing`: not because of its file), and the next call starts a new one (images opened before are gone) */
+  stop(why = 'the image reader was closed', passing = true): void {
     this.worker?.terminate();
     this.worker = null;
     if (this.watch) clearInterval(this.watch);
@@ -126,7 +127,7 @@ export class Reader {
     const waiting = [...this.waiting.values()];
     this.waiting.clear();
     this.onStop?.();
-    for (const p of waiting) p.rej(new ReadError(why));
+    for (const p of waiting) p.rej(new ReadError(why, passing));
   }
   /** the name, size and digest of a file on the computer (a large file is sampled) */
   fingerprint(file: File): Promise<FileRef> {
