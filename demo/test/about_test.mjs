@@ -47,6 +47,11 @@ async function openAbout(query) {
   }
   const nSw = s.secs.find((q) => q.key === 'software-page')?.entries, nModels = s.secs.find((q) => q.key === 'models')?.entries;
   check('every software_page and models entry of credits.json is shown', nSw === credits.software_page.length && nModels === credits.models.length, `${nSw} ${nModels}`);
+  // the funding of allineate (#444), each award linked to its page in NIH RePORTER
+  const fund = await page.evaluate(() => { const li = [...document.querySelectorAll('#about-body section[data-section="people"] li')].find((x) => x.textContent.startsWith('Funding: '));
+    return li ? { text: li.textContent, links: [...li.querySelectorAll('a')].map((a) => [a.textContent, a.href]) } : null; });
+  check('People names the funding, each award with its page in NIH RePORTER', !!fund && fund.text.includes(credits.people.funding_note)
+    && JSON.stringify(fund.links) === JSON.stringify(credits.people.funding.map((f) => [f.award, f.url])), JSON.stringify(fund));
   check('no script, inline handler or frame inside the panel', s.scripts === 0, s.scripts);
   check('links are http(s) or served licence files only', s.links.length > 20 && s.links.every((h) => /^https?:\/\//.test(h) || /^(vendor|nd)\/[A-Za-z0-9._-]+$/.test(h)), s.links.filter((h) => !/^https?:/.test(h)).join(' '));
   const local = s.links.filter((h) => !/^https?:/.test(h));
