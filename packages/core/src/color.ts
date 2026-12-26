@@ -3,6 +3,7 @@
 // The settings are the shader controls of the image layer, so links and project files carry them. A stack can hold several contrasts of the
 // same sections (Nissl, bright field, dark field), and what suits one is wrong for the other: its shader has COLOR_SETS sets of controls, one
 // per contrast. Pure, but for contrastPerPart, which touches Neuroglancer's layers.
+import { AUTO_PARTS } from './chunkvalues.js';
 import type { PlaneInfo, VolumeInfo } from './source.js';
 import type { ManagedLayerLike } from './viewer.js';
 
@@ -197,12 +198,11 @@ export function colorLook(data: ArrayLike<number>, n: number, most: number, gray
   if (some - blank < 0.001 * some) return { black: 0, white: 1, gamma: 1, dark: false }; // white all over
   const back = low.mode();
   if (back > 0.5) {
-    // the tissue can cover more than the glass, so the most common value is not the glass
-    const white = low.at(0.98);
-    return { black: Math.max(0, Math.min(low.at(0.002), white - 0.05)), white, gamma: 1, dark: false };
+    const white = low.at(AUTO_PARTS.white);
+    return { black: Math.max(0, Math.min(low.at(AUTO_PARTS.black), white - 0.05)), white, gamma: 1, dark: false };
   }
-  const black = all.at(0.005);
-  const white = Math.min(1, Math.max(high.at(0.998), black + 0.01));
+  const black = all.at(AUTO_PARTS.black);
+  const white = Math.min(1, Math.max(high.at(AUTO_PARTS.white), black + 0.01));
   return { black, white, gamma: 1, dark: high.at(0.95) < DARK };
 }
 

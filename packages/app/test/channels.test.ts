@@ -20,6 +20,7 @@ import {
   PRESETS,
   asChannelLayer,
   autoWindow,
+  tissueEdge,
   tissueWindow,
   channelVolume,
   channelFromLayer,
@@ -573,16 +574,27 @@ describe('grids and acquisitions', () => {
 });
 
 describe('automatic window', () => {
-  it('percentiles of the voxels above the floor; gamma brings the mean to 0.4', () => {
+  it('0.5 % of the voxels above the floor become black and 0.2 % white, and no gamma comes with it', () => {
     const v = new Float32Array(20000);
     for (let i = 0; i < v.length; i++) v[i] = i < 5000 ? 0 : 5 + (4 * (i - 5000)) / 15000; // a quarter outside the data, then 5..9
     const w = autoWindow(v)!;
     expect(w.lo).toBeCloseTo(5.02, 1);
     expect(w.hi).toBeCloseTo(8.99, 1);
-    expect(w.gamma).toBeCloseTo(Math.log(0.4) / Math.log(0.5), 1);
+    expect(Object.keys(w)).toEqual(['lo', 'hi']);
     expect(autoWindow(new Float32Array(50).fill(6))).toBeNull();
     const flat = autoWindow(new Float32Array(1000).fill(6))!;
     expect(flat.hi - flat.lo).toBeGreaterThanOrEqual(0.5);
+  });
+  it('the empty part of a scan does not count as tissue, wherever the view is', () => {
+    const empty = Array.from({ length: 6000 }, (_, i) => 2.5 + (i % 100) / 200); // 2.5..3
+    const tissue = Array.from({ length: 6000 }, (_, i) => 5 + (i % 200) / 100); // 5..7
+    const edge = tissueEdge([...empty, ...tissue]);
+    expect(edge).toBeGreaterThan(2.9);
+    expect(edge).toBeLessThan(5.1);
+    expect(autoWindow([...empty, ...tissue], edge)!.lo).toBeCloseTo(5, 1);
+    expect(autoWindow([...empty, ...tissue])!.lo).toBeLessThan(2.6); // what it was without the edge
+    expect(autoWindow(empty, edge)).toBeNull();
+    expect(tissueEdge([])).toBeCloseTo(Math.log(11), 5);
   });
   it('samples the field of view at the finest level that keeps it small, clipped to the volume', () => {
     const levels = [0, 1, 2, 3].map((l) => ({ factor: 2 ** l, size: [8000 >> l, 3000 >> l] as [number, number] }));
@@ -768,7 +780,7 @@ describe('edge cases', () => {
     for (let i = 0; i < v.length; i++) v[i] = 5 + (4 * i) / v.length;
     const withNaN = Float32Array.from([...v, ...new Float32Array(4000).fill(Number.NaN)]);
     expect(autoWindow(withNaN)).toEqual(autoWindow(v));
-    expect(autoWindow(v, { floor: 20 })).toBeNull();
+    expect(autoWindow(v, 20)).toBeNull();
   });
 });
 

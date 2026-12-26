@@ -86,6 +86,8 @@ export function pickValues(
     return out;
   });
 }
+/** "Auto" for every image: of the pixels in view, without empty ones, this part becomes black, and what is above the other part white (#374) */
+export const AUTO_PARTS = { black: 0.005, white: 0.998 } as const;
 /**
  * The values to show from black to white, from the part `low` of those of the tissue to the part `high`, and the lowest and the highest of
  * all. Zero often stands for "no data" around a sample; when it is common, it does not count for the first two. Null when there is nothing

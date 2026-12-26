@@ -14,7 +14,7 @@ import { installTrace } from './trace-ui.js';
 import { installTouch } from './touch-ui.js';
 import { fractionalTransform } from './trace.js';
 import {
-  colorLook, colorSetOf, contrastPerPart, isColorShader, isColorStack, partVolumes, pixelsIn, openedControls, valueWindow, FILE_CHANNELS_MAX,
+  AUTO_PARTS, colorLook, colorSetOf, contrastPerPart, isColorShader, isColorStack, partVolumes, pixelsIn, openedControls, valueWindow, FILE_CHANNELS_MAX,
   applied, inverse, besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
   memoryLimits, viewLimits, ViewerMemory, segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, PART_OF_VIEW, markPart, CACHE_POLICY, Lru, Behind,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
@@ -970,7 +970,7 @@ window.__hwNg.colorLook = async ({ plane = planeZ(), gray = 0, whole = false, be
   return colorLook(got.data, got.n, /16/.test(got.im.dtype) ? 65535 : 255, gray);
 };
 /** black and white point that suit a gray channel, from its pixels in view: [black, white, lowest, highest]; null: nothing of it is in view */
-window.__hwNg.grayLook = async ({ plane = planeZ(), beside = -1, channel = 0 } = {}) => { const got = await pixelsInView(beside, { plane, only: channel }); return got && valueWindow(got.data, 0.005, 0.998); };
+window.__hwNg.grayLook = async ({ plane = planeZ(), beside = -1, channel = 0 } = {}) => { const got = await pixelsInView(beside, { plane, only: channel }); return got && valueWindow(got.data, AUTO_PARTS.black, AUTO_PARTS.white); };
 /** the controls that the layers of an image opened with; undefined: not yet read; null: not known, since a link or a file brought its own: measureOpened() finds out */
 window.__hwNg.openedAs = (beside = -1) => openedAs.get(beside);
 window.__hwNg.measureOpened = async (beside = -1) => {
