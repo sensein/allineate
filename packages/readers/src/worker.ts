@@ -59,6 +59,7 @@ scope.onmessage = ({ data: m }) => {
         name: (e as Error)?.name ?? 'Error',
         message: String((e as Error)?.message ?? e),
         ...((e as { transient?: boolean })?.transient ? { transient: true } : {}),
+        ...((e as { passing?: boolean })?.passing ? { passing: true } : {}),
       }),
   );
 };
