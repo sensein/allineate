@@ -4,7 +4,7 @@
 // may not run are left out unless the person keeps them), and a plain-language list of what a label file records (names, times,
 // provenance).
 // The dialogs are share-dialog.ts; both build into demo/share.js.
-import { commentsIn, commentsText } from '../../annotate/src/comments.js';
+import { commentsIn, commentsText, earlierIn, earlierText, NO_NAME, type News } from '../../annotate/src/comments.js';
 import { decodeParams, splitSegId, volumeIdOf, type LayerSpec, type ViewState } from '@hwseg/core';
 
 /** Characters that could reorder or hide the text around a name: bidirectional and other format characters, controls, private-use
@@ -129,7 +129,29 @@ export const namesLine = (names: readonly string[]): string => `names typed for 
 export function commentsLine(docs: readonly LabelDocLike[]): string {
   const all = docs.map((d) => commentsIn(d.annotations));
   const n = { comments: all.reduce((k, x) => k + x.comments, 0), shapes: all.reduce((k, x) => k + x.shapes, 0) };
-  return n.comments ? `${commentsText(n)}: free text, as written` : '';
+  const was = docs.reduce((k, d) => k + earlierIn(d.annotations), 0);
+  const parts = [...(n.comments ? [commentsText(n)] : []), ...(was ? [earlierText(was)] : [])];
+  return parts.length ? `${parts.join(', and ')}: free text, as written` : '';
+}
+
+/** "Ana (2), Ben, no name": whose, those with the most first */
+function whose(by: readonly string[]): string {
+  const n = new Map<string, number>();
+  for (const b of by) n.set(b, (n.get(b) ?? 0) + 1);
+  const all = [...n].sort((a, b) => b[1] - a[1]);
+  const names = all.slice(0, 8).map(([b, k]) => `${b === NO_NAME ? 'no name' : shownName(b, 40)}${k > 1 ? ` (${k})` : ''}`);
+  return [...names, ...(all.length > 8 ? [`${all.length - 8} more`] : [])].join(', ');
+}
+/** what the comments of a file would do to those that are here, one line each, before the person says yes */
+export function newsLines(news: News): string[] {
+  const line = (what: string, by: readonly string[], more = '') =>
+    by.length ? [`${what}: ${plural(by.length, 'comment')}. Written by: ${whose(by)}${more}`] : [];
+  return [
+    ...line('New', news.added),
+    ...line('Changed', news.changed, '. The text that is here now stays under it as "Earlier text"'),
+    ...line('Deleted', news.deleted, '. The text that is here now stays there as "Earlier text"'),
+    ...(news.threads ? [`Resolved or opened again: ${plural(news.threads, 'thread')}`] : []),
+  ];
 }
 
 /** Plain-language lines: what a link with these contents carries (besides the view itself: position, zoom, layout, sidebar). */
@@ -332,6 +354,7 @@ export function otherIdentifiers(doc: LabelDocLike): string[] {
   if (typedNames(doc).length) out.push(`names typed for shapes (${typedNames(doc).length})`);
   const talk = commentsIn(doc.annotations).comments;
   if (talk) out.push(`the texts of comments (${talk})`);
+  if (earlierIn(doc.annotations)) out.push(earlierText(earlierIn(doc.annotations)));
   if (messages) out.push(`version messages (${messages})`);
   if (ids.size) out.push(`pseudonymous author ids in label set names (${[...ids].map((i) => shownName(i, 40)).join(', ')})`);
   if (signed) out.push(`signing keys and signatures (${plural(signed, 'provenance record')})`);

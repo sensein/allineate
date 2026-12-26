@@ -103,6 +103,9 @@ var STEP = 50 * MB;
 var FIRST = Date.UTC(2e3, 0, 1);
 var LAST = Date.UTC(2100, 0, 1) - 1;
 
+// packages/annotate/src/comments.ts
+var NEAR = 24 * 3600 * 1e3;
+
 // packages/annotate/src/zip.ts
 var DEFAULT_ZIP_LIMITS = { maxEntries: 5e4, maxEntryBytes: 256 << 20, maxTotalBytes: 1 << 30, maxRatio: 1e3 };
 var CRC_TABLE = (() => {

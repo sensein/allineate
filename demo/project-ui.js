@@ -9,6 +9,7 @@
 // A project can hold several label documents; the page shows one (the one named "trace", else the first). Saving keeps
 // every document of the loaded project under its own name and replaces only the shown one with what the tracing module
 // holds now (byte for byte the same while it is unchanged). Leaving any of them out needs the person's OK (issue #128).
+import { askChoice, newsLines } from './share.js';
 import { checkLabelFileSize, describeProject, PROJECT_LIMITS, PROJECT_SUFFIX, readAnnotateSettings, readProject, resolveView, shownText, sniffProject, writeProject } from './project.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -138,8 +139,10 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
     const h = await readyHook(), bytes = new Uint8Array(await file.arrayBuffer());
     let docs;
     if (sniffProject(bytes) === 'labels-json') { checkLabelFileSize(file.size, file.name); docs = [JSON.parse(new TextDecoder().decode(bytes))]; } else docs = (await readProject(bytes)).labels.map((l) => l.doc);
-    const r = h.trace.addComments(docs);
-    say(`comments of ${file.name}: ${r.comments} new on ${r.shapes} shape(s), ${r.elsewhere} on shapes that are not here${r.leftOut ? `, ${r.leftOut} left out` : ''}`); wrong.delete(NOT_ADDED);
+    const r = await h.trace.addComments(docs, async (news) => (await askChoice({ doc: document, id: 'comments-dialog', title: 'Add the comments of this file?', intro: `${shownText(file.name)} would change the comments here:`, lines: newsLines(news),
+      buttons: [{ id: 'add', label: 'Add', primary: true }, { id: 'cancel', label: 'Cancel' }], note: 'Undo takes it back in one step.' })).button === 'add');
+    wrong.delete(NOT_ADDED); if (!r) return say(`the comments of ${file.name} were not added`);
+    say(`comments of ${file.name}: ${r.comments} new on ${r.shapes} shape(s), ${r.edited} changed, ${r.deleted} deleted, ${r.elsewhere} on shapes that are not here${r.leftOut ? `, ${r.leftOut} left out` : ''}`);
   }
   /** a file dropped in Review, where a .json is read as a review set: a label or project file is loaded as elsewhere (#357); false: not one */
   async function takes(file) {

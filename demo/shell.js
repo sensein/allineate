@@ -1039,7 +1039,7 @@ const nowSaid = (way, names) => { for (const n of names) saidNames[way].add(n); 
 async function sayNames(texts) {
   const docs = texts.map((t) => JSON.parse(t)), names = docs.flatMap((d) => typedNames(d)), talk = commentsLine(docs); if (!newNames('file', names) && (saidComments || !talk)) return true;
   const r = await askChoice({ doc: document, id: 'names-dialog', title: 'Save project', intro: 'The file carries:', lines: [...(names.length ? [namesLine(names)] : []), ...(talk ? [talk] : [])],
-    buttons: [{ id: 'save', label: 'Save', primary: true }, { id: 'cancel', label: 'Cancel' }], note: `They are in the file also without "include names", which leaves out only who wrote them.${names.length ? ' Clear a name in the box of its shape to leave it out.' : ''}${talk ? ' Delete a comment to leave it out.' : ''}` });
+    buttons: [{ id: 'save', label: 'Save', primary: true }, { id: 'cancel', label: 'Cancel' }], note: `They are in the file also without "include names", which leaves out only who wrote them.${names.length ? ' Clear a name in the box of its shape to leave it out.' : ''}${talk ? ' Delete a comment, or remove its earlier text, to leave it out.' : ''}` });
   if (r.button !== 'save') return false;
   nowSaid('file', names); if (talk) saidComments = true; return true;
 }

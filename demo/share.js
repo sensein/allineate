@@ -51,7 +51,7 @@ function sameRec(a, b) {
   if (a.at !== b.at) return cmp(a.at, b.at) < 0 ? a : b;
   const out = { ...a };
   for (const [k, y] of Object.entries(b)) {
-    const x = out[k];
+    const x = Object.hasOwn(out, k) ? out[k] : void 0;
     if (x === void 0 || k === "by" && x === NO_NAME) out[k] = y;
     else if (!(k === "by" && y === NO_NAME) && (typeof x === "string" && typeof y === "string" ? cmp(y, x) : cmp(textOf(y), textOf(x))) > 0)
       out[k] = y;
@@ -78,15 +78,17 @@ var COMMENT_LIMITS = {
   /** records of other kinds on one shape */
   others: 1e3
 };
+var WAS = "comment.was";
 var KINDS = /* @__PURE__ */ new Set(["comment.add", "comment.edit", "comment.delete", "thread.resolve", "thread.open"]);
 function isKnown(r, max) {
+  if (r.kind === WAS) return isId(r.of) && isText(r.text, max);
   if (!KINDS.has(r.kind)) return true;
   if (r.kind === "comment.add") return (r.text === void 0 || isText(r.text, max)) && (r.to === void 0 || isId(r.to));
   return isId(r.of) && (r.kind !== "comment.edit" || isText(r.text, max));
 }
 var once = (list) => joinRecs(
   list,
-  (r) => !KINDS.has(r.kind) || r.kind === "comment.add" ? "" : `${r.of} ${r.kind === "comment.delete" ? "" : r.at}`
+  (r) => r.kind === WAS ? `${r.of} ${r.text}` : !KINDS.has(r.kind) || r.kind === "comment.add" ? "" : `${r.of} ${r.kind === "comment.delete" ? "" : r.at}`
 );
 var later = (a, b) => !a || inTime(a, b) < 0 ? b : a;
 var earlier = (a, b) => !a || inTime(b, a) < 0 ? b : a;
@@ -136,6 +138,12 @@ function readRecords(v, lim = COMMENT_LIMITS) {
   return { records, leftOut: v.length - good.length + (list.length - fine.length) + over + others };
 }
 function threadsOf(list) {
+  const earlierTexts = /* @__PURE__ */ new Map();
+  for (const r of list)
+    if (r.kind === WAS) {
+      const of = r.of;
+      earlierTexts.set(of, [...earlierTexts.get(of) ?? [], { by: r.by, at: r.at, text: r.text }]);
+    }
   const said = byComment(list);
   const all = [...said.values()].sort((a, b) => inTime(a.add, b.add));
   const heads = /* @__PURE__ */ new Map();
@@ -146,22 +154,24 @@ function threadsOf(list) {
       by: add.by,
       at: add.at,
       text: gone ? null : (edit ?? add).text,
-      ...edit && !gone ? { edited: { by: edit.by, at: edit.at } } : {}
+      ...edit && !gone ? { edited: { by: edit.by, at: edit.at } } : {},
+      ...earlierTexts.has(add.id) ? { was: earlierTexts.get(add.id) } : {}
     };
     const head = typeof add.to === "string" ? heads.get(add.to) : void 0;
     heads.set(add.id, head ?? add.id);
     if (head) {
-      if (!gone) threads.get(head).replies.push(c);
+      if (!gone || c.was) threads.get(head).replies.push(c);
     } else
       threads.set(add.id, { head: c, replies: [], resolved: state?.kind === "thread.resolve" ? { by: state.by, at: state.at } : null });
   }
-  return [...threads.values()].filter((t) => t.head.text !== null || t.replies.length);
+  return [...threads.values()].filter((t) => t.head.text !== null || t.head.was || t.replies.length);
 }
+var standingIn = (t) => [t.head, ...t.replies].filter((c) => c.text !== null);
 function countComments(list) {
   const all = threadsOf(list);
   return {
-    comments: all.reduce((n, t) => n + (t.head.text === null ? 0 : 1) + t.replies.length, 0),
-    open: all.filter((t) => !t.resolved).length
+    comments: all.reduce((n, t) => n + standingIn(t).length, 0),
+    open: all.filter((t) => !t.resolved && standingIn(t).length).length
   };
 }
 function commentsIn(annotations = []) {
@@ -174,7 +184,13 @@ function commentsIn(annotations = []) {
   }
   return { comments, shapes };
 }
+var earlierIn = (annotations = []) => annotations.reduce((n, a) => {
+  const list = a?.properties?.records;
+  return n + (list === void 0 ? 0 : readRecords(list).records.filter((r) => r.kind === WAS).length);
+}, 0);
+var earlierText = (n) => `${n} earlier text${n === 1 ? "" : "s"} of comments`;
 var commentsText = ({ comments, shapes }) => `${comments} comment${comments === 1 ? "" : "s"} on ${shapes} shape${shapes === 1 ? "" : "s"}`;
+var NEAR = 24 * 3600 * 1e3;
 
 // packages/core/src/source.ts
 var SIZE2 = "(p|\\d{1,7}(?:\\.\\d{1,9})?)";
@@ -353,7 +369,25 @@ var namesLine = (names) => `names typed for ${plural(names.length, "shape")}: fr
 function commentsLine(docs) {
   const all = docs.map((d) => commentsIn(d.annotations));
   const n = { comments: all.reduce((k, x) => k + x.comments, 0), shapes: all.reduce((k, x) => k + x.shapes, 0) };
-  return n.comments ? `${commentsText(n)}: free text, as written` : "";
+  const was = docs.reduce((k, d) => k + earlierIn(d.annotations), 0);
+  const parts = [...n.comments ? [commentsText(n)] : [], ...was ? [earlierText(was)] : []];
+  return parts.length ? `${parts.join(", and ")}: free text, as written` : "";
+}
+function whose(by) {
+  const n = /* @__PURE__ */ new Map();
+  for (const b of by) n.set(b, (n.get(b) ?? 0) + 1);
+  const all = [...n].sort((a, b) => b[1] - a[1]);
+  const names = all.slice(0, 8).map(([b, k]) => `${b === NO_NAME ? "no name" : shownName(b, 40)}${k > 1 ? ` (${k})` : ""}`);
+  return [...names, ...all.length > 8 ? [`${all.length - 8} more`] : []].join(", ");
+}
+function newsLines(news) {
+  const line = (what, by, more = "") => by.length ? [`${what}: ${plural(by.length, "comment")}. Written by: ${whose(by)}${more}`] : [];
+  return [
+    ...line("New", news.added),
+    ...line("Changed", news.changed, '. The text that is here now stays under it as "Earlier text"'),
+    ...line("Deleted", news.deleted, '. The text that is here now stays there as "Earlier text"'),
+    ...news.threads ? [`Resolved or opened again: ${plural(news.threads, "thread")}`] : []
+  ];
 }
 function describeLink(c) {
   const out = ["the view: position, zoom, layout, layer settings and the sidebar choices"];
@@ -468,6 +502,7 @@ function otherIdentifiers(doc) {
   if (typedNames(doc).length) out.push(`names typed for shapes (${typedNames(doc).length})`);
   const talk = commentsIn(doc.annotations).comments;
   if (talk) out.push(`the texts of comments (${talk})`);
+  if (earlierIn(doc.annotations)) out.push(earlierText(earlierIn(doc.annotations)));
   if (messages) out.push(`version messages (${messages})`);
   if (ids.size) out.push(`pseudonymous author ids in label set names (${[...ids].map((i) => shownName(i, 40)).join(", ")})`);
   if (signed) out.push(`signing keys and signatures (${plural(signed, "provenance record")})`);
@@ -603,6 +638,7 @@ export {
   linkLayers,
   namesInLabels,
   namesLine,
+  newsLines,
   otherIdentifiers,
   pythonLines,
   runOf,

@@ -4,6 +4,7 @@
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { readProject } from '../project.js';
+import { act, NO_NAME, threadsOf } from '../comments.js';
 const PORT = +(process.env.PORT || 8471), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -80,12 +81,33 @@ await b.click('[data-talk="reply"]'); await b.keyboard.type('I agree.'); await b
 { const got = b.waitForEvent('download', { timeout: 120000 }); await b.click('#hw-save-project'); await b.waitForSelector('#who[open]', { timeout: 30000 }); await b.fill('#who-name', 'Ben'); await b.click('#who button[value="save"]'); await b.waitForSelector('#names-dialog[open]', { timeout: 60000 }); await b.click('#names-dialog-save'); const d = await got; b.file = new Uint8Array(fs.readFileSync(await d.path())); }
 const theirs = await readProject(b.file), all = theirs.labels[0].doc.annotations; check('the name that is asked for at the first save is on the comments, and the shapes are as they were', all.flatMap((x) => (x.properties.records || []).filter((r) => r.by === 'Ben')).length === 2 && JSON.stringify(all.map((x) => x.geometry)) === JSON.stringify((await readProject(first.bytes)).labels[0].doc.annotations.map((x) => x.geometry)), JSON.stringify(all.map((x) => x.properties.records)));
 
+/** "Add only the comments": what the page asks before, and then `press`; '' when it asks nothing */
+const add = async (p, bytes, press = 'add', name = 'from-a-colleague.allineate.zip') => {
+  await p.setInputFiles('#trace-comments', { name, mimeType: 'application/octet-stream', buffer: Buffer.from(bytes) });
+  await until(p, () => window.__project.busy || !!document.querySelector('#comments-dialog[open]'), null, 5000); await until(p, () => !window.__project.busy || !!document.querySelector('#comments-dialog[open]'), null, 60000);
+  const ask = await p.evaluate(() => document.querySelector('#comments-dialog[open]')?.innerText ?? ''); if (ask) await p.click(`#comments-dialog-${press}`); await until(p, () => !window.__project.busy, null, 60000); return ask;
+};
 // ---- "Add only the comments": the first person goes on meanwhile, and takes only what was said
 await write(a, 'Meanwhile.'); await a.keyboard.press('Control+Enter'); await until(a, () => document.querySelectorAll('.hw-said').length === 3, null, 5000); const steps = await T(a, 't.shapes().length');
-await give(a, '#trace-comments', b.file); check('only the comments come in, each once, onto the same shapes', await hasSaid(a, [FIRST, 'You|Yes. Moved.|re', 'Ben|I agree.|re', 'You|Meanwhile.|']) && (await T(a, 't.shapes().length')) === steps && /New: 2 comments on 2 shapes/.test(await a.textContent('#told')), JSON.stringify([await said(a), await a.textContent('#told')]));
-await give(a, '#trace-comments', b.file); check('a second time nothing changes, and the page says so', /No new comments in this file/.test(await a.textContent('#told')), await a.textContent('#told'));
+{ const ask = await add(a, b.file, 'cancel'); check('the page says first what comes, and from whom; "Cancel" adds nothing', /New: 2 comments\. Written by: Ben \(2\)/.test(ask) && !/Changed|Deleted/.test(ask) && await hasSaid(a, [FIRST, 'You|Yes. Moved.|re', 'You|Meanwhile.|']) && /Nothing was added/.test(await a.textContent('#told')), ask); }
+await add(a, b.file); check('only the comments come in, each once, onto the same shapes', await hasSaid(a, [FIRST, 'You|Yes. Moved.|re', 'Ben|I agree.|re', 'You|Meanwhile.|']) && (await T(a, 't.shapes().length')) === steps && /New: 2 comments on 2 shapes/.test(await a.textContent('#told')), JSON.stringify([await said(a), await a.textContent('#told')]));
+{ const ask = await add(a, b.file); check('a second time nothing is asked', ask === '', ask); } check('... nothing changes, and the page says so', /No new comments in this file/.test(await a.textContent('#told')), await a.textContent('#told'));
 await a.click('#hw-rail #trace-undo'); check('and one Undo takes them away again', await hasSaid(a, [FIRST, 'You|Yes. Moved.|re', 'You|Meanwhile.|']), JSON.stringify(await said(a)));
 { await a.evaluate(() => document.getElementById('trace-export').click()); await a.waitForSelector('#export-dialog[open]', { timeout: 120000 }); const t = await a.innerText('#export-dialog'); check('the notice of a label file says it, too', /3 comments on 1 shape: free text, as written/.test(t), t); const got = a.waitForEvent('download'); await a.click('#export-dialog-omit'); const text = fs.readFileSync(await (await got).path(), 'utf8'); check('"Omit my current name" leaves the texts and takes the name off', /Meanwhile\./.test(text) && !/"Ana"/.test(text)); }
+
+// a file that changes one comment, deletes one and has one of a person whose typed name is "You"; then one with too many
+{ const got = a.waitForEvent('download'); await a.evaluate(() => document.getElementById('trace-export').click()); await a.waitForSelector('#export-dialog[open]', { timeout: 120000 }); await a.click('#export-dialog .sh-actions button'); const doc = JSON.parse(fs.readFileSync(await (await got).path(), 'utf8'));
+  const its = doc.annotations.find((x) => x.id === one).properties, was = its.records, of = (t) => threadsOf(was).flatMap((x) => [x.head, ...x.replies]).find((c) => c.text === t).id, before = await said(a), file = (records) => { its.records = records; return JSON.stringify(doc); };
+  let l = act(was, one, 'Ben', { op: 'edit', of: of('Meanwhile.'), text: 'Not at all.' }); l = act(l, one, NO_NAME, { op: 'delete', of: of('Yes. Moved.') }); l = act(l, one, 'You', { op: 'add', text: 'Who?' });
+  const ask = await add(a, file(l), 'add', 'changed.json'); check('changed and deleted comments are counted with their writers before the person says yes', /New: 1 comment\. Written by: You/.test(ask) && /Changed: 1 comment\. Written by: Ana/.test(ask) && /Deleted: 1 comment\. Written by: Ana/.test(ask), ask);
+  const now = JSON.stringify(await said(a)), told = await a.textContent('#told'); check('... and after it', /Changed: 1\. Deleted: 1\./.test(told), told);
+  const old = await a.$$eval('.hw-was', (x) => x.map((e) => e.textContent).join(' / ')); check('the earlier texts stay under them', /Meanwhile\./.test(old) && /Yes\. Moved\./.test(old) && /Not at all\./.test(now), JSON.stringify([old, now]));
+  check('an edit by another person says who', await a.$$eval('.hw-said .note', (x) => x.some((e) => e.textContent === 'edited by Ben')));
+  check('a person who typed "You" as a name is not shown as the reader', /\u201cYou\u201d \(name\)/.test(now), now); await a.screenshot({ path: path.join(SHOTS, 'comments_changed.png') });
+  await a.click('.hw-said.gone summary'); await a.click('.hw-said.gone [data-talk="forget"]'); check('an earlier text can be removed', await until(a, () => ![...document.querySelectorAll('.hw-was')].some((e) => /Yes\. Moved\./.test(e.textContent)), null, 5000), await a.textContent('#hw-threads'));
+  await a.click('#hw-rail #trace-undo'); await a.click('#hw-rail #trace-undo'); check('Undo brings all back as it was', await hasSaid(a, before), JSON.stringify(await said(a)));
+  let many = []; for (let i = 0; i < 200; i++) many = act(many, one, 'Ben', { op: 'add', text: `old ${i}` }, { now: Date.UTC(2020, 0, 1) + i });
+  const none = await add(a, file(many), 'add', 'many.json'), box = await a.evaluate(() => document.body.innerText); check('a file with too many comments is refused in plain words, and nobody loses one', none === '' && /more than 200 comments/.test(box) && /nothing was added/.test(box) && JSON.stringify(await said(a)) === JSON.stringify(before), JSON.stringify([none, box.match(/With this file[^\n]*/)?.[0], await said(a)])); }
 await a.context().close(); await b.context().close();
 
 // ---- tablets: two tabs, and while one writes the image with its scale bar stays in sight
