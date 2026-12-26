@@ -233,8 +233,8 @@ await A.page.waitForFunction(autoDone, null, { timeout: 120000 }).catch(() => {}
 const autoMsg = await A.page.textContent('#ch-status');
 im = await images(A);
 const nc = { ...DFLT, ...im[1].shaderControls };
-check('auto window: NN gets a window and gamma from its own image',
-  /auto window: [\d.]+\.\.[\d.]+, gamma/.test(autoMsg) && nc.lo < nc.hi && (nc.lo !== 4 || nc.hi !== 9),
+check('auto window: NN gets a window from its own image, and no gamma, brightness or contrast stays',
+  /auto window: [\d.]+\.\.[\d.]+$/.test(autoMsg) && nc.gamma === 1 && nc.brightness === 0 && nc.contrast === 1 && nc.lo < nc.hi && (nc.lo !== 4 || nc.hi !== 9),
   `${autoMsg} | ${JSON.stringify(nc)}`);
 // ---- 4. presets and blending
 await D.preset(A.page, 'fire', 'YO');
@@ -396,9 +396,9 @@ await A.page.evaluate(() => { document.getElementById('ch-status').textContent =
 await D.auto(A.page, 'YO');
 await A.page.waitForFunction(autoDone, null, { timeout: 120000 }).catch(() => {});
 const stripMsg = await A.page.textContent('#ch-status');
-const yc = { ...DFLT, ...(await images(A))[1].shaderControls }, sm = stripMsg.match(/auto window: ([\d.]+)\.\.([\d.]+), gamma ([\d.]+)/);
+const yc = { ...DFLT, ...(await images(A))[1].shaderControls }, sm = stripMsg.match(/auto window: ([\d.]+)\.\.([\d.]+)$/);
 check('strip mode: auto window reads the YO strip (zarr) in view and sets what it reports',
-  !!sm && yc.lo < yc.hi && [yc.lo, yc.hi, yc.gamma].map((v) => v.toFixed(2)).join() === sm.slice(1).join(), `${stripMsg} | ${JSON.stringify(yc)}`);
+  !!sm && yc.lo < yc.hi && [yc.lo, yc.hi].map((v) => v.toFixed(2)).join() === sm.slice(1).join(), `${stripMsg} | ${JSON.stringify(yc)}`);
 await A.page.close(); await ctxA.close();
 
 // ---- 9. a single-stain view is as before

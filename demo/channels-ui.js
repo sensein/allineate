@@ -6,7 +6,7 @@
 import {
   CHANNEL_SHADER, acquisitionStains, applyPreset, asChannelLayer, autoWindow, backTo, channelControls, channelKind, channelState, channelVolume,
   isOriginal, isReset, isShown, sameColors, showOnly, keepColors, rangesKept, resetChannel, startWith, withNumbers, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState, SP_TOL, STAIN_NOTES,
-  presetOf, setBlend, setDisplay, setOverlay, setShown, tissueWindow, zarrIdsOf,
+  presetOf, setBlend, setDisplay, setOverlay, setShown, tissueEdge, tissueWindow, zarrIdsOf,
 } from './channels.js';
 import { Slab, Zarr } from './zarr.js';
 import { ZARR_URL, virtualUrl } from './ng-state.js';
@@ -215,10 +215,11 @@ export function installChannels(o) {
     status('auto window: reading the image...');
     const c = core();
     try {
-      const w = autoWindow(await samplePlane(layer));
+      const [seen, plane] = await Promise.all([samplePlane(layer), samplePlane(layer, true)]);
+      const w = autoWindow(seen, tissueEdge(plane)) || autoWindow(seen);       // of the tissue in view; with none in view, of all of it
       if (core() !== c) return;                                                // another slab was opened meanwhile: this window is not for it
       if (!w) { status('auto window: no image data in view', true); return; }
-      edit((s) => setDisplay(s, layer, w)); status(`auto window: ${w.lo.toFixed(2)}..${w.hi.toFixed(2)}, gamma ${w.gamma.toFixed(2)}`);
+      edit((s) => setDisplay(s, layer, { ...w, gamma: 1, brightness: 0, contrast: 1 })); status(`auto window: ${w.lo.toFixed(2)}..${w.hi.toFixed(2)}`);
     } catch (e) { if (core() === c) status('auto window failed: ' + e.message, true); }
   }
 

@@ -151,21 +151,23 @@ Neuroglancer does for any stack of image layers.
 
 ## Auto
 
-For a stain of a slab, **Auto** sets the channel's range and gamma from the image in view: the displayed plane of that channel over the field of
-view, read at the finest resolution level at which this is at most 512 x 512 voxels. The window runs from the 0.5th to the
-99.8th percentile of log(I + 1) over the voxels inside the data (counts of 10 or more), and gamma brings the mean of the
-windowed intensity to 0.4, the same form as the exposure program of the models. Zoom into the region you care about first,
-then press **Auto**. In a stitched view it reads the stitched slab of that stain at the place in view (the strip under the
-field of view), served by the Neuroglancer page of this tab. A new channel starts with the window 4 to 9; it is not set
-automatically yet.
+**Auto** is the same for every image. It looks at the part of the plane in view: the darkest 0.5% of its pixels become black and the brightest
+0.2% white. Gamma, brightness and contrast go back to where they do nothing. Zoom into the region you care about first, then press **Auto**.
+
+- **A stain of a slab**: only tissue counts. The empty part of the scan has values of its own, so the page first reads the whole plane coarsely
+  and finds the value that parts dark from bright best. The part in view is then read at the finest resolution level at which
+  the part in view is at most 512 x 512 voxels. In a stitched view it is that of the stitched slab. A new stain starts at 4 to 9 (log scale).
+- **An opened gray image or a channel**: zero does not count when it is common, since it often stands for "no data".
+- **A color image**: red, green and blue get the same black and white point, so the hue stays. In bright field, white around the scan does not count,
+  so the glass becomes nearly white. In dark field the background becomes black.
+- With views at an angle or from the side, **Auto** still reads the plane from the front (xy) at the place in view.
 
 ## Opened images
 
 An image from **Open data** has the same controls whatever it is. Nothing changes until you move a slider.
 
 - **How an image opens**: a color image as stored; a gray one with nearly all of its values between black and white.
-- **Auto** makes 0.5% of a gray image black and 0.2% white. Of a color image in bright field the glass becomes nearly white, in dark field
-  the background black. The controls act the same on red, green and blue (but saturation), so the hue stays, up to where a color reaches
+- **The controls** of a color image act the same on red, green and blue (but saturation), so the hue stays, up to where a color reaches
   its maximum.
 - **A dark color image** has a line at its upper edge: **Brighten it** does what **Auto** does. After it the same place offers **Show as stored**.
 - **A stack of color images** can hold several contrasts, such as Nissl, bright field and dark field. What is good for one is wrong for the
