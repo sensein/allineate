@@ -50,11 +50,16 @@
         store?.removeItem(AGAIN_KEY);
         return plain;
       }
-      const { explore, corrected, aligned } = k.again ?? { explore: "view" };
+      const { explore, corrected, aligned, talk } = k.again ?? { explore: "view" };
       return {
         search: k.search,
         hash: k.hash,
-        again: { explore: explore === "browse" ? "browse" : "view", corrected: !!corrected, aligned: !!aligned }
+        again: {
+          explore: explore === "browse" ? "browse" : "view",
+          corrected: !!corrected,
+          aligned: !!aligned,
+          ...talk === void 0 ? {} : { talk }
+        }
       };
     } catch {
       return plain;
