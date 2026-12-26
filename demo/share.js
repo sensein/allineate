@@ -297,6 +297,32 @@ function describeKeptNames(omitted, current) {
   return { intro, lines };
 }
 
+// packages/app/src/again.ts
+var AGAIN_KEY = "hw-again";
+var session = () => {
+  try {
+    return sessionStorage;
+  } catch {
+    return null;
+  }
+};
+function keepStart(start, at = location, store = session()) {
+  try {
+    store?.removeItem(AGAIN_KEY);
+    if (start) store?.setItem(AGAIN_KEY, JSON.stringify({ href: at.href, ...start }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+function withMode(search, mode) {
+  const q = search.replace(/^\?/, "").split("&").filter((p) => p && !/^app(=|$)/.test(p));
+  return `?${[`app=${mode}`, ...q].join("&")}`;
+}
+var withoutDrawn = (layers, ids) => layers.map(
+  (l) => l.type === "annotation" && Array.isArray(l.annotations) ? { ...l, annotations: l.annotations.filter((a) => !ids.has(String(a?.id))) } : l
+);
+
 // packages/app/src/share-dialog.ts
 var STYLE = `
 dialog.sh-dialog { width:min(720px,94vw); max-height:90vh; padding:0; border:1px solid var(--line,#d9d9d3); border-radius:10px;
@@ -404,6 +430,7 @@ export {
   hasPython,
   isCodeLayer,
   isPyPointsLayer,
+  keepStart,
   linkContents,
   linkLayers,
   namesInLabels,
@@ -412,5 +439,7 @@ export {
   pythonLines,
   runOf,
   shownName,
-  typedNames
+  typedNames,
+  withMode,
+  withoutDrawn
 };
