@@ -44,7 +44,7 @@ export async function filePicture(file: Input, { jpeg, key, px }: { jpeg: boolea
     let b: Blob;
     if ('url' in file) {
       if (!DANDI_BLOB.test(file.url)) throw new ReadError(`${file.name}: only files of the DANDI archive are read`);
-      const r = await fetch(file.url);
+      const r = await fetch(file.url, { redirect: 'error' }); // a worker has no content policy of the page
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       b = await r.blob();
     } else b = file;

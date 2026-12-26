@@ -1544,7 +1544,7 @@ async function filePicture(file, { jpeg, key, px }) {
     let b;
     if ("url" in file) {
       if (!DANDI_BLOB.test(file.url)) throw new ReadError(`${file.name}: only files of the DANDI archive are read`);
-      const r = await fetch(file.url);
+      const r = await fetch(file.url, { redirect: "error" });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       b = await r.blob();
     } else b = file;

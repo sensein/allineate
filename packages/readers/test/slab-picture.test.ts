@@ -78,7 +78,7 @@ describe('what a picture reads', () => {
 
 describe("the page's side", () => {
   /** workers that do as `act` says with each request */
-  function setup(act: (w: WorkerLike, m: { n: number; strips: string[] }, serial: number) => void, idleMs = 20) {
+  function setup(act: (w: WorkerLike, m: { n: number; strips: string[] }, serial: number) => void, idleMs = 20, starts = true) {
     const seen = { started: 0, ended: 0, here: 0 };
     const start = (): WorkerLike => {
       const serial = ++seen.started;
@@ -86,7 +86,11 @@ describe("the page's side", () => {
         onmessage: null,
         onerror: null,
         terminate: () => void seen.ended++,
-        postMessage: (m) => void ((m as { op: string }).op === 'slab' && setTimeout(() => act(w, m as never, serial), 1)),
+        postMessage: (m) => {
+          const { op } = m as { op: string };
+          if (op === 'slab') setTimeout(() => act(w, m as never, serial), 1);
+          else if (op === 'ping' && starts) setTimeout(() => say(w, { pong: true }), 0);
+        },
       };
       return w;
     };
@@ -104,14 +108,22 @@ describe("the page's side", () => {
     expect(await p.of(['c'])).toBe('made c');
     expect(seen.started).toBe(2);
   });
-  it('a failure is that picture only', async () => {
-    const { p, seen } = setup((w, m) => say(w, { n: m.n, ok: false, name: 'Error', message: 'Array buffer allocation failed' }));
-    const e = await p.of(['a']).catch((x: unknown) => x);
-    expect(outOfMemory(e)).toBe(true);
+  it('a failure is that picture only; after one for lack of memory the next picture gets a new worker', async () => {
+    const { p, seen } = setup((w, m) => {
+      const message = { a: 'HTTP 503', b: 'Array buffer allocation failed' }[m.strips[0]!];
+      if (message) say(w, { n: m.n, ok: false, name: 'Error', message });
+      else setTimeout(() => say(w, { n: m.n, ok: true, value: 'made' }), 5);
+    });
+    const none = (s: string) => p.of([s]).catch((x: unknown) => outOfMemory(x));
+    expect(await none('a')).toBe(false);
     expect(seen).toEqual({ started: 1, ended: 0, here: 0 });
+    expect(await Promise.all([none('b'), p.of(['c'])])).toEqual([true, 'made']); // the one in work is not lost
+    expect(seen).toEqual({ started: 1, ended: 1, here: 0 });
+    expect(await p.of(['d'])).toBe('made');
+    expect(seen.started).toBe(2);
   });
   it('where no worker starts, the page makes them', async () => {
-    const { p, seen } = setup(crash);
+    const { p, seen } = setup(crash, 20, false);
     expect(await Promise.all([p.of(['a']), p.of(['b'])])).toEqual(['here', 'here']);
     expect(await p.of(['c'])).toBe('here');
     expect(seen).toEqual({ started: 1, ended: 1, here: 3 });
@@ -123,6 +135,12 @@ describe("the page's side", () => {
       async () => 'here',
     );
     expect(await none.of(['a'])).toBe('here');
+  });
+  it('a worker that ends at its very first picture has started all the same: the page does not take over', async () => {
+    const { p, seen } = setup((w, m, serial) => (serial === 1 ? crash(w) : say(w, { n: m.n, ok: true, value: 'made' })));
+    expect(await p.of(['a']).catch((e: unknown) => outOfMemory(e))).toBe(true);
+    expect(await p.of(['a'])).toBe('made');
+    expect(seen).toMatchObject({ started: 2, here: 0 });
   });
   it('a worker that ends at work is out of memory: its pictures are to be made again, in a new one', async () => {
     const { p, seen } = setup((w, m, serial) => {

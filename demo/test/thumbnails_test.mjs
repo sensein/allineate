@@ -1,6 +1,6 @@
 // The thumbnails of Explore's list (issue #407): a worker makes them from the coarsest level alone, for the cards in sight first, after the
 // image on screen; nothing read for them stays in the page, in its cache or in the viewer's; one that fails for lack of memory is made
-// later; and a page whose browser has no canvas in workers, or starts no worker, makes the same pictures.
+// later, twice at most, and holds up no other; and a page whose browser has no canvas in workers, or starts no worker, makes the same pictures.
 // Hermetic: every zarr is a small synthetic one served by Playwright routing (three levels, a few chunks each).
 // Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT
 import { chromium } from 'playwright';
@@ -22,8 +22,8 @@ const sizeAt = (l) => L0.map((n) => n / 2 ** l), chunkAt = (l) => (l === TOP ? s
 function chunk(l, k, cy, cx) { const f = 2 ** l, [nz, ny, nx] = chunkAt(l), out = new Uint16Array(nz * ny * nx);
   for (let z = 0, i = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) out[i++] = 200 + 3000 * (0.5 + 0.5 * Math.sin(((cx * nx + x) * f) / 9) * Math.cos(((cy * ny + y) * f + (k - 1) * 0.9 * L0[1]) / 7));
   return blosc(out); }
-/** a page of its own; `worker`: what stands before the reader worker's script the first time it starts, or null for a site without it */
-async function open(query, worker = '') {
+/** a page of its own; `worker`: what stands before the reader worker's script the first time it starts (`always`: each time), or null for a site without it */
+async function open(query, worker = '', always = false) {
   const ctx = await browser.newContext({ viewport: { width: 1300, height: 900 } }), seen = [];
   await ctx.route((u) => !['localhost', 'api.dandiarchive.org'].includes(u.hostname), (r) => { problems.push(`off site: ${r.request().url().slice(0, 100)}`); return r.abort(); });
   await ctx.route('**/collections/**', (r) => r.fulfill({ json: /index\.json$/.test(r.request().url()) ? { v: 1, datasets: [] } : { v: 1, dataset: '000108', entries: [] } }));
@@ -41,7 +41,7 @@ async function open(query, worker = '') {
     return r.fulfill({ status: 404, headers: CORS, body: '' });
   });
   let first = true;
-  if (worker !== '') await ctx.route('**/reader-worker.js', (r) => { if (worker === null) return r.fulfill({ status: 404, body: '' }); const own = first; first = false; return r.fulfill({ contentType: 'text/javascript', body: (own ? worker : '') + fs.readFileSync(path.join(ROOT, 'reader-worker.js'), 'utf8') }); });
+  if (worker !== '') await ctx.route('**/reader-worker.js', (r) => { if (worker === null) return r.fulfill({ status: 404, body: '' }); const own = first || always; first = false; return r.fulfill({ contentType: 'text/javascript', body: (own ? worker : '') + fs.readFileSync(path.join(ROOT, 'reader-worker.js'), 'utf8') }); });
   const p = await ctx.newPage(); p.on('pageerror', (e) => problems.push(`page: ${e.message}`));
   await p.addInitScript(() => { window.__long = []; new PerformanceObserver((l) => window.__long.push(...l.getEntries().map((e) => Math.round(e.duration)))).observe({ type: 'longtask' }); });
   await p.goto(`http://localhost:${PORT}/index.html?app=explore${query}`);
@@ -74,14 +74,24 @@ await A.ctx.close();
 
 // 2. a device without memory: every chunk that the first worker reads fails for it
 const B = await open('', "{ const get = self.fetch; self.fetch = (u, ...o) => (/\\/2\\/0\\/0\\//.test(u) ? Promise.reject(new RangeError('Array buffer allocation failed')) : get(u, ...o)); }\n");
-let tried = false; for (let i = 0; i < 100 && !tried; i++) { await B.p.waitForTimeout(200); tried = B.seen.filter((q) => q.file === '2/.zarray').length > 20; } await B.p.waitForTimeout(6000);
-const now = await B.p.evaluate((s) => [...document.querySelectorAll(s)].slice(0, 6).map((l) => l.querySelector('.hw-ex-thumb').textContent), card), shown = await B.p.evaluate(() => { const { at } = window.__shell.current || { at: {} }; return `${at.sub}/${at.sample}`; }), listed = () => B.seen.filter((q) => q.slab !== shown), started = new Set(listed().map((q) => q.slab));   // the page opens a slab of its own
-check('thumbnails that fail for lack of memory wait, and the others with them', tried && now.every((t) => t === 'loading…') && started.size <= 2, `${now} | tried: ${[...started]}`);
-check('... and are made later', await until(B.p, (s) => [...document.querySelectorAll(s)].slice(0, 6).every((l) => l.dataset.thumb === 'yes'), card, 60000));
+const states = () => B.p.evaluate((s) => [...document.querySelectorAll(s)].slice(0, 6).map((l) => l.dataset.thumb ?? l.querySelector('.hw-ex-thumb').textContent), card);
+let now = []; for (let i = 0; i < 300 && now.filter((t) => t === 'yes').length < 4; i++) { await B.p.waitForTimeout(200); now = await states(); }
+const shown = await B.p.evaluate(() => { const { at } = window.__shell.current || { at: {} }; return `${at.sub}/${at.sample}`; }), listed = () => B.seen.filter((q) => q.slab !== shown);   // the page opens a slab of its own
+check('a thumbnail that fails for lack of memory waits, and the others are made meanwhile, in a new worker', now.filter((t) => t === 'yes').length >= 4 && now.includes('loading…') && now.every((t) => /yes|loading/.test(t)), now);
+check('... and it is made later', await until(B.p, (s) => [...document.querySelectorAll(s)].slice(0, 6).every((l) => l.dataset.thumb === 'yes'), card, 60000));
 // the size of the image is read when one asks for the details
 const some = `${card}:not([data-sample="${shown.split('/')[1]}"])`, grid = () => B.p.$eval(some, (l) => l.querySelector('.hw-ex-meta').textContent), was = await grid(), fine = () => listed().filter((q) => q.file === '0/.zarray').length; const none = fine() === 0; await B.p.click(`${some} .hw-ex-details`);
 check('the details give the size in voxels, read when they are opened', none && !/grid/.test(was) && await until(B.p, (s) => / · grid 32 x [\d,]+ x 256 voxels/.test(document.querySelector(s).querySelector('.hw-ex-meta').textContent), some, 15000) && fine() > 0, (await grid()).slice(-60));
 const b = await pictures(B.p); await B.ctx.close();
+
+// 2b. half of the slabs never get memory: the others are there before one of those is tried again, and in the end those say that they have no picture
+{
+  const lost = rows.filter((a) => +a.sample % 2 === 0).map((a) => a.zarr), D = await open('', `{ const get = self.fetch, lost = new Set(${JSON.stringify(lost)}); self.fetch = (u, ...o) => (/\\/2\\/0\\/0\\//.test(u) && lost.has(String(u).split('/zarr/')[1].slice(0, 36)) ? Promise.reject(new RangeError('Array buffer allocation failed')) : get(u, ...o)); }\n`, true);
+  const cards = () => D.p.evaluate((s) => [...document.querySelectorAll(s)].slice(0, 6).map((l) => [+l.dataset.sample % 2 ? 'good' : 'lost', l.dataset.thumb ?? l.querySelector('.hw-ex-thumb').textContent]), card), of = (c, k) => c.filter((x) => x[0] === k).map((x) => x[1]);
+  const first = await until(D.p, (s) => { const l = [...document.querySelectorAll(s)].slice(0, 6).filter((e) => +e.dataset.sample % 2); return l.length && l.every((e) => e.dataset.thumb === 'yes'); }, card, 60000), then = await cards();
+  check('slabs that never get memory hold up no other', first && of(then, 'good').length > 0 && of(then, 'lost').length > 0 && of(then, 'lost').every((t) => t === 'loading…'), then.join(' '));
+  const end = await until(D.p, (s) => [...document.querySelectorAll(s)].slice(0, 6).every((e) => e.dataset.thumb), card, 90000), last = await cards(); check('... and say in the end that they have no picture', end && of(last, 'lost').every((t) => t === 'none') && of(last, 'good').every((t) => t === 'yes'), last.join(' ')); await D.ctx.close();
+}
 
 // 3. browsers that lack something: the same pictures
 const same = (x) => { const k = Object.keys(x).filter((s) => b[s] && x[s] !== 'none'); return k.length >= 6 && k.every((s) => x[s] === b[s]); };

@@ -1967,6 +1967,8 @@ var Reader = class {
   waiting = /* @__PURE__ */ new Map();
   watch = null;
   heard = 0;
+  /** a worker has answered: they start in this browser */
+  answered = false;
   /** called when the worker was ended: what was open in it is gone */
   onStop = null;
   /** asks the worker for a sign of life while anything waits for it */
@@ -2000,6 +2002,7 @@ var Reader = class {
     const w = this.start();
     w.onmessage = ({ data }) => {
       this.heard = Date.now();
+      this.answered = true;
       if ("pong" in data) return;
       const p = this.waiting.get(data.n);
       this.waiting.delete(data.n);
@@ -2012,6 +2015,7 @@ var Reader = class {
     w.onerror = (e) => {
       this.stop(`the image reader stopped: ${e.message || "it could not start"}`);
     };
+    w.postMessage({ op: "ping" });
     return w;
   }
   get running() {
@@ -3989,23 +3993,25 @@ function installLayerList(o) {
   };
 }
 
+// packages/app/src/open-data.ts
+import { outOfMemory as outOfMemory2 } from "./zarr.js";
+
 // packages/app/src/picture-turn.ts
 import { outOfMemory } from "./zarr.js";
 var IMAGE_MS = 6e4;
-var MEMORY_MS = [1e4, 3e5];
+var MEMORY_MS = [1e4, 3e4];
+var NO_MEMORY = "the device has too little free memory";
 var PictureTurn = class {
   constructor(loading = () => false) {
     this.loading = loading;
   }
   loading;
   since = 0;
-  notBefore = 0;
-  memoryMs = MEMORY_MS[0];
+  tries = /* @__PURE__ */ new WeakMap();
   /** the device was out of memory: they are made one at a time from then on */
   lacked = false;
   /** none may start now; look again a little later */
   waits() {
-    if (Date.now() < this.notBefore) return true;
     if (!this.loading()) {
       this.since = 0;
       return false;
@@ -4013,14 +4019,13 @@ var PictureTurn = class {
     this.since ||= Date.now();
     return Date.now() - this.since < IMAGE_MS;
   }
-  /** whether a picture failed for lack of memory. Then all of them wait, and this one is to be made again */
-  tryLater(e) {
-    if (!outOfMemory(e)) return false;
+  /** picture `of` failed: in how many ms it is to be made again, or null when it is not (no lack of memory, or tried often enough) */
+  tryLater(e, of) {
+    if (!outOfMemory(e)) return null;
     this.lacked = true;
-    if (Date.now() < this.notBefore) return true;
-    this.notBefore = Date.now() + this.memoryMs;
-    this.memoryMs = Math.min(3 * this.memoryMs, MEMORY_MS[1]);
-    return true;
+    const n = this.tries.get(of) ?? 0;
+    this.tries.set(of, n + 1);
+    return MEMORY_MS[n] ?? null;
   }
 };
 
@@ -5040,18 +5045,28 @@ function installOpenData(o) {
       const b = await collection?.thumbnail(i, THUMB.px);
       if (b) {
         const m = await createImageBitmap(b);
+        g.clearRect(0, 0, THUMB.px, THUMB.px);
+        delete c.dataset.none;
+        c.title = "";
         g.drawImage(m, (THUMB.px - m.width) / 2, (THUMB.px - m.height) / 2);
         m.close();
         return;
       }
     } catch (e) {
-      if (turn.tryLater(e)) {
-        thumbs.stop();
-        waiting.set(c, i);
-        return watch.observe(c);
-      }
       why = e.message;
+      if (outOfMemory2(e)) {
+        thumbs.stop();
+        why = NO_MEMORY;
+        const ms = turn.tryLater(e, c);
+        if (ms !== null)
+          setTimeout(() => {
+            if (!made.get(i.id)?.contains(c)) return;
+            waiting.set(c, i);
+            watch.observe(c);
+          }, ms);
+      }
     }
+    if (c.dataset.none) return;
     c.dataset.none = c.title = `No preview: ${why}`;
     g.fillStyle = "#bbb";
     g.font = "13px sans-serif";
