@@ -84,7 +84,7 @@
             },
             "tab": "rendering",
             "opacity": 1,
-            "shader": "#uicontrol invlerp value\nvoid main() {\n  emitGrayscale(value());\n}",
+            "shader": "// allineate gray image v1\n#uicontrol invlerp value\n#uicontrol vec3 color color(default=\"#ffffff\")\n#uicontrol bool fire checkbox(default=false)\n#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)\n#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)\n#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)\nfloat tone(float u, float light, float steep, float power) {\n  // what is at its default is left out: every step counts where the page is drawn without a graphics card\n  if (steep != 1.0 || light != 0.0) u = clamp((u - 0.5) * steep + 0.5 + light, 0.0, 1.0);\n  return power != 1.0 ? pow(u, power) : u;\n}\nvec3 tint(float u, vec3 rgb, bool lut) {\n  return lut ? clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0) : rgb * u;\n}\nvoid main() {\n  float u = tone(value(), brightness, contrast, gamma);\n  // in 3-D, gray lets the dark parts through and a color does not\n  if (!fire && color == vec3(1.0)) emitGrayscale(u);\n  else emitRGB(tint(u, color, fire));\n}",
             "shaderControls": { "value": { "range": [27585, 29982] } },
             "name": "image"
           }
