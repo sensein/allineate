@@ -362,6 +362,36 @@ describe('the comments of a file', () => {
     noText(takeIn(ben, withoutName(ana)).records);
     noText(takeIn(withoutName(ben), ana).records);
   });
+  it('a file changed by hand does not bring back what the writer deleted here', () => {
+    const ana = say(say(start, { op: 'edit', of, text: 'CA3' }, 'Ana', T0 + 5), { op: 'delete', of }, 'Ana', T0 + 9);
+    const add = { ...start[0]!, by: 'Zed' };
+    const gone = ana.find((r) => r.kind === 'comment.delete')!;
+    const was = { ...start[0]!, kind: 'comment.was', of, text: 'CA1' };
+    const early = '2026-01-01T00:00:00.000Z';
+    for (const file of [
+      [add, was],
+      [{ ...add, at: early }, was],
+      [add, { ...was, id: newId(), by: NO_NAME }],
+      [add, { ...gone, by: 'Zed' }, was],
+      [add, { ...gone, by: 'Ben', at: early }, was],
+      [start[0]!, { ...gone, id: newId(), by: 'Zed', at: early }, was],
+      [start[0]!, { ...gone, id: newId(), own: undefined, by: 'Ben', at: early }, was],
+      [add, { ...gone, id: newId(), kind: 'comment.edit', text: 'CA1', by: 'Zed' }],
+      [add, { ...gone, id: newId(), kind: 'comment.other', text: 'CA1' }],
+      [add, { ...gone, id: newId(), own: undefined, kind: 'thread.resolve', note: 'CA1' }],
+    ] as Rec[][]) {
+      const read = readRecords(JSON.parse(JSON.stringify(file))).records;
+      expect(read.length).toBeGreaterThan(0);
+      const r = takeIn(ana, read);
+      expect(r.records).toEqual(ana);
+      expect(r.news).toEqual({ added: [], changed: [], deleted: [], deletedByOther: [], threads: 0 });
+    }
+    // a thread can still be resolved, and answered
+    const more = say(say(start, { op: 'resolve', of }, 'Ben', T0 + 3), { op: 'add', to: of, text: 'yes' }, 'Ben', T0 + 4);
+    const r = takeIn(ana, more);
+    expect(r.news).toMatchObject({ added: ['Ben'], threads: 1 });
+    noText(r.records);
+  });
   it('somebody else deletes it: it says who, and the text stays as an earlier one until the person removes it', () => {
     const byBen = say(start, { op: 'delete', of }, 'Ben', T0 + 9);
     const r = takeIn(start, byBen);

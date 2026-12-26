@@ -161,10 +161,12 @@ function readRecords(v, lim = COMMENT_LIMITS) {
 var joinRecords = (a, b, lim = COMMENT_LIMITS) => standing(once([...a, ...b]), lim);
 var NO_CUT = { text: Infinity, shape: Infinity, file: Infinity, others: Infinity };
 var joinAll = (a, b) => joinRecords(a, b, NO_CUT);
+var STATE_FIELDS = 6;
 var textNow = (c) => c.gone ? null : (c.edit ?? c.add).text;
 function takeIn(here, file, lim = COMMENT_LIMITS) {
-  const all = once([...here, ...file]);
   const before = byComment(here);
+  const shut = (r) => wiped(before.get(r.kind === "comment.add" ? r.id : r.of));
+  const all = once([...here, ...file.filter((r) => !shut(r) || r.kind.startsWith("thread.") && Object.keys(r).length === STATE_FIELDS)]);
   const after = byComment(all);
   const news = { added: [], changed: [], deleted: [], deletedByOther: [], threads: 0 };
   const kept = new Set(here.filter((r) => r.kind === WAS).map((r) => r.of));

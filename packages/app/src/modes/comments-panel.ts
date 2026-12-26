@@ -51,6 +51,10 @@ export interface CommentsDeps {
   /** say it on the image */
   tell(text: string): void;
 }
+/** said at "Delete" */
+const COPIES =
+  'Copies that others have show the text until they take in your update. ' +
+  'Names are not checked: somebody who uses your name can delete your text there, too.';
 export interface CommentsPanel {
   box: HTMLElement;
   /** show the comments of this shape; null: none is selected */
@@ -317,9 +321,7 @@ export function commentsPanel(d: CommentsDeps, about: HTMLElement): CommentsPane
             ),
             button('Delete', 'delete', run({ op: 'delete', of: c.id }, t.head.id)),
           ),
-        s.menu === c.id &&
-          s.edit !== c.id &&
-          h('p', { className: 'hw-copies' }, 'Copies that others have show the text until they take in your update.'),
+        s.menu === c.id && s.edit !== c.id && h('p', { className: 'hw-copies' }, COPIES),
       );
     };
     const thread = (t: Thread) => {

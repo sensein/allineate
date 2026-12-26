@@ -1089,6 +1089,7 @@ function writerText(by2, own = false) {
   return /^(you|no name)$/i.test(name) ? `“${name}” (name)` : name;
 }
 var inPlace = (list2) => [...list2.filter((t) => !t.resolved), ...list2.filter((t) => t.resolved)];
+var COPIES = "Copies that others have show the text until they take in your update. Names are not checked: somebody who uses your name can delete your text there, too.";
 function commentsPanel(d, about) {
   let shape = null;
   let sig = "";
@@ -1306,7 +1307,7 @@ function commentsPanel(d, about) {
           ),
           button("Delete", "delete", run2({ op: "delete", of: c.id }, t.head.id))
         ),
-        s.menu === c.id && s.edit !== c.id && h("p", { className: "hw-copies" }, "Copies that others have show the text until they take in your update.")
+        s.menu === c.id && s.edit !== c.id && h("p", { className: "hw-copies" }, COPIES)
       );
     };
     const thread = (t) => {
