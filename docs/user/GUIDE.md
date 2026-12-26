@@ -218,10 +218,10 @@ which. If the content of a file changed, the project does not open.
 
 ![An opened sample: YO and NN of the same acquisition as two channels, with the composite preset.](img/explore-open.jpg)
 
-**Channels.** Tick a stain under **Channels** to add it to the view. Each channel is its own image layer with its own
-color, window (`lo`, `hi`), gamma and opacity. **S** shows one channel alone (solo) and **M** hides it (mute). The
-presets **Gray**, **Fire**, **Red-green** and **Composite** set the colors of every channel at once, and **Original** brings
-back the stains and colors that were on screen before you changed them. **auto** sets a channel's window from the image on screen. The first channel is the main stain: models and Python read it.
+**Channels.** Tick a stain under **Channels** to show it. The panel is the same for every image. Click the name of a channel to set its black
+point, white point and gamma, or press **Auto**. **Only** shows one channel alone, and **Reset** takes a channel back to how it opened. **More** has
+brightness, contrast, opacity, the background and the colors: **Gray**, **Fire**, **Red-green** and **Composite** set the colors of every channel at once,
+and **Original** brings back the stains and colors that were on screen before you changed them. The first channel is the main stain: models and Python read it.
 [CHANNELS.md](CHANNELS.md) describes the panel in full.
 
 **Even illumination**, in the top bar of every mode, removes the strips, the fine lines and the change of brightness with

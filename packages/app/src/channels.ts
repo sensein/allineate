@@ -101,6 +101,8 @@ export const CHANNEL_PALETTE: readonly string[] = ['#00ff00', '#ff00ff', '#00fff
 export const paletteColor = (i: number): string =>
   CHANNEL_PALETTE[((i % CHANNEL_PALETTE.length) + CHANNEL_PALETTE.length) % CHANNEL_PALETTE.length]!;
 
+/** the largest value of a stain as the ranges count it: log(I+1) of 16 bits */
+export const MOST_LOG = Math.log(65536);
 /** Neuroglancer's opacity of an image layer when its spec has none. */
 const NG_IMAGE_OPACITY = 0.5;
 /** Range of each control (the channel shader's slider limits); values from a link are clamped to them. */
@@ -304,32 +306,46 @@ export function activeChannel(s: ChannelState): Channel | undefined {
   return s.channels.find((c) => c.layer === s.solo) ?? s.channels.find((c) => isShown(s, c)) ?? s.channels[0];
 }
 
+/** What a preset makes of channel `i`, of a slab or of any other image; `active`: the one that the panel is about. No color: it keeps its own. */
+export interface Look {
+  visible: boolean;
+  color?: string;
+  fire?: boolean;
+}
+export function presetLook(p: Preset, i: number, active: boolean): Look {
+  switch (p) {
+    case 'gray':
+      return active ? { visible: true, color: '#ffffff', fire: false } : { visible: false };
+    case 'fire':
+      return active ? { visible: true, fire: true } : { visible: false };
+    case 'red-green':
+      return i < 2 ? { visible: true, color: i ? '#00ff00' : '#ff0000', fire: false } : { visible: false };
+    case 'composite':
+      return { visible: true, color: paletteColor(i), fire: false };
+  }
+}
+/** The preset that these channels look like, if any. */
+export const presetOf = (all: readonly Required<Look>[], active: number): Preset | null =>
+  PRESETS.find((p) =>
+    all.every((c, i) => {
+      const r = presetLook(p, i, i === active);
+      return r.visible === c.visible && (!c.visible || (!!r.fire === c.fire && (r.fire || r.color === c.color)));
+    }),
+  ) ?? null;
+
 /**
  * Presets (solo ends, and the blend becomes additive):
- * - `gray`: the active channel alone, white;
+ * - `gray`: the active channel alone, white (`active`: its layer);
  * - `fire`: the active channel alone, fire LUT;
  * - `red-green`: the first two channels, red and green (yellow where both are bright), the others muted;
  * - `composite`: every channel, in the palette colors (green, magenta, cyan, ...).
  * Windows, gamma and opacity are kept. A custom-shader channel only changes its visibility.
  */
-export function applyPreset(s: ChannelState, p: Preset): ChannelState {
-  const act = activeChannel(s)?.layer;
-  const pick = (c: Channel, i: number): { visible: boolean; d?: Partial<ChannelDisplay> } => {
-    switch (p) {
-      case 'gray':
-        return c.layer === act ? { visible: true, d: { color: '#ffffff', lut: 'color' } } : { visible: false };
-      case 'fire':
-        return c.layer === act ? { visible: true, d: { lut: 'fire' } } : { visible: false };
-      case 'red-green':
-        return i < 2 ? { visible: true, d: { color: i ? '#00ff00' : '#ff0000', lut: 'color' } } : { visible: false };
-      case 'composite':
-        return { visible: true, d: { color: paletteColor(i), lut: 'color' } };
-    }
-  };
+export function applyPreset(s: ChannelState, p: Preset, active = activeChannel(s)?.layer): ChannelState {
   let out: ChannelState = { ...s, blend: 'additive', solo: null, preset: p };
   s.channels.forEach((c, i) => {
-    const r = pick(c, i);
-    if (r.d) out = setDisplay(out, c.layer, r.d);
+    const r = presetLook(p, i, c.layer === active);
+    if (r.visible) out = setDisplay(out, c.layer, { ...(r.color ? { color: r.color } : {}), lut: r.fire ? 'fire' : 'color' });
     out = setMuted(out, c.layer, !r.visible);
   });
   return out;
@@ -354,13 +370,21 @@ export interface Start {
   changed: boolean;
 }
 /**
- * Stores the start: it follows what is on screen (a stain shown, added or removed, a range) until a color changes, here or in
- * Neuroglancer's own panel, and stays until the colors are back.
+ * Stores the start: it follows what is on screen (a stain shown, added or removed) until a color changes, here or in Neuroglancer's own
+ * panel, and stays until the colors are back. The ranges, gamma and opacity in it are those that each stain opened with.
  */
-export function keepStart(now: ChannelState, was: Start | null): Start {
+export function keepColors(now: ChannelState, was: Start | null): Start {
   const changed = !!was && (was.changed ? !isOriginal(now, was.start) : !sameColors(now, was.start));
-  return { start: changed ? was!.start : now, changed };
+  return { start: changed ? was!.start : was ? withNumbers(now, was.start) : now, changed };
 }
+const NUMBERS = ['lo', 'hi', 'gamma', 'contrast', 'brightness'] as const;
+/** `s` with the shader, the ranges, gamma and opacity that the stains have in `start`. What a person sets does not move the start. */
+export const withNumbers = (s: ChannelState, start: ChannelState): ChannelState =>
+  withChannels(s, (c) => {
+    const o = entry(start, c.layer);
+    return o ? { ...c, ...numbersOf(o), kind: c.color === '#ffffff' && c.lut === 'color' && c.kind !== 'custom' ? o.kind : c.kind } : c;
+  });
+const numbersOf = (c: Channel) => ({ ...Object.fromEntries(NUMBERS.map((k) => [k, c[k]])), opacity: c.opacity }) as Partial<Channel>;
 /**
  * Goes back to the start: `s` with the stains, colors, tables and blending of `start`. No preset changes a range, gamma or opacity, so what they are now was
  * set by hand, and they stay. A channel that `start` does not have stays as it is.
@@ -377,12 +401,39 @@ export function backTo(s: ChannelState, start: ChannelState): ChannelState {
     preset: start.preset,
   };
 }
+const sameNumbers = (c: Channel, o: Channel, keys: readonly (keyof ChannelDisplay)[] = NUMBERS) =>
+  keys.every((k) => Math.abs((c[k] as number) - (o[k] as number)) < 1e-6);
 /** Whether a range or gamma differs from that of `start`: the person set it. */
 export const rangesKept = (s: ChannelState, start: ChannelState): boolean =>
   s.channels.some((c) => {
     const o = entry(start, c.layer);
-    return !!o && (['lo', 'hi', 'gamma', 'contrast', 'brightness'] as const).some((k) => Math.abs(c[k] - o[k]) > 1e-6);
+    return !!o && !sameNumbers(c, o);
   });
+/** Whether one channel is as in `start`, and shown: "Reset" has nothing to do. */
+export function isReset(s: ChannelState, start: ChannelState, layer: string): boolean {
+  const [c, o] = [entry(s, layer), entry(start, layer)];
+  return !c || !o || (isShown(s, c) && c.color === o.color && c.lut === o.lut && sameNumbers(c, o, [...NUMBERS, 'opacity']));
+}
+/** One channel back to the start with all of its settings, and shown ("Reset"). The others stay as they are. */
+export function resetChannel(s: ChannelState, start: ChannelState, layer: string): ChannelState {
+  const o = entry(start, layer);
+  if (!o) return s;
+  const solo = s.solo === layer ? layer : null;
+  const seen = (c: Channel) => c.layer === layer || (solo ? c.visible : isShown(s, c));
+  const out = {
+    ...withChannels(s, (c) => ({ ...c, ...(c.layer === layer ? { ...numbersOf(o), color: o.color, lut: o.lut } : {}), visible: seen(c) })),
+    solo,
+  };
+  // the only one, or the last one that differed: the view has the shader and the blending of the start again
+  const blend = out.channels.length === 1 ? start.blend : out.blend;
+  if (!sameColors({ ...out, blend }, start)) return out;
+  return withChannels({ ...out, blend }, (c) => ({ ...c, kind: c.kind === 'custom' ? c.kind : (entry(start, c.layer)?.kind ?? c.kind) }));
+}
+/** Shows these channels, in their order, and no others; solo ends. */
+export const setShown = (s: ChannelState, shown: readonly boolean[]): ChannelState => ({
+  ...withChannels(s, (c, i) => ({ ...c, visible: !!shown[i] })),
+  solo: null,
+});
 /**
  * `start` after a stain was added to a view with changed colors: as if it had been added before the change. The page gives a first stain
  * that was alone a color of its own then, and a new layer name.
@@ -437,10 +488,17 @@ export function layerPatches(prev: ChannelState | null, next: ChannelState): { l
     if (Object.keys(patch).length) out.push({ layer, patch });
   };
   const pc = new Map(prev?.channels.map((c) => [c.layer, channelPatch(prev, c)]));
-  const before = new Map(prev?.channels.map((c) => [c.layer, c.kind]));
+  const before = new Map(prev?.channels.map((c) => [c.layer, c]));
   for (const c of next.channels) {
-    const back = c.kind === 'plain' && before.get(c.layer) === 'channel';
+    const was = before.get(c.layer);
+    const back = c.kind === 'plain' && !!was && (was.kind === 'channel' || !sameNumbers(was, c));
     diff(c.layer, prev ? pc.get(c.layer) : undefined, { ...channelPatch(next, c), ...(back ? plainPatch(c) : {}) });
+    // a layer that opened as a single stain says nothing about its opacity, and Neuroglancer's own is half: added up, it would be half as
+    // bright. Back as a single stain it is as before
+    if (was && was.kind !== c.kind && c.kind !== 'custom' && c.opacity === 1) {
+      const p = out.find((q) => q.layer === c.layer);
+      if (p) p.patch.opacity = back ? NG_IMAGE_OPACITY : 1;
+    }
   }
   const po = new Map(prev?.overlays.map((o) => [o.layer, overlayPatch(o)]));
   for (const o of next.overlays) diff(o.layer, prev ? po.get(o.layer) : undefined, overlayPatch(o));

@@ -9,8 +9,12 @@ import {
   applyPreset,
   backTo,
   isOriginal,
-  keepStart,
+  keepColors,
   rangesKept,
+  isReset,
+  presetOf,
+  resetChannel,
+  setShown,
   startWith,
   PRESETS,
   asChannelLayer,
@@ -281,16 +285,16 @@ describe('the way back to what was on screen (issue #482)', () => {
   });
   it('the start follows what is on screen until a color changes, and again once the colors are back', () => {
     const open = scene();
-    const first = keepStart(open, null);
+    const first = keepColors(open, null);
     expect(first).toEqual({ start: open, changed: false });
     const fewer = setMuted(open, NN, true);
-    const shown = keepStart(fewer, first);
+    const shown = keepColors(fewer, first);
     expect(shown).toEqual({ start: fewer, changed: false });
     const red = applyPreset(fewer, 'red-green');
-    const kept = keepStart(red, shown);
+    const kept = keepColors(red, shown);
     expect(kept).toEqual({ start: fewer, changed: true });
-    expect(keepStart(setMuted(red, YO, true), kept).start).toBe(fewer);
-    expect(keepStart(backTo(red, fewer), kept).changed).toBe(false);
+    expect(keepColors(setMuted(red, YO, true), kept).start).toEqual(fewer);
+    expect(keepColors(backTo(red, fewer), kept).changed).toBe(false);
   });
   it('a range set by hand after the change stays', () => {
     const open = scene();
@@ -316,6 +320,48 @@ describe('the way back to what was on screen (issue #482)', () => {
       [NN, 'channel', '#ff00ff', 'color', true],
     ]);
     expect(back.blend).toBe('additive');
+  });
+  it('Reset takes one channel back with its range and gamma, and leaves the others', () => {
+    const open = scene();
+    const now = setDisplay(setDisplay(applyPreset(open, 'composite'), YO, { lo: 6, gamma: 2, opacity: 0.4 }), NN, { hi: 8 });
+    expect(isReset(open, open, YO)).toBe(true);
+    expect(isReset(now, open, YO)).toBe(false);
+    const one = resetChannel(now, open, YO);
+    expect(one.channels[0]).toEqual({ ...open.channels[0], visible: true });
+    expect(one.channels[1]).toEqual(now.channels[1]);
+    expect([one.blend, isReset(one, open, YO), isReset(one, open, NN)]).toEqual(['additive', true, false]);
+    // it is shown, also next to one that is shown alone
+    const hidden = resetChannel(setSolo(setMuted(now, YO, true), NN), open, YO);
+    expect([hidden.solo, ...hidden.channels.map((c) => c.visible)]).toEqual([null, true, true]);
+  });
+  it('one stain alone: Reset and Original give the layer it opened with, and gray is as bright as that', () => {
+    const open = channelState([single()], { stainOf });
+    const layer = open.channels[0]!.layer;
+    const gray = applyPreset(open, 'gray');
+    expect(layerPatches(open, gray)[0]!.patch).toMatchObject({ opacity: 1, blend: 'additive' });
+    for (const back of [backTo(gray, open), resetChannel(setDisplay(gray, layer, { lo: 6 }), open, layer)]) {
+      expect(back.channels).toEqual(open.channels);
+      expect(back.blend).toBe('default');
+      // Neuroglancer's own opacity, as the layer had
+      expect(layerPatches(gray, back)[0]!.patch).toMatchObject({ opacity: 0.5, blend: 'default', shader: NG_SHADER });
+    }
+  });
+  it('a range set before the change does not move the start', () => {
+    const open = scene();
+    const first = keepColors(open, null);
+    const moved = setDisplay(open, YO, { lo: 6 });
+    expect(keepColors(moved, first)).toEqual({ start: open, changed: false });
+    const plain = channelState([single()], { stainOf });
+    const dark = setDisplay(plain, plain.channels[0]!.layer, { lo: 6 });
+    expect(dark.channels[0]!.kind).toBe('channel');
+    expect(keepColors(dark, keepColors(plain, null))).toEqual({ start: plain, changed: false });
+  });
+  it('a preset acts on the channel that is chosen, and is known again', () => {
+    const open = scene();
+    const seen = (s: ChannelState) => s.channels.map((c) => ({ visible: c.visible, color: c.color, fire: c.lut === 'fire' }));
+    for (const p of PRESETS) for (const i of [0, 1]) expect(presetOf(seen(applyPreset(open, p, [YO, NN][i])), i)).toBe(p);
+    expect(presetOf(seen(open), 0)).toBeNull();
+    expect(setShown(setSolo(open, YO), [false, true]).channels.map((c) => c.visible)).toEqual([false, true]);
   });
 });
 
