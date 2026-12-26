@@ -34,7 +34,11 @@ const GONE = (what: string) => `${what} was changed, moved or deleted on the com
 const unreadable = (e: unknown, name: string): never => {
   const x = e as Error & { transient?: boolean };
   if (x instanceof ReadError || x.transient) throw x;
-  throw new ReadError(gone(x) ? GONE(name) : `${name} could not be read: the file is cut short or damaged (${x.message})`);
+  if (gone(x)) throw new ReadError(GONE(name), true);
+  // as Safari and Firefox say it, and as Chrome does
+  if (/out of memory|allocation failed/i.test(x.message))
+    throw new ReadError(`${name} could not be read: the device is out of memory`, true);
+  throw new ReadError(`${name} could not be read: the file is cut short or damaged (${x.message})`);
 };
 /** What a file is, by its first bytes (never by its name). */
 export async function sniff(f: Readable): Promise<Kind | null> {

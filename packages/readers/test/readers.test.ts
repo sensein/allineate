@@ -453,6 +453,31 @@ describe('a file of the archive that is read whole', () => {
       vi.unstubAllGlobals();
     }
   });
+  it('that could not be read for lack of memory, or because the reader was stopped, can be read another time; a damaged one not', async () => {
+    const start = Uint8Array.from(fs.readFileSync(path.join(DIR, 'turned.jpg')));
+    // its first bytes can be read, and the rest cannot
+    const broken = (message: string) => {
+      const f = new File([start], 'x.jpg');
+      let n = 0;
+      const slice = (a: number, b: number) =>
+        n++ ? { arrayBuffer: () => Promise.reject(new RangeError(message)) } : new Blob([start.slice(a, b)]);
+      return Object.assign(f, { slice, arrayBuffer: () => Promise.reject(new RangeError(message)) }) as File;
+    };
+    const refused = (passing: boolean) => ({ name: 'ReadError', passing });
+    await expect(OpenedImage.open([broken('Array buffer allocation failed')])).rejects.toMatchObject(refused(true));
+    await expect(OpenedImage.open([broken('Offset is outside the bounds')])).rejects.toMatchObject(refused(false));
+    await expect(OpenedImage.open([new File(['no image'], 'x.jpg')])).rejects.toMatchObject(refused(false));
+
+    const worker = { postMessage: () => {}, onmessage: null, onerror: null as ((e: ErrorEvent) => void) | null, terminate: () => {} };
+    const r = new Reader(() => worker, 40);
+    const none = r.open([new File([start], 'x.jpg')]);
+    worker.onerror!({ message: '' } as ErrorEvent);
+    await expect(none).rejects.toMatchObject(refused(true));
+    const closed = r.open([new File([start], 'x.jpg')]);
+    r.stop();
+    await expect(closed).rejects.toMatchObject(refused(true));
+    await expect(r.open([new File([start], 'x.jpg')])).rejects.toMatchObject(refused(false)); // it keeps the reader working for ever
+  });
   it('is not asked for again when it is given up', async () => {
     const stop = new AbortController();
     let asked = 0;

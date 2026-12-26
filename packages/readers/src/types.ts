@@ -93,7 +93,11 @@ export const READ_LIMITS = {
 
 /** An image this page does not read; the message is for the person. */
 export class ReadError extends Error {
-  constructor(message: string) {
+  /** `passing`: the file is not the reason, so it can be read another time (no memory, or the reader was stopped) */
+  constructor(
+    message: string,
+    readonly passing = false,
+  ) {
     super(message);
     this.name = 'ReadError';
   }

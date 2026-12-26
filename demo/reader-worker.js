@@ -181,10 +181,13 @@ var READ_LIMITS = {
   xmlChars: 16e6
 };
 var ReadError = class extends Error {
-  constructor(message) {
+  /** `passing`: the file is not the reason, so it can be read another time (no memory, or the reader was stopped) */
+  constructor(message, passing = false) {
     super(message);
+    this.passing = passing;
     this.name = "ReadError";
   }
+  passing;
 };
 var BYTES = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint32: 4, int32: 4, float32: 4 };
 function checkSize(width, height, planes, channels, dtype) {
@@ -1055,7 +1058,10 @@ var GONE = (what) => `${what} was changed, moved or deleted on the computer sinc
 var unreadable = (e, name2) => {
   const x = e;
   if (x instanceof ReadError || x.transient) throw x;
-  throw new ReadError(gone(x) ? GONE(name2) : `${name2} could not be read: the file is cut short or damaged (${x.message})`);
+  if (gone(x)) throw new ReadError(GONE(name2), true);
+  if (/out of memory|allocation failed/i.test(x.message))
+    throw new ReadError(`${name2} could not be read: the device is out of memory`, true);
+  throw new ReadError(`${name2} could not be read: the file is cut short or damaged (${x.message})`);
 };
 async function sniff(f) {
   const b = new Uint8Array(await f.slice(0, 8).arrayBuffer());
@@ -1526,7 +1532,8 @@ scope.onmessage = ({ data: m }) => {
       ok: false,
       name: e?.name ?? "Error",
       message: String(e?.message ?? e),
-      ...e?.transient ? { transient: true } : {}
+      ...e?.transient ? { transient: true } : {},
+      ...e?.passing ? { passing: true } : {}
     })
   );
 };
