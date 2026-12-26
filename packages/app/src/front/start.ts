@@ -49,7 +49,13 @@ if (!front) {
         draw();
       }).observe(document.documentElement, { childList: true });
     };
-    if (packedIn(from.hash) === null) lay();
+    let packed = false;
+    try {
+      packed = packedIn(from.hash) !== null;
+    } catch {
+      /* it stays as it is */
+    }
+    if (!packed) lay();
     else {
       // a copied link holds its view packed (#466). It is written out before anything reads it, and the page is not drawn before that
       const { dataset } = document.documentElement;

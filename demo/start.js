@@ -659,7 +659,12 @@
           draw();
         }).observe(document.documentElement, { childList: true });
       };
-      if (packedIn(from.hash) === null) lay();
+      let packed = false;
+      try {
+        packed = packedIn(from.hash) !== null;
+      } catch {
+      }
+      if (!packed) lay();
       else {
         const { dataset } = document.documentElement;
         dataset.hwLink = "wait";
