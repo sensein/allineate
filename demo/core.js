@@ -4180,26 +4180,38 @@ var MEMORY_LIMITS = {
   // the last two are Neuroglancer's own
   tablet: { app: 50 * MB, viewer: 150 * MB, models: 150 * MB, system: 600 * MB, graphics: 400 * MB }
 };
+var VIEW_LIMITS = {
+  computer: { system: 3e3 * MB, graphics: 2e3 * MB },
+  tablet: { system: 1e3 * MB, graphics: 800 * MB }
+};
 var LEAST = 200 * MB;
+var STEP = 50 * MB;
 function isTablet(page) {
   const { maxTouchPoints, platform } = page.navigator;
   if (!maxTouchPoints) return false;
   return /^(Mac|iP)/.test(platform ?? "") || page.matchMedia("(pointer: coarse)").matches;
 }
 var memoryLimits = (page) => MEMORY_LIMITS[isTablet(page) ? "tablet" : "computer"];
+var viewLimits = (page) => VIEW_LIMITS[isTablet(page) ? "tablet" : "computer"];
 var [ON_CARD, HELD, DOWNLOADING, FAILED] = [0, 2, 3, 6];
 var [VISIBLE, PREFETCH, RECENT] = [0, 1, 2];
 var count2 = (s, state, tier, what) => s[(state * 3 + tier) * 3 + what] ?? 0;
 var sum = (s, last, tiers, what) => Array.from({ length: last + 1 }, (_, st) => tiers.reduce((a, t) => a + count2(s, st, t, what), 0)).reduce((a, b) => a + b, 0);
 var ViewerMemory = class {
-  constructor(queue, limits, againMs = 15e3) {
+  constructor(queue, limits, most = limits, againMs = 15e3) {
     this.queue = queue;
+    this.most = most;
     this.againMs = againMs;
+    this.base = { system: limits.system, graphics: limits.graphics };
     this.limit(limits.system, limits.graphics);
   }
   queue;
+  most;
   againMs;
   left = 4;
+  base;
+  /** the images on screen need more than the page may take, so parts of them stay blurred or empty */
+  tooMuch = false;
   /** as the viewer's default too: so that no link carries the limits of one device to another, and a link that is opened does not reset them */
   limit(system, graphics) {
     const { systemMemory, gpuMemory } = this.queue.capacities;
@@ -4207,7 +4219,19 @@ var ViewerMemory = class {
       [systemMemory, system],
       [gpuMemory, graphics]
     ])
-      s.value = s.defaultValue = n;
+      if (s.value !== n || s.defaultValue !== n) s.value = s.defaultValue = n;
+  }
+  /**
+   * The limits follow what the images on screen need, and a quarter more, up to `most`. They go back when a view needs less. Parts that have
+   * not come yet are not counted: Neuroglancer does not know their size. So this is called again and again, while they come.
+   */
+  async fit() {
+    const all = [...(await this.queue.getStatistics()).values()];
+    const need = (what) => all.reduce((a, s) => a + sum(s, HELD, [VISIBLE], what), 0);
+    const room = (k, n) => Math.max(this.base[k], Math.min(this.most[k], Math.ceil(1.25 * n / STEP) * STEP));
+    const graphics = need(2);
+    this.limit(room("system", need(1)), room("graphics", graphics));
+    this.tooMuch = graphics > Math.max(this.base.graphics, this.most.graphics);
   }
   async use() {
     const { systemMemory, gpuMemory } = this.queue.capacities;
@@ -4219,16 +4243,16 @@ var ViewerMemory = class {
     };
   }
   /**
-   * The device has no more memory: the viewer keeps half as much, lets go of the images that no view shows, and asks again for those that
-   * failed, now and a little later. Only a few times for a page, so that a device with too little memory does not ask for ever.
+   * The device has no more memory: the viewer keeps half as much (more only for a view that needs it), lets go of the images that no view
+   * shows, and asks again for those that failed, now and a little later. Only a few times for a page, so that a device with too little
+   * memory does not ask for ever.
    */
   async giveBack() {
     if (!this.left) return;
     this.left--;
-    const { systemMemory, gpuMemory } = this.queue.capacities;
-    const seen = [...(await this.queue.getStatistics()).values()].reduce((a, s) => a + sum(s, HELD, [VISIBLE], 1), 0);
-    const half = ({ sizeLimit: { value } }) => Math.min(value, Math.max(LEAST, 1.25 * seen, value / 2));
-    this.limit(half(systemMemory), half(gpuMemory));
+    const half = (n) => Math.min(n, Math.max(LEAST, n / 2));
+    this.base = { system: half(this.base.system), graphics: half(this.base.graphics) };
+    await this.fit();
     await this.drop((s) => !sum(s, FAILED, [VISIBLE, PREFETCH], 0));
     await this.again();
     setTimeout(() => void this.again(), this.againMs);
@@ -4301,6 +4325,7 @@ export {
   TRACE_TASK_NAMES,
   UUID,
   VIEW_DEPTH,
+  VIEW_LIMITS,
   VOLUME_KINDS,
   ViewerMemory,
   VolumeError,
@@ -4473,6 +4498,7 @@ export {
   valueWindow,
   valueWindows,
   viewKey,
+  viewLimits,
   viewsLayout,
   virtualRequestOf,
   virtualUrl,

@@ -682,10 +682,12 @@ function updateEpBadge(e) {
 }
 $('model').addEventListener('change', () => { const h = hook(); if (h && h.epForModel) h.epForModel($('model').value); });   // the badge follows the chosen model
 // ---- memory (issue #406): this page and the viewer in it have one budget. When the device has no more, both empty their caches, and the person is told once
-let shortSaid = false; CHUNK_CACHE.max = memoryLimits(window).app;
+const memorySaid = new Set(); CHUNK_CACHE.max = memoryLimits(window).app;
 CHUNK_CACHE.onshort = () => { sayShort(); const h = hook(); if (h && h.memory) h.memory.free(); };
-function sayShort() {
-  if (shortSaid) return; shortSaid = true; const text = 'This device is short of memory: fewer images are kept, so moving is slower.';
+const sayShort = () => sayMemory('This device is short of memory: fewer images are kept, so moving is slower.');
+const sayTooMuch = () => sayMemory('This view needs more memory than the page may take on this device, so parts of it stay blurred or empty. Zoom in, or show fewer images.');
+function sayMemory(text) {
+  if (memorySaid.has(text)) return; memorySaid.add(text);
   banner.log(text); if (!failure) { failure = { text, close() {} }; tell(''); }
 }
 // ---- bridge to the hook inside the iframe: status events -> banner, busy flag -> a banner task
@@ -693,6 +695,7 @@ setInterval(() => {
   const h = hook(); $('run').disabled = !(h && h.ready) || !$('model').value;
   if (!h) return;
   updateEpBadge(h.ep); if (h.memory && h.memory.short) { h.memory.short = 0; sayShort(); freeChunks(false); }
+  if (h.memory && h.memory.tooMuch) sayTooMuch();
   if (h.ready && h !== infoHook) { infoHook = h; $('ng').contentWindow.addEventListener('keydown', setBar.onKey, true); syncSets(); startViews(h).catch((e) => banner.log('images side by side are not available: ' + e.message, 'error')); if (current && current.image) $('ng').contentWindow.addEventListener('keydown', planeKeys, true); if (current && current.image) $('ng').contentWindow.addEventListener('wheel', planeWheel, { capture: true, passive: false }); savedNotes = { hook: h, has: new Set(drawnNotes(h)) }; updateInfo(); if (h.setAuto && $('auto').checked && $('model').value) h.setAuto(true, $('model').value, false); }                // a new viewer is ready: its window (from a link, say) joins the info rows
   if (h.ready && fovRules) { const sc = viewScaleNow(h), c = sc && sc.center, key = sc ? `${sc.umPerPx.toPrecision(3)}|${sc.fovUm.toPrecision(3)}|${c ? [c.x, c.y, c.z].map(Math.round).join(',') : ''}` : ''; if (key !== lastScaleKey) { lastScaleKey = key; updateInfo(); } }   // zoom or pan changed: refresh the Visible line
   for (const e of h.events) if (e.n > polled) { polled = e.n; banner.log((/^trace/.test(e.msg) ? '' : 'model: ') + e.msg, /^error|request failed:/.test(e.msg) ? 'error' : /^trace: /.test(e.msg) ? 'quiet' : 'info'); }   // numbered: the hook keeps only the last 200

@@ -443,7 +443,7 @@ jobs:
         if: matrix.shard == 6
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/fill_wait_test.mjs
-      - name: No more memory (reads that fail for it - caches emptied, read again, said once; the MRI's note; limits on a touch screen; about two minutes)
+      - name: No more memory (reads that fail for it - caches emptied, read again, said once; the MRI's note; limits on a touch screen, which follow a view that needs more; about three minutes)
         if: matrix.shard == 6
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/memory_test.mjs

@@ -14,7 +14,7 @@ const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? '
 const until = async (f, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return true; await new Promise((r) => setTimeout(r, 200)); } return false; };
 const ng = (page) => page.frames().find((f) => /\/ng\/index/.test(f.url()));
 const MRI = JSON.parse(fs.readFileSync(path.join(HERE, '../slab-places.json'))).mri.url.split('|')[0];
-async function open(look) {
+async function open(look, at = '&sub=MITU01&stain=NN&sample=99') {
   const ctx = await browser.newContext({ viewport: { width: 1210, height: 760 }, ...look });
   await ctx.route((u) => u.href.startsWith(MRI), () => {});                       // the MRI never comes
   // the next `n` parts of images cannot be read into memory
@@ -29,7 +29,7 @@ async function open(look) {
       return f.call(this, e);
     }, ...o); };
   });
-  const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message)); await page.goto(`http://127.0.0.1:${PORT}/index.html?app=explore&sub=MITU01&stain=NN&sample=99`);
+  const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message)); await page.goto(`http://127.0.0.1:${PORT}/index.html?app=explore${at}`);
   await page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.sets && window.__shell.current && window.__modes); }, null, { timeout: 180000 }); return page;
 }
 /** MB that each store may hold and holds: [the viewer's parts, the app page's, Neuroglancer's memory, its graphics memory] */
@@ -73,6 +73,16 @@ try {
   await page.click('#set-mri'); const why = () => ng(page).evaluate(() => [...document.querySelectorAll('.hwv-none')].filter((e) => e.style.display !== 'none').map((e) => e.textContent).join());
   await until(async () => /not come yet|cannot be read/.test(await why()), 40000); check('an MRI that does not come: the reason is memory, not the archive', /^The MRI .*this device is short of memory/.test(await why()), await why());
   await page.screenshot({ path: path.join(SHOTS, 'memory_mri.png') }); await page.context().close();
+
+  // one strip at the full size of a tablet needs more on the graphics card than a tablet's first limit: the limit follows, and all of it is drawn
+  const strip = await open({ hasTouch: true, deviceScaleFactor: 2 }, '#s=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { sub: 'MITU01', stain: 'NN', sample: '99', mode: 'strip' } })));
+  const card = () => ng(strip).evaluate(async () => { const { used, limit } = (await window.__hwNg.memory.use()).graphics; return [used / 1e6, limit / 1e6]; });
+  await whole(strip); await zoom(strip, 1 / 32); check('one strip at the full size of a tablet is drawn whole', await whole(strip) && (await card())[0] > 400, (await card()).map(Math.round).join(' of ') + ' MB');
+  await ng(strip).evaluate(() => { const c = window.__hwNg.core, i = c.dimensionNames().indexOf('x'), p = c.position(); c.moveTo({ x: p[i] + 0.1 * c.viewer.coordinateSpace.value.bounds.upperBounds[i] }); window.__hwNg.memory.free(); });
+  await strip.waitForTimeout(3000); const seen = await whole(strip); await strip.waitForTimeout(1500); check('also after the device ran out of memory', seen && (await card())[0] > 300, (await card()).map(Math.round).join(' of ') + ' MB'); await strip.screenshot({ path: path.join(SHOTS, 'memory_strip.png') });
+  await zoom(strip, 32); check('and the limit goes back when a view needs less', await until(async () => (await card())[1] === 200, 20000), (await card()).map(Math.round).join(' of ') + ' MB');
+  await ng(strip).evaluate(() => { Object.defineProperty(window.__hwNg.memory, 'tooMuch', { get: () => true, set() {} }); });   // such a view is too much to draw here: only what the page says is tested
+  check('a view that needs more than there may be: the page says so', await until(async () => /^This view needs more memory than the page may take/.test(await said(strip)), 5000), await said(strip)); await strip.context().close();
 
   const desk = await open({}); check('a page on a computer keeps more', JSON.stringify((await stores(desk)).limits) === '[300,100,2000,1000]', JSON.stringify((await stores(desk)).limits)); await desk.context().close();
 } catch (e) { check('the test ran to its end', false, e.stack); for (const c of browser.contexts()) for (const p of c.pages()) await p.screenshot({ path: path.join(SHOTS, 'memory_fail.png') }).catch(() => {}); }

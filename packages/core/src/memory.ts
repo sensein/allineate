@@ -26,8 +26,18 @@ export const MEMORY_LIMITS: Readonly<Record<'computer' | 'tablet', MemoryLimits>
   computer: { app: 100 * MB, viewer: 300 * MB, models: 500 * MB, system: 2000 * MB, graphics: 1000 * MB }, // the last two are Neuroglancer's own
   tablet: { app: 50 * MB, viewer: 150 * MB, models: 150 * MB, system: 600 * MB, graphics: 400 * MB },
 };
-/** Neuroglancer's limits never go below this, nor below what the images on screen take and a quarter more: they would never be complete */
+/**
+ * How far Neuroglancer's limits may grow for a view that needs more (`fit()`). On a tablet, one strip at the full size of the screen takes
+ * 412 to 424 MB on the graphics card, more than the limit above. What is over the limit is read but never drawn.
+ */
+export const VIEW_LIMITS: Readonly<Record<'computer' | 'tablet', Pick<MemoryLimits, 'system' | 'graphics'>>> = {
+  computer: { system: 3000 * MB, graphics: 2000 * MB },
+  tablet: { system: 1000 * MB, graphics: 800 * MB },
+};
+/** Neuroglancer's limits never go below this */
 const LEAST = 200 * MB;
+/** the limits grow and shrink in steps of this, so that they do not change with every part that comes */
+const STEP = 50 * MB;
 
 interface PageLike {
   navigator: { maxTouchPoints?: number; platform?: string };
@@ -43,6 +53,7 @@ export function isTablet(page: PageLike): boolean {
   return /^(Mac|iP)/.test(platform ?? '') || page.matchMedia('(pointer: coarse)').matches;
 }
 export const memoryLimits = (page: PageLike): MemoryLimits => MEMORY_LIMITS[isTablet(page) ? 'tablet' : 'computer'];
+export const viewLimits = (page: PageLike) => VIEW_LIMITS[isTablet(page) ? 'tablet' : 'computer'];
 
 /** bytes in use, and how many there may be */
 export interface Use {
@@ -70,12 +81,18 @@ const sum = (s: ArrayLike<number>, last: number, tiers: readonly number[], what:
 /** Neuroglancer's memory: its limits, what it holds, and what it can give back */
 export class ViewerMemory {
   private left = 4;
+  private base: Pick<MemoryLimits, 'system' | 'graphics'>;
+  /** the images on screen need more than the page may take, so parts of them stay blurred or empty */
+  tooMuch = false;
   constructor(
     private readonly queue: ChunkQueueLike,
     limits: Pick<MemoryLimits, 'system' | 'graphics'>,
+    /** the limits of a view that needs more */
+    private readonly most: Pick<MemoryLimits, 'system' | 'graphics'> = limits,
     /** ms until what failed meanwhile is asked for again */
     private readonly againMs = 15_000,
   ) {
+    this.base = { system: limits.system, graphics: limits.graphics };
     this.limit(limits.system, limits.graphics);
   }
   /** as the viewer's default too: so that no link carries the limits of one device to another, and a link that is opened does not reset them */
@@ -85,7 +102,20 @@ export class ViewerMemory {
       [systemMemory, system],
       [gpuMemory, graphics],
     ] as const)
-      s.value = s.defaultValue = n;
+      if (s.value !== n || s.defaultValue !== n) s.value = s.defaultValue = n;
+  }
+  /**
+   * The limits follow what the images on screen need, and a quarter more, up to `most`. They go back when a view needs less. Parts that have
+   * not come yet are not counted: Neuroglancer does not know their size. So this is called again and again, while they come.
+   */
+  async fit(): Promise<void> {
+    const all = [...(await this.queue.getStatistics()).values()];
+    const need = (what: 1 | 2) => all.reduce((a, s) => a + sum(s, HELD, [VISIBLE], what), 0);
+    const room = (k: 'system' | 'graphics', n: number) =>
+      Math.max(this.base[k], Math.min(this.most[k], Math.ceil((1.25 * n) / STEP) * STEP));
+    const graphics = need(2);
+    this.limit(room('system', need(1)), room('graphics', graphics));
+    this.tooMuch = graphics > Math.max(this.base.graphics, this.most.graphics);
   }
   async use(): Promise<{ system: Use; graphics: Use }> {
     const { systemMemory, gpuMemory } = this.queue.capacities;
@@ -97,16 +127,16 @@ export class ViewerMemory {
     };
   }
   /**
-   * The device has no more memory: the viewer keeps half as much, lets go of the images that no view shows, and asks again for those that
-   * failed, now and a little later. Only a few times for a page, so that a device with too little memory does not ask for ever.
+   * The device has no more memory: the viewer keeps half as much (more only for a view that needs it), lets go of the images that no view
+   * shows, and asks again for those that failed, now and a little later. Only a few times for a page, so that a device with too little
+   * memory does not ask for ever.
    */
   async giveBack(): Promise<void> {
     if (!this.left) return;
     this.left--;
-    const { systemMemory, gpuMemory } = this.queue.capacities;
-    const seen = [...(await this.queue.getStatistics()).values()].reduce((a, s) => a + sum(s, HELD, [VISIBLE], 1), 0);
-    const half = ({ sizeLimit: { value } }: LimitLike) => Math.min(value, Math.max(LEAST, 1.25 * seen, value / 2));
-    this.limit(half(systemMemory), half(gpuMemory));
+    const half = (n: number) => Math.min(n, Math.max(LEAST, n / 2));
+    this.base = { system: half(this.base.system), graphics: half(this.base.graphics) };
+    await this.fit();
     await this.drop((s) => !sum(s, FAILED, [VISIBLE, PREFETCH], 0));
     await this.again();
     setTimeout(() => void this.again(), this.againMs);

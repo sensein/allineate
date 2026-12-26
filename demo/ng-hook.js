@@ -16,7 +16,7 @@ import { fractionalTransform } from './trace.js';
 import {
   colorLook, colorSetOf, contrastPerPart, isColorShader, isColorStack, partVolumes, pixelsIn,
   applied, inverse, besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
-  memoryLimits, ViewerMemory, segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, PART_OF_VIEW, markPart, CACHE_POLICY, Lru, Behind,
+  memoryLimits, viewLimits, ViewerMemory, segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, PART_OF_VIEW, markPart, CACHE_POLICY, Lru, Behind,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
   VolumeError, Joins, Wanted, pixelSize, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, openedByShell, withoutHash, registryMap, runWeights,
 } from './core.js';
@@ -40,8 +40,8 @@ const early = []; let sayImpl = null;
 const say = (t) => { if (sayImpl) sayImpl(t); else early.push(t); };
 UNPACK.onstop = (e) => say(`${e.message}: the page unpacks images itself until it is loaded again, and answers more slowly`);
 let core = null;                                   // the viewer core, once Neuroglancer has created window.viewer
-// how much memory the page may take (issue #406). `short`: this page found that the device has no more; the app page takes it back and says it once. `lacked`: that has happened
-const room = memoryLimits(window), memory = { short: 0, lacked: false, use: async () => ({ chunks: { used: CHUNK_CACHE.bytes, limit: CHUNK_CACHE.max }, ...(core && await ngMemory.use()) }), free: () => { memory.lacked = true; freeChunks(false); if (ngMemory) ngMemory.giveBack(); } };
+// how much memory the page may take (issue #406). `short`: this page found that the device has no more; the app page takes it back and says it once. `lacked`: that has happened. `tooMuch`: the images on screen need more than the page may take
+const room = memoryLimits(window), memory = { short: 0, lacked: false, tooMuch: false, use: async () => ({ chunks: { used: CHUNK_CACHE.bytes, limit: CHUNK_CACHE.max }, ...(core && await ngMemory.use()) }), free: () => { memory.lacked = true; freeChunks(false); if (ngMemory) ngMemory.giveBack(); } };
 let ngMemory = null; CHUNK_CACHE.max = room.viewer; CHUNK_CACHE.onshort = () => { memory.short = 1; memory.free(); };
 // A changed URL hash (issue #69): Neuroglancer would restore it at once, unchecked, and a page that opened this one may set it at
 // any time. ng-early.js keeps the change from Neuroglancer (its listener comes first); the hook restores the new state once it is
@@ -261,7 +261,8 @@ if ('serviceWorker' in navigator) {
 }
 const el = (t, css, ...kids) => { const e = document.createElement(t); if (css) e.style.cssText = css; e.append(...kids); return e; };   // kids: nodes or text, never markup
 const viewer = await waitForViewer(window);
-core = createViewerCore(viewer); ngMemory = new ViewerMemory(viewer.chunkQueueManager, room);
+core = createViewerCore(viewer); ngMemory = new ViewerMemory(viewer.chunkQueueManager, room, viewLimits(window));
+setInterval(() => { if (document.visibilityState === 'visible') ngMemory.fit().then(() => { memory.tooMuch = ngMemory.tooMuch; }); }, 1000);   // a view that needs more gets more, up to an end
 // the color around the image, in cross sections and in 3-D: black, unless the view names another (Neuroglancer starts with a gray, exactly 0.5)
 const grounds = [viewer.crossSectionBackgroundColor, viewer.perspectiveViewBackgroundColor];
 for (const g of grounds) { const own = g.defaultValue, now = g.value, plain = [0, 1, 2].every((i) => now[i] === own[i]); g.defaultValue = new Float32Array(3); if (plain) g.reset(); }
