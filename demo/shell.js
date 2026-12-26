@@ -436,22 +436,24 @@ function photoFile(asset) {
   let p = photos.get(asset);
   if (!p) {
     const w = { at: Date.now(), part: 0, stop: new AbortController() }, over = () => { if (photosWait.get(asset) === w) photosWait.delete(asset); };
-    p = dataPanel().then((d) => d.readAsset({ asset, dandiset: '000108', version: 'draft' }, { stop: w.stop.signal, part: (part) => { w.at = Date.now(); w.part = part; } })).then(({ info, file }) => { window.__openImages.set(info.id, { info, files: [file], quick: true }); return info; });   // quick: one only looks at it
-    photosWait.set(asset, w); p.then(over, () => { over(); if (photos.get(asset) === p) photos.delete(asset); });
+    p = dataPanel().then((d) => d.readAsset({ asset, dandiset: '000108', version: 'draft' }, { stop: w.stop.signal, part: (part) => { w.at = Date.now(); w.part = part; } })).then(({ info, file }) => { w.stop.signal.throwIfAborted(); window.__openImages.set(info.id, { info, files: [file], quick: true }); return info; });   // quick: one only looks at it
+    photosWait.set(asset, w); p.then(over, (e) => { over(); if (photos.get(asset) === p && e.name !== 'ReadError') photos.delete(asset); });   // one that can never be shown is not asked for again
   }
   photos.delete(asset); photos.set(asset, p);                                    // the one used last stands last
-  for (const [k, old] of [...photos].slice(0, -PHOTOS)) if (!photosWait.has(k)) { photos.delete(k); old.then(({ id }) => { if (window.__openImages.get(id)?.quick) window.__openImages.delete(id); }); }
+  for (const [k, old] of [...photos].slice(0, -PHOTOS)) if (!photosWait.has(k)) { photos.delete(k); old.then(({ id }) => { if (window.__openImages.get(id)?.quick) window.__openImages.delete(id); }, () => {}); }
   return p;
 }
 const openPhoto = (asset) => photoFile(asset).then((info) => ({ url: hook().volumes.imageUrl(info), size: info.size, rgb: !!info.rgb }));
+/** whether the places of the MRI and the photos hold slabs of this subject */
+const hasPlaces = (c) => c.at.sub === 'MITU01';
 /** asks for the photo that the views of a slab will show, before the many parts of the slab take all connections (#411) */
 function photoAhead(c) {
-  const mode = modeNow(); if (!isSlab(c) || c.at.sub !== 'MITU01' || !viewSet || (mode && !SET_MODES.includes(mode)) || !(viewSet.set === 'mri' && !viewSet.changed || viewSet.views.some((v) => v.show.includes('photo')))) return;
+  const mode = modeNow(); if (!isSlab(c) || !hasPlaces(c) || !viewSet || (mode && !SET_MODES.includes(mode)) || !(viewSet.set === 'mri' && !viewSet.changed || viewSet.views.some((v) => v.show.includes('photo')))) return;
   readPlaces().then(() => { const b = current === c && besideOf(c).list.find((x) => x.asset); if (b && !b.ask) photoFile(b.asset).catch(() => {}); });   // the view says what is wrong with it
 }
 /** the pictures that can stand beside the stains of a slab: { list, has } (has: for the view sets) */
 function besideOf(c) {
-  if (c.at.sub !== 'MITU01') return { list: [], has: {} };
+  if (!hasPlaces(c)) return { list: [], has: {} };
   const at = { sample: c.at.sample, session: c.at.session, stain: c.at.stain, sp: c.sp, off: c.off, corrected: !!c.joins && $('even').checked };   // even illumination puts the strips at their corrected places (docs/models/STRIPS.md)
   const all = {
     mri: placesFailed.mri ? { no: placesFailed.mri } : places && (mriFor(places, at) || { no: 'The place of this slab in the MRI is not known.' }),

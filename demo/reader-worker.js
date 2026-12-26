@@ -537,6 +537,12 @@ function plainJpeg(b) {
   add(b.subarray(i));
   return out.subarray(0, n);
 }
+function givesBack(on) {
+  const color2 = [18, 137, 214, 255];
+  on.fillStyle = `rgb(${color2.slice(0, 3).join()})`;
+  on.fillRect(0, 0, 8, 8);
+  return on.getImageData(0, 0, 8, 8).data.every((v, i) => v === color2[i % 4]);
+}
 async function byBrowser(data, w, h, channels) {
   if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") return null;
   let m = null;
@@ -544,7 +550,7 @@ async function byBrowser(data, w, h, channels) {
     m = await createImageBitmap(new Blob([plainJpeg(data)], { type: "image/jpeg" }), { colorSpaceConversion: "none" });
     const rows = Math.min(h, 256);
     const on = new OffscreenCanvas(w, rows).getContext("2d", { alpha: false, willReadFrequently: true });
-    if (!on || m.width !== w || m.height !== h) return null;
+    if (!on || m.width !== w || m.height !== h || !givesBack(on)) return null;
     const out = new Uint8Array(w * h * channels);
     for (let y = 0; y < h; y += rows) {
       const n = Math.min(rows, h - y);

@@ -675,8 +675,13 @@ var RemoteFile = class {
   }
 };
 async function wholeFile(ref, more = {}) {
-  const f = new RemoteFile(ref, void 0, void 0, void 0, more);
-  return new File([await f.arrayBuffer()], ref.name);
+  const b = await new RemoteFile(ref, void 0, void 0, void 0, more).arrayBuffer();
+  if (more.sha256) {
+    const sum = [...new Uint8Array(await crypto.subtle.digest("SHA-256", b))].map((v) => v.toString(16).padStart(2, "0")).join("");
+    if (sum !== more.sha256) throw new ReadError(`${ref.name} is damaged: it is not the file that the archive lists`);
+  }
+  more.stop?.throwIfAborted();
+  return new File([b], ref.name);
 }
 
 // packages/readers/src/blocks.ts
@@ -930,6 +935,12 @@ function plainJpeg(b) {
   add(b.subarray(i));
   return out.subarray(0, n);
 }
+function givesBack(on) {
+  const color = [18, 137, 214, 255];
+  on.fillStyle = `rgb(${color.slice(0, 3).join()})`;
+  on.fillRect(0, 0, 8, 8);
+  return on.getImageData(0, 0, 8, 8).data.every((v, i) => v === color[i % 4]);
+}
 async function byBrowser(data, w, h2, channels) {
   if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") return null;
   let m = null;
@@ -937,7 +948,7 @@ async function byBrowser(data, w, h2, channels) {
     m = await createImageBitmap(new Blob([plainJpeg(data)], { type: "image/jpeg" }), { colorSpaceConversion: "none" });
     const rows = Math.min(h2, 256);
     const on = new OffscreenCanvas(w, rows).getContext("2d", { alpha: false, willReadFrequently: true });
-    if (!on || m.width !== w || m.height !== h2) return null;
+    if (!on || m.width !== w || m.height !== h2 || !givesBack(on)) return null;
     const out = new Uint8Array(w * h2 * channels);
     for (let y = 0; y < h2; y += rows) {
       const n = Math.min(rows, h2 - y);
@@ -5506,9 +5517,14 @@ function installOpenData(o) {
      * pixels; the page says where it lies. `part` hears how much of it has come (0 to 1).
      */
     async readAsset(a, more2 = {}) {
-      const files = await filesOfSpec({ files: [a] }, (url, _, most) => get(url, more2.stop, most));
+      let sha2562;
+      const files = await filesOfSpec({ files: [a] }, async (url, _, most) => {
+        const d = await get(url, more2.stop, most);
+        sha2562 ??= d?.metadata?.digest?.["dandi:sha2-256"];
+        return d;
+      });
       refuseTooLarge(files);
-      const file = await wholeFile(inputOf(files[0]), more2);
+      const file = await wholeFile(inputOf(files[0]), { ...more2, sha256: sha2562 });
       const im = await reader.open([file], { known: files });
       try {
         return { info: describe(im.info, { voxel: [1, 1, 1] }), file };

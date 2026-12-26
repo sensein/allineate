@@ -183,6 +183,7 @@ describe('PNG and JPEG', () => {
     const { width: w, height: h } = jpegHead(plain, 'x');
     const asked: [string, unknown, number][] = [];
     let size = [w, h];
+    let madeUp = false; // a browser that gives other values than those painted
     vi.stubGlobal('createImageBitmap', async (b: Blob, o: unknown) => {
       asked.push([b.type, o, b.size]);
       return { width: size[0], height: size[1], close: () => {} };
@@ -192,10 +193,18 @@ describe('PNG and JPEG', () => {
       class {
         getContext = () => {
           let from = 0;
-          const getImageData = (_x: number, _y: number, W: number, H: number) => ({
-            data: Uint8ClampedArray.from({ length: 4 * W * H }, (_, i) => (((i >> 2) + from * W) * 4 + (i & 3)) % 251),
-          });
-          return { drawImage: (_: unknown, _x: number, y: number) => void (from = -y), getImageData };
+          let filled: number[] | null = null;
+          const on = {
+            fillStyle: '',
+            fillRect: () => void (filled = [...on.fillStyle.match(/\d+/g)!.map(Number), 255]),
+            drawImage: (_: unknown, _x: number, y: number) => void ([from, filled] = [-y, null]),
+            getImageData: (_x: number, _y: number, W: number, H: number) => ({
+              data: Uint8ClampedArray.from({ length: 4 * W * H }, (_, i) =>
+                madeUp ? (i * 7) % 256 : (filled?.[i % 4] ?? (((i >> 2) + from * W) * 4 + (i & 3)) % 251),
+              ),
+            }),
+          };
+          return on;
         };
       },
     );
@@ -212,6 +221,9 @@ describe('PNG and JPEG', () => {
       expect(asked).toHaveLength(1); // only a picture to look at
       size = [h, w + 1]; // a browser that turned it all the same, or read another image: the page's own decoder
       expect(await values(true)).toEqual(exact);
+      [size, madeUp] = [[w, h], true]; // Firefox with privacy.resistFingerprinting
+      expect(await values(true)).toEqual(exact);
+      madeUp = false;
       vi.stubGlobal('createImageBitmap', () => Promise.reject(new Error('no')));
       expect(await values(true)).toEqual(exact);
       vi.stubGlobal('createImageBitmap', undefined);
@@ -424,6 +436,19 @@ describe('a file of the archive that is read whole', () => {
       expect([f.name, ...new Uint8Array(await f.arrayBuffer())]).toEqual(['x.jpg', 0, 0, 1, 1, 2, 2, 3, 3]);
       expect(come).toEqual([0.25, 0.5, 0.75, 1]);
       expect(asked).toEqual(['bytes=0-7']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it('is refused when it is not the file that the archive lists, or given up at the last moment', async () => {
+    const stop = new AbortController();
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response(Uint8Array.of(97, 98, 99), { status: 206 })));
+    const read = (more: Parameters<typeof wholeFile>[1]) => wholeFile({ name: 'x.jpg', size: 3, url }, more);
+    try {
+      const abc = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+      expect((await read({ sha256: abc })).size).toBe(3);
+      await expect(read({ sha256: abc.replace('b', 'c') })).rejects.toMatchObject({ name: 'ReadError', message: /damaged/ });
+      await expect(read({ stop: stop.signal, part: () => stop.abort() })).rejects.toMatchObject({ name: 'AbortError' });
     } finally {
       vi.unstubAllGlobals();
     }

@@ -1408,9 +1408,14 @@ export function installOpenData(o: OpenDataOptions) {
       a: SpecAsset,
       more: { stop?: AbortSignal; part?: (part: number) => void } = {},
     ): Promise<{ info: VolumeInfo; file: File }> {
-      const files = await filesOfSpec({ files: [a] }, (url, _, most) => get(url, more.stop, most));
+      let sha256: string | undefined;
+      const files = await filesOfSpec({ files: [a] }, async (url, _, most) => {
+        const d = await get(url, more.stop, most);
+        sha256 ??= (d as { metadata?: { digest?: Record<string, string> } } | null)?.metadata?.digest?.['dandi:sha2-256'];
+        return d;
+      });
       refuseTooLarge(files);
-      const file = await wholeFile(inputOf(files[0]!), more);
+      const file = await wholeFile(inputOf(files[0]!), { ...more, sha256 });
       const im = await reader.open([file], { known: files });
       try {
         return { info: describe(im.info, { voxel: [1, 1, 1] }), file };
