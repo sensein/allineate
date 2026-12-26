@@ -24,6 +24,10 @@ the live site of the same deployment has the same files, the preview loads them 
     pr_previews.py comment --manifest FILE --url PAGE_URL
         One comment per pull request, edited in place: the preview's link, "not deployed" when it did not fit the budget,
         and "removed" on pull requests closed in the last two weeks.
+    pr_previews.py deployments --manifest FILE --url PAGE_URL
+        Every preview that is online as a GitHub deployment of its commit (environment "preview"), so that the pull request shows
+        "View deployment", and the others in that environment as inactive (#505). Lists all previews in the run's summary. It asks
+        for no new deployment while the commit stays the same. A call that GitHub refuses is a warning, never a failure.
 
 Every artifact is a zip holding artifact.tar (actions/upload-pages-artifact). Its sizes are checked before anything is
 extracted, and only regular files and directories with relative paths, no "..", are extracted. Inputs from the GitHub API
@@ -55,6 +59,8 @@ WORKFLOW = "ci.yml"  # the CI workflow whose `site` artifact is the site
 ARTIFACT = "site"  # not github-pages: GitHub seems to keep only about 50 artifacts of that name (#377)
 OLD_ARTIFACT = "github-pages"  # its name until December 2026; can go once main and every open pull request have had a CI run since
 DEPLOY_JOB, DEPLOY_STEP = "Deploy to GitHub Pages", "Deploy the github-pages artifact"  # of ci.yml: what puts main's site online
+ENVIRONMENT = "preview"  # one for all pull requests, so that the repository's list of environments stays short
+TASK = "preview:pr-"  # and the number: the `task` of a deployment says whose it is
 MANIFEST = "pr-previews.json"  # kept at the site root: which previews a deployment holds
 MARKER = "<!-- allineate-pr-preview -->"  # the first line of the one comment this script keeps per pull request
 COMMENTER = "github-actions[bot]"
@@ -706,6 +712,108 @@ def cmd_comment(a) -> int:
     return 0
 
 
+# ---- deployments (#505)
+
+DEPLOYMENTS = """query($owner: String!, $name: String!, $environment: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    deployments(environments: [$environment], first: 100, after: $after, orderBy: {field: CREATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes { databaseId task commitOid latestStatus { state environmentUrl } }
+    }
+  }
+}"""
+SKIPPED = {
+    "budget": "not deployed: no space left, the Pages site is limited to 1 GB",
+    REFUSED: "not deployed: its site artifact was refused (see this run's log)",
+    UNFETCHED: "not deployed: its site artifact could not be fetched; the next deployment tries again",
+    MISSING: "not deployed: no successful CI run with a site artifact",
+    NO_SITE: "no preview: changes only texts that are not on the site",
+}
+
+
+def summary(manifest: dict, url: str) -> str:
+    """The list for the run's summary. Only numbers, commit hashes, addresses built here and the reasons above."""
+    repo_url = f"https://github.com/{repo()}"
+    lines = ["### Previews of the pull requests", "", "| Pull request | Preview | Commit |", "| --- | --- | --- |"]
+    rows = {}
+    for e in manifest.get("previews", []):
+        n, sha = int(e["pr"]), str(e.get("sha", ""))
+        rows[n] = f"{url}pr-{n}/ | {f'[{sha[:12]}]({repo_url}/commit/{sha})' if SHA.match(sha) else ''}"
+    for s in manifest.get("skipped", []):
+        rows[int(s["pr"])] = f"{SKIPPED.get(s.get('reason'), 'not deployed')} | "
+    lines += [f"| [#{n}]({repo_url}/pull/{n}) | {rows[n]} |" for n in sorted(rows, reverse=True)]
+    return "\n".join(lines if rows else [lines[0], "", "None: no open pull request has one."]) + "\n"
+
+
+def known_deployments() -> list[dict]:
+    """The deployments of the previews, the newest first, with their latest status (REST would need one more call for each)."""
+    owner, name = repo().split("/")
+    out, after = [], None
+    while True:
+        variables = {"owner": owner, "name": name, "environment": ENVIRONMENT, "after": after}
+        page = gh_json("graphql", method="POST", body={"query": DEPLOYMENTS, "variables": variables})["data"]["repository"]["deployments"]
+        out += [d for d in page["nodes"] if re.fullmatch(re.escape(TASK) + r"\d+", d.get("task") or "")]
+        if not page["pageInfo"]["hasNextPage"]:
+            return out
+        after = page["pageInfo"]["endCursor"]
+
+
+def cmd_deployments(a) -> int:
+    manifest, url = json.loads(Path(a.manifest).read_text()), page_url(a.url)
+    text = summary(manifest, url)
+    print(text)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+            f.write(text)
+    refused = []
+
+    def ask(path: str, body: dict) -> dict | None:
+        try:
+            return gh_json(f"repos/{repo()}/deployments{path}", method="POST", body=body) or {}
+        except PreviewError as e:
+            refused.append(" ".join(str(e).split()))
+            print(refused[-1], file=sys.stderr)
+            return None
+
+    try:
+        known = known_deployments()
+    except (PreviewError, KeyError, TypeError) as e:  # without the list a new one could be the second of the same commit
+        print(f"::warning title=No deployments::GitHub did not list the deployments of the previews: {' '.join(str(e).split())}")
+        return 0
+    status = lambda d: (d.get("latestStatus") or {}).get("state")  # noqa: E731
+    log = {"log_url": f"https://github.com/{repo()}/actions/runs/{int(os.environ['GITHUB_RUN_ID'])}"} if os.environ.get("GITHUB_RUN_ID") else {}
+    online = set()  # the deployments of what is online now
+    for e in manifest.get("previews", []):
+        n, sha, address = int(e["pr"]), str(e.get("sha", "")), f"{url}pr-{int(e['pr'])}/"
+        if not SHA.match(sha):
+            continue
+        same = [d for d in known if d["task"] == f"{TASK}{n}" and d["commitOid"] == sha]
+        there = next((d for d in same if status(d) == "SUCCESS" and d["latestStatus"].get("environmentUrl") == address), None)
+        if there:
+            online.add(there["databaseId"])
+            print(f"pr-{n}: deployment unchanged")
+            continue
+        half = next((d["databaseId"] for d in same if status(d) is None), None)  # made by an earlier run, whose next call was refused
+        # no merge of main into the commit, and no wait for checks: it is online already, and its CI has passed
+        made = {"id": half} if half else ask("", {
+            "ref": sha, "task": f"{TASK}{n}", "environment": ENVIRONMENT, "auto_merge": False, "required_contexts": [],
+            "transient_environment": True, "production_environment": False, "description": f"Preview of pull request {n}"})
+        if not made or "id" not in made:
+            continue
+        online.add(made["id"])
+        # auto_inactive would also end those of the other pull requests, if GitHub ever counted them as not transient
+        said = ask(f"/{int(made['id'])}/statuses", {
+            "state": "success", "environment_url": address, "auto_inactive": False, "description": f"Online, from CI run {int(e['run_id'])}", **log})
+        print(f"pr-{n}: {'new deployment' if said is not None else 'deployment without a status'}")
+    for d in known:  # an older commit, a closed pull request, or a preview that is not online any more
+        if d["databaseId"] not in online and status(d) != "INACTIVE":
+            if ask(f"/{int(d['databaseId'])}/statuses", {"state": "inactive", **log}) is not None:
+                print(f"{d['task'].removeprefix('preview:')}: older deployment is inactive")
+    if refused:
+        print(f"::warning title=Deployments refused::GitHub refused {len(refused)} calls. The previews are online. The first answer: {refused[0]}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -722,9 +830,13 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("comment")
     s.add_argument("--manifest", required=True)
     s.add_argument("--url", required=True)
+    s = sub.add_parser("deployments")
+    s.add_argument("--manifest", required=True)
+    s.add_argument("--url", required=True)
     a = p.parse_args(argv)
     try:
-        return {"production": cmd_production, "previews": cmd_previews, "place": cmd_place, "comment": cmd_comment}[a.cmd](a)
+        commands = {"production": cmd_production, "previews": cmd_previews, "place": cmd_place, "comment": cmd_comment, "deployments": cmd_deployments}
+        return commands[a.cmd](a)
     except PreviewError as e:
         print(f"pr_previews: {e}", file=sys.stderr)
         return 1
