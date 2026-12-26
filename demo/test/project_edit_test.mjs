@@ -296,4 +296,39 @@ const after = await E.page.evaluate(() => window.__shell.hook().trace.unsigned()
 check('E: a loaded shape edited without a name counts as unsigned, and signing names its editor', nmE === 'ok' && before === 1 && after === 0 && !!e1s && e1s.edited_by === 'editor-e',
   `${nmE} | ${before} -> ${after} | ${e1s && e1s.edited_by}`);
 check('E: no page errors', !E.errs.length, E.errs.slice(0, 3).join(' | '));
+await E.ctx.close();
+
+// ---------------------------------------------------------------- F: comments (#462) on loaded shapes stay with them through edits, undo and a delete
+const talked = JSON.parse(saveB.text);
+for (const a of talked.annotations) if (a.id === S1.id || a.id === S3.id) a.properties.records = [{ id: `note_f_${a.id === S1.id ? 1 : 3}`.padEnd(12, '0'), shape: a.id, by: 'Ana', at: '2026-12-25T21:18:13.123Z', kind: 'comment.add', text: 'is this the edge?' }];
+const talkFile = path.join(OUT, 'talked-labels.json'); fs.writeFileSync(talkFile, JSON.stringify(talked));
+const F = await fresh('F', 'editor-f');
+await F.page.setInputFiles('#trace-load', talkFile);
+await until(F.page, () => window.__shell.hook().trace.regions().length === 3, null, 120000);
+const said = async (id) => (((await T(F.page)).shapes.find((s) => s.id === id) || {}).records || []).length;
+st = await T(F.page);
+check('F: loaded shapes with comments come with them, and are as free as those without (nothing fixed or kept)', (await said(S1.id)) === 1 && (await said(S3.id)) === 1
+  && st.regions.length === 3 && st.regions.every((r) => !r.fixed && !r.keeps), JSON.stringify(st.regions.map((r) => [r.id, r.fixed, r.keeps])));
+const talkF = await edit(F.page, S1.id, { op: 'comment', act: { op: 'add', text: 'yes, it is' } }), movedF = await edit(F.page, S1.id, { op: 'translate', d: [0, 5] });
+const afterMove = await said(S1.id);
+await F.page.evaluate(() => window.__shell.hook().trace.undo());
+const f1 = (await T(F.page)).shapes.find((s) => s.id === S1.id);
+check('F: a comment and a move on a loaded shape; undo takes back the move, and both comments stay', talkF === 'ok' && movedF === 'ok' && afterMove === 2 && (await said(S1.id)) === 2
+  && close(f1 && f1.vertices, e1.vertices), `${talkF} | ${movedF} | ${afterMove}`);
+const delF = await edit(F.page, S3.id, { op: 'remove' });
+const outDel = JSON.parse(await F.page.evaluate(() => window.__shell.hook().trace.exportJson()));
+await F.page.evaluate(() => window.__shell.hook().trace.undo());
+check('F: deleted, a shape takes its comments out of the file; undone, it is back with them', delF === 'ok' && !outDel.annotations.some((a) => a.id === S3.id)
+  && !outDel.annotations.some((a) => (a.properties.records || []).some((r) => r.shape === S3.id)) && (await said(S3.id)) === 1, `${delF} | ${outDel.annotations.map((a) => a.id).join()}`);
+const nmF = await edit(F.page, S1.id, { op: 'name', name: 'edge' });
+// a new color of the label of both: the other shape takes it, and nobody edited that one (it keeps its record and has no editor)
+const coF = await edit(F.page, S1.id, { op: 'color', color: '#2a6f3c' });
+const outF = JSON.parse(await F.page.evaluate(() => window.__shell.hook().trace.exportJson())), f1o = outF.annotations.find((a) => a.id === S1.id), f3o = outF.annotations.find((a) => a.id === S3.id);
+check('F: the file has both comments on the renamed shape, with who edited it, and the comment on the other one', nmF === 'ok' && !!f1o && !!f3o
+  && (f1o.properties.records || []).map((r) => r.by).join() === 'Ana,editor-f' && f1o.properties.name === 'edge' && f1o.properties.edited_by === 'editor-f'
+  && (f3o.properties.records || []).length === 1, JSON.stringify(f1o && f1o.properties));
+const t3 = talked.annotations.find((a) => a.id === S3.id);
+check('F: the shape that only took the new color of its label has it, keeps its record and names no editor', coF === 'ok' && !!f3o && f3o.properties.color === '#2a6f3c'
+  && f1o.properties.color === '#2a6f3c' && !('edited_by' in f3o.properties) && !('edited' in f3o.properties) && f3o.prov === t3.prov, JSON.stringify(f3o && { p: f3o.properties, prov: f3o.prov, was: t3.prov }));
+check('F: no page errors', !F.errs.length, F.errs.slice(0, 3).join(' | '));
 await finish();

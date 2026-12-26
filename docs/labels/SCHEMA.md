@@ -189,10 +189,11 @@ nothing), and paints them in the order they were drawn (`created`; shapes withou
 voxels no shape covers. Only when that gives the set back exactly, labels and provenance, are a shape's own voxels known;
 otherwise the set's filled shapes keep their outline, class and voxels (voxels painted over them by another tool, a custom
 fill, another fill than the viewer's, such as the label library's, or shapes that were never painted), and the viewer says
-why. A coverage region that no tool painted is left out of the split and stays as it is. So that a file opens quickly, a
-set with more than 1000 filled shapes, or whose shapes' outlines span more than 16 million voxels or cross more than 2
-million rows, is not split; that is checked from the vertices, before anything is filled. `ng.trace.document` refuses what
-the viewer refuses.
+why. A coverage region that no tool painted is left out of the split and stays as it is. So that a file opens quickly, no
+set is split when the filled shapes of all sets of the file together are more than 1000, have more than 3000 outlines,
+holes and pieces, span more than 16 million voxels (the box around all pieces of a shape, where that is more than the
+boxes of its rings), or cross more than 2 million rows. That is checked from the vertices, before anything is filled, and
+such a file opens with its shapes fixed and the reason. `ng.trace.document` refuses what the viewer refuses.
 
 A polygon with `rings_um` keeps them. An edit that leaves its outline as it was (a new name, color or label) writes its
 geometry back unchanged; the viewer does not change such an outline, and the library refuses an edit that would drop
