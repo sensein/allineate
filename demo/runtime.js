@@ -1352,6 +1352,7 @@ var epOf = (info) => {
     }
   };
 };
+var partialText = (r) => `only part of the view was run: ${r.nUsed} of ${r.nTiles} tiles, from the center out${r.reason ? ` (${r.reason})` : ""}. Zoom in, or move, and run again`;
 function tilesFor(job, prep, center) {
   if (prep.core === null) return [{ index: 0, row: 0, col: 0, core: job.box, read: job.box, priority: 0 }];
   return planTiles(job.box, { core: prep.core, halo: prep.halo, bounds: prep.bounds, align: prep.align, ...center ? { center } : {} });
@@ -3637,6 +3638,7 @@ export {
   outputOf,
   padEdge,
   paddedShape,
+  partialText,
   percentilesSorted,
   pickFile,
   planJob,
