@@ -35,7 +35,7 @@ export interface PanelRegion extends Region {
   unit?: 'mm' | 'px';
 }
 const labelKey = (l: Label): string => key(l as Parameters<typeof key>[0]);
-export type Filter = 'all' | 'here' | 'new';
+export type Filter = 'all' | 'here' | 'new' | 'open';
 
 /**
  * the shapes in the order they were drawn, whatever the order of a file or a link: "Cortex 1" is the same shape before and after a save.
@@ -101,7 +101,7 @@ export function groupShapes(o: GroupInput): Group[] {
   };
   const q = o.query.trim().toLowerCase();
   const hit = (r: PanelRegion) =>
-    (o.filter === 'all' || (o.filter === 'here' ? r.here : !r.saved)) &&
+    (o.filter === 'all' || (o.filter === 'here' ? r.here : o.filter === 'open' ? !!r.open : !r.saved)) &&
     (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ''} ${r.plane}`.toLowerCase().includes(q));
   // one pass over the shapes: a file can have thousands of them, each with a label of its own
   for (const r of o.regions) {
@@ -154,6 +154,10 @@ export function factLines(r: PanelRegion, stain: string): [string, string] {
   ];
 }
 
+/** "3 comments, 1 open" */
+export const talkText = (r: Pick<PanelRegion, 'comments' | 'open'>): string =>
+  `${r.comments} comment${r.comments === 1 ? '' : 's'}, ${r.open ? `${r.open} open` : 'all resolved'}`;
+
 export interface PanelDeps {
   regions(): PanelRegion[] | null;
   current(): Label;
@@ -169,6 +173,8 @@ export interface PanelDeps {
   edit(id: string, op: Record<string, unknown>): Promise<unknown>;
   hide(ids: string[], on: boolean): void;
   showOnly(ids: string[] | null): void;
+  /** the shape whose box is on screen now; null: none */
+  shown?(id: string | null): void;
 }
 export interface AnnotatePanel {
   list: HTMLElement;
@@ -212,6 +218,7 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
     ['all', 'All'],
     ['here', 'This plane'],
     ['new', 'Not saved'],
+    ['open', ''],
   ];
   const buttons = FILTERS.map(([k, text]) =>
     h(
@@ -321,6 +328,16 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       kind,
       h('span', { className: 'region-label' }, name),
     );
+    if (r.comments) {
+      const said = h('span', {
+        className: `region-talk${r.open ? ' open' : ''}`,
+        role: 'img',
+        title: talkText(r),
+        'aria-label': talkText(r),
+      });
+      said.append(icon('bub'), String(r.comments));
+      go.append(said);
+    }
     if (!r.saved) go.append(h('i', { className: 'region-saved', role: 'img', title: 'Not saved yet', 'aria-label': 'Not saved yet' }));
     const at = `${r.axis} ${r.plane}`;
     go.append(h('span', { className: 'region-meta' }, r.filling ? `${at} · filling …` : `${at}${stain ? ` · ${stain}` : ''}`));
@@ -351,7 +368,7 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
     const labels = new Map<string, Label>();
     for (const l of [...groups.map((g) => g.label), ...d.classes(), r.label])
       if (l.source !== 'list' || l.list === r.task) labels.set(labelKey(l), l);
-    const now = JSON.stringify([{ ...r, here: 0, chosen: 0 }, name, stain, others, [...labels.keys()]]);
+    const now = JSON.stringify([{ ...r, here: 0, chosen: 0, comments: 0, open: 0 }, name, stain, others, [...labels.keys()]]);
     if (now === boxSig) return;
     const at = document.activeElement;
     const typing = at instanceof HTMLInputElement && at.id === 'hw-name' && box.contains(at);
@@ -495,9 +512,18 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
             });
       buttons.forEach((b, i) => {
         const [k, text] = FILTERS[i]!;
+        b.setAttribute('aria-pressed', String(filter === k));
+        if (k === 'open') {
+          // only where people talk: it is not there for those who never do
+          const open = all.filter((r) => r.open).length;
+          b.hidden = filter !== k && !all.some((r) => r.comments);
+          b.title = 'Only shapes with open comments';
+          b.setAttribute('aria-label', `With open comments: ${open}`);
+          b.replaceChildren(icon('bub'), String(open));
+          return;
+        }
         const n = k === 'all' ? all.length : k === 'new' ? unsaved : 0;
         b.textContent = n || k === 'all' ? `${text} ${n}` : text;
-        b.setAttribute('aria-pressed', String(filter === k));
       });
       const at = document.activeElement as HTMLElement | null;
       const li = at && ul.contains(at) ? at.closest('li') : null;
@@ -527,6 +553,7 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       }
     }
     renderBox(all, names);
+    d.shown?.(box.hidden ? null : box.dataset.id!);
   }
   const keepSeen = () => ul.querySelector('li[aria-current]')?.scrollIntoView({ block: 'nearest' });
   const resized = new ResizeObserver(keepSeen); // the marked row stays on screen when the list gets lower

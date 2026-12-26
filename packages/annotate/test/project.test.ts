@@ -13,6 +13,7 @@ import {
 } from '@hwseg/core';
 import { describe, expect, it } from 'vitest';
 import {
+  act,
   PROJECT_LIMITS,
   PROJECT_VERSION,
   readAnnotateSettings,
@@ -239,6 +240,24 @@ describe('project file: build', () => {
     expect(off.report.contains.filter((x) => /names typed for 2 shapes/.test(x))).toHaveLength(1);
     expect(JSON.stringify((await readProject(off.bytes)).labels[0]!.doc.annotations)).toContain('Ann Smith did this'); // kept as written
     expect((await writeProject(input())).report.contains.join()).not.toMatch(/typed for/);
+  });
+
+  it('says that comments are in the file; without names their texts stay and their writers go (#462)', async () => {
+    const d = JSON.parse(LABELS_TEXT) as LabelDocJson;
+    for (const a of d.annotations as Record<string, unknown>[]) a.author = 'anonymous';
+    const [first] = (d.annotations as { id: string; properties: Record<string, unknown> }[]).filter(isTracedShape as never);
+    first!.properties.records = act([], first!.id, 'Ana', { op: 'add', text: 'Does it go on?' });
+    const labels = [{ name: 'trace', text: JSON.stringify(d) }];
+    expect(hasNames({ ...d, provenance: [], version: null, history: [] })).toBe(true); // the writer of a comment is a name too
+    const on = await writeProject(input({ labels }));
+    expect(on.report.contains).toContain('1 comment on 1 shape');
+    expect(describeProject(await readProject(on.bytes)).join('\n')).toContain(', 1 comment on 1 shape, level');
+    const off = await writeProject(input({ labels, includeNames: false }));
+    expect(off.report.names).toBe(false);
+    expect(off.report.kept).toContain('"trace": the texts of 1 comment on 1 shape');
+    const text = JSON.stringify((await readProject(off.bytes)).labels[0]!.doc.annotations);
+    expect(text).toContain('Does it go on?');
+    expect(text).not.toContain('Ana');
   });
 
   it('keeps traced vector shapes exactly: kind, plane, vertices, label record, author, time and outline color (#145-#149)', async () => {

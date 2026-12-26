@@ -19,7 +19,7 @@ The format is described in [docs/project/SCHEMA.md](../project/SCHEMA.md). This 
    - **include the code in the Python panel** (off by default). Stores what is in the editor. It is never run on load.
    - **include names** (on by default). Stores the annotator name ("Your name or initials" in the same menu) as the file's author, in the
      label provenance and on each shape as the person who drew it. Turn it off and the file's author, the annotators,
-     who drew each shape, the version authors and the display names a merge recorded are left out (`anonymous`). Free-text notes and version messages, the names typed for single shapes, the pseudonymous author ids of a
+     who drew each shape, the version authors and the display names a merge recorded are left out (`anonymous`). Free-text notes and version messages, the names typed for single shapes, the texts of comments, the pseudonymous author ids of a
      merged document and its signing keys stay as written; the save summary lists them under "kept as written". If the
      labels carry a version (`hwseg.labels.commit`), the file records a new version for the change, so the version
      history still checks out. The full list of fields is in [docs/project/SCHEMA.md](../project/SCHEMA.md), "Names".
