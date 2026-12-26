@@ -196,7 +196,7 @@ export function commentsPanel(d: CommentsDeps, about: HTMLElement): CommentsPane
     const me = d.me();
     const all = inPlace(threadsOf(list));
     const there = new Set(all.flatMap((t) => [t.head.id, ...t.replies.map((c) => c.id)]));
-    const heads = new Set(all.filter((t) => !t.resolved).map((t) => t.head.id));
+    const heads = new Set(all.filter((t) => !t.resolved && standingIn(t).length).map((t) => t.head.id));
     if (s.reply && !heads.has(s.reply)) s.reply = null;
     if (s.edit && !there.has(s.edit)) s.edit = null;
     if (s.menu && !there.has(s.menu)) s.menu = null;
@@ -227,6 +227,13 @@ export function commentsPanel(d: CommentsDeps, about: HTMLElement): CommentsPane
     const mine = (c: Comment) => d.wrote(c.id) || (me !== NO_NAME && c.by === me);
     const nameOf = (x: { by: string }, own = false) => writerText(x.by, own);
 
+    /** Comment deleted by Ana, Dec 24, 09:12 */
+    const goneText = (c: Comment) => {
+      if (!c.gone) return 'Comment deleted';
+      const you = c.gone.by === me && (me !== NO_NAME || d.wrote(c.gone.id));
+      const who = you ? ' by you' : c.gone.by === NO_NAME ? '' : ` by ${nameOf(c.gone)}`;
+      return `Comment deleted${who}, ${timeText(c.gone.at)}`;
+    };
     const editing = (c: Comment) => {
       const f = field(`${id} edit ${c.id}`, {
         hint: 'Edit the comment',
@@ -253,7 +260,8 @@ export function commentsPanel(d: CommentsDeps, about: HTMLElement): CommentsPane
           }),
           button('Remove', 'forget', run({ op: 'forget', of: c.id }, t.head.id)),
         );
-      if (c.text === null) return h('div', { className: `hw-said gone${re ? ' re' : ''}` }, 'Comment deleted', before);
+      if (c.text === null)
+        return h('div', { className: `hw-said gone${re ? ' re' : ''}`, dataset: { comment: c.id } }, goneText(c), before);
       const own = mine(c);
       const time = h('time', { dateTime: c.at, title: new Date(c.at).toLocaleString('en-US') }, timeText(c.at));
       const edited =
@@ -309,6 +317,9 @@ export function commentsPanel(d: CommentsDeps, about: HTMLElement): CommentsPane
             ),
             button('Delete', 'delete', run({ op: 'delete', of: c.id }, t.head.id)),
           ),
+        s.menu === c.id &&
+          s.edit !== c.id &&
+          h('p', { className: 'hw-copies' }, 'Copies that others have show the text until they take in your update.'),
       );
     };
     const thread = (t: Thread) => {
@@ -317,7 +328,7 @@ export function commentsPanel(d: CommentsDeps, about: HTMLElement): CommentsPane
       const line = t.resolved
         ? open
           ? `Resolved by ${t.resolved.by === me && me !== NO_NAME ? 'you' : nameOf(t.resolved)}`
-          : `Resolved: ${oneLine(standingIn(t)[0]?.text ?? 'Comment deleted')}`
+          : `Resolved: ${oneLine(standingIn(t)[0]?.text ?? goneText(t.head))}`
         : '';
       const fold =
         t.resolved &&
@@ -351,7 +362,7 @@ export function commentsPanel(d: CommentsDeps, about: HTMLElement): CommentsPane
             ),
           }).el,
         );
-      else
+      else if (standingIn(t).length)
         el.append(
           h(
             'div',

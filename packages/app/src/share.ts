@@ -149,7 +149,8 @@ export function newsLines(news: News): string[] {
   return [
     ...line('New', news.added),
     ...line('Changed', news.changed, '. The text that is here now stays under it as "Earlier text"'),
-    ...line('Deleted', news.deleted, '. The text that is here now stays there as "Earlier text"'),
+    ...line('Deleted by the writer', news.deleted, '. The text goes here, too'),
+    ...line('Deleted by another person', news.deletedByOther, '. The text that is here now stays there as "Earlier text"'),
     ...(news.threads ? [`Resolved or opened again: ${plural(news.threads, 'thread')}`] : []),
   ];
 }

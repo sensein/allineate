@@ -421,8 +421,9 @@ can edit or delete your own comments. Undo takes back each step. Shapes loaded f
 - Comments are saved in project files and label files, **not in links**. The page says so before the first file. Without names, the texts stay as written.
 - To get the comments of a colleague onto your own shapes, use **Add only the comments of a file** under ▾ beside **Save**. Nothing else of
   the file comes in, and a comment that you already have is not added twice. The page first says how many comments
-  are new, changed or deleted, and who wrote them. A text that the file changes or deletes stays under the comment as **Earlier text**, until you
-  **Remove** it. If a shape would get more than 200 comments, nothing is added. It works for shapes that came from the same file.
+  are new, changed or deleted, and who wrote them. A text that the file changes stays under the comment as **Earlier text**, until you
+  **Remove** it. When you delete your own comment, its texts are gone for good, also from the copy of a colleague as soon as they take in your
+  update. **Comment deleted**, with your name and the time, stays. If a shape would get more than 200 comments, nothing is added. It works for shapes that came from the same file.
 
 The plane numbers in the list, in the messages and under the image are the same: planes of the image. Outlines have the color of
 their class until you give the label another one.

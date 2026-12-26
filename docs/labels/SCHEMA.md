@@ -192,17 +192,21 @@ draft of a shape is described by its own `author`, `created` and `prov`, which n
 |---|---|---|
 | `comment.add` | `text`, and `to` (the comment that it answers) | its `id` is the id of the comment |
 | `comment.edit` | `of` (a comment), `text` | the last one |
-| `comment.delete` | `of` | always wins; it holds no name |
+| `comment.delete` | `of`, and `own` (`true`: by the writer of the comment) | always wins; the writer's goes before that of somebody else, then the earlier one |
 | `thread.resolve`, `thread.open` | `of` (the first comment of a thread) | the last one |
 | `comment.was` | `of` (a comment), `text` | each: a text that the comment had, with the `id`, `by` and `at` of the record that held it |
 
 A record is never changed, and "last" is by `at`, then `id`. Two copies of a shape are joined by taking the records of both, each once (by
 `kind` and `id`), so the order of joining does not matter, and joining twice changes nothing. When one copy was saved without names, the
-names of the other one stay. A list keeps only what still stands: the text of a comment that was edited or deleted goes, a deleted
-comment loses its name, and of several edits only the last one stays.
+names of the other one stay. A list keeps only what still stands: the text of a comment that was edited or deleted goes,
+and of several edits only the last one stays. Of a deleted comment the page shows who deleted it, and when.
+
+**When the writer deletes a comment, none of its texts stay**, also no `comment.was`: not in this copy, and not in any other that takes the deletion
+in. No file can bring one back. A deletion counts as the writer's when it says `own` and its name is the one on the comment, or one of the two is
+`anonymous`. Names are not checked. After a deletion by somebody else, the text that a copy has stays there as `comment.was`.
 
 "Add only the comments" is a join that nobody watches, so it drops nothing without a word. The page first says how many comments are new, changed and
-deleted, and whose. A text that was here and that the file replaces or deletes stays as `comment.was`. When a person edits a comment in the page,
+deleted, and whose. A text that was here and that the file replaces, or that somebody other than its writer deleted, stays as `comment.was`. When a person edits a comment in the page,
 nothing is kept; when a person deletes one, its earlier texts go, too. If a shape or the file would then be over the limit, nothing is added.
 
 Every reader leaves out the same records, from one file alone and before it joins anything: a record that breaks a rule (whole, it is never
