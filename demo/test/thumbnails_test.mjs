@@ -31,7 +31,7 @@ async function open(query, worker = '') {
     const u = new URL(r.request().url()), m = /^\/zarr\/([0-9a-f-]{36})\/(.*)$/.exec(u.pathname), a = m && strip.get(m[1]), json = (o) => r.fulfill({ json: o, headers: CORS });
     if (u.pathname === '/') { const p = u.searchParams.get('prefix'), keys = [0, 1, 2].flatMap((l) => (l === TOP ? ['0/0', '0/1', '1/0', '1/1'] : ['0/0']).map((c) => `${p}${l}/0/0/0/${c}`)); return r.fulfill({ contentType: 'application/xml', headers: CORS, body: `<ListBucketResult><KeyCount>${keys.length}</KeyCount><IsTruncated>false</IsTruncated>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('')}</ListBucketResult>` }); }
     if (!a) return r.fulfill({ status: 404, headers: CORS, body: '' });
-    seen.push({ t: Date.now(), slab: `${a.sub}/${a.sample}`, stain: a.stain, file: m[2] });
+    seen.push({ t: Date.now(), slab: `${a.sub}/${a.sample}`, stain: a.stain, zarr: m[1], file: m[2] });
     if (m[2] === '.zattrs') return json({ multiscales: [{ version: '0.4', axes: [{ name: 't', type: 'time', unit: 'second' }, { name: 'c', type: 'channel' }, ...['z', 'y', 'x'].map((n) => ({ name: n, type: 'space', unit: 'micrometer' }))],
       datasets: [0, 1, 2].map((l) => ({ path: String(l), coordinateTransformations: [{ type: 'scale', scale: [1, 1, ...SP.map((v) => v * 2 ** l)] }, { type: 'translation', translation: [0, 0, 0, (a.chunk - 1) * 0.9 * L0[1] * SP[1], 0] }] })) }] });
     if (m[2] === '.zgroup') return json({ zarr_format: 2 });
@@ -63,7 +63,8 @@ const before = await held(A.p), from = A.seen.length; await A.p.evaluate(() => {
 await scrollTo(A.p, N); const made = await until(A.p, ([s, n]) => [...document.querySelectorAll(s)].slice(0, n).every((l) => l.dataset.thumb === 'yes'), [card, N], 120000);
 const others = A.seen.slice(from).filter((q) => q.slab !== 'MITU01/90'), kinds = [...new Set(others.map((q) => q.file.replace(/^(\d)\/0\/.*/, 'chunks of level $1')))].sort();
 check(`a list of ${N} thumbnails asks for no chunk and no metadata of a finer level`, made && kinds.join() === '.zattrs,2/.zarray,chunks of level 2', `${others.length} requests: ${kinds}`);
-check('... for each file once', new Set(others.map((q) => `${q.slab} ${q.stain}`)).size >= N && others.length % 6 === 0, `${others.length} for ${new Set(others.map((q) => q.slab)).size} slabs`);
+// by name: other pictures are still being made, and have not asked for all their files yet
+check('... for each file once', new Set(others.map((q) => `${q.slab} ${q.stain}`)).size >= N && new Set(others.map((q) => `${q.zarr}/${q.file}`)).size === others.length, `${others.length} for ${new Set(others.map((q) => q.slab)).size} slabs`);
 check('... and leaves the caches of the page and of the viewer as they were', before.length > 10 && (await held(A.p)) === before, `${before.length} characters`);
 const a = await pictures(A.p), long = await A.p.evaluate(() => window.__long); check('the pictures are JPEGs in the page', Object.values(a).filter((s) => s.startsWith('data:image/jpeg;base64,')).length >= N); console.log(`     longest pause of the page: ${Math.max(0, ...long)} ms`);
 await A.p.screenshot({ path: path.join(OUT, 'thumbnails.png') });
