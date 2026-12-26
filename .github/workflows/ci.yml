@@ -508,6 +508,10 @@ jobs:
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/align_points_test.mjs
+      - name: Requests that Neuroglancer drops (the archive held up while the view moves twelve times; their places in the service worker come back; issue #279; about a minute)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/dropped_test.mjs
       - name: A model run that covers only a part of the view says so (made-up strip and a tiny network, nothing from other sites; in Annotate, in a project file; #421; under a minute)
         if: matrix.shard == 6
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
