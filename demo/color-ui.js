@@ -16,7 +16,7 @@ body.hw-image #chanpanel .ch-slab { display:none; }
 #chanpanel #ci [hidden], #chanpanel [hidden]:is(#ci, #ci-other, #ci-of) { display:none; }
 #darknote { position:absolute; left:50%; transform:translateX(-50%); top:34px; width:max-content; max-width:calc(100% - 40px); box-sizing:border-box; margin:0; padding:5px 10px;
   border:1px solid #777; border-radius:8px; background:rgba(20,21,26,.95); color:#eee; font-size:13px; z-index:5; }
-#darknote[hidden], #imagenote:not([hidden]) ~ #darknote { display:none; }
+#darknote[hidden], #notes:has(> p:not([hidden])) ~ #darknote { display:none; }
 #darknote button { width:auto; margin:0 0 0 8px; padding:1px 8px; }
 `;
 const percent = (v) => `${+(v * 100).toFixed(1)}%`, plain = (v) => v.toFixed(2);

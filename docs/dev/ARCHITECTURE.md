@@ -448,6 +448,13 @@ read is tried again. The page says it once. A view that needs more than Neurogla
 of it stay blurred or empty, and the page says so once. `window.__hwNg.memory.use()` tells what the viewer's stores hold and may hold.
 Images opened from files (`READ_LIMITS`) and results of models (`packages/runtime`) have limits of their own.
 
+**Parts that never come** (issue #445). Neuroglancer asks a few times for a part that a server answers with an error (32 times
+after 429, 503 and 504, 5 times after 500 and 502, `server-error-retry.patch`), and then never again. `MissingParts`
+(`packages/core/src/parts.ts`) counts them each second from Neuroglancer's own statistics: parts of images that failed and are in
+view. Results of model runs are left out, since a run can wait for a yes. While there are some, `#partsnote` says so and offers
+**Try again**. `again()` empties the source with the missing part, because Neuroglancer cannot ask for one part alone, so the good
+parts of the same level are read again too. When no part of an opened image can be read, `#openfail` says it instead.
+
 **Which chunk of a slab is read first.** The archive answers over HTTP/1.1, so a browser has six connections to it. All strips
 wait in one line (`LINE` in `demo/zarr.js`): the coarsest level first, then who came first. The first chunk of a slab at a depth
 also brings the whole slab at its coarsest level (about 0.5 MB), so that zooming out has a picture at once. Neuroglancer keeps

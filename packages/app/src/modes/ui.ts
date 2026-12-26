@@ -1031,7 +1031,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const coarseBox = h('div', { id: 'hw-coarse', role: 'status', hidden: true });
   // a model result that covers only part of its view: said here, because the messages of a run are in the menu in Annotate (#421)
   const partBox = h('div', { id: 'hw-part', role: 'status', hidden: true });
-  document.querySelector('main')?.append(h('div', { id: 'hw-notes' }, partBox, coarseBox));
+  byId('notes')?.append(partBox, coarseBox);
   function sayPart() {
     const run = session.mode === 'annotate' ? shell.hook()?.partial?.() : null;
     partBox.hidden = !run;
