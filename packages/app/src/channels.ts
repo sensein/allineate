@@ -16,6 +16,8 @@ import {
   volumeIdOf,
 } from '@hwseg/core';
 
+export { STAIN_NOTES } from './stains.js';
+
 /** First line of the channel shader: marks an image layer as a channel the channel manager may edit. */
 export const CHANNEL_TAG = '// hwseg channel v1';
 /**
@@ -429,11 +431,28 @@ export function resetChannel(s: ChannelState, start: ChannelState, layer: string
   if (!sameColors({ ...out, blend }, start)) return out;
   return withChannels({ ...out, blend }, (c) => ({ ...c, kind: c.kind === 'custom' ? c.kind : (entry(start, c.layer)?.kind ?? c.kind) }));
 }
+/** White is for a stain alone: of several, each one without a color of its own gets one of the palette, and they add up. */
+function colored(s: ChannelState): ChannelState {
+  const bare = (c: Channel) => c.kind !== 'custom' && c.color === '#ffffff' && c.lut === 'color';
+  if (s.channels.filter((c) => c.visible).length < 2 || !s.channels.some((c) => c.visible && bare(c))) return s;
+  return s.channels.reduce(
+    (t, c, i) => (c.visible && bare(c) ? setDisplay(t, c.layer, { color: paletteColor(i) }) : t),
+    setBlend(s, 'additive'),
+  );
+}
 /** Shows these channels, in their order, and no others; solo ends. */
-export const setShown = (s: ChannelState, shown: readonly boolean[]): ChannelState => ({
-  ...withChannels(s, (c, i) => ({ ...c, visible: !!shown[i] })),
-  solo: null,
-});
+export const setShown = (s: ChannelState, shown: readonly boolean[]): ChannelState =>
+  colored({ ...withChannels(s, (c, i) => ({ ...c, visible: !!shown[i] })), solo: null });
+/** "Only": this channel alone. Again: what was shown before, or all of them when this one was alone already. */
+export function showOnly(s: ChannelState, layer: string): ChannelState {
+  const alone = !s.solo && s.channels.every((c) => c.visible === (c.layer === layer));
+  return alone
+    ? setShown(
+        s,
+        s.channels.map(() => true),
+      )
+    : setSolo(s, layer);
+}
 /**
  * `start` after a stain was added to a view with changed colors: as if it had been added before the change. The page gives a first stain
  * that was alone a color of its own then, and a new layer name.

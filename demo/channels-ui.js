@@ -5,8 +5,8 @@
 // (state, presets, shader, link form) is demo/channels.js, built from packages/app/src/channels.ts. Docs: docs/user/CHANNELS.md.
 import {
   CHANNEL_SHADER, acquisitionStains, applyPreset, asChannelLayer, autoWindow, backTo, channelControls, channelKind, channelState, channelVolume,
-  isOriginal, isReset, isShown, keepColors, rangesKept, resetChannel, startWith, withNumbers, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState, SP_TOL,
-  presetOf, setBlend, setDisplay, setOverlay, setShown, setSolo, tissueWindow, zarrIdsOf,
+  isOriginal, isReset, isShown, sameColors, showOnly, keepColors, rangesKept, resetChannel, startWith, withNumbers, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState, SP_TOL, STAIN_NOTES,
+  presetOf, setBlend, setDisplay, setOverlay, setShown, tissueWindow, zarrIdsOf,
 } from './channels.js';
 import { Slab, Zarr } from './zarr.js';
 import { ZARR_URL, virtualUrl } from './ng-state.js';
@@ -31,7 +31,7 @@ function el(tag, attrs = {}, ...kids) {
 /**
  * o.root: the <details id="chanpanel"> element; o.assets: demo/assets.json rows; o.hook(): the Neuroglancer page's window.__hwNg
  * (null while it starts); o.at(): the sidebar choice { sub, sample, session, stain, mode, swOk, values }; o.geometry(): level-0 grid
- * of the open view { sp, origin, ids } (null before the first open); o.order: stain order; o.log(msg, kind); o.setPrimary(stain).
+ * of the open view { sp, origin, ids } (null before the first open); o.order: stain order; o.log(msg, kind).
  */
 export function installChannels(o) {
   const style = document.createElement('style'); style.textContent = CSS; document.head.append(style);
@@ -43,8 +43,8 @@ export function installChannels(o) {
   let state = null;         // the channel state on screen
   let start = null;         // what was on screen before the person changed colors (#482)
   let changed = false;      // they did: `start` stays as it is
+  let alone = null;         // one stain as it was, when the page gave it a color because another one was shown beside it
   let linked = null;        // `start` of the link that is being opened
-  let given = '';            // the first stain's layer, when the page gave it a color because another stain was added
   let sig = '';             // the layer list `state` was read from
   let rowsKey = '';         // model results the rows were built for
   const added = new Set();  // layers of stains that the person added to this view
@@ -155,7 +155,7 @@ export function installChannels(o) {
       if (core() !== c) return;                                                // another slab was opened meanwhile
       c.setLayers((cur) => {
         const i = cur.findIndex((l) => l.type === 'image');
-        if (i >= 0 && channelKind(cur[i]) === 'plain') { cur[i] = asChannelLayer(cur[i], o.at().stain, paletteColor(0)); given = cur[i].name; }
+        if (i >= 0 && channelKind(cur[i]) === 'plain') cur[i] = asChannelLayer(cur[i], o.at().stain, paletteColor(0));
         let last = -1; cur.forEach((l, k) => { if (l.type === 'image') last = k; });
         cur.splice(last + 1, 0, layer); return cur;                            // after the channels, below the model results
       });
@@ -169,8 +169,8 @@ export function installChannels(o) {
     const names = state.channels.slice(1).filter((ch) => ch.stain === stain).map((ch) => ch.layer);
     c.removeLayer((l) => names.includes(l.name)); status(`${stain} removed`); read(true);
     if (state && state.channels.length === 1 && state.channels[0].kind === 'channel') {   // one channel left: white again
-      const c0 = state.channels[0], own = c0.layer === given && !changed;                    // its color was the page's: that is the start again
-      edit((s) => applyPreset(s, 'gray')); if (own) { start = null; changed = false; follow(); }
+      const first = start.channels.find((q) => q.layer === state.channels[0].layer), own = !!first && first.color === paletteColor(0) && first.lut === 'color';   // its color at the start was the page's, for a stain among others: alone it starts gray
+      edit((s) => { const g = applyPreset(s, 'gray'); return own ? { ...g, channels: g.channels.map((ch) => ({ ...ch, kind: 'plain' })) } : g; }); if (own) { start = null; changed = false; read(true); }
     }
     render();
   }
@@ -265,19 +265,23 @@ export function installChannels(o) {
     onChange(f) { changedView = f; },
     get state() { return state; },
     get key() { return `slab ${round}`; },
-    meaning: (stain) => (o.meaning && o.meaning(stain)) || '',
+    meaning: (stain) => STAIN_NOTES[stain] || '',
+    /** the stains of the acquisition, the main one first */
+    stains: () => available().map((x) => x.stain),
     /** the other stains of the acquisition that are not in the view: showing one adds it */
     offers() { const inView = new Set(state ? state.channels.map((c) => c.stain) : []), a = o.at(); return state ? available().filter((x) => x.stain !== a.stain && !inView.has(x.stain)).map((x) => x.stain) : []; },
-    canLead: (ch) => !!state && state.channels.indexOf(ch) > 0 && !!ch.stain && ch.stain !== o.at().stain,
-    lead: (stain) => o.setPrimary(stain),
     set: (layer, change) => edit((s) => setDisplay(s, layer, change)),
-    /** shows these channels and no others. One that is switched off comes back with "Original", as a color does */
+    /** shows these channels and no others. A stain that was added comes out again; any other one that is switched off comes back with "Original" */
     show(all) {
-      const off = state && state.channels.filter((c, i) => isShown(state, c) && !all[i]);
-      if (off && off.length === 1 && added.has(off[0].layer) && !changed) { extras = extras.filter((s) => s !== off[0].stain); return removeStain(off[0].stain); }   // it was added, and nothing else was done: the view is as before
-      (off && off.length ? recolor : edit)((s) => setShown(s, all));
+      read(); if (!state) return; const off = state.channels.filter((c, i) => isShown(state, c) && !all[i]), was = changed ? null : { state, start };
+      if (off.length === 1 && added.has(off[0].layer)) { extras = extras.filter((s) => s !== off[0].stain); return removeStain(off[0].stain); }
+      if (was && alone && alone.channels.length === all.length && alone.channels.every((c, i) => isShown(alone, c) === !!all[i])) {   // nothing else was done: as before
+        const back = backTo(state, alone); alone = null; commit(back); start = withNumbers(state, was.start); changed = false; return render();
+      }
+      (off.length ? recolor : edit)((s) => setShown(s, all));
+      if (was && !off.length && !sameColors(state, was.state)) { alone = was.state; start = withNumbers(state, was.start); changed = false; render(); }   // the colors that come with it are the page's
     },
-    only: (layer) => recolor((s) => setSolo(s, layer)),
+    only: (layer) => recolor((s) => showOnly(s, layer)),
     async add(stain) { extras = [...new Set([...extras, stain])]; adding = true; changedView(); try { await addStain(stain); } finally { adding = false; changedView(); } },
     get adding() { return adding; },
     auto: autoChannel, original,
@@ -295,7 +299,7 @@ export function installChannels(o) {
     rangeOf: async (layer, here = false) => tissueWindow(await samplePlane(layer, !here)),
     /** a new Neuroglancer frame (open()): forget the previous view's layers, and drop their rows (until the new view is read,
      * their controls would act on layers that are gone: "auto" failed with "not a DANDI image") */
-    reset() { state = start = null; changed = false; given = ''; sig = ''; rowsKey = ''; round++; added.clear(); results.replaceChildren(nothing); status(''); changedView(); },
+    reset() { state = start = null; changed = false; alone = null; sig = ''; rowsKey = ''; round++; added.clear(); results.replaceChildren(nothing); status(''); changedView(); },
     /** channel state for a link (`ui.ch`), or null for a plain single-stain view */
     linkState() {
       read();

@@ -185,6 +185,9 @@ var VIEW_LIMITS = {
 var LEAST = 200 * MB;
 var STEP = 50 * MB;
 
+// packages/app/src/stains.ts
+var STAIN_NOTES = { YO: "nuclei", NN: "neurons", LEC: "vessels" };
+
 // packages/app/src/channels.ts
 var CHANNEL_TAG = "// hwseg channel v1";
 var CHANNEL_SHADER = `${CHANNEL_TAG}: one stain of a multi-channel view (color or fire LUT, log window, gamma)
@@ -420,10 +423,22 @@ function resetChannel(s, start, layer) {
   if (!sameColors({ ...out, blend }, start)) return out;
   return withChannels({ ...out, blend }, (c) => ({ ...c, kind: c.kind === "custom" ? c.kind : entry(start, c.layer)?.kind ?? c.kind }));
 }
-var setShown = (s, shown) => ({
-  ...withChannels(s, (c, i) => ({ ...c, visible: !!shown[i] })),
-  solo: null
-});
+function colored(s) {
+  const bare = (c) => c.kind !== "custom" && c.color === "#ffffff" && c.lut === "color";
+  if (s.channels.filter((c) => c.visible).length < 2 || !s.channels.some((c) => c.visible && bare(c))) return s;
+  return s.channels.reduce(
+    (t, c, i) => c.visible && bare(c) ? setDisplay(t, c.layer, { color: paletteColor(i) }) : t,
+    setBlend(s, "additive")
+  );
+}
+var setShown = (s, shown) => colored({ ...withChannels(s, (c, i) => ({ ...c, visible: !!shown[i] })), solo: null });
+function showOnly(s, layer) {
+  const alone = !s.solo && s.channels.every((c) => c.visible === (c.layer === layer));
+  return alone ? setShown(
+    s,
+    s.channels.map(() => true)
+  ) : setSolo(s, layer);
+}
 function startWith(start, now) {
   const channels = now.channels.map((c, i) => {
     const o = entry(start, c.layer) ?? start.channels.find((q) => q.stain && q.stain === c.stain && !entry(now, q.layer));
@@ -706,6 +721,7 @@ export {
   MOST_LOG,
   PRESETS,
   SP_TOL,
+  STAIN_NOTES,
   acquisitionStains,
   activeChannel,
   applyChannelState,
@@ -748,6 +764,7 @@ export {
   setOverlay,
   setShown,
   setSolo,
+  showOnly,
   stainFromName,
   startWith,
   statedGap,

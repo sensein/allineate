@@ -15,6 +15,7 @@ import {
   presetOf,
   resetChannel,
   setShown,
+  showOnly,
   startWith,
   PRESETS,
   asChannelLayer,
@@ -355,6 +356,26 @@ describe('the way back to what was on screen (issue #482)', () => {
     const dark = setDisplay(plain, plain.channels[0]!.layer, { lo: 6 });
     expect(dark.channels[0]!.kind).toBe('channel');
     expect(keepColors(dark, keepColors(plain, null))).toEqual({ start: plain, changed: false });
+  });
+  it('a second stain gives both a color, and they add up; one of its own stays', () => {
+    const plain = channelState([single(), { ...single(), name: 'NN slab', visible: false }], { stainOf });
+    const two = setShown(plain, [true, true]);
+    expect(two.channels.map((c) => [c.color, c.kind, c.visible])).toEqual([
+      [paletteColor(0), 'channel', true],
+      [paletteColor(1), 'channel', true],
+    ]);
+    expect(two.blend).toBe('additive');
+    expect(setShown(plain, [false, true]).channels.map((c) => c.kind)).toEqual(['plain', 'plain']);
+    const own = setDisplay(plain, 'NN slab', { color: '#ff8000' });
+    expect(setShown(own, [true, true]).channels[1]!.color).toBe('#ff8000');
+  });
+  it('Only: one alone, what was shown before when pressed again, and all when it was alone already', () => {
+    const open = scene();
+    const shown = (s: ChannelState) => s.channels.map((c) => isShown(s, c));
+    const one = showOnly(open, NN);
+    expect(shown(one)).toEqual([false, true]);
+    expect(shown(showOnly(one, NN))).toEqual(shown(open));
+    expect(shown(showOnly(setShown(open, [true, false]), YO))).toEqual([true, true]);
   });
   it('a preset acts on the channel that is chosen, and is known again', () => {
     const open = scene();
