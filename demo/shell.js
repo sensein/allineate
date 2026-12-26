@@ -20,7 +20,7 @@ import { readAnnotateSettings } from './project.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
 import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames } from './share.js';
 import { createStateGuard } from './state-guard.js';
-import { fitTo, installSetBar, mriFor, photoFor, readViewSet, slabBeside, isNear, isResultLayer, resultsAgain } from './view-sets.js';
+import { fitTo, installSetBar, mriFor, photoFor, readViewSet, slabBeside, isNear, isResultLayer, resultOver, resultsAgain } from './view-sets.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -152,7 +152,7 @@ function unsavedCount() {
 }
 let answer = () => {};                                                          // settles the question that is open
 $('leave-stay').onclick = () => $('leave').close('stay'); $('leave-go').onclick = () => $('leave').close('go');
-$('leave').onclose = () => answer($('leave').returnValue === 'go');              // Escape: stay
+$('leave').onclose = () => { if (!$('leave').open) answer($('leave').returnValue === 'go'); };   // Escape: stay. Still open: a late event of the question before (#414)
 /** Put the question: what is lost, and why. True: go on; false: stay; null: another question replaced this one. */
 function ask(why, what) {
   answer(null);                                                                  // not possible by hand: the question covers the page
@@ -405,7 +405,7 @@ function startAgain(h) { const c = current; if (c && c.setting) c.anew = true; e
 const SET_MODES = ['explore', 'annotate'], modeNow = () => window.__modes && window.__modes.mode, setsOn = () => { const h = hook(); return !!(h && h.ready && h.sets && h.sets.on); };
 const isSlab = (c) => !!c && !c.image && c.at.mode === 'slab', hasSets = (c) => isSlab(c) || !!c && (c.image ? !isStack(c.image) && !c.image.beside : c.at.mode === 'strip'), IMAGE = 'Image';   // one image or one strip alone: its results and labels side by side. Not a stack: nothing makes results for one yet
 /** what was drawn and what models found on the image on screen */
-function foundOn(h) { const l = h && h.ready ? h.core.layers() : []; return { labels: l.some((q) => q.name.startsWith('trace: ')), results: l.filter(isResultLayer).map((q) => q.name) }; }
+function foundOn(h) { const l = h && h.ready ? h.core.layers() : []; return { labels: l.some((q) => q.name.startsWith('trace: ')), results: l.filter(isResultLayer).map((q) => resultOver(q.name).slice(7)) }; }
 const has_ = (c) => (isSlab(c) ? { stains: stainsOf(c), first: c.at.stain, ...besideOf(c).has, near: ['next', 'before'], ...foundOn(hook()) } : hasSets(c) ? { stains: [IMAGE], first: IMAGE, ...foundOn(hook()) } : null);
 /** Results is on, and a result or the first label came or went: its views are made again, once nobody draws. Views that the person changed stay. What came and stands in no view is named, and so are labels that Explore does not show. */
 let foundThen = null;
@@ -996,7 +996,7 @@ let nameAsked = false;
 async function askName(t) {
   if (nameAsked || traceOpts().annotator !== 'anonymous' || !t || !t.unsigned || !t.unsigned()) return true;
   const d = $('who'); if (d.open) return false; d.returnValue = ''; $('who-name').value = ''; d.showModal(); $('who-name').focus();
-  await new Promise((r) => { d.onclose = r; }); if (d.returnValue !== 'save') return false;
+  await new Promise((r) => { d.onclose = () => { if (!d.open) r(); }; }); if (d.returnValue !== 'save') return false;
   nameAsked = true; const name = $('who-name').value.trim();
   if (name) { $('trace-annotator').value = name; $('trace-annotator').onchange(); t.sign(name); }
   return true;

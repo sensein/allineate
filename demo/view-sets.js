@@ -109,6 +109,23 @@ function openMenu(at, title, rows, foot = "") {
   pop.querySelector("button, input")?.focus();
 }
 
+// packages/core/src/source.ts
+var SIZE = "(p|\\d{1,7}(?:\\.\\d{1,9})?)";
+var ADDRESS = new RegExp(`^(f[0-9a-f]{64})\\.${SIZE}_${SIZE}_${SIZE}$`);
+var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
+
+// packages/core/src/volumes.ts
+var VOLUME_KINDS = ["slab", "seg", "vol"];
+var KINDS = VOLUME_KINDS.join("|");
+var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
+var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
+var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
+
+// packages/core/src/layers.ts
+var PART_OF_VIEW = " (part of the view)";
+
 // packages/app/src/compare/view-set.ts
 var SET_NAMES = { flip: "Flip", stains: "Stains", mri: "MRI", samples: "Samples", results: "Results" };
 function setName(id, has) {
@@ -116,7 +133,7 @@ function setName(id, has) {
   return id === "mri" && photo ? has.others.includes("mri") ? "MRI and photo" : "Photo" : SET_NAMES[id];
 }
 var LABELS = "labels";
-var resultOver = (layer) => `result:${layer}`;
+var resultOver = (layer) => `result:${layer.endsWith(PART_OF_VIEW) ? layer.slice(0, -PART_OF_VIEW.length) : layer}`;
 var isNear = (role) => role === "next" || role === "before" || role.startsWith("slab:");
 var ALL = "stains";
 var stainRole = (stain) => `stain:${stain}`;
@@ -674,6 +691,7 @@ export {
   mriFor,
   photoFor,
   readViewSet,
+  resultOver,
   resultsAgain,
   slabBeside
 };
