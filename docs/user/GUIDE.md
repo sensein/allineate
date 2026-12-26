@@ -221,7 +221,7 @@ which. If the content of a file changed, the project does not open.
 **Channels.** Tick a stain under **Channels** to add it to the view. Each channel is its own image layer with its own
 color, window (`lo`, `hi`), gamma and opacity. **S** shows one channel alone (solo) and **M** hides it (mute). The
 presets **Gray**, **Fire**, **Red-green** and **Composite** set the colors of every channel at once, and **Original** brings
-back the colors that the slab opened with. **auto** sets a channel's window from the image on screen. The first channel is the main stain: models and Python read it.
+back the stains and colors that were on screen before you changed them. **auto** sets a channel's window from the image on screen. The first channel is the main stain: models and Python read it.
 [CHANNELS.md](CHANNELS.md) describes the panel in full.
 
 **Even illumination**, in the top bar of every mode, removes the strips, the fine lines and the change of brightness with
