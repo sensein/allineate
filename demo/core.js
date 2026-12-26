@@ -1822,7 +1822,12 @@ function pickValues(data, dims, at4, g, channels, most = 4096) {
     return out;
   });
 }
-var AUTO_PARTS = { black: 5e-3, white: 0.998 };
+var AUTO_PARTS = {
+  black: 5e-3,
+  white: 0.998,
+  /** in bright field: the brightest pixels are blends of the glass with the white around the scan, and white must be the glass */
+  glass: 0.98
+};
 function valueWindow(values, low = 2e-3, high = 0.998) {
   let v = Float64Array.from(values).filter((x) => Number.isFinite(x)).sort();
   if (!v.length) return null;
@@ -2164,7 +2169,7 @@ function colorLook(data, n, most, gray = 0) {
   if (some - blank < 1e-3 * some) return { black: 0, white: 1, gamma: 1, dark: false };
   const back = low.mode();
   if (back > 0.5) {
-    const white2 = low.at(AUTO_PARTS.white);
+    const white2 = low.at(AUTO_PARTS.glass);
     return { black: Math.max(0, Math.min(low.at(AUTO_PARTS.black), white2 - 0.05)), white: white2, gamma: 1, dark: false };
   }
   const black = all.at(AUTO_PARTS.black);

@@ -156,10 +156,10 @@ Neuroglancer does for any stack of image layers.
 
 - **A stain of a slab**: only tissue counts. The empty part of the scan has values of its own, so the page first reads the whole plane coarsely
   and finds the value that parts dark from bright best. The part in view is then read at the finest resolution level at which
-  the part in view is at most 512 x 512 voxels. In a stitched view it is that of the stitched slab. A new stain starts at 4 to 9 (log scale).
+  it is at most 512 x 512 voxels. In a stitched view it is that of the stitched slab. A new stain starts at 4 to 9 (log scale).
 - **An opened gray image or a channel**: zero does not count when it is common, since it often stands for "no data".
-- **A color image**: red, green and blue get the same black and white point, so the hue stays. In bright field, white around the scan does not count,
-  so the glass becomes nearly white. In dark field the background becomes black.
+- **A color image**: red, green and blue get the same black and white point, so the hue stays. In bright field the white
+  around the scan does not count, and the brightest 2% become white instead of 0.2%, so that the glass is white. In dark field the background becomes black.
 - With views at an angle or from the side, **Auto** still reads the plane from the front (xy) at the place in view.
 
 ## Opened images
