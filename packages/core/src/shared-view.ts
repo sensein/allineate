@@ -1,7 +1,8 @@
 // Reading a shared view (issue #356): the text of a link (`#s=`) or a saved view of a project file, before anything looks into it.
 // Anybody can write a link, so its parts may be anything. What is not of the right form is left out, and `problems` says what it was,
 // in words for the person; the rest of the page then works with a view of the form it expects. What the view may load is checked after
-// this (sanitize.ts). Pure.
+// this (sanitize.ts). A copied link holds the text packed (#466); it is written out first, and then read like any other.
+import { packText, TooLong, unpackText, WORD } from './pack.js';
 
 type Obj = Record<string, unknown>;
 const isRecord = (x: unknown): x is Obj => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -119,8 +120,48 @@ export function hashValue(hash: string, key: string): string | null {
   return part === undefined ? null : new URLSearchParams(part).get(key);
 }
 
+/** the longest text of a view that a link can hold, in bytes: about what the viewer can open (#366) */
+export const VIEW_BYTES = 2_000_000;
+const LARGE = 'it holds more than a link can (2 MB)';
+
+/**
+ * The part after # of a link to the view with this text (JSON), or null when it is too long for a link. A browser that cannot pack
+ * writes it out in full: that form is read as well.
+ */
+export async function packedHash(text: string): Promise<string | null> {
+  try {
+    return `#s=${await packText(text, VIEW_BYTES, 'deflate')}`;
+  } catch (e) {
+    return e instanceof TooLong ? null : `#s=${encodeURIComponent(text)}`;
+  }
+}
+
+/** The packed view in the part after # of an address, or null: a view that is written out begins with a brace, which no word has. */
+export const packedIn = (hash: string): string | null => {
+  const s = hashValue(hash, 's');
+  return s !== null && WORD.test(s) ? s : null;
+};
+
+/**
+ * The part after # with its view written out, as all that reads a link expects it. A word that holds no view stays as it is, and
+ * `readLinkedView` says so. `unread`: why the view was not written out.
+ */
+export async function unpackedHash(hash: string): Promise<{ hash: string; unread?: string }> {
+  const word = packedIn(hash);
+  if (word === null) return { hash };
+  try {
+    const text = encodeURIComponent(await unpackText(word, VIEW_BYTES, 'deflate'));
+    const parts = hash.replace(/^#/, '').split('&');
+    parts[parts.findIndex((p) => p.startsWith('s='))] = `s=${text}`;
+    return { hash: `#${parts.join('&')}` };
+  } catch (e) {
+    return e instanceof TooLong ? { hash, unread: LARGE } : { hash };
+  }
+}
+
 /** `readableView` of the text of a link. */
 export function readLinkedView(text: string): { view: SharedView | null; problems: string[] } {
+  if (text.length > VIEW_BYTES) return { view: null, problems: [LARGE] };
   let saved: unknown;
   try {
     saved = JSON.parse(text);

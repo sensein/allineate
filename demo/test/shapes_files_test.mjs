@@ -3,6 +3,7 @@
 // data) still load. Drawing, undo and the planes of the outlines as drawn: shapes_test.mjs.
 // Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT
 import { browser, check, done, drawAfterReorder, fetchBox, firstDiff, hookReady, inWorkbench, ngFrame, page, PORT, ready, refresh, reorder, same, T, until, VIEW, visibility, watch } from './shapes_page.mjs';
+import { viewIn } from './link.mjs';
 
 await reorder();
 const shapes = await drawAfterReorder(), st = await refresh();
@@ -63,7 +64,7 @@ check('a shared link gives identical shapes (lines and unfilled shapes included)
 if (K.g) await visibility(K.p, K.fr, K.g.shapes.filter((s, i, a) => a.findIndex((q) => q.axis === s.axis && q.kind === s.kind) === i), K.g.info.grid, 'opened from a link');
 await K.ctx.close();
 // a link from before shapes: outlines with only task / class / mode in their description and no plane properties (#153), closed only
-const u = new URL(link), s0 = JSON.parse(decodeURIComponent(u.hash.slice(3))), ol = s0.ng.layers.find((l) => l.name === 'trace outlines');
+const u = new URL(link), s0 = viewIn(link), ol = s0.ng.layers.find((l) => l.name === 'trace outlines');
 ol.annotations = ol.annotations.filter((a) => { const m = JSON.parse(a.description); return m.kind !== 'line' && m.fill; }).map((a) => {
   const m = JSON.parse(a.description), { props, ...rest } = a;                                                                      // eslint-disable-line no-unused-vars
   return { ...rest, id: 'trace-' + Math.floor(Math.random() * 1e6), description: JSON.stringify({ trace: 1, doc: m.doc, level: m.level, task: m.task, cls: m.cls, mode: m.mode }) };

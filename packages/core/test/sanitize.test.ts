@@ -615,6 +615,10 @@ describe('sanitizeState: shaders', () => {
     });
     expect(big.refused[0]!.reason).toMatch(/shader dropped \(16385 characters/);
     expect(big.state.layers![0]).not.toHaveProperty('shader');
+    // the length comes first: also a shader of the app, with spaces up to more than the limit, is not compared with the app's own
+    const wide = (n: number) => sanitizeState(state(image(slabUrl, { shader: NG_SHADER + ' '.repeat(n - NG_SHADER.length) })), ctx);
+    expect(wide(STATE_LIMITS.shaderChars)).toMatchObject({ refused: [], ask: [], state: { layers: [{ shader: NG_SHADER }] } });
+    expect(wide(STATE_LIMITS.shaderChars + 1).refused[0]!.reason).toMatch(/shader dropped \(16385 characters/);
   });
 });
 

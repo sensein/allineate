@@ -2515,7 +2515,7 @@ var ALONE = "(?![A-Za-z0-9µ]|[-.,]\\d)";
 var SECTION = new RegExp(`(?<![A-Za-z])(?:section|slice|sec)[ _-]{0,3}(?:(?:no|nr)\\.?|#)?[ _-]{0,3}(\\d{1,5})${ALONE}`, "gi");
 var BARE = new RegExp(`(?<![A-Za-z0-9'’])s[ _-]?(\\d{1,5})${ALONE}`, "gi");
 var SLIDE = /(?<![A-Za-z])slides?[ _-]{0,3}(?:(?:no|nr)\.?|#)?[ _-]{0,3}\d/i;
-var WORD = /(?<![A-Za-z])(?:section|slice|sec)s?[ _-]{0,3}(?:(?:no|nr)\.?|#)?[ _-]{0,3}\d/i;
+var WORD2 = /(?<![A-Za-z])(?:section|slice|sec)s?[ _-]{0,3}(?:(?:no|nr)\.?|#)?[ _-]{0,3}\d/i;
 var OTHERS = new RegExp(
   "(?<![A-Za-z])(?:sub|subject|mouse|mice|rat|monkey|animal|case|brain|id|region|roi|r|m|ch|channel|scene|series)[ _-]?\\d+(?![A-Za-z0-9])|(?<![A-Za-z0-9])\\d+(?:\\.\\d+)?(?:x|um|µm|nm)(?![A-Za-z0-9])",
   "gi"
@@ -2527,7 +2527,7 @@ var only = (text5, x) => {
 function guessSection(parts) {
   const texts = parts.map((p) => p.replace(DATES, "§"));
   if (texts.some((t) => SLIDE.test(t))) return void 0;
-  for (const t of texts) if (WORD.test(t)) return only(t, SECTION);
+  for (const t of texts) if (WORD2.test(t)) return only(t, SECTION);
   const name = texts[0];
   const rest = name.replace(OTHERS, "§").replace(BARE, "§");
   return /\d/.test(rest) ? void 0 : only(name, BARE);

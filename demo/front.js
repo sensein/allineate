@@ -15,6 +15,49 @@ function h(tag, props = {}, ...kids) {
   return el;
 }
 
+// packages/core/src/pack.ts
+var TooLong = class extends Error {
+};
+async function through(bytes, t, max, piece) {
+  const to = t.writable.getWriter();
+  const out2 = t.readable.getReader();
+  let over = false;
+  void (async () => {
+    for (let i = 0; i < bytes.length && !over; i += piece) await to.write(bytes.slice(i, i + piece));
+    if (!over) await to.close();
+  })().catch(() => {
+  });
+  const parts = [];
+  let n = 0;
+  for (; ; ) {
+    const { done, value } = await out2.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) {
+      over = true;
+      void out2.cancel().catch(() => {
+      });
+      throw new TooLong(`larger than ${max} bytes`);
+    }
+    parts.push(value);
+  }
+  const all = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) {
+    all.set(p, at);
+    at += p.length;
+  }
+  return all;
+}
+async function packText(text2, max, form) {
+  const bytes = new TextEncoder().encode(text2);
+  if (bytes.length > max) throw new TooLong(`larger than ${max} bytes`);
+  const b = await through(bytes, new CompressionStream(form), Infinity, bytes.length);
+  const s = [];
+  for (let i = 0; i < b.length; i += 8192) s.push(String.fromCharCode(...b.subarray(i, i + 8192)));
+  return btoa(s.join("")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
 // packages/core/src/shared-view.ts
 var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var VIEW_DEPTH = 100;
@@ -100,7 +143,17 @@ function hashValue(hash, key) {
   const part = hash.replace(/^#/, "").split("&").find((x) => x === key || x.startsWith(`${key}=`));
   return part === void 0 ? null : new URLSearchParams(part).get(key);
 }
+var VIEW_BYTES = 2e6;
+var LARGE = "it holds more than a link can (2 MB)";
+async function packedHash(text2) {
+  try {
+    return `#s=${await packText(text2, VIEW_BYTES, "deflate")}`;
+  } catch (e) {
+    return e instanceof TooLong ? null : `#s=${encodeURIComponent(text2)}`;
+  }
+}
 function readLinkedView(text2) {
+  if (text2.length > VIEW_BYTES) return { view: null, problems: [LARGE] };
   let saved;
   try {
     saved = JSON.parse(text2);
@@ -373,7 +426,7 @@ function size2(bytes) {
   }
   return `${n < 9.95 && i ? n.toFixed(1) : Math.round(n)} ${units[i]}`;
 }
-function dataset(x) {
+async function dataset(x) {
   const row = obj2(x);
   const o = obj2(row.front);
   const pic = obj2(o.picture);
@@ -381,7 +434,7 @@ function dataset(x) {
   const license = web({ name: row.license, url: o.license_url });
   const archive = web(o.archive);
   const short = /^\?app=(explore|annotate)(&\w+=[\w.-]+)+$/.test(text(o.open)) ? `index.html${text(o.open)}` : "";
-  const href = short || (view.v === 1 ? `index.html#s=${encodeURIComponent(JSON.stringify(view))}` : "");
+  const href = short || (view.v === 1 ? `index.html${await packedHash(JSON.stringify(view)) ?? ""}` : "");
   const stains = list(o.stains).map(text).filter(Boolean);
   const d = {
     id: text(row.id),
@@ -408,9 +461,9 @@ function dataset(x) {
     ...text(o.browse) ? { browse: { text: text(o.browse), href: `?explore=${encodeURIComponent(JSON.stringify({ filter: { dataset: d.id } }))}` } } : {}
   };
 }
-function readFeatured(x) {
+async function readFeatured(x) {
   const o = obj2(x);
-  const datasets = list(o.datasets).map(dataset).filter((d) => !!d);
+  const datasets = (await Promise.all(list(o.datasets).map(dataset))).filter((d) => !!d);
   const z = obj2(obj2(o.front).zoom);
   const steps = list(z.steps).map(obj2).map((s) => ({ src: picture(s.src), um: num(s.um), text: text(s.text) })).filter((s) => s.src && s.um);
   const of = datasets.some((d) => d.id === z.dataset) ? text(z.dataset) : "";
@@ -654,7 +707,7 @@ async function show() {
   let f = null;
   try {
     const r = await fetch("collections/index.json");
-    if (r.ok) f = readFeatured(await r.json());
+    if (r.ok) f = await readFeatured(await r.json());
   } catch {
   }
   document.body.append(page(f));

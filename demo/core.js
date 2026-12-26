@@ -2193,6 +2193,61 @@ function contrastPerPart(l, volumes, setOf) {
   }
 }
 
+// packages/core/src/pack.ts
+var TooLong = class extends Error {
+};
+var WORD = /^[A-Za-z0-9_-]+$/;
+async function through(bytes, t, max, piece) {
+  const to = t.writable.getWriter();
+  const out = t.readable.getReader();
+  let over = false;
+  void (async () => {
+    for (let i = 0; i < bytes.length && !over; i += piece) await to.write(bytes.slice(i, i + piece));
+    if (!over) await to.close();
+  })().catch(() => {
+  });
+  const parts = [];
+  let n = 0;
+  for (; ; ) {
+    const { done, value } = await out.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) {
+      over = true;
+      void out.cancel().catch(() => {
+      });
+      throw new TooLong(`larger than ${max} bytes`);
+    }
+    parts.push(value);
+  }
+  const all = new Uint8Array(n);
+  let at4 = 0;
+  for (const p of parts) {
+    all.set(p, at4);
+    at4 += p.length;
+  }
+  return all;
+}
+async function packText(text, max, form) {
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.length > max) throw new TooLong(`larger than ${max} bytes`);
+  const b = await through(bytes, new CompressionStream(form), Infinity, bytes.length);
+  const s = [];
+  for (let i = 0; i < b.length; i += 8192) s.push(String.fromCharCode(...b.subarray(i, i + 8192)));
+  return btoa(s.join("")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+async function unpackText(word, max, form) {
+  try {
+    if (!WORD.test(word)) throw new Error("not a word");
+    const raw = atob(word.replace(/-/g, "+").replace(/_/g, "/"));
+    const b = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await through(b, new DecompressionStream(form), max, 4096));
+  } catch (e) {
+    if (e instanceof TooLong) throw e;
+    throw new Error("the link is cut or changed", { cause: e });
+  }
+}
+
 // packages/core/src/shared-view.ts
 var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var VIEW_DEPTH = 100;
@@ -2278,7 +2333,33 @@ function hashValue(hash, key) {
   const part = hash.replace(/^#/, "").split("&").find((x) => x === key || x.startsWith(`${key}=`));
   return part === void 0 ? null : new URLSearchParams(part).get(key);
 }
+var VIEW_BYTES = 2e6;
+var LARGE = "it holds more than a link can (2 MB)";
+async function packedHash(text) {
+  try {
+    return `#s=${await packText(text, VIEW_BYTES, "deflate")}`;
+  } catch (e) {
+    return e instanceof TooLong ? null : `#s=${encodeURIComponent(text)}`;
+  }
+}
+var packedIn = (hash) => {
+  const s = hashValue(hash, "s");
+  return s !== null && WORD.test(s) ? s : null;
+};
+async function unpackedHash(hash) {
+  const word = packedIn(hash);
+  if (word === null) return { hash };
+  try {
+    const text = encodeURIComponent(await unpackText(word, VIEW_BYTES, "deflate"));
+    const parts = hash.replace(/^#/, "").split("&");
+    parts[parts.findIndex((p) => p.startsWith("s="))] = `s=${text}`;
+    return { hash: `#${parts.join("&")}` };
+  } catch (e) {
+    return e instanceof TooLong ? { hash, unread: LARGE } : { hash };
+  }
+}
 function readLinkedView(text) {
+  if (text.length > VIEW_BYTES) return { view: null, problems: [LARGE] };
   let saved;
   try {
     saved = JSON.parse(text);
@@ -3978,12 +4059,13 @@ function sanitizeState(state, ctx) {
     let custom = false;
     let dropShader = false;
     for (const s of shaders) {
-      const own2 = s.where === "shader" && s.text ? presetShader(type, s.text) : null;
+      const fits = !!s.text && s.text.length <= limits.shaderChars;
+      const own2 = fits && s.where === "shader" ? presetShader(type, s.text) : null;
       if (own2) {
         layer.shader = own2;
         continue;
       }
-      if (!s.text || s.text.length > limits.shaderChars) {
+      if (!fits) {
         res.refused.push({
           layer: layer.name,
           reason: `${s.where} dropped (${s.text ? `${s.text.length} characters, limit ${limits.shaderChars}` : "not text"})`
@@ -4324,6 +4406,7 @@ export {
   TRACE_OUTLINE_SHADER,
   TRACE_TASK_NAMES,
   UUID,
+  VIEW_BYTES,
   VIEW_DEPTH,
   VIEW_LIMITS,
   VOLUME_KINDS,
@@ -4435,6 +4518,8 @@ export {
   openParts,
   openedByShell,
   ownFileShader,
+  packedHash,
+  packedIn,
   padRange,
   parseChunkPath,
   parseFileVolumeAddress,
@@ -4493,6 +4578,7 @@ export {
   spreadChunks,
   textUpTo,
   timeLimit,
+  unpackedHash,
   upsertLayer,
   urlSafeToJson,
   valueWindow,

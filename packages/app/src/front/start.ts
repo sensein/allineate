@@ -2,6 +2,7 @@
 // choice is made before anything is drawn. The app (viewer, models, Python) is not loaded with the front page.
 import { readStart, type Start } from '../again.js';
 import { drawFirst, modesCss, safeLayout } from '../modes/first.js';
+import { packedIn, unpackedHash } from '../../../core/src/shared-view.js';
 import { FRONT_TITLE, wantsFront } from './address.js';
 import { keepStorageApart } from '../../../core/src/nested-site.js';
 import { needSecureAddress } from './secure.js';
@@ -14,8 +15,12 @@ const site = keepStorageApart(window);
 if (site) document.addEventListener('DOMContentLoaded', () => showSiteLabel(site));
 
 const front = wantsFront(location);
+let unpacked: Promise<unknown> = Promise.resolve();
 // first: nothing below may keep the page from loading
-document.addEventListener('DOMContentLoaded', () => void (front ? import('@legacy/front.js') : import('@legacy/shell.js')));
+document.addEventListener(
+  'DOMContentLoaded',
+  () => void unpacked.then(() => (front ? import('@legacy/front.js') : import('@legacy/shell.js'))),
+);
 document.documentElement.dataset.page = front ? 'front' : 'app';
 if (front) document.title = FRONT_TITLE;
 if (!front) {
@@ -28,16 +33,34 @@ if (!front) {
   try {
     void modesCss();
     const from = ((window as unknown as { __hwStart: Start }).__hwStart = { ...readStart(), at: location.hash }); // before the app reads it (demo/shell.js)
-    const first = safeLayout(from.search, from.hash, from.again?.explore);
-    new MutationObserver((_, seen) => {
-      if (!document.body) return;
-      seen.disconnect();
-      try {
-        drawFirst(document.body, first);
-      } catch {
-        /* the modes code lays the page out when it is there */
-      }
-    }).observe(document.documentElement, { childList: true });
+    const lay = () => {
+      const first = safeLayout(from.search, from.hash, from.again?.explore);
+      const draw = () => {
+        try {
+          drawFirst(document.body, first);
+        } catch {
+          /* the modes code lays the page out when it is there */
+        }
+      };
+      if (document.body) return draw();
+      new MutationObserver((_, seen) => {
+        if (!document.body) return;
+        seen.disconnect();
+        draw();
+      }).observe(document.documentElement, { childList: true });
+    };
+    if (packedIn(from.hash) === null) lay();
+    else {
+      // a copied link holds its view packed (#466). It is written out before anything reads it, and the page is not drawn before that
+      const { dataset } = document.documentElement;
+      dataset.hwLink = 'wait';
+      unpacked = unpackedHash(from.hash)
+        .then((r) => Object.assign(from, r))
+        .catch(() => {}) // the link stays as it is, and the shell says that it cannot be read
+        .then(lay)
+        .catch(() => {})
+        .then(() => delete dataset.hwLink);
+    }
   } catch {
     /* as above */
   }

@@ -4,6 +4,7 @@
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
+import { textIn } from './link.mjs';
 const PORT = +(process.env.PORT || 8439), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -54,7 +55,7 @@ check('two strips are not complete in the archive: the others are shown', up && 
 check('... and the page names them', new RegExp(`does not hold all of strips ${gone.chunk} and ${half.chunk} of this slab \\(NN\\) in the version this app uses`).test(t), t);
 await p.screenshot({ path: path.join(SHOTS, 'missing_strips.png') });
 // an older link can still name them
-const url = await p.evaluate(() => window.__shell.shareUrl()), old = new URLSearchParams(new URL(url).hash.slice(1)).get('s'); await p.context().close();
+const url = await p.evaluate(() => window.__shell.shareUrl()), old = textIn(url); await p.context().close();
 p = await open(`${BASE}index.html#s=` + encodeURIComponent(old.replace(ids[0] || '-', `${gone.zarr}+${ids[0]}`)), (id, f) => (id === gone.zarr && f === '.zattrs' ? 404 : undefined));
 up = await viewer(p);
 const st = up ? await p.evaluate(async () => { const u = window.__shell.hook().core.layerSourceUrls()[0].replace('precomputed://', ''); return (await document.getElementById('ng').contentWindow.fetch(u + '/info')).status; }) : 0;
