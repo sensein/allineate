@@ -15,7 +15,7 @@
   artifact tar for the onnxruntime-web builds the site loads before e2e and deploy can start (review of #86, #135).
 - Nothing pushes `gh-pages` any more: scripts/deploy_pages.sh is retired (docs/dev/DEPLOY.md).
 - Pull request previews (pr-preview.yml, docs/dev/DEPLOY.md "PR previews"): only CI runs of this repository's own branches
-  deploy, never a fork's; no job that can deploy, comment or start a run checks out or runs pull request code; the
+  deploy, never a fork's; no job that can deploy, comment, write a deployment or start a run checks out or runs pull request code; the
   deploy job runs no repository code; deployments share one concurrency group and are never cancelled; each job holds
   only the permissions it needs, and nothing writes to the repository. On main, a read-only job of ci.yml adds the previews
   to the tested site, after the tests and right before the deployment (issue #443); a failure there never stops it.
@@ -234,10 +234,11 @@ def test_both_deploy_jobs_look_for_a_newer_live_site_right_before_they_publish()
     assert "pr_previews.py production" in next(s for s in assemble["steps"] if s.get("id") == "production")["run"]
 
 
-def test_no_comment_says_live_when_nothing_was_published():
+def test_no_comment_or_deployment_says_live_when_nothing_was_published():
     jobs = _preview()["jobs"]
     assert jobs["deploy"]["outputs"]["published"] == "${{ steps.deployment.outcome == 'success' }}"
-    assert " ".join(jobs["comment"]["if"].split()).endswith("&& needs.deploy.outputs.published == 'true'")
+    for job_id in ("comment", "deployments"):
+        assert " ".join(jobs[job_id]["if"].split()).endswith("&& needs.deploy.outputs.published == 'true'"), job_id
 
 
 def test_deploy_publishes_the_build_artifact_and_runs_no_repository_code():
@@ -371,7 +372,7 @@ def test_preview_deploys_only_successful_ci_runs_of_this_repository_from_main():
     # of the runs that are not a pull request's, those on main and on staging (the sandbox, #377)
     run = "github.event.workflow_run"
     assert cond.endswith(f"({run}.event == 'pull_request' || {run}.head_branch == 'main' || {run}.head_branch == 'staging')))"), cond
-    for job_id in ("deploy", "comment"):
+    for job_id in ("deploy", "comment", "deployments"):
         assert "github.ref == 'refs/heads/main'" in jobs[job_id]["if"], job_id
         needs = jobs[job_id]["needs"]
         assert "assemble" in ([needs] if isinstance(needs, str) else needs), job_id
@@ -400,8 +401,19 @@ def test_preview_permissions_are_least_privilege_per_job():
         "assemble": {"contents": "read", "actions": "read", "pull-requests": "read"},
         "deploy": {"pages": "write", "id-token": "write"},
         "comment": {"contents": "read", "pull-requests": "write"},
+        "deployments": {"contents": "read", "deployments": "write"},
     }, perms
     assert all(p.get("contents", "read") == "read" for p in perms.values()), "nothing writes to the repository"
+
+
+def test_only_one_job_of_all_workflows_may_write_deployments():
+    """It runs main's script and gets what the API said through the environment, never as part of a command (#505)."""
+    may = [(path.name, j) for path in sorted(PREVIEW.parent.glob("*.yml")) for j, job in _load(path)["jobs"].items()
+           if (_permissions(_load(path), job) or {}).get("deployments") == "write"]
+    assert may == [("pr-preview.yml", "deployments")], may
+    steps = _preview()["jobs"]["deployments"]["steps"]
+    assert len(steps) == 2 and str(steps[0]["uses"]).startswith("actions/checkout@"), steps
+    assert "${{" not in steps[1]["run"] and "pr_previews.py deployments" in steps[1]["run"], steps[1]
 
 
 def test_preview_deploy_job_runs_no_repository_code():

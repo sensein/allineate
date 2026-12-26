@@ -142,8 +142,9 @@ they go to `main` (#377). There is a sandbox as long as that branch exists. With
 ## PR previews
 
 Each open pull request from a branch of this repository gets a preview at `https://sensein.github.io/allineate/pr-<n>/`
-(`.github/workflows/pr-preview.yml`, `scripts/pr_previews.py`). One comment on the pull request gives the link and is
-edited in place. The preview is updated after each push that passes CI, and removed once the pull request closes:
+(`.github/workflows/pr-preview.yml`, `scripts/pr_previews.py`). The pull request shows it as a deployment (**View
+deployment**), and one comment, edited in place, gives the link too. The summary of each "PR previews" run lists all previews, and
+why a pull request has none. The preview is updated after each push that passes CI, and removed once the pull request closes:
 when `main`'s CI completes after a merge, or at the next deployment (at the latest the daily run) otherwise. Pull requests from forks and from Dependabot get no preview, nor do those that change only `docs/` and
 Markdown files at the top (README.md, CONTRIBUTING.md), because none of that is on the site.
 
@@ -189,7 +190,17 @@ whole. So a preview never uses parts of two versions, and nothing from a pull re
 that is both a file and a directory. A malformed or failed artifact skips only its own pull request. It uploads the
   combined site. `deploy` (`pages: write`, `id-token: write`) only runs the check below and `actions/deploy-pages`. `comment`
   (`pull-requests: write`) writes the comments. They name numbers, commit hashes and links only, never a title or a
-  branch. Pull requests closed in the last two weeks get "removed".
+  branch. Pull requests closed in the last two weeks get "removed". `deployments` (`deployments: write`) writes the deployments
+  and the list in the summary.
+- **Deployments** (#505). Once the site is online, each preview gets a GitHub deployment for the head commit that its CI run
+  built, in the one environment `preview`. Its `task` is `preview:pr-<n>`; the script takes the pull request from there. The link
+  (`environment_url`) is the preview, and the log (`log_url`) is the run that put it online.
+  - While the commit stays the same, nothing new is written, also when CI ran again for it.
+  - A deployment becomes inactive when a newer commit of its pull request is online, when the pull request is closed, or when its
+    preview is not online for another reason (no space, say). They are marked as transient, so GitHub calls the old ones "destroyed".
+  - GitHub ends older deployments of an environment by itself (`auto_inactive`). That is off, because the others belong to
+    other pull requests.
+  - If GitHub refuses a call, the run warns and stays green. The next run tries again.
 - **Concurrency.** The two Pages deployers never deploy at the same moment: CI's `deploy` job and this workflow's
   `deploy` job share the job-level group `pages` (`cancel-in-progress: false`). A group keeps one running and one pending
   job, and a newer pending job replaces the older one. That could cancel a pending production deployment, so each
@@ -256,7 +267,7 @@ sandbox "Sandbox" with its commit (`version.json`), with a link to the live site
 go by the address of the page and of its scripts, so nothing is set when a site is built or deployed. `demo/test/sandbox_test.mjs` (shard 3)
 checks the storage, the label, links and project files with one site at all three addresses.
 
-**Settings.** The previews need none beyond those above: the Pages source is "GitHub Actions", and the `github-pages`
+**Settings.** GitHub makes the environment `preview` at the first deployment. It needs no rules: no job runs in it. The previews need no settings beyond those above: the Pages source is "GitHub Actions", and the `github-pages`
 environment admits `main`. All preview deployments run on `main`. `workflow_run` workflows run from the default
 branch's copy of the file, so previews start once `pr-preview.yml` is on `main`.
 
