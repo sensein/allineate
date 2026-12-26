@@ -1,6 +1,7 @@
 // Build the migrated TypeScript modules (packages/*) into the plain ES modules the demo pages load (demo/*.js), and bundle the
-// third-party modules the pages run (npm dependencies) into demo/vendor/*.js.
-//   npm run build          write demo/<module>.js and demo/vendor/*
+// third-party modules the pages run (npm dependencies) into demo/vendor/*.js. Joins the dataset files (datasets/*.json) into the list
+// the pages read, demo/collections/index.json (scripts/datasets.mjs).
+//   npm run build          write demo/<module>.js, demo/vendor/* and demo/collections/index.json
 //   npm run build:check    fail if a committed output differs from a fresh build (CI runs this)
 // While the migration is incremental the outputs are committed, so demo/ stays servable as-is (python -m http.server,
 // assemble_pages.sh, the Playwright tests) and the deployed site is byte-for-byte what was reviewed.
@@ -10,6 +11,7 @@ import { build } from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { joinDatasets, LIST, readDatasets } from './datasets.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 /** source module -> generated demo module (ES module; `{ out, format: 'iife' }` for a classic script) */
@@ -181,6 +183,7 @@ for (const [src, m] of Object.entries(MODULES)) {
   outputs.push([out, await bundle(src, out, format), src]);
 }
 for (const [out, spec] of Object.entries(VENDOR)) outputs.push(...(await vendor(out, spec)));
+outputs.push([LIST, joinDatasets(readDatasets(path.join(ROOT, 'datasets'))), 'datasets/*.json']);
 
 const check = process.argv.includes('--check');
 let stale = 0;
