@@ -79,6 +79,10 @@ physical units are worked out again with the new size.
 **Sizes.** The archive answers range requests, so of a TIFF only the needed parts are read. PNG and JPEG files are loaded
 whole, up to 300 MB. A plane may have 180 million pixels. Beyond that the page says which limit was met.
 
+**A photo beside a slab** is only looked at (#411). It is read in one request, before the parts of the slab, and the browser unpacks it.
+That is faster than our decoder in JavaScript, which takes over where a browser cannot do it. The two differ a little where colors change,
+and browsers differ from each other. So an image that is opened for itself, to draw on or to export, always goes through our decoder.
+
 ## OME-Zarr (#242)
 
 **Neuroglancer reads OME-Zarr itself.** Nothing is decoded by our code or served through the service worker, so shards, codecs
