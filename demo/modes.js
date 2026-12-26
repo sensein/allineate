@@ -7542,6 +7542,7 @@ async function installModes(o) {
     for (const k of ["showScaleBar", "showAxisLines"]) if (own2[k]) own2[k].value = session.mode !== "annotate";
     plainViewer();
     shell.modeViews?.(session.mode);
+    showScale();
   }
   const ngButtons = [explore.view, displaySec].map((at) => {
     const b = h("button", { type: "button", className: "hw-ng-panel", onclick: () => toggleNgPanel() }, "Neuroglancer panel");
@@ -7759,7 +7760,15 @@ async function installModes(o) {
     const m = c.viewer.mouseState;
     const text3 = placeText(names, m?.active && m.position?.length ? m.position : c.position());
     if (posBtn.textContent !== text3) posBtn.textContent = text3;
-    drawScale(scale, shell.viewSetOn ? null : umPerPixel(c.viewer));
+    showScale();
+  }
+  function showScale() {
+    const v = viewer();
+    if (!v || session.mode !== "annotate") return;
+    const um = shell.viewSetOn ? null : umPerPixel(v);
+    drawScale(scale, um);
+    const own2 = shell.ownsLayout ? void 0 : v.showScaleBar;
+    if (own2 && own2.value !== (um === null)) own2.value = um === null;
   }
   let planeNames = [];
   async function copyPlace() {
@@ -8236,7 +8245,22 @@ async function installModes(o) {
     at.focus({ preventScroll: true });
   }
   byId("proj-save")?.addEventListener("click", finishName, true);
-  document.addEventListener("close", finishName, true);
+  const answered = /* @__PURE__ */ new WeakSet();
+  const onAnswer = (e) => {
+    const d = e.target.closest?.("dialog");
+    if (!d || document.querySelector("dialog[open]")) return;
+    answered.add(d);
+    finishName();
+  };
+  document.addEventListener("click", onAnswer);
+  document.addEventListener("submit", onAnswer);
+  document.addEventListener(
+    "close",
+    (e) => {
+      if (!e.target || !answered.delete(e.target)) finishName();
+    },
+    true
+  );
   function onCommand(e) {
     if (!(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector("dialog[open]")) return;
     const k = e.key.toLowerCase();
@@ -8464,6 +8488,7 @@ async function installModes(o) {
     get unsavedReview() {
       return unsavedReview();
     },
+    scaleBar: showScale,
     panel: () => {
       if (regions.dataset.live === "1") annots.render();
     },
