@@ -18,7 +18,7 @@ import { specOf, shorten, withoutSources, imageLevels, withVoxel, fileNgState, f
 import { installProject } from './project-ui.js';
 import { readAnnotateSettings } from './project.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
-import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, keepStart, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
+import { askChoice, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, keepStart, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
 import { createStateGuard } from './state-guard.js';
 import { fitTo, installSetBar, mriFor, photoFor, readViewSet, slabBeside, isNear, isResultLayer, resultOver, resultsAgain } from './view-sets.js';
 
@@ -145,6 +145,7 @@ function unsaved(next) {
   const keep = 'keep with "Export labels" in Annotate, or "Save project"';
   if (t && t.own) out.push(`${some(t.own, 'traced label')} (${keep})`); else if (t && t.changed) out.push(`changes to ${t.loaded ? 'the labels loaded from a file' : 'labels saved before'} (${keep})`);
   if (t && t.drawing) out.push('a shape that is not finished');
+  const begun = (window.__modes && window.__modes.unsentComments) || 0; if (begun) out.push(`${some(begun, 'comment')} that you began and did not send`);
   if (notes.length) out.push(`${some(notes.length, 'annotation')} drawn with Neuroglancer's tools (keep with "Save project")`);
   if (current && current.corrected) out.push('sections, contrasts or positions that you corrected on this image (keep with "Save project")');
   if (current && current.aligned) out.push('how you aligned the images (keep with "Save project")');
@@ -948,6 +949,7 @@ $('copy').onclick = async () => {
     if (left.length) banner.log(`the link leaves out ${left.map((x) => `${x.name} (${why[x.why]})`).join(', ')}`);
     else if (!hasPython(c)) banner.log(`the link carries ${describeLink(c).join('; ')}`);
     const t = traceApi(), ti = t && t.info();
+    const said = t ? t.regions().reduce((n, r) => n + (r.comments || 0), 0) : 0; if (said) { const m = `${said === 1 ? 'The comment is' : `The ${said} comments are`} not in a link. Save the project and send the file.`; banner.log(`copy link: ${m}`); tell(m); }
     if (ti && ti.loaded) banner.log('this view has labels loaded from a file: links do not carry them (only traced outlines); use "Export labels" to share them', 'error');
     if (u.length > LINK_WARN) banner.log(`the link is ${(u.length / 1024).toFixed(0)} KB (traced outlines are part of it); it may be cut off when pasted: use "Export labels" to share the labels instead`, 'error');
   } catch (e) { banner.log('could not copy: ' + e.message, 'error'); }
@@ -1056,15 +1058,16 @@ $('who').firstElementChild.onsubmit = (e) => { e.preventDefault(); $('who').clos
 // A name typed for a shape is free text, and may be the name of a person. It is said before it leaves the page (issue #76): once for each
 // name and way out, a project file or a link. A label file says all that it holds each time.
 const saidNames = { file: new Set(), link: new Set() };
+let saidComments = false;                                                         // the texts of comments (#462): said once, before the first file that holds some
 const newNames = (way, names) => names.some((n) => !saidNames[way].has(n));
 const nowSaid = (way, names) => { for (const n of names) saidNames[way].add(n); };
 /** before a project file is made of these label documents; false: do not save */
 async function sayNames(texts) {
-  const names = texts.flatMap((t) => typedNames(JSON.parse(t))); if (!newNames('file', names)) return true;
-  const r = await askChoice({ doc: document, id: 'names-dialog', title: 'Save project', intro: 'The file carries:', lines: [namesLine(names)],
-    buttons: [{ id: 'save', label: 'Save', primary: true }, { id: 'cancel', label: 'Cancel' }], note: 'They are in the file also without "include names". Clear a name in the box of its shape to leave it out.' });
+  const docs = texts.map((t) => JSON.parse(t)), names = docs.flatMap((d) => typedNames(d)), talk = commentsLine(docs); if (!newNames('file', names) && (saidComments || !talk)) return true;
+  const r = await askChoice({ doc: document, id: 'names-dialog', title: 'Save project', intro: 'The file carries:', lines: [...(names.length ? [namesLine(names)] : []), ...(talk ? [talk] : [])],
+    buttons: [{ id: 'save', label: 'Save', primary: true }, { id: 'cancel', label: 'Cancel' }], note: `They are in the file also without "include names", which leaves out only who wrote them.${names.length ? ' Clear a name in the box of its shape to leave it out.' : ''}${talk ? ' Delete a comment, or remove its earlier text, to leave it out.' : ''}` });
   if (r.button !== 'save') return false;
-  nowSaid('file', names); return true;
+  nowSaid('file', names); if (talk) saidComments = true; return true;
 }
 // Before a label file is written, say what it records (the labels, the annotator name and the export time, provenance that came with
 // loaded labels) and offer to omit the current name (issue #76). "Omit my current name" writes the file exported with the panel's
@@ -1091,6 +1094,7 @@ $('trace-export').onclick = () => traceDo(async (t) => {
   a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = `labels-trace-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   done(); banner.log(`trace: exported ${(text.length / 1024).toFixed(1)} KB of label JSON (docs/labels/SCHEMA.md)${r.button === 'omit' ? ' without the current name' : ''}`);
 });
+$('trace-comments').onchange = () => { const f = $('trace-comments').files[0]; $('trace-comments').value = ''; if (f) project.addComments(f); };
 $('trace-load').onchange = () => { const f = $('trace-load').files[0]; $('trace-load').value = ''; if (f) project.loadLabels(f); };   // what is wrong is said in every mode (#357)
 // ---- labels from a list, an ontology or free text (issue #148). The picker searches recent labels, the label set's list (its
 // class palette) and ontology terms (UBERON, CL) from the EBI Ontology Lookup Service, fetched from this page (its CSP

@@ -27,6 +27,7 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 | `registry.js`                                | `models/src/registry.ts`  | moved (generated) |
 | `plan.js`                                    | `runtime/src/plan.ts`     | moved (generated) |
 | `trace.js` (new: tracing geometry, painted-label store, undo) | `annotate/src/trace.ts` | new (generated); its DOM / viewer glue is the pilot module `trace-ui.js` |
+| `comments.js` (new: comments on a shape as records that can be joined, issue #462) | `annotate/src/comments.ts` (+ `records.ts`) | new (generated); used by `trace-ui.js`, and shown by `app/src/modes/comments-panel.ts` |
 | `project.js` (new: project file: read, write, validate, migrate; issue #22) | `annotate/src/project.ts` (+ `zip.ts`, `jsontext.ts`) | new (generated); its page glue is the pilot module `project-ui.js` |
 | `review.js` (new: review panel for Python code from links and files, issue #67, and for layers that need consent, issue #119) | `app/src/review.ts` (pure: scan, SHA-256, approval record, framing) + `app/src/consent.ts` (pure: consent per layer) + `app/src/review-panel.ts` (DOM) | new (generated); used by `shell.js` and `ng-hook.js` |
 | `share.js` (new: what copied links and label files carry, and the dialog that says so; issue #76) | `app/src/share.ts` (pure) + `app/src/share-dialog.ts` (DOM) | new (generated); used by `shell.js` |
@@ -489,7 +490,7 @@ project's view passes; tampered layers are refused or asked about); e2e `demo/te
 - **Neuroglancer**: `scripts/build_neuroglancer.sh` builds the pinned commit (a full SHA in the script,
   `docs/dev/PINS.md`; in CI only the read-only `build` job) with the patches in `scripts/neuroglancer/` applied
   (`annotation-to-json.patch`, #95; `no-eval.patch` and `numcodecs-no-eval.patch`, see "Neuroglancer without code from
-  strings" below; `zarr3-jpegxl.patch`, see "JPEG XL in Zarr v3" below; `scale-bar.patch`, a darker box behind the scale bar, so that it can be read on white; `dropped-requests.patch`, which tells the service worker of a request that is not needed any more; the CI cache key covers the pin, Neuroglancer's lock file, the build script and
+  strings" below; `zarr3-jpegxl.patch`, see "JPEG XL in Zarr v3" below; `scale-bar.patch`, a darker box behind the scale bar, so that it can be read on white; `server-error-retry.patch`, which reads again after a server error; `dropped-requests.patch`, which tells the service worker of a request that is not needed any more; the CI cache key covers the pin, Neuroglancer's lock file, the build script and
   `scripts/neuroglancer/`); `scripts/assemble_pages.sh` copies `demo/`, adds the pinned runtimes under `vendor/` (see
   below) and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html` (and, since #73,
   `<script src="../ng-token.js">` before Neuroglancer's own scripts: `scripts/inject_ng_scripts.py` puts it right after
