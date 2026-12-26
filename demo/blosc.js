@@ -1,6 +1,7 @@
 // Minimal Blosc1 decoder (zstd / memcpy codecs, byte-shuffle) for zarr v2 chunks. No dependencies except a
-// zstd decompressor function (fzstd.decompress) passed in.
-export function bloscDecode(buf, zstd) {
+// zstd decompressor function (fzstd.decompress) passed in. `from`, `to`: the bytes that are needed; only the blocks with some of them
+// are unpacked, and the rest may stay 0.
+export function bloscDecode(buf, zstd, from = 0, to = Infinity) {
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   const flags = buf[2], typesize = buf[3];
   const nbytes = dv.getUint32(4, true), blocksize = dv.getUint32(8, true);
@@ -12,6 +13,7 @@ export function bloscDecode(buf, zstd) {
   if (flags & 0x4) throw new Error('bitshuffle unsupported');
   const nblocks = Math.ceil(nbytes / blocksize), leftover = nbytes % blocksize;
   for (let i = 0; i < nblocks; i++) {
+    if (i * blocksize >= to || (i + 1) * blocksize <= from) continue;
     let pos = dv.getUint32(16 + 4 * i, true);
     const isLeft = i === nblocks - 1 && leftover !== 0;
     const bsize = isLeft ? leftover : blocksize;
