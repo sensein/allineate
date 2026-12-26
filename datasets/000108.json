@@ -1,0 +1,111 @@
+{
+  "v": 1,
+  "id": "000108",
+  "name": "Human brain slabs",
+  "license": "CC-BY-4.0",
+  "citation": "Park, Juhyuk; Wang, Ji; Guan, Webster; Gjesteby, Lars; Pollack, Dylan; Kamentsky, Lee; Evans, Nicholas B.; Stirman, Jeff; Gu, Xinyi; Zhao, Victor; Marx, Slayton; Kim, Minyoung E.; Choi, Seo Woo; Snyder, Michael; Chavez, David; Su-Arcaro, Clover; Tian, Yuxuan; Park, Chang Sin; Zhang, Qiangge; Yun, Dae Hee; Moukheiber, Mira; Feng, Guoping; Yang, X. William; Keene, Christopher Dirk; Hof, Patrick R.; Ghosh, Satrajit S.; Frosch, Matthew P.; Brattain, Laura J.; Chung, Kwanghun (2026) Light sheet imaging of the human brain (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000108/draft",
+  "listing": { "dandiset": "000108", "version": "draft", "files": "*.ome.zarr", "sides": "*_SPIM.json", "snapshot": "catalog.json" },
+  "properties": [
+    { "key": "subject", "label": "Subject", "first": ["MITU01"] },
+    { "key": "sample", "label": "Sample (slab)" },
+    { "key": "contrast", "label": "Stain", "first": ["YO", "NN", "LEC"] },
+    { "key": "session", "label": "Acquisition" },
+    { "key": "region", "label": "Region" }
+  ],
+  "contrasts": [
+    { "id": "YO", "meaning": "nuclei", "also": ["YOYO-1"], "color": "#ff5be0" },
+    { "id": "NN", "meaning": "neurons", "also": ["NeuN"], "color": "#4be06b" },
+    { "id": "LEC", "meaning": "vessels", "also": ["blood vessels", "lectin"], "color": "#4aa8ff" },
+    { "id": "CR", "meaning": "calretinin" },
+    { "id": "NPY" },
+    { "id": "SST" }
+  ],
+  "first": { "subject": "MITU01", "sample": "98", "contrast": "YO" },
+  "features": { "tiles": { "file": "assets.json" } },
+  "front": {
+    "text": "Slabs of human brain, cut 1 mm thick, cleared and stained. The picture shows one place in three stains: nuclei (YO), neurons (NN) and blood vessels (LEC).",
+    "picture": {
+      "src": "featured/slabs.webp",
+      "alt": "One piece of cortex in three stains side by side: nuclei in blue, neurons in yellow, blood vessels in pink",
+      "made": "Slab 98 of MITU01, one view of 14 mm in three neighboring strips, each in another stain: YOYO-1 (YO), NeuN (NN) and lectin (LEC), with even illumination, from this page's viewer",
+      "um": 14000,
+      "marks": [
+        { "text": "YO", "x": 0, "y": 0 },
+        { "text": "NN", "x": 0.3333, "y": 0 },
+        { "text": "LEC", "x": 0.6667, "y": 0 }
+      ]
+    },
+    "species": "Human",
+    "modality": "light-sheet microscopy",
+    "stains": ["nuclei", "neurons", "blood vessels", "others in some slabs"],
+    "samples": "175 slabs from 5 subjects",
+    "bytes": 376778821796357,
+    "voxel": "about 2.6 × 3.6 × 2.6 µm",
+    "archive": { "name": "DANDI:000108", "url": "https://dandiarchive.org/dandiset/000108/draft" },
+    "facts_from": {
+      "text": "Description of the dandiset: \"1 mm sections of human brain tissue\", YOYO1, anti-NeuN, lectin",
+      "samples": "Counted on 2026-12-22 in the paths of the draft: subject and sample of each *_SPIM.ome.zarr outside derivatives. samples.tsv of the dandiset lists as many. The data table of this page still has older names for sub-U01hm15x, one per stain. The summary of the archive says 147 samples because it counts a name once for all subjects",
+      "bytes": "Size of the draft, DANDI API, 2026-12-22",
+      "voxel": "OME-Zarr metadata of the slabs of MITU01; other subjects differ a little",
+      "license": "License field of the dandiset"
+    },
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "browse": "Browse the slabs",
+    "view": {
+      "v": 1,
+      "ui": {
+        "app": "explore",
+        "sub": "MITU01",
+        "stain": "NN",
+        "sample": "98",
+        "session": "20211020h18m48s11",
+        "mode": "slab",
+        "even": true,
+        "explore": { "filter": { "dataset": "000108" } }
+      },
+      "ng": {
+        "dimensions": { "x": [2.564e-6, "m"], "y": [3.625e-6, "m"], "z": [2.564e-6, "m"] },
+        "position": [25400, 10700, 968.5],
+        "crossSectionScale": 51,
+        "projectionScale": 65536,
+        "layers": [
+          {
+            "type": "image",
+            "source": "precomputed://https://sensein.github.io/allineate/virtual/slab/69a14299-aaa4-448a-badc-5c4c6a99c7a3+8c457bfc-e49b-43bd-b2ec-2025a2de9822+c3add3ba-8195-4338-a919-257c31c0995f+7fdece83-1c89-4093-a55e-3e5b448df6c6+a34777f3-4a84-444f-aba3-06d68fd5cc6c+d081d8d8-f6d0-49b2-ad30-5cc95603b8c8+54c99969-0828-4c1f-89aa-b8981bbe279a+2a141c18-27c3-4c22-a91e-0ff048a38afa+9b2d3fe4-a561-44e9-a96a-a2c4a21f3c3a+8e70eed5-3c61-4983-b5f3-a340e9a080a2+3d55a5fd-35a1-47bf-ae4b-aa85e3329a73+f133ef53-7cdd-40b3-aa4b-c0bf29c753c1~j",
+            "tab": "rendering",
+            "opacity": 1,
+            "blend": "additive",
+            "shader": "// hwseg channel v1: one stain of a multi-channel view (color or fire LUT, log window, gamma)\n#uicontrol vec3 color color(default=\"#ffffff\")\n#uicontrol bool fire checkbox(default=false)\n#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)\n#uicontrol float hi slider(min=0, max=12, step=0.05, default=9)\n#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)\n#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)\n#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)\nvec3 fireLut(float u) { return clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0); }\nvoid main() {\n  float l = log(toNormalized(getDataValue()) * 65535.0 + 1.0);   // uint16 counts\n  float u = clamp((l - lo) / max(hi - lo, 0.01), 0.0, 1.0);\n  u = pow(clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0), gamma);\n  emitRGB(fire ? fireLut(u) : color * u);\n}",
+            "shaderControls": { "color": "#ffbf33", "lo": 5.1, "hi": 6.3, "gamma": 1.2 },
+            "name": "NN slab (12 strips, stitched)"
+          },
+          {
+            "type": "image",
+            "source": "precomputed://https://sensein.github.io/allineate/virtual/slab/a30f4c8b-d19a-4d30-a278-a9ce0d926c36+b35774b1-7135-4f43-9f81-4252810bede3+c915b703-ac97-4665-b411-bb3c7459c86a+ca34d1b0-e027-4c18-984e-4946b3b083a0+015aeeda-09f6-4e9f-93a8-02ab30502647+4a408a05-753f-4314-9737-a0e4008b2a88+8dc3c3cc-0ae5-456e-8026-c4a748fc2174+b7bd0bf2-9843-4bc9-9e41-f12a39fd7de1+16aa7d40-2686-4aeb-81cd-2fce33ac137a+f27409a9-b2f0-4a3a-9150-033dc7fbf5c3+7ca236a6-96a2-42cd-932e-35ba51a570a9+41ab054f-5e98-4875-9321-6b46c18450ae~j",
+            "tab": "rendering",
+            "opacity": 1,
+            "blend": "additive",
+            "shader": "// hwseg channel v1: one stain of a multi-channel view (color or fire LUT, log window, gamma)\n#uicontrol vec3 color color(default=\"#ffffff\")\n#uicontrol bool fire checkbox(default=false)\n#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)\n#uicontrol float hi slider(min=0, max=12, step=0.05, default=9)\n#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)\n#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)\n#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)\nvec3 fireLut(float u) { return clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0); }\nvoid main() {\n  float l = log(toNormalized(getDataValue()) * 65535.0 + 1.0);   // uint16 counts\n  float u = clamp((l - lo) / max(hi - lo, 0.01), 0.0, 1.0);\n  u = pow(clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0), gamma);\n  emitRGB(fire ? fireLut(u) : color * u);\n}",
+            "shaderControls": { "color": "#1a5aff", "lo": 5.7, "hi": 7.5, "gamma": 1.3 },
+            "name": "YO slab (12 strips, stitched)"
+          },
+          {
+            "type": "image",
+            "source": "precomputed://https://sensein.github.io/allineate/virtual/slab/a7138a26-be93-4b2f-98e3-96f7ba89f1e9+f228bb30-bfee-4537-bbad-02f00d2ee025+33730af9-97d0-4e49-9b46-c0e6eb489314+33d588a0-153b-439b-9336-6404a6326c5c+93cfc3a1-3ede-42ec-b275-e4a10d14b495+5ad7a564-265c-4ee3-be79-4e5aa9fa9d75+3dba8c13-5ae2-4136-961b-6b090d73ff3f+d94c81be-2465-423d-8732-1b98f1da3a61+e6e2ff92-607d-4692-b018-598136f6a7a7+e41844a2-dad0-4b1c-9c53-d55883e0553f+1dbdda43-09ba-4bd4-ad08-6616d0015591+25701fb2-1599-495d-9ff7-534755a30172~j",
+            "tab": "rendering",
+            "opacity": 1,
+            "blend": "additive",
+            "shader": "// hwseg channel v1: one stain of a multi-channel view (color or fire LUT, log window, gamma)\n#uicontrol vec3 color color(default=\"#ffffff\")\n#uicontrol bool fire checkbox(default=false)\n#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)\n#uicontrol float hi slider(min=0, max=12, step=0.05, default=9)\n#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)\n#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)\n#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)\nvec3 fireLut(float u) { return clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0); }\nvoid main() {\n  float l = log(toNormalized(getDataValue()) * 65535.0 + 1.0);   // uint16 counts\n  float u = clamp((l - lo) / max(hi - lo, 0.01), 0.0, 1.0);\n  u = pow(clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0), gamma);\n  emitRGB(fire ? fireLut(u) : color * u);\n}",
+            "shaderControls": { "color": "#99004d", "lo": 5.2, "hi": 6.35, "gamma": 1.5 },
+            "name": "LEC slab (12 strips, stitched)"
+          }
+        ],
+        "showAxisLines": false,
+        "showDefaultAnnotations": false,
+        "crossSectionBackgroundColor": "#000000",
+        "layout": "xy"
+      }
+    },
+    "note": "Shapes can be drawn on them, and stains compared."
+  }
+}

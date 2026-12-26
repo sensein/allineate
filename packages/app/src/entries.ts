@@ -1,7 +1,8 @@
 // The entries of Explore for datasets other than the built-in one (issues #289, #272): what they look like, and the one check of their
-// files. A new dataset needs no code: a line in demo/collections/index.json, and a file with its entries next to it.
+// files. A new dataset needs no code: a file in datasets/ (docs/dev/GUIDE.md, "Adding a dataset"), and a file with its entries here.
 //
-// index.json: { "v": 1, "datasets": [ { "id": "001278", "name": "Short name", "entries": "001278.json", "license": "CC-BY-4.0",
+// index.json, which the build joins from the files in datasets/:
+//   { "v": 1, "datasets": [ { "id": "001278", "name": "Short name", "entries": "001278.json", "license": "CC-BY-4.0",
 //   "citation": "as the archive gives it" } ] }. A dataset whose images lie in another one has that one's citation in "cite_also": [ "..." ]
 // (also read from the front page's object "front"). Other fields belong to the front page. A line without "entries" has no list here.
 //
