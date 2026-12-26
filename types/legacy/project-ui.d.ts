@@ -44,4 +44,4 @@ export interface ProjectUi {
   readonly busy: boolean;
 }
 /** the mode a loaded project opens in */
-export function modeAfterLoad(savedUi: Record<string, unknown> | null | undefined): string;
+export function modeAfterLoad(savedUi: Record<string, unknown> | null | undefined, now?: string): string;
