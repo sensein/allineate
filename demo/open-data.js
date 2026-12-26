@@ -3074,6 +3074,10 @@ async function keptAs(d) {
   return void 0;
 }
 var forgetFolder = (key) => run("readwrite", (s) => s.delete(key));
+async function forgetSame(d, key) {
+  if (key !== null) await forgetFolder(key);
+  for (const k of await keptFolders()) if (await d.isSameEntry?.(k.handle).catch(() => false)) await forgetFolder(k.key);
+}
 async function keepFolder(f) {
   await run("readwrite", (s) => s.put(f));
   for (const old of (await keptFolders()).slice(KEPT)) await forgetFolder(old.key);
@@ -4751,12 +4755,18 @@ function installOpenData(o) {
             className: "od-link",
             "aria-label": `Forget the folder ${k.name}`,
             onclick: () => {
-              if (k.key === keptKey) {
+              const drop = () => {
+                if (k.key !== keptKey) return;
                 keptKey = null;
                 keepTick.checked = false;
                 unkept = new Set(said2.keys());
-              }
-              void forgetFolder(k.key).then(() => showKept(into, then, only2));
+              };
+              drop();
+              void inTurn("forget", async () => {
+                drop();
+                await forgetFolder(k.key);
+                await showKept(into, then, only2);
+              });
             }
           },
           "forget"
@@ -4770,9 +4780,15 @@ function installOpenData(o) {
     return !handle_ && !dir && sameFiles(collection.folder, folder, items);
   }
   const readFolder = async (folder, handle_, given) => {
-    const before = given ?? (handle_ ? await keptAs(handle_) : void 0);
     const again2 = await isSame(folder, handle_);
     if (!again2 && !await mayReplace()) return;
+    let before;
+    let after2;
+    do {
+      after2 = keeping;
+      await after2;
+      before = given ? (await keptFolders()).find((k) => k.key === given.key) : handle_ ? await keptAs(handle_) : void 0;
+    } while (after2 !== keeping);
     const held = again2 ? { said: said2, unkept, listKey } : null;
     const mine = begin();
     const c = new FolderCollection(folder, tools);
@@ -4833,30 +4849,34 @@ function installOpenData(o) {
       "Other pages on sensein.group, including test versions of this site, could then read this folder. Do not tick it for confidential data."
     )
   );
-  async function keep(changed = false) {
-    try {
-      if (keepTick.checked && dir) {
-        const list5 = listKey;
-        const d = dir;
-        const key = keptKey ?? (await keptAs(d))?.key ?? Date.now();
-        if (list5 !== listKey) return;
+  let keeping = Promise.resolve();
+  const inTurn = (what, f) => keeping = keeping.then(f).catch((e) => {
+    keepTick.checked = false;
+    tell(`This browser cannot ${what} the folder (${e.message}).`, true);
+  });
+  function keep(changed = false) {
+    const [d, list5, was] = [dir, listKey, keptKey];
+    if (!d || !changed && !keepTick.checked) return keeping;
+    const forget = changed && !keepTick.checked;
+    return inTurn(forget ? "forget" : "remember", async () => {
+      if (forget) {
+        await forgetSame(d, list5 === listKey ? keptKey : was);
+        if (list5 === listKey) {
+          keptKey = null;
+          unkept = new Set(said2.keys());
+        }
+      } else {
+        const key = (list5 === listKey ? keptKey : null) ?? (await keptAs(d))?.key ?? Date.now();
+        if (list5 !== listKey || !keepTick.checked) return;
         keptKey = key;
         const now = [...said2];
         await keepFolder({ key, name: d.name, handle: d, facts: now });
         if (list5 === listKey) {
           for (const [k, f] of now) if (said2.get(k) === f) unkept.delete(k);
         }
-      } else if (changed && keptKey !== null) {
-        const k = keptKey;
-        keptKey = null;
-        unkept = new Set(said2.keys());
-        await forgetFolder(k);
       }
       if (changed) await showKept(kept, readFolder);
-    } catch (e) {
-      keepTick.checked = false;
-      tell(`This browser cannot remember the folder (${e.message}).`, true);
-    }
+    });
   }
   const search = h("input", {
     type: "search",

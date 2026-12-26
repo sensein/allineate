@@ -23,7 +23,7 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
-import { runNamed } from './controls.mjs';
+import { runNamed, toWorkbench } from './controls.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8451), DSF = +(process.env.DSF || 1);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
@@ -163,7 +163,7 @@ async function openPanel(t) {
   await sleep(300);
 }
 /** switch the UI mode from the top bar (#185) */
-const setMode = async (t, m) => { await t.page.click(`#hw-modeswitch [data-mode="${m}"]`); await sleep(800); };
+const setMode = async (t, m) => { await (m === 'workbench' ? toWorkbench(t.page) : t.page.click(`#hw-modeswitch [data-mode="${m}"]`)); await sleep(800); };
 
 // ---- 1. a deep link with a second stain
 const ctxA = await newCtx();
