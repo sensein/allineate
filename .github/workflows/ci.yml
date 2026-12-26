@@ -298,6 +298,10 @@ jobs:
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/latest_choice_test.mjs
+      - name: A reload keeps the mode, the image and the place (issue #483; about two minutes)
+        if: matrix.shard == 2
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/reload_test.mjs
       - name: Unsaved labels and review decisions (the page asks before another slab, the queue stays with its slab; about two minutes)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

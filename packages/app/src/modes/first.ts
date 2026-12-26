@@ -63,12 +63,16 @@ export interface FirstLayout {
   image?: false;
 }
 
-/** the layout an address opens in, with what this browser keeps (the list's width, the Python pane, the review set of this tab) */
+/**
+ * The layout an address opens in, with what this browser keeps (the list's width, the Python pane, the review set of this tab).
+ * `again`: after a reload (../again.ts), how Explore stood; the list then has the person's own width.
+ */
 export function firstLayout(
   search: string,
   hash: string,
   local: Store = storage('localStorage'),
   session: Store = storage('sessionStorage'),
+  again?: 'view' | 'browse',
 ): FirstLayout {
   // the link as the shell reads it (#356): what cannot be read is left out, and the shell says so
   const s = hashValue(hash, 's');
@@ -80,10 +84,10 @@ export function firstLayout(
     !review.pending && !(ui && typeof ui === 'object' && (ui as { image?: unknown }).image) && !!new URLSearchParams(search).get('data');
   // a link says how the list stands: beside a view as thumbnails when it is filtered, else as the full list. The person's own width stays kept.
   const viewLink = /(^|[#&])s=/.test(hash);
-  const said = viewLink ? Object.keys(explore.filter).length > 0 : new URLSearchParams(search).has('explore');
+  const said = again ? false : viewLink ? Object.keys(explore.filter).length > 0 : new URLSearchParams(search).has('explore');
   return {
     mode: review.pending ? 'review' : mode,
-    explore: viewLink || /[?&](sample|id|data)=/.test(search) ? 'view' : 'browse',
+    explore: again ? again : viewLink || /[?&](sample|id|data)=/.test(search) ? 'view' : 'browse',
     list: said ? (viewLink ? 'thumbs' : 'list') : parseListWidth(read(local, LIST_KEY)),
     review: review.pending ? 'set' : 'queue',
     guest: review.guest,
@@ -96,9 +100,9 @@ export function firstLayout(
 export const PLAIN: FirstLayout = { mode: 'explore', explore: 'browse', list: 'list', review: 'queue', guest: false, py: 'open' };
 
 /** firstLayout, or plain Explore if anything in it fails: the layout never keeps the app from loading (the shell says what is wrong with the link) */
-export function safeLayout(search: string, hash: string): FirstLayout {
+export function safeLayout(search: string, hash: string, again?: 'view' | 'browse'): FirstLayout {
   try {
-    return firstLayout(search, hash);
+    return firstLayout(search, hash, undefined, undefined, again);
   } catch {
     return { ...PLAIN };
   }
