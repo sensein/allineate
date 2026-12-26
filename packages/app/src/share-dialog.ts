@@ -106,9 +106,14 @@ export function askChoice(o: ChoiceOptions): Promise<Choice> {
     const onClose = () => {
       if (!d.open) finish(null);
     };
+    const onCancel = (e: Event) => {
+      e.preventDefault(); // Escape is an answer, too: it counts now
+      finish(null);
+    };
     const finish = (button: string | null) => {
       if (done) return;
       done = true;
+      d.removeEventListener('cancel', onCancel);
       d.removeEventListener('close', onClose);
       pending.delete(d);
       const checks: Record<string, boolean> = {};
@@ -129,6 +134,7 @@ export function askChoice(o: ChoiceOptions): Promise<Choice> {
     if (first) first.autofocus = true;
     d.replaceChildren(body, act);
     d.addEventListener('close', onClose);
+    d.addEventListener('cancel', onCancel);
     d.showModal();
     first?.focus(); // not a checkbox or the first button by document order: the button asked for
   });

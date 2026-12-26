@@ -49,6 +49,9 @@ const side = () => p.evaluate(() => [...document.querySelectorAll('#ch-rows, #ch
 const names = await side(); check('the sidebar still names the stains of the slab on screen', !/Only one stain was imaged/.test(names) && / box LEC box YO box NN$/.test(names), names.slice(-200));
 await p.keyboard.press('Escape'); await sleep(300); s = await state(p);
 check('Escape stays: the same viewer, its label, and the pickers name it again', !s.asks && s.at === KEY('LEC') && s.pick === KEY('LEC') && s.edits === 1 && await p.evaluate(() => window.__frame === document.getElementById('ng')), JSON.stringify(s));
+// the same while the browser's report of the closed question does not come, as on a busy computer (#414)
+await p.evaluate(() => window.addEventListener('close', window.__hold = (e) => e.stopImmediatePropagation(), true)); await pick(p, 'YO'); await sleep(500); const asked2 = (await state(p)).asks; await p.keyboard.press('Escape'); s = await state(p); await p.evaluate(() => window.removeEventListener('close', window.__hold, true));
+check('and the answer counts at once, not when the browser reports the closed question', asked2 && !s.asks && s.pick === KEY('LEC') && s.edits === 1, JSON.stringify(s));
 const none = await p.evaluate(async (at) => { let opened = false; const q = window.__shell.openSample({ ...at, stain: 'NN', opening: () => { opened = true; } }); document.getElementById('leave-stay').click(); return [await q, opened]; }, AT); s = await state(p);
 check('"Stay" with a sample chosen in Explore: nothing opens', none[0] === null && none[1] === false && s.at === KEY('LEC') && s.pick === KEY('LEC') && s.edits === 1, JSON.stringify([none, s]));
 const gone = await closes(p); check('closing the tab with a traced label: the browser asks', gone === 'asked' && (await state(p)).edits === 1, gone);
