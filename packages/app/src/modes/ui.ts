@@ -280,6 +280,9 @@ export interface InstallOptions {
   /** the `ui` object of the link (`#s=`), or {} */
   ui: unknown;
   search: string;
+  /** what follows # in the address; after a reload, the view that was on screen (../again.ts) */
+  hash: string;
+  again?: 'view' | 'browse';
   /** URL of modes.css (next to modes.js) */
   css: string;
 }
@@ -291,7 +294,7 @@ const PLANE_KEYS: Record<string, number> = { ',': -1, '.': 1, '<': -10, '>': 10 
 export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const decoded = decodeModes(o.ui, o.search);
   let session = decoded.session;
-  if (!/(^|[#&])s=/.test(location.hash) && !new URLSearchParams(o.search).has('explore')) {
+  if (!/(^|[#&])s=/.test(o.hash) && !new URLSearchParams(o.search).has('explore')) {
     // no link says how Explore's list stands: as the person left it (checked like a link)
     try {
       session.explore = decodeModes({ explore: JSON.parse(localStorage.getItem(ARRANGE_KEY) ?? 'null') as unknown }, '').session.explore;
@@ -1041,7 +1044,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     keysInFrame: () => byId<HTMLIFrameElement>('ng')?.contentWindow?.addEventListener('keydown', onKey, true),
     base: new URL('.', o.css).href,
     search: o.search,
-    hash: location.hash,
+    hash: o.hash,
     onChange: (open) => {
       document.body.dataset.hwReview = open ? 'set' : 'queue';
       if (!open) showGuest(false);
@@ -2329,7 +2332,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
 
   // a link to a view (or ?sample=, ?data=) opens on that view; otherwise Explore starts on the list (and only then loads its catalog).
   // The list's width and the rest are as the page was drawn from its first paint (first.ts, #367).
-  const first = safeLayout(o.search, location.hash);
+  const first = safeLayout(o.search, o.hash, o.again);
   listWidth = first.list;
   applyListWidth();
   explore.show(first.explore);
