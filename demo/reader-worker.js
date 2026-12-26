@@ -1581,7 +1581,7 @@ async function filePicture(file, { jpeg, key, px }) {
 
 // packages/readers/src/slab-picture.ts
 var WIDEST = 320;
-var MOST = 4e6;
+var MOST2 = 4e6;
 function gray(v, width, height) {
   const sample = [];
   const step = Math.max(1, Math.floor(v.length / 2e4));
@@ -1602,7 +1602,7 @@ async function slabPixels(strips) {
   const s = new Slab(strips, false);
   await s.init("top");
   const [nz, ny, nx] = s.levels[s.top].shape;
-  if (ny * nx > MOST) return null;
+  if (ny * nx > MOST2) return null;
   const z = Math.floor(nz / 2);
   return gray(await s.crop(s.top, z, z + 1, 0, ny, 0, nx), nx, ny);
 }
