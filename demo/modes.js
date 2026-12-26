@@ -116,6 +116,25 @@ var COLOR_DEFAULT = {
 };
 var KEYS = Object.keys(COLOR_DEFAULT);
 
+// packages/core/src/gray.ts
+var GRAY_RANGE = {
+  brightness: [-0.5, 0.5, 0.01, 0],
+  contrast: [0.2, 4, 0.05, 1],
+  gamma: [0.2, 3, 0.05, 1]
+};
+var TONES = Object.keys(GRAY_RANGE);
+var MOST = 2n ** 64n - 1n;
+var LIMITS = {
+  uint8: [0, 255],
+  int8: [-128, 127],
+  uint16: [0, 65535],
+  int16: [-32768, 32767],
+  uint32: [0, 2 ** 32 - 1],
+  int32: [-(2 ** 31), 2 ** 31 - 1],
+  uint64: [0, 2 ** 64],
+  float32: [0, 1]
+};
+
 // packages/core/src/shared-view.ts
 var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var VIEW_DEPTH = 100;
@@ -276,6 +295,82 @@ var VIEW_LIMITS = {
 };
 var LEAST = 200 * MB;
 var STEP = 50 * MB;
+
+// packages/annotate/src/records.ts
+var NO_NAME = "anonymous";
+var FIRST = Date.UTC(2e3, 0, 1);
+var LAST = Date.UTC(2100, 0, 1) - 1;
+function cmp(a2, b) {
+  const place = (u) => u >= 57344 ? u - 2048 : u >= 55296 ? u + 8192 : u;
+  for (let i = 0; i < a2.length && i < b.length; i++) {
+    const [x, y] = [a2.charCodeAt(i), b.charCodeAt(i)];
+    if (x !== y) return place(x) - place(y);
+  }
+  return a2.length - b.length;
+}
+var inTime = (a2, b) => cmp(a2.at, b.at) || cmp(a2.id, b.id) || cmp(a2.kind, b.kind);
+
+// packages/annotate/src/comments.ts
+var COMMENT_LIMITS = {
+  /** characters of one text */
+  text: 4e3,
+  /** comments on one shape, replies and deleted ones included */
+  shape: 200,
+  file: 2e4,
+  /** records of other kinds on one shape */
+  others: 1e3
+};
+var WAS = "comment.was";
+var KINDS2 = /* @__PURE__ */ new Set(["comment.add", "comment.edit", "comment.delete", "thread.resolve", "thread.open"]);
+var later = (a2, b) => !a2 || inTime(a2, b) < 0 ? b : a2;
+var byWriter = (add, r) => r.own === true && (r.by === add.by || r.by === NO_NAME || add.by === NO_NAME);
+function deletion(add, a2, b) {
+  if (!a2) return b;
+  const [x, y] = [byWriter(add, a2), byWriter(add, b)];
+  return x === y ? inTime(b, a2) < 0 ? b : a2 : y ? b : a2;
+}
+function byComment(list2) {
+  const all = /* @__PURE__ */ new Map();
+  for (const add of list2) if (add.kind === "comment.add") all.set(add.id, { add });
+  for (const r of list2) {
+    const c = KINDS2.has(r.kind) && r.kind !== "comment.add" && all.get(r.of);
+    if (!c) continue;
+    if (r.kind === "comment.edit") c.edit = later(c.edit, r);
+    else if (r.kind === "comment.delete") c.gone = deletion(c.add, c.gone, r);
+    else c.state = later(c.state, r);
+  }
+  return all;
+}
+function threadsOf(list2) {
+  const earlierTexts = /* @__PURE__ */ new Map();
+  for (const r of list2)
+    if (r.kind === WAS) {
+      const of = r.of;
+      earlierTexts.set(of, [...earlierTexts.get(of) ?? [], { by: r.by, at: r.at, text: r.text }]);
+    }
+  const said = byComment(list2);
+  const all = [...said.values()].sort((a2, b) => inTime(a2.add, b.add));
+  const heads = /* @__PURE__ */ new Map();
+  const threads = /* @__PURE__ */ new Map();
+  for (const { add, edit, gone, state } of all) {
+    const c = {
+      id: add.id,
+      by: add.by,
+      at: add.at,
+      text: gone ? null : (edit ?? add).text,
+      ...edit && !gone ? { edited: { by: edit.by, at: edit.at } } : {},
+      ...gone ? { gone: { id: gone.id, by: gone.by, at: gone.at } } : {},
+      ...earlierTexts.has(add.id) ? { was: earlierTexts.get(add.id) } : {}
+    };
+    const head = typeof add.to === "string" ? heads.get(add.to) : void 0;
+    heads.set(add.id, head ?? add.id);
+    if (head) threads.get(head).replies.push(c);
+    else threads.set(add.id, { head: c, replies: [], resolved: state?.kind === "thread.resolve" ? { by: state.by, at: state.at } : null });
+  }
+  return [...threads.values()];
+}
+var standingIn = (t) => [t.head, ...t.replies].filter((c) => c.text !== null);
+var NEAR = 24 * 3600 * 1e3;
 
 // packages/annotate/src/zip.ts
 var DEFAULT_ZIP_LIMITS = { maxEntries: 5e4, maxEntryBytes: 256 << 20, maxTotalBytes: 1 << 30, maxRatio: 1e3 };
@@ -458,6 +553,8 @@ var PATHS = {
   full: ["", "M4 13c-3-7 6-11 10-8s6 9 0 11-8-1-10-3z"],
   eye: ["M1 10c4-7 14-7 18 0-4 7-14 7-18 0z", "", "M10 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"],
   eyeoff: ["M1 10c4-7 14-7 18 0-4 7-14 7-18 0z", "", "M10 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z", "M3 17L17 3"],
+  bub: ["M3 4h14v9.5H9.5L5.5 17v-3.5H3z"],
+  ok: ["M3.5 10.5l4 4 9-9"],
   fill: ["M4 13c-3-7 6-11 10-8s6 9 0 11-8-1-10-3z", "M4 13c-1-2-1-4 0-6l13 5c0 2-1 3-3 4-6 2-8-1-10-3z"]
 };
 var NS = "http://www.w3.org/2000/svg";
@@ -592,7 +689,7 @@ function groupShapes(o) {
     return g;
   };
   const q = o.query.trim().toLowerCase();
-  const hit = (r) => (o.filter === "all" || (o.filter === "here" ? r.here : !r.saved)) && (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ""} ${r.plane}`.toLowerCase().includes(q));
+  const hit = (r) => (o.filter === "all" || (o.filter === "here" ? r.here : o.filter === "open" ? !!r.open : !r.saved)) && (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ""} ${r.plane}`.toLowerCase().includes(q));
   for (const r of o.regions) {
     const g = group(r.label);
     if (!g.ids.length) [g.color, g.hidden] = [r.color, true];
@@ -631,6 +728,7 @@ function factLines(r, stain) {
     [r.label.term && shownText(r.label.term), who, r.loaded ? "from a file" : ""].filter(Boolean).join(" · ")
   ];
 }
+var talkText = (r) => `${r.comments} comment${r.comments === 1 ? "" : "s"}, ${r.open ? `${r.open} open` : "all resolved"}`;
 function annotatePanel(d, addButton) {
   let filter = "all";
   let query = "";
@@ -656,7 +754,8 @@ function annotatePanel(d, addButton) {
   const FILTERS = [
     ["all", "All"],
     ["here", "This plane"],
-    ["new", "Not saved"]
+    ["new", "Not saved"],
+    ["open", ""]
   ];
   const buttons = FILTERS.map(
     ([k, text3]) => h(
@@ -763,6 +862,16 @@ function annotatePanel(d, addButton) {
       kind,
       h("span", { className: "region-label" }, name)
     );
+    if (r.comments) {
+      const said = h("span", {
+        className: `region-talk${r.open ? " open" : ""}`,
+        role: "img",
+        title: talkText(r),
+        "aria-label": talkText(r)
+      });
+      said.append(icon("bub"), String(r.comments));
+      go.append(said);
+    }
     if (!r.saved) go.append(h("i", { className: "region-saved", role: "img", title: "Not saved yet", "aria-label": "Not saved yet" }));
     const at = `${r.axis} ${r.plane}`;
     go.append(h("span", { className: "region-meta" }, r.filling ? `${at} · filling …` : `${at}${stain ? ` · ${stain}` : ""}`));
@@ -791,7 +900,7 @@ function annotatePanel(d, addButton) {
     const labels = /* @__PURE__ */ new Map();
     for (const l of [...groups.map((g) => g.label), ...d.classes(), r.label])
       if (l.source !== "list" || l.list === r.task) labels.set(labelKey2(l), l);
-    const now = JSON.stringify([{ ...r, here: 0, chosen: 0 }, name, stain, others, [...labels.keys()]]);
+    const now = JSON.stringify([{ ...r, here: 0, chosen: 0, comments: 0, open: 0 }, name, stain, others, [...labels.keys()]]);
     if (now === boxSig) return;
     const at = document.activeElement;
     const typing = at instanceof HTMLInputElement && at.id === "hw-name" && box.contains(at);
@@ -927,9 +1036,17 @@ function annotatePanel(d, addButton) {
       });
       buttons.forEach((b, i) => {
         const [k, text3] = FILTERS[i];
+        b.setAttribute("aria-pressed", String(filter === k));
+        if (k === "open") {
+          const open2 = all.filter((r) => r.open).length;
+          b.hidden = filter !== k && !all.some((r) => r.comments);
+          b.title = "Only shapes with open comments";
+          b.setAttribute("aria-label", `With open comments: ${open2}`);
+          b.replaceChildren(icon("bub"), String(open2));
+          return;
+        }
         const n = k === "all" ? all.length : k === "new" ? unsaved : 0;
         b.textContent = n || k === "all" ? `${text3} ${n}` : text3;
-        b.setAttribute("aria-pressed", String(filter === k));
       });
       const at = document.activeElement;
       const li = at && ul.contains(at) ? at.closest("li") : null;
@@ -955,6 +1072,7 @@ function annotatePanel(d, addButton) {
       }
     }
     renderBox(all, names);
+    d.shown?.(box.hidden ? null : box.dataset.id);
   }
   const keepSeen = () => ul.querySelector("li[aria-current]")?.scrollIntoView({ block: "nearest" });
   const resized = new ResizeObserver(keepSeen);
@@ -971,6 +1089,346 @@ function annotatePanel(d, addButton) {
     colorOf,
     nameOf: (id) => nameShapes(inOrder(d.regions() ?? [])).get(id),
     dispose: () => resized.disconnect()
+  };
+}
+
+// packages/app/src/modes/comments-panel.ts
+var HIDDEN = /[\p{Cc}\p{Cf}\p{Co}\p{Zl}\p{Zp}]/gu;
+var plainText = (s) => s.replace(HIDDEN, (c) => /[\n\t\u200c\u200d]/.test(c) ? c : "?");
+var oneLine = (s) => plainText(s).replace(/\s+/g, " ");
+function timeText(at, now = /* @__PURE__ */ new Date()) {
+  const d = new Date(at);
+  const year = d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" };
+  return d.toLocaleString("en-US", { month: "short", day: "numeric", ...year, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+}
+function writerText(by2, own = false) {
+  if (own) return "You";
+  if (by2 === NO_NAME) return "No name";
+  const name = oneLine(by2).trim();
+  return /^(you|no name)$/i.test(name) ? `“${name}” (name)` : name;
+}
+var inPlace = (list2) => [...list2.filter((t) => !t.resolved), ...list2.filter((t) => t.resolved)];
+var COPIES = "Copies that others have show the text until they take in your update. Names are not checked: somebody who uses your name can delete your text there, too.";
+function commentsPanel(d, about) {
+  let shape = null;
+  let sig = "";
+  const states = /* @__PURE__ */ new Map();
+  const fields = /* @__PURE__ */ new Map();
+  const stateOf = (id) => {
+    let s = states.get(id);
+    if (!s) states.set(id, s = { reply: null, edit: null, menu: null, unfolded: /* @__PURE__ */ new Set() });
+    return s;
+  };
+  const tab = (key, text3) => h("button", { type: "button", role: "tab", id: `hw-tab-${key}`, dataset: { tab: key }, onclick: () => setTab(key) }, text3);
+  const tabs = [tab("shape", "Shape"), tab("talk", "Comments")];
+  const shut = h(
+    "button",
+    { type: "button", id: "hw-talk-close", title: "Close (Esc)", "aria-label": "Close", onclick: () => d.close() },
+    "✕"
+  );
+  const head = h("h3", { id: "hw-talk-head" });
+  const threads = h("div", { id: "hw-threads" });
+  const fresh = h("div", { id: "hw-comment-new" });
+  const talk = h("section", { id: "hw-talk", "aria-label": "Comments on the selected shape" }, head, threads, fresh);
+  const bar = h("div", { id: "hw-tabs" }, h("div", { role: "tablist", "aria-label": "The selected shape" }, ...tabs), shut);
+  const box = h("div", { id: "hw-one", hidden: true }, bar, about, talk);
+  function setTab(key) {
+    box.dataset.tab = key;
+    for (const t of tabs) t.setAttribute("aria-selected", String(t.dataset.tab === key));
+  }
+  setTab("shape");
+  const writes = () => {
+    const at = document.activeElement;
+    return at instanceof HTMLTextAreaElement && talk.contains(at);
+  };
+  talk.addEventListener("focusin", () => writes() && d.writing(true));
+  talk.addEventListener("focusout", () => setTimeout(() => d.writing(writes()), 250));
+  function field(key, o) {
+    const old = fields.get(key);
+    if (old) return old;
+    const id = shape;
+    let busy = false;
+    const text3 = h("textarea", { rows: 1, maxLength: COMMENT_LIMITS.text, placeholder: o.hint, "aria-label": o.hint });
+    text3.defaultValue = o.start ?? "";
+    text3.dir = "auto";
+    const who = h("span", { className: "note" });
+    const send = h("button", { type: "button", className: "primary", dataset: { talk: "send" }, onclick: () => void go() }, o.button);
+    const wrong = h("p", { role: "alert", className: "hw-warn", hidden: true });
+    const stop = h("button", { type: "button", dataset: { talk: "cancel" }, onclick: () => f.close() }, "Cancel");
+    const el = h("div", { className: "hw-write" }, text3, wrong, h("div", { className: "hw-line" }, who, stop, send));
+    const update = () => {
+      const me = d.me();
+      who.textContent = me === NO_NAME ? "no name given" : `as ${oneLine(me)}`;
+      who.title = me === NO_NAME ? "You can type your name under Save. It is asked for when you save" : "The name typed under Save. Nobody checks it";
+      send.disabled = busy || !text3.value.trim() || text3.value === o.start;
+    };
+    const leave = () => {
+      fields.delete(key);
+      el.classList.remove("on");
+      if (el.contains(document.activeElement)) document.activeElement.blur();
+      o.done();
+    };
+    async function go() {
+      if (busy || !text3.value.trim() || text3.value === o.start) return;
+      busy = true;
+      wrong.hidden = true;
+      update();
+      try {
+        await d.act(id, o.send(text3.value));
+        leave();
+      } catch (e) {
+        wrong.textContent = e instanceof Error ? e.message : String(e);
+        wrong.hidden = false;
+      } finally {
+        busy = false;
+        update();
+      }
+    }
+    text3.addEventListener("focus", () => {
+      el.classList.add("on");
+      update();
+    });
+    text3.addEventListener("input", update);
+    text3.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        void go();
+      } else if (e.key === "Escape") {
+        e.stopPropagation();
+        if (!text3.value.trim() || text3.value === o.start) f.close();
+        else {
+          text3.blur();
+          if (key !== `${id} new`) o.done();
+        }
+      } else return;
+      e.stopPropagation();
+    });
+    const f = { shape: id, el, text: text3, update, close: leave };
+    fields.set(key, f);
+    update();
+    return f;
+  }
+  const button = (text3, act, onclick, more = {}) => h("button", { type: "button", dataset: { talk: act }, onclick, ...more }, text3);
+  function render(force = false) {
+    if (shape === null) return;
+    const id = shape;
+    const s = stateOf(id);
+    const list2 = d.records(id);
+    const me = d.me();
+    const all = inPlace(threadsOf(list2));
+    const there = new Set(all.flatMap((t) => [t.head.id, ...t.replies.map((c) => c.id)]));
+    const heads = new Set(all.filter((t) => !t.resolved && standingIn(t).length).map((t) => t.head.id));
+    if (s.reply && !heads.has(s.reply)) s.reply = null;
+    if (s.edit && !there.has(s.edit)) s.edit = null;
+    if (s.menu && !there.has(s.menu)) s.menu = null;
+    const now = JSON.stringify([id, me, all, s.reply, s.edit, s.menu, [...s.unfolded], [...there].filter(d.wrote)]);
+    if (!force && now === sig) return;
+    sig = now;
+    const n = all.reduce((k, t) => k + standingIn(t).length, 0);
+    head.textContent = tabs[1].textContent = n ? `Comments ${n}` : "Comments";
+    const again = (change, focus) => () => {
+      change();
+      render(true);
+      focus?.()?.focus();
+    };
+    const run2 = (a2, focus) => () => {
+      s.menu = null;
+      const done = () => {
+        render(true);
+        if (focus && shape === id)
+          threadEl(focus)?.querySelector('[data-talk="reply"], [data-talk="fold"], [data-talk="again"]')?.focus();
+      };
+      d.act(id, a2).then(done, (e) => {
+        done();
+        d.tell(e instanceof Error ? e.message : String(e));
+      });
+    };
+    const threadEl = (of) => [...threads.children].find((x) => x.dataset.thread === of);
+    const mine = (c) => d.wrote(c.id) || me !== NO_NAME && c.by === me;
+    const nameOf = (x, own = false) => writerText(x.by, own);
+    const goneText = (c) => {
+      if (!c.gone) return "Comment deleted";
+      const you = c.gone.by === me && (me !== NO_NAME || d.wrote(c.gone.id));
+      const who = you ? " by you" : c.gone.by === NO_NAME ? "" : ` by ${nameOf(c.gone)}`;
+      return `Comment deleted${who}, ${timeText(c.gone.at)}`;
+    };
+    const editing = (c) => {
+      const f2 = field(`${id} edit ${c.id}`, {
+        hint: "Edit the comment",
+        button: "Save",
+        start: c.text,
+        send: (text3) => ({ op: "edit", of: c.id, text: text3 }),
+        done: again(() => s.edit = null)
+      });
+      return f2.el;
+    };
+    const one = (c, t) => {
+      const re = c !== t.head;
+      const before = c.was && h(
+        "details",
+        { className: "hw-was" },
+        h("summary", {}, c.was.length === 1 ? "Earlier text" : `${c.was.length} earlier texts`),
+        ...c.was.map((w) => {
+          const p = h("p", {}, plainText(w.text));
+          p.dir = "auto";
+          return h("div", {}, h("span", { className: "note" }, h("bdi", {}, nameOf(w)), `, ${timeText(w.at)}`), p);
+        }),
+        button("Remove", "forget", run2({ op: "forget", of: c.id }, t.head.id))
+      );
+      if (c.text === null)
+        return h("div", { className: `hw-said gone${re ? " re" : ""}`, dataset: { comment: c.id } }, goneText(c), before);
+      const own = mine(c);
+      const time = h("time", { dateTime: c.at, title: new Date(c.at).toLocaleString("en-US") }, timeText(c.at));
+      const edited = c.edited && h(
+        "span",
+        { className: "note", title: `${nameOf(c.edited)}, ${timeText(c.edited.at)}` },
+        c.edited.by === c.by ? "edited" : `edited by ${nameOf(c.edited)}`
+      );
+      const dots = own && s.edit !== c.id && button(
+        "•••",
+        "menu",
+        again(
+          () => s.menu = s.menu === c.id ? null : c.id,
+          () => threads.querySelector(`[data-of="${c.id}"]`)
+        ),
+        {
+          "aria-expanded": String(s.menu === c.id),
+          "aria-label": "Edit or delete this comment"
+        }
+      );
+      if (dots) dots.dataset.of = c.id;
+      const text3 = h("p", {}, plainText(c.text));
+      text3.dir = "auto";
+      return h(
+        "div",
+        { className: `hw-said${re ? " re" : ""}`, dataset: { comment: c.id } },
+        h(
+          "div",
+          { className: "hw-line" },
+          h("b", { title: own ? "" : "As typed. Nobody checks it" }, h("bdi", {}, nameOf(c, d.wrote(c.id) && c.by === me))),
+          time,
+          edited,
+          dots
+        ),
+        s.edit === c.id ? editing(c) : text3,
+        before,
+        s.menu === c.id && s.edit !== c.id && h(
+          "div",
+          { className: "hw-line" },
+          button(
+            "Edit",
+            "edit",
+            again(
+              () => Object.assign(s, { edit: c.id, reply: null, menu: null }),
+              () => fields.get(`${id} edit ${c.id}`)?.text
+            )
+          ),
+          button("Delete", "delete", run2({ op: "delete", of: c.id }, t.head.id))
+        ),
+        s.menu === c.id && s.edit !== c.id && h("p", { className: "hw-copies" }, COPIES)
+      );
+    };
+    const thread = (t) => {
+      const of = t.head.id;
+      const open2 = !t.resolved || s.unfolded.has(of);
+      const line = t.resolved ? open2 ? `Resolved by ${t.resolved.by === me && me !== NO_NAME ? "you" : nameOf(t.resolved)}` : `Resolved: ${oneLine(standingIn(t)[0]?.text ?? goneText(t.head))}` : "";
+      const fold = t.resolved && h(
+        "button",
+        {
+          type: "button",
+          className: "hw-fold",
+          dataset: { talk: "fold" },
+          "aria-expanded": String(open2),
+          onclick: again(
+            () => open2 ? s.unfolded.delete(of) : s.unfolded.add(of),
+            () => threadEl(of)?.querySelector('[data-talk="fold"]')
+          )
+        },
+        icon("ok"),
+        h("span", {}, line)
+      );
+      const el = h("div", { className: "hw-thread", dataset: { thread: of } }, fold);
+      if (!open2) return el;
+      el.append(one(t.head, t), ...t.replies.map((c) => one(c, t)));
+      if (s.reply === of)
+        el.append(
+          field(`${id} reply ${of}`, {
+            hint: "Write a reply",
+            button: "Reply",
+            send: (text3) => ({ op: "add", to: of, text: text3 }),
+            done: again(
+              () => s.reply = null,
+              () => threadEl(of)?.querySelector('[data-talk="reply"]')
+            )
+          }).el
+        );
+      else if (standingIn(t).length)
+        el.append(
+          h(
+            "div",
+            { className: "hw-line" },
+            ...t.resolved ? [button("Open again", "again", run2({ op: "open", of }, of))] : [
+              button(
+                "Reply",
+                "reply",
+                again(
+                  () => Object.assign(s, { reply: of, edit: null, menu: null }),
+                  () => fields.get(`${id} reply ${of}`)?.text
+                )
+              ),
+              button("Resolve", "resolve", () => {
+                s.unfolded.delete(of);
+                run2({ op: "resolve", of }, of)();
+              })
+            ]
+          )
+        );
+      return el;
+    };
+    const at = document.activeElement;
+    const held = at instanceof HTMLTextAreaElement && threads.contains(at) ? { at, from: at.selectionStart, to: at.selectionEnd } : null;
+    const top = threads.scrollTop;
+    threads.replaceChildren(...all.map(thread));
+    threads.hidden = !all.length;
+    threads.scrollTop = top;
+    if (held && threads.contains(held.at)) {
+      held.at.focus({ preventScroll: true });
+      held.at.setSelectionRange(held.from, held.to);
+    }
+    const f = field(`${id} new`, {
+      hint: all.length ? "Write another comment" : "Write a comment",
+      button: "Comment",
+      send: (text3) => ({ op: "add", text: text3 }),
+      done: () => {
+        render(true);
+        [...threads.querySelectorAll('[data-talk="reply"]')].pop()?.focus();
+      }
+    });
+    f.text.placeholder = all.length ? "Write another comment" : "Write a comment";
+    f.update();
+    if (fresh.firstChild !== f.el) fresh.replaceChildren(f.el);
+    fresh.hidden = !!(s.reply || s.edit);
+  }
+  return {
+    box,
+    show(id) {
+      if (id !== shape) {
+        shape = id;
+        sig = "";
+        fresh.replaceChildren();
+        threads.replaceChildren();
+        if (id !== null) setTab(d.records(id).length ? "talk" : "shape");
+      }
+      box.hidden = id === null;
+      if (id === null) d.writing(false);
+      render();
+    },
+    drafts: () => [...fields.values()].filter((f) => d.there(f.shape) && f.text.value.trim() && f.text.value !== f.text.defaultValue).length,
+    dispose() {
+      fields.clear();
+      states.clear();
+    }
   };
 }
 
@@ -1355,7 +1813,7 @@ var BLOCK = 1 << 20;
 
 // packages/readers/src/slab-picture.ts
 var WIDEST = 320;
-var MOST = 4e6;
+var MOST2 = 4e6;
 function gray(v, width, height) {
   const sample = [];
   const step2 = Math.max(1, Math.floor(v.length / 2e4));
@@ -1376,7 +1834,7 @@ async function slabPixels(strips) {
   const s = new Slab2(strips, false);
   await s.init("top");
   const [nz, ny, nx] = s.levels[s.top].shape;
-  if (ny * nx > MOST) return null;
+  if (ny * nx > MOST2) return null;
   const z = Math.floor(nz / 2);
   return gray(await s.crop(s.top, z, z + 1, 0, ny, 0, nx), nx, ny);
 }
@@ -2063,11 +2521,11 @@ function inOrder2(items, key, compare = {}) {
       facts: Object.fromEntries(FACTS.map((k) => [k, k === "position" ? valueOf(t, k) : valueOf(t, k)?.toString()]))
     }));
     if (FACTS.includes(key)) return inStackOrder(full, key).map((x) => x.t);
-    const cmp = compare[key] ?? byName;
+    const cmp2 = compare[key] ?? byName;
     return inStackOrder(full, "position").map((x) => x.t).sort((a2, b) => {
       const [x, y] = [valueOf(a2, key), valueOf(b, key)];
       if (x === void 0 || y === void 0) return x === y ? 0 : x === void 0 ? 1 : -1;
-      return typeof x === "number" && typeof y === "number" ? x - y : cmp(String(x), String(y));
+      return typeof x === "number" && typeof y === "number" ? x - y : cmp2(String(x), String(y));
     });
   });
 }
@@ -2185,13 +2643,13 @@ var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 var END = "!";
 var PATH2 = 1e3;
-var MOST2 = 2e4;
+var MOST3 = 2e4;
 function unpackNames(text3) {
   const out = [];
   for (const e of text3.split(END)) {
     const [b, pre, suf] = [...e.slice(0, 3)].map((c) => DIGITS.indexOf(c));
     const like = b === 0 ? "" : out[out.length - b];
-    if (e.length < 3 || b < 0 || pre < 0 || suf < 0 || like === void 0 || pre + suf > like.length || out.length >= MOST2)
+    if (e.length < 3 || b < 0 || pre < 0 || suf < 0 || like === void 0 || pre + suf > like.length || out.length >= MOST3)
       return void 0;
     const name = like.slice(0, pre) + e.slice(3) + like.slice(like.length - suf);
     if (name.length > PATH2) return void 0;
@@ -2226,7 +2684,7 @@ function lengthen(x) {
   const p = x.planes;
   let planes = p;
   if (isObj(p)) {
-    const n = Number.isInteger(p.n) && p.n > 0 && p.n <= MOST2 ? p.n : 0;
+    const n = Number.isInteger(p.n) && p.n > 0 && p.n <= MOST3 ? p.n : 0;
     const paths = Array.isArray(files) ? inOrder3(files, n, isObj(x.options) && x.options.reverse === true) : [];
     const cols = COLUMNS.map((k) => [k, unpackColumn(k, p[k], n, paths)]);
     planes = Array.from({ length: n }, (_, i) => Object.fromEntries(cols.map(([k, c]) => [k, c[i] ?? void 0])));
@@ -4053,7 +4511,7 @@ function blocksAround(views, layer, box) {
 var SET_SCHEMA = "allineate.review-set";
 var ANSWERS_SCHEMA = "allineate.review-answers";
 var VERSION2 = "1.0.0";
-var LIMITS = {
+var LIMITS2 = {
   bytes: 25e6,
   structures: 2e3,
   places: 2e3,
@@ -4079,7 +4537,7 @@ function readReviewSet(text3) {
     return void 0;
   };
   const end = () => ({ set: null, problems });
-  if (text3.length > LIMITS.bytes) return bad("file", `larger than ${LIMITS.bytes / 1e6} MB`), end();
+  if (text3.length > LIMITS2.bytes) return bad("file", `larger than ${LIMITS2.bytes / 1e6} MB`), end();
   let j;
   try {
     j = JSON.parse(text3);
@@ -4138,7 +4596,7 @@ function readReviewSet(text3) {
     };
   }
   const images = {};
-  for (const [id2, v] of map(j, "images", LIMITS.images)) {
+  for (const [id2, v] of map(j, "images", LIMITS2.images)) {
     const w = `images.${id2}`;
     const o = isObj3(v) ? v : (bad(w, "not an object"), {});
     const size3 = (x) => x === null || isNum(x) && x >= 1e-6 && x <= 1e6;
@@ -4202,7 +4660,7 @@ function readReviewSet(text3) {
   }
   const places = [];
   const seenPlace = /* @__PURE__ */ new Map();
-  for (const [i, v] of list2(j, "places", "", LIMITS.places).entries()) {
+  for (const [i, v] of list2(j, "places", "", LIMITS2.places).entries()) {
     const o = isObj3(v) ? v : (bad(`places[${i}]`, "not an object"), {});
     const id2 = str2(o, "id", `places[${i}]`, 100, true) ?? "";
     const w = `places[${i}]${id2 ? ` "${id2}"` : ""}`;
@@ -4248,7 +4706,7 @@ function readReviewSet(text3) {
   const structures = [];
   const seen = /* @__PURE__ */ new Set();
   let all = 0;
-  for (const [i, v] of list2(j, "structures", "", LIMITS.structures).entries()) {
+  for (const [i, v] of list2(j, "structures", "", LIMITS2.structures).entries()) {
     const o = isObj3(v) ? v : (bad(`structures[${i}]`, "not an object"), {});
     const id2 = str2(o, "id", `structures[${i}]`, 100, true) ?? "";
     const w = `structures[${i}]${id2 ? ` "${id2}"` : ""}`;
@@ -4265,11 +4723,11 @@ function readReviewSet(text3) {
     const color = str2(o, "color", w, 7);
     if (color && !/^#[0-9a-fA-F]{6}$/.test(color)) bad(`${w}.color`, "a color such as #ff6a4d");
     let points = 0;
-    const versions = list2(o, "versions", `${w}.`, LIMITS.versions).map((q, k) => {
+    const versions = list2(o, "versions", `${w}.`, LIMITS2.versions).map((q, k) => {
       const vw = `${w}.versions[${k}]`;
       const vo = isObj3(q) ? q : (bad(vw, "not an object"), {});
       if (!Number.isInteger(vo.version) || vo.version < 0) bad(`${vw}.version`, "a whole number");
-      const shapes = list2(vo, "shapes", `${vw}.`, LIMITS.shapes).map((s, n) => {
+      const shapes = list2(vo, "shapes", `${vw}.`, LIMITS2.shapes).map((s, n) => {
         const sw = `${vw}.shapes[${n}]`;
         const so = isObj3(s) ? s : (bad(sw, "not an object"), {});
         const closed = so.closed !== false;
@@ -4289,7 +4747,7 @@ function readReviewSet(text3) {
     });
     if (versions.some((q, k) => k > 0 && q.version <= versions[k - 1].version)) bad(`${w}.versions`, "the numbers must go up");
     all += points;
-    if (points > LIMITS.points) bad(w, `more than ${LIMITS.points} points`);
+    if (points > LIMITS2.points) bad(w, `more than ${LIMITS2.points} points`);
     structures.push({
       id: id2,
       place,
@@ -4302,10 +4760,10 @@ function readReviewSet(text3) {
       versions
     });
   }
-  if (all > LIMITS.allPoints) bad("structures", `more than ${LIMITS.allPoints} points in all`);
+  if (all > LIMITS2.allPoints) bad("structures", `more than ${LIMITS2.allPoints} points in all`);
   const hidden = {};
   if (j.hidden !== void 0) {
-    for (const [id2, v] of map(j, "hidden", LIMITS.structures)) {
+    for (const [id2, v] of map(j, "hidden", LIMITS2.structures)) {
       const w = `hidden.${id2}`;
       if (!seen.has(id2)) bad(w, "no structure with this id");
       const o = isObj3(v) ? v : (bad(w, "not an object"), {});
@@ -4674,7 +5132,7 @@ var through = async (bytes2, t, max) => {
   return all;
 };
 async function packSet(text3) {
-  const b = await through(new TextEncoder().encode(text3), new CompressionStream("deflate-raw"), LIMITS.bytes);
+  const b = await through(new TextEncoder().encode(text3), new CompressionStream("deflate-raw"), LIMITS2.bytes);
   if (b.length > LINK_MAX * 3 / 4) return null;
   let s = "";
   for (const q of b) s += String.fromCharCode(q);
@@ -4685,7 +5143,7 @@ async function unpackSet(word) {
   try {
     const raw = atob(word.replace(/-/g, "+").replace(/_/g, "/"));
     const b = Uint8Array.from(raw, (c) => c.charCodeAt(0));
-    return new TextDecoder("utf-8", { fatal: true }).decode(await through(b, new DecompressionStream("deflate-raw"), LIMITS.bytes));
+    return new TextDecoder("utf-8", { fatal: true }).decode(await through(b, new DecompressionStream("deflate-raw"), LIMITS2.bytes));
   } catch {
     throw new Error("the link is cut or changed");
   }
@@ -7726,6 +8184,20 @@ async function installModes(o) {
     { type: "button", id: "hw-label-add", title: "New label", "aria-label": "New label", onclick: () => openLabels(plusBtn) },
     "＋"
   );
+  let writing = false;
+  function setWriting(on) {
+    if (on === writing) return;
+    writing = on;
+    document.body.classList.toggle("hw-writing", on);
+    fitKeyboard();
+    if (on) requestAnimationFrame(() => document.activeElement?.scrollIntoView?.({ block: "nearest" }));
+  }
+  function fitKeyboard() {
+    const v = window.visualViewport;
+    const covered2 = v && writing && v.scale < 1.01 ? Math.max(0, Math.round(innerHeight - v.height)) : 0;
+    document.body.style.setProperty("--hw-kb", `${covered2}px`);
+  }
+  window.visualViewport?.addEventListener("resize", fitKeyboard);
   const listLabel = (cls) => shell.classLabel?.(cls) ?? { source: "list", text: CLASS_NAMES[cls] ?? String(cls), class: cls };
   const currentLabel = () => shell.currentLabel?.() ?? listLabel(session.annotate.cls);
   const annots = annotatePanel(
@@ -7747,9 +8219,27 @@ async function installModes(o) {
       close: () => shell.hook()?.trace?.select?.(null),
       edit: async (id, op) => shell.hook()?.trace?.edit?.(id, op),
       hide: (ids, on) => shell.hook()?.trace?.setHiddenAll?.(ids, on),
-      showOnly: (ids) => shell.hook()?.trace?.showOnly?.(ids)
+      showOnly: (ids) => shell.hook()?.trace?.showOnly?.(ids),
+      shown: (id) => talk.show(id)
     },
     plusBtn
+  );
+  const talk = commentsPanel(
+    {
+      records: (id) => shell.hook()?.trace?.records?.(id) ?? [],
+      wrote: (id) => !!shell.hook()?.trace?.wrote?.(id),
+      me: () => shell.hook()?.trace?.options?.().annotator || "anonymous",
+      act: async (id, act) => {
+        const t = shell.hook()?.trace;
+        if (!t?.edit) throw new Error("The view is not there yet.");
+        await t.edit(id, { op: "comment", act });
+      },
+      writing: setWriting,
+      close: () => shell.hook()?.trace?.select?.(null),
+      there: (id) => !!shell.hook()?.trace?.regions?.().some((r) => r.id === id),
+      tell: (text3) => shell.tell?.(text3, "error")
+    },
+    annots.box
   );
   const regions = annots.list;
   new MutationObserver(() => regions.dataset.live === "1" && annots.render()).observe(regions, { attributeFilter: ["data-live"] });
@@ -7779,7 +8269,7 @@ async function installModes(o) {
   const annName = annSec.querySelector("#trace-annotator");
   if (annName) annName.title = "Kept with the shapes, and in this browser tab only. Not checked.";
   const labelFiles = h("section", {}, h("h3", {}, "Label file, for other programs"));
-  adopt(labelFiles, ["trace-export", "trace-load"]);
+  adopt(labelFiles, ["trace-export", "trace-load", "trace-comments"]);
   const projClose = projPop.querySelector("#hw-projpop-close");
   if (projClose) projClose.before(annSec, labelFiles);
   const openData = byId("open-data");
@@ -7916,7 +8406,7 @@ async function installModes(o) {
   };
   placeTrack();
   coarse.addEventListener("change", placeTrack);
-  panel("annotate", "right", backToReview, regions, annots.box).id = "hw-side";
+  panel("annotate", "right", backToReview, regions, talk.box).id = "hw-side";
   const coarseBox = h("div", { id: "hw-coarse", role: "status", hidden: true });
   const partBox = h("div", { id: "hw-part", role: "status", hidden: true });
   byId("notes")?.append(partBox, coarseBox);
@@ -9164,6 +9654,9 @@ async function installModes(o) {
     },
     get review() {
       return review;
+    },
+    get unsentComments() {
+      return talk.drafts();
     },
     get unsavedReview() {
       return unsavedReview();

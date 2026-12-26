@@ -110,9 +110,9 @@ JPEG file is loaded as a whole: from 20 MB on, the page says how large it is bef
 - **Volumes**, such as HiP-CT and MRI, open in the middle plane. The list at the lower left has the other planes, and
   **all**: the three planes and 3-D.
 - **Slides**, one file each, open alone or together, also when their pixel sizes differ. Different sections become one stack. You can then [compare them](#compare-stains-and-sections).
-- The brightness comes from the data in the middle of the image. You can change it in the panel of the layer.
-- **Color images** open as stored. Black and white point, contrast, one color as gray and more are in the
-  [Channels panel](CHANNELS.md#color-images). An image that is very dark offers **Brighten it**.
+- **Brightness and color.** A gray image opens with the brightness of the data in its middle, a color image as stored. Black and white
+  point, gamma, color, **Auto** and more are in the [Channels panel](CHANNELS.md#opened-images), the same for every image. A very dark
+  color image offers **Brighten it**.
 - OME-Zarr 0.4, 0.5 and 0.6 are read, with whole numbers of up to 32 bits and 32-bit floats. Of a time series, the first time point
   is shown. When a file cannot be opened, the page says why.
 
@@ -409,6 +409,23 @@ the plane and the stain it was drawn on, and an eye.
   label, so all its shapes change. Type a name if you need one, or leave it empty to have the shape named after its label. A name is free text and is saved in files and links.
 - **Hide** and **Only this** are for this view only. Exports and links keep every shape.
 
+**Comments.** Under the box of the selected shape you can write a comment, and **Reply** to one. On a tablet and in a small window the box has
+two tabs for this, **Shape** and **Comments**. Ctrl+Enter, or Cmd+Enter on a Mac, sends what you typed. **Resolve** folds a thread to one line, and **Open again** opens it. Under **•••** you
+can edit or delete your own comments. Undo takes back each step. Shapes loaded from a file can have comments, too.
+
+![Annotate: an outline on YO is selected, with an open thread of three comments and a resolved one on the right. The scale bar is 10 mm.](img/comments.jpg)
+
+- The row of a shape shows how many comments it has, in bold while a thread is open. The button with the speech bubble over the list
+  leaves only the shapes with open threads.
+- Your name stands on what you write. You type it under ▾ beside **Save**, and nobody checks it.
+- Comments are saved in project files and label files, **not in links**. The page says so before the first file. Without names, the texts stay as written.
+- To get the comments of a colleague onto your own shapes, use **Add only the comments of a file** under ▾ beside **Save**. Nothing else of
+  the file comes in, and a comment that you already have is not added twice. The page first says how many comments
+  are new, changed or deleted, and who wrote them. A text that the file changes stays under the comment as **Earlier text**, until you
+  **Remove** it. When you delete your own comment, its texts are gone for good, also from the copy of a colleague as soon as they take in your
+  update. **Comment deleted**, with your name and the time, stays. Names are not checked: somebody who uses your name can delete your text in every
+  copy that takes their file in. The page asks before, and Undo takes it back. If a shape would get more than 200 comments, nothing is added. It works for shapes that came from the same file.
+
 The plane numbers in the list, in the messages and under the image are the same: planes of the image. Outlines have the color of
 their class until you give the label another one.
 
@@ -468,7 +485,7 @@ shapes are not filled, with an option to omit your current name. Then it downloa
 [label schema](../labels/SCHEMA.md). It holds:
 
 - every shape as a vector annotation on its plane, with vertices in micrometers, its kind, its label (text, and for a term
-  the CURIE, IRI and ontology release), its class, author and time;
+  the CURIE, IRI and ontology release), its class, author and time, and the comments on it;
 - the painted labels of each label set;
 - a provenance record and a reference to the volume.
 

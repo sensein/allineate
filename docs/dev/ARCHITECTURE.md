@@ -27,6 +27,7 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 | `registry.js`                                | `models/src/registry.ts`  | moved (generated) |
 | `plan.js`                                    | `runtime/src/plan.ts`     | moved (generated) |
 | `trace.js` (new: tracing geometry, painted-label store, undo) | `annotate/src/trace.ts` | new (generated); its DOM / viewer glue is the pilot module `trace-ui.js` |
+| `comments.js` (new: comments on a shape as records that can be joined, issue #462) | `annotate/src/comments.ts` (+ `records.ts`) | new (generated); used by `trace-ui.js`, and shown by `app/src/modes/comments-panel.ts` |
 | `project.js` (new: project file: read, write, validate, migrate; issue #22) | `annotate/src/project.ts` (+ `zip.ts`, `jsontext.ts`) | new (generated); its page glue is the pilot module `project-ui.js` |
 | `review.js` (new: review panel for Python code from links and files, issue #67, and for layers that need consent, issue #119) | `app/src/review.ts` (pure: scan, SHA-256, approval record, framing) + `app/src/consent.ts` (pure: consent per layer) + `app/src/review-panel.ts` (DOM) | new (generated); used by `shell.js` and `ng-hook.js` |
 | `share.js` (new: what copied links and label files carry, and the dialog that says so; issue #76) | `app/src/share.ts` (pure) + `app/src/share-dialog.ts` (DOM) | new (generated); used by `shell.js` |
@@ -328,7 +329,9 @@ loads, `sanitizeState(state, ctx)` (`packages/core/src/sanitize.ts`, pure) decid
   kept for the page that opens the state to point at itself, #73); `local://annotations`; the app's own shaders
   (presets: the image shader, the line shader of model outlines, and the tracing module's outline shader, which shows an
   outline on its own plane in its color, #145, #149) with numeric controls; the channel shader of a multi-channel view
-  (#18), whose controls also hold its color (`#rrggbb`) and the fire checkbox.
+  (#18), whose controls also hold its color (`#rrggbb`) and the fire checkbox; the shaders of opened images (`color.ts`, and
+  `gray.ts`, #374), whose controls also hold black and white point as numbers, or as digits for
+  64-bit whole numbers (`range`, `window`).
 - **Needs consent** (left out, or loaded with the default shader, until the person agrees): a source on any other
   host (loading from it sends that host the person's IP address); a DANDI zarr this site does not list; any custom
   shader (it can hide or change what a layer shows).
