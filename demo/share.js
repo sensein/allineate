@@ -201,6 +201,31 @@ var earlierIn = (annotations = []) => annotations.reduce((n, a) => {
 }, 0);
 var earlierText = (n) => `${n} earlier text${n === 1 ? "" : "s"} of comments`;
 var commentsText = ({ comments, shapes }) => `${comments} comment${comments === 1 ? "" : "s"} on ${shapes} shape${shapes === 1 ? "" : "s"}`;
+function readTalk(v) {
+  if (!v || typeof v !== "object") return null;
+  const k = v;
+  const ids = (l) => Array.isArray(l) ? l.filter((x) => typeof x === "string") : [];
+  const a = k.away;
+  const n = (x) => Number.isSafeInteger(x) && x > 0 ? x : 0;
+  return {
+    of: (Array.isArray(k.of) ? k.of : []).filter((e) => Array.isArray(e) && typeof e[0] === "string").map(([id, list]) => [id, readRecords(list).records]),
+    changed: ids(k.changed),
+    mine: ids(k.mine),
+    away: a ? { comments: n(a.comments), earlier: n(a.earlier), ...a.unknown ? { unknown: true } : {} } : null
+  };
+}
+var alsoAway = (a, l) => ({
+  ...a,
+  comments: (a?.comments ?? 0) + countComments(l).comments,
+  earlier: (a?.earlier ?? 0) + l.filter((r) => r.kind === WAS).length
+});
+function withoutTalk(v) {
+  const k = readTalk(v);
+  if (!k) return null;
+  const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
+  return { of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
+}
+var noneAway = (a) => !a || !(a.comments || a.earlier || a.unknown);
 var NEAR = 24 * 3600 * 1e3;
 
 // packages/core/src/source.ts
@@ -730,5 +755,6 @@ export {
   runOf,
   shownName,
   typedNames,
-  withMode
+  withMode,
+  withoutTalk
 };

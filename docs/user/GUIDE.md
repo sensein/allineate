@@ -419,6 +419,9 @@ can edit or delete your own comments. Undo takes back each step. Shapes loaded f
   leaves only the shapes with open threads.
 - Your name stands on what you write. You type it under ▾ beside **Save**, and nobody checks it.
 - Comments are saved in project files and label files, **not in links**. The page says so before the first file. Without names, the texts stay as written.
+- After a reload the saved comments are back with their shapes. Three kinds are not: comments on shapes that were loaded from a file, the
+  **Earlier text** of a comment that somebody else deleted, and all of them when the browser has no room. The page then says how many are missing,
+  counts that as not saved, and asks before you save. Open the saved file again to have them.
 - To get the comments of a colleague onto your own shapes, use **Add only the comments of a file** under ▾ beside **Save**. Nothing else of
   the file comes in, and a comment that you already have is not added twice. The page first says how many comments
   are new, changed or deleted, and who wrote them. A text that the file changes stays under the comment as **Earlier text**, until you

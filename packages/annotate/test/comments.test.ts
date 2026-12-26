@@ -18,6 +18,11 @@ import {
   threadsOf,
   timeAfter,
   withoutName,
+  awayText,
+  noneAway,
+  readTalk,
+  recordsForView,
+  withoutTalk,
   type CommentAct,
   type Rec,
 } from '../src/index.js';
@@ -451,5 +456,55 @@ describe('small things', () => {
     expect(() => say(last, { op: 'edit', of, text: 'y' })).toThrow('nothing can follow it');
     expect(threadsOf(say(last, { op: 'delete', of }))[0]!.head.text).toBeNull();
     expect(say(last, { op: 'add', text: 'y' })).toHaveLength(2);
+  });
+});
+
+describe('the comments that a tab keeps for a reload (#506)', () => {
+  const say = (l: readonly Rec[], by: string, a: CommentAct) => act(l, 's1', by, a);
+  const first = say([], 'Ana', { op: 'add', text: 'Stays.' });
+  const both = say(first, 'Ana', { op: 'add', text: 'Goes.' });
+  const id = both.find((r) => r.text === 'Goes.')!.id;
+  it('are the saved ones', () => {
+    expect(recordsForView(both)).toEqual({ records: both, earlier: 0, changed: false });
+    const more = say(both, 'Ana', { op: 'add', text: 'Not saved.' });
+    expect(recordsForView(both, more)).toEqual({ records: both, earlier: 0, changed: false });
+  });
+  it('never have the text of a deleted comment, saved or not, and say who deleted it', () => {
+    const now = say(both, 'Ana', { op: 'delete', of: id });
+    const v = recordsForView(both, now);
+    expect(JSON.stringify(v.records)).not.toContain('Goes.');
+    expect(threadsOf(v.records)[1]!.head).toMatchObject({ by: 'Ana', text: null, gone: { by: 'Ana' } });
+    expect(v.changed).toBe(true);
+    expect(recordsForView(now)).toEqual({ records: now, earlier: 0, changed: false });
+    const edited = say(both, 'Ana', { op: 'edit', of: id, text: 'Goes, too.' });
+    expect(JSON.stringify(recordsForView(edited, say(edited, 'Ana', { op: 'delete', of: id })).records)).not.toContain('Goes');
+  });
+  it('count the earlier text of a comment that somebody else deleted: it is not kept', () => {
+    const taken = takeIn(both, say(both, 'Ben', { op: 'delete', of: id })).records;
+    expect(JSON.stringify(taken)).toContain('Goes.');
+    const v = recordsForView(taken);
+    expect(JSON.stringify(v.records)).not.toContain('Goes.');
+    expect(v).toMatchObject({ earlier: 1, changed: false });
+    const other = takeIn(both, say(both, 'Ben', { op: 'edit', of: id, text: 'New.' })).records;
+    expect(recordsForView(other)).toEqual({ records: other, earlier: 0, changed: false });
+  });
+  it('are checked when they are read, and counted when there is no room', () => {
+    const kept = { of: [['s1', both] as [string, Rec[]]], changed: ['s1'], mine: [id], away: null };
+    expect(readTalk(JSON.parse(JSON.stringify(kept)))).toEqual(kept);
+    for (const v of [null, undefined, 3, 'x']) expect(readTalk(v)).toBeNull();
+    expect(readTalk({ of: [3, ['s1', [{ kind: 'comment.add' }]]], changed: 'x', mine: [4], away: { comments: -1, earlier: 'x' } })).toEqual(
+      {
+        of: [['s1', []]],
+        changed: [],
+        mine: [],
+        away: { comments: 0, earlier: 0 },
+      },
+    );
+    expect(withoutTalk(kept)).toEqual({ of: [], changed: [], mine: [], away: { comments: 2, earlier: 0 } });
+    expect(withoutTalk({ ...kept, of: [] })!.away).toBeNull();
+    expect(noneAway({ comments: 0, earlier: 0 })).toBe(true);
+    expect(awayText({ comments: 2, earlier: 1 })).toBe(
+      'The saved file has 2 comments and 1 earlier text of comments that the reload could not bring back',
+    );
   });
 });
