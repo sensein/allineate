@@ -40,6 +40,9 @@ NOT_FILES = {
 FIXTURES = {
     "tests/test_e2e_coverage.py": {"demo/test/extra_test.mjs"},  # a test written into a temporary copy of the repo
     "tests/test_evaluate_units.py": {"docs/x.md"},               # an example path for rel_path()
+    # made-up files, for the rule that says which changes need no browser test
+    "tests/test_ci_browser_tests.py": {"docs/user/new/page.md", "docs/dev/page.html", "docs/dev/note.md", "src/other/a.py", "src/hwseg/data.yaml",
+                                       "tests/run.sh", "tests/test_new.py", "demo/README.md", "demo/note.md", "packages/core/README.md", "scripts/README.md"},
     "tests/test_unet.py": {"train/configs/u.yaml"},              # a command line in a made-up run record
     "demo/test/watchdog_test.mjs": {"demo/test/hang_test.mjs", "demo/test/quick_test.mjs", "demo/test/hang.mjs",
                                     "scripts/hang_test.mjs"},    # child scripts written into a temporary directory

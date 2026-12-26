@@ -94,6 +94,7 @@ var GRAY_RANGE = {
   gamma: [0.2, 3, 0.05, 1]
 };
 var TONES = Object.keys(GRAY_RANGE);
+var MOST = 2n ** 64n - 1n;
 var LIMITS = {
   uint8: [0, 255],
   int8: [-128, 127],
@@ -104,6 +105,19 @@ var LIMITS = {
   uint64: [0, 2 ** 64],
   float32: [0, 1]
 };
+
+// packages/core/src/ng-state.ts
+var NG_SHADER = `#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)
+#uicontrol float hi slider(min=0, max=12, step=0.05, default=9)
+#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)
+#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)
+#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)
+void main() {
+  float l = log(toNormalized(getDataValue()) * 65535.0 + 1.0);   // uint16 counts
+  float u = clamp((l - lo) / max(hi - lo, 0.01), 0.0, 1.0);
+  u = clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0);
+  emitGrayscale(pow(u, gamma));
+}`;
 
 // packages/core/src/csp.ts
 var DATA = "https://dandiarchive.s3.amazonaws.com";
@@ -157,6 +171,20 @@ var TRACE_OUTLINE_SHADER = `void main() {
 var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
 
+// packages/core/src/memory.ts
+var MB = 1e6;
+var MEMORY_LIMITS = {
+  computer: { app: 100 * MB, viewer: 300 * MB, models: 500 * MB, system: 2e3 * MB, graphics: 1e3 * MB },
+  // the last two are Neuroglancer's own
+  tablet: { app: 50 * MB, viewer: 150 * MB, models: 150 * MB, system: 600 * MB, graphics: 400 * MB }
+};
+var VIEW_LIMITS = {
+  computer: { system: 3e3 * MB, graphics: 2e3 * MB },
+  tablet: { system: 1e3 * MB, graphics: 800 * MB }
+};
+var LEAST = 200 * MB;
+var STEP = 50 * MB;
+
 // packages/app/src/channels.ts
 var CHANNEL_TAG = "// hwseg channel v1";
 var CHANNEL_SHADER = `${CHANNEL_TAG}: one stain of a multi-channel view (color or fire LUT, log window, gamma)
@@ -175,7 +203,7 @@ void main() {
   emitRGB(fire ? fireLut(u) : color * u);
 }`;
 var LUTS = ["color", "fire"];
-var PRESETS = ["gray", "fire", "red-green", "composite"];
+var PRESETS = ["original", "gray", "fire", "red-green", "composite"];
 var CHANNEL_PALETTE = ["#00ff00", "#ff00ff", "#00ffff", "#ffff00", "#ff8000", "#4080ff"];
 var paletteColor = (i) => CHANNEL_PALETTE[(i % CHANNEL_PALETTE.length + CHANNEL_PALETTE.length) % CHANNEL_PALETTE.length];
 var NG_IMAGE_OPACITY = 0.5;
@@ -318,6 +346,8 @@ function applyPreset(s, p) {
   const act = activeChannel(s)?.layer;
   const pick = (c, i) => {
     switch (p) {
+      case "original":
+        return { visible: i === 0, d: { color: "#ffffff", lut: "color" } };
       case "gray":
         return c.layer === act ? { visible: true, d: { color: "#ffffff", lut: "color" } } : { visible: false };
       case "fire":
@@ -334,8 +364,10 @@ function applyPreset(s, p) {
     if (r.d) out = setDisplay(out, c.layer, r.d);
     out = setMuted(out, c.layer, !r.visible);
   });
-  return out;
+  if (p !== "original") return out;
+  return { ...withChannels(out, (c) => c.kind === "channel" ? { ...c, kind: "plain" } : c), blend: "default" };
 }
+var isOriginal = (s) => !s.solo && s.blend === "default" && s.channels.every((c, i) => c.visible === (i === 0) && (c.kind !== "channel" || c.color === "#ffffff" && c.lut === "color"));
 function channelControls(c) {
   return { color: c.color, fire: c.lut === "fire", lo: c.lo, hi: c.hi, contrast: c.contrast, brightness: c.brightness, gamma: c.gamma };
 }
@@ -349,6 +381,11 @@ function channelPatch(s, c) {
   }
   return base;
 }
+var plainPatch = ({ lo, hi, contrast, brightness, gamma }) => ({
+  blend: "default",
+  shader: NG_SHADER,
+  shaderControls: { lo, hi, contrast, brightness, gamma }
+});
 var overlayPatch = (o) => ({ visible: o.visible, selectedAlpha: o.opacity });
 function layerPatches(prev, next) {
   const out = [];
@@ -359,16 +396,21 @@ function layerPatches(prev, next) {
     if (Object.keys(patch).length) out.push({ layer, patch });
   };
   const pc = new Map(prev?.channels.map((c) => [c.layer, channelPatch(prev, c)]));
-  for (const c of next.channels) diff(c.layer, prev ? pc.get(c.layer) : void 0, channelPatch(next, c));
+  const before = new Map(prev?.channels.map((c) => [c.layer, c.kind]));
+  for (const c of next.channels) {
+    const back = c.kind === "plain" && before.get(c.layer) === "channel";
+    diff(c.layer, prev ? pc.get(c.layer) : void 0, { ...channelPatch(next, c), ...back ? plainPatch(c) : {} });
+  }
   const po = new Map(prev?.overlays.map((o) => [o.layer, overlayPatch(o)]));
   for (const o of next.overlays) diff(o.layer, prev ? po.get(o.layer) : void 0, overlayPatch(o));
   return out;
 }
 function applyChannelState(layers, s) {
   const patches = new Map(layerPatches(null, s).map((p) => [p.layer, p.patch]));
+  const plain = new Map(s.channels.filter((c) => c.kind === "plain").map((c) => [c.layer, plainPatch(c)]));
   return layers.map((l) => {
     const p = patches.get(l.name);
-    return p ? patchLayerSpec(l, p) : l;
+    return p ? patchLayerSpec(l, isChannelShader(l.shader) ? { ...p, ...plain.get(l.name) } : p) : l;
   });
 }
 function asChannelLayer(l, stain, color) {
@@ -608,6 +650,7 @@ export {
   controlDefaults,
   gapText,
   isChannelShader,
+  isOriginal,
   isShown,
   layerPatches,
   memoryOf,

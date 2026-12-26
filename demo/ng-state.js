@@ -67,10 +67,15 @@ var GRAY_RANGE = {
 };
 var TONES = Object.keys(GRAY_RANGE);
 var FILE_CHANNELS_MAX = 8;
-var windowControl = ([black, white, lowest, highest]) => ({
-  range: [black, white],
-  ...lowest === void 0 || highest === void 0 ? {} : { window: [Math.min(black, white, lowest), Math.max(black, white, highest)] }
-});
+var MOST = 2n ** 64n - 1n;
+var written = (v, dtype) => dtype === "uint64" ? String(v >= 2 ** 64 ? MOST : BigInt(Math.max(0, Math.round(v)))) : v;
+var windowControl = ([black, white, lowest, highest], dtype) => {
+  const both = (a, b) => [written(a, dtype), written(b, dtype)];
+  return {
+    range: both(black, white),
+    ...lowest === void 0 || highest === void 0 ? {} : { window: both(Math.min(black, white, lowest), Math.max(black, white, highest)) }
+  };
+};
 var TAG2 = "// allineate gray image v1";
 function grayShader(channels, hollow = false) {
   const n = Math.min(channels, FILE_CHANNELS_MAX);
@@ -299,7 +304,7 @@ var covers = (b, v) => [1, 2].every((k) => [0, 1, 2].reduce((s, c) => s + Math.a
 function openedControls(v, windows) {
   const all = v.channels.slice(0, FILE_CHANNELS_MAX);
   const colors = channelColors(v);
-  const value = (key, w) => w ? { [key]: windowControl(w) } : {};
+  const value = (key, w) => w ? { [key]: windowControl(w, v.dtype) } : {};
   if (v.apart) return all.map((_, i) => ({ ...value("value", v.rgb ? [0, 255, 0, 255] : windows?.[i]), color: colors[i] }));
   if (v.rgb) return [{}];
   if (all.length === 1) return [value("value", windows?.[0])];

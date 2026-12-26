@@ -7,6 +7,7 @@ import { isCancelled, throwIfCancelled } from './cancel.js';
 import { LocalBackends } from './backends/local.js';
 import { requestProblem, transferables, type WorkerReply, type WorkerRequest } from './protocol.js';
 import type { TileOutput } from './backend.js';
+import { CHUNK_CACHE } from '@legacy/zarr.js';
 
 interface WorkerScope {
   onmessage: ((ev: MessageEvent<WorkerRequest>) => void) | null;
@@ -22,6 +23,8 @@ const host = new LocalBackends(new URL('models/', import.meta.url).href, 'worker
   ep: q.get('ortep'),
   ...(q.get('threads') ? { threads: Math.max(1, Number(q.get('threads')) || 1) } : {}),
 });
+// the worker's share of the page's memory for parts of images (packages/core/src/memory.ts)
+if (Number(q.get('chunks')) > 0) CHUNK_CACHE.max = Number(q.get('chunks'));
 const running = new Map<number, AbortController>();
 
 const reply = (msg: WorkerReply, transfer: Transferable[] = []) => scope.postMessage(msg, transfer);

@@ -399,6 +399,15 @@ var Lru = class {
 var HW_PREFIX = "allineate ";
 var LEGACY_HW_PREFIX = "hwseg ";
 var isHwLayer = (name2) => name2.startsWith(HW_PREFIX) || name2.startsWith(LEGACY_HW_PREFIX);
+var PART_OF_VIEW = " (part of the view)";
+function markPart(layers, part) {
+  return layers.map((l) => {
+    const is = part(l);
+    const has = l.name.endsWith(PART_OF_VIEW);
+    if (is === null || is === has) return l;
+    return { ...l, name: is ? l.name + PART_OF_VIEW : l.name.slice(0, -PART_OF_VIEW.length) };
+  });
+}
 var isImageLayer = (l) => l.type === "image";
 var isSegmentationLayer = (l) => l.type === "segmentation";
 function segLayer(name2, source, alpha, extra = {}) {
@@ -1064,6 +1073,7 @@ var VolumeHost = class {
     } catch (e) {
       if (signal?.aborted) return errorReply(499, "nobody waits for this chunk any more");
       if (e instanceof VolumeError && e.quiet) return errorReply(e.status, e.message);
+      if (req.which !== "seg" && this.options.short?.(e)) return errorReply(503, "this device has no more memory");
       transient = e?.transient === true;
       const status = e instanceof VolumeError ? e.status : transient ? 503 : 500;
       r = errorReply(status, String(e?.message ?? e).slice(0, 2e3));
@@ -1102,13 +1112,17 @@ var VolumeHost = class {
         port.onmessage = (q) => {
           if (q.data?.kind === "hw-cancel") gone.abort();
         };
-        const r = await this.serve(
-          { which: m.which, id: m.ids, path: m.path, token: token2 },
-          isClaimRank(m.rank) ? m.rank : void 0,
-          gone.signal
-        );
-        port.onmessage = null;
-        port.postMessage(r, [r.body]);
+        const send = (r) => {
+          port.onmessage = null;
+          port.postMessage(r, [r.body]);
+        };
+        const rank = isClaimRank(m.rank) ? m.rank : void 0;
+        try {
+          send(await this.serve({ which: m.which, id: m.ids, path: m.path, token: token2 }, rank, gone.signal));
+        } catch (e) {
+          this.options.short?.(e);
+          send(errorReply(503, "the answer could not be sent"));
+        }
       } else if (m.kind === "hw-volume-error" && onNotice && (token2 === null || this.isMine(token2))) onNotice(m);
     };
     container.addEventListener("message", handler);
@@ -2115,8 +2129,8 @@ var Histogram = class {
   }
   /** the value that this part of all values is below */
   at(part) {
-    let sum = 0;
-    for (let b = 0; b < BINS; b++) if ((sum += this.n[b]) >= part * this.total) return b / (BINS - 1);
+    let sum2 = 0;
+    for (let b = 0; b < BINS; b++) if ((sum2 += this.n[b]) >= part * this.total) return b / (BINS - 1);
     return 1;
   }
   /** the most common value; light and dark parts of an image are told apart with it */
@@ -2189,10 +2203,15 @@ var GRAY_RANGE = {
 };
 var TONES = Object.keys(GRAY_RANGE);
 var FILE_CHANNELS_MAX = 8;
-var windowControl = ([black, white, lowest, highest]) => ({
-  range: [black, white],
-  ...lowest === void 0 || highest === void 0 ? {} : { window: [Math.min(black, white, lowest), Math.max(black, white, highest)] }
-});
+var MOST = 2n ** 64n - 1n;
+var written = (v, dtype) => dtype === "uint64" ? String(v >= 2 ** 64 ? MOST : BigInt(Math.max(0, Math.round(v)))) : v;
+var windowControl = ([black, white, lowest, highest], dtype) => {
+  const both = (a, b) => [written(a, dtype), written(b, dtype)];
+  return {
+    range: both(black, white),
+    ...lowest === void 0 || highest === void 0 ? {} : { window: both(Math.min(black, white, lowest), Math.max(black, white, highest)) }
+  };
+};
 var TAG2 = "// allineate gray image v1";
 function grayShader(channels, hollow = false) {
   const n = Math.min(channels, FILE_CHANNELS_MAX);
@@ -2246,7 +2265,13 @@ var LIMITS = {
   uint64: [0, 2 ** 64],
   float32: [0, 1]
 };
-var pair = (v) => Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === "number" && Number.isFinite(x)) ? v : null;
+var isWholeText = (v) => typeof v === "string" && /^(0|[1-9][0-9]{0,19})$/.test(v) && BigInt(v) <= MOST;
+var pair = (v) => {
+  if (!Array.isArray(v) || v.length !== 2) return null;
+  const n = v.map((x) => isWholeText(x) ? Number(x) : x);
+  return n.every((x) => typeof x === "number" && Number.isFinite(x)) ? n : null;
+};
+var nextTo = (v, dtype, span) => dtype === "float32" ? span / 1e3 : Math.max(1, 2 ** (Math.floor(Math.log2(Math.abs(v) || 1)) - 51));
 var between = (v, [lo, hi, , normal]) => typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : normal;
 function grayDisplay(controls, at4, dtype) {
   const get = (k) => controls?.[key(k, at4)];
@@ -2290,14 +2315,14 @@ function withGrayDisplay(controls, change, at4, dtype) {
   if (change.black !== void 0 || change.white !== void 0) {
     const [lowest, highest] = grayTrack(controls, at4, dtype);
     const stored = (v) => dtype === "float32" ? Number(v.toPrecision(6)) : Math.round(v);
-    const black = stored(now.black);
-    const white = stored(now.white);
-    out[key("value", at4)] = windowControl([
-      black,
-      white === black ? black + (dtype === "float32" ? (highest - lowest) / 1e3 : 1) : white,
-      lowest,
-      highest
-    ]);
+    let black = stored(now.black);
+    let white = stored(now.white);
+    if (white === black) {
+      const step2 = nextTo(black, dtype, highest - lowest);
+      if (black + step2 > highest) black -= step2;
+      else white += step2;
+    }
+    out[key("value", at4)] = windowControl([black, white, lowest, highest], dtype);
   }
   if (at4.channels > 1) put("show", now.show, true);
   put("color", now.color, "#ffffff");
@@ -3154,7 +3179,7 @@ var covers = (b, v) => [1, 2].every((k) => [0, 1, 2].reduce((s, c) => s + Math.a
 function openedControls(v, windows) {
   const all = v.channels.slice(0, FILE_CHANNELS_MAX);
   const colors = channelColors(v);
-  const value = (key2, w) => w ? { [key2]: windowControl(w) } : {};
+  const value = (key2, w) => w ? { [key2]: windowControl(w, v.dtype) } : {};
   if (v.apart) return all.map((_, i) => ({ ...value("value", v.rgb ? [0, 255, 0, 255] : windows?.[i]), color: colors[i] }));
   if (v.rgb) return [{}];
   if (all.length === 1) return [value("value", windows?.[0])];
@@ -3892,7 +3917,9 @@ function cleanControls(c, kind, limits) {
     if (isNum(v)) out[k] = v;
     else if (kind !== "preset" && typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v)) out[k] = v;
     else if ((kind === "channel" || kind === "file") && typeof v === "boolean") out[k] = v;
-    else if (loose && isObj(v) && Object.entries(v).every(([q, a]) => ["range", "window", "channel"].includes(q) && Array.isArray(a) && a.every(isNum)))
+    else if (loose && isObj(v) && Object.entries(v).every(
+      ([q, a]) => ["range", "window", "channel"].includes(q) && Array.isArray(a) && a.every((n) => isNum(n) || isWholeText(n))
+    ))
       out[k] = v;
   }
   return out;
@@ -4247,6 +4274,98 @@ function runWaitText(why, r, limits = RUN_BUDGET) {
   }
   return `a link starts at most ${limits.autoRuns} layers without asking`;
 }
+
+// packages/core/src/memory.ts
+var MB = 1e6;
+var MEMORY_LIMITS = {
+  computer: { app: 100 * MB, viewer: 300 * MB, models: 500 * MB, system: 2e3 * MB, graphics: 1e3 * MB },
+  // the last two are Neuroglancer's own
+  tablet: { app: 50 * MB, viewer: 150 * MB, models: 150 * MB, system: 600 * MB, graphics: 400 * MB }
+};
+var VIEW_LIMITS = {
+  computer: { system: 3e3 * MB, graphics: 2e3 * MB },
+  tablet: { system: 1e3 * MB, graphics: 800 * MB }
+};
+var LEAST = 200 * MB;
+var STEP = 50 * MB;
+function isTablet(page) {
+  const { maxTouchPoints, platform } = page.navigator;
+  if (!maxTouchPoints) return false;
+  return /^(Mac|iP)/.test(platform ?? "") || page.matchMedia("(pointer: coarse)").matches;
+}
+var memoryLimits = (page) => MEMORY_LIMITS[isTablet(page) ? "tablet" : "computer"];
+var viewLimits = (page) => VIEW_LIMITS[isTablet(page) ? "tablet" : "computer"];
+var [ON_CARD, HELD, DOWNLOADING, FAILED] = [0, 2, 3, 6];
+var [VISIBLE, PREFETCH, RECENT] = [0, 1, 2];
+var count2 = (s, state, tier, what) => s[(state * 3 + tier) * 3 + what] ?? 0;
+var sum = (s, last, tiers, what) => Array.from({ length: last + 1 }, (_, st) => tiers.reduce((a, t) => a + count2(s, st, t, what), 0)).reduce((a, b) => a + b, 0);
+var ViewerMemory = class {
+  constructor(queue, limits, most = limits, againMs = 15e3) {
+    this.queue = queue;
+    this.most = most;
+    this.againMs = againMs;
+    this.base = { system: limits.system, graphics: limits.graphics };
+    this.limit(limits.system, limits.graphics);
+  }
+  queue;
+  most;
+  againMs;
+  left = 4;
+  base;
+  /** the images on screen need more than the page may take, so parts of them stay blurred or empty */
+  tooMuch = false;
+  /** as the viewer's default too: so that no link carries the limits of one device to another, and a link that is opened does not reset them */
+  limit(system, graphics) {
+    const { systemMemory, gpuMemory } = this.queue.capacities;
+    for (const [{ sizeLimit: s }, n] of [
+      [systemMemory, system],
+      [gpuMemory, graphics]
+    ])
+      if (s.value !== n || s.defaultValue !== n) s.value = s.defaultValue = n;
+  }
+  /**
+   * The limits follow what the images on screen need, and a quarter more, up to `most`. They go back when a view needs less. Parts that have
+   * not come yet are not counted: Neuroglancer does not know their size. So this is called again and again, while they come.
+   */
+  async fit() {
+    const all = [...(await this.queue.getStatistics()).values()];
+    const need = (what) => all.reduce((a, s) => a + sum(s, HELD, [VISIBLE], what), 0);
+    const room = (k, n) => Math.max(this.base[k], Math.min(this.most[k], Math.ceil(1.25 * n / STEP) * STEP));
+    const graphics = need(2);
+    this.limit(room("system", need(1)), room("graphics", graphics));
+    this.tooMuch = graphics > Math.max(this.base.graphics, this.most.graphics);
+  }
+  async use() {
+    const { systemMemory, gpuMemory } = this.queue.capacities;
+    const all = [...(await this.queue.getStatistics()).values()];
+    const held = (last, what) => all.reduce((a, s) => a + sum(s, last, [VISIBLE, PREFETCH, RECENT], what), 0);
+    return {
+      system: { used: held(DOWNLOADING, 1), limit: systemMemory.sizeLimit.value },
+      graphics: { used: held(ON_CARD, 2), limit: gpuMemory.sizeLimit.value }
+    };
+  }
+  /**
+   * The device has no more memory: the viewer keeps half as much (more only for a view that needs it), lets go of the images that no view
+   * shows, and asks again for those that failed, now and a little later. Only a few times for a page, so that a device with too little
+   * memory does not ask for ever.
+   */
+  async giveBack() {
+    if (!this.left) return;
+    this.left--;
+    const half = (n) => Math.min(n, Math.max(LEAST, n / 2));
+    this.base = { system: half(this.base.system), graphics: half(this.base.graphics) };
+    await this.fit();
+    await this.drop((s) => !sum(s, FAILED, [VISIBLE, PREFETCH], 0));
+    await this.again();
+    setTimeout(() => void this.again(), this.againMs);
+  }
+  again() {
+    return this.drop((s) => [VISIBLE, PREFETCH, RECENT].some((t) => count2(s, FAILED, t, 0)));
+  }
+  async drop(which) {
+    for (const [source, s] of await this.queue.getStatistics()) if (which(s)) source.invalidateCache();
+  }
+};
 export {
   AheadView,
   BLEND_UM,
@@ -4274,10 +4393,12 @@ export {
   LEGACY_HW_PREFIX,
   LINE_SHADER,
   Lru,
+  MEMORY_LIMITS,
   NG,
   NG_SHADER,
   ONNX_BACKENDS,
   PAGE_TOKEN,
+  PART_OF_VIEW,
   PROGRAM_BACKENDS,
   PROTOCOL_VERSION,
   REFERRER_POLICY,
@@ -4305,7 +4426,9 @@ export {
   TRACE_TASK_NAMES,
   UUID,
   VIEW_DEPTH,
+  VIEW_LIMITS,
   VOLUME_KINDS,
+  ViewerMemory,
   VolumeError,
   VolumeHost,
   WORKER,
@@ -4391,6 +4514,8 @@ export {
   isLocalNetworkHost,
   isMetaPath,
   isSegmentationLayer,
+  isTablet,
+  isWholeText,
   joinOf,
   jsonReply,
   laidAgain,
@@ -4401,7 +4526,9 @@ export {
   layersWithPageToken,
   levelFactor,
   lookFrom,
+  markPart,
   mayConnect,
+  memoryLimits,
   metaPolicy,
   metaTags,
   namePadding,
@@ -4478,6 +4605,7 @@ export {
   valueWindow,
   valueWindows,
   viewKey,
+  viewLimits,
   viewsLayout,
   virtualRequestOf,
   virtualUrl,

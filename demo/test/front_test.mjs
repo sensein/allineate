@@ -72,8 +72,8 @@ await p.setViewportSize({ width: 1440, height: 790 }); await p.waitForTimeout(50
       out.push({ src: steps[n].src, white: Math.round(frame.v), r: +best.r.toFixed(2), dx: best.dx, dy: best.dy, ok: frame.v > 200 && best.r > 0.5 && !!best.inside });
     } return out; }, steps);
   check('each white frame marks the place of the next picture', off.length === steps.length - 1 && off.every((o) => o.ok), JSON.stringify(off)); }
-check('the three strips are named by their stains', JSON.stringify(await p.$$eval('.f-card[data-dataset="000108"] .f-mark', (l) => l.map((e) => e.textContent))) === '["YO","NN","LEC"]');
-check('and the thirds of the macaque sections by letters', JSON.stringify(await p.$$eval('.f-card[data-dataset="001762"] .f-mark', (l) => l.map((e) => e.textContent))) === '["A","B","C"]');
+for (const d of f.datasets.filter((q) => shown.includes(q.id) && q.front.picture.marks)) { const want = JSON.stringify(d.front.picture.marks.map((m) => m.text)), got = JSON.stringify(await p.$$eval(`.f-card[data-dataset="${d.id}"] .f-mark`, (l) => l.map((e) => e.textContent)));
+  check(`the parts of the picture of ${d.id} are named on it`, got === want, got); }
 for (const id of shown) { await p.click(`.f-card[data-dataset="${id}"] .f-link`); const t = await p.innerText('dialog.f-more[open]'), d = f.datasets.find((q) => q.id === id);
   check(`"Details" of ${id} has license, archive, size and citation`, t.includes(d.license) && t.includes(d.front.archive.name) && t.includes(d.front.samples) && t.includes(d.citation.slice(0, 40))); if (id === shown[0]) await p.screenshot({ path: path.join(OUT, 'front-details.png') });
   await p.keyboard.press('Escape'); if (await p.$('dialog.f-more[open]')) check('Escape closes it', false); }

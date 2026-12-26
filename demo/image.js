@@ -191,10 +191,15 @@ var GRAY_RANGE = {
 };
 var TONES = Object.keys(GRAY_RANGE);
 var FILE_CHANNELS_MAX = 8;
-var windowControl = ([black, white, lowest, highest]) => ({
-  range: [black, white],
-  ...lowest === void 0 || highest === void 0 ? {} : { window: [Math.min(black, white, lowest), Math.max(black, white, highest)] }
-});
+var MOST = 2n ** 64n - 1n;
+var written = (v, dtype) => dtype === "uint64" ? String(v >= 2 ** 64 ? MOST : BigInt(Math.max(0, Math.round(v)))) : v;
+var windowControl = ([black, white, lowest, highest], dtype) => {
+  const both = (a, b) => [written(a, dtype), written(b, dtype)];
+  return {
+    range: both(black, white),
+    ...lowest === void 0 || highest === void 0 ? {} : { window: both(Math.min(black, white, lowest), Math.max(black, white, highest)) }
+  };
+};
 var TAG2 = "// allineate gray image v1";
 function grayShader(channels, hollow = false) {
   const n = Math.min(channels, FILE_CHANNELS_MAX);
@@ -256,7 +261,7 @@ var covers = (b, v) => [1, 2].every((k) => [0, 1, 2].reduce((s, c) => s + Math.a
 function openedControls(v, windows) {
   const all = v.channels.slice(0, FILE_CHANNELS_MAX);
   const colors = channelColors(v);
-  const value = (key, w) => w ? { [key]: windowControl(w) } : {};
+  const value = (key, w) => w ? { [key]: windowControl(w, v.dtype) } : {};
   if (v.apart) return all.map((_, i) => ({ ...value("value", v.rgb ? [0, 255, 0, 255] : windows?.[i]), color: colors[i] }));
   if (v.rgb) return [{}];
   if (all.length === 1) return [value("value", windows?.[0])];
@@ -384,6 +389,20 @@ var TRACE_OUTLINE_SHADER = `void main() {
 var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
 
+// packages/core/src/memory.ts
+var MB = 1e6;
+var MEMORY_LIMITS = {
+  computer: { app: 100 * MB, viewer: 300 * MB, models: 500 * MB, system: 2e3 * MB, graphics: 1e3 * MB },
+  // the last two are Neuroglancer's own
+  tablet: { app: 50 * MB, viewer: 150 * MB, models: 150 * MB, system: 600 * MB, graphics: 400 * MB }
+};
+var VIEW_LIMITS = {
+  computer: { system: 3e3 * MB, graphics: 2e3 * MB },
+  tablet: { system: 1e3 * MB, graphics: 800 * MB }
+};
+var LEAST = 200 * MB;
+var STEP = 50 * MB;
+
 // packages/readers/src/types.ts
 function turned(p, o, channels) {
   if (o === 1) return p;
@@ -428,10 +447,13 @@ var READ_LIMITS = {
   xmlChars: 16e6
 };
 var ReadError = class extends Error {
-  constructor(message) {
+  /** `passing`: the file is not the reason, so it can be read another time (no memory, or the reader was stopped) */
+  constructor(message, passing = false) {
     super(message);
+    this.passing = passing;
     this.name = "ReadError";
   }
+  passing;
 };
 var BYTES = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint32: 4, int32: 4, float32: 4 };
 function checkSize(width, height, planes, channels, dtype) {
@@ -449,6 +471,9 @@ var isPrintDpi = (dpi) => [72, 75, 96, 100, 120, 144, 150, 200, 300, 600, 1200].
 function hintFromUm(um3, why) {
   return um3 > 0 && Number.isFinite(um3) && !isPrintDpi(25400 / um3) ? { um: +um3.toPrecision(6), why } : void 0;
 }
+
+// packages/readers/src/remote.ts
+var BLOCK = 1 << 20;
 
 // packages/readers/src/blocks.ts
 var Collect = class {
@@ -680,11 +705,63 @@ function exifOrientation(a) {
   return null;
 }
 var pngPlane = async (f, h) => decodePng(await bytes(f), f.name, h.channels);
-async function jpegPlane(f, h) {
+function plainJpeg(b) {
+  const out = new Uint8Array(b.length);
+  let n = 0;
+  const add = (part) => {
+    out.set(part, n);
+    n += part.length;
+  };
+  add(b.subarray(0, 2));
+  let i = 2;
+  while (i + 4 <= b.length && b[i] === 255 && b[i + 1] !== 218) {
+    if (b[i + 1] === 255) {
+      i++;
+      continue;
+    }
+    const end = i + 2 + (b[i + 2] << 8 | b[i + 3]);
+    if (b[i + 1] !== 225 && b[i + 1] !== 226) add(b.subarray(i, end));
+    i = end;
+  }
+  add(b.subarray(i));
+  return out.subarray(0, n);
+}
+function givesBack(on) {
+  const color = [18, 137, 214, 255];
+  on.fillStyle = `rgb(${color.slice(0, 3).join()})`;
+  on.fillRect(0, 0, 8, 8);
+  return on.getImageData(0, 0, 8, 8).data.every((v, i) => v === color[i % 4]);
+}
+async function byBrowser(data, w, h, channels) {
+  if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") return null;
+  let m = null;
+  try {
+    m = await createImageBitmap(new Blob([plainJpeg(data)], { type: "image/jpeg" }), { colorSpaceConversion: "none" });
+    const rows = Math.min(h, 256);
+    const on = new OffscreenCanvas(w, rows).getContext("2d", { alpha: false, willReadFrequently: true });
+    if (!on || m.width !== w || m.height !== h || !givesBack(on)) return null;
+    const out = new Uint8Array(w * h * channels);
+    for (let y = 0; y < h; y += rows) {
+      const n = Math.min(rows, h - y);
+      on.drawImage(m, 0, -y);
+      const rgba = on.getImageData(0, 0, w, n).data;
+      for (let c = 0; c < channels; c++) for (let i = c, o = (c * h + y) * w, end = o + w * n; o < end; i += 4, o++) out[o] = rgba[i];
+    }
+    return out;
+  } catch {
+    return null;
+  } finally {
+    m?.close();
+  }
+}
+async function jpegPlane(f, h, quick) {
   const data = await bytes(f);
   let scans = 0;
   for (let i = data.indexOf(255); i >= 0; i = data.indexOf(255, i + 1)) if (data[i + 1] === 218) scans++;
   if (scans > READ_LIMITS.jpegScans) throw new ReadError(`${f.name} has ${scans} scans: the file is damaged`);
+  const stored = h.orientation >= 5 ? [h.height, h.width] : [h.width, h.height];
+  const fast = quick && await byBrowser(data, ...stored, h.channels);
+  if (fast) return turned({ width: stored[0], height: stored[1], data: fast }, h.orientation, h.channels);
   const m = await import("./vendor/jpeg-js.js");
   const decode = m.decode ?? m.default.decode;
   const mp = READ_LIMITS.jpegPixels / 1e6;
@@ -694,14 +771,13 @@ async function jpegPlane(f, h) {
   } catch (e) {
     throw new ReadError(`${f.name} could not be decoded: it is damaged or an unusual JPEG (${e.message})`);
   }
-  const stored = h.orientation >= 5 ? [h.height, h.width] : [h.width, h.height];
   if (p.width !== stored[0] || p.height !== stored[1]) throw new ReadError(`${f.name} is damaged: its parts give different sizes`);
   const n = p.width * p.height;
   const out = new Uint8Array(n * h.channels);
   for (let c = 0; c < h.channels; c++) for (let i = 0, o = c * n; i < n; i++, o++) out[o] = p.data[i * 3 + c];
   return turned({ width: p.width, height: p.height, data: out }, h.orientation, h.channels);
 }
-var opener = (format, head, headBytes, plane) => async (files) => {
+var opener = (format, head, headBytes, plane) => async (files, _, quick) => {
   const f = files[0];
   const h = head(await bytes(f, Math.min(headBytes, f.size)), f.name);
   checkSize(h.width, h.height, 1, h.channels, h.dtype);
@@ -722,7 +798,7 @@ var opener = (format, head, headBytes, plane) => async (files) => {
       ...turn ? { planes: [{ name: f.name, orientation: h.orientation }] } : {},
       ...h.hint ? { hint: h.hint } : {}
     },
-    plane: () => plane(f, h)
+    plane: () => plane(f, h, quick)
   };
 };
 var openPng = opener("PNG", pngHead, 1 << 16, pngPlane);

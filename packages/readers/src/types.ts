@@ -41,7 +41,7 @@ export interface OpenedFiles {
   /** plane `z` (in file order), all channels */
   plane(z: number): Promise<Plane>;
 }
-export type OpenFiles = (files: readonly Readable[], options: ReadOptions) => Promise<OpenedFiles>;
+export type OpenFiles = (files: readonly Readable[], options: ReadOptions, quick?: boolean) => Promise<OpenedFiles>;
 
 /** A plane turned as its file states (EXIF orientation 1 to 8), so that there is one orientation to show, annotate and export. */
 export function turned(p: Plane, o: Orientation, channels: number): Plane {
@@ -93,7 +93,11 @@ export const READ_LIMITS = {
 
 /** An image this page does not read; the message is for the person. */
 export class ReadError extends Error {
-  constructor(message: string) {
+  /** `passing`: the file is not the reason, so it can be read another time (no memory, or the reader was stopped) */
+  constructor(
+    message: string,
+    readonly passing = false,
+  ) {
     super(message);
     this.name = 'ReadError';
   }

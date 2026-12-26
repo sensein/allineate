@@ -7,6 +7,8 @@ import {
   activeChannel,
   applyChannelState,
   applyPreset,
+  isOriginal,
+  PRESETS,
   asChannelLayer,
   autoWindow,
   tissueWindow,
@@ -224,6 +226,31 @@ describe('presets', () => {
     expect(c.blend).toBe('additive');
     expect(c.preset).toBe('composite');
     expect(c.channels[2]!.gamma).toBe(0.7); // windows and gamma are kept
+  });
+  it('original (issue #482): after any preset, the layers are again as the slab opened, and the window is kept', () => {
+    const yo = { ...single(), name: 'YO slab (2 strips, stitched)' };
+    const nn = { ...single(), name: 'NN slab (2 strips, stitched)', visible: false };
+    const open = channelState([yo, nn], { stainOf });
+    expect(isOriginal(open)).toBe(true);
+    for (const p of PRESETS.filter((q) => q !== 'original')) {
+      const colored = applyPreset(open, p);
+      expect(isOriginal(colored)).toBe(false);
+      const layers = applyChannelState([yo, nn], setDisplay(colored, yo.name, { gamma: 0.6 }));
+      // read from the layers alone, as after a reload
+      const back = applyPreset(channelState(layers, { stainOf }), 'original');
+      expect(isOriginal(back)).toBe(true);
+      expect(shown(back)).toEqual(['YO']);
+      const now = applyChannelState(layers, back);
+      expect(now.map((l) => [l.shader, l.visible !== false, l.blend ?? 'default'])).toEqual([
+        [yo.shader, true, 'default'],
+        [yo.shader, false, 'default'],
+      ]);
+      expect(now[0]!.shaderControls).toMatchObject({ lo: 4, hi: 9, gamma: 0.6 });
+      expect(now[0]!.shaderControls).not.toHaveProperty('color');
+      // the live edit: a stain that was colored gets its first shader back
+      const patch = layerPatches(channelState(layers, { stainOf }), back).find((q) => q.layer === yo.name)!.patch;
+      expect(patch).toMatchObject({ shader: NG_SHADER, blend: 'default' });
+    }
   });
 });
 
@@ -506,7 +533,7 @@ describe('edge cases', () => {
     expect(s.channels[1]).toMatchObject({ kind: 'custom', lo: 2, opacity: 0.4 });
     const full = layerPatches(null, s).find((p) => p.layer === 'mine')!.patch;
     expect(full).toEqual({ visible: true, opacity: 0.4, blend: 'additive' });
-    for (const p of ['gray', 'fire', 'red-green', 'composite'] as const) {
+    for (const p of PRESETS) {
       const next = applyPreset(setSolo(s, 'mine'), p);
       const mine = layerPatches(s, next).find((q) => q.layer === 'mine')?.patch ?? {};
       expect(Object.keys(mine).filter((k) => k.startsWith('shader'))).toEqual([]);
