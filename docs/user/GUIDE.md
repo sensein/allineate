@@ -412,6 +412,8 @@ the plane and the stain it was drawn on, and an eye.
 two tabs for this, **Shape** and **Comments**. Ctrl+Enter, or Cmd+Enter on a Mac, sends what you typed. **Resolve** folds a thread to one line, and **Open again** opens it. Under **•••** you
 can edit or delete your own comments. Undo takes back each step. Shapes loaded from a file can have comments, too.
 
+![Annotate: an outline on YO is selected, with an open thread of three comments and a resolved one on the right. The scale bar is 10 mm.](img/comments.jpg)
+
 - The row of a shape shows how many comments it has, in bold while a thread is open. The button with the speech bubble over the list
   leaves only the shapes with open threads.
 - Your name stands on what you write. You type it under ▾ beside **Save**, and nobody checks it.
