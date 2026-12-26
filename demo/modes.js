@@ -1325,10 +1325,13 @@ var READ_LIMITS = {
   xmlChars: 16e6
 };
 var ReadError = class extends Error {
-  constructor(message) {
+  /** `passing`: the file is not the reason, so it can be read another time (no memory, or the reader was stopped) */
+  constructor(message, passing = false) {
     super(message);
+    this.passing = passing;
     this.name = "ReadError";
   }
+  passing;
 };
 var BYTES = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint32: 4, int32: 4, float32: 4 };
 function checkSize(width, height, planes, channels, dtype) {
@@ -1346,6 +1349,9 @@ var isPrintDpi = (dpi) => [72, 75, 96, 100, 120, 144, 150, 200, 300, 600, 1200].
 function hintFromUm(um, why) {
   return um > 0 && Number.isFinite(um) && !isPrintDpi(25400 / um) ? { um: +um.toPrecision(6), why } : void 0;
 }
+
+// packages/readers/src/remote.ts
+var BLOCK = 1 << 20;
 
 // packages/readers/src/slab-picture.ts
 var WIDEST = 320;
@@ -1663,11 +1669,63 @@ function exifOrientation(a2) {
   return null;
 }
 var pngPlane = async (f, h2) => decodePng(await bytes(f), f.name, h2.channels);
-async function jpegPlane(f, h2) {
+function plainJpeg(b) {
+  const out = new Uint8Array(b.length);
+  let n = 0;
+  const add = (part) => {
+    out.set(part, n);
+    n += part.length;
+  };
+  add(b.subarray(0, 2));
+  let i = 2;
+  while (i + 4 <= b.length && b[i] === 255 && b[i + 1] !== 218) {
+    if (b[i + 1] === 255) {
+      i++;
+      continue;
+    }
+    const end = i + 2 + (b[i + 2] << 8 | b[i + 3]);
+    if (b[i + 1] !== 225 && b[i + 1] !== 226) add(b.subarray(i, end));
+    i = end;
+  }
+  add(b.subarray(i));
+  return out.subarray(0, n);
+}
+function givesBack(on) {
+  const color = [18, 137, 214, 255];
+  on.fillStyle = `rgb(${color.slice(0, 3).join()})`;
+  on.fillRect(0, 0, 8, 8);
+  return on.getImageData(0, 0, 8, 8).data.every((v, i) => v === color[i % 4]);
+}
+async function byBrowser(data, w, h2, channels) {
+  if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") return null;
+  let m = null;
+  try {
+    m = await createImageBitmap(new Blob([plainJpeg(data)], { type: "image/jpeg" }), { colorSpaceConversion: "none" });
+    const rows = Math.min(h2, 256);
+    const on = new OffscreenCanvas(w, rows).getContext("2d", { alpha: false, willReadFrequently: true });
+    if (!on || m.width !== w || m.height !== h2 || !givesBack(on)) return null;
+    const out = new Uint8Array(w * h2 * channels);
+    for (let y = 0; y < h2; y += rows) {
+      const n = Math.min(rows, h2 - y);
+      on.drawImage(m, 0, -y);
+      const rgba = on.getImageData(0, 0, w, n).data;
+      for (let c = 0; c < channels; c++) for (let i = c, o = (c * h2 + y) * w, end = o + w * n; o < end; i += 4, o++) out[o] = rgba[i];
+    }
+    return out;
+  } catch {
+    return null;
+  } finally {
+    m?.close();
+  }
+}
+async function jpegPlane(f, h2, quick) {
   const data = await bytes(f);
   let scans = 0;
   for (let i = data.indexOf(255); i >= 0; i = data.indexOf(255, i + 1)) if (data[i + 1] === 218) scans++;
   if (scans > READ_LIMITS.jpegScans) throw new ReadError(`${f.name} has ${scans} scans: the file is damaged`);
+  const stored = h2.orientation >= 5 ? [h2.height, h2.width] : [h2.width, h2.height];
+  const fast = quick && await byBrowser(data, ...stored, h2.channels);
+  if (fast) return turned({ width: stored[0], height: stored[1], data: fast }, h2.orientation, h2.channels);
   const m = await import("./vendor/jpeg-js.js");
   const decode = m.decode ?? m.default.decode;
   const mp = READ_LIMITS.jpegPixels / 1e6;
@@ -1677,14 +1735,13 @@ async function jpegPlane(f, h2) {
   } catch (e) {
     throw new ReadError(`${f.name} could not be decoded: it is damaged or an unusual JPEG (${e.message})`);
   }
-  const stored = h2.orientation >= 5 ? [h2.height, h2.width] : [h2.width, h2.height];
   if (p.width !== stored[0] || p.height !== stored[1]) throw new ReadError(`${f.name} is damaged: its parts give different sizes`);
   const n = p.width * p.height;
   const out = new Uint8Array(n * h2.channels);
   for (let c = 0; c < h2.channels; c++) for (let i = 0, o = c * n; i < n; i++, o++) out[o] = p.data[i * 3 + c];
   return turned({ width: p.width, height: p.height, data: out }, h2.orientation, h2.channels);
 }
-var opener = (format, head, headBytes, plane) => async (files) => {
+var opener = (format, head, headBytes, plane) => async (files, _, quick) => {
   const f = files[0];
   const h2 = head(await bytes(f, Math.min(headBytes, f.size)), f.name);
   checkSize(h2.width, h2.height, 1, h2.channels, h2.dtype);
@@ -1705,7 +1762,7 @@ var opener = (format, head, headBytes, plane) => async (files) => {
       ...turn2 ? { planes: [{ name: f.name, orientation: h2.orientation }] } : {},
       ...h2.hint ? { hint: h2.hint } : {}
     },
-    plane: () => plane(f, h2)
+    plane: () => plane(f, h2, quick)
   };
 };
 var openPng = opener("PNG", pngHead, 1 << 16, pngPlane);
@@ -1803,7 +1860,8 @@ var Reader = class {
           this.watch = null;
         } else if (Date.now() - this.heard > this.silent)
           this.stop(
-            `reading was stopped: the file kept the page working for more than ${Math.round(this.silent / 1e3)} s; it is damaged or too large`
+            `reading was stopped: the file kept the page working for more than ${Math.round(this.silent / 1e3)} s; it is damaged or too large`,
+            false
           );
         else w.postMessage({ op: "ping" });
       },
@@ -1829,7 +1887,7 @@ var Reader = class {
       if (data.ok) p?.res(data.value);
       else
         p?.rej(
-          data.name === "ReadError" ? new ReadError(data.message) : Object.assign(new Error(data.message), { name: data.name }, data.transient ? { transient: true } : {})
+          data.name === "ReadError" ? new ReadError(data.message, data.passing) : Object.assign(new Error(data.message), { name: data.name }, data.transient ? { transient: true } : {})
         );
     };
     w.onerror = (e) => {
@@ -1840,8 +1898,8 @@ var Reader = class {
   get running() {
     return !!this.worker;
   }
-  /** ends the worker; what waits is refused, and the next call starts a new one (images opened before are gone) */
-  stop(why = "the image reader was closed") {
+  /** ends the worker; what waits is refused (`passing`: not because of its file), and the next call starts a new one (images opened before are gone) */
+  stop(why = "the image reader was closed", passing = true) {
     this.worker?.terminate();
     this.worker = null;
     if (this.watch) clearInterval(this.watch);
@@ -1849,7 +1907,7 @@ var Reader = class {
     const waiting = [...this.waiting.values()];
     this.waiting.clear();
     this.onStop?.();
-    for (const p of waiting) p.rej(new ReadError(why));
+    for (const p of waiting) p.rej(new ReadError(why, passing));
   }
   /** the name, size and digest of a file on the computer (a large file is sampled) */
   fingerprint(file) {
