@@ -7,6 +7,7 @@
 // Referrer-Policy and nosniff, and on worker scripts a policy of their own. Only on responses this worker serves: not on
 // the first visit to a page or a hard reload, which bypass it.
 import { headersFor, withHeaders } from './csp.js';
+import { droppedNumbers, DroppedRequests, REQUEST_NUMBER } from './dropped.js';
 import { createRouter, type ClientLike, type RouterEnv } from './router.js';
 import { replyText, RESPONSE_HEADERS, scopedPath, virtualRequestOf, type VolumeReply } from './volumes.js';
 
@@ -67,6 +68,8 @@ const env: RouterEnv = {
   now: () => Date.now(),
 };
 const router = createRouter(env, { scope: sw.registration.scope }); // tokens bind only to windows under <scope>ng/
+Object.assign(self, { __pending: router.pending }); // for the browser tests
+const dropped = new DroppedRequests();
 
 /** why a request was refused, also in a header: a reader that never asks for the body can still tell the reasons apart */
 const reason = (r: VolumeReply): Record<string, string> =>
@@ -87,6 +90,12 @@ sw.addEventListener('activate', (e) => e.waitUntil(sw.clients.claim()));
 sw.addEventListener('message', (e) => e.waitUntil(router.register(e.source, e.data)));
 sw.addEventListener('fetch', (e) => {
   if (own(e.request.url) === null) return; // another origin, outside the scope, or a nested preview site with its own worker: not ours
+  const numbers = droppedNumbers(e.request.url, sw.registration.scope);
+  if (numbers) {
+    numbers.forEach((n) => dropped.drop(n));
+    e.respondWith(Promise.resolve(new Response(null, { status: 204 })));
+    return;
+  }
   const req = virtualRequestOf(e.request.url, sw.registration.scope); // directly under this scope only (issue #73)
   if (!req) {
     const picked = headersFor(e.request, sw.registration.scope); // our documents and worker scripts, else null
@@ -103,8 +112,8 @@ sw.addEventListener('fetch', (e) => {
     return;
   }
   e.respondWith(
-    router
-      .route(req, e.request.signal, e.clientId) // Neuroglancer gives up the chunks a view left behind
+    dropped // Neuroglancer gives up the chunks a view left behind
+      .serve(e.request.headers.get(REQUEST_NUMBER), e.request.signal, (signal) => router.route(req, signal, e.clientId))
       .then(toResponse)
       .catch(
         (err: unknown) =>
