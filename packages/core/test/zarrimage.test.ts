@@ -99,10 +99,11 @@ describe('brightness from a few chunks', () => {
   });
   it('most values, without the empty part around a sample and without what is not a number', () => {
     const v = Array.from({ length: 1000 }, (_, i) => 100 + i);
-    expect(valueWindow(v)).toEqual([102, 1098]);
-    expect(valueWindow([...v, ...Array<number>(500).fill(0), NaN, Infinity])).toEqual([102, 1098]);
-    expect(valueWindow([5, 5, 5])).toEqual([0, 5]);
-    expect(valueWindow([0, 0])).toEqual([0, 1]);
+    expect(valueWindow(v)).toEqual([102, 1098, 100, 1099]);
+    expect(valueWindow([...v, ...Array<number>(500).fill(0), NaN, Infinity])).toEqual([102, 1098, 0, 1099]);
+    expect(valueWindow(v, 0.1, 0.5)).toEqual([200, 600, 100, 1099]);
+    expect(valueWindow([5, 5, 5])).toEqual([0, 5, 0, 5]);
+    expect(valueWindow([0, 0])).toEqual([0, 1, 0, 1]);
     expect(valueWindow([NaN])).toBeNull();
   });
 });
@@ -152,6 +153,27 @@ describe('a slide, small, from the viewer’s own chunks', () => {
     expect(p.n).toBe(50); // the image ends at 65
     expect(Array.from(p.data.slice(0, 11))).toEqual([...Array.from({ length: 10 }, (_, i) => 6030 + i), 6130]);
     expect(p.data[p.n]).toBe(16030);
+  });
+  it('the pixels of one channel, on the plane of a coarse level that lies at the plane of the finest', async () => {
+    // z, y, x and channel as Neuroglancer has them; the coarse level has half as many planes and pixels
+    const level = (f: number) => ({
+      chunkToMultiscaleTransform: Array.from({ length: 25 }, (_, i) => (i % 6 ? 0 : i < 18 ? f : 1)),
+      chunkSource: {
+        spec: { rank: 4, chunkDataSize: [512, 512, 4, 1], upperVoxelBound: [1024 / f, 512 / f, 8 / f, 3] },
+        fetchChunk: async (at: Float32Array, use: (c: unknown) => unknown) =>
+          use({
+            chunkDataSize: [512, 512, 4, 1],
+            data: Float32Array.from({ length: 512 * 512 * 4 }, (_, i) => at[3]! * 100 + at[2]! * 4 + Math.floor(i / (512 * 512))),
+          }),
+      },
+    });
+    const volume = { rank: 4, getSources: () => [[level(1), level(2)]] };
+    const l = { name: 'image', layer: { dataSources: [{ loadState: { subsources: [{ subsourceEntry: { subsource: { volume } } }] } }] } };
+    const zyx = [['x', 'y', 'z', 'c']] as const;
+    const small = await pixelsIn(l as never, zyx, 0, 3, { x: [0, 20], y: [0, 10], z: 6, only: 2 });
+    expect([small.n, small.data.length, small.data[0]]).toEqual([200, 200, 206]);
+    const large = await pixelsIn(l as never, zyx, 0, 3, { x: [0, 1024], y: [0, 512], z: 6, only: 1 });
+    expect([large.n, large.data.length, large.data[0]]).toEqual([512 * 256, 512 * 256, 103]);
   });
   it('is loading while nothing of it is there', () => {
     expect(partLoading(layer(3), 0)).toBe(true);
