@@ -1,0 +1,67 @@
+A dropped request is told to the service worker (allineate issue #279). scripts/build_neuroglancer.sh applies this patch to
+the Neuroglancer commit it pins and stops if it does not apply. The parts of the volumes that our page computes go through
+the site's service worker (packages/core/src/sw.ts). When Neuroglancer no longer needs a part, it aborts its fetch, but
+browsers do not tell the service worker about that: the request kept its place there, and the page computed what nobody
+wanted. With the patch every such request has a number of its own in a header, and the numbers of those that are aborted
+are sent to the service worker with a request of their own (packages/core/src/dropped.ts reads them). The number, not the
+address: the same part can be asked for again at once. Requests to other sites, and those that nobody can abort, are left
+as they are. This is a module of its own, so that a patch of http_request.ts does not meet it.
+diff --git a/src/chunk_worker.bundle.js b/src/chunk_worker.bundle.js
+--- a/src/chunk_worker.bundle.js
++++ b/src/chunk_worker.bundle.js
+@@ -2,6 +2,7 @@
+ // on Node.js subpath imports to translate paths for Workers since those paths
+ // must be valid for use in `new URL` with multiple bundlers.
+ import "#src/util/polyfills.js";
++import "#src/util/dropped_requests.js";
+ import "#src/shared_watchable_value.js";
+ import "#src/chunk_manager/backend.js";
+ import "#src/kvstore/backend.js";
+diff --git a/src/util/dropped_requests.ts b/src/util/dropped_requests.ts
+new file mode 100644
+--- /dev/null
++++ b/src/util/dropped_requests.ts
+@@ -0,0 +1,43 @@
++// allineate #279: tells the site's service worker which requests are not needed any more.
++
++const plainFetch = globalThis.fetch;
++const site = `${globalThis.location.origin}/`;
++const own = crypto.randomUUID(); // two tabs share the service worker, and never use the same numbers
++let last = 0;
++const dropped = new Map<string, number[]>(); // the address of a site's volumes -> numbers to tell its service worker
++
++function tell(volumes: string) {
++  const numbers = dropped.get(volumes)!;
++  dropped.delete(volumes);
++  // Nothing depends on the answer. Without a service worker, or with an older one, this is an address that does not exist.
++  plainFetch(`${volumes}dropped?${own}=${numbers.join()}`).catch(() => {});
++}
++
++globalThis.fetch = async (input, init) => {
++  const signal = init?.signal;
++  const at = typeof input === "string" ? input.indexOf("/virtual/") : -1;
++  if (!signal || signal.aborted || at < 0 || !`${input}`.startsWith(site)) {
++    return plainFetch(input, init);
++  }
++  const volumes = `${input}`.slice(0, at + "/virtual/".length);
++  const number = ++last;
++  const headers = new Headers(init.headers);
++  headers.set("x-request-number", `${own}-${number}`);
++  const drop = () => {
++    const others = dropped.get(volumes);
++    if (others !== undefined) {
++      others.push(number);
++      return;
++    }
++    dropped.set(volumes, [number]);
++    queueMicrotask(() => tell(volumes)); // many are dropped together when a view moves
++  };
++  signal.addEventListener("abort", drop, { once: true });
++  try {
++    return await plainFetch(input, { ...init, headers });
++  } finally {
++    signal.removeEventListener("abort", drop);
++  }
++};
++
++export {};
