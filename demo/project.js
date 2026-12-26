@@ -129,6 +129,209 @@ var VIEW_LIMITS = {
 var LEAST = 200 * MB;
 var STEP = 50 * MB;
 
+// packages/annotate/src/records.ts
+var NO_NAME = "anonymous";
+var ID = /^[A-Za-z0-9_-]{8,64}$/;
+var KIND = /^[a-z]{1,20}\.[a-z_]{1,30}$/;
+var FIELD = /^[a-z][a-z0-9_]{0,39}$/;
+var SIZE2 = 1e4;
+var FIELDS = 20;
+var DEEP = 4;
+var FIRST = Date.UTC(2e3, 0, 1);
+var LAST = Date.UTC(2100, 0, 1) - 1;
+var lengthOf = (s) => s.length - (s.match(/[\ud800-\udbff][\udc00-\udfff]/g)?.length ?? 0);
+var isText = (v, max) => typeof v === "string" && v !== "" && v.length <= 2 * max && lengthOf(v) <= max && !/\p{Cs}/u.test(v);
+var isId = (v) => typeof v === "string" && ID.test(v);
+var isTime = (v) => {
+  if (typeof v !== "string" || v.length !== 24) return false;
+  const t = Date.parse(v);
+  return t >= FIRST && t <= LAST && new Date(t).toISOString() === v;
+};
+var isPlain = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+function sizeOf(v, deep = 0) {
+  if (typeof v === "string") return /\p{Cs}/u.test(v) ? Infinity : lengthOf(v);
+  if (v === null || typeof v === "boolean" || Number.isSafeInteger(v)) return 1;
+  if (typeof v !== "object" || deep >= DEEP) return Infinity;
+  let n = 0;
+  for (const [k, x] of Object.entries(v)) n += (Array.isArray(v) ? 1 : sizeOf(k)) + sizeOf(x, deep + 1);
+  return n;
+}
+function isRec(v) {
+  if (!isPlain(v) || !isId(v.id) || !isText(v.shape, 300) || !isText(v.by, 200) || !isTime(v.at)) return false;
+  const keys = Object.keys(v);
+  return typeof v.kind === "string" && KIND.test(v.kind) && keys.length <= FIELDS && keys.every((k) => FIELD.test(k)) && sizeOf(v) <= SIZE2;
+}
+function cmp(a, b) {
+  const place = (u) => u >= 57344 ? u - 2048 : u >= 55296 ? u + 8192 : u;
+  for (let i = 0; i < a.length && i < b.length; i++) {
+    const [x, y] = [a.charCodeAt(i), b.charCodeAt(i)];
+    if (x !== y) return place(x) - place(y);
+  }
+  return a.length - b.length;
+}
+function textOf(v) {
+  if (Array.isArray(v)) return `[${v.map(textOf).join()}]`;
+  if (!isPlain(v)) return JSON.stringify(v);
+  const keys = Object.keys(v).sort(cmp);
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${textOf(v[k])}`).join()}}`;
+}
+var inTime = (a, b) => cmp(a.at, b.at) || cmp(a.id, b.id) || cmp(a.kind, b.kind);
+function sameRec(a, b) {
+  if (a.at !== b.at) return cmp(a.at, b.at) < 0 ? a : b;
+  const out = { ...a };
+  for (const [k, y] of Object.entries(b)) {
+    const x = Object.hasOwn(out, k) ? out[k] : void 0;
+    if (x === void 0 || k === "by" && x === NO_NAME) out[k] = y;
+    else if (!(k === "by" && y === NO_NAME) && (typeof x === "string" && typeof y === "string" ? cmp(y, x) : cmp(textOf(y), textOf(x))) > 0)
+      out[k] = y;
+  }
+  return out;
+}
+function joinRecs(list, also = () => "") {
+  const all = /* @__PURE__ */ new Map();
+  for (const r of list) {
+    const key = `${r.kind} ${r.id} ${also(r)}`;
+    const old = all.get(key);
+    all.set(key, old ? sameRec(old, r) : r);
+  }
+  return [...all.values()].sort(inTime);
+}
+
+// packages/annotate/src/comments.ts
+var COMMENT_LIMITS = {
+  /** characters of one text */
+  text: 4e3,
+  /** comments on one shape, replies and deleted ones included */
+  shape: 200,
+  file: 2e4,
+  /** records of other kinds on one shape */
+  others: 1e3
+};
+var WAS = "comment.was";
+var KINDS2 = /* @__PURE__ */ new Set(["comment.add", "comment.edit", "comment.delete", "thread.resolve", "thread.open"]);
+function isKnown(r, max) {
+  if (r.kind === WAS) return isId(r.of) && isText(r.text, max);
+  if (!KINDS2.has(r.kind)) return true;
+  if (r.kind === "comment.add") return (r.text === void 0 || isText(r.text, max)) && (r.to === void 0 || isId(r.to));
+  if (r.kind === "comment.delete" && r.own !== void 0 && r.own !== true) return false;
+  return isId(r.of) && (r.kind !== "comment.edit" || isText(r.text, max));
+}
+var once = (list) => silent(
+  joinRecs(
+    list,
+    (r) => r.kind === WAS ? `${r.of} ${r.text}` : !KINDS2.has(r.kind) || r.kind === "comment.add" ? "" : `${r.of} ${r.kind === "comment.delete" ? "" : r.at}`
+  )
+);
+var later = (a, b) => !a || inTime(a, b) < 0 ? b : a;
+var byWriter = (add, r) => r.own === true && (r.by === add.by || r.by === NO_NAME || add.by === NO_NAME);
+function deletion(add, a, b) {
+  if (!a) return b;
+  const [x, y] = [byWriter(add, a), byWriter(add, b)];
+  return x === y ? inTime(b, a) < 0 ? b : a : y ? b : a;
+}
+var wiped = (c) => !!c?.gone && byWriter(c.add, c.gone);
+function silent(list) {
+  const said = byComment(list);
+  return list.filter((r) => r.kind !== WAS || !wiped(said.get(r.of)));
+}
+function byComment(list) {
+  const all = /* @__PURE__ */ new Map();
+  for (const add of list) if (add.kind === "comment.add") all.set(add.id, { add });
+  for (const r of list) {
+    const c = KINDS2.has(r.kind) && r.kind !== "comment.add" && all.get(r.of);
+    if (!c) continue;
+    if (r.kind === "comment.edit") c.edit = later(c.edit, r);
+    else if (r.kind === "comment.delete") c.gone = deletion(c.add, c.gone, r);
+    else c.state = later(c.state, r);
+  }
+  return all;
+}
+function standing(list, lim) {
+  const out = [];
+  const said = [...byComment(list).values()].sort((a, b) => inTime(a.add, b.add)).slice(0, lim.shape);
+  for (const { add, edit, gone, state } of said) {
+    if (gone) out.push(without(add, "text"));
+    else if (edit) out.push(without(add, "text"), edit);
+    else out.push(add);
+    if (gone) out.push(gone);
+    if (state) out.push(state);
+  }
+  return [...out, ...list.filter((r) => !KINDS2.has(r.kind)).slice(0, lim.others)].sort(inTime);
+}
+function without(r, key) {
+  const rest = { ...r };
+  delete rest[key];
+  return rest;
+}
+function readRecords(v, lim = COMMENT_LIMITS) {
+  if (v === void 0) return { records: [], leftOut: 0 };
+  if (!Array.isArray(v)) return { records: [], leftOut: 1 };
+  const good = v.filter((r) => isRec(r) && isKnown(r, lim.text));
+  const list = once(good);
+  const said = byComment(list);
+  const fine = list.filter((r) => {
+    const c = r.kind === "comment.add" ? said.get(r.id) : KINDS2.has(r.kind) ? said.get(r.of) : null;
+    return c === null || !!c && (c.add.text !== void 0 || !!c.edit || !!c.gone);
+  });
+  const records = standing(fine, lim);
+  const over = Math.max(0, fine.filter((r) => r.kind === "comment.add").length - lim.shape);
+  const others = Math.max(0, fine.filter((r) => !KINDS2.has(r.kind)).length - lim.others);
+  return { records, leftOut: v.length - good.length + (list.length - fine.length) + over + others };
+}
+function threadsOf(list) {
+  const earlierTexts = /* @__PURE__ */ new Map();
+  for (const r of list)
+    if (r.kind === WAS) {
+      const of = r.of;
+      earlierTexts.set(of, [...earlierTexts.get(of) ?? [], { by: r.by, at: r.at, text: r.text }]);
+    }
+  const said = byComment(list);
+  const all = [...said.values()].sort((a, b) => inTime(a.add, b.add));
+  const heads = /* @__PURE__ */ new Map();
+  const threads = /* @__PURE__ */ new Map();
+  for (const { add, edit, gone, state } of all) {
+    const c = {
+      id: add.id,
+      by: add.by,
+      at: add.at,
+      text: gone ? null : (edit ?? add).text,
+      ...edit && !gone ? { edited: { by: edit.by, at: edit.at } } : {},
+      ...gone ? { gone: { id: gone.id, by: gone.by, at: gone.at } } : {},
+      ...earlierTexts.has(add.id) ? { was: earlierTexts.get(add.id) } : {}
+    };
+    const head = typeof add.to === "string" ? heads.get(add.to) : void 0;
+    heads.set(add.id, head ?? add.id);
+    if (head) threads.get(head).replies.push(c);
+    else threads.set(add.id, { head: c, replies: [], resolved: state?.kind === "thread.resolve" ? { by: state.by, at: state.at } : null });
+  }
+  return [...threads.values()];
+}
+var standingIn = (t) => [t.head, ...t.replies].filter((c) => c.text !== null);
+function countComments(list) {
+  const all = threadsOf(list);
+  return {
+    comments: all.reduce((n, t) => n + standingIn(t).length, 0),
+    open: all.filter((t) => !t.resolved && standingIn(t).length).length
+  };
+}
+function commentsIn(annotations = []) {
+  let [comments, shapes] = [0, 0];
+  for (const a of annotations) {
+    const list = a?.properties?.records;
+    const n = list === void 0 ? 0 : countComments(readRecords(list).records).comments;
+    comments += n;
+    if (n) shapes++;
+  }
+  return { comments, shapes };
+}
+var earlierIn = (annotations = []) => annotations.reduce((n, a) => {
+  const list = a?.properties?.records;
+  return n + (list === void 0 ? 0 : readRecords(list).records.filter((r) => r.kind === WAS).length);
+}, 0);
+var earlierText = (n) => `${n} earlier text${n === 1 ? "" : "s"} of comments`;
+var commentsText = ({ comments, shapes }) => `${comments} comment${comments === 1 ? "" : "s"} on ${shapes} shape${shapes === 1 ? "" : "s"}`;
+var NEAR = 24 * 3600 * 1e3;
+
 // packages/annotate/src/jsontext.ts
 var JsonTextError = class extends Error {
   name = "JsonTextError";
@@ -1004,7 +1207,8 @@ function summarizeLabels(name, doc) {
     annotations: doc.annotations?.length ?? 0,
     shapes: (doc.annotations ?? []).filter(isTracedShape).length,
     annotators,
-    authors
+    authors,
+    talk: commentsIn(doc.annotations)
   };
 }
 async function labelContentHash(tree) {
@@ -1060,6 +1264,7 @@ async function anonymize(tree, date) {
   for (const a of list(member(tree, "annotations"))) {
     changed = anon(a, "author") || changed;
     changed = anon(member(a, "properties"), "edited_by") || changed;
+    for (const r of list(member(member(a, "properties"), "records"))) changed = anon(r, "by") || changed;
   }
   const anonVersion = (v) => strOf(member(v, "author")) === REREAD_AUTHOR || anon(v, "author");
   anonVersion(ver);
@@ -1075,7 +1280,9 @@ async function anonymize(tree, date) {
 function hasNames(doc) {
   const named = (v) => typeof v === "string" && v !== "" && v !== ANON;
   const byPerson = (v) => named(v) && v !== REREAD_AUTHOR;
-  return (doc.provenance ?? []).some((p) => named(p.annotator) || NAME_PARAMS.some((k) => isObj(p.params) && k in p.params)) || annotationsList(doc).some((a) => named(a.author) || isObj(a.properties) && named(a.properties.edited_by)) || byPerson(doc.version?.author) || (doc.history ?? []).some((h) => byPerson(h?.author));
+  return (doc.provenance ?? []).some((p) => named(p.annotator) || NAME_PARAMS.some((k) => isObj(p.params) && k in p.params)) || annotationsList(doc).some(
+    (a) => named(a.author) || isObj(a.properties) && (named(a.properties.edited_by) || Array.isArray(a.properties.records) && a.properties.records.some((r) => named(r?.by)))
+  ) || byPerson(doc.version?.author) || (doc.history ?? []).some((h) => byPerson(h?.author));
 }
 var shapeNames = (doc) => annotationsList(doc).filter((a) => isObj(a.properties) && typeof a.properties.name === "string").length;
 function keptIdentifiers(doc) {
@@ -1095,6 +1302,9 @@ function keptIdentifiers(doc) {
   if (messages) out.push(`version messages (${messages})`);
   if (typed) out.push(`free-text labels (${s(typed, "annotation")})`);
   if (shapeNames(doc)) out.push(`names typed for ${s(shapeNames(doc), "shape")}`);
+  const talk = commentsIn(doc.annotations);
+  if (talk.comments) out.push(`the texts of ${commentsText(talk)}`);
+  if (earlierIn(doc.annotations)) out.push(earlierText(earlierIn(doc.annotations)));
   if (ids.size) out.push(`pseudonymous author ids (${s(ids.size, "author")}, in label set names)`);
   if (signed) out.push(`signing keys and signatures (${s(signed, "provenance record")})`);
   return out;
@@ -1251,6 +1461,11 @@ async function buildProject(input) {
   const pythonRuns = runs.filter((r) => r.code).length;
   const names = !!manifest.created_by || namedDocs;
   const own = manifest.sources.filter((s) => s.computer === true).length;
+  const talk = { comments: 0, shapes: 0 };
+  for (const x of summaries) {
+    talk.comments += x.talk.comments;
+    talk.shapes += x.talk.shapes;
+  }
   const contains = [
     "view (position, zoom, layers)",
     ...runs.length ? [`${runs.length} model run${runs.length > 1 ? "s" : ""} (parameters)`] : [],
@@ -1261,6 +1476,7 @@ async function buildProject(input) {
     ...names ? ["names (file author, annotators, display names)"] : summaries.length ? ["no names (file author, annotators, display names)"] : [],
     ...!names && kept.length ? [`kept as written: ${kept.join(", ")}`] : [],
     ...names && namedShapes ? [`names typed for ${namedShapes} shape${namedShapes === 1 ? "" : "s"}`] : [],
+    ...names && talk.comments ? [commentsText(talk)] : [],
     ...own ? [`names of ${own} image file${own === 1 ? "" : "s"} on this computer and of their folder (not the images)`] : [],
     "times"
   ];
@@ -1497,7 +1713,8 @@ function describeProject(p) {
     const sets = Object.entries(s.sets).map(([k, v]) => `${k} (${v.chunks} chunk${v.chunks === 1 ? "" : "s"})`);
     const other = s.annotations - s.shapes;
     const more = other ? ` and ${other} other annotation${other === 1 ? "" : "s"}` : "";
-    lines.push(`labels "${name}": ${sets.join(", ") || "no label sets"}, ${shapesText(s.shapes)}${more}, level ${s.level}`);
+    const talk = s.talk.comments ? `, ${commentsText(s.talk)}` : "";
+    lines.push(`labels "${name}": ${sets.join(", ") || "no label sets"}, ${shapesText(s.shapes)}${more}${talk}, level ${s.level}`);
   }
   if (py.length)
     lines.push(`Python code for ${py.length} layer${py.length > 1 ? "s" : ""} (${py.join(", ")}): not run until you approve it`);

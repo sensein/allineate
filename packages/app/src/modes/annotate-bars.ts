@@ -13,6 +13,8 @@ const PATHS: Record<string, readonly string[]> = {
   full: ['', 'M4 13c-3-7 6-11 10-8s6 9 0 11-8-1-10-3z'],
   eye: ['M1 10c4-7 14-7 18 0-4 7-14 7-18 0z', '', 'M10 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z'],
   eyeoff: ['M1 10c4-7 14-7 18 0-4 7-14 7-18 0z', '', 'M10 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z', 'M3 17L17 3'],
+  bub: ['M3 4h14v9.5H9.5L5.5 17v-3.5H3z'],
+  ok: ['M3.5 10.5l4 4 9-9'],
   fill: ['M4 13c-3-7 6-11 10-8s6 9 0 11-8-1-10-3z', 'M4 13c-1-2-1-4 0-6l13 5c0 2-1 3-3 4-6 2-8-1-10-3z'],
 };
 const NS = 'http://www.w3.org/2000/svg';
@@ -49,6 +51,9 @@ export interface Region {
   edited_by?: string;
   /** subtract: it cuts out of the other shapes */
   mode?: string;
+  /** what people said about it: how many comments, and how many threads are open */
+  comments?: number;
+  open?: number;
   /** still being filled */
   filling?: boolean;
 }

@@ -2,6 +2,7 @@ import { ANONYMIZED_MESSAGE } from '@hwseg/annotate';
 import { encodeParams, type LayerSpec, type ViewState } from '@hwseg/core';
 import { describe, expect, it } from 'vitest';
 import {
+  commentsLine,
   describeKeptNames,
   describeLabelExport,
   describeLink,
@@ -302,5 +303,34 @@ describe('namesInLabels / describeKeptNames ("Omit my current name", review of #
     expect(k.intro).toContain('instead of "B?ob"');
     expect(shownName('a\nb\u2028c\u0007d\ue000e caf\u00e9')).toBe('a?b?c?d?e caf\u00e9');
     expect(shownName('x'.repeat(130))).toBe('x'.repeat(120) + '…');
+  });
+});
+
+describe('comments on shapes (#462)', () => {
+  const rec = (by: string, text: string) => ({
+    id: 'k3J9xQ_w0bTz5LrA',
+    shape: 's1',
+    by,
+    at: '2026-12-25T21:18:13.123Z',
+    kind: 'comment.add',
+    text,
+  });
+  const doc = {
+    annotations: [
+      { id: 's1', properties: { records: [rec('Ana', 'Is this the edge?')] } },
+      { id: 's2', properties: {} },
+    ],
+  };
+  it('a file says that it holds them, and who wrote them', () => {
+    expect(commentsLine([doc, doc])).toBe('2 comments on 2 shapes: free text, as written');
+    expect(commentsLine([{ annotations: [{ id: 's2' }, null] }, {}])).toBe('');
+    expect(describeLabelExport(doc as never, '2026-01-01', '2026-01-02')).toContain('1 comment on 1 shape: free text, as written');
+    expect(namesInLabels(doc)).toEqual([{ name: 'Ana', fields: ['annotations[].properties.records[].by'] }]);
+    expect(otherIdentifiers(doc)).toEqual(['the texts of comments (1)']);
+  });
+  it('a list that is no list of comments is none', () => {
+    const odd = { annotations: [{ properties: { records: 'x' } }, { properties: { records: [null, 7, { by: 3 }] } }] };
+    expect(commentsLine([odd])).toBe('');
+    expect(namesInLabels(odd)).toEqual([]);
   });
 });

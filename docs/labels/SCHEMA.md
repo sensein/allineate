@@ -206,6 +206,59 @@ viewer's tracing (issues #21, #145) writes its shapes with `properties = {"mode"
 "fill", "params"}` and `label`, `author`, `created`. The painted voxels in the label set are the result after every add and subtract, so a consumer that only
 reads the arrays needs no special handling.
 
+**Comments (issue #462).** What people say about a shape is a list of small records in `properties.records`. `properties` is free-form, so no
+version changes, and a document without records reads as before. The history of a shape (issue #451) uses the same kind of record. The first
+draft of a shape is described by its own `author`, `created` and `prov`, which no record repeats.
+
+```json
+{"id": "k3J9xQ_w0bTz5LrA", "shape": "trace-81c2", "by": "Ana", "at": "2026-12-25T21:18:13.123Z", "kind": "comment.add", "text": "..."}
+```
+
+| field | notes |
+|---|---|
+| `id` | 8 to 64 characters of `A-Za-z0-9_-`; the viewer writes 16 random ones |
+| `shape` | the id of the shape when the record was written; it stays when a merge gives the shape another id |
+| `by` | a name as typed, at most 200 characters, or `anonymous`; not checked |
+| `at` | UTC with milliseconds, 24 characters, years 2000 to 2099; later than every record of the shape that its writer has seen |
+| `kind` | see below; a reader keeps kinds that it does not know |
+
+| kind | also has | what counts |
+|---|---|---|
+| `comment.add` | `text`, and `to` (the comment that it answers) | its `id` is the id of the comment |
+| `comment.edit` | `of` (a comment), `text` | the last one |
+| `comment.delete` | `of`, and `own` (`true`: by the writer of the comment) | always wins; the writer's goes before that of somebody else, then the earlier one |
+| `thread.resolve`, `thread.open` | `of` (the first comment of a thread) | the last one |
+| `comment.was` | `of` (a comment), `text` | each: a text that the comment had, with the `id`, `by` and `at` of the record that held it |
+
+A record is never changed, and "last" is by `at`, then `id`. Two copies of a shape are joined by taking the records of both, each once (by
+`kind` and `id`), so the order of joining does not matter, and joining twice changes nothing. When one copy was saved without names, the
+names of the other one stay. A list keeps only what still stands: the text of a comment that was edited or deleted goes,
+and of several edits only the last one stays. Of a deleted comment the page shows who deleted it, and when.
+
+**When the writer deletes a comment, none of its texts stay**, also no `comment.was`: not in this copy, and not in any other that takes the deletion
+in. In a copy that has the writer's deletion, "Add only the comments" lets no record of a file bring a text of that comment back, also when
+somebody changed the file by hand. A deletion counts as the writer's when it says `own` and its name is the one on the comment, or one of the two
+is `anonymous` (files saved without names need this).
+
+Names are not checked, and records are not signed, so some things cannot be prevented:
+
+- Somebody who uses the writer's name, or changes a file by hand, can delete the text in every copy that takes the file in. The page asks before.
+- A copy that does not have the deletion yet can get, or keep, the text from a file that was changed by hand.
+- Somebody can write the text again as a new comment.
+- Opening a whole file shows what is in it. It replaces what is on the page and is not joined with it.
+
+After a deletion by somebody else, the text that a copy has stays there as `comment.was`.
+
+"Add only the comments" is a join that nobody watches, so it drops nothing without a word. The page first says how many comments are new, changed and
+deleted, and whose. A text that was here and that the file replaces, or that somebody other than its writer deleted, stays as `comment.was`. When a person edits a comment in the page,
+nothing is kept; when a person deletes one, its earlier texts go, too. If a shape or the file would then be over the limit, nothing is added.
+
+Every reader leaves out the same records, from one file alone and before it joins anything: a record that breaks a rule (whole, it is never
+repaired), a record about a comment that is not there, and what is over the limits. A text has at most 4,000 characters (Unicode code
+points), a shape 200 comments, a file 20,000; the earliest stay, by `at`, then `id`. A shape has at most 1,000 records of other kinds, `comment.was` included. The same limits hold after joining. The order of joining can matter
+in one case only: somebody changed the time of a comment in a file by hand, and the shape has more than 200 comments. An edit or a
+deletion of that comment can then be lost. The code is `packages/annotate/src/records.ts` and `comments.ts`.
+
 ## Provenance
 
 Every label points to a provenance record:

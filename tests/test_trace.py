@@ -586,6 +586,29 @@ def test_outline_names_and_colors_round_trip(ng):
     assert got["sred"]["name"] == "my shape" and "name" not in got["sbad"]
 
 
+def test_comments_on_shapes_round_trip_and_change_on_a_loaded_shape(ng):
+    # the comments of a shape (#462) travel as properties.records; those of a shape of a loaded file can change, and nothing else of it does
+    said = [{"id": "k3J9xQ_w0bTz5LrA", "shape": "s1", "by": "Ana", "at": "2026-12-25T21:18:13.123Z", "kind": "comment.add", "text": "<b>x</b>"}]
+    a = shape(ng, "regions", 5, "polygon", [[1, 10], [1, 20], [8, 15]], sid="s1")
+    a["shape"]["records"] = said
+    b = shape(ng, "regions", 5, "line", [[2, 3], [8, 9]], sid="s2")
+    d = json.loads(L.canonical_json(ng.trace.document(VOLUME, [a, b]).to_dict()))
+    assert L.validate(d) == []
+    vol, _, outlines = ng.trace.load(d)
+    assert {o["id"]: o.get("records") for o in outlines} == {"s1": said, "s2": None}
+
+    def again(records):
+        return json.loads(ng.trace.document_js(json.dumps(vol), "[]", b"", "Ben", "ignored", json.dumps(d), json.dumps(records)))
+    assert again({}) == d
+    more = [*said, {**said[0], "id": "another_record_1", "by": "Ben", "to": said[0]["id"]}]
+    out = again({"s1": [], "s2": more, "gone": more})
+    props = {x["id"]: x["properties"] for x in out["annotations"]}
+    assert L.validate(out) == [] and "records" not in props["s1"] and props["s2"]["records"] == more
+    for x in [*out["annotations"], *d["annotations"]]:
+        x["properties"].pop("records", None)
+    assert out["annotations"] == d["annotations"] and out["label_sets"] == d["label_sets"]
+
+
 def test_a_label_file_with_half_a_character_in_a_text_loads_and_exports(ng):
     """Half a character (a lone surrogate, "\\ud83d" in JSON) in a text of a label file: the page loads the file, its
     version holds, and the export writes the text back as that escape (hwseg.labels.json_text, issue #261)."""
@@ -648,7 +671,7 @@ def page_export(ng, vol, edits, base_text, annotator="editor-b", omit=None):
         off += d.size
         parts.append(d)
     return json.loads(ng.trace.document_js(json.dumps(vol), json.dumps(meta), np.concatenate(parts).tobytes() if parts else b"",
-                                           annotator, "ignored", base_text, *([omit] if omit else [])))
+                                           annotator, "ignored", base_text, **({"omit_name": omit} if omit else {})))
 
 
 def put(arr, e, value):
