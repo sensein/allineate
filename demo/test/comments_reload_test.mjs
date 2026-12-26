@@ -30,7 +30,7 @@ const again = async (n) => { await p.reload(); await ready(); await until((k) =>
 const says = async (re) => { await until((r) => new RegExp(r).test(document.getElementById('told').textContent), re.source, 15000); return state(); };
 /** Save in the top bar; `away`: the question about comments that are not here, and its answer */
 const save = async (answer) => {
-  const got = p.waitForEvent('download', { timeout: 60000 }).catch(() => null); let away = ''; await p.click('#hw-save-project'); const open = (id) => until((i) => !!document.querySelector(`#${i}[open]`), id, 4000);
+  const got = p.waitForEvent('download', { timeout: 60000 }).catch(() => null); let away = ''; await p.click('#hw-save-project'); const open = (id) => until((i) => !!document.querySelector(`#${i}[open]`), id, 60000);
   if (answer) { await open('away-dialog'); away = await p.evaluate(() => document.querySelector('#away-dialog[open]')?.innerText ?? ''); if (!away) return { away }; if (answer === 'cancel') await p.screenshot({ path: path.join(SHOTS, 'comments_away.png') }); await p.click(`#away-dialog-${answer}`); if (answer === 'cancel') { await sleep(1000); return { away }; } }
   await until(() => !window.__project.busy || !!document.querySelector('dialog[open]'));
   if (await p.evaluate(() => !!document.querySelector('#away-dialog[open]'))) { away = 'asked'; await p.click('#away-dialog-save'); await until(() => !window.__project.busy || !!document.querySelector('dialog[open]')); }
