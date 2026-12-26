@@ -507,11 +507,13 @@ class trace:
     # set holds the voxels after every shape was painted (docs/labels/SCHEMA.md). To edit a loaded shape, the set is split into
     # what no shape covers and its filled shapes, refilled from their outlines with the default fill: when painting those in
     # order over the rest gives the set back exactly, each shape's own voxels are known and can be replaced.
-    # Python runs on the page's main thread, so a split must stay short: within these limits it takes well under a second in the
-    # page (timed in Pyodide); beyond them the set is not split, nothing is filled, and its loaded shapes stay fixed with the reason
-    SPLIT_SHAPES = 1000             # filled shapes in the set
-    SPLIT_VOXELS = 16_000_000       # voxels in the bounding boxes of their outlines (and rings), clipped to their planes
-    SPLIT_CROSSINGS = 2_000_000     # rows that the edges of those outlines cross: the work of the fill
+    # Python runs on the page's main thread, so a split must stay short. The limits count once for the whole file, its semantic
+    # sets together (`_costs`), from the vertices alone; beyond them no set is split, nothing is filled, and the loaded shapes
+    # stay fixed with the reason, as without the split
+    SPLIT_SHAPES = 1000             # filled shapes
+    SPLIT_RINGS = 3000              # their outlines, holes and pieces (rings): each is filled on its own
+    SPLIT_VOXELS = 16_000_000       # voxels in the boxes of their rings, or around all rings of a shape when that is more
+    SPLIT_CROSSINGS = 2_000_000     # rows that the edges of their rings cross: the work of the fill
     _SHAPE_PROPS = ("mode", "tool", "level", "kind", "fill", "params", "color", "name", "edited_by", "edited")
 
     @staticmethod
@@ -546,9 +548,9 @@ class trace:
 
     @staticmethod
     def _fill_cost(doc, a):
-        """What filling a shape takes, from its vertices alone: (voxels in the bounding boxes of its rings on its plane, rows
-        that their edges cross, the box of all its rings as `_rings_on_grid` gives it). Nothing is filled, so a file with very
-        large or very many shapes costs no more than reading it."""
+        """What filling a shape takes, from its vertices alone: (voxels in the bounding boxes of its rings on its plane, or in
+        the box around all of them when that is more, rows that their edges cross, the box of all its rings as `_rings_on_grid`
+        gives it). Nothing is filled, so a file with very large or very many shapes costs no more than reading it."""
         vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
         shp = [int(x) for x in doc.volume.shape]
         ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
@@ -572,7 +574,47 @@ class trace:
             a0 = v[:, 0] - r0; a1 = np.roll(a0, -1)
             n = np.minimum(np.ceil(np.maximum(a0, a1)), r1 - r0) - np.maximum(np.ceil(np.minimum(a0, a1)), 0)
             crossings += int(np.maximum(n, 0).sum())
-        return voxels, crossings, ((idx, lo, hi) if hi[0] > lo[0] and hi[1] > lo[1] else None)
+        if hi[0] <= lo[0] or hi[1] <= lo[1]:
+            return voxels, crossings, None
+        # the mask of a shape (`_mask`) and the voxels around it (`_near`) take the box around all its rings: pieces far apart cost it
+        return max(voxels, (hi[0] - lo[0]) * (hi[1] - lo[1])), crossings, (idx, lo, hi)
+
+    @staticmethod
+    def _first_author(doc, a):
+        """Who drew a shape: its `author`, else the person of its record when that is a person's. After a merge (hwseg.merge)
+        the record's annotator is the key of the input, and the name it had is in `params.identity.annotator`, until a save
+        without names removes it."""
+        if a.author:
+            return a.author
+        rec = doc.provenance.get(int(a.prov))
+        if rec is None or rec.source != "human":
+            return None
+        ident = (rec.params or {}).get("identity")
+        first = ident.get("annotator") if isinstance(ident, dict) else None
+        return (first if isinstance(first, str) and first else None) or rec.annotator or None
+
+    @staticmethod
+    def _costs(doc):
+        """The limits of the split, checked once for the whole file from the vertices, before anything is filled:
+        {"boxes": {annotation id: the box of its rings (`_fill_cost`)}} of the filled shapes of all its semantic sets, or
+        {"why": the reason} when together they pass a limit. They count for the file and not for each set, so that a file of
+        many sets takes no longer than one."""
+        semantic = {name for name, ls in doc.label_sets.items() if ls.kind == "semantic"}
+        boxes, rings, voxels, crossings = {}, 0, 0, 0
+        for a in doc.annotations.values():
+            if a.label_set not in semantic or not trace._is_shape(a) or not trace._filled(a):
+                continue
+            if len(boxes) == trace.SPLIT_SHAPES:
+                return {"why": f"the file has more than {trace.SPLIT_SHAPES} filled shapes, too many to split it into its shapes here"}
+            rings += 1 + len(a.geometry.get("rings_um", ()))
+            if rings > trace.SPLIT_RINGS:
+                return {"why": f"the filled shapes of the file have more than {trace.SPLIT_RINGS} outlines, holes and pieces, too many "
+                               "to split it into its shapes here"}
+            v, c, boxes[a.id] = trace._fill_cost(doc, a)
+            voxels += v; crossings += c
+            if voxels > trace.SPLIT_VOXELS or crossings > trace.SPLIT_CROSSINGS:
+                return {"why": "the filled shapes of the file are too large or too detailed to split the file into its shapes here"}
+        return {"boxes": boxes}
 
     @staticmethod
     def _mask(doc, a):
@@ -631,30 +673,24 @@ class trace:
         return a.cls == 1 and a.properties.get("complete") is True and a.properties.get("mode", "add") != "subtract"
 
     @staticmethod
-    def _split(doc, name):
+    def _split(doc, name, costs):
         """Label set `name` split into its filled shapes and the rest, when painting the shapes in order over the voxels no
         shape covers gives the set back, voxel for voxel and provenance for provenance: {"set", "masks": {annotation id:
         (region, mask)}, "touched": {chunk key: [(shape, slices of the chunk, slices of its mask)] in the order they are
         painted}, "cover": ids of coverage regions left out because their voxels are not painted}; else {"why": the reason
         its loaded shapes cannot be edited}. The rest of a chunk is `_rest`. It works chunk by chunk: only chunks that
         shapes touch are read, only the part the shapes cover is copied while it is compared, and a shape is filled when
-        the first chunk it touches is compared, so a set that does not match stops at its first chunk that does not."""
+        the first chunk it touches is compared, so a set that does not match stops at its first chunk that does not. `costs`:
+        `_costs` of the file."""
         ls = doc.label_sets.get(name)
         if ls is None or ls.kind != "semantic":
             return {"why": "it is in no semantic label set of the file"}
         shapes = [a for a in trace._shapes(doc, name) if trace._filled(a)]
         if not shapes:
             return {"set": ls, "masks": {}, "touched": {}, "cover": set()}  # no filled shapes: nothing to split
-        # the limits first, from what the file says, before anything is filled
-        if len(shapes) > trace.SPLIT_SHAPES:
-            return {"why": f"label set {name} has more than {trace.SPLIT_SHAPES} filled shapes, too many to split into its shapes here"}
-        voxels = crossings = 0
-        boxes = {}                                                       # annotation id -> its box on the grid, or None
-        for a in shapes:
-            v, c, boxes[a.id] = trace._fill_cost(doc, a)
-            voxels += v; crossings += c
-            if voxels > trace.SPLIT_VOXELS or crossings > trace.SPLIT_CROSSINGS:
-                return {"why": f"the filled shapes of label set {name} are too large or too detailed to split into its shapes here"}
+        if "why" in costs:                                               # the limits, before anything is filled
+            return {"why": costs["why"]}
+        boxes = {a.id: costs["boxes"][a.id] for a in shapes}             # annotation id -> its box on the grid, or None
         if ls.prov.chunks != ls.labels.chunks or max(int(a.prov) for a in shapes) > np.iinfo(ls.prov.dtype).max:
             return {"why": f"the provenance of label set {name} does not fit its shapes"}
         other = f"the shapes of label set {name} were filled another way than this page fills them (for example by the label library)"
@@ -723,27 +759,36 @@ class trace:
     @staticmethod
     def _library_fills(doc, a, points):
         """Which of these voxels (rows of the two plane indices) hwseg.labels fills for polygon `a`: its even-odd rule at
-        voxel centres (polygon_mask), worked in the same frame as annotation_mask so that the ties fall the same way."""
+        voxel centres (polygon_mask), worked in the same frame as annotation_mask so that the ties fall the same way. Row by
+        row, as a fill works: an edge meets only the rows of points it crosses, so the work is bounded by the rows that the
+        edges cross (`_fill_cost`), not by points times edges."""
         box, rings = trace._rings_on_grid(doc, a)
-        if box is None:
+        if box is None or not len(points):
             return np.zeros(len(points), bool)
         lo = np.asarray(box[1])
-        out = np.zeros(len(points), bool)
-        for i in range(0, len(points), 256):
-            p = np.asarray(points[i:i + 256]) - lo
-            rr, cc = p[:, :1].astype(float), p[:, 1:].astype(float)
-            inside = np.zeros(len(p), bool)
-            for ring in rings:
-                r = ring - lo
-                x0, y0 = r[:, 0], r[:, 1]
-                x1, y1 = np.roll(x0, -1), np.roll(y0, -1)
-                keep = x0 != x1
-                x0, y0, x1, y1 = x0[keep], y0[keep], x1[keep], y1[keep]
-                cond = (rr >= np.minimum(x0, x1)) & (rr < np.maximum(x0, x1))
-                b_at = y0 + (rr - x0) * (y1 - y0) / (x1 - x0)
-                inside ^= ((cond & (cc < b_at)).sum(1) % 2).astype(bool)
-            out[i:i + 256] = inside
-        return out
+        p = np.asarray(points).reshape(-1, 2) - lo
+        rows = np.unique(p[:, 0])
+        r0 = np.concatenate([r - lo for r in rings])
+        r1 = np.concatenate([np.roll(r - lo, -1, 0) for r in rings])     # each ring's edges: a vertex to the next one
+        keep = r0[:, 0] != r1[:, 0]
+        x0, y0, x1, y1 = r0[keep, 0], r0[keep, 1], r1[keep, 0], r1[keep, 1]
+        first = np.searchsorted(rows, np.minimum(x0, x1))                # the rows an edge crosses: min <= row < max
+        n = np.searchsorted(rows, np.maximum(x0, x1)) - first
+        edge = np.repeat(np.arange(len(x0)), n)
+        at = first[edge] + np.arange(len(edge)) - np.repeat(np.cumsum(n) - n, n)   # index of the row in `rows`
+        rr = rows[at].astype(float)
+        b_at = y0[edge] + (rr - x0[edge]) * (y1[edge] - y0[edge]) / (x1[edge] - x0[edge])   # where it crosses the row
+        # in each row, a point is inside when an odd number of crossings lie beyond it (cc < b_at): crossings and points sorted
+        # together by row and place, a crossing before a point at the same place
+        row = np.searchsorted(rows, p[:, 0])
+        place = np.concatenate([b_at, p[:, 1].astype(float)])
+        point = np.concatenate([np.zeros(len(b_at), bool), np.ones(len(p), bool)])
+        order = np.lexsort((point, place, np.concatenate([at, row])))
+        before = np.empty(len(order), np.int64)
+        before[order] = np.cumsum(~point[order]) - ~point[order]          # crossings before each, in all rows up to its own
+        per_row = np.bincount(at, minlength=len(rows))
+        beyond = per_row[row] - (before[len(b_at):] - (np.cumsum(per_row) - per_row)[row])
+        return beyond % 2 == 1
 
     @staticmethod
     def _compose(doc, ls, shapes, boxes, filled):
@@ -912,7 +957,7 @@ class trace:
             if (not same or int(st["cls"]) != a.cls) and (why := trace._not_a_person(doc, a)):
                 raise L.SchemaError(f"shape {sid}: {why}, so its outline and class cannot be changed here")
         shp = tuple(int(x) for x in doc.volume.shape)
-        drawn = set()                                                    # shapes whose voxels change
+        drawn, costs = set(), None                                       # shapes whose voxels change; `_costs`
         for name, sids in sets.items():
             sent = {}
             for sid in sids:
@@ -927,7 +972,8 @@ class trace:
             paints = [sid for sid in sids if sid in sent or trace._filled(doc.annotations[sid])]
             if not paints:
                 continue                                                 # lines, unfilled shapes: no voxels
-            sp = trace._split(doc, name)
+            costs = costs or trace._costs(doc)                           # before anything changes, as the page loaded it
+            sp = trace._split(doc, name, costs)
             old, cover = sp.get("masks", {}), sp.get("cover", set())
             new, gone = {}, set()
             for sid in paints:
@@ -992,8 +1038,7 @@ class trace:
                     keep.pop(k, None)
             if e.get("edited"):
                 keep.update(edited_by=str(st.get("edited_by") or annotator or "anonymous")[:200], edited=str(st.get("edited") or L._now())[:40])
-            rec = doc.provenance.get(int(a.prov))
-            author = a.author or (rec.annotator if rec and rec.source == "human" and rec.annotator else None)
+            author = trace._first_author(doc, a)
             label = a.label if st.get("label") == view["label"] else trace._shape_label(L, a.label_set, st)
             pid = prov_for(e) if sid in drawn or not same or cls != a.cls else a.prov
             doc.annotations.pop(sid)
@@ -1055,11 +1100,11 @@ class trace:
         if errs:
             raise L.SchemaError(errs)
         doc = L.from_project(d)[0] if d.get("schema") == L.PROJECT_SCHEMA else L.LabelDocument.from_dict(d)
-        blocks, outlines, shown, splits = [], [], 0, {}
+        blocks, outlines, shown, splits, costs = [], [], 0, {}, trace._costs(doc)
         for name, ls in sorted(doc.label_sets.items()):
             if ls.kind != "semantic":
                 continue                                                 # instance sets pass through on export; not shown here
-            sp = splits[name] = trace._split(doc, name)
+            sp = splits[name] = trace._split(doc, name, costs)
             touched = sp.get("touched", {})
             for key in sorted(ls.labels.data):
                 sl = ls.labels.chunk_slices(key)
@@ -1080,7 +1125,7 @@ class trace:
             ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
             axis, index, vertices = trace._on_grid(doc, a)
             o = {"id": a.id, "task": a.label_set or "", "cls": a.cls, **trace._view(L, a),
-                 "author": a.author or doc.provenance[a.prov].annotator or "", "created": a.created or "",
+                 "author": trace._first_author(doc, a) or "", "created": a.created or "",
                  "axis": axis, "index": index, "vertices": vertices, "prov": doc.provenance[a.prov].to_dict()}
             if a.geometry.get("rings_um"):                              # holes and further pieces (schema 1.4.0), on the same grid
                 o["rings"] = [[[round(float(x), 4), round(float(y), 4)] for x, y in (np.asarray(r, float) - org[others]) / vs[others]]
