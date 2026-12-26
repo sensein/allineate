@@ -18,6 +18,7 @@ import { ReadError, type Input, type Samples } from './types.js';
 export { wholeFile } from './remote.js';
 export { READ_LIMITS, ReadError, type Input, type SizeHint } from './types.js';
 export type { OpenedInfo, OpenOptions } from './image.js';
+export { SlabPictures } from './slab-picture.js';
 export { archiveJson, openOmeZarrs, readOmeZarr, type GetJson, type OpenedZarr, type ScenePlace } from './omezarr.js';
 
 export interface WorkerLike {
@@ -60,6 +61,8 @@ export class Reader {
   private readonly waiting = new Map<number, { res: (v: never) => void; rej: (e: Error) => void }>();
   private watch: ReturnType<typeof setInterval> | null = null;
   private heard = 0;
+  /** a worker has answered: they start in this browser */
+  answered = false;
   /** called when the worker was ended: what was open in it is gone */
   onStop: (() => void) | null = null;
   /**
@@ -103,6 +106,7 @@ export class Reader {
     const w = this.start();
     w.onmessage = ({ data }: { data: ReaderReply }) => {
       this.heard = Date.now();
+      this.answered = true;
       if ('pong' in data) return;
       const p = this.waiting.get(data.n);
       this.waiting.delete(data.n);
@@ -117,7 +121,11 @@ export class Reader {
     w.onerror = (e) => {
       this.stop(`the image reader stopped: ${e.message || 'it could not start'}`);
     };
+    w.postMessage({ op: 'ping' }); // it answers before its first work: one that ends at that work has started
     return w;
+  }
+  get running(): boolean {
+    return !!this.worker;
   }
   /** ends the worker; what waits is refused (`passing`: not because of its file), and the next call starts a new one (images opened before are gone) */
   stop(why = 'the image reader was closed', passing = true): void {
