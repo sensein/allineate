@@ -572,7 +572,7 @@
     document.head.append(l);
     try {
       void modesCss();
-      const from = window.__hwStart = readStart();
+      const from = window.__hwStart = { ...readStart(), at: location.hash };
       const first = safeLayout(from.search, from.hash, from.again?.explore);
       new MutationObserver((_, seen) => {
         if (!document.body) return;

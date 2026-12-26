@@ -319,9 +319,34 @@ function withMode(search, mode) {
   const q = search.replace(/^\?/, "").split("&").filter((p) => p && !/^app(=|$)/.test(p));
   return `?${[`app=${mode}`, ...q].join("&")}`;
 }
-var withoutDrawn = (layers, ids) => layers.map(
-  (l) => l.type === "annotation" && Array.isArray(l.annotations) ? { ...l, annotations: l.annotations.filter((a) => !ids.has(String(a?.id))) } : l
-);
+function otherAddress(hash, w = window) {
+  let other = w.location.hash !== hash;
+  w.addEventListener("hashchange", (e) => {
+    other = new URL(e.newURL || w.location.href).hash !== hash;
+  });
+  return () => other;
+}
+var notesOf = (l) => l.type === "annotation" && Array.isArray(l.annotations) ? l.annotations : [];
+function drawnAsSaved(layers, name, ours, saved) {
+  return layers.map((l) => {
+    if (l.type !== "annotation" || l.name !== name) return l;
+    const all = notesOf(l);
+    const own = (a) => ours.has(String(a?.id));
+    const first = all.findIndex(own);
+    const at = first < 0 ? all.length : first;
+    return { ...l, annotations: [...all.slice(0, at), ...saved, ...all.slice(at).filter((a) => !own(a))] };
+  });
+}
+function notesAsSaved(layers, saved, drawn) {
+  const of = (name) => saved.filter((s) => s.layer.name === name).map((s) => s.note);
+  const out = layers.map((l) => {
+    const back = of(l.name);
+    if (l.type !== "annotation" || !back.length && !notesOf(l).some((a) => drawn(l, a))) return l;
+    return { ...l, annotations: [...notesOf(l).filter((a) => !drawn(l, a)), ...back] };
+  });
+  for (const { layer } of saved) if (!out.some((l) => l.name === layer.name)) out.push({ ...layer, annotations: of(layer.name) });
+  return out;
+}
 
 // packages/app/src/share-dialog.ts
 var STYLE = `
@@ -427,6 +452,7 @@ export {
   describeKeptNames,
   describeLabelExport,
   describeLink,
+  drawnAsSaved,
   hasPython,
   isCodeLayer,
   isPyPointsLayer,
@@ -435,11 +461,12 @@ export {
   linkLayers,
   namesInLabels,
   namesLine,
+  notesAsSaved,
+  otherAddress,
   otherIdentifiers,
   pythonLines,
   runOf,
   shownName,
   typedNames,
-  withMode,
-  withoutDrawn
+  withMode
 };
