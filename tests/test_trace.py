@@ -1177,6 +1177,22 @@ def test_the_limits_of_the_split_count_what_a_fill_takes_and_are_never_a_reason_
 
 
 
+def test_outlines_around_the_tissue_on_every_plane_of_level_5_fit_the_limits_of_the_split(ng):
+    """70 outlines around a tissue section, one on each plane of a level-5 grid (72 x 697 x 1588 voxels), can be edited:
+    their boxes take more than 16 million voxels together, and fit the limit of the file (second review of #262)."""
+    doc = L.LabelDocument(L.VolumeRef.from_dict({**VOLUME, "shape": [72, 697, 1588]}))
+    doc.add_label_set("regions", "regions")
+    p = doc.add_provenance("human", annotator="tester")
+    t = np.linspace(0, 2 * np.pi, 400, endpoint=False)
+    ring = [[r * 3.0 + 1.5, c * 3.0 + 1.5] for r, c in np.round(np.stack([348 + 300 * np.sin(t), 794 + 700 * np.cos(t)], 1), 1)]
+    for i in range(70):
+        doc.add_annotation("polygon", 5, p, {"plane": {"axis": "z", "position_um": i * 6.0 + 3.0}, "vertices_um": ring},
+                           ann_id=f"s{i:02d}", label_set="regions")
+    costs = ng.trace._costs(doc)
+    assert "why" not in costs and len(costs["boxes"]) == 70
+    assert sum(ng.trace._fill_cost(doc, a)[0] for a in doc.annotations.values()) > 16_000_000
+
+
 def test_the_check_against_the_library_fill_works_row_by_row(ng):
     """`_library_fills` gives what hwseg.labels fills, for an outline of almost as many points as a polygon may have, and
     without testing every point against every edge: for one row of points it needs a fill's memory, not points x edges."""
