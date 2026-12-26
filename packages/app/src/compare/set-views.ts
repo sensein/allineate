@@ -58,10 +58,12 @@ export interface SetInfo {
 export type Range = Pick<ChannelDisplay, 'lo' | 'hi' | 'gamma'>;
 export interface SetViewsOptions {
   core: ViewerCore;
-  /** a shape is drawn or dragged: then no view may show another image; the person is told why */
-  drawing(): boolean;
-  /** a tool that draws is chosen: it works in the views of stains only */
+  /** a shape is drawn or dragged: then no view may show another image; the person is told why, unless the page only looks */
+  drawing(look?: boolean): boolean;
+  /** a press draws now: a tool is chosen, and the press does not move the image (Space, the middle button). Tools work in the views of stains only */
   tool?(): boolean;
+  /** the device had no more memory: that is why a picture does not come, not the archive */
+  short?(): boolean;
 }
 
 interface Progress {
@@ -84,7 +86,7 @@ const inColor = (stain: string) => `view: ${stain} in color`;
 const other = (role: string) => `view: ${role}, no stain`;
 
 export function installSetViews(o: SetViewsOptions) {
-  const { core } = o;
+  const { core, short } = o;
   const viewer = core.viewer as unknown as {
     display: { panels: Iterable<unknown> };
     navigationState: NavigationLike;
@@ -741,14 +743,21 @@ export function installSetViews(o: SetViewsOptions) {
           : 'Draw in a view of a stain'
         : lost ||
           (slow === 'long'
-            ? `${theName(set!.views[i]!.show)} has not come yet: the archive does not answer, or is slow. The page keeps asking.`
+            ? `${theName(set!.views[i]!.show)} has not come yet: ${why()}. The page keeps asking.`
             : wait || slow
-              ? `Loading ${name}…`
+              ? loading(set!.views[i]!.show, name)
               : '');
       const at = sp && mouse && mouse.view !== k && panels[mouse.view] ? seenAt(mouse, k, sp) : null;
       h.cross.style.display = at ? '' : 'none';
       if (at) h.cross.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;
     });
+  }
+  /** what a view says until its image comes, with how much of a file is there */
+  function loading(show_: readonly Role[], name: string): string {
+    const b = besideIn(show_);
+    if (!b?.part) return `Loading ${name}…`;
+    const part = b.part();
+    return `${theName(show_)} is loading…${part ? ` ${Math.floor(100 * part)} %` : ''}`;
   }
   function words(h: Over, show_: readonly Role[]): void {
     const b = besideIn(show_);
@@ -764,24 +773,30 @@ export function installSetViews(o: SetViewsOptions) {
     };
     h.what.replaceChildren(text, ...(ask ? [button(`Show the ${viewText(show_)}`, `Show the ${viewText(show_)}`, go)] : []));
   }
+  const why = () => (short?.() ? 'this device is short of memory' : 'the archive does not answer, or is slow');
   /** a picture beside the stains that cannot be read: why, for a person */
   function failed(show_: readonly Role[]): string {
     const b = besideIn(show_);
     if (!b) return '';
     const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role)) as unknown as
       { layer?: { dataSources?: readonly { loadState?: { error?: unknown } }[] } | null } | undefined;
-    return l?.layer?.dataSources?.some((d) => d.loadState?.error) ? `${theName(show_)} cannot be read now. Try again later.` : '';
+    return l?.layer?.dataSources?.some((d) => d.loadState?.error)
+      ? `${theName(show_)} cannot be read now${short?.() ? ': this device is short of memory. Load the page again.' : '. Try again later.'}`
+      : '';
   }
   /** a picture beside the stains that has not come: since when; the archive is asked again and again, without a word */
   const askedAt = new Map<string, number>();
+  const parts = new Map<string, number>();
   function late(show_: readonly Role[]): 'soon' | 'long' | null {
     const b = besideIn(show_);
     if (!b || b.lost || asks(show_)) return null; // one that is lost says so in its text
     const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role)) as unknown as
       { layer?: { renderLayers: readonly { layerChunkProgressInfo?: Progress }[] } | null } | undefined;
     const drawn = l?.layer?.renderLayers.length && !empty(show_);
+    const part = b.part?.();
     if (drawn) askedAt.delete(b.role);
-    else if (!askedAt.has(b.role)) askedAt.set(b.role, performance.now());
+    else if (!askedAt.has(b.role) || (part !== undefined && part !== parts.get(b.role))) askedAt.set(b.role, performance.now()); // more of it came
+    if (part !== undefined) parts.set(b.role, part);
     return drawn ? null : performance.now() - askedAt.get(b.role)! > LONG ? 'long' : 'soon';
   }
   /** no part of an image has come yet */
@@ -826,7 +841,7 @@ export function installSetViews(o: SetViewsOptions) {
   );
   for (const t of ['pointerup', 'pointercancel'] as const) addEventListener(t, (e) => pressed.delete(e.pointerId), true);
   addEventListener('pointermove', (e) => e.buttons || pressed.delete(e.pointerId), true);
-  const inUse = () => o.drawing() || pressed.size > 0;
+  const inUse = () => o.drawing(true) || pressed.size > 0;
   addEventListener(
     'mousemove',
     (e) => {

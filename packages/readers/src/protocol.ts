@@ -25,4 +25,6 @@ export interface ReaderResults {
 }
 export type ReaderRequest = (ReaderCall & { n: number }) | { op: 'ping' };
 export type ReaderReply =
-  { n: number; ok: true; value: unknown } | { n: number; ok: false; name: string; message: string; transient?: boolean } | { pong: true };
+  | { n: number; ok: true; value: unknown }
+  | { n: number; ok: false; name: string; message: string; transient?: boolean; passing?: boolean }
+  | { pong: true };

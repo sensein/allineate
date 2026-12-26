@@ -138,12 +138,12 @@ const fromPage = (url: string, dims: Record<string, [number, string]>, channels:
 /** whether an image takes up a good part of the one it lies on */
 const covers = (b: BesideImage, v: Pick<VolumeInfo, 'size'>): boolean =>
   [1, 2].every((k) => [0, 1, 2].reduce((s, c) => s + Math.abs(b.matrix[k]![c]!) * b.size[c]!, 0) > 0.4 * v.size[k]!);
-type Channels = Pick<VolumeInfo, 'channels' | 'rgb' | 'apart'>;
+type Channels = Pick<VolumeInfo, 'channels' | 'rgb' | 'apart'> & { dtype?: VolumeInfo['dtype'] };
 /** The shader controls that an image opens with, for each of its layers. `windows`: per channel, null where nothing was measured. */
 export function openedControls(v: Channels, windows: readonly (ValueWindow | null)[] | null): Record<string, unknown>[] {
   const all = v.channels.slice(0, FILE_CHANNELS_MAX);
   const colors = channelColors(v);
-  const value = (key: string, w: ValueWindow | null | undefined) => (w ? { [key]: windowControl(w) } : {});
+  const value = (key: string, w: ValueWindow | null | undefined) => (w ? { [key]: windowControl(w, v.dtype) } : {});
   // a photo has 8 bits per color
   if (v.apart) return all.map((_, i) => ({ ...value('value', v.rgb ? [0, 255, 0, 255] : windows?.[i]), color: colors[i] }));
   if (v.rgb) return [{}];

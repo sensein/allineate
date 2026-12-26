@@ -383,6 +383,7 @@ var GRAY_RANGE = {
   gamma: [0.2, 3, 0.05, 1]
 };
 var TONES = Object.keys(GRAY_RANGE);
+var MOST = 2n ** 64n - 1n;
 var LIMITS = {
   uint8: [0, 255],
   int8: [-128, 127],
@@ -445,6 +446,20 @@ var TRACE_OUTLINE_SHADER = `void main() {
 }`;
 var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
+
+// packages/core/src/memory.ts
+var MB = 1e6;
+var MEMORY_LIMITS = {
+  computer: { app: 100 * MB, viewer: 300 * MB, models: 500 * MB, system: 2e3 * MB, graphics: 1e3 * MB },
+  // the last two are Neuroglancer's own
+  tablet: { app: 50 * MB, viewer: 150 * MB, models: 150 * MB, system: 600 * MB, graphics: 400 * MB }
+};
+var VIEW_LIMITS = {
+  computer: { system: 3e3 * MB, graphics: 2e3 * MB },
+  tablet: { system: 1e3 * MB, graphics: 800 * MB }
+};
+var LEAST = 200 * MB;
+var STEP = 50 * MB;
 
 // packages/runtime/src/cache.ts
 var ByteLru = class {
@@ -1891,6 +1906,7 @@ function transferables(o) {
 }
 
 // packages/runtime/src/worker.ts
+import { CHUNK_CACHE } from "./zarr.js";
 var scope = globalThis;
 var q = new URL(import.meta.url).searchParams;
 var rel = (v) => v ? new URL(v, import.meta.url).href : void 0;
@@ -1900,6 +1916,7 @@ var host = new LocalBackends(new URL("models/", import.meta.url).href, "worker",
   ep: q.get("ortep"),
   ...q.get("threads") ? { threads: Math.max(1, Number(q.get("threads")) || 1) } : {}
 });
+if (Number(q.get("chunks")) > 0) CHUNK_CACHE.max = Number(q.get("chunks"));
 var running = /* @__PURE__ */ new Map();
 var reply = (msg, transfer = []) => scope.postMessage(msg, transfer);
 var gpuChain = Promise.resolve();

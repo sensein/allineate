@@ -33,11 +33,21 @@ export const FILE_CHANNELS_MAX = 8;
  * Values of a channel, measured in the image: black and white point, and the lowest and the highest value, which are the ends of the sliders.
  */
 export type ValueWindow = readonly [black: number, white: number, lowest?: number, highest?: number];
+type Stored = number | string;
+const MOST = 2n ** 64n - 1n;
+/** A stored value as Neuroglancer writes it: whole numbers of 64 bits are text, since a number in JavaScript does not hold all of them. */
+const written = (v: number, dtype?: DataType): Stored =>
+  dtype === 'uint64' ? String(v >= 2 ** 64 ? MOST : BigInt(Math.max(0, Math.round(v)))) : v;
 /** a measured window as the shader control `value` */
-export const windowControl = ([black, white, lowest, highest]: ValueWindow): { range: number[]; window?: number[] } => ({
-  range: [black, white],
-  ...(lowest === undefined || highest === undefined ? {} : { window: [Math.min(black, white, lowest), Math.max(black, white, highest)] }),
-});
+export const windowControl = ([black, white, lowest, highest]: ValueWindow, dtype?: DataType): { range: Stored[]; window?: Stored[] } => {
+  const both = (a: number, b: number) => [written(a, dtype), written(b, dtype)];
+  return {
+    range: both(black, white),
+    ...(lowest === undefined || highest === undefined
+      ? {}
+      : { window: both(Math.min(black, white, lowest), Math.max(black, white, highest)) }),
+  };
+};
 
 const TAG = '// allineate gray image v1';
 /**
@@ -108,8 +118,16 @@ const LIMITS: Readonly<Record<DataType, readonly [number, number]>> = {
   uint64: [0, 2 ** 64],
   float32: [0, 1],
 };
-const pair = (v: unknown): [number, number] | null =>
-  Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'number' && Number.isFinite(x)) ? (v as [number, number]) : null;
+/** a whole number of 64 bits, as Neuroglancer writes it */
+export const isWholeText = (v: unknown): v is string => typeof v === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(v) && BigInt(v) <= MOST;
+const pair = (v: unknown): [number, number] | null => {
+  if (!Array.isArray(v) || v.length !== 2) return null;
+  const n = v.map((x) => (isWholeText(x) ? Number(x) : x));
+  return n.every((x) => typeof x === 'number' && Number.isFinite(x)) ? (n as [number, number]) : null;
+};
+/** the smallest step from a stored value to another one: 1 for whole numbers, more where a number in JavaScript cannot tell them apart */
+const nextTo = (v: number, dtype: DataType, span: number): number =>
+  dtype === 'float32' ? span / 1000 : Math.max(1, 2 ** (Math.floor(Math.log2(Math.abs(v) || 1)) - 51));
 const between = (v: unknown, [lo, hi, , normal]: readonly [number, number, number, number]): number =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : normal;
 
@@ -163,15 +181,15 @@ export function withGrayDisplay(
   if (change.black !== undefined || change.white !== undefined) {
     const [lowest, highest] = grayTrack(controls, at, dtype);
     const stored = (v: number) => (dtype === 'float32' ? Number(v.toPrecision(6)) : Math.round(v));
-    const black = stored(now.black);
-    const white = stored(now.white);
+    let black = stored(now.black);
+    let white = stored(now.white);
     // the two never meet: whole numbers that are close can round to one
-    out[key('value', at)] = windowControl([
-      black,
-      white === black ? black + (dtype === 'float32' ? (highest - lowest) / 1000 : 1) : white,
-      lowest,
-      highest,
-    ]);
+    if (white === black) {
+      const step = nextTo(black, dtype, highest - lowest);
+      if (black + step > highest) black -= step;
+      else white += step;
+    }
+    out[key('value', at)] = windowControl([black, white, lowest, highest], dtype);
   }
   if (at.channels > 1) put('show', now.show, true);
   put('color', now.color, '#ffffff');

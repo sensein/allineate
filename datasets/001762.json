@@ -1,0 +1,114 @@
+{
+  "v": 1,
+  "id": "001762",
+  "name": "Macaque brain sections",
+  "entries": "001762.json",
+  "license": "CC-BY-4.0",
+  "citation": "Celestine, Marina Rita; Ghosh, Satrajit; Gunalan, Kabilar; Haber, Suzanne; Lehman, Julia; Maffei, Chiara (2026) Haber Lab Connectome - Public data (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/001762/draft",
+  "properties": [
+    { "key": "subject", "label": "Subject" },
+    { "key": "section", "label": "Section" },
+    { "key": "contrast", "label": "Stain or contrast" },
+    { "key": "position", "label": "Position (um)", "type": "number" }
+  ],
+  "contrasts": [{ "id": "BF", "meaning": "bright field" }, { "id": "DF", "meaning": "dark field" }, { "id": "Nissl" }],
+  "first": { "path": "rawbids/sub-MR243/micr/sub-MR243_sample-c19s21_stain-FS_DF.ome.zarr" },
+  "front": {
+    "text": "One area of a macaque brain: tracer section in bright field (A), its Nissl neighbor (B), and the tracer section in dark field (C). Contrast is enhanced.",
+    "picture": {
+      "src": "featured/macaque-sections.webp",
+      "alt": "One area of a macaque brain in three strips: brown bright field at the left, violet Nissl in the middle, and dark field at the right with a patch of bright yellow fibers",
+      "made": "Subject MR243, sections c19s21 (bright and dark field) and c09s21 (Nissl), level 5 of the files, 15.6 x 9.75 mm. Bright field laid on dark field by the affine in its file; Nissl registered to the bright field around this place with an affine. Color settings as in the note, computed like packages/core/src/color.ts",
+      "um": 15600,
+      "marks": [
+        { "text": "A", "x": 0, "y": 0 },
+        { "text": "B", "x": 0.3333, "y": 0 },
+        { "text": "C", "x": 0.6667, "y": 0 }
+      ]
+    },
+    "species": "Macaque",
+    "modality": "light microscopy, bright and dark field",
+    "stains": ["Nissl", "tracer"],
+    "samples": "253 images of 1 brain",
+    "voxel": "0.44 µm",
+    "archive": { "name": "DANDI:001762", "url": "https://dandiarchive.org/dandiset/001762/draft" },
+    "facts_from": {
+      "text": "File names (stain, BF, DF) and derivatives/stack/stack.tsv",
+      "samples": "OME-Zarrs under rawbids, 2026-12-23",
+      "voxel": "OME-Zarr metadata: 0.4387 µm, 0.4397 µm for the dark field shown",
+      "license": "License field of the dandiset"
+    },
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "browse": "Browse the sections",
+    "note": "The picture shows sections c19s21 and c09s21. Their distance, about 0.4 mm, and the alignment of the Nissl section are automatic and unchecked. Contrast settings: A, black point 50 %, white point 90 %, saturation 0.7. B, black point 48 %, white point 86 %, saturation 0.9. C, black point 0.2 %, white point 27.8 %. The stored images are not changed.",
+    "view": {
+      "v": 1,
+      "ui": {
+        "sub": "",
+        "stain": "",
+        "sample": "",
+        "session": "",
+        "mode": "image",
+        "imageId": "f3b8ce887c3db30194818aa6905a9ee6373a6817a01525ced2fefa736969cdc58",
+        "name": "sub-MR243_sample-c19s21_stain-FS_DF.ome.zarr",
+        "image": {
+          "v": 2,
+          "id": "f3b8ce887c3db30194818aa6905a9ee6373a6817a01525ced2fefa736969cdc58",
+          "files": [
+            {
+              "asset": "7a273a05-e99b-46b2-9871-b4743c805d7c",
+              "dandiset": "001762",
+              "version": "draft",
+              "path": "rawbids/sub-MR243/micr/sub-MR243_sample-c19s21_stain-FS_DF.ome.zarr"
+            }
+          ],
+          "content": "e841c2",
+          "options": {},
+          "voxel": [null, 0.439701, 0.439701],
+          "shape": "plane",
+          "planes": [{ "section": "c19s21", "contrast": "DF", "position": -13340, "from": "assumed" }]
+        },
+        "even": true,
+        "app": "explore",
+        "explore": { "filter": { "dataset": "001762" } }
+      },
+      "ng": {
+        "dimensions": { "x": [4.39701e-7, "m"], "y": [4.39701e-7, "m"], "z": [1, ""] },
+        "displayDimensions": ["x", "y"],
+        "position": [32295, 47248, 0.5],
+        "crossSectionScale": 34,
+        "projectionScale": 1024,
+        "layers": [
+          {
+            "type": "image",
+            "source": {
+              "url": "zarr://https://dandiarchive.s3.amazonaws.com/zarr/0f17a7c9-2024-4eca-8fcd-c15db7ca23be/",
+              "transform": {
+                "sourceRank": 3,
+                "matrix": [
+                  [1, 0, 0, 0, 0.5],
+                  [0, 1, 0, 0, 0.5],
+                  [0, 0, 1, 0, 0.5],
+                  [0, 0, 0, 1, 0]
+                ],
+                "outputDimensions": { "c^": [1, ""], "y": [4.39701e-7, "m"], "x": [4.39701e-7, "m"], "z": [1, ""] },
+                "inputDimensions": { "c'": [1, ""], "y": [4.39701e-7, "m"], "x": [4.39701e-7, "m"], "plane3": [1, ""] }
+              },
+              "subsources": { "default": true },
+              "enableDefaultSubsources": false
+            },
+            "tab": "rendering",
+            "opacity": 1,
+            "shader": "// allineate color image v1\n#uicontrol float black slider(min=0, max=1, step=0.002, default=0)\n#uicontrol float white slider(min=0, max=1, step=0.002, default=1)\n#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)\n#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)\n#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)\n#uicontrol float saturation slider(min=0, max=3, step=0.05, default=1)\n#uicontrol int gray slider(min=0, max=4, default=0)\n#uicontrol int invert slider(min=0, max=1, default=0)\nconst vec3 LUMINANCE = vec3(0.2126, 0.7152, 0.0722);\nvec3 tone(vec3 v, float black, float white, float brightness, float contrast, float gamma, float saturation, int gray, int invert) {\n  if (gray > 0) v = vec3(gray == 1 ? v.r : gray == 2 ? v.g : gray == 3 ? v.b : dot(v, LUMINANCE));\n  // the same for all three colors, so the hue stays; what is at its default is left out, so the stored values stay as they are\n  if (black != 0.0 || white != 1.0) v = (v - black) / max(white - black, 0.002);\n  if (contrast != 1.0 || brightness != 0.0) v = (v - 0.5) * contrast + 0.5 + brightness;\n  v = clamp(v, 0.0, 1.0);\n  float m = max(v.r, max(v.g, v.b));\n  if (gamma != 1.0 && m > 0.0) v *= pow(m, gamma) / m;\n  if (saturation != 1.0) v = clamp(mix(vec3(dot(v, LUMINANCE)), v, saturation), 0.0, 1.0);\n  return gray > 0 && invert > 0 ? 1.0 - v : v;\n}\nvoid main() {\n  vec3 v = vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2)));\n  emitRGB(tone(v, black, white, brightness, contrast, gamma, saturation, gray, invert));\n}",
+            "shaderControls": { "black": 0.002, "white": 0.278 },
+            "channelDimensions": { "c^": [1, ""] },
+            "name": "image"
+          }
+        ],
+        "showAxisLines": false,
+        "showDefaultAnnotations": false,
+        "layout": "xy"
+      }
+    }
+  }
+}

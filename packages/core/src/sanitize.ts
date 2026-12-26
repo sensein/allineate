@@ -7,6 +7,7 @@
 // before it computes anything. Pure: no DOM, no network.
 import { deeperThan, VIEW_DEPTH } from './shared-view.js';
 import type { ImageSource, LayerSpec } from './layers.js';
+import { isWholeText } from './gray.js';
 import { NG_SHADER, ownFileShader } from './ng-state.js';
 import { FILE_VOLUME_ID, parseFileVolumeAddress } from './source.js';
 import { urlSafeToJson } from './url-safe.js';
@@ -722,7 +723,9 @@ function cleanControls(
     else if (
       loose &&
       isObj(v) &&
-      Object.entries(v).every(([q, a]) => ['range', 'window', 'channel'].includes(q) && Array.isArray(a) && a.every(isNum))
+      Object.entries(v).every(
+        ([q, a]) => ['range', 'window', 'channel'].includes(q) && Array.isArray(a) && a.every((n) => isNum(n) || isWholeText(n)),
+      )
     )
       out[k] = v;
   }

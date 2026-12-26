@@ -84,6 +84,12 @@ describe('the shader of a gray image', () => {
     const r = sanitizeState({ layers: [layer] }, ctx);
     expect(r.ask).toEqual([]);
     expect(r.state.layers![0]).toMatchObject({ shader: grayShader(8), shaderControls: c });
+    // the values of a 64-bit image are text: digits alone
+    const value0 = (a: string) => ({ value0: { range: [a, '900'] } });
+    const kept = (a: string) =>
+      sanitizeState({ layers: [{ ...layer, shaderControls: value0(a) }] }, ctx).state.layers![0]!.shaderControls ?? {};
+    expect(kept('100')).toEqual(value0('100'));
+    for (const odd of ['-1', '1;', 'x', '18446744073709551616', '']) expect(kept(odd)).toEqual({});
   });
 });
 
@@ -124,6 +130,23 @@ describe('the settings of a channel', () => {
       range: number[];
     };
     expect(range[1]).toBeGreaterThan(range[0]!);
+  });
+  it('whole numbers of 64 bits: Neuroglancer writes them as text', () => {
+    const most = '18446744073709551615';
+    const c = { value: { range: ['100', '900'], window: ['20', '1020'] } };
+    expect(windowControl([100, 900, 20, 1020], 'uint64')).toEqual(c.value);
+    expect(windowControl([-1, 2 ** 64], 'uint64')).toEqual({ range: ['0', most] });
+    expect(grayDisplay(c, ONE, 'uint64')).toMatchObject({ black: 100, white: 900 });
+    expect(grayTrack(c, ONE, 'uint64')).toEqual([20, 1020]);
+    expect(withGrayDisplay(c, { white: 500.4 }, ONE, 'uint64').value).toEqual({ range: ['100', '500'], window: ['20', '1020'] });
+    // numbers so large that one more is the same in JavaScript
+    for (const at of [2 ** 60, 2 ** 64]) {
+      const { range } = withGrayDisplay({}, { black: at, white: at }, ONE, 'uint64').value as { range: [string, string] };
+      expect(BigInt(range[1])).toBeGreaterThan(BigInt(range[0]));
+      expect(BigInt(range[1])).toBeLessThanOrEqual(BigInt(most));
+    }
+    for (const odd of ['-1', '1e3', '01', ' 1', '0x10', '18446744073709551616', '1'.repeat(400)])
+      expect(grayDisplay({ value: { range: [odd, '5'] } }, ONE, 'uint64').white).toBe(2 ** 64);
   });
   it('the sliders go from the lowest to the highest value that was measured, or as far as the two points need', () => {
     expect(grayTrack(opened, ONE, 'uint16')).toEqual([20, 1020]);
