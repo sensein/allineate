@@ -4590,8 +4590,13 @@ function installOpenData(o) {
   const readFolder = async (folder, handle_, given) => {
     const again2 = await isSame(folder, handle_);
     if (!again2 && !await mayReplace()) return;
-    await keeping;
-    const before = given ? (await keptFolders()).find((k) => k.key === given.key) : handle_ ? await keptAs(handle_) : void 0;
+    let before;
+    let after2;
+    do {
+      after2 = keeping;
+      await after2;
+      before = given ? (await keptFolders()).find((k) => k.key === given.key) : handle_ ? await keptAs(handle_) : void 0;
+    } while (after2 !== keeping);
     const held = again2 ? { said: said2, unkept, listKey } : null;
     const mine = begin();
     const c = new FolderCollection(folder, tools);

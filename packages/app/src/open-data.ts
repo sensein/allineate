@@ -576,8 +576,14 @@ export function installOpenData(o: OpenDataOptions) {
   const readFolder: Chosen = async (folder, handle_, given) => {
     const again = await isSame(folder, handle_);
     if (!again && !(await mayReplace())) return;
-    await keeping; // a folder that is being forgotten is not a remembered one
-    const before = given ? (await keptFolders()).find((k) => k.key === given.key) : handle_ ? await keptAs(handle_) : undefined;
+    // whether it is remembered. What the person does meanwhile (untick, "forget") comes first: then it looks again, so their last wish wins
+    let before: KeptFolder | undefined;
+    let after: Promise<void>;
+    do {
+      after = keeping;
+      await after;
+      before = given ? (await keptFolders()).find((k) => k.key === given.key) : handle_ ? await keptAs(handle_) : undefined;
+    } while (after !== keeping);
     const held = again ? { said, unkept, listKey } : null; // what was said stays, by path
     const mine = begin();
     const c = new FolderCollection(folder, tools);
