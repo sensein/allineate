@@ -117,7 +117,8 @@ export function render(c) {
       link(pp.contributors_url, 'contributors on GitHub')),
     entry(pp.agents),
     entry(pp.dataset_contributors),
-    entry(el('span', { className: 'about-name', textContent: 'Funding: ' }), pp.funding || pp.funding_note),
+    entry(el('span', { className: 'about-name', textContent: 'Funding: ' }), pp.funding_note,   // the awards, each with its page in NIH RePORTER
+      (pp.funding || []).length ? el('ul', { className: 'about-list' }, ...pp.funding.map((f) => entry(link(f.url, f.award), ' ' + f.title))) : null),
   ]));
 
   body.append(section('licences', 'Licences', 'The licence texts served with the site, and the licences of the code and data it uses.', c.licences.map((l) => entry(
