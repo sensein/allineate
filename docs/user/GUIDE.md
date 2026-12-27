@@ -240,9 +240,10 @@ keeps the layer on. If something is wrong, mark it in **Annotate** and add a com
 corrected places. They go off while **Strips where the files put them** is on, and need the whole slab. Even illumination does not matter to them.
 
 **Regions over the MRI.** The MRI beside a slab of MITU01 shows its own regions, not those of the slab. They have the same names and colors, so a region
-looks the same on both sides. They reach as far as the MRI does. They come coarse first and get sharp when more has loaded. The MRI itself lies about 1 mm
-(median) off the slab, so the pointer does not mark exactly the same place in the two views. The warning sign says so. The photo has
-the regions of the slab.
+looks the same on both sides. They reach as far as the MRI does. They come coarse first and get sharp when more has loaded. The set **layers** follows
+the cortex. The set **regions** is coarser there than on a slab (0.48 mm), and its outlines often run outside the brain, by about 1 mm. The MRI
+itself lies about 1 mm off the slab (median of all slabs), so the pointer does not mark exactly the same place in the two views. The warning
+sign says so. The photo has the regions of the slab.
 
 **Even illumination**, at the top of the **Display** panel, removes the strips, the fine lines and the change of brightness with
 depth from the display. It is on at first; the switch or the key **I** shows the stored image. Next to it the page says what
