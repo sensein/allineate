@@ -2894,6 +2894,7 @@ function createViewerCore(viewer) {
     }
   };
   let made = [];
+  let page = null;
   let own2 = /* @__PURE__ */ new Map();
   const state = () => {
     const st = viewer.state.toJSON();
@@ -2917,7 +2918,7 @@ function createViewerCore(viewer) {
     return /* @__PURE__ */ new Set([...list.filter((l) => l.type === "image").map((l) => l.name), ...api.viewLayers.hides?.(list) ?? []]);
   }
   function withViews(list) {
-    made = forViews(list);
+    made = [...forViews(list), ...page && !api.viewLayers && !list.some((l) => l.name === page.name) ? [page] : []];
     const hide = toHide(list);
     own2 = new Map(list.filter((l) => hide.has(l.name)).map((l) => [l.name, l.visible !== false]));
     const at4 = list.reduce((k, l, i) => l.type === "image" ? i + 1 : k, 0);
@@ -2955,6 +2956,21 @@ function createViewerCore(viewer) {
     urls = null;
     patch();
     keepView(Object.keys(st.dimensions ?? {}), st.position, Array.isArray(st.displayDimensions) ? st.displayDimensions : null);
+  }
+  function setPageLayer(spec) {
+    const was = page;
+    page = spec;
+    if (JSON.stringify(was) === JSON.stringify(spec)) return;
+    const rest = (l) => l && JSON.stringify({ ...l, selectedAlpha: 0 });
+    const p = { selectedAlpha: Number(spec?.selectedAlpha ?? 0) };
+    const live = spec && rest(was) === rest(spec) && made.some((l) => l.name === spec.name) ? liveLayer(spec.name, p) : null;
+    if (live) {
+      made = made.map((l) => l.name === spec.name ? spec : l);
+      return patchLive(live, p);
+    }
+    const st = state();
+    if (!st.layers?.length) return;
+    restoreLayers(cloneState(st.layers), st);
   }
   function refreshViews() {
     const st = state();
@@ -3144,6 +3160,7 @@ function createViewerCore(viewer) {
     viewer,
     allLayersInGroups: false,
     viewLayers: null,
+    setPageLayer,
     refreshViews,
     state,
     layers,

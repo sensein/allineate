@@ -523,6 +523,7 @@ function toPixels(v, axis) {
 }
 
 // packages/app/src/regions/layer.ts
+var FILL = 0.35;
 var OTHER = /^view: (next|before|slab:)/;
 var layersOf = (p) => p.sliceView?.layerManager?.managedLayers ?? [];
 var edgeOf = (color) => {
@@ -577,7 +578,7 @@ function createRegionLayer(viewer, doc, tell, caption) {
       const line = new Path2D();
       line.addPath(r.path, new win.DOMMatrix(m));
       if (look.fill) {
-        g.globalAlpha = look.alpha * 0.35;
+        g.globalAlpha = look.alpha * FILL;
         g.fillStyle = r.color;
         g.fill(line, "evenodd");
       }
@@ -599,9 +600,9 @@ function createRegionLayer(viewer, doc, tell, caption) {
     g.textAlign = "center";
     g.lineWidth = 3;
     g.strokeStyle = "rgba(0,0,0,.8)";
-    g.strokeText(caption, v.width / 2, 20, v.width - 16);
+    g.strokeText(caption, v.width / 2, 58, v.width - 16);
     g.fillStyle = "#fff";
-    g.fillText(caption, v.width / 2, 20, v.width - 16);
+    g.fillText(caption, v.width / 2, 58, v.width - 16);
   }
   function redraw() {
     try {
@@ -951,6 +952,8 @@ async function readLabels(at, read) {
       um: three(l.um, 1),
       first: three(l.first, 0),
       flat: axes.length === 2,
+      url: `${base}/`,
+      old: !list2(obj3(list2(ome.multiscales)[0]).coordinateSystems).length,
       named: namesOf(ome["image-label"])
     };
   }
@@ -1125,7 +1128,8 @@ function installRegions(o) {
         for (let k = 0; k < 8; k++) py = y - warp(py)[1];
         return [(x - warp(py)[2] - ox) / sx, (py - oy) / sy];
       },
-      drawn: /* @__PURE__ */ new Map()
+      drawn: /* @__PURE__ */ new Map(),
+      um2: s ? null : scale
     };
   }
   function planeOf(p, z) {
@@ -1187,6 +1191,7 @@ function installRegions(o) {
     now = null;
     listed = "";
     layer?.o.set(null, { alpha: 1, fill: false });
+    o.layer(null);
     rest.hidden = true;
   }
   function draw() {
@@ -1199,8 +1204,10 @@ function installRegions(o) {
         o: createRegionLayer(v.viewer, v.doc, tell, `Regions: ${now.placed.facts.status.replace(/^./, (c) => c.toLowerCase())}`)
       };
     }
-    const { placed } = now;
-    layer.o.set((z) => planeOf(placed, z).regions, { alpha: (choice.alpha ?? 100) / 100, fill: !!choice.fill });
+    const { placed, set } = now;
+    const [alpha2, fill2] = [(choice.alpha ?? 100) / 100, !!choice.fill];
+    o.layer(fill2 && placed.um2 ? segmentationLayer(placed.image, placed.regions, set.key, placed.um2, alpha2 * FILL) : null);
+    layer.o.set((z) => planeOf(placed, z).regions, { alpha: alpha2, fill: fill2 && !placed.um2 });
   }
   function list3() {
     const v = o.viewer();
@@ -1353,6 +1360,35 @@ function installRegions(o) {
     tell
   };
 }
+function segmentationLayer(l, regions, key, um, alpha) {
+  const drawn = [...regions.values()].filter((r) => !r.none);
+  const m = (v) => [v * 1e-6, "m"];
+  const at = (k) => l.old ? 0 : l.first[k] / um[k - 1];
+  return {
+    type: "segmentation",
+    name: `regions: ${key}`,
+    source: {
+      url: `zarr://${l.url}`,
+      transform: {
+        matrix: [
+          [1, 0, at(1)],
+          [0, 1, at(2)]
+        ],
+        inputDimensions: { y: m(l.um[1]), x: m(l.um[2]) },
+        outputDimensions: { y: m(um[0]), x: m(um[1]) }
+      },
+      enableDefaultSubsources: false,
+      subsources: { default: true }
+    },
+    pick: false,
+    tab: "rendering",
+    selectedAlpha: alpha,
+    notSelectedAlpha: 0,
+    hoverHighlight: false,
+    segments: drawn.map((r) => String(r.id)),
+    segmentColors: Object.fromEntries(drawn.map((r) => [String(r.id), cssColor(r.color)]))
+  };
+}
 export {
   LIMITS2 as LIMITS,
   LabelError,
@@ -1370,6 +1406,7 @@ export {
   readLabels,
   regionsOf,
   rowsOf,
+  segmentationLayer,
   setFacts,
   unpacked
 };

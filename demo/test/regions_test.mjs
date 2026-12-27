@@ -29,14 +29,14 @@ const under = (name, m) => new Map([['zarr.json', Buffer.from('{"zarr_format":3,
   ...[...m].map(([k, v]) => [`labels/${name}/${k}`, v])]);
 const slide = (version) => makeZarr({ version, axes: [C, um('y'), um('x')], shape: [3, 480, 640], chunk: [3, 128, 128], scale: [1, 10, 10], place: [0, 5, 5], levels: 3, value: ([c, y, x]) => 40 + 30 * c + ((x + y) >> 5) });
 // 20 um voxels over a slide of 10 um: region 7 from x 2000 to 3000 um and y 1000 to 2000 um; a region beside it that should not be used
-const flat = labeled({ axes: [um('y'), um('x')], shape: [240, 320], chunk: [64, 64], shard: [4, 5], scale: [20, 20], place: [10, 10], levels: 2, halve: [false, false], value: ([y, x]) => (y < 50 || y >= 100 ? 0 : x >= 100 && x < 150 ? 7 : x >= 150 && x < 200 ? 8 : 0) },
+const flat = (version) => labeled({ version, axes: [um('y'), um('x')], shape: [240, 320], chunk: [64, 64], shard: [4, 5], scale: [20, 20], place: [10, 10], levels: 2, halve: [false, false], value: ([y, x]) => (y < 50 || y >= 100 ? 0 : x >= 100 && x < 150 ? 7 : x >= 150 && x < 200 ? 8 : 0) },
   [{ 'label-value': 7, name: 'putamen' }, { 'label-value': 8, name: EVIL }]);
 const KNOTS = JSON.parse(fs.readFileSync(path.join(HERE, '../joins.json'), 'utf8')).slabs, SLAB = Object.keys(KNOTS).find((k) => /^MITU01\/.*\/33$/.test(k)), [, SES] = SLAB.split('/');
 const strips = labeled({ axes: [um('z'), um('y'), um('x')], shape: [8, 304, 439], chunk: [64, 64, 64], scale: [250, 200, 200], place: [67875, 100, -500], value: ([, y, x]) => (y >= 90 && y < 150 && x >= 100 && x < 200 ? 2027 : 0) }, [{ 'label-value': 2027, name: 'ctx-rh-rostralmiddlefrontal' }]);
 const L = [], add = (p, o) => { const n = (L.length + 16).toString(16).padStart(8, '0'), row = { path: p, asset_id: `${n}-0000-4000-8000-0000000000aa`, zarr: null, blob: null, size: 1000, modified: '2026-01-02T00:00:00Z' }; row[o instanceof Map ? 'zarr' : 'blob'] = `${n}-0000-4000-8000-0000000000bb`; L.push({ row, o }); };
 const IMG = 'rawbids/sub-MR243/micr/sub-MR243_sample-', ATLAS = 'derivatives/atlas/sub-MR243/micr/sub-MR243_sample-';
 for (const [s, v] of [['c1', '0.5'], ['c2', '0.6'], ['c3', '0.6']]) { add(`${IMG}${s}_stain-FS_DF.ome.zarr`, slide(v)); if (s === 'c3') continue;
-  add(`${ATLAS}${s}_acq-DF_stain-FS_seg-HOMBA_dseg.ome.zarr`, under('regions', flat));
+  add(`${ATLAS}${s}_acq-DF_stain-FS_seg-HOMBA_dseg.ome.zarr`, under('regions', flat(v)));
   add(`${ATLAS}${s}_acq-DF_stain-FS_seg-HOMBA_dseg.json`, { Sources: [`bids::${IMG}${s}_stain-FS_DF.ome.zarr`], CheckedByPerson: false, AssignedPercent: 77.5, do_not_use: { regions: { 8: 'x' }, why: 'It is not there' } }); }
 add('derivatives/atlas/seg-HOMBA_dseg.tsv', 'index\tname\thomba_id\tborder_median_mm\tn_tests\ttested_with\n7\tputamen\tn/a\t0.31\t14\toutlines by eye\n');
 const SPIM = `derivatives/labels/sub-MITU01/ses-${SES}/micr/sub-MITU01_ses-${SES}_sample-33_desc-brainchopRegions_SPIM`;
@@ -75,29 +75,36 @@ async function at(p, pos, um_ = 10) {
   await p.mouse.move(o.x + m[0] + 30, o.y + m[1] + 30); await p.mouse.move(o.x + m[0], o.y + m[1]); await p.waitForTimeout(300);
   return f.evaluate(() => { const t = document.querySelector('.hw-region-name'), c = document.querySelector('canvas.hw-regions'), d = c.getContext('2d').getImageData((c.width >> 1) - 2, (c.height >> 1) - 2, 5, 5).data; return { text: t && t.style.display !== 'none' ? [...t.children].map((e) => e.textContent) : null, line: d.some((v, i) => i % 4 === 3 && v > 200), images: t ? t.querySelectorAll('img').length : 0 }; });
 }
+let A2;
 try {
   // ---- an opened image, once with an image of 0.5 and once of 0.6
   const A = await fresh(`${URL0}?data=001762/draft/${IMG}c1_stain-FS_DF.ome.zarr`); await up(A); await A.waitForTimeout(1500);
   check('off at first, and no label is asked for', !(await info(A)).on && !asked.length && await A.isChecked('#regions-on') === false, asked.join());
   await display(A); check('the panel offers them', await A.isVisible('#regions-on')); await box(A, '#regions-on'); await shown(A);
   for (const s of ['c1', 'c2']) {
-    const p = s === 'c1' ? A : await fresh(`${URL0}?data=001762/draft/${IMG}c2_stain-FS_DF.ome.zarr&regions=1`); await up(p); await shown(p); const v = s === 'c1' ? '0.5' : '0.6';
+    const p = s === 'c1' ? A : await fresh(`${URL0}?data=001762/draft/${IMG}c2_stain-FS_DF.ome.zarr&regions=1`); await up(p); await shown(p); const v = s === 'c1' ? '0.5' : '0.6'; if (s === 'c2') A2 = p;
     // the slide has voxels of 10 um whose first one starts at 0: um over 10
     const inside = await at(p, { x: 250, y: 150 }), left = await at(p, { x: 200, y: 150 }), out = await at(p, { x: 199, y: 150 }, 0.5), just = await at(p, { x: 201, y: 150 }, 0.5), above = await at(p, { x: 250, y: 100 });
     check(`${v}: the name under the pointer, with how sure it is`, inside.text?.[0] === 'putamen' && /0.31 mm/.test(inside.text.join()) && !inside.line, JSON.stringify(inside));
     check(`${v}: the outline lies on the border`, left.line && above.line && !out.text && just.text?.[0] === 'putamen', JSON.stringify([left, above, out, just]));
     const bad = await at(p, { x: 350, y: 150 }); check(`${v}: a region that should not be used says so, and its name is text`, bad.text?.[0].includes('<img') && !bad.images && /Do not use this region: It is not there/.test(bad.text.join()), JSON.stringify(bad));
   }
+  // the areas are a layer of the viewer itself, which reads the same file: the color on its canvas on both sides of the border, 5 um from it
+  for (const [p, v] of [[A, '0.5'], [A2, '0.6']]) { await box(p, '#regions-fill'); await p.waitForFunction(() => window.__shell.hook().core.viewer.layerManager.managedLayers.some((l) => l.name === 'regions: HOMBA'), null, { timeout: 20000 });
+    const f = ng(p), value = async (x, y) => { await at(p, { x, y }, 0.5); return f.evaluate(async ([a, b]) => { const w = window.viewer, l = w.layerManager.managedLayers.find((m) => m.name === 'regions: HOMBA').layer, names = w.navigationState.coordinateSpace.value.names, q = Float32Array.from(names, (k) => ({ x: a, y: b, z: 0.5 })[k] ?? 0.5);
+      for (let i = 0; i < 100; i++) { await new Promise((r) => setTimeout(r, 100)); const r = l.getValueAt(q, { pickedRenderLayer: null }); if (r != null) return String(r.key ?? r.value ?? r); } return null; }, [x, y]); };
+    const got = [await value(199.5, 150), await value(200.5, 150), await value(250, 99.5), await value(250, 100.5), await value(299.5, 150), await value(300.5, 150)]; check(`labels of ${v} as a segmentation layer of the viewer lie at the same place`, got.join() === '0,7,0,7,7,8', got.join());
+    check(`${v}: it is not in the layers of the person`, !JSON.stringify(await p.evaluate(() => window.__shell.hook().core.layers())).includes('regions: HOMBA')); }
   const panel = await A.innerText('#regions'); check('the panel: not checked, the share with a name, the list', /not checked by an anatomist/.test(panel) && (await A.textContent('#regions-list')).includes('do not use'), panel);
   check('no name of a file ran as code', !(await A.evaluate(() => window.__evil)) && !(await ng(A).evaluate(() => window.__evil)) && !(await A.locator('#regions img').count()));
-  await A.evaluate(() => { const e = document.getElementById('regions-alpha'); e.value = '50'; e.dispatchEvent(new Event('input')); }); await box(A, '#regions-fill'); const filled = await at(A, { x: 250, y: 150 }); await shot(A, 'slide'); check('filled', !!filled.text);
+  await A.evaluate(() => { const e = document.getElementById('regions-alpha'); e.value = '50'; e.dispatchEvent(new Event('input')); }); const filled = await at(A, { x: 250, y: 150 }); await shot(A, 'slide'); check('filled', !!filled.text);
   // ---- the link
   await A.evaluate(() => { document.querySelector('#copy').click(); }); await A.waitForFunction(() => window.__shell.lastCopied, null, { timeout: 30000 }); const url = await A.evaluate(() => window.__shell.lastCopied), ui = viewIn(url).ui;
   check('the link says it', ui.regions?.on && ui.regions.alpha === 50 && ui.regions.fill && ui.regions.set === 'HOMBA', JSON.stringify(ui.regions));
   const B = await fresh(url, { width: 820, height: 1180 }); await up(B); await shown(B); const b = await info(B); check('and brings them back', b.set === 'HOMBA' && await B.isChecked('#regions-fill') && await B.inputValue('#regions-alpha') === '50', JSON.stringify(b)); await shot(B, 'link');
   await box(B, '#regions-on'); await B.waitForTimeout(400); check('switched off, nothing is drawn', await ng(B).evaluate(() => { const c = document.querySelector('canvas.hw-regions'); return !c || !c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some(Boolean); }));
   const N = await fresh(`${URL0}?data=001762/draft/${IMG}c3_stain-FS_DF.ome.zarr&regions=1`); await up(N); check('an image without labels says so', await says(N, 'no regions for this image yet'), (await info(N)).status);
-  for (const p of [A, B, N]) await p.context().close();
+  for (const p of [A, A2, B, N]) await p.context().close();
   // ---- a slab: the border at x = 19400 um of the labels, at the height of the fourth knot, where the strip was moved the most
   const S = await fresh(`${URL0}?sub=MITU01&sample=33&regions=1`); await up(S); await shown(S);
   const [y, , dy, dx] = KNOTS[SLAB].knots[3], c = await S.evaluate(() => ({ sp: window.__shell.current.sp, off: window.__shell.current.off })), px = (x) => ({ z: 996.5, y: (y - c.off[1]) / c.sp[1], x: (x - dx - c.off[2]) / c.sp[2] });

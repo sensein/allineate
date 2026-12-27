@@ -1,14 +1,14 @@
 // Labels and brain regions as a layer over an image (issue #419): off until a person or a link switches it on. The files are those of the
 // dataset (find.ts); they are read whole (zarr.ts), drawn over the viewer (layer.ts), and said to be what they are (facts.ts). Its controls
 // stand in the Display panel. A region that is wrong is marked with the tools of Annotate, like anything else on the image.
-import { slabWarp, textUpTo, type JoinTable, type KnotRow } from '@hwseg/core';
+import { slabWarp, textUpTo, type JoinTable, type KnotRow, type LayerSpec } from '@hwseg/core';
 import { getJson } from '../dandi.js';
 import { h } from '../modes/dom.js';
 import type { OverlayViewer } from '../structures/overlay.js';
 import { loadTerms, type TermList } from '../structures/terms.js';
 import { regionsOf, rowsOf, setFacts, UNCHECKED, type Region, type SetFacts } from './facts.js';
 import { addressOf, findLabels, imageOf, labelPlace, type LabeledImage, type LabelPlace, type LabelSet } from './find.js';
-import { createRegionLayer, type DrawnRegion, type RegionLayer } from './layer.js';
+import { createRegionLayer, FILL, type DrawnRegion, type RegionLayer } from './layer.js';
 import { outlines, type PlaneRegion } from './outline.js';
 import { LabelError, readLabels, type LabelImage, type ReadBytes } from './zarr.js';
 
@@ -56,6 +56,8 @@ export interface RegionsOptions {
   shown(): OnScreen | null;
   /** the viewer and its page; null while it starts */
   viewer(): { viewer: OverlayViewer; doc: Document } | null;
+  /** a layer that the viewer draws itself; null: none */
+  layer(spec: LayerSpec | null): void;
   log(message: string, kind?: string): void;
 }
 
@@ -112,6 +114,8 @@ interface Placed extends Open {
   um(x: number, y: number): [number, number];
   back(x: number, y: number): [number, number];
   drawn: Map<number, { regions: DrawnRegion[]; list: PlaneRegion[] }>;
+  /** the size of a pixel (y, x) of an opened image: the viewer itself can draw the areas. Null: a slab, whose strips are moved one by one */
+  um2: readonly [number, number] | null;
 }
 
 const KEPT = 6;
@@ -239,6 +243,7 @@ export function installRegions(o: RegionsOptions) {
         return [(x - warp(py)[2]! - ox) / sx, (py - oy) / sy];
       },
       drawn: new Map(),
+      um2: s ? null : scale,
     };
   }
   function planeOf(p: Placed, z: number) {
@@ -303,6 +308,7 @@ export function installRegions(o: RegionsOptions) {
     now = null;
     listed = '';
     layer?.o.set(null, { alpha: 1, fill: false });
+    o.layer(null);
     rest.hidden = true;
   }
   function draw() {
@@ -315,8 +321,10 @@ export function installRegions(o: RegionsOptions) {
         o: createRegionLayer(v.viewer, v.doc, tell, `Regions: ${now.placed.facts.status.replace(/^./, (c) => c.toLowerCase())}`),
       };
     }
-    const { placed } = now;
-    layer.o.set((z) => planeOf(placed, z).regions, { alpha: (choice.alpha ?? 100) / 100, fill: !!choice.fill });
+    const { placed, set } = now;
+    const [alpha, fill] = [(choice.alpha ?? 100) / 100, !!choice.fill];
+    o.layer(fill && placed.um2 ? segmentationLayer(placed.image, placed.regions, set.key, placed.um2, alpha * FILL) : null);
+    layer.o.set((z) => planeOf(placed, z).regions, { alpha, fill: fill && !placed.um2 });
   }
   /** the regions of the plane on screen, by name */
   function list() {
@@ -480,3 +488,44 @@ export function installRegions(o: RegionsOptions) {
   };
 }
 export { UNCHECKED };
+
+/**
+ * The areas of the regions as a segmentation layer of the viewer, over an opened image with pixels of `um` (y, x): the form that also an
+ * unchanged Neuroglancer draws. It holds the names' colors, since the viewer does not read them from the file (yet).
+ */
+export function segmentationLayer(
+  l: LabelImage,
+  regions: ReadonlyMap<number, Region>,
+  key: string,
+  um: readonly [number, number],
+  alpha: number,
+): LayerSpec {
+  const drawn = [...regions.values()].filter((r) => !r.none);
+  const m = (v: number): [number, string] => [v * 1e-6, 'm'];
+  // the viewer counts from the middle of the first voxel; up to 0.5 it has added the place in the file already
+  const at = (k: 1 | 2) => (l.old ? 0 : l.first[k] / um[k - 1]!);
+  return {
+    type: 'segmentation',
+    name: `regions: ${key}`,
+    source: {
+      url: `zarr://${l.url}`,
+      transform: {
+        matrix: [
+          [1, 0, at(1)],
+          [0, 1, at(2)],
+        ],
+        inputDimensions: { y: m(l.um[1]), x: m(l.um[2]) },
+        outputDimensions: { y: m(um[0]), x: m(um[1]) },
+      },
+      enableDefaultSubsources: false,
+      subsources: { default: true },
+    },
+    pick: false,
+    tab: 'rendering',
+    selectedAlpha: alpha,
+    notSelectedAlpha: 0,
+    hoverHighlight: false,
+    segments: drawn.map((r) => String(r.id)),
+    segmentColors: Object.fromEntries(drawn.map((r) => [String(r.id), cssColor(r.color)])),
+  } as LayerSpec;
+}

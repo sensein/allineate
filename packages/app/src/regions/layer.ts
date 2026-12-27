@@ -26,6 +26,8 @@ export interface RegionLayer {
 /** what is at a place of the viewer (voxels): its region, and lines of text, the first of them its name */
 export type Tell = (x: number, y: number, z: number) => { id: number; lines: string[] } | null;
 
+/** how much of the opacity an area has, so that the image stays readable below it */
+export const FILL = 0.35;
 /** pictures of other slabs lie in the same panel space, but these regions are not theirs (compare/set-views.ts names the layers) */
 const OTHER = /^view: (next|before|slab:)/;
 type Managed = { name: string; visible: boolean };
@@ -91,7 +93,7 @@ export function createRegionLayer(viewer: OverlayViewer, doc: Document, tell: Te
       const line = new Path2D();
       line.addPath(r.path, new win.DOMMatrix(m));
       if (look.fill) {
-        g.globalAlpha = look.alpha * 0.35;
+        g.globalAlpha = look.alpha * FILL;
         g.fillStyle = r.color;
         g.fill(line, 'evenodd');
       }
@@ -106,7 +108,7 @@ export function createRegionLayer(viewer: OverlayViewer, doc: Document, tell: Te
       g.lineWidth = 1.6 + wide;
       g.stroke(line);
     }
-    // also with every panel of the page closed, and in a picture of the screen, it says what this is
+    // below the notes that the page puts at the top of the image: also with every panel closed, and in a picture of the screen, it says what this is
     if (!seen.length) return;
     g.setLineDash([]);
     g.globalAlpha = 1;
@@ -114,9 +116,9 @@ export function createRegionLayer(viewer: OverlayViewer, doc: Document, tell: Te
     g.textAlign = 'center';
     g.lineWidth = 3;
     g.strokeStyle = 'rgba(0,0,0,.8)';
-    g.strokeText(caption, v.width / 2, 20, v.width - 16);
+    g.strokeText(caption, v.width / 2, 58, v.width - 16);
     g.fillStyle = '#fff';
-    g.fillText(caption, v.width / 2, 20, v.width - 16);
+    g.fillText(caption, v.width / 2, 58, v.width - 16);
   }
   function redraw() {
     try {

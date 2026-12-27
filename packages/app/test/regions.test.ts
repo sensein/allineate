@@ -13,6 +13,7 @@ import {
   readLabels,
   regionsOf,
   rowsOf,
+  segmentationLayer,
   setFacts,
   UNCHECKED,
 } from '../src/regions/index.js';
@@ -129,6 +130,25 @@ describe('reading labels', () => {
     const l = await one({ names: [long, { 'label-value': -1, name: 'no' }, null, { 'label-value': 7, name: {} }] });
     expect(l.named.get(5)!.name.length).toBeLessThan(200);
     expect([...l.named.keys()]).toEqual([5, 7]);
+  });
+});
+
+describe('the areas as a layer of the viewer', () => {
+  it('place and colors in the state, for 0.6; up to 0.5 the viewer adds the place itself', async () => {
+    const l = await one();
+    const regions = regionsOf(l.named, {}, [], []);
+    regions.set(9, { ...regions.get(5)!, id: 9, none: true });
+    const s = segmentationLayer(l, regions, 'HOMBA', [2, 2.5], 0.3);
+    expect(s).toMatchObject({
+      type: 'segmentation',
+      name: 'regions: HOMBA',
+      selectedAlpha: 0.3,
+      segments: ['5'],
+      segmentColors: { 5: '#ff0010' },
+    });
+    const at = (x: typeof s) => (x.source as { url: string; transform: { matrix: number[][] } }).transform.matrix.map((r) => r[2]);
+    expect((s.source as { url: string }).url).toBe('zarr://https://a/z/labels/regions/');
+    expect([at(s), at(segmentationLayer({ ...l, old: true }, regions, 'HOMBA', [2, 2.5], 0.3))]).toEqual([[3.5, 2], [0, 0]]); // prettier-ignore
   });
 });
 

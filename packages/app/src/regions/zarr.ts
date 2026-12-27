@@ -56,6 +56,10 @@ export interface LabelImage {
   um: [number, number, number];
   first: [number, number, number];
   flat: boolean;
+  /** the address of the label image, as the viewer opens it */
+  url: string;
+  /** OME-Zarr up to 0.5: the viewer takes the place from the file, also when a scene gives a transform; from 0.6 on the scene's holds */
+  old: boolean;
   /** what the file says of its labels, by id */
   named: Map<number, Named>;
 }
@@ -296,6 +300,8 @@ export async function readLabels(at: LabelAt, read: ReadBytes): Promise<LabelIma
       um: three(l.um, 1),
       first: three(l.first, 0),
       flat: axes.length === 2,
+      url: `${base}/`,
+      old: !list(obj(list(ome.multiscales)[0]).coordinateSystems).length,
       named: namesOf(ome['image-label']),
     };
   }
