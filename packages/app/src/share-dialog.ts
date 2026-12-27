@@ -3,6 +3,7 @@
 // demo/share.js with the pure logic of share.ts (re-exported here).
 export * from './share.js';
 export { copyInClick } from './clipboard.js';
+export { Drafts, draftTime } from './drafts.js';
 export { withoutTalk } from '../../annotate/src/comments.js';
 export { drawnAsSaved, keepLost, keepStart, keptHash, notesAsSaved, otherAddress, withMode } from './again.js';
 
