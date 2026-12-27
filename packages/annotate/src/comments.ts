@@ -9,6 +9,7 @@
 // the records alone, so it does not depend on the order in which copies are joined. Kinds that are not known here stay as they are.
 import { inTime, isId, isRec, isText, joinRecs, newId, NO_NAME, timeAfter, type Rec } from './records.js';
 export { NO_NAME, type Rec } from './records.js';
+export * from './history.js'; // the history of a shape (#451): its records sit beside the comments
 
 export const COMMENT_LIMITS = {
   /** characters of one text */
