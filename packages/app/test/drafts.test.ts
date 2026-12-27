@@ -9,10 +9,10 @@ function browser() {
   const seen = { failed: 0, writes: 0, full: false, slow: 0, late: 0 };
   /** the store has it, and says so later */
   const answer = async () => void (seen.late && (await new Promise((r) => setTimeout(r, seen.late))));
-  const page = (work: { now: string | null }, session = tab) =>
+  const page = (work: { now: string | null; mark?: string }, session = tab) =>
     new Drafts({
       take: () => (work.now === null ? null : { asset: 'a', name: 'A', count: 1, state: work.now }),
-      mark: () => `${work.now}`,
+      mark: () => work.mark ?? `${work.now}`,
       now: () => ({ asset: 'a', unsaved: work.now !== null, making: false }),
       failed: () => seen.failed++,
       wait: 1,
@@ -155,6 +155,35 @@ describe('unsaved work in the browser (#492)', () => {
       work.now = null;
       await p.flush();
       expect(b.kept.size).toBe(1); // the new entry does not take the old one with it
+    }
+  });
+  it('is set aside also when the store does not answer, and the page knows that it is not kept (#568)', async () => {
+    const b = browser();
+    const p = b.page({ now: 'one shape' });
+    const id = p.id;
+    b.seen.slow = 60_000;
+    expect(await p.setAside(20)).toBe(false);
+    expect(p.id).not.toBe(id);
+  });
+  it("counts no change when the viewer's page was loaded again and shows the same work, also while it is written (#568)", async () => {
+    for (const written of [true, false]) {
+      const b = browser();
+      const work: { now: string | null; mark?: string } = { now: 'two shapes', mark: 'before' };
+      const p = b.page(work);
+      b.seen.slow = written ? 0 : 30;
+      const first = p.flush();
+      await (written ? first : new Promise((r) => setTimeout(r, 5))); // or the store has not answered yet
+      work.mark = 'after';
+      p.same();
+      await p.flush();
+      expect(b.seen.writes).toBe(1);
+      b.goes(p);
+      expect(await b.page({ now: null }).own('a')).toMatchObject({ draft: { state: 'two shapes', n: 1 }, whole: true });
+      work.mark = 'a change';
+      p.changed();
+      b.goes(p);
+      expect(await b.page({ now: null }).own('a')).toMatchObject({ whole: false }); // a real one counts
+      await p.flush();
     }
   });
   it('is gone at once when it is saved, also after a write that took long', async () => {

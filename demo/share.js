@@ -893,12 +893,28 @@ var Drafts = class {
     this.held = false;
     this.changed();
   }
+  /** The viewer's page was loaded again, and shows the same work (#568). Its mark is another one, but nothing has changed: a page that starts
+   *  now must not miss a change that there never was */
+  same() {
+    const mark = this.d.mark();
+    if (this.seen === this.written) this.written = mark;
+    this.seen = mark;
+    this.changed();
+  }
+  /** Has the browser all that is not saved now? As the store says, not `has`: a write may have failed. No, when it does not answer in time */
+  async whole(limit = 5e3) {
+    const asks = this.flush().then(async () => {
+      const { entry, n } = this;
+      return (await this.store.all()).some((d) => d.id === entry && d.n === n);
+    });
+    let timer;
+    const late = new Promise((r) => timer = setTimeout(() => r(false), limit));
+    return Promise.race([asks.catch(() => false), late]).finally(() => clearTimeout(timer));
+  }
   /** What this page has now could not be shown again (#568): it stays in its entry, as that of another tab, and is asked about. The page goes on
-   *  in a new one. False: the browser did not keep all of it, as the store says, not `has`: a write may have failed */
-  async setAside() {
-    await this.flush();
-    const { entry, n } = this;
-    const kept = (await this.store.all().catch(() => [])).some((d) => d.id === entry && d.n === n);
+   *  in a new one. False: the browser did not keep all of it (whole) */
+  async setAside(limit) {
+    const kept = await this.whole(limit);
     this.entry = crypto.randomUUID();
     this.has = false;
     this.replaces = null;
