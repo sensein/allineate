@@ -982,6 +982,15 @@ describe('checkRunParams, classifySource and helpers', () => {
     for (const h of ['example.com.', '64:ff9b::808:808', '2002:808:808::1', '2600:1f18::1', '198.20.0.1'])
       expect(isLocalNetworkHost(h), h).toBe(false);
   });
+  it('isLocalNetworkHost: a very long address is read in a moment', () => {
+    const dots = '.'.repeat(200_000);
+    const t0 = performance.now();
+    expect(isLocalNetworkHost(`a${dots}b.example`)).toBe(false);
+    expect(isLocalNetworkHost(`data.example${dots}`)).toBe(false);
+    expect(isLocalNetworkHost(`localhost${dots}`)).toBe(true);
+    expect(isLocalNetworkHost(dots)).toBe(true);
+    expect(performance.now() - t0).toBeLessThan(2000);
+  });
   it('the loopback forms of the review are refused as sources (URL() writes them as checked here)', () => {
     for (const u of [
       'precomputed://http://localhost./v',

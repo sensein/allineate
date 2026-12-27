@@ -1423,7 +1423,7 @@ function zarrIdsOf(source) {
   const list = Array.isArray(source) ? source : [source];
   const ids = list.map((s) => {
     const url = typeof s === "string" ? s : s?.url;
-    return typeof url === "string" ? zarrIdOf(url.replace(/\|.*$/, "")) : null;
+    return typeof url === "string" ? zarrIdOf(url.replace(/^([^|]*)\|.*$/, "$1")) : null;
   });
   return ids.length && ids.every((x) => x !== null) ? ids : null;
 }
@@ -3822,7 +3822,10 @@ function ipv6Words(h) {
   return [...head, ...Array(fill).fill(0), ...tail];
 }
 function isLocalNetworkHost(hostname) {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  const name2 = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  let end = name2.length;
+  while (name2[end - 1] === ".") end--;
+  const h = name2.slice(0, end);
   if (h === "localhost" || /\.(localhost|local|internal|lan|home\.arpa)$/.test(h)) return true;
   const v4 = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
   if (v4) return isLocalV4(+v4[1], +v4[2], +v4[3]);
