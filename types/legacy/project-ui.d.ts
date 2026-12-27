@@ -17,6 +17,8 @@ export function installProject(opts: {
   hook: () => ProjectUiHook | null;
   uiState: () => Record<string, unknown>;
   restore: (saved: { ui: Record<string, unknown>; ng: unknown }, source?: string) => Promise<void>;
+  /** asks about what the last file has and this page does not since a reload; false: do not save */
+  askAway?: () => Promise<boolean>;
   /** says that names typed for the shapes of these label documents go into the file; false: do not save */
   sayNames?: (texts: string[]) => Promise<boolean>;
   /** what went wrong, for the image; '': no longer. `close`: the person has read it */
@@ -40,6 +42,8 @@ export interface ProjectUi {
   loadLabels: (f: File) => Promise<void>;
   /** a file dropped in Review: true when it is a label or project file, which is then loaded (#357) */
   takes: (f: File) => Promise<boolean>;
+  /** how many label sets of the opened project file the view does not show */
+  otherSets: (hook: unknown) => number;
   readonly last: { ok: boolean; msg: string } | null;
   readonly busy: boolean;
 }

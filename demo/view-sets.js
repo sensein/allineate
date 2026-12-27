@@ -301,6 +301,7 @@ function fitted(p, at) {
 }
 var offText = (off, of, by) => `about ${off} mm off${of === by ? "" : ` in ${of}`}`;
 var isMisplaced = (no) => /wrong places/.test(no ?? "");
+var MRI_SCALE = 1.5;
 var otherSize = (at, high) => !at.corrected && !!high && Math.abs(at.sp[1] / high - 1) > 0.05;
 function placeOf(p, at) {
   const fit = fitted(p, at);
@@ -351,7 +352,8 @@ function mriFor(p, at) {
       shader: `#uicontrol invlerp normalized(range=[${p.mri.range.join(", ")}])
 void main() { emitGrayscale(normalized()); }`,
       opacity: 1,
-      blend: "default"
+      blend: "default",
+      crossSectionRenderScale: MRI_SCALE
     },
     text,
     trust: trust(of, off),
