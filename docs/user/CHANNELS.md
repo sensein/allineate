@@ -18,6 +18,7 @@ zoomed into cortex, with **auto** pressed on both channels. Pictures of the pane
 - [Where the panel is](#where-the-panel-is)
 - [Open a multi-channel view](#open-a-multi-channel-view)
 - [The Display panel](#the-display-panel)
+- [Views side by side](#views-side-by-side)
 - [Presets](#presets)
 - [Show, Only and blending](#show-only-and-blending)
 - [Auto](#auto)
@@ -109,6 +110,24 @@ a stain rebuilds the layer list, which loads the image again.
 Each channel is a Neuroglancer image layer named after its stain (`YO slab (10 strips, stitched)`, `NN slab ...`). The settings
 are the shader controls of that layer, so Neuroglancer's own layer panel shows the same ones, and what is changed there shows up here within
 a second.
+
+## Views side by side
+
+When [views of a slab stand side by side](GUIDE.md#stains-of-a-slab-side-by-side), the panel is about one of them: the one that you click,
+or whose name you press at the top of the panel.
+
+![Slab 33: the panel on the MRI and on the photo, before and after a change](../design/mockups/2026-12/display-step6.jpg)
+
+- **The MRI and another slab** have black and white point, gamma, color, **Auto** and **Reset**, and brightness and contrast under **More**.
+  **The photo** has saturation and gray too, as a color slide. Each setting changes this picture and no other.
+- **The stains**: the check boxes and **Only** say which stains this view shows; one stays at least. A range that you set holds for the
+  stain in every view. Until you set one, a view that combines stains uses a range that the page measured for it.
+- **Reset** is how the picture opened.
+- The settings of the MRI, the photo and other slabs stay when you open the next slab or choose other views. Links and project files keep
+  them.
+
+The MRI is brighter toward its edge, because of how it was recorded. The panel sets one range for the whole picture and does not
+correct that.
 
 ## Presets
 
