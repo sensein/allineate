@@ -561,6 +561,14 @@ var TraceStore = class {
   shapeEdit(sid) {
     return this.edits.find((e) => e.shape?.id === sid);
   }
+  /** The shape with id `sid` as it was last, also when it was removed since (up to this step). */
+  lastShape(sid) {
+    for (let i = this.at; i >= 0; i--) {
+      const e = this.history[i].find((x) => x.shape?.id === sid);
+      if (e) return e.shape;
+    }
+    return void 0;
+  }
   /** Change edits in every step of the history (a name given later, say): undo does not take it back. `f` returns an unchanged edit as it is. */
   rewrite(f) {
     const seen = /* @__PURE__ */ new Map();

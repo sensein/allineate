@@ -14,7 +14,13 @@ export interface Start {
   /** why the packed view of the link could not be written out (front/start.ts), for the person */
   unread?: string;
   /** after a reload only: how Explore stood (its list or a view), and what no file held of an opened image */
-  again?: { explore: 'view' | 'browse'; corrected?: boolean; aligned?: boolean };
+  again?: {
+    explore: 'view' | 'browse';
+    corrected?: boolean;
+    aligned?: boolean;
+    /** the comments on the shapes (KeptTalk of comments.ts, which checks it); missing: it was kept before #506 */
+    talk?: unknown;
+  };
 }
 type Place = { href: string; search: string; hash: string };
 type Keeps = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -39,11 +45,16 @@ export function readStart(at: Place = location, reload = reloaded(), store = ses
       store?.removeItem(AGAIN_KEY);
       return plain;
     }
-    const { explore, corrected, aligned } = k.again ?? { explore: 'view' };
+    const { explore, corrected, aligned, talk } = k.again ?? { explore: 'view' };
     return {
       search: k.search,
       hash: k.hash,
-      again: { explore: explore === 'browse' ? 'browse' : 'view', corrected: !!corrected, aligned: !!aligned },
+      again: {
+        explore: explore === 'browse' ? 'browse' : 'view',
+        corrected: !!corrected,
+        aligned: !!aligned,
+        ...(talk === undefined ? {} : { talk }),
+      },
     };
   } catch {
     return plain;
