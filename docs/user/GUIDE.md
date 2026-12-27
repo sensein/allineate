@@ -500,6 +500,7 @@ replaced before you say yes.
 - Each tab brings back its own work first. If another tab left work on the same image, Annotate then asks about that. Bringing it back
   replaces what you see, and your own work stays in the browser for next time.
 - If the last change before the reload may be missing, the page says so. Check the shapes before you save.
+- If you change something before your work is back, what you do now counts, and Annotate asks about the older work.
 - If the browser has no room, the page says so. Save the project then.
 
 Shapes loaded from a project or a label file can be edited like your own. Each keeps who drew it, and the file records who

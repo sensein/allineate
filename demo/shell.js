@@ -1280,6 +1280,7 @@ let traceHook = null, renewed = 0;                                              
 const drafts = new Drafts({
   mark: () => { const t = traceApi(); return t ? t.draftMark : ''; }, now: () => { const t = traceApi(); return t ? t.draftNow : { asset: null, unsaved: false, making: false }; }, take: () => { const t = traceApi(), d = t && current && t.draft(); return d ? { ...d, state: { ...d.state, sets: project.otherSets(hook()) }, name: nameOf(current.at) } : null; }, kept: keepView,
   failed: () => tell('This browser has no room to keep your unsaved work. Save the project before you leave the page.', 'error', '', 15000),
+  touched: () => { const t = traceApi(); return !!t && t.touched; },
 });
 for (const e of ['beforeunload', 'pagehide']) window.addEventListener(e, () => void drafts.leave());   // while the browser asks there is time to write
 document.addEventListener('visibilitychange', () => { if (document.hidden) void drafts.leave(); });
@@ -1296,12 +1297,12 @@ async function bringBack(o, d, own) {
   catch (e) { drafts.settle(); banner.log('draft: ' + (e.message || e), 'error'); tell(`The unsaved work from ${draftTime(d.at)} could not be brought back: ${e.message || e}. It is still kept in this browser.`, 'error'); return false; }
 }
 const backText = (o, d) => `Your unsaved work from ${draftTime(d.at)} is back${o.part === d.id ? ', but the last change before the reload may be missing. Check the shapes before you save' : ''}.`;
-/** the work of this tab from before the reload. The page writes nothing until this is through */
+/** the work of this tab from before the reload. The page writes nothing until this is through, or the person has changed something */
 async function ownDraft(o) {
-  const asset = readyFor(o); if (o.asks || !asset) return; o.asks = true;
+  drafts.changed(); const asset = readyFor(o); if (drafts.settled || o.asks || !asset) return; o.asks = true;
   const k = o.first ? await drafts.own(asset) : null, d = k && k.draft;
   if (traceApi() !== o.t) return;                                                // another image: the next view settles it
-  let back = false; if (d && o.t.asLoaded && (from.again ? opens === firstView : !hasShapes(o))) back = await bringBack(o, d, true);
+  let back = false; if (d && !drafts.settled && o.t.asLoaded && (from.again ? opens === firstView : !hasShapes(o))) back = await bringBack(o, d, true);
   if (d && !k.whole) o.part = d.id;                                              // also when it is asked about later
   o.own = back; if (back) tell(backText(o, d), 'back');
   else { drafts.settle(); if (k && !d) tell(k.elsewhere ? 'Your unsaved work on this image is open in another tab.' : 'The last change before the reload was not saved, and could not be brought back.', 'error', '', k.elsewhere ? 15000 : -1); }
