@@ -94,7 +94,7 @@ describe('the list by label', () => {
     expect(ids({ filter: 'here' })).toEqual(['b', 'a']);
     expect(ids({ filter: 'new' })).toEqual(['b']);
     expect(ids({ query: 'white m' })).toEqual(['b']);
-    expect(ids({ query: '1245' })).toEqual(['c']);
+    expect(ids({ query: '1246' })).toEqual(['c']);
     expect(groups(three, { query: 'nothing' })).toEqual([]);
   });
   it('keeps all shapes of a label for its eye, whatever the filter leaves', () => {
@@ -137,7 +137,7 @@ describe('what the box says', () => {
   });
   it('says the kind, the plane, the stain, the size and who', () => {
     const r = shape('a', cortex, { fill: true, area: 13.42, unit: 'mm' });
-    expect(factLines(r, 'YO')).toEqual(['filled · plane 1181 · YO · 13.4 mm²', 'by you']);
+    expect(factLines(r, 'YO')).toEqual(['filled · plane 1182 · YO · 13.4 mm²', 'by you']);
     expect(factLines({ ...r, drawnHere: false, author: 'ab', loaded: true }, '')[1]).toBe('by ab · from a file');
     expect(factLines({ ...r, drawnHere: false, author: 'ab', loaded: true, edited_by: 'cd' }, '')[1]).toBe(
       'by ab · from a file · edited by cd',
@@ -154,8 +154,8 @@ describe('what the box says', () => {
     ]);
   });
   it('names the axis of a cut, and the planes of a thick shape', () => {
-    expect(planeText(shape('a', cortex, { axis: 'y', plane: 340 }))).toBe('plane y 340');
-    expect(planeText(shape('a', cortex, { planes: [1120, 1151] }))).toBe('plane 1181 (fills 1120 to 1151)');
+    expect(planeText(shape('a', cortex, { axis: 'y', plane: 340 }))).toBe('plane y 341');
+    expect(planeText(shape('a', cortex, { planes: [1120, 1151] }))).toBe('plane 1182 (fills 1121 to 1152)');
   });
   it('has an icon for each kind', () => {
     expect([{ closed: false }, { closed: true }, { closed: true, fill: true }].map((o) => iconOf(shape('a', cortex, o)))).toEqual([

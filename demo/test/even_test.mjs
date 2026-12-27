@@ -44,8 +44,8 @@ await setEven(page, true); await page.waitForFunction(() => window.__shell.hook(
 const even = await chunk(page); await page.waitForTimeout(2000);
 check('switched on: the chunks change, and no data stays no data (its border moves with the strips)', stored.status === 200 && even.status === 200 && Math.abs(even.mean - stored.mean) > 0.5 && Math.abs(even.zeros - stored.zeros) < 2 * 128 * 32, JSON.stringify({ stored, even }));
 check('the view stays where it is', (await view(page)) === at, `${at} -> ${await view(page)}`);
-await page.click('#slabmid'); await page.waitForFunction(() => /^This plane is \d µm/.test(document.getElementById('slabdepth').textContent), null, { timeout: 30000 }).catch(() => {});
-check('"Go to the middle of the slab here" moves the plane there, and says so', /^This plane is \d µm from the middle/.test(await page.textContent('#slabdepth')), await page.textContent('#slabdepth'));
+await page.click('#hw-plane-mid'); await page.waitForFunction(() => /^This plane is \d µm/.test(document.getElementById('slabdepth').textContent), null, { timeout: 30000 }).catch(() => {});
+check('"Middle" moves the plane there, and says so', /^This plane is \d µm from the middle/.test(await page.textContent('#slabdepth')), await page.textContent('#slabdepth'));
 await page.screenshot({ path: path.join(SHOTS, 'even_on.png') });
 check('models and Python read the stored values, at the places on screen', await page.evaluate(async () => {
   const { imageSource } = await import('./core.js'), s = imageSource(window.__shell.hook().core.layers()); return s.virtual === true && s.seams === false && !('even' in s) && s.joined === true; }));
