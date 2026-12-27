@@ -967,7 +967,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (dup) throw new Error(`${dup} shapes of this file are already in the view (an export of this session?): clear first`);
     const read = r.meta.outlines.map((o) => readRecords(o.records)), kept = limitFile(read.map((x) => x.records)), talk = { comments: 0, shapes: 0 };
     const leftOut = kept.leftOut + read.reduce((n, x) => n + x.leftOut, 0) + r.meta.outlines.reduce((n, o) => n + (Number.isSafeInteger(o.left_out) && o.left_out > 0 ? o.left_out : 0), 0);   // and what Python's join of copies left out (#469)
-    const counted = new Set(); r.meta.outlines.forEach((o, i) => { o.records = kept.lists[i]; const n = countComments(o.records).comments, one = (o.same && shapeKey({ id: o.id, author: o.author, created: o.created, same: o.same })) || o.id; if (counted.has(one)) return; counted.add(one); talk.comments += n; if (n) talk.shapes++; });   // copies of a shape count once (#469)
+    const talkOf = new Map(); r.meta.outlines.forEach((o, i) => { o.records = kept.lists[i]; const one = (o.same && shapeKey({ id: o.id, author: o.author, created: o.created, same: o.same })) || o.id, l = talkOf.get(one);
+      if (!l) talkOf.set(one, [...o.records]); else { const ids = new Set(l.map((x) => x.id)); l.push(...o.records.filter((x) => !ids.has(x.id))); } });
+    for (const l of talkOf.values()) { const n = countComments(l).comments; talk.comments += n; if (n) talk.shapes++; }   // copies of a shape are one shape, and a comment counts once; copies that stay apart have their own (#469)
     for (const o of r.meta.outlines) {
       const vox = o.mask ? { box: o.mask.box, data: piece(o.mask), fill: o.mode === 'add' ? o.cls : 0 } : { box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null };
       if (!(TRACE_TASKS[o.task] && o.vertices.length >= minVertices(o.kind) && o.vertices.length <= MAX_VERTICES)) {   // not a shape here; its voxels still show

@@ -170,4 +170,29 @@ def test_a_merged_file_merged_again_with_one_of_its_files_keeps_one_thread():
     for order in ((q(cut), M.AuthorInput("ben", files["ben"])), (M.AuthorInput("ben", files["ben"]), q(cut))):
         again = M.merge_documents(list(order), merged_by="dave", date="2026-12-27", doc_id="m2").doc
         assert again.records == [] and again.annotations["ben/s1"].properties["records"][-1] == cut.records[0]
+        assert cut.records[0] not in again.annotations["q/ana/s1"].properties["records"]   # kept beside it: not deleted
+
+
+def test_a_copy_that_a_person_kept_beside_the_one_they_deleted_does_not_say_it_was_deleted():
+    """Dana opens a merged file with three copies of one shape, moves ben's and deletes it, and keeps the others. In the next
+    merge, the copy in another file gets her records, and the copies she kept do not (review of #558)."""
+    files = {"ana": person_file("ana", SQUARE, [ASK]), "ben": person_file("ben", SMALLER, [ASK, MOVED]),
+             "cy": person_file("cy", SMALLER, [ASK])}
+    m = M.merge_documents(files, merged_by="dave", date="2026-12-26", doc_id="m").doc
+    gone = m.annotations.pop("ben/s1")
+    frm = {"from": {"source": "human", "annotator": "ana"}}
+    dana = [rec(30, "Dana", "shape.outline", T3, shape="ben/s1", **frm),
+            rec(31, "Dana", "shape.delete", T3, shape="ben/s1", of="ben/s1", author=gone.author, created=gone.created, **frm)]
+    m.records = [MOVED | {"shape": "ben/s1"}, *dana]                     # the history of the deleted copy, as the page keeps it
+    q = M.AuthorInput("q", m, sets={"regions": "regions__candidate"})
+    for order in ((q, M.AuthorInput("ben", files["ben"])), (M.AuthorInput("ben", files["ben"]), q)):
+        again = M.merge_documents(list(order), merged_by="dave", date="2026-12-27", doc_id="m2").doc
+        copies = {i: a.properties["records"] for i, a in again.annotations.items() if a.properties["shape"] == "s1"}
+        assert sorted(copies) == ["ben/s1", "q/ana/s1", "q/cy/s1"]
+        assert copies.pop("ben/s1")[-2:] == dana and again.records == []    # ben's own copy, in another file: deleted there
+        for i, recs in copies.items():                                     # the ones she kept say nothing of her
+            assert [r for r in recs if r["by"] == "Dana" or r["kind"] == "shape.delete"] == [], i
+    alone = M.merge_documents([q], merged_by="dave", date="2026-12-27", doc_id="m3").doc      # no other file has it: her
+    assert alone.records == m.records                                                     # records stay in the file
+    assert all(r["by"] != "Dana" for a in alone.annotations.values() for r in a.properties.get("records", []))
 

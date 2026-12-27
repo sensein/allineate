@@ -285,9 +285,11 @@ lose. `author`, `created` and `prov` stay on the shape, and no record repeats th
   input, each once (by `kind` and `id`). A shape that one input deleted and another still has stays, with the records of both,
   and a person decides: its `shape.delete` names the same id, author and time it was drawn (`of`, `author`, `created`), by the
   rule of copies below (`of` may end with "/" and the id). An author "anonymous" (a copy saved without names) matches any.
+  A copy in the file that holds the deletion is one that the person kept: it gets none of these records.
 - **One shape in several files (#469).** Two shapes are one when they had the same id in the file they were drawn in, the
   same `author` (none for a model's shape) and the same `created`. The same id alone is not enough, and a copy saved without
-  names is another shape. A merge gives every shape it copies `properties.shape`, the id it had there; `properties.shape` counts
+  names is another shape. Shapes without an author that a program numbers and gives one time are one shape in every file, and
+  share their comments. A merge gives every shape it copies `properties.shape`, the id it had there; `properties.shape` counts
   only when the shape's id is that id or ends with "/" and it. Of a shape that several files have, the merge keeps the outline
   of each copy in its person's set, and each copy keeps its own history and gets the comments of all copies, read as one list
   is read (`comments.ts` `joinCopies`, `hwseg.labels.join_copies`; the cases are in `tests/fixtures/history/same.json`). A text

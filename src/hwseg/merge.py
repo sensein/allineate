@@ -1309,6 +1309,7 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
     pid_maps: dict[str, dict[int, int]] = {}
     report_authors = []
     had: dict[str, str] = {}  # merged annotation id -> the id it had in its input
+    came: dict[str, str] = {}  # merged annotation id -> the author of its input
 
     # 1. author layers
     for a in inputs:
@@ -1360,6 +1361,7 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
                 an.properties = {**an.properties, "shape": sid}          # not over that of another program
             an.id = f"{a.author}/{aid}"
             had[an.id] = sid
+            came[an.id] = a.author
             an.prov = pmap[an.prov]
             if an.label_set is not None:
                 if an.label_set in renamed:
@@ -1377,7 +1379,9 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
     same = join_same_shapes(doc.annotations.values(), had)
     # the records of shapes that are no longer in an input (#451): those of every input, each once. The shapes themselves
     # keep theirs in their properties, with the id they had (`shape`), under their new id
-    doc.records = _keep_deleted_and_kept(doc, had, join_records(*(author_docs[a.author].records for a in inputs)))
+    held = {a.author: {r.get("id") for r in author_docs[a.author].records} for a in inputs}
+    doc.records = _keep_deleted_and_kept(doc, had, join_records(*(author_docs[a.author].records for a in inputs)),
+                                         {i: held[w] for i, w in came.items()})
     report: dict = {"grid": grid.to_dict(), "merged_by": merged_by, "params": p.to_dict(), "authors": report_authors,
                     "tasks": {}, "same_shapes": {"joined": same["joined"], "apart": same["apart"],
                                                  "left_out": sum(same["left_out"].values())}}
@@ -1413,12 +1417,15 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
     return result
 
 
-def _keep_deleted_and_kept(doc: LabelDocument, had: Mapping[str, str], gone: list[dict]) -> list[dict]:
+def _keep_deleted_and_kept(doc: LabelDocument, had: Mapping[str, str], gone: list[dict],
+                           beside: Mapping[str, set] | None = None) -> list[dict]:
     """A shape that one input deleted and another still has (#451): the merge keeps it, with the records of both, and a
     person decides. The deleted copy is the same shape when its ``shape.delete`` names the same shape, author and time it was
     drawn (``of``, ``author``, ``created``), by the rule of copies (#469, :func:`hwseg.labels.shape_key`): ``of`` is the id the
     shape had in its file or ends with "/" and it, and no author is "". An author "anonymous" (a copy saved without names)
-    matches any. Its records then go to each copy that is kept. Gives back the rest of ``gone``."""
+    matches any. Its records then go to each copy that is kept in another file: a copy in the file that holds the deletion
+    (``beside``: merged id -> the ids of the records of its input) is one that the person kept. Gives back the rest of
+    ``gone``."""
     kept: dict[tuple, list[Annotation]] = {}
     for new_id in had:
         a = doc.annotations[new_id]
@@ -1431,6 +1438,8 @@ def _keep_deleted_and_kept(doc: LabelDocument, had: Mapping[str, str], gone: lis
             continue
         for sid in {of, *(of.split("/", i)[-1] for i in range(1, of.count("/") + 1))}:   # of, and each end after a "/"
             for a in kept.get((sid, r.get("created")), ()):
+                if r.get("id") in (beside or {}).get(a.id, ()):
+                    continue                                       # deleted beside this copy, which the person kept
                 if (a.author or "") == by or ANONYMOUS in (a.author, by):
                     moved.setdefault(r["shape"], {})[a.id] = a
     for sid, copies in moved.items():
