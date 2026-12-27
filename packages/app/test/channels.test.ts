@@ -709,6 +709,13 @@ describe('automatic window', () => {
     expect(autoWindow(empty, edge)).toBeNull();
     expect(tissueEdge([])).toBeCloseTo(Math.log(11), 5);
   });
+  it('faint tissue is not empty, also when other tissue of the plane is bright', () => {
+    const near = (mid: number, n: number) => Array.from({ length: n }, (_, i) => mid - 0.25 + (i % 100) / 200);
+    const [empty, faint, bright] = [near(2.9, 9000), near(3.8, 9000), near(5.8, 2500)];
+    const edge = tissueEdge([...empty, ...faint, ...bright]);
+    expect(edge).toBeGreaterThanOrEqual(3.1);
+    expect(edge).toBeLessThan(3.6);
+  });
   it('samples the field of view at the finest level that keeps it small, clipped to the volume', () => {
     const levels = [0, 1, 2, 3].map((l) => ({ factor: 2 ** l, size: [8000 >> l, 3000 >> l] as [number, number] }));
     expect(sampleBox([100, 400], [50, 250], levels)).toEqual({ level: 0, box: [100, 400, 50, 250] });
