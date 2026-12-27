@@ -40,13 +40,19 @@ describe('a pasted link of Neuroglancer', () => {
     expect(await readPasted(` ${packed} `)).toEqual(is);
     expect(await readPasted(`${at}#s=${encodeURIComponent(view)}`)).toEqual(is);
     expect((await readPasted(link({ layers: [{ source: zarr(B) }] }))).link?.zarrs).toEqual([B]);
-    // cut: said; without an image of the archive: as any other text
+    // cut: said
     expect(await readPasted(packed.slice(0, -9))).toEqual({
       link: null,
       say: 'The link could not be read: it is not complete, or not a link of this page.',
     });
-    expect(await readPasted(at + (await packedHash('{"v":1}')))).toEqual({ link: null, say: '' });
     expect(await readPasted('000108')).toEqual({ link: null, say: '' });
+    expect(await readPasted('https://x.org/#top')).toEqual({ link: null, say: '' });
+  });
+  it('says where a link to a whole slab goes: its source is this page, not an image of the archive', async () => {
+    const view = JSON.stringify({ v: 1, ui: { mode: 'slab' }, ng: { layers: [{ source: `precomputed://https://x.org/slab/${A}+${B}` }] } });
+    const say = { link: null, say: 'Open this link in the address bar.' };
+    expect(await readPasted(`https://x.org/index.html${await packedHash(view)}`)).toEqual(say);
+    expect(await readPasted(`https://x.org/index.html#s=${encodeURIComponent(view)}`)).toEqual(say);
   });
   it('says how many images stay out', () => {
     expect(leftText(0)).toBe('');

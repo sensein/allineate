@@ -2476,6 +2476,7 @@ var VIEW_BYTES = 2e6;
 var UNPACK_MS = 1e4;
 var LARGE = "it holds more than a link can (2 MB)";
 var OLD = "this browser is too old. Open it in a newer one";
+var LATE = "unpacking it took more than 10 seconds. Try again";
 async function packedHash(text) {
   const full = encodeURIComponent(text);
   if (full.length > VIEW_BYTES) return null;
@@ -2490,8 +2491,9 @@ async function unpackedHash(hash) {
   if (word === null) return { hash };
   if (typeof DecompressionStream === "undefined") return { hash, unread: OLD };
   let timer;
+  const tooLate = new Error(LATE);
   const late = new Promise((_, no) => {
-    timer = setTimeout(() => no(new Error("it takes too long")), UNPACK_MS);
+    timer = setTimeout(() => no(tooLate), UNPACK_MS);
   });
   try {
     const text = encodeURIComponent(await Promise.race([unpackText(word, VIEW_BYTES, "deflate"), late]));
@@ -2500,6 +2502,7 @@ async function unpackedHash(hash) {
     parts[parts.findIndex((p) => p.startsWith("s="))] = `s=${text}`;
     return { hash: `#${parts.join("&")}` };
   } catch (e) {
+    if (e === tooLate) return { hash, unread: LATE };
     return e instanceof TooLong ? { hash, unread: LARGE } : { hash };
   } finally {
     clearTimeout(timer);

@@ -1,6 +1,6 @@
 // A pasted link of a dashboard or of Neuroglancer: which images of the archive it names. Only their ids are used. Nothing else of the
 // link gets into the page: not its layers, shaders, colors or position (a view that is shared goes through the state guard instead).
-import { packedIn, problemsText, readLinkedView, unpackedHash } from '../../core/src/shared-view.js';
+import { hashValue, problemsText, readLinkedView, unpackedHash } from '../../core/src/shared-view.js';
 
 /** the most text that is looked at, and the most images of one link */
 const MOST = { text: 2_000_000, sources: 2000 };
@@ -55,19 +55,20 @@ export function readLink(text: string): PastedLink | null {
 }
 
 /**
- * `readLink` of what a person pasted. A link copied from this page holds its view packed (#466): it is written out first. `say`: why such
- * a link could not be read.
+ * `readLink` of what a person pasted. A link copied from this page holds its view packed (#466): it is written out first. `say`: what to
+ * do with such a link when it names no image of the archive (a whole slab is a source of this page), or why it could not be read.
  */
 export async function readPasted(text: string): Promise<{ link: PastedLink | null; say: string }> {
   const t = text.trim();
   const at = t.indexOf('#');
   const hash = at < 0 ? '' : t.slice(at);
-  if (packedIn(hash) === null) return { link: readLink(t), say: '' };
+  if (hashValue(hash, 's') === null) return { link: readLink(t), say: '' };
   const r = await unpackedHash(hash);
   const link = readLink(t.slice(0, at) + r.hash);
-  const word = packedIn(r.hash); // still packed: it could not be read
-  const problems = r.unread ? [r.unread] : word === null ? [] : readLinkedView(word).problems;
-  return { link, say: link ? '' : problemsText({ view: null, problems }, 'link') };
+  if (link) return { link, say: '' };
+  const { view, problems } = readLinkedView(hashValue(r.hash, 's')!);
+  if (view) return { link, say: 'Open this link in the address bar.' };
+  return { link, say: problemsText({ view, problems: r.unread ? [r.unread] : problems }, 'link') };
 }
 
 const images = (n: number) => `${n} image${n === 1 ? '' : 's'}`;
