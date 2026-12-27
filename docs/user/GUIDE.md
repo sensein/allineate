@@ -221,12 +221,12 @@ which. If the content of a file changed, the project does not open.
 
 ## 3. View it well: channels and navigation
 
-![An opened sample: YO and NN of the same acquisition as two channels, with the composite preset.](img/explore-open.jpg)
+![An opened sample: YO and NN of the same acquisition as two channels, in green and magenta.](img/explore-open.jpg)
 
 **Display.** Press **Display** at the lower left of the image, or the key **C**. The panel is the same for every image and in every mode. Drag it by its title to where you want it; the arrow in the title folds it. Tick a stain to show it. Click the name of a channel to set its black
 point, white point and gamma, or press **Auto**. **Only** shows one channel alone, and **Reset** takes a channel back to how it opened. **More** has
-brightness, contrast, opacity, the background and the colors: **Gray**, **Fire**, **Red-green** and **Composite** set the colors of every channel at once,
-and **Original** brings back the stains and colors that were on screen before you changed them. The first channel is the main stain: models and Python read it.
+brightness, contrast, opacity and the background. Press the color of a channel to make it gray, fire or any color. **Distinct colors** gives all that are shown
+colors that can be told apart, and **Original** brings back the colors from before. No color shows or hides a channel ([Colors](CHANNELS.md#colors)). The first channel is the main stain: models and Python read it.
 [CHANNELS.md](CHANNELS.md) describes the panel in full.
 
 **Even illumination**, at the top of the **Display** panel, removes the strips, the fine lines and the change of brightness with
