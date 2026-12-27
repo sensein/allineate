@@ -9158,6 +9158,15 @@ async function installModes(o) {
     const low = lane && coarse.matches && !track.hidden && main.clientWidth < 620;
     const [host, before] = session.mode === "annotate" && setbar?.parentElement === look2 ? [look2, setbar] : !lane ? [main, null] : low ? [viewBar, null] : [viewBar, planeNav.parentElement === viewBar ? planeNav : null];
     if (warnSign.parentElement !== host || warnSign !== before && warnSign.nextSibling !== before) host.insertBefore(warnSign, before);
+    placeMeasuring();
+  }
+  const measuring = byId("hw-measuring");
+  function placeMeasuring() {
+    const bar = planeNav.parentElement;
+    if (!measuring || !bar) return;
+    const sign = warnSign?.parentElement === bar && warnSign.nextSibling !== null && setbar?.parentElement === bar && !setbar.hidden;
+    const before = sign ? warnSign : planeNav;
+    if (measuring.parentElement !== bar || measuring.nextSibling !== before) bar.insertBefore(measuring, before);
   }
   function placeShared() {
     const here = session.mode === "annotate";

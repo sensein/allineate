@@ -1235,6 +1235,17 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
             ? [viewBar, null]
             : [viewBar, planeNav.parentElement === viewBar ? planeNav : null];
     if (warnSign.parentElement !== host || (warnSign !== before && warnSign.nextSibling !== before)) host.insertBefore(warnSign, before);
+    placeMeasuring();
+  }
+  /** "Setting brightness…" stands in the free part of the bar with the planes, which takes no room from the rest of it (modes.css) */
+  const measuring = byId('hw-measuring');
+  function placeMeasuring() {
+    const bar = planeNav.parentElement;
+    if (!measuring || !bar) return;
+    // the views of a slab fill the bar: the sign stands at their end, and stays there. Without them it stands at the start
+    const sign = warnSign?.parentElement === bar && warnSign.nextSibling !== null && setbar?.parentElement === bar && !setbar.hidden;
+    const before = sign ? warnSign : planeNav;
+    if (measuring.parentElement !== bar || measuring.nextSibling !== before) bar.insertBefore(measuring, before);
   }
   /** what the modes share stands in the bar, and in Annotate where it is needed */
   function placeShared() {
