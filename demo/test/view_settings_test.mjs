@@ -9,6 +9,13 @@ import * as D from './display.mjs';
 const PORT = +(process.env.PORT || 8468), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]); await new Promise((res) => srv.stdout.once('data', res));
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail === '' ? '' : ' | ' + String(detail).slice(0, 900))); };
+/** the panel is scrolled: nothing of it shows above or beside its title, which stays where it was */
+async function titleOnTop(p, what) {
+  const r = await p.evaluate(() => { const pop = document.getElementById('hw-display-pop'), head = pop.querySelector('.hw-display-head'), top = () => head.querySelector('b').getBoundingClientRect().top, max = pop.style.maxHeight, was = top();
+    pop.style.maxHeight = '150px'; pop.scrollTop = 60; const b = pop.getBoundingClientRect(), hits = []; for (let y = b.top + 2; y < head.getBoundingClientRect().bottom - 1; y += 2) for (const x of [b.left + 20, b.left + b.width / 2]) { const e = document.elementFromPoint(x, y); if (!head.contains(e)) hits.push([Math.round(y - b.top), e && (e.id || e.tagName)]); }
+    const o = { by: pop.scrollTop, moved: top() - was, hits }; pop.scrollTop = 0; pop.style.maxHeight = max; return o; });
+  check(`${what}: a scrolled panel shows nothing above its title`, r.by >= 30 && Math.abs(r.moved) < 1 && !r.hits.length, JSON.stringify(r));
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const { still, sets, changed } = D, pictures = (p) => D.pictures(p, process.env.EACH && SHOTS);
@@ -98,7 +105,7 @@ await s.context().close();
 for (const [width, height] of [[1100, 520], [1024, 600], [1280, 720]]) {
   const l = await (await browser.newContext({ viewport: { width, height } })).newPage(); await l.goto(`${URL0}?app=explore&sub=MITU01&stain=NN&sample=98&views=stains`); await l.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready && h.sets && h.sets.on && !h.sets.info().loading; }, null, { timeout: 180000 }); await sleep(2000);   // not all views have room here
   await D.open(l); await sleep(900); const box = (q) => l.locator(q).boundingBox(), [a, bar, b] = [await box('#hw-display-pop'), await box('#hw-viewbar'), await box('#hw-display')];
-  check(`${width} x ${height}: the panel is below the row with the views, and its button is free`, a.y >= bar.y + bar.height && a.height >= 120 && (a.x >= b.x + b.width || a.y + a.height <= b.y), JSON.stringify([a, bar, b])); await l.screenshot({ path: path.join(SHOTS, `view_settings_low_${width}.png`) }); await l.context().close();
+  check(`${width} x ${height}: the panel is below the row with the views, and its button is free`, a.y >= bar.y + bar.height && a.height >= 120 && (a.x >= b.x + b.width || a.y + a.height <= b.y), JSON.stringify([a, bar, b])); await l.screenshot({ path: path.join(SHOTS, `view_settings_low_${width}.png`) }); await titleOnTop(l, `${width} x ${height}`); await l.context().close();
 }
 
 }
@@ -107,6 +114,6 @@ if (!SLABS) {
 const alone = (c) => c.route('**/slab-places.json', async (r) => { const s = await r.fetch(), d = await s.json(); for (const k of Object.keys(d.slabs)) if (/^33 /.test(k)) delete d.slabs[k]; await r.fulfill({ json: d }); });
 const t = await start(A, 2, { viewport: { width: 1180, height: 820 }, hasTouch: true }, alone), has = (await sets(t, 'names')).map((v) => v.name); check('a slab with a photo only: two views', has.includes('Photo') && !has.includes('MRI'), has.join(' | '));
 const before = await pictures(t); await choose(t, 'Photo', true); await type(t, 'white', '60'); const lit = await pictures(t); check('its photo is set by touch, and no other view changes', changed(before, lit) === 'Photo', changed(before, lit)); await t.screenshot({ path: path.join(SHOTS, 'view_settings_ipad.png') });
-await t.tap('#ci-reset'); check('"Reset" by touch', !changed(before, await pictures(t)));
+await titleOnTop(t, 'touch'); await t.tap('#ci-reset'); check('"Reset" by touch', !changed(before, await pictures(t)));
 }
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);
