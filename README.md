@@ -194,9 +194,10 @@ URLs, under their own licenses (listed in the registry), and ship none here.
 
 ## Credits and citation
 
-The **About** button in the page's status bar lists the data, the software in the page and the software used to build,
-train and evaluate, the models in the app, the publications they come from, how AI was used, the people involved and the
-licence files. It renders [`demo/credits.json`](demo/credits.json), the one machine-readable source;
+The **About** button, in the page's top bar and on the front page, shows the credits in five categories: About (what allineate
+is, how to cite it, the people and the funding), Data (with the ontologies), Models and papers, Software (in the page, for
+training and evaluation, design references and the license files) and AI use. A search looks in all of them, and each one has
+its own address, such as `?about=data`. It renders [`demo/credits.json`](demo/credits.json), the one machine-readable source;
 `tests/test_credits.py` fails when a bundled or vendored package or a registry model has no entry there. To cite
 allineate, use [`CITATION.cff`](CITATION.cff).
 

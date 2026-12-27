@@ -646,9 +646,18 @@ A link with shapes runs to thousands of characters, and some chat tools cut long
 
 ## 11. Credits (About)
 
-**About** in the top bar lists the credits: the data, the software in the page, the models in the app, the software for
-training and evaluation, the publications, the ontologies, the design references, how AI was used, how the work was
-checked, the people and contributors, and the licenses.
+**About** in the top bar, or **About and credits** on the front page, shows the credits in five categories:
+
+- **About**: what allineate is, how to cite it, its source code and the version of the site, the people and the funding.
+- **Data**: the datasets with their licenses and citations, and the ontologies.
+- **Models and papers**: the models with their cards, and the publications.
+- **Software**: the software in the page and for training and evaluation, the design references, and the license texts.
+- **AI use**: how AI was used, and how the work was checked.
+
+A long entry shows its name, what it is for and its license; click it for the rest. **Search all** looks in every category,
+and each category says how many entries match. The arrow keys go from one category to the next, Tab goes on into the text,
+and Esc empties the search, then closes About. Each category has its own address, so you can link to it, for example
+`?about=data`; the browser's Back button closes About.
 
 <img src="img/about.png" width="480" alt="The About panel.">
 
