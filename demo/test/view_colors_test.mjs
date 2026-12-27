@@ -30,7 +30,9 @@ async function each(p, what, stain, views, opened) {
   for (const [c, change] of Object.entries(CHOICES)) {
     await change(p, stain); const now = await pictures(p), l = await lines(p); check(`${what}: ${c} for ${stain} changes what it should, and what is shown stays`, changed(was, now) === views.join() && await shown(p) === seen && l.includes(`${stain} ${SAYS[c]}`), `${changed(was, now)} | ${l}`); was = now;
   }
-  check(`${what}: the sliders stay beside the colors`, await p.isVisible('#ci-colors') && await p.isVisible('#ci-white')); return seen;
+  check(`${what}: the sliders stay beside the colors`, await p.isVisible('#ci-colors') && await p.isVisible('#ci-white'));
+  const at = await p.evaluate(() => { const i = document.getElementById('ci-color'); i.scrollIntoView({ block: 'nearest' }); const b = i.getBoundingClientRect(); return [document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.id, !!i.parentElement.querySelector('svg'), i.title]; });
+  check(`${what}: the free color shows that it is a picker, and its icon takes no click`, at.join() === 'ci-color,true,Pick any color', at.join()); return seen;
 }
 
 // the MRI, the photo, and the stains over each other
