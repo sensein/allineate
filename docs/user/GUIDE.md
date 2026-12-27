@@ -370,7 +370,6 @@ A line has no area. It is saved, loaded and exported as a line, and it is never 
   shape (Enter) or cancel it (Esc) first. Ctrl and the wheel still zoom.
 - The planes are at the right end of the bar. The menu chooses the plane to draw on: `xy`, `xz` or `yz`. The buttons ‹ › (or `,` and `.`) move
   one plane; with Shift, `,` and `.` move ten. The slider jumps. The marks on it are planes with annotations, in the colors of their labels. Click a mark to go there.
-  On a tablet the slider is over the lower part of the image.
 - **Keys:** `V` select, `D` freehand, `P` polygon, `1` to `9` a label, `H` hides or shows the selected shape, `F` the next stain. Esc goes
   back to Select. **?** in the top bar, or the key `?`, lists them all.
 - **Move the image while you draw:** hold Space and drag, or drag with the middle button. It works with every tool, also between two
