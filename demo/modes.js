@@ -8321,7 +8321,6 @@ async function installModes(o) {
     placeDisplay();
   }
   function foldDisplay(on) {
-    const r = displayPop.getBoundingClientRect();
     displayFolded = on;
     displayPop.classList.toggle("folded", on);
     const b = byId("hw-display-fold");
@@ -8329,9 +8328,7 @@ async function installModes(o) {
     b?.setAttribute("aria-label", on ? "Unfold" : "Fold");
     b?.setAttribute("aria-expanded", String(!on));
     displayBtn.setAttribute("aria-expanded", String(!on && !displayPop.hidden));
-    if (on && !displayAt && r.height)
-      putDisplay(r.left, r.top);
-    else placeDisplay();
+    placeDisplay();
   }
   function showDisplay(on, back = false) {
     displayPop.hidden = !on;
@@ -8344,17 +8341,18 @@ async function installModes(o) {
     const box = document.querySelector("main")?.getBoundingClientRect();
     const r = displayBtn.getBoundingClientRect();
     if (displayPop.hidden || !box || !r.height) return;
-    const st = displayPop.style;
-    const inside = (x) => `${Math.max(8, Math.min(x, innerWidth - displayPop.offsetWidth - 8))}px`;
-    if (displayAt) {
-      const top2 = Math.max(8, Math.min(displayAt.y, innerHeight - 8 - (displayFolded ? displayPop.offsetHeight : DISPLAY_LEAST)));
-      Object.assign(st, { left: inside(displayAt.x), top: `${top2}px`, bottom: "auto", maxHeight: `${innerHeight - top2 - 8}px` });
-    } else {
+    const highest = Math.max(0, top.getBoundingClientRect().bottom) + 8;
+    if (!displayAt) {
       const t = coarse.matches ? track.getBoundingClientRect() : null;
       const foot = Math.min(r.top, t?.height ? t.top : r.top);
-      const maxHeight = `${Math.max(160, foot - box.top - 14)}px`;
-      Object.assign(st, { left: inside(look2.getBoundingClientRect().left), top: "auto", bottom: `${innerHeight - foot + 6}px`, maxHeight });
+      displayPop.style.maxHeight = "";
+      const high = Math.max(displayPop.offsetHeight, coarse.matches ? 440 : 380);
+      displayAt = { x: Math.round(look2.getBoundingClientRect().left), y: Math.round(Math.max(highest, box.top + 8, foot - 6 - high)) };
     }
+    const lowest = innerHeight - 8 - (displayFolded ? displayPop.offsetHeight : DISPLAY_LEAST);
+    const y = Math.max(highest, Math.min(displayAt.y, lowest));
+    const x = Math.max(8, Math.min(displayAt.x, innerWidth - displayPop.offsetWidth - 8));
+    Object.assign(displayPop.style, { left: `${x}px`, top: `${y}px`, maxHeight: `${innerHeight - y - 8}px` });
     const [p, c] = [displayPop, chip].map((e) => e.getBoundingClientRect());
     const over = p.top < c.bottom + 4 && p.bottom > c.top && p.left < c.right && p.right > c.left;
     document.body.classList.toggle("hw-display-high", over);
@@ -8364,16 +8362,18 @@ async function installModes(o) {
     if (e.button || e.target.closest("button")) return;
     const r = displayPop.getBoundingClientRect();
     const [dx, dy] = [e.clientX - r.left, e.clientY - r.top];
+    let moved = false;
     const move = (m) => {
       if (m.pointerId !== e.pointerId) return;
-      if (displayAt || Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) > 3) putDisplay(m.clientX - dx, m.clientY - dy);
+      moved ||= Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) > 3;
+      if (moved) putDisplay(m.clientX - dx, m.clientY - dy);
     };
     const end = (m) => {
       if (m.pointerId !== e.pointerId) return;
       displayHead.removeEventListener("pointermove", move);
       for (const k of ["pointerup", "pointercancel"]) displayHead.removeEventListener(k, end);
       const at = displayPop.getBoundingClientRect();
-      if (displayAt) putDisplay(at.left, at.top);
+      if (moved) putDisplay(at.left, at.top);
     };
     displayHead.setPointerCapture(e.pointerId);
     displayHead.addEventListener("pointermove", move);
