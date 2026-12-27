@@ -22,7 +22,7 @@ import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, dis
   isClosedKind, minVertices, endsAtStart, simplifyClosed, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
   inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, holdsVoxelCentre, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeCentre, factorAt, rescaleLabels } from './trace.js';
 import { labelKey } from './labels.js';
-import { COMMENT_LIMITS, act, alsoAway, awayKinds, awayText, commentsText, countComments, fileHere, joinAll, limitFile, NO_NAME, noneAway, NONE_AWAY, notBackText, readRecords, readTalk, recordsForView, rename, stillAway, takeIn, withRecordsIn } from './comments.js';
+import { COMMENT_LIMITS, act, alsoAway, awayKinds, awayText, bothAway, commentsText, countComments, fileHere, joinAll, limitFile, NO_NAME, noneAway, NONE_AWAY, notBackText, readRecords, readTalk, recordsForView, rename, stillAway, takeIn, withRecordsIn } from './comments.js';
 import { contentChange, levelFactor, xPerPixel } from './core.js';
 import { edited as historyEdit, isHistory, joinGone, madeOf } from './comments.js';   // the history of a shape (#451)
 import { PROJECT_LIMITS, checkLabelFile, checkLabelFileSize } from './project.js';   // the caps every label and project file reader shares
@@ -99,7 +99,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // After a reload (#506) the page around has the comments of the link's shapes, which no outline carries. left: those whose shape is not there yet; away: what the saved file has and
   // this page does not (Away of comments.ts); loose: the saved form of a shape whose comment was deleted, and no file has that yet
   const back = (() => { try { const f = window.parent !== window && window.parent.__talkAgain; return f ? readTalk(f()) : null; } catch (e) { return null; } })(), left = new Map(back ? back.of : []), loose = new WeakSet();   // another origin above: none
-  let away = back ? back.away : null, renew = 0, seenAway = {}, asked = !(back && back.asset);
+  let away = back ? back.away : null, missed = 0, renew = 0, seenAway = {}, asked = !(back && back.asset);
   const imageIds = () => { try { return imageSource(core.state()).ids.join('+'); } catch (e) { return null; } };   // null: there is none yet
   /** what is away now. Not of another image that the person chose while the page started, and not what a file brought back; it comes again with Undo.
    *  The shapes of a file are here when they are in the list or were removed here (#254), as are their comments, and its labels when that file is open */
@@ -222,12 +222,12 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   let saved = mark();
   // Shapes drawn to the end whose fill is being made (the first one loads Python): on the image and in the list already, and work that would
   // be lost. work: these, edits and a link's outlines, as promises; whoever writes the labels somewhere waits for them (settled).
-  const making = [], work = new Set(), waits = new Set(); let refills = 0;
+  const making = [], work = new Set(), waits = new Set(); let refills = 0, redrawing = false;   // redrawing: the shapes of a link are not all there yet
   /** every wait that is going on hears what was not made: a shape, or a change of one */
   const failed = (what, why) => { for (const w of waits) w.push(`the last ${what} was not kept: ${why}`); };
   /** Clear: what is being made is gone at once, from the image and the list too. A save that waits for it hears so, a later one does not wait */
   function endWork() {
-    if (making.length) failed('shape', 'cleared'); if (refills) failed('change', 'cleared'); refills = 0; next = null; work.clear();
+    redrawing = false; if (making.length) failed('shape', 'cleared'); if (refills) failed('change', 'cleared'); refills = 0; next = null; work.clear();
     for (const d of making.splice(0)) { clearTimeout(d.slow); d.ov.svg.remove(); }
   }
   const track = (p) => { work.add(p); const done = () => work.delete(p); p.then(done, done); return p; };
@@ -241,6 +241,14 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (bad.length) throw new Error(`${bad.join('; ')}. Do it again to go on without it`);
   }
   const isSaved = (e) => saved.edits.has(e);
+  /** all that this module holds, with these shapes */
+  const stateWith = (edits) => ({ level: grid.level, shape: [...grid.shape], vs: [...grid.vs], edits, saved: [...saved.edits], stale: !!saved.stale, bases: [...bases], hidden: [...hidden], drawnOn: [...drawnOn], mine: [...mine], fromFile: [...fromFile], away });
+  /** everything that was last saved, as an Away: what is missing when this image opens again and its shapes do not come back (#539) */
+  function savedAway() {
+    let a = away || NONE_AWAY; const shapes = new Set(a.shapes || []), labels = new Set(a.labels || []);
+    for (const e of saved.edits) { if (e.shape) { shapes.add(e.shape.id); a = alsoAway(a, recordsOf(e.shape)); } else if (heldByNone(e)) labels.add(fileOf(e)); }
+    return { ...a, ...(shapes.size ? { shapes: [...shapes] } : {}), ...(labels.size ? { labels: [...labels] } : {}) };
+  }
   /** the comments on the shapes of a loaded file, once a newer file has them: the loaded one is kept with these, so that no text that was deleted stays (#492) */
   function fileNow() {
     const by = new Map(); for (const e of saved.edits) if (e.loaded && e.shape && recordsOf(e.shape) !== (fromFile.get(e.shape.id) || NO_RECORDS)) by.set(e.loaded, (by.get(e.loaded) || new Map()).set(e.shape.id, recordsOf(e.shape)));
@@ -846,6 +854,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       refreshLayers();
       note(`trace: redrew ${n} strokes from the link's outlines${sk ? ` (skipped: ${sk})` : ''}${linkNote ? '. Note: ' + linkNote : ''}`, back ? notBackText(skipped, custom) : undefined);   // a reload: no link to speak of, and only what did not come back
     })();
+    redrawing = true; const drawn = () => { if (at === cleared) redrawing = false; }; done.then(drawn, drawn);
     rebuilding = { started: Promise.race([startedP, done]), done }; track(done).catch(() => {});
     done.then(() => { if (foreign.has(P.doc)) rebuilding = null; }, () => {});
     done.then(() => { tries = 0; }, () => {});
@@ -1091,21 +1100,30 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     },
     // ---- unsaved work in the browser (#492, packages/app/src/drafts.ts): all that this module holds, as it is
     /** changes with everything that draft() gives */
-    get draftMark() { return `${doc} ${store.rev} ${hideRev} ${changes()} ${!!saved.stale}`; },
+    get draftMark() { return `${doc} ${store.rev} ${hideRev} ${changes()} ${!!saved.stale} ${missed}`; },
     /** whether something is not saved, or is still being made: a shape that is filled, or a change */
     get draftNow() { return { asset: grid ? grid.asset : null, unsaved: !!grid && (changes() > 0 || !!saved.stale), making: making.length > 0 || refills > 0 }; },
     /** the shapes as they are and as they were last saved; null when nothing is unsaved. A shape that is not finished is not in it */
     draft() {
       const n = changes(); if (!grid || !(n || saved.stale)) return null; awayNow();
-      return { asset: grid.asset, count: Math.max(1, n), state: { level: grid.level, shape: [...grid.shape], vs: [...grid.vs], edits: [...store.edits], saved: [...saved.edits], stale: !!saved.stale, bases: [...bases], hidden: [...hidden], drawnOn: [...drawnOn], mine: [...mine], fromFile: [...fromFile], away } };
+      return { asset: grid.asset, count: Math.max(1, n), state: stateWith([...store.edits]) };
     },
+    /** the shapes as they were last saved, for when this image opens again (#539); null: there are none. away: all of it, for a page that has the
+     *  shapes no longer. state: null while a link is still redrawn, and when only something that is away is left */
+    parked() {
+      const l = [...saved.edits]; awayNow(); const all = savedAway(), asset = grid ? grid.asset : imageIds(); if (!asset || (noneAway(all) && !(grid && l.length))) return null;
+      return { asset, away: all, state: redrawing || !grid || !l.length ? null : stateWith(l) };
+    },
+    /** what was saved on this image and did not come back (parked().away): it is away like what a reload could not bring back, so the page says it,
+     *  Save asks, and the next reload still knows (#539) */
+    miss(a) { awayNow(); away = bothAway(away, a); missed++; heard(); },
     /** nobody changed anything since the page was loaded: what is not saved came with the view of a reload (#506) */
     get asLoaded() { const now = new Set(store.edits), late = new Set([...saved.edits].filter((e) => loose.has(e)).map((e) => e.shape.id)); return !drawing && !making.length && !saved.stale && store.edits.every((e) => isSaved(e) || (e.shape && late.has(e.shape.id))) && [...saved.edits].every((e) => now.has(e) || loose.has(e)); },
     /** the image on screen, as draft() names it; null while there is none */
     get asset() { try { return imageSource(core.state()).ids.join('+'); } catch (e) { return null; } },
     /** the shapes of a draft take the place of those here. pin: outlines of a link that were not redrawn stay (after a reload); false: the person chose the draft */
     async takeDraft(d, pin) {
-      const at = ++cleared; endWork(); if (drawing) endDrawing(); select(null);
+      const at = ++cleared, before = pin ? null : awayNow(); endWork(); if (drawing) endDrawing(); select(null);
       const g = await makeGrid(d.level, imageSource(core.state())); if (at !== cleared) throw new Error('another image was opened meanwhile');
       if (String(g.shape) !== String(d.shape)) throw new Error('the image has another size now');
       cleared++;   // also what began meanwhile, as the redrawing of a link: it must not add to these shapes
@@ -1113,7 +1131,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       bases.clear(); for (const [k, text] of d.bases) { bases.set(k, moved ? rescaleLabels(text, d.vs, g.vs, pixelAxes(g)) : text); nextBase = Math.max(nextBase, k + 1); }
       hidden.clear(); for (const id of d.hidden) hidden.add(id); hideRev++; drawnOn.clear(); for (const [id, plane] of d.drawnOn) drawnOn.set(id, plane);
       mine.clear(); for (const id of d.mine) mine.add(id); fromFile.clear(); for (const [id, l] of d.fromFile) fromFile.set(id, l);
-      left.clear(); asked = true; away = { ...NONE_AWAY, ...d.away }; away.sets += d.sets || 0; if (noneAway(away)) away = null;   // comments: written here, and as a file has them (the same lists as in the edits: the browser keeps that)
+      left.clear(); asked = true; away = { ...NONE_AWAY, ...d.away }; away.sets += d.sets || 0; if (noneAway(away)) away = null;
+      if (before) away = bothAway(away, fileHere(stillAway(before, d.saved.filter((e) => e.shape).map((e) => recordsOf(e.shape))), d.saved.flatMap((e) => (e.shape ? [e.shape.id] : e.removed || [])), []));   // what was missing before still is, unless this work knew it (#539)
+      // comments: written here, and as a file has them (the same lists as in the edits: the browser keeps that)
       const ours = new Set([...store.edits, ...saved.edits].filter((e) => e.shape).map((e) => 'trace-' + e.shape.id)); pinned.clear();
       if (pin) for (const a of (outlineLayer() || {}).annotations || []) if (/^trace-/.test(a.id || '') && !ours.has(a.id)) pinned.add(a.id);
       doc = Math.random().toString(36).slice(2, 10); refreshLayers();
