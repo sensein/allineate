@@ -3025,7 +3025,7 @@ var KEY_LIST = [
     ]
   }
 ];
-var isGroupLayout = (l) => !!l && typeof l === "object" && (l.type === "row" || l.type === "column");
+var isGroupLayout = (l) => !!l && typeof l === "object" && ["row", "column", "viewer"].includes(String(l.type));
 function planSwitch(s, to, current) {
   const session = { ...s, layouts: { ...s.layouts }, mode: to };
   if (current !== void 0 && s.mode !== to) session.layouts[s.mode] = current;
@@ -8664,13 +8664,30 @@ async function installModes(o) {
   function applyViewer(plan) {
     const v = viewer();
     if (!v) return;
-    if (plan.layout !== null && !shell.ownsLayout) setLayout(v, plan.layout);
-    setUiVisibility(v, ngUi(plan.ui));
-    const own2 = v;
-    for (const k of ["showScaleBar", "showAxisLines"]) if (own2[k]) own2[k].value = session.mode !== "annotate";
-    plainViewer();
-    shell.modeViews?.(session.mode);
-    showScale();
+    const { layout } = plan;
+    if (layout !== null && !shell.ownsLayout && !inViewer(() => setLayout(v, layout))) {
+      const layouts = { ...session.layouts };
+      delete layouts[session.mode];
+      session = { ...session, layouts };
+      inViewer(() => setLayout(v, "xy"));
+    }
+    inViewer(() => {
+      setUiVisibility(v, ngUi(plan.ui));
+      const own2 = v;
+      for (const k of ["showScaleBar", "showAxisLines"]) if (own2[k]) own2[k].value = session.mode !== "annotate";
+      plainViewer();
+      shell.modeViews?.(session.mode);
+      showScale();
+    });
+  }
+  function inViewer(change) {
+    try {
+      change();
+      return true;
+    } catch (e) {
+      o.log?.(`the view of ${MODE_SPECS[session.mode].label} is not as it was: ${e instanceof Error ? e.message : String(e)}`);
+      return false;
+    }
   }
   const ngButtons = [explore.view, displaySec].map((at) => {
     const b = h("button", { type: "button", className: "hw-ng-panel", onclick: () => toggleNgPanel() }, "Neuroglancer panel");
