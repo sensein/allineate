@@ -1140,7 +1140,8 @@ class AuthorInput:
     """One author layer: ``author`` (pseudonymous user id; part of label set names), the author's ``doc``, an optional
     self-asserted display ``name`` (provenance ``params.identity.display_name``, see :data:`IDENTITY`), ``params`` copied
     into the author's provenance records (for example ``log``, ``head``, ``key``, ``sig``), and ``sets`` (task -> set
-    name) when the document has several label sets of one task."""
+    name, or None for no set of that task) when the document has several label sets of one task. A set ``<task>__candidate``
+    is taken only when it is named here."""
 
     author: str
     doc: LabelDocument
@@ -1195,15 +1196,69 @@ def _task_sets(a: AuthorInput, doc: LabelDocument, tasks: set[str] | None) -> di
             if a.sets[t] == name:
                 out[t] = name
             continue
+        if parse_set_name(name)[1] == CANDIDATE:   # what a merge computed is nobody's labels: taken only when named (#562)
+            continue
         if t in out:
+            merged = SEP in out[t] and SEP in name   # a merged file: one input per person (#562)
             raise MergeError(f"author {a.author!r} has several label sets for task {t} ({out[t]!r}, {name!r}): "
-                             "choose one with AuthorInput.sets")
+                             "choose one with AuthorInput.sets" + (", or give each person of a merged file as an input "
+                                                                   "(hwseg.merge.inputs_of)" if merged else ""))
         out[t] = name
     if a.sets is not None:
         for t, name in a.sets.items():
-            if name not in doc.label_sets or doc.label_sets[name].task != t:
+            if name is not None and (name not in doc.label_sets or doc.label_sets[name].task != t):
                 raise MergeError(f"author {a.author!r}: no label set {name!r} of task {t}")
     return out
+
+
+def inputs_of(doc: LabelDocument) -> list[AuthorInput]:
+    """A merged file as one input per person, so that it can be merged again (#562): each person of its label sets
+    (``<task>__<person>``) with these sets, and none of the tasks they have no set of. The candidate and accepted sets are
+    nobody's: a merge computes its own."""
+    people: dict[str, dict[str, str | None]] = {}
+    for name in sorted(doc.label_sets):
+        p = parse_set_name(name)[1]
+        if p is not None and p != CANDIDATE:
+            people.setdefault(p, {})[doc.label_sets[name].task] = name
+    if not people:
+        raise MergeError("not a merged file: no label set is named <task>__<person>")
+    tasks = sorted({ls.task for ls in doc.label_sets.values()})
+    return [AuthorInput(p, doc, sets={t: sets.get(t) for t in tasks}) for p, sets in people.items()]
+
+
+def _shapes_taken(src: LabelDocument, sets: Mapping[str, str], tasks: set[str] | None,
+                  first: bool) -> tuple[list[str], dict[str, tuple[str, str]]]:
+    """The shapes of one input that the merge takes (#562): those in the label sets it takes, and those in no set that are
+    no other person's. A merged file names its people in its sets (``<task>__<person>``) and in the ids of its shapes
+    (``<person>/<id>``): a shape in no set of a person goes with that person's set of its task (with any of theirs when it
+    has no task), and one of nobody with the first input of the file (``first``). In a file that is no merge, every input
+    takes the shapes in no set, as before. Gives the ids taken, and for each other one what it is in: ``("sets", name)``,
+    ``("tasks", task)`` (not merged) or ``("people", person)``."""
+    took = set(sets.values())
+    people = {p for n in src.label_sets if (p := parse_set_name(n)[1]) not in (None, CANDIDATE)}
+    mine = {parse_set_name(n)[1] for n in took}
+    ids: list[str] = []
+    why: dict[str, tuple[str, str]] = {}
+    for aid in sorted(src.annotations):
+        an = src.annotations[aid]
+        t = annotation_task(an, src) or _object_task_of_class(an.cls)
+        p, cut, _ = aid.partition("/")
+        own = f"{t}{SEP}{p}" if t is not None and f"{t}{SEP}{p}" in src.label_sets else None
+        if tasks is not None and t is not None and t not in tasks:
+            why[aid] = ("tasks", t)
+        elif an.label_set in src.label_sets:
+            if an.label_set in took:
+                ids.append(aid)
+            else:
+                why[aid] = ("sets", an.label_set)
+        elif cut and p in people:
+            if (own in took) if own else (p in mine):
+                ids.append(aid)
+            else:
+                why[aid] = ("sets", own) if own else ("people", p)
+        elif first or not people:
+            ids.append(aid)
+    return ids, why
 
 
 def _object_tasks(doc: LabelDocument) -> set[str]:
@@ -1261,9 +1316,12 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
     * ``<task>__<author>``: each author's label sets, on the common grid (:func:`common_grid`, or ``grid``), with their
       provenance records copied (human records get ``annotator=<author>`` and ``params.identity`` with the display
       name and the record's own annotator when it differs, :data:`IDENTITY`; every record gets ``params`` from
-      :class:`AuthorInput` plus the input's ``level`` and ``doc_id``; ``notes`` stay the record's own). Annotations
-      are copied with the id ``<author>/<id>``, their own provenance and label set links, and the id they had where they
-      were drawn, ``properties.shape`` (#469). A shape that several inputs have (the same id, author and time it was
+      :class:`AuthorInput` plus the input's ``level`` and ``doc_id``; ``notes`` stay the record's own). The shapes of
+      the sets it takes, and those in no set that are no other person's (:func:`_shapes_taken`, #562), are copied with
+      the id ``<author>/<id>`` (an id that starts with ``<author>/`` stays), their own provenance and label set links, and
+      the id they had where they were drawn, ``properties.shape`` (#469). The report names the others of each file
+      (``not_taken``, also in the inputs of the candidate records). A merged file is merged again as one input per person
+      (:func:`inputs_of`). A shape that several inputs have (the same id, author and time it was
       drawn) gets the comments of all copies in each; each keeps its own outline and history
       (:func:`hwseg.labels.join_same_shapes`). The report says how many (``same_shapes``): ``joined``, ``apart`` (copies
       that together would have more records than a shape can have, and keep their own) and ``left_out`` (records).
@@ -1310,6 +1368,12 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
     report_authors = []
     had: dict[str, str] = {}  # merged annotation id -> the id it had in its input
     came: dict[str, str] = {}  # merged annotation id -> the author of its input
+    id_maps: dict[str, dict[str, str]] = {}  # author -> the id a shape had in the input -> its id here
+    files: dict[str, list[str]] = {}  # the inputs of each file (the same content), the first by author (#562)
+    for a in inputs:
+        files.setdefault(hashes[a.author], []).append(a.author)
+    whys: dict[str, dict[str, tuple[str, str]]] = {}
+    taken: dict[str, set[str]] = {h: set() for h in files}
 
     # 1. author layers
     for a in inputs:
@@ -1351,15 +1415,27 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
             inst = {iid: {"class": r["class"], "prov": pmap[r["prov"]]} for iid, r in ls.instances.items()}
             doc.label_sets[new_name] = LabelSet(new_name, task, ls.kind, ls.labels.copy(), prov, inst)
             author_sets.setdefault(task, {})[a.author] = new_name
-        for aid in sorted(src.annotations):
+        # only the shapes of what it takes (#562): those of another person of a merged file stay theirs, and the objects
+        # and coverage of this input are its own
+        ids, whys[a.author] = _shapes_taken(src, sets, task_filter, files[hashes[a.author]][0] == a.author)
+        taken[hashes[a.author]].update(ids)
+        src.annotations = {aid: src.annotations[aid] for aid in ids}
+        mine = f"{a.author}/"
+        new_ids = id_maps[a.author] = {aid: aid for aid in ids if aid.startswith(mine)}  # merged again, an id stays
+        used = set(new_ids)
+        for aid in ids:
+            if aid not in new_ids:
+                n = mine + aid
+                while n in used:
+                    n = mine + n
+                new_ids[aid] = n
+                used.add(n)
+        for aid in ids:
             an = copy.deepcopy(src.annotations[aid])
-            t = annotation_task(an, src) or _object_task_of_class(an.cls)
-            if task_filter is not None and t is not None and t not in task_filter:
-                continue
             sid = shape_id(an)
             if an.properties.get("shape") in (None, sid):               # the id it had where it was drawn, on every copy (#469);
                 an.properties = {**an.properties, "shape": sid}          # not over that of another program
-            an.id = f"{a.author}/{aid}"
+            an.id = new_ids[aid]
             had[an.id] = sid
             came[an.id] = a.author
             an.prov = pmap[an.prov]
@@ -1373,6 +1449,18 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
                                "doc_id": a.doc.doc_id, "doc_hash": hashes[a.author],
                                "sets": dict(sorted(sets.items())),
                                "params": {k: v for k, v in a.params.items() if k in ("log", "head")}})
+    # what no input of a file takes is named in the report and in the file, with the first input of the file (#562)
+    for ra in report_authors:
+        who = files[ra["doc_hash"]]
+        if who[0] != ra["author"]:
+            continue
+        left: dict[str, dict[str, int]] = {}
+        for aid, (kind, name) in sorted(whys[ra["author"]].items()):
+            if aid not in taken[ra["doc_hash"]]:
+                left.setdefault(kind, {})
+                left[kind][name] = left[kind].get(name, 0) + 1
+        if left:
+            ra["not_taken"] = left
 
     # a shape that several inputs have (the same id, author and time it was drawn, #469) stays one shape: each copy keeps its
     # outline and its history, and all get the comments of all copies
@@ -1384,10 +1472,12 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
                                          {i: held[w] for i, w in came.items()})
     report: dict = {"grid": grid.to_dict(), "merged_by": merged_by, "params": p.to_dict(), "authors": report_authors,
                     "tasks": {}, "same_shapes": {"joined": same["joined"], "apart": same["apart"],
-                                                 "left_out": sum(same["left_out"].values())}}
+                                                 "left_out": sum(same["left_out"].values())},
+                    "not_taken": sum(n for ra in report_authors for d in ra.get("not_taken", {}).values()
+                                     for n in d.values())}
     result = MergeResult(doc, report, p, names, author_sets)
     inputs_rec = {a["author"]: {k: a[k] for k in ("author", "level", "doc_id", "doc_hash")} | a["params"]
-                  for a in report_authors}
+                  | ({"not_taken": a["not_taken"]} if "not_taken" in a else {}) for a in report_authors}
 
     # 2. semantic tasks, then the coarser tasks they imply
     present = [t for t in SEMANTIC_TASKS if t in author_sets]
@@ -1409,7 +1499,7 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
     if task_filter is not None:
         obj_tasks &= task_filter
     for task in sorted(obj_tasks):
-        _merge_objects(result, task, inputs, author_docs, pid_maps, merged_by, date, chunks)
+        _merge_objects(result, task, inputs, author_docs, pid_maps, id_maps, merged_by, date, chunks)
 
     errs = validate(doc.to_dict()) + validate_deep(doc)
     if errs:  # a bug here, not bad input: the inputs were valid documents
@@ -1498,7 +1588,8 @@ def _vote_task(result: MergeResult, task: str, from_task: str, inputs_rec: dict,
 
 
 def _merge_objects(result: MergeResult, task: str, inputs: list[AuthorInput], author_docs: dict[str, LabelDocument],
-                   pid_maps: dict[str, dict[int, int]], merged_by: str, date: str, chunks) -> None:
+                   pid_maps: dict[str, dict[int, int]], id_maps: dict[str, dict[str, str]], merged_by: str, date: str,
+                   chunks) -> None:
     doc, p = result.doc, result.params
     participants, objects, coverage = [], [], {}
     for a in inputs:
@@ -1514,7 +1605,7 @@ def _merge_objects(result: MergeResult, task: str, inputs: list[AuthorInput], au
         coverage[a.author] = cov
         for o in objs:
             if o.id in src.annotations:
-                o.id = f"{a.author}/{o.id}"
+                o.id = id_maps[a.author][o.id]
             else:
                 o.id = f"{author_set_name(task, a.author)}#{o.id.split('#', 1)[1]}"
             o.prov = pid_maps[a.author][o.prov]
