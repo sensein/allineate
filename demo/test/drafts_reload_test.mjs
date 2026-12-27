@@ -1,0 +1,83 @@
+// What a reload brings back when the browser keeps more than one copy of the work (issue #492, review of #496): the work of this tab goes before
+// that of another one; two quick reloads lose nothing, also with a deleted comment; the page says when it does not have the last change; and
+// no deleted text stays after a save. Env: SITE, SHOT_DIR, PORT, ROUNDS (quick reloads: how often)
+import { chromium } from 'playwright';
+import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+import { readProject } from '../project.js';
+import { watchCsp } from './csp_watch.mjs';
+const PORT = +(process.env.PORT || 8465), HERE = path.dirname(fileURLToPath(import.meta.url)), SHOTS = process.env.SHOT_DIR || '.', ROUNDS = +(process.env.ROUNDS || 3);
+const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
+await new Promise((res) => srv.stdout.once('data', res));
+const URL1 = `http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01h3&stain=LEC&sample=4`, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const csp = watchCsp(browser); let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 900) : '')); };
+/** a browser of its own, with nothing kept. No question before a page goes, as in Safari on a tablet */
+const fresh = async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1300, height: 850 } });
+  await ctx.addInitScript(() => { window.addEventListener('beforeunload', (e) => e.stopImmediatePropagation(), true); if (window.top !== window) return;
+    try { if (!sessionStorage.getItem('hw-annotator')) sessionStorage.setItem('hw-annotator', 'Ana');
+      if (sessionStorage.getItem('test-late')) { sessionStorage.removeItem('test-late'); const k = JSON.parse(sessionStorage.getItem('hw-draft')); sessionStorage.setItem('hw-draft', JSON.stringify({ ...k, n: k.n + 1 })); }   // the last change did not get into the entry
+      const crash = sessionStorage.getItem('test-crash'); if (crash) { sessionStorage.removeItem('test-crash'); for (const [k, v] of JSON.parse(crash)) if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } } catch { /* a frame without storage */ } });
+  return ctx;
+};
+const open = async (ctx) => { const q = await ctx.newPage(); q.on('dialog', (d) => d.accept()); q.on('pageerror', (e) => check('page error', false, e.message)); await q.goto(URL1); await ready(q); await sleep(1000); return q; };
+const until = (q, f, a, timeout = 60000) => q.waitForFunction(f, a, { timeout }).then(() => true, () => false);
+const ready = (q) => until(q, () => { const c = window.__shell && window.__modes && window.__shell.current, h = c && window.__shell.hook(); return !!(h && h.ready && h.trace && h.core.layerSourceUrls().length); }, null, 90000);
+const draw = (q, dx) => q.evaluate(async (d) => { const h = window.__shell.hook(), c = h.core.position(), n = h.core.dimensionNames(); await h.trace.trace([[-300, -300], [300, -300], [300, 300], [-300, 300]].map(([x, y]) => c.map((v, i) => v + (n[i] === 'x' ? x + d : n[i] === 'y' ? y : 0))), 'z', { mode: 'add' }, { kind: 'polygon', fill: false }); }, dx);
+const talk = (q, a) => q.evaluate(async (a_) => { const t = window.__shell.hook().trace; await t.edit(t.shapes()[0].id, { op: 'comment', act: a_ }); }, a);
+const state = (q) => q.evaluate(() => { const t = window.__shell.hook().trace; return { ids: t.shapes().map((s) => s.id).join(), records: JSON.stringify(t.shapes().map((s) => t.records(s.id))), unsaved: window.__shell.unsavedCount, told: document.getElementById('told').textContent, ask: document.querySelector('#draft-dialog[open]')?.innerText ?? '' }; });
+const saved = (q) => q.evaluate(() => { const t = window.__shell.hook().trace; t.saved(t.mark()); });
+const same = (a, b) => a.ids === b.ids && a.records === b.records && a.unsaved === b.unsaved;
+const told = (q, re, ms = 30000) => until(q, (r) => new RegExp(r).test(document.getElementById('told').textContent), re.source, ms);
+const asks = (q) => until(q, () => !!document.querySelector('#draft-dialog[open]'), null, 30000);
+/** what the browser keeps: [how many shapes], and as text */
+const kept = (q) => q.evaluate(() => new Promise((res) => { const r = indexedDB.open('allineate-drafts'); r.onsuccess = () => { const db = r.result; if (!db.objectStoreNames.contains('drafts')) { db.close(); res({ n: '', text: '' }); return; } const g = db.transaction('drafts').objectStore('drafts').getAll(); g.onsuccess = () => { db.close(); res({ n: g.result.map((d) => d.count).sort().join(), text: JSON.stringify(g.result) }); }; }; }));
+const keeps = async (q, n) => { for (let i = 0; i < 60; i++) { if ((await kept(q)).n === n) return true; await sleep(250); } return false; };
+const add = (text) => ({ op: 'add', text }), BACK = /^Your unsaved work from \d\d:\d\d is back\.Discard$/, gone = async (q) => { const l = JSON.parse((await state(q)).records)[0]; await talk(q, { op: 'delete', of: l.find((r) => r.kind === 'comment.add').id }); };
+
+// ---- two quick reloads, with a deleted comment that is not saved: the view that the tab keeps has the deletion, too, and is not the whole work
+const delays = [0, 300, 700, 1000, 1400, 1800, 2200, 2600, 3200, 4000]; let all = 0;
+for (let i = 0; i < ROUNDS; i++) {
+  const ctx = await fresh(), q = await open(ctx), ms = ROUNDS === 3 ? [1000, 1400, 2200][i] : delays[i % delays.length];
+  await draw(q, 0); await talk(q, add('This one goes.')); await saved(q); await gone(q); await draw(q, 800); await talk(q, add('A new one.')); const was = await state(q);
+  await q.reload({ waitUntil: 'commit' }); if (i % 2) await ready(q); await sleep(ms); await q.reload(); await ready(q); await told(q, /is back/); await sleep(1000); const now = await state(q), k = await kept(q);
+  const ok = same(was, now) && BACK.test(now.told) && !now.ask && k.n === '2'; if (ok) all++; check(`reloaded again ${i % 2 ? 'after the image came, and ' : ''}after ${ms} ms: everything is back, and kept once`, ok, ok ? '' : JSON.stringify([was, now, k.n]));
+  if (i === 0) { await talk(q, add('One more.')); const s = await state(q); await q.reload(); await ready(q); await told(q, /is back/); await sleep(500); check('... and what is written after that, too', same(s, await state(q)) && (await kept(q)).n === '2', JSON.stringify([s, await state(q)])); }
+  await ctx.close();
+}
+console.log(`quick reloads: ${all} of ${ROUNDS}`);
+
+{
+  // ---- another tab left newer work on the same image
+  let ctx = await fresh(), a = await open(ctx); await draw(a, 0); await draw(a, 800); await draw(a, -800); await keeps(a, '3'); const mine = await state(a);
+  let b = await open(ctx); await draw(b, 1600); await keeps(b, '1,3'); const other = await state(b); await b.close({ runBeforeUnload: false });
+  await a.reload(); await ready(a); await asks(a); let now = await state(a); await a.screenshot({ path: path.join(SHOTS, 'drafts_two.png') });
+  check('the work of this tab is back first, and then the page asks about that of the other one', same(mine, now) && BACK.test(now.told) && /from another tab/.test(now.ask) && /1 changed shape on MITU01h3 LEC sample 4/.test(now.ask) && /Your unsaved work here stays/.test(now.ask), JSON.stringify([mine, now]));
+  await a.click('#draft-dialog-take'); await until(a, () => window.__shell.hook().trace.info().edits === 1); await sleep(1000); now = await state(a); check('"Bring it back" shows the work of the other tab, and that of this one stays in the browser', same(other, now) && await keeps(a, '1,3'), JSON.stringify([other, now, (await kept(a)).n]));
+  await a.reload(); await ready(a); await asks(a); now = await state(a); check('... and is asked about the next time', same(other, now) && /3 changed shapes/.test(now.ask), JSON.stringify(now)); await a.click('#draft-dialog-take'); await until(a, () => window.__shell.hook().trace.info().edits === 3); check('... and comes back', same(mine, await state(a)) && await keeps(a, '1,3'), JSON.stringify(await state(a))); await ctx.close();
+
+  // ---- two open tabs, both loaded again at once
+  ctx = await fresh(); a = await open(ctx); await draw(a, 0); await draw(a, 800); await keeps(a, '2'); b = await open(ctx); await draw(b, 1600); await keeps(b, '1,2'); const [wa, wb] = [await state(a), await state(b)];
+  await Promise.all([a.reload(), b.reload()]); await Promise.all([ready(a), ready(b)]); await Promise.all([told(a, /is back/), told(b, /is back/)]); await sleep(3000); const [na, nb] = [await state(a), await state(b)];
+  check('two tabs loaded again at once: each has its own work, and neither asks about the other', same(wa, na) && same(wb, nb) && !na.ask && !nb.ask && (await kept(a)).n === '1,2', JSON.stringify([na, nb])); await b.close();
+
+  // ---- the page cannot be sure
+  await a.evaluate(() => sessionStorage.setItem('test-late', '1')); await a.reload(); await ready(a); await told(a, /is back/); now = await state(a); check('the last change is not in the browser: the shapes are back, and the page says that it may be missing', now.ids === wa.ids && /is back, but the last change before the reload may be missing\. Check the shapes before you save\./.test(now.told), now.told); await ctx.close();
+  ctx = await fresh(); a = await open(ctx); await a.evaluate(() => { IDBObjectStore.prototype.put = () => { throw new DOMException('full', 'QuotaExceededError'); }; }); await draw(a, 0); await sleep(1000); await a.reload(); await ready(a); check('nothing of it is in the browser: the page says so', await told(a, /was not saved, and could not be brought back/), (await state(a)).told); await ctx.close();
+
+  // ---- "Discard", and then the page ends without a word: the tab has the view as it was last saved
+  ctx = await fresh(); a = await open(ctx); await draw(a, 0); await talk(a, add('Stays.')); await saved(a); const first = await state(a); await gone(a); await draw(a, 800); await a.reload(); await ready(a); await told(a, /is back/); await a.click('#told button:has-text("Discard")'); await until(a, () => window.__shell.unsavedCount === 0); await sleep(1500);
+  await a.evaluate(() => sessionStorage.setItem('test-crash', JSON.stringify(['hw-again', 'hw-draft'].map((k) => [k, sessionStorage.getItem(k)])))); await a.reload(); await ready(a); await until(a, () => window.__shell.hook().trace.info().edits === 1); await sleep(2500); now = await state(a); check('discarded, and the page ends without a word: it starts with what was saved', same(first, now) && !/is back/.test(now.told), JSON.stringify([first, now])); await ctx.close();
+
+  // ---- a loaded file, a deleted comment, a save, and then more work: the deleted text is in no copy
+  ctx = await fresh(); a = await open(ctx); await draw(a, 0); await talk(a, add('Gone for good.')); await talk(a, add('Stays.'));
+  const save = async () => { const got = a.waitForEvent('download', { timeout: 90000 }); await a.click('#hw-save-project'); await until(a, () => !window.__project.busy || !!document.querySelector('dialog[open]'), null, 90000); if (await a.evaluate(() => !!document.querySelector('#names-dialog[open]'))) await a.click('#names-dialog-save'); const doc = (await readProject(new Uint8Array(fs.readFileSync(await (await got).path())))).labels[0].doc; await until(a, () => !window.__project.busy); return doc; };
+  const load = (doc) => a.evaluate((t) => { const h = window.__shell.hook().trace; h.clear(); return h.loadJson(t); }, JSON.stringify(doc)), talkIn = (doc) => JSON.stringify(doc.annotations.map((x) => [x.id, x.properties.records || []]));
+  await load(await save()); await gone(a); await draw(a, 800); await keeps(a, '2'); check('before the save the text is kept, for "Discard"', /Gone for good/.test((await kept(a)).text));
+  const doc = await save(); check('the file has the other comment, and not the deleted text', /Stays\./.test(talkIn(doc)) && !/Gone for good/.test(JSON.stringify(doc)), talkIn(doc)); check('once it is saved, nothing is kept', await keeps(a, ''));
+  await draw(a, 1600); await keeps(a, '1'); const text = (await kept(a)).text; check('more work after the save: the kept work has the file, and the deleted text nowhere', /Stays\./.test(text) && !/Gone for good/.test(text) && !(await a.evaluate(() => JSON.stringify(Object.entries(sessionStorage)).includes('Gone for good'))), text.slice(Math.max(0, text.indexOf('Gone for good') - 200), text.indexOf('Gone for good') + 60));
+  const before = await save(); await draw(a, -1600); await a.reload(); await ready(a); await told(a, /is back/); await a.evaluate(() => { const t = window.__shell.hook().trace; return t.edit(t.shapes().at(-1).id, { op: 'remove' }); }); const after = await save();
+  check('the file saved after a reload has the same comments', talkIn(after) === talkIn(before) && talkIn(before).includes('Stays.'), JSON.stringify([talkIn(before), talkIn(after)])); await ctx.close();
+}
+check('no Content Security Policy violations', csp.ok(), csp.summary());
+console.log(fails ? `${fails} failed` : 'all passed'); await browser.close(); srv.kill(); process.exit(fails ? 1 : 0);

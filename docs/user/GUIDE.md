@@ -487,6 +487,9 @@ replaced before you say yes.
   person can see it.
 - Not kept: a polygon that is not finished, a comment that was not sent, annotations drawn with Neuroglancer's own tools, and corrected image facts.
 - Undo starts new after the work is brought back.
+- Each tab brings back its own work first. If another tab left work on the same image, Annotate then asks about that. Bringing it back
+  replaces what you see, and your own work stays in the browser for next time.
+- If the last change before the reload may be missing, the page says so. Check the shapes before you save.
 - If the browser has no room, the page says so. Save the project then.
 
 Shapes loaded from a project or a label file cannot be edited yet: their box says "from a file".
