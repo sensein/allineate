@@ -884,16 +884,17 @@ var Drafts = class {
     this.changed();
   }
   /** What this page has now could not be shown again (#568): it stays in its entry, as that of another tab, and is asked about. The page goes on
-   *  in a new one. False: the browser did not keep it */
-  async leave() {
+   *  in a new one. False: the browser did not keep all of it, as the store says, not `has`: a write may have failed */
+  async setAside() {
     await this.flush();
-    const had = this.has;
+    const { entry, n } = this;
+    const kept = (await this.store.all().catch(() => [])).some((d) => d.id === entry && d.n === n);
     this.entry = crypto.randomUUID();
     this.has = false;
     this.replaces = null;
     this.n = 0;
     this.seen = this.written = "";
-    return had;
+    return kept;
   }
   /** the entries for this image that no open page has, the latest first. None when the browser keeps nothing */
   async find(asset) {
