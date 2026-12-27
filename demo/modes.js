@@ -4520,6 +4520,33 @@ function reviewCsv(s) {
   return [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\n") + "\n";
 }
 
+// packages/app/src/clipboard.ts
+function copyInClick(w = window) {
+  let give = () => {
+  };
+  const later2 = new Promise((ok) => give = ok);
+  let taken = Promise.resolve(false);
+  try {
+    const blob = later2.then((text3) => new w.Blob([text3], { type: "text/plain" }));
+    blob.catch(() => {
+    });
+    taken = w.navigator.clipboard.write([new w.ClipboardItem({ "text/plain": blob })]).then(
+      () => true,
+      () => false
+    );
+  } catch {
+  }
+  return (text3) => {
+    give(text3);
+    const copied = text3.then(async (t) => {
+      if (!await taken) await w.navigator.clipboard.writeText(t);
+    });
+    copied.catch(() => {
+    });
+    return copied;
+  };
+}
+
 // packages/app/src/structures/around.ts
 var DRAWN = 0;
 var WIDE = 1e9;
@@ -6601,12 +6628,16 @@ Cancel, and press "Save my answers" to keep them.`);
   async function copySet() {
     moreSay.textContent = "";
     const of = sha;
-    const word2 = await packSet(setText);
+    const copy = copyInClick();
+    const link = packSet(setText).then(
+      (word2) => word2 ? `${new URL(".", o.base).href}#r=${word2}` : Promise.reject(new Error("too large"))
+    );
+    const copied = copy(link);
+    const url = await link.catch(() => "");
     let said = "This set is too large for a link. Send the file.";
-    if (word2) {
-      const url = `${new URL(".", o.base).href}#r=${word2}`;
+    if (url) {
       try {
-        await navigator.clipboard.writeText(url);
+        await copied;
         said = `The link is copied (without your answers).${url.length > 8e3 ? " It is long: some mail and chat programs cut it." : ""}`;
       } catch {
         said = "The link could not be copied.";
