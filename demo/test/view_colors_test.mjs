@@ -3,7 +3,7 @@
 // them back. A stain that is alone in a view keeps the color it had. By touch at iPad size too. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
-import * as D from './display.mjs';
+import * as D from './display.mjs'; import { viewIn, withView } from './link.mjs';
 const PORT = +(process.env.PORT || 8469), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]); await new Promise((res) => srv.stdout.once('data', res));
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail === '' ? '' : ' | ' + String(detail).slice(0, 900))); };
@@ -56,8 +56,8 @@ await choose(p, 'NN'); for (const s of ['YO', 'LEC', 'NN']) { await choose(p, s)
 const link = await p.evaluate(() => window.__shell.shareUrl()), is = JSON.stringify(await drawn(p));
 { const q = await start(link, stains.length + 1); check('a link has the same colors', JSON.stringify(await drawn(q)) === is && JSON.stringify(await named(q)) === JSON.stringify(tag), JSON.stringify(await drawn(q))); await q.context().close(); }
 { // a link from before: a stain alone was gray, whatever its color
-  const [at, state] = link.split('#s='), s = JSON.parse(decodeURIComponent(state)); delete s.ui.views.v; for (const v of s.ui.views.views) delete v.color;
-  const q = await start(`${at}#s=${encodeURIComponent(JSON.stringify(s))}`, stains.length + 1), l = await drawn(q); check('a link from before keeps its look: a stain alone is gray', l.filter(([n]) => !/in color/.test(n)).every(([, c]) => c === '#ffffff') && l.filter(([n]) => /in color/.test(n)).every(([, c]) => PALETTE.includes(c)), JSON.stringify(l));
+  const s = viewIn(link); delete s.ui.views.v; for (const v of s.ui.views.views) delete v.color;
+  const q = await start(withView(link, s), stains.length + 1), l = await drawn(q); check('a link from before keeps its look: a stain alone is gray', l.filter(([n]) => !/in color/.test(n)).every(([, c]) => c === '#ffffff') && l.filter(([n]) => /in color/.test(n)).every(([, c]) => PALETTE.includes(c)), JSON.stringify(l));
   await choose(q, 'NN'); const was = await pictures(q); await D.paint(q, 'NN', '#00ffff'); const d = await pictures(q); check('... until a person picks a color', changed(was, d).split(',').includes('NN') && (await drawn(q)).some(([n, c]) => n === 'NN' && c === '#00ffff'), JSON.stringify([changed(was, d), await drawn(q)])); await q.context().close(); }
 await p.click('#set-flip'); await still(p, 1); await sleep(900); { const [n] = await names(p); tag = await named(p); check('Flip: the stain is in the color it had', tag[0].length === 1 && PALETTE.includes(tag[0][0][1]), JSON.stringify(tag)); await each(p, 'Flip', n, [n], await pictures(p));
   await D.distinct(p).catch(() => {}); await p.evaluate(() => document.activeElement.blur()); await p.keyboard.press('f'); await still(p, 1); await sleep(900); tag = await named(p); check('Flip, one step on: a color too', tag[0].length === 1 && !!tag[0][0][1], JSON.stringify(tag)); check('one stain is shown: "Distinct colors" is off, and says why', await p.isDisabled('#ci-distinct') && /two or more/.test(await p.getAttribute('#ci-distinct', 'title'))); }
