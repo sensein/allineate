@@ -311,11 +311,11 @@ function stillAway(a, lists) {
 function withMissing(a, ids) {
   return ids.length ? { ...NONE_AWAY, ...a, shapes: [.../* @__PURE__ */ new Set([...a?.shapes ?? [], ...ids])] } : a;
 }
-function withoutTalk(v, noShapes = false) {
+function withoutTalk(v) {
   const k = readTalk(v);
   if (!k) return null;
-  const own = k.own ?? [], talk = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away), away = noShapes ? withMissing(talk, own) : talk;
-  return { asset: k.asset, of: [], changed: [], mine: [], ...!noShapes && own.length ? { own } : {}, away: noneAway(away) ? null : away };
+  const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
+  return { asset: k.asset, of: [], changed: [], mine: [], ...k.own ? { own: k.own } : {}, away: noneAway(away) ? null : away };
 }
 var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length || a.waiting);
 var and = (l) => l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}` : l[0] ?? "";

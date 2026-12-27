@@ -71,14 +71,12 @@ describe('a file after a reload', () => {
     expect(awayKinds({ ...none, waiting: 2 })).toBe(''); // said apart
     expect(awayKinds({ ...none, waiting: 2, shapes: ['s1'] })).toBe('shapes');
   });
-  it('keeps the shapes drawn here for the reload, and counts them away when the view has none of them (#531)', () => {
+  it('keeps the shapes drawn here for the reload, also without the comments (#531)', () => {
     const kept = { asset: null, of: [], changed: [], mine: [], own: ['d1', 'd2'], away: null };
     expect(readTalk(JSON.parse(JSON.stringify(kept)))).toEqual(kept);
     expect(readTalk({ ...kept, own: ['d1', 4, 'd1'] })!.own).toEqual(['d1']);
     expect(readTalk({ ...kept, own: [] })).toEqual({ asset: null, of: [], changed: [], mine: [], away: null });
-    expect(withoutTalk(kept)).toEqual(kept); // too little room: the view still has them
-    expect(withoutTalk(kept, true)).toEqual({ asset: null, of: [], changed: [], mine: [], away: { ...none, shapes: ['d1', 'd2'] } });
-    expect(withoutTalk({ ...kept, away: { ...none, shapes: ['f1', 'd1'] } }, true)!.away).toEqual({ ...none, shapes: ['f1', 'd1', 'd2'] });
+    expect(withoutTalk(kept)).toEqual(kept); // too little room, or a view without the shapes: the next page names those that do not come
   });
   it('adds saved shapes that are not on screen in one place, whatever the cause, and they are here again with fileHere (#531)', () => {
     expect(withMissing(null, [])).toBeNull();
