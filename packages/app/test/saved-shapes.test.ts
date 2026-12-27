@@ -12,7 +12,7 @@ import { readProject, writeProject, type KeptTalk } from '../../annotate/src/ind
 import { drawnAsSaved } from '../src/again.js';
 import { SavedShapes, talkWithSets } from '../src/saved-shapes.js';
 
-type Layer = { type: string; name: string; source?: unknown; annotations?: { id: string }[] };
+type Layer = { type: string; name: string; visible?: boolean; source?: unknown; annotations?: { id: string }[] };
 type Shape = Record<string, unknown> & { id: string; vertices: number[][]; records?: unknown[] };
 const g = globalThis as unknown as Record<string, unknown>;
 const SIZE = [4, 64, 64];
@@ -93,15 +93,16 @@ interface Hook {
   viewState: () => { layers: Layer[] };
   trace: TraceApi;
   layers: () => Layer[];
-  /** Neuroglancer asks for the label layers, which redraws the shapes of a kept view */
+  /** Neuroglancer asks for the label layers that are shown, and the page looks for itself (#580): the shapes of a kept view are redrawn */
   shown: () => Promise<void>;
 }
 /** the viewer with this image, and the layers of a kept view */
 function viewer(asset: string, layers: Layer[] = []): Hook {
   const at = { layers };
   const dims = { x: [1e-6, 'm'], y: [1e-6, 'm'], z: [1e-6, 'm'] };
-  const { api, serve } = installTrace({
+  const { api, serve, wake } = installTrace({
     core: {
+      viewer: { state: { changed: { add: () => {} } }, layerManager: { get managedLayers() { return at.layers; } } }, // prettier-ignore
       state: () => ({ dimensions: dims, crossSectionScale: 1, layers: at.layers }),
       setLayers: (f: (l: Layer[]) => Layer[]) => void (at.layers = f(at.layers)),
       dimensionNames: () => ['x', 'y', 'z'],
@@ -118,10 +119,12 @@ function viewer(asset: string, layers: Layer[] = []): Hook {
     here: 'http://127.0.0.1/',
   });
   const shown = async () => {
-    for (const l of at.layers.filter((x) => x.name.startsWith('trace: '))) {
+    for (const l of at.layers.filter((x) => x.name.startsWith('trace: ') && x.visible !== false)) {
       await serve(JSON.parse((l.source as { url: string }).url), 0, 1, 0, 1, 0, 1, [0, 0, 0], 'r');
       await api.settled();
     }
+    await wake();
+    await api.settled();
   };
   return { ready: true, viewState: () => ({ layers: [] }), trace: api, layers: () => at.layers, shown };
 }
@@ -532,6 +535,30 @@ describe('the saved file after every order of steps (#539)', () => {
     expect(await p.back(false, { now: null })).toBe('missing');
     expect(onScreen(p).size).toBe(1);
     expect(p.hook.trace.away()).toMatch(/2 shapes and 1 comment/);
+  });
+  for (const how of ['a reload', 'the frame alone'])
+    it(`the layer of the labels is hidden, then ${how}: the file has the shapes and comments, and the layer stays hidden (#580)`, async () => {
+      const p = await begin('drawn');
+      const m = onScreen(p);
+      const hidden = () => p.hook.layers().filter((l) => l.visible === false).map((l) => l.name); // prettier-ignore
+      p.hook.layers().find((l) => l.name === 'trace: regions')!.visible = false;
+      await (how === 'a reload' ? p.reload() : p.frame());
+      expect(onScreen(p)).toEqual(m);
+      expect(hidden()).toEqual(['trace: regions']);
+      await check(p, m, 1);
+      expect(p.asked).toBe('');
+      await draw(p, 40);
+      expect(hidden(), 'a new shape shows it again').toEqual([]);
+      expect((await p.save()).flatMap((l) => l.shapes)).toHaveLength(3);
+    });
+  it('an outline that the page can make no shape of: it counts as not in the list (#580)', async () => {
+    const p = await begin('drawn');
+    const outlines = p.hook.layers().find((l) => l.annotations?.length)!;
+    const one = outlines.annotations![0] as { id: string; points: unknown[] };
+    outlines.annotations!.push({ ...one, id: 'trace-odd', points: one.points.slice(0, 1) } as { id: string });
+    expect(p.hook.trace.notListed).toEqual({ shapes: 1, how: 'lost' });
+    expect(await p.frame()).toBe('back');
+    expect(p.hook.trace.notListed.shapes).toBe(1);
   });
   it('an image whose shapes are kept no longer, after ten others: Save asks', async () => {
     const p = await begin('drawn');

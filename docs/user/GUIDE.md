@@ -497,6 +497,8 @@ replaced before you say yes.
   person can see it.
 - Not kept: a polygon that is not finished, a comment that was not sent, annotations drawn with Neuroglancer's own tools, and corrected image facts.
 - Undo starts new after the work is brought back.
+- The shapes of a layer that you had hidden come back too, also with a link. If the image shows more shapes than the list has, Save says how many
+  and asks first.
 - **Reload frame** in the browser's menu loads only the image view again. Saved and unsaved shapes and comments stay, also those of a file.
 - Each tab brings back its own work first. If another tab left work on the same image, Annotate then asks about that. Bringing it back
   replaces what you see, and your own work stays in the browser for next time.

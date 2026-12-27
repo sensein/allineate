@@ -447,7 +447,8 @@ device without fp16 support), and redraws a link's traced
 outlines only up to 20 outlines and 8M bounding-box voxels (drawing loads Python). The rest answers 403 and waits: the hook lists it in
 `window.__hwNg.pendingRuns`, the app page lists it in the review panel (`runEntries` in `app/src/consent.ts`), and "Regenerate
 segmentations" starts all. Python runs keep their own review. Runs the page computed itself or the person approved always start. A failed
-outline redraw is tried again at most 3 times. Redrawing outlines loads Python first: a link with up to 20 traced
+outline redraw is tried again at most 3 times. The outlines of a layer that is hidden or gone, for which no chunk is ever asked, are redrawn under
+the same limits (`wake` in `demo/trace-ui.js`, issue #580), so that their shapes are in the list and in the next file. Redrawing outlines loads Python first: a link with up to 20 traced
 outlines makes the page download Pyodide and numpy (tens of MB, from the jsDelivr CDN, which sees the person's IP
 address) without asking. Over 20, the panel says that drawing loads Python.
 

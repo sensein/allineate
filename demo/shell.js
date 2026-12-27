@@ -1117,10 +1117,13 @@ async function shapesHere() {
   if (frameAgain) throw new Error(await stillOut());
   const t = traceApi(); if (t) await t.redrawn();
 }
-/** before a file is made: what the last one has and this page does not, since a reload (#506), and `also` (#526). False: do not save */
+const KEEP_THEM = { ask: 'To keep them, allow them in the bar above before you save.', soon: 'They are still being drawn: wait until they are in the list, and save then.', lost: 'To keep them, reload the page. If they are still not in the list, keep the link or the file that has them.' };
+/** before a file is made: what the last one has and this page does not, since a reload (#506), and `also` (#526), and outlines without their shape
+ *  (#580). False: do not save */
 async function askAway(also = '') {
-  await shapesHere(); const t = traceApi(), away = t && t.away(true), work = notHere && notHere.t === t, text = [also, work && 'Shapes or comments that you had not saved could not be brought back', away].filter(Boolean).join('. '); if (!text) return true;
-  const r = await askChoice({ doc: document, id: 'away-dialog', title: 'Save without them?', intro: `${text}.`, lines: ['The new file will not have them.', ...(work && notHere.kept ? ['What you had not saved is still kept in this browser: reload the page, and choose "Bring it back".'] : []), ...(away ? ['To keep them, open the saved file again before you go on. Do not write over it.'] : [])],
+  await shapesHere(); const t = traceApi(), away = t && t.away(true), work = notHere && notHere.t === t, { shapes: only = 0, how } = (t && t.notListed) || {};
+  const text = [also, work && 'Shapes or comments that you had not saved could not be brought back', away, only && `This view shows ${only} shape${only === 1 ? ' that is' : 's that are'} not in the list of shapes`].filter(Boolean).join('. '); if (!text) return true;
+  const r = await askChoice({ doc: document, id: 'away-dialog', title: 'Save without them?', intro: `${text}.`, lines: ['The new file will not have them.', ...(work && notHere.kept ? ['What you had not saved is still kept in this browser: reload the page, and choose "Bring it back".'] : []), ...(away ? ['To keep them, open the saved file again before you go on. Do not write over it.'] : only ? [KEEP_THEM[how]] : [])],
     buttons: [{ id: 'cancel', label: 'Do not save', primary: true }, { id: 'save', label: 'Save without them' }] });
   if (r.button !== 'save') { shutAway = null; return false; }
   notHere = null; return true;
