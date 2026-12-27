@@ -61,6 +61,10 @@ const typingAround = () => { try { const e = window.parent.document.activeElemen
 const entered = new Set();
 window.addEventListener('mouseenter', (ev) => { if (typingAround()) { ev.stopImmediatePropagation(); entered.add(ev.target); } }, true);
 window.addEventListener('mousemove', () => { if (!entered.size || typingAround()) return; const all = [...entered]; entered.clear(); for (const e of all) if (e.isConnected && e.matches && e.matches(':hover')) e.dispatchEvent(new MouseEvent('mouseenter')); }, true);
+// It gives the keyboard a moment after the mouse came, from a timer, which is late on a busy computer: a person can be in a text box by then
+// (issue #561). So this looks again when a view takes the keyboard: only a press on the image takes it from a text box; else the view waits, as above.
+const takeKeys = HTMLElement.prototype.focus, pressed = () => /^((pointer|mouse)(down|up)|(dbl)?click|touch\w+)$/.test(window.event ? window.event.type : '');
+if (window.parent !== window) HTMLElement.prototype.focus = function (...how) { if (typingAround() && !pressed()) entered.add(this); else takeKeys.apply(this, how); };
 
 // the site's list of strips (demo/assets.json), read once
 let assetsP = null;
@@ -261,7 +265,7 @@ if ('serviceWorker' in navigator) {
 const el = (t, css, ...kids) => { const e = document.createElement(t); if (css) e.style.cssText = css; e.append(...kids); return e; };   // kids: nodes or text, never markup
 const viewer = await waitForViewer(window);
 core = createViewerCore(viewer); ngMemory = new ViewerMemory(viewer.chunkQueueManager, room, viewLimits(window)); const missingParts = new MissingParts(viewer.chunkQueueManager);   // parts of the images that a server does not give (issue #445)
-setInterval(() => { const n = missingParts.came; if (document.visibilityState === 'visible') missingParts.look().then(() => { if (missingParts.came !== n && Zarr.reads) Zarr.reads.hear(); }); }, 1000);
+setInterval(() => { const n = missingParts.came; if (document.visibilityState === 'visible') missingParts.look().then(() => { if (!Zarr.reads) return; Zarr.reads.outside = missingParts.coming; if (missingParts.came !== n) Zarr.reads.hear(); }); }, 1000);
 setInterval(() => { if (document.visibilityState === 'visible') ngMemory.fit().then(() => { memory.tooMuch = ngMemory.tooMuch; }); }, 1000);   // a view that needs more gets more, up to an end
 // the color around the image, in cross sections and in 3-D: black, unless the view names another (Neuroglancer starts with a gray, exactly 0.5)
 const grounds = [viewer.crossSectionBackgroundColor, viewer.perspectiveViewBackgroundColor];
@@ -284,7 +288,7 @@ box.append(el('b', '', 'allineate'), ' programmed model in the loop', el('br'), 
 document.body.append(box); if (EMBEDDED) box.style.display = 'none';
 // framed by a page of another origin (issue #71), which can overlay and click this one: Python code from a link does not run
 const FRAMED = crossOriginFramed(window);
-window.__hwNg = { status: '', runs: 0, busy: false, events: [], seq: 0, last: null, framed: FRAMED, regens: [], memory, parts: missingParts };   // events: the last 200 status messages, numbered by seq
+window.__hwNg = { status: '', runs: 0, busy: false, events: [], seq: 0, last: null, framed: FRAMED, regens: [], memory, parts: missingParts, reads: Zarr.reads };   // events: the last 200 status messages, numbered by seq; reads: what comes from the archive (shell.js)
 sayImpl = (t) => { document.getElementById('hw-s').textContent = t; window.__hwNg.status = t; window.__hwNg.events.push({ t: Date.now(), msg: t, n: ++window.__hwNg.seq }); if (window.__hwNg.events.length > 200) window.__hwNg.events.shift(); };
 for (const t of early.splice(0)) say(t);
 if (FRAMED) say('this page is inside a page of another site, which can cover and click it: Python code from links will not run here');
@@ -1046,6 +1050,7 @@ const onThisPage = (st) => JSON.parse(withPageToken(JSON.stringify(st), SITE, TO
   if (HELD && hashGate.opened !== null) openedNote = await restoreHash(hashGate.opened, true);
   applyHash = async () => { const h = hashWaiting; hashWaiting = null; if (h === null) return; const note = await restoreHash(h, false); if (note) say(note); };
 }
+if (hashGate) hashGate.starts = false;                                        // Neuroglancer has the view, and may write its address
 window.__hwNg.ready = true; say(REG_ERROR || 'ready'); if (openedNote) say(openedNote); started();
 if (!hashGate) say('hash changes are not checked on this page (ng-early.js did not run before Neuroglancer)');
 if (hashWaiting !== null) applyHash();                                       // a hash that changed during start-up

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { colorShader, grayShader, type LayerSpec } from '@hwseg/core';
 import { CHANNEL_SHADER, channelControls } from '../src/channels.js';
-import { changedLook, lookKey, pictureKind, pictureLook, pictureTrack, readLooks, withLook } from '../src/compare/picture-look.js';
+import { changedLook, pictureKind, pictureLook, pictureTrack, readLooks, withLook } from '../src/compare/picture-look.js';
 
 const layer = (shader: string, shaderControls: unknown = {}) =>
   ({ type: 'image', name: 'x', source: 'x', shader, shaderControls }) as unknown as LayerSpec;
@@ -15,7 +15,6 @@ const stain = layer(
 describe('how a picture beside the stains is shown (#547)', () => {
   it('knows the kind from the shader of the layer', () => {
     expect([mri, photo, stain, layer('void main() {}')].map(pictureKind)).toEqual(['gray', 'color', 'stain', null]);
-    expect(['mri', 'photo', 'next', 'slab:MITU01/91/YO'].map(lookKey)).toEqual(['mri', 'photo', 'near', 'near']);
   });
   it('has the settings and the slider ends of an opened image of its kind', () => {
     expect(pictureLook(mri)).toMatchObject({ black: 0, white: 100, gamma: 1, brightness: 0, contrast: 1, fire: false });
@@ -47,13 +46,16 @@ describe('how a picture beside the stains is shown (#547)', () => {
       readLooks({
         mri: { black: 5, white: 60, gamma: 1.5, shader: 'void main() {}', color: 'url(x)' },
         photo: { black: -3, white: 7, saturation: 0 },
-        near: { black: 9, white: 4, color: '#ff0000', fire: true },
+        'slab:MITU01/91/YO': { gamma: 2 },
+        next: { black: 9, white: 4, color: '#ff0000', fire: true },
         other: { gamma: 2 },
+        'slab:../YO': { gamma: 2 },
       }),
     ).toEqual({
       mri: { black: 5, white: 60, gamma: 1.5 },
       photo: { black: 0, white: 1, saturation: 0 },
-      near: { color: '#ff0000', fire: true },
+      'slab:MITU01/91/YO': { gamma: 2 },
+      next: { color: '#ff0000', fire: true },
     });
     for (const x of [null, 3, 'a', [], {}, { mri: 4 }, { mri: { gamma: 'x' } }, { mri: { white: Infinity, black: 0 } }])
       expect(readLooks(x)).toBeUndefined();

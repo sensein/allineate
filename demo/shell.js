@@ -20,7 +20,7 @@ import { readAnnotateSettings } from './project.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
 import { askChoice, copyInClick, SavedShapes, talkWithSets, withoutTalk, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, Drafts, draftTime, keepStart, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
 import { createStateGuard } from './state-guard.js';
-import { fitTo, installSetBar, mriFor, photoFor, readViewSet, slabBeside, isNear, isResultLayer, resultOver, resultsAgain } from './view-sets.js';
+import { fitTo, installSetBar, mriFor, photoFor, readLooks, readViewSet, slabBeside, isNear, isResultLayer, resultOver, resultsAgain } from './view-sets.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -119,6 +119,12 @@ const isNote = (l, a) => !!a && !OWN_NOTES.test(l.name) && !/^trace-/.test(a.id 
 const notesNow = (h) => new Map((h.viewState().layers || []).filter((l) => l.type === 'annotation').flatMap((l) => (l.annotations || []).filter((a) => isNote(l, a)).map((note) => [noteKey(l, note), { layer: l, note }])));
 const drawnNotes = (h) => [...notesNow(h).keys()];
 let savedNotes = { hook: null, has: new Map() };                                 // those the view was opened with, or the last project file holds
+// The browser can load the viewer's page alone again ("Reload frame" in its menu, #568). Its view comes back from its address, which has the outlines
+// only. So until the shapes are back with all that belongs to them, this is what the page had when it went: { t: its trace-ui.js, talk: for the new
+// page, draftMark, draftNow, draft, unsaved: what t gave, away: what was missing already, in short, notes: savedNotes.has, lost: a shape or a change was not
+// finished, asked: Save waits for it }
+let frameAgain = null, pageGoes = false;
+for (const e of ['pagehide', 'pageshow']) window.addEventListener(e, () => { pageGoes = e === 'pagehide'; });
 /** call it before a file is made; the function it returns, once the file is out, says that the file holds the labels and annotations */
 function savePoint(h, all = true) {
   const t = h.trace, m = t && t.mark(), notes = all && { hook: h, has: notesNow(h) };
@@ -141,11 +147,12 @@ const decisions = (n) => `${n} review decision${n === 1 ? '' : 's'} (keep with "
 /** what is lost when the view goes; next: the slab that comes, null when the slab stays */
 function unsaved(next) {
   const h = hook(), out = [], some = (n, one, more = one + 's') => `${n} ${n === 1 ? one : more}`; let t = null, notes = [];
-  try { t = h && h.trace && h.trace.unsaved(); notes = h && savedNotes.hook === h ? drawnNotes(h).filter((a) => !savedNotes.has.has(a)) : []; } catch (e) { /* starting: nothing drawn yet */ }
+  try { t = frameAgain ? frameAgain.unsaved : h && h.trace && h.trace.unsaved(); notes = h && savedNotes.hook === h ? drawnNotes(h).filter((a) => !savedNotes.has.has(a)) : []; } catch (e) { /* starting: nothing drawn yet */ }
   const keep = 'keep with "Export labels" in Annotate, or "Save project"';
   if (t && t.own) out.push(`${some(t.own, 'traced label')} (${keep})`); else if (t && t.changed) out.push(`changes to ${t.loaded ? 'the labels loaded from a file' : 'labels saved before'} (${keep})`);
   if (t && t.away) out.push(`${h.trace.awayKinds() || 'comments or label sets'} of the saved file that the reload could not bring back (open the file again)`);
   if (t && t.drawing) out.push('a shape that is not finished');
+  if (frameAgain && frameAgain.away) out.push(`${frameAgain.away} of the saved file that the reload could not bring back (open the file again)`);
   const begun = (window.__modes && window.__modes.unsentComments) || 0; if (begun) out.push(`${some(begun, 'comment')} that you began and did not send`);
   if (notes.length) out.push(`${some(notes.length, 'annotation')} drawn with Neuroglancer's tools (keep with "Save project")`);
   if (current && current.corrected) out.push('sections, contrasts or positions that you corrected on this image (keep with "Save project")');
@@ -156,8 +163,8 @@ function unsaved(next) {
 }
 /** what "Save project" would keep of the work on screen and no file holds yet: shapes, Neuroglancer's annotations, corrected facts */
 function unsavedCount() {
-  const h = hook(); if (!h || !h.ready) return 0;
-  try { const t = h.trace && h.trace.unsaved(), notes = savedNotes.hook === h ? drawnNotes(h).filter((a) => !savedNotes.has.has(a)).length : 0; return (t ? t.count : 0) + notes + (current && current.corrected ? 1 : 0) + (current && current.aligned ? 1 : 0) + (marking() ? 1 : 0); } catch (e) { return 0; }
+  const h = hook(); if (!frameAgain && (!h || !h.ready)) return 0;
+  try { const t = frameAgain ? frameAgain.unsaved : h.trace && h.trace.unsaved(), notes = h && savedNotes.hook === h ? drawnNotes(h).filter((a) => !savedNotes.has.has(a)).length : 0; return (t ? t.count : 0) + notes + (current && current.corrected ? 1 : 0) + (current && current.aligned ? 1 : 0) + (marking() ? 1 : 0); } catch (e) { return 0; }
 }
 let answer = () => {};                                                          // settles the question that is open
 // The answer counts at once: the browser reports a closed dialog only with its next frame, which can be a second later on a busy computer (#414)
@@ -186,7 +193,7 @@ window.addEventListener('beforeunload', (e) => { if (unsaved({}).length || (data
 let firstView = null, startOver = false;
 function viewNow() {
   if (otherLink()) return null;                                                  // a link typed into this tab: the reload opens it
-  const m = window.__modes; if (!m || (from.again && !startOver)) return undefined; if (m.structures.open || isLocal(current && current.image)) return null;
+  const m = window.__modes; if (!m || (from.again && !startOver) || frameAgain) return undefined; if (m.structures.open || isLocal(current && current.image)) return null;
   const again = { explore: document.body.dataset.hwExplore, corrected: !!(current && current.corrected), aligned: !!(current && current.aligned) };
   const as = (ng) => '#s=' + encodeURIComponent(linkText(ng)), search = m.mode === 'workbench' ? '?app=workbench' : '';   // a link never names Workbench (#450)
   try {
@@ -224,7 +231,7 @@ let opens = 0, cameUp = false, leaveView = () => {}, viewLeft = null;         //
 /** `none`: said in place of the name of a slab, when none is chosen: a link to other data */
 function clearView(waiting, none = '') {
   if (none) document.body.dataset.hwNone = none; else delete document.body.dataset.hwNone;
-  parkSaved(); const wasImage = !!(current && current.image); opens++; cameUp ||= !!current; current = null; forgetPhotos(); guard.clear(); lack.stop.abort(); lack.h = null; unclear.clear(); inNote.clear(); if (wasImage) fillModels(); leaveView(); viewLeft = new Promise((res) => { leaveView = res; });
+  parkSaved(); frameAgain = null; const wasImage = !!(current && current.image); opens++; cameUp ||= !!current; current = null; forgetPhotos(); guard.clear(); lack.stop.abort(); lack.h = null; unclear.clear(); inNote.clear(); if (wasImage) fillModels(); leaveView(); viewLeft = new Promise((res) => { leaveView = res; });
   const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; $('ng').replaceWith(f);   // a new, empty frame: the old viewer is gone now, not when a page has loaded
   if (runTask) { banner.finish(runTask, true, 'stopped: another slab was chosen'); runTask = null; }
   channels.reset(); evenKey = depthKey = placeKey = ''; evenView = null; $('evenstate').textContent = waiting && !none ? READING : ''; $('evenstate').dataset.state = 'wait'; nameNote = '';
@@ -621,6 +628,12 @@ const looked = new Set();
 // Strips of the slabs on screen without a clear answer so far (#395): zarr id -> since when it waits without news from the archive, or 0 when its answer
 // does not tell. The note names them, those that wait after Zarr.newsLimit: missing data must not pass for empty tissue. `inNote`: those it has named so far.
 const unclear = new Map(), inNote = new Set();
+// On a slow connection their lists of files wait behind the images, which the viewer reads in its own frame (#438). What comes there is news too, while a list
+// still waits for a connection (zarr.js READS); from then on only its own data are. Without `late`, the browser has an older copy of zarr.js for some minutes.
+const READS = Zarr.reads && Zarr.reads.late ? Zarr.reads : null, hearFrame = () => { const h = hook(); if (READS) READS.follow(h && h.reads); };
+setInterval(hearFrame, 1000);
+/** whether a strip that waits since `since` has waited too long: 0 is an answer that does not tell. Asks the frame first, since the timers of a hidden page run late */
+const noNews = (since) => { hearFrame(); return !since || (READS ? READS.late(since) : Date.now() - since >= Zarr.newsLimit); };
 let lack = { stop: new AbortController() };                                    // the look at the strips on screen: it stops with their slab
 /** zarr ids of the strips of a slab that are left out because the archive states them on top of others; `p`: its places (ng-hook.js) */
 const notShown = (s, p) => (s.joined && p.known ? p.over.filter((id) => !p.back.includes(id)) : p.over);
@@ -635,12 +648,13 @@ function updateLacking(h, on, show) {
   for (const id of new Set(slabs.flatMap(({ rows }) => rows.map((q) => q.zarr)))) if (!looked.has(id) && !lacking.has(id) && unclear.get(id) !== 0) {
     strips.set(id, (current && current.members.find((m) => m.base.endsWith(id))) || new Zarr(id)); if (!inNote.has(id)) unclear.set(id, Date.now());
   }
-  const after = (ms, fn) => { const t = setTimeout(() => fn(), ms); signal.addEventListener('abort', () => clearTimeout(t)); };
+  const after = (ms, fn) => { const end = () => clearTimeout(t), t = setTimeout(() => { signal.removeEventListener('abort', end); fn(); }, ms); signal.addEventListener('abort', end); };
   let said = '', due = false;
   const write = async () => { const [text, open] = await lackingText(h, slabs); if (signal.aborted) return; for (const id of open) inNote.add(id); show(said = text); };
   const soon = () => { if (due) return; due = true; after(said ? 5000 : 1000, () => { due = false; write(); }); };   // several strips at once: a screen reader reads the whole note at each change
   // a clear answer: those that wait get their time anew, since a slow connection is not a silent archive. A strip that the note names stays named until its own answer
-  const news = () => { const now = Date.now(); for (const [id, since] of unclear) if (since && !inNote.has(id)) unclear.set(id, now); after(Zarr.newsLimit + 50, write); };
+  const news = () => { const now = Date.now(); for (const [id, since] of unclear) if (since && !inNote.has(id)) unclear.set(id, now); };
+  let late = ''; const watch = () => after(1000, () => { const now = [...unclear].filter(([id, since]) => !inNote.has(id) && noNews(since)).map(([id]) => id).join(); if (now !== late) { late = now; if (now) write(); } if (unclear.size) watch(); });
   const look = async (id, again) => {
     const z = strips.get(id);
     try {
@@ -652,7 +666,7 @@ function updateLacking(h, on, show) {
   };
   const line = new Line(2);                                                      // two at once: the others of the browser's six connections stay free for the image
   const ask = (id, wait, again) => line.go(0, () => look(id, again), signal).catch(() => { if (!signal.aborted) after(wait, () => ask(id, Math.min(2 * wait, 300000), true)); });
-  soon(); after(Zarr.newsLimit + 50, write); Promise.all([...strips.keys()].map((id) => ask(id, 5000))).then(write);
+  soon(); watch(); Promise.all([...strips.keys()].map((id) => ask(id, 5000))).then(write);
 }
 /** the note, and the zarr ids of the strips that it names as not known */
 async function lackingText(h, slabs) {
@@ -667,7 +681,7 @@ async function lackingText(h, slabs) {
     const shown = (what) => rows.filter((q) => s.ids.includes(q.zarr) && !off.includes(q.zarr) && lacking.get(q.zarr) === what).map((q) => q.chunk).sort((x, y) => x - y), none = shown('image'), part = shown('part');
     if (none.length) lines.push(`The archive has no image data for ${names(none)} of this slab (${a.stain}): the place stays black where no other strip covers it.`);
     if (part.length) lines.push(`${names(part).replace(/^s/, 'S')} of this slab (${a.stain}) ${part.length > 1 ? 'are' : 'is'} incomplete in the archive: parts are missing, also at some zoom levels. Black areas there are missing data, not empty tissue.`);
-    const unsaid = rows.filter((q) => unclear.has(q.zarr) && (inNote.has(q.zarr) || Date.now() - unclear.get(q.zarr) >= Zarr.newsLimit) && !off.includes(q.zarr)).sort((x, y) => x.chunk - y.chunk); open.push(...unsaid.map((q) => q.zarr));
+    const unsaid = rows.filter((q) => unclear.has(q.zarr) && (inNote.has(q.zarr) || noNews(unclear.get(q.zarr))) && !off.includes(q.zarr)).sort((x, y) => x.chunk - y.chunk); open.push(...unsaid.map((q) => q.zarr));
     if (unsaid.length) lines.push(`The archive has not said whether ${names(unsaid.map((q) => q.chunk))} of this slab (${a.stain}) ${unsaid.length > 1 ? 'are' : 'is'} complete.`);
   }
   return [lines.join(' '), open];
@@ -912,7 +926,7 @@ document.addEventListener('pointerdown', (e) => { if (!$('evenctl').contains(e.t
 window.addEventListener('blur', () => { if (document.activeElement === $('ng')) showEven(false); });   // a click in the viewer's frame
 // A link = this page + sidebar choices + the full Neuroglancer state (layers, view, shader, panel). Segmentation layers carry their
 // run parameters in the source URL, so opening the link regenerates them on demand; the (large) cell-centre annotation layer is left out.
-const uiState = () => ({ ...(current ? current.at : pickers()), ...(current && current.image ? { image: specOf(current.image) } : {}), ...(comparing() ? { views: comparing().arrangement() } : {}), ...(viewSet && hasSets(current) ? { views: setsOn() ? hook().sets.set() : viewSet } : {}), even: $('even').checked, ...(placesNow ? { places: placesNow } : {}), alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...(window.__modes ? window.__modes.linkState() : {}) });
+const uiState = () => ({ ...(current ? current.at : pickers()), ...(current && current.image ? { image: specOf(current.image) } : {}), ...(comparing() ? { views: comparing().arrangement() } : {}), ...(viewSet && hasSets(current) ? { views: setsOn() ? hook().sets.set() : viewSet } : viewLooks && isSlab(current) ? { looks: viewLooks } : {}), even: $('even').checked, ...(placesNow ? { places: placesNow } : {}), alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...(window.__modes ? window.__modes.linkState() : {}) });
 // What a link carries is said on copy (issue #76): Python code layers are named with their line counts and Python annotation layers
 // with their points, and all of them can be left out. Layers whose code was not approved on this page (waiting, ignored in the review
 // panel of issue #67, or refused) are left out unless the person ticks the one box that keeps them, in the copy notice: a link never
@@ -1047,8 +1061,9 @@ const traceOpts = () => ({ label: pickedLabel(), on: $('trace-on').checked, tool
 // what just happened, on the image and not in the far corner: a few seconds, a hint as long as the shape is being drawn
 let toldN = 0, tellTimer = 0, failure = null;                                   // failure: a save or load that did not work (project-ui.js): it comes back after each other message, until one works or the person closes it
 /** a message on the image, '': none. After a shape was made or changed it can be taken back there, and a new one be edited (`id`) */
-function tell(text, kind = '', id = '', ms = { hint: 0, error: 9000, added: 6000, undo: 6000, back: 0 }[kind] ?? 4000) {   // ms 0: until the next one, or the failure
+function tell(text, kind = '', id = '', ms = { hint: 0, error: 9000, added: 6000, undo: 6000, back: 0 }[kind] ?? 4000) {   // ms 0: until the next one, or the failure; below 0: until the person closes it or does something
   const el = $('told'), act = (name, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = name; b.onclick = () => { tell(''); traceDo(f); }; return b; };
+  if (kind === 'tool' && !el.hidden && ['error', 'back'].includes(el.dataset.kind)) return;   // how the tool works is also at the top: it does not take the place of what went wrong, or of "Discard"
   if (kind === 'hint' && failure) text = '';                                       // a hint of a tool does not cover what stays until it is closed
   const stays = !text && failure; if (stays) { text = failure.text; kind = 'error'; ms = 0; }
   el.replaceChildren(text);
@@ -1056,11 +1071,14 @@ function tell(text, kind = '', id = '', ms = { hint: 0, error: 9000, added: 6000
   if (kind === 'added' || kind === 'undo') el.append(act('Undo', (t) => t.undo()));
   if (kind === 'back') el.append(act('Discard', (t) => { t.dropUnsaved(); keepView(); }));
   if (stays && stays.act) { const b = act(stays.act[0]); b.onclick = stays.act[1]; el.append(b); }
+  const keep = !!text && ms < 0; el.toggleAttribute('data-keep', keep); if (keep) { const ok = act('OK'); ok.onclick = () => tell(''); el.append(ok); ms = 0; }   // the person has to read it: nothing that comes by itself takes its place
   if (stays) { const ok = act('OK'); ok.onclick = () => { stays.close(); failure = null; tell(''); }; el.append(ok); }
   el.dataset.kind = kind; el.toggleAttribute('data-failed', !!stays); el.hidden = !text; clearTimeout(tellTimer);
-  if (text && (ms || (failure && !stays && kind !== 'back'))) tellTimer = setTimeout(() => tell(''), ms || 6000);
+  if (text && !keep && (ms || (failure && !stays && kind !== 'back'))) tellTimer = setTimeout(() => tell(''), ms || 6000);
 }
-function hear(t) { const m = t.told; if (m.n !== toldN) { toldN = m.n; if (window.__modes && window.__modes.mode === 'annotate') tell(m.text, m.kind, m.id); } }
+/** what the viewer's page has to say. Not while shapes wait to come back (#568): what is missing is known only then.
+ *  Nothing to say, as when the shapes of a reload are redrawn: what the person has to read stays, and so does "Discard" */
+function hear(t) { const m = t.told; if (m.n !== toldN) { toldN = m.n; if (!m.text && ($('told').hasAttribute('data-keep') || $('told').dataset.kind === 'back')) return; if (!frameAgain && window.__modes && window.__modes.mode === 'annotate') tell(m.text, m.kind, m.id); } }
 const traceApi = () => { const h = hook(); return h && h.trace; };
 const syncTrace = () => { const t = traceApi(); if (t) t.set(traceOpts()); return t; };
 const traceDo = async (f) => { const t = syncTrace(); if (!t) { banner.log('the Neuroglancer view is not ready yet', 'error'); return; } try { await f(t); } catch (e) { banner.log('trace: ' + (e.message || e), 'quiet'); tell(`${String(e.message || e).replace(/^./, (c) => c.toUpperCase())}${/[.!?]$/.test(e.message || e) ? '' : '.'}`, 'error'); } };
@@ -1096,20 +1114,38 @@ const saidNames = { file: new Set(), link: new Set() };
 let saidComments = false;                                                         // the texts of comments (#462): said once, before the first file that holds some
 const newNames = (way, names) => names.some((n) => !saidNames[way].has(n));
 const nowSaid = (way, names) => { for (const n of names) saidNames[way].add(n); };
+let notHere = null;                                                              // what was not saved and did not come back into the view `t` (#568): { t, kept: the browser has it }
+/** the viewer's page was loaded again alone, and its image is not back: what the page says */
+async function stillOut() {
+  const f = frameAgain; f.said = true; const kept = f.draft && (await drafts.whole());
+  return `the image is not back yet${f.shapes ? ', so your shapes are not in the list' : ''}. If it stays away, reload the page.${kept ? ' Your unsaved work is kept in this browser.' : ''}`;
+}
+/** Before the shapes are saved, or a file goes to them: they may be about to come back, with the viewer's page (#568) or as unsaved work that this
+ *  browser kept (#492), or to be redrawn. Throws when the first do not come. The unsaved work has 10 seconds; then askAway names it */
+async function shapesHere() {
+  for (const from = Date.now(); frameAgain && Date.now() - from < 20000;) { frameAgain.asked = true; await new Promise((r) => setTimeout(r, 100)); }
+  if (frameAgain) throw new Error(await stillOut());
+  const out = () => { const t = traceApi(); meet(t); return !!t && offer.t === t && !offer.late && (!drafts.looked || !!offer.waits); }, text = 'Waiting for your unsaved work…';
+  if (out()) { fileWaits = true; tell(text, '', '', 10000); for (const from = Date.now(); out() && Date.now() - from < 10000;) await new Promise((r) => setTimeout(r, 100)); fileWaits = false; if ($('told').textContent === text) tell(''); }
+  const t = traceApi(); if (t) await t.redrawn(offer && offer.waits ? 0 : undefined);   // both wait for the image
+}
+let fileWaits = false;                                                           // a file is made, and waits for unsaved work: this may come back now
 /** before a file is made: what the last one has and this page does not, since a reload (#506), and `also` (#526). False: do not save */
 async function askAway(also = '') {
-  const t = traceApi(), away = t && t.away(true), text = [also, away].filter(Boolean).join('. '); if (!text) return true;
-  const r = await askChoice({ doc: document, id: 'away-dialog', title: 'Save without them?', intro: `${text}.`, lines: ['The new file will not have them.', ...(away ? ['To keep them, open the saved file again before you go on. Do not write over it.'] : [])],
+  await shapesHere(); const t = traceApi(), away = t && t.away(true), work = notHere && notHere.t === t, o = offer && offer.t === t ? offer : {}, d = o.waits || o.older;
+  const kept = d ? `Shapes or comments from ${draftTime(d.at)} that you had not saved are not back yet${o.waits ? ': they wait for the image' : ''}` : !drafts.looked && 'This browser has not said yet whether it has shapes or comments that you had not saved';
+  const text = [also, kept, work && 'Shapes or comments that you had not saved could not be brought back', away].filter(Boolean).join('. '); if (!text) return true;
+  const r = await askChoice({ doc: document, id: 'away-dialog', title: 'Save without them?', intro: `${text}.`, lines: ['The new file will not have them.', ...(d ? ['What you had not saved is still kept in this browser. The page brings it back later, or asks about it in Annotate.'] : []), ...(work && notHere.kept ? ['What you had not saved is still kept in this browser: reload the page, and choose "Bring it back".'] : []), ...(away ? ['To keep them, open the saved file again before you go on. Do not write over it.'] : [])],
     buttons: [{ id: 'cancel', label: 'Do not save', primary: true }, { id: 'save', label: 'Save without them' }] });
   if (r.button !== 'save') { shutAway = null; return false; }
-  return true;
+  notHere = null; return true;
 }
 /** says what the reload could not bring back, until the person closes it (shutAway: in this view), or it is here. After "Do not save" it is said again */
 let shutAway = null;
 function sayAway(t) {
   const text = t.away(), said = failure && failure.away;
-  if (!text) { if (said) { failure = null; if ($('told').dataset.kind === 'error') tell(''); } return; }
-  const full = `${text}. Open the file again to have them.`; if (t !== shutAway && (!failure || (said && failure.text !== full))) { failure = { text: full, close: () => { shutAway = t; }, away: true, act: ['Load project', () => $('proj-load').click()] }; if ($('told').hidden || $('told').dataset.kind !== 'back') tell(''); }
+  if (!text) { if (said) { failure = null; if ($('told').dataset.kind === 'error' && !$('told').hasAttribute('data-keep')) tell(''); } return; }
+  const full = `${text}. Open the file again to have them.`; if (t !== shutAway && (!failure || (said && failure.text !== full))) { failure = { text: full, close: () => { shutAway = t; }, away: true, act: ['Load project', () => $('proj-load').click()] }; if ($('told').hidden || ($('told').dataset.kind !== 'back' && !$('told').hasAttribute('data-keep'))) tell(''); }
 }
 /** before a project file is made of these label documents; false: do not save */
 async function sayNames(texts) {
@@ -1127,12 +1163,11 @@ async function sayNames(texts) {
 // export (#121, #129): records that came with loaded labels pass through untouched.
 $('trace-export').onclick = () => traceDo(async (t) => {
   await shapesDone(hook(), (m) => banner.log('trace: ' + m), 'file');
-  if (!(await askAway()) || !(await askName(t))) { banner.log('trace: export canceled'); return; }
+  if (!(await askAway()) || !(await askName(traceApi() || t))) { banner.log('trace: export canceled'); return; }
   const since = new Date(Date.now() - 1000).toISOString(), who = traceOpts().annotator;
   const done = savePoint(hook(), false);                                         // the labels as exported, for the question about unsaved work (#249)
-  let text = await t.exportJson(), omitted = text;
-  const named = who !== 'anonymous';
-  if (named) omitted = await t.exportJson({ anonymous: true });
+  const named = who !== 'anonymous', file = await project.labelFile(hook(), named), { omitted } = file;
+  let text = file.named;
   const kept = describeKeptNames(JSON.parse(omitted), who);
   const r = await askChoice({ doc: document, id: 'export-dialog', title: 'Export labels', intro: 'The file records:', lines: [...describeLabelExport(JSON.parse(text), since, new Date().toISOString()), ...(current && current.image && (current.image.planes || []).some((p) => p.pixel) ? ['lengths in pixels: the images have different pixel sizes, which this file does not hold (a project file does)'] : [])],
     sections: [{ id: 'kept', ...kept }],
@@ -1142,7 +1177,7 @@ $('trace-export').onclick = () => traceDo(async (t) => {
   if (r.button === 'omit') text = omitted;
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = `labels-trace-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  done(); banner.log(`trace: exported ${(text.length / 1024).toFixed(1)} KB of label JSON (docs/labels/SCHEMA.md)${r.button === 'omit' ? ' without the current name' : ''}`);
+  done(); file.written(); banner.log(`trace: exported ${(text.length / 1024).toFixed(1)} KB of label JSON (docs/labels/SCHEMA.md)${r.button === 'omit' ? ' without the current name' : ''}`);
 });
 $('trace-comments').onchange = () => { const f = $('trace-comments').files[0]; $('trace-comments').value = ''; if (f) project.addComments(f); };
 $('trace-load').onchange = () => { const f = $('trace-load').files[0]; $('trace-load').value = ''; if (f) project.loadLabels(f); };   // what is wrong is said in every mode (#357)
@@ -1278,34 +1313,51 @@ for (const [id, key] of [['draft-finish', 'Enter'], ['draft-back', 'Backspace'],
 let traceHook = null, renewed = 0;                                               // renewed: up to where the view that this tab keeps is new enough (trace.renew)
 // ---- unsaved work stays in this browser (#492): a page that goes without a question, as on a tablet, loses nothing. After a reload it is back at
 // once. Any other time the person is asked, in Annotate, as the image may be open for something else, or by somebody else
+const draftOf = (t) => { const d = t && current && t.draft(); return d ? { ...d, state: { ...d.state, sets: project.otherSets(hook()) }, name: nameOf(current.at) } : null; };
 const drafts = new Drafts({
-  mark: () => { const t = traceApi(); return t ? t.draftMark : ''; }, now: () => { const t = traceApi(); return t ? t.draftNow : { asset: null, unsaved: false, making: false }; }, take: () => { const t = traceApi(), d = t && current && t.draft(); return d ? { ...d, state: { ...d.state, sets: project.otherSets(hook()) }, name: nameOf(current.at) } : null; }, kept: keepView,
+  mark: () => { const t = frameAgain || traceApi(); return t ? t.draftMark : ''; }, now: () => { const t = traceApi(), f = frameAgain; return f ? { ...f.draftNow, making: f.draftNow.making || goesOn(t) } : t ? t.draftNow : { asset: null, unsaved: false, making: false }; }, take: () => (frameAgain ? frameAgain.draft : draftOf(traceApi())), kept: keepView,
   failed: () => tell('This browser has no room to keep your unsaved work. Save the project before you leave the page.', 'error', '', 15000),
+  touched: () => { const t = traceApi(); return !!t && t.touched; },
 });
-for (const e of ['beforeunload', 'pagehide']) window.addEventListener(e, () => void drafts.flush());   // while the browser asks there is time to write
-document.addEventListener('visibilitychange', () => { if (document.hidden) void drafts.flush(); });
+for (const e of ['beforeunload', 'pagehide']) window.addEventListener(e, () => void drafts.leave());   // while the browser asks there is time to write
+for (const e of ['pagehide', 'pageshow']) window.addEventListener(e, () => { drafts.gone = e === 'pagehide'; });   // after the last leave()
+document.addEventListener('visibilitychange', () => { if (document.hidden) void drafts.leave(); });
 // What a tab keeps, and who writes it: (1) the note in sessionStorage, at each change: which entry has its unsaved work, and up to which change;
 // (2) that entry in IndexedDB, 0.4 s after a change and when the page goes; (3) the view with what was last saved (keepView), after a save, with
 // each entry and when the page goes. After a reload the page starts from (3), and (2) takes its place. None is replaced before it was brought back.
-let offer = null;                                                                // the view that may get a draft: { t, first: the page started with it, own, asks: it is looked for, or done }
+let offer = null;                                                                // the view that may get a draft: { t, at: `opens`, first: the page started with it, own, asks: it is looked for, or done,
+//                                                                                  part: the draft whose last change may be missing, lost: a change went with the viewer's page, waits: the draft that comes once the image has answered, late: that, or
+//                                                                                  the browser's answer, takes long, and the page says so, older: the draft of this tab that did not come back and is not asked about yet }
 const hasShapes = (o) => o.t.info().edits > 0 || (hook().core.state().layers || []).some((l) => l.type === 'annotation' && (l.annotations || []).some((a) => /^trace-/.test(a.id || '')));
+/** a shape is being drawn or made */
+const goesOn = (t) => !!t && (t.draftNow.making || t.info().drawing);
 /** the image of the view, once it can take unsaved work */
-const readyFor = (o) => { const h = hook(); return h && h.ready && current && !(window.__project && window.__project.busy) && window.__modes && window.__modes.mode && startOver && h.core.layerSourceUrls().length ? o.t.asset : null; };
-/** brings it back; false: it was not possible, and it is still kept */
-async function bringBack(o, d, own) {
-  drafts.hold(); try { await o.t.takeDraft(d.state, own); if (traceApi() !== o.t) { drafts.settle(); return false; } drafts.adopt(d, !own); return true; }
-  catch (e) { drafts.settle(); banner.log('draft: ' + (e.message || e), 'error'); tell(`The unsaved work from ${draftTime(d.at)} could not be brought back: ${e.message || e}. It is still kept in this browser.`, 'error'); return false; }
+const readyFor = (o) => { const h = hook(); return h && h.ready && current && !(window.__project && window.__project.busy && !fileWaits && !(frameAgain && frameAgain.asked)) && window.__modes && window.__modes.mode && startOver && h.core.layerSourceUrls().length ? o.t.asset : null; };
+/** says `text` when that takes longer than 10 seconds, until it is over */
+async function slowly(o, text, wait) {
+  o.late = false; const timer = setTimeout(() => { o.late = true; if (traceApi() === o.t) tell(text, 'error', '', -1); }, 10000);
+  try { return await wait; } finally { clearTimeout(timer); if (traceApi() === o.t && $('told').textContent.startsWith(text)) tell(''); }
 }
+/** Brings it back, once the image has answered. What the person does until then goes first: null, and the draft is still kept. False: it was not possible */
+async function bringBack(o, d, own) {
+  const did = o.t.did, may = () => { const ok = traceApi() === o.t && (own ? !o.t.touched : o.t.did === did); if (ok) drafts.hold(); return ok; }; o.waits = d;
+  try { if (!(await slowly(o, `Your unsaved work from ${draftTime(d.at)} is not back yet: it waits for the image. It is still kept in this browser.`, o.t.takeDraft(d.state, own, may)))) return null; drafts.adopt(d, !own); notHere = null; return true; }
+  catch (e) { if (traceApi() !== o.t) return null; drafts.settle(); banner.log('draft: ' + (e.message || e), 'error'); tell(`The unsaved work from ${draftTime(d.at)} could not be brought back: ${e.message || e}. It is still kept in this browser.`, 'error'); return false; }
+  finally { o.waits = null; }
+}
+const LOST = 'The last change before the reload was not saved, and could not be brought back.';
 const backText = (o, d) => `Your unsaved work from ${draftTime(d.at)} is back${o.part === d.id ? ', but the last change before the reload may be missing. Check the shapes before you save' : ''}.`;
-/** the work of this tab from before the reload. The page writes nothing until this is through */
+const NO_ANSWER = 'This browser has not said yet whether it has unsaved work of yours. Save the project before you leave the page.';
+/** the work of this tab from before the reload. The page writes nothing until this is through, or the person has changed something */
 async function ownDraft(o) {
-  const asset = readyFor(o); if (o.asks || !asset) return; o.asks = true;
-  const k = o.first ? await drafts.own(asset) : null, d = k && k.draft;
+  drafts.changed(); const asset = readyFor(o); if (drafts.looked || o.asks || !asset) return; o.asks = true;
+  const k = o.first ? await slowly(o, NO_ANSWER, drafts.own(asset)) : null, d = k && k.draft;
   if (traceApi() !== o.t) return;                                                // another image: the next view settles it
-  let back = false; if (d && o.t.asLoaded && (from.again ? opens === firstView : !hasShapes(o))) back = await bringBack(o, d, true);
-  if (d && !k.whole) o.part = d.id;                                              // also when it is asked about later
-  o.own = back; if (back) tell(backText(o, d), 'back');
-  else { drafts.settle(); if (k && !d) tell(k.elsewhere ? 'Your unsaved work on this image is open in another tab.' : 'The last change before the reload was not saved, and could not be brought back.', 'error', '', 15000); }
+  let back = false; if (d && !drafts.settled && o.t.asLoaded && (from.again ? opens === firstView : !hasShapes(o))) back = await bringBack(o, d, true);
+  if (traceApi() !== o.t) return;
+  if (d && (!k.whole || (back && o.lost))) o.part = d.id;                         // also when it is asked about later
+  o.own = back; o.older = back ? null : d; if (back) tell(backText(o, d), 'back');
+  else { drafts.settle(); if (k && !d) tell(k.elsewhere ? 'Your unsaved work on this image is open in another tab.' : LOST, 'error', '', k.elsewhere ? 15000 : -1); }
   o.asks = false;
 }
 // ---- saved shapes come back when their image opens again on this page (#539): packages/app/src/saved-shapes.ts
@@ -1325,33 +1377,59 @@ function openKept(o, asset) {
   shown.then(() => { if (current && current.image && firstView === opens) { current.corrected = !!from.again.corrected; current.aligned = !!from.again.aligned; } }, () => {}); return true;
 }
 async function backSaved(o) {
-  const asset = readyFor(o); if (o.asks || !asset) return; o.asks = true;
-  const how = await savedShapes.back(hook(), asset, { plain: plainView === opens && !o.own, empty: !hasShapes(o), still: () => traceApi() === o.t, kept: keepView, failed: (e) => banner.log('saved shapes: ' + (e.message || e), 'error') });   // own: the unsaved work of this tab came back, and the saved shapes with it
-  if (traceApi() !== o.t) return; if (how === 'missing') sayAway(o.t);
-  o.back = true; o.asks = false;
+  const asset = readyFor(o), f = frameAgain; if (o.asks || !asset || (f && (infoHook !== hook() || o.t.info().drawing))) return; o.asks = true; let why = '';
+  const again = f && { now: f.draft && f.draft.asset === asset ? { ...f.draft.state, sets: 0 } : null };   // sets: this page has them yet
+  const did = o.t.did, how = await savedShapes.back(hook(), asset, { again, plain: plainView === opens && !o.own, empty: f ? o.t.untouched : !hasShapes(o), still: () => traceApi() === o.t, may: f ? undefined : () => o.t.did === did, kept: keepView, failed: (e) => { why = `: ${e.message || e}`; banner.log('saved shapes' + why, 'error'); } });   // own: the unsaved work of this tab came back, and the saved shapes with it
+  const left = f && f.draft && how !== 'back' && traceApi() === o.t, kept = left && (await drafts.setAside());
+  if (traceApi() !== o.t) return;
+  if (f) { frameAgain = null; if (/^The image is not back yet/.test($('told').textContent)) tell(''); savedNotes = { hook: hook(), has: f.notes || savedNotes.has }; if (how !== 'missing' && shutAway === f.t) shutAway = o.t; notHere = left ? { t: o.t, kept } : null; if (how === 'back' && f.draft) drafts.same(); else drafts.changed(); keepView(); }
+  if (left) tell(`The unsaved work on this image could not be brought back${why}.${kept ? ' It is still kept in this browser.' : ''}`, 'error'); else if ((f && f.lost) || (o.lost && !o.own)) tell(LOST, 'error', '', -1);
+  if (how === 'missing') sayAway(o.t);
+  o.back = true; o.asks = o.lost = false;
 }
+/** The viewer's page goes, and its view stays: it is loaded again. What waited for it still waits. trace-ui.js calls this from there, also before
+ *  this page has met it (meet) */
+window.__frameGoes = (e, t) => {
+  if (e.persisted || pageGoes || !current || t !== traceApi()) return;
+  meet(t); if (offer.at !== opens) return; const h = hook(); drafts.changed();
+  if (frameAgain) { frameAgain.lost = frameAgain.lost || goesOn(t); return; }       // once more, before the shapes were back: what waits is the same
+  try {
+    const draft = draftOf(t); if (!offer.back && !(draft && drafts.settled)) { offer.lost = offer.lost || goesOn(t); return; }
+    const u = t.unsaved(), had = { t, from: Date.now(), shapes: t.info().edits > 0, talk: JSON.parse(JSON.stringify(t.savedTalk())), draftMark: t.draftMark, draftNow: t.draftNow, draft, unsaved: u && { ...u, away: false }, away: t.awayKinds(), notes: savedNotes.hook === h ? savedNotes.has : null, lost: goesOn(t) };
+    keepView(); if (offer.back) savedShapes.park(h); frameAgain = had; void drafts.flush();
+  } catch (err) { banner.log('saved shapes: ' + (err.message || err), 'error'); }
+};
 /** what other tabs left: each is asked about, in Annotate, the latest first, until one is brought back */
 async function offerDrafts(o) {
-  const asset = readyFor(o); if (o.asks || !asset || document.querySelector('dialog[open]')) return; o.asks = true;
+  const asset = readyFor(o); if (o.asks || !asset || o.t.info().drawing || document.querySelector('dialog[open]')) return; o.asks = true;
   const all = o.found || (o.found = await drafts.find(asset)); if (!all.length || traceApi() !== o.t) return;
   if (window.__modes.mode !== 'annotate' || document.querySelector('dialog[open]')) { o.asks = false; return; }   // asked once the person annotates
   for (const d of all) {
-    const here = hasShapes(o), when = draftTime(d.at), mine = o.t.draftNow.unsaved;
-    const r = await askChoice({ doc: document, id: 'draft-dialog', title: 'Unsaved work on this image', intro: `This browser kept work that was not saved to a file${mine ? ', from another tab' : ''}, from ${when}:`, lines: [`${d.count} changed shape${d.count === 1 ? '' : 's'} on ${d.name}`, ...(here ? [`If you bring it back, it takes the place of the shapes that are here now.${mine ? ' Your unsaved work here stays in this browser, and the page asks about it next time.' : ''}`] : [])],
-      buttons: [{ id: 'take', label: 'Bring it back', primary: true }, { id: 'later', label: 'Not now' }, { id: 'delete', label: 'Delete it' }], focus: here ? 'later' : 'take', note: '"Not now" keeps it, and the page asks again next time.' });
+    await drafts.flush(); if (traceApi() !== o.t) return;                          // so the page knows whether the work here is kept
+    const here = hasShapes(o), when = draftTime(d.at), { unsaved: mine, making } = o.t.draftNow, full = mine && drafts.failing; if (o.older && o.older.id === d.id) o.older = null;
+    const r = await askChoice({ doc: document, id: 'draft-dialog', title: 'Unsaved work on this image', intro: `This browser kept ${mine ? 'other ' : ''}work that was not saved to a file, from ${when}:`, lines: [`${d.count} changed shape${d.count === 1 ? '' : 's'} on ${d.name}`, ...(o.part === d.id ? ['The last change before the reload may be missing in it.'] : []), ...(here ? [`If you bring it back, it takes the place of the shapes that are here now.${mine && !full ? ' Your unsaved work here stays in this browser, and the page asks about it next time.' : ''}`] : []), ...(making ? ['A shape here is still being filled. It is lost if you bring this back now.'] : []), ...(full ? ['This browser has no room for your unsaved work here. It is lost if you bring this back before you save the project.'] : [])],
+      buttons: [...(full ? [{ id: 'save', label: 'Save the project first', primary: true }] : []), { id: 'take', label: 'Bring it back', primary: !full }, { id: 'later', label: 'Not now' }, { id: 'delete', label: 'Delete it' }], focus: full ? 'save' : here || making ? 'later' : 'take', note: '"Not now" keeps it, and the page asks again next time.' });
     if (traceApi() !== o.t) return;
-    if (r.button === 'later' || !['take', 'delete'].includes(r.button)) continue;
+    if (r.button === 'save') { await window.__project.save(); o.asks = false; return; }   // then it is asked about again
+    o.found = o.found.filter((x) => x !== d); if (r.button === 'later' || !['take', 'delete'].includes(r.button)) continue;
     if (!(await drafts.free(d.id))) { tell('This work is open in another tab now.', 'error'); continue; }
-    if (r.button === 'delete') { await drafts.remove(d); tell('The unsaved work was deleted.'); continue; }
+    if (r.button === 'delete') { notHere = null; await drafts.remove(d); tell('The unsaved work was deleted.'); continue; }
     if (traceApi() !== o.t) return;
-    await drafts.flush(); if (await bringBack(o, d, false)) tell(backText(o, d), '', '', o.part === d.id ? 15000 : undefined); return;
+    await drafts.flush(); const back = await bringBack(o, d, false); if (back) tell(backText(o, d), '', '', o.part === d.id ? 15000 : undefined);
+    else if (back === null) { o.found = [d, ...o.found]; o.asks = false; } return;   // the person did something here meanwhile: it is asked again
   }
 }
-setInterval(() => {                                                              // a new Neuroglancer frame (another sample, a link): push the controls into it
-  const t = traceApi(); if (t && t !== traceHook) { traceHook = t; syncTrace(); toldN = t.told.n; tell(''); t.fingers = () => !!window.__modes && ['annotate', 'review'].includes(window.__modes.mode); t.listen(() => { hear(t); listNow(); if (t.renew !== renewed && startOver) { renewed = t.renew; keepView(); } draftBar(t); drafts.changed(); }); renewed = t.renew; offer = { t, first: offer === null, asks: false }; }
-  if (t) sayAway(t);
+/** a new Neuroglancer frame (another sample, a link): push the controls into it */
+function meet(t) {
+  if (t && t !== traceHook) { traceHook = t; syncTrace(); toldN = t.told.n; tell(''); t.fingers = () => !!window.__modes && ['annotate', 'review'].includes(window.__modes.mode); t.listen(() => { hear(t); listNow(); if (t.renew !== renewed && startOver) { renewed = t.renew; keepView(); } draftBar(t); drafts.changed(); }); renewed = t.renew;
+    const same = offer && offer.at === opens ? offer : null; offer = { t, at: opens, first: offer === null || (!!same && same.first), asks: false, part: same && same.part, older: same && same.older, lost: !!same && same.lost }; }
+}
+setInterval(() => {
+  const t = traceApi(); meet(t);
+  if (t && !frameAgain) sayAway(t);
+  const f = frameAgain; if (f && !f.said && Date.now() - f.from > 20000) void stillOut().then((text) => { if (frameAgain === f) tell(text.replace(/^t/, 'T'), 'error', '', -1); });
   if (t && offer && offer.t === t) { const ready = readyFor(offer);
-    if (ready && openKept(offer, ready)) { /* it opens again */ } else if (!drafts.settled) ownDraft(offer); else { drafts.changed(); if (offer.back) offerDrafts(offer); else backSaved(offer); } }
+    if (ready && openKept(offer, ready)) { /* it opens again */ } else if (!drafts.looked) ownDraft(offer); else { drafts.changed(); if (offer.back) offerDrafts(offer); else backSaved(offer); } }
   if (t) { $('trace-status').textContent = t.status; $('trace-undo').disabled = !t.canUndo; $('trace-redo').disabled = !t.canRedo;
     const s = t.selection && t.selection(), sh = s && t.shapes().find((x) => x.id === s.id), at = sh && t.regions().find((r) => r.id === s.id);
     for (const id of ['trace-del-shape', 'trace-simplify-shape', 'trace-toggle-closed']) $(id).disabled = !sh;
@@ -1405,7 +1483,8 @@ const linked = from.unread ? { view: null, problems: [from.unread] } : hashS !==
 const talkBack = !from.again ? null : from.again.talk !== undefined ? from.again.talk : ((shared && shared.ng && shared.ng.layers) || []).some((l) => l && Array.isArray(l.annotations) && l.annotations.some((a) => /^trace-/.test((a && a.id) || ''))) ? { away: { unknown: true } } : null;
 const savedShapes = new SavedShapes(() => project, (() => { try { return sessionStorage; } catch (e) { return null; } })());
 savedShapes.start(talkBack, ((shared && shared.ng && shared.ng.layers) || []).flatMap((l) => (l && Array.isArray(l.annotations) ? l.annotations : [])).map((a) => (a && a.id) || '').filter((id) => /^trace-/.test(id)).map((id) => id.slice(6)));
-window.__talkAgain = () => (firstView === null || opens === firstView ? talkBack : null);   // read by the viewer's page (trace-ui.js)
+window.__shapesOut = () => !!frameAgain;                                         // read by trace-ui.js, as is the next one
+window.__talkAgain = () => (frameAgain ? frameAgain.talk : firstView === null || opens === firstView ? talkBack : null);   // read by the viewer's page (trace-ui.js)
 const rebase = (ng) => onThisSite(ng, new URL('.', location.href).href);         // the link may come from another host: point our virtual volumes at this site
 /** says what of a link or file could not be read: in the log, and over the view that opens in its place */
 const sayUnread = (read, what) => { const t = problemsText(read, what); if (t) { banner.log(t, 'error'); nameNote = [t, nameNote].filter(Boolean).join(' '); } };
@@ -1440,7 +1519,7 @@ function applyUi(ui, pick = {}) {
  */
 async function restore(saved, source = 'This view (a link or a project file)') {
   const read = readableView(saved); saved = read.view || { ui: {} };
-  viewSource = source; nameNote = ''; editorOffers.clear(); applyUi(named(saved)); sayUnread(read, 'view'); viewSet = readViewSet(saved.ui && saved.ui.views); viewLooks = viewSet?.looks; if (saved.ui && saved.ui.image) return openSpec(saved.ui.image, saved.ng, 'project file', saved.ui.views, nameNote);
+  viewSource = source; nameNote = ''; editorOffers.clear(); applyUi(named(saved)); sayUnread(read, 'view'); viewSet = readViewSet(saved.ui && saved.ui.views); viewLooks = viewSet ? viewSet.looks : readLooks(saved.ui && saved.ui.looks); if (saved.ui && saved.ui.image) return openSpec(saved.ui.image, saved.ng, 'project file', saved.ui.views, nameNote);
   return open(saved.ng ? rebase(saved.ng) : null, [], [], 'project file');
 }
 /**
@@ -1457,7 +1536,7 @@ function named(saved) {
   if (off.length) { nameNote = `The link or file names ${cut(u.sub ?? at.sub)} ${cut(u.stain ?? at.stain)} sample ${cut(u.sample ?? at.sample)}${strip(named_)}${off.includes('session') ? ` (${cut(u.session)})` : ''}, but its image is ${nameOf(at)}${strip(a)} (${at.session}). The image is shown under its own name.`; banner.log(nameNote, 'error'); }
   return { ...u, ...at };
 }
-const ui = shared && shared.ui || {}; viewSet = readViewSet(ui.views) || (shared ? null : readViewSet({ set: q.get('views'), views: [{ show: ['stains'] }] })); viewLooks = viewSet?.looks;   // ?views=mri: a set by its name, as it is for this slab
+const ui = shared && shared.ui || {}; viewSet = readViewSet(ui.views) || (shared ? null : readViewSet({ set: q.get('views'), views: [{ show: ['stains'] }] })); viewLooks = viewSet ? viewSet.looks : readLooks(ui.looks);   // ?views=mri: a set by its name, as it is for this slab
 if (ui.image) imageEven();                                                        // a link to an image says so from the start: the top bar keeps its rows (#426)
 channels.restore(ui.ch, q.get('channels'));                                     // channel state of a link; ?channels=NN,LEC adds stains as channels
 // Even illumination is on, also for an address that names a sample, unless it says ?even=0 (#273, #306). A full link keeps what it says.
@@ -1498,7 +1577,7 @@ function openedSlab() {
 }
 window.__shell = { middle: slabMiddle, middleText: () => $('slabdepth').textContent, chooseLabel, dropPicked, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, showBeside, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, sharedView: (choice) => JSON.parse(shareView(choice).text), uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
-const project = installProject({ $, shapesDone, askName, askAway, sayNames, failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null, marking, tell: (t) => tell(t) });
+const project = installProject({ $, shapesDone, shapesHere, askName, askAway, sayNames, failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null, marking, tell: (t) => tell(t) });
 window.__shell.takeFile = (f) => project.takes(f);                             // a label or project file dropped in Review (#357)
 // a project file that comes while the page starts waits until the start's own view has begun (that view gives way to the file's),
 // or until the start is over: a review set and a list open images one after the other (#387)
@@ -1511,9 +1590,9 @@ try {                                                                           
 const startNote = nameNote;                                                       // for what opens no view of the link: clearView forgets it
 if (window.__modes && window.__modes.structures.pending && !shared) { const n = opens, set = window.__modes.structures; await set.start(); if (n === opens || set.open) sayOver(startNote); }   // a review set (#288): it opens its own images. Without a set, what the person opened meanwhile stays as it is
 else if (ui.image) { const shown = openSpec(ui.image, shared.ng, 'link', ui.views, nameNote); firstView = opens; started(); await shown; if (from.again && current && current.image && firstView === opens) { current.corrected = !!from.again.corrected; current.aligned = !!from.again.aligned; } } else if (q.get('data')) {
-  // ?data=<dandiset>[/<version>][/<path>], a link or an asset (docs/user/SHARING.md): a dandiset is listed, one image opens. A plus in a name is a plus. Nothing else is loaded for it, also when the person closes the dialog without an image
+  // ?data=<dandiset>[/<version>][/<path>], a link or an asset (docs/user/SHARING.md), or what the front page's field gives (front/index.ts): a dandiset is listed, one image opens. A plus in a name is a plus. Nothing else is loaded for it, also when the person closes the dialog without an image
   let text = q.get('data'); try { text = decodeURIComponent(/[?&]data=([^&]*)/.exec(from.search)[1]); } catch (e) { /* as the browser reads it */ }
-  const empty = clearView('', 'Open data'); unsaid = () => (empty === opens ? startNote : ''); const p = await dataPanel(); p.dialog.addEventListener('close', () => { const n = opens; setTimeout(() => { if (n === opens && !current && $('openwait').hidden) noImage((/(?:^|dandiset\/)(\d{6})(?!\d)/.exec(text) || [])[1] || null), sayOver(startNote); }, 1000); }, { once: true }); p.open(text.includes('#') ? text : text.slice(0, 1200));   // a link is read whole, or not at all
+  const empty = clearView('', 'Open data'); unsaid = () => (empty === opens ? startNote : ''); const p = await dataPanel(); p.dialog.addEventListener('close', () => { const n = opens; setTimeout(() => { if (n === opens && !current && $('openwait').hidden) noImage((/(?:^|dandiset\/)(\d{6})(?!\d)/.exec(text) || [])[1] || null), sayOver(startNote); }, 1000); }, { once: true }); p.open(text);
   sayOver(startNote);
 }
 else if (!namesView && window.__modes && window.__modes.listOf) await openList(window.__modes.listOf, startNote);

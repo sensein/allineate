@@ -47,16 +47,21 @@ function textOf(v) {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${textOf(v[k])}`).join()}}`;
 }
 var inTime = (a, b) => cmp(a.at, b.at) || cmp(a.id, b.id) || cmp(a.kind, b.kind);
-function sameRec(a, b) {
-  if (a.at !== b.at) return cmp(a.at, b.at) < 0 ? a : b;
+var NAMED = /* @__PURE__ */ new Set(["by", "author", "annotator"]);
+function joinFields(a, b) {
   const out = { ...a };
   for (const [k, y] of Object.entries(b)) {
     const x = Object.hasOwn(out, k) ? out[k] : void 0;
-    if (x === void 0 || k === "by" && x === NO_NAME) out[k] = y;
-    else if (!(k === "by" && y === NO_NAME) && (typeof x === "string" && typeof y === "string" ? cmp(y, x) : cmp(textOf(y), textOf(x))) > 0)
-      out[k] = y;
+    if (x === void 0) out[k] = y;
+    else if (k === "from" && isPlain(x) && isPlain(y)) out[k] = joinFields(x, y);
+    else if (NAMED.has(k) && x === NO_NAME !== (y === NO_NAME)) out[k] = x === NO_NAME ? y : x;
+    else if ((typeof x === "string" && typeof y === "string" ? cmp(y, x) : cmp(textOf(y), textOf(x))) > 0) out[k] = y;
   }
   return out;
+}
+function sameRec(a, b) {
+  if (a.at !== b.at) return cmp(a.at, b.at) < 0 ? a : b;
+  return joinFields(a, b);
 }
 function joinRecs(list, also = () => "") {
   const all = /* @__PURE__ */ new Map();
@@ -67,6 +72,18 @@ function joinRecs(list, also = () => "") {
   }
   return [...all.values()].sort(inTime);
 }
+
+// packages/annotate/src/history.ts
+var HISTORY_KINDS = [
+  "shape.outline",
+  "shape.class",
+  "shape.name",
+  "shape.color",
+  "shape.join",
+  "shape.split",
+  "shape.delete"
+];
+var HISTORY_SET = new Set(HISTORY_KINDS);
 
 // packages/annotate/src/comments.ts
 var COMMENT_LIMITS = {
@@ -149,6 +166,8 @@ function readRecords(v, lim = COMMENT_LIMITS) {
   const others = Math.max(0, fine.filter((r) => !KINDS.has(r.kind)).length - lim.others);
   return { records, leftOut: v.length - good.length + (list.length - fine.length) + over + others };
 }
+var NO_CUT = { text: Infinity, shape: Infinity, file: Infinity, others: Infinity };
+var UNCUT = { ...NO_CUT, text: COMMENT_LIMITS.text };
 function threadsOf(list) {
   const earlierTexts = /* @__PURE__ */ new Map();
   for (const r of list)
@@ -561,10 +580,17 @@ function namesInLabels(doc) {
     const p = a && typeof a === "object" ? a.properties : null;
     if (p && typeof p === "object") add(p.edited_by, "annotations[].properties.edited_by");
   }
-  for (const a of doc.annotations ?? []) {
-    const list = a?.properties?.records;
-    for (const r of Array.isArray(list) ? list : []) add(r?.by, "annotations[].properties.records[].by");
-  }
+  const inRecords = (list, f) => {
+    for (const r of Array.isArray(list) ? list : []) {
+      const x = r;
+      add(x?.by, `${f}.by`);
+      add(x?.author, `${f}.author`);
+      add(x?.from?.annotator, `${f}.from.annotator`);
+    }
+  };
+  for (const a of doc.annotations ?? [])
+    inRecords(a?.properties?.records, "annotations[].properties.records[]");
+  inRecords(doc.records, "records[]");
   for (const p of prov) add(p.notes, NOTES_FIELD);
   return [...out].map(([name, fields]) => ({ name, fields }));
 }
@@ -671,6 +697,7 @@ var away = (drafts, done, d) => {
   return drafts.delete(d.id);
 };
 var browserDrafts = {
+  open,
   all: () => run("readonly", (s) => s.getAll()),
   async done() {
     const all = await run("readonly", (_s, done) => done.getAll());
@@ -736,12 +763,15 @@ var Drafts = class {
     this.tab = d.tab === void 0 ? session() : d.tab;
     this.wait = d.wait ?? 400;
     this.before = readNote(this.tab);
-    this.alive.hold(() => ({ page: this.page, has: this.entry, wants: this.before?.id ?? null }));
+    void this.store.open?.().catch(() => {
+    });
+    this.alive.hold(() => ({ page: this.page, has: this.entry, wants: this.first ? null : this.before?.id ?? null }));
   }
   d;
   page = crypto.randomUUID();
   entry = crypto.randomUUID();
   before;
+  first = false;
   held = false;
   replaces = null;
   n = 0;
@@ -752,6 +782,10 @@ var Drafts = class {
   work = Promise.resolve();
   wait;
   told = false;
+  failed = false;
+  /** The page has gone (`pagehide`), and what the tab noted stays as it is. The browser now stops the shape that is being filled. A note without it
+   *  would say that nothing is missing */
+  gone = false;
   store;
   alive;
   tab;
@@ -763,13 +797,28 @@ var Drafts = class {
   get kept() {
     return this.has;
   }
+  /** the last write failed, as without room: the browser does not have what is unsaved here */
+  get failing() {
+    return this.failed;
+  }
   /** nothing of this tab waits to be brought back: this page may write */
   get settled() {
+    return (this.before === null || this.first) && !this.held;
+  }
+  /** the page has looked at what its tab had before a reload. Also when the person went first: the last change from before may be missing */
+  get looked() {
     return this.before === null && !this.held;
+  }
+  /** A person who changes something before the page has found the work from before the reload goes first: what they do is kept from now on, and the
+   *  older work stays in the browser and is asked about. Else the next reload brought back the older work, in place of what was saved since */
+  personFirst() {
+    if (this.gone) return false;
+    if (this.before && !this.held && this.d.touched?.()) this.first = true;
+    return this.settled;
   }
   /** something happened: it is written a little later, and once for many changes in a row */
   changed() {
-    if (!this.settled) return;
+    if (!this.personFirst()) return;
     this.note();
     if (this.seen === this.written) return;
     if (!this.d.now().unsaved) void this.flush();
@@ -779,13 +828,24 @@ var Drafts = class {
   flush() {
     clearTimeout(this.timer);
     this.timer = void 0;
-    if (!this.settled) return this.work;
+    if (!this.personFirst()) return this.work;
     this.note();
     return this.work = this.work.then(() => this.write());
+  }
+  /** The page may go now, and nothing runs after that: the write does not wait for an earlier one to answer. The store does them in this order */
+  leave() {
+    clearTimeout(this.timer);
+    this.timer = void 0;
+    if (!this.personFirst()) return this.work;
+    this.note();
+    const last = this.write();
+    return this.work = Promise.all([this.work, last]).then(() => {
+    });
   }
   noted = null;
   // null: what the tab has is not of this page
   note() {
+    if (this.gone) return;
     const mark = this.d.mark();
     if (mark !== this.seen) this.n++;
     this.seen = mark;
@@ -808,27 +868,29 @@ var Drafts = class {
   }
   async write() {
     const mark = this.d.mark();
-    if (mark === this.written) return;
+    if (mark === this.written && !this.failed) return;
     this.note();
     const now = this.d.take();
     const from = Date.now();
+    const had = this.has;
+    this.written = mark;
+    this.has = !!now;
     try {
       if (now) {
         const old = this.replaces;
         await this.store.put({ ...now, id: this.entry, v: DRAFT_FORM, at: from, n: this.n }, old ? this.done(old) : void 0);
-        this.has = true;
         if (this.replaces === old) this.replaces = null;
         this.d.kept?.();
       } else {
-        if (this.replaces) await this.store.remove(this.done(this.replaces));
-        if (this.has) await this.store.remove({ id: this.entry, n: this.n, at: from });
-        this.replaces = null;
-        this.has = false;
+        const old = this.replaces;
+        await Promise.all([old && this.store.remove(this.done(old)), had && this.store.remove({ id: this.entry, n: this.n, at: from })]);
+        if (this.replaces === old) this.replaces = null;
       }
-      this.written = mark;
+      this.failed = false;
       this.wait = Math.max(this.d.wait ?? 400, 5 * (Date.now() - from));
     } catch {
-      this.written = mark;
+      this.failed = !!now;
+      if (had) this.has = true;
       if (now && !this.told) {
         this.told = true;
         this.d.failed();
@@ -878,10 +940,39 @@ var Drafts = class {
   }
   /** nothing is brought back by itself: this page has an entry of its own. An older one stays, and is asked about */
   settle() {
-    if (this.settled) return;
+    if (this.looked) return;
     this.before = null;
     this.held = false;
     this.changed();
+  }
+  /** The viewer's page was loaded again, and shows the same work (#568). Its mark is another one, but nothing has changed: a page that starts
+   *  now must not miss a change that there never was */
+  same() {
+    const mark = this.d.mark();
+    if (this.seen === this.written) this.written = mark;
+    this.seen = mark;
+    this.changed();
+  }
+  /** Has the browser all that is not saved now? As the store says, not `has`: a write may have failed. No, when it does not answer in time */
+  async whole(limit = 5e3) {
+    const asks = this.flush().then(async () => {
+      const { entry, n } = this;
+      return (await this.store.all()).some((d) => d.id === entry && d.n === n);
+    });
+    let timer;
+    const late = new Promise((r) => timer = setTimeout(() => r(false), limit));
+    return Promise.race([asks.catch(() => false), late]).finally(() => clearTimeout(timer));
+  }
+  /** What this page has now could not be shown again (#568): it stays in its entry, as that of another tab, and is asked about. The page goes on
+   *  in a new one. False: the browser did not keep all of it (whole) */
+  async setAside(limit) {
+    const kept = await this.whole(limit);
+    this.entry = crypto.randomUUID();
+    this.has = false;
+    this.replaces = null;
+    this.n = 0;
+    this.seen = this.written = "";
+    return kept;
   }
   /** the entries for this image that no open page has, the latest first. None when the browser keeps nothing */
   async find(asset) {
@@ -950,7 +1041,7 @@ var SavedShapes = class {
     const k = h.trace.parked();
     if (!k) return;
     const project = this.project().shownIn(h);
-    const away2 = { ...k.away, sets: k.away.sets + (project ? project.docs.length - 1 : 0) };
+    const away2 = { ...k.away, sets: k.away.sets + (project?.sets ?? 0) };
     this.of.delete(k.asset);
     this.of.set(k.asset, { away: noneAway(away2) ? null : away2, state: k.state, project });
     const full = [...this.of.values()].filter((v) => v.state);
@@ -959,29 +1050,36 @@ var SavedShapes = class {
   }
   /** The image is open again. plain: no link, file or project brought its shapes, and no unsaved work; empty: it shows none. Then its saved shapes
    *  come back ('back'), or they are away ('missing'). `still`: the view is on screen yet; `kept`: keeps the view for a reload, before the copy
-   *  here goes. null: there was nothing, or the view went */
+   *  here goes. null: there was nothing, or the view went.
+   *  again: the browser loaded the viewer's page alone again (#568), and its view has the outlines of all shapes. They come back whole, with the
+   *  work that was not saved (now). empty: nothing was drawn there since. may: asked once the image has
+   *  answered, whether that is still so; else what the person did stays, and these count as away */
   async back(h, asset, {
     plain,
     empty,
+    again,
     still,
+    may,
     kept,
     failed
   }) {
-    const k = this.of.get(asset);
+    const k = this.of.get(asset) ?? (again?.now ? { away: null, state: null, project: null } : null);
     if (!k) return null;
     let how = null;
-    if (plain && empty && k.state) {
+    const state = again?.now ?? k.state;
+    const mine = again ? !!state : plain;
+    if (mine && empty && state) {
       try {
-        await h.trace.takeDraft(k.state, false);
+        const came = await h.trace.takeDraft(state, !!again, may);
         if (!still()) return null;
-        if (k.project) this.project().follow(h, k.project);
-        how = "back";
+        if (came && k.project) this.project().follow(h, k.project);
+        if (came) how = "back";
       } catch (e) {
         failed(e);
       }
     }
     if (!still()) return null;
-    if (plain && !how && k.away) {
+    if (mine && !how && k.away) {
       h.trace.miss(k.away);
       how = "missing";
     }
