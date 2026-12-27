@@ -503,17 +503,17 @@
   }
   function storageUnder(store, prefix) {
     const names = () => Object.keys(store).filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length));
-    const own = {
+    const own2 = {
       getItem: (k) => store.getItem(prefix + k),
       setItem: (k, v) => store.setItem(prefix + k, v),
       removeItem: (k) => store.removeItem(prefix + k),
       key: (i) => names()[i] ?? null,
       clear: () => names().forEach((k) => store.removeItem(prefix + k))
     };
-    const method = (k) => typeof k === "symbol" || Object.hasOwn(own, k);
+    const method = (k) => typeof k === "symbol" || Object.hasOwn(own2, k);
     const item = (k) => typeof k === "symbol" ? void 0 : store.getItem(prefix + k) ?? void 0;
     return new Proxy({}, {
-      get: (_, k) => k === "length" ? names().length : method(k) ? own[k] : item(k),
+      get: (_, k) => k === "length" ? names().length : method(k) ? own2[k] : item(k),
       set: (_, k, v) => !method(k) && (store.setItem(prefix + String(k), String(v)), true),
       has: (_, k) => k === "length" || method(k) || item(k) !== void 0,
       deleteProperty: (_, k) => (store.removeItem(prefix + String(k)), true),
@@ -585,9 +585,9 @@
         `Do you serve the page yourself? On the computer that serves it, ${localAddress(href)} works too.`
       ];
     else if (w.top !== w && !w.isSecureContext) {
-      const own = make("a", "Open allineate in its own tab");
-      Object.assign(own, { href, target: "_blank", rel: "noopener" });
-      text = [`The address of the page around this one must start with https, not with http. ${off}`, own];
+      const own2 = make("a", "Open allineate in its own tab");
+      Object.assign(own2, { href, target: "_blank", rel: "noopener" });
+      text = [`The address of the page around this one must start with https, not with http. ${off}`, own2];
     } else {
       title = "allineate needs a newer browser";
       text = ["This browser is too old for the page. Update it, or use another one."];
@@ -649,34 +649,40 @@
   // packages/app/src/drafts-pages.ts
   var TAB_KEY = "hw-draft";
   var DELETED_KEY = "hw-drafts-deleted";
-  var CHANNEL = "allineate-drafts";
-  var ASK = "who is open?";
-  var pageOf = (data) => {
-    const p = data;
-    return p && typeof p === "object" && typeof p.page === "string" && typeof p.has === "string" ? { page: p.page, has: p.has, wants: typeof p.wants === "string" ? p.wants : null } : null;
-  };
-  var openPages = {
-    hold(me, heard) {
-      const c = new BroadcastChannel(CHANNEL);
-      c.onmessage = (e) => {
-        if (e.data === ASK) return c.postMessage(me());
-        const p = pageOf(e.data);
-        if (p) heard?.(p);
+  var LOCK = "allineate-draft/";
+  var own = /* @__PURE__ */ new Set();
+  var webLocks = {
+    claim(id, now = false) {
+      const name = LOCK + id;
+      const stop = new AbortController();
+      let over = false;
+      let free = () => stop.abort();
+      const got = new Promise((res) => {
+        const held = (lock) => {
+          const mine = !!lock && !over;
+          if (mine) own.add(name);
+          res(mine);
+          return mine ? new Promise((r) => free = r) : void 0;
+        };
+        const ask = async () => navigator.locks.request(name, now ? { ifAvailable: true } : { signal: stop.signal }, held);
+        ask().catch(() => res(false));
+      });
+      const end = () => {
+        over = true;
+        own.delete(name);
+        free();
       };
-      c.postMessage(me());
-      return () => c.close();
+      return { got, at: Date.now(), end };
     },
-    async others(me) {
-      const c = new BroadcastChannel(CHANNEL);
-      const pages = [];
-      c.onmessage = (e) => {
-        const p = pageOf(e.data);
-        if (p && p.page !== me) pages.push(p);
-      };
-      c.postMessage(ASK);
-      await new Promise((r) => setTimeout(r, 600));
-      c.close();
-      return pages;
+    async others(has = false) {
+      try {
+        const { held = [], pending = [] } = await navigator.locks.query();
+        const me = held.find((l) => own.has(l.name ?? ""))?.clientId;
+        const names = [...held, ...has ? [] : pending].filter((l) => l.clientId !== me).map((l) => l.name ?? "");
+        return names.filter((n) => n.startsWith(LOCK)).map((n) => n.slice(LOCK.length));
+      } catch {
+        return null;
+      }
     }
   };
   var session2 = () => {
@@ -701,10 +707,9 @@
       return null;
     }
   }
-  function firstWord(w = window, tab = session2(), alive = openPages) {
+  function firstClaim(w = window, tab = session2(), locks = webLocks) {
     const k = readNote(tab);
-    const page = crypto.randomUUID();
-    if (k) w.__hwOpen = { page, end: alive.hold(() => ({ page, has: "", wants: k.id })) };
+    if (k) w.__hwClaim = { id: k.id, claim: locks.claim(k.id) };
   }
 
   // packages/app/src/front/start.ts
@@ -713,7 +718,7 @@
   if (site) document.addEventListener("DOMContentLoaded", () => showSiteLabel(site));
   var front = wantsFront(location);
   try {
-    if (!front) firstWord();
+    if (!front) firstClaim();
     else if (localStorage.getItem(DELETED_KEY)) void import("./share.js").then((m) => m.forgetDeleted());
   } catch {
   }

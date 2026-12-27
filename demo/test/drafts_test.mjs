@@ -20,8 +20,8 @@ const open = async (url = URL1) => { const p = await ctx.newPage(); p.on('dialog
 /** the shapes with their places, and the labels of the page in numbers */
 const state = (p) => p.evaluate(() => { const t = window.__shell.hook().trace; return { shapes: JSON.stringify(t.shapes().map((s) => [s.id, s.label.text, s.author, s.vertices])), counts: JSON.stringify(t.counts('regions')), n: t.info().edits, unsaved: window.__shell.unsavedCount, told: document.getElementById('told').textContent, ask: document.querySelector('#draft-dialog[open]')?.innerText ?? '' }; });
 const draw = (p, dx = 0, fill = false) => p.evaluate(async ([d, f]) => { const h = window.__shell.hook(), c = h.core.position(), n = h.core.dimensionNames(); await h.trace.trace([[-300, -300], [300, -300], [300, 300], [-300, 300]].map(([x, y]) => c.map((v, i) => v + (n[i] === 'x' ? x + d : n[i] === 'y' ? y : 0))), 'z', { mode: 'add' }, { kind: 'polygon', fill: f }); }, [dx, fill]);
-/** the unsaved work that this browser keeps, read as any page can */
-const kept = (p) => p.evaluate(() => new Promise((res) => { const r = indexedDB.open('allineate-drafts'); r.onsuccess = () => { const db = r.result; if (!db.objectStoreNames.contains('drafts')) { db.close(); res([]); return; } const g = db.transaction('drafts').objectStore('drafts').getAll(); g.onsuccess = () => { db.close(); res(g.result.map((d) => [d.name, d.count])); }; }; }));
+/** the unsaved work that this browser keeps, read as any page can. Without what was deleted and stays for its own tab for some minutes (#575) */
+const kept = (p) => p.evaluate(() => new Promise((res) => { const r = indexedDB.open('allineate-drafts'); r.onsuccess = () => { const db = r.result; if (!db.objectStoreNames.contains('drafts')) { db.close(); res([]); return; } const t = db.transaction(['drafts', 'done']), g = t.objectStore('drafts').getAll(), done = t.objectStore('done').getAll(); t.oncomplete = () => { db.close(); const del = new Set(done.result.filter((d) => d.deleted).map((d) => d.id)); res(g.result.filter((d) => !del.has(d.id)).map((d) => [d.name, d.count])); }; }; }));
 const keeps = async (p, n) => { for (let i = 0; i < 60; i++) { if ((await kept(p)).map((k) => k[1]).join() === String(n)) return true; await sleep(250); } return false; };
 const asks = (p) => until(p, () => !!document.querySelector('#draft-dialog[open]'), null, 30000);
 
@@ -59,7 +59,7 @@ await p.click('#draft-dialog-take'); await until(p, () => window.__shell.hook().
 check('after a yes the work is there in place of it, also on the image', now.shapes === was.shapes && lines === 2 && now.unsaved === 1, JSON.stringify([lines, was, now]));
 await p.reload(); await ready(p); await until(p, () => /is back/.test(document.getElementById('told').textContent)); await p.click('#told button:has-text("Discard")'); await until(p, () => window.__shell.hook().trace.info().edits === 3); now = await state(p);
 check('"Discard" gives the shapes as they were last saved, and the browser keeps nothing', now.n === 3 && now.unsaved === 0 && await keeps(p, ''), JSON.stringify([now, await kept(p)]));
-await draw(p, 1600); await keeps(p, 1); await p.close({ runBeforeUnload: false }); p = await open(); await asks(p); await p.click('#draft-dialog-delete'); check('"Delete it" takes it out of the browser', await keeps(p, ''), JSON.stringify(await kept(p)));
+await draw(p, 1600); await keeps(p, 1); await p.close({ runBeforeUnload: false }); p = await open(); await asks(p); await p.click('#draft-dialog-delete'); check('"Delete it": no tab has it any more', await keeps(p, ''), JSON.stringify(await kept(p)));
 
 // ---- no room
 await p.evaluate(() => { IDBObjectStore.prototype.put = () => { throw new DOMException('full', 'QuotaExceededError'); }; }); await draw(p); check('without room the page says so', await until(p, () => /no room to keep your unsaved work/.test(document.getElementById('told').textContent), null, 15000), (await state(p)).told);
