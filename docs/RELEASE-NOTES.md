@@ -5,6 +5,12 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### Even illumination no longer moves the strips (issue #374)
+
+**Even illumination** changes the brightness only. The strips of a slab stay where they fit together, so the regions and layers stay on when you
+switch it off. To check the original data, open **More** in the **Display** panel and check **Strips where the files put them**: even illumination and
+the regions are off meanwhile, and shapes stay where they were drawn. Older links open as they were made.
+
 ### Labels and brain regions over an image (issue #419)
 
 Images of DANDI 001762 (macaque sections) and the slabs of DANDI 000108 now have a layer **Regions** in the **Display** panel, off at first: outlines, the name

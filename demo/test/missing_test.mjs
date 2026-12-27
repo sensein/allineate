@@ -16,6 +16,8 @@ const NN = assets.filter((a) => a.sub === 'MITU01h3' && a.sample === '4' && a.st
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const csp = watchCsp(browser);
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
+/** the strips where they fit together, or where the files put them (as links of before without even illumination have them) */
+const strips = async (q) => { await D.open(q); if (!(await q.$eval('#ci-more', (e) => e.open))) await q.click('#ci-more > summary'); await q.click('#strips-files'); };
 const link = (ui) => `${BASE}index.html#s=` + encodeURIComponent(JSON.stringify({ v: 1, ui }));
 const SLAB = { sub: 'MITU01h3', stain: 'NN', sample: '4', session: NN[0].session, mode: 'slab' };
 /** a page where `answer(zarr id, path in it)` gives the status of a metadata file (undefined: as in the archive), and `listing(zarr id, how often it was asked for)` what a listing gets: 'break' (the connection), 'hang' (no answer), { status, body }, or { wait } (ms, then as in the record); `limits`: time limits of the page (Zarr) in place of its own */
@@ -130,10 +132,10 @@ const LONG = { sub: 'MITU01', stain: 'NN', sample: '10', session: '20211012h17m5
 p = await open(link({ ...LONG, mode: 'slab' }), () => undefined, (id) => { if (!turn.includes(id)) turn.push(id); return turn.indexOf(id) < 2 ? undefined : { wait: 12000 }; }); await record(p); await viewer(p); const t0 = Date.now();
 for (let i = 0; i < 600 && (p.asked.size < six.length || p.waits.size); i++) await p.waitForTimeout(100); const took = Math.round((Date.now() - t0) / 1000); await p.waitForTimeout(1500); t = await p.evaluate(() => window.__said.join(' '));
 check('whole strips that answer slowly: the page says nothing about them at any time', six.length === 6 && p.asked.size === 6 && !p.waits.size && took > 20 && t === '', `${p.asked.size} listings in ${took} s ${t}`); await p.context().close();
-// the strips are asked for anew when even illumination is switched: the time counts from there, and from each answer after it
+// the strips are asked for anew when the places of the strips are switched: the time counts from there, and from each answer after it
 p = await open(link(SLAB), () => undefined, (id, n) => (id === NN[0].zarr || id === NN[1].zarr ? undefined : n < 3 ? 'hang' : { wait: id === NN[2].zarr ? 4000 : 10000 }), SOON); await record(p); await viewer(p);
 const askedFor = async (n) => { for (let i = 0; i < 300 && !(p.asked.get(NN[2].zarr) >= n && p.asked.get(NN[3].zarr) >= n); i++) await p.waitForTimeout(100); return Date.now(); };
-const at = [await askedFor(1)]; for (const n of [2, 3]) { await p.waitForTimeout(4500); await D.open(p); await p.click('#even'); at.push(await askedFor(n)); }
+const at = [await askedFor(1)]; for (const n of [2, 3]) { await p.waitForTimeout(4500); await strips(p); at.push(await askedFor(n)); }
 for (let i = 0; i < 300 && p.waits.size; i++) await p.waitForTimeout(100); await p.waitForTimeout(1500); t = await p.evaluate(() => window.__said.join(' '));
 check('... nor when they are asked for anew', [2, 3].every((i) => p.asked.get(NN[i].zarr) === 3) && !p.waits.size && t === '', `${at.slice(1).map((v, i) => ((v - at[i]) / 1000).toFixed(1)).join(' and ')} s apart ${t}`); await p.context().close();
 // two strips hang, and the others get their turn when the time limit ends (here 9.5 s, not 60 s): the two stay named meanwhile
@@ -165,7 +167,7 @@ const bar = (q) => q.evaluate(async () => { const h = window.__shell.hook(), u =
 const right = (b) => b.nm.join() === '2563.3,3625,2563.3' && b.um.join() === '2.563,3.625,2.563' && b.high > 50;
 p = await open(link({ sub: 'MITU01', stain: 'LEC', sample: '110', mode: 'slab' }), () => undefined); await viewer(p); t = await missnote(p, 'voxel size'); const b1 = await bar(p);
 check('the page says that the size of strip 1 was replaced, and by what', /^The file of strip 1 of this slab \(LEC\) states a voxel size of 1 x 1 x 1 µm\. All other strips state 2\.563 x 3\.625 x 2\.563 µm, so the page uses that for it too\.$/.test(t.trim()), t);
-await p.waitForTimeout(6000); await p.screenshot({ path: path.join(SHOTS, 'strip1_size.png') }); await D.open(p); await p.click('#even'); await p.waitForTimeout(3000); const b2 = await bar(p);
+await p.waitForTimeout(6000); await p.screenshot({ path: path.join(SHOTS, 'strip1_size.png') }); await strips(p); await p.click('#even'); await p.waitForTimeout(3000); const b2 = await bar(p);
 check('the slab has that size, with even illumination on and off', right(b1) && right(b2) && b1.even !== b2.even, JSON.stringify([b1, b2])); await p.context().close();
 const S110 = assets.filter((q) => q.sub === 'MITU01' && q.sample === '110' && q.stain === 'LEC').sort((x, y) => x.chunk - y.chunk);
 p = await open(link({ sub: 'MITU01', stain: 'LEC', sample: '110', mode: 'strip', strip: S110[0].zarr }), () => undefined); await viewer(p); t = await missnote(p, 'voxel size'); check('that strip alone: the page says that its scale bar is wrong', /Sizes and the scale bar are wrong here/.test(t), t); await p.context().close();
