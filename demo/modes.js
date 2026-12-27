@@ -4650,8 +4650,20 @@ var wanted = (s2) => {
   if (s2.range) return `a ${s2.type === "integer" ? "whole " : ""}number from ${s2.range[0]} to ${s2.range[1]}`;
   return s2.choices ? `one of ${s2.choices.join(", ")}` : "on or off";
 };
-function runProblems(m, c) {
+var RUN_LIMITS = { inputs: 16, settings: 64, text: 1e3, dims: 16 };
+function isRunChoice(c) {
+  const text3 = (v) => typeof v === "string" && v.length <= RUN_LIMITS.text;
+  const input = (q) => isObject(q) && text3(q.name) && text3(q.layer) && text3(q.form) && (q.stain === void 0 || text3(q.stain)) && (q.planes === void 0 || typeof q.planes === "number") && (q.position === void 0 || Array.isArray(q.position) && q.position.length <= RUN_LIMITS.dims);
+  if (!isObject(c) || !Array.isArray(c.inputs) || c.inputs.length > RUN_LIMITS.inputs || !Array.from(c.inputs).every(input)) return false;
+  if (c.settings === void 0) return true;
+  if (!isObject(c.settings)) return false;
+  let n = 0;
+  for (const k in c.settings) if (++n > RUN_LIMITS.settings || k.length > RUN_LIMITS.text) return false;
+  return true;
+}
+function runProblems(m, c, scene) {
   if (!m.run) return ["This model does not say what it needs."];
+  if (!isRunChoice(c)) return ["What was chosen for this run cannot be read."];
   const { inputs, settings = [] } = m.run;
   const out = [];
   for (const i of inputs) {
@@ -4664,7 +4676,9 @@ function runProblems(m, c) {
       if (!i.forms.includes(q.form)) out.push(`${i.label}: this model takes ${i.forms.map((f) => FORM[f]).join(" or ")}.`);
       else if (q.form !== "shown" && i.planes && !(Number.isInteger(q.planes) && q.planes >= i.planes[0] && q.planes <= i.planes[1]))
         out.push(`${i.label}: choose ${between(i.planes)} planes.`);
-      if (q.position && !q.position.every(Number.isFinite)) out.push(`${i.label}: the position is not a list of numbers.`);
+      if (!scene.layers.includes(q.layer)) out.push(`${i.label}: this image is not in the view.`);
+      if (q.position && !Array.from(q.position).every(Number.isFinite)) out.push(`${i.label}: the position is not a list of numbers.`);
+      else if (q.position && q.position.length !== scene.dims) out.push(`${i.label}: the position does not fit the view.`);
       if (q.stain !== void 0 && !stains.includes(q.stain)) out.push(`${i.label}: this model reads ${stains.join(", ")}.`);
     }
   }
@@ -4952,7 +4966,7 @@ function runPanel(d) {
   const labelNow = () => labels[+labelSel.value];
   function why() {
     if (!images.length) return asking ? "Looking at the images …" : NONE;
-    const out = runProblems(model, choice());
+    const out = runProblems(model, choice(), { layers: images.map((i) => i.layer), dims: 0 });
     if (!(typed(leaveOut) >= 0)) out.push("Leave out: a number from 0 up.");
     return out.join(" ");
   }
@@ -5046,7 +5060,7 @@ function runPanel(d) {
     for (const b of formBox.children) b.setAttribute("aria-pressed", String(b.dataset.form === form));
     planesRow.hidden = form === "shown" || !input().planes;
     const at = d.plane();
-    planesText.textContent = at === null ? "" : `around plane ${at}`;
+    planesText.textContent = at === null ? "" : `in all, around plane ${at}`;
     for (const q of model.run.settings ?? []) {
       const e = settingsBox.querySelector(`#hw-run-set-${CSS.escape(q.name)}`);
       e?.setAttribute("aria-invalid", String(Object.hasOwn(values, q.name) && !settingFits(q, values[q.name])));
