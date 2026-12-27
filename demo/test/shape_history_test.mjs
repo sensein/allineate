@@ -176,8 +176,8 @@ if (fs.existsSync(fixed[1])) {
     && !edits(ra).length && edits(rb).length === 1, JSON.stringify([c, ra, rb]));
   const m2 = await edit(eve, A, { op: 'translate', d: [1, 1] });
   [ra, rb] = await said();
-  check('an edit of the other copy after the comment is recorded too, with what it replaced', m2 === 'ok' && edits(ra).length === 1 && edits(rb).length === 1
-    && edits(ra)[0].kind === 'shape.outline' && !!edits(ra)[0].from && edits(ra)[0].from.annotator === 'Ben', JSON.stringify([m2, ra, rb]));
+  check('an edit of the other copy after the comment is recorded too, in a record of its own, with what it replaced', m2 === 'ok' && edits(ra).length === 1
+    && edits(rb).length === 1 && edits(ra)[0].id !== edits(rb)[0].id && edits(ra)[0].kind === 'shape.outline' && !!edits(ra)[0].from && edits(ra)[0].from.annotator === 'Ben', JSON.stringify([m2, ra, rb]));
   const out = JSON.parse(await eve.evaluate(() => window.__shell.hook().trace.exportJson())), [oa, ob] = [A, B].map((id) => out.annotations.find((a) => a.id === id));
   check('saved, both copies have the same comments and the id they had, and each its own history and outline', !!oa && !!ob
     && talk(oa.properties.records) === talk(ob.properties.records) && oa.properties.shape === X.id && ob.properties.shape === X.id
