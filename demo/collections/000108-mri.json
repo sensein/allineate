@@ -5,7 +5,7 @@
  "entries": [
   {
    "id": "ead846ff-77d2-4984-be40-6259148527ed",
-   "name": "MITU01 · slabs on MRI",
+   "name": "000108: slabs on MRI",
    "path": "derivatives/EPIC/sub-MITU01/ses-MRI/anat/sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr",
    "props": {
     "subject": "MITU01",
@@ -15,7 +15,7 @@
     "contrast": "MRI"
    },
    "thumb": "000108-mri/stack.webp",
-   "note": "An overview at 0.12 mm. The slabs were placed on the MRI by software, bent within their plane, and no anatomist has checked them.",
+   "note": "An overview at 0.12 mm. The slabs were placed on the MRI by software, bent within their plane, and no anatomist has checked them. The MRI is from DANDI:000026.",
    "open": {
     "asCard": true,
     "assets": [

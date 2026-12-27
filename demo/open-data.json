@@ -17,6 +17,7 @@
  "spaces": [
   {
    "name": "MRI of this brain",
+   "title": "000108: slabs on MRI",
    "dandiset": "000108",
    "how": "SpatialReference in the side files of the stacked volumes names the MRI",
    "files": [

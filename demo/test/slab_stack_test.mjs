@@ -23,6 +23,7 @@ check('the card says what it is, and that the slabs were placed by software', /0
 await p.click(`#hw-start .f-card[data-dataset="${card.id}"] .f-button`); let up = await ready(true), s = await now();
 check('the card opens the MRI and the stack in each stain', up && JSON.stringify(s.files) === JSON.stringify(files), s.files.join(' ')); check('the MRI and one stain are on, the others are there', s.on.length === 2 && s.all === files.length, `${s.on.join()} of ${s.all}`);
 check('all lie in the space of the MRI', await p.waitForFunction(() => { const t = document.body.textContent; return /placed by the space/.test(t) && !/not aligned/.test(t); }, null, { timeout: 30000 }).then(() => true, () => false));
+check('the bar names what is open', await p.waitForFunction((t) => [...document.querySelectorAll('button')].some((b) => b.textContent === t), `${card.id.slice(0, 6)}: ${card.name[0].toLowerCase()}${card.name.slice(1)}`, { timeout: 10000 }).then(() => true, () => false));
 check('models and Python are off for them', await p.isDisabled('#run') || await p.evaluate(() => !document.querySelector('#model option:not([value=""])')));
 const cards = () => p.evaluate((id) => [...document.querySelectorAll(`#hw-ex-list .hw-ex-card[data-set="${id}"]`)].length, card.id);
 check('the list is that of the card, with one entry', await cards() === 1, `${await cards()}`); check('its title has the number of the dandiset', new RegExp(`DANDI ${card.id.slice(0, 6)}: ${card.name}$`).test(await p.evaluate(() => document.querySelector('#hw-explore h3, #hw-explore h2').textContent)));
