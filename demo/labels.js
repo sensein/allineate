@@ -28,6 +28,110 @@ function sanitizeLabel(lab, isClass = () => true) {
   if (out.source === "ontology" && !(out.term && out.iri && out.ontology)) return null;
   return out;
 }
+var shapeNumber = (n) => Number.isInteger(n) && n >= 1 && n <= 1e6 ? n : null;
+
+// packages/annotate/src/records.ts
+var ID = /^[A-Za-z0-9_-]{8,64}$/;
+var KIND = /^[a-z]{1,20}\.[a-z_]{1,30}$/;
+var FIELD = /^[a-z][a-z0-9_]{0,39}$/;
+var SIZE = 1e4;
+var FIELDS = 20;
+var DEEP = 4;
+var FIRST = Date.UTC(2e3, 0, 1);
+var LAST = Date.UTC(2100, 0, 1) - 1;
+var lengthOf = (s) => s.length - (s.match(/[\ud800-\udbff][\udc00-\udfff]/g)?.length ?? 0);
+var isText = (v, max) => typeof v === "string" && v !== "" && v.length <= 2 * max && lengthOf(v) <= max && !/\p{Cs}/u.test(v);
+var isId = (v) => typeof v === "string" && ID.test(v);
+var isTime = (v) => {
+  if (typeof v !== "string" || v.length !== 24) return false;
+  const t = Date.parse(v);
+  return t >= FIRST && t <= LAST && new Date(t).toISOString() === v;
+};
+var isPlain = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+function sizeOf(v, deep = 0) {
+  if (typeof v === "string") return /\p{Cs}/u.test(v) ? Infinity : lengthOf(v);
+  if (v === null || typeof v === "boolean" || Number.isSafeInteger(v)) return 1;
+  if (typeof v !== "object" || deep >= DEEP) return Infinity;
+  let n = 0;
+  for (const [k, x] of Object.entries(v)) n += (Array.isArray(v) ? 1 : sizeOf(k)) + sizeOf(x, deep + 1);
+  return n;
+}
+function isRec(v) {
+  if (!isPlain(v) || !isId(v.id) || !isText(v.shape, 300) || !isText(v.by, 200) || !isTime(v.at)) return false;
+  const keys = Object.keys(v);
+  return typeof v.kind === "string" && KIND.test(v.kind) && keys.length <= FIELDS && keys.every((k) => FIELD.test(k)) && sizeOf(v) <= SIZE;
+}
+
+// packages/annotate/src/numbers.ts
+function inOrder(shapes) {
+  return shapes.map((s) => ({ s, t: Date.parse(s.created ?? "") || 0 })).sort((a, b) => a.t - b.t || (a.s.id < b.s.id ? -1 : a.s.id > b.s.id ? 1 : 0)).map((x) => x.s);
+}
+var MOST = 2e3;
+var CODE = /^[0-9a-f]{8}$/;
+function labelCode(label) {
+  let h = 2166136261;
+  for (const b of new TextEncoder().encode(labelKey(label))) h = Math.imul(h ^ b, 16777619) >>> 0;
+  return h.toString(16).padStart(8, "0");
+}
+var ShapeNumbers = class {
+  used = /* @__PURE__ */ new Map();
+  /** a number was given since the last clear(): a file that is written now has to say so */
+  given = false;
+  clear() {
+    this.used.clear();
+    this.given = false;
+  }
+  /** what a file or a view kept (untrusted: only codes and numbers are read) */
+  take(kept) {
+    if (!kept || typeof kept !== "object") return;
+    for (const [k, v] of Object.entries(kept).slice(0, MOST)) if (CODE.test(k)) raise(this.used, k, v);
+  }
+  /** to keep with the shapes: the highest number of each label. `over`: only where the shapes that are there do not show it */
+  most(shapes, over = false) {
+    const there = /* @__PURE__ */ new Map();
+    for (const s of shapes) keep(there, s.label, s.number);
+    const all = new Map(this.used);
+    if (!over) for (const [k, n] of there) raise(all, k, n);
+    const out = [...all].filter(([k, n]) => !over || n > (there.get(k) ?? 0));
+    return Object.fromEntries(out.sort(([a], [b]) => a < b ? -1 : 1).slice(0, MOST));
+  }
+  /** a shape goes, or gets another label: its number is not given again */
+  gone(label, number) {
+    keep(this.used, label, number);
+  }
+  /** what the records of a file say about shapes that went, or had another label */
+  read(records) {
+    for (const r of Array.isArray(records) ? records : []) {
+      if (!isRec(r)) continue;
+      const label = r.kind === "shape.delete" || r.kind === "shape.class" ? sanitizeLabel(r.label) : null;
+      if (label) this.gone(label, r.number);
+    }
+  }
+  /** the number of the next shape with this label. It counts as given from now on, also when the drawing is undone */
+  next(label, shapes) {
+    const k = labelKey(label);
+    let n = this.used.get(labelCode(label)) ?? 0;
+    for (const s of shapes) if ((s.number ?? 0) > n && labelKey(s.label) === k) n = s.number;
+    keep(this.used, label, n + 1);
+    this.given = true;
+    return n + 1;
+  }
+  /** numbers for the shapes that have none (older files and links), in the order of drawing, after those in use. Changes them in place */
+  fill(shapes, others = []) {
+    const none = inOrder(shapes.filter((s) => !shapeNumber(s.number)));
+    if (!none.length) return;
+    const most = new Map(this.used);
+    for (const s of [...shapes, ...others]) keep(most, s.label, s.number);
+    for (const s of none) keep(most, s.label, s.number = (most.get(labelCode(s.label)) ?? 0) + 1);
+  }
+};
+function keep(most, label, number) {
+  raise(most, labelCode(label), number);
+}
+function raise(most, k, number) {
+  const n = shapeNumber(number);
+  if (n && n > (most.get(k) ?? 0)) most.set(k, n);
+}
 
 // packages/annotate/src/labels.ts
 var ONTOLOGIES = {
@@ -145,8 +249,11 @@ function sourceBadge(l) {
 export {
   OLS_BASE,
   ONTOLOGIES,
+  ShapeNumbers,
   cleanLabels,
+  inOrder,
   itemLabel,
+  labelCode,
   labelKey,
   matchScore,
   olsOntologyUrl,
