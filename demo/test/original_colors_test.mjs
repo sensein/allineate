@@ -71,6 +71,24 @@ const CASES = {
     const back = async (name, how) => { await how(); await choose(p, 'original'); const d = await differ(start, await picture(p, `removed_${name.replace(/\W+/g, '_')}`), 48); check(`${name}: the stain that is left is gray again`, d <= 0.02 && await marked(p) === 'Original', `${d} % of the pixels, ${await layers(p)}, marked ${await marked(p)}`); };
     await back('Fire, add, remove', async () => { await choose(p, 'fire'); await yo(2); await yo(1); }); await back('add, Fire, remove', async () => { await yo(2); await choose(p, 'fire'); await D.show(p, 'YO').click(); await sleep(500); await yo(1); }); await back('add, remove, Fire', async () => { await yo(2); await yo(1); await choose(p, 'fire'); }); await end(p);
   },
+  async orders() {   // stains shown and hidden in any order (a sample whose other stains are there but hidden): the stain it opened with is gray again, with nothing left to take back
+    const p = await open(SLAB.replace('=98', '=90')); await shown(p); await p.evaluate(() => window.__shell.openSample({ sub: 'MITU01', sample: '99', stain: 'NN', channels: ['YO', 'LEC'] })); await sleep(3000); await shown(p); await D.show(p, 'LEC').waitFor();
+    const first = await picture(p, 'orders_start'), opened = await layers(p), on = new Set(['NN']); let seed = 11; const random = (n) => (seed = seed * 16807 % 2147483647) % n;
+    const toggle = async (s) => { await D.show(p, s).click(); on.has(s) ? on.delete(s) : on.add(s); await p.waitForFunction((n) => window.__shell.hook().core.layers().filter((l) => l.type === 'image' && l.visible !== false).length === n, on.size, { timeout: 60000 }); await sleep(300); };
+    const back = async (name, steps) => {
+      for (const s of steps) await toggle(s); for (const s of ['YO', 'LEC']) if (on.has(s)) await toggle(s);
+      const now = await layers(p), m = await marked(p); if (on.has('NN')) check(`${name}: as it opened, before Original`, now === opened && m === 'Original', `${now}, marked ${m}`);
+      await choose(p, 'original'); on.add('NN'); const d = await differ(first, await picture(p, `orders_${name.replace(/\W+/g, '_')}`)); check(`${name}: Original gives the opening picture`, d <= 0.02 && await marked(p) === 'Original', `${d} % of the pixels, ${await layers(p)}`);
+    };
+    await back('YO, LEC, YO, LEC', ['YO', 'LEC', 'YO', 'LEC']); await back('YO, LEC, LEC, YO', ['YO', 'LEC', 'LEC', 'YO']);
+    for (let k = 0; k < 4; k++) { const steps = Array.from({ length: 7 }, () => ['NN', 'YO', 'LEC'][random(3)]); await back(`random ${k + 1} (${steps.join(' ')})`, steps); }
+    await end(p);
+  },
+  async twice() {   // a stain added, taken away and added again, with the first one switched off: no stain is white over another
+    const p = await open(SLAB); await shown(p); const first = await picture(p, 'twice_start'), count = (n) => p.waitForFunction((k) => window.__shell.hook().core.layers().filter((l) => l.type === 'image').length === k, n, { timeout: 120000 }), tick = async (s, n) => { await D.show(p, s).click(); await count(n); await sleep(1500); };
+    await tick('YO', 2); await tick('YO', 1); await tick('NN', 1); await tick('YO', 2); await choose(p, 'original'); check('added twice: Original gives both a color', /^NN #00ff00,YO #ff00ff$/.test(await layers(p)), await layers(p));
+    await tick('YO', 1); const d = await differ(first, await picture(p, 'twice_end'), 48); check('added twice and taken away: gray again', d <= 0.02 && await marked(p) === 'Original', `${d} % of the pixels, ${await layers(p)}`); await end(p);
+  },
   async views() { const p = await open(SLAB); await shown(p); await p.click('#set-stains'); await p.waitForFunction(() => { const h = window.__shell.hook(); return h.sets.on && !h.sets.info().loading; }, null, { timeout: 120000 }); await sleep(15000); await there(p, 'views', { least: 2 }); await end(p); },   // side by side, and over each other; the page measures their ranges first
   async beside() { const p = await open(SLAB.replace('=98', '=99') + '&views=mri'); await shown(p); await p.waitForFunction(() => { const h = window.__shell.hook(); return h.sets.on && !h.sets.info().loading && h.sets.info().seen.length === 3; }, null, { timeout: 120000 }); await sleep(20000); await there(p, 'beside', { least: 2 }); await end(p); },   // the MRI, the photo and the stains over each other
 };
