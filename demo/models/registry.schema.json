@@ -86,9 +86,46 @@
           "type": "object", "required": ["note"], "additionalProperties": false,
           "properties": { "note": { "type": "string" }, "ref": { "type": "boolean" }, "diam": { "type": "boolean" }, "hook_label": { "type": "string" } }
         },
+        "run": { "$ref": "#/$defs/run" },
         "gate_report": { "type": "string" },
         "card": { "type": "string" },
         "onnx": { "$ref": "#/$defs/onnx" }
+      }
+    },
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "count": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2 },
+    "run": {
+      "type": "object",
+      "description": "What a person chooses for a run, and what comes out (issue #450). The Run panel is drawn from this.",
+      "required": ["inputs", "result"], "additionalProperties": false,
+      "properties": {
+        "inputs": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "required": ["name", "label", "forms"], "additionalProperties": false,
+            "properties": {
+              "name": { "$ref": "#/$defs/name" }, "label": { "type": "string", "minLength": 1 },
+              "views": { "$ref": "#/$defs/count", "description": "how many views it takes, least and most (default: one)" },
+              "forms": { "type": "array", "items": { "type": "string", "enum": ["shown", "mip", "planes"] }, "minItems": 1, "description": "shown: the picture as on the screen; mip: the brightest value through the planes; planes: the planes. The first one is the default" },
+              "planes": { "$ref": "#/$defs/count", "description": "planes read around the one on the screen, itself included, least and most" },
+              "stains": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "default: those of `input`" }
+            }
+          }
+        },
+        "settings": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["name", "label", "type", "default"], "additionalProperties": false,
+            "properties": {
+              "name": { "$ref": "#/$defs/name" }, "label": { "type": "string", "minLength": 1 },
+              "type": { "type": "string", "enum": ["number", "integer", "boolean", "choice"] },
+              "default": {}, "range": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+              "choices": { "type": "array", "items": { "type": "string" }, "minItems": 1 }, "unit": { "type": "string" }
+            }
+          }
+        },
+        "result": { "type": "object", "required": ["kind"], "additionalProperties": false,
+          "properties": { "kind": { "type": "string", "description": "a form that Neuroglancer reads: an annotation layer, an OME-Zarr label image (segmentation) or image, the transform of a layer source", "enum": ["annotation", "segmentation", "image", "transform"] } } }
       }
     },
     "onnx": {
