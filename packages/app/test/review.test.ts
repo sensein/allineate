@@ -333,10 +333,10 @@ describe('scopeOf / scopeCovers / describeScope', () => {
     expect(scopeCovers(s, { ...s, zl: 26 })).toBe(false); // numbers from the link that the code reads
     expect(scopeCovers(s, { ...s, umPerPx: 5 })).toBe(false);
   });
-  it('says which data, in words, with ends included, planes from 1 as on screen, and the size', () => {
+  it('says which data, in words, with ends included and the size', () => {
     expect(describeScope(scopeOf({ view }))).toBe(
-      'Reads the volume 1764d98c-6cdf-43f1-b2bc-382354e32f0b, level 2: planes 22–30, y 94–417, x 5799–6610 (9 × 324 × 812 voxels), ' +
-        'seen at plane 26, 4 µm per screen pixel',
+      'Reads the volume 1764d98c-6cdf-43f1-b2bc-382354e32f0b, level 2: planes 21–29, y 94–417, x 5799–6610 (9 × 324 × 812 voxels), ' +
+        'seen at plane 25, 4 µm per screen pixel',
     );
     expect(describeScope(null)).toMatch(/covers this layer only/);
   });

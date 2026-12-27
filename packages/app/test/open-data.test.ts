@@ -302,8 +302,8 @@ describe('an image in a link or a project', () => {
   it('is described with what the person said, and each plane has a line', () => {
     const d = describeImage(info, { voxel: [100, 2, 2] });
     expect(d.voxel).toEqual([100, 2, 2]);
-    expect(planeText(d, 0)).toBe('Plane 1 of 2: section s1, Nissl, 0 mm');
-    expect(planeText(info, 1)).toBe('Plane 2 of 2: section s2, 0.09 mm');
+    expect(planeText(d, 0)).toBe('Plane 0 (0–1): section s1, Nissl, 0 mm');
+    expect(planeText(info, 1)).toBe('Plane 1 (0–1): section s2, 0.09 mm');
     expect(describeImage({ ...info, planes: undefined }, { planes: [{ contrast: 'BF', section: 'q' }] }).planes).toEqual([
       { contrast: 'BF', section: 'q' },
       { contrast: 'BF', section: 'q' },
@@ -487,8 +487,8 @@ it('parts and runs of one section in one stain are told apart in the line about 
   const planes = names.map((name, i) => ({ name, section: i < 2 ? '1' : '2', contrast: 'N' }));
   const v = { size: [3, 9, 9] as [number, number, number], planes, voxel: [null, 1, 1] as [null, number, number], files: [], options: {} };
   expect([0, 1, 2].map((z) => planeText(v, z))).toEqual([
-    'Plane 1 of 3: section 1, N, chunk-01',
-    'Plane 2 of 3: section 1, N, chunk-02',
-    'Plane 3 of 3: section 2, N',
+    'Plane 0 (0–2): section 1, N, chunk-01',
+    'Plane 1 (0–2): section 1, N, chunk-02',
+    'Plane 2 (0–2): section 2, N',
   ]);
 });
