@@ -1100,7 +1100,7 @@
   ],
   "contributors_source": "Authors of commits on main (git log), people only; automated dependency updates are not listed.",
   "contributors_url": "https://github.com/sensein/allineate/graphs/contributors",
-  "agents": "Most commits were made with AI coding agents (Claude Code agents, Anthropic); that work is acknowledged as agent-assisted (see How AI was used).",
+  "agents": "Most commits were made with AI coding agents (Claude Code agents, Anthropic); that work is acknowledged as agent-assisted (see AI use).",
   "dataset_contributors": "The contributors of DANDI:000108 are listed under Data.",
   "funding": [
    {

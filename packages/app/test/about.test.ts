@@ -35,6 +35,34 @@ function entries(cats: Category[]): { cat: string; e: Entry }[] {
 const lists = (v: unknown): unknown[][] =>
   Array.isArray(v) ? [v] : v && typeof v === 'object' ? Object.values(v).filter((x): x is unknown[] => Array.isArray(x)) : [];
 
+/**
+ * The texts of credits.json `c` that About does not show, in an entry or as the address of a link. Ids, and the ids by which an entry
+ * names others (its papers, the software of a model), are not texts; a commit shows its first 12 characters
+ */
+function unshown(c: Credits): string[] {
+  const texts: string[] = [];
+  const hrefs = new Set<string>();
+  const walk = (e: Entry): void => {
+    texts.push(entryText(e));
+    for (const l of [e.parts, ...e.lines]) for (const p of l) if (typeof p === 'object' && 'href' in p) hrefs.add(p.href);
+    for (const s of e.sub ?? []) walk(s);
+  };
+  for (const k of grouped(c, { commit: 'a'.repeat(40) })) for (const s of k.sections) s.entries.forEach(walk);
+  const shown = texts.join('\n');
+  const missing: string[] = [];
+  const leaf = (v: unknown, at: string, key: string): void => {
+    if (v === null || key === 'id' || /\.(cites|software)\[\d+\]$/.test(at)) return;
+    if (Array.isArray(v)) v.forEach((x, i) => leaf(x, `${at}[${i}]`, key));
+    else if (typeof v === 'object') for (const [k, x] of Object.entries(v as object)) leaf(x, `${at}.${k}`, k);
+    else {
+      const s = key === 'commit' ? String(v).slice(0, 12) : String(v);
+      if (!shown.includes(s) && !hrefs.has(s)) missing.push(`${at}: ${s.slice(0, 60)}`);
+    }
+  };
+  for (const [part, v] of Object.entries(c)) if (part !== 'about') leaf(v, part, part);
+  return missing;
+}
+
 describe('the categories of About', () => {
   it('are the five of the sketch, in its order', () => {
     expect(CATEGORIES.map((k) => k.name)).toEqual(['About', 'Data', 'Models and papers', 'Software', 'AI use']);
@@ -60,6 +88,13 @@ describe('the categories of About', () => {
         }
       }
     expect(n).toBeGreaterThan(120);
+  });
+
+  it('every text of credits.json is shown: in an entry, or as the address of a link', () => {
+    expect(unshown(credits)).toEqual([]);
+    const c = read(); // one that is not shown is found
+    (c.software_build[0] as Record<string, unknown>).hidden_note = 'nobody reads this';
+    expect(unshown(c)).toEqual(['software_build[0].hidden_note: nobody reads this']);
   });
 
   it('a new entry shows up in the category of its part, by its name, purpose and license', () => {
@@ -91,7 +126,7 @@ describe('the categories of About', () => {
     const texts: string[] = [];
     for (const k of grouped(credits)) {
       texts.push(k.name);
-      for (const s of k.sections) texts.push(s.title ?? '', s.intro ?? '', s.note ?? '', ...s.entries.map(entryText));
+      for (const s of k.sections) texts.push(s.title ?? '', s.intro ?? '', ...s.entries.map(entryText));
     }
     const british = texts.filter((t) => /licence|labelling/i.test(t));
     expect(british).toEqual([]);
@@ -115,6 +150,13 @@ describe('the search', () => {
     const one = counts(cats, words('onnx'));
     for (const k of CATEGORIES) expect(both[k.key]!).toBeLessThanOrEqual(one[k.key]!);
     expect(Object.values(counts(cats, words('nothing-has-this')))).toEqual([0, 0, 0, 0, 0]);
+  });
+
+  it('finds the notes of credits.json too: the one on ontologies, the summary and the last line of AI use', () => {
+    expect(counts(cats, words('Cell Ontology')).data).toBe(1);
+    const ai = credits.ai as { summary: string; record: string };
+    expect(counts(cats, words(ai.summary.slice(0, 40))).ai).toBe(1);
+    expect(counts(cats, words(ai.record.slice(0, 40))).ai).toBe(1);
   });
 
   it('looks into the part of an entry that is closed', () => {

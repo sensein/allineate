@@ -1,9 +1,10 @@
 // About (issues #161, #444): five categories in a row at the top, rendered from credits.json. The row (names, order, every entry of
 // credits.json in its category, long entries closed until clicked, the row in sight while the text scrolls), the search (the
 // count of each category, marks, a match in the closed part opens its entry, where else it was found), the address (?about=,
-// a change of category, back and forward, a reload, the front page), the keyboard (arrows, Home and End, Tab, Esc), an iPad
-// and a phone (one row that does not wrap, nothing cut), the list that cannot be loaded ("Try again"), the license files it
-// links, Workbench, and the page's Content Security Policy. Quick: no model is run. Env: SITE=<assembled tree>, PORT, SHOT_DIR
+// a change of category, back and forward, a reload, the front page), the keyboard (arrows, Home and End, Tab, Esc; not with Alt,
+// Ctrl or Cmd), an iPad and a phone (one row that does not wrap, nothing cut, also during a search), the list that cannot be
+// loaded or does not come ("Try again"), a list with markup and bad links in every text, the license files it links, Workbench,
+// and the page's Content Security Policy. Quick: no model is run. Env: SITE=<assembled tree>, PORT, SHOT_DIR
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
@@ -23,10 +24,10 @@ const KEYS = CATEGORIES.map((k) => k.key);
 /** the sections of each category, and how many entries of credits.json each one shows */
 const SECTIONS = {
   about: { project: 3, people: credits.people.maintainers.length + 4 },
-  data: { data: credits.data.length, ontologies: credits.ontologies.length },
+  data: { data: credits.data.length, ontologies: credits.ontologies.length + 1 },                 // and its note
   models: { models: credits.models.length, publications: credits.publications.length },
   software: { 'software-page': credits.software_page.length, 'software-build': credits.software_build.length, design: credits.design_references.length, licences: credits.licences.length },
-  ai: { ai: credits.ai.used_for.length + 1 + credits.ai.not_used_for.length, checking: credits.ai.checking.length },
+  ai: { ai: 1 + credits.ai.used_for.length + 1 + credits.ai.not_used_for.length, checking: credits.ai.checking.length + 1 },   // the summary, the models, the record
 };
 const shot = (p, name) => (SHOTS ? p.screenshot({ path: path.join(SHOTS, name) }) : null);
 
@@ -50,6 +51,7 @@ const seen = (p) => p.evaluate(() => {
     text: document.getElementById('about-body').innerText,
   };
 });
+const said = (p) => p.evaluate(() => document.getElementById('about-said').textContent);
 const pick = async (p, key) => { await p.click(`#about-tab-${key}`); await p.waitForFunction((k) => document.getElementById('about-tab-' + k).getAttribute('aria-selected') === 'true', key); };
 
 // ---- 1. the row, every entry in its category, long entries, the row in sight (a desktop, in the app)
@@ -112,14 +114,24 @@ const pick = async (p, key) => { await p.click(`#about-tab-${key}`); await p.wai
     && s.tabs.every((t) => t.none === !want[t.key]) && want.models >= 3 && want.software >= 4 && !want.about && !want.data, JSON.stringify([s.tabs, want]));
   check('a category shows only its entries that match, each with the word marked', Object.values(s.secs).reduce((a, b) => a + b, 0) === want.models && marks.entries.every((n) => n > 0)
     && marks.marked.every((m) => m === q), JSON.stringify([s.secs, marks]));
+  const all = Object.values(want).reduce((a, b) => a + b, 0);
+  check('a screen reader hears how many match (role="status")', await said(p) === `${want.models} entries in Models and papers match, ${all} in all categories.`
+    && await p.getAttribute('#about-said', 'role') === 'status', await said(p));
   await p.emulateMedia({ colorScheme: 'dark' }); await shot(p, 'about-desktop-dark.png'); await p.emulateMedia({ colorScheme: 'light' });
   await pick(p, 'about');
   const none = await p.evaluate(() => ({ text: document.querySelector('#about-body .about-elsewhere')?.innerText || '', buttons: [...document.querySelectorAll('#about-body .about-elsewhere button')].map((b) => b.textContent) }));
   const there = CATEGORIES.filter((k) => want[k.key]).map((k) => `${k.name} (${want[k.key]})`);
-  check('where it has nothing, it says where the search found something', none.text.startsWith(`Nothing in About matches “${q}”. Found in:`) && JSON.stringify(none.buttons) === JSON.stringify(there), JSON.stringify(none));
+  check('where it has nothing, it says where the search found something', none.text.startsWith(`No entry in About matches “${q}”. Found in:`) && JSON.stringify(none.buttons) === JSON.stringify(there)
+    && await said(p) === `No entry in About matches “${q}”. Found in: ${there.join(', ')}.`, JSON.stringify([none, await said(p)]));
   await p.click('#about-body .about-elsewhere button:has-text("Software")');
   s = await seen(p);
   check('a click there goes to that category', s.cur === 'software' && s.search.endsWith('about=software') && s.focus === 'about-tab-software', JSON.stringify([s.cur, s.search, s.focus]));
+  await p.fill('#about-find', 'Cell Ontology'); await pick(p, 'data');
+  const note = await p.evaluate(() => [...document.querySelectorAll('#about-body li.about-aside')].map((li) => li.querySelectorAll('mark').length));
+  check('notes of credits.json are found too (the one on ontologies)', note.length === 1 && note[0] >= 2 && (await seen(p)).tabs.find((t) => t.key === 'data').n === 1, JSON.stringify(note));
+  await p.fill('#about-find', 'Crossref'); await pick(p, 'models');
+  check('words of a heading or an intro are not entries: "No entry in … matches"', (await seen(p)).text.includes('No entry in Models and papers matches “Crossref”.'), (await seen(p)).text.slice(0, 200));
+  await pick(p, 'software');
   const commit = credits.software_page[0].commit.slice(0, 12);
   await p.fill('#about-find', commit);
   const deep = await p.evaluate(() => [...document.querySelectorAll('#about-body details')].map((d) => ({ open: d.open, name: d.querySelector('.about-name').textContent })));
@@ -132,6 +144,12 @@ const pick = async (p, key) => { await p.click(`#about-tab-${key}`); await p.wai
   const keys = [];
   for (const k of ['ArrowRight', 'ArrowRight', 'ArrowLeft', 'Home', 'ArrowLeft', 'End']) { await p.keyboard.press(k); const x = await seen(p); keys.push(`${x.cur}/${x.focus}`); }
   check('arrows go through the categories (and round), Home and End to the first and last; the focus goes with them', keys.join(' ') === 'ai/about-tab-ai about/about-tab-about ai/about-tab-ai about/about-tab-about ai/about-tab-ai ai/about-tab-ai', keys.join(' '));
+  await pick(p, 'data'); await p.focus('#about-tab-data');
+  const alt = await p.evaluate(() => { const e = new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true }); document.activeElement.dispatchEvent(e); return e.defaultPrevented; });
+  for (const k of ['Control+ArrowRight', 'Meta+ArrowRight', 'Alt+ArrowRight']) await p.keyboard.press(k);
+  s = await seen(p);
+  check('with Alt, Ctrl or Cmd the arrows are left to the browser (Alt and the left arrow is Back)', !alt && s.cur === 'data' && s.focus === 'about-tab-data' && s.search.endsWith('about=data'), JSON.stringify([alt, s.cur, s.focus]));
+  await pick(p, 'ai'); await p.focus('#about-tab-ai');
   await p.keyboard.press('Tab'); const f1 = (await seen(p)).focus; await p.keyboard.press('Tab'); const f2 = (await seen(p)).focus;
   await p.keyboard.press('Tab'); const f3 = await p.evaluate(() => !!document.activeElement.closest('#about-body') && document.activeElement.tagName);
   check('Tab goes on to the search, then into the text and its links', f1 === 'about-find' && f2 === 'about-body' && f3 === 'A', JSON.stringify([f1, f2, f3]));
@@ -155,6 +173,10 @@ const pick = async (p, key) => { await p.click(`#about-tab-${key}`); await p.wai
   await p.click('#about-close'); await p.waitForFunction(() => !location.search.includes('about='), null, { timeout: 5000 }).catch(() => {});
   s = await seen(p);
   check('Close takes it out of the address too', !s.open && s.search === '?app=explore', s.search);
+  await p.goForward(); await p.waitForFunction(() => document.getElementById('about').open, null, { timeout: 5000 }).catch(() => {});
+  s = await seen(p);
+  check('Close took its step out of the history: "forward" brings it back', s.open && s.cur === 'data' && s.length === len, JSON.stringify([s.open, s.cur, s.length, len]));
+  await p.click('#about-close'); await p.waitForFunction(() => !location.search.includes('about='), null, { timeout: 5000 }).catch(() => {});
   await p.goto(BASE + 'index.html?app=explore&about=models'); await p.waitForFunction(() => !!window.__about, null, { timeout: 60000 }); await ready(p);
   s = await seen(p);
   check('an address with ?about= opens About in that category (a link, or a reload)', s.open && s.cur === 'models' && s.focus === 'about-tab-models', JSON.stringify([s.cur, s.focus]));
@@ -185,6 +207,10 @@ for (const [what, viewport, file] of [['an iPad', { width: 820, height: 1180 }, 
   if (L.coarse) check(`${what}: tabs, the search and Close are at least 44 px high`, L.tabs.every((t) => t.h >= 44) && L.find.h >= 44 && L.close.h >= 44, JSON.stringify(L.tabs.map((t) => t.h)));
   if (file === 'ipad') {
     check('an iPad: all five fit beside the search, none cut or faded', L.scroll[0] <= L.scroll[1] && !L.more && L.tabs.every((t) => inside(t, L.row)) && L.find.l >= L.row.r - 0.5, JSON.stringify(L));
+    await p.fill('#about-find', 'a'); L = await layout(p);                     // a count in every tab, of two digits in most
+    check('an iPad: also during a search, with the counts, none cut or faded', (await seen(p)).tabs.every((t) => t.n > 0) && (await seen(p)).tabs.filter((t) => t.n >= 10).length >= 3 && L.scroll[0] <= L.scroll[1] && !L.more && L.tabs.every((t) => inside(t, L.row))
+      && L.find.l >= L.row.r - 0.5, JSON.stringify([L.scroll, L.tabs.map((t) => t.r), L.row.r]));
+    await p.fill('#about-find', '');
     await p.click('#about-body details summary');
     await shot(p, 'about-ipad-light.png');
     await pick(p, 'about'); await p.emulateMedia({ colorScheme: 'dark' }); await shot(p, 'about-ipad-dark.png');
@@ -209,16 +235,79 @@ for (const [what, viewport, file] of [['an iPad', { width: 820, height: 1180 }, 
   const c = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }), p = await c.newPage(); p.errs = []; p.on('pageerror', (e) => p.errs.push(e.message));
   let down = true;
   await c.route('**/credits.json', (r) => (down ? r.fulfill({ status: 503, body: '' }) : r.fallback()));
+  await c.addInitScript(() => { const f = window.fetch; window.__asked = []; window.fetch = (u, o) => { if (/credits\.json/.test(String(u))) window.__asked.push((o && o.cache) || 'default'); return f(u, o); }; });
   await p.goto(BASE + 'index.html?app=explore&about=data');
   await p.waitForFunction(() => document.getElementById('about').dataset.failed === '1', null, { timeout: 60000 });
   const f = await p.evaluate(() => ({ text: document.getElementById('about-body').innerText, again: document.getElementById('about-again')?.textContent, tabs: document.querySelectorAll('#about-tabs [role="tab"]').length }));
   check('when the list cannot be loaded, About says so in a plain sentence, with "Try again"; the row stays', f.text.startsWith('The list of credits could not be loaded. Check the connection, then try again.')
     && f.again === 'Try again' && f.tabs === 5 && !/HTTP|503|Error/.test(f.text), JSON.stringify(f));
+  check('a screen reader hears it too (role="status")', (await said(p)).startsWith('The list of credits could not be loaded.'), await said(p));
   await shot(p, 'about-phone-failed.png');
   down = false; await p.click('#about-again'); await ready(p);
   const s = await seen(p);
   check('"Try again" loads it, in the same category', s.cur === 'data' && s.secs.data === credits.data.length && s.focus === 'about-tab-data', JSON.stringify([s.cur, s.secs, s.focus]));
+  const asked = await p.evaluate(() => window.__asked);
+  check('"Try again" asks past the browser\'s cache, which may hold the broken answer', JSON.stringify(asked) === '["default","reload"]', JSON.stringify(asked));
   check('no page errors when the list cannot be loaded', p.errs.length === 0, p.errs.join(' ; '));
+  await c.close();
+}
+// ---- 6b. the list does not come: after 20 s the same sentence. version.json, which only names the commit, does not hold the credits up
+{
+  const c = await browser.newContext({ viewport: { width: 1440, height: 900 } }), p = await c.newPage(); p.errs = []; p.on('pageerror', (e) => p.errs.push(e.message));
+  let hang = true; const held = [];
+  await c.route('**/credits.json', (r) => (hang ? void held.push(r) : r.fallback()));
+  await c.route('**/version.json', (r) => void held.push(r));                   // no answer, until the test gives one (the page's own label asks too)
+  const t0 = Date.now();
+  await p.goto(BASE + 'index.html?app=explore&about=about');
+  await p.waitForFunction(() => !!window.__about, null, { timeout: 60000 });
+  const waiting = await p.evaluate(() => document.getElementById('about-body').innerText);
+  await p.waitForFunction(() => document.getElementById('about').dataset.failed === '1', null, { timeout: 40000 }).catch(() => {});
+  const late = (Date.now() - t0) / 1000, f = await p.evaluate(() => document.getElementById('about-body').innerText);
+  check('a list that does not come: "Loading the credits…", then after 20 s the sentence with "Try again"', waiting.includes('Loading the credits') && late >= 19 && late < 40
+    && f.startsWith('The list of credits could not be loaded.'), JSON.stringify([waiting.slice(0, 40), late, f.slice(0, 60)]));
+  hang = false; await p.click('#about-again'); await ready(p);
+  const before = await p.evaluate(() => document.querySelector('#about-body li.about-site')?.textContent);
+  check('the credits are shown while version.json has not answered, without the commit', before === `credits updated ${credits.updated}`, before);
+  for (const r of held.filter((x) => x.request().url().endsWith('version.json'))) await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ commit: 'abcdef0123456789abcdef0123456789abcdef01' }) });
+  await p.waitForFunction(() => /commit abcdef0/.test(document.querySelector('#about-body li.about-site')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
+  const after = await p.evaluate(() => ({ line: document.querySelector('#about-body li.about-site')?.textContent, href: document.querySelector('#about-body li.about-site a')?.href }));
+  check('the commit is put in when version.json comes', after.line === `This site: commit abcdef0 · credits updated ${credits.updated}` && after.href === `${credits.project.url}/commit/abcdef0123456789abcdef0123456789abcdef01`, JSON.stringify(after));
+  check('no page errors when the list does not come', p.errs.length === 0, p.errs.join(' ; '));
+  await c.close();
+}
+
+// ---- 6c. a list with markup in every text and bad links: all of it is text, and only http(s) and the site's license files are links
+{
+  const BAD = ['javascript:window.__hit=1', ' javascript:window.__hit=1', 'JaVaScRiPt:window.__hit=1', 'data:text/html,<script>window.__hit=1</script>', 'vbscript:x', '//evil.example/x',
+    'vendor/../index.html', 'nd/a b', 'file:///etc/passwd', 'blob:https://evil.example/x', 'about:blank', 'ftp://evil.example/x'];
+  const MARKUP = '<img src=x onerror="window.__hit=1"><script>window.__hit=1</script><b>bold</b> ';
+  let n = 0;
+  const hostile = (v, key = '') => {
+    if (Array.isArray(v)) return v.map((x) => hostile(x, key));
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, hostile(x, k)]));
+    if (typeof v !== 'string' || ['id', 'cites', 'software', 'ids'].includes(key)) return v;
+    if (/url|file|cards/.test(key) || /^(https?:|vendor\/|nd\/)/.test(v)) return BAD[n++ % BAD.length];
+    return MARKUP + v;
+  };
+  const c = await browser.newContext({ viewport: { width: 1440, height: 900 } }), p = await c.newPage(); p.errs = []; p.on('pageerror', (e) => p.errs.push(e.message));
+  await c.route('**/credits.json', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(hostile(credits)) }));
+  await p.goto(BASE + 'index.html?app=explore&about=about');
+  await p.waitForFunction(() => !!window.__about, null, { timeout: 60000 }); await ready(p);
+  const out = [];
+  for (const k of KEYS) {
+    await pick(p, k);
+    await p.evaluate(() => { for (const d of document.querySelectorAll('#about-body details')) d.open = true; });
+    out.push(await p.evaluate(() => { const b = document.getElementById('about-body');
+      return { tags: [...new Set([...b.querySelectorAll('*')].map((e) => e.tagName))], links: [...b.querySelectorAll('a')].map((a) => a.getAttribute('href')), text: b.innerText.includes('<img src=x onerror=') }; }));
+  }
+  await p.fill('#about-find', 'bold'); await pick(p, 'software');
+  out.push(await p.evaluate(() => ({ tags: [...new Set([...document.querySelectorAll('#about-body *')].map((e) => e.tagName))], links: [], text: true })));
+  await p.waitForTimeout(300);
+  const OK_TAGS = ['SECTION', 'H3', 'H4', 'P', 'UL', 'LI', 'DETAILS', 'SUMMARY', 'SPAN', 'DIV', 'A', 'MARK', 'BUTTON'];
+  const tags = [...new Set(out.flatMap((o) => o.tags))], links = out.flatMap((o) => o.links);
+  check('a list with markup in every text: it is shown as text, no element of it is made', out.every((o) => o.text) && tags.every((g) => OK_TAGS.includes(g)), JSON.stringify(tags));
+  check('a list with bad links in every place: none of them becomes a link', links.every((h) => /^https?:\/\//.test(h) || /^(vendor|nd)\/[A-Za-z0-9._-]+$/.test(h)), links.filter((h) => !/^https?:/.test(h)).slice(0, 8).join(' | '));
+  check('nothing of the list ran', await p.evaluate(() => window.__hit === undefined) && p.errs.length === 0, p.errs.join(' ; '));
   await c.close();
 }
 
