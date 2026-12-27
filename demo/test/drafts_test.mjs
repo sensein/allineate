@@ -14,7 +14,8 @@ let fails = 0, asked = 0; const check = (name, ok, detail = '') => { if (!ok) fa
 await ctx.addInitScript(() => window.addEventListener('beforeunload', (e) => e.stopImmediatePropagation(), true));
 await ctx.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'tester'); } catch { /* a frame without storage */ } });
 const until = (p, f, a, timeout = 60000) => p.waitForFunction(f, a, { timeout }).then(() => true, () => false);
-const ready = (p) => until(p, () => { const c = window.__shell && window.__modes && window.__shell.current, h = c && window.__shell.hook(); return !!(h && h.ready && h.trace && h.core.layerSourceUrls().length); }, null, 90000);
+/** the image is there. Nobody waits here for a page that may still be loading (#575) */
+const ready = async (p) => { const ok = await until(p, () => { const c = window.__shell && window.__modes && window.__shell.current, h = c && window.__shell.hook(); return !!(h && h.ready && h.trace && h.core.layerSourceUrls().length); }, null, 90000); await p.evaluate(async () => { (await import('./share.js')).Drafts.loading = 0; }); return ok; };
 const open = async (url = URL1) => { const p = await ctx.newPage(); p.on('dialog', (d) => { asked++; d.accept(); }); p.on('pageerror', (e) => check('page error', false, e.message)); await p.goto(url); await ready(p); return p; };
 /** the shapes with their places, and the labels of the page in numbers */
 const state = (p) => p.evaluate(() => { const t = window.__shell.hook().trace; return { shapes: JSON.stringify(t.shapes().map((s) => [s.id, s.label.text, s.author, s.vertices])), counts: JSON.stringify(t.counts('regions')), n: t.info().edits, unsaved: window.__shell.unsavedCount, told: document.getElementById('told').textContent, ask: document.querySelector('#draft-dialog[open]')?.innerText ?? '' }; });

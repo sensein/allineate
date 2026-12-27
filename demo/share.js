@@ -627,14 +627,75 @@ function copyInClick(w = window) {
   };
 }
 
-// packages/app/src/drafts.ts
-var DRAFT_FORM = 1;
+// packages/app/src/drafts-pages.ts
 var TAB_KEY = "hw-draft";
+var DELETED_KEY = "hw-drafts-deleted";
 var CHANNEL = "allineate-drafts";
 var ASK = "who is open?";
+var pageOf = (data) => {
+  const p = data;
+  return p && typeof p === "object" && typeof p.page === "string" && typeof p.has === "string" ? { page: p.page, has: p.has, wants: typeof p.wants === "string" ? p.wants : null } : null;
+};
+var openPages = {
+  hold(me, heard) {
+    const c = new BroadcastChannel(CHANNEL);
+    c.onmessage = (e) => {
+      if (e.data === ASK) return c.postMessage(me());
+      const p = pageOf(e.data);
+      if (p) heard?.(p);
+    };
+    c.postMessage(me());
+    return () => c.close();
+  },
+  async others(me) {
+    const c = new BroadcastChannel(CHANNEL);
+    const pages = [];
+    c.onmessage = (e) => {
+      const p = pageOf(e.data);
+      if (p && p.page !== me) pages.push(p);
+    };
+    c.postMessage(ASK);
+    await new Promise((r) => setTimeout(r, 600));
+    c.close();
+    return pages;
+  }
+};
+var session = () => {
+  try {
+    return sessionStorage;
+  } catch {
+    return null;
+  }
+};
+var forAllTabs = () => {
+  try {
+    return localStorage;
+  } catch {
+    return null;
+  }
+};
+function readNote(tab) {
+  try {
+    const k = JSON.parse(tab?.getItem(TAB_KEY) ?? "null");
+    if (!k || typeof k.id !== "string" || typeof k.n !== "number") return null;
+    return {
+      id: k.id,
+      ...typeof k.was === "string" ? { was: k.was } : {},
+      asset: typeof k.asset === "string" ? k.asset : null,
+      n: k.n,
+      making: k.making === true
+    };
+  } catch {
+    return null;
+  }
+}
+
+// packages/app/src/drafts.ts
+var DRAFT_FORM = 1;
 var STORE = "drafts";
 var DONE = "done";
 var DONE_FOR = 30 * 24 * 3600 * 1e3;
+var LEFT_KEY = "hw-drafts-left";
 var opened = null;
 var open = () => opened ??= new Promise((res, rej) => {
   const r = indexedDB.open("allineate-drafts", 2);
@@ -656,80 +717,67 @@ var open = () => opened ??= new Promise((res, rej) => {
   opened = null;
   throw e;
 });
-async function run(mode, f) {
+async function run(mode, f, more = false) {
   const db = await open();
   return new Promise((res, rej) => {
     const t = db.transaction([STORE, DONE], mode);
     const r = f(t.objectStore(STORE), t.objectStore(DONE));
     t.oncomplete = () => res(r.result);
     t.onerror = t.onabort = () => rej(t.error ?? new Error("IndexedDB"));
-    t.commit?.();
+    if (!more) t.commit?.();
   });
 }
 var away = (drafts, done, d) => {
   done.put(d);
   return drafts.delete(d.id);
 };
+async function clean() {
+  const all = await run("readonly", (_s, done) => done.getAll());
+  const over = (d) => !!d.work && Date.now() - d.at > Drafts.deletedFor;
+  const old = (d) => Date.now() - d.at > DONE_FOR;
+  for (const d of all.filter((q) => over(q) || old(q)))
+    await run("readwrite", (_s, done) => old(d) ? done.delete(d.id) : done.put({ ...d, work: void 0 })).catch(
+      () => {
+      }
+    );
+  if (!all.some((d) => d.work && !over(d))) forAllTabs()?.removeItem(DELETED_KEY);
+  return all.map((d) => over(d) ? { ...d, work: void 0 } : d);
+}
 var browserDrafts = {
-  open,
+  open: clean,
   all: () => run("readonly", (s) => s.getAll()),
-  async done() {
-    const all = await run("readonly", (_s, done) => done.getAll());
-    const old = all.filter((d) => Date.now() - d.at > DONE_FOR).map((d) => d.id);
-    for (const id of old) await run("readwrite", (_s, done) => done.delete(id)).catch(() => {
-    });
-    return all;
-  },
+  done: clean,
   put: (d, was) => run("readwrite", (s, done) => {
     if (was) away(s, done, was);
+    done.delete(d.id);
     return s.put(d);
   }),
-  remove: (d) => run("readwrite", (s, done) => away(s, done, d))
+  remove: (d) => run("readwrite", (s, done) => away(s, done, d)),
+  del: (d, gone) => run(
+    "readwrite",
+    (s, done) => {
+      const r = s.get(d.id);
+      r.onsuccess = () => {
+        if (r.result?.at === d.at) away(s, done, { ...gone, work: r.result });
+      };
+      return r;
+    },
+    true
+  )
 };
-var openPages = {
-  hold(me) {
-    const c = new BroadcastChannel(CHANNEL);
-    c.onmessage = (e) => {
-      if (e.data === ASK) c.postMessage(me());
-    };
-  },
-  async others(me) {
-    const c = new BroadcastChannel(CHANNEL);
-    const pages = [];
-    c.onmessage = (e) => {
-      const p = e.data;
-      if (p && typeof p === "object" && typeof p.page === "string" && typeof p.has === "string" && p.page !== me)
-        pages.push({ page: p.page, has: p.has, wants: typeof p.wants === "string" ? p.wants : null });
-    };
-    c.postMessage(ASK);
-    await new Promise((r) => setTimeout(r, 600));
-    c.close();
-    return pages;
-  }
-};
-var session = () => {
+function leftNow(all) {
   try {
-    return sessionStorage;
+    const l = JSON.parse(all?.getItem(LEFT_KEY) ?? "{}");
+    return Object.fromEntries(
+      Object.entries(l).filter((e) => typeof e[1] === "number" && Date.now() - e[1] < Drafts.loading)
+    );
   } catch {
-    return null;
-  }
-};
-function readNote(tab) {
-  try {
-    const k = JSON.parse(tab?.getItem(TAB_KEY) ?? "null");
-    if (!k || typeof k.id !== "string" || typeof k.n !== "number") return null;
-    return {
-      id: k.id,
-      ...typeof k.was === "string" ? { was: k.was } : {},
-      asset: typeof k.asset === "string" ? k.asset : null,
-      n: k.n,
-      making: k.making === true
-    };
-  } catch {
-    return null;
+    return {};
   }
 }
-var Drafts = class {
+var forgetDeleted = () => void clean().catch(() => {
+});
+var Drafts = class _Drafts {
   constructor(d) {
     this.d = d;
     this.store = d.store ?? browserDrafts;
@@ -739,10 +787,30 @@ var Drafts = class {
     this.before = readNote(this.tab);
     void this.store.open?.().catch(() => {
     });
-    this.alive.hold(() => ({ page: this.page, has: this.entry, wants: this.first ? null : this.before?.id ?? null }));
+    this.mine = this.before?.id ?? null;
+    this.shared = d.all === void 0 ? forAllTabs() : d.all;
+    const first = d.first ?? globalThis.__hwOpen;
+    this.page = first?.page ?? crypto.randomUUID();
+    this.alive.hold(
+      () => ({ page: this.page, has: this.entry, wants: this.first ? null : this.before?.id ?? null }),
+      (p) => this.heard(p)
+    );
+    first?.end();
   }
   d;
-  page = crypto.randomUUID();
+  /** ms that a page may take from its going until its first script speaks: nobody is asked about its work before. On a processor 6 times slower and
+   *  a line of 400 kbit/s it took 1.3 s (#575); a computer that starts the whole browser again takes longer */
+  static loading = 3e4;
+  /** ms: work that a person deleted while its tab may still have been loading. That tab gets it back for so long, and no other one sees it (#575) */
+  static deletedFor = 10 * 6e4;
+  page;
+  from = Date.now();
+  mine;
+  // the entry that the tab had when this page started
+  heard = () => {
+  };
+  later = 0;
+  lookedAt = 0;
   entry = crypto.randomUUID();
   before;
   first = false;
@@ -760,6 +828,7 @@ var Drafts = class {
   store;
   alive;
   tab;
+  shared;
   /** the entry of this page */
   get id() {
     return this.entry;
@@ -806,11 +875,20 @@ var Drafts = class {
   leave() {
     clearTimeout(this.timer);
     this.timer = void 0;
+    this.goes();
     if (!this.personFirst()) return this.work;
     this.note();
     const last = this.write();
     return this.work = Promise.all([this.work, last]).then(() => {
     });
+  }
+  /** other tabs do not ask about the work of a page that may only be loaded again */
+  goes() {
+    try {
+      const id = this.settled ? this.has || this.d.now().unsaved ? this.entry : null : this.before?.id ?? this.entry;
+      if (id) this.shared?.setItem(LEFT_KEY, JSON.stringify({ ...leftNow(this.shared), [id]: Date.now() }));
+    } catch {
+    }
   }
   noted = null;
   // null: what the tab has is not of this page
@@ -876,14 +954,20 @@ var Drafts = class {
     const k = this.before;
     if (!k || k.asset !== null && k.asset !== asset) return null;
     const [all, done] = await Promise.all([this.all(asset), this.store.done().catch(() => [])]);
-    const draft = all.find((d) => d.id === k.id) ?? all.find((d) => d.id === k.was) ?? null;
+    const gone = done.find((d) => d.id === k.id);
+    const draft = all.find((d) => d.id === k.id) ?? all.find((d) => d.id === k.was) ?? gone?.work ?? null;
     if (!draft) {
-      const gone = done.find((d) => d.id === k.id);
+      if (gone?.deleted) return { draft, whole: false, elsewhere: false, deleted: true };
       if (gone && gone.n >= k.n && !k.making) return null;
       return { draft, whole: false, elsewhere: false };
     }
     const elsewhere = (await this.alive.others(this.page)).some((p) => p.has === k.id || p.wants === k.id && p.page < this.page);
-    return { draft: elsewhere ? null : draft, whole: draft.n === k.n && !k.making, elsewhere };
+    return {
+      draft: elsewhere ? null : draft,
+      whole: draft.n === k.n && !k.making,
+      elsewhere,
+      ...draft === gone?.work ? { deleted: true } : {}
+    };
   }
   /** an entry is about to be brought back: nothing is written until `adopt` or `settle` */
   hold() {
@@ -914,20 +998,54 @@ var Drafts = class {
     this.held = false;
     this.changed();
   }
-  /** the entries for this image that no open page has, the latest first. None when the browser keeps nothing */
+  /** The entries for this image that no page has, the latest first: neither an open one, nor one that may still be loading (then `waits`). None when
+   *  the browser keeps nothing */
   async find(asset) {
+    this.lookedAt = Date.now();
+    this.later = 0;
     const mine = (await this.all(asset)).filter((d) => d.id !== this.entry);
     if (!mine.length) return [];
     const open2 = await this.alive.others(this.page);
-    return mine.filter((d) => !open2.some((p) => p.has === d.id || p.wants === d.id));
+    const left = mine.filter((d) => !open2.some((p) => p.has === d.id || p.wants === d.id));
+    this.later = Math.max(0, ...left.map((d) => this.loading(d.id)));
+    return left.filter((d) => !this.loading(d.id));
   }
-  /** no other page has taken it since */
+  /** `find` may have more: work whose page may still be loading. now: it is time to look again */
+  get waits() {
+    return { more: this.later > 0, now: Date.now() - this.lookedAt >= Math.min(this.later, _Drafts.loading) };
+  }
+  /** ms: so long the page of this entry may still be loading. It went a moment ago; or this tab started again a moment ago, and all others with it,
+   *  as after a restart of the browser */
+  loading(id) {
+    if (id === this.mine) return 0;
+    const from = Math.max(leftNow(this.shared)[id] ?? 0, this.mine ? this.from : 0);
+    return Math.max(0, from + _Drafts.loading - Date.now());
+  }
+  /** no other page has it, or may have it in a moment */
   async free(id) {
-    return !(await this.alive.others(this.page)).some((p) => p.has === id || p.wants === id);
+    return !this.loading(id) && !(await this.alive.others(this.page)).some((p) => p.has === id || p.wants === id);
   }
-  async remove(d) {
-    await this.store.remove(this.done(d)).catch(() => {
+  /** calls `f` when another page says that this entry is its own. Until the function that it returns is called */
+  watch(id, f) {
+    this.heard = (p) => {
+      if (p.has === id || p.wants === id) f();
+    };
+    return () => void (this.heard = () => {
     });
+  }
+  /** The person deleted it: no page offers it any more. When it may be the work of another tab, that one can have it back for a while */
+  async remove(d) {
+    const done = { ...this.done(d), deleted: true };
+    if (d.id === this.mine) return void await this.store.remove(this.done(d)).catch(() => {
+    });
+    try {
+      this.shared?.setItem(DELETED_KEY, String(done.at));
+    } catch {
+    }
+    await this.store.del(d, done).catch(() => {
+    });
+    setTimeout(() => void this.store.open?.().catch(() => {
+    }), _Drafts.deletedFor + 1e3);
   }
 };
 function draftTime(at, now = /* @__PURE__ */ new Date()) {
@@ -1200,6 +1318,7 @@ export {
   describeLink,
   draftTime,
   drawnAsSaved,
+  forgetDeleted,
   hasPython,
   isCodeLayer,
   isPyPointsLayer,
