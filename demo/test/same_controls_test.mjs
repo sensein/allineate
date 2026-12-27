@@ -24,18 +24,26 @@ async function made(names, screen) {
 const IMAGES = { slab: () => page(`${URL0}?sub=MITU01&stain=NN&sample=98&channels=YO,LEC`), 'color stack': () => made(['_BF', '_DF']), MRI: () => made(['_T2w']), 'X-ray': () => made(['_XPCT']) };
 const MODES = ['explore', 'annotate', 'review'];
 const val = (p, k) => p.inputValue(`#ci-${k}-v`), ready = (p) => p.waitForFunction(() => { const h = window.__shell.hook(), b = document.getElementById('ci-black'); return h && h.ready && !document.getElementById('hw-fl').hidden && b && !b.disabled && !document.getElementById('ci-auto').disabled; }, null, { timeout: 180000 });
+/** where the title of the panel is, and whether a press reaches it and its two buttons */
+const title = (p) => p.evaluate(() => { const r = document.querySelector('.hw-display-head').getBoundingClientRect(); return [r.left, r.top].map(Math.round); });
+const reach = (p) => p.evaluate(() => {
+  const own = document.querySelector('.hw-display-head'), r = own.getBoundingClientRect(), hit = (x, y) => document.elementFromPoint(x, y), mid = (id) => { const e = document.getElementById(id), b = e.getBoundingClientRect(); return e.contains(hit(b.left + b.width / 2, b.top + b.height / 2)); };
+  return [0.1, 0.3, 0.5].every((k) => [3, r.height / 2, r.height - 3].every((y) => own.contains(hit(r.left + r.width * k, r.top + y)))) && mid('hw-display-fold') && mid('hw-display-close');
+});
 const seen = {};
 for (const [name, open] of Object.entries(IMAGES)) {
   const p = await open(); await ready(p); await sleep(2500);
   check(`${name}: the panel is closed at first, and its button is there`, await p.isVisible('#hw-display') && !(await p.isVisible('#hw-display-pop')));
-  const lists = [], places = [];
+  const lists = [], places = [], titles = [];
   for (const m of MODES) {
-    if (await p.evaluate(() => window.__modes.mode) !== m) await p.evaluate((x) => window.__modes.setMode(x), m); await sleep(1200); await D.open(p);
+    if (await p.evaluate(() => window.__modes.mode) !== m) await p.evaluate((x) => window.__modes.setMode(x), m); await sleep(1200); await D.open(p); await sleep(500); titles.push(await title(p)); await D.more(p); await sleep(600); titles.push(await title(p)); await p.evaluate(() => { document.getElementById('ci-more').open = false; });
     lists.push(JSON.stringify(await D.controls(p))); places.push(await p.evaluate(() => { const [b, m] = ['hw-display', 'ng'].map((i) => document.getElementById(i).getBoundingClientRect()); return b.width > 0 && b.left - m.left < 260 && m.bottom - b.bottom < 60; }));
   }
   seen[name] = JSON.parse(lists[0]); console.log('INFO ', name, lists[0]);
   check(`${name}: the same controls in Explore, Annotate and Review, at the lower left of the image`, new Set(lists).size === 1 && places.every(Boolean), JSON.stringify([lists, places]));
   await p.screenshot({ path: path.join(SHOTS, `same_${name.replace(' ', '_')}.png`) });
+  if (name === 'slab') { await p.evaluate(() => window.__modes.setMode('explore')); for (const s of ['flip', 'stains', 'channels']) { await p.click(`#set-${s}`); await sleep(2500); titles.push(await title(p)); } }
+  check(`${name}: before anyone drags it, the title stays where it opened: with "More", in other views and modes`, new Set(titles.map(String)).size === 1 && await reach(p), JSON.stringify(titles));
   // the same steps
   await p.evaluate(() => window.__modes.setMode('explore')); await sleep(1000); const start = [await val(p, 'black'), await val(p, 'white'), await val(p, 'gamma')];
   await p.fill('#ci-white-v', '70'); await p.press('#ci-white-v', 'Enter'); await p.fill('#ci-gamma-v', '1.5'); await p.press('#ci-gamma-v', 'Enter'); await sleep(900);
@@ -57,13 +65,18 @@ for (const [how, view] of Object.entries({ mouse: { width: 1440, height: 900 }, 
     else { await q.mouse.move(...at); await q.mouse.down(); await q.mouse.move(...to, { steps: 8 }); await q.mouse.up(); }
     await sleep(500);
   };
-  await drag(420, -160); const put = await box(); check(`${how}: the panel is dragged by its title`, near(put, [first[0] + 420, Math.max(8, first[1] - 160)]), JSON.stringify([first, put]));
+  await drag(420, -60); const put = await box(); check(`${how}: the panel is dragged by its title`, near(put, [first[0] + 420, first[1] - 60]), JSON.stringify([first, put]));
   await press('#hw-display-fold'); await sleep(300); const small = await box(); check(`${how}: it folds down to its title, which stays where it is`, near(small, put) && small[3] < 70 && !(await q.isVisible('#ci-black')), JSON.stringify([put, small]));
   await drag(-60, 90); const moved = await box(); check(`${how}: folded, it is dragged too`, near(moved, [small[0] - 60, small[1] + 90]), JSON.stringify([small, moved]));
   await press('#hw-display-fold'); await sleep(300); const back = await box(); check(`${how}: it opens again at that place`, near(back, moved) && await q.isVisible('#ci-black'), JSON.stringify([moved, back]));
   await q.evaluate(() => window.__modes.setMode('annotate')); await sleep(1500); check(`${how}: it stays there in another mode`, near(await box(), back), JSON.stringify([back, await box()])); await q.screenshot({ path: path.join(SHOTS, `same_moved_${how}.png`) });
   await press('#hw-display-fold'); await sleep(200); await press('#hw-display'); await sleep(300); check(`${how}: the button unfolds it`, await q.isVisible('#ci-black')); await press('#hw-display-close'); await press('#hw-display'); await sleep(300); check(`${how}: closed and opened, it is where it was`, near(await box(), back), JSON.stringify(await box()));
-  await drag(3000, 3000); const edge = await box(); check(`${how}: its title does not leave the window`, edge[0] >= 0 && edge[0] + edge[2] <= view.width && edge[1] >= 0 && edge[1] + 60 < view.height, JSON.stringify(edge));
+  // the top edge: below the bar in every mode, after a reload, and when the bar takes a second row in a narrow window
+  for (const m of MODES) { await q.evaluate((x) => window.__modes.setMode(x), m); await sleep(1200); await drag(0, 200); await drag(0, -3000); const b = await box(); check(`${how}, ${m}: at the top edge its title is below the bar and can be pressed`, await reach(q), JSON.stringify(b)); await drag(0, 120); check(`${how}, ${m}: and it can be dragged back`, Math.abs((await box())[1] - b[1] - 120) < 3, JSON.stringify([b, await box()])); await drag(0, -3000); }
+  await q.setViewportSize({ width: 690, height: 820 }); await sleep(1500); for (const m of MODES) { await q.evaluate((x) => window.__modes.setMode(x), m); await sleep(1500); check(`${how}, ${m}: in a narrow window its title can be pressed`, await reach(q), JSON.stringify(await box())); }
+  await q.screenshot({ path: path.join(SHOTS, `same_narrow_${how}.png`) }); await q.setViewportSize({ width: view.height, height: view.width }); await sleep(1500); check(`${how}: and in a window that is turned`, await reach(q), JSON.stringify(await box())); await q.setViewportSize(view); await sleep(1500);
+  await q.evaluate(() => localStorage.setItem('allineate.display.at', '{"x":300,"y":0}')); await q.reload(); await q.waitForFunction(() => window.__modes && window.__shell); await ready(q); await sleep(1500); await press('#hw-display'); await sleep(500); check(`${how}: a place under the bar, kept from before: it opens below the bar`, (await box())[0] === 300 && await reach(q), JSON.stringify(await box()));
+  await drag(3000, 3000); const edge = await box(); check(`${how}: its title does not leave the window`, edge[0] >= 0 && edge[0] + edge[2] <= view.width && edge[1] >= 0 && edge[1] + 60 < view.height && await reach(q), JSON.stringify(edge));
   await q.context().close();
 }
 // the lists against each other: what every image has comes in one order, and what is more is about what this image is

@@ -1024,7 +1024,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   );
   /** the panel is folded down to its title */
   let displayFolded = false;
-  /** where the person put the panel (its upper left corner), kept in the browser; null: over its button. It never moves by itself */
+  /** the upper left corner of the panel: where the person put it (kept in the browser), before that where it first opened; null: not yet */
   let displayAt: { x: number; y: number } | null = readPlace(DISPLAY_AT);
   function putDisplay(x: number, y: number) {
     displayAt = { x: Math.round(x), y: Math.round(y) };
@@ -1036,7 +1036,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     placeDisplay();
   }
   function foldDisplay(on: boolean) {
-    const r = displayPop.getBoundingClientRect();
     displayFolded = on;
     displayPop.classList.toggle('folded', on);
     const b = byId('hw-display-fold');
@@ -1044,9 +1043,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     b?.setAttribute('aria-label', on ? 'Unfold' : 'Fold');
     b?.setAttribute('aria-expanded', String(!on));
     displayBtn.setAttribute('aria-expanded', String(!on && !displayPop.hidden));
-    if (on && !displayAt && r.height)
-      putDisplay(r.left, r.top); // the title stays where it is
-    else placeDisplay();
+    placeDisplay();
   }
   function showDisplay(on: boolean, back = false) {
     displayPop.hidden = !on;
@@ -1056,23 +1053,27 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
   /** the button and the key: open it, unfold it, close it */
   const switchDisplay = () => (displayFolded && !displayPop.hidden ? foldDisplay(false) : showDisplay(displayPop.hidden === true));
-  /** where the person put it; else over its button, or over the slider of the planes where that is in the way; as high as there is room */
+  /**
+   * Its title stays where it is, and what is below it grows down and scrolls. It opens over its button (over the slider of the planes where
+   * that is in the way), at once as high as most images need, so that what comes later has room. Its title is always in reach: below the top
+   * bar, and in the window. A smaller window moves it in; a larger one gives its place back.
+   */
   function placeDisplay() {
     const box = document.querySelector('main')?.getBoundingClientRect();
     const r = displayBtn.getBoundingClientRect();
     if (displayPop.hidden || !box || !r.height) return;
-    const st = displayPop.style;
-    const inside = (x: number) => `${Math.max(8, Math.min(x, innerWidth - displayPop.offsetWidth - 8))}px`;
-    if (displayAt) {
-      // a smaller window: far enough in to be read
-      const top = Math.max(8, Math.min(displayAt.y, innerHeight - 8 - (displayFolded ? displayPop.offsetHeight : DISPLAY_LEAST)));
-      Object.assign(st, { left: inside(displayAt.x), top: `${top}px`, bottom: 'auto', maxHeight: `${innerHeight - top - 8}px` });
-    } else {
+    const highest = Math.max(0, top.getBoundingClientRect().bottom) + 8;
+    if (!displayAt) {
       const t = coarse.matches ? track.getBoundingClientRect() : null;
       const foot = Math.min(r.top, t?.height ? t.top : r.top);
-      const maxHeight = `${Math.max(160, foot - box.top - 14)}px`;
-      Object.assign(st, { left: inside(look.getBoundingClientRect().left), top: 'auto', bottom: `${innerHeight - foot + 6}px`, maxHeight });
+      displayPop.style.maxHeight = '';
+      const high = Math.max(displayPop.offsetHeight, coarse.matches ? 440 : 380);
+      displayAt = { x: Math.round(look.getBoundingClientRect().left), y: Math.round(Math.max(highest, box.top + 8, foot - 6 - high)) };
     }
+    const lowest = innerHeight - 8 - (displayFolded ? displayPop.offsetHeight : DISPLAY_LEAST);
+    const y = Math.max(highest, Math.min(displayAt.y, lowest));
+    const x = Math.max(8, Math.min(displayAt.x, innerWidth - displayPop.offsetWidth - 8));
+    Object.assign(displayPop.style, { left: `${x}px`, top: `${y}px`, maxHeight: `${innerHeight - y - 8}px` });
     // the hint at the upper left goes away where the panel reaches it
     const [p, c] = [displayPop, chip].map((e) => e.getBoundingClientRect()) as [DOMRect, DOMRect];
     const over = p.top < c.bottom + 4 && p.bottom > c.top && p.left < c.right && p.right > c.left;
@@ -1085,16 +1086,18 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (e.button || (e.target as Element).closest('button')) return;
     const r = displayPop.getBoundingClientRect();
     const [dx, dy] = [e.clientX - r.left, e.clientY - r.top];
+    let moved = false; // a press on the title is not a drag
     const move = (m: PointerEvent) => {
       if (m.pointerId !== e.pointerId) return;
-      if (displayAt || Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) > 3) putDisplay(m.clientX - dx, m.clientY - dy);
+      moved ||= Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) > 3;
+      if (moved) putDisplay(m.clientX - dx, m.clientY - dy);
     };
     const end = (m: PointerEvent) => {
       if (m.pointerId !== e.pointerId) return;
       displayHead.removeEventListener('pointermove', move);
       for (const k of ['pointerup', 'pointercancel'] as const) displayHead.removeEventListener(k, end);
       const at = displayPop.getBoundingClientRect(); // not outside the window
-      if (displayAt) putDisplay(at.left, at.top);
+      if (moved) putDisplay(at.left, at.top);
     };
     displayHead.setPointerCapture(e.pointerId);
     displayHead.addEventListener('pointermove', move);
