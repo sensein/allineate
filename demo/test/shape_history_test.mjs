@@ -147,6 +147,14 @@ else {
     && read(M, back.id).steps.map(([by, what]) => `${by} ${what}`).join() === 'Ben deleted it in another file', JSON.stringify(back && read(M, back.id)));
   const out = recordsOf(JSON.parse(await dee.evaluate(() => window.__shell.hook().trace.exportJson()))), want = recordsOf(E);
   check('exported again, the file keeps every record: of each shape, and of the deleted one', JSON.stringify(out) === JSON.stringify(want) && want.gone.length === 1, JSON.stringify(out).slice(0, 300));
+  // merged again (tests/test_shape_history.py, merged-again.json): Dana opened the merged file, moved the draft's copy of the shape Ben
+  // moved, deleted it and kept Ben's; the next merge, with the draft again, gives her records to the draft's own copy alone
+  const X = E.annotations.find((a) => a.author && a.created).id, againFile = path.join(FIX, 'merged-again.json');
+  const M2 = fs.existsSync(againFile) ? JSON.parse(fs.readFileSync(againFile, 'utf8')) : { annotations: [] }, twin = M2.annotations.filter((a) => a.properties.shape === X);
+  const hers = twin.find((a) => a.id === `b2/${X}`), kept2 = twin.find((a) => a !== hers), [k2, d2] = [kept2, hers].map((a) => a && read(M2, a.id));
+  check('merged again: the copy Dana kept says nothing of her, and the copy of the other file says that she deleted it', twin.length === 2 && !!k2 && !!d2
+    && !/deleted|Dana/.test(k2.line) && k2.steps.length === 1 && k2.steps.every(([by, what]) => by === 'Ben' && !/deleted/.test(what))
+    && d2.steps.map(([by, what]) => `${by} ${what}`).join() === 'Dana changed the outline or fill,Dana deleted it in another file', JSON.stringify([k2, d2]));
 }
 
 // ---- copies of one shape (#469): a file in which the shape of Ana that Ben moved is there twice, as a merge writes it (`<person>/<id>`,
@@ -184,6 +192,12 @@ if (fs.existsSync(fixed[1])) {
     && ob.properties.records.some((r) => r.text === 'One thread.') && edits(oa.properties.records).length === 1 && edits(ob.properties.records).length === 1
     && edits(oa.properties.records)[0].id !== edits(ob.properties.records)[0].id && JSON.stringify(oa.geometry) !== JSON.stringify(ob.geometry),
   JSON.stringify([oa && oa.properties, ob && ob.properties]).slice(0, 600));
+  // copies that together have more comments than a shape can have stay apart, each with its own: the page counts the comments of both
+  const many = (side) => Array.from({ length: 150 }, (_, i) => ({ id: `apart_${side}_${String(i).padStart(6, '0')}`, shape: X.id, by: 'Ben', at: '2026-12-27T06:00:00.000Z', kind: 'comment.add', text: `Note ${side} ${i}.` }));
+  const copyOf = (id, side) => ({ ...X, id, properties: { ...X.properties, shape: X.id, records: [...(X.properties.records || []), ...many(side)] } });
+  const fay = await person('Fay'), apart = { ...E, annotations: [...E.annotations.filter((a) => a !== X), copyOf(A, 'a'), copyOf(B, 'b')] };
+  const opened = await load(fay, JSON.stringify(apart), A), st = await fay.evaluate(() => window.__shell.hook().trace.status);
+  check('two copies with 150 comments each stay apart, and the page counts 300 comments on the shape', opened && /\b300 comments on 1 shape\b/.test(st), st);
 }
 
 await browser.close(); srv.kill();

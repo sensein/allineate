@@ -249,3 +249,30 @@ def test_the_merge_of_the_files_of_the_browser_test_keeps_the_history_of_each_sh
     assert m.records == [] and m.annotations[f"b2/{gone['of']}"].properties["records"] == [gone]   # with the deletion
     assert L.validate(json.loads(text)) == []
     assert not any("edited_by" in a.properties for a in m.annotations.values())
+
+
+def test_a_copy_kept_beside_the_one_deleted_in_a_merged_file_says_nothing_of_the_deletion():
+    """The browser test reads this merge too (merged-again.json): Dana opened merged.json, moved the draft's copy (b2) of the
+    shape that Ben moved, deleted it and kept Ben's (a1). The next merge, with the draft again, gives her records to the
+    draft's own copy alone (review of #558)."""
+    m = L.LabelDocument.from_dict(json.loads((HISTORY / "merged.json").read_text()))
+    draft = L.LabelDocument.from_dict(json.loads((HISTORY / "draft.json").read_text()))
+    (sid,) = [a.properties["shape"] for a in m.annotations.values() if a.author and a.created and a.id.startswith("a1/")
+              and [r["kind"] for r in a.properties.get("records", [])] == ["shape.outline"]]
+    gone = m.annotations.pop(f"b2/{sid}")
+    frm = {"from": {"source": "human", "annotator": "Ana", "tool": "allineate.trace"}}
+    dana = [{"id": "dana-move-000001", "shape": gone.id, "by": "Dana", "at": "2026-12-27T09:00:00.000Z", "kind": "shape.outline", **frm},
+            {"id": "dana-delete-0001", "shape": gone.id, "by": "Dana", "at": "2026-12-27T09:01:00.000Z", "kind": "shape.delete",
+             "of": gone.id, "author": gone.author, "created": gone.created, **frm}]
+    m.records = dana
+    again = M.merge_documents([M.AuthorInput("q", m, sets={"regions": "regions__candidate"}), M.AuthorInput("b2", draft)],
+                              merged_by="merger", date="2026-12-27", doc_id="merged-again").doc
+    text = L.canonical_json(again.to_dict())
+    if os.environ.get("UPDATE_HISTORY_FIXTURES"):
+        (HISTORY / "merged-again.json").write_text(text)
+    assert text == (HISTORY / "merged-again.json").read_text()
+    copies = {i: a.properties.get("records", []) for i, a in again.annotations.items() if a.properties["shape"] == sid}
+    assert len(copies) == 2 and copies.pop(f"b2/{sid}") == dana and again.records == []
+    (kept,) = copies.values()
+    assert [(r["by"], r["kind"]) for r in kept] == [("Ben", "shape.outline")]
+    assert L.validate(json.loads(text)) == []
