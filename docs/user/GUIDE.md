@@ -416,7 +416,8 @@ The bar shows what else you can do with the selected shape: **Fill** or **Remove
 
 **Delete a shape** with the trash at the end of its row in the list. The shape need not be selected. With a mouse, the trash shows when you point at the row, and
 always on the selected shape. The key Delete works too, when no point is chosen. While the row is not on the screen, as with the list closed, the trash is in the bar.
-The page says what it deleted, with **Undo**. Each edit is one undo step.
+The page says what it deleted, with **Undo**. Each edit is one undo step. The other shapes keep their names: after Cortex 1 is deleted, Cortex 2 stays
+Cortex 2, and the next shape does not get the number again.
 
 **The annotations** are in the right panel, grouped by label. The heading of a label has its color, its name, its number key and an eye.
 Under it, each shape has one row: what kind it is (a wavy line, an outline or a filled area), its name, an orange dot while it is not saved,

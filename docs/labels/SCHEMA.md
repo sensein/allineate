@@ -155,12 +155,15 @@ at different places are not merged. `params` is free-form, so no version changes
 
 The shape's id is the annotation's `id`, and its plane index is `round((plane.position_um - origin_um[axis]) /
 voxel_size_um[axis])` on the document's grid (`properties.level` names the pyramid level it was drawn at). A traced shape
-may also carry two properties that a person set in Annotate (`properties` is free-form, so no version changes):
+may also carry these properties (`properties` is free-form, so no version changes; the first two are set by a person in Annotate):
 
 - `properties.color` (`#rrggbb`): the color of its label. The page gives it to every shape with that label.
 - `properties.name`: a name for this one shape, free text of at most 256 characters. It is there only when somebody typed one. The names that
-  the page shows for other shapes, such as "Cortex 1", are not stored. A typed name may be the name of a person, and it stays in a
+  the page shows for other shapes, such as "Cortex 1", are made of its label and its `number`. A typed name may be the name of a person, and it stays in a
   file that is saved without the annotator's name.
+- `properties.number`: the 1 of "Cortex 1", a whole number from 1 to 1,000,000 (`packages/annotate/src/numbers.ts`). A shape gets the next number of its label
+  when it is drawn, or when it gets another label, and keeps it. It is for people only: the id says which shape it is, and after a merge two
+  shapes can both be Cortex 2. When a file without numbers is opened, its shapes get them in the order of drawing; the file has them after the next change is saved.
 
 A polygon without `kind` (of another tool) is a filled freehand region; without a label, its label is its `class` from its
 label set's list.
@@ -266,9 +269,9 @@ lose. `author`, `created` and `prov` stay on the shape, and no record repeats th
 
 | kind | also has |
 |---|---|
-| `shape.outline`, `shape.class` | `from`: the provenance record that the edit replaced, written out (`source`, and `annotator`, `tool`, `tool_version`, `date` where it has them), not as its id, which a merge numbers again. After a merge, `annotator` is the name the person had (`params.identity.annotator`), not the key of the input. `shape.class` is also a new label text of the same class, then without `from` |
+| `shape.outline`, `shape.class` | `from`: the provenance record that the edit replaced, written out (`source`, and `annotator`, `tool`, `tool_version`, `date` where it has them), not as its id, which a merge numbers again. After a merge, `annotator` is the name the person had (`params.identity.annotator`), not the key of the input. `shape.class` is also a new label text of the same class, then without `from`. `shape.class` may have the old `label` and `number` |
 | `shape.name`, `shape.color` | nothing more |
-| `shape.join`, `shape.split`, `shape.delete` | what the old shape had: `of` (its id), `author`, `created`, `from` |
+| `shape.join`, `shape.split`, `shape.delete` | what the old shape had: `of` (its id), `author`, `created`, `from`. `shape.delete` may have its `label` and `number`, so that the number is not given again |
 
 - The edits of one kind by one person on one page are one record: the first, with what it replaced. An edit that changes nothing
   (a move by 0, the same fill, the same label) is none.

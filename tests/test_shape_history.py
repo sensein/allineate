@@ -159,6 +159,19 @@ def test_a_merge_joins_the_records_of_every_input_and_keeps_each_shapes_own():
         assert back.records == m.records and L.validate(m.to_dict()) == []
 
 
+def test_a_merge_keeps_the_numbers_of_the_shapes_and_of_a_deleted_one():
+    """"Cortex 2" (packages/annotate/src/numbers.ts): two files can both have one, and the id says which shape it is."""
+    one, two = drafted(), drafted(deleted=False)
+    for d in (one, two):
+        d.annotations["s1"].properties["number"] = 2
+    one.records[1].update(label={"source": "list", "list": "regions", "text": "Cortex", "class": 5}, number=3)
+    m = M.merge_documents({"a1": one, "b2": two}, merged_by="dave", date="2026-12-26", doc_id="m").doc
+    back = L.LabelDocument.from_dict(json.loads(L.canonical_json(m.to_dict())))
+    assert [back.annotations[f"{a}/s1"].properties["number"] for a in ("a1", "b2")] == [2, 2]
+    gone = [r for r in back.records if r["kind"] == "shape.delete"]
+    assert [(r["number"], r["label"]["text"]) for r in gone] == [(3, "Cortex")] and L.validate(m.to_dict()) == []
+
+
 def test_a_shape_that_one_input_deleted_and_another_kept_stays_with_the_deletion():
     """As approved: the merge keeps the shape with the deletion, and a person decides. The deleted copy is the same
     shape by the id, the author and the time it was drawn that its shape.delete names (`of`, `author`, `created`). Its edits

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { inOrder } from '../../annotate/src/numbers.js';
 import {
   factLines,
   groupShapes,
   iconOf,
-  inOrder,
   kindText,
   nameShapes,
   planeText,
@@ -44,6 +44,14 @@ describe('names of shapes', () => {
   it('counts within each label, and a typed name wins', () => {
     const n = nameShapes([shape('a', cortex), shape('b', white), shape('c', cortex), shape('d', cortex, { name: 'My one' })]);
     expect([...n.values()]).toEqual(['Cortex 1', 'White matter 1', 'Cortex 2', 'My one']);
+  });
+  it('uses the number that a shape has', () => {
+    const n = nameShapes([
+      shape('b', cortex, { number: 2 }),
+      shape('e', cortex, { number: 5 }),
+      shape('d', cortex, { number: 4, name: 'My one' }),
+    ]);
+    expect([...n.values()]).toEqual(['Cortex 2', 'Cortex 5', 'My one']);
   });
 });
 

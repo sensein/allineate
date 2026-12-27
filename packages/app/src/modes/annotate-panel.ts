@@ -1,7 +1,7 @@
 // The right panel of Annotate (docs/design/UI-MODES.md): only the annotations. The list is grouped by label, one plain row for each
 // shape, and the selected shape has a box under the list. Built with createElement and textContent only: labels, names and authors can
 // come from links and files. What a shape is stays in demo/trace-ui.js; this file shows it and passes on what the person does.
-import { labelKey as key } from '../../../annotate/src/labels.js';
+import { inOrder, labelKey as key } from '../../../annotate/src/labels.js';
 import { shownText } from '../../../annotate/src/project.js';
 import { icon, labelName, type Region } from './annotate-bars.js';
 import { historyBox } from './history-panel.js';
@@ -19,6 +19,8 @@ export interface PanelRegion extends Region {
   label: Label;
   /** typed by a person for this one shape */
   name?: string;
+  /** its number within its label, given when it was drawn */
+  number?: number;
   cls: number;
   task: string;
   kind: string;
@@ -38,25 +40,14 @@ export interface PanelRegion extends Region {
 const labelKey = (l: Label): string => key(l as Parameters<typeof key>[0]);
 export type Filter = 'all' | 'here' | 'new' | 'open';
 
-/**
- * the shapes in the order they were drawn, whatever the order of a file or a link: "Cortex 1" is the same shape before and after a save.
- * One without a time comes first; at the same time the ids decide
- */
-export function inOrder(regions: readonly PanelRegion[]): PanelRegion[] {
-  const at = (r: PanelRegion) => Date.parse(r.created ?? '') || 0;
-  return regions
-    .map((r) => ({ r, t: at(r) }))
-    .sort((a, b) => a.t - b.t || (a.r.id < b.r.id ? -1 : a.r.id > b.r.id ? 1 : 0))
-    .map((x) => x.r);
-}
-/** the name of each shape: its own, or its label with a number in the order given (see inOrder) */
+/** the name of each shape: its own, or its label with its number. One that has none yet (a file being read) is counted in the order given */
 export function nameShapes(regions: readonly PanelRegion[]): Map<string, string> {
   const n = new Map<string, number>();
   const out = new Map<string, string>();
   for (const r of regions) {
     const k = labelKey(r.label);
     n.set(k, (n.get(k) ?? 0) + 1);
-    out.set(r.id, r.name ?? `${labelName(r.label)} ${n.get(k)}`);
+    out.set(r.id, r.name ?? `${labelName(r.label)} ${r.number ?? n.get(k)}`);
   }
   return out;
 }
