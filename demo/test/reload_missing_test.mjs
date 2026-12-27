@@ -150,6 +150,16 @@ check('a saved shape deleted, then a reload while the redraw waits: it stays del
 s = await E.save(); check('... and Save writes the 21', !s.asked && s.ids.length === 21 && !s.ids.includes(eve[0]), J([s.asked, s.ids.length]));
 await E.ctx.close();
 
+// ---- Save right after a reload, and another image opens while Save waits for the redraw: no file of the view that went, and the page says so
+const F = await page('Fay', { fill: true }); await many(F, 5); s = await F.save(); check('Fay draws 5 filled shapes and saves them', !s.asked && s.ids.length === 5, J([s.asked, s.ids.length]));
+await F.p.reload(); await F.ready(); let got = null; const take = (d) => { got = d; }; F.p.on('download', take); await F.p.click('#hw-save-project');
+const waits = await F.until(() => /^Waiting for the 5 shapes that the reload brings back/.test(document.getElementById('told').textContent), null, 20000);
+await F.p.evaluate(() => { const e = document.getElementById('sample'); e.value = [...e.options].find((o) => o.value !== e.value).value; e.dispatchEvent(new Event('change')); });
+if (await F.until(() => document.getElementById('leave').open, null, 5000)) await F.p.click('#leave-go');
+const told = await F.until(() => /The file was not saved: another image was opened meanwhile/.test(document.getElementById('told').textContent), null, 30000); await sleep(3000); F.p.off('download', take);
+check('Save right after a reload, and another image opens while it waits: no file, and the page says so', waits && told && !got, J([waits, told, !!got, await F.p.evaluate(() => document.getElementById('told').textContent)]));
+await F.ctx.close();
+
 // ---- case 3: a layer of the shapes taken away by hand: the view kept for the reload has no shape, so the one drawn here is missing too
 const two = { ...file.doc, annotations: file.doc.annotations.slice(0, 2) }, f2 = path.join(TMP, 'two.json'); fs.writeFileSync(f2, J(two));
 const B = await page('Ben'); now = await B.open(f2); await B.draw(600, 300); const kept = await B.save();

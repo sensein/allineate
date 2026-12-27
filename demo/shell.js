@@ -1103,12 +1103,13 @@ let saidComments = false;                                                       
 const newNames = (way, names) => names.some((n) => !saidNames[way].has(n));
 const nowSaid = (way, names) => { for (const n of names) saidNames[way].add(n); };
 /** after a reload: until the own shapes that the redraw brings back are here, at most `limit` ms (#531). Those that wait for the approval, or that
- *  nothing brings, are not waited for: the question about them comes at once */
+ *  nothing brings, are not waited for: the question about them comes at once. Throws when another image opens meanwhile */
 async function shapesBack(limit = 60000) {
   const t = traceApi(), n = (t && t.coming) || 0; if (!n) return;
   const text = `Waiting for the ${n === 1 ? 'shape' : `${n} shapes`} that the reload brings back …`; tell(text, '', '', limit);
   for (const end = Date.now() + limit; traceApi() === t && t.coming && Date.now() < end;) await sleep(250);
   if ($('told').textContent === text) tell('');
+  if (traceApi() !== t) throw new Error('another image was opened meanwhile');   // the file would be made of the view that went
 }
 /** before a file is made: what the last one has and this page does not, since a reload (#506), and `also` (#526). False: do not save.
  *  It waits only for shapes that the redraw brings back (shapesBack), else it asks at once */
