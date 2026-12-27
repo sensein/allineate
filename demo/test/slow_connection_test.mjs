@@ -35,6 +35,8 @@ const csp = watchCsp(browser), context = await browser.newContext({ viewport: { 
 // what the archive's API says of the photo
 const PHOTO = { asset_id: 'be169ea2-0889-458c-a585-029f7d76169a', blob: 'df6eb39a-5df4-4e87-9a57-49925410532f', zarr: null, path: 'sub-MITU01/ses-20211005h21m12s47/micr/sub-MITU01_ses-20211005h21m12s47_sample-33_photo.jpg', size: 2627417, metadata: { digest: { 'dandi:dandi-etag': '20fa71dd60145ea97a966a8ccaeb7a9c-1' } } };
 await stubDandiApi(context, (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(r.request().url().includes(PHOTO.asset_id) ? PHOTO : { count: 0, next: null, previous: null, results: [] }) }));
+// The lists of files must come from the archive here, behind the images: watchCsp may answer them from a record, at once (#414)
+await context.route(/^https:\/\/dandiarchive\.s3\.amazonaws\.com\/\?/, (r) => r.continue());
 
 line.rate = 3e6 / 8;
 const page = await context.newPage(); page.on('pageerror', (e) => errors.push(e.message));
