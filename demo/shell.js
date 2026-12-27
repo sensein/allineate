@@ -201,7 +201,8 @@ function viewNow() {
   if (from.again && hashS !== null && !cameUp) return undefined;                 // the kept view has not come up, as without a network: it waits for the next reload (#527)
   return hashS === null ? { search: withMode(from.search, m.mode), hash: '', again } : null;
 }
-const keepView = () => { try { const v = viewNow(); if (v !== undefined && !keepStart(v) && v && !(v.again.talk && keepStart({ ...v, again: { ...v.again, talk: withoutTalk(v.again.talk) } }))) keepLost(); }   // no room: then it says how many comments there were, or that there was a view
+const keepView = () => { try { const v = viewNow(); if (v === undefined) return;
+  const room = keepStart(v) || !v || !!(v.again.talk && keepStart({ ...v, again: { ...v.again, talk: withoutTalk(v.again.talk) } })); if (!room) keepLost(); savedShapes.keep(room ? null : hook()); }   // no room: then it says how many comments there were, or that there was a view, and what was saved on it is missing
   catch (e) { /* the page is still starting: what it started from stays */ } };
 window.addEventListener('pagehide', keepView); document.addEventListener('visibilitychange', () => { if (document.hidden) keepView(); });   // a tablet may drop a hidden tab without a word
 /** `next` is on screen already, with shapes that are not saved: it stays as it is, instead of a question whether to drop them (#539) */

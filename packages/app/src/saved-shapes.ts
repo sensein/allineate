@@ -2,7 +2,7 @@
 // saved on it and is not on screen: with the shapes themselves (in memory, for the last MAX images), or only which there were (their ids, in
 // sessionStorage, which a reload leaves). When the image opens again, its shapes come back, or they count as away (Away of comments.ts), so
 // that the page says it, Save asks, and the next reload still knows. An opened project file goes with its shapes.
-import { noneAway, readTalk, withoutTalk, type Away, type KeptTalk } from '../../annotate/src/comments.js';
+import { bothAway, noneAway, readTalk, withoutTalk, type Away, type KeptTalk } from '../../annotate/src/comments.js';
 
 /** the part of trace-ui.js that this uses */
 export interface SavedTrace<S> {
@@ -34,6 +34,8 @@ export const talkWithSets = (talk: KeptTalk | null, sets: number): KeptTalk | nu
 
 export class SavedShapes<S, P extends { docs: readonly unknown[] }, H extends View<S>> {
   private readonly of = new Map<string, Kept<S, P>>();
+  /** what is saved on the image on screen, when its view has no room for a reload (#366) */
+  private noRoom: { asset: string; away: Away } | null = null;
   constructor(
     private readonly project: () => ProjectOf<H, P>,
     private readonly tab: Session | null,
@@ -50,8 +52,9 @@ export class SavedShapes<S, P extends { docs: readonly unknown[] }, H extends Vi
   }
   private note(): void {
     try {
-      const all = [...this.of].filter(([, k]) => k.away).map(([asset, k]) => [asset, k.away]);
-      if (all.length) this.tab?.setItem(KEY, JSON.stringify(Object.fromEntries(all)));
+      const all = new Map([...this.of].flatMap(([asset, k]) => (k.away ? [[asset, k.away] as const] : [])));
+      if (this.noRoom) all.set(this.noRoom.asset, bothAway(all.get(this.noRoom.asset) ?? null, this.noRoom.away)!);
+      if (all.size) this.tab?.setItem(KEY, JSON.stringify(Object.fromEntries(all)));
       else this.tab?.removeItem(KEY);
     } catch {
       /* no room */
@@ -66,12 +69,26 @@ export class SavedShapes<S, P extends { docs: readonly unknown[] }, H extends Vi
     this.of.set(talk.asset, { away, state: null, project: null });
     this.note();
   }
+  private shown(h: H) {
+    const k = h.trace.parked();
+    if (!k) return null;
+    const project = this.project().shownIn(h);
+    return { ...k, project, away: { ...k.away, sets: k.away.sets + (project ? project.docs.length - 1 : 0) } };
+  }
+  /** The view on screen was kept for a reload (null), or it has no room (`h`): then the next page finds what was saved on it, as away. Nothing
+   *  changes for this page, which still has the shapes */
+  keep(h: H | null): void {
+    const k = h && this.shown(h);
+    const had = this.noRoom;
+    this.noRoom = k && !noneAway(k.away) ? { asset: k.asset, away: k.away } : null;
+    if (had || this.noRoom) this.note();
+  }
   /** the view goes */
   park(h: H): void {
-    const k = h.trace.parked();
+    this.noRoom = null;
+    const k = this.shown(h);
     if (!k) return;
-    const project = this.project().shownIn(h);
-    const away = { ...k.away, sets: k.away.sets + (project ? project.docs.length - 1 : 0) };
+    const { away, project } = k;
     this.of.delete(k.asset);
     this.of.set(k.asset, { away: noneAway(away) ? null : away, state: k.state, project });
     const full = [...this.of.values()].filter((v) => v.state);
