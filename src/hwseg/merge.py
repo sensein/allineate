@@ -88,6 +88,7 @@ from hwseg.labels import (
     evaluation_labels,
     is_accepted_consensus,
     is_outline_only,
+    join_records,
     polygon_rings,
     validate,
     validate_deep,
@@ -376,6 +377,7 @@ def resample_document(doc: LabelDocument, grid: VolumeRef, *, chunks=None, doc_i
         prov = None if ls.prov is None else resample_array(ls.prov, doc.volume, grid, chunks)
         out.label_sets[name] = LabelSet(name, ls.task, ls.kind, labels, prov, copy.deepcopy(ls.instances))
     out.annotations = {k: copy.deepcopy(v) for k, v in doc.annotations.items()}
+    out.records = copy.deepcopy(doc.records)
     out.extra = copy.deepcopy(doc.extra)
     return out
 
@@ -1357,6 +1359,9 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
                                "sets": dict(sorted(sets.items())),
                                "params": {k: v for k, v in a.params.items() if k in ("log", "head")}})
 
+    # the records of shapes that are no longer in an input (#451): those of every input, each once. The shapes themselves
+    # keep theirs in their properties, with the id they had (`shape`), under their new id
+    doc.records = join_records(*(author_docs[a.author].records for a in inputs))
     report: dict = {"grid": grid.to_dict(), "merged_by": merged_by, "params": p.to_dict(), "authors": report_authors,
                     "tasks": {}}
     result = MergeResult(doc, report, p, names, author_sets)

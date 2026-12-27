@@ -43,7 +43,8 @@ from typing import Any
 import numpy as np
 
 SCHEMA = "hwseg.labels"
-SCHEMA_VERSION = "1.4.0"
+# 1.5.0: the records of shapes that are no longer in the document, `records`, and the history of each shape (issue #451)
+SCHEMA_VERSION = "1.5.0"
 # The oldest label format this library opens. 1.4.0 changed what an outline marks (holes and separate pieces, and a
 # polygon without its fill marks nothing), and there is no release before it, so an older document is refused with a
 # message, not read in another way (docs/labels/SCHEMA.md, "Compatibility").
@@ -83,6 +84,7 @@ LIMITS = {
     "label_bytes": 2 ** 31,         # decoded bytes of all stored chunks, from the declared shapes
     "provenance": 65535,            # provenance records (their ids are uint16 voxel values)
     "annotations": 200000,
+    "records": 200000,              # the records of shapes that are no longer in the document (issue #451)
     "outline_points": 10000,        # points of one polygon, all its rings together, or polyline (MAX_VERTICES of the page's tracing)
 }
 _DTYPE_BYTES = {"uint8": 1, "uint16": 2, "uint32": 4}
@@ -131,7 +133,7 @@ def limit_errors(d: Any, limits: dict | None = None) -> list[str]:
         return []
     e = []
     for key, cap, what in (("label_sets", "label_sets", "label sets"), ("provenance", "provenance", "records"),
-                           ("annotations", "annotations", "annotations")):
+                           ("annotations", "annotations", "annotations"), ("records", "records", "records")):
         v = d.get(key)
         if isinstance(v, (list, dict)) and len(v) > lim[cap]:
             e.append(f"{key}: {len(v)} {what} (limit {lim[cap]})")
@@ -606,7 +608,18 @@ _ANNOTATION_KEYS = frozenset({"id", "type", "class", "prov", "geometry", "label_
 LABEL_SOURCES = ("list", "ontology", "text")
 SHAPE_KINDS = ("line", "polygon", "freehand")   # properties.kind of the viewer's traced shapes (issue #145)
 _KNOWN_KEYS = frozenset({"schema", "schema_version", "doc_id", "volume", "classes", "provenance", "label_sets",
-                         "annotations", "version", "history", "extra"})
+                         "annotations", "records", "version", "history", "extra"})
+
+
+def join_records(*lists) -> list[dict]:
+    """Records of shapes (issues #462, #451) from several copies, each once (by ``kind`` and ``id``; the first copy wins), in
+    the order of time (``at``, then ``id``). What a record means is for the reader of its kind: here it is kept as it is."""
+    out: dict = {}
+    for lst in lists:
+        for r in lst or ():
+            if isinstance(r, dict):
+                out.setdefault((str(r.get("kind")), str(r.get("id"))), copy.deepcopy(r))
+    return sorted(out.values(), key=lambda r: (str(r.get("at")), str(r.get("id")), str(r.get("kind"))))
 
 
 class LabelDocument:
@@ -623,6 +636,9 @@ class LabelDocument:
         self.stored_version_held: bool | None = None
         self.version: dict | None = None
         self.history: list[dict] = []
+        # the records of shapes that are no longer in the document (label schema 1.5.0, issue #451): each with its
+        # shape.delete, so that the history of a shape stays when it is deleted, joined or split; kept as they are
+        self.records: list[dict] = []
         self.extra: dict = {}  # unknown keys, preserved on round trip
 
     # -- provenance
@@ -786,6 +802,8 @@ class LabelDocument:
                 e["instances"] = {str(k): {"class": CLASS_BY_ID[v["class"]].name, "prov": v["prov"]}
                                   for k, v in sorted(ls.instances.items())}
             d["label_sets"][name] = e
+        if self.records:
+            d["records"] = copy.deepcopy(self.records)
         if self.extra:
             d["extra"] = copy.deepcopy(self.extra)
         if include_version:
@@ -821,6 +839,9 @@ class LabelDocument:
         doc.extra = copy.deepcopy(d.get("extra", {}))
         for k in set(d) - _KNOWN_KEYS:  # keys of another program: keep them
             doc.extra[k] = copy.deepcopy(d[k])
+        # a reader older than 1.5.0 kept the records of deleted shapes under `extra` (issue #451): they come back here
+        older = doc.extra.pop("records", None) if isinstance(doc.extra.get("records"), list) else None
+        doc.records = join_records(d.get("records"), older)
         if deep:
             errs = validate_deep(doc)
             if errs:
@@ -1091,6 +1112,8 @@ def validate(d: Any) -> list[str]:
         return [f"schema_version: {older_error(d['schema_version'])}"]
     if not isinstance(d.get("doc_id"), str) or not d.get("doc_id"):
         e.append("doc_id: non-empty string required")
+    if not isinstance(d.get("records", []), list) or not all(isinstance(r, dict) for r in d.get("records", [])):
+        e.append("records: a list of objects required (the records of shapes that are no longer in the document)")
     vol = d.get("volume")
     vox = vol.get("voxel_size_um") if isinstance(vol, dict) else None
     shape = None

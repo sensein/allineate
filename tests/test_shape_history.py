@@ -1,0 +1,155 @@
+"""The history of a shape (issue #451): who or what drafted it and each edit since, as records in its ``properties.records``
+beside its comments (#462), and the records of shapes that are no longer in a document in its own ``records`` (label
+schema 1.5.0; docs/labels/SCHEMA.md, "History of a shape"). hwseg.labels keeps them as they are, hwseg.merge joins them,
+and what a training or a benchmark takes from a document does not change with them: the history says what happened, not
+how much a shape counts (docs/labels/QA.md)."""
+import copy
+import json
+import os
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from hwseg import labels as L
+from hwseg import merge as M
+
+VOL = L.VolumeRef(shape=(3, 8, 8), voxel_size_um=(4.0, 2.0, 2.0), dandiset="000108",
+                  asset="sub-X/ses-1/micr/sub-X_sample-1_stain-YO_SPIM.ome.zarr", level=3)
+T0, T1, T2, T3 = (f"2026-12-26T{h:02d}:00:00.000Z" for h in (9, 10, 11, 12))
+MODEL = {"source": "pseudo", "tool": "cellpose", "tool_version": "3.0.10", "date": "2026-12-14"}
+SQUARE = [[0.5, 0.5], [0.5, 7.5], [7.5, 7.5], [7.5, 0.5]]
+
+
+def rec(n, shape, by, kind, at, **more):
+    """A record in the form of #475: id, shape, by, at, kind, and the fields of its kind."""
+    return {"id": f"hist-{n:04d}", "shape": shape, "by": by, "at": at, "kind": kind, **more}
+
+
+def outline(shape="s1", by="ana", n=1, at=T1):
+    return rec(n, shape, by, "shape.outline", at, **{"from": MODEL})
+
+
+def drafted(history=True, deleted=True):
+    """A model's region that two people edited (ana moved its outline, ben renamed it), with a comment, and the records
+    of a second shape that ben deleted."""
+    d = L.LabelDocument(VOL, doc_id="history")
+    d.add_provenance("pseudo", tool="cellpose", tool_version="3.0.10", date="2026-12-14")
+    h = d.add_provenance("human", annotator="ana", date=T1, tool="allineate.trace")
+    d.add_label_set("regions", "regions", (3, 8, 8))
+    d.paint("regions", (slice(1, 2), slice(0, 4), slice(0, 4)), "cortex", h)
+    props = {"tool": "trace", "kind": "polygon", "mode": "add", "fill": True, "level": 3}
+    if history:
+        props["records"] = [outline(), rec(2, "s1", "ben", "shape.name", T2),
+                            rec(3, "s1", "ben", "comment.add", T2, text="Is this the edge?")]
+    d.add_annotation("polygon", "cortex", h, {"plane": {"axis": "z", "position_um": 4.0}, "vertices_um": SQUARE}, ann_id="s1",
+                     label_set="regions", properties=props, author="ana", created=T0)
+    if deleted:
+        d.records = [outline("s2", "ben", 4, T1),
+                     rec(5, "s2", "ben", "shape.delete", T3, of="s2", author="ana", created=T0, **{"from": MODEL})]
+    return d
+
+
+def test_the_history_of_a_shape_and_of_a_deleted_one_is_kept_as_it_is():
+    d = drafted()
+    out = json.loads(L.canonical_json(d.to_dict()))
+    assert out["schema_version"] == L.SCHEMA_VERSION == "1.5.0" and L.validate(out) == []
+    assert out["records"] == drafted().records and "extra" not in out
+    (a,) = out["annotations"]
+    assert [r["kind"] for r in a["properties"]["records"]] == ["shape.outline", "shape.name", "comment.add"]
+    back = L.LabelDocument.from_dict(out)
+    assert back.records == d.records and L.canonical_json(back.to_dict()) == L.canonical_json(out)
+
+
+def test_a_document_without_deleted_shapes_has_no_records_key():
+    assert "records" not in drafted(deleted=False).to_dict()
+    assert L.LabelDocument.from_dict(drafted(deleted=False).to_dict()).records == []
+
+
+def test_records_that_an_older_reader_kept_under_extra_come_back():
+    """A reader older than 1.5.0 writes the top-level key it does not know back under `extra`."""
+    d = drafted().to_dict()
+    r0, r1 = d.pop("records")
+    d["extra"] = {"records": [r1, r0], "other": {"x": 1}}
+    back = L.LabelDocument.from_dict(d)
+    assert back.records == [r0, r1] and back.extra == {"other": {"x": 1}}
+    d["records"], d["extra"]["records"] = [r1], [r0, r1]                 # both: each record once
+    assert L.LabelDocument.from_dict(d).records == [r0, r1]
+
+
+@pytest.mark.parametrize("bad", ["records", {"a": 1}, [1], [{"id": "x"}, None]])
+def test_records_are_a_list_of_objects(bad):
+    d = drafted().to_dict()
+    d["records"] = bad
+    assert any(e.startswith("records: a list of objects required") for e in L.validate(d))
+
+
+def test_the_records_of_a_document_have_a_limit():
+    d = drafted().to_dict()
+    assert L.limit_errors(d, {"records": 1}) == ["records: 2 records (limit 1)"] and L.limit_errors(d) == []
+
+
+def test_join_records_keeps_each_record_once_the_first_copy_and_the_order_of_time():
+    a, b, c = outline(n=1, at=T2), outline("s2", n=2, at=T1), rec(1, "s1", "ben", "shape.name", T1)
+    changed = {**a, "by": "someone else"}
+    assert L.join_records([a, b], [changed, c, "not a record"], None) == [c, b, a]   # same id, another kind: both
+    assert L.join_records([changed], [a]) == [changed]
+    assert L.join_records([a, b, c]) == L.join_records([c], [b, a])
+
+
+def test_a_merge_joins_the_records_of_every_input_and_keeps_each_shapes_own():
+    one, two = drafted(), drafted(deleted=False)
+    two.records = [drafted().records[0], rec(6, "s3", "cy", "shape.delete", T2, of="s3")]   # one record both have
+    for order in ((("a1", one), ("b2", two)), (("b2", two), ("a1", one))):
+        m = M.merge_documents(dict(order), merged_by="dave", date="2026-12-26", doc_id="m").doc
+        assert m.records == L.join_records(one.records, two.records) and len(m.records) == 3
+        for author in ("a1", "b2"):
+            assert m.annotations[f"{author}/s1"].properties["records"] == one.annotations["s1"].properties["records"]
+        back = L.LabelDocument.from_dict(json.loads(L.canonical_json(m.to_dict())))
+        assert back.records == m.records and L.validate(m.to_dict()) == []
+
+
+def test_a_resampled_document_keeps_its_records():
+    d = drafted()
+    fine = L.VolumeRef((3, 16, 16), (4.0, 1.0, 1.0), dandiset=VOL.dandiset, asset=VOL.asset, level=2)
+    assert M.resample_document(d, fine).records == d.records
+
+
+def test_what_a_training_or_a_benchmark_takes_does_not_change_with_the_history():
+    """The page writes no weight and no truth: only what a person did. The same voxels, the same weights, the same truth,
+    with and without the history, also after a merge."""
+    with_h, without = drafted(), drafted(history=False, deleted=False)
+    assert with_h.provenance == without.provenance
+    for a, b in ((with_h, without),
+                 tuple(M.merge_documents({"a1": x, "b2": copy.deepcopy(x)}, merged_by="dave", date="2026-12-26", doc_id="m").doc
+                       for x in (with_h, without))):
+        sets = sorted(a.label_sets)
+        assert sets == sorted(b.label_sets)
+        for s in sets:
+            (ca, wa), (cb, wb) = L.training_targets(a, s), L.training_targets(b, s)
+            assert np.array_equal(ca, cb) and np.array_equal(wa, wb)
+            assert np.array_equal(L.evaluation_labels(a, s), L.evaluation_labels(b, s))
+        assert L.PseudoLabelPolicy().prov_weights(a) == L.PseudoLabelPolicy().prov_weights(b)
+    for r in [*with_h.records, *with_h.annotations["s1"].properties["records"]]:
+        assert not {"weight", "status", "truth", "accepted", "benchmark"} & set(r)
+
+
+# ---- the merge step of the browser test (demo/test/shape_history_test.mjs): CI's browser jobs have no Python with hwseg, so the
+# merge is of the files that test saved once (the draft, and the file of the second person), and the browser test reads it
+HISTORY = Path(__file__).parent / "fixtures" / "history"
+
+
+def test_the_merge_of_the_files_of_the_browser_test_keeps_the_history_of_each_shape():
+    draft, edited = (L.LabelDocument.from_dict(json.loads((HISTORY / f).read_text())) for f in ("draft.json", "edited.json"))
+    m = M.merge_documents({"a1": edited, "b2": draft}, merged_by="merger", date="2026-12-26", doc_id="merged-history").doc
+    text = L.canonical_json(m.to_dict())
+    if os.environ.get("UPDATE_HISTORY_FIXTURES"):
+        (HISTORY / "merged.json").write_text(text)
+    assert text == (HISTORY / "merged.json").read_text()
+    said = {sid: a.properties.get("records", []) for sid, a in edited.annotations.items()}
+    assert any(said.values()) and edited.records and [r["kind"] for r in edited.records] == ["shape.delete"]
+    for sid, records in said.items():
+        assert m.annotations[f"a1/{sid}"].properties.get("records", []) == records
+        assert m.annotations[f"b2/{sid}"].properties.get("records", []) == []           # the draft had none
+    assert m.records == edited.records and L.validate(json.loads(text)) == []
+    assert not any("edited_by" in a.properties for a in m.annotations.values())

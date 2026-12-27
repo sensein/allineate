@@ -68,6 +68,18 @@ function joinRecs(list, also = () => "") {
   return [...all.values()].sort(inTime);
 }
 
+// packages/annotate/src/history.ts
+var HISTORY_KINDS = [
+  "shape.outline",
+  "shape.class",
+  "shape.name",
+  "shape.color",
+  "shape.join",
+  "shape.split",
+  "shape.delete"
+];
+var HISTORY_SET = new Set(HISTORY_KINDS);
+
 // packages/annotate/src/comments.ts
 var COMMENT_LIMITS = {
   /** characters of one text */
@@ -561,10 +573,17 @@ function namesInLabels(doc) {
     const p = a && typeof a === "object" ? a.properties : null;
     if (p && typeof p === "object") add(p.edited_by, "annotations[].properties.edited_by");
   }
-  for (const a of doc.annotations ?? []) {
-    const list = a?.properties?.records;
-    for (const r of Array.isArray(list) ? list : []) add(r?.by, "annotations[].properties.records[].by");
-  }
+  const inRecords = (list, f) => {
+    for (const r of Array.isArray(list) ? list : []) {
+      const x = r;
+      add(x?.by, `${f}.by`);
+      add(x?.author, `${f}.author`);
+      add(x?.from?.annotator, `${f}.from.annotator`);
+    }
+  };
+  for (const a of doc.annotations ?? [])
+    inRecords(a?.properties?.records, "annotations[].properties.records[]");
+  inRecords(doc.records, "records[]");
   for (const p of prov) add(p.notes, NOTES_FIELD);
   return [...out].map(([name, fields]) => ({ name, fields }));
 }

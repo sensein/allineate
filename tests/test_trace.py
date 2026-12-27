@@ -648,12 +648,24 @@ def saved_session(ng, talk=None):
     return L.canonical_json(ng.trace.document(VOLUME, [model, big, hole, over, line, unfilled, other], annotator="tester").to_dict())
 
 
-def page_edit(ng, o, vertices=None, by="editor-b", at="2026-12-22T09:00:00.000Z"):
-    """A loaded shape (an outline of trace.load) as the page sends it after an edit: the shape with its new vertices, who
-    edited it and when, and its voxels filled again from them (the page's own fill, without simplification)."""
+def edit_record(o, by="editor-b", at="2026-12-22T09:00:00.000Z", kind="shape.outline"):
+    """The record that the page adds to the records of a loaded shape (an outline of trace.load) when a person edits it
+    (#451): who, when, the kind of edit, and for its outline or class what made the voxels the edit replaces (`from`)."""
+    r = {"id": "h" + hashlib.sha256(f"{o['id']} {by} {kind}".encode()).hexdigest()[:15], "shape": o["id"], "by": by, "at": at, "kind": kind}
+    p = o.get("prov")
+    if kind in ("shape.outline", "shape.class") and isinstance(p, dict) and p.get("source"):
+        r["from"] = {k: p[k] for k in ("source", "annotator", "tool", "tool_version", "date") if p.get(k)}
+    return r
+
+
+def page_edit(ng, o, vertices=None, by="editor-b", at="2026-12-22T09:00:00.000Z", kind="shape.outline"):
+    """A loaded shape (an outline of trace.load) as the page sends it after an edit: the shape with its new vertices and its
+    voxels filled again from them (the page's own fill, without simplification), and its records with the record of the
+    edit (`records`, which page_export sends as the page does). The page writes no edited_by / edited any more (#451)."""
     sh = {k: o[k] for k in ("id", "kind", "mode", "cls", "label", "axis", "index", "author", "created", "fill")}
-    sh.update(closed=o["kind"] != "line", level=1, vertices=vertices or o["vertices"], edited_by=by, edited=at)
-    e = {"task": o["task"], "base_shape": o["id"], "shape": sh, "edited": True, "box": [0] * 6, "data": np.zeros(0, np.uint8), "fill": None}
+    sh.update(closed=o["kind"] != "line", level=1, vertices=vertices or o["vertices"])
+    e = {"task": o["task"], "base_shape": o["id"], "shape": sh, "edited": True, "box": [0] * 6, "data": np.zeros(0, np.uint8), "fill": None,
+         "records": [*(o.get("records") or []), edit_record(o, by, at, kind)]}
     if sh["closed"] and sh["fill"]:
         r0, c0, m, poly = ng.trace.fill(np.asarray(sh["vertices"], float), PLANE[sh["axis"]])
         sh["vertices"] = [[round(float(a), 4), round(float(b), 4)] for a, b in poly]
@@ -664,17 +676,20 @@ def page_edit(ng, o, vertices=None, by="editor-b", at="2026-12-22T09:00:00.000Z"
     return e
 
 
-def page_export(ng, vol, edits, base_text, annotator="editor-b", omit=None, records=None):
+def page_export(ng, vol, edits, base_text, annotator="editor-b", omit=None, records=None, gone=None):
     """The page's export (document_js): the edits as JSON with offsets into one byte string; `omit`: the current name, with
-    "Omit my current name"; `records`: {shape id: its comments}, for loaded shapes whose comments changed here (#462)."""
+    "Omit my current name"; `records`: {shape id: its records}, for loaded shapes whose comments changed here (#462), over
+    those of the edits (page_edit, #451); `gone`: the records of shapes that are no longer in the document (#451)."""
     meta, parts, off = [], [], 0
+    records = {**{e["base_shape"]: e["records"] for e in edits if "records" in e and "base_shape" in e}, **(records or {})}
     for e in edits:
         d = np.asarray(e.get("data", np.zeros(0, np.uint8)), np.uint8).reshape(-1)
-        meta.append({**{k: v for k, v in e.items() if k != "data"}, "offset": off, "length": int(d.size)})
+        meta.append({**{k: v for k, v in e.items() if k not in ("data", "records")}, "offset": off, "length": int(d.size)})
         off += d.size
         parts.append(d)
     return json.loads(ng.trace.document_js(json.dumps(vol), json.dumps(meta), np.concatenate(parts).tobytes() if parts else b"",
-                                           annotator, "ignored", base_text, json.dumps(records or {}), omit))
+                                           annotator, "ignored", base_text, json.dumps(records or {}), omit,
+                                           json.dumps(gone or [])))
 
 
 def put(arr, e, value):
@@ -717,12 +732,13 @@ def test_edited_loaded_shapes_keep_their_author_and_record_the_edit(ng):
     assert out["provenance"][:len(before["provenance"])] == before["provenance"]
     (rec,) = out["provenance"][len(before["provenance"]):]
     assert rec["source"] == "human" and rec["annotator"] == "editor-b" and rec["tool"] == "allineate.trace"
-    # an edited shape keeps its id, author, created time and label; who edited it and when are recorded beside them
+    # an edited shape keeps its id, author, created time and label; who edited it, when and how are in its records (#451)
     for sid, e in (("sbig", big), ("sline", line)):
         a, b = old[sid], new[sid]
         assert (b["author"], b["created"], b["label"], b["label_set"], b["class"]) == (a["author"], a["created"], a["label"], a["label_set"], a["class"])
-        assert b["properties"]["edited_by"] == "editor-b" and b["properties"]["edited"] == "2026-12-22T09:00:00.000Z"
-        assert {k: v for k, v in b["properties"].items() if k not in ("edited_by", "edited")} == a["properties"]
+        assert b["properties"] == {**a["properties"], "records": e["records"]} and "edited_by" not in b["properties"]
+        (h,) = e["records"]
+        assert (h["by"], h["at"], h["kind"], h["from"]["source"]) == ("editor-b", "2026-12-22T09:00:00.000Z", "shape.outline", "human")
         assert b["prov"] == rec["id"] != a["prov"] and b["geometry"] != a["geometry"]
     assert new["sbig"]["geometry"]["vertices_um"][0] == [7 * 3.0 + 1.5, 6 * 3.0 + 1.5]
     # its voxels: what no shape covers, then the shapes in order, the moved region with the editor's record, the corner gone
@@ -738,7 +754,8 @@ def test_edited_loaded_shapes_keep_their_author_and_record_the_edit(ng):
     # loaded again: it still splits into its shapes, the edit shows, and an export without edits changes nothing
     vol2, blocks2, outlines2 = ng.trace.load(out)
     o2 = {x["id"]: x for x in outlines2}
-    assert not any("fixed" in x for x in outlines2) and o2["sbig"]["edited_by"] == "editor-b" and "edited_by" not in o2["shole"]
+    assert not any("fixed" in x for x in outlines2) and o2["sbig"]["records"] == big["records"] and "records" not in o2["shole"]
+    assert not any("edited_by" in x for x in outlines2)
     assert np.array_equal(composed(vol2, blocks2, outlines2, "regions"), lab)
     again = L.LabelDocument.from_dict(page_export(ng, vol2, [], L.canonical_json(out)))
     assert again.content_hash() == back.content_hash()
@@ -760,7 +777,7 @@ def test_a_set_painted_over_by_another_tool_keeps_its_filled_shapes_fixed(ng):
     # a line has no voxels: it can still be edited, and the set's voxels stay as they were
     out = page_export(ng, vol, [page_edit(ng, o["sline"], [[2, 3], [9, 12], [12, 4]])], text)
     assert out["label_sets"]["regions"] == json.loads(text)["label_sets"]["regions"]
-    assert {a["id"]: a for a in out["annotations"]}["sline"]["properties"]["edited_by"] == "editor-b"
+    assert {a["id"]: a for a in out["annotations"]}["sline"]["properties"]["records"][-1]["by"] == "editor-b"
 
 
 # ---- holes and pieces (label schema 1.4.0): a polygon's voxels are what an odd number of its rings go around, an edit keeps its
@@ -816,14 +833,14 @@ def test_an_edit_of_a_shape_with_holes_keeps_its_rings_and_its_outline_cannot_ch
     r = o["sring"]
     # relabeled on the page: the same outline, its own voxels with the new class
     sh = {k: r[k] for k in ("id", "kind", "mode", "axis", "index", "author", "created", "fill", "vertices")}
-    sh.update(cls=6, label={"source": "list", "list": "regions", "text": L.CLASS_BY_ID[6].name, "class": 6}, closed=True, level=1,
-              edited_by="editor-b", edited="2026-12-22T09:00:00.000Z")
-    relabel = {"task": "regions", "base_shape": "sring", "shape": sh, "edited": True, "box": r["mask"]["box"], "data": r["mask"]["data"], "fill": 6}
+    sh.update(cls=6, label={"source": "list", "list": "regions", "text": L.CLASS_BY_ID[6].name, "class": 6}, closed=True, level=1)
+    relabel = {"task": "regions", "base_shape": "sring", "shape": sh, "edited": True, "box": r["mask"]["box"], "data": r["mask"]["data"], "fill": 6,
+               "records": [edit_record(r, kind="shape.class")]}
     out = page_export(ng, vol, [relabel], text)
     assert L.validate(out) == []
     old, new = ({a["id"]: a for a in x["annotations"]} for x in (before, out))
     assert new["sring"]["geometry"] == old["sring"]["geometry"] and len(new["sring"]["geometry"]["rings_um"]) == 2
-    assert new["sring"]["class"] == old["sbeside"]["class"] != old["sring"]["class"] and new["sring"]["properties"]["edited_by"] == "editor-b"
+    assert new["sring"]["class"] == old["sbeside"]["class"] != old["sring"]["class"] and new["sring"]["properties"]["records"] == relabel["records"]
     assert all(L.canonical_json(new[s]) == L.canonical_json(old[s]) for s in ("sbeside", "sbare"))
     lab, _ = L.LabelDocument.from_dict(out).class_and_prov("regions")
     assert (lab[4, 7, 7], lab[4, 35, 8], lab[4, 15, 15]) == (6, 6, 0)              # the piece too, and the hole stays empty
@@ -889,19 +906,18 @@ def test_a_new_name_or_color_keeps_the_record_and_the_voxels(ng):
     text = saved_session(ng)
     before = json.loads(text)
     vol, _blocks, o = loaded(ng, text)
-    named = page_edit(ng, o["sbig"])
+    named = page_edit(ng, o["sbig"], kind="shape.name")
     named["shape"].update(name="cortex left", color="#12ab34")
     # a shape that only took the new color of its label: not edited, so nobody is recorded as its editor
     touched = page_edit(ng, o["sover"])
-    touched.pop("edited")
+    touched.pop("edited"); touched.pop("records")
     touched["shape"].update(color="#12ab34")
     out = page_export(ng, vol, [named, touched], text)
     assert L.validate(out) == []
     assert out["label_sets"] == before["label_sets"] and out["provenance"] == before["provenance"]   # no new record, no repaint
     old, new = by_id(before), by_id(out)
     assert new["sbig"]["prov"] == old["sbig"]["prov"] and new["sover"]["prov"] == old["sover"]["prov"]
-    assert new["sbig"]["properties"] == {**old["sbig"]["properties"], "name": "cortex left", "color": "#12ab34",
-                                         "edited_by": "editor-b", "edited": "2026-12-22T09:00:00.000Z"}
+    assert new["sbig"]["properties"] == {**old["sbig"]["properties"], "name": "cortex left", "color": "#12ab34", "records": named["records"]}
     assert new["sover"]["properties"] == {**old["sover"]["properties"], "color": "#12ab34"}
     assert [a["id"] for a in out["annotations"]] == [a["id"] for a in before["annotations"]]
 
@@ -933,9 +949,10 @@ def test_an_edit_of_another_tools_polygon_keeps_its_own_properties(ng):
     text = mixed_session(ng)
     before = json.loads(text)
     vol, _blocks, o = loaded(ng, text)
-    out = page_export(ng, vol, [page_edit(ng, o["sother"], square(31, 31, 6))], text)
+    e = page_edit(ng, o["sother"], square(31, 31, 6))
+    out = page_export(ng, vol, [e], text)
     old, new = by_id(before), by_id(out)
-    assert new["sother"]["properties"] == {**old["sother"]["properties"], "edited_by": "editor-b", "edited": "2026-12-22T09:00:00.000Z"}
+    assert new["sother"]["properties"] == {**old["sother"]["properties"], "records": e["records"]}
     assert all(L.canonical_json(new[s]) == L.canonical_json(old[s]) for s in ("sme", "smodel", "sagreed"))
 
 
@@ -1264,8 +1281,19 @@ def test_omit_my_current_name_covers_who_edited_a_shape_in_an_earlier_session(ng
     later = page_edit(ng, o["sover"], square(21, 21, 10), by="anonymous")  # a later session, saved with "Omit my current name"
     out = page_export(ng, vol, [later], first, annotator="anonymous", omit="editor-b")
     new = by_id(out)
-    assert new["sbig"]["properties"]["edited_by"] == new["sover"]["properties"]["edited_by"] == "anonymous"
-    assert by_id(page_export(ng, vol, [later], first, annotator="anonymous"))["sbig"]["properties"]["edited_by"] == "editor-b"
+    assert [r["by"] for r in new["sbig"]["properties"]["records"]] == [r["by"] for r in new["sover"]["properties"]["records"]] == ["anonymous"]
+    assert [r["by"] for r in by_id(page_export(ng, vol, [later], first, annotator="anonymous"))["sbig"]["properties"]["records"]] == ["editor-b"]
+    # an older file's edited_by (#254), which is read and no longer written: the same
+    old = json.loads(first)
+    for a in old["annotations"]:
+        if a["id"] == "sbig":
+            a["properties"] = {**{k: v for k, v in a["properties"].items() if k != "records"}, "edited_by": "editor-b", "edited": "2026-12-22T09:00:00.000Z"}
+    if isinstance(old.get("version"), dict):
+        old["version"]["content_hash"] = L.stored_hash(old)             # as that page committed it
+    vol, _blocks, o = loaded(ng, L.canonical_json(old))
+    assert o["sbig"]["edited_by"] == "editor-b"
+    out = by_id(page_export(ng, vol, [page_edit(ng, o["sover"], square(21, 21, 10), by="anonymous")], L.canonical_json(old), annotator="anonymous", omit="editor-b"))
+    assert out["sbig"]["properties"]["edited_by"] == "anonymous" and "records" not in out["sbig"]["properties"]
 
 
 # ---- who made the first draft survives every step (issue #254; satra on #451): save, open, an edit by a second person, save,
@@ -1289,6 +1317,27 @@ def someone_else(ng):
     return doc
 
 
+def test_the_records_of_deleted_shapes_go_from_the_file_to_the_page_and_back(ng):
+    """trace.load gives the page the records of shapes that are no longer in the file (label schema 1.5.0, #451); the export
+    writes them with those of the shapes deleted here, each once, and Omit my current name covers who deleted a shape."""
+    d = json.loads(saved_session(ng))
+    old = [{"id": "hist-0001", "shape": "sgone", "by": "ana", "at": "2026-12-20T09:00:00.000Z", "kind": "shape.delete", "of": "sgone"}]
+    d["records"] = old
+    if isinstance(d.get("version"), dict):
+        d["version"]["content_hash"] = L.stored_hash(d)
+    text = L.canonical_json(d)
+    assert json.loads(ng.trace.load_js(text)[0])["gone"] == old
+    assert json.loads(ng.trace.load_js(saved_session(ng))[0])["gone"] == []
+    vol, _blocks, o = loaded(ng, text)
+    new = [{"id": "hist-0002", "shape": "sover", "by": "editor-b", "at": "2026-12-22T09:00:00.000Z", "kind": "shape.delete", "of": "sover",
+            "author": o["sover"]["author"]}]
+    out = page_export(ng, vol, [removal("sover")], text, gone=[*old, *new])
+    assert out["records"] == [*old, *new] and "sover" not in by_id(out) and L.validate(out) == []
+    out = page_export(ng, vol, [removal("sover")], text, annotator="anonymous", omit="editor-b", gone=[*old, *new])
+    assert [r["by"] for r in out["records"]] == ["ana", "anonymous"]
+    assert page_export(ng, vol, [], text)["records"] == old                # nothing deleted here: the file's stay
+
+
 def merged(ng, text):
     from hwseg import merge as M
     m = M.merge_documents({"lab1": L.LabelDocument.from_dict(json.loads(text)), "lab2": someone_else(ng)},
@@ -1302,18 +1351,19 @@ def test_the_first_author_stays_through_edits_saves_and_a_merge_when_the_file_ha
     assert o["s1"]["author"] == "alice"
     one = L.canonical_json(page_export(ng, vol, [page_edit(ng, o["s1"], square(6, 6, 12))], text))       # editor-b moves it
     vol, _blocks, o = loaded(ng, one)
-    assert o["s1"]["author"] == "alice" and o["s1"]["edited_by"] == "editor-b" and o["s1"]["prov"]["annotator"] == "editor-b"
+    assert o["s1"]["author"] == "alice" and [r["by"] for r in o["s1"]["records"]] == ["editor-b"] and o["s1"]["prov"]["annotator"] == "editor-b"
     e = page_edit(ng, o["s1"], square(7, 6, 12), by="editor-c")                                           # a second person
     two = page_export(ng, vol, [e], one, annotator="editor-c")
     a = by_id(two)["s1"]
-    assert a["author"] == "alice" and a["properties"]["edited_by"] == "editor-c"
+    assert a["author"] == "alice" and [r["by"] for r in a["properties"]["records"]] == ["editor-b", "editor-c"] and "edited_by" not in a["properties"]
+    assert a["properties"]["records"][1]["from"]["annotator"] == "editor-b"                              # what editor-c's edit replaced
     assert "author" not in by_id(two)["s2"]                                                               # nobody edited it
     vol, _blocks, o = loaded(ng, L.canonical_json(two))
     assert (o["s1"]["author"], o["s2"]["author"]) == ("alice", "alice")
     # merged with bob's labels: still alice's, also edited in the merged file
     m = merged(ng, L.canonical_json(two))
     vol, _blocks, o = loaded(ng, m)
-    assert (o["lab1/s1"]["author"], o["lab1/s1"]["edited_by"], o["lab2/s1"]["author"]) == ("alice", "editor-c", "bob")
+    assert (o["lab1/s1"]["author"], [r["by"] for r in o["lab1/s1"]["records"]], o["lab2/s1"]["author"]) == ("alice", ["editor-b", "editor-c"], "bob")
     # a shape nobody edited has no author key: its record's annotator is now the merge's key, and alice is in params.identity
     rec = {p["id"]: p for p in json.loads(m)["provenance"]}[by_id(json.loads(m))["lab1/s2"]["prov"]]
     assert (rec["annotator"], rec["params"]["identity"]["annotator"], o["lab1/s2"]["author"]) == ("lab1", "alice", "alice")
@@ -1328,7 +1378,7 @@ def test_the_first_author_stays_through_edits_saves_and_a_merge_when_the_file_ha
     out = page_export(ng, vol, [page_edit(ng, o["lab1/s1"], square(8, 6, 12), by="dave")], m, annotator="dave")
     assert by_id(out)["lab1/s1"]["author"] == "alice"
     _vol, _blocks, o = loaded(ng, L.canonical_json(out))
-    assert o["lab1/s1"]["author"] == "alice" and o["lab1/s1"]["edited_by"] == "dave"
+    assert o["lab1/s1"]["author"] == "alice" and [r["by"] for r in o["lab1/s1"]["records"]][-1] == "dave"
 
 
 def test_a_new_name_or_color_never_takes_the_record_through_saves_and_a_merge(ng):
@@ -1336,19 +1386,19 @@ def test_a_new_name_or_color_never_takes_the_record_through_saves_and_a_merge(ng
     first = json.loads(text)
     alice = by_id(first)["s1"]["prov"]
     vol, _blocks, o = loaded(ng, text)
-    named = page_edit(ng, o["s1"])
+    named = page_edit(ng, o["s1"], kind="shape.name")
     named["shape"].update(name="left", color="#12ab34")
     took = page_edit(ng, o["s2"])                                        # the same label: it takes the new color, nothing else
-    took.pop("edited")
+    took.pop("edited"); took.pop("records")
     took["shape"].update(color="#12ab34")
     one = L.canonical_json(page_export(ng, vol, [named, took], text))
     vol, _blocks, o = loaded(ng, one)
-    e = page_edit(ng, o["s1"], by="editor-c")                            # a second person: a new name and color again
+    e = page_edit(ng, o["s1"], by="editor-c", kind="shape.name")         # a second person: a new name and color again
     e["shape"].update(name="left part", color="#3456cd")
     two = page_export(ng, vol, [e], one, annotator="editor-c")
     a = by_id(two)["s1"]
-    assert (a["prov"], a["author"], a["properties"]["edited_by"], a["properties"]["name"]) == (alice, "alice", "editor-c", "left part")
-    assert by_id(two)["s2"]["prov"] == alice and "edited_by" not in by_id(two)["s2"]["properties"]
+    assert (a["prov"], a["author"], [r["by"] for r in a["properties"]["records"]], a["properties"]["name"]) == (alice, "alice", ["editor-b", "editor-c"], "left part")
+    assert by_id(two)["s2"]["prov"] == alice and "records" not in by_id(two)["s2"]["properties"]
     assert two["label_sets"] == first["label_sets"] and two["provenance"] == first["provenance"]          # no repaint, no new record
     # merged with bob's labels: alice's record (her name kept in it) still holds the shape and its voxels; a new name in the
     # merged file keeps it too
@@ -1396,9 +1446,9 @@ def test_comments_stay_with_a_loaded_shape_through_the_split_edits_a_delete_save
     out = page_export(ng, vol, [big, line, removal("sover")], text, records={"sbig": big_said, "stissue": tissue_said})
     assert L.validate(out) == []
     old, new = by_id(before), by_id(out)
-    assert new["sbig"]["properties"]["records"] == big_said and new["sbig"]["properties"]["edited_by"] == "editor-b"
+    assert new["sbig"]["properties"]["records"] == big_said and "edited_by" not in new["sbig"]["properties"]
     assert new["sbig"]["geometry"] != old["sbig"]["geometry"]
-    assert new["sline"]["properties"]["records"] == talk["sline"] and new["sline"]["properties"]["name"] == "edge"
+    assert new["sline"]["properties"]["records"] == line["records"] and line["records"][:-1] == talk["sline"] and new["sline"]["properties"]["name"] == "edge"
     # the deleted shape takes its comments with it; the shape that was only commented on changes in its comments alone
     assert "sover" not in new and not any(r["shape"] == "sover" for a in out["annotations"] for r in a["properties"].get("records", []))
     assert new["stissue"]["properties"] == {**old["stissue"]["properties"], "records": tissue_said}
@@ -1409,23 +1459,24 @@ def test_comments_stay_with_a_loaded_shape_through_the_split_edits_a_delete_save
     # opened again: the comments are there, the shapes still split, and a save without edits changes nothing
     one = L.canonical_json(out)
     vol, _blocks, o = loaded(ng, one)
-    assert {s: x.get("records") for s, x in o.items()} == {"sbig": big_said, "shole": None, "sline": talk["sline"], "sopen": None, "stissue": tissue_said}
+    assert {s: x.get("records") for s, x in o.items()} == {"sbig": big_said, "shole": None, "sline": line["records"], "sopen": None, "stissue": tissue_said}
     assert not any("fixed" in x for x in o.values()) and [s for s in o if "mask" in o[s]] == ["sbig", "shole", "stissue"]
     assert L.LabelDocument.from_dict(page_export(ng, vol, [], one)).content_hash() == L.LabelDocument.from_dict(out).content_hash()
     e = page_edit(ng, o["sbig"], [[5, 5], [5, 25], [25, 25], [25, 5]], by="editor-c")               # moved back by another person
     e["shape"]["records"] = o["sbig"]["records"]
     two = L.canonical_json(page_export(ng, vol, [e], one, annotator="editor-c"))
-    assert by_id(json.loads(two))["sbig"]["properties"]["records"] == big_said
+    big_now = e["records"]                                               # the comments, and who moved it back (#451)
+    assert by_id(json.loads(two))["sbig"]["properties"]["records"] == big_now and big_now[:-1] == big_said
     # merged with bob's labels: each shape keeps its comments (with the id it had, #469), and can still be edited
     m = merged(ng, two)
     md = by_id(json.loads(m))
-    assert md["lab1/sbig"]["properties"]["records"] == big_said and md["lab1/stissue"]["properties"]["records"] == tissue_said
+    assert md["lab1/sbig"]["properties"]["records"] == big_now and md["lab1/stissue"]["properties"]["records"] == tissue_said
     vol, _blocks, o = loaded(ng, m)
-    assert o["lab1/sbig"]["records"] == big_said and "fixed" not in o["lab1/sbig"] and "mask" in o["lab1/sbig"]
+    assert o["lab1/sbig"]["records"] == big_now and "fixed" not in o["lab1/sbig"] and "mask" in o["lab1/sbig"]
     e = page_edit(ng, o["lab1/sbig"], [[6, 5], [6, 25], [26, 25], [26, 5]], by="dave")
     e["shape"]["records"] = o["lab1/sbig"]["records"]
     out = page_export(ng, vol, [e], m, annotator="dave")
-    assert L.validate(out) == [] and by_id(out)["lab1/sbig"]["properties"]["records"] == big_said
+    assert L.validate(out) == [] and by_id(out)["lab1/sbig"]["properties"]["records"] == e["records"] and e["records"][:-1] == big_now
 
 
 @pytest.mark.parametrize("how", ["mode", "fill"])

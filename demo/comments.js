@@ -77,6 +77,92 @@ function newId() {
   return Array.from(b, (x) => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[x & 63]).join("");
 }
 
+// packages/annotate/src/history.ts
+var HISTORY_KINDS = [
+  "shape.outline",
+  "shape.class",
+  "shape.name",
+  "shape.color",
+  "shape.join",
+  "shape.split",
+  "shape.delete"
+];
+var HISTORY_SET = new Set(HISTORY_KINDS);
+var isHistory = (r) => HISTORY_SET.has(r.kind);
+var MADE_FIELDS = ["annotator", "tool", "tool_version", "date"];
+var isMadeObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+function madeOf(p) {
+  if (!isMadeObj(p) || typeof p.source !== "string" || !p.source) return null;
+  const out = { source: p.source.slice(0, 40) };
+  for (const k of MADE_FIELDS) if (typeof p[k] === "string" && p[k]) out[k] = p[k].slice(0, 200);
+  return out;
+}
+function edited(list, e, fresh, now = Date.now()) {
+  if (e.kind !== "shape.delete" && list.some((r2) => fresh.has(r2.id) && r2.kind === e.kind && r2.by === e.by))
+    return { records: [...list], id: null };
+  const r = { id: newId(), shape: e.shape, by: e.by || NO_NAME, at: timeAfter(list, now), kind: e.kind };
+  if (e.from) r.from = e.from;
+  if (e.of) {
+    r.of = e.of.id;
+    if (e.of.author) r.author = e.of.author;
+    if (e.of.created) r.created = e.of.created;
+    if (e.of.from) r.from = e.of.from;
+  }
+  return { records: [...list, r].sort(inTime), id: r.id };
+}
+var GONE_LIMIT = 2e5;
+function readGone(v) {
+  return Array.isArray(v) ? joinRecs(v.filter(isRec)).slice(0, GONE_LIMIT) : [];
+}
+var joinGone = (a, b) => joinRecs([...a, ...b]);
+function historyWithoutName(list, name) {
+  const off = (v) => typeof v === "string" && v !== NO_NAME && (name === void 0 || v === name);
+  return list.map((r) => {
+    if (!off(r.by) && !off(r.author) && !(isMadeObj(r.from) && off(r.from.annotator))) return r;
+    const out = { ...r };
+    if (off(r.by)) out.by = NO_NAME;
+    if (off(r.author)) out.author = NO_NAME;
+    if (isMadeObj(r.from) && off(r.from.annotator)) out.from = { ...r.from, annotator: NO_NAME };
+    return out;
+  });
+}
+function firstDraft(list, own) {
+  const first = [...list].sort(inTime).find((r) => (r.kind === "shape.outline" || r.kind === "shape.class") && isMadeObj(r.from));
+  return first ? madeOf(first.from) : own;
+}
+var NUMBER_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+var countText = (n, one, many) => `${n < NUMBER_WORDS.length ? NUMBER_WORDS[n] : n} ${n === 1 ? one : many}`;
+var madeToolText = (m) => m.tool ? ` (${[m.tool, m.tool_version].filter(Boolean).join(" ")})` : "";
+function madeText(m, name = (s) => s) {
+  if (!m) return "nothing that is known";
+  if (m.source === "pseudo") return "a model" + madeToolText(m);
+  if (m.source === "program") return "a program" + madeToolText(m);
+  if (m.source === "consensus") return "a consensus";
+  if (m.source === "human") return m.annotator && m.annotator !== NO_NAME ? name(m.annotator) : "a person";
+  return `a record of kind “${name(m.source)}”`;
+}
+var historyEditors = (list, earlier) => [
+  .../* @__PURE__ */ new Set([...earlier ? [earlier.by || NO_NAME] : [], ...list.filter(isHistory).map((r) => r.by)])
+];
+function historyLine(list, own, earlier = null, name) {
+  const n = historyEditors(list, earlier).length;
+  return `Drafted by ${madeText(firstDraft(list, own), name)}${n ? `, edited by ${countText(n, "person", "people")}` : ""}.`;
+}
+var STEP_WHAT = {
+  "shape.outline": "changed the outline",
+  "shape.class": "changed the class",
+  "shape.name": "changed the name",
+  "shape.color": "changed the color",
+  "shape.join": "joined another shape into it",
+  "shape.split": "split it from another shape",
+  "shape.delete": "deleted it"
+};
+function historySteps(list, earlier = null) {
+  const steps = list.filter(isHistory).map((r) => ({ at: r.at, by: r.by, what: STEP_WHAT[r.kind] }));
+  if (earlier) steps.push({ at: earlier.at, by: earlier.by || NO_NAME, what: "edited it" });
+  return steps.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+}
+
 // packages/annotate/src/comments.ts
 var COMMENT_LIMITS = {
   /** characters of one text */
@@ -396,6 +482,8 @@ function act(list, shape, by, a, { now = Date.now(), id = newId(), lim = COMMENT
 }
 export {
   COMMENT_LIMITS,
+  GONE_LIMIT,
+  HISTORY_KINDS,
   NONE_AWAY,
   NO_NAME,
   act,
@@ -407,12 +495,22 @@ export {
   countComments,
   earlierIn,
   earlierText,
+  edited,
   fileHere,
+  firstDraft,
+  historyLine,
+  historySteps,
+  historyWithoutName,
+  isHistory,
   joinAll,
+  joinGone,
   joinRecords,
   limitFile,
+  madeOf,
+  madeText,
   noneAway,
   notBackText,
+  readGone,
   readRecords,
   readTalk,
   recordsForView,
