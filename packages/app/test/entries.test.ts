@@ -272,21 +272,23 @@ describe('the macaque sections of 001762', () => {
     '001762',
   );
   const all = sectionsOf(entries.map((e) => ({ id: e.id, path: e.path, props: { subject: e.subject }, facts: e.facts })));
-  it('stand in the order of their numbers, tracer and Nissl sections each; tracer 40 and 41 show the hindbrain only, and stand with it', () => {
+  it('stand in the order of their numbers, tracer and Nissl sections each, also those that show the hindbrain only or have no regions', () => {
     const of = (series: string) =>
       all.filter((s) => s.order !== undefined && s.section!.startsWith(series)).map((s) => Number(s.section!.slice(4)));
     const up = (l: number[]) => [...l].sort((a, b) => a - b);
     const [nissl, tracer] = [of('c09s'), of('c19s')];
-    expect([nissl.length, tracer.length]).toEqual([74, 72]);
+    expect([nissl.length, tracer.length]).toEqual([75, 74]);
     expect(nissl).toEqual(up(nissl));
-    const rest = tracer.filter((n) => n !== 40 && n !== 41);
-    expect(rest).toEqual(up(rest));
-    expect(tracer.slice(tracer.indexOf(55), tracer.indexOf(55) + 4)).toEqual([55, 40, 41, 56]);
+    expect(tracer).toEqual(up(tracer));
+    expect(all.slice(0, 4).map((s) => s.section)).toEqual(['c09s01', 'c19s01', 'c09s02', 'c19s02']);
     expect(gapsOf(all).size).toBe(0);
   });
   it('and 26 of them say that their order is in question', () => {
     const noted = new Set(entries.filter((e) => /in question/.test(e.note)).map((e) => e.facts.section));
     expect(noted.size).toBe(26);
-    expect(entries.find((e) => e.facts.section === 'c09s46')!.note).toContain('Nissl sections 45, 46, and 47');
+    const note = (s: string) => entries.find((e) => e.facts.section === s)!.note;
+    expect(note('c09s46')).toContain('Nissl sections 45, 46, and 47');
+    expect(note('c19s40')).toContain('hindbrain only');
+    expect(note('c19s73')).toContain('No regions: this section shows loose pieces');
   });
 });
