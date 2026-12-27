@@ -482,7 +482,7 @@
     "settings": [
      {
       "name": "threshold",
-      "label": "Sure from",
+      "label": "Min. certainty",
       "type": "number",
       "default": 0.5,
       "range": [
@@ -597,7 +597,7 @@
     "settings": [
      {
       "name": "fg_thr",
-      "label": "Sure from",
+      "label": "Min. certainty",
       "type": "number",
       "default": 0.5,
       "range": [
@@ -729,7 +729,7 @@
     "settings": [
      {
       "name": "fg_thr",
-      "label": "Sure from",
+      "label": "Min. certainty",
       "type": "number",
       "default": 0.6,
       "range": [
@@ -861,7 +861,7 @@
     "settings": [
      {
       "name": "fg_thr",
-      "label": "Sure from",
+      "label": "Min. certainty",
       "type": "number",
       "default": 0.6,
       "range": [

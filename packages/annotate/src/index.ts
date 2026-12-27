@@ -7,3 +7,4 @@ export * from './records.js';
 export * from './comments.js';
 export * from './zip.js';
 export * from './project.js';
+export * from './proposals.js';
