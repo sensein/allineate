@@ -120,7 +120,7 @@ export function runLabels(m: Pick<RunModel, 'outputs'>, labels: readonly RunLabe
 /** the images to choose from, with the stain where the name of the layer does not say it */
 export const inputName = (i: ImageInput): string => {
   const name = shownText(i.layer, 60);
-  return !i.stain || name.split(/\W+/).includes(i.stain) ? name : `${i.stain} (${name})`;
+  return !i.stain || name.split(/\W+/).includes(i.stain) ? name : `${i.stain}, ${name}`;
 };
 const s = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
 /** what a run gave, in short lines */

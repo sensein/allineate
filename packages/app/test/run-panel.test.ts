@@ -15,7 +15,7 @@ describe('what the Run tab says', () => {
   });
   it('gives the stain where the name of the layer does not', () => {
     expect(inputName({ layer: 'YO', stain: 'YO', shown: true })).toBe('YO');
-    expect(inputName({ layer: 'slab', stain: 'YO', shown: true })).toBe('YO (slab)');
+    expect(inputName({ layer: 'slab', stain: 'YO', shown: true })).toBe('YO, slab');
     expect(inputName({ layer: 'mine', stain: '', shown: true })).toBe('mine');
   });
   it('says what a run found, what it left out, and what it did not see', () => {
