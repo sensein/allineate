@@ -3,6 +3,7 @@ as one input per person, gives each shape once, in the set of the person who dre
 history. What it does not take is named in the report and in the file. hwseg.merge `inputs_of` gives these inputs."""
 import collections
 import copy
+import warnings
 from itertools import pairwise
 
 import pytest
@@ -309,6 +310,11 @@ def test_the_voxels_of_a_set_that_a_merge_does_not_take_are_named():
     assert [(p.annotator, p.params.get(M.IDENTITY)) for p in revs] == [("rev", None)]   # not the first person's
     res = merge(M.inputs_of(m)[:1], 3)
     assert res.report["authors"][0]["not_taken"]["voxels"] == {"regions__ben": 16}   # not the candidates: made again
+    c = copy.deepcopy(m)                                                   # ... but for what a person painted on one
+    c.paint("regions__candidate", (slice(2, 3), slice(0, 2), slice(0, 2)), "cortex",
+            c.add_provenance("human", annotator="ana", date=T2, tool="allineate.trace"))
+    res = merge(M.inputs_of(c), 5)
+    assert res.report["authors"][0]["not_taken"]["voxels"] == {"regions__candidate": 4}
     res = M.merge_documents(M.inputs_of(m), merged_by="eve", date="2026-12-27", tasks=["regions"])
     assert res.report["authors"][0]["not_taken"]["voxels"] == {"tissue__candidate": 16}   # not made again
     # Ana's own file in place of her labels, which were painted on in the merged file: only what is not in her file
@@ -369,3 +375,26 @@ def test_a_comment_on_a_shape_with_many_comments_goes_to_its_persons_copy():
     res = merge([inputs["ben"], M.AuthorInput("ana", files["ana"])], 2)
     assert dana in res.doc.annotations["ana/s1"].properties["records"]
     assert all("records" not in (x.get("not_taken") or {}) for x in res.report["authors"])
+
+
+def test_work_of_a_person_that_a_merge_leaves_out_is_said_in_a_warning():
+    """Nothing shows not_taken yet, so a merge that leaves out work of a person says so, once, in plain words: a point by
+    "Ben Smith", who is no person of the merged file, and an outline that Ana drew in its accepted set. Nothing is said when
+    nothing is left out, nor for what the merge makes again (the merged file's candidate) or what another input brings."""
+    first = [M.AuthorInput(w, FILES[w]) for w in ("ana", "ben")]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")                                      # a warning here fails the test
+        m = merge(first).doc
+        merge(M.inputs_of(m), 2)                                           # merged again, as it was
+        merge([*[i for i in split(m) if i.author != "ana"], M.AuthorInput("ana", FILES["ana"])], 3)   # hers from her file
+    p = m.add_provenance("human", annotator="Ben Smith", date=T2, tool="allineate.trace")
+    m.add_annotation("point", "nucleus_soma", p, {"position_um": [4.0, 13.0, 13.0]}, ann_id="p9", author="Ben Smith", created=T2)
+    m.add_label_set("regions", "regions", (3, 8, 8))
+    m.add_annotation("polygon", "cortex", p, {"plane": PLANE, "vertices_um": SQUARE}, ann_id="s8", label_set="regions",
+                     author="ana", created=T2, properties=FILL)
+    with warnings.catch_warnings(record=True) as said:
+        warnings.simplefilter("always")
+        merge(M.inputs_of(m), 4)
+    assert [str(w.message) for w in said] == [("Not in the result: 1 point by Ben Smith, 1 outline in the set regions. "
+                                               "See not_taken in the report. Shapes by a name come in when their author is "
+                                               "an id, such as bensmith for Ben Smith.")]

@@ -50,12 +50,14 @@ origin_um + (i + 1) * voxel_size_um)``, as in the evaluation harness. A point be
 """
 from __future__ import annotations
 
+import collections
 import copy
 import dataclasses
 import datetime as _dt
 import hashlib
 import math
 import re
+import warnings
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -1471,13 +1473,15 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
       the id ``<author>/<id>`` (an id that starts with ``<author>/`` stays), their own provenance and label set links, and
       the id they had where they were drawn, ``properties.shape`` (#469). The report names the others of each file
       (``not_taken``, also in the inputs of the candidate records), and the labeled voxels of the sets that no input of the
-      file takes (``not_taken.voxels``). A merged file is merged again as one input per person (:func:`inputs_of`): each
-      input copies the provenance records that what it takes points to, and the others come once, with the first input of
-      the file, with the person they had. When a shape comes from someone's own file in place of their labels in a merged
-      file, their comments and deletions there stay (:func:`_join_not_taken`), but its edits, which are of an outline that
-      is only in the merged file, do not; the report names them (``not_taken.edits``: shape, who, what, record) and counts
-      what goes nowhere (``not_taken.records``). A shape that several inputs have (the same id, author and time it was
-      drawn) gets the comments of all copies in each; each keeps its own outline and history
+      file takes (``not_taken.voxels``; of a candidate set the merge makes again, those a person painted). When some of this
+      is a person's work that is not in the result, a :class:`UserWarning` says so, with counts and names (a candidate is
+      made again; a shape that another input brings is there). A merged file is merged again as one input per person
+      (:func:`inputs_of`): each input copies the provenance records that what it takes points to, and the others come once,
+      with the first input of the file, with the person they had. When a shape comes from someone's own file in place of
+      their labels in a merged file, their comments and deletions there stay (:func:`_join_not_taken`), but its edits, which
+      are of an outline that is only in the merged file, do not; the report names them (``not_taken.edits``: shape, who,
+      what, record) and counts what goes nowhere (``not_taken.records``). A shape that several inputs have (the same id,
+      author and time it was drawn) gets the comments of all copies in each; each keeps its own outline and history
       (:func:`hwseg.labels.join_same_shapes`). The report says how many (``same_shapes``): ``joined``, ``apart`` (copies
       that together would have more records than a shape can have, and keep their own) and ``left_out`` (records).
     * ``<task>__candidate`` for semantic tasks: :func:`vote` over the authors' sets (weak-source voxels abstain), with a
@@ -1645,6 +1649,8 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
 
     # what no input of a file takes is named in the report and in the file, with the first input of the file (#562)
     ghosts = []
+    work: collections.Counter = collections.Counter()   # what of a person is not in the result: a warning says it
+    here = {_in_result(aid, a, had) for aid, a in doc.annotations.items()}   # the shapes in the result (#469)
     for who in files.values():
         people = pre[who[0]][2]
         for aid, (kind, name) in sorted(whys[who[0]].items()):
@@ -1659,16 +1665,27 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
         if who[0] != ra["author"]:
             continue
         left: dict[str, dict[str, int]] = {}
+        src = author_docs[who[0]]
         for aid, (kind, name) in sorted(whys[ra["author"]].items()):
             if aid not in taken[ra["doc_hash"]]:
                 left.setdefault(kind, {})
                 left[kind][name] = left[kind].get(name, 0) + 1
+                g = whole[who[0]][aid]   # a person's work: not what a merge makes again, nor what another input brings
+                if kind != "tasks" and parse_set_name(name)[1] != CANDIDATE and _in_result(aid, g) not in here:
+                    work[(kind, name, g.type)] += 1
         used = {n for w in who for n in pre[w][0].values()}     # and the voxels of the sets it does not take, that are not here
-        for name, ls in sorted(author_docs[who[0]].label_sets.items()):
-            if name in used or (parse_set_name(name)[1] == CANDIDATE and ls.task in made):   # a candidate: made again
+        for name, ls in sorted(src.label_sets.items()):
+            if name in used:
                 continue
-            if n := _voxels_missing(ls, doc.label_sets.get(name)):
+            if parse_set_name(name)[1] == CANDIDATE:            # what a merge made, it makes again: what a person painted on it
+                own = _voxels_painted(ls, src)
+                n = own if ls.task in made else _voxels_missing(ls, doc.label_sets.get(name))
+            else:
+                own = n = _voxels_missing(ls, doc.label_sets.get(name))
+            if n:
                 left.setdefault("voxels", {})[name] = n
+            if own and (task_filter is None or ls.task in task_filter):   # not what the merge was asked to leave out
+                work[("voxels", name, "")] += own
         if left:
             ra["not_taken"] = left
 
@@ -1680,6 +1697,11 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
                                                                   {w[0]: set(w) for w in files.values()})):
         for first, left in by_input.items():
             next(x for x in report_authors if x["author"] == first).setdefault("not_taken", {})[kind] = left
+            for name, x in left.items():
+                if kind == "records":
+                    work[("records", name, "")] += x
+                for e in x if kind == "edits" else ():
+                    work[("edits", e["by"], e["shape"])] += 1
     # the records of shapes that are no longer in an input (#451): those of every input, each once. The shapes themselves
     # keep theirs in their properties, with the id they had (`shape`), under their new id
     held = {a.author: ({r.get("id") for r in author_docs[a.author].records}, pre[a.author][2]) for a in inputs}
@@ -1706,7 +1728,55 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
     errs = validate(doc.to_dict()) + validate_deep(doc)
     if errs:  # a bug here, not bad input: the inputs were valid documents
         raise SchemaError(errs)
+    if work:  # nothing shows not_taken yet: work of a person that is not in the result is said (#562)
+        warnings.warn(_left_out_text(work), stacklevel=2)
     return result
+
+
+_SHAPE_WORDS = {"point": ("point", "points"), "polyline": ("line", "lines"), "polygon": ("outline", "outlines"),
+                "box": ("box", "boxes")}
+
+
+def _left_out_text(work: Mapping[tuple[str, str, str], int]) -> str:
+    """What of a person a merge left out, in plain words (#562): "Not in the result: 1 point by Ben Smith, 1 outline in the
+    set regions. See not_taken in the report." ``work``: (kind, name, shape type, or the shape of an edit) -> how many."""
+    def n_of(n: int, one: str, many: str) -> str:
+        return f"{n} {one if n == 1 else many}"
+    out, names = [], []
+    order = ("people", "sets", "voxels", "records", "edits")
+    for (kind, name, what), n in sorted(work.items(), key=lambda x: (order.index(x[0][0]), x[0])):
+        if kind in ("sets", "people"):
+            out.append(f"{n_of(n, *_SHAPE_WORDS.get(what, ('shape', 'shapes')))} {'by' if kind == 'people' else 'in the set'} {name}")
+            names += [name] if kind == "people" else []
+        elif kind == "voxels":
+            out.append(f"{n_of(n, 'voxel', 'voxels')} in the set {name}")
+        elif kind == "records":
+            out.append(f"{n_of(n, 'comment or record', 'comments or records')} on shapes in the set {name}")
+        else:
+            out.append(f"{n_of(n, 'edit', 'edits')} by {name} of {what}, which {'stays' if n == 1 else 'stay'} in the merged file")
+    text = "Not in the result: " + ", ".join(out) + ". See not_taken in the report."
+    if names:   # a name that is no id (#562): what to do
+        made = re.sub(r"[^a-z0-9]", "", names[0].lower())
+        text += " Shapes by a name come in when their author is an id" + (f", such as {made} for {names[0]}." if made else ".")
+    return text
+
+
+def _in_result(aid: str, a: Annotation, had: dict | None = None) -> tuple:
+    """What a shape is the same as in the result of a merge (#562): its copies (:func:`hwseg.labels.shape_key`), or, for a
+    shape without an author or a time (a box of what was seen), a shape with its id, type and geometry."""
+    return shape_key(a, had) or (aid, a.type, canonical_json(a.geometry))
+
+
+def _voxels_painted(ls: LabelSet, src: LabelDocument) -> int:
+    """How many labeled voxels of a candidate set a person painted on it: those whose record is not a merge's (#562). All of
+    them when the set says nothing of its records."""
+    made = np.array(sorted(pid for pid, r in src.provenance.items() if r.source == "consensus"), np.int64)
+    n = 0
+    for key, ch in ls.labels.data.items():
+        region = ls.labels.chunk_slices(key)
+        lab = ch[tuple(slice(0, r.stop - r.start) for r in region)] != 0
+        n += int(np.count_nonzero(lab if ls.prov is None else lab & ~np.isin(ls.prov.get(region), made)))
+    return n
 
 
 def _voxels_missing(ls: LabelSet, now: LabelSet | None) -> int:
