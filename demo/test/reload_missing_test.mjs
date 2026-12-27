@@ -29,7 +29,7 @@ async function page(name, { early = 0 } = {}) {
     };
   });
   // what Save would ask (away(true)) at each moment after a load, until `early` shapes are here
-  if (early) await ctx.addInitScript((k) => { if (window.top !== window) return; const seen = (window.__early = []), t0 = Date.now(), iv = setInterval(() => { try { const t = window.__shell.hook().trace, n = t.shapes().length; seen.push([n, t.away(true), t.away()]); if (n >= k || Date.now() - t0 > 60000) clearInterval(iv); } catch (e) { /* not there yet */ } }, 40); }, early);
+  if (early) await ctx.addInitScript((k) => { if (window.top !== window) return; const seen = (window.__early = []), iv = setInterval(() => { try { const t = window.__shell.hook().trace, n = t.shapes().length; seen.push([n, t.away(true), t.away()]); if (n >= k) clearInterval(iv); } catch (e) { /* not there yet */ } }, 40); }, early);
   const p = await ctx.newPage(); p.on('dialog', (d) => d.accept()); p.on('pageerror', (e) => check('page error', false, e.message));
   const until = (f, a, timeout = 60000) => p.waitForFunction(f, a, { timeout }).then(() => true, () => false);
   const ready = () => until(() => { const c = window.__shell && window.__modes && window.__shell.current, h = c && window.__shell.hook(); return !!(h && h.ready && h.trace && h.core.layerSourceUrls().length); }, null, 90000);
@@ -75,7 +75,7 @@ async function page(name, { early = 0 } = {}) {
 }
 
 const many = async (P, n, y = 0) => { const ids = []; for (let i = 0; i < n; i++) ids.push(await P.draw((i % 7) * 150 - 450, Math.floor(i / 7) * 150 - 150 + y)); return ids; };
-const MISSING = (n) => new RegExp(`^The saved file has ${n} shapes? that the reload could not bring back$`);
+const BACK = /Your unsaved work from \d\d:\d\d is back/, MISSING = (n) => new RegExp(`^The saved file has ${n} shapes? that the reload could not bring back$`);
 
 // ---- case 1: more shapes than a view redraws without asking (20). Until the person approves, they wait, with their comments, and Save asks
 const A = await page('Ana', { early: 21 }), ids = await many(A, 21);
@@ -101,8 +101,8 @@ await A.again(/wait for your approval/); await A.draw(600, 450); await sleep(100
 check('a shape drawn while they wait: the 21 are missing, and wait no more', MISSING(21).test(now.away) && now.waiting === 0, J(now));
 await A.undo(); await sleep(1500); now = await A.state();
 check('... and after Undo too: their outlines left the view, and nothing would bring them', MISSING(21).test(now.away) && now.waiting === 0 && !/wait for your approval/.test(now.list + now.told) && now.shapes === 0, J(now));
-await A.draw(600, 450); await sleep(500); now = await A.again(/could not bring back/);
-check('one drawn, not saved, and a reload: the 21 are missing', MISSING(21).test(now.away) && now.waiting === 0 && now.shapes === 0, J(now));
+await A.draw(600, 450); await sleep(1500); now = await A.again(BACK);
+check('one drawn, not saved, and a reload: the unsaved one is back (#496), and the 21 are still missing', MISSING(21).test(now.away) && now.waiting === 0 && now.shapes === 1 && BACK.test(now.told), J(now));
 s = await A.save('cancel'); check('... and Save asks, with the comment on one of them, and says to open the saved file', /has 21 shapes and 1 comment that the reload could not bring back.*open the saved file again/.test(s.asked) && !s.file, s.asked);
 await A.ctx.close();
 
@@ -137,6 +137,17 @@ check('they wait, and the layer is taken away: they are missing', MISSING(21).te
 now = await D.again(/could not bring back/); s = await D.save('cancel');
 check('... also after a reload, and Save asks', MISSING(21).test(now.away) && now.waiting === 0 && /has 21 shapes that the reload could not bring back/.test(s.asked), J([now, s.asked]));
 await D.ctx.close();
+
+// ---- with the unsaved work kept in the browser (#496): the draft takes the place of what the reload brought, and nothing comes twice
+const E = await page('Eve'), eve = await many(E, 21); await E.save(); eve.push(await E.draw(600, 450)); await sleep(1500);
+now = await E.again(BACK); await sleep(3000); now = await E.state();
+check('21 saved and 1 not, then a reload: the draft brings all 22, and nothing waits or is missing', now.shapes === 22 && !now.away && now.waiting === 0 && now.unsaved >= 1, J(now));
+if (now.bar) { await E.approve(); await sleep(6000); now = await E.state(); }
+s = await E.save(); check('... nothing comes twice, also after an approval, and Save writes the 22', now.shapes === 22 && !s.asked && s.ids.length === 22, J([now.bar, now.shapes, s.asked, s.ids.length]));
+await E.edit(eve[0], { op: 'remove' }); await sleep(1500); now = await E.again(BACK); await sleep(3000); now = await E.state();
+check('a saved shape deleted, then a reload while the redraw waits: it stays deleted, and is not called missing', now.shapes === 21 && !now.away && now.waiting === 0, J(now));
+s = await E.save(); check('... and Save writes the 21', !s.asked && s.ids.length === 21 && !s.ids.includes(eve[0]), J([s.asked, s.ids.length]));
+await E.ctx.close();
 
 // ---- case 3: a layer of the shapes taken away by hand: the view kept for the reload has no shape, so the one drawn here is missing too
 const two = { ...first.doc, annotations: first.doc.annotations.filter((a) => a.id !== ids[0]).slice(0, 2) }, f2 = path.join(TMP, 'two.json'); fs.writeFileSync(f2, J(two));
