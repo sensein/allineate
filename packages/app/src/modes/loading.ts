@@ -39,12 +39,16 @@ export function showLoading(at: { mode: ModeName; list: string; review: string }
   // a panel as the mode's own, in the column that gets them (modes.css). A set in Review has panels of its own
   Object.assign(text.dataset, { for: at.mode, area: at.mode === 'annotate' ? 'right' : 'left' });
   if (at.mode === 'review' && at.review === 'set') text.classList.add('hw-set');
-  // Explore without its list has no column: over the viewer, and in front of it
-  if (at.mode === 'explore' && at.list === 'closed') Object.assign(text.style, { gridArea: 'main', placeSelf: 'start', zIndex: '1' });
+  // Explore without its list has no column: over the viewer, in front of it, and without a box until it has a line
+  if (at.mode === 'explore' && at.list === 'closed')
+    Object.assign(text.style, { gridArea: 'main', placeSelf: 'start', zIndex: '1', padding: '0' });
   // a screen reader says each line once, and only what is added to an element that is there already
   text.setAttribute('role', 'status');
   text.setAttribute('aria-atomic', 'false');
-  const add = (line: string) => text.append(Object.assign(document.createElement('p'), { className: 'note', textContent: line }));
+  const add = (line: string) => {
+    text.style.padding = '';
+    text.append(Object.assign(document.createElement('p'), { className: 'note', textContent: line }));
+  };
   const start = performance.now();
   const timers: ReturnType<typeof setTimeout>[] = [];
 

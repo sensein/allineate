@@ -313,10 +313,14 @@ function showLoading(at, failed) {
   const text2 = Object.assign(document.createElement("div"), { id: "hw-loading", className: "hw-panel" });
   Object.assign(text2.dataset, { for: at.mode, area: at.mode === "annotate" ? "right" : "left" });
   if (at.mode === "review" && at.review === "set") text2.classList.add("hw-set");
-  if (at.mode === "explore" && at.list === "closed") Object.assign(text2.style, { gridArea: "main", placeSelf: "start", zIndex: "1" });
+  if (at.mode === "explore" && at.list === "closed")
+    Object.assign(text2.style, { gridArea: "main", placeSelf: "start", zIndex: "1", padding: "0" });
   text2.setAttribute("role", "status");
   text2.setAttribute("aria-atomic", "false");
-  const add = (line) => text2.append(Object.assign(document.createElement("p"), { className: "note", textContent: line }));
+  const add = (line) => {
+    text2.style.padding = "";
+    text2.append(Object.assign(document.createElement("p"), { className: "note", textContent: line }));
+  };
   const start = performance.now();
   const timers = [];
   const look = () => {

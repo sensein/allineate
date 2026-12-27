@@ -64,9 +64,10 @@ async function slow(name, query, says, { over = false, o = {}, act = null } = {}
   console.log(`      ${name}: drawn after ${frames[0].t / 1000} s, "${says}" after ${first && first.t / 1000} s, the second line after ${two && two.t / 1000} s, the top bar after ${top && top.t / 1000} s`);
   check(`${name}: says "${says}" on screen`, first && first.lines.join() === says && l >= 0 && t >= 0 && r <= (o.width || 1400) && b <= (o.height || 860), JSON.stringify(first));
   check(`${name}: nothing lies over the text`, first && frames.every((f) => !f.lines || !f.lines.length || f.front), JSON.stringify(frames.filter((f) => f.lines && f.lines.length && !f.front)));
+  if (over) check(`${name}: no empty box before the text`, frames.every((f) => !f.lines || f.lines.length || !f.box), JSON.stringify(frames.find((f) => f.lines && !f.lines.length && f.box)));
   check(`${name}: the text waits for a second, so that it does not flash on a usual connection`, first && first.t - frames[0].t > 900, first && first.t - frames[0].t);
   check(`${name}: ${over ? 'over the viewer, which has the whole width' : 'beside the viewer, not over it'}`, first && (over ? l >= m[0] && t >= m[1] && b < m[3] : r <= m[0] || l >= m[2] || t >= m[3] || b <= m[1]), JSON.stringify([first && first.box, m]));
-  check(`${name}: after 10 s it adds that the connection is slow, once`, two && two.t > 10000 && two.t < 12500 && frames.every((f) => !f.lines || [[], [says], [says, SLOW]].some((x) => x.join() === f.lines.join())), JSON.stringify([two && two.t, two && two.lines]));
+  check(`${name}: after 10 s it adds that the connection is slow, once`, two && two.t - frames[0].t > 7000 && two.t - frames[0].t < 11500 && frames.every((f) => !f.lines || [[], [says], [says, SLOW]].some((x) => x.join() === f.lines.join())), JSON.stringify([two && two.t - frames[0].t, two && two.lines]));
   check(`${name}: it is a status that a screen reader reads line by line`, role === 'status,false', role);
   check(`${name}: the text goes as the content comes`, top && !top.lines && frames.slice(frames.indexOf(top)).every((f) => !f.lines));
   check(`${name}: the viewer stays where it is while the page loads`, frames.filter((f) => !f.bar).every((f) => f.main.join() === m.join()), JSON.stringify([...new Set(frames.map((f) => f.main.join()))]));

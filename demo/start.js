@@ -393,10 +393,14 @@
     const text = Object.assign(document.createElement("div"), { id: "hw-loading", className: "hw-panel" });
     Object.assign(text.dataset, { for: at.mode, area: at.mode === "annotate" ? "right" : "left" });
     if (at.mode === "review" && at.review === "set") text.classList.add("hw-set");
-    if (at.mode === "explore" && at.list === "closed") Object.assign(text.style, { gridArea: "main", placeSelf: "start", zIndex: "1" });
+    if (at.mode === "explore" && at.list === "closed")
+      Object.assign(text.style, { gridArea: "main", placeSelf: "start", zIndex: "1", padding: "0" });
     text.setAttribute("role", "status");
     text.setAttribute("aria-atomic", "false");
-    const add = (line) => text.append(Object.assign(document.createElement("p"), { className: "note", textContent: line }));
+    const add = (line) => {
+      text.style.padding = "";
+      text.append(Object.assign(document.createElement("p"), { className: "note", textContent: line }));
+    };
     const start = performance.now();
     const timers = [];
     const look = () => {
