@@ -211,7 +211,13 @@ function readTalk(v) {
     of: (Array.isArray(k.of) ? k.of : []).filter((e) => Array.isArray(e) && typeof e[0] === "string").map(([id, list]) => [id, readRecords(list).records]),
     changed: ids(k.changed),
     mine: ids(k.mine),
-    away: a ? { comments: n(a.comments), earlier: n(a.earlier), ...a.unknown ? { unknown: true } : {} } : null
+    away: a ? {
+      comments: n(a.comments),
+      earlier: n(a.earlier),
+      ...a.unknown ? { unknown: true } : {},
+      ...ids(a.shapes).length ? { shapes: [...new Set(ids(a.shapes))] } : {},
+      ...a.labels ? { labels: true } : {}
+    } : null
   };
 }
 var alsoAway = (a, l) => ({
@@ -225,7 +231,7 @@ function withoutTalk(v) {
   const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
   return { of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
 }
-var noneAway = (a) => !a || !(a.comments || a.earlier || a.unknown);
+var noneAway = (a) => !a || !(a.comments || a.earlier || a.unknown || a.shapes?.length || a.labels);
 var NEAR = 24 * 3600 * 1e3;
 
 // packages/core/src/source.ts

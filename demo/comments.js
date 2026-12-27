@@ -275,7 +275,13 @@ function readTalk(v) {
     of: (Array.isArray(k.of) ? k.of : []).filter((e) => Array.isArray(e) && typeof e[0] === "string").map(([id, list]) => [id, readRecords(list).records]),
     changed: ids(k.changed),
     mine: ids(k.mine),
-    away: a ? { comments: n(a.comments), earlier: n(a.earlier), ...a.unknown ? { unknown: true } : {} } : null
+    away: a ? {
+      comments: n(a.comments),
+      earlier: n(a.earlier),
+      ...a.unknown ? { unknown: true } : {},
+      ...ids(a.shapes).length ? { shapes: [...new Set(ids(a.shapes))] } : {},
+      ...a.labels ? { labels: true } : {}
+    } : null
   };
 }
 var alsoAway = (a, l) => ({
@@ -289,14 +295,41 @@ function withoutTalk(v) {
   const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
   return { of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
 }
-var noneAway = (a) => !a || !(a.comments || a.earlier || a.unknown);
+var noneAway = (a) => !a || !(a.comments || a.earlier || a.unknown || a.shapes?.length || a.labels);
+var and = (l) => l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}` : l[0] ?? "";
 function awayText(a) {
   if (a.unknown)
     return "The page was updated, and this reload could not bring back comments. If the saved file has some, they are not here";
-  const some = [a.comments ? `${a.comments} comment${a.comments === 1 ? "" : "s"}` : "", a.earlier ? earlierText(a.earlier) : ""].filter(
-    Boolean
+  const k = a.shapes?.length ?? 0;
+  const some = [
+    k ? `${k} shape${k === 1 ? "" : "s"}` : "",
+    a.comments ? `${a.comments} comment${a.comments === 1 ? "" : "s"}` : "",
+    a.earlier ? earlierText(a.earlier) : ""
+  ].filter(Boolean);
+  if (a.labels) return `The saved file has ${and([...some, "labels that no shape holds"])}. The reload could not bring them back`;
+  return `The saved file has ${and(some)} that the reload could not bring back`;
+}
+function awayKinds(a) {
+  return and(
+    [a.shapes?.length ? "shapes" : "", a.labels ? "labels" : "", a.comments || a.earlier || a.unknown ? "comments" : ""].filter(Boolean)
   );
-  return `The saved file has ${some.join(" and ")} that the reload could not bring back`;
+}
+function fileBack(a, shapes, labels) {
+  if (!a) return null;
+  const here = new Set(shapes);
+  const left = (a.shapes ?? []).filter((id) => !here.has(id));
+  const rest = left.length > 0 || !!a.labels && !labels;
+  const b = {
+    ...rest ? { comments: a.comments, earlier: a.earlier, ...a.unknown ? { unknown: true } : {} } : { comments: 0, earlier: 0 },
+    ...left.length ? { shapes: left } : {},
+    ...a.labels && !labels ? { labels: true } : {}
+  };
+  return noneAway(b) ? null : b;
+}
+function commentsBack(a) {
+  if (!a) return null;
+  const b = { comments: 0, earlier: 0, ...a.shapes?.length ? { shapes: a.shapes } : {}, ...a.labels ? { labels: true } : {} };
+  return noneAway(b) ? null : b;
 }
 function rename(list, ids, from, to) {
   return list.map((r) => ids.has(r.id) && r.by === from ? { ...r, by: to } : r);
@@ -342,12 +375,15 @@ export {
   NO_NAME,
   act,
   alsoAway,
+  awayKinds,
   awayText,
+  commentsBack,
   commentsIn,
   commentsText,
   countComments,
   earlierIn,
   earlierText,
+  fileBack,
   joinAll,
   joinRecords,
   limitFile,

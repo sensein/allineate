@@ -69,5 +69,5 @@ two = await save('save'); check('after "Save without them" nothing is unsaved', 
 
 // ---- shapes of a file are not back after a reload, and their comments neither
 await p.evaluate(() => window.__shell.hook().trace.clear()); await p.evaluate((t) => window.__shell.hook().trace.loadJson(t), JSON.stringify(one.doc)); await sleep(1000); now = await state(); check('a file is loaded, with its comment', now.shapes === 2 && now.records.flat().some((r) => r.text === 'A new one.'), JSON.stringify(now));
-await p.reload(); await ready(); now = await says(/has 1 comment/); check('after a reload the page says that its comment is not here', now.unsaved === 1 && /has 1 comment/.test(now.told), JSON.stringify(now)); check('no Content Security Policy violations', csp.ok(), csp.summary());
+await p.reload(); await ready(); now = await says(/has 2 shapes(,| and) 1 comment/); check('after a reload the page says that its comment is not here, nor its shapes (#254)', now.unsaved === 1 && /has 2 shapes(,| and) 1 comment/.test(now.told), JSON.stringify(now)); check('no Content Security Policy violations', csp.ok(), csp.summary());
 console.log(fails ? `${fails} failed` : 'all passed'); await browser.close(); srv.kill(); process.exit(fails ? 1 : 0);

@@ -139,7 +139,7 @@ function unsaved(next) {
   try { t = h && h.trace && h.trace.unsaved(); notes = h && savedNotes.hook === h ? drawnNotes(h).filter((a) => !savedNotes.has.has(a)) : []; } catch (e) { /* starting: nothing drawn yet */ }
   const keep = 'keep with "Export labels" in Annotate, or "Save project"';
   if (t && t.own) out.push(`${some(t.own, 'traced label')} (${keep})`); else if (t && t.changed) out.push(`changes to ${t.loaded ? 'the labels loaded from a file' : 'labels saved before'} (${keep})`);
-  if (t && t.away) out.push(`comments: ${t.away.unknown ? 'the saved file may have some' : 'the saved file has some'} that are not here since the reload (open the file again)`);
+  if (t && t.away) out.push(`${h.trace.awayKinds() || 'comments'}: ${t.away.unknown ? 'the saved file may have some' : 'the saved file has some'} that are not here since the reload (open the file again)`);
   if (t && t.drawing) out.push('a shape that is not finished');
   const begun = (window.__modes && window.__modes.unsentComments) || 0; if (begun) out.push(`${some(begun, 'comment')} that you began and did not send`);
   if (notes.length) out.push(`${some(notes.length, 'annotation')} drawn with Neuroglancer's tools (keep with "Save project")`);
@@ -1015,6 +1015,7 @@ let toldN = 0, tellTimer = 0, failure = null;                                   
 /** a message on the image, '': none. After a shape was made or changed it can be taken back there, and a new one be edited (`id`) */
 function tell(text, kind = '', id = '', ms = { hint: 0, error: 9000, added: 6000, undo: 6000 }[kind] ?? 4000) {   // ms 0: until the next one, or the failure
   const el = $('told'), act = (name, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = name; b.onclick = () => { tell(''); traceDo(f); }; return b; };
+  if (kind === 'hint' && failure) text = '';                                       // a hint of a tool does not cover what stays until it is closed
   const stays = !text && failure; if (stays) { text = failure.text; kind = 'error'; ms = 0; }
   el.replaceChildren(text);
   if (kind === 'added' && id) el.append(act('Edit it', async (t) => { const r = t.regions().find((x) => x.id === id); if (!r) return; $('trace-tool').value = 'edit'; $('trace-tool').dispatchEvent(new Event('change')); goToShape(r); }));
@@ -1062,7 +1063,7 @@ const nowSaid = (way, names) => { for (const n of names) saidNames[way].add(n); 
 /** before a file is made: what the last one has and this page does not, since a reload (#506). False: do not save */
 async function askAway() {
   const t = traceApi(), text = t && t.away(true); if (!text) return true;
-  const r = await askChoice({ doc: document, id: 'away-dialog', title: 'Save without these comments?', intro: `${text}.`, lines: ['The new file will not have them.', 'To keep them, open the saved file again before you go on. Do not write over it.'],
+  const r = await askChoice({ doc: document, id: 'away-dialog', title: `Save without these ${t.awayKinds(true)}?`, intro: `${text}.`, lines: ['The new file will not have them.', 'To keep them, open the saved file again before you go on. Do not write over it.'],
     buttons: [{ id: 'cancel', label: 'Do not save', primary: true }, { id: 'save', label: 'Save without them' }] });
   return r.button === 'save';
 }
