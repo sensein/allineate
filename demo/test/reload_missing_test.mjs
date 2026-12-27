@@ -29,16 +29,16 @@ async function page(name, { early = 0 } = {}) {
     };
   });
   // what Save would ask (away(true)) at each moment after a load, until `early` shapes are here
-  if (early) await ctx.addInitScript((k) => { if (window.top !== window) return; const seen = (window.__early = []), t0 = Date.now(), iv = setInterval(() => { try { const t = window.__shell.hook().trace, n = t.shapes().length; seen.push([n, t.away(true)]); if (n >= k || Date.now() - t0 > 60000) clearInterval(iv); } catch (e) { /* not there yet */ } }, 40); }, early);
+  if (early) await ctx.addInitScript((k) => { if (window.top !== window) return; const seen = (window.__early = []), t0 = Date.now(), iv = setInterval(() => { try { const t = window.__shell.hook().trace, n = t.shapes().length; seen.push([n, t.away(true), t.away()]); if (n >= k || Date.now() - t0 > 60000) clearInterval(iv); } catch (e) { /* not there yet */ } }, 40); }, early);
   const p = await ctx.newPage(); p.on('dialog', (d) => d.accept()); p.on('pageerror', (e) => check('page error', false, e.message));
   const until = (f, a, timeout = 60000) => p.waitForFunction(f, a, { timeout }).then(() => true, () => false);
   const ready = () => until(() => { const c = window.__shell && window.__modes && window.__shell.current, h = c && window.__shell.hook(); return !!(h && h.ready && h.trace && h.core.layerSourceUrls().length); }, null, 90000);
   const P = {
     ctx, p, until, ready,
-    /** a small square without fill, `dx`, `dy` from the centre */
-    draw: (dx, dy) => p.evaluate(async ([x0, y0]) => { const h = window.__shell.hook(), c = h.core.position(), n = h.core.dimensionNames();
-      await h.trace.trace([[-50, -50], [50, -50], [50, 50], [-50, 50]].map(([x, y]) => c.map((v, i) => v + (n[i] === 'x' ? x + x0 : n[i] === 'y' ? y + y0 : 0))), 'z', { mode: 'add' }, { kind: 'polygon', fill: false });
-      return h.trace.shapes().at(-1).id; }, [dx, dy]),
+    /** a small square without fill, `dx`, `dy` from the centre. quiet: the outlines in the view are not drawn again (as when many shapes come at once) */
+    draw: (dx, dy, quiet = false) => p.evaluate(async ([x0, y0, q]) => { const h = window.__shell.hook(), c = h.core.position(), n = h.core.dimensionNames();
+      await h.trace.trace([[-50, -50], [50, -50], [50, 50], [-50, 50]].map(([x, y]) => c.map((v, i) => v + (n[i] === 'x' ? x + x0 : n[i] === 'y' ? y + y0 : 0))), 'z', { mode: 'add' }, { kind: 'polygon', fill: false, ...(q ? { refresh: false } : {}) });
+      return h.trace.shapes().at(-1).id; }, [dx, dy, quiet]),
     /** the list, what it says when it is empty, what the page says, and how much is unsaved */
     state: () => p.evaluate(() => { const h = window.__shell.hook(), t = h.trace;
       return { shapes: t.shapes().length, rows: document.querySelectorAll('#regions-list li[data-id]').length, list: document.getElementById('regions-count')?.textContent ?? '', told: document.getElementById('told').textContent, away: t.away(), waiting: t.waiting, unsaved: window.__shell.unsavedCount,
@@ -110,6 +110,7 @@ const C = await page('Cy', { early: 5 }), five = await many(C, 5); s = await C.s
 await C.p.reload(); await C.ready(); await C.shapes(5); await sleep(1000);
 const early = await C.p.evaluate(() => window.__early), before = early.filter(([n]) => n < 5);
 check('before the redraw is through, Save would ask about those that are not here yet', before.some(([n, a]) => n < 5 && MISSING(5 - n).test(a || '')) && !(await C.p.evaluate(() => window.__shell.hook().trace.away(true))), J([before.length, before.slice(0, 3), before.slice(-2)]));
+check('... while the page names nothing as missing: the redraw brings them', before.length > 0 && before.every(([, , said]) => !said), J(before.filter(([, , said]) => said).slice(0, 2)));
 await C.p.evaluate((id) => { window.__spoil = id; }, five[1]); now = await C.again(/could not bring back/); await C.shapes(4); now = await C.state();   // under the limit of 20: no approval
 check('after the redraw, the shape it left out is missing, and is said to be', now.shapes === 4 && MISSING(1).test(now.away) && now.unsaved >= 1, J(now));
 s = await C.save('save'); check('... Save asks, and without it the file has 4', /has 1 shape that the reload could not bring back/.test(s.asked) && s.ids.length === 4, J([s.asked, s.ids && s.ids.length]));
@@ -124,8 +125,10 @@ const D = await page('Dee'), dee = await many(D, 21), file = await D.save(), f21
 await D.again(/wait for your approval/); s = await D.save('save'); now = await D.state();
 check('"Save without them": then nothing is said to wait or be missing, and the next Save asks nothing', /wait for your approval/.test(s.asked) && s.ids.length === 0 && !now.away && now.waiting === 0 && !(await D.save('cancel')).asked, J([s.asked, now]));
 await D.approve(); await D.shapes(21); await D.save();
-now = await D.again(/wait for your approval/); now = await D.open(f21); await D.edit(dee[0], { op: 'remove' }); await sleep(1000); now = await D.state();
-check('they wait, the saved label file is opened, and one of its shapes deleted: nothing is said to be missing', now.shapes === 20 && !now.away && now.waiting === 0, J(now));
+await D.again(/wait for your approval/); await D.draw(600, 450, true); await sleep(1000); now = await D.state();
+check('they wait, and a shape comes while their outlines stay in the view: the redraw does not draw into it, so they are missing', MISSING(21).test(now.away) && now.waiting === 0, J(now));
+await D.undo(); now = await D.open(f21); await D.edit(dee[0], { op: 'remove' }); await sleep(1000); now = await D.state();
+check('the saved label file is opened, and one of its shapes deleted: nothing is said to be missing', now.shapes === 20 && !now.away && now.waiting === 0, J(now));
 await D.p.evaluate(() => window.__shell.hook().trace.clear()); await sleep(1500); now = await D.state();
 check('Clear: then nothing is said to wait or be missing, and Save asks nothing', !now.away && now.waiting === 0 && now.shapes === 0 && !(await D.save('cancel')).asked, J(now));
 await many(D, 21); s = await D.save(); await D.again(/wait for your approval/); await D.layer('removed'); await sleep(1000); now = await D.state();

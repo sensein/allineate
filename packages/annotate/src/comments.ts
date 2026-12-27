@@ -381,15 +381,13 @@ export function stillAway(a: Away | null, lists: readonly (readonly Rec[])[]): A
 export function withMissing(a: Away | null, ids: readonly string[]): Away | null {
   return ids.length ? { ...NONE_AWAY, ...a, shapes: [...new Set([...(a?.shapes ?? []), ...ids])] } : a;
 }
-/** the same for a tab with too little room, or without the shapes: which comments there were. `noShapes`: the view has none of the shapes
- *  drawn here either, so they are away too (#531) */
-export function withoutTalk(v: unknown, noShapes = false): KeptTalk | null {
+/** the same for a tab with too little room, or without the shapes: which comments there were. The shapes drawn here stay: the next page names
+ *  those that do not come (#531) */
+export function withoutTalk(v: unknown): KeptTalk | null {
   const k = readTalk(v);
   if (!k) return null;
-  const own = k.own ?? [],
-    talk = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away),
-    away = noShapes ? withMissing(talk, own) : talk;
-  return { asset: k.asset, of: [], changed: [], mine: [], ...(!noShapes && own.length ? { own } : {}), away: noneAway(away) ? null : away };
+  const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
+  return { asset: k.asset, of: [], changed: [], mine: [], ...(k.own ? { own: k.own } : {}), away: noneAway(away) ? null : away };
 }
 export const noneAway = (a: Away | null): boolean =>
   !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length || a.waiting);

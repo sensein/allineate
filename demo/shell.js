@@ -195,7 +195,7 @@ function viewNow() {
   try {
     const h = hook(), { ng } = linkView();
     again.talk = h.trace ? h.trace.savedTalk() : talkBack; const sets = project.otherSets(h); if (sets) again.talk = { ...again.talk, away: { ...((again.talk || {}).away || {}), sets: sets + (((again.talk || {}).away || {}).sets || 0) } };
-    if (h.trace) { const o = h.trace.savedOutlines(ng.layers); if (!o) { again.talk = withoutTalk(again.talk, true); return again.talk && again.talk.away ? { search: location.search, hash: location.hash, again } : null; } ng.layers = drawnAsSaved(ng.layers, o.name, o.ids, o.outlines); }   // null: such a layer was taken away by hand, and the address still has the shapes
+    if (h.trace) { const o = h.trace.savedOutlines(ng.layers); if (!o) { again.talk = withoutTalk(again.talk); return again.talk && again.talk.away ? { search: location.search, hash: location.hash, again } : null; } ng.layers = drawnAsSaved(ng.layers, o.name, o.ids, o.outlines); }   // null: such a layer was taken away by hand, and the address still has the shapes
     if (savedNotes.hook === h) ng.layers = notesAsSaved(ng.layers, [...savedNotes.has.values()], isNote); return { search, hash: as(ng), again };
   } catch (e) { /* the image is not there yet */ }
   again.talk = firstView === null || opens === firstView ? talkBack : null;
