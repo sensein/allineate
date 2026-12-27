@@ -174,9 +174,11 @@ function historySteps(list, earlier = null) {
 
 // packages/annotate/src/same.ts
 var filled = (v) => typeof v === "string" && v !== "";
+var drawnId = (c) => filled(c.same) && (c.id === c.same || c.id.endsWith(`/${c.same}`)) ? c.same : c.id;
 function shapeKey(c) {
-  const key = [filled(c.same) ? c.same : c.id, c.author, c.created];
-  return key.every(filled) ? JSON.stringify(key) : null;
+  const id = drawnId(c);
+  const author = c.author || "";
+  return filled(id) && typeof author === "string" && filled(c.created) ? JSON.stringify([id, author, c.created]) : null;
 }
 function sameShapes(copies) {
   const by = /* @__PURE__ */ new Map();
@@ -191,20 +193,23 @@ function sameShapes(copies) {
   for (const ids of by.values()) if (ids.length > 1) for (const id of ids) out.set(id, ids);
   return out;
 }
-var joinCopies = (lists) => readRecords(lists.flatMap((l) => Array.isArray(l) ? l : [])).records;
 function joinSame(annotations) {
-  const twins = sameShapes(annotations.map((a) => ({ id: a.id, author: a.author, created: a.created, same: a.properties?.shape })));
+  const copyOf = (a) => ({ id: a.id, author: a.author, created: a.created, same: a.properties?.shape });
+  const twins = sameShapes(annotations.map(copyOf));
   const byId = new Map(annotations.map((a) => [a.id, a]));
   const joined = /* @__PURE__ */ new Map();
   return annotations.map((a) => {
     const ids = twins.get(a.id);
     if (!ids) return a;
     if (!joined.has(ids)) joined.set(ids, joinCopies(ids.map((id) => byId.get(id)?.properties?.records)));
-    const records = joined.get(ids);
-    const rest = { ...a.properties };
-    delete rest.records;
-    const shape = filled(rest.shape) ? rest.shape : a.id;
-    return { ...a, properties: { ...rest, shape, ...records.length ? { records: structuredClone(records) } : {} } };
+    const got = joined.get(ids);
+    const props = { ...a.properties, shape: drawnId(copyOf(a)) };
+    if (got) {
+      const records = got.lists[ids.indexOf(a.id)];
+      delete props.records;
+      if (records.length) props.records = structuredClone(records);
+    }
+    return { ...a, properties: props };
   });
 }
 
@@ -324,6 +329,39 @@ function takeIn(here, file, lim = COMMENT_LIMITS) {
   const list = once([...all, ...was]);
   const over = after.size > lim.shape || list.filter((r) => !KINDS.has(r.kind)).length > lim.others;
   return { records: standing(list, lim), news, over };
+}
+var isTalk = (r) => KINDS.has(r.kind) || r.kind === WAS;
+var withTalk = (own, talk) => [...own.filter((r) => !isTalk(r)), ...talk.filter(isTalk)].sort(inTime);
+var UNCUT = { ...NO_CUT, text: COMMENT_LIMITS.text };
+function byAnother(c) {
+  if (c.gone) return !byWriter(c.add, c.gone);
+  return !!c.edit && c.edit.by !== c.add.by && c.edit.by !== NO_NAME && c.add.by !== NO_NAME;
+}
+function joinCopies(lists, lim = COMMENT_LIMITS) {
+  const read = lists.map((l) => readRecords(l, UNCUT));
+  const own = read.map((x) => x.records.filter((r) => !isTalk(r)));
+  let talk = readRecords(
+    read.flatMap((x) => x.records.filter(isTalk)),
+    UNCUT
+  ).records;
+  const said = byComment(talk);
+  const was = [];
+  for (const x of read)
+    for (const [id, old] of byComment(x.records)) {
+      const had = textNow(old);
+      const c = said.get(id);
+      if (typeof had !== "string" || !c || textNow(c) === had || !byAnother(c)) continue;
+      const r = old.edit ?? old.add;
+      was.push({ id: r.id, shape: r.shape, by: r.by, at: r.at, kind: WAS, of: id, text: had });
+    }
+  talk = readRecords([...talk, ...was], UNCUT).records;
+  const others = talk.filter((r) => !KINDS.has(r.kind)).length;
+  if (talk.filter((r) => r.kind === "comment.add").length > lim.shape || own.some((o) => o.length + others > lim.others)) return null;
+  const aside = lists.map((l) => Array.isArray(l) ? l.filter((r) => !(isRec(r) && isKnown(r, lim.text))) : []);
+  return {
+    lists: own.map((o, i) => [...[...o, ...talk].sort(inTime), ...aside[i]]),
+    leftOut: read.map((x, i) => x.leftOut - aside[i].length)
+  };
 }
 function limitFile(lists, lim = COMMENT_LIMITS) {
   const adds = lists.flatMap((l, i) => l.filter((r) => r.kind === "comment.add").map((r) => ({ r, i })));
@@ -565,6 +603,7 @@ export {
   commentsIn,
   commentsText,
   countComments,
+  drawnId,
   earlierIn,
   earlierText,
   edited,
@@ -574,6 +613,7 @@ export {
   historySteps,
   historyWithoutName,
   isHistory,
+  isTalk,
   joinAll,
   joinCopies,
   joinGone,
@@ -595,5 +635,6 @@ export {
   takeIn,
   threadsOf,
   withRecordsIn,
+  withTalk,
   withoutTalk
 };

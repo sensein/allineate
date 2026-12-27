@@ -1,7 +1,8 @@
 """One shape in several files (issue #469): when two people have the same shape in their files, a merge keeps both outlines,
-and both copies hold the same records, so the shape has one thread and one history. Two copies are one shape when they had
-the same id, author and time it was drawn (``properties.shape``, ``author``, ``created``). hwseg.labels join_same_shapes and
-packages/annotate/src/same.ts joinSame do this; tests/fixtures/history/same.json holds the cases for both."""
+and both copies hold the same comments, so the shape has one thread; each copy keeps its own history. Two copies are one
+shape when they had the same id, author (none for a model's) and time it was drawn (``properties.shape``, ``author``,
+``created``). hwseg.labels join_same_shapes and packages/annotate/src/same.ts joinSame do this;
+tests/fixtures/history/same.json holds the cases for both."""
 import copy
 import json
 from pathlib import Path
@@ -71,9 +72,10 @@ def test_a_shape_that_both_files_have_is_one_shape_after_a_merge_with_both_outli
     assert a.geometry["vertices_um"] == SQUARE and b.geometry["vertices_um"] == SMALLER        # each outline is kept
     assert a.label_set == "regions__ana" and b.label_set == "regions__ben"
     assert a.properties["shape"] == b.properties["shape"] == "s1"                               # both point to the shape
-    assert a.properties["records"] == b.properties["records"] == [ASK, ANSWER, MOVED]           # one thread, one history
-    alone = m.annotations["ana/s7"]                                                             # only one file has it: as today
-    assert "shape" not in alone.properties and alone.properties["records"] == OWN
+    assert a.properties["records"] == [ASK, ANSWER] and b.properties["records"] == [ASK, ANSWER, MOVED]   # one thread; ben moved his
+    alone = m.annotations["ana/s7"]                                                             # only one file has it: its records as
+    assert alone.properties["shape"] == "s7" and alone.properties["records"] == OWN            # they were, and the id it had
+    assert m.annotations["ben/s1"].properties["shape"] == "s1"
     assert L.validate(m.to_dict()) == [] and L.validate_deep(m) == []
 
 
@@ -84,17 +86,16 @@ def test_the_order_of_the_files_does_not_matter_and_joining_again_changes_nothin
         assert one.annotations[aid].properties == two.annotations[aid].properties
         assert one.annotations[aid].geometry == two.annotations[aid].geometry
     before = L.canonical_json(one.to_dict())
-    assert L.join_same_shapes(one.annotations.values()) == 1
+    assert L.join_same_shapes(one.annotations.values()) == {"joined": 1, "apart": 0, "left_out": {}}
     assert L.canonical_json(one.to_dict()) == before
     back = L.LabelDocument.from_dict(json.loads(before))
-    assert L.join_same_shapes(back.annotations.values()) == 1 and L.canonical_json(back.to_dict()) == before
+    assert L.join_same_shapes(back.annotations.values())["joined"] == 1 and L.canonical_json(back.to_dict()) == before
 
 
 def test_the_same_id_alone_is_not_the_same_shape():
     files = {"ana": person_file("ana", SQUARE, [ASK]), "ben": person_file("ben", SQUARE, [ANSWER], created=T1)}
     m = M.merge_documents(files, merged_by="dave", date="2026-12-26", doc_id="m").doc
-    assert m.annotations["ana/s1"].properties["records"] == [ASK] and "shape" not in m.annotations["ana/s1"].properties
-    assert m.annotations["ben/s1"].properties["records"] == [ANSWER] and "shape" not in m.annotations["ben/s1"].properties
+    assert m.annotations["ana/s1"].properties["records"] == [ASK] and m.annotations["ben/s1"].properties["records"] == [ANSWER]
 
 
 def test_a_comment_that_its_writer_deleted_in_one_file_leaves_no_text_in_the_merge():
@@ -118,3 +119,55 @@ def test_records_are_read_as_the_page_reads_them():
     assert got == [{k: v for k, v in ASK.items() if k != "text"}, late] and out == 1 + len(bad)
     assert L.read_records(got) == (got, 0)
     assert L.read_records(None) == ([], 0) and L.read_records({"no": 1}) == ([], 1)
+
+
+def test_a_comment_that_somebody_else_deleted_in_one_file_keeps_its_text_as_an_earlier_one():
+    """Ben deleted Ana's comment in his file: no copy loses her text without a word. It stays as `comment.was` in both, as when
+    comments are added from a file; so does a text that somebody else replaced."""
+    gone = [{k: v for k, v in ASK.items() if k != "text"}, rec(5, "ben", "comment.delete", T3, of="rec-0001")]
+    changed = [{k: v for k, v in ASK.items() if k != "text"}, rec(6, "ben", "comment.edit", T3, of="rec-0001", text="Not that.")]
+    for theirs, now in ((gone, None), (changed, "Not that.")):
+        for order in (("ana", "ben"), ("ben", "ana")):
+            files = {"ana": person_file("ana", SQUARE, [ASK]), "ben": person_file("ben", SQUARE, theirs)}
+            m = M.merge_documents({k: files[k] for k in order}, merged_by="dave", date="2026-12-26", doc_id="m").doc
+            a, b = (m.annotations[f"{k}/s1"].properties["records"] for k in ("ana", "ben"))
+            was = [r for r in a if r["kind"] == "comment.was"]
+            assert a == b and len(was) == 1 and was[0]["text"] == "Is this the edge?" and was[0]["of"] == "rec-0001"
+            assert (was[0]["id"], was[0]["by"], was[0]["at"]) == (ASK["id"], ASK["by"], ASK["at"])
+            assert [r.get("text") for r in a if r["kind"] == "comment.edit"] == ([now] if now else [])
+
+
+def test_nothing_is_dropped_without_a_word():
+    """Copies that together have more comments than a shape can have are not joined: each keeps its own, and the report says
+    so; a record that breaks a rule stays in its copy; what the join leaves out is counted."""
+    many = lambda who, start: [rec(start + i, who, "comment.add", T1, text=f"{who} {i}") for i in range(150)]
+    files = {"ana": person_file("ana", SQUARE, many("ana", 0)), "ben": person_file("ben", SQUARE, many("ben", 1000))}
+    r = M.merge_documents(files, merged_by="dave", date="2026-12-26", doc_id="m")
+    assert r.report["same_shapes"] == {"joined": 0, "apart": 1, "left_out": 0}
+    assert r.doc.annotations["ana/s1"].properties["records"] == many("ana", 0) and r.doc.annotations["ben/s1"].properties["shape"] == "s1"
+    other = {"id": "made-by-another-program", "kind": "note", "text": "kept"}
+    blank = rec(9, "ben", "comment.add", T2)                                                    # a comment without a text
+    files = {"ana": person_file("ana", SQUARE, [ASK, other]), "ben": person_file("ben", SQUARE, [ANSWER, blank])}
+    r = M.merge_documents(files, merged_by="dave", date="2026-12-26", doc_id="m")
+    assert r.report["same_shapes"] == {"joined": 1, "apart": 0, "left_out": 1}
+    assert r.doc.annotations["ana/s1"].properties["records"] == [ASK, ANSWER, other]
+    assert r.doc.annotations["ben/s1"].properties["records"] == [ASK, ANSWER]
+
+
+def test_a_merged_file_merged_again_with_one_of_its_files_keeps_one_thread():
+    """Every copied shape has the id it had (`properties.shape`): a shape that only one file had is one shape with its copy in a
+    merged file too, and a deletion in a merged file is shown on the copies of another file (#451)."""
+    m, files = merged(("ana", "ben"))
+    say = rec(20, "cy", "comment.add", T3, shape="s7", text="Seen.")
+    m.annotations["ana/s7"].properties["records"] = [*OWN, say]
+    q = lambda doc: M.AuthorInput("q", doc, sets={"regions": "regions__candidate"})       # a merged file: one of its sets
+    again = M.merge_documents([q(m), M.AuthorInput("ana", files["ana"])], merged_by="dave", date="2026-12-27", doc_id="m2").doc
+    assert again.annotations["q/ana/s7"].properties["shape"] == again.annotations["ana/s7"].properties["shape"] == "s7"
+    assert again.annotations["q/ana/s7"].properties["records"] == again.annotations["ana/s7"].properties["records"] == [*OWN, say]
+    cut = copy.deepcopy(m)
+    a = cut.annotations.pop("ben/s1")
+    cut.records = [rec(21, "cy", "shape.delete", T3, shape="ben/s1", of="ben/s1", author=a.author, created=a.created)]
+    for order in ((q(cut), M.AuthorInput("ben", files["ben"])), (M.AuthorInput("ben", files["ben"]), q(cut))):
+        again = M.merge_documents(list(order), merged_by="dave", date="2026-12-27", doc_id="m2").doc
+        assert again.records == [] and again.annotations["ben/s1"].properties["records"][-1] == cut.records[0]
+

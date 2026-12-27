@@ -814,50 +814,105 @@ def read_records(v, limits: dict = COMMENT_LIMITS) -> tuple[list[dict], int]:
     return _standing(fine, limits), len(v) - len(good) + len(lst) - len(fine) + over + others
 
 
-def join_shape_records(*lists) -> list[dict]:
-    """The records of several copies of one shape as one list (comments.ts ``joinCopies``): comments by their id and the
-    rules of comments, the history by ``kind`` and ``id`` (:func:`same_record`), read as :func:`read_records` reads them.
-    The order of the lists does not matter, and joining the result again changes nothing."""
-    return read_records([r for lst in lists if isinstance(lst, list) for r in lst])[0]
+_TALK = _COMMENT_KINDS | {_WAS}                    # what copies of a shape share (#469); the history and other kinds are each copy's own
+_NO_CUT = {"text": COMMENT_LIMITS["text"], "shape": 10 ** 9, "others": 10 ** 9}
+
+
+def _text_now(c: dict):
+    return None if "gone" in c else (c.get("edit") or c["add"]).get("text")
+
+
+def _by_another(c: dict) -> bool:
+    """Whether what took the text of a comment away or replaced it is not by its writer."""
+    add, e = c["add"], c.get("gone") or c.get("edit")
+    if e is None:
+        return False
+    if "gone" in c:
+        return not _by_writer(add, e)
+    return e["by"] != add["by"] and ANONYMOUS not in (e["by"], add["by"])
+
+
+def join_copies(lists, limits: dict = COMMENT_LIMITS) -> tuple[list[list], list[int]] | None:
+    """The records of the copies of one shape (issue #469; comments.ts ``joinTalk``): each keeps its own history, and all get the
+    comments of all, read as one list is read. A text that one copy has and somebody other than its writer took away or replaced
+    in another stays as ``comment.was``, as when comments are added from a file. Records that break a rule stay where they were,
+    at the end of their copy. Gives the new list of each copy, and how many records of each were left out (comments without a
+    text); None when together they would be more than a shape can have: then each copy keeps its own. The order of the lists
+    does not matter, and joining the result again changes nothing."""
+    lists = list(lists)
+    read = [read_records(lst, _NO_CUT) for lst in lists]
+    own = [[r for r in got if r["kind"] not in _TALK] for got, _ in read]
+    talk = read_records([r for got, _ in read for r in got if r["kind"] in _TALK], _NO_CUT)[0]
+    said, was = _by_comment(talk), []
+    for got, _ in read:
+        for i, old in _by_comment(got).items():
+            had, c = _text_now(old), said.get(i)
+            if had is not None and c is not None and _text_now(c) != had and _by_another(c):
+                r = old.get("edit") or old["add"]
+                was.append({"id": r["id"], "shape": r["shape"], "by": r["by"], "at": r["at"], "kind": _WAS, "of": i, "text": had})
+    talk = read_records(talk + was, _NO_CUT)[0]
+    others = sum(r["kind"] not in _COMMENT_KINDS for r in talk)
+    if sum(r["kind"] == "comment.add" for r in talk) > limits["shape"] or any(len(o) + others > limits["others"] for o in own):
+        return None
+    aside = [[copy.deepcopy(r) for r in (lst if isinstance(lst, list) else ()) if not (is_record(r) and _known(r, limits["text"]))]
+             for lst in lists]
+    return ([sorted(o + copy.deepcopy(talk), key=_in_time) + x for o, x in zip(own, aside)],
+            [n - len(x) for (_, n), x in zip(read, aside)])
 
 
 def _field(a, k: str):
     return a.get(k) if isinstance(a, dict) else getattr(a, k, None)
 
 
+def shape_id(a, had: dict | None = None) -> str | None:
+    """The id that an annotation had in the file it was drawn in (issue #469): ``properties.shape`` when its id is that id or ends
+    with "/" and it (a merge writes ``<person>/<id>``), else ``had[id]`` (hwseg.merge), else its id."""
+    aid, props = _field(a, "id"), _field(a, "properties") or {}
+    same = props.get("shape") if isinstance(props, dict) else None
+    if isinstance(same, str) and same and isinstance(aid, str) and (aid == same or aid.endswith("/" + same)):
+        return same
+    return (had or {}).get(aid) or aid
+
+
 def shape_key(a, had: dict | None = None) -> tuple[str, str, str] | None:
-    """The shape that an annotation (an :class:`Annotation` or its dict) is a copy of (issue #469): the id it had in its file,
-    the person who drew it and when (``properties.shape``, else ``had[id]``, else its ``id``; ``author``; ``created``). Two
-    copies with the same key are one shape. None when one of the three is missing: such a shape is only itself."""
-    props = _field(a, "properties") or {}
-    sid = props.get("shape") if isinstance(props, dict) and isinstance(props.get("shape"), str) else None
-    sid = sid or (had or {}).get(_field(a, "id")) or _field(a, "id")
-    key = (sid, _field(a, "author"), _field(a, "created"))
-    return key if all(isinstance(x, str) and x for x in key) else None
+    """The shape that an annotation (an :class:`Annotation` or its dict) is a copy of (issue #469): the id it had in its file
+    (:func:`shape_id`), who drew it (``author``, none for a model's shape) and when (``created``). Two copies with the same key
+    are one shape. None without an id or a time: such a shape is only itself."""
+    sid, author, created = shape_id(a, had), _field(a, "author") or "", _field(a, "created")
+    return (sid, author, created) if all(isinstance(x, str) for x in (sid, author, created)) and sid and created else None
 
 
-def join_same_shapes(annotations: Iterable, had: dict | None = None) -> int:
-    """Copies of one shape (issue #469; :func:`shape_key`), as a merge makes them when two files have the shape: each keeps
-    its outline, and each gets ``properties.shape`` (the id it had in its file) and the same ``properties.records``, those of
-    all copies joined (:func:`join_shape_records`). A shape with one copy stays as it is. The order of the annotations does
-    not matter, and a second call changes nothing. ``had``: annotation id -> the id it had in its file (hwseg.merge). Changes
-    the annotations in place; gives how many shapes have more than one copy. packages/annotate/src/same.ts does the same
+def join_same_shapes(annotations: Iterable, had: dict | None = None) -> dict:
+    """Copies of one shape (issue #469; :func:`shape_key`), as a merge makes them when two files have the shape: each keeps its
+    outline and its history, and each gets ``properties.shape`` (the id it had in its file) and the comments of all copies
+    (:func:`join_copies`). A shape with one copy stays as it is. The order of the annotations does not matter, and a second call
+    changes nothing. ``had``: annotation id -> the id it had in its file (hwseg.merge). Changes the annotations in place. Gives
+    ``joined`` (shapes with more than one copy), ``apart`` (those whose copies together would be more than a shape can have:
+    each keeps its own) and ``left_out`` (annotation id -> records left out). packages/annotate/src/same.ts does the same
     (tests/fixtures/history/same.json)."""
     by: dict[tuple, list] = {}
     for a in annotations:
         if (key := shape_key(a, had)) is not None:
             by.setdefault(key, []).append(a)
-    many = [(key, copies) for key, copies in by.items() if len(copies) > 1]
-    for key, copies in many:
-        joined = join_shape_records(*((_field(c, "properties") or {}).get("records") for c in copies))
-        for c in copies:
-            props = {k: v for k, v in (_field(c, "properties") or {}).items() if k != "records"}
-            props = {**props, "shape": key[0], **({"records": copy.deepcopy(joined)} if joined else {})}
+    done: dict = {"joined": 0, "apart": 0, "left_out": {}}
+    for key, copies in by.items():
+        if len(copies) < 2:
+            continue
+        got = join_copies([(_field(c, "properties") or {}).get("records") for c in copies])
+        done["joined" if got else "apart"] += 1
+        for i, c in enumerate(copies):
+            props = {**(_field(c, "properties") or {}), "shape": key[0]}
+            if got:
+                props.pop("records", None)
+                if got[0][i]:
+                    props["records"] = got[0][i]
+                if got[1][i]:
+                    done["left_out"][_field(c, "id")] = got[1][i]
             if isinstance(c, dict):
                 c["properties"] = props
             else:
                 c.properties = props
-    return len(many)
+    return done
 
 
 class LabelDocument:

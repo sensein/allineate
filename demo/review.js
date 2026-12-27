@@ -135,6 +135,17 @@ var HISTORY_KINDS = [
 var HISTORY_SET = new Set(HISTORY_KINDS);
 
 // packages/annotate/src/comments.ts
+var COMMENT_LIMITS = {
+  /** characters of one text */
+  text: 4e3,
+  /** comments on one shape, replies and deleted ones included */
+  shape: 200,
+  file: 2e4,
+  /** records of other kinds on one shape */
+  others: 1e3
+};
+var NO_CUT = { text: Infinity, shape: Infinity, file: Infinity, others: Infinity };
+var UNCUT = { ...NO_CUT, text: COMMENT_LIMITS.text };
 var NEAR = 24 * 3600 * 1e3;
 
 // packages/annotate/src/zip.ts

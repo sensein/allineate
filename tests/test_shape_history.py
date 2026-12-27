@@ -241,12 +241,10 @@ def test_the_merge_of_the_files_of_the_browser_test_keeps_the_history_of_each_sh
     assert any(said.values()) and edited.records and [r["kind"] for r in edited.records] == ["shape.delete"]
     for sid, records in said.items():
         a, b = m.annotations[f"a1/{sid}"], m.annotations[f"b2/{sid}"]
-        assert a.properties.get("records", []) == records
-        if L.shape_key(edited.annotations[sid]):                 # in both files: one shape, with one history and one thread (#469)
-            assert b.properties.get("records", []) == records and a.properties["shape"] == b.properties["shape"] == sid
-        else:                                                    # who drew it, or when, is not known: each copy is only itself
-            assert b.properties.get("records", []) == [] and "shape" not in b.properties
-    assert sum(1 for sid in said if L.shape_key(edited.annotations[sid])) == 1             # the model's line has no author
+        assert a.properties["shape"] == b.properties["shape"] == sid                  # every copy has the id it had (#469)
+        assert L.shape_key(edited.annotations[sid]) == L.shape_key(draft.annotations[sid]) is not None   # one shape, also the
+        assert a.properties.get("records", []) == records                             # model's line: each copy keeps its own
+        assert b.properties.get("records", []) == draft.annotations[sid].properties.get("records", [])   # history; no comments
     (gone,) = edited.records                     # the outline the second person deleted is still in the draft: the merge keeps it
     assert m.records == [] and m.annotations[f"b2/{gone['of']}"].properties["records"] == [gone]   # with the deletion
     assert L.validate(json.loads(text)) == []

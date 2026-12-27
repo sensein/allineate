@@ -150,7 +150,7 @@ else {
 }
 
 // ---- copies of one shape (#469): a file in which the shape of Ana that Ben moved is there twice, as a merge writes it (`<person>/<id>`,
-// with the id it had in properties.shape), and the copy of b2 has a comment of its own. Both open with one thread and one history
+// with the id it had in properties.shape), and the copy of b2 has a comment of its own. Both open with one thread; each keeps its own history
 if (fs.existsSync(fixed[1])) {
   const E = JSON.parse(fs.readFileSync(fixed[1], 'utf8')), X = E.annotations.find((a) => a.author && a.created), A = `a1/${X.id}`, B = `b2/${X.id}`;
   const mine = { id: 'note_b2_000001', shape: X.id, by: 'Ben', at: '2026-12-27T05:00:00.000Z', kind: 'comment.add', text: 'My copy.' };
@@ -159,22 +159,31 @@ if (fs.existsSync(fixed[1])) {
   const eve = await person('Eve');
   check('Eve opens a file with two copies of one shape', await load(eve, JSON.stringify(twice), A));
   const said = () => eve.evaluate((l) => l.map((id) => window.__shell.hook().trace.records(id)), [A, B]);
+  const talk = (l) => JSON.stringify(l.filter((r) => !r.kind.startsWith('shape.'))), edits = (l) => l.filter((r) => r.kind.startsWith('shape.') && r.by === 'Eve');
   let [ra, rb] = await said();
-  check('both copies have the same records once the file is open: the comment of one copy is in both', JSON.stringify(ra) === JSON.stringify(rb)
-    && ra.some((r) => r.text === 'My copy.') && ra.some((r) => r.kind === 'shape.outline' && r.by === 'Ben'), JSON.stringify([ra, rb]));
+  check('both copies have the same comments once the file is open: the comment of one copy is in both', talk(ra) === talk(rb) && ra.some((r) => r.text === 'My copy.')
+    && ra.some((r) => r.kind === 'shape.outline' && r.by === 'Ben'), JSON.stringify([ra, rb]));
   const box = async (id) => { await pick(eve, id); return eve.evaluate(() => { const h = document.getElementById('hw-history'); return h ? [...h.querySelectorAll('p')].map((q) => q.textContent) : null; }); };
-  const [ba, bb] = [await box(A), await box(B)], also = (who) => `Also in the labels of ${who}, with the same comments and history.`;
-  check('the box of each copy says whose labels have it too, with the same history', !!ba && !!bb && ba[0] === bb[0] && ba[1] === also('b2') && bb[1] === also('a1'), JSON.stringify([ba, bb]));
+  const also = (who, other = '') => `Also in the labels of ${who}, with the same comments${other}.`, [ba, bb] = [await box(A), await box(B)], h0 = await history(eve, A);
+  check('the box of each copy says whose labels have it too, with the same comments', !!ba && !!bb && ba[0] === bb[0] && ba[1] === also('b2') && bb[1] === also('a1'), JSON.stringify([ba, bb]));
+  const m1 = await edit(eve, B, { op: 'translate', d: [3, 2] }), [ha, hb] = [await history(eve, A), await history(eve, B)];
+  check('an edit of one copy is in its history alone: the other copy does not say that it was changed', m1 === 'ok' && JSON.stringify(ha) === JSON.stringify(h0)
+    && hb.at(-1).endsWith('Eve changed the outline or fill') && !ha.some((x) => x.includes('Eve')), JSON.stringify([m1, ha, hb]));
+  check('and the box says that the other copy has another outline', (await box(A))[1] === also('b2', ' and another outline'), JSON.stringify(await box(A)));
   const c = await edit(eve, A, { op: 'comment', act: { op: 'add', text: 'One thread.' } });
   [ra, rb] = await said();
-  check('a comment on one copy is in both at once', c === 'ok' && JSON.stringify(ra) === JSON.stringify(rb) && ra.some((r) => r.text === 'One thread.' && r.by === 'Eve'), JSON.stringify([c, rb]));
-  const moved = await edit(eve, B, { op: 'translate', d: [3, 2] }), [ha, hb] = [await history(eve, A), await history(eve, B)];
-  check('an edit of one copy is in the history of both', moved === 'ok' && JSON.stringify(ha) === JSON.stringify(hb) && ha.at(-1).endsWith('Eve changed the outline or fill'), JSON.stringify([moved, ha, hb]));
+  check('a comment on one copy is in both at once, and the history of each stays its own', c === 'ok' && talk(ra) === talk(rb) && ra.some((r) => r.text === 'One thread.' && r.by === 'Eve')
+    && !edits(ra).length && edits(rb).length === 1, JSON.stringify([c, ra, rb]));
+  const m2 = await edit(eve, A, { op: 'translate', d: [1, 1] });
+  [ra, rb] = await said();
+  check('an edit of the other copy after the comment is recorded too, with what it replaced', m2 === 'ok' && edits(ra).length === 1 && edits(rb).length === 1
+    && edits(ra)[0].kind === 'shape.outline' && !!edits(ra)[0].from && edits(ra)[0].from.annotator === 'Ben', JSON.stringify([m2, ra, rb]));
   const out = JSON.parse(await eve.evaluate(() => window.__shell.hook().trace.exportJson())), [oa, ob] = [A, B].map((id) => out.annotations.find((a) => a.id === id));
-  check('saved, both copies have the same records and the id they had, and each its own outline', !!oa && !!ob
-    && JSON.stringify(oa.properties.records) === JSON.stringify(ob.properties.records) && oa.properties.shape === X.id && ob.properties.shape === X.id
-    && ob.properties.records.some((r) => r.text === 'One thread.') && ob.properties.records.some((r) => r.by === 'Eve' && r.kind === 'shape.outline')
-    && JSON.stringify(oa.geometry) !== JSON.stringify(ob.geometry), JSON.stringify([oa && oa.properties, ob && ob.properties]).slice(0, 600));
+  check('saved, both copies have the same comments and the id they had, and each its own history and outline', !!oa && !!ob
+    && talk(oa.properties.records) === talk(ob.properties.records) && oa.properties.shape === X.id && ob.properties.shape === X.id
+    && ob.properties.records.some((r) => r.text === 'One thread.') && edits(oa.properties.records).length === 1 && edits(ob.properties.records).length === 1
+    && edits(oa.properties.records)[0].id !== edits(ob.properties.records)[0].id && JSON.stringify(oa.geometry) !== JSON.stringify(ob.geometry),
+  JSON.stringify([oa && oa.properties, ob && ob.properties]).slice(0, 600));
 }
 
 await browser.close(); srv.kill();
