@@ -113,6 +113,10 @@ await p.context().close();
   await paste(ours); let t = await said('address bar'), at = await opened(); check('a link to a view does not open the view, and the page says where it goes', t === 'Open this link in the address bar.' && at === 'false,explore' && unsent(), `${t} ${at}`);
   await q.reload(); t = await said('address bar'); at = await opened(); check('nor does a reload', !!t && at === 'false,explore' && unsent(), `${t} ${at}`); check('back, once more', await back(), q.url());
   await paste(`#s=${ours.split('#s=')[1]}`); t = await said('address bar'); at = await opened(); check('the part after # alone opens nothing either', !!t && at === 'false,explore' && unsent(), `${t} ${at}`); await back();
+  // what a person pastes stays a text: no part of it is read as a setting of the page, also after a reload
+  const odd = '000108/no such folder&app=annotate&stain=LEC#x', kept = () => q.evaluate(() => [document.getElementById('od-input').value, document.body.dataset.hwMode, new URLSearchParams(location.search).get('app')].join(' | '));
+  await paste(odd); t = await said('no such folder'); at = await kept(); check('a pasted text with settings in it is only a text', !!t && at === `${odd} | explore | explore`, `${t} ${at}`);
+  await q.reload(); t = await said('no such folder'); at = await kept(); check('also after a reload', !!t && at === `${odd} | explore | explore`, `${t} ${at}`); await back();
   await paste(`https://example.org/?a=${'x'.repeat(2_000_000)}`); t = await said('too long'); check('a text that is too long: the page says so, and what to do', /^This link is too long: .* Copy it again with fewer layers or notes\.$/.test(t) && unsent(), t); check('and back again', await back(), q.url());
   await q.context().close(); }
 

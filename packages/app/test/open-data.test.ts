@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { VolumeInfo } from '@hwseg/core';
 import { bidsProperties, inheritedFrom, ordered, sideFile } from '../src/bids.js';
-import { API, assetOf, blobUrl, DandiCollection, dandisetInfo, openTarget, parseTarget, type Get } from '../src/dandi.js';
+import { API, assetOf, blobUrl, cutPath, DandiCollection, dandisetInfo, openTarget, parseTarget, type Get } from '../src/dandi.js';
 import { knownPixel, readKnown } from '../src/known.js';
 import {
   describe as describeImage,
@@ -53,6 +53,23 @@ describe('what a person pastes', () => {
     expect(parseTarget('001278/draft/a/x.tif')).toEqual({ dandiset: '001278', version: 'draft', path: 'a/x.tif' });
     for (const t of ['', '108', 'hello', 'https://example.org/dandiset/000108', 'javascript:alert(1)', 'file:///x.tif'])
       expect(parseTarget(t)).toBeNull();
+  });
+});
+
+describe('a long text', () => {
+  it('of slashes is read in no time, also with a line end after them', () => {
+    const t0 = performance.now();
+    expect(parseTarget(`000108${'/'.repeat(240_000)}\u2028x`)).toEqual({ dandiset: '000108', path: '\u2028x' });
+    expect(parseTarget(`000108/${'a.zarr/'.repeat(40_000)}\u2028x`)).toEqual({ dandiset: '000108', path: 'a.zarr' });
+    expect(performance.now() - t0).toBeLessThan(2000);
+  });
+  it('that names a path is cut in what is said, and not asked for when no archive would answer', async () => {
+    expect(cutPath('a'.repeat(100))).toBe('a'.repeat(100));
+    expect(cutPath('a'.repeat(5000))).toBe(`${'a'.repeat(99)}…`);
+    let asked = 0;
+    const get: Get = async () => (asked++, {});
+    await expect(openTarget({ dandiset: '000001', path: 'ü'.repeat(1000) }, get)).rejects.toThrow('this path is too long for the archive');
+    expect(asked).toBe(0);
   });
 });
 

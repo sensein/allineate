@@ -604,10 +604,12 @@ function zoom(f) {
 }
 var entered = null;
 function enter(data = "") {
-  return entered ??= (async () => {
+  if (entered) return entered;
+  const start = (async () => {
+    const at = "?app=explore";
+    const from = { search: at + (data && `&data=${encodeURIComponent(data)}`), hash: "" };
     await modesCss();
-    history.pushState(null, "", "?app=explore");
-    const from = { search: location.search + (data && `&data=${encodeURIComponent(data)}`), hash: "" };
+    history.pushState(null, "", at);
     app.__hwStart = from;
     keepStart(data ? from : null);
     try {
@@ -619,6 +621,9 @@ function enter(data = "") {
     await import("./shell.js");
     return app;
   })();
+  entered = start;
+  start.catch(() => entered = null);
+  return start;
 }
 var loadProject = async (f) => {
   if (f) await (await enter()).__project?.load(f);
@@ -630,9 +635,11 @@ function waysIn() {
     {
       onsubmit: (e) => {
         e.preventDefault();
-        const v = id.value.trim();
+        let v = id.value.trim();
+        if (v.length > MOST.text) v = `${v.slice(0, MOST.text)}…`;
+        v = v.replace(/\p{Surrogate}/gu, "�");
         if (!v) id.focus();
-        else if (v.includes("#") || v.length > 1e3) void enter(v.slice(0, MOST.text + 1));
+        else if (v.includes("#") || v.length > 1e3) void enter(v);
         else location.assign(`?data=${encodeURIComponent(v)}`);
       }
     },
