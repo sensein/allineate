@@ -165,6 +165,18 @@ export function drawMarks(into: HTMLElement, marks: readonly Mark[], axis: strin
   );
 }
 
+/** how far from a mark a finger may tap, in px: 44 px wide in all, as every button there */
+export const MARK_REACH = 22;
+/** The mark that a tap on the track means: the nearest one in reach. Tapping again goes on to the next one in reach, so that marks which lie
+ *  close together can all be opened. x: px from the left end; width: of the track, px; from: the plane before the tap */
+export function markAt(marks: readonly Mark[], x: number, width: number, from: number, reach = MARK_REACH): Mark | null {
+  const far = (m: Mark) => Math.abs((m.at / 100) * width - x);
+  const near = marks.filter((m) => far(m) <= reach);
+  const k = near.findIndex((m) => m.plane === from);
+  if (k >= 0) return near[(k + 1) % near.length]!;
+  return near.reduce<Mark | null>((best, m) => (!best || far(m) < far(best) ? m : best), null);
+}
+
 /** the parts of the viewer that place, scale and zoom need; all may be missing while it starts */
 export interface ZoomViewer {
   mouseState?: { active?: boolean; position?: ArrayLike<number> };

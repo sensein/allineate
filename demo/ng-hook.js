@@ -791,7 +791,7 @@ async function findShapes(ctx, choice, o) {
   const { z: zarr, off } = await openSource(srcSpec), A = axisIdx(d), span = (i) => [fov.tl[i], fov.br[i]].sort((a, b) => a - b), gx = span(A.x), gy = span(A.y), z = fov.c[A.z];
   if (!(gx[1] - gx[0] > 1 && gy[1] - gy[0] > 1)) throw new Error('A model reads the xy plane. Show that plane, then run again.');
   throwIfCancelled(signal);
-  const context = 2 * (entry.onnx.z_context ?? 4), { plan, params } = planJob(entry, { levels: zarr.levels, view: { gx, gy }, lz: z - off[0], fovW: fov.w, off, limits: runtime.deviceLimits() || NO_GPU, nz: pick.planes - context, src: srcSpec, ...(onnxOpt.precision ? { precision: onnxOpt.precision } : {}) });
+  const on = traceApi.drawnOnto(), context = 2 * (entry.onnx.z_context ?? 4), { plan, params } = planJob(entry, { levels: zarr.levels, view: { gx, gy }, lz: z - off[0], fovW: fov.w, off, limits: runtime.deviceLimits() || NO_GPU, nz: pick.planes - context, src: srcSpec, ...(onnxOpt.precision ? { precision: onnxOpt.precision } : {}) });
   if (!params) throw new Error('The view is too wide for this model. Zoom in, then run again.');
   const settings = runSettings(entry, choice.settings), R = await runtime.run(params, { signal, fresh: true, say, settings, pause: ctx.pause, pauseDuring: ctx.pauseDuring, onProgress: (p) => { if (p.phase === 'tile') o.onProgress({ done: p.done, total: p.total }); } });
   throwIfCancelled(signal);
@@ -801,7 +801,7 @@ async function findShapes(ctx, choice, o) {
   const found = outlinesOf(assembleLabels(R.blocks, [x0, x1, y0, y1, zl, zl + 1], [0, 0, 0]), w, h, { minArea: Math.max(1, o.leaveOut / mm2) }), taken = largest(found.pieces), v = R.variant || {}, slab = [zl * f + off[0], (zl + 1) * f + off[0]];
   const run = { model: entry.id, ...(v.weights ? { weights_sha256: v.weights } : {}), ...(v.ep ? { ran_on: v.ep } : {}), ...(v.precision ? { precision: v.precision } : {}), settings, leave_out_mm2: o.leaveOut, input: { stain: await stainOf(srcSpec.ids), assets: srcSpec.ids, ...(srcSpec.joined ? { joined: true } : {}), form: pick.form, planes: pick.planes },
     plane: Math.floor(z), level: params.level, um_per_voxel: +sp[2].toFixed(4), box: params.box, at: new Date().toISOString() };
-  const n = traceApi.propose({ z, slab, spec: o.spec, run, ran: R.complete ? [y0 * f + off[1], y1 * f + off[1], x0 * f + off[2], x1 * f + off[2]] : null, items: taken.map((p) => ({ points: p.points.map(([y, x]) => [(y0 + y) * f + off[1], (x0 + x) * f + off[2]]), area: p.area * mm2, holes: p.holes, cut: p.cut })) });
+  const n = traceApi.propose({ z, slab, spec: o.spec, run, on, ran: R.complete ? [y0 * f + off[1], y1 * f + off[1], x0 * f + off[2], x1 * f + off[2]] : null, items: taken.map((p) => ({ points: p.points.map(([y, x]) => [(y0 + y) * f + off[1], (x0 + x) * f + off[2]]), area: p.area * mm2, holes: p.holes, cut: p.cut })) });
   const r = { found: n, more: found.pieces.length - n, small: found.small, holes: taken.reduce((s, p) => s + p.holes, 0), plane: Math.floor(z), partial: R.complete ? null : { used: R.nUsed, tiles: R.nTiles } };
   say(`run: ${entry.id} found ${n} shapes on plane z ${r.plane} (level ${params.level}, ${thousands(w)} x ${thousands(h)} voxels, ${R.nUsed} of ${R.nTiles} tiles, ${v.ep || ''} ${v.precision || ''}, ${R.seconds.toFixed(0)} s); ${found.small} smaller than ${o.leaveOut} mm2 left out`);
   return r;
