@@ -121,8 +121,7 @@ def test_a_merged_file_merged_again_has_each_shape_once_per_person(people):
         assert shapes(res.doc, ["ana"]) == shapes(merge([M.AuthorInput("ana", FILES["ana"])]).doc)
         first = min(w for w in (*people, "eve") if w != "ana")
         named = {a["author"]: a.get("not_taken") for a in res.report["authors"]}
-        assert named.pop(first) == {"sets": {"regions__ana": 2, "cells__ana": 2, "cells__candidate": 1},   # named, once
-                                    "voxels": {"regions__ana": 16, "regions__candidate": 16, "tissue__candidate": 16}}
+        assert named.pop(first) == {"sets": {"regions__ana": 2, "cells__ana": 2, "cells__candidate": 1}}   # named, once
         assert set(named.values()) == {None} and res.report["not_taken"] == 5
 
 
@@ -161,7 +160,7 @@ def test_a_shape_in_no_set_goes_with_its_person_and_one_of_nobody_comes_once():
     assert sorted(renamed.doc.annotations) == ["al/ana/a1", "al/ana/p1", "al/ana/s1", "al/ana/seen", "al/roi"]
     assert renamed.report["authors"][0]["not_taken"] == {
         "sets": {"cells__ben": 2, "cells__candidate": 1, "regions__ben": 2},
-        "voxels": {"regions__ben": 16, "regions__candidate": 16, "tissue__candidate": 16},
+        "voxels": {"regions__ben": 16},                                    # the candidates are made again
         "records": {"regions__ben": 1},                                                        # his comment on b1
         "edits": {"regions__ben": [{"shape": "ben/s1", "by": "ben", "what": "outline", "record": "rec-ben-2"}]}}   # of s1
 
@@ -274,6 +273,27 @@ def test_a_shape_in_no_set_of_a_merged_file_goes_with_its_person():
     assert shapes(again) == shapes(m)                                             # cy/line, not ana/cy/line
 
 
+def test_a_shape_by_a_name_that_is_no_id_goes_with_the_person_of_that_name_or_is_named():
+    """"Ben Smith" adds a cell point in no set of a merged file. When the file's records say that Ben Smith is the person b2
+    (a merge keeps the names its records had, #129), the point is b2's, and b2's vote. When no person of the file has that
+    name, the point is nobody's input: it is not taken, and the report names it."""
+    smith = copy.deepcopy(FILES["ben"])
+    for r in smith.provenance.values():
+        r.annotator = "Ben Smith"
+    for doc, who in ((merge({"ana": FILES["ana"], "b2": smith}).doc, "b2"), (merge({w: FILES[w] for w in ("ana", "ben")}).doc, None)):
+        p = doc.add_provenance("human", annotator="Ben Smith", date=T2, tool="allineate.trace")
+        doc.add_annotation("point", "nucleus_soma", p, {"position_um": [4.0, 13.0, 13.0]}, ann_id="p9", author="Ben Smith", created=T2)
+        res = merge(M.inputs_of(doc), 2)
+        votes = {x.id: x.author for c in res.clusters["cells"] for x in c.members}
+        got = [i for i in res.doc.annotations if i.endswith("p9")]
+        if who:
+            assert [i.author for i in M.inputs_of(doc)] == ["ana", "b2"] and got == ["b2/p9"] and votes["b2/p9"] == "b2"
+        else:
+            assert [i.author for i in M.inputs_of(doc)] == ["ana", "ben"] and got == [] and not [i for i in votes if "p9" in i]
+            (named,) = [a["not_taken"] for a in res.report["authors"] if "not_taken" in a]
+            assert named["people"] == {"Ben Smith": 1}
+
+
 def test_the_voxels_of_a_set_that_a_merge_does_not_take_are_named():
     """A reviewer accepted a set in the merged file (voxels, no shapes): merged again, it is not taken, and the report says
     so. Its record keeps the reviewer's name. Only Ana's labels of a merged file: Ben's painted set is named too."""
@@ -288,7 +308,17 @@ def test_the_voxels_of_a_set_that_a_merge_does_not_take_are_named():
     revs = [p for p in res.doc.provenance.values() if p.date == T2 and p.source == "human"]
     assert [(p.annotator, p.params.get(M.IDENTITY)) for p in revs] == [("rev", None)]   # not the first person's
     res = merge(M.inputs_of(m)[:1], 3)
-    assert res.report["authors"][0]["not_taken"]["voxels"]["regions__ben"] == 16
+    assert res.report["authors"][0]["not_taken"]["voxels"] == {"regions__ben": 16}   # not the candidates: made again
+    res = M.merge_documents(M.inputs_of(m), merged_by="eve", date="2026-12-27", tasks=["regions"])
+    assert res.report["authors"][0]["not_taken"]["voxels"] == {"tissue__candidate": 16}   # not made again
+    # Ana's own file in place of her labels, which were painted on in the merged file: only what is not in her file
+    z = copy.deepcopy(m)
+    z.paint("regions__ana", (slice(2, 3), slice(0, 2), slice(0, 2)), "cortex",
+            z.add_provenance("human", annotator="ana", date=T2, tool="allineate.trace"))
+    inputs = {i.author: i for i in M.inputs_of(z)}
+    res = merge([inputs["ben"], M.AuthorInput("ana", FILES["ana"])], 4)
+    (named,) = [a["not_taken"] for a in res.report["authors"] if "not_taken" in a]
+    assert named["voxels"] == {"regions__ana": 4}
 
 
 def test_edits_on_a_shape_that_its_persons_own_file_replaces_are_named_in_the_report():
