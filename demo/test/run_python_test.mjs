@@ -18,17 +18,17 @@ const store = makeZarr({ v: 2, codecName: 'blosc', dtype: 'uint16', axes: [{ nam
   scale: [1, 1, 5, 2, 2], levels: 3, value: ([, , , y, x]) => (bright(y, x) ? 2000 : 20) });
 const strip = { zarr: ID, sub: 'MADEUP', session: '20260101h00m00s00', sample: '1', stain: 'YO', chunk: 1 }, link = { v: 1, ui: { sub: strip.sub, stain: strip.stain, sample: strip.sample, session: strip.session, mode: 'slab', app: 'annotate' } };
 const until = (p, f, ms = 30000, arg = null) => p.waitForFunction(f, arg, { timeout: ms }).then(() => true, () => false);
-async function open() {
+async function open(it = link) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } }), p = await ctx.newPage(); p.errs = []; p.on('pageerror', (e) => p.errs.push(e.message)); p.on('dialog', (d) => d.accept());
   await ctx.route((u) => u.hostname !== '127.0.0.1', (r) => { p.errs.push(`asked for ${r.request().url()}`); return r.abort(); });
   await serveZarrs(ctx, new Map([[ID, store]]));
   await ctx.route(/dandiarchive\.s3\.amazonaws\.com\/\?/, (r) => { const q = new URL(r.request().url()).searchParams, keys = [...store.keys()].map((k) => `zarr/${ID}/${k}`).filter((k) => k.startsWith(q.get('prefix')) && k > (q.get('start-after') || '')).sort();
     return r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/xml', body: `<ListBucketResult><KeyCount>${keys.length}</KeyCount><IsTruncated>false</IsTruncated>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('')}</ListBucketResult>` }); });
   await ctx.route('**/assets.json', (r) => r.fulfill({ json: [strip] }));
-  await p.goto(`http://127.0.0.1:${PORT}/index.html#s=${encodeURIComponent(JSON.stringify(link))}`);
+  await p.goto(`http://127.0.0.1:${PORT}/index.html#s=${encodeURIComponent(JSON.stringify(it))}`);
   check('the page opens the strip in Annotate', await until(p, () => { const h = window.__modes && window.__shell.hook(); return !!(h && h.ready && h.core && h.core.layerSourceUrls().length && window.__modes.mode === 'annotate'); }, 90000), p.errs.join(' ; ')); return p;
 }const p = await open(), text = (q) => p.textContent(q), T = (js) => p.evaluate(`(() => { const t = window.__shell.hook().trace; return ${js}; })()`), found = () => T('t.proposals()'), shapes = () => T('t.regions()');
-const layers = () => p.evaluate(() => window.__shell.hook().core.layers().map((l) => l.name).join()), mainWidth = () => p.$eval('main', (e) => Math.round(e.getBoundingClientRect().width));
+const layers = () => p.evaluate(() => window.__shell.hook().core.layers().map((l) => l.name).filter((n) => !/^trace/.test(n)).join()), mainWidth = () => p.$eval('main', (e) => Math.round(e.getBoundingClientRect().width));
 const run = async (b = '#hw-run-go') => { await p.click(b); const ok = await until(p, () => !document.getElementById('hw-run-result').hidden && document.getElementById('hw-run-progress').hidden, 180000); return ok ? text('#hw-run-result') : 'nothing after three minutes'; };
 const write = (code) => p.fill('#hw-code-text', code);
 
@@ -40,6 +40,10 @@ await p.click('#hw-run-code'); check('Read code pulls the drawer out, and the im
 check('the example is only read', await p.$eval('#hw-code-text', (e) => e.readOnly && /ng\.read/.test(e.value)));
 { const w = await mainWidth(); await p.click('#hw-code-larger'); check('Larger makes it larger, and leaves the image room', (await mainWidth()) < w && (await mainWidth()) >= 200, await mainWidth()); await p.click('#hw-code-larger'); }
 await p.click('#hw-sidetabs [data-side="list"]'); check('it goes with the tab', !(await p.isVisible('#hw-code'))); await p.click('#hw-sidetabs [data-side="run"]'); check('... and comes back with it', await p.isVisible('#hw-code'));
+
+for (const width of [1194, 1024]) { await p.setViewportSize({ width, height: 834 }); await until(p, () => true); await new Promise((r) => setTimeout(r, 900));
+  const o = await p.evaluate(() => { const b = (q) => { const r = document.querySelector(q).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }, [f, g, m] = ['#hw-fl', '#hw-fr', 'main'].map(b); return { over: f[0] < g[2] && g[0] < f[2] && f[1] < g[3] && g[1] < f[3], out: Math.max(f[2], g[2]) - m[2] }; }); check(`at ${width} px the buttons on the image do not cover each other`, !o.over && o.out <= 0, JSON.stringify(o)); }
+await p.setViewportSize({ width: 1440, height: 900 });
 
 // ---- the example runs; what it marks is proposed
 await until(p, () => !document.getElementById('hw-run-go').disabled); await p.fill('#hw-run-set-smooth', '5000'); check('a setting out of its range cannot run, and it says why', (await p.isDisabled('#hw-run-go')) && (await p.isDisabled('#hw-code-go')) && /from 0 to 2000/.test(await text('#hw-run-problem')), await text('#hw-run-problem'));
@@ -59,11 +63,11 @@ await p.click('#hw-sidetabs [data-side="run"]'); p.removeAllListeners('dialog');
 await p.click('#hw-code-copy'); check('Change this code makes it the person\'s own, without asking when there is only a demo', !asked && (await p.inputValue('#hw-run-model')) === 'python:own' && !(await p.$eval('#hw-code-text', (e) => e.readOnly)), asked);
 await write('# setting: cut 4, 0 to 9\nv = await ng.read(depth=3)\nprint("cut", cut, v.data.shape[0])\nawait ng.annotations([[0, 1, 1]], view=v)\nawait ng.segmentation(v.data > cut, view=v, name="<img src=x onerror=alert(1)>")');
 check('the settings follow the code', await until(p, () => document.querySelector('#hw-run-set-cut')?.value === '4' && !document.querySelector('#hw-run-set-smooth'))); await p.fill('#hw-run-set-cut', '5');
-const mine = await run('#hw-code-go'); check('it runs with the setting; the three pieces are found, points are named as left out', /^3 shapes/.test(mine) && /1 point not shown/.test(mine) && /^cut 5(\.0)? 3/.test(await text('#hw-code-out')) && (await layers()) === had, mine + (await text('#hw-code-out')));
+const mine = await run('#hw-code-go'); check('it runs with the setting; the two large pieces are found, points are named as left out', /^2 shapes/.test(mine) && /1 smaller piece left out/.test(mine) && /1 point not shown/.test(mine) && /^cut 5(\.0)? 3/.test(await text('#hw-code-out')) && (await layers()) === had, mine + (await text('#hw-code-out')));
 check('no text of the code becomes a label', (await found()).every((x) => x.label.text === 'tissue')); await p.evaluate(() => window.__shell.hook().trace.discard());
 await write('v = await ng.read(depth=1)\nprint("so far")\nnothing_here'); const bad = await run('#hw-code-go'); check('an error is said in one line, and in full under the code', /^NameError: name 'nothing_here' is not defined/.test(bad) && /^so far[^]*line 3/.test(await text('#hw-code-out')), bad + ' | ' + (await text('#hw-code-out')));
 await write('v = await ng.read(depth=1)'); const none = await run('#hw-code-go'); check('code that marks nothing says so', /did not call ng\.segmentation/.test(none), none);
-await write('import numpy as np\nv = await ng.read(depth=1)\nclass V:\n    data = np.zeros((1, 2, 2))\nawait ng.segmentation(np.ones((1, 2, 2)), view=V)'); const odd = await run('#hw-code-go'); check('marks of another shape are refused', /shape of the last ng\.read/.test(odd) && !(await found()).length, odd);
+await write('import numpy as np\nv = await ng.read(depth=1)\nclass V:\n    data = np.zeros((1, 2, 2))\nawait ng.segmentation(np.ones((1, 2, 2)), view=V)'); const odd = await run('#hw-code-go'); check('marks of another shape are refused', /^ng\.segmentation: .*shape of the last ng\.read/.test(odd) && !(await found()).length, odd);
 await write('# setting: cut\nprint(1)'); check('a setting that cannot be read stops the run, with its line', (await until(p, () => /Line 1 of the code/.test(document.getElementById('hw-run-problem').textContent))) && (await p.isDisabled('#hw-code-go')));
 await p.focus('#hw-code-text'); await p.keyboard.type('rf'); check('letters are typed, not taken as keys of the page', (await p.isVisible('#hw-code')) && /rf/.test(await p.inputValue('#hw-code-text')));
 const kept = await p.inputValue('#hw-code-text'); await p.keyboard.press('Escape'); check('Escape closes the drawer, and the focus goes to its button', !(await p.isVisible('#hw-code')) && (await p.evaluate(() => document.activeElement.id)) === 'hw-run-code'); check('the image has its width back', (await mainWidth()) === wide);
@@ -73,6 +77,15 @@ await p.selectOption('#hw-run-model', 'python:example'); asked = ''; await p.cli
 // ---- blind, and code that a file brings
 await p.evaluate(() => { const b = document.getElementById('hw-blind'); b.checked = true; b.dispatchEvent(new Event('change')); }); check('blind closes it: no result of software can be made', await until(p, () => getComputedStyle(document.getElementById('hw-code')).display === 'none' || !document.getElementById('hw-code').offsetParent, 5000)); await p.evaluate(() => { const b = document.getElementById('hw-blind'); b.checked = false; b.dispatchEvent(new Event('change')); });
 await until(p, () => !!document.getElementById('hw-code').offsetParent, 5000); await p.setViewportSize({ width: 820, height: 1100 }); check('on a narrow page it stands under the image, and all of it is in reach', await p.evaluate(() => { const c = document.getElementById('hw-code').getBoundingClientRect(), m = document.querySelector('main').getBoundingClientRect(); return c.top >= m.bottom - 1 && c.left >= 0 && c.right <= innerWidth && c.bottom <= innerHeight && m.height > 200; }));
+
+{ const code = 'print("from the file")\nv = await ng.read(depth=1)', zip = path.join(SHOTS, 'run_python.allineate.zip'); await p.setViewportSize({ width: 1440, height: 900 }); await write(code);
+  await p.evaluate(() => { document.getElementById('proj-editor').checked = true; document.getElementById('proj-names').checked = false; }); const [f] = await Promise.all([p.waitForEvent('download', { timeout: 120000 }), p.click('#hw-save-project')]); await f.saveAs(zip);
+  const q = await open(), out = () => q.evaluate(() => window.__shell.hook().pyOut || ''), mine = await q.inputValue('#pycode'); q.removeAllListeners('dialog'); q.on('dialog', (d) => d.accept()); await q.setInputFiles('#proj-load', zip);
+  check('code of a project file waits for a person: it is not in the editor, and has not run', (await until(q, () => { const b = document.getElementById('rv-bar'); return b && !b.hidden && /editor/.test(b.textContent); }, 120000)) && (await q.inputValue('#pycode')) === mine && !(await out()).includes('from the file'));
+  await until(q, () => window.__modes.mode === 'annotate' && window.__shell.hook()?.ready, 60000); await q.click('#rv-bar-review'); await q.click('#rv-dialog .rv-item[data-kind="editor"] button.rv-editor'); await q.click('#rv-close').catch(() => {});
+  check('read and taken over, it is in the drawer, which says where it came from', (await until(q, () => !!document.getElementById('hw-code').offsetParent, 20000)) && (await q.inputValue('#hw-code-text')) === code && /^From the project file run_python\.allineate\.zip\. Read it before you run it\.$/.test(await q.textContent('#hw-code-from')), await q.textContent('#hw-code-from'));
+  check('it has still not run: only the button runs it', !(await out()).includes('from the file') && !(await q.evaluate(() => window.__shell.hook().trace.proposals().length))); await until(q, () => !document.getElementById('hw-code-go').disabled); await q.click('#hw-code-go');
+  check('the button does', await until(q, () => /from the file/.test(document.getElementById('hw-code-out').textContent), 180000)); await q.fill('#hw-code-text', 'print(2)'); check('after a change it says that too', await until(q, () => /then changed/.test(document.getElementById('hw-code-from').textContent), 5000)); check('no page errors there', !q.errs.length, q.errs.join(' ; ')); }
 
 check('no page errors', !p.errs.length, p.errs.join(' ; ')); check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill(); console.log(fails ? `${fails} FAILED` : 'ALL PASS'); process.exit(fails ? 1 : 0);

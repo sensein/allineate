@@ -539,6 +539,17 @@ var EVEN_FROM = 0.01;
 var FADE_UM = 800;
 var at = (a, i) => a[i];
 var clip = (t) => Math.min(1, Math.max(0, t));
+function slabWarp(K, y) {
+  let i = 0;
+  while (i + 1 < K.length && K[i + 1][0] <= y) i++;
+  const a = K[i];
+  const b = K[i + 1];
+  if (!b || y <= a[0]) return [a[1], a[2], a[3]];
+  const t = (y - a[0]) / (b[0] - a[0]);
+  const near2 = clip((t - 0.5) / SPREAD + 0.5);
+  const ty = Math.abs(b[2] - a[2]) > EVEN_FROM * (b[0] - a[0]) ? t : near2;
+  return [a[1] + (b[1] - a[1]) * near2, a[2] + (b[2] - a[2]) * ty, a[3] + (b[3] - a[3]) * near2];
+}
 var StripJoin = class {
   constructor(strips, knots, stain, sp, version = "", org) {
     this.knots = knots;
@@ -580,16 +591,7 @@ var StripJoin = class {
   fade;
   /** What to add to a page place at the page y `y` (um) to get the true one (um; z, y, x). The same for all stains. */
   warp(y) {
-    const K = this.knots;
-    let i = 0;
-    while (i + 1 < K.length && K[i + 1][0] <= y) i++;
-    const a = K[i];
-    const b = K[i + 1];
-    if (!b || y <= a[0]) return [a[1], a[2], a[3]];
-    const t = (y - a[0]) / (b[0] - a[0]);
-    const near2 = clip((t - 0.5) / SPREAD + 0.5);
-    const ty = Math.abs(b[2] - a[2]) > EVEN_FROM * (b[0] - a[0]) ? t : near2;
-    return [a[1] + (b[1] - a[1]) * near2, a[2] + (b[2] - a[2]) * ty, a[3] + (b[3] - a[3]) * near2];
+    return slabWarp(this.knots, y);
   }
   /** the page y (um) that shows the true y `t` (um) */
   pageY(t) {
@@ -2466,7 +2468,8 @@ var CHOICES = [
   ["ch", "channels", hasChannels],
   ["annotate", "Annotate", isRecord],
   ["review", "Review", isRecord],
-  ["explore", "list of Explore", isRecord]
+  ["explore", "list of Explore", isRecord],
+  ["regions", "regions", isRecord]
 ];
 function readableChoices(ui) {
   const out = { ...ui };
@@ -2892,6 +2895,7 @@ function createViewerCore(viewer) {
     }
   };
   let made = [];
+  let page = null;
   let own2 = /* @__PURE__ */ new Map();
   const state = () => {
     const st = viewer.state.toJSON();
@@ -2915,7 +2919,7 @@ function createViewerCore(viewer) {
     return /* @__PURE__ */ new Set([...list.filter((l) => l.type === "image").map((l) => l.name), ...api.viewLayers.hides?.(list) ?? []]);
   }
   function withViews(list) {
-    made = forViews(list);
+    made = [...forViews(list), ...page && !api.viewLayers && !list.some((l) => l.name === page.name) ? [page] : []];
     const hide = toHide(list);
     own2 = new Map(list.filter((l) => hide.has(l.name)).map((l) => [l.name, l.visible !== false]));
     const at4 = list.reduce((k, l, i) => l.type === "image" ? i + 1 : k, 0);
@@ -2953,6 +2957,21 @@ function createViewerCore(viewer) {
     urls = null;
     patch();
     keepView(Object.keys(st.dimensions ?? {}), st.position, Array.isArray(st.displayDimensions) ? st.displayDimensions : null);
+  }
+  function setPageLayer(spec) {
+    const was = page;
+    page = spec;
+    if (JSON.stringify(was) === JSON.stringify(spec)) return;
+    const rest = (l) => l && JSON.stringify({ ...l, selectedAlpha: 0 });
+    const p = { selectedAlpha: Number(spec?.selectedAlpha ?? 0) };
+    const live = spec && rest(was) === rest(spec) && made.some((l) => l.name === spec.name) ? liveLayer(spec.name, p) : null;
+    if (live) {
+      made = made.map((l) => l.name === spec.name ? spec : l);
+      return patchLive(live, p);
+    }
+    const st = state();
+    if (!st.layers?.length) return;
+    restoreLayers(cloneState(st.layers), st);
   }
   function refreshViews() {
     const st = state();
@@ -3142,6 +3161,7 @@ function createViewerCore(viewer) {
     viewer,
     allLayersInGroups: false,
     viewLayers: null,
+    setPageLayer,
     refreshViews,
     state,
     layers,
@@ -4805,6 +4825,7 @@ export {
   slabInfo,
   slabProvider,
   slabVolumeId,
+  slabWarp,
   slicePanels,
   sourceProblem,
   sourceUrls,

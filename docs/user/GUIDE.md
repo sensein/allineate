@@ -229,6 +229,15 @@ brightness, contrast, opacity and the background. Press the color of a channel t
 colors that can be told apart, and **Original** brings back the colors from before. No color shows or hides a channel ([Colors](CHANNELS.md#colors)). The first channel is the main stain: models and Python read it.
 [CHANNELS.md](CHANNELS.md) describes the panel in full.
 
+**Regions.** Some images have labels: brain regions or layers that somebody drew or a program made. For these, **Display** has a line **Regions**.
+It is off at first. Switch it on to see the outlines over the image. Point at a region, or touch it, to read its name and the
+larger parts of the brain it belongs to. The line below the name of the labels says which template and which atlas they come from.
+**The warning sign** above the image shows how many warnings hold for what is on screen, such as "Made by software, not checked by an
+anatomist." Point at it, or touch it, to read them. **How sure is it?** shows what the file says about its own errors. A picture saved with
+the camera of the viewer has the outlines and that first sentence in it. A broken line marks a region that the file says not to use. When several sets exist, choose one from the list. A link
+keeps the layer on. If something is wrong, mark it in **Annotate** and add a comment. The regions of a slab fit its strips at their
+corrected places, so they need **Even illumination** and the whole slab.
+
 **Even illumination**, at the top of the **Display** panel, removes the strips, the fine lines and the change of brightness with
 depth from the display. It is on at first; the switch or the key **I** shows the stored image. Next to it the page says what
 you see: **even**, **stored** or **no correction**. Click that for the reason. The correction can also add soft light or dark
@@ -369,7 +378,8 @@ A line has no area. It is saved, loaded and exported as a line, and it is never 
 - A shape belongs to the plane it began on. While you draw, the wheel, the keys and the slider do not change the plane. Finish the
   shape (Enter) or cancel it (Esc) first. Ctrl and the wheel still zoom.
 - The planes are at the right end of the bar. The menu chooses the plane to draw on: `xy`, `xz` or `yz`. The buttons ‹ › (or `,` and `.`) move
-  one plane; with Shift, `,` and `.` move ten. The slider jumps. The marks on it are planes with annotations, in the colors of their labels. Click a mark to go there.
+  one plane; with Shift, `,` and `.` move ten. The slider jumps. The marks on it are planes with annotations, in the colors of their labels. Click a mark to go there. With a finger, tap near
+  a mark, and tap again for the next one if two lie close together.
 - **Keys:** `V` select, `D` freehand, `P` polygon, `1` to `9` a label, `H` hides or shows the selected shape, `F` the next stain. Esc goes
   back to Select. **?** in the top bar, or the key `?`, lists them all.
 - **Move the image while you draw:** hold Space and drag, or drag with the middle button. It works with every tool, also between two
@@ -466,6 +476,24 @@ the outline, and the page says how many there were. Running the same model again
 You can correct a kept shape like one that you drew, also after you saved and opened it. Its history says which model drafted it, who kept it
 and who changed it.
 Proposals are not saved: keep the good ones before you close the page. No result has been checked by people, so look at every shape.
+
+**Find shapes with Python.** In the **Run** tab, choose **Python: tissue, an example** or **Python: your code**. **Read code** or **Open code** pulls out a
+drawer beside the image. Python runs in your browser. It loads the first time, and it cannot be stopped while it computes: a loop without an end needs
+a reload of the page, so save first.
+
+```python
+# setting: smooth 300, 0 to 2000 um
+v = await ng.read(depth=1)                       # the image under the view (section 9)
+g = ng.util.gaussian(v.data, ng.util.sigma_vox(v, smooth))
+await ng.segmentation(g > 5, view=v)             # what is True here is outlined and proposed
+```
+
+- A line `# setting: name value, least to most unit` makes a box in the tab. The code reads it as a number with that name.
+- Each connected piece becomes one proposed shape with the label that you chose. Points from `ng.annotations` are not shown here.
+- What the code prints, and any error, is under **Output**.
+- **Change this code** copies the example to your code, which this browser keeps. A project file holds it if you tick that box when you save.
+- A kept shape names the code by its fingerprint (SHA-256), its settings and the image. It does not hold the code itself, so keep the code too.
+- Code from a link or a file never runs by itself: you read it first ([PYTHON-REVIEW.md](PYTHON-REVIEW.md)).
 
 **•••** in the top bar holds what you need less often: **Open data**, the results of software in the view with a box for each (`M` hides and shows them),
 **Hide results of software (blind)** for labeling a gold set, how new outlines are smoothed and simplified, **Fill polylines** (for polylines drawn with
@@ -626,8 +654,8 @@ a note to check that it is the right one.
 
 ## 9. Models and Python
 
-The tissue model runs in Annotate ([section 4](#4-draw-and-label-regions-annotate)). The other models and Python will move there too
-([#450](https://github.com/sensein/allineate/issues/450)). Until then they run in Workbench, which has no button anymore: open
+The tissue model and Python run in Annotate ([section 4](#4-draw-and-label-regions-annotate)). The other models will move there too
+([#450](https://github.com/sensein/allineate/issues/450)). Until then they, and Python that adds layers, run in Workbench, which has no button anymore: open
 <https://sensein.github.io/allineate/?app=workbench>. Models are on the left, Python is in a pane beside the viewer.
 
 **Models.** No model has passed every acceptance gate yet, so the model menu offers only *None (image only)*. Tick

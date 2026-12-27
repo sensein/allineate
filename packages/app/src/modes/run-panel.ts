@@ -90,13 +90,16 @@ export interface RunDeps {
   hook(): RunHook | null | undefined;
   /** the labels of the label set in use, and the one that is drawn next */
   labels(): RunLabel[];
+  /** the plane on screen, or null: another cut, or no image yet */
   plane(): number | null;
+  /** which data is on screen */
+  at(): string;
   /** results of software are hidden */
   blind(): boolean;
   /** another tab is on screen */
   shown(tab: Tab): void;
   /** the person's own code: the one editor of the page, which a project file can hold */
-  code: { get(): string; set(code: string): void; /** the person wrote or chose it */ own(): boolean };
+  code: { get(): string; set(code: string): void; /** whose it was, if it came with a file or link */ from(): string; /** the person wrote or chose it */ own(): boolean };
   /** the drawer with the code opened or closed, or changed its size */
   drawer(state: '' | 'open' | 'larger'): void;
 }
@@ -194,6 +197,8 @@ export function runPanel(d: RunDeps): RunPanel {
   let asking = false;
   let running: { done: number; total: number } | null = null;
   let result: RunResult | null = null;
+  /** the data that it was found on */
+  let ranAt = '';
   /** a run ended while the other tab was on screen */
   let news = false;
   // what the person chose, for the model on screen
@@ -297,6 +302,7 @@ export function runPanel(d: RunDeps): RunPanel {
   });
   text.setAttribute('autocapitalize', 'off');
   text.setAttribute('autocorrect', 'off');
+  const fromText = h('p', { id: 'hw-code-from', className: 'note' });
   const codeGo = h('button', { type: 'button', id: 'hw-code-go', className: 'primary', onclick: () => void run() }, 'Run');
   const larger = h('button', {
     type: 'button',
@@ -318,7 +324,7 @@ export function runPanel(d: RunDeps): RunPanel {
     h(
       'div',
       { className: 'hw-code-bar' },
-      h('b', {}, 'Python code'),
+      h('strong', {}, 'Python code'),
       codeGo,
       larger,
       h(
@@ -333,6 +339,7 @@ export function runPanel(d: RunDeps): RunPanel {
         '✕',
       ),
     ),
+    fromText,
     text,
     copyBtn,
     h('p', { className: 'note' }, 'Output'),
@@ -359,6 +366,7 @@ export function runPanel(d: RunDeps): RunPanel {
   /** the example becomes the person's own code, which is then changed */
   function copy() {
     if (d.code.own() && !confirm('This takes the place of the code you have in "Python: your code". Go on?')) return;
+    d.code.set(''); // what is said about the code before goes with it
     d.code.set(PYTHON_EXAMPLE);
     choose(OWN_CODE);
     text.focus({ preventScroll: true });
@@ -391,7 +399,10 @@ export function runPanel(d: RunDeps): RunPanel {
     }
     text.readOnly = model!.id === EXAMPLE;
     copyBtn.hidden = !text.readOnly;
-    codeText.textContent = `${s(codeLines(src), 'line')}${text.readOnly ? ', by this site' : ''}`;
+    const from = text.readOnly ? '' : shownText(d.code.from(), 120);
+    fromText.hidden = !from;
+    fromText.textContent = `From ${from}. Read it before you run it.`;
+    codeText.textContent = `${s(codeLines(src), 'line')}${text.readOnly ? ', by this site' : from ? `, from ${from}` : ''}`;
     codeBtn.textContent = wide ? 'Close code' : text.readOnly ? 'Read code' : 'Open code';
     codeBtn.setAttribute('aria-expanded', String(!!wide));
     larger.textContent = wide === 'larger' ? 'Smaller' : 'Larger';
@@ -399,7 +410,7 @@ export function runPanel(d: RunDeps): RunPanel {
 
   // ---- what a run found, in the first tab
   const rows = h('ul', {});
-  const foundHead = h('b', {});
+  const foundHead = h('strong', {});
   const all = (what: string, title: string, id: string, f: () => unknown) =>
     h('button', { type: 'button', id, title, onclick: () => void Promise.resolve(f()).then(() => render()) }, what);
   const found = h(
@@ -575,6 +586,7 @@ export function runPanel(d: RunDeps): RunPanel {
   /** why it cannot run now, or '' */
   function why(): string {
     if (!images.length) return asking ? 'Looking at the images …' : NONE;
+    if (d.plane() === null) return `${python() ? 'Python' : 'A model'} reads the xy plane. Show that plane to run it.`;
     const out = python()
       ? [
           ...(code().trim() ? [] : ['There is no code to run.']),
@@ -592,6 +604,7 @@ export function runPanel(d: RunDeps): RunPanel {
     const spec = labelNow();
     if (!hook?.runShapes || !hook.runShapesPython || !model || running || !spec || d.blind() || why()) return render();
     running = { done: 0, total: 0 };
+    ranAt = d.at();
     result = null;
     news = false;
     render();
@@ -666,6 +679,7 @@ export function runPanel(d: RunDeps): RunPanel {
       [running, result, news, images, imageSig] = [null, null, false, [], ''];
       imageSel.replaceChildren();
     }
+    if (result && !running && ranAt !== d.at()) [result, news] = [null, false]; // another slab: what was said is about the one before
     if (!models.length && hook?.ready) {
       models = [...(hook.shapeModels?.() ?? []), pythonModel(EXAMPLE, PYTHON_EXAMPLE), pythonModel(OWN_CODE, '')];
       modelSel.replaceChildren(...models.map((m) => h('option', { value: m.id }, modelName(m))));

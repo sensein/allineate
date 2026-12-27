@@ -232,7 +232,8 @@ var CHOICES = [
   ["ch", "channels", hasChannels],
   ["annotate", "Annotate", isRecord],
   ["review", "Review", isRecord],
-  ["explore", "list of Explore", isRecord]
+  ["explore", "list of Explore", isRecord],
+  ["regions", "regions", isRecord]
 ];
 function readableChoices(ui) {
   const out = { ...ui };
@@ -767,6 +768,14 @@ function drawMarks(into, marks, axis, go) {
       return b;
     })
   );
+}
+var MARK_REACH = 22;
+function markAt(marks, x, width, from, reach = MARK_REACH) {
+  const far = (m) => Math.abs(m.at / 100 * width - x);
+  const near2 = marks.filter((m) => far(m) <= reach);
+  const k = near2.findIndex((m) => m.plane === from);
+  if (k >= 0) return near2[(k + 1) % near2.length];
+  return near2.reduce((best, m) => !best || far(m) < far(best) ? m : best, null);
 }
 function umPerPixel(v) {
   const n = v?.navigationState;
@@ -4807,6 +4816,7 @@ function runPanel(d) {
   let asking = false;
   let running2 = null;
   let result = null;
+  let ranAt = "";
   let news = false;
   let form = "planes";
   let values = {};
@@ -4920,7 +4930,7 @@ function runPanel(d) {
     h(
       "div",
       { className: "hw-code-bar" },
-      h("b", {}, "Python code"),
+      h("strong", {}, "Python code"),
       codeGo,
       larger,
       h(
@@ -4997,7 +5007,7 @@ function runPanel(d) {
     larger.textContent = wide === "larger" ? "Smaller" : "Larger";
   }
   const rows = h("ul", {});
-  const foundHead = h("b", {});
+  const foundHead = h("strong", {});
   const all = (what, title, id, f) => h("button", { type: "button", id, title, onclick: () => void Promise.resolve(f()).then(() => render()) }, what);
   const found = h(
     "section",
@@ -5163,6 +5173,7 @@ function runPanel(d) {
   const labelNow = () => labels[+labelSel.value];
   function why() {
     if (!images.length) return asking ? "Looking at the images …" : NONE;
+    if (d.plane() === null) return `${python() ? "Python" : "A model"} reads the xy plane. Show that plane to run it.`;
     const out = python() ? [
       ...code().trim() ? [] : ["There is no code to run."],
       ...pythonSettings(code()).problems,
@@ -5176,6 +5187,7 @@ function runPanel(d) {
     const spec = labelNow();
     if (!hook?.runShapes || !hook.runShapesPython || !model || running2 || !spec || d.blind() || why()) return render();
     running2 = { done: 0, total: 0 };
+    ranAt = d.at();
     result = null;
     news = false;
     render();
@@ -5241,6 +5253,7 @@ function runPanel(d) {
       [running2, result, news, images, imageSig] = [null, null, false, [], ""];
       imageSel.replaceChildren();
     }
+    if (result && !running2 && ranAt !== d.at()) [result, news] = [null, false];
     if (!models.length && hook?.ready) {
       models = [...hook.shapeModels?.() ?? [], pythonModel(EXAMPLE, PYTHON_EXAMPLE), pythonModel(OWN_CODE, "")];
       modelSel.replaceChildren(...models.map((m) => h("option", { value: m.id }, modelName(m))));
@@ -9104,6 +9117,7 @@ async function installModes(o) {
       const p = planeInfo();
       return p?.axis === "z" ? Math.floor(p.pos[p.d] ?? 0) : null;
     },
+    at: () => JSON.stringify(shell.current?.at ?? null),
     blind: () => session.annotate.blind,
     shown: (tab) => {
       document.body.dataset.hwSide = tab;
@@ -9361,6 +9375,15 @@ async function installModes(o) {
   const setbar = byId("setbar");
   const viewBar = h("div", { id: "hw-viewbar", hidden: true });
   setbar?.before(viewBar);
+  const warnSign = byId("hw-warn");
+  function placeWarnings() {
+    const main = document.querySelector("main");
+    if (!warnSign || !main) return;
+    const lane = !viewBar.hidden && !document.body.classList.contains("hw-align3d");
+    const low = lane && coarse.matches && !track.hidden && main.clientWidth < 620;
+    const [host, before] = session.mode === "annotate" && setbar?.parentElement === look2 ? [look2, setbar] : !lane ? [main, null] : low ? [viewBar, null] : [viewBar, planeNav.parentElement === viewBar ? planeNav : null];
+    if (warnSign.parentElement !== host || warnSign !== before && warnSign.nextSibling !== before) host.insertBefore(warnSign, before);
+  }
   function placeShared() {
     const here = session.mode === "annotate";
     if (here) {
@@ -9412,6 +9435,22 @@ async function installModes(o) {
   };
   placeTrack();
   coarse.addEventListener("change", placeTrack);
+  let shown = [];
+  let down = { x: 0, from: 0 };
+  planeSlider.addEventListener("pointerdown", (ev) => {
+    const p = planeInfo();
+    down = { x: ev.clientX, from: p ? Math.floor(p.pos[p.d] ?? 0) : -1 };
+  });
+  planeSlider.addEventListener("pointerup", (ev) => {
+    if (!coarse.matches || Math.abs(ev.clientX - down.x) > 8) return;
+    const box = marks.getBoundingClientRect();
+    const m = markAt(shown, down.x - box.left, box.width, down.from);
+    if (!m) return;
+    setTimeout(() => {
+      planeSlider.value = String(m.plane);
+      goPlane(m.plane);
+    });
+  });
   panel("annotate", "right", backToReview, runs.tabs, regions, talk.box, runs.panel).id = "hw-side";
   const coarseBox = h("div", { id: "hw-coarse", role: "status", hidden: true });
   const partBox = h("div", { id: "hw-part", role: "status", hidden: true });
@@ -9811,7 +9850,10 @@ async function installModes(o) {
   let covered = false;
   function checkRoom() {
     const r = document.querySelector("main").getBoundingClientRect();
-    const on = session.mode === "annotate" && (r.width < IMAGE_MIN.w || r.height < IMAGE_MIN.h);
+    const c = runs.drawer.parentElement.getBoundingClientRect();
+    const under = c.top >= r.bottom;
+    const [w, height] = [r.width + (under ? 0 : c.width), r.height + (under ? c.height : 0)];
+    const on = session.mode === "annotate" && (w < IMAGE_MIN.w || height < IMAGE_MIN.h);
     if (on) {
       small.style.top = `${app.getBoundingClientRect().top}px`;
       const t = shell.hook()?.trace;
@@ -9991,11 +10033,11 @@ async function installModes(o) {
       if (i >= 0) pos[i] = lo + (cur.shape[SHAPE_INDEX[n]] ?? 1) / 2;
     }
     const across = axis === "x" ? "z" : "x";
-    const down = flat.find((n) => n !== across);
+    const down2 = flat.find((n) => n !== across);
     setCamera(v, pos);
     const z = v.navigationState?.zoomFactor;
     const now = um ?? z?.value;
-    if (z && now) z.value *= 1.04 * Math.max(side(across) / el.clientWidth, side(down) / el.clientHeight) / now;
+    if (z && now) z.value *= 1.04 * Math.max(side(across) / el.clientWidth, side(down2) / el.clientHeight) / now;
   }
   let stainKey = "";
   function renderStains() {
@@ -10194,6 +10236,7 @@ async function installModes(o) {
     planeNav.hidden = track.hidden = !cur || structures.open || n < 2 && apart;
     viewBar.hidden = session.mode === "annotate" || !cur || planeNav.hidden && setbar?.hidden !== false;
     document.body.classList.toggle("hw-bar", !viewBar.hidden);
+    placeWarnings();
     document.body.style.setProperty("--hw-bar", `${viewBar.offsetHeight}px`);
     if (!core() || planeNav.hidden) return;
     planeSel.disabled = !!shell.viewSetOn || apart;
@@ -10214,7 +10257,8 @@ async function installModes(o) {
     planeLabel.title = `Plane ${z} along ${p.axis}, of the planes ${p.lo} to ${p.hi}`;
     midBtn.title = p.axis === "z" && shell.middleText?.() || "Go to the plane in the middle";
     const drawn = session.mode === "annotate" ? shell.hook()?.trace?.regions?.() ?? [] : [];
-    drawMarks(marks, planeMarks(drawn, p.axis, p.lo, p.hi), p.axis, goPlane);
+    shown = planeMarks(drawn, p.axis, p.lo, p.hi);
+    drawMarks(marks, shown, p.axis, goPlane);
     planeSlider.min = String(p.lo);
     planeSlider.max = String(p.hi);
     if (document.activeElement !== planeSlider) planeSlider.value = String(z);

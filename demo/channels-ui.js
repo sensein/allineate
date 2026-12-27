@@ -193,7 +193,10 @@ export function installChannels(o) {
       c.setLayers((cur) => {
         const i = cur.findIndex((l) => l.type === 'image');
         const first = i < 0 ? null : channelFromLayer(cur[i]);
-        if (first && first.kind !== 'custom' && !gray && isWhite(first)) cur[i] = asChannelLayer(cur[i], o.at().stain, colorFor(o.at().stain));
+        if (first && first.kind !== 'custom' && !gray && isWhite(first)) {
+          const was = cur[i].name; cur[i] = asChannelLayer(cur[i], o.at().stain, colorFor(o.at().stain));
+          if (bare && bare.has(was)) bare.add(cur[i].name);                    // the layer has another name now, and still nothing of its own
+        }
         let last = -1; cur.forEach((l, k) => { if (l.type === 'image') last = k; });
         cur.splice(last + 1, 0, layer); return cur;                            // after the channels, below the model results
       });
