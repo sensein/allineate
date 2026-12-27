@@ -1,10 +1,11 @@
-# Label schema (v1.4.0)
+# Label schema (v1.5.0)
 
 Status: proposed in PR for issue #10, 2026-12-15; 1.1.0 (vector shapes and label records, issue #145), 2026-12-20;
 1.2.0 (labels from an ontology, a list or free text, issue #148), 2026-12-20; 1.3.0 (annotation-merge conventions, issue
-#25), 2026-12-22; 1.4.0 (polygons with holes and several pieces, issue #152), 2026-12-24. Label files older than 1.4.0
-are not opened (Compatibility).
-Library: `src/hwseg/labels.py`; tests: `tests/test_labels.py`, `tests/test_trace.py`, `tests/test_merge_versions.py`.
+#25), 2026-12-22; 1.4.0 (polygons with holes and several pieces, issue #152), 2026-12-24; 1.5.0 (the history of a shape,
+issue #451), 2026-12-27. Label files older than 1.4.0 are not opened (Compatibility).
+Library: `src/hwseg/labels.py`; tests: `tests/test_labels.py`, `tests/test_trace.py`, `tests/test_merge_versions.py`,
+`tests/test_shape_history.py`.
 QA protocol: [QA.md](QA.md). Pseudo-label decision: [DECISION-pseudo-labels.md](DECISION-pseudo-labels.md).
 
 ## Why the schema looks like this
@@ -165,12 +166,11 @@ A polygon without `kind` (of another tool) is a filled freehand region; without 
 label set's list.
 
 **Edited shapes (issue #254).** A shape loaded from a document and edited in the viewer keeps its `id`, `author`,
-`created`, `label_set` and keys it does not change, and records the edit beside them:
-
-| property | notes |
-|---|---|
-| `properties.edited_by` | who edited it last (the viewer's annotator name); a save without names makes it `anonymous`, and so does an export with "Omit my current name" when it is the current name |
-| `properties.edited` | when, ISO 8601 date-time |
+`created`, `label_set` and keys it does not change. Who edited it, when and how is a record of its history (see "History
+of a shape", issue #451). Files written before have `properties.edited_by` and `properties.edited` instead: who edited it
+last, and when. Readers keep them as they are and show them as one edit of a kind that is not known; the viewer no longer
+writes them. A save without names makes `edited_by` `anonymous`, and so does an export with "Omit my current name" when
+it is the current name.
 
 Its `prov` becomes the provenance record of the session that saved the edit (who wrote the change) only when its outline,
 class or voxels change, and those voxels are painted with that record. A new name or color, or a new label of the same
@@ -179,10 +179,8 @@ one) is written as its `author`, so it stays theirs; after a merge, that is the 
 the merge keeps it. A shape whose record is not a person's (`pseudo`, `program` or
 `consensus`) keeps its outline and class, because an edit must not turn such voxels into a person's (see "Merging"); it can
 be renamed, recolored and deleted. A color is the color of a label: the viewer gives it to every shape with that label, and
-a shape that only took its label's new color records no editor. Annotations nobody edited are written unchanged, in the
-order of the file. The two properties are optional and need no schema version of their own: like `properties.color` they
-sit in the free-form `properties`, which every 1.x reader keeps and writes back, so a document of any 1.x version may carry
-them.
+a shape that only took its label's new color records nothing. Annotations nobody edited are written unchanged, in the
+order of the file.
 
 To change a loaded shape's voxels, the viewer splits its label set (`ng.trace.load`, demo/py/ng_prelude.py): it fills every
 filled shape of the set again from its rings (the default fill, as a shared link does; a polygon with `fill: false` marks
@@ -262,6 +260,32 @@ points), a shape 200 comments, a file 20,000; the earliest stay, by `at`, then `
 in one case only: somebody changed the time of a comment in a file by hand, and the shape has more than 200 comments. An edit or a
 deletion of that comment can then be lost. The code is `packages/annotate/src/records.ts` and `comments.ts`.
 
+**History of a shape (1.5.0, issue #451).** Each edit of a shape loaded from a file adds a record of this form to its
+`properties.records`: who (`by`), when (`at`) and of what kind. A record writes down only what the edit would otherwise
+lose. `author`, `created` and `prov` stay on the shape, and no record repeats them.
+
+| kind | also has |
+|---|---|
+| `shape.outline`, `shape.class` | `from`: the provenance record that the edit replaced, written out (`source`, and `annotator`, `tool`, `tool_version`, `date` where it has them), not as its id, which a merge numbers again |
+| `shape.name`, `shape.color` | nothing more |
+| `shape.join`, `shape.split`, `shape.delete` | what the old shape had: `of` (its id), `author`, `created`, `from` |
+
+- The edits of one kind by one person on one page are one record: the first, with what it replaced.
+- The first draft is the `from` of the earliest `shape.outline` or `shape.class` record. Without one, it is the shape's own `prov`.
+- The records of a shape that is no longer in the document stay in the document's own list `records` (at the top level), with
+  its `shape.delete`. A reader before 1.5.0 put an unknown key under `extra`; `hwseg.labels` takes `records` back from there.
+- A merge (`hwseg.merge`) keeps the records of each shape, with the `shape` id they had, and joins the `records` of every
+  input, each once (by `kind` and `id`).
+- A save without names changes `by`, `author` and `from.annotator`, in the shapes and in `records`. "Omit my current name"
+  changes `by` where it is the current name.
+- The page shows the history of a shape of a file in its box: one line, such as "Drafted by a model (cellpose 3.0.10),
+  edited by two people.", then each edit, oldest first. It has no tool yet that joins or splits shapes; such records are read
+  and kept.
+- Nothing in the history says how much a shape counts. Training and benchmarks read the voxels and their provenance as before
+  (`training_targets`, `evaluation_labels`). A group decides which shapes go into a benchmark set ([QA.md](QA.md)).
+- The limits of comments hold for each shape: at most 1,000 records of other kinds, and the earliest stay, so a cut never
+  takes the first draft away. `records` has at most 200,000.
+
 ## Provenance
 
 Every label points to a provenance record:
@@ -313,7 +337,7 @@ the file first (`PIL.ImageOps.exif_transpose`), or read it with a program that d
 
 ```json
 {
-  "schema": "hwseg.labels", "schema_version": "1.4.0", "doc_id": "...",
+  "schema": "hwseg.labels", "schema_version": "1.5.0", "doc_id": "...",
   "volume": {"shape": [z, y, x], "voxel_size_um": [...], "origin_um": [...], "level": 3, "dandiset": "000108", "asset": "..."},
   "classes": {"1": "background", "2": "nucleus_soma", ...},
   "provenance": [{"id": 1, "source": "human", "annotator": "a1", "date": "2026-12-15", "confidence": 0.9}, ...],
@@ -327,6 +351,7 @@ the file first (`PIL.ImageOps.exif_transpose`), or read it with a program that d
                    "properties": {"tool": "trace", "kind": "line", "fill": false, "mode": "add", "level": 3},
                    "label": {"source": "list", "list": "regions", "text": "cortex", "class": 5},
                    "author": "a1", "created": "2026-12-20T15:00:00.000Z"}],
+  "records": [{"id": "...", "shape": "s9", "by": "a2", "at": "...", "kind": "shape.delete", "of": "s9", "author": "a1", ...}],
   "version": {"number": 2, "content_hash": "sha256...", "parent": "sha256...", "author": "...", "date": "...", "message": "..."},
   "history": [ {version 1 record} ]
 }
@@ -372,6 +397,7 @@ in `packages/annotate/src/project.ts` for the page; security review finding F12,
 | Decoded bytes of all stored chunks, from the declared shapes | 256 MiB in the page, 2 GiB in `hwseg` |
 | Provenance records | 65,535 |
 | Annotations | 200,000 |
+| Records of shapes that are no longer in the document (`records`) | 200,000 |
 | Points of one polygon or polyline | 10,000 |
 
 The page's cap on decoded bytes is lower because Python in the page runs in WebAssembly: a file of a few MB whose chunks
@@ -436,7 +462,9 @@ says it was made by ...", and nothing verifies it.
   traced shapes, and the annotation fields `label`, `author`, `created` (`kind` / `fill` are checked only on traced
   shapes, `properties.tool == "trace"`; `properties` stay free-form for every other tool); 1.2.0 (issue #148) the label
   record rules above; 1.3.0 (issue #25) the annotation-merge conventions below, which add no field but change what some
-  values mean; 1.4.0 (issue #152) `rings_um`, and an outline without its fill marks nothing.
+  values mean; 1.4.0 (issue #152) `rings_um`, and an outline without its fill marks nothing; 1.5.0 (issue #451) the
+  top-level `records` and the kinds of the history of a shape. Readers before 1.5.0 refuse the files that this version
+  writes, which are all 1.5.0.
 - A point of a plane-bound polyline may be off its plane by at most 1/100 of a voxel along the plane's axis.
 - Different major version: refused with a `SchemaError`. Class ids never change meaning within a major version; new
   classes take new ids.

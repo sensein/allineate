@@ -132,8 +132,9 @@ Also not done:
   with the shown one as it is now. If you cleared the shown labels, or opened another view after loading, the page asks
   before it leaves any of them out. `hwseg.project` reads all of them.
 - Shapes loaded from a file can be moved, reshaped, renamed, recolored, relabeled and deleted like new ones (issue #254).
-  An edited shape keeps its author and created time, and the file records who edited it and when (`properties.edited_by`,
-  `properties.edited`); shapes nobody touched are saved exactly as they were. A new name or color keeps the shape's voxels
+  An edited shape keeps its author and created time, and the file records each edit: who, when, what kind, and what made
+  the outline it replaced (its history, issue #451; docs/labels/SCHEMA.md, "History of a shape"). Shapes nobody touched are
+  saved exactly as they were. A new name or color keeps the shape's voxels
   and its record. A color belongs to a label, so every shape with that label gets it. Changing a shape's voxels needs the
   file's voxels of a label set to be its shapes painted in order. Where another tool painted over them, or a set has very
   many or very large shapes, that set's filled shapes keep their outline, label and voxels, and the right panel says why.
