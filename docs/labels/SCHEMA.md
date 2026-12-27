@@ -289,9 +289,10 @@ lose. `author`, `created` and `prov` stay on the shape, and no record repeats th
   wrote on them there go to every copy, and a deletion in another file to their copy, but edits there (outline, label,
   name, color) stay in the merged file. A merged file given as one input that would take the sets of several people is
   refused. The merge names what it did not take, in its report and in the inputs of the candidate records (`not_taken`):
-  shapes by `sets`, `tasks` and `people`; the labeled `voxels` of each set; `records` that went nowhere; and the `edits`
-  that stay in the merged file, each with the shape's id there, who (`by`), what (`outline`, `label`, `name`, `color`,
-  `join` or `split`) and the `record`.
+  shapes by `sets`, `tasks` and `people`; the labeled `voxels` of each set (of a candidate set that the merge makes again,
+  those a person painted); `records` that went nowhere; and the `edits` that stay in the merged file, each with the
+  shape's id there, who (`by`), what (`outline`, `label`, `name`, `color`, `join` or `split`) and the `record`. When some
+  of a person's work is not in the result, the merge says so in a warning, with counts and names.
 - A merge (`hwseg.merge`) keeps the records of each shape, with the `shape` id they had, and joins the `records` of every
   input, each once (by `kind` and `id`). A shape that one input deleted and another still has stays, with the deletion, and
   a person decides: its `shape.delete` names the same id, author and time it was drawn (`of`, `author`, `created`), by the
