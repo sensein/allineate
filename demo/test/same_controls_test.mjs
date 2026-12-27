@@ -39,11 +39,27 @@ for (const [name, open] of Object.entries(IMAGES)) {
     if (await p.evaluate(() => window.__modes.mode) !== m) await p.evaluate((x) => window.__modes.setMode(x), m); await sleep(1200); await D.open(p); await sleep(500); titles.push(await title(p)); await D.more(p); await sleep(600); titles.push(await title(p)); await p.evaluate(() => { document.getElementById('ci-more').open = false; });
     lists.push(JSON.stringify(await D.controls(p))); places.push(await p.evaluate(() => { const [b, m] = ['hw-display', 'ng'].map((i) => document.getElementById(i).getBoundingClientRect()); return b.width > 0 && b.left - m.left < 260 && m.bottom - b.bottom < 60; }));
   }
+  // the planes: one control, at the right end of the bar above the image, with the numbers of Neuroglancer, with the same keys
+  const at = await p.evaluate(() => { const [b, m] = ['hw-planenav', 'ng'].map((i) => document.getElementById(i).getBoundingClientRect()); return [b.width > 0, m.right - b.right < 20, b.bottom <= m.top + 1]; }), said = () => p.textContent('#hw-plane-z');
+  check(`${name}: the planes are at the right end of the bar above the image`, at.every(Boolean), at);
+  const num = async () => { const m = /^(\d+) \(0–(\d+)\)$/.exec(await said()); return m ? m.slice(1).map(Number) : [NaN, NaN]; }, near = async (z) => { for (let i = 0; i < 20 && (await num())[0] !== z; i++) await sleep(100); return (await num())[0] === z; };
+  const [z0, n] = await num(), clamp = (z) => Math.max(0, Math.min(n, z)), step = z0 === n ? -1 : 1, keys = []; await p.evaluate(() => document.activeElement.blur());
+  for (const [k, d] of step > 0 ? [['.', 1], [',', -1], ['PageDown', 1], ['PageUp', -1], ['Shift+>', 10], ['Shift+<', -10]] : [[',', -1], ['.', 1], ['PageUp', -1], ['PageDown', 1]]) { const from = (await num())[0]; await p.keyboard.press(k); keys.push(`${k} ${await near(clamp(from + d))}`); }
+  await p.click('#hw-plane-mid'); await sleep(1500); const mid = (await num())[0]; check(`${name}: , . and Page Up, Page Down, with Shift ten planes, and Middle`, keys.every((k) => /true$/.test(k)) && Math.abs(mid - n / 2) < n / 4 + 1, JSON.stringify([z0, n, keys, mid]));
   seen[name] = JSON.parse(lists[0]); console.log('INFO ', name, lists[0]);
   check(`${name}: the same controls in Explore, Annotate and Review, at the lower left of the image`, new Set(lists).size === 1 && places.every(Boolean), JSON.stringify([lists, places]));
   await p.screenshot({ path: path.join(SHOTS, `same_${name.replace(' ', '_')}.png`) });
   if (name === 'slab') { await p.evaluate(() => window.__modes.setMode('explore')); for (const s of ['flip', 'stains', 'channels']) { await p.click(`#set-${s}`); await sleep(2500); titles.push(await title(p)); } }
   check(`${name}: before anyone drags it, the title stays where it opened: with "More", in other views and modes`, new Set(titles.map(String)).size === 1 && await reach(p), JSON.stringify(titles));
+  { // the number is the one in Neuroglancer's own line of the position
+    const own = await p.frameLocator('#ng').locator('body').evaluate(() => { const v = window.viewer, k = v.coordinateSpace.value.names, by = [...document.querySelectorAll('.neuroglancer-position-dimension')].map((e) => [e.querySelector('.neuroglancer-position-dimension-name')?.value, e.querySelector('.neuroglancer-position-dimension-coordinate')?.value]); return [k, Object.fromEntries(by)]; });
+    const axis = /along ([xyz])/.exec(await p.getAttribute('#hw-plane-z', 'title'))[1]; check(`${name}: the plane has the number that Neuroglancer shows`, String((await num())[0]) === own[1][axis], JSON.stringify([axis, await said(), own]));
+  }
+  // a turned view: the list shows no direction, and each can be chosen, the one before too
+  if (!await p.isDisabled('#hw-plane')) {
+    await p.evaluate(() => window.__modes.setMode('explore')); await sleep(800); const way = await p.inputValue('#hw-plane'), was = await said(); await p.evaluate(() => { const o = window.__shell.hook().core.viewer.navigationState.pose.orientation; o.orientation.set([0.1305, 0, 0, 0.9914]); o.changed.dispatch(); });
+    await sleep(1500); const turned = [await said(), await p.inputValue('#hw-plane')]; await p.selectOption('#hw-plane', way); await sleep(1500); check(`${name}: at an angle no direction is shown, and choosing the one before turns the view back`, turned.join() === 'at an angle,' && await p.inputValue('#hw-plane') === way && await said() === was, JSON.stringify([way, was, turned, await said()]));
+  }
   // the same steps
   await p.evaluate(() => window.__modes.setMode('explore')); await sleep(1000); const start = [await val(p, 'black'), await val(p, 'white'), await val(p, 'gamma')];
   await p.fill('#ci-white-v', '70'); await p.press('#ci-white-v', 'Enter'); await p.fill('#ci-gamma-v', '1.5'); await p.press('#ci-gamma-v', 'Enter'); await sleep(900);
@@ -58,7 +74,12 @@ for (const [name, open] of Object.entries(IMAGES)) {
 for (const [how, view] of Object.entries({ mouse: { width: 1440, height: 900 }, finger: { width: 1180, height: 820 } })) {
   const touch = how === 'finger', q = await made(['_T2w'], { viewport: view, hasTouch: touch }); await ready(q); await sleep(1500);
   const box = () => q.evaluate(() => { const r = document.getElementById('hw-display-pop').getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }), near = (a, b) => Math.abs(a[0] - b[0]) < 3 && Math.abs(a[1] - b[1]) < 3, press = (id) => (touch ? q.tap(id) : q.click(id));
-  await press('#hw-display'); await sleep(500); const cdp = touch ? await q.context().newCDPSession(q) : null, first = await box();
+  if (touch) for (const m of MODES) {   // with fingers the slider of the planes is a line of the bar, and not over the image; in Annotate it lies low on the image
+    await q.evaluate((x) => window.__modes.setMode(x), m); await sleep(1200);
+    const [t, n, f] = await q.evaluate(() => ['hw-track', 'hw-plane-next', 'ng'].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }));
+    check(`${how}, ${m}: the slider of the planes is ${m === 'annotate' ? 'low on the image' : 'above the image'} and wide enough`, t[2] >= 200 && t[3] >= 44 && n[3] >= 44 && (m === 'annotate' ? t[1] > f[1] + f[3] / 2 : t[1] + t[3] <= f[1] + 1), JSON.stringify([t, n, f]));
+  }
+  await q.evaluate((x) => window.__modes.setMode(x), MODES[0]); await sleep(800); await press('#hw-display'); await sleep(500); const cdp = touch ? await q.context().newCDPSession(q) : null, first = await box();
   const drag = async (dx, dy) => {
     const b = await box(), at = [b[0] + 110, b[1] + 20], to = [at[0] + dx, at[1] + dy];
     if (touch) { const send = (type, xy) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: xy ? [{ x: xy[0], y: xy[1] }] : [] }); await send('touchStart', at); for (let i = 1; i <= 8; i++) await send('touchMove', at.map((v, k) => v + ((to[k] - v) * i) / 8)); await send('touchEnd'); }
