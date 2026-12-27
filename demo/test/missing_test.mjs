@@ -14,10 +14,11 @@ const csp = watchCsp(browser);
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const link = (ui) => `${BASE}index.html#s=` + encodeURIComponent(JSON.stringify({ v: 1, ui }));
 const SLAB = { sub: 'MITU01h3', stain: 'NN', sample: '4', session: NN[0].session, mode: 'slab' };
-/** a page where `answer(zarr id, path in it)` gives the status of a metadata file (undefined: as in the archive), and `listing(zarr id, how often it was asked for)` what a listing gets: 'break' (the connection), 'hang' (no answer), { status, body }, or { wait } (ms, then as in the archive); `limits`: time limits of the page (Zarr) in place of its own */
-async function open(url, answer, listing = () => undefined, limits = {}) {
+/** a page where `answer(zarr id, path in it)` gives the status of a metadata file (undefined: as in the archive), and `listing(zarr id, how often it was asked for)` what a listing gets: 'break' (the connection), 'hang' (no answer), { status, body }, or { wait } (ms, then as in the archive); `limits`: time limits of the page (Zarr) in place of its own; `worker` false: a browser without a service worker */
+async function open(url, answer, listing = () => undefined, limits = {}, worker = true) {
   const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } }), page = await ctx.newPage(), asked = page.asked = new Map(), waits = page.waits = new Set(); page.most = 0;   // most: listings at the same time
   page.on('request', (r) => { if (r.url().includes('list-type')) { waits.add(r); page.most = Math.max(page.most, waits.size); } }); for (const e of ['requestfinished', 'requestfailed']) page.on(e, (r) => waits.delete(r));
+  if (!worker) await ctx.addInitScript(() => { delete Navigator.prototype.serviceWorker; });
   await ctx.addInitScript(() => { delete AbortSignal.any; });                       // as in a browser from before 2024: the slabs must open there too
   await ctx.route(/dandiarchive\.s3\.amazonaws\.com\/zarr\//, (r) => {
     const [, id, file] = r.request().url().match(/zarr\/([0-9a-f-]{36})\/(.*)$/), status = answer(id, file);
@@ -65,6 +66,20 @@ check('a strip with metadata but no image data keeps its place, and the page nam
 
 p = await open(link(SLAB), (id, f) => ((id === NN[1].zarr && /^4\/0\/0\/0\/0\//.test(f)) || (id === NN[2].zarr && /^[1-9]\/0\//.test(f)) ? 404 : undefined)); await viewer(p); t = await missnote(p, '^Strips');
 check('strips with parts missing (a few pieces of one level, or all but the finest level): one sentence names them', t.trim() === `Strips ${NN[1].chunk} and ${NN[2].chunk} of this slab (NN) are incomplete in the archive: parts are missing, also at some zoom levels. Black areas there are missing data, not empty tissue.`, t); await p.context().close();
+
+// one strip alone (#401): the same words for it, and nothing about its neighbors
+const few = (id, f) => ((id === NN[1].zarr && /^4\/0\/0\/0\/0\//.test(f)) || (id === NN[2].zarr && !/\.z(attrs|array)$/.test(f)) ? 404 : undefined), part1 = 'This strip (NN) is incomplete in the archive: parts are missing, also at some zoom levels. Black areas there are missing data, not empty tissue.';
+const alone = (i) => link({ ...SLAB, mode: 'strip', strip: NN[i].zarr });
+p = await open(alone(1), few); await record(p); await viewer(p); t = await missnote(p, 'incomplete');
+check('a strip that is open alone and has parts missing: the page says so', t.trim() === part1 && [...p.asked.keys()].join() === NN[1].zarr, `${t} | asked for ${p.asked.size}`);
+await p.evaluate(() => { const e = document.getElementById('missnote'); for (let q = e; q; q = q.parentElement) if (q.tagName === 'DETAILS') q.open = true; }); await p.screenshot({ path: path.join(SHOTS, 'missing_alone.png') });
+const strip = (i) => p.evaluate((id) => { const e = document.getElementById('strip'); e.value = id; e.dispatchEvent(new Event('change', { bubbles: true })); }, NN[i].zarr);
+await strip(2); t = await missnote(p, 'no image data'); check('... one without any image data too', /^The archive has no image data for this strip \(NN\)/.test(t.trim()) && !/incomplete/.test(t), t);
+await strip(0); await viewer(p); for (let i = 0; i < 300 && !p.asked.get(NN[0].zarr); i++) await p.waitForTimeout(100); await p.waitForTimeout(3000); t = await p.textContent('#missnote'); check('... and nothing about a whole one', p.asked.get(NN[0].zarr) === 1 && t === '' && await p.isHidden('#missnote'), t); await p.context().close();
+p = await open(alone(1), few, () => 'hang', { newsLimit: 8000 }); await viewer(p); t = await missnote(p, 'has not said'); check('... an archive that does not answer: the page says that it does not know', t.trim() === 'The archive has not said whether this strip (NN) is complete.', t); await p.context().close();
+// without a service worker Neuroglancer reads the strips of the slab itself
+p = await open(link(SLAB), few, undefined, {}, false); up = await viewer(p); t = await missnote(p, 'incomplete');
+check('a whole slab in a browser without a service worker: the page names its strips', up && !(await p.evaluate(() => 'serviceWorker' in navigator)) && t.trim() === `The archive has no image data for strip ${NN[2].chunk} of this slab (NN): the place stays black where no other strip covers it. ${part1.replace('This strip (NN)', `Strip ${NN[1].chunk} of this slab (NN)`)}`, t); await p.context().close();
 
 // a slab opens on a plane inside the tissue: the middle of this one's grid is outside it
 p = await open(link({ sub: 'MITU01', stain: 'YO', sample: '128', mode: 'slab' }), () => undefined); await viewer(p);
