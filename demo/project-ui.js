@@ -32,6 +32,7 @@ export function modeAfterLoad(savedUi, now = '') {
  * Wire the "Project file" controls. `restore({ ui, ng }, source)` opens a saved view in a new Neuroglancer frame (shell.js); `hook()` is
  * that frame's window.__hwNg, `onScreen()` the slab on screen (restore resolves to the one it opened); `assets` the DANDI zarr rows (assets.json) the sources are described with;
  * `askAway(also)` asks about what the last file has and this page does not since a reload, and about `also`, false: do not save;
+ * `shapesHere()` waits until the shapes are in a viewer that was loaded again alone, and throws when they do not come (#568);
  * `sayNames(texts)` says that names typed for the shapes of these label documents go into the file, false: do not save;
  * `failed(text, close)` shows what went wrong on the image, '': no longer; `close()`: the person has read it;
  * `offerEditorCode(code, source)` puts code for the Python editor in the review panel; `modes()` the modes UI (window.__modes: `setMode`), or null without it.
@@ -39,12 +40,12 @@ export function modeAfterLoad(savedUi, now = '') {
  * `uiState()` is the `ui` a project file stores, and `applyAnnotate(ui.annotate)` puts back Annotate's settings from one (issue #253): a
  * project file's only, never a link's.
  */
-export function installProject({ $, sources = () => [], hook, uiState, applyAnnotate = () => {}, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, shapesDone = async () => {}, askName = async () => true, askAway = async () => true, sayNames = async () => true, failed = () => {}, banner, assets, offerEditorCode, modes = () => null, marking = () => false, tell = () => {}, imageName = () => null }) {
+export function installProject({ $, sources = () => [], hook, uiState, applyAnnotate = () => {}, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, shapesDone = async () => {}, shapesHere = async () => {}, askName = async () => true, askAway = async () => true, sayNames = async () => true, failed = () => {}, banner, assets, offerEditorCode, modes = () => null, marking = () => false, tell = () => {}, imageName = () => null }) {
   const site = () => new URL('.', location.href).href;
   // project: the label documents of the last project loaded ({ file, hook, doc, rev, active, docs: [{ name, text }] }); hook,
   // doc and rev identify the tracing store the shown document `active` went into, so a save can tell whether it changed. After a save the
   // documents are those of the new file (saved: true; left: `active` was cleared and is not in it), so a save on another image keeps them as they were last saved (#556)
-  // unopened: the view of a project file whose labels could not be opened ({ hook, file }): Save asks before it writes it without them (#526)
+  // unopened: the view of a project file whose labels could not be opened ({ view, file }): Save asks before it writes it without them (#526)
   const state = { busy: false, last: null, project: null, unopened: null };
   const shows = new WeakMap();                                                   // the project whose labels a view shows, by its hook: they go with the shapes when their image opens again (#539)
   const nowOpen = (p) => { state.project = p; shows.set(p.hook, p); };
@@ -110,10 +111,10 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   }
 
   async function save() {
-    const h = hook(); if (!h || !h.ready || !h.viewState) throw new Error('the viewer is not ready yet');
-    const lost = state.unopened && state.unopened.hook === h ? `The labels of ${shownText(state.unopened.file, 80)} could not be opened, so this view does not have them` : '';
+    const viewer = () => { const v = hook(); if (!v || !v.ready || !v.viewState) throw new Error('the viewer is not ready yet'); return v; }; viewer();
+    const lost = state.unopened && state.unopened.view === onScreen() ? `The labels of ${shownText(state.unopened.file, 80)} could not be opened, so this view does not have them` : '';
     if (!(await askAway(lost))) { say('not saved'); return null; }                // at once: the labels need Python, which takes seconds to start
-    state.unopened = null;
+    state.unopened = null; const h = viewer();                                    // now: it may have been loaded again while that waited (#568)
     await shapesDone(h, say, 'file');                                            // a shape that is still being filled belongs into the file
     if ($('proj-names').checked && !(await askName(h.trace))) { say('not saved'); return null; }
     const done = savePoint(h), written = filePoint(h), { labels, said } = await labelsToSave(h);
@@ -158,6 +159,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   }
   /** "Load labels", or a label file dropped: trace-ui checks its size before it reads it (#77); what is wrong is said as for a project file (#357) */
   async function loadLabels(file) {
+    await shapesHere();
     const r = await (await readyHook()).trace.loadFile(file);
     state.unopened = null;                                                         // labels are here now: Save no longer asks about those of a project (#526)
     say(`loaded labels from ${file.name}: ${r.blocks} label blocks, ${r.outlines} outlines`); wrong.delete(NOT_OPENED);
@@ -165,6 +167,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   /** "Add only the comments": those of a project or label file go onto the shapes that are on screen, and nothing else of the file comes in (#462) */
   async function addComments(file) {
     if (file.size > PROJECT_LIMITS.fileBytes) throw new Error(`${file.name} has ${(file.size / 2 ** 20).toFixed(0)} MB (limit ${PROJECT_LIMITS.fileBytes / 2 ** 20} MB)`);
+    await shapesHere();
     const h = await readyHook(), bytes = new Uint8Array(await file.arrayBuffer());
     let docs;
     if (sniffProject(bytes) === 'labels-json') { checkLabelFileSize(file.size, file.name); docs = [JSON.parse(new TextDecoder().decode(bytes))]; } else docs = (await readProject(bytes)).labels.map((l) => l.doc);
@@ -222,7 +225,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
         const why = String(e.message || e).replace(/[.!?\s]+$/, '');
         if (!hasView) throw new Error(`${why}. The shapes on screen are as they were`);
         // the view came with a new viewer, so the shapes of the earlier one went with it (the question said so)
-        state.unopened = { hook: h, file: file.name };
+        state.unopened = { view: onScreen(), file: file.name };
         fail(NOT_SHOWN, `${why}. On screen is the view of ${shownText(file.name, 80)} without its labels; the shapes that were on screen went with the earlier view`);
         return;
       }
@@ -276,9 +279,11 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
     const now = state.project && state.project.id === p.id ? inFile(state.project) : p.docs, own = p.docs.find((d) => d.name === p.active);
     nowOpen({ ...p, docs: now.some((d) => d.name === p.active) ? now : [...now, own], hook: h, doc: p.same ? h.trace.info().doc : null, rev: h.trace.rev });
   };
-  /** an image opens without shapes: the project file that is open can have some of it (#565). false: it has none */
-  async function openFor(h, asset) {
-    const p = state.project, d = p && p.hook !== h && inFile(p).find((x) => assetOf(x) === asset); if (!d) return false;
+  /** an image opens without shapes: the project file that is open can have some of it (#565). null: it has none */
+  function openFor(h, asset) {
+    const p = state.project, d = p && p.hook !== h && inFile(p).find((x) => assetOf(x) === asset); return d ? openDoc(h, p, d) : null;
+  }
+  async function openDoc(h, p, d) {
     tell('Opening the shapes of this image.', 60000);                              // the labels need Python, which takes seconds to start
     try { await h.trace.loadJson(d.text); } catch (e) { tell(`The shapes that ${shownText(p.file, 80)} has on this image could not be opened: ${shownText(e.message || e, 200)}`, 15000); throw e; }   // not in place of what was drawn meanwhile
     if (state.project !== p) return false;

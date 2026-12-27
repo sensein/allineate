@@ -54,8 +54,8 @@ export interface ProjectUi {
   labelFile: (hook: unknown, anonymous?: boolean) => Promise<{ named: string; omitted: string; written: () => void }>;
   /** the project file whose labels a view shows, or null, and: this view shows them now (packages/app/src/saved-shapes.ts, #539) */
   shownIn: (hook: unknown) => { sets: number; same: boolean; id: object } | null;
-  /** shows the labels that the open project file has of this image, which has just opened; false: none (#565) */
-  openFor: (hook: unknown, asset: string) => Promise<boolean>;
+  /** shows the labels that the open project file has of this image, which has just opened; null: none (#565) */
+  openFor: (hook: unknown, asset: string) => Promise<boolean> | null;
   /** the project file that is open: another one is another object */
   idOf: () => object | null;
   follow: (hook: unknown, p: { sets: number; same: boolean; id: object }) => void;

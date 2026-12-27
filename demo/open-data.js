@@ -2338,6 +2338,60 @@ function ordered(items, key) {
   });
 }
 
+// packages/app/src/pasted-link.ts
+var MOST2 = { text: 2e6, sources: 2e3 };
+var IN_ARCHIVE = /dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![0-9a-f-])/g;
+var decoded = (s) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+var idsIn = (s) => [...s.matchAll(IN_ARCHIVE)].map((m) => m[1]);
+function addresses(source2) {
+  return (Array.isArray(source2) ? source2.slice(0, MOST2.sources) : [source2]).map((x) => x && typeof x === "object" ? x.url : x).filter((x) => typeof x === "string");
+}
+function tooLong(text5) {
+  const t = text5.trim();
+  if (t.length <= MOST2.text) return "";
+  return /^[a-z][a-z0-9+|]*:\/\/|^#/i.test(t) ? "This link is too long: this page reads up to 2,000,000 characters. Copy it again with fewer layers or notes." : "This text is too long: this page reads up to 2,000,000 characters. Type the number of a dandiset, or paste a link.";
+}
+function readLink(text5) {
+  const t = text5.trim();
+  if (t.length > MOST2.text || !/^[a-z0-9+|]+:\/\//i.test(t)) return null;
+  const at = t.search(/#!|#%21/i);
+  const view = at < 0 ? "" : decoded(t.slice(at).replace(/^#(!|%21)/i, ""));
+  if (view && !view.startsWith("{") && /^[a-z0-9+]+:\/\//i.test(view)) return { zarrs: [], others: 0, elsewhere: true };
+  let layers;
+  try {
+    layers = JSON.parse(view)?.layers;
+  } catch {
+  }
+  if (!Array.isArray(layers)) {
+    const zarrs2 = [...new Set(idsIn(decoded(t)))].slice(0, MOST2.sources);
+    return zarrs2.length ? { zarrs: zarrs2, others: 0 } : null;
+  }
+  const all = [...new Set(layers.slice(0, MOST2.sources).flatMap((l) => addresses(l?.source)))];
+  const zarrs = [...new Set(all.flatMap(idsIn))].slice(0, MOST2.sources);
+  return { zarrs, others: all.filter((u) => !idsIn(u).length && !u.startsWith("local://")).length };
+}
+async function readPasted(text5) {
+  const t = text5.trim();
+  const at = t.indexOf("#");
+  const hash = at < 0 ? "" : t.slice(at);
+  if (hashValue(hash, "s") === null) return { link: readLink(t), say: "" };
+  const r = await unpackedHash(hash);
+  const link = readLink(t.slice(0, at) + r.hash);
+  if (link) return { link, say: "" };
+  const { view, problems } = readLinkedView(hashValue(r.hash, "s"));
+  if (view) return { link, say: "Open this link in the address bar." };
+  return { link, say: problemsText({ view, problems: r.unread ? [r.unread] : problems }, "link") };
+}
+var images = (n) => `${n} image${n === 1 ? "" : "s"}`;
+var leftText = (n) => n ? `The link has ${images(n)} more, which ${n === 1 ? "is" : "are"} not shown here.` : "";
+var ONLY_IMAGES = "Only the images of the link are used, not its colors or its position.";
+
 // packages/app/src/side-files.ts
 var folderOf = (path) => path.slice(0, path.lastIndexOf("/") + 1);
 var baseName = (path) => path.slice(path.lastIndexOf("/") + 1);
@@ -2454,7 +2508,9 @@ var getJson = async (url, signal, most) => {
     await new Promise((r) => setTimeout(r, WAIT2[t]));
   }
 };
-var inZarr = (path) => path.replace(/(\.zarr)\/.*$/i, "$1");
+var MOST_PATH = 4e3;
+var cutPath = (path) => path.length > 100 ? `${path.slice(0, 99)}…` : path;
+var inZarr = (path) => path.replace(/(\.zarr)\/[^]*$/i, "$1");
 function locationOf(query) {
   const raw = /(?:^|[?&])location=([^&]*)/.exec(query)?.[1];
   if (!raw) return void 0;
@@ -2468,7 +2524,7 @@ function locationOf(query) {
 }
 function parseTarget(text5) {
   const t = text5.trim();
-  let m = t.match(/^(?:dandi:|dandiset\s*)?(\d{6})(?:\/(draft|\d+\.\d+\.\d+))?(?:\/+(.*))?$/i);
+  let m = t.match(/^(?:dandi:|dandiset\s*)?(\d{6})(?:\/(draft|\d+\.\d+\.\d+))?(?:\/+([^]*))?$/i);
   if (m) return { dandiset: m[1], ...m[2] ? { version: m[2].toLowerCase() } : {}, ...m[3] ? { path: inZarr(m[3]) } : {} };
   if (IS_UUID.test(t)) return { asset: t };
   const zarr = zarrIdOf(t.replace(/\/?$/, "/"));
@@ -2482,7 +2538,7 @@ function parseTarget(text5) {
   if (u.protocol !== "https:" && u.protocol !== "http:") return null;
   const host = u.hostname;
   if (host === "api.dandiarchive.org" || host === "dandiarchive.org" || host === "www.dandiarchive.org" || host === "gui.dandiarchive.org") {
-    const p = decodeURIComponent(u.pathname + (u.hash.startsWith("#/") ? u.hash.slice(1) : ""));
+    const p = decoded(u.pathname + (u.hash.startsWith("#/") ? u.hash.slice(1) : ""));
     m = p.match(new RegExp(`/assets/(${UUID})`));
     const a = m?.[1];
     m = p.match(/\/dandisets?\/(\d{6})(?:\/(?:versions\/)?(draft|\d+\.\d+\.\d+))?/);
@@ -2685,10 +2741,12 @@ async function openTarget(t, get = getJson, thumb) {
       item: one
     };
   }
+  if (new URLSearchParams({ path: t.path ?? "" }).toString().length > MOST_PATH)
+    throw new DandiError("this path is too long for the archive");
   const collection = new DandiCollection(await dandisetInfo(t.dandiset, t.version, get), t.path ?? "", get, thumb);
   if (!t.path || !IMAGE.test(t.path)) return { collection };
   for await (const p of collection.items()) if (p.items[0]) return { collection, item: p.items[0] };
-  throw new DandiError(`dandiset ${t.dandiset} has no file ${t.path}`);
+  throw new DandiError(`dandiset ${t.dandiset} has no file ${cutPath(t.path)}`);
 }
 
 // packages/app/src/facts.ts
@@ -3326,13 +3384,13 @@ var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 var END = "!";
 var PATH = 1e3;
-var MOST2 = 2e4;
+var MOST3 = 2e4;
 function unpackNames(text5) {
   const out = [];
   for (const e of text5.split(END)) {
     const [b, pre, suf] = [...e.slice(0, 3)].map((c) => DIGITS.indexOf(c));
     const like = b === 0 ? "" : out[out.length - b];
-    if (e.length < 3 || b < 0 || pre < 0 || suf < 0 || like === void 0 || pre + suf > like.length || out.length >= MOST2)
+    if (e.length < 3 || b < 0 || pre < 0 || suf < 0 || like === void 0 || pre + suf > like.length || out.length >= MOST3)
       return void 0;
     const name = like.slice(0, pre) + e.slice(3) + like.slice(like.length - suf);
     if (name.length > PATH) return void 0;
@@ -3367,7 +3425,7 @@ function lengthen(x) {
   const p = x.planes;
   let planes = p;
   if (isObj(p)) {
-    const n = Number.isInteger(p.n) && p.n > 0 && p.n <= MOST2 ? p.n : 0;
+    const n = Number.isInteger(p.n) && p.n > 0 && p.n <= MOST3 ? p.n : 0;
     const paths = Array.isArray(files) ? inOrder(files, n, isObj(x.options) && x.options.reverse === true) : [];
     const cols = COLUMNS.map((k) => [k, unpackColumn(k, p[k], n, paths)]);
     planes = Array.from({ length: n }, (_, i) => Object.fromEntries(cols.map(([k, c]) => [k, c[i] ?? void 0])));
@@ -3726,57 +3784,6 @@ function knownPixel(k, assets, planes) {
     };
   return a;
 }
-
-// packages/app/src/pasted-link.ts
-var MOST3 = { text: 2e6, sources: 2e3 };
-var IN_ARCHIVE = /dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![0-9a-f-])/g;
-var decoded = (s) => {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
-};
-var idsIn = (s) => [...s.matchAll(IN_ARCHIVE)].map((m) => m[1]);
-function addresses(source2) {
-  if (typeof source2 === "string") return [source2];
-  if (Array.isArray(source2)) return source2.slice(0, MOST3.sources).flatMap((x) => Array.isArray(x) ? [] : addresses(x));
-  return source2 && typeof source2 === "object" ? addresses(source2.url) : [];
-}
-function readLink(text5) {
-  const t = text5.trim();
-  if (t.length > MOST3.text || !/^[a-z0-9+|]+:\/\//i.test(t)) return null;
-  const at = t.search(/#!|#%21/i);
-  const view = at < 0 ? "" : decoded(t.slice(at).replace(/^#(!|%21)/i, ""));
-  if (view && !view.startsWith("{") && /^[a-z0-9+]+:\/\//i.test(view)) return { zarrs: [], others: 0, elsewhere: true };
-  let layers;
-  try {
-    layers = JSON.parse(view)?.layers;
-  } catch {
-  }
-  if (!Array.isArray(layers)) {
-    const zarrs2 = [...new Set(idsIn(decoded(t)))].slice(0, MOST3.sources);
-    return zarrs2.length ? { zarrs: zarrs2, others: 0 } : null;
-  }
-  const all = [...new Set(layers.slice(0, MOST3.sources).flatMap((l) => addresses(l?.source)))];
-  const zarrs = [...new Set(all.flatMap(idsIn))].slice(0, MOST3.sources);
-  return { zarrs, others: all.filter((u) => !idsIn(u).length && !u.startsWith("local://")).length };
-}
-async function readPasted(text5) {
-  const t = text5.trim();
-  const at = t.indexOf("#");
-  const hash = at < 0 ? "" : t.slice(at);
-  if (hashValue(hash, "s") === null) return { link: readLink(t), say: "" };
-  const r = await unpackedHash(hash);
-  const link = readLink(t.slice(0, at) + r.hash);
-  if (link) return { link, say: "" };
-  const { view, problems } = readLinkedView(hashValue(r.hash, "s"));
-  if (view) return { link, say: "Open this link in the address bar." };
-  return { link, say: problemsText({ view, problems: r.unread ? [r.unread] : problems }, "link") };
-}
-var images = (n) => `${n} image${n === 1 ? "" : "s"}`;
-var leftText = (n) => n ? `The link has ${images(n)} more, which ${n === 1 ? "is" : "are"} not shown here.` : "";
-var ONLY_IMAGES = "Only the images of the link are used, not its colors or its position.";
 
 // packages/app/src/scene.ts
 var SCENE2 = { bytes: 2e6, layers: 200, images: 24, points: 200 };
@@ -4863,6 +4870,8 @@ function installOpenData(o) {
   }
   const imagesText = (n) => `${n} image${n === 1 ? "" : "s"}`;
   async function look() {
+    const long = tooLong(input.value);
+    if (long) return tell(long, true);
     let t = parseTarget(input.value);
     const pasted = t ? null : await readPasted(input.value);
     const link = pasted?.link;
@@ -4916,9 +4925,12 @@ function installOpenData(o) {
         `${imagesText(items.length)} in dandiset ${info.id} (${info.version}), ${info.title}` + (info.license ? `. License: ${info.license}` : "") + missing
       );
       if (!items.length && scenes.length)
-        tell(`No images in ${c.under}, but ${scenes.length === 1 ? "a scene" : "scenes"} of dandiset ${info.id}.`);
+        tell(`No images in ${cutPath(c.under)}, but ${scenes.length === 1 ? "a scene" : "scenes"} of dandiset ${info.id}.`);
       else if (!items.length)
-        tell(`Dandiset ${info.id} has no TIFF, PNG, JPEG or OME-Zarr images${c.under ? ` in ${c.under}` : ""}. NIfTI comes later.`, true);
+        tell(
+          `Dandiset ${info.id} has no TIFF, PNG, JPEG or OME-Zarr images${c.under ? ` in ${cutPath(c.under)}` : ""}. NIfTI comes later.`,
+          true
+        );
     } catch (e) {
       if (!mine.signal.aborted) tell(String(e.message ?? e), true);
     }

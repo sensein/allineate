@@ -4303,7 +4303,7 @@ function showHash(w, hash, state) {
   if (w.location.hash !== hash) throw new Error("the link could not be taken out of the address bar");
 }
 function installHashGate(w, failed) {
-  const gate = { opened: null, passed: "", hash: null, onHash: null };
+  const gate = { opened: null, passed: "", starts: false, hash: null, onHash: null };
   const orFail = (step2) => {
     try {
       step2();
@@ -4314,6 +4314,14 @@ function installHashGate(w, failed) {
   };
   orFail(() => {
     w.__hwHashGate = gate;
+    const { history } = w;
+    const write = history.replaceState;
+    history.replaceState = function(state, unused, url) {
+      const own2 = String(url).startsWith("#");
+      if (own2 && gate.starts) return;
+      const was = history.state;
+      write.call(this, own2 && url.length > 1 && was?.hwOpened !== void 0 ? { hwOpened: url } : state, unused, url);
+    };
     w.addEventListener(
       "hashchange",
       (e) => {
@@ -4341,6 +4349,7 @@ function installHashGate(w, failed) {
     const kept = w.history.state?.hwOpened;
     const hash = w.location.hash.length > 1 ? w.location.hash : typeof kept === "string" ? kept : "";
     if (!hash) return;
+    gate.starts = true;
     if (checkedByShell(w)) {
       gate.passed = w.location.hash;
       return;
@@ -4524,20 +4533,25 @@ var MissingParts = class {
    * not see these reads, but its own can wait for a connection behind them (#442)
    */
   came = 0;
+  /** how many parts of those images are on their way. Neuroglancer takes each one whole, so nothing is heard of them before (#438) */
+  coming = 0;
   held = /* @__PURE__ */ new WeakMap();
   asked = 0;
   async look() {
     const { asked } = this;
     const all = [...await this.queue.getStatistics()].filter(([source]) => isImage(source));
     let more = false;
+    let coming = 0;
     for (const [source, s] of all) {
       if (volumeIdOf(source.parameters?.url ?? "")) continue;
       let n = 0;
+      for (let tier = 0; tier < 3; tier++) coming += partCount(s, DOWNLOADING2, tier);
       for (let i = 0; i < 3 * (HELD2 + 1); i++) n += partCount(s, Math.floor(i / 3), i % 3);
       more ||= n > (this.held.get(source) ?? 0);
       this.held.set(source, n);
     }
     if (more) this.came++;
+    this.coming = coming;
     if (asked !== this.asked) return;
     const inView = (state) => all.reduce((a, [, s]) => a + partCount(s, state, VISIBLE), 0);
     this.failed = inView(FAILED);

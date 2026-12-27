@@ -1,6 +1,7 @@
 // Segmentation runtime end to end (issue #4), on the assembled site (our Neuroglancer build with the hook) and a real zarr strip
 // streamed from DANDI 000108. Checks:
-// - the backends run in the runtime's Web Worker, and the page's main thread stays responsive while a tile computes there;
+// - the backends run in the runtime's Web Worker: over a whole run the page itself gives the GPU no work, and its main thread stays
+//   responsive (its longest pause, against that of a page that does nothing at the same time);
 // - panning during a run cancels it promptly (the job ends within CANCEL_MS of the pan), no stale result layer is written, the
 //   worker is freed of the cancelled tile (it stops before its GPU work, or is replaced, but never while that work runs:
 //   issue #141), and the next run works (within 120 s; on a timeout the runtime's state is printed);
@@ -161,16 +162,12 @@ if (PARTS.includes('cancel')) {
   const t = await open(0.5, 0.5, 3, 'cancel');
   let s = await status(t);
   check('the runtime runs the backends in its Web Worker', s.stats.where === 'worker', `${s.stats.where} | ${s.status}`);
-  await H(t, (n) => { window.__hwNg.setDepth(n); window.__stall = { last: performance.now(), max: 0 };
-    window.__stallIv = setInterval(() => {
-      const n = performance.now(); window.__stall.max = Math.max(window.__stall.max, n - window.__stall.last - 20); window.__stall.last = n;
-    }, 20); }, SLOW.depth);
+  await H(t, (n) => window.__hwNg.setDepth(n), SLOW.depth);
   const before = await hwLayers(t);
   await H(t, (m) => { window.__hwNg.runModel(m); }, SLOW.model);
   await waitTile(t, 180000).catch(async (e) => {
     console.log(`TIMEOUT  no tile of the first run in the worker after 180 s; runtime state: ${JSON.stringify(await runtimeState(t))}`); throw e; });
   await sleep(SLOW.settle);                                                      // a tile computes in the worker meanwhile
-  const stall = await H(t, () => window.__stall.max);
   const term0 = (await status(t)).stats.worker.terminated;
   const tPan = await pan(t, 400);
   await waitIdle(t, 30000).catch(() => {});
@@ -182,7 +179,6 @@ if (PARTS.includes('cancel')) {
   check('... and says so', /view moved: run cancelled/.test(s.status), s.status);
   const after = await hwLayers(t);
   check('... and writes no result layer for the old view', JSON.stringify(after) === JSON.stringify(before), `${before} -> ${after}`);
-  check(`the main thread stayed responsive while the worker computed (longest stall ${stall.toFixed(0)} ms)`, stall < 1000);
   // the worker is freed of the cancelled tile: it stops before its GPU work, or finishes that work (which cannot be interrupted:
   // the worker is never terminated during it, issue #141; it goes out in steps, #163), or is replaced once its grace time runs out
   const freed = await t.page.waitForFunction(() => window.__hwNg.runtime.client.inFlight === 0, null, { timeout: 60000, polling: 250 })
@@ -197,9 +193,20 @@ if (PARTS.includes('cancel')) {
   // the next run, on a small view (zoomed in 8x: one small tile, quick on SwiftShader)
   await H(t, () => { window.viewer.navigationState.zoomFactor.value /= 8; });
   await sleep(1000);
+  // This run is measured from its start to its end: the model computes in the worker, not on the page. On the page its GPU work would hold up
+  // the main thread for hundredths of a second only, so no pause would show it: the page's own GPU work is counted. A pause of the page is
+  // compared with that of a page that does nothing at the same time: that one is the computer's
+  const idle = await (await browser.newContext()).newPage(), steps = (await status(t)).stats.worker.gpuSteps;
+  await H(t, () => { window.__gpuWork = 0; const q = self.GPUQueue.prototype, f = q.submit; q.submit = function (...a) { window.__gpuWork++; return f.apply(this, a); }; });
+  for (const p of [t.page, idle]) await p.evaluate(() => { let last = performance.now(), max = 0;
+    window.__pause = () => { const n = performance.now(); max = Math.max(max, n - last - 20); last = n; return max; }; setInterval(window.__pause, 20); });
   await H(t, () => { window.__hwNg.setDepth(1); window.__hwNg.runModel('fable_blobs_v2'); });
   await waitIdleOrDump(t, 120000, 'the run after the cancel');   // seconds when it works: a hang fails fast, with the state
-  s = await status(t);
+  const [pause, onPage] = await H(t, () => [window.__pause(), window.__gpuWork]), ofIdle = await idle.evaluate(() => window.__pause());
+  await idle.context().close(); s = await status(t);
+  const inWorker = s.stats.worker.gpuSteps - steps;
+  check('the model computed in the worker, and the page itself gave the GPU no work', inWorker > 0 && onPage === 0, `${inWorker} steps in the worker, ${onPage} on the page`);
+  check('... and the main thread stayed responsive', pause < 1000 + ofIdle, `longest pause ${pause.toFixed(0)} ms; ${ofIdle.toFixed(0)} ms in a page that does nothing`);
   check(`a run after the cancel works (${el()})`, /^segmentation: /.test(s.status) && s.last && s.last.model === 'fable_blobs_v2', s.status);
   check('... still no worker terminated during GPU work', s.stats.worker.terminatedDuringGpu === 0, JSON.stringify(s.stats.worker));
   check('no page errors', t.errs.length === 0, t.errs.slice(0, 3).join(' ; '));
