@@ -367,27 +367,68 @@ export const sameColors = (s: ChannelState, start: ChannelState): boolean =>
 /** Whether `s` shows the stains of `start`, in its colors. Ranges, gamma and opacity do not count. */
 export const isOriginal = (s: ChannelState, start: ChannelState): boolean =>
   sameColors(s, start) && s.solo === start.solo && s.channels.every((c) => c.visible === (entry(start, c.layer)?.visible ?? c.visible));
-/** What was on screen before the person changed colors, and whether they did. */
-export interface Start {
-  start: ChannelState;
-  changed: boolean;
-}
-/**
- * Stores the start: it follows what is on screen (a stain shown, added or removed) until a color changes, here or in Neuroglancer's own
- * panel, and stays until the colors are back. The ranges, gamma and opacity in it are those that each stain opened with.
- */
-export function keepColors(now: ChannelState, was: Start | null): Start {
-  const changed = !!was && (was.changed ? !isOriginal(now, was.start) : !sameColors(now, was.start));
-  return { start: changed ? was!.start : was ? withNumbers(now, was.start) : now, changed };
+/** How a view opened, with the stains added since; `wanted`: the stains the person showed or took away since then, by layer. */
+export interface Opened {
+  view: ChannelState;
+  wanted: Record<string, boolean>;
 }
 const NUMBERS = ['lo', 'hi', 'gamma', 'contrast', 'brightness'] as const;
-/** `s` with the shader, the ranges, gamma and opacity that the stains have in `start`. What a person sets does not move the start. */
-export const withNumbers = (s: ChannelState, start: ChannelState): ChannelState =>
-  withChannels(s, (c) => {
-    // a layer that was alone has another name once a second stain is there
-    const o = entry(start, c.layer) ?? start.channels.find((q) => q.stain && q.stain === c.stain);
-    return o ? { ...c, ...numbersOf(o), kind: c.color === '#ffffff' && c.lut === 'color' && c.kind !== 'custom' ? o.kind : c.kind } : c;
+/** a stain's entry at the opening. A layer that was alone has another name once a second stain is there */
+const openedEntry = (o: Opened, now: ChannelState, c: Channel) =>
+  entry(o.view, c.layer) ?? o.view.channels.find((q) => q.stain && q.stain === c.stain && !entry(now, q.layer));
+/** The view as it opened, or `was` with the stains that are new in `now`. Those of `added` got their color from the page: they have none of their own. */
+export function openedAs(now: ChannelState, was: Opened | null, added: ReadonlySet<string> = new Set()): Opened {
+  if (!was || !was.view.channels.length) return { view: now, wanted: {} };
+  const more = now.channels.filter((c) => !openedEntry(was, now, c));
+  if (!more.length) return was;
+  const bare = (c: Channel): Channel => (added.has(c.layer) ? { ...c, color: '#ffffff', lut: 'color' } : c);
+  const wanted = Object.fromEntries(more.map((c) => [c.layer, c.visible]));
+  return {
+    view: { ...was.view, channels: [...was.view.channels, ...more.map((c) => ({ ...bare(c), visible: false }))] },
+    wanted: { ...was.wanted, ...wanted },
+  };
+}
+/** The person showed or hid stains. One of the opening that is switched off comes back with "Original"; `gone`: it does not. */
+export function wantShown(o: Opened, now: ChannelState, shown: readonly boolean[], gone = false): Opened {
+  const wanted = { ...o.wanted };
+  now.channels.forEach((c, i) => {
+    const e = openedEntry(o, now, c);
+    if (!e || (!gone && isShown(now, c) === !!shown[i])) return;
+    if (shown[i] || !e.visible || gone) wanted[e.layer] = !!shown[i];
+    else delete wanted[e.layer];
   });
+  return { ...o, wanted };
+}
+/** The stains of `now` as they opened, with these ones shown: only what is shown decides the colors, not the order in which it was shown. */
+export function openedLook(o: Opened, now: ChannelState, shown: readonly boolean[]): ChannelState {
+  const channels = now.channels.map((c, i): Channel => {
+    const e = openedEntry(o, now, c);
+    return { ...(e ?? c), layer: c.layer, visible: !!shown[i] };
+  });
+  const solo = channels.some((c) => c.layer === o.view.solo) ? o.view.solo : null;
+  return colored({ ...now, channels, blend: o.view.blend, solo, preset: o.view.preset });
+}
+/** What "Original" gives: the stains of the opening and those that the person showed since, in the colors of the opening. */
+export const originalOf = (o: Opened, now: ChannelState): ChannelState =>
+  openedLook(
+    o,
+    now,
+    now.channels.map((c) => {
+      const e = openedEntry(o, now, c);
+      return !e || (o.wanted[e.layer] ?? e.visible);
+    }),
+  );
+/**
+ * Shows these stains and no others. As long as no color was changed, the colors are those of the opening for what is shown (gray for a
+ * stain alone that opened gray); a color that was changed stays.
+ */
+export const showStains = (o: Opened, s: ChannelState, shown: readonly boolean[], untouched = colorsUntouched(o, s)): ChannelState =>
+  untouched ? { ...backTo(s, openedLook(o, s, shown)), solo: null } : setShown(s, shown);
+/** Whether every color is the one that the page gave. */
+export function colorsUntouched(o: Opened, s: ChannelState): boolean {
+  const shown = s.channels.map((c) => c.visible);
+  return sameColors(s, openedLook(o, s, shown));
+}
 const numbersOf = (c: Channel) => ({ ...Object.fromEntries(NUMBERS.map((k) => [k, c[k]])), opacity: c.opacity }) as Partial<Channel>;
 /**
  * Goes back to the start: `s` with the stains, colors, tables and blending of `start`. No preset changes a range, gamma or opacity, so what they are now was
@@ -455,21 +496,6 @@ export function showOnly(s: ChannelState, layer: string): ChannelState {
       )
     : setSolo(s, layer);
 }
-/**
- * `start` after a stain was added to a view with changed colors: as if it had been added before the change. The page gives a first stain
- * that was alone a color of its own then, and a new layer name.
- */
-export function startWith(start: ChannelState, now: ChannelState): ChannelState {
-  const channels = now.channels.map((c, i): Channel => {
-    const o = entry(start, c.layer) ?? start.channels.find((q) => q.stain && q.stain === c.stain && !entry(now, q.layer));
-    if (!o) return c;
-    return o.kind === 'plain' && i === 0
-      ? { ...o, layer: c.layer, kind: 'channel', color: paletteColor(0), visible: true }
-      : { ...o, layer: c.layer };
-  });
-  return { ...start, channels, blend: 'additive', solo: channels.find((c) => c.layer === start.solo)?.layer ?? null };
-}
-
 // ---- what the viewer must show
 
 /** Shader controls of a channel (the whole map: patchLayer resets controls it leaves out). */
