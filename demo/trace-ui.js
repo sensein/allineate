@@ -324,7 +324,14 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const fail = (msg, plain) => { failWhy = msg.replace(/^trace: /, ''); note(msg, plain, 'error'); return null; };
   // The viewer's page was loaded again alone, and the page around is about to put its shapes back (#568): what a person does here waits for them
   const shapesOut = () => { try { return window.parent !== window && !!window.parent.__shapesOut && window.parent.__shapesOut(); } catch (e) { return false; } };
-  const shapesBack = async () => { while (shapesOut()) await new Promise((r) => setTimeout(r, 50)); };
+  const NOT_BACK = 'the image is not back yet. If it stays away, reload the page';
+  /** `limit` ms at most, then it throws (#615). keep: what waits is a new shape. It is not given up, and the page says that it waits */
+  const shapesBack = async ({ limit = 60000, keep = false } = {}) => {
+    for (let from = Date.now(); shapesOut(); await new Promise((r) => setTimeout(r, 50))) {
+      if (Date.now() - from < limit) continue; if (!keep) throw new Error(NOT_BACK);
+      note(`trace: a new shape waits: ${NOT_BACK}`, 'The new shape waits for the image, which is not back yet.'); from = Date.now();
+    }
+  };
   /** The first thing that a person does here, before the shapes of the link are redrawn: these are still to come (serve), in the document and the grid of the link */
   async function linkFirst() {
     if (rebuilding) { await rebuilding.started.catch(() => {}); return; }
@@ -334,7 +341,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   }
   async function addShape(points, axis, spec, o = {}) {
     const add = async () => { adding++; try { return await makeShape(points, axis, spec, o); } finally { if (!--adding) next = null; } };
-    if (o.redraw) return add(); const late = shapesOut(); await shapesBack(); await linkFirst(); return late ? track(add()) : add();   // late: what waited until then is counted anew (endWork)
+    if (o.redraw) return add(); const late = shapesOut(); await shapesBack({ keep: true }); await linkFirst(); return late ? track(add()) : add();   // late: what waited until then is counted anew (endWork)
   }
   /** which image is on screen (#273) and where its strips lie (#295, docs/models/STRIPS.md), as a shape's parameters keep it */
   const drawnOnto = () => { const image = imageOnScreen(), places = placesOnScreen(); return { ...(image ? { image } : {}), ...(places ? { places } : {}) }; };
