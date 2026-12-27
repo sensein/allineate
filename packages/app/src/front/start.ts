@@ -1,7 +1,7 @@
 // What the page starts with (issue #289): the front page for the bare address, else the app. A classic script in the head, so that the
 // choice is made before anything is drawn. The app (viewer, models, Python) is not loaded with the front page.
 import { readStart, type Start } from '../again.js';
-import { drawFirst, modesCss, safeLayout } from '../modes/first.js';
+import { drawFirst, modesCss, ownScript, safeLayout } from '../modes/first.js';
 import { packedIn, unpackedHash } from '../../../core/src/shared-view.js';
 import { FRONT_TITLE, leaveForFront, wantsFront } from './address.js';
 import { keepStorageApart } from '../../../core/src/nested-site.js';
@@ -19,7 +19,12 @@ let unpacked: Promise<unknown> = Promise.resolve();
 // first: nothing below may keep the page from loading
 document.addEventListener(
   'DOMContentLoaded',
-  () => void unpacked.then(() => (front ? import('@legacy/front.js') : import('@legacy/shell.js'))),
+  () =>
+    void unpacked.then(() =>
+      front
+        ? ownScript(import('@legacy/front.js'), () => document.getElementById('front'))
+        : ownScript(import('@legacy/shell.js'), () => '__shell' in window),
+    ),
 );
 document.documentElement.dataset.page = front ? 'front' : 'app';
 if (front) document.title = FRONT_TITLE;

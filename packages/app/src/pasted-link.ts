@@ -15,7 +15,8 @@ export interface PastedLink {
   elsewhere?: boolean;
 }
 
-const decoded = (s: string): string => {
+/** `s` without its percent signs; as it is when one of them stands alone */
+export const decoded = (s: string): string => {
   try {
     return decodeURIComponent(s);
   } catch {
@@ -39,6 +40,13 @@ export function tooLong(text: string): string {
     ? 'This link is too long: this page reads up to 2,000,000 characters. Copy it again with fewer layers or notes.'
     : 'This text is too long: this page reads up to 2,000,000 characters. Type the number of a dandiset, or paste a link.';
 }
+
+/**
+ * A pasted text as the front page hands it to the app. Of one that is too long, a little more than is read, so that the app says so. Half a
+ * sign, as at such a cut, becomes "\ufffd": no address can hold it.
+ */
+export const handedOn = (text: string): string =>
+  (text.length > MOST.text ? `${text.slice(0, MOST.text)}…` : text).replace(/\p{Surrogate}/gu, '\ufffd');
 
 /** Null when the text is not a link with a view of Neuroglancer in it. */
 export function readLink(text: string): PastedLink | null {

@@ -13,6 +13,7 @@ import {
   type ResolvedItems,
 } from '@hwseg/core';
 import { bidsProperties, IMAGE_PROPERTIES } from './bids.js';
+import { decoded } from './pasted-link.js';
 import { folderOf, inParts, ownPixel, SideFiles, together } from './side-files.js';
 
 export const API = 'https://api.dandiarchive.org/api';
@@ -104,7 +105,7 @@ export function parseTarget(text: string): DandiTarget | null {
     host === 'gui.dandiarchive.org'
   ) {
     // the site keeps its route after #/ in older links
-    const p = decodeURIComponent(u.pathname + (u.hash.startsWith('#/') ? u.hash.slice(1) : ''));
+    const p = decoded(u.pathname + (u.hash.startsWith('#/') ? u.hash.slice(1) : ''));
     m = p.match(new RegExp(`/assets/(${UUID})`));
     const a = m?.[1];
     m = p.match(/\/dandisets?\/(\d{6})(?:\/(?:versions\/)?(draft|\d+\.\d+\.\d+))?/);

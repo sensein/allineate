@@ -117,7 +117,14 @@ await p.context().close();
   const odd = '000108/no such folder&app=annotate&stain=LEC#x', kept = () => q.evaluate(() => [document.getElementById('od-input').value, document.body.dataset.hwMode, new URLSearchParams(location.search).get('app')].join(' | '));
   await paste(odd); t = await said('no such folder'); at = await kept(); check('a pasted text with settings in it is only a text', !!t && at === `${odd} | explore | explore`, `${t} ${at}`);
   await q.reload(); t = await said('no such folder'); at = await kept(); check('also after a reload', !!t && at === `${odd} | explore | explore`, `${t} ${at}`); await back();
-  await paste(`https://example.org/?a=${'x'.repeat(2_000_000)}`); t = await said('too long'); check('a text that is too long: the page says so, and what to do', /^This link is too long: .* Copy it again with fewer layers or notes\.$/.test(t) && unsent(), t); check('and back again', await back(), q.url());
+  await paste(`https://example.org/?a=${'x'.repeat(2_000_000 - 24)}\u{1f9e0}xx`); t = await said('too long'); check('a text that is too long: the page says so, and what to do', /^This link is too long: .* Copy it again with fewer layers or notes\.$/.test(t) && unsent(), t); check('and back again', await back(), q.url());
+  // the app's script does not come, as without a network: the page says so, and "Try again" has the text again, or leads to where a file is chosen
+  const gone = async (on) => { if (on) await q.route('**/shell.js', (r) => r.abort()); else await q.unroute('**/shell.js'); }, note = () => q.waitForSelector('#hw-css-note', { state: 'visible', timeout: 30000 }).then(() => q.textContent('#hw-css-note p'), () => ''), again = () => q.click('#hw-css-note button'), had = errs.length;
+  await gone(true); await paste(long); t = await note(); await q.screenshot({ path: path.join(OUT, 'front-no-app.png') }); await gone(false); await again(); check('the app does not load after a pasted link: the page says so, and "Try again" opens the link', /did not load/.test(t) && await slab() === '90 NN slab' && unsent(), `${t} ${q.url()}`); await back();
+  await gone(true); await front(q); await q.click('#f-folder'); t = await note(); await gone(false); await again(); await front(q); check('the same after "Folder…": "Try again" leads to the front page, where it is chosen again', /did not load/.test(t) && await sees(q, '#f-folder') && !(await sees(q, '#app')) && q.url() === BASE, `${t} ${q.url()}`);
+  await q.click('#f-folder'); check('... and that works', await q.waitForSelector('#od-input', { state: 'visible', timeout: 60000 }).then(() => true, () => false));
+  await gone(true); await q.goto(`${BASE}?sub=MITU01&stain=NN&sample=90`); t = await note(); await gone(false); await again(); check('the same for a link to a sample', /did not load/.test(t) && await slab() === '90 NN slab', `${t} ${q.url()}`);
+  const more = errs.splice(had); check('nothing else goes wrong there', more.every((e) => /imported module.*shell\.js/.test(e)), more.join(' ; '));
   await q.context().close(); }
 
 // 4. links skip the page
