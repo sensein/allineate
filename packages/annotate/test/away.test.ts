@@ -3,6 +3,7 @@ import {
   alsoAway,
   awayKinds,
   awayText,
+  bothAway,
   fileHere,
   noneAway,
   notBackText,
@@ -33,6 +34,22 @@ describe('a file after a reload', () => {
     expect(awayKinds(both)).toBe('shapes and comments');
     expect(awayKinds({ ...none, earlier: ['w c1'], shapes: ['s1'], labels: ['d1'] })).toBe('shapes, labels and comments');
     expect(awayKinds({ ...none, shapes: ['s1'] })).toBe('shapes');
+  });
+  it('joins what is missing for two reasons, each once (#539)', () => {
+    expect(bothAway(null, both)).toBe(both);
+    expect(bothAway(both, null)).toBe(both);
+    expect(bothAway(null, null)).toBeNull();
+    expect(
+      bothAway({ ...both, sets: 2 }, { ...none, comments: ['c2', 'c3'], shapes: ['s2'], labels: ['d1'], sets: 1, unknown: true }),
+    ).toEqual({
+      comments: ['c1', 'c2', 'c3'],
+      earlier: [],
+      sets: 2,
+      unknown: true,
+      shapes: ['s1', 's2'],
+      labels: ['d1'],
+    });
+    expect(bothAway(none, { ...none, comments: ['c1'] })).toEqual({ ...none, comments: ['c1'] });
   });
   it('counts as away without comments, too', () => {
     expect(noneAway({ ...none, shapes: ['s1'] })).toBe(false);
