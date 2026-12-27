@@ -752,6 +752,7 @@ function createRegionLayer(viewer, doc, tell, caption) {
     return m && [m[2], m[3], m[0], m[1], m[4], m[5]];
   };
   function draw(p) {
+    if (!at) return;
     let c = made.get(p.element);
     if (!c) {
       c = doc.createElement("canvas");
@@ -767,8 +768,8 @@ function createRegionLayer(viewer, doc, tell, caption) {
     const g = c.getContext("2d");
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, w, h2);
-    const m = at && pixels(v);
-    if (!at || !m) return;
+    const m = pixels(v);
+    if (!m) return;
     g.setTransform(k, 0, 0, k, 0, 0);
     g.lineJoin = "round";
     const seen = at(v.mid.z).filter(({ box }) => {
@@ -859,7 +860,11 @@ function createRegionLayer(viewer, doc, tell, caption) {
   return {
     set(f, l) {
       [at, look] = [f, l];
-      if (!f) over = 0;
+      if (!f) {
+        over = 0;
+        for (const c of made.values()) c.remove();
+        made.clear();
+      }
       redraw();
     },
     redraw,

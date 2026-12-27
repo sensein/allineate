@@ -199,13 +199,13 @@ function volumeSourceUrl(which, id, base, token = null) {
 }
 var zarrSourceUrl = (which, id, base, token = null) => "zarr://" + volumeUrl(which, id, base, token) + "/";
 function slabVolumeId(ids, values = false) {
-  return ids.join("+") + (values === "joined" ? "~j" : values ? "~s" : "");
+  return ids.join("+") + (values === "joined" ? "~j" : values === "places" ? "~p" : values ? "~s" : "");
 }
 function parseSlabId(id) {
-  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[sj])?$/);
+  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[sjp])?$/);
   if (!m) return null;
-  const joined = m[2] === "~j";
-  return { ids: (m[1] ?? "").split("+"), seams: m[2] === "~s", even: joined, ...joined ? { joined } : {} };
+  const joined = m[2] === "~j" || m[2] === "~p";
+  return { ids: (m[1] ?? "").split("+"), seams: m[2] === "~s", even: m[2] === "~j", ...joined ? { joined } : {} };
 }
 function withSlabValues(url, values) {
   const v = volumeIdOf(url);
@@ -2462,7 +2462,8 @@ var CHOICES = [
   ["alpha", "opacity", isSingle],
   ["even", "even illumination", isSingle],
   ["seams", "seams", isSingle],
-  ["places", "places of the strips", isSingle],
+  ["places", "version of the places of the strips", isSingle],
+  ["strips", "places of the strips", isSingle],
   ["views", "views side by side", hasViews],
   ["looks", "settings of the MRI, the photo and other slabs", isRecord],
   ["ch", "channels", hasChannels],

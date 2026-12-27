@@ -5,6 +5,12 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### Even illumination no longer moves the strips (issue #374)
+
+**Even illumination** changes the brightness only. The strips of a slab stay where they fit together, so the regions and layers stay on when you
+switch it off. To check the original data, open **More** in the **Display** panel and check **Strips where the files put them**: even illumination and
+the regions are off meanwhile, and shapes stay where they were drawn. Older links open as they were made.
+
 ### A shape keeps its number
 
 When you delete Cortex 1, Cortex 2 stays Cortex 2, and the next shape takes the next number that Cortex has not used. Undo brings
