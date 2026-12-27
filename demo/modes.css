@@ -33,6 +33,9 @@ body.hw-modes > #banner { display:flex; flex-direction:column; justify-content:c
 .hw-notice { color:#d9822b; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:30vw; }
 #hw-project:disabled { color:var(--muted); }
 #hw-top #hw-save-project { white-space:nowrap; } #hw-unsaved { display:inline-block; min-width:18px; padding:0 5px; margin-left:2px; border-radius:9px; background:#b8640a; color:#fff; font-size:11px; font-weight:600; text-align:center; } #hw-unsaved[hidden] { display:none; }
+/* what Share says after a click (#497) takes the place of its word for a few seconds: in every bar, with any letters, nothing moves and no other button is covered */
+#hw-share { position:relative; display:flex; } #hw-share:has(#copied:not(:empty)) #copy { color:transparent; }
+#copied { position:absolute; inset:1px 0 0; display:flex; align-items:center; justify-content:center; pointer-events:none; color:var(--ink); font-size:11px; font-weight:600; line-height:12px; text-align:center; }
 #hw-project[aria-expanded="true"] { border-color:var(--accent); color:var(--accent); }
 /* the project file's controls (#22), under the top bar's Project button */
 #hw-projpop { position:fixed; top:48px; right:12px; z-index:50; width:min(380px, 94vw); max-height:calc(100vh - 60px); overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:8px; box-shadow:0 6px 24px rgba(0,0,0,.25); padding:10px 12px; }
@@ -302,7 +305,7 @@ body[data-hw-mode="review"][data-hw-review="set"] #hw-set-below { display:flex; 
 .hw-group2 { display:flex; align-items:center; gap:6px; } #hw-set-below input[type=range] { width:110px; } #hw-set-plane-at { width:120px !important; } .hw-num { font-variant-numeric:tabular-nums; white-space:nowrap; }
 .hw-slide { display:flex; align-items:center; gap:5px; font-size:12px; } .hw-slide input { width:70px !important; }
 #hw-set-made { border-color:#d9822b; color:#d9822b; }
-body[data-hw-mode="review"][data-hw-review="set"] :is(#hw-top #copy, #hw-top #hw-save-project, #hw-project, #open-data, #planebar) { display:none !important; }
+body[data-hw-mode="review"][data-hw-review="set"] :is(#hw-share, #hw-top #hw-save-project, #hw-project, #open-data, #planebar) { display:none !important; }
 body[data-hw-guest] :is(.hw-brand, #hw-modeswitch, #hw-dataline, #evenctl, #bn-toggle, #bn-dot, #bn-meta, #bn-bar) { display:none !important; } body:not([data-hw-guest]) #hw-whole { display:none; }
 body[data-hw-guest] #banner:not([data-state="error"]) #bn-line { visibility:hidden; } #hw-top #hw-whole { border:0; background:transparent; font-weight:700; } #hw-term-chosen:focus { outline:none; }
 #hw-set-wait { display:none; grid-area:main; z-index:15; align-self:center; justify-self:center; max-width:min(460px, 90%); padding:12px 20px; border-radius:10px; background:rgba(20,21,26,.88); color:#fff; font-size:15px; text-align:center; pointer-events:none; } #hw-set-wait p { margin:0; } #hw-set-wait button { width:auto; margin:10px 4px 0; pointer-events:auto; } #hw-set-wait [hidden] { display:none; }
@@ -412,10 +415,5 @@ body[data-hw-list="thumbs"] .hw-ex-card[aria-current] .hw-ex-cap { color:var(--a
 .hw-ex-dl { grid-template-columns:auto 1fr; margin-top:4px; }
 #hw-ex-info > dl { margin-top:2px; } #hw-ex-info .run, #hw-ex-meta:not(:empty) + #hw-ex-info .same { display:none; }
 .hw-ex-next { margin-top:12px; }
-/* the channel manager (#18) in Explore's viewing layout. When Explore opened the sample with its stains, the boxes above
-   already show and hide each one, so the manager's own stain boxes (which add and remove channels) are left out */
 #hw-ex-chanslot #chanpanel { margin-top:8px; border-top:1px solid var(--line); }
-#hw-explore-view:has(#hw-ex-channels > label + label) #hw-ex-chanslot :is(#ch-stains, .ch-intro) { display:none; }
-/* a sample that came with a link has one box above and all its stains in the manager: one row of boxes, the manager's */
-#hw-explore-view:has(#ch-stains label + label):not(:has(#hw-ex-channels > label + label)) #hw-ex-channels { display:none; }
 
