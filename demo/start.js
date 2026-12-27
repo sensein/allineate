@@ -151,10 +151,13 @@
     ["seams", "seams", isSingle],
     ["places", "places of the strips", isSingle],
     ["views", "views side by side", hasViews],
+    ["looks", "settings of the MRI, the photo and other slabs", isRecord],
     ["ch", "channels", hasChannels],
     ["annotate", "Annotate", isRecord],
     ["review", "Review", isRecord],
-    ["explore", "list of Explore", isRecord]
+    ["explore", "list of Explore", isRecord],
+    ["regions", "regions", isRecord],
+    ["numbers", "numbers of the shapes", isRecord]
   ];
   function readableChoices(ui) {
     const out = { ...ui };
@@ -241,30 +244,30 @@
     return readableView(saved);
   }
 
-  // packages/app/src/modes/pane.ts
-  var PANE_KEY = "hw-py-pane";
-  var PANE_MIN_W = 300;
-  var PANE_MIN_H = 160;
-  var defaultPane = () => ({ open: true, w: 0, h: 0 });
-  var size = (x, min) => typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.max(min, Math.round(x)) : 0;
-  function parsePane(raw) {
-    const d = defaultPane();
-    if (!raw) return d;
-    try {
-      const o = JSON.parse(raw);
-      if (!o || typeof o !== "object") return d;
-      return { open: typeof o.open === "boolean" ? o.open : d.open, w: size(o.w, PANE_MIN_W), h: size(o.h, PANE_MIN_H) };
-    } catch {
-      return d;
-    }
-  }
-  var LIST_KEY = "hw-explore-panel";
-  var LIST_WIDTHS = ["list", "thumbs", "closed"];
-  var parseListWidth = (raw) => LIST_WIDTHS.find((w) => w === raw) ?? "list";
-
   // packages/app/src/modes/state.ts
   var MODES = ["explore", "annotate", "review", "workbench"];
   var isMode = (x) => typeof x === "string" && MODES.includes(x);
+  var MODE_SPECS = {
+    explore: {
+      label: "Explore",
+      hint: "Browse the samples and stains of DANDI 000108; open one in the viewer",
+      layout: "keep",
+      ui: { showTopBar: null, showLayerPanel: null }
+    },
+    annotate: { label: "Annotate", hint: "Trace regions plane by plane", layout: "xy", ui: { showTopBar: false, showLayerPanel: false } },
+    review: {
+      label: "Review",
+      hint: "Judge labeled structures, or a queue of views",
+      layout: "xy",
+      ui: { showTopBar: false, showLayerPanel: false }
+    },
+    workbench: {
+      label: "Workbench",
+      hint: "All controls, and Python on the view",
+      layout: "keep",
+      ui: { showTopBar: null, showLayerPanel: null }
+    }
+  };
   var EXPLORE_GROUPS = ["dataset", "subject", "contrast", "region", "month"];
   var EXPLORE_ORDERS = ["position", "section", "date"];
   var EXPLORE_FILTERS = ["dataset", "subject", "contrast", "region", "text"];
@@ -329,6 +332,7 @@
     { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter ends, the first corner closes" }
   ];
   var DISPLAY = { name: "Display", key: "C", title: "Black and white point, color and more of the image (key C)" };
+  var RUN_KEY = "R";
   var KEY_LIST = [
     { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
     {
@@ -359,12 +363,105 @@
         ["Wheel or , .", "plane before, next plane (also Page Up, Page Down); with Shift + , . ten planes"],
         ["F", "next stain"],
         ["M", "hide or show model results"],
+        [RUN_KEY, "Run: a model finds shapes for you to check"],
         [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
         [`Shift + ${DISPLAY.key}`, "Auto: black and white point from the part in view"],
         ["I", "even illumination on or off"]
       ]
     }
   ];
+
+  // packages/app/src/modes/loading.ts
+  var SLOW = 1e4;
+  var SLOW_TEXT = "The connection is slow. The page is still loading.";
+  var WAIT = 1e3;
+  var DEMO = "py/demos/03_blobs.py";
+  var NEXT = [
+    "assets.json",
+    "models/fov_labels.json",
+    "models/registry.json",
+    "models/registry.schema.json",
+    "models/index.json",
+    "py/demos/index.json",
+    DEMO,
+    "modes.js"
+  ];
+  var keepsCode = () => {
+    try {
+      return !!localStorage.getItem("hw-py-code");
+    } catch {
+      return false;
+    }
+  };
+  function showLoading(at, failed) {
+    const root = document.documentElement;
+    const text = Object.assign(document.createElement("div"), { id: "hw-loading", className: "hw-panel" });
+    Object.assign(text.dataset, { for: at.mode, area: at.mode === "annotate" ? "right" : "left" });
+    if (at.mode === "review" && at.review === "set") text.classList.add("hw-set");
+    if (at.mode === "explore" && at.list === "closed")
+      Object.assign(text.style, { gridArea: "main", placeSelf: "start", zIndex: "1", padding: "0" });
+    text.setAttribute("role", "status");
+    text.setAttribute("aria-atomic", "false");
+    const add = (line) => {
+      text.style.padding = "";
+      text.append(Object.assign(document.createElement("p"), { className: "note", textContent: line }));
+    };
+    const start = performance.now();
+    const timers = [];
+    const look = () => {
+      if (document.getElementById("hw-top")) return end();
+      const app = document.getElementById("app");
+      if (text.isConnected || root.dataset.hwCss !== "ok" || !app?.querySelector(":scope > main")) return;
+      app.append(text);
+      timers.push(setTimeout(() => add(`Loading ${MODE_SPECS[at.mode].label}`), WAIT));
+      timers.push(setTimeout(() => add(SLOW_TEXT), Math.max(WAIT + 100, start + SLOW - performance.now())));
+      for (const href of NEXT.filter((f) => f !== DEMO || !keepsCode())) {
+        const l = Object.assign(document.createElement("link"), { href });
+        if (href.endsWith(".js")) l.rel = "modulepreload";
+        else Object.assign(l, { rel: "preload", as: "fetch", crossOrigin: "anonymous" });
+        document.head.append(l);
+      }
+    };
+    const seen = new MutationObserver(look);
+    let over = false;
+    const end = () => {
+      over = true;
+      seen.disconnect();
+      document.removeEventListener("hw-css", look);
+      timers.forEach(clearTimeout);
+      text.remove();
+    };
+    seen.observe(document.body, { childList: true, subtree: true });
+    document.addEventListener("hw-css", look);
+    look();
+    const load = () => void import("./shell.js").then(end, () => {
+      if (!over) failed();
+      end();
+    });
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", load);
+    else load();
+  }
+
+  // packages/app/src/modes/pane.ts
+  var PANE_KEY = "hw-py-pane";
+  var PANE_MIN_W = 300;
+  var PANE_MIN_H = 160;
+  var defaultPane = () => ({ open: true, w: 0, h: 0 });
+  var size = (x, min) => typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.max(min, Math.round(x)) : 0;
+  function parsePane(raw) {
+    const d = defaultPane();
+    if (!raw) return d;
+    try {
+      const o = JSON.parse(raw);
+      if (!o || typeof o !== "object") return d;
+      return { open: typeof o.open === "boolean" ? o.open : d.open, w: size(o.w, PANE_MIN_W), h: size(o.h, PANE_MIN_H) };
+    } catch {
+      return d;
+    }
+  }
+  var LIST_KEY = "hw-explore-panel";
+  var LIST_WIDTHS = ["list", "thumbs", "closed"];
+  var parseListWidth = (raw) => LIST_WIDTHS.find((w) => w === raw) ?? "list";
 
   // packages/app/src/modes/first.ts
   var OPEN_KEY = "hw-review-set";
@@ -445,7 +542,7 @@
         () => {
           if (!mine.sheet?.cssRules.length) return failed();
           clearTimeout(late);
-          document.getElementById("hw-css-note")?.remove();
+          document.querySelector("#hw-css-note:not([data-script])")?.remove();
           root.dataset.hwCss = "ok";
           document.dispatchEvent(new Event("hw-css"));
         },
@@ -461,11 +558,21 @@
       mine.href = "modes.css";
     }
   }
-  function say() {
+  async function ownScript(script, there, retry) {
+    try {
+      return await script;
+    } catch (e) {
+      if (!there()) say(retry, true);
+      throw e;
+    }
+  }
+  function say(retry = () => location.reload(), script = false) {
+    if (script) document.getElementById("hw-css-note")?.remove();
     if (document.getElementById("hw-css-note")) return;
     const note = Object.assign(document.createElement("div"), { id: "hw-css-note", role: "alert" });
+    if (script) note.dataset.script = "";
     const again = Object.assign(document.createElement("button"), { type: "button", textContent: "Try again" });
-    again.addEventListener("click", () => location.reload());
+    again.addEventListener("click", () => retry());
     note.append(Object.assign(document.createElement("p"), { textContent: CSS_NOTE }), again);
     (document.body ?? document.documentElement).append(note);
     again.focus();
@@ -475,6 +582,7 @@
     Object.assign(body.dataset, { hwMode: l.mode, hwExplore: l.explore, hwList: l.list, hwReview: l.review, hwPy: l.py });
     if (l.guest) body.dataset.hwGuest = "1";
     if (l.image === false) body.dataset.hwImage = "none";
+    showLoading(l, () => void modesCss().then(() => say()));
   }
 
   // packages/app/src/front/address.ts
@@ -483,6 +591,10 @@
   function wantsFront(at) {
     if (at.hash.replace(/^#/, "")) return false;
     return [...new URLSearchParams(at.search).keys()].every((k) => TRACKING.test(k) || k === OVER);
+  }
+  function leaveForFront() {
+    history.pushState(null, "", "?app=explore");
+    location.replace("./");
   }
   var FRONT_TITLE = "Allineate: See, Annotate, Train";
 
@@ -725,11 +837,17 @@
   var unpacked = Promise.resolve();
   document.addEventListener(
     "DOMContentLoaded",
-    () => void unpacked.then(() => front ? import("./front.js") : import("./shell.js"))
+    () => void unpacked.then(
+      () => front ? ownScript(import("./front.js"), () => document.getElementById("front")) : ownScript(import("./shell.js"), () => "__shell" in window)
+    )
   );
   document.documentElement.dataset.page = front ? "front" : "app";
   if (front) document.title = FRONT_TITLE;
   if (!front) {
+    const { search } = location;
+    addEventListener("popstate", () => {
+      if (location.search !== search && wantsFront(location)) leaveForFront();
+    });
     const l = document.createElement("link");
     l.rel = "modulepreload";
     l.href = "shell.js";

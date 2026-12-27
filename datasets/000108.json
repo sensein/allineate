@@ -21,7 +21,14 @@
     { "id": "SST" }
   ],
   "first": { "subject": "MITU01", "sample": "98", "contrast": "YO" },
-  "features": { "tiles": { "file": "assets.json" } },
+  "features": {
+    "tiles": { "file": "assets.json" },
+    "labels": {
+      "dandiset": "000108",
+      "version": "draft",
+      "store": "derivatives/*_desc-labels_SPIM.ome.zarr"
+    }
+  },
   "front": {
     "text": "Slabs of human brain, cut 1 mm thick, cleared and stained. The picture shows one place in three stains: nuclei (YO), neurons (NN) and blood vessels (LEC).",
     "picture": {

@@ -175,8 +175,9 @@ class Page {
   hook!: Hook;
   image = 'LEC';
   project!: ProjectUi;
-  saved!: SavedShapes<TraceState, { sets: number; same: boolean }, Hook>;
+  saved!: SavedShapes<TraceState, { sets: number; same: boolean; id: object }, Hook>;
   asked = '';
+  told = '';
   private tab = new Map<string, string>();
   constructor() {
     this.start(null, []);
@@ -200,6 +201,8 @@ class Page {
         const m = t.mark();
         return () => t.saved(m);
       },
+      tell: (text) => void (this.told = text),
+      imageName: (asset) => `the image ${asset}`,
       banner: { log: () => {} },
       assets: [],
       offerEditorCode: () => {},
@@ -324,7 +327,19 @@ async function begin(from: string): Promise<Page> {
   const q = new Page();
   await q.project.load(new File([bytes as Uint8Array<ArrayBuffer>], 'p.zip'));
   expect(q.project.last?.ok, q.project.last?.msg).toBe(true);
-  return q;
+  if (!from.includes('history')) return q;
+  // the shapes of the file have a history (#451): somebody moved the first and named the second, and that file is opened again
+  const [s1, s2] = q.hook.trace.shapes();
+  await q.hook.trace.edit(s1!.id, { op: 'translate', d: [1, 1] });
+  await q.hook.trace.edit(s2!.id, { op: 'name', name: 'edge' });
+  const edited = [{ name: 'trace', text: await q.hook.trace.exportJson() }];
+  const again = await writeProject({ ng: { layers: [] }, labels: edited, created: '2026-12-19T00:00:00Z' });
+  const r = new Page();
+  await r.project.load(new File([again.bytes as Uint8Array<ArrayBuffer>], 'h.zip'));
+  expect(r.project.last?.ok, r.project.last?.msg).toBe(true);
+  const kinds = r.hook.trace.shapes().flatMap((s) => r.hook.trace.records(s.id).map((x) => x.kind));
+  expect(kinds.filter((k) => k.startsWith('shape.')).sort(), 'the history is in the file').toEqual(['shape.name', 'shape.outline']);
+  return r;
 }
 const CHANGES: Record<string, (p: Page, m: Model) => Promise<void>> = {
   'no change': async () => {},
@@ -408,13 +423,16 @@ async function check(p: Page, m: Model, sets: number): Promise<Model> {
 }
 
 /** Save on another image (#556). `m`: what was last saved on LEC. known: it belongs to a project that this page still has, so Save asks whether to keep
- *  its labels, and they are in the file as they were last saved.
+ *  its labels, and they are in the file as they were last saved. From then on the shapes of this image belong to the project, too: Save does not ask
+ *  again here, and back on LEC it has the shapes of both images (#587).
  *  named: how many label sets a reload on that image lost: Save names them, once.
  *  Shapes that were drawn here, or before a reload, are in their own file, and not here */
 async function saveElsewhere(p: Page, m: Model, sets: number, known: boolean, named = 0) {
   await p.open('NN');
+  const joined = known && onScreen(p).size > 0;
   await draw(p, 30);
-  const own = [...onScreen(p).keys()];
+  const here = onScreen(p);
+  const own = [...here.keys()];
   const docs = await p.save();
   const all = docs.filter((d) => d.name !== 'second').flatMap((d) => d.shapes);
   expect(all.filter((s) => own.includes(s.id)).length, 'the shapes of this image, once').toBe(own.length);
@@ -423,12 +441,12 @@ async function saveElsewhere(p: Page, m: Model, sets: number, known: boolean, na
   expect(lec.length, 'each shape of the project once').toBe(file.size);
   expect(file, 'the shapes of the project as they were last saved').toEqual(known ? m : new Map());
   expect(docs.filter((d) => d.name === 'second' && d.shapes.length === 1).length, 'the other label set').toBe(known ? sets - 1 : 0);
-  expect(confirms.length, 'Save asks once about the labels of the project').toBe(known ? 1 : 0);
-  if (known) expect(confirms.pop()).toMatch(/not shown.*Keep them/s);
+  expect(confirms.length, 'Save asks once about the labels of the project').toBe(known && !joined ? 1 : 0);
+  if (known && !joined) expect(confirms.pop()).toMatch(/not shown.*Keep them/s);
   expect(+(/(\d+) other label set/.exec(p.asked)?.[1] ?? 0), `label sets that Save names: ${p.asked}`).toBe(named);
   expect(p.asked).not.toMatch(/shape|comment/);
   await p.open('LEC');
-  await check(p, m, known ? sets : 1);
+  await check(p, known ? new Map([...m, ...here]) : m, known ? sets : 1);
 }
 
 describe('the saved file after every order of steps (#539)', () => {
@@ -436,6 +454,7 @@ describe('the saved file after every order of steps (#539)', () => {
     ['drawn', 1],
     ['a project', 1],
     ['a project with two label sets', 2],
+    ['a project whose shapes have a history', 1],
   ] as const)
     // prettier-ignore
     for (const [trip, steps] of Object.entries(TRIPS))
@@ -606,7 +625,10 @@ describe('the saved file after every order of steps (#539)', () => {
     confirms.pop();
     await p.open('NN');
     await draw(p, 30);
-    expect((await p.save()).map((d) => [d.name, d.shapes.length])).toEqual([['second', 1], ['trace', 1]]); // prettier-ignore
+    expect((await p.save()).map((d) => [d.name, d.shapes.length])).toEqual([
+      ['second', 1],
+      ['trace-2', 1],
+    ]); // prettier-ignore; "trace" was the name of the shapes that were left out
     expect(confirms.pop()).toMatch(/\("second"\) are not shown/);
   });
   it('labels that were exported to a label file count as saved, too', async () => {
@@ -640,4 +662,108 @@ describe('the saved file after every order of steps (#539)', () => {
       }
     },
   );
+
+  // The file of a save on another image has the labels of both images (#565)
+  describe('a project saved on another image', () => {
+    const again = async (image: string) => {
+      const p = await begin('a project');
+      const lec = onScreen(p);
+      await p.open('NN');
+      await draw(p, 30);
+      const nn = onScreen(p);
+      await p.save();
+      const file = new File([downloads.at(-1)!], 'both.zip');
+      confirms = [];
+      const q = new Page();
+      if (image !== 'LEC') await q.open(image);
+      await q.project.load(file);
+      expect(q.project.last?.ok, q.project.last?.msg).toBe(true);
+      return { q, lec, nn };
+    };
+    /** Save: the shapes of both images, each once and in its newest state */
+    const both = async (p: Page, ...m: Model[]) => {
+      const all = (await p.save()).flatMap((d) => d.shapes);
+      const file: Model = new Map(all.map((s) => [s.id, { vertices: s.vertices, records: s.records ?? [] }]));
+      expect(all.length, 'each shape once').toBe(file.size);
+      expect(file).toEqual(new Map(m.flatMap((x) => [...x])));
+      expect(confirms, 'no question about labels that this page has').toEqual([]);
+      expect(p.asked).toBe('');
+    };
+    it('opens with the shapes of the image that is open, says where the others are, and shows them there', async () => {
+      const { q, lec, nn } = await again('NN');
+      expect(onScreen(q)).toEqual(nn);
+      expect(q.told).toBe('The file also has 2 shapes on the image LEC. Open that image to see them. Saving keeps them.');
+      await q.open('LEC');
+      expect(onScreen(q)).toEqual(lec);
+      await both(q, lec, nn);
+    });
+    it('opens on the first image, too', async () => {
+      const { q, lec, nn } = await again('LEC');
+      expect(onScreen(q)).toEqual(lec);
+      expect(q.told).toContain('1 shape on the image NN.');
+      await q.open('NN');
+      expect(onScreen(q)).toEqual(nn);
+      await both(q, lec, nn);
+    });
+    it.each(Object.keys(CHANGES))('keeps what was saved on both images, in turn: %s', async (what) => {
+      const { q, lec, nn } = await again('NN');
+      const now = { NN: nn, LEC: lec };
+      for (const image of ['LEC', 'NN', 'LEC', 'NN'] as const) {
+        await change(q, 'a comment', now[q.image as 'NN']);
+        await both(q, lec, nn);
+        await q.open(image);
+        expect(onScreen(q)).toEqual(now[image]);
+        if (now[image].size > 1 || what !== 'a deleted shape') await change(q, what, now[image]);
+        await both(q, lec, nn);
+      }
+    });
+    it('keeps a shape that is drawn while the labels of the image are being opened', async () => {
+      const { q, lec, nn } = await again('NN');
+      const opening = q.open('LEC');
+      await draw(q, 50);
+      await opening;
+      const now = onScreen(q);
+      expect(now.size).toBe(lec.size + 1);
+      for (const [id, s] of lec) expect(now.get(id)).toEqual(s);
+      expect(q.hook.trace.unsaved()).not.toBeNull();
+      await both(q, now, nn);
+    });
+    it('gives up what was not saved, on the image that is left only', async () => {
+      const { q, lec, nn } = await again('NN');
+      await draw(q, 50);
+      await q.open('LEC');
+      const m = new Map(lec);
+      await change(q, 'a comment', m);
+      await both(q, m, nn);
+      await q.open('NN');
+      expect(onScreen(q)).toEqual(nn);
+      await both(q, m, nn);
+    });
+    it('of an image that is not in it: Save asks once about all of it, and keeps both', async () => {
+      const { q, lec, nn } = await again('NN');
+      await q.open('YO');
+      expect(onScreen(q).size).toBe(0);
+      await draw(q, 30);
+      const yo = onScreen(q);
+      const docs = await q.save();
+      expect(confirms.length).toBe(1);
+      const file = new Map(docs.flatMap((d) => d.shapes).map((s) => [s.id, { vertices: s.vertices, records: s.records ?? [] }]));
+      expect(file).toEqual(new Map([...lec, ...nn, ...yo]));
+    });
+    it('labels left out on one image are not in the file, and do not come back', async () => {
+      const { q, lec, nn } = await again('NN');
+      q.hook.trace.clear();
+      expect((await q.save()).flatMap((d) => d.shapes.map((s) => s.id))).toEqual([...lec.keys()]);
+      confirms = [];
+      await q.open('LEC');
+      await both(q, lec);
+      await q.open('NN');
+      expect(onScreen(q).size).toBe(0);
+      await draw(q, 30);
+      nn.clear();
+      for (const [id, s] of onScreen(q)) nn.set(id, s);
+      const all = (await q.save()).flatMap((d) => d.shapes.map((s) => s.id));
+      expect(all.sort()).toEqual([...lec.keys(), ...nn.keys()].sort());
+    });
+  });
 });

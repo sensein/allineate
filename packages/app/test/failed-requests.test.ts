@@ -130,6 +130,18 @@ it('treats a block that our reader could not read in time like an error of the a
   await answer(200, `${part}2`);
   expect(problems.map((q) => q.slice(0, 8))).toEqual(['http 503', 'http 500', 'http 503']);
 });
+it('does not count a request that the page answered with "ask again" after four minutes, when it was asked again with success (#442)', async () => {
+  failedRequests(page, problems);
+  const part = 'http://localhost:8000/virtual/1/slab/2/3/0-64_0-64_0-1';
+  const reason = 'not ready in time: ask again';
+  await answer(503, part, { reason });
+  expect(problems).toEqual([`http 503: ${part} (${reason})`]);
+  await answer(200, part);
+  expect(problems).toEqual([]);
+  await answer(500, part, { reason });
+  await answer(200, part);
+  expect(problems).toHaveLength(1);
+});
 it('counts a block that came and could not be used, also when it was good later', async () => {
   failedRequests(page, problems);
   const part = 'http://localhost:8000/virtual/1/slab/2/3/0-64_0-64_0-1';

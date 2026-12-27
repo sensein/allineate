@@ -1,9 +1,10 @@
 // The right panel of Annotate (docs/design/UI-MODES.md): only the annotations. The list is grouped by label, one plain row for each
 // shape, and the selected shape has a box under the list. Built with createElement and textContent only: labels, names and authors can
 // come from links and files. What a shape is stays in demo/trace-ui.js; this file shows it and passes on what the person does.
-import { labelKey as key } from '../../../annotate/src/labels.js';
+import { inOrder, labelKey as key } from '../../../annotate/src/labels.js';
 import { shownText } from '../../../annotate/src/project.js';
 import { icon, labelName, type Region } from './annotate-bars.js';
+import { historyBox } from './history-panel.js';
 import { h } from './dom.js';
 
 export interface Label {
@@ -18,6 +19,8 @@ export interface PanelRegion extends Region {
   label: Label;
   /** typed by a person for this one shape */
   name?: string;
+  /** its number within its label, given when it was drawn */
+  number?: number;
   cls: number;
   task: string;
   kind: string;
@@ -27,7 +30,11 @@ export interface PanelRegion extends Region {
   here: boolean;
   drawnHere: boolean;
   saved: boolean;
+  /** it came with a file */
+  loaded?: boolean;
   author?: string;
+  /** a model found it, and a person kept it (#450) */
+  run?: boolean;
   /** when it was drawn (ISO time), as stored; a file may not say it */
   created?: string;
   area?: number;
@@ -38,24 +45,28 @@ const labelKey = (l: Label): string => key(l as Parameters<typeof key>[0]);
 export type Filter = 'all' | 'here' | 'new' | 'open';
 
 /**
- * the shapes in the order they were drawn, whatever the order of a file or a link: "Cortex 1" is the same shape before and after a save.
- * One without a time comes first; at the same time the ids decide
+ * The name of each shape: its own, or its label with its number. One that has none yet (a file being read) is counted in the order given.
+ * Two people can each have a Cortex 1, as when one opens the file of the other: those say whose they are, and shapes that nothing else
+ * tells apart say which came with the file. Names that nobody shares stay short.
  */
-export function inOrder(regions: readonly PanelRegion[]): PanelRegion[] {
-  const at = (r: PanelRegion) => Date.parse(r.created ?? '') || 0;
-  return regions
-    .map((r) => ({ r, t: at(r) }))
-    .sort((a, b) => a.t - b.t || (a.r.id < b.r.id ? -1 : a.r.id > b.r.id ? 1 : 0))
-    .map((x) => x.r);
-}
-/** the name of each shape: its own, or its label with a number in the order given (see inOrder) */
 export function nameShapes(regions: readonly PanelRegion[]): Map<string, string> {
   const n = new Map<string, number>();
   const out = new Map<string, string>();
   for (const r of regions) {
     const k = labelKey(r.label);
     n.set(k, (n.get(k) ?? 0) + 1);
-    out.set(r.id, r.name ?? `${labelName(r.label)} ${n.get(k)}`);
+    out.set(r.id, r.name ?? `${labelName(r.label)} ${r.number ?? n.get(k)}`);
+  }
+  const same = new Map<string, PanelRegion[]>();
+  for (const r of regions) if (!r.name) same.set(out.get(r.id)!, [...(same.get(out.get(r.id)!) ?? []), r]);
+  const by = (r: PanelRegion) => (r.author && r.author !== 'anonymous' ? shownText(r.author) : '');
+  for (const [name, l] of same) {
+    if (l.length < 2) continue;
+    const people = new Set(l.map(by)).size > 1;
+    for (const r of l) {
+      const whose = people ? by(r) || 'no name' : r.loaded && l.some((q) => !q.loaded) ? 'from the file' : '';
+      if (whose) out.set(r.id, `${name} · ${whose}`);
+    }
   }
   return out;
 }
@@ -145,7 +156,8 @@ export function planeText(r: PanelRegion): string {
  * is long, and its invisible characters are shown, so that it cannot turn around the words after it, such as "from a file"
  */
 export function factLines(r: PanelRegion, stain: string): [string, string] {
-  const who = r.drawnHere ? 'by you' : r.author && r.author !== 'anonymous' ? `by ${shownText(r.author)}` : 'no name given';
+  const by = r.drawnHere ? 'by you' : r.author && r.author !== 'anonymous' ? `by ${shownText(r.author)}` : 'no name given';
+  const who = r.run ? `found by a model, ${by.startsWith('by') ? `kept ${by}` : by}` : by;
   return [
     [kindText(r), planeText(r), stain, sizeText(r)].filter(Boolean).join(' · '),
     [r.label.term && shownText(r.label.term), who, r.loaded ? 'from a file' : '', r.edited_by ? `edited by ${shownText(r.edited_by)}` : '']
@@ -169,6 +181,8 @@ export interface PanelDeps {
   /** make a label the one that is drawn next */
   choose(l: Label): void;
   go(r: PanelRegion): void;
+  /** what else the box of the selected shape holds: its points, and how far Simplify may go */
+  more: HTMLElement;
   close(): void;
   edit(id: string, op: Record<string, unknown>): Promise<unknown>;
   hide(ids: string[], on: boolean): void;
@@ -186,6 +200,10 @@ export interface AnnotatePanel {
   /** a label the person chose or typed: it stays in the list, also without shapes */
   add(l: Label): void;
   colorOf(l: Label): string;
+  /** delete a shape; the page says so, with Undo */
+  remove(id: string): Promise<void>;
+  /** can the person delete it in the list now? Not when the list is closed, filtered or behind something else */
+  removable(id: string): boolean;
   /** the name of a shape, as the list has it */
   nameOf(id: string): string | undefined;
   dispose(): void;
@@ -238,7 +256,9 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
   const ul = h('ul', { id: 'regions-list', 'aria-label': 'Annotations by label' });
   const empty = h('p', { id: 'regions-count', className: 'note', role: 'status' });
   const list = h('section', { id: 'regionspanel' }, h('header', {}, h('h2', {}, 'Annotations'), find, addButton), filters, ul, empty);
-  const box = h('section', { id: 'hw-shape', 'aria-label': 'The selected shape', hidden: true });
+  const inBox = h('div', { className: 'hw-shape-in' });
+  // `more` always stays in the page: the shell writes into it
+  const box = h('section', { id: 'hw-shape', 'aria-label': 'The selected shape', hidden: true }, inBox, d.more);
 
   const colorOf = (l: Label): string => groups.find((g) => g.key === labelKey(l))?.color ?? d.classColor(l);
   const eye = (off: boolean, what: string, title: string, click: (alt: boolean) => void) => {
@@ -256,6 +276,30 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
     );
     return b;
   };
+  const lineOf = (id: string) => [...ul.children].find((x) => (x as HTMLElement).dataset.id === id) as HTMLElement | undefined;
+  const nameOf = (id: string) => nameShapes(inOrder(d.regions() ?? [])).get(id);
+  // the next row moves up under the pointer: a second click of a double click must not delete that one too
+  let removing = false;
+  let removed = 0;
+  async function remove(id: string) {
+    if (removing || Date.now() - removed < 500) return;
+    removing = true;
+    const li = lineOf(id);
+    const beside = [li?.nextElementSibling, li?.previousElementSibling].map((x) => (x as HTMLElement | null | undefined)?.dataset.id);
+    const next = li?.contains(document.activeElement) ? beside.find((x) => x) : undefined;
+    try {
+      await d.edit(id, { op: 'remove', called: nameOf(id) });
+    } catch {
+      return; // the page says what went wrong (demo/trace-ui.js)
+    } finally {
+      removing = false;
+      removed = Date.now();
+    }
+    render(true);
+    // the keyboard goes to the row beside it, not to its trash: Enter once more must not delete that one
+    if (next && document.activeElement === document.body)
+      lineOf(next)?.querySelector<HTMLElement>('.region-go')?.focus({ preventScroll: true });
+  }
   /** the rows on screen and what they were drawn from: with thousands of shapes, a click must not draw them all again */
   let drawn = new Map<string, { from: string; li: HTMLLIElement }>();
   /** `rows`: for each row its key, what it is drawn from, and how to draw it */
@@ -342,8 +386,16 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
     const at = `${r.axis} ${r.plane}`;
     go.append(h('span', { className: 'region-meta' }, r.filling ? `${at} · filling …` : `${at}${stain ? ` · ${stain}` : ''}`));
     const shown = eye(r.hidden, name, 'Hide or show in this view (H). Files keep it', () => d.hide([r.id], !r.hidden));
+    const kept = r.keeps?.includes('delete') ? (r.fixed ?? '') : '';
+    const what = `Delete ${shownText(name)}`;
+    const del = h(
+      'button',
+      { type: 'button', className: 'region-del', title: kept || what, 'aria-label': what, onclick: () => void remove(r.id) },
+      icon('trash'),
+    );
     go.disabled = shown.disabled = !!r.filling;
-    li.append(go, shown);
+    del.disabled = !!r.filling || !!kept;
+    li.append(go, shown, del);
     return li;
   }
   /** what the person has typed into the name and not finished is kept, also when the box is for another shape next */
@@ -358,7 +410,7 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       if (!box.hidden) commitName();
       box.hidden = true;
       boxSig = '';
-      box.replaceChildren();
+      inBox.replaceChildren();
       return;
     }
     const name = names.get(r.id)!;
@@ -434,7 +486,8 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       select.title = r.fixed;
     }
     const [what, who] = factLines(r, stain);
-    box.replaceChildren(
+    const hist = historyBox(r.history);
+    inBox.replaceChildren(
       h(
         'div',
         { className: 'hw-line' },
@@ -444,6 +497,7 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       h('div', { className: 'hw-line' }, select, color),
       h('p', { id: 'hw-facts' }, what, h('br'), `${who} · `, r.saved ? 'saved' : h('span', { className: 'hw-warn' }, 'not saved')),
       h('p', { id: 'hw-fixed', hidden: !r.fixed }, r.fixed ?? ''),
+      ...(hist ? [hist] : []),
       h(
         'div',
         { className: 'hw-line' },
@@ -569,7 +623,9 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       render(true);
     },
     colorOf,
-    nameOf: (id) => nameShapes(inOrder(d.regions() ?? [])).get(id),
+    remove,
+    removable: (id) => !!lineOf(id)?.offsetParent,
+    nameOf,
     dispose: () => resized.disconnect(),
   };
 }
