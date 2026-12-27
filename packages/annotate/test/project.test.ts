@@ -632,6 +632,10 @@ describe("project file: Annotate's settings and hidden regions (1.1.0, #253)", (
       dropped: [`view.ui.annotate.hidden: a list of at most ${PROJECT_LIMITS.annotationsPerDoc} shape ids required`],
     });
     expect(readAnnotateSettings('regions').dropped).toEqual(['view.ui.annotate: an object required']);
+    expect(readAnnotateSettings({ hidden: ['alice/s0freehand1', 'x'.repeat(129)] })).toEqual({
+      settings: { hidden: ['alice/s0freehand1'] },
+      dropped: ['view.ui.annotate.hidden: 1 entries that are not shape ids'],
+    }); // an id after a merge (#453)
     expect(readAnnotateSettings({ hidden: ['s0freehand1\n', 's0freehand1'] })).toEqual({
       settings: { hidden: ['s0freehand1'] },
       dropped: ['view.ui.annotate.hidden: 1 entries that are not shape ids'],

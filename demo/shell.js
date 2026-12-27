@@ -1009,7 +1009,7 @@ const traceOpts = () => ({ label: pickedLabel(), on: $('trace-on').checked, tool
 // what just happened, on the image and not in the far corner: a few seconds, a hint as long as the shape is being drawn
 let toldN = 0, tellTimer = 0, failure = null;                                   // failure: a save or load that did not work (project-ui.js): it comes back after each other message, until one works or the person closes it
 /** a message on the image, '': none. After a shape was made or changed it can be taken back there, and a new one be edited (`id`) */
-function tell(text, kind = '', id = '', ms = { hint: 0, error: 9000, added: 6000, undo: 6000 }[kind] ?? 4000) {   // ms 0: until the next one, or the failure
+function tell(text, kind = '', id = '', ms = { hint: 0, read: 12000, error: 9000, added: 6000, undo: 6000 }[kind] ?? 4000) {   // ms 0: until the next one, or the failure
   const el = $('told'), act = (name, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = name; b.onclick = () => { tell(''); traceDo(f); }; return b; };
   const stays = !text && failure; if (stays) { text = failure.text; kind = 'error'; ms = 0; }
   el.replaceChildren(text);

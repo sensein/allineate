@@ -565,7 +565,7 @@ export const ANNOTATE_CHOICES = {
   edit_tol: [0.5, 1, 2, 4],
   ontologies: ['uberon,cl', 'uberon', 'cl', ''],
 } as const;
-const SHAPE_ID = /^[A-Za-z0-9_.-]{1,64}$/;
+const SHAPE_ID = /^[A-Za-z0-9_./-]{1,128}$/; // a merge puts the person before it: alice/s0freehand1 (#453)
 
 /**
  * Annotate's settings, as `view.ui.annotate` stores them. 1.0.0: the modes UI's label set, class, stroke and blind (also in

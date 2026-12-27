@@ -458,7 +458,7 @@ class trace:
             sid = st.get("id")
             extra = {k: st[k] for k in ("author", "created") if isinstance(st.get(k), str) and st[k]}
             if st.get("label"):
-                extra["label"] = trace._shape_label(L, task, st)
+                extra["label"] = trace._shape_label(L, trace._list(doc, task), st)
             doc.add_annotation(typ, int(st["cls"]), prov_for(e), geom, label_set=task,
                                properties=props, ann_id=sid if sid and sid not in doc.annotations else None, **extra)
         return doc
@@ -893,7 +893,12 @@ class trace:
         return f"the shapes of label set {name} were filled another way than this page fills them (for example by the label library)"
 
     @staticmethod
-    def _view(L, a):
+    def _list(doc, name):
+        """The list of a label set's labels: its task. A merged file has a set for each person, such as regions__alice (#453)."""
+        return doc.label_sets[name].task if name in doc.label_sets else name
+
+    @staticmethod
+    def _view(L, doc, a):
         """What load() gives the page of a shape besides its place: kind, mode, fill, label and, when the file has them, params,
         and the color and name of a traced shape."""
         traced = a.properties.get("tool") == "trace"
@@ -902,7 +907,7 @@ class trace:
             kind = "freehand" if a.type == "polygon" else "line"
         fill = a.properties.get("fill", True)                           # false: an outline alone, as hwseg.labels reads it
         v = {"kind": kind, "mode": a.properties.get("mode", "add"), "fill": (fill if isinstance(fill, bool) else True) and a.type == "polygon",
-             "label": a.label if a.label and not L._validate_label(a.label, "label") else _fallback_label(L, a.label_set, a.cls)}
+             "label": a.label if a.label and not L._validate_label(a.label, "label") else _fallback_label(L, trace._list(doc, a.label_set), a.cls)}
         if a.properties.get("params"):
             v["params"] = a.properties["params"]
         c = a.properties.get("color")
@@ -1027,7 +1032,7 @@ class trace:
                 doc.annotations.pop(sid)
                 continue
             st, (typ, geom, props, same, cls) = e["shape"], info[sid]
-            view = trace._view(L, a)
+            view = trace._view(L, doc, a)
             keep = dict(a.properties)                                    # what the page did not change stays as the file has it
             for k in ("mode", "kind", "fill", "params", "color", "name"):
                 if (k in props) == (k in view) and props.get(k) == view.get(k):
@@ -1039,7 +1044,7 @@ class trace:
             if e.get("edited"):
                 keep.update(edited_by=str(st.get("edited_by") or annotator or "anonymous")[:200], edited=str(st.get("edited") or L._now())[:40])
             author = trace._first_author(doc, a)
-            label = a.label if st.get("label") == view["label"] else trace._shape_label(L, a.label_set, st)
+            label = a.label if st.get("label") == view["label"] else trace._shape_label(L, trace._list(doc, a.label_set), st)
             pid = prov_for(e) if sid in drawn or not same or cls != a.cls else a.prov
             doc.annotations.pop(sid)
             doc.add_annotation(typ, cls, pid, geom, ann_id=sid, label_set=a.label_set, instance=a.instance,
@@ -1124,7 +1129,7 @@ class trace:
         for a in sorted((a for a in doc.annotations.values() if trace._is_shape(a)), key=lambda a: a.created or ""):
             ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
             axis, index, vertices = trace._on_grid(doc, a)
-            o = {"id": a.id, "task": a.label_set or "", "cls": a.cls, **trace._view(L, a),
+            o = {"id": a.id, "task": a.label_set or "", "cls": a.cls, **trace._view(L, doc, a),
                  "author": trace._first_author(doc, a) or "", "created": a.created or "",
                  "axis": axis, "index": index, "vertices": vertices, "prov": doc.provenance[a.prov].to_dict()}
             if a.geometry.get("rings_um"):                              # holes and further pieces (schema 1.4.0), on the same grid

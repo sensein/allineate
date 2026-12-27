@@ -493,7 +493,12 @@ shapes are not filled, with an option to omit your current name. Then it downloa
 
 **Load labels** (in the same place) opens such a file again for the same volume. The evaluation code in `src/hwseg/` reads
 the same format. A label file made before outlines could have holes (label format older than 1.4.0) is not opened: the page
-says so on the image, in every mode, and does not change the file.
+says so on the image, in every mode, and does not change the file. A file that cannot be opened leaves the view as it was.
+
+A file that was merged from the labels of several people (`hwseg.merge`) shows the accepted labels filled, or the merged ones when
+nobody has accepted them yet. What each person drew is there as outlines. The box of a shape says from whose labels it is, and **Find**
+finds a person's shapes by that name. In Explore, a click on a layer such as `trace: regions__alice` shows that person's labels
+filled. Saving keeps everything.
 
 ## 7. Compare samples and results
 

@@ -1163,7 +1163,7 @@ var ANNOTATE_CHOICES = {
   edit_tol: [0.5, 1, 2, 4],
   ontologies: ["uberon,cl", "uberon", "cl", ""]
 };
-var SHAPE_ID = /^[A-Za-z0-9_.-]{1,64}$/;
+var SHAPE_ID = /^[A-Za-z0-9_./-]{1,128}$/;
 var SETTING_KEYS = ["task", "cls", "stroke", "blind", "fill", "simplify", "smooth", "edit_tol", "label", "ontologies", "hidden"];
 var ONLY_FILES = ["fill", "simplify", "smooth", "edit_tol", "label", "ontologies"];
 function readAnnotateSettings(x) {

@@ -1296,6 +1296,25 @@ def merged(ng, text):
     return L.canonical_json(m.to_dict())
 
 
+def test_a_merged_file_keeps_the_list_of_each_label_and_saves_as_it_was(ng):
+    # a set of a merged file is named after its person (regions__lab1); the list of its labels is its task's (issue #453)
+    m = merged(ng, first_draft(ng, traced=False))
+    assert set(json.loads(m)["label_sets"]) == {"regions__lab1", "regions__lab2", "regions__candidate", "tissue__candidate"}
+    vol, blocks, o = loaded(ng, m)
+    assert {s: (x["task"], x["label"], x["author"], "fixed" in x) for s, x in o.items()} == {
+        s: (f"regions__{who}", {"source": "list", "list": "regions", "text": "cortex", "class": 5}, name, False)
+        for s, who, name in (("lab1/s1", "lab1", "alice"), ("lab1/s2", "lab1", "alice"), ("lab2/s1", "lab2", "bob"))}
+    assert {b["task"] for b in blocks} == {"regions__candidate", "tissue__candidate"}   # the shapes bring the voxels of the persons' sets
+    assert L.canonical_json(page_export(ng, vol, [], m)) == m
+    # an edit in one person's set: the others and the computed ones stay, and a label that no file may hold becomes the list's own
+    e = page_edit(ng, o["lab1/s1"], square(8, 8, 12))
+    e["shape"]["label"] = {"source": "ontology", "text": "cortex"}
+    out, was = page_export(ng, vol, [e], m), json.loads(m)
+    assert L.validate(out) == [] and by_id(out)["lab1/s1"]["label"] == {"source": "list", "list": "regions", "text": "cortex", "class": 5}
+    assert [n for n, s in was["label_sets"].items() if out["label_sets"][n] != s] == ["regions__lab1"]
+    assert {i for i, a in by_id(was).items() if by_id(out)[i] != a} == {"lab1/s1"}
+
+
 def test_the_first_author_stays_through_edits_saves_and_a_merge_when_the_file_has_no_author_key(ng):
     text = first_draft(ng, traced=False)
     vol, _blocks, o = loaded(ng, text)

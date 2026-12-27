@@ -8,6 +8,7 @@ import {
   countLabels,
   displayToGlobal,
   fractionalTransform,
+  mergedSets,
   outlineSkipReason,
   fromLevelCoord,
   inPlaneAxes,
@@ -136,6 +137,46 @@ describe('panel geometry', () => {
   });
 });
 
+describe('the label sets of a merged file (#453)', () => {
+  const of = (...names: string[]) => mergedSets(new Map(names.map((n) => [n, n.split('__')[0]!])), new Set(['regions']));
+  const quiet = (...names: string[]) => [...of(...names).quiet];
+  const people = ['regions__alice', 'regions__bob'];
+  it('says whose each set is', () => {
+    const m = of('regions', ...people, 'regions__candidate', 'cells__alice', 'layers__carol__2');
+    expect(m.people).toEqual(['alice', 'bob', 'carol__2']);
+    expect([...m.whose]).toEqual([
+      ['regions__alice', 'alice'],
+      ['regions__bob', 'bob'],
+      ['regions__candidate', 'candidate'],
+      ['cells__alice', 'alice'],
+      ['layers__carol__2', 'carol__2'],
+    ]);
+  });
+  it('paints the accepted set of a list, else the computed one, else those of the persons', () => {
+    expect(quiet('regions', ...people, 'regions__candidate')).toEqual([...people, 'regions__candidate']);
+    const layers = ['layers', 'layers__alice', 'layers__bob'];
+    expect(quiet(...layers, 'layers__candidate')).toEqual(layers.slice(1));
+    expect(quiet(...layers)).toEqual([]);
+    expect(quiet('regions', ...people, 'regions__candidate', ...layers, 'layers__candidate')).toEqual([
+      ...people,
+      'regions__candidate',
+      ...layers.slice(1),
+    ]);
+  });
+  it('a set without an accepted record, such as a shape drawn into a merged file, does not take the place of the computed one', () => {
+    const names = ['regions', ...people, 'regions__candidate'];
+    expect([...mergedSets(new Map(names.map((n) => [n, 'regions']))).quiet]).toEqual(people);
+  });
+  it('does not paint what the merge derived for a list that nobody labeled, unless there is nothing else', () => {
+    expect(quiet('layers__alice', 'layers__candidate', 'tissue__candidate')).toEqual(['layers__alice', 'tissue__candidate']);
+    expect(quiet('layers__candidate', 'tissue__candidate')).toEqual([]);
+  });
+  it('leaves other files alone: their own sets, and names that only look like it', () => {
+    expect(of('regions', 'tissue')).toMatchObject({ whose: new Map(), people: [], quiet: new Set() });
+    expect(mergedSets(new Map([['first__try', 'regions'], ['regions__', 'regions'], ['__proto__', 'regions']])).whose.size).toBe(0); // prettier-ignore
+  });
+});
+
 const square = (n: number) => new Uint8Array(n * n).fill(1);
 
 describe('TraceStore', () => {
@@ -162,6 +203,20 @@ describe('TraceStore', () => {
     expect(s.edits.map((e) => e.task)).toEqual(['file', 'file']);
     expect(s.redo()).toBe(true);
     expect(s.edits.map((e) => e.task)).toEqual(['mine', 'file', 'file']);
+  });
+  it('gives back a file that could not be shown, from every step, and leaves what was drawn (#453)', () => {
+    const s = new TraceStore();
+    const edit = (task: string) => ({ id: s.newId(), task, box: [0, 0, 0, 0, 0, 0] as never, data: new Uint8Array(0), fill: 5 });
+    s.add(edit('one'));
+    s.add(edit('two'));
+    s.undo();
+    const file = [edit('file'), edit('file')];
+    s.addBase(...file);
+    const rev = s.rev;
+    s.takeBase(...file);
+    expect([s.edits.map((e) => e.task), s.depth, s.rev > rev]).toEqual([['one'], 1, true]);
+    s.redo();
+    expect(s.edits.map((e) => e.task)).toEqual(['one', 'two']);
   });
   it('changes several edits in one undo step, and none when nothing changes', () => {
     const s = new TraceStore();

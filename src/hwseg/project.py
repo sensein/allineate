@@ -387,7 +387,7 @@ ANNOTATE_CHOICES = {"simplify": (0, 0.5, 1, 2), "smooth": (0, 1, 2), "edit_tol":
 _SETTING_KEYS = ("task", "cls", "stroke", "blind", "fill", "simplify", "smooth", "edit_tol", "label", "ontologies", "hidden")
 _ONLY_FILES = ("fill", "simplify", "smooth", "edit_tol", "label", "ontologies")   # the settings links do not keep
 _LABEL_KEYS = ("source", "text", "list", "class", "term", "iri", "ontology", "version")
-_SHAPE_ID = re.compile(r"[A-Za-z0-9_.-]{1,64}")          # fullmatch: "$" would also match before a final line break
+_SHAPE_ID = re.compile(r"[A-Za-z0-9_./-]{1,128}")        # "alice/s0freehand1" after a merge (#453). fullmatch: "$" would also match before a final line break
 
 
 def annotate_settings(x: Any) -> tuple[dict, list[str]]:
