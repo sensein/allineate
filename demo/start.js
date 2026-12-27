@@ -157,7 +157,8 @@
     ["annotate", "Annotate", isRecord],
     ["review", "Review", isRecord],
     ["explore", "list of Explore", isRecord],
-    ["regions", "regions", isRecord]
+    ["regions", "regions", isRecord],
+    ["numbers", "numbers of the shapes", isRecord]
   ];
   function readableChoices(ui) {
     const out = { ...ui };
