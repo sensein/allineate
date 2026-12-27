@@ -107,7 +107,9 @@ a.hw-brand { color:inherit; text-decoration:none; } a.hw-brand:hover { text-deco
    text is that of the page, and the cards stand in as many columns as there is room for, each with a picture of 8:5 */
 #hw-start { position:absolute; inset:0; z-index:2; overflow:auto; padding:18px 20px 24px; background:var(--bg); color:var(--ink); font-size:.9375rem; } #hw-start[hidden] { display:none; }
 body[data-hw-start] :is(#openwait, #ng, #hw-viewbar, #hw-planenav, #hw-place, #hw-scale, #hw-fit) { visibility:hidden; } body[data-hw-mode="annotate"] #hw-start { --link:var(--accent); }
-body[data-hw-start]:not([data-hw-used]) .hw-ex-thumb { color:transparent; }   /* "loading…": the thumbnails wait until the person uses the list */
+body[data-hw-start] #banner[data-state="idle"] { visibility:hidden; }   /* "Ready" says nothing here; what is running and errors show */
+/* the buttons of the cards on one line, the links below them on the next */
+#hw-start .f-go { display:grid; grid-template-columns:auto 1fr; font-size:.875rem; } #hw-start .f-button { grid-column:1 / -1; justify-self:start; }
 .hw-start-top { display:flex; flex-wrap:wrap; gap:14px 28px; margin-bottom:18px; } .hw-start-top > div { flex:1 1 300px; min-width:0; } #hw-start .f-ways { flex:0 1 310px; } #hw-start #hw-start-title { font-size:1.5rem; }
 .hw-start-work { margin-top:14px; padding:10px 12px; border:1px solid var(--accent); border-radius:8px; } .hw-start-work li { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 12px; margin-top:6px; }
 #hw-start .f-cards { grid-template:none; grid-template-columns:repeat(auto-fill, minmax(min(215px, 100%), 1fr)); gap:16px; } #hw-start .f-card { display:flex; grid-row:auto; margin:0; } #hw-start .f-pic { aspect-ratio:8/5; } #hw-start .f-text { font-size:.875rem; } #hw-start .f-browse { display:inline; }

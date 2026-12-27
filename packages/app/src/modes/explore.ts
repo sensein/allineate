@@ -257,11 +257,8 @@ function nextJob(): number {
   const fresh = queue.findIndex((q) => !q.from);
   return fresh >= 0 ? fresh : queue.findIndex((q) => q.from! <= Date.now());
 }
-/** Nothing is open, and the person has not used the list yet: no image data is read for its thumbnails either */
-let used = false;
-const held = (): boolean => !used && document.body.dataset.hwStart === '1';
 function pump(): void {
-  if (listShown && queue.length && (held() || turn.waits() || nextJob() < 0)) {
+  if (listShown && queue.length && (turn.waits() || nextJob() < 0)) {
     clearTimeout(look);
     look = setTimeout(pump, 300);
     return;
@@ -271,7 +268,7 @@ function pump(): void {
     running++;
     void idle()
       .then(() => {
-        const at = listShown && !held() && !turn.waits() ? nextJob() : -1;
+        const at = listShown && !turn.waits() ? nextJob() : -1;
         return at < 0 ? undefined : queue.splice(at, 1)[0]!.run();
       })
       .finally(() => {
@@ -483,16 +480,6 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     none,
     list,
   );
-  for (const e of ['pointerdown', 'wheel', 'keydown'])
-    browse.addEventListener(
-      e,
-      () => {
-        used = true;
-        document.body.dataset.hwUsed = '1';
-        pump();
-      },
-      { once: true, passive: true },
-    );
 
   // ------------------------------------------------------------ the opened sample
   const back = h('button', { type: 'button', id: 'hw-ex-back', onclick: () => show('browse') }, '‹ All samples');

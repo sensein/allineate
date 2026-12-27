@@ -141,7 +141,7 @@ for (const [way, f] of [['a project file picked', 'project'], ['a dropped label 
   const p = await open(BASE); await p.waitForSelector('#front', { timeout: 30000 });
   if (/picked/.test(way)) await p.setInputFiles('#f-project', FILES[f]); else await drop(p, FILES[f]);
   // the app starts first. Labels alone need their image: none is open, and the page opens none by itself, so it says that
-  const t = await said(p, f === 'labels' ? /No image is open\. Open the image that these labels belong to/i : FILES[f].why, 150000);
+  const t = await said(p, f === 'labels' ? /no image is open\. Open the image that these labels belong to/ : FILES[f].why, 150000);
   check(`front page: ${way} that is not opened says why, on screen`, !!t, t || (await p.evaluate(() => document.getElementById('told')?.textContent || ''))); if (!t) await shot(p, `front_${way.replace(/\W+/g, '_')}`);
   await p.context().close();
 }

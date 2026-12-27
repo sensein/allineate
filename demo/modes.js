@@ -1105,14 +1105,14 @@ function commentsPanel(d, about) {
       return el;
     };
     const at = document.activeElement;
-    const held2 = at instanceof HTMLTextAreaElement && threads.contains(at) ? { at, from: at.selectionStart, to: at.selectionEnd } : null;
+    const held = at instanceof HTMLTextAreaElement && threads.contains(at) ? { at, from: at.selectionStart, to: at.selectionEnd } : null;
     const top = threads.scrollTop;
     threads.replaceChildren(...all.map(thread));
     threads.hidden = !all.length;
     threads.scrollTop = top;
-    if (held2 && threads.contains(held2.at)) {
-      held2.at.focus({ preventScroll: true });
-      held2.at.setSelectionRange(held2.from, held2.to);
+    if (held && threads.contains(held.at)) {
+      held.at.focus({ preventScroll: true });
+      held.at.setSelectionRange(held.from, held.to);
     }
     const f = field(`${id} new`, {
       hint: all.length ? "Write another comment" : "Write a comment",
@@ -1429,7 +1429,7 @@ function annotatePanel(d, addButton) {
     const typing = at instanceof HTMLInputElement && at.id === "hw-name" && box.contains(at);
     if ((typing || document.querySelector("dialog[open]")) && box.dataset.id === r.id) return;
     if (typing) commitName();
-    const held2 = box.dataset.id === r.id && at && box.contains(at) ? at.id : "";
+    const held = box.dataset.id === r.id && at && box.contains(at) ? at.id : "";
     boxSig = now;
     box.dataset.id = r.id;
     const edit = (op) => {
@@ -1518,7 +1518,7 @@ function annotatePanel(d, addButton) {
       )
     );
     box.hidden = false;
-    if (held2) document.getElementById(held2)?.focus({ preventScroll: true });
+    if (held) document.getElementById(held)?.focus({ preventScroll: true });
   }
   function render(force = false) {
     const found = d.regions();
@@ -1575,18 +1575,18 @@ function annotatePanel(d, addButton) {
       });
       const at = document.activeElement;
       const li = at && ul.contains(at) ? at.closest("li") : null;
-      const held2 = li ? { id: li.dataset.id, label: li.dataset.label, cls: at.classList[0] } : null;
+      const held = li ? { id: li.dataset.id, label: li.dataset.label, cls: at.classList[0] } : null;
       const news = known ? all.filter((r) => !known.has(r.id)) : [];
       if (news.length === 1) fresh = news[0].id;
       const top = ul.scrollTop;
       drawRows(lines);
       ul.scrollTop = top;
-      if (held2 && !ul.contains(document.activeElement)) {
+      if (held && !ul.contains(document.activeElement)) {
         const same = [...ul.children].find((x) => {
           const s2 = x.dataset;
-          return held2.id ? s2.id === held2.id : s2.label === held2.label;
+          return held.id ? s2.id === held.id : s2.label === held.label;
         });
-        same?.querySelector(`.${held2.cls}`)?.focus({ preventScroll: true });
+        same?.querySelector(`.${held.cls}`)?.focus({ preventScroll: true });
       }
       empty.textContent = !all.length ? "Nothing here yet. Pick Freehand or Polygon and draw on the image." : shown.some((g) => g.rows.length) ? "" : "Nothing here.";
       if (found) known = new Set(all.map((r) => r.id));
@@ -3315,10 +3315,8 @@ function nextJob() {
   const fresh = queue.findIndex((q) => !q.from);
   return fresh >= 0 ? fresh : queue.findIndex((q) => q.from <= Date.now());
 }
-var used = false;
-var held = () => !used && document.body.dataset.hwStart === "1";
 function pump() {
-  if (listShown && queue.length && (held() || turn.waits() || nextJob() < 0)) {
+  if (listShown && queue.length && (turn.waits() || nextJob() < 0)) {
     clearTimeout(look);
     look = setTimeout(pump, 300);
     return;
@@ -3326,7 +3324,7 @@ function pump() {
   for (let free = Math.min((turn.lacked ? 1 : THUMB_CONCURRENCY) - running, queue.length); listShown && free > 0; free--) {
     running++;
     void idle().then(() => {
-      const at = listShown && !held() && !turn.waits() ? nextJob() : -1;
+      const at = listShown && !turn.waits() ? nextJob() : -1;
       return at < 0 ? void 0 : queue.splice(at, 1)[0].run();
     }).finally(() => {
       running--;
@@ -3510,16 +3508,6 @@ function buildExplore(d) {
     none,
     list3
   );
-  for (const e of ["pointerdown", "wheel", "keydown"])
-    browse.addEventListener(
-      e,
-      () => {
-        used = true;
-        document.body.dataset.hwUsed = "1";
-        pump();
-      },
-      { once: true, passive: true }
-    );
   const back = h("button", { type: "button", id: "hw-ex-back", onclick: () => show("browse") }, "‹ All samples");
   const vTitle = h("h3", { id: "hw-ex-title" });
   const noteSlot = h("div", { id: "hw-ex-noteslot" });
@@ -4802,6 +4790,8 @@ function installStart(d) {
       )
     );
   }
+  const idle2 = ["hw-save-project", "copy"].map((id) => document.getElementById(id)).filter((b) => b && !b.disabled);
+  const says = idle2.map((b) => b.title);
   let shown = false;
   function look2() {
     const on = body.dataset.hwStart === "1";
@@ -4811,6 +4801,11 @@ function installStart(d) {
     }
     if (on === shown) return;
     shown = on;
+    idle2.forEach((b, i) => {
+      b.disabled = on;
+      if (on) says[i] = b.title;
+      b.title = on ? "Open an image first" : says[i];
+    });
     if (on && !panel) d.main.append(panel = make());
     if (panel) panel.hidden = !on;
     if (on) void lookForWork();
@@ -5177,7 +5172,7 @@ function runPanel(d) {
     found.hidden = !list3.length;
     foundHead.textContent = `${s(list3.length, "shape")} found by a model`;
     const at = document.activeElement;
-    const held2 = at && rows.contains(at) ? [at.closest("li")?.dataset.id, at.className] : null;
+    const held = at && rows.contains(at) ? [at.closest("li")?.dataset.id, at.className] : null;
     const top = rows.scrollTop;
     rows.replaceChildren(
       ...list3.map((p, i) => {
@@ -5223,8 +5218,8 @@ function runPanel(d) {
       })
     );
     rows.scrollTop = top;
-    if (held2)
-      [...rows.children].find((x) => x.dataset.id === held2[0])?.querySelector(`.${held2[1]}`)?.focus({ preventScroll: true });
+    if (held)
+      [...rows.children].find((x) => x.dataset.id === held[0])?.querySelector(`.${held[1]}`)?.focus({ preventScroll: true });
     rows.querySelector("li[aria-current]")?.scrollIntoView({ block: "nearest" });
   }
   const input = () => model.run.inputs[0];
@@ -8221,7 +8216,7 @@ Cancel, and press "Save my answers" to keep them.`);
   };
   let [pressed, owed] = [false, false];
   const press = (on) => document.body.classList.toggle("hw-pressing", pressed = on);
-  const held2 = () => pressed && (owed = true);
+  const held = () => pressed && (owed = true);
   let asked = null;
   let begunOn = null;
   const drawNow = () => {
@@ -8268,7 +8263,7 @@ Cancel, and press "Save my answers" to keep them.`);
   window.addEventListener("pointermove", (e) => !e.buttons && letGo(), true);
   window.addEventListener("blur", letGo);
   function renderSaved() {
-    if (!answers || held2()) return;
+    if (!answers || held()) return;
     save.classList.toggle("hw-main", !saved);
     saveNote.textContent = kept2 ? saved ? Object.keys(answers.by).length ? "Your answers are in the saved file, and in this browser." : "Your answers will be kept in this browser." : "Your answers are kept in this browser. Save the file to send them." : slow ? "This browser is slow to keep your answers, and earlier ones may still come. Save the file before you close the page." : "This browser keeps nothing. Save the file before you close the page.";
     if (answersSaid) saveNote.textContent = `${answersSaid} ${saveNote.textContent}`;
@@ -8326,7 +8321,7 @@ Cancel, and press "Save my answers" to keep them.`);
     rows = { of: `${sha} ${refused.size}`, by: by2 };
   }
   function renderList() {
-    if (!set || !answers || held2()) return;
+    if (!set || !answers || held()) return;
     if (rows.of !== `${sha} ${refused.size}`) buildList();
     const p = progress2(set, answers, showing);
     title.textContent = set.title;
@@ -8355,7 +8350,7 @@ Cancel, and press "Save my answers" to keep them.`);
   }
   const coverageText = (s2) => s2.coverage === "sample" ? `Only some are outlined${s2.coverage_note ? `: ${s2.coverage_note}` : ""}` : s2.coverage_note ?? "";
   function renderRight() {
-    if (held2()) return;
+    if (held()) return;
     renderSign();
     const can = canAnswer();
     const s2 = byIdOf(chosen);
@@ -8434,7 +8429,7 @@ Cancel, and press "Save my answers" to keep them.`);
   }
   let belowKey = "";
   function renderBelow() {
-    if (held2()) return;
+    if (held()) return;
     const s2 = byIdOf(chosen);
     const v = ready ? overlay?.o.view() : null;
     if (!s2 || !v) return;
@@ -10141,7 +10136,7 @@ async function installModes(o) {
     const key = JSON.stringify(s2);
     if (key === stainKey) return;
     stainKey = key;
-    const held2 = stainBtns.contains(document.activeElement) ? document.activeElement?.textContent : null;
+    const held = stainBtns.contains(document.activeElement) ? document.activeElement?.textContent : null;
     stainBtns.replaceChildren(
       ...(s2 && s2.all.length > 1 ? s2.all : []).map((n) => {
         const b = h("button", { type: "button", title: `Show ${n} (F: next stain)`, onclick: () => shell.showStain?.(n) }, n);
@@ -10149,7 +10144,7 @@ async function installModes(o) {
         return b;
       })
     );
-    if (held2) [...stainBtns.children].forEach((b) => b.textContent === held2 && b.focus());
+    if (held) [...stainBtns.children].forEach((b) => b.textContent === held && b.focus());
   }
   function straighten() {
     viewer()?.navigationState?.pose?.orientation?.reset();
@@ -10673,32 +10668,32 @@ async function installModes(o) {
     const typing = isTextField(e.target) || e.target.tagName === "SELECT";
     if (e.ctrlKey || e.metaKey || e.altKey || typing || document.querySelector("dialog[open]")) return;
     const k = e.key.toLowerCase();
-    let used2 = false;
+    let used = false;
     if (session.mode !== "annotate" && !structures.open && stepKey(e.key)) {
-      used2 = true;
+      used = true;
     } else if (session.mode === "explore" && k === "t" && !e.shiftKey) {
-      used2 = true;
+      used = true;
       if (!e.repeat) setListWidth(nextListWidth(listWidth));
     } else if (session.mode === "explore" && (k === "j" || k === "k") && !e.shiftKey) {
-      used2 = true;
+      used = true;
       if (!e.repeat) explore.go(k === "j" ? 1 : -1);
     } else if (k === "i" && shell.toggleEven) {
-      used2 = true;
+      used = true;
       if (!e.repeat) shell.toggleEven();
     } else if (k === DISPLAY.key.toLowerCase() && !look2.hidden) {
-      used2 = true;
+      used = true;
       if (e.repeat) return;
       if (e.shiftKey) byId("ci-auto")?.click();
       else switchDisplay();
     } else if (e.key === "Escape" && !inFrame(e) && leaveDisplay()) {
-      used2 = true;
+      used = true;
     } else if (session.mode === "annotate") {
       const label = annots.labelForKey(e.key);
       const tool = TOOLS.find((t2) => t2.key === k && !e.shiftKey);
       const t = shell.hook()?.trace;
       const chosen = k === "h" ? t?.regions?.().find((x) => x.chosen) ?? null : null;
       const draft = !inFrame(e) && !(e.key === "Enter" && onControl(e)) && !e.target.closest?.('[role="dialog"]');
-      used2 = true;
+      used = true;
       if (e.key === "Escape" && closePop(true)) {
       } else if (draft && t?.draftPress?.(e.key)) {
       } else if (e.key === "Escape" && (draft || inFrame(e) && !t?.info?.().drawing) && currentTool !== "edit") {
@@ -10717,20 +10712,20 @@ async function installModes(o) {
         syncTool();
       } else if (k === "h" && chosen) t?.setHidden?.(chosen.id, !chosen.hidden);
       else if ((e.key === "Delete" || e.key === "Backspace") && !inFrame(e) && t?.selection?.()) t.deleteKey?.(e);
-      else if (stepKey(e.key)) used2 = true;
+      else if (stepKey(e.key)) used = true;
       else if (k === "m") flashReference();
       else if (k === RUN_KEY.toLowerCase() && !e.shiftKey) switchRun();
-      else used2 = false;
+      else used = false;
     } else if (session.mode === "review" && structures.open) {
-      used2 = structures.key(e);
+      used = structures.key(e);
     } else if (session.mode === "review" && review.items.length) {
       const d = DECISION_KEYS[k];
-      used2 = true;
+      used = true;
       if (d) decideNow(d);
       else if (k === "j" || k === "k") step_(k === "j" ? 1 : -1);
-      else used2 = false;
+      else used = false;
     }
-    if (used2) {
+    if (used) {
       e.preventDefault();
       e.stopImmediatePropagation();
     }
