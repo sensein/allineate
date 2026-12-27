@@ -13,6 +13,10 @@ import { askChoice, newsLines } from './share.js';
 import { checkLabelFileSize, describeProject, PROJECT_LIMITS, PROJECT_SUFFIX, readAnnotateSettings, readProject, resolveView, shownText, sniffProject, writeProject } from './project.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// While the page starts (shell.js), a project file waits: the start's own view would replace one that came earlier (#387).
+let starting = null;
+/** a file that comes before `until` settles waits for it; saving does not */
+export function waitForStart(until) { starting = until; until.then(() => { if (starting === until) starting = null; }); }
 
 /** The mode a loaded project opens in: Review if it was saved there, else Annotate (a loaded view is for working on). In Workbench the
  * page stays there: a person came by its address to use a model or Python on the file, and no button leads back (#450).
@@ -27,6 +31,7 @@ export function modeAfterLoad(savedUi, now = '') {
 /**
  * Wire the "Project file" controls. `restore({ ui, ng }, source)` opens a saved view in a new Neuroglancer frame (shell.js); `hook()` is
  * that frame's window.__hwNg, `onScreen()` the slab on screen (restore resolves to the one it opened); `assets` the DANDI zarr rows (assets.json) the sources are described with;
+ * `askAway()` asks about what the last file has and this page does not since a reload, false: do not save;
  * `sayNames(texts)` says that names typed for the shapes of these label documents go into the file, false: do not save;
  * `failed(text, close)` shows what went wrong on the image, '': no longer; `close()`: the person has read it;
  * `offerEditorCode(code, source)` puts code for the Python editor in the review panel; `modes()` the modes UI (window.__modes: `setMode`), or null without it.
@@ -34,7 +39,7 @@ export function modeAfterLoad(savedUi, now = '') {
  * `uiState()` is the `ui` a project file stores, and `applyAnnotate(ui.annotate)` puts back Annotate's settings from one (issue #253): a
  * project file's only, never a link's.
  */
-export function installProject({ $, sources = () => [], hook, uiState, applyAnnotate = () => {}, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, shapesDone = async () => {}, askName = async () => true, sayNames = async () => true, failed = () => {}, banner, assets, offerEditorCode, modes = () => null, marking = () => false, tell = () => {} }) {
+export function installProject({ $, sources = () => [], hook, uiState, applyAnnotate = () => {}, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, shapesDone = async () => {}, askName = async () => true, askAway = async () => true, sayNames = async () => true, failed = () => {}, banner, assets, offerEditorCode, modes = () => null, marking = () => false, tell = () => {} }) {
   const site = () => new URL('.', location.href).href;
   // project: the label documents of the last project loaded ({ file, hook, doc, rev, active, docs: [{ name, text }] }); hook,
   // doc and rev identify the tracing store the shown document `active` went into, so a save can tell whether it changed
@@ -46,10 +51,17 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   // what went wrong is also said on the image: this panel is closed most of the time, and Save stands in the top bar. It stays until a save or load works
   const NOT_SAVED = 'The file was not saved', NOT_OPENED = 'The file was not opened', NOT_ADDED = 'The comments were not added', wrong = new Map();
   const fail = (what, why) => { say(why, false); wrong.set(what, `${what}: ${shownText(why, 300)}${/[.!?]$/.test(why) ? '' : '.'}`); };
-  const guarded = (f, what) => async (...a) => {
+  const guarded = (f, what, waits = f !== save) => async (...a) => {
     if (state.busy) { say('busy with the previous file; try again in a moment', false); return; }
     state.busy = true; $('proj-save').disabled = $('proj-load').disabled = true; failed('');
-    try { await f(...a); } catch (e) { fail(what, e.message || String(e)); } finally { state.busy = false; $('proj-save').disabled = $('proj-load').disabled = false; failed([...wrong.values()].join(' '), () => wrong.clear()); }
+    try {
+      const until = waits && starting;
+      if (until) {                                                                 // the file waits for the page; then it goes on alone
+        say('the file waits until the page has started'); const bt = banner.start('open', 'A file waits until the page has started');
+        try { await until; } finally { banner.finish(bt, true); }
+      }
+      await f(...a);
+    } catch (e) { fail(what, e.message || String(e)); } finally { state.busy = false; $('proj-save').disabled = $('proj-load').disabled = false; failed([...wrong.values()].join(' '), () => wrong.clear()); }
   };
 
   /**
@@ -86,6 +98,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
 
   async function save() {
     const h = hook(); if (!h || !h.ready || !h.viewState) throw new Error('the viewer is not ready yet');
+    if (!(await askAway())) { say('not saved'); return null; }                    // at once: the labels need Python, which takes seconds to start
     await shapesDone(h, say, 'file');                                            // a shape that is still being filled belongs into the file
     if ($('proj-names').checked && !(await askName(h.trace))) { say('not saved'); return null; }
     const done = savePoint(h), { labels, said } = await labelsToSave(h);
@@ -228,6 +241,6 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   };
   const reach = () => { for (const t of ['dragover', 'drop']) $('ng').contentWindow.addEventListener(t, hand, true); };
   reach(); document.addEventListener('load', (e) => { if (e.target === $('ng')) reach(); }, true);
-  window.__project = { save: guarded(save, NOT_SAVED), load: guarded(load, NOT_OPENED), loadLabels: guarded(loadLabels, NOT_OPENED), addComments: guarded(addComments, NOT_ADDED), takes, get busy() { return state.busy; }, get last() { return state.last; } };   // also for tests
+  window.__project = { save: guarded(save, NOT_SAVED), load: guarded(load, NOT_OPENED), loadLabels: guarded(loadLabels, NOT_OPENED), addComments: guarded(addComments, NOT_ADDED), takes, otherSets: (h) => (state.project ? state.project.docs.length - (h === state.project.hook ? 1 : 0) : 0), get busy() { return state.busy; }, get last() { return state.last; } };   // also for tests
   return window.__project;
 }

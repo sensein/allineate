@@ -1981,6 +1981,7 @@ void main() {
 }`;
 var CHANNEL_PALETTE = ["#00ff00", "#ff00ff", "#00ffff", "#ffff00", "#ff8000", "#4080ff"];
 var paletteColor = (i) => CHANNEL_PALETTE[(i % CHANNEL_PALETTE.length + CHANNEL_PALETTE.length) % CHANNEL_PALETTE.length];
+var MOST_LOG = Math.log(65536);
 var NG_IMAGE_OPACITY = 0.5;
 var CONTROL_RANGE = {
   lo: [0, 12],

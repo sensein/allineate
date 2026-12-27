@@ -34,3 +34,4 @@ export * from './hash-gate.js';
 export * from './url-safe.js';
 export * from './budget.js';
 export * from './memory.js';
+export * from './parts.js';
