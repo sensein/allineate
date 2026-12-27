@@ -26,9 +26,11 @@ import {
   icon,
   labelName,
   placeText,
+  markAt,
   planeMarks,
   umPerPixel,
   zoomBy,
+  type Mark,
   type Region,
   type ZoomViewer,
 } from './annotate-bars.js';
@@ -1241,6 +1243,25 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   };
   placeTrack();
   coarse.addEventListener('change', placeTrack);
+  // with fingers the marks are only drawn (modes.css), so the handle can be dragged where one lies. A tap near a mark, not a drag, goes to its plane
+  let shown: Mark[] = [];
+  let down = { x: 0, from: 0 };
+  planeSlider.addEventListener('pointerdown', (ev) => {
+    const p = planeInfo();
+    down = { x: ev.clientX, from: p ? Math.floor(p.pos[p.d] ?? 0) : -1 };
+  });
+  // not `click`: a slider that a finger taps sends none
+  planeSlider.addEventListener('pointerup', (ev) => {
+    if (!coarse.matches || Math.abs(ev.clientX - down.x) > 8) return;
+    const box = marks.getBoundingClientRect();
+    const m = markAt(shown, down.x - box.left, box.width, down.from);
+    if (!m) return;
+    // after the slider's own handling of the finger, which goes to the plane under it
+    setTimeout(() => {
+      planeSlider.value = String(m.plane);
+      goPlane(m.plane);
+    });
+  });
   panel('annotate', 'right', backToReview, regions, talk.box).id = 'hw-side';
   const coarseBox = h('div', { id: 'hw-coarse', role: 'status', hidden: true });
   // a model result that covers only part of its view: said here, because the messages of a run are in the menu in Annotate (#421)
@@ -2120,7 +2141,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     planeLabel.title = `Plane ${z} along ${p.axis}, of the planes ${p.lo} to ${p.hi}`;
     midBtn.title = (p.axis === 'z' && shell.middleText?.()) || 'Go to the plane in the middle';
     const drawn = session.mode === 'annotate' ? (shell.hook()?.trace?.regions?.() ?? []) : [];
-    drawMarks(marks, planeMarks(drawn, p.axis, p.lo, p.hi), p.axis, goPlane);
+    shown = planeMarks(drawn, p.axis, p.lo, p.hi);
+    drawMarks(marks, shown, p.axis, goPlane);
     planeSlider.min = String(p.lo);
     planeSlider.max = String(p.hi);
     if (document.activeElement !== planeSlider) planeSlider.value = String(z);

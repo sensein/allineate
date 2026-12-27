@@ -765,6 +765,14 @@ function drawMarks(into, marks, axis, go) {
     })
   );
 }
+var MARK_REACH = 22;
+function markAt(marks, x, width, from, reach = MARK_REACH) {
+  const far = (m) => Math.abs(m.at / 100 * width - x);
+  const near2 = marks.filter((m) => far(m) <= reach);
+  const k = near2.findIndex((m) => m.plane === from);
+  if (k >= 0) return near2[(k + 1) % near2.length];
+  return near2.reduce((best, m) => !best || far(m) < far(best) ? m : best, null);
+}
 function umPerPixel(v) {
   const n = v?.navigationState;
   const info = n?.displayDimensionRenderInfo?.value;
@@ -8671,6 +8679,22 @@ async function installModes(o) {
   };
   placeTrack();
   coarse.addEventListener("change", placeTrack);
+  let shown = [];
+  let down = { x: 0, from: 0 };
+  planeSlider.addEventListener("pointerdown", (ev) => {
+    const p = planeInfo();
+    down = { x: ev.clientX, from: p ? Math.floor(p.pos[p.d] ?? 0) : -1 };
+  });
+  planeSlider.addEventListener("pointerup", (ev) => {
+    if (!coarse.matches || Math.abs(ev.clientX - down.x) > 8) return;
+    const box = marks.getBoundingClientRect();
+    const m = markAt(shown, down.x - box.left, box.width, down.from);
+    if (!m) return;
+    setTimeout(() => {
+      planeSlider.value = String(m.plane);
+      goPlane(m.plane);
+    });
+  });
   panel("annotate", "right", backToReview, regions, talk.box).id = "hw-side";
   const coarseBox = h("div", { id: "hw-coarse", role: "status", hidden: true });
   const partBox = h("div", { id: "hw-part", role: "status", hidden: true });
@@ -9245,11 +9269,11 @@ async function installModes(o) {
       if (i >= 0) pos[i] = lo + (cur.shape[SHAPE_INDEX[n]] ?? 1) / 2;
     }
     const across = axis === "x" ? "z" : "x";
-    const down = flat.find((n) => n !== across);
+    const down2 = flat.find((n) => n !== across);
     setCamera(v, pos);
     const z = v.navigationState?.zoomFactor;
     const now = um ?? z?.value;
-    if (z && now) z.value *= 1.04 * Math.max(side(across) / el.clientWidth, side(down) / el.clientHeight) / now;
+    if (z && now) z.value *= 1.04 * Math.max(side(across) / el.clientWidth, side(down2) / el.clientHeight) / now;
   }
   let stainKey = "";
   function renderStains() {
@@ -9467,7 +9491,8 @@ async function installModes(o) {
     planeLabel.title = `Plane ${z} along ${p.axis}, of the planes ${p.lo} to ${p.hi}`;
     midBtn.title = p.axis === "z" && shell.middleText?.() || "Go to the plane in the middle";
     const drawn = session.mode === "annotate" ? shell.hook()?.trace?.regions?.() ?? [] : [];
-    drawMarks(marks, planeMarks(drawn, p.axis, p.lo, p.hi), p.axis, goPlane);
+    shown = planeMarks(drawn, p.axis, p.lo, p.hi);
+    drawMarks(marks, shown, p.axis, goPlane);
     planeSlider.min = String(p.lo);
     planeSlider.max = String(p.hi);
     if (document.activeElement !== planeSlider) planeSlider.value = String(z);
