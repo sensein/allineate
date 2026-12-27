@@ -73,7 +73,7 @@ export interface Filters {
 }
 
 export const PRIMARY_STAINS = ['YO', 'NN', 'LEC'];
-export const STAIN_NOTES: Record<string, string> = { YO: 'nuclei', NN: 'neurons', LEC: 'vessels' };
+export { STAIN_NOTES } from '../stains.js';
 /** other words for the stains above, so that an image whose file name says "stain-NN" stands with them, however its entry puts it */
 export const STAIN_WORDS: Record<string, readonly string[]> = {
   YO: ['nuclei', 'YOYO-1'],
