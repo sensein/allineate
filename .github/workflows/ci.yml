@@ -270,6 +270,14 @@ jobs:
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/shapes_test.mjs
+      - name: Shapes loaded from a project file can be edited (move, insert / delete vertices, delete; author kept, the edit recorded; untouched shapes byte for byte; a model's shape, a coverage region and a hole with voxels; signed later; issue #254)
+        if: matrix.shard == 4
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/project_edit_test.mjs
+      - name: Shapes of a file after a reload (not drawn, said and asked about, back with the file; issue #254; about three minutes)
+        if: matrix.shard == 4
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/loaded_reload_test.mjs
       - name: Files and links of vector shapes (export / reload, a link, older files and links; the same shapes on their planes; about three minutes)
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -342,6 +350,10 @@ jobs:
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/same_image_test.mjs
+      - name: A project whose labels cannot be opened keeps the shapes on screen, or says that its view came without them (issue #526; under a minute)
+        if: matrix.shard == 4
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/project_labels_test.mjs
       - name: Images opened from files (TIFF stack in the worker, served as OME-Zarr with and without a pixel size, traced; about a minute)
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
