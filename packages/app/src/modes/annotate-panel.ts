@@ -343,8 +343,8 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       go.append(said);
     }
     if (!r.saved) go.append(h('i', { className: 'region-saved', role: 'img', title: 'Not saved yet', 'aria-label': 'Not saved yet' }));
-    const at = `${r.axis} ${r.plane}`;
-    go.append(h('span', { className: 'region-meta' }, r.filling ? `${at} · filling …` : `${at}${stain ? ` · ${stain}` : ''}`));
+    const facts = [r.of && shownText(r.of), `${r.axis} ${r.plane}`, r.filling ? 'filling …' : stain];
+    go.append(h('span', { className: 'region-meta' }, facts.filter(Boolean).join(' · ')));
     const shown = eye(r.hidden, name, 'Hide or show in this view (H). Files keep it', () => d.hide([r.id], !r.hidden));
     go.disabled = shown.disabled = !!r.filling;
     li.append(go, shown);

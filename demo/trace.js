@@ -81,6 +81,35 @@ function mergedSets(sets, accepted = /* @__PURE__ */ new Set()) {
   };
 }
 var MERGED = "candidate";
+function peopleNames(records, whose) {
+  const shown = /* @__PURE__ */ new Map();
+  const noted = /* @__PURE__ */ new Map();
+  for (const { task, prov } of records) {
+    const id = whose.get(task);
+    const who = prov?.source === "human" ? prov.params?.identity : null;
+    if (id === void 0 || id === MERGED || !who || typeof who !== "object") continue;
+    for (const [names, name] of [
+      [shown, who.display_name],
+      [noted, who.annotator]
+    ])
+      if (typeof name === "string" && name.trim()) names.set(id, (names.get(id) ?? /* @__PURE__ */ new Set()).add(name.trim().toLowerCase()));
+  }
+  const out = /* @__PURE__ */ new Map();
+  for (const names of [shown, noted])
+    for (const [id, of] of names) if (of.size === 1) for (const n of of) out.set(n, (out.get(n) ?? id) === id ? id : null);
+  return new Map([...out].filter((x) => x[1] !== null));
+}
+function personSet(task, who, people, names = /* @__PURE__ */ new Map()) {
+  const max = 64 - task.length - 2;
+  const letters = who.normalize("NFKD").replace(/\p{M}+/gu, "");
+  const words = letters.replace(/[^A-Za-z0-9_]+/g, "-").replace(/^[-_]+/, "");
+  const plain = words.slice(0, max).replace(/[-_]+$/, "");
+  const low = plain.toLowerCase();
+  const as = who.trim().toLowerCase();
+  const known = names.get(as) ?? people.find((p) => [as, low].includes(p.toLowerCase()));
+  if (known && known.length <= max) return `${task}__${known}`;
+  return `${task}__${!low || low === MERGED || low === "anonymous" ? "new" : plain}`;
+}
 function outlineSkipReason(m, tasks) {
   if (m.loaded) return "loaded from a label file";
   if (typeof m.task !== "string" || !Object.prototype.hasOwnProperty.call(tasks, m.task)) return "unknown label set";
@@ -694,6 +723,8 @@ export {
   outlinePoints,
   outlineSkipReason,
   pathToPlane,
+  peopleNames,
+  personSet,
   planeAxis,
   planeSlab,
   pointInPolygon,

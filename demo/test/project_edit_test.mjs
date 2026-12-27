@@ -353,12 +353,21 @@ m.doc.add_annotation('polygon', a.cls, m.candidate_prov['regions'], a.geometry, 
 js.window.__merged = L.canonical_json(m.doc.to_dict())
 M.accept(m, 'regions', reviewer='carol', date='2026-12-26')
 js.window.__accepted = L.canonical_json(m.doc.to_dict())
+# alice's labels as if she had drawn them one level coarser: half the size, rounded up, and as origin the center of the first voxel
+v = alice.volume
+size = tuple(2 * s for s in v.voxel_size_um)
+low = M.resample_document(alice, L.VolumeRef(tuple(-(-n // 2) for n in v.shape), size, tuple(o + s / 2 for o, s in zip(v.origin_um, v.voxel_size_um)),
+                          dandiset=v.dandiset, asset=v.asset, level=v.level + 1, places=v.places))
+for a in low.annotations.values():
+    a.properties['level'] = v.level + 1
+two = M.merge_documents({'alice': low, 'bob': bob}, merged_by='carol', date='2026-12-26').doc
+js.window.__levels = L.canonical_json(two.to_dict())
 sys.path.remove('/opt/merging')
 print(sorted(m.doc.label_sets))`);
-const mergedText = await G.page.evaluate(() => { const w = document.getElementById('ng').contentWindow; return [w.__merged, w.__accepted]; });
+const mergedText = await G.page.evaluate(() => { const w = document.getElementById('ng').contentWindow; return [w.__merged, w.__accepted, w.__levels]; });
 check('G: the library merges the two files', made.ok && mergedText.every(Boolean), String(made.out).trim().slice(-300));
 if (!mergedText.every(Boolean)) await finish();
-const mergedFiles = ['merged-labels.json', 'accepted-labels.json'].map((f, i) => { const file = path.join(OUT, f); fs.writeFileSync(file, mergedText[i]); return file; });
+const mergedFiles = ['merged-labels.json', 'accepted-labels.json', 'two-levels.json'].map((f, i) => { const file = path.join(OUT, f); fs.writeFileSync(file, mergedText[i]); return file; });
 /** what a person gets who picks a label file: the page's answer, once it is there */
 async function open(t, file) {
   await t.page.evaluate(() => { window.__was = window.__project.last; }); await t.page.setInputFiles('#trace-load', file);
@@ -390,17 +399,21 @@ const movedG = await edit(G.page, own[0], { op: 'translate', d: [0, 5] }), relG 
 const keptG = await edit(G.page, 'both', { op: 'translate', d: [0, 5] }), g2 = await seen(G);
 check('G: a person\'s shape can be moved and relabeled, one of the consensus not; a set switched on stays on', movedG === 'ok' && relG === 'ok' && /consensus/.test(keptG) && g2.layers.regions__alice === true && g2.layers.regions__bob === false
   && (await voxel(G, 'regions__alice', P3.left)) === 6 && (await voxel(G, 'regions__bob', P3.left)) === 5, `${movedG} | ${relG} | ${keptG} | ${JSON.stringify(g2.layers)}`);
-// a new shape goes to the plain set, which makes nothing accepted
-const drewG = await G.page.evaluate((id) => { const h = window.__shell.hook(), n = h.core.dimensionNames(), at = h.core.position(), o = h.trace.outlines().find((x) => x.id === id);
-  return h.trace.trace(o.points.map(([x, y]) => n.map((k, i) => (k === 'x' ? x : k === 'y' ? y + 1500 : at[i]))), 'z', { task: 'regions', cls: 5, mode: 'add' }, { kind: 'polygon', fill: true }).then((r) => !!r); }, own[4]);
+// a new shape goes into a set of the person who draws it: the plain set would say that a reviewer accepted it
+const drawNew = (from) => G.page.evaluate((id) => { const h = window.__shell.hook(), n = h.core.dimensionNames(), at = h.core.position(), o = h.trace.outlines().find((x) => x.id === id);
+  return h.trace.trace(o.points.map(([x, y]) => n.map((k, i) => (k === 'x' ? x : k === 'y' ? y + 1500 : at[i]))), 'z', { task: 'regions', cls: 5, mode: 'add' }, { kind: 'polygon', fill: true }).then((r) => !!r); }, from), drewG = await drawNew(own[4]);
+const mineG = 'regions__editor-g', drawnG = await G.page.evaluate((set) => { const t = window.__shell.hook().trace; return [t.counts(set)[5] > 0, t.counts('regions')[5] || 0]; }, mineG), gNew = await seen(G);
+check('G: a new shape is painted in the set of who drew it, not in the plain one', drewG && drawnG.join() === 'true,0' && gNew.layers[mineG] === true && !('regions' in gNew.layers), `${drawnG} | ${JSON.stringify(gNew.layers)}`);
+const bareG = JSON.parse(await G.page.evaluate(() => window.__shell.hook().trace.exportJson({ names: false }))).label_sets;
+check('G: without names, the name is not in the name of the set', 'regions__new' in bareG && !(mineG in bareG) && !('regions' in bareG), Object.keys(bareG).join());
 await G.page.evaluate((id) => window.__shell.hook().trace.setHidden(id, true), `bob/${S2.id}`);
 const asked = G.page.waitForSelector('#names-dialog[open]', { timeout: 60000 }).then(() => press(G.page, '#names-dialog-save'), () => {});   // the comments go into the file
 const saveG = await save(G, 'merged.allineate.zip'), fileG = JSON.parse(saveG.text), wasG = JSON.parse(mergedText[0]), same = (k) => JSON.stringify(fileG.label_sets[k]) === JSON.stringify(wasG.label_sets[k]);
-check('G: saved, the file has every set and shape; only alice\'s set changed, and the edited shapes name their editor', drewG && Object.keys(fileG.label_sets).sort().join() === ['regions', ...Object.keys(wasG.label_sets)].sort().join() && !same('regions__alice')
+check('G: saved, the file has every set and shape; only alice\'s set changed, and the edited shapes name their editor', drewG && Object.keys(fileG.label_sets).sort().join() === [mineG, ...Object.keys(wasG.label_sets)].sort().join() && !same('regions__alice')
   && ['regions__bob', 'regions__candidate', 'tissue__candidate'].every(same) && wasG.annotations.every((q) => saveG.anns[q.id] && (own.slice(0, 2).includes(q.id) ? saveG.anns[q.id].properties.edited_by === 'editor-g' : JSON.stringify(saveG.anns[q.id]) === JSON.stringify(q))),
   Object.keys(fileG.label_sets).filter((k) => !same(k)).join());
 const G3 = await loadFile(G, saveG.file); await until(G.page, () => window.__shell.hook().trace.regions().length === 9, null, 60000); const g3 = await seen(G);
-check('G: opened again as a project, all of it is there, a hidden shape too, and the computed set is still painted', G3.ok && Object.keys(g3.shapes).length === 9 && g3.layers.regions && g3.layers.regions__candidate && Object.values(g3.shapes).filter((r) => r.hidden).map((r) => r.id).join() === `bob/${S2.id}`
+check('G: opened again as a project, all of it is there, a hidden shape too, and the computed set is still painted', G3.ok && Object.keys(g3.shapes).length === 9 && g3.layers[mineG] === false && g3.layers.regions__candidate && Object.values(g3.shapes).filter((r) => r.hidden).map((r) => r.id).join() === `bob/${S2.id}`
   && g3.shapes[own[0]].edited_by === 'editor-g' && g3.shapes[own[0]].comments === 1, `${G3.msg} | ${JSON.stringify(Object.values(g3.shapes).map((r) => [r.id, r.hidden]))}`);
 // a file that cannot be opened leaves the view as it was: one of another level, and one whose layers the viewer does not take
 const clearG = () => G.page.evaluate(() => window.__shell.hook().trace.clear()), empty = (x) => !Object.keys(x.shapes).length && x.grid === null && !x.unsaved && !x.layers.regions__candidate;
@@ -414,5 +427,15 @@ const G6 = await open(G, mergedFiles[1]), g6 = await seen(G);
 check('G: a merged file with an accepted set opens: that set is painted, and no other', G6.ok && /\. Filled: the accepted labels\. /.test(g6.told) && (await at(G.page, P3.left)) === 5
   && Object.entries(g6.layers).filter(([, on]) => on).map(([k]) => k).join() === 'regions' && Object.keys(g6.layers).length === 5, `${G6.msg} | ${g6.told} | ${JSON.stringify(g6.layers)}`);
 check('G: saved without a change, it is the same too', (await written(G)) === mergedText[1]);
+await ctl(G.page, '#trace-annotator', 'Alice');
+const drewA = await drawNew(own[4]), g7 = await seen(G), fileA2 = JSON.parse(await written(G)), wasA = JSON.parse(mergedText[1]), changedA = Object.keys(fileA2.label_sets).filter((k) => JSON.stringify(fileA2.label_sets[k]) !== JSON.stringify(wasA.label_sets[k]));
+check('G: a person who has a set in the file draws into it, and it is painted; the accepted set stays', drewA && changedA.join() === 'regions__alice' && g7.layers.regions__alice === true && g7.layers.regions === true, `${changedA} | ${JSON.stringify(g7.layers)}`);
+await clearG();
+const G8 = await open(G, mergedFiles[2]), g8 = await seen(G), a8 = own.slice(0, 3), b8 = own.slice(3);
+check('G: files of two zoom levels, merged: it opens on the finer one, and the shapes of that one can be edited', G8.ok && Object.keys(g8.shapes).sort().join() === [...own].sort().join() && b8.every((id) => !g8.shapes[id].fixed)
+  && (await edit(G.page, b8[0], { op: 'translate', d: [0, 5] })) === 'ok', `${G8.msg} | ${JSON.stringify(Object.values(g8.shapes).map((r) => [r.id, r.fixed]))}`);
+const levelG = JSON.parse(mergedText[2]).volume.level;
+check('G: the shapes of the coarser one say why they stay', a8.filter((id) => g8.shapes[id].fill).every((id) => (g8.shapes[id].fixed || '').startsWith(`Shapes of label set regions__alice were drawn at level ${levelG + 1} of the image, and this file has level ${levelG}, so `)),
+  JSON.stringify(a8.map((id) => g8.shapes[id])));
 check('G: no page errors', !G.errs.length, G.errs.slice(0, 3).join(' | '));
 await finish();
