@@ -20,7 +20,7 @@ const fresh = async () => {
       const crash = sessionStorage.getItem('test-crash'); if (crash) { sessionStorage.removeItem('test-crash'); for (const [k, v] of JSON.parse(crash)) if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } } catch { /* a frame without storage */ } });
   return ctx;
 };
-const open = async (ctx) => { const q = await ctx.newPage(); q.on('dialog', (d) => d.accept()); q.on('pageerror', (e) => check('page error', false, e.message)); await q.goto(URL1); await ready(q); await sleep(1000); return q; };
+const open = async (ctx, url = URL1) => { const q = await ctx.newPage(); q.on('dialog', (d) => d.accept()); q.on('pageerror', (e) => check('page error', false, e.message)); await q.goto(url); await ready(q); await sleep(1000); return q; };
 const until = (q, f, a, timeout = 60000) => q.waitForFunction(f, a, { timeout }).then(() => true, () => false);
 const ready = (q) => until(q, () => { const c = window.__shell && window.__modes && window.__shell.current, h = c && window.__shell.hook(); return !!(h && h.ready && h.trace && h.core.layerSourceUrls().length); }, null, 90000);
 const draw = (q, dx) => q.evaluate(async (d) => { const h = window.__shell.hook(), c = h.core.position(), n = h.core.dimensionNames(); await h.trace.trace([[-300, -300], [300, -300], [300, 300], [-300, 300]].map(([x, y]) => c.map((v, i) => v + (n[i] === 'x' ? x + d : n[i] === 'y' ? y : 0))), 'z', { mode: 'add' }, { kind: 'polygon', fill: false }); }, dx);
@@ -64,6 +64,17 @@ console.log(`quick reloads: ${all} of ${ROUNDS}`);
   // ---- the page cannot be sure
   await a.evaluate(() => sessionStorage.setItem('test-late', '1')); await a.reload(); await ready(a); await told(a, /is back/); now = await state(a); check('the last change is not in the browser: the shapes are back, and the page says that it may be missing', now.ids === wa.ids && /is back, but the last change before the reload may be missing\. Check the shapes before you save\./.test(now.told), now.told); await ctx.close();
   ctx = await fresh(); a = await open(ctx); await a.evaluate(() => { IDBObjectStore.prototype.put = () => { throw new DOMException('full', 'QuotaExceededError'); }; }); await draw(a, 0); await sleep(1000); await a.reload(); await ready(a); check('nothing of it is in the browser: the page says so', await told(a, /was not saved, and could not be brought back/), (await state(a)).told); await ctx.close();
+
+  // ---- nothing is missing: the work was deleted, or saved in another tab. The page says nothing then
+  const NOT = /could not be brought back|open in another tab/, quiet = async (q) => { await sleep(4000); const s = await state(q); return [!NOT.test(s.told) && !s.ask, JSON.stringify(s)]; };
+  ctx = await fresh(); a = await open(ctx); await draw(a, 0); await saved(a); const link = await a.evaluate(() => window.__shell.shareUrl()); await draw(a, 800); await keeps(a, '1'); await a.goto('about:blank'); await a.goto(link); await ready(a); await asks(a);
+  await a.click('#draft-dialog-delete'); check('a link in the same tab, and "Delete it": nothing is kept', await keeps(a, '')); await a.reload(); await ready(a); check('... and the next reload does not say that something is missing', ...(await quiet(a))); await ctx.close();
+  ctx = await fresh(); a = await open(ctx); await draw(a, 0); await keeps(a, '1'); await a.goto('about:blank'); b = await open(ctx); await asks(b); await b.click('#draft-dialog-take'); await until(b, () => window.__shell.hook().trace.info().edits === 1); await saved(b); check('brought back in another tab and saved there: nothing is kept', await keeps(b, ''));
+  await a.goto(URL1); await ready(a); check('... and the first tab does not say that something is missing', ...(await quiet(a))); await ctx.close();
+
+  // ---- one slow write, and then a save: the entry goes at once
+  ctx = await fresh(); a = await open(ctx); await a.evaluate(() => { const put = IDBObjectStore.prototype.put; IDBTransaction.prototype.commit = () => {}; IDBObjectStore.prototype.put = function (...x) { const end = Date.now() + (window.__slow || 0), more = () => { if (Date.now() < end) this.count().onsuccess = more; }; const q = put.apply(this, x); more(); return q; }; window.__slow = 3000; });
+  await draw(a, 0); const slow = await keeps(a, '1'); await a.evaluate(() => { window.__slow = 0; }); await sleep(500); await draw(a, 800); await saved(a); const from = Date.now(); const went = await keeps(a, ''); check('after a write of 3 seconds the entry goes at once with the save', slow && went && Date.now() - from < 3000, `${slow} ${went} ${Date.now() - from} ms`); await ctx.close();
 
   // ---- "Discard", and then the page ends without a word: the tab has the view as it was last saved
   ctx = await fresh(); a = await open(ctx); await draw(a, 0); await talk(a, add('Stays.')); await saved(a); const first = await state(a); await gone(a); await draw(a, 800); await a.reload(); await ready(a); await told(a, /is back/); await a.click('#told button:has-text("Discard")'); await until(a, () => window.__shell.unsavedCount === 0); await sleep(1500);

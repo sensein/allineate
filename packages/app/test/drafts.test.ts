@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { Drafts, draftTime, type Draft, type Page } from '../src/drafts.js';
+import { Drafts, draftTime, type Done, type Draft, type Page } from '../src/drafts.js';
 
 function browser() {
   const kept = new Map<string, Draft>();
+  const done = new Map<string, Done>();
   const tab = new Map<string, string>();
   const open = new Map<string, () => Page>();
-  const seen = { failed: 0, writes: 0, full: false };
+  const seen = { failed: 0, writes: 0, full: false, slow: 0 };
   const page = (work: { now: string | null }, session = tab) =>
     new Drafts({
       take: () => (work.now === null ? null : { asset: 'a', name: 'A', count: 1, state: work.now }),
@@ -15,12 +16,21 @@ function browser() {
       wait: 1,
       store: {
         all: async () => [...kept.values()],
-        put: async (d) => {
+        done: async () => [...done.values()],
+        put: async (d, was) => {
           seen.writes++;
+          if (seen.slow) await new Promise((r) => setTimeout(r, seen.slow));
           if (seen.full) throw new DOMException('full', 'QuotaExceededError');
+          if (was) {
+            kept.delete(was.id);
+            done.set(was.id, was);
+          }
           kept.set(d.id, d);
         },
-        remove: async (id) => kept.delete(id),
+        remove: async (d) => {
+          done.set(d.id, d);
+          return kept.delete(d.id);
+        },
       },
       alive: {
         hold: (me) => void open.set(me().page, me),
@@ -104,6 +114,70 @@ describe('unsaved work in the browser (#492)', () => {
     await last.flush();
     b.goes(last);
     expect(await b.page({ now: null }).own('a')).toMatchObject({ draft: { state: 'and more' }, whole: true });
+  });
+  it('is gone at once when it is saved, also after a write that took long', async () => {
+    const b = browser();
+    const work = { now: '1' as string | null };
+    const p = b.page(work);
+    b.seen.slow = 150;
+    await p.flush();
+    work.now = '2';
+    p.changed(); // waits now: five times as long as the last write
+    const from = Date.now();
+    work.now = null;
+    p.changed();
+    while (b.kept.size && Date.now() - from < 3000) await new Promise((r) => setTimeout(r, 5));
+    expect(b.kept.size).toBe(0);
+    expect(Date.now() - from).toBeLessThan(500);
+    expect(b.tab.size).toBe(0);
+  });
+  it('that was deleted, or brought back and saved in another tab, is not missing', async () => {
+    const b = browser();
+    const goes = async (now: string) => {
+      const p = b.page({ now });
+      p.settle();
+      await p.flush();
+      b.goes(p);
+      return p.id;
+    };
+    // deleted in this tab, after it was asked about
+    await goes('x');
+    let p = b.page({ now: null });
+    const { draft } = (await p.own('a'))!;
+    p.settle();
+    expect(b.tab.size).toBe(0);
+    await p.remove(draft!);
+    b.goes(p);
+    expect(await b.page({ now: null }).own('a')).toBe(null);
+    // brought back in another tab: into an entry of that one
+    const id = await goes('y');
+    const other = b.page({ now: 'y' }, new Map());
+    const [d] = await other.find('a');
+    other.hold();
+    other.adopt(d!, true);
+    await other.flush();
+    expect(other.id).not.toBe(id);
+    expect([...b.kept.keys()]).toEqual([other.id]);
+    p = b.page({ now: null });
+    expect(await p.own('a')).toBe(null);
+    // the same, but the last change of this tab was in no entry
+    const k = JSON.parse(b.tab.get('hw-draft')!) as { n: number };
+    b.tab.set('hw-draft', JSON.stringify({ ...k, n: k.n + 1 }));
+    expect(await b.page({ now: null }).own('a')).toEqual({ draft: null, whole: false, elsewhere: false });
+  });
+  it('that moves here from another tab is found also when the page goes before that is written', async () => {
+    const b = browser();
+    const p = b.page({ now: 'y' }, new Map());
+    await p.flush();
+    b.goes(p);
+    const q = b.page({ now: 'y' });
+    const [d] = await q.find('a');
+    b.seen.full = true;
+    q.hold();
+    q.adopt(d!, true);
+    await q.flush();
+    b.goes(q);
+    expect(await b.page({ now: null }).own('a')).toMatchObject({ draft: { state: 'y' }, whole: true });
   });
   it('says when a change is not in it', async () => {
     const b = browser();
