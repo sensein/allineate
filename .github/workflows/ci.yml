@@ -355,6 +355,10 @@ jobs:
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/channels_test.mjs
+      - name: Original brings back the colors that were on screen (pictures compared, from the home page, links, several stains and views; issue #482; about eight minutes)
+        if: matrix.shard == 6
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/original_colors_test.mjs
       - name: Real weights under the site's policy (unet3d_tissue in the page's worker on WASM and software WebGPU, visit and reload; output vs the stored reference; a policy violation fails; issue #109)
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", WEIGHTS: "${{ runner.temp }}/weights" }
@@ -431,7 +435,7 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/scene_test.mjs
-      - name: OME-Zarr from Open data (made-up Zarrs v2 and v3 - volumes, slides, JPEG XL; values at every level, drawing, link, project, refusals; about five minutes)
+      - name: OME-Zarr from Open data (made-up Zarrs v2 and v3 - volumes, slides, JPEG XL; values at every level, drawing, link, project, refusals; about eight minutes)
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/open_zarr_test.mjs
