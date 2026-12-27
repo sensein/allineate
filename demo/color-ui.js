@@ -31,7 +31,7 @@ const CSS = `
 #chanpanel #ci [hidden], #chanpanel #ci[hidden] { display:none; }
 #darknote { position:absolute; left:50%; transform:translateX(-50%); top:34px; width:max-content; max-width:calc(100% - 40px); box-sizing:border-box; margin:0; padding:5px 10px;
   border:1px solid #777; border-radius:8px; background:rgba(20,21,26,.95); color:#eee; font-size:13px; z-index:5; }
-#darknote[hidden], #imagenote:not([hidden]) ~ #darknote { display:none; }
+#darknote[hidden], #notes:has(> p:not([hidden])) ~ #darknote { display:none; }
 #darknote button { width:auto; margin:0 0 0 8px; padding:1px 8px; }
 `;
 const part = (v) => `${+(v * 100).toFixed(1)}%`, signed = (v) => `${v > 0 ? '+' : ''}${Math.round(v * 100)}%`;
