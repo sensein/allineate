@@ -13,6 +13,9 @@ export interface HashGate {
   opened: string | null;
   /** the only hash Neuroglancer may read as it starts: the one the app page has checked, else '' (page-token.ts keeps it up to date) */
   passed: string;
+  /** Neuroglancer writes no address yet: it shows nothing, or less than the page was opened with, and a page that loads again at that moment
+   *  would open that. The hook ends it once Neuroglancer has the view (issue #568) */
+  starts: boolean;
   /** the latest changed hash that the hook has not taken yet */
   hash: string | null;
   /** the hook's handler for changed hashes, once it has started */
@@ -83,7 +86,7 @@ function showHash(w: GateWindow, hash: string, state: unknown): void {
  * the page is still starting finds it again. An error here goes to `failed`, which must stop the page, and is thrown again.
  */
 export function installHashGate(w: GateWindow, failed: (e: unknown) => void): HashGate {
-  const gate: HashGate = { opened: null, passed: '', hash: null, onHash: null };
+  const gate: HashGate = { opened: null, passed: '', starts: false, hash: null, onHash: null };
   const orFail = (step: () => void) => {
     try {
       step();
@@ -94,6 +97,12 @@ export function installHashGate(w: GateWindow, failed: (e: unknown) => void): Ha
   };
   orFail(() => {
     w.__hwHashGate = gate;
+    const { history } = w;
+    const write = history.replaceState;
+    history.replaceState = function (state, unused, url) {
+      // Neuroglancer names only the hash, and the scripts of this site the whole address
+      if (!gate.starts || !String(url).startsWith('#')) write.call(this, state, unused, url);
+    };
     w.addEventListener(
       'hashchange',
       (e) => {
@@ -125,6 +134,7 @@ export function installHashGate(w: GateWindow, failed: (e: unknown) => void): Ha
     const kept = (w.history.state as { hwOpened?: unknown } | null)?.hwOpened;
     const hash = w.location.hash.length > 1 ? w.location.hash : typeof kept === 'string' ? kept : '';
     if (!hash) return;
+    gate.starts = true;
     if (checkedByShell(w)) {
       gate.passed = w.location.hash;
       return;

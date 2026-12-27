@@ -32,6 +32,7 @@ export function modeAfterLoad(savedUi, now = '') {
  * Wire the "Project file" controls. `restore({ ui, ng }, source)` opens a saved view in a new Neuroglancer frame (shell.js); `hook()` is
  * that frame's window.__hwNg, `onScreen()` the slab on screen (restore resolves to the one it opened); `assets` the DANDI zarr rows (assets.json) the sources are described with;
  * `askAway(also)` asks about what the last file has and this page does not since a reload, and about `also`, false: do not save;
+ * `shapesHere()` waits until the shapes are in a viewer that was loaded again alone, and throws when they do not come (#568);
  * `sayNames(texts)` says that names typed for the shapes of these label documents go into the file, false: do not save;
  * `failed(text, close)` shows what went wrong on the image, '': no longer; `close()`: the person has read it;
  * `offerEditorCode(code, source)` puts code for the Python editor in the review panel; `modes()` the modes UI (window.__modes: `setMode`), or null without it.
@@ -39,7 +40,7 @@ export function modeAfterLoad(savedUi, now = '') {
  * `uiState()` is the `ui` a project file stores, and `applyAnnotate(ui.annotate)` puts back Annotate's settings from one (issue #253): a
  * project file's only, never a link's.
  */
-export function installProject({ $, sources = () => [], hook, uiState, applyAnnotate = () => {}, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, shapesDone = async () => {}, askName = async () => true, askAway = async () => true, sayNames = async () => true, failed = () => {}, banner, assets, offerEditorCode, modes = () => null, marking = () => false, tell = () => {} }) {
+export function installProject({ $, sources = () => [], hook, uiState, applyAnnotate = () => {}, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, shapesDone = async () => {}, shapesHere = async () => {}, askName = async () => true, askAway = async () => true, sayNames = async () => true, failed = () => {}, banner, assets, offerEditorCode, modes = () => null, marking = () => false, tell = () => {} }) {
   const site = () => new URL('.', location.href).href;
   // project: the label documents of the last project loaded ({ file, hook, doc, rev, active, docs: [{ name, text }] }); hook,
   // doc and rev identify the tracing store the shown document `active` went into, so a save can tell whether it changed. After a save the
@@ -107,10 +108,10 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   }
 
   async function save() {
-    const h = hook(); if (!h || !h.ready || !h.viewState) throw new Error('the viewer is not ready yet');
+    const viewer = () => { const v = hook(); if (!v || !v.ready || !v.viewState) throw new Error('the viewer is not ready yet'); return v; }; viewer();
     const lost = state.unopened && state.unopened.view === onScreen() ? `The labels of ${shownText(state.unopened.file, 80)} could not be opened, so this view does not have them` : '';
     if (!(await askAway(lost))) { say('not saved'); return null; }                // at once: the labels need Python, which takes seconds to start
-    state.unopened = null;
+    state.unopened = null; const h = viewer();                                    // now: it may have been loaded again while that waited (#568)
     await shapesDone(h, say, 'file');                                            // a shape that is still being filled belongs into the file
     if ($('proj-names').checked && !(await askName(h.trace))) { say('not saved'); return null; }
     const done = savePoint(h), written = filePoint(h), { labels, said } = await labelsToSave(h);
@@ -155,6 +156,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   }
   /** "Load labels", or a label file dropped: trace-ui checks its size before it reads it (#77); what is wrong is said as for a project file (#357) */
   async function loadLabels(file) {
+    await shapesHere();
     const r = await (await readyHook()).trace.loadFile(file);
     state.unopened = null;                                                         // labels are here now: Save no longer asks about those of a project (#526)
     say(`loaded labels from ${file.name}: ${r.blocks} label blocks, ${r.outlines} outlines`); wrong.delete(NOT_OPENED);
@@ -162,6 +164,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   /** "Add only the comments": those of a project or label file go onto the shapes that are on screen, and nothing else of the file comes in (#462) */
   async function addComments(file) {
     if (file.size > PROJECT_LIMITS.fileBytes) throw new Error(`${file.name} has ${(file.size / 2 ** 20).toFixed(0)} MB (limit ${PROJECT_LIMITS.fileBytes / 2 ** 20} MB)`);
+    await shapesHere();
     const h = await readyHook(), bytes = new Uint8Array(await file.arrayBuffer());
     let docs;
     if (sniffProject(bytes) === 'labels-json') { checkLabelFileSize(file.size, file.name); docs = [JSON.parse(new TextDecoder().decode(bytes))]; } else docs = (await readProject(bytes)).labels.map((l) => l.doc);
