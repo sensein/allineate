@@ -108,7 +108,7 @@ export function installColor(o) {
   const openOf = (im) => [im.id, ...(im.beside || []).map((b) => b.zarr.zarr)].join();   // the same first image with others beside it is another view
   let chosen = { open: '', beside: -1 };                                          // of images that are open together: the one that the person adjusts; -1: the first
   let waits = '';                                                                   // why the panel has nothing to set
-  let channel = null, before = null, choosing = false;                              // the channel whose settings are open; which ones "Only" switched off; its colors are open too
+  let channel = null, before = null, choosing = false, about = '';                  // the channel whose settings are open; which ones "Only" switched off; its colors are open too
   /** the image that the panel is about */
   function aim() {
     const im = o.image(), b = im && im.beside && chosen.open === openOf(im) ? im.beside[chosen.beside] : null;
@@ -144,6 +144,7 @@ export function installColor(o) {
       display: { ...(c.kind === 'custom' ? {} : { black: c.lo, white: c.hi, gamma: c.gamma, brightness: c.brightness, contrast: c.contrast, color: c.color, fire: c.lut === 'fire' }), ...(many && !seen ? { opacity: c.opacity } : {}),
         ...(seen && c.kind !== 'custom' ? { color: inView(c).color, fire: inView(c).fire, ...(inView(c).range ? { black: inView(c).range.lo, white: inView(c).range.hi, gamma: inView(c).range.gamma } : {}) } : {}) } }));
     if (!all.length) return;
+    if (sets) { const { set } = sets.info(), at = JSON.stringify([set.active, set.views.length, all.length]); if (at !== about) { about = at; if (channel !== null && !all[channel]?.shown) channel = null; } }   // another view: the settings of a stain that it shows
     view = { h, im: null, slab: true, sets, logs: true, beside: -1, z: 0, rows: all, row: all[channel] || all.find((r) => r.shown) || all[0] };
   }
   const isColor = (v) => v.set !== undefined, displayOf = (v) => (v.picture ? v.row.display : isColor(v) ? colorDisplay(v.row.controls, v.set) : v.row.display), most = (im) => (/16/.test(im.dtype) ? 65535 : 255);
