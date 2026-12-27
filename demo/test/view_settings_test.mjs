@@ -1,6 +1,8 @@
 // The viewing settings with views side by side (#547), on slab 33 of DANDI 000108 with its stains, its MRI and its photo (over the network): the
 // panel is about the view that a person chose, and each setting changes that view and no other. The settings go along to the next slab, to a slab
-// that has only a photo, and into links and project files; "Reset" is how a view opened. By touch at iPad size too. Env: SITE, SHOT_DIR, PORT
+// that has only a photo, and into links and project files; "Reset" is how a view opened. By touch at iPad size too.
+// Two halves, so that no group of tests in CI gets too long: this file runs slab 33, view_settings_slabs_test.mjs runs slab 98 (PART=slabs) and
+// the low windows. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import { createHash } from 'crypto'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import * as D from './display.mjs';
@@ -35,7 +37,9 @@ const drawn = (p) => p.evaluate(() => JSON.stringify(window.__shell.hook().core.
 const choose = async (p, name, tap) => { const b = p.locator('#ci-views').getByText(name, { exact: true }); await (tap ? b.tap() : b.click()); await sleep(900); };
 const shown = (p) => p.evaluate(() => [...document.querySelectorAll('#ci-rows .ci-hd')].map((l) => l.querySelector('.ci-name').textContent.replace(/ \(.*/, '')).join()), looks = async (p) => (await sets(p, 'set')).looks || null;
 
-const A = `${URL0}?app=explore&sub=MITU01&stain=NN&sample=33&views=mri`, p = await start(A, 3), names = (await sets(p, 'names')).map((v) => v.name), stains = names.find((n) => /NN/.test(n));
+const A = `${URL0}?app=explore&sub=MITU01&stain=NN&sample=33&views=mri`, SLABS = process.env.PART === 'slabs';
+if (!SLABS) {
+const p = await start(A, 3), names = (await sets(p, 'names')).map((v) => v.name), stains = names.find((n) => /NN/.test(n));
 check('slab 33 opens with its MRI, its photo and its stains', names.length === 3 && names.includes('MRI') && names.includes('Photo') && !!stains, names.join(' | '));
 check('the panel names the views, and marks the chosen one', (await p.$$eval('#ci-views button', (l) => l.map((b) => b.textContent))).join() === names.join() && (await p.$$eval('#ci-views button.on', (l) => l.length)) === 1);
 const first = await pictures(p), again = await pictures(p); check('the views stand still', !changed(first, again), JSON.stringify([first, again]));
@@ -78,6 +82,8 @@ await r.context().close(); await p.click('#set-mri'); await still(p, 3);
 await p.evaluate(() => void window.__shell.openSample({ sub: 'MITU01', stain: 'NN', sample: '34', channels: [] })); await p.waitForFunction(() => window.__shell.current && window.__shell.current.at.sample === '34', null, { timeout: 120000 }); await still(p, 3);
 check('the next slab has the same settings', JSON.stringify(await looks(p)) === JSON.stringify(kept), JSON.stringify(await looks(p))); await D.open(p); await choose(p, 'Photo'); check('and the panel shows them', await val(p, 'gamma') === '1.60', await val(p, 'gamma')); await p.context().close();
 
+}
+if (SLABS) {
 // the other sets of views, on slab 98: each control changes the view that is chosen, or is not there
 const s = await start(`${URL0}?app=explore&sub=MITU01&stain=NN&sample=98&views=stains`, 4), OFFERED = ['View', 'Show', 'Color', 'Only', 'Black point', 'White point', 'Gamma', 'Auto', 'Reset', 'Brightness', 'Contrast', 'Results of models', 'Background Black', 'Background Gray', 'Background White', 'Another background color'];
 for (const [set, n] of [['stains', 4], ['flip', 1], ['samples', 2]]) {
@@ -109,9 +115,12 @@ for (const [width, height] of [[1100, 520], [1024, 600], [1280, 720]]) {
   check(`${width} x ${height}: the panel is below the row with the views, and its button is free`, a.y >= bar.y + bar.height && a.height >= 120 && (a.x >= b.x + b.width || a.y + a.height <= b.y), JSON.stringify([a, bar, b])); await l.screenshot({ path: path.join(SHOTS, `view_settings_low_${width}.png`) }); await l.context().close();
 }
 
+}
+if (!SLABS) {
 // a slab that has only a photo, by touch at iPad size
 const alone = (c) => c.route('**/slab-places.json', async (r) => { const s = await r.fetch(), d = await s.json(); for (const k of Object.keys(d.slabs)) if (/^33 /.test(k)) delete d.slabs[k]; await r.fulfill({ json: d }); });
 const t = await start(A, 2, { viewport: { width: 1180, height: 820 }, hasTouch: true }, alone), has = (await sets(t, 'names')).map((v) => v.name); check('a slab with a photo only: two views', has.includes('Photo') && !has.includes('MRI'), has.join(' | '));
 const before = await pictures(t); await choose(t, 'Photo', true); await type(t, 'white', '60'); const lit = await pictures(t); check('its photo is set by touch, and no other view changes', changed(before, lit) === 'Photo', changed(before, lit)); await t.screenshot({ path: path.join(SHOTS, 'view_settings_ipad.png') });
 await t.tap('#ci-reset'); check('"Reset" by touch', !changed(before, await pictures(t)));
+}
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);
