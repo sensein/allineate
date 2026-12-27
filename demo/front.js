@@ -110,30 +110,30 @@ function readLinkedView(text2) {
   return readableView(saved);
 }
 
-// packages/app/src/modes/pane.ts
-var PANE_KEY = "hw-py-pane";
-var PANE_MIN_W = 300;
-var PANE_MIN_H = 160;
-var defaultPane = () => ({ open: true, w: 0, h: 0 });
-var size = (x, min) => typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.max(min, Math.round(x)) : 0;
-function parsePane(raw) {
-  const d = defaultPane();
-  if (!raw) return d;
-  try {
-    const o = JSON.parse(raw);
-    if (!o || typeof o !== "object") return d;
-    return { open: typeof o.open === "boolean" ? o.open : d.open, w: size(o.w, PANE_MIN_W), h: size(o.h, PANE_MIN_H) };
-  } catch {
-    return d;
-  }
-}
-var LIST_KEY = "hw-explore-panel";
-var LIST_WIDTHS = ["list", "thumbs", "closed"];
-var parseListWidth = (raw) => LIST_WIDTHS.find((w) => w === raw) ?? "list";
-
 // packages/app/src/modes/state.ts
 var MODES = ["explore", "annotate", "review", "workbench"];
 var isMode = (x) => typeof x === "string" && MODES.includes(x);
+var MODE_SPECS = {
+  explore: {
+    label: "Explore",
+    hint: "Browse the samples and stains of DANDI 000108; open one in the viewer",
+    layout: "keep",
+    ui: { showTopBar: null, showLayerPanel: null }
+  },
+  annotate: { label: "Annotate", hint: "Trace regions plane by plane", layout: "xy", ui: { showTopBar: false, showLayerPanel: false } },
+  review: {
+    label: "Review",
+    hint: "Judge labeled structures, or a queue of views",
+    layout: "xy",
+    ui: { showTopBar: false, showLayerPanel: false }
+  },
+  workbench: {
+    label: "Workbench",
+    hint: "All controls, and Python on the view",
+    layout: "keep",
+    ui: { showTopBar: null, showLayerPanel: null }
+  }
+};
 var EXPLORE_GROUPS = ["dataset", "subject", "contrast", "region", "month"];
 var EXPLORE_ORDERS = ["position", "section", "date"];
 var EXPLORE_FILTERS = ["dataset", "subject", "contrast", "region", "text"];
@@ -231,6 +231,85 @@ var KEY_LIST = [
     ]
   }
 ];
+
+// packages/app/src/modes/loading.ts
+var SLOW = 1e4;
+var SLOW_TEXT = "The connection is slow. The page is still loading.";
+var NEXT = [
+  "assets.json",
+  "models/fov_labels.json",
+  "models/registry.json",
+  "models/registry.schema.json",
+  "models/index.json",
+  "py/demos/index.json",
+  "py/demos/03_blobs.py",
+  "modes.js"
+];
+function showLoading(at, failed) {
+  const root = document.documentElement;
+  const text2 = Object.assign(document.createElement("div"), { id: "hw-loading", className: "hw-panel" });
+  Object.assign(text2.dataset, { for: at.mode, area: at.mode === "annotate" ? "right" : "left" });
+  if (at.mode === "review" && at.review === "set") text2.classList.add("hw-set");
+  if (at.mode === "explore" && at.list === "closed") Object.assign(text2.style, { gridArea: "main", placeSelf: "start" });
+  text2.setAttribute("role", "status");
+  text2.setAttribute("aria-atomic", "false");
+  const add = (line) => text2.append(Object.assign(document.createElement("p"), { className: "note", textContent: line }));
+  const start = performance.now();
+  const timers = [];
+  const look = () => {
+    if (document.getElementById("hw-top")) return end();
+    const app2 = document.getElementById("app");
+    if (text2.isConnected || root.dataset.hwCss !== "ok" || !app2?.querySelector(":scope > main")) return;
+    app2.append(text2);
+    timers.push(setTimeout(() => add(`Loading ${MODE_SPECS[at.mode].label}`), 100));
+    timers.push(setTimeout(() => add(SLOW_TEXT), Math.max(200, start + SLOW - performance.now())));
+    for (const href of NEXT) {
+      const l = Object.assign(document.createElement("link"), { href });
+      if (href.endsWith(".js")) l.rel = "modulepreload";
+      else Object.assign(l, { rel: "preload", as: "fetch", crossOrigin: "anonymous" });
+      document.head.append(l);
+    }
+  };
+  const seen = new MutationObserver(look);
+  let over = false;
+  const end = () => {
+    over = true;
+    seen.disconnect();
+    document.removeEventListener("hw-css", look);
+    timers.forEach(clearTimeout);
+    text2.remove();
+  };
+  seen.observe(document.body, { childList: true, subtree: true });
+  document.addEventListener("hw-css", look);
+  look();
+  const load = () => void import("./shell.js").then(end, () => {
+    if (!over) failed();
+    end();
+  });
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", load);
+  else load();
+}
+
+// packages/app/src/modes/pane.ts
+var PANE_KEY = "hw-py-pane";
+var PANE_MIN_W = 300;
+var PANE_MIN_H = 160;
+var defaultPane = () => ({ open: true, w: 0, h: 0 });
+var size = (x, min) => typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.max(min, Math.round(x)) : 0;
+function parsePane(raw) {
+  const d = defaultPane();
+  if (!raw) return d;
+  try {
+    const o = JSON.parse(raw);
+    if (!o || typeof o !== "object") return d;
+    return { open: typeof o.open === "boolean" ? o.open : d.open, w: size(o.w, PANE_MIN_W), h: size(o.h, PANE_MIN_H) };
+  } catch {
+    return d;
+  }
+}
+var LIST_KEY = "hw-explore-panel";
+var LIST_WIDTHS = ["list", "thumbs", "closed"];
+var parseListWidth = (raw) => LIST_WIDTHS.find((w) => w === raw) ?? "list";
 
 // packages/app/src/modes/first.ts
 var OPEN_KEY = "hw-review-set";
@@ -341,6 +420,7 @@ function drawFirst(body, l) {
   Object.assign(body.dataset, { hwMode: l.mode, hwExplore: l.explore, hwList: l.list, hwReview: l.review, hwPy: l.py });
   if (l.guest) body.dataset.hwGuest = "1";
   if (l.image === false) body.dataset.hwImage = "none";
+  showLoading(l, () => void modesCss().then(say));
 }
 
 // packages/app/src/front/address.ts
