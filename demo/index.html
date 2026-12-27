@@ -116,11 +116,12 @@
   #opendata fieldset label { display:inline; } #opendata fieldset label.od-check { display:flex; }
   #bn-about { width:auto; margin:0; padding:1px 8px; font-size:12px; flex:none; }
   /* About (#444): the title, then the row of categories and the search, which stay in sight, then the text, which scrolls */
+  /* the search gives way to the row, from 220 px down to 120 px, so that the row does not hang on the width of a font; only past that the row scrolls */
   #about { width:min(900px, 94vw); height:88vh; max-height:88vh; padding:0; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--ink); } #about[open] { display:flex; flex-direction:column; }
   #about::backdrop { background:rgba(0,0,0,.45); } #about :focus-visible { outline:2px solid var(--accent); outline-offset:1px; } #about-tabs button:focus-visible { outline-offset:-2px; }
   #about header { flex:none; display:flex; align-items:center; gap:10px; padding:10px 16px; border-bottom:1px solid var(--line); } #about-nav { flex:none; display:flex; align-items:flex-end; gap:12px; padding:8px 16px 0; border-bottom:1px solid var(--line); }
-  #about header h2 { margin:0; font-size:16px; flex:1; } #about-close { width:auto; margin:0; } #about-find { width:220px; margin:0 0 3px; font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:5px 6px; } #about-find::placeholder { color:var(--muted); }
-  #about-tabs { display:flex; gap:3px; flex:1; min-width:0; overflow-x:auto; scrollbar-width:none; margin-bottom:-1px; } #about-tabs::-webkit-scrollbar { display:none; } #about-tabs.more { -webkit-mask-image:linear-gradient(to right, #000 82%, transparent); mask-image:linear-gradient(to right, #000 82%, transparent); scroll-padding-inline-end:18%; } #about-tabs button { flex:none; width:auto; margin:0; border-radius:6px 6px 0 0; padding:5px 10px; white-space:nowrap; }
+  #about header h2 { margin:0; font-size:16px; flex:1; } #about-close { width:auto; margin:0; } #about-find { flex:0 1 220px; min-width:120px; margin:0 0 3px; font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:5px 6px; } #about-find::placeholder { color:var(--muted); }
+  #about-tabs { display:flex; gap:3px; flex:1 0 auto; min-width:0; max-width:calc(100% - 132px); overflow-x:auto; scrollbar-width:none; margin-bottom:-1px; } #about-tabs::-webkit-scrollbar { display:none; } #about-tabs.more { -webkit-mask-image:linear-gradient(to right, #000 82%, transparent); mask-image:linear-gradient(to right, #000 82%, transparent); scroll-padding-inline-end:18%; } #about-tabs button { flex:none; width:auto; margin:0; border-radius:6px 6px 0 0; padding:5px 10px; white-space:nowrap; }
   #about-tabs button[aria-selected="true"] { background:var(--panel); border-color:var(--accent); border-bottom-color:var(--panel); color:var(--accent); font-weight:600; } #about-tabs button.none { color:var(--muted); }
   #about-tabs .n { display:inline-block; min-width:16px; margin-left:4px; padding:0 4px; border-radius:9px; background:var(--line); color:var(--ink); font-size:11px; font-weight:600; text-align:center; } #about-tabs button[aria-selected="true"] .n { background:var(--accent); color:var(--panel); }
   :is(#leave, #who) { width:min(520px, 94vw); padding:14px 18px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--ink); font-size:13px; }
@@ -138,8 +139,8 @@
   #about mark { background:#ffe27a; color:#1c1c1a; border-radius:2px; padding:0 1px; } :root[data-theme="dark"] #about mark, body[data-hw-mode="annotate"] #about mark { background:#8a6d00; color:#fff; }
   @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) #about mark { background:#8a6d00; color:#fff; } }
   /* a phone: About fills the screen, the search goes under the row, and the row scrolls sideways (it fades out while there is more) */
-  @media (max-width:600px) { #about { width:100vw; max-width:none; height:100vh; height:100dvh; max-height:none; margin:0; border:0; border-radius:0; } #about-nav { flex-direction:column; align-items:stretch; gap:8px; padding:8px 12px 0; } #about-find { width:100%; margin:0; }
-    #about-tabs { flex:none; }
+  @media (max-width:600px) { #about { width:100vw; max-width:none; height:100vh; height:100dvh; max-height:none; margin:0; border:0; border-radius:0; } #about-nav { flex-direction:column; align-items:stretch; gap:8px; padding:8px 12px 0; } #about-find { flex:none; width:100%; margin:0; }
+    #about-tabs { flex:none; max-width:none; }
     #about-body { padding:4px 12px 16px; } .about-list.long summary { flex-wrap:wrap; } .about-lic { flex-basis:100%; padding-left:18px; } }
   @media (pointer:coarse) { #about :is(button, input) { min-height:44px; } #about-find { font-size:16px; } .about-list.long summary { min-height:44px; padding:11px 4px; } }   /* 16 px: Safari zooms into a smaller field */
   /* the app's page shows nothing while it waits for the styles of the modes, but for what it says when they do not come (#426). Only
