@@ -663,10 +663,13 @@
     "inputs": [
      {
       "author": "a1",
-      "doc_hash": "ae066626e9c68a3aa64161a654f29ac15dec8794431eda32711ff05a651ff3c8",
+      "doc_hash": "e9f10071a156c9a4a2ed4a08601b0c9ef3bf88d9d9681fe0e232dc20462e17bb",
       "doc_id": "merged-history",
       "level": 6,
       "not_taken": {
+       "edits": {
+        "regions__b2": 1
+       },
        "sets": {
         "regions__b2": 2
        }
@@ -698,10 +701,13 @@
     "inputs": [
      {
       "author": "a1",
-      "doc_hash": "ae066626e9c68a3aa64161a654f29ac15dec8794431eda32711ff05a651ff3c8",
+      "doc_hash": "e9f10071a156c9a4a2ed4a08601b0c9ef3bf88d9d9681fe0e232dc20462e17bb",
       "doc_id": "merged-history",
       "level": 6,
       "not_taken": {
+       "edits": {
+        "regions__b2": 1
+       },
        "sets": {
         "regions__b2": 2
        }
