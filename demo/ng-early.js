@@ -3,13 +3,14 @@
 (() => {
   // packages/core/src/frame-view.ts
   var FRAME_HASH = 1e6;
-  function skipLongAddresses(h) {
+  function skipLongAddresses(h, page = null) {
     const write = h.replaceState;
     h.replaceState = function(state, unused, url) {
+      const long = String(url ?? "").length > FRAME_HASH;
       try {
-        write.call(this, state, unused, url);
+        write.call(this, state, unused, long && page !== null ? page : url);
       } catch (e) {
-        if (String(url ?? "").length <= FRAME_HASH) throw e;
+        if (!long) throw e;
       }
     };
   }
@@ -168,8 +169,8 @@
 
   // packages/core/src/ng-early.ts
   keepStorageApart(window);
-  skipLongAddresses(window.history);
   var w = window;
+  skipLongAddresses(window.history, openedByShell(w) ? withoutHash(w.location.href) : null);
   var failed = () => {
     window.stop();
     const p = document.createElement("p");
