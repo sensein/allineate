@@ -1,0 +1,49 @@
+// Shapes on a slab with a second stain, after the person moved the image layers (issue #521). The second stain on top does not change the
+// image of the shapes: a new shape goes with the others, and after a reload all of them come back, with their comment, and nothing is said to
+// be missing. The order of the layers stays as the person left it. Env: SITE, SHOT_DIR, PORT
+import { chromium } from 'playwright';
+import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+import { readProject } from '../project.js';
+import { watchCsp } from './csp_watch.mjs';
+const PORT = +(process.env.PORT || 8479), HERE = path.dirname(fileURLToPath(import.meta.url)), SHOTS = process.env.SHOT_DIR || '.';
+const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
+await new Promise((res) => srv.stdout.once('data', res));
+const URL1 = `http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01h3&stain=LEC&sample=4`, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), J = JSON.stringify;
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const csp = watchCsp(browser), ctx = await browser.newContext({ viewport: { width: 1300, height: 850 }, acceptDownloads: true });
+let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 900) : '')); };
+await ctx.addInitScript(() => { try { if (window.top === window) sessionStorage.setItem('hw-annotator', 'Ana'); } catch { /* a frame without storage */ } });
+const p = await ctx.newPage(); p.on('dialog', (d) => d.accept()); p.on('pageerror', (e) => check('page error', false, e.message));
+const until = (f, a, timeout = 60000) => p.waitForFunction(f, a, { timeout }).then(() => true, () => false);
+const ready = () => until(() => { const c = window.__shell && window.__modes && window.__shell.current, h = c && window.__shell.hook(); return !!(h && h.ready && h.trace && h.core.layerSourceUrls().length); }, null, 90000);
+const draw = (dx) => p.evaluate(async (d) => { const h = window.__shell.hook(), c = h.core.position(), n = h.core.dimensionNames(); await h.trace.trace([[-300, -300], [300, -300], [300, 300], [-300, 300]].map(([x, y]) => c.map((v, i) => v + (n[i] === 'x' ? x + d : n[i] === 'y' ? y : 0))), 'z', { mode: 'add' }, { kind: 'polygon', fill: false }); }, dx).then(() => '', (e) => String(e.message || e));
+const state = () => p.evaluate(() => { const t = window.__shell.hook().trace; return { asset: t.asset, shapes: t.shapes().length, comments: t.shapes().flatMap((s) => t.records(s.id).map((r) => r.text)).filter(Boolean), away: t.away(true), unsaved: window.__shell.unsavedCount, told: document.getElementById('told').textContent }; });
+const images = () => p.evaluate(() => window.__shell.hook().core.state().layers.filter((l) => l.type === 'image').map((l) => l.name));
+/** Save in the top bar: what it asked ('' when nothing), and the label documents of the file */
+const save = async () => {
+  let file = null, q = ''; const take = (d) => { file = d; }; p.on('download', take); await p.click('#hw-save-project');
+  for (let i = 0; i < 80 && !file; i++) { await sleep(250); const o = await p.evaluate(() => { const d = document.querySelector('dialog[open]'); return d ? { id: d.id, text: d.innerText.replace(/\s+/g, ' ') } : null; }); if (o && o.id === 'away-dialog') { q = o.text; await p.click('#away-dialog-cancel'); break; } if (o && o.id === 'names-dialog') await p.click('#names-dialog-save'); }
+  await until(() => !window.__project.busy); await sleep(1000); p.off('download', take);
+  return { q, docs: file ? (await readProject(new Uint8Array(fs.readFileSync(await file.path())))).labels.map((l) => l.doc) : [] };
+};
+
+await p.goto(URL1); await ready(); await sleep(1000);
+await p.evaluate(() => { void window.__shell.openSample({ sub: 'MITU01h3', sample: '4', stain: 'LEC', channels: ['NN'] }); }); await sleep(1500); await ready(); await sleep(4000);
+const first = await images(); check('the slab with a second stain: two image layers', first.length === 2, J(first));
+await draw(0); await draw(800); await p.evaluate(async () => { const t = window.__shell.hook().trace; await t.edit(t.shapes()[0].id, { op: 'comment', act: { op: 'add', text: 'Look here.' } }); });
+let now = await state(); const lec = now.asset, f1 = await save(); check('two shapes and a comment, saved', now.shapes === 2 && f1.q === '' && f1.docs.length === 1 && f1.docs[0].annotations.length === 2, J([now, f1.q]));
+
+// ---- the second stain on top
+await p.evaluate(() => window.__shell.hook().core.setLayers((L) => { const k = L.map((l, i) => (l.type === 'image' ? i : -1)).filter((i) => i >= 0), out = L.slice(); [out[k[0]], out[k[1]]] = [L[k[1]], L[k[0]]]; return out; })); await sleep(1500);
+const moved = await images(); check('the person moves the second stain on top', moved[0] === first[1] && moved[1] === first[0], J(moved));
+const err = await draw(1600); now = await state(); check('a new shape goes with the others, on the image of the first stain', err === '' && now.shapes === 3 && now.asset === lec, J([err, now]));
+const f2 = await save(); check('... and Save writes the three on that image', f2.q === '' && f2.docs.length === 1 && f2.docs[0].annotations.length === 3 && f2.docs[0].volume.asset === lec, J([f2.q, f2.docs.map((d) => [d.volume.asset === lec, d.annotations.length])]));
+
+// ---- a reload
+await p.reload(); await ready(); const back = await until(() => { const t = window.__shell.hook().trace; return t.shapes().length === 3 && !t.busy; }, null, 60000); await sleep(3000); now = await state(); await p.screenshot({ path: path.join(SHOTS, 'reload_layers.png') });
+check('after a reload the three shapes and the comment are back, and nothing is missing or unsaved', back && now.shapes === 3 && J(now.comments) === J(['Look here.']) && now.away === null && now.unsaved === 0 && now.asset === lec && !/another volume|could not/.test(now.told), J(now));
+check('... and the layers are in the order the person left them', J(await images()) === J(moved), J(await images()));
+const f3 = await save(); check('... and Save asks nothing and writes the three', f3.q === '' && f3.docs.length === 1 && f3.docs[0].annotations.length === 3, J([f3.q, f3.docs.map((d) => d.annotations.length)]));
+
+check('no Content Security Policy violations', csp.ok(), csp.summary());
+console.log(fails ? `${fails} failed` : 'all passed'); await browser.close(); srv.kill(); process.exit(fails ? 1 : 0);

@@ -44,7 +44,7 @@ export interface ProjectUi {
   loadLabels: (f: File) => Promise<void>;
   /** a file dropped in Review: true when it is a label or project file, which is then loaded (#357) */
   takes: (f: File) => Promise<boolean>;
-  /** how many label sets of the opened project file the view does not show */
+  /** how many label sets of the opened project file its own view does not show; 0 in another view: the project's own image says what is missing (#521) */
   otherSets: (hook: unknown) => number;
   /** the project file whose labels a view shows, or null, and: this view shows them now (packages/app/src/saved-shapes.ts, #539) */
   shownIn: (hook: unknown) => { docs: { name: string; text: string }[]; same: boolean } | null;

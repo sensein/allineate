@@ -99,7 +99,13 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // this page does not (Away of comments.ts); loose: the saved form of a shape whose comment was deleted, and no file has that yet
   const back = (() => { try { const f = window.parent !== window && window.parent.__talkAgain; return f ? readTalk(f()) : null; } catch (e) { return null; } })(), left = new Map(back ? back.of : []), loose = new WeakSet();   // another origin above: none
   let away = back ? back.away : null, missed = 0, renew = 0, seenAway = {}, asked = !(back && back.asset);
-  const imageIds = () => { try { return imageSource(core.state()).ids.join('+'); } catch (e) { return null; } };   // null: there is none yet
+  /** The image of the shapes: the image layer that `want` names, else the first one. Moving an image layer in the list does not change it, as
+   *  when a second stain is on top after a reload (#521). want: the image of the labels in use, or of the view a reload kept */
+  const imageOf = (j = core.state(), want = grid ? grid.asset : back && back.asset) => {
+    if (want) for (const l of j.layers || []) if (l && l.type === 'image') { try { const s = imageSource({ ...j, layers: [l] }); if (s.ids.join('+') === want) return s; } catch (e) { /* not a volume this page reads */ } }
+    return imageSource(j);
+  };
+  const imageIds = () => { try { return imageOf().ids.join('+'); } catch (e) { return null; } };   // null: there is none yet
   // own: the shapes drawn here, as last saved, that the reload is to bring back from the view (#531). One that is not here waits while its layer waits
   // for the person's approval (gated) and the view still has its outline, on a layer on screen. It is missing once nothing brings it: no outline, a
   // layer hidden or gone, the person drew or loaded first, or the redraw gave up. One removed here is not missing. While the redraw runs, its end says
@@ -169,7 +175,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   /** How many image planes one label plane takes in along `axis`, in the grid in use or in the one the first shape would fix at this zoom (fixed:
    *  false); um: their depth, null without a known size; scale: the widest zoom at which a first shape gets label planes of fewer than COARSE. */
   async function thickness(axis = 'z') {
-    const j = core.state(), src = imageSource(j), g = grid && !unused() ? grid : null, z = g ? g.z : (await openSource(src)).z, at = (l) => Math.max(1, Math.round(factorAt(levelFactor(z.levels, l), axis)));   // the levels of an OME-Zarr can be 7.998 planes thick
+    const j = core.state(), src = imageOf(j), g = grid && !unused() ? grid : null, z = g ? g.z : (await openSource(src)).z, at = (l) => Math.max(1, Math.round(factorAt(levelFactor(z.levels, l), axis)));   // the levels of an OME-Zarr can be 7.998 planes thick
     const planes = at(g ? g.level : levelAt(z, j)), ai = AXIS_INDEX[axis]; let fine = 0; for (let l = 0; l <= z.top; l++) if (at(l) < COARSE) fine = l;
     return { planes, coarse: planes >= COARSE && at(fine) < COARSE, um: z.file && z.file.voxel[ai] === null ? null : planes * z.levels[0].sp[ai], fixed: !!g, shapes: store.edits.length, history: store.canUndo, scale: z.levels[fine].sp[2] * 1.05 / umPerUnit(j) / (z.file ? xPerPixel(j, 1) : 1) };
   }
@@ -177,7 +183,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // (next) comes into use with the shape, not before: a stroke that is not kept leaves the shapes that redo would bring back.
   let adding = 0, next = null; const unused = () => !store.edits.length && !store.canUndo && !adding;
   async function ensureGrid(redraw = false) {
-    const j = core.state(), src = imageSource(j);
+    const j = core.state(), src = imageOf(j);
     if (next && !redraw) return next;
     if (grid && !redraw && adding === 1 && !store.edits.length && !store.canUndo) { const s = await openSource(src), lv = levelAt(s.z, j); if (lv !== grid.level || grid.asset !== src.ids.join('+')) return (next = await makeGrid(lv, src)); }
     if (grid) { if (grid.asset !== src.ids.join('+')) throw new Error('these labels belong to another volume: clear them (or reload the page) first'); return grid; }
@@ -932,7 +938,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   async function loadJson(text, replace = false) {
     const at = cleared, d = JSON.parse(text), lab = d && d.schema === 'hwseg.project' ? d.labels : d, vol = lab && lab.volume; if (!vol) throw new Error('not a label document (docs/labels/SCHEMA.md)');
     checkLabelFile(d);
-    const src = imageSource(core.state());
+    const src = imageOf(core.state(), vol.asset || undefined);
     // a slab was named by some of its strips before, and its grid was smaller (#295)
     const named = vol.asset ? vol.asset.split('+') : [], inIt = (a, b) => a.every((id) => b.includes(id)), OLDER = 'These labels were made with an earlier version of this page and cannot be opened here. The file is unchanged.';
     if (vol.asset && vol.asset !== src.ids.join('+') && src.virtual && named.length > 1 && (inIt(named, src.ids) || inIt(src.ids, named))) throw new Error(OLDER);
@@ -1130,11 +1136,11 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     /** nobody changed anything since the page was loaded: what is not saved came with the view of a reload (#506) */
     get asLoaded() { const now = new Set(store.edits), late = new Set([...saved.edits].filter((e) => loose.has(e)).map((e) => e.shape.id)); return !drawing && !making.length && !saved.stale && store.edits.every((e) => isSaved(e) || (e.shape && late.has(e.shape.id))) && [...saved.edits].every((e) => now.has(e) || loose.has(e)); },
     /** the image on screen, as draft() names it; null while there is none */
-    get asset() { try { return imageSource(core.state()).ids.join('+'); } catch (e) { return null; } },
+    get asset() { return imageIds(); },
     /** the shapes of a draft take the place of those here. pin: outlines of a link that were not redrawn stay (after a reload); false: the person chose the draft */
     async takeDraft(d, pin) {
       const at = ++cleared, before = pin ? null : awayNow(); endWork(); if (drawing) endDrawing(); select(null);
-      const g = await makeGrid(d.level, imageSource(core.state())); if (at !== cleared) throw new Error('another image was opened meanwhile');
+      const g = await makeGrid(d.level, imageOf()); if (at !== cleared) throw new Error('another image was opened meanwhile');
       if (String(g.shape) !== String(d.shape)) throw new Error('the image has another size now');
       cleared++;   // also what began meanwhile, as the redrawing of a link: it must not add to these shapes
       const rev = store.rev, moved = String(g.vs) !== String(d.vs); grid = g; restock(d.edits, d.saved, rev); saved.stale = d.stale || moved;
