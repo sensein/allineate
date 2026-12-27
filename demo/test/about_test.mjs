@@ -2,9 +2,10 @@
 // credits.json in its category, long entries closed until clicked, the row in sight while the text scrolls), the search (the
 // count of each category, marks, a match in the closed part opens its entry, where else it was found), the address (?about=,
 // a change of category, back and forward, a reload, the front page), the keyboard (arrows, Home and End, Tab, Esc; not with Alt,
-// Ctrl or Cmd), an iPad and a phone (one row that does not wrap, nothing cut, also during a search), the list that cannot be
-// loaded or does not come ("Try again"), a list with markup and bad links in every text, the license files it links, Workbench,
-// and the page's Content Security Policy. Quick: no model is run. Env: SITE=<assembled tree>, PORT, SHOT_DIR
+// Ctrl or Cmd), an iPad, an iPad mini and a phone (one row that does not wrap, nothing cut, also during a search and with a wider
+// font: the search gives way), the list that cannot be loaded or does not come ("Try again"), a list with markup and bad links in
+// every text, the license files it links, Workbench, and the page's Content Security Policy. Quick: no model is run.
+// Env: SITE=<assembled tree>, PORT, SHOT_DIR
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
@@ -186,7 +187,7 @@ const pick = async (p, key) => { await p.click(`#about-tab-${key}`); await p.wai
   await p.context().close();
 }
 
-// ---- 5. an iPad and a phone: one row that does not wrap, nothing cut
+// ---- 5. an iPad, an iPad mini and a phone: one row that does not wrap, nothing cut; where the row has no room, it scrolls and fades
 const layout = (p) => p.evaluate(() => {
   const r = (e) => { const b = e.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: b.width, h: b.height }; };
   const row = document.getElementById('about-tabs'), body = document.getElementById('about-body');
@@ -196,7 +197,16 @@ const layout = (p) => p.evaluate(() => {
     lic: [...body.querySelectorAll('.about-lic')].map(r).filter((x) => x.r > body.getBoundingClientRect().right + 1).length };
 });
 const inside = (a, o) => a.l >= o.l - 0.5 && a.r <= o.r + 0.5 && a.t >= o.t - 0.5 && a.b <= o.b + 0.5;
-for (const [what, viewport, file] of [['an iPad', { width: 820, height: 1180 }, 'ipad'], ['a phone', { width: 390, height: 844 }, 'phone']]) {
+/** what the row needs (from its first tab to its last), and the room it may take: all of the row's place but the gap and the
+ * search at its narrowest */
+const room = (p) => p.evaluate(() => {
+  const nav = document.getElementById('about-nav'), s = getComputedStyle(nav), t = document.getElementById('about-tabs').children;
+  return { needs: t[t.length - 1].getBoundingClientRect().right - t[0].getBoundingClientRect().left, room: nav.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) - parseFloat(s.columnGap) - parseFloat(getComputedStyle(document.getElementById('about-find')).minWidth) };
+});
+/** a wider font: each letter of the row `px` wider (the runner of CI draws the row about 0.8 px a letter wider than our machine) */
+const wider = (p, px) => p.evaluate((px) => { for (const b of document.querySelectorAll('#about-tabs button')) b.style.letterSpacing = px ? px + 'px' : ''; dispatchEvent(new Event('resize')); }, px);
+const minFind = (L) => L.find.w >= 120 - 0.5;
+for (const [what, viewport, file] of [['an iPad', { width: 820, height: 1180 }, 'ipad'], ['an iPad mini', { width: 744, height: 1133 }, 'mini'], ['a phone', { width: 390, height: 844 }, 'phone']]) {
   const p = await page('index.html?app=explore&about=data', { viewport, isMobile: true, hasTouch: true });
   await ready(p);
   let L = await layout(p);
@@ -209,11 +219,30 @@ for (const [what, viewport, file] of [['an iPad', { width: 820, height: 1180 }, 
     check('an iPad: all five fit beside the search, none cut or faded', L.scroll[0] <= L.scroll[1] && !L.more && L.tabs.every((t) => inside(t, L.row)) && L.find.l >= L.row.r - 0.5, JSON.stringify(L));
     await p.fill('#about-find', 'a'); L = await layout(p);                     // a count in every tab, of two digits in most
     check('an iPad: also during a search, with the counts, none cut or faded', (await seen(p)).tabs.every((t) => t.n > 0) && (await seen(p)).tabs.filter((t) => t.n >= 10).length >= 3 && L.scroll[0] <= L.scroll[1] && !L.more && L.tabs.every((t) => inside(t, L.row))
-      && L.find.l >= L.row.r - 0.5, JSON.stringify([L.scroll, L.tabs.map((t) => t.r), L.row.r]));
+      && L.find.l >= L.row.r - 0.5 && minFind(L), JSON.stringify([L.scroll, L.tabs.map((t) => t.r), L.row.r, L.find.w]));
+    const R = await room(p);
+    console.log(`INFO  an iPad, during a search: the row needs ${R.needs.toFixed(1)} px and may take ${R.room.toFixed(1)} px`);
+    check('an iPad: during a search the row has at least 50 px to spare (the search gives way)', R.room - R.needs >= 50, JSON.stringify(R));
+    await wider(p, 1); L = await layout(p);
+    check('an iPad: with a wider font (1 px more a letter) the row still fits during a search, none cut or faded', L.scroll[0] <= L.scroll[1] && !L.more && L.tabs.every((t) => inside(t, L.row)) && L.find.l >= L.row.r - 0.5 && minFind(L),
+      JSON.stringify([L.scroll, L.tabs.map((t) => t.r), L.row.r, L.find.w]));
+    await wider(p, 0);
     await p.fill('#about-find', '');
+    L = await layout(p);
+    check('an iPad: without a search the search is 220 px wide again', Math.abs(L.find.w - 220) < 1, JSON.stringify(L.find));
     await p.click('#about-body details summary');
     await shot(p, 'about-ipad-light.png');
     await pick(p, 'about'); await p.emulateMedia({ colorScheme: 'dark' }); await shot(p, 'about-ipad-dark.png');
+  } else if (file === 'mini') {
+    await p.fill('#about-find', 'a'); L = await layout(p);
+    check('an iPad mini: during a search the row fits, or it scrolls and fades out while there is more; no tab is cut without the fade', minFind(L) && L.find.l >= L.row.r - 0.5
+      && (L.tabs.every((t) => inside(t, L.row)) && !L.more || L.more && /gradient/.test(L.mask)), JSON.stringify([L.scroll, L.more, L.find.w]));
+    await wider(p, 3); L = await layout(p);                                     // a font far wider: the row no longer fits
+    check('an iPad mini: with a far wider font the row scrolls and fades out, the search keeps 120 px', L.scroll[0] > L.scroll[1] && L.more && /gradient/.test(L.mask) && minFind(L) && L.find.l >= L.row.r - 0.5
+      && inside(L.find, L.dlg), JSON.stringify([L.scroll, L.more, L.find, L.row]));
+    await p.click('#about-tab-ai'); await p.waitForTimeout(400); L = await layout(p);
+    check('an iPad mini: the chosen category is scrolled into the row, which no longer fades at its end', inside(L.tabs[4], L.row) && !L.more && !/gradient/.test(L.mask), JSON.stringify([L.tabs[4], L.row, L.more]));
+    await wider(p, 0);
   } else {
     check('a phone: About fills the screen, the search below the row, as wide as it', Math.abs(L.dlg.w - L.view[0]) < 1 && Math.abs(L.dlg.h - L.view[1]) < 1 && L.find.t >= L.row.b && Math.abs(L.find.w - L.row.w) < 1,
       JSON.stringify([L.dlg, L.find, L.row]));
