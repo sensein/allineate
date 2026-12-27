@@ -328,6 +328,19 @@ describe('comments on shapes (#462)', () => {
     expect(namesInLabels(doc)).toEqual([{ name: 'Ana', fields: ['annotations[].properties.records[].by'] }]);
     expect(otherIdentifiers(doc)).toEqual(['the texts of comments (1)']);
   });
+  it('the history of a shape names who edited or deleted it, who drew it, and who made what an edit replaced (#451)', () => {
+    const from = { source: 'human', annotator: 'Ana' };
+    const shape = { id: 's1', properties: { records: [{ ...rec('Ben', ''), kind: 'shape.outline', text: undefined, from }] } };
+    const gone = [
+      { id: 'gone0001', shape: 's2', by: 'Cy', at: '2026-12-26T10:00:00.000Z', kind: 'shape.delete', of: 's2', author: 'Dee', from },
+    ];
+    expect(namesInLabels({ annotations: [shape], records: gone })).toEqual([
+      { name: 'Ben', fields: ['annotations[].properties.records[].by'] },
+      { name: 'Ana', fields: ['annotations[].properties.records[].from.annotator', 'records[].from.annotator'] },
+      { name: 'Cy', fields: ['records[].by'] },
+      { name: 'Dee', fields: ['records[].author'] },
+    ]);
+  });
   it('a list that is no list of comments is none', () => {
     const odd = { annotations: [{ properties: { records: 'x' } }, { properties: { records: [null, 7, { by: 3 }] } }] };
     expect(commentsLine([odd])).toBe('');

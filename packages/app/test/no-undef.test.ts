@@ -26,9 +26,13 @@ interface LintConfig {
 }
 let eslint: ESLint, cfg: LintConfig;
 beforeAll(async () => {
-  // text linted under the name of a real file: typescript-eslint's watch mode follows the text (see no-code-from-strings.test.ts)
-  process.env.TSESTREE_SINGLE_RUN = 'false';
-  eslint = new ESLint({ cwd: ROOT });
+  // one ESLint for the whole file, with the names of eslint.config.js but without types and the other rules: no-undef needs neither, and
+  // reading the types of demo/ took the first text linted several seconds on a busy machine
+  eslint = new ESLint({
+    cwd: ROOT,
+    ruleFilter: ({ ruleId }) => ruleId === 'no-undef',
+    overrideConfig: { files: ['demo/**/*.{js,mjs}'], languageOptions: { parserOptions: { project: null } } },
+  });
   cfg = (await import(pathToFileURL(path.join(ROOT, 'eslint.config.js')).href)) as LintConfig;
 });
 /** the names no-undef reports in `code` linted as the file `file` (and any parse error) */
@@ -152,7 +156,7 @@ describe('the page sources pass', () => {
   it('no undefined names, and no exception without a reason', async () => {
     const files = pageSources();
     expect(files.length).toBeGreaterThan(25);
-    const results = await new ESLint({ cwd: ROOT }).lintFiles(files);
+    const results = await eslint.lintFiles(files);
     const found = results.flatMap((r) =>
       r.messages.filter((m) => m.ruleId === 'no-undef').map((m) => `${path.relative(ROOT, r.filePath)}:${m.line} ${m.message}`),
     );

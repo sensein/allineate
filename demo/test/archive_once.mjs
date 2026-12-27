@@ -6,11 +6,14 @@
 // again. Nothing is kept for the next run, so a change in the archive or in what the page asks for shows at once.
 // The blocks of the three finest levels (1.5 to 3 MB each) always go straight to the archive: passing them through this process takes longer.
 // A test that holds requests back adds its own route after this one, and passes the others on with route.fallback().
+import { LISTS } from './archive_lists.mjs';
+
 const ARCHIVE = /^https:\/\/dandiarchive\.s3\.amazonaws\.com\//, FINE = /\/zarr\/[^/]+\/[0-2]\/\d+\//, KEEP = new Set([200, 206, 403, 404]), MOST = 500e6;
 const answers = new Map(), count = { archive: 0, memory: 0, bytes: 0 }, asked = new Map();
 
 export async function archiveOnce(ctx) {
   await ctx.route(ARCHIVE, async (route) => {
+    if (LISTS.test(route.request().url())) return route.fallback();        // a list of files: from the record (archive_lists.mjs)
     const q = route.request(), key = [q.method(), q.headers().range ?? '', q.url()].join(' ');
     asked.set(key, (asked.get(key) ?? 0) + 1);
     if (FINE.test(q.url())) { count.archive++; return route.continue().catch(() => {}); }

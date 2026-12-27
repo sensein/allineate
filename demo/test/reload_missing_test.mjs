@@ -97,14 +97,17 @@ check('while the redraw brings them, the page names none as missing', during.som
 check('once approved, they are back, and nothing is missing', now.shapes === 21 && !now.away && now.waiting === 0 && now.unsaved === 0 && !/wait for your approval/.test(now.list), J(now));
 s = await A.save(); check('... and Save asks no more, and writes all 21, the comment too', !s.asked && s.ids.length === 21 && J(s.doc.annotations.find((a) => a.id === ids[0])).includes('Look here.'), J([s.asked, s.ids.length]));
 
-// ---- they wait, and the person draws: nothing brings them then, so they are missing, also after Undo, and after a reload without saving
-await A.again(/wait for your approval/); await A.draw(600, 450); await sleep(1000); now = await A.state();
-check('a shape drawn while they wait: the 21 are missing, and wait no more', MISSING(21).test(now.away) && now.waiting === 0, J(now));
+// ---- they wait, and the person draws: they still wait, beside it, also after Undo, and after a reload without saving (#568)
+const WAIT = /^21 shapes wait for your approval in the bar above$/;
+await A.again(/wait for your approval/); await A.draw(600, 450); await sleep(3000); now = await A.state();
+check('a shape drawn while they wait: the 21 still wait, and it is here', WAIT.test(now.away) && now.waiting === 21 && now.shapes === 1, J(now));
+s = await A.save('cancel'); check('... and Save asks about them, and says to approve them', /21 shapes wait for your approval.*approve them in the bar above before you save/.test(s.asked) && !/could not bring back/.test(s.asked) && !s.file, s.asked);
 await A.undo(); await sleep(1500); now = await A.state();
-check('... and after Undo too: their outlines left the view, and nothing would bring them', MISSING(21).test(now.away) && now.waiting === 0 && !/wait for your approval/.test(now.list + now.told) && now.shapes === 0, J(now));
-await A.draw(600, 450); await sleep(1500); now = await A.again(BACK);
-check('one drawn, not saved, and a reload: the unsaved one is back (#496), and the 21 are still missing, with the comment', now.away === 'The saved file has 21 shapes and 1 comment that the reload could not bring back' && now.waiting === 0 && now.shapes === 1 && BACK.test(now.told), J(now));
-s = await A.save('cancel'); check('... and Save asks, with the comment on one of them, and says to open the saved file', /has 21 shapes and 1 comment that the reload could not bring back.*open the saved file again/.test(s.asked) && !s.file, s.asked);
+check('... and after Undo too', WAIT.test(now.away) && now.waiting === 21 && now.shapes === 0, J(now));
+await A.draw(600, 450); await sleep(1500); now = await A.again(BACK); await sleep(3000); now = await A.state();
+check('one drawn, not saved, and a reload: the unsaved one is back (#496), and the 21 wait', now.waiting === 21 && now.shapes === 1 && !/could not bring back/.test(now.away), J(now));
+await A.approve(); await A.shapes(22); await sleep(1500); now = await A.state(); s = await A.save();
+check('... once approved, all are here, and Save asks nothing and writes the 22, the comment too', now.shapes === 22 && !now.away && now.waiting === 0 && !s.asked && s.ids.length === 22 && J(s.doc.annotations.find((a) => a.id === ids[0])).includes('Look here.'), J([now, s.asked, s.ids && s.ids.length]));
 await A.ctx.close();
 
 // ---- case 2 and the redraw: Save at once after a reload waits until the redraw is through; a shape that the redraw leaves out (here a class its label
@@ -127,8 +130,8 @@ const D = await page('Dee'), dee = await many(D, 21), file = await D.save(), f21
 await D.again(/wait for your approval/); s = await D.save('save'); now = await D.state();
 check('"Save without them": then nothing is said to wait or be missing, and the next Save asks nothing', /wait for your approval/.test(s.asked) && s.ids.length === 0 && !now.away && now.waiting === 0 && !(await D.save('cancel')).asked, J([s.asked, now]));
 await D.approve(); await D.shapes(21); await D.save();
-await D.again(/wait for your approval/); await D.draw(600, 450, true); await sleep(1000); now = await D.state();
-check('they wait, and a shape comes while their outlines stay in the view: the redraw does not draw into it, so they are missing', MISSING(21).test(now.away) && now.waiting === 0, J(now));
+await D.again(/wait for your approval/); await D.draw(600, 450, true); await sleep(3000); now = await D.state();
+check('they wait, and a shape comes while the view is not drawn again: they still wait', WAIT.test(now.away) && now.waiting === 21, J(now));
 await D.undo(); now = await D.open(f21); await D.edit(dee[0], { op: 'remove' }); await sleep(1000); now = await D.state();
 check('the saved label file is opened, and one of its shapes deleted: nothing is said to be missing', now.shapes === 20 && !now.away && now.waiting === 0, J(now));
 await D.p.evaluate(() => window.__shell.hook().trace.clear()); await sleep(1500); now = await D.state();
@@ -153,7 +156,7 @@ await E.ctx.close();
 // ---- Save right after a reload, and another image opens while Save waits for the redraw: no file of the view that went, and the page says so
 const F = await page('Fay', { fill: true }); await many(F, 5); s = await F.save(); check('Fay draws 5 filled shapes and saves them', !s.asked && s.ids.length === 5, J([s.asked, s.ids.length]));
 await F.p.reload(); await F.ready(); let got = null; const take = (d) => { got = d; }; F.p.on('download', take); await F.p.click('#hw-save-project');
-const waits = await F.until(() => /^Waiting for the 5 shapes that the reload brings back/.test(document.getElementById('told').textContent), null, 20000);
+const waits = await F.until(() => /^Waiting for the 5 shapes that are not drawn again yet/.test(document.getElementById('told').textContent), null, 20000);
 await F.p.evaluate(() => { const e = document.getElementById('sample'); e.value = [...e.options].find((o) => o.value !== e.value).value; e.dispatchEvent(new Event('change')); });
 if (await F.until(() => document.getElementById('leave').open, null, 5000)) await F.p.click('#leave-go');
 const told = await F.until(() => /The file was not saved: another image was opened meanwhile/.test(document.getElementById('told').textContent), null, 30000); await sleep(3000); F.p.off('download', take);
