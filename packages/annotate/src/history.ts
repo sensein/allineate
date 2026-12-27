@@ -130,9 +130,15 @@ export function madeText(m: Made, name: (s: string) => string = (s) => s): strin
   if (m.source === 'human') return m.annotator && m.annotator !== NO_NAME ? name(m.annotator) : 'a person';
   return `a record of kind “${name(m.source)}”`;
 }
-/** the people (names as stored) who edited the shape: each `by` once; all without a name count as one */
+/**
+ * the people (names as stored) who edited the shape: each `by` once; all without a name count as one. A deletion in another file is no
+ * edit of this shape: the steps say it (#573)
+ */
 const historyEditors = (list: readonly Rec[], earlier: Earlier | null): string[] => [
-  ...new Set([...(earlier ? [earlier.by || NO_NAME] : []), ...list.filter(isHistory).map((r) => r.by)]),
+  ...new Set([
+    ...(earlier ? [earlier.by || NO_NAME] : []),
+    ...list.filter((r) => isHistory(r) && r.kind !== 'shape.delete').map((r) => r.by),
+  ]),
 ];
 
 /**

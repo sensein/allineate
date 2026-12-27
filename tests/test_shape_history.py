@@ -159,9 +159,10 @@ def test_a_merge_joins_the_records_of_every_input_and_keeps_each_shapes_own():
         assert back.records == m.records and L.validate(m.to_dict()) == []
 
 
-def test_a_shape_that_one_input_deleted_and_another_kept_stays_with_the_records_of_both():
-    """As approved: the merge keeps the shape with the records of both, and a person decides. The deleted copy is the same
-    shape by the id, the author and the time it was drawn that its shape.delete names (`of`, `author`, `created`)."""
+def test_a_shape_that_one_input_deleted_and_another_kept_stays_with_the_deletion():
+    """As approved: the merge keeps the shape with the deletion, and a person decides. The deleted copy is the same
+    shape by the id, the author and the time it was drawn that its shape.delete names (`of`, `author`, `created`). Its edits
+    stay in the list: they are of the copy that was deleted, not of the one that stays (review of #573)."""
     kept, cut = drafted(deleted=False), drafted(deleted=False)
     del cut.annotations["s1"]
     took = [rec(8, "s1", "cy", "shape.outline", T2, **{"from": MODEL}),
@@ -170,8 +171,8 @@ def test_a_shape_that_one_input_deleted_and_another_kept_stays_with_the_records_
     cut.records = [*took, other]
     for order in ((("a1", kept), ("b2", cut)), (("b2", cut), ("a1", kept))):
         m = M.merge_documents(dict(order), merged_by="dave", date="2026-12-26", doc_id="m").doc
-        assert m.annotations["a1/s1"].properties["records"] == L.join_records(kept.annotations["s1"].properties["records"], took)
-        assert m.records == [other] and "b2/s1" not in m.annotations
+        assert m.annotations["a1/s1"].properties["records"] == L.join_records(kept.annotations["s1"].properties["records"], took[1:])
+        assert m.records == [took[0], other] and "b2/s1" not in m.annotations
     cut.records = [took[0], {**took[1], "created": T1}, other]                                 # drawn at another time: another shape
     m = M.merge_documents({"a1": kept, "b2": cut}, merged_by="dave", date="2026-12-26", doc_id="m").doc
     assert m.annotations["a1/s1"].properties["records"] == kept.annotations["s1"].properties["records"] and len(m.records) == 3
@@ -254,7 +255,7 @@ def test_the_merge_of_the_files_of_the_browser_test_keeps_the_history_of_each_sh
 def test_a_copy_kept_beside_the_one_deleted_in_a_merged_file_says_nothing_of_the_deletion():
     """The browser test reads this merge too (merged-again.json): Dana opened merged.json, moved the draft's copy (b2) of the
     shape that Ben moved, deleted it and kept Ben's (a1). The next merge, with the draft again, gives her records to the
-    draft's own copy alone (review of #558)."""
+    draft's own copy alone (review of #558), and of them only her deletion: she moved the copy she deleted (review of #573)."""
     m = L.LabelDocument.from_dict(json.loads((HISTORY / "merged.json").read_text()))
     draft = L.LabelDocument.from_dict(json.loads((HISTORY / "draft.json").read_text()))
     (sid,) = [a.properties["shape"] for a in m.annotations.values() if a.author and a.created and a.id.startswith("a1/")
@@ -265,14 +266,26 @@ def test_a_copy_kept_beside_the_one_deleted_in_a_merged_file_says_nothing_of_the
             {"id": "dana-delete-0001", "shape": gone.id, "by": "Dana", "at": "2026-12-27T09:01:00.000Z", "kind": "shape.delete",
              "of": gone.id, "author": gone.author, "created": gone.created, **frm}]
     m.records = dana
-    again = M.merge_documents([M.AuthorInput("q", m, sets={"regions": "regions__candidate"}), M.AuthorInput("b2", draft)],
-                              merged_by="merger", date="2026-12-27", doc_id="merged-again").doc
+    line = next(a for a in m.annotations.values() if a.id.startswith("b2/") and not a.author)   # the model's line, renamed
+    line.properties["records"] = [{"id": "dana-name-000001", "shape": line.id, "by": "Dana", "at": "2026-12-27T09:02:00.000Z",
+                                   "kind": "shape.name"}]                                   # by Dana in the merged file
+    a1 = [i for i in M.inputs_of(m) if i.author == "a1"]                  # Ben's labels of the merged file, and the draft (#562)
+    res = M.merge_documents([*a1, M.AuthorInput("b2", draft)], merged_by="merger", date="2026-12-27", doc_id="merged-again")
+    again = res.doc
     text = L.canonical_json(again.to_dict())
     if os.environ.get("UPDATE_HISTORY_FIXTURES"):
         (HISTORY / "merged-again.json").write_text(text)
     assert text == (HISTORY / "merged-again.json").read_text()
     copies = {i: a.properties.get("records", []) for i, a in again.annotations.items() if a.properties["shape"] == sid}
-    assert len(copies) == 2 and copies.pop(f"b2/{sid}") == dana and again.records == []
+    assert len(copies) == 2 and copies.pop(f"b2/{sid}") == dana[1:] and again.records == dana[:1]   # her move stays in the list
     (kept,) = copies.values()
     assert [(r["by"], r["kind"]) for r in kept] == [("Ben", "shape.outline")]
+    # the draft came in place of its labels in the merged file: what the first merge put on its shapes stays (Ben's deletion)
+    s5 = json.loads((HISTORY / "edited.json").read_text())["records"][0]["of"]          # the outline Ben deleted in his file
+    assert again.annotations[f"b2/{s5}"].properties["records"] == m.annotations[f"b2/{s5}"].properties["records"] != []
+    # ... but not Dana's renaming of the model's line there: the line here is the draft's, and the report names it
+    assert again.annotations[line.id].properties.get("records", []) == []
+    (ra,) = [r for r in res.report["authors"] if "not_taken" in r]
+    assert ra["not_taken"]["edits"] == {"regions__b2": [{"shape": line.id, "by": "Dana", "what": "name", "record": "dana-name-000001"}]}
+    assert "records" not in ra["not_taken"]
     assert L.validate(json.loads(text)) == []

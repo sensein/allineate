@@ -1,6 +1,128 @@
 {
  "annotations": [
   {
+   "class": "cortex",
+   "created": "2026-12-27T04:33:43.904Z",
+   "geometry": {
+    "plane": {
+     "axis": "z",
+     "position_um": 2543.4880000000003
+    },
+    "points_um": [
+     [
+      2543.488,
+      39300.8,
+      65605.5808
+     ],
+     [
+      2543.488,
+      40391.2,
+      66376.832
+     ],
+     [
+      2543.488,
+      41829.6,
+      65868.1344
+     ]
+    ]
+   },
+   "id": "a1/skxt2955kwg",
+   "label": {
+    "class": 5,
+    "list": "regions",
+    "source": "list",
+    "text": "cortex"
+   },
+   "label_set": "regions__a1",
+   "properties": {
+    "fill": false,
+    "kind": "line",
+    "level": 6,
+    "mode": "add",
+    "name": "edge",
+    "params": {
+     "places": "corrected 3.4",
+     "simplify_vox": 0.5
+    },
+    "records": [
+     {
+      "at": "2026-12-27T04:33:51.903Z",
+      "by": "Ben",
+      "id": "bTKCfyV0hbQ8NbUL",
+      "kind": "shape.name",
+      "shape": "skxt2955kwg"
+     }
+    ],
+    "shape": "skxt2955kwg",
+    "tool": "trace"
+   },
+   "prov": 2,
+   "type": "polyline"
+  },
+  {
+   "author": "Ana",
+   "class": "cortex",
+   "created": "2026-12-27T04:33:43.888Z",
+   "geometry": {
+    "plane": {
+     "axis": "z",
+     "position_um": 2543.4880000000003
+    },
+    "vertices_um": [
+     [
+      39764.8,
+      63718.4768
+     ],
+     [
+      39393.6,
+      64998.4256
+     ],
+     [
+      41574.4,
+      64998.4256
+     ],
+     [
+      41945.6,
+      63981.0304
+     ]
+    ]
+   },
+   "id": "a1/sz7hzv87iw7",
+   "label": {
+    "class": 5,
+    "list": "regions",
+    "source": "list",
+    "text": "cortex"
+   },
+   "label_set": "regions__a1",
+   "properties": {
+    "fill": false,
+    "kind": "polygon",
+    "level": 6,
+    "mode": "add",
+    "records": [
+     {
+      "at": "2026-12-27T04:33:51.862Z",
+      "by": "Ben",
+      "from": {
+       "annotator": "Ana",
+       "date": "2026-12-27T04:33:46Z",
+       "source": "human",
+       "tool": "allineate.trace",
+       "tool_version": "1"
+      },
+      "id": "BCQLWvXGJb9YbzGJ",
+      "kind": "shape.outline",
+      "shape": "sz7hzv87iw7"
+     }
+    ],
+    "shape": "sz7hzv87iw7",
+    "tool": "trace"
+   },
+   "prov": 3,
+   "type": "polygon"
+  },
+  {
    "author": "Ana",
    "class": "cortex",
    "created": "2026-12-27T04:33:43.913Z",
@@ -44,10 +166,29 @@
     "params": {
      "places": "corrected 3.4"
     },
+    "records": [
+     {
+      "at": "2026-12-27T04:33:51.927Z",
+      "author": "Ana",
+      "by": "Ben",
+      "created": "2026-12-27T04:33:43.913Z",
+      "from": {
+       "annotator": "Ana",
+       "date": "2026-12-27T04:33:46Z",
+       "source": "human",
+       "tool": "allineate.trace",
+       "tool_version": "1"
+      },
+      "id": "ByCd5eMbX_MJcnDs",
+      "kind": "shape.delete",
+      "of": "s5zm8s209ry",
+      "shape": "s5zm8s209ry"
+     }
+    ],
     "shape": "s5zm8s209ry",
     "tool": "trace"
    },
-   "prov": 1,
+   "prov": 8,
    "type": "polygon"
   },
   {
@@ -96,7 +237,7 @@
     "shape": "skxt2955kwg",
     "tool": "trace"
    },
-   "prov": 2,
+   "prov": 9,
    "type": "polyline"
   },
   {
@@ -142,18 +283,6 @@
     "mode": "add",
     "records": [
      {
-      "at": "2026-12-27T09:00:00.000Z",
-      "by": "Dana",
-      "from": {
-       "annotator": "Ana",
-       "source": "human",
-       "tool": "allineate.trace"
-      },
-      "id": "dana-move-000001",
-      "kind": "shape.outline",
-      "shape": "b2/sz7hzv87iw7"
-     },
-     {
       "at": "2026-12-27T09:01:00.000Z",
       "author": "Ana",
       "by": "Dana",
@@ -172,244 +301,8 @@
     "shape": "sz7hzv87iw7",
     "tool": "trace"
    },
-   "prov": 1,
+   "prov": 8,
    "type": "polygon"
-  },
-  {
-   "class": "cortex",
-   "created": "2026-12-27T04:33:43.904Z",
-   "geometry": {
-    "plane": {
-     "axis": "z",
-     "position_um": 2543.4880000000003
-    },
-    "points_um": [
-     [
-      2543.488,
-      39300.8,
-      65605.5808
-     ],
-     [
-      2543.488,
-      40391.2,
-      66376.832
-     ],
-     [
-      2543.488,
-      41829.6,
-      65868.1344
-     ]
-    ]
-   },
-   "id": "q/a1/skxt2955kwg",
-   "label": {
-    "class": 5,
-    "list": "regions",
-    "source": "list",
-    "text": "cortex"
-   },
-   "properties": {
-    "fill": false,
-    "kind": "line",
-    "level": 6,
-    "mode": "add",
-    "name": "edge",
-    "params": {
-     "places": "corrected 3.4",
-     "simplify_vox": 0.5
-    },
-    "records": [
-     {
-      "at": "2026-12-27T04:33:51.903Z",
-      "by": "Ben",
-      "id": "bTKCfyV0hbQ8NbUL",
-      "kind": "shape.name",
-      "shape": "skxt2955kwg"
-     }
-    ],
-    "shape": "skxt2955kwg",
-    "tool": "trace"
-   },
-   "prov": 4,
-   "type": "polyline"
-  },
-  {
-   "author": "Ana",
-   "class": "cortex",
-   "created": "2026-12-27T04:33:43.888Z",
-   "geometry": {
-    "plane": {
-     "axis": "z",
-     "position_um": 2543.4880000000003
-    },
-    "vertices_um": [
-     [
-      39764.8,
-      63718.4768
-     ],
-     [
-      39393.6,
-      64998.4256
-     ],
-     [
-      41574.4,
-      64998.4256
-     ],
-     [
-      41945.6,
-      63981.0304
-     ]
-    ]
-   },
-   "id": "q/a1/sz7hzv87iw7",
-   "label": {
-    "class": 5,
-    "list": "regions",
-    "source": "list",
-    "text": "cortex"
-   },
-   "properties": {
-    "fill": false,
-    "kind": "polygon",
-    "level": 6,
-    "mode": "add",
-    "records": [
-     {
-      "at": "2026-12-27T04:33:51.862Z",
-      "by": "Ben",
-      "from": {
-       "annotator": "Ana",
-       "date": "2026-12-27T04:33:46Z",
-       "source": "human",
-       "tool": "allineate.trace",
-       "tool_version": "1"
-      },
-      "id": "BCQLWvXGJb9YbzGJ",
-      "kind": "shape.outline",
-      "shape": "sz7hzv87iw7"
-     }
-    ],
-    "shape": "sz7hzv87iw7",
-    "tool": "trace"
-   },
-   "prov": 5,
-   "type": "polygon"
-  },
-  {
-   "author": "Ana",
-   "class": "cortex",
-   "created": "2026-12-27T04:33:43.913Z",
-   "geometry": {
-    "plane": {
-     "axis": "z",
-     "position_um": 2543.4880000000003
-    },
-    "vertices_um": [
-     [
-      41829.6,
-      64325.632
-     ],
-     [
-      41829.6,
-      65096.8832
-     ],
-     [
-      42572,
-      65096.8832
-     ],
-     [
-      42572,
-      64325.632
-     ]
-    ]
-   },
-   "id": "q/b2/s5zm8s209ry",
-   "label": {
-    "class": 5,
-    "list": "regions",
-    "source": "list",
-    "text": "cortex"
-   },
-   "properties": {
-    "fill": false,
-    "kind": "polygon",
-    "level": 6,
-    "mode": "add",
-    "params": {
-     "places": "corrected 3.4"
-    },
-    "records": [
-     {
-      "at": "2026-12-27T04:33:51.927Z",
-      "author": "Ana",
-      "by": "Ben",
-      "created": "2026-12-27T04:33:43.913Z",
-      "from": {
-       "annotator": "Ana",
-       "date": "2026-12-27T04:33:46Z",
-       "source": "human",
-       "tool": "allineate.trace",
-       "tool_version": "1"
-      },
-      "id": "ByCd5eMbX_MJcnDs",
-      "kind": "shape.delete",
-      "of": "s5zm8s209ry",
-      "shape": "s5zm8s209ry"
-     }
-    ],
-    "shape": "s5zm8s209ry",
-    "tool": "trace"
-   },
-   "prov": 6,
-   "type": "polygon"
-  },
-  {
-   "class": "cortex",
-   "created": "2026-12-27T04:33:43.904Z",
-   "geometry": {
-    "plane": {
-     "axis": "z",
-     "position_um": 2543.4880000000003
-    },
-    "points_um": [
-     [
-      2543.488,
-      39300.8,
-      65605.5808
-     ],
-     [
-      2543.488,
-      40391.2,
-      66376.832
-     ],
-     [
-      2543.488,
-      41829.6,
-      65868.1344
-     ]
-    ]
-   },
-   "id": "q/b2/skxt2955kwg",
-   "label": {
-    "class": 5,
-    "list": "regions",
-    "source": "list",
-    "text": "cortex"
-   },
-   "properties": {
-    "fill": false,
-    "kind": "line",
-    "level": 6,
-    "mode": "add",
-    "params": {
-     "places": "corrected 3.4",
-     "simplify_vox": 0.5
-    },
-    "shape": "skxt2955kwg",
-    "tool": "trace"
-   },
-   "prov": 7,
-   "type": "polyline"
   }
  ],
  "classes": {
@@ -431,6 +324,46 @@
  "doc_id": "merged-again",
  "history": [],
  "label_sets": {
+  "regions__a1": {
+   "kind": "semantic",
+   "labels": {
+    "byteorder": "little",
+    "chunks": [
+     32,
+     128,
+     128
+    ],
+    "data": {},
+    "dtype": "uint8",
+    "encoding": "zlib+base64",
+    "fill_value": 0,
+    "order": "C",
+    "shape": [
+     36,
+     349,
+     795
+    ]
+   },
+   "prov": {
+    "byteorder": "little",
+    "chunks": [
+     32,
+     128,
+     128
+    ],
+    "data": {},
+    "dtype": "uint16",
+    "encoding": "zlib+base64",
+    "fill_value": 0,
+    "order": "C",
+    "shape": [
+     36,
+     349,
+     795
+    ]
+   },
+   "task": "regions"
+  },
   "regions__b2": {
    "kind": "semantic",
    "labels": {
@@ -511,87 +444,7 @@
    },
    "task": "regions"
   },
-  "regions__q": {
-   "kind": "semantic",
-   "labels": {
-    "byteorder": "little",
-    "chunks": [
-     32,
-     128,
-     128
-    ],
-    "data": {},
-    "dtype": "uint8",
-    "encoding": "zlib+base64",
-    "fill_value": 0,
-    "order": "C",
-    "shape": [
-     36,
-     349,
-     795
-    ]
-   },
-   "prov": {
-    "byteorder": "little",
-    "chunks": [
-     32,
-     128,
-     128
-    ],
-    "data": {},
-    "dtype": "uint16",
-    "encoding": "zlib+base64",
-    "fill_value": 0,
-    "order": "C",
-    "shape": [
-     36,
-     349,
-     795
-    ]
-   },
-   "task": "regions"
-  },
   "tissue__candidate": {
-   "kind": "semantic",
-   "labels": {
-    "byteorder": "little",
-    "chunks": [
-     32,
-     128,
-     128
-    ],
-    "data": {},
-    "dtype": "uint8",
-    "encoding": "zlib+base64",
-    "fill_value": 0,
-    "order": "C",
-    "shape": [
-     36,
-     349,
-     795
-    ]
-   },
-   "prov": {
-    "byteorder": "little",
-    "chunks": [
-     32,
-     128,
-     128
-    ],
-    "data": {},
-    "dtype": "uint16",
-    "encoding": "zlib+base64",
-    "fill_value": 0,
-    "order": "C",
-    "shape": [
-     36,
-     349,
-     795
-    ]
-   },
-   "task": "tissue"
-  },
-  "tissue__q": {
    "kind": "semantic",
    "labels": {
     "byteorder": "little",
@@ -634,11 +487,11 @@
  },
  "provenance": [
   {
-   "annotator": "b2",
+   "annotator": "a1",
    "date": "2026-12-27T04:33:46Z",
    "id": 1,
    "params": {
-    "doc_id": "ccmzup40",
+    "doc_id": "merged-history",
     "identity": {
      "annotator": "Ana"
     },
@@ -652,32 +505,6 @@
    "date": "2026-12-14",
    "id": 2,
    "params": {
-    "doc_id": "ccmzup40",
-    "level": 6
-   },
-   "source": "pseudo",
-   "tool": "cellpose",
-   "tool_version": "3.0.10"
-  },
-  {
-   "annotator": "q",
-   "date": "2026-12-27T04:33:46Z",
-   "id": 3,
-   "params": {
-    "doc_id": "merged-history",
-    "identity": {
-     "annotator": "Ana"
-    },
-    "level": 6
-   },
-   "source": "human",
-   "tool": "allineate.trace",
-   "tool_version": "1"
-  },
-  {
-   "date": "2026-12-14",
-   "id": 4,
-   "params": {
     "doc_id": "merged-history",
     "level": 6
    },
@@ -686,9 +513,9 @@
    "tool_version": "3.0.10"
   },
   {
-   "annotator": "q",
+   "annotator": "a1",
    "date": "2026-12-27T04:33:52Z",
-   "id": 5,
+   "id": 3,
    "params": {
     "doc_id": "merged-history",
     "identity": {
@@ -701,9 +528,9 @@
    "tool_version": "1"
   },
   {
-   "annotator": "q",
+   "annotator": "b2",
    "date": "2026-12-27T04:33:46Z",
-   "id": 6,
+   "id": 4,
    "params": {
     "doc_id": "merged-history",
     "identity": {
@@ -717,7 +544,7 @@
   },
   {
    "date": "2026-12-14",
-   "id": 7,
+   "id": 5,
    "params": {
     "doc_id": "merged-history",
     "level": 6
@@ -729,7 +556,7 @@
   {
    "annotator": "merger",
    "date": "2026-12-26",
-   "id": 8,
+   "id": 6,
    "params": {
     "doc_id": "merged-history",
     "ignore_policy": "veto",
@@ -760,7 +587,7 @@
   {
    "annotator": "merger",
    "date": "2026-12-26",
-   "id": 9,
+   "id": 7,
    "params": {
     "derived_task_from": "regions",
     "doc_id": "merged-history",
@@ -790,6 +617,32 @@
    "source": "consensus"
   },
   {
+   "annotator": "b2",
+   "date": "2026-12-27T04:33:46Z",
+   "id": 8,
+   "params": {
+    "doc_id": "ccmzup40",
+    "identity": {
+     "annotator": "Ana"
+    },
+    "level": 6
+   },
+   "source": "human",
+   "tool": "allineate.trace",
+   "tool_version": "1"
+  },
+  {
+   "date": "2026-12-14",
+   "id": 9,
+   "params": {
+    "doc_id": "ccmzup40",
+    "level": 6
+   },
+   "source": "pseudo",
+   "tool": "cellpose",
+   "tool_version": "3.0.10"
+  },
+  {
    "annotator": "merger",
    "date": "2026-12-27",
    "id": 10,
@@ -797,18 +650,33 @@
     "ignore_policy": "veto",
     "inputs": [
      {
+      "author": "a1",
+      "doc_hash": "e9f10071a156c9a4a2ed4a08601b0c9ef3bf88d9d9681fe0e232dc20462e17bb",
+      "doc_id": "merged-history",
+      "level": 6,
+      "not_taken": {
+       "edits": {
+        "regions__b2": [
+         {
+          "by": "Dana",
+          "record": "dana-name-000001",
+          "shape": "b2/skxt2955kwg",
+          "what": "name"
+         }
+        ]
+       },
+       "sets": {
+        "regions__b2": 2
+       }
+      },
+      "set": "regions__a1"
+     },
+     {
       "author": "b2",
       "doc_hash": "17eb41591495c728bd272b7303ccec0d681a12a967766eb1fbac5991cebef75c",
       "doc_id": "ccmzup40",
       "level": 6,
       "set": "regions__b2"
-     },
-     {
-      "author": "q",
-      "doc_hash": "ae066626e9c68a3aa64161a654f29ac15dec8794431eda32711ff05a651ff3c8",
-      "doc_id": "merged-history",
-      "level": 6,
-      "set": "regions__q"
      }
     ],
     "min_votes": 2,
@@ -823,14 +691,37 @@
    "date": "2026-12-27",
    "id": 11,
    "params": {
+    "derived_task_from": "regions",
     "ignore_policy": "veto",
     "inputs": [
      {
-      "author": "q",
-      "doc_hash": "ae066626e9c68a3aa64161a654f29ac15dec8794431eda32711ff05a651ff3c8",
+      "author": "a1",
+      "doc_hash": "e9f10071a156c9a4a2ed4a08601b0c9ef3bf88d9d9681fe0e232dc20462e17bb",
       "doc_id": "merged-history",
       "level": 6,
-      "set": "tissue__q"
+      "not_taken": {
+       "edits": {
+        "regions__b2": [
+         {
+          "by": "Dana",
+          "record": "dana-name-000001",
+          "shape": "b2/skxt2955kwg",
+          "what": "name"
+         }
+        ]
+       },
+       "sets": {
+        "regions__b2": 2
+       }
+      },
+      "set": "regions__a1"
+     },
+     {
+      "author": "b2",
+      "doc_hash": "17eb41591495c728bd272b7303ccec0d681a12a967766eb1fbac5991cebef75c",
+      "doc_id": "ccmzup40",
+      "level": 6,
+      "set": "regions__b2"
      }
     ],
     "min_votes": 2,
@@ -839,6 +730,20 @@
     "threshold": 0.5
    },
    "source": "consensus"
+  }
+ ],
+ "records": [
+  {
+   "at": "2026-12-27T09:00:00.000Z",
+   "by": "Dana",
+   "from": {
+    "annotator": "Ana",
+    "source": "human",
+    "tool": "allineate.trace"
+   },
+   "id": "dana-move-000001",
+   "kind": "shape.outline",
+   "shape": "b2/sz7hzv87iw7"
   }
  ],
  "schema": "hwseg.labels",
