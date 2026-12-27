@@ -346,7 +346,7 @@ jobs:
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/reload_offline_test.mjs
-      - name: Work done right after a reload, before the page has read what the browser kept (it stays, and the page asks about the older work; issue #492; about a minute)
+      - name: Work done right after a reload, before the page has read what the browser kept (it stays, and the page asks about the older work; issue #492; about two minutes)
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/early_work_test.mjs
