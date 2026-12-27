@@ -4,11 +4,13 @@
 // archive. Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT
 import { chromium } from 'playwright';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+import { recordedLists } from './archive_lists.mjs';   // no list of files is asked of the archive (#414)
 const PORT = +(process.env.PORT || 8471), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), t0 = Date.now();
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 400) : '') + ` [${((Date.now() - t0) / 1000).toFixed(0)} s]`); };
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+recordedLists(browser);
 const p = await (await browser.newContext({ viewport: { width: 1600, height: 1000 } })).newPage(); p.on('pageerror', (e) => check('page error', false, e.message));
 const state = () => p.evaluate(() => { const s = window.__modes.structures.state, by = s.answers?.by ?? {}; return { chosen: s.chosen, ready: s.ready, by: Object.fromEntries(Object.entries(by).map(([k, a]) => [k, [a.name, a.outline, a.comment]])) }; });
 const ready = (id) => p.waitForFunction((k) => { const s = window.__modes.structures.state; return s.ready && (!k || s.chosen === k); }, id, { timeout: 90000 }).then(() => true, () => false);

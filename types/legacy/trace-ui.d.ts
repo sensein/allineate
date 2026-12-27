@@ -1,0 +1,36 @@
+// Types for the tracing module demo/trace-ui.js, as far as the tests drive it (packages/app/test/saved-shapes.test.ts, #539).
+import type { SavedTrace } from '../../packages/app/src/saved-shapes.js';
+import type { KeptTalk, Rec } from '../../packages/annotate/src/comments.js';
+
+export interface TraceState {
+  sets?: number;
+}
+export interface TraceApi extends SavedTrace<TraceState> {
+  readonly rev: number;
+  readonly asLoaded: boolean;
+  readonly touched: boolean;
+  readonly did: string;
+  info(): { grid: unknown; edits: number; doc: string };
+  clear(): void;
+  loadJson(text: string, replace?: boolean): Promise<{ blocks: number; outlines: number }>;
+  loadFile(f: File): Promise<{ blocks: number; outlines: number }>;
+  /** what is picked in the panel */
+  set(o: { annotator?: string }): unknown;
+  exportJson(o?: { anonymous?: boolean }): Promise<string>;
+  trace(points: number[][], axis: string, spec?: object, o?: object): Promise<unknown>;
+  edit(id: string, op: object): Promise<unknown>;
+  shapes(): { id: string; vertices: number[][] }[];
+  records(id: string): readonly Rec[];
+  settled(): Promise<void>;
+  unsaved(): { count: number } | null;
+  mark(): unknown;
+  saved(m: unknown): void;
+  away(all?: boolean): string | null;
+  draft(): { asset: string; count: number; state: TraceState } | null;
+  savedTalk(): KeptTalk;
+  savedOutlines(layers: readonly object[]): { name: string; ids: Set<string>; outlines: { id: string }[] } | null;
+}
+export function installTrace(deps: Record<string, unknown>): {
+  api: TraceApi;
+  serve(P: unknown, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, vo: number[], id: string): Promise<unknown>;
+};

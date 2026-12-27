@@ -5,15 +5,18 @@ import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { readProject } from '../project.js';
 import { freehand, filled } from './controls.mjs';
+import { copyOnlyInClick, viewIn } from './link.mjs';
+import { recordedLists } from './archive_lists.mjs';   // no list of files is asked of the archive (#414)
 const PORT = +(process.env.PORT || 8465), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 500) : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), HOLD = 8;
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+recordedLists(browser);
 const ctx = await browser.newContext({ viewport: { width: 1500, height: 900 }, acceptDownloads: true, permissions: ['clipboard-read', 'clipboard-write'] });
 await ctx.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'tester'); } catch { /* a frame without storage */ } });   // else the first save asks for a name
-const p = await ctx.newPage(); let leaving = 0;
+await ctx.addInitScript(copyOnlyInClick); const p = await ctx.newPage(); let leaving = 0;
 p.on('pageerror', (e) => check('page error', false, e.message)); p.on('dialog', (d) => { if (d.type() === 'beforeunload') { leaving++; d.dismiss(); } else d.accept(); });
 await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
 const py = (code) => p.evaluate((c) => window.__shell.hook().runPython(c), code), slow = () => p.evaluate((s) => { window.__slow = window.__shell.hook().runPython(`import asyncio\nawait asyncio.sleep(${s})`); }, HOLD);
@@ -36,7 +39,9 @@ const messages = () => p.evaluate(() => document.getElementById('bn-toggle').cli
 await messages(); await p.click('#copy'); await p.waitForFunction(() => /copied a link|could not copy/.test(document.getElementById('bn-log').textContent), null, { timeout: 60000 }).catch(() => {});
 { const said = (await p.textContent('#bn-log')).split('\n').join(' / ').replace(/^.*?(?=copy link:)/, ''); check('copying says that it finishes the shape first, and then that the link is copied', /copy link: finishing the last shape.*copied a link with the full view/.test(said), said); }
 await messages();
-{ const u = await p.evaluate(() => navigator.clipboard.readText()), ng = JSON.parse(decodeURIComponent(new URL(u).hash.slice(3))).ng, n = (ng.layers.find((l) => l.name === 'trace outlines') || { annotations: [] }).annotations.length; check('a link copied right after the stroke carries both shapes', n === 2, n);
+{ await p.click('#copy'); await p.waitForFunction(() => window.__asked.length > 1 && window.__asked.every((a) => /: /.test(a)), null, { timeout: 15000 }).catch(() => {}); const asked = await p.evaluate(() => window.__asked.join());
+  check('the browser is asked to copy in the click itself, when the page waits for a shape and when it does not', asked === 'write in the click: copied,write in the click: copied', asked); }
+{ const u = await p.evaluate(() => navigator.clipboard.readText()), ng = viewIn(u).ng, n = (ng.layers.find((l) => l.name === 'trace outlines') || { annotations: [] }).annotations.length; check('a link copied right after the stroke carries both shapes', n === 2, n);
   const q = await ctx.newPage(); await q.goto(u); await q.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready && h.trace && h.trace.shapes().length === 2; }, null, { timeout: 120000 }).catch(() => {}); await sleep(1500); const r = await q.evaluate(() => { const t = window.__shell.hook().trace; t.undo(); return [t.shapes().length, t.canUndo, t.unsaved()]; }); check('undo does not take off the shapes that a link brought', r[0] === 2 && !r[1] && r[2] === null, JSON.stringify(r)); await q.close(); }
 await slow(); await draw(0, 130); { const got = p.waitForEvent('download', { timeout: 90000 }); await p.evaluate(() => document.getElementById('trace-export').click()); await p.waitForFunction(() => { const d = document.getElementById('export-dialog'); return !!d && d.open; }, null, { timeout: 90000 }); await p.click('#export-dialog-named'); const doc = JSON.parse(fs.readFileSync(await (await got).path(), 'utf8')); check('exported labels hold all three', doc.annotations.length === 3, doc.annotations.length); }
 

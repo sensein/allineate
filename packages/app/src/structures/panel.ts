@@ -3,6 +3,7 @@
 // All text of a set is put in as text. Nothing is sent anywhere; the answers are in this browser until the person saves the file.
 import type { ShapeLabel } from '../../../annotate/src/trace.js';
 import { setCamera, setLayersVisible, setLayout, type NgLayoutViewerLike } from '../../../core/src/layout.js';
+import { copyInClick } from '../clipboard.js';
 import { byId, download, h } from '../modes/dom.js';
 import { GUEST_KEY, OPEN_KEY, reviewAsked } from '../modes/first.js';
 import { blocksAround, type Box3, type SliceViewLike } from './around.js';
@@ -439,15 +440,6 @@ export function installStructures(o: StructuresOptions): StructuresApi {
 
   // ------------------------------------------------------------ below: moving in the image
   const stains = h('div', { className: 'hw-seg', id: 'hw-set-stains', role: 'group', 'aria-label': 'Stain' });
-  const slider = (id: string, label: string, min: string, max: string, value: string, hint: string, f: (v: number) => void) => {
-    const i = h('input', { type: 'range', id, min, max, step: '0.01', value, title: hint, 'aria-label': label });
-    i.oninput = () => f(+i.value);
-    return h('label', { className: 'hw-slide', title: hint }, label, i);
-  };
-  const look = { brightness: 0, contrast: 1 };
-  const applyLook = () => {
-    for (const c of shell.current?.channels ?? []) o.core()?.patchLayer?.(c.layer, { shaderControls: { ...controlsOf(c.layer), ...look } });
-  };
   const controlsOf = (name: string): Record<string, unknown> => {
     const l = (
       o.core()?.viewer.layerManager?.managedLayers.find((m) => m.name === name) as
@@ -455,13 +447,6 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     )?.layer;
     return (l?.shaderControlState?.toJSON() as Record<string, unknown> | undefined) ?? {};
   };
-  const lookRow = h(
-    'details',
-    { id: 'hw-set-look' },
-    h('summary', {}, 'Brightness'),
-    slider('hw-set-bright', 'Bright', '-0.5', '0.5', '0', 'Brightness of the image', (v) => ((look.brightness = v), applyLook())),
-    slider('hw-set-contrast', 'Contrast', '0.3', '3', '1', 'Contrast of the image', (v) => ((look.contrast = v), applyLook())),
-  );
   const planeText = h('span', { id: 'hw-set-plane', className: 'hw-num' });
   const planeAt = h('input', { type: 'range', id: 'hw-set-plane-at', step: '1', 'aria-label': 'Plane' });
   planeAt.oninput = () => toPlane(+planeAt.value + 0.5);
@@ -527,7 +512,6 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     zooms,
     planes,
     cuts,
-    lookRow,
     loading,
   );
 
@@ -1092,12 +1076,16 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   async function copySet() {
     moreSay.textContent = ''; // the same words again are news too
     const of = sha;
-    const word = await packSet(setText);
+    const copy = copyInClick(); // now, in the click, before the set is packed
+    const link = packSet(setText).then((word) =>
+      word ? `${new URL('.', o.base).href}#r=${word}` : Promise.reject(new Error('too large')),
+    );
+    const copied = copy(link);
+    const url = await link.catch(() => '');
     let said = 'This set is too large for a link. Send the file.';
-    if (word) {
-      const url = `${new URL('.', o.base).href}#r=${word}`;
+    if (url) {
       try {
-        await navigator.clipboard.writeText(url);
+        await copied;
         said = `The link is copied (without your answers).${url.length > 8000 ? ' It is long: some mail and chat programs cut it.' : ''}`;
       } catch {
         said = 'The link could not be copied.';
@@ -2149,14 +2137,13 @@ export function installStructures(o: StructuresOptions): StructuresApi {
         ),
       ),
     );
-    lookRow.hidden = !slab;
     cuts.hidden = isFlat();
     for (const [k, b] of cutBtns) b.setAttribute('aria-pressed', String(k === lay));
     planes.hidden = n < 2 || !a;
     [planeAt.max, planeAt.min] = [String(n - 1), '0'];
     if (document.activeElement !== planeAt) planeAt.value = String(z);
     const um = a && !isFlat() && imageOf(s).unit === 'um';
-    planeText.textContent = um ? `${mm((z + 0.5) * unitOf(a))} of ${mm(n * unitOf(a))}` : `plane ${z + 1} of ${n}`;
+    planeText.textContent = um ? `${mm((z + 0.5) * unitOf(a))} of ${mm(n * unitOf(a))}` : `plane ${z} (0–${n - 1})`;
     const level = a === m.axis ? outlinedPlanes(s) : [];
     levels.hidden = level.length < 2;
     const near = level.reduce((best, q, k) => (Math.abs(q - v.mid[m.axis]) < Math.abs(level[best]! - v.mid[m.axis]) ? k : best), 0);

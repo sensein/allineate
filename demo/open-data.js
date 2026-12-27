@@ -451,6 +451,184 @@ var LIMITS = {
   float32: [0, 1]
 };
 
+// packages/core/src/pack.ts
+var TooLong = class extends Error {
+};
+var WORD = /^[A-Za-z0-9_-]+$/;
+async function through(bytes2, t, max, piece) {
+  const to = t.writable.getWriter();
+  const out = t.readable.getReader();
+  let over = false;
+  void (async () => {
+    for (let i = 0; i < bytes2.length && !over; i += piece) await to.write(bytes2.slice(i, i + piece));
+    if (!over) await to.close();
+  })().catch(() => {
+  });
+  const parts = [];
+  let n = 0;
+  for (; ; ) {
+    const { done, value } = await out.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) {
+      over = true;
+      void out.cancel().catch(() => {
+      });
+      throw new TooLong(`larger than ${max} bytes`);
+    }
+    parts.push(value);
+  }
+  const all = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) {
+    all.set(p, at);
+    at += p.length;
+  }
+  return all;
+}
+async function unpackText(word, max, form) {
+  try {
+    if (word.length > 1.4 * max) throw new TooLong(`packed, it is larger than ${max} bytes`);
+    if (!WORD.test(word)) throw new Error("not a word");
+    const raw = atob(word.replace(/-/g, "+").replace(/_/g, "/"));
+    const b = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await through(b, new DecompressionStream(form), max, 4096));
+  } catch (e) {
+    if (e instanceof TooLong) throw e;
+    throw new Error("the link is cut or changed", { cause: e });
+  }
+}
+
+// packages/core/src/shared-view.ts
+var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+var VIEW_DEPTH = 100;
+function deeperThan(value, max) {
+  let level = [value];
+  for (let depth = 0; ; depth++) {
+    const next = [];
+    for (const v of level) if (v && typeof v === "object") for (const x of Object.values(v)) next.push(x);
+    if (!level.some((v) => v && typeof v === "object")) return false;
+    if (depth >= max) return true;
+    level = next;
+  }
+}
+var isSingle = (x) => typeof x === "string" || typeof x === "number" || typeof x === "boolean";
+var hasViews = (x) => isRecord(x) && Array.isArray(x.views);
+var hasChannels = (x) => isRecord(x) && Array.isArray(x.channels);
+var CHOICES = [
+  ["sub", "subject", isSingle],
+  ["stain", "stain", isSingle],
+  ["sample", "sample", isSingle],
+  ["session", "acquisition", isSingle],
+  ["mode", "slab or strip", isSingle],
+  ["strip", "strip", isSingle],
+  ["imageId", "image", isSingle],
+  ["name", "name of the image", isSingle],
+  ["local", "image of this computer", isSingle],
+  ["app", "mode of the page", isSingle],
+  ["model", "model", isSingle],
+  ["exp", "experimental models", isSingle],
+  ["depth", "depth", isSingle],
+  ["diam", "object diameter", isSingle],
+  ["auto", "run the model again", isSingle],
+  ["alpha", "opacity", isSingle],
+  ["even", "even illumination", isSingle],
+  ["seams", "seams", isSingle],
+  ["places", "places of the strips", isSingle],
+  ["views", "views side by side", hasViews],
+  ["ch", "channels", hasChannels],
+  ["annotate", "Annotate", isRecord],
+  ["review", "Review", isRecord],
+  ["explore", "list of Explore", isRecord]
+];
+function readableChoices(ui) {
+  const out = { ...ui };
+  const lost = [];
+  for (const [key, words, form] of CHOICES) {
+    if (out[key] === void 0 || form(out[key])) continue;
+    if (out[key] !== null) lost.push(words);
+    delete out[key];
+  }
+  return { ui: out, lost };
+}
+function readableView(saved) {
+  if (!isRecord(saved)) return { view: null, problems: ["it does not hold a view"] };
+  const problems = [];
+  const part = (key, what) => {
+    const v = saved[key];
+    if (v === void 0 || v === null) return void 0;
+    if (!isRecord(v)) problems.push(`${what} cannot be read`);
+    else if (deeperThan(v, VIEW_DEPTH))
+      problems.push(`${what} ${key === "ui" ? "are" : "is"} nested too deeply (more than ${VIEW_DEPTH} levels)`);
+    else return v;
+    return void 0;
+  };
+  const { ui, lost } = readableChoices(part("ui", "the choices of its view") ?? {});
+  if (lost.length) problems.push(`these choices of its view cannot be read: ${lost.join(", ")}`);
+  let ng = part("ng", "the state of its viewer");
+  if (ng && ng.layers !== void 0 && ng.layers !== null) {
+    const list4 = Array.isArray(ng.layers) ? ng.layers : null;
+    const layers = (list4 ?? []).filter(isRecord);
+    if (!list4) problems.push("its list of layers cannot be read");
+    else if (layers.length < list4.length) {
+      const n = list4.length - layers.length;
+      problems.push(`${n} ${n === 1 ? "entry of its list of layers is not a layer" : "entries of its list of layers are not layers"}`);
+    }
+    if (!list4 || layers.length < list4.length) ng = { ...ng, layers };
+  }
+  const view = { ...saved, ui, ng };
+  if (!ng) delete view.ng;
+  return { view, problems };
+}
+function hashValue(hash, key) {
+  const part = hash.replace(/^#/, "").split("&").find((x) => x === key || x.startsWith(`${key}=`));
+  return part === void 0 ? null : new URLSearchParams(part).get(key);
+}
+var VIEW_BYTES = 2e6;
+var UNPACK_MS = 1e4;
+var LARGE = "it holds more than a link can (2 MB)";
+var OLD = "this browser is too old. Open it in a newer one";
+var LATE = "unpacking it took more than 10 seconds. Try again";
+var packedIn = (hash) => {
+  const s = hashValue(hash, "s");
+  return s !== null && WORD.test(s) ? s : null;
+};
+async function unpackedHash(hash) {
+  const word = packedIn(hash);
+  if (word === null) return { hash };
+  if (typeof DecompressionStream === "undefined") return { hash, unread: OLD };
+  let timer;
+  const tooLate = new Error(LATE);
+  const late = new Promise((_, no) => {
+    timer = setTimeout(() => no(tooLate), UNPACK_MS);
+  });
+  try {
+    const text5 = encodeURIComponent(await Promise.race([unpackText(word, VIEW_BYTES, "deflate"), late]));
+    if (text5.length > VIEW_BYTES) return { hash, unread: LARGE };
+    const parts = hash.replace(/^#/, "").split("&");
+    parts[parts.findIndex((p) => p.startsWith("s="))] = `s=${text5}`;
+    return { hash: `#${parts.join("&")}` };
+  } catch (e) {
+    if (e === tooLate) return { hash, unread: LATE };
+    return e instanceof TooLong ? { hash, unread: LARGE } : { hash };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function readLinkedView(text5) {
+  let saved;
+  try {
+    if (text5.length > VIEW_BYTES || encodeURIComponent(text5).length > VIEW_BYTES) return { view: null, problems: [LARGE] };
+    saved = JSON.parse(text5);
+  } catch {
+    return { view: null, problems: ["it is not complete, or not a link of this page"] };
+  }
+  return readableView(saved);
+}
+function problemsText({ view, problems }, what) {
+  return problems.length ? `The ${what} could not be read${view ? " in full" : ""}: ${problems.join("; ")}.` : "";
+}
+
 // packages/core/src/ng-state.ts
 var apartName = (i) => i ? `image, channel ${i + 1}` : "image";
 var besideName = (i, c = 0) => `image ${i + 2}${c ? `, channel ${c + 1}` : ""}`;
@@ -2160,6 +2338,60 @@ function ordered(items, key) {
   });
 }
 
+// packages/app/src/pasted-link.ts
+var MOST2 = { text: 2e6, sources: 2e3 };
+var IN_ARCHIVE = /dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![0-9a-f-])/g;
+var decoded = (s) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+var idsIn = (s) => [...s.matchAll(IN_ARCHIVE)].map((m) => m[1]);
+function addresses(source2) {
+  return (Array.isArray(source2) ? source2.slice(0, MOST2.sources) : [source2]).map((x) => x && typeof x === "object" ? x.url : x).filter((x) => typeof x === "string");
+}
+function tooLong(text5) {
+  const t = text5.trim();
+  if (t.length <= MOST2.text) return "";
+  return /^[a-z][a-z0-9+|]*:\/\/|^#/i.test(t) ? "This link is too long: this page reads up to 2,000,000 characters. Copy it again with fewer layers or notes." : "This text is too long: this page reads up to 2,000,000 characters. Type the number of a dandiset, or paste a link.";
+}
+function readLink(text5) {
+  const t = text5.trim();
+  if (t.length > MOST2.text || !/^[a-z0-9+|]+:\/\//i.test(t)) return null;
+  const at = t.search(/#!|#%21/i);
+  const view = at < 0 ? "" : decoded(t.slice(at).replace(/^#(!|%21)/i, ""));
+  if (view && !view.startsWith("{") && /^[a-z0-9+]+:\/\//i.test(view)) return { zarrs: [], others: 0, elsewhere: true };
+  let layers;
+  try {
+    layers = JSON.parse(view)?.layers;
+  } catch {
+  }
+  if (!Array.isArray(layers)) {
+    const zarrs2 = [...new Set(idsIn(decoded(t)))].slice(0, MOST2.sources);
+    return zarrs2.length ? { zarrs: zarrs2, others: 0 } : null;
+  }
+  const all = [...new Set(layers.slice(0, MOST2.sources).flatMap((l) => addresses(l?.source)))];
+  const zarrs = [...new Set(all.flatMap(idsIn))].slice(0, MOST2.sources);
+  return { zarrs, others: all.filter((u) => !idsIn(u).length && !u.startsWith("local://")).length };
+}
+async function readPasted(text5) {
+  const t = text5.trim();
+  const at = t.indexOf("#");
+  const hash = at < 0 ? "" : t.slice(at);
+  if (hashValue(hash, "s") === null) return { link: readLink(t), say: "" };
+  const r = await unpackedHash(hash);
+  const link = readLink(t.slice(0, at) + r.hash);
+  if (link) return { link, say: "" };
+  const { view, problems } = readLinkedView(hashValue(r.hash, "s"));
+  if (view) return { link, say: "Open this link in the address bar." };
+  return { link, say: problemsText({ view, problems: r.unread ? [r.unread] : problems }, "link") };
+}
+var images = (n) => `${n} image${n === 1 ? "" : "s"}`;
+var leftText = (n) => n ? `The link has ${images(n)} more, which ${n === 1 ? "is" : "are"} not shown here.` : "";
+var ONLY_IMAGES = "Only the images of the link are used, not its colors or its position.";
+
 // packages/app/src/side-files.ts
 var folderOf = (path) => path.slice(0, path.lastIndexOf("/") + 1);
 var baseName = (path) => path.slice(path.lastIndexOf("/") + 1);
@@ -2276,7 +2508,9 @@ var getJson = async (url, signal, most) => {
     await new Promise((r) => setTimeout(r, WAIT2[t]));
   }
 };
-var inZarr = (path) => path.replace(/(\.zarr)\/.*$/i, "$1");
+var MOST_PATH = 4e3;
+var cutPath = (path) => path.length > 100 ? `${path.slice(0, 99)}…` : path;
+var inZarr = (path) => path.replace(/(\.zarr)\/[^]*$/i, "$1");
 function locationOf(query) {
   const raw = /(?:^|[?&])location=([^&]*)/.exec(query)?.[1];
   if (!raw) return void 0;
@@ -2290,7 +2524,7 @@ function locationOf(query) {
 }
 function parseTarget(text5) {
   const t = text5.trim();
-  let m = t.match(/^(?:dandi:|dandiset\s*)?(\d{6})(?:\/(draft|\d+\.\d+\.\d+))?(?:\/+(.*))?$/i);
+  let m = t.match(/^(?:dandi:|dandiset\s*)?(\d{6})(?:\/(draft|\d+\.\d+\.\d+))?(?:\/+([^]*))?$/i);
   if (m) return { dandiset: m[1], ...m[2] ? { version: m[2].toLowerCase() } : {}, ...m[3] ? { path: inZarr(m[3]) } : {} };
   if (IS_UUID.test(t)) return { asset: t };
   const zarr = zarrIdOf(t.replace(/\/?$/, "/"));
@@ -2304,7 +2538,7 @@ function parseTarget(text5) {
   if (u.protocol !== "https:" && u.protocol !== "http:") return null;
   const host = u.hostname;
   if (host === "api.dandiarchive.org" || host === "dandiarchive.org" || host === "www.dandiarchive.org" || host === "gui.dandiarchive.org") {
-    const p = decodeURIComponent(u.pathname + (u.hash.startsWith("#/") ? u.hash.slice(1) : ""));
+    const p = decoded(u.pathname + (u.hash.startsWith("#/") ? u.hash.slice(1) : ""));
     m = p.match(new RegExp(`/assets/(${UUID})`));
     const a = m?.[1];
     m = p.match(/\/dandisets?\/(\d{6})(?:\/(?:versions\/)?(draft|\d+\.\d+\.\d+))?/);
@@ -2507,10 +2741,12 @@ async function openTarget(t, get = getJson, thumb) {
       item: one
     };
   }
+  if (new URLSearchParams({ path: t.path ?? "" }).toString().length > MOST_PATH)
+    throw new DandiError("this path is too long for the archive");
   const collection = new DandiCollection(await dandisetInfo(t.dandiset, t.version, get), t.path ?? "", get, thumb);
   if (!t.path || !IMAGE.test(t.path)) return { collection };
   for await (const p of collection.items()) if (p.items[0]) return { collection, item: p.items[0] };
-  throw new DandiError(`dandiset ${t.dandiset} has no file ${t.path}`);
+  throw new DandiError(`dandiset ${t.dandiset} has no file ${cutPath(t.path)}`);
 }
 
 // packages/app/src/facts.ts
@@ -2534,7 +2770,7 @@ var ALONE = "(?![A-Za-z0-9µ]|[-.,]\\d)";
 var SECTION = new RegExp(`(?<![A-Za-z])(?:section|slice|sec)[ _-]{0,3}(?:(?:no|nr)\\.?|#)?[ _-]{0,3}(\\d{1,5})${ALONE}`, "gi");
 var BARE = new RegExp(`(?<![A-Za-z0-9'’])s[ _-]?(\\d{1,5})${ALONE}`, "gi");
 var SLIDE = /(?<![A-Za-z])slides?[ _-]{0,3}(?:(?:no|nr)\.?|#)?[ _-]{0,3}\d/i;
-var WORD = /(?<![A-Za-z])(?:section|slice|sec)s?[ _-]{0,3}(?:(?:no|nr)\.?|#)?[ _-]{0,3}\d/i;
+var WORD2 = /(?<![A-Za-z])(?:section|slice|sec)s?[ _-]{0,3}(?:(?:no|nr)\.?|#)?[ _-]{0,3}\d/i;
 var OTHERS = new RegExp(
   "(?<![A-Za-z])(?:sub|subject|mouse|mice|rat|monkey|animal|case|brain|id|region|roi|r|m|ch|channel|scene|series)[ _-]?\\d+(?![A-Za-z0-9])|(?<![A-Za-z0-9])\\d+(?:\\.\\d+)?(?:x|um|µm|nm)(?![A-Za-z0-9])",
   "gi"
@@ -2546,7 +2782,7 @@ var only = (text5, x) => {
 function guessSection(parts) {
   const texts = parts.map((p) => p.replace(DATES, "§"));
   if (texts.some((t) => SLIDE.test(t))) return void 0;
-  for (const t of texts) if (WORD.test(t)) return only(t, SECTION);
+  for (const t of texts) if (WORD2.test(t)) return only(t, SECTION);
   const name = texts[0];
   const rest = name.replace(OTHERS, "§").replace(BARE, "§");
   return /\d/.test(rest) ? void 0 : only(name, BARE);
@@ -3148,13 +3384,13 @@ var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 var END = "!";
 var PATH = 1e3;
-var MOST2 = 2e4;
+var MOST3 = 2e4;
 function unpackNames(text5) {
   const out = [];
   for (const e of text5.split(END)) {
     const [b, pre, suf] = [...e.slice(0, 3)].map((c) => DIGITS.indexOf(c));
     const like = b === 0 ? "" : out[out.length - b];
-    if (e.length < 3 || b < 0 || pre < 0 || suf < 0 || like === void 0 || pre + suf > like.length || out.length >= MOST2)
+    if (e.length < 3 || b < 0 || pre < 0 || suf < 0 || like === void 0 || pre + suf > like.length || out.length >= MOST3)
       return void 0;
     const name = like.slice(0, pre) + e.slice(3) + like.slice(like.length - suf);
     if (name.length > PATH) return void 0;
@@ -3189,7 +3425,7 @@ function lengthen(x) {
   const p = x.planes;
   let planes = p;
   if (isObj(p)) {
-    const n = Number.isInteger(p.n) && p.n > 0 && p.n <= MOST2 ? p.n : 0;
+    const n = Number.isInteger(p.n) && p.n > 0 && p.n <= MOST3 ? p.n : 0;
     const paths = Array.isArray(files) ? inOrder(files, n, isObj(x.options) && x.options.reverse === true) : [];
     const cols = COLUMNS.map((k) => [k, unpackColumn(k, p[k], n, paths)]);
     planes = Array.from({ length: n }, (_, i) => Object.fromEntries(cols.map(([k, c]) => [k, c[i] ?? void 0])));
@@ -3407,7 +3643,7 @@ function planeText(v, z) {
     at !== void 0 && v.size[0] > 1 ? `${+(at / 1e3).toFixed(3)} mm${p?.from === "assumed" ? " (assumed)" : ""}` : "",
     twice ? planePath(v, z) ?? p.name : !p?.section && p?.name ? p.name : ""
   ].filter(Boolean);
-  return `Plane ${z + 1} of ${v.size[0]}${what.length ? `: ${what.join(", ")}` : ""}`;
+  return `Plane ${z} (0–${v.size[0] - 1})${what.length ? `: ${what.join(", ")}` : ""}`;
 }
 
 // packages/app/src/entries.ts
@@ -3548,45 +3784,6 @@ function knownPixel(k, assets, planes) {
     };
   return a;
 }
-
-// packages/app/src/pasted-link.ts
-var MOST3 = { text: 2e6, sources: 2e3 };
-var IN_ARCHIVE = /dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![0-9a-f-])/g;
-var decoded = (s) => {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
-};
-var idsIn = (s) => [...s.matchAll(IN_ARCHIVE)].map((m) => m[1]);
-function addresses(source2) {
-  if (typeof source2 === "string") return [source2];
-  if (Array.isArray(source2)) return source2.slice(0, MOST3.sources).flatMap((x) => Array.isArray(x) ? [] : addresses(x));
-  return source2 && typeof source2 === "object" ? addresses(source2.url) : [];
-}
-function readLink(text5) {
-  const t = text5.trim();
-  if (t.length > MOST3.text || !/^[a-z0-9+|]+:\/\//i.test(t)) return null;
-  const at = t.search(/#!|#%21/i);
-  const view = at < 0 ? "" : decoded(t.slice(at).replace(/^#(!|%21)/i, ""));
-  if (view && !view.startsWith("{") && /^[a-z0-9+]+:\/\//i.test(view)) return { zarrs: [], others: 0, elsewhere: true };
-  let layers;
-  try {
-    layers = JSON.parse(view)?.layers;
-  } catch {
-  }
-  if (!Array.isArray(layers)) {
-    const zarrs2 = [...new Set(idsIn(decoded(t)))].slice(0, MOST3.sources);
-    return zarrs2.length ? { zarrs: zarrs2, others: 0 } : null;
-  }
-  const all = [...new Set(layers.slice(0, MOST3.sources).flatMap((l) => addresses(l?.source)))];
-  const zarrs = [...new Set(all.flatMap(idsIn))].slice(0, MOST3.sources);
-  return { zarrs, others: all.filter((u) => !idsIn(u).length && !u.startsWith("local://")).length };
-}
-var images = (n) => `${n} image${n === 1 ? "" : "s"}`;
-var leftText = (n) => n ? `The link has ${images(n)} more, which ${n === 1 ? "is" : "are"} not shown here.` : "";
-var ONLY_IMAGES = "Only the images of the link are used, not its colors or its position.";
 
 // packages/app/src/scene.ts
 var SCENE2 = { bytes: 2e6, layers: 200, images: 24, points: 200 };
@@ -4421,11 +4618,11 @@ function alignFile(v, i) {
   const [own, first] = [systemOf2(b), systemOf2(v)];
   const back = inverse(own.matrix);
   if (typeof fit2 === "string" || !back) return null;
-  const through = (p) => applied(first.matrix, applied(b.matrix, applied(back, p)));
+  const through2 = (p) => applied(first.matrix, applied(b.matrix, applied(back, p)));
   const [from, to] = [flat(b) ? [1, 2] : [0, 1, 2], flat(b) && flat(v) ? [1, 2] : [0, 1, 2]];
   const middle = flat(b) ? applied(own.matrix, [0.5, 0, 0])[0] : 0;
-  const zero = through([middle, 0, 0]);
-  const at = from.map((k) => through([0, 1, 2].map((j) => (j === k ? 1 : 0) + (j === 0 ? middle : 0))));
+  const zero = through2([middle, 0, 0]);
+  const at = from.map((k) => through2([0, 1, 2].map((j) => (j === k ? 1 : 0) + (j === 0 ? middle : 0))));
   const affine = to.map((r) => [...at.map((p) => p[r] - zero[r]), zero[r]]);
   const known = (x) => x.voxel[1] !== null && x.voxel[2] !== null;
   const system = (x, name, axes) => ({
@@ -4673,8 +4870,11 @@ function installOpenData(o) {
   }
   const imagesText = (n) => `${n} image${n === 1 ? "" : "s"}`;
   async function look() {
+    const long = tooLong(input.value);
+    if (long) return tell(long, true);
     let t = parseTarget(input.value);
-    const link = t ? null : readLink(input.value);
+    const pasted = t ? null : await readPasted(input.value);
+    const link = pasted?.link;
     if (link?.elsewhere)
       return tell(
         "This link keeps its view on another server, and this page reads only what is in the link itself. Open it, and copy the long link.",
@@ -4683,7 +4883,8 @@ function installOpenData(o) {
     if (link && !link.zarrs.length)
       return tell("None of the images in this link is in the DANDI archive, and this page opens images from there.", true);
     if (link) t = { zarr: link.zarrs[0] };
-    if (!t) return tell("This is not a dandiset number, a link to the DANDI archive or to Neuroglancer, or an asset id.", true);
+    if (!t)
+      return tell(pasted?.say || "This is not a dandiset number, a link to the DANDI archive or to Neuroglancer, or an asset id.", true);
     if (!await mayReplace()) return;
     if (link && await o.slabOf?.(link)) return void dlg.close();
     const mine = begin();
@@ -4724,9 +4925,12 @@ function installOpenData(o) {
         `${imagesText(items.length)} in dandiset ${info.id} (${info.version}), ${info.title}` + (info.license ? `. License: ${info.license}` : "") + missing
       );
       if (!items.length && scenes.length)
-        tell(`No images in ${c.under}, but ${scenes.length === 1 ? "a scene" : "scenes"} of dandiset ${info.id}.`);
+        tell(`No images in ${cutPath(c.under)}, but ${scenes.length === 1 ? "a scene" : "scenes"} of dandiset ${info.id}.`);
       else if (!items.length)
-        tell(`Dandiset ${info.id} has no TIFF, PNG, JPEG or OME-Zarr images${c.under ? ` in ${c.under}` : ""}. NIfTI comes later.`, true);
+        tell(
+          `Dandiset ${info.id} has no TIFF, PNG, JPEG or OME-Zarr images${c.under ? ` in ${cutPath(c.under)}` : ""}. NIfTI comes later.`,
+          true
+        );
     } catch (e) {
       if (!mine.signal.aborted) tell(String(e.message ?? e), true);
     }
@@ -5369,7 +5573,7 @@ function installOpenData(o) {
       const same = new Set(now.map((p) => p.name)).size < now.length;
       const list5 = now.map((p, z) => {
         const path = planePath(info, z) ?? p.name ?? "";
-        return { key: String(z), name: `${z + 1}. ${same && path || p.name || "plane"}`, path };
+        return { key: String(z), name: `${z}. ${same && path || p.name || "plane"}`, path };
       });
       const editor = factsEditor({
         id: "od-this",

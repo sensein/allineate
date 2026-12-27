@@ -9,6 +9,7 @@ import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
 import { toWorkbench } from './controls.mjs';
 import { failedRequests, listProblems } from './failed_requests.mjs';
+import { viewIn } from './link.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8437), DSF = +(process.env.DSF || 1), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const served = [];
@@ -137,7 +138,7 @@ check('back in Explore: the layout before Annotate, the same position and zoom, 
 // the mode in a copied link: a fresh page opens in it
 await page.click('#hw-modeswitch button[data-mode="annotate"]'); await page.waitForTimeout(800);
 const url = await page.evaluate(() => window.__shell.shareUrl());
-const ui = JSON.parse(decodeURIComponent(new URL(url).hash.slice(3))).ui;
+const ui = viewIn(url).ui;
 check('a copied link carries the mode (ui.app), and no ?ui= flag is needed', ui.app === 'annotate' && !new URL(url).search);
 const p2 = await ctx.newPage(); watch(p2, 'link: ');
 await p2.goto(url);
@@ -179,6 +180,9 @@ const inImage = () => page.evaluate(() => document.activeElement?.id === 'ng');
 const typeOver = async (sel) => { await page.click(sel); await page.keyboard.type('a rk'); await overImage(); await page.keyboard.press('Backspace'); await page.waitForTimeout(300); await page.keyboard.type(' du'); await page.waitForTimeout(300); return page.inputValue(sel); };
 const answers = () => page.evaluate(() => { const r = window.__modes.review; return JSON.stringify([r.i, r.items.map((it) => r.records[it.id]?.decision)]); }), wasAnswers = await answers(), note = await typeOver('#hw-note');
 check('Review: a note keeps the keyboard while the mouse moves over the image, and its letters are no answers', note === 'a r du' && (await answers()) === wasAnswers, JSON.stringify([note, wasAnswers, await answers()]));
+// the mouse came while nobody typed, and the viewer asks for the keyboard from its timer once a person is in the box (#561): here both in one moment, so the timer is always late
+const typeLate = async (sel) => { await page.fill(sel, ''); await page.evaluate((to) => { document.activeElement.blur(); const v = document.getElementById('ng').contentWindow; [...v.viewer.display.panels][0].element.dispatchEvent(new v.MouseEvent('mouseenter')); document.querySelector(to).focus(); }, sel); await page.waitForTimeout(300); await page.keyboard.type('r pdu'); await page.keyboard.press('Backspace'); await page.waitForTimeout(300); return page.inputValue(sel); };
+const late = await typeLate('#hw-note'); check('Review: a note keeps the keyboard when the viewer asks for it late, and its letters are no answers', late === 'r pd' && (await answers()) === wasAnswers, JSON.stringify([late, wasAnswers, await answers()]));
 await page.evaluate(() => document.activeElement.blur()); await page.mouse.move(700, 500, { steps: 4 }); await page.waitForTimeout(300);
 check('once nobody types, the mouse on the image gives it the keyboard', await inImage());
 await page.click('#hw-modeswitch button[data-mode="annotate"]'); await page.waitForTimeout(800); await page.click('#hw-rail button[data-tool="edit"]'); await overImage(); check('and so it does after a click on a button', await inImage());
@@ -186,12 +190,13 @@ await page.click('#hw-modeswitch button[data-mode="annotate"]'); await page.wait
 if (await page.$('#hw-label')) { await page.evaluate(() => { const t = window.__shell.hook().trace; t.select(t.shapes()[0].id); }); await page.click('#hw-label'); }
 const shapesNow = () => page.evaluate(() => { const t = window.__shell.hook().trace; return JSON.stringify([t.options().tool, t.shapes()]); }), wasShapes = await shapesNow();
 const labelText = await typeOver('#trace-label-q'); check('Annotate: the search for a label keeps the keyboard too, and Backspace changes no shape', labelText === 'a r du' && (await shapesNow()) === wasShapes, JSON.stringify([labelText, JSON.parse(await shapesNow()).map((x) => (Array.isArray(x) ? x.length : x))]));
+{ const t = await typeLate('#trace-label-q'); check('Annotate: and when the viewer asks late, no letter changes the tool and Backspace changes no shape', t === 'r pd' && (await shapesNow()) === wasShapes, JSON.stringify([t, JSON.parse(await shapesNow()).map((x) => (Array.isArray(x) ? x.length : x))])); }
 await page.fill('#trace-label-q', ''); { const b = await page.$('#ng').then((e) => e.boundingBox()); await page.mouse.click(b.x + 40, b.y + b.height * 0.8); } await page.waitForTimeout(300); check('a press on the image takes the keyboard from the text box', await inImage());
 
 // Workbench
 await toWorkbench(page); await page.waitForTimeout(800);
 check('Workbench says that it is going away, and the top bar leads on to the other modes', /going away/.test(await page.innerText('#hw-going')) && (await page.$$eval('#hw-modeswitch button', (b) => b.map((x) => x.getAttribute('aria-pressed')))).join() === 'false,false,false');
-{ const ui = await page.evaluate(() => JSON.parse(decodeURIComponent(new URL(window.__shell.shareUrl()).hash.slice(3))).ui); check('a link copied here does not name Workbench', !('app' in ui) && !!ui.sample, JSON.stringify(ui.app)); }
+{ const ui = await page.evaluate(() => window.__shell.sharedView().ui); check('a link copied here does not name Workbench', !('app' in ui) && !!ui.sample, JSON.stringify(ui.app)); }
 v = await view(frame);
 check('Workbench: all controls (data, model, display) and the Python editor, run and self-test beside Neuroglancer; chrome back', (await mode()) === 'workbench' && await visible('#pycode') && await visible('#pyrun') && await visible('#pyselftest')
   && await visible('#pydemo') && await visible('#model') && await visible('#stain') && await visible('#run') && v.ui.showTopBar === undefined && v.ui.showLayerPanel === undefined && v.marker === 42, JSON.stringify(v.ui));

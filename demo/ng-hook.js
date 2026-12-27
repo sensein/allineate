@@ -61,6 +61,10 @@ const typingAround = () => { try { const e = window.parent.document.activeElemen
 const entered = new Set();
 window.addEventListener('mouseenter', (ev) => { if (typingAround()) { ev.stopImmediatePropagation(); entered.add(ev.target); } }, true);
 window.addEventListener('mousemove', () => { if (!entered.size || typingAround()) return; const all = [...entered]; entered.clear(); for (const e of all) if (e.isConnected && e.matches && e.matches(':hover')) e.dispatchEvent(new MouseEvent('mouseenter')); }, true);
+// It gives the keyboard a moment after the mouse came, from a timer, which is late on a busy computer: a person can be in a text box by then
+// (issue #561). So this looks again when a view takes the keyboard: only a press on the image takes it from a text box; else the view waits, as above.
+const takeKeys = HTMLElement.prototype.focus, pressed = () => /^((pointer|mouse)(down|up)|(dbl)?click|touch\w+)$/.test(window.event ? window.event.type : '');
+if (window.parent !== window) HTMLElement.prototype.focus = function (...how) { if (typingAround() && !pressed()) entered.add(this); else takeKeys.apply(this, how); };
 
 // the site's list of strips (demo/assets.json), read once
 let assetsP = null;
@@ -925,8 +929,6 @@ async function startBeside(b, i) {
 }
 if (ownZarr()) (ownZarr().beside || []).forEach((b, i) => startBeside(b, i).finally(() => { if (!openedAs.has(i)) openedAs.set(i, null); }));
 window.__hwNg.layerProblem = (name) => besideBad.get(name) || (name === 'image' && zarrBad.get(0) || {}).why || '';
-/** Neuroglancer's own controls of a layer: opens them, or closes them when they are those of this layer */
-window.__hwNg.adjustLayer = (name) => { const s = viewer.selectedLayer, m = viewer.layerManager.managedLayers.find((q) => q.name === name); if (!m) return; const same = s.visible && s.layer === m; s.layer = m; s.visible = !same; };
 /** the opened image, at the plane of the view, on its way to the screen: 'loading' until its first part is there, then 'shown'; 'none' while no part of it is in the view; or the reason it cannot be read */
 window.__hwNg.imageState = () => {
   const id = fileOnScreen(); if (id && ownZarr()) { if (!zarrReady) return 'loading'; lookAtSlide(planeZ()); }
@@ -1048,6 +1050,7 @@ const onThisPage = (st) => JSON.parse(withPageToken(JSON.stringify(st), SITE, TO
   if (HELD && hashGate.opened !== null) openedNote = await restoreHash(hashGate.opened, true);
   applyHash = async () => { const h = hashWaiting; hashWaiting = null; if (h === null) return; const note = await restoreHash(h, false); if (note) say(note); };
 }
+if (hashGate) hashGate.starts = false;                                        // Neuroglancer has the view, and may write its address
 window.__hwNg.ready = true; say(REG_ERROR || 'ready'); if (openedNote) say(openedNote); started();
 if (!hashGate) say('hash changes are not checked on this page (ng-early.js did not run before Neuroglancer)');
 if (hashWaiting !== null) applyHash();                                       // a hash that changed during start-up

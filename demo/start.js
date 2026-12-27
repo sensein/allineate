@@ -66,6 +66,54 @@
     }
   }
 
+  // packages/core/src/pack.ts
+  var TooLong = class extends Error {
+  };
+  var WORD = /^[A-Za-z0-9_-]+$/;
+  async function through(bytes, t, max, piece) {
+    const to = t.writable.getWriter();
+    const out = t.readable.getReader();
+    let over = false;
+    void (async () => {
+      for (let i = 0; i < bytes.length && !over; i += piece) await to.write(bytes.slice(i, i + piece));
+      if (!over) await to.close();
+    })().catch(() => {
+    });
+    const parts = [];
+    let n = 0;
+    for (; ; ) {
+      const { done, value } = await out.read();
+      if (done) break;
+      n += value.length;
+      if (n > max) {
+        over = true;
+        void out.cancel().catch(() => {
+        });
+        throw new TooLong(`larger than ${max} bytes`);
+      }
+      parts.push(value);
+    }
+    const all = new Uint8Array(n);
+    let at = 0;
+    for (const p of parts) {
+      all.set(p, at);
+      at += p.length;
+    }
+    return all;
+  }
+  async function unpackText(word, max, form) {
+    try {
+      if (word.length > 1.4 * max) throw new TooLong(`packed, it is larger than ${max} bytes`);
+      if (!WORD.test(word)) throw new Error("not a word");
+      const raw = atob(word.replace(/-/g, "+").replace(/_/g, "/"));
+      const b = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await through(b, new DecompressionStream(form), max, 4096));
+    } catch (e) {
+      if (e instanceof TooLong) throw e;
+      throw new Error("the link is cut or changed", { cause: e });
+    }
+  }
+
   // packages/core/src/shared-view.ts
   var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
   var VIEW_DEPTH = 100;
@@ -151,9 +199,41 @@
     const part = hash.replace(/^#/, "").split("&").find((x) => x === key || x.startsWith(`${key}=`));
     return part === void 0 ? null : new URLSearchParams(part).get(key);
   }
+  var VIEW_BYTES = 2e6;
+  var UNPACK_MS = 1e4;
+  var LARGE = "it holds more than a link can (2 MB)";
+  var OLD = "this browser is too old. Open it in a newer one";
+  var LATE = "unpacking it took more than 10 seconds. Try again";
+  var packedIn = (hash) => {
+    const s = hashValue(hash, "s");
+    return s !== null && WORD.test(s) ? s : null;
+  };
+  async function unpackedHash(hash) {
+    const word = packedIn(hash);
+    if (word === null) return { hash };
+    if (typeof DecompressionStream === "undefined") return { hash, unread: OLD };
+    let timer;
+    const tooLate = new Error(LATE);
+    const late = new Promise((_, no) => {
+      timer = setTimeout(() => no(tooLate), UNPACK_MS);
+    });
+    try {
+      const text = encodeURIComponent(await Promise.race([unpackText(word, VIEW_BYTES, "deflate"), late]));
+      if (text.length > VIEW_BYTES) return { hash, unread: LARGE };
+      const parts = hash.replace(/^#/, "").split("&");
+      parts[parts.findIndex((p) => p.startsWith("s="))] = `s=${text}`;
+      return { hash: `#${parts.join("&")}` };
+    } catch (e) {
+      if (e === tooLate) return { hash, unread: LATE };
+      return e instanceof TooLong ? { hash, unread: LARGE } : { hash };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   function readLinkedView(text) {
     let saved;
     try {
+      if (text.length > VIEW_BYTES || encodeURIComponent(text).length > VIEW_BYTES) return { view: null, problems: [LARGE] };
       saved = JSON.parse(text);
     } catch {
       return { view: null, problems: ["it is not complete, or not a link of this page"] };
@@ -161,30 +241,30 @@
     return readableView(saved);
   }
 
-  // packages/app/src/modes/pane.ts
-  var PANE_KEY = "hw-py-pane";
-  var PANE_MIN_W = 300;
-  var PANE_MIN_H = 160;
-  var defaultPane = () => ({ open: true, w: 0, h: 0 });
-  var size = (x, min) => typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.max(min, Math.round(x)) : 0;
-  function parsePane(raw) {
-    const d = defaultPane();
-    if (!raw) return d;
-    try {
-      const o = JSON.parse(raw);
-      if (!o || typeof o !== "object") return d;
-      return { open: typeof o.open === "boolean" ? o.open : d.open, w: size(o.w, PANE_MIN_W), h: size(o.h, PANE_MIN_H) };
-    } catch {
-      return d;
-    }
-  }
-  var LIST_KEY = "hw-explore-panel";
-  var LIST_WIDTHS = ["list", "thumbs", "closed"];
-  var parseListWidth = (raw) => LIST_WIDTHS.find((w) => w === raw) ?? "list";
-
   // packages/app/src/modes/state.ts
   var MODES = ["explore", "annotate", "review", "workbench"];
   var isMode = (x) => typeof x === "string" && MODES.includes(x);
+  var MODE_SPECS = {
+    explore: {
+      label: "Explore",
+      hint: "Browse the samples and stains of DANDI 000108; open one in the viewer",
+      layout: "keep",
+      ui: { showTopBar: null, showLayerPanel: null }
+    },
+    annotate: { label: "Annotate", hint: "Trace regions plane by plane", layout: "xy", ui: { showTopBar: false, showLayerPanel: false } },
+    review: {
+      label: "Review",
+      hint: "Judge labeled structures, or a queue of views",
+      layout: "xy",
+      ui: { showTopBar: false, showLayerPanel: false }
+    },
+    workbench: {
+      label: "Workbench",
+      hint: "All controls, and Python on the view",
+      layout: "keep",
+      ui: { showTopBar: null, showLayerPanel: null }
+    }
+  };
   var EXPLORE_GROUPS = ["dataset", "subject", "contrast", "region", "month"];
   var EXPLORE_ORDERS = ["position", "section", "date"];
   var EXPLORE_FILTERS = ["dataset", "subject", "contrast", "region", "text"];
@@ -248,6 +328,7 @@
     { name: "Freehand", id: "freehand", key: "d", how: "drag to draw a line; end where you started to close it" },
     { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter ends, the first corner closes" }
   ];
+  var DISPLAY = { name: "Display", key: "C", title: "Black and white point, color and more of the image (key C)" };
   var KEY_LIST = [
     { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
     {
@@ -275,13 +356,107 @@
       keys: [
         ["Space + drag", "always moves the image; so does the middle button"],
         ["Ctrl + wheel", "zoom (or pinch)"],
-        ["Wheel or , .", "plane before, next plane; with Shift + , . ten planes"],
+        ["Wheel or , .", "plane before, next plane (also Page Up, Page Down); with Shift + , . ten planes"],
         ["F", "next stain"],
         ["M", "hide or show model results"],
+        [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
+        [`Shift + ${DISPLAY.key}`, "Auto: black and white point from the part in view"],
         ["I", "even illumination on or off"]
       ]
     }
   ];
+
+  // packages/app/src/modes/loading.ts
+  var SLOW = 1e4;
+  var SLOW_TEXT = "The connection is slow. The page is still loading.";
+  var WAIT = 1e3;
+  var DEMO = "py/demos/03_blobs.py";
+  var NEXT = [
+    "assets.json",
+    "models/fov_labels.json",
+    "models/registry.json",
+    "models/registry.schema.json",
+    "models/index.json",
+    "py/demos/index.json",
+    DEMO,
+    "modes.js"
+  ];
+  var keepsCode = () => {
+    try {
+      return !!localStorage.getItem("hw-py-code");
+    } catch {
+      return false;
+    }
+  };
+  function showLoading(at, failed) {
+    const root = document.documentElement;
+    const text = Object.assign(document.createElement("div"), { id: "hw-loading", className: "hw-panel" });
+    Object.assign(text.dataset, { for: at.mode, area: at.mode === "annotate" ? "right" : "left" });
+    if (at.mode === "review" && at.review === "set") text.classList.add("hw-set");
+    if (at.mode === "explore" && at.list === "closed")
+      Object.assign(text.style, { gridArea: "main", placeSelf: "start", zIndex: "1", padding: "0" });
+    text.setAttribute("role", "status");
+    text.setAttribute("aria-atomic", "false");
+    const add = (line) => {
+      text.style.padding = "";
+      text.append(Object.assign(document.createElement("p"), { className: "note", textContent: line }));
+    };
+    const start = performance.now();
+    const timers = [];
+    const look = () => {
+      if (document.getElementById("hw-top")) return end();
+      const app = document.getElementById("app");
+      if (text.isConnected || root.dataset.hwCss !== "ok" || !app?.querySelector(":scope > main")) return;
+      app.append(text);
+      timers.push(setTimeout(() => add(`Loading ${MODE_SPECS[at.mode].label}`), WAIT));
+      timers.push(setTimeout(() => add(SLOW_TEXT), Math.max(WAIT + 100, start + SLOW - performance.now())));
+      for (const href of NEXT.filter((f) => f !== DEMO || !keepsCode())) {
+        const l = Object.assign(document.createElement("link"), { href });
+        if (href.endsWith(".js")) l.rel = "modulepreload";
+        else Object.assign(l, { rel: "preload", as: "fetch", crossOrigin: "anonymous" });
+        document.head.append(l);
+      }
+    };
+    const seen = new MutationObserver(look);
+    let over = false;
+    const end = () => {
+      over = true;
+      seen.disconnect();
+      document.removeEventListener("hw-css", look);
+      timers.forEach(clearTimeout);
+      text.remove();
+    };
+    seen.observe(document.body, { childList: true, subtree: true });
+    document.addEventListener("hw-css", look);
+    look();
+    const load = () => void import("./shell.js").then(end, () => {
+      if (!over) failed();
+      end();
+    });
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", load);
+    else load();
+  }
+
+  // packages/app/src/modes/pane.ts
+  var PANE_KEY = "hw-py-pane";
+  var PANE_MIN_W = 300;
+  var PANE_MIN_H = 160;
+  var defaultPane = () => ({ open: true, w: 0, h: 0 });
+  var size = (x, min) => typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.max(min, Math.round(x)) : 0;
+  function parsePane(raw) {
+    const d = defaultPane();
+    if (!raw) return d;
+    try {
+      const o = JSON.parse(raw);
+      if (!o || typeof o !== "object") return d;
+      return { open: typeof o.open === "boolean" ? o.open : d.open, w: size(o.w, PANE_MIN_W), h: size(o.h, PANE_MIN_H) };
+    } catch {
+      return d;
+    }
+  }
+  var LIST_KEY = "hw-explore-panel";
+  var LIST_WIDTHS = ["list", "thumbs", "closed"];
+  var parseListWidth = (raw) => LIST_WIDTHS.find((w) => w === raw) ?? "list";
 
   // packages/app/src/modes/first.ts
   var OPEN_KEY = "hw-review-set";
@@ -362,7 +537,7 @@
         () => {
           if (!mine.sheet?.cssRules.length) return failed();
           clearTimeout(late);
-          document.getElementById("hw-css-note")?.remove();
+          document.querySelector("#hw-css-note:not([data-script])")?.remove();
           root.dataset.hwCss = "ok";
           document.dispatchEvent(new Event("hw-css"));
         },
@@ -378,11 +553,21 @@
       mine.href = "modes.css";
     }
   }
-  function say() {
+  async function ownScript(script, there, retry) {
+    try {
+      return await script;
+    } catch (e) {
+      if (!there()) say(retry, true);
+      throw e;
+    }
+  }
+  function say(retry = () => location.reload(), script = false) {
+    if (script) document.getElementById("hw-css-note")?.remove();
     if (document.getElementById("hw-css-note")) return;
     const note = Object.assign(document.createElement("div"), { id: "hw-css-note", role: "alert" });
+    if (script) note.dataset.script = "";
     const again = Object.assign(document.createElement("button"), { type: "button", textContent: "Try again" });
-    again.addEventListener("click", () => location.reload());
+    again.addEventListener("click", () => retry());
     note.append(Object.assign(document.createElement("p"), { textContent: CSS_NOTE }), again);
     (document.body ?? document.documentElement).append(note);
     again.focus();
@@ -392,13 +577,19 @@
     Object.assign(body.dataset, { hwMode: l.mode, hwExplore: l.explore, hwList: l.list, hwReview: l.review, hwPy: l.py });
     if (l.guest) body.dataset.hwGuest = "1";
     if (l.image === false) body.dataset.hwImage = "none";
+    showLoading(l, () => void modesCss().then(() => say()));
   }
 
   // packages/app/src/front/address.ts
   var TRACKING = /^(utm_\w+|fbclid|gclid|mc_[ce]id|ref)$/;
+  var OVER = "about";
   function wantsFront(at) {
     if (at.hash.replace(/^#/, "")) return false;
-    return [...new URLSearchParams(at.search).keys()].every((k) => TRACKING.test(k));
+    return [...new URLSearchParams(at.search).keys()].every((k) => TRACKING.test(k) || k === OVER);
+  }
+  function leaveForFront() {
+    history.pushState(null, "", "?app=explore");
+    location.replace("./");
   }
   var FRONT_TITLE = "Allineate: See, Annotate, Train";
 
@@ -567,10 +758,20 @@
   var site = keepStorageApart(window);
   if (site) document.addEventListener("DOMContentLoaded", () => showSiteLabel(site));
   var front = wantsFront(location);
-  document.addEventListener("DOMContentLoaded", () => void (front ? import("./front.js") : import("./shell.js")));
+  var unpacked = Promise.resolve();
+  document.addEventListener(
+    "DOMContentLoaded",
+    () => void unpacked.then(
+      () => front ? ownScript(import("./front.js"), () => document.getElementById("front")) : ownScript(import("./shell.js"), () => "__shell" in window)
+    )
+  );
   document.documentElement.dataset.page = front ? "front" : "app";
   if (front) document.title = FRONT_TITLE;
   if (!front) {
+    const { search } = location;
+    addEventListener("popstate", () => {
+      if (location.search !== search && wantsFront(location)) leaveForFront();
+    });
     const l = document.createElement("link");
     l.rel = "modulepreload";
     l.href = "shell.js";
@@ -578,15 +779,34 @@
     try {
       void modesCss();
       const from = window.__hwStart = { ...readStart(), at: location.hash };
-      const first = safeLayout(from.search, from.hash, from.again?.explore);
-      new MutationObserver((_, seen) => {
-        if (!document.body) return;
-        seen.disconnect();
-        try {
-          drawFirst(document.body, first);
-        } catch {
-        }
-      }).observe(document.documentElement, { childList: true });
+      const lay = () => {
+        const first = safeLayout(from.search, from.hash, from.again?.explore);
+        const draw = () => {
+          try {
+            drawFirst(document.body, first);
+          } catch {
+          }
+        };
+        if (document.body) return draw();
+        new MutationObserver((_, seen) => {
+          if (!document.body) return;
+          seen.disconnect();
+          draw();
+        }).observe(document.documentElement, { childList: true });
+      };
+      let packed = false;
+      try {
+        packed = packedIn(from.hash) !== null;
+      } catch {
+      }
+      if (!packed) lay();
+      else {
+        const { dataset } = document.documentElement;
+        dataset.hwLink = "wait";
+        unpacked = unpackedHash(from.hash).then((r) => Object.assign(from, r)).catch(() => {
+        }).then(lay).catch(() => {
+        }).then(() => delete dataset.hwLink);
+      }
     } catch {
     }
   }

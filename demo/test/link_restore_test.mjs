@@ -5,6 +5,7 @@ import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
 import { WEIGHTS_HOST } from '../../scripts/weights_route.mjs';
+import { packedHash } from './link.mjs';
 const ROOT = process.env.SITE, SHOTS = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8431);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const base = path.resolve(ROOT);
@@ -117,14 +118,24 @@ check('the toggle lists models, and none with hand-written weights (#177)', r.ex
     'choices that are a number': [JSON.stringify({ v: 1, ui: 7, ng: { layers: [image] } }), 'The link could not be read in full: the choices of its view cannot be read.'],
     'a very deeply nested view': [`{"v":1,"ui":${JSON.stringify(ui)},"ng":{"layers":[${JSON.stringify(image)}],"title":${deep}}}`, `The link could not be read in full: ${A}.`],
   };
+  const notes = (n) => ({ type: 'annotation', name: 'notes', source: { url: 'local://annotations' }, annotations: Array.from({ length: n }, (_, i) => ({ type: 'point', id: `n${i}`, point: [1000 + (i % 300) * 20, 1000 + Math.floor(i / 300) * 20, 100] })) });
+  const whole = packedHash({ v: 1, ui, ng: { layers: [image] } }), hashes = {   // as Share writes it (#466)
+    'a packed view that was cut off': [whole.slice(0, -12), bad['text that was cut off'][1]],
+    'a packed view with a changed character': [whole.replace(/^(.{40})(.)/, (all, a, c) => a + (c === 'A' ? 'B' : 'A')), bad['text that was cut off'][1]],
+    'a word that holds 100 MB': [packedHash({ v: 1, ui: { ...ui, name: 'x'.repeat(1e8) }, ng: { layers: [image] } }), 'The link could not be read: it holds more than a link can (2 MB).'],
+    'a view with 25,000 notes, more than the viewer can get': [packedHash({ v: 1, ui, ng: { layers: [image, notes(25000)] } }), 'The link could not be read: it holds more than a link can (2 MB).'],
+    'a packed view with an empty entry': [packedHash({ v: 1, ui, ng: { layers: [null, image] } }), bad['an empty entry among the layers'][1]],
+  };
+  const countTaken = () => { const Real = window.DecompressionStream; window.__taken = 0; window.DecompressionStream = function (form) { const it = new Real(form), to = it.writable.getWriter(); return { readable: it.readable, writable: { getWriter: () => ({ write: (c) => { window.__taken += c.length; return to.write(c); }, close: () => to.close() }) } }; }; };
   const layersNow = (page) => page.evaluate(() => { try { return JSON.parse(decodeURIComponent(new URL(document.getElementById('ng').src).hash.slice(2))).layers.map((l) => l.name); } catch { return []; } });
   const noteNow = (page) => page.evaluate(() => { const e = document.getElementById('imagenote'), b = e.getBoundingClientRect(); return e.checkVisibility() && e.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)) ? e.firstChild.textContent : ''; });   // what a person sees: nothing lies over it
-  for (const [what, [text, says]] of Object.entries(bad)) {
-    const page = await browser.newPage(), errs = []; page.on('pageerror', (e) => errs.push(e.message));
-    await page.goto(`http://127.0.0.1:${PORT}/index.html#s=${encodeURIComponent(text)}`);
+  for (const [what, [hash, says]] of [...Object.entries(bad).map(([k, [text, t]]) => [k, [`#s=${encodeURIComponent(text)}`, t]]), ...Object.entries(hashes)]) {
+    const page = await browser.newPage(), errs = []; page.on('pageerror', (e) => errs.push(e.message)); if (/100 MB/.test(what)) await page.addInitScript(countTaken);
+    await page.goto(`http://127.0.0.1:${PORT}/index.html${hash}`);
     await page.waitForFunction(() => !!window.__modes && !!document.getElementById('ng').src, null, { timeout: 60000 }).catch(() => {});
     const [note, names] = [await noteNow(page), await layersNow(page)];
     check(`a link with ${what}: a slab opens, and the page says what could not be read`, note.startsWith(says) && names.some((n) => /mine|slab/.test(n)) && !errs.length, JSON.stringify({ note, names, errs }));
+    if (/100 MB/.test(what)) { const taken = await page.evaluate(() => window.__taken); check('and only the start of that word was unpacked: 2 MB, and what one piece of it holds', taken > 0 && taken < 20000 && hash.length > 100000, `${taken} of ${Math.round((hash.length - 3) * 0.75)} bytes`); }
     if (/entry among/.test(what)) {                                               // and it works: another slab opens, without that note
       const at = await page.evaluate(() => (window.__shell ? window.__shell.openSample({ stain: 'YO', sub: 'MITU01', sample: '98' }).then((c) => c && c.at.sample, (e) => e.message) : 'the page did not start'));
       check('the page works after such a link: another slab opens, and the note is gone', at === '98' && !(await noteNow(page)).includes('link') && !errs.length, JSON.stringify({ at, note: await noteNow(page), errs }));
@@ -147,7 +158,7 @@ check('the toggle lists models, and none with hand-written weights (#177)', r.ex
   {   // every choice that the page writes into a link, with a value that has no text form: in a link, one by one in a saved view, and in a project file
     const page = await browser.newPage(), errs = []; page.on('pageerror', (e) => errs.push(e.message)); page.on('dialog', (d) => d.accept()); await page.goto(link({ mode: 'strip', app: 'annotate' }));
     await page.waitForFunction(() => window.__shell?.current && window.__shell.hook()?.ready, null, { timeout: 60000 }).catch(() => {});
-    const saved = await page.evaluate(() => JSON.parse(new URLSearchParams(new URL(window.__shell.shareUrl()).hash.slice(1)).get('s'))), no = { toString: 1, valueOf: 1 }, keys = [...new Set([...Object.keys(saved.ui), 'views', 'ch', 'review', 'explore', 'places', 'seams'])], all = Object.fromEntries(keys.map((k) => [k, [no]]));
+    const saved = await page.evaluate(() => window.__shell.sharedView()), no = { toString: 1, valueOf: 1 }, keys = [...new Set([...Object.keys(saved.ui), 'views', 'ch', 'review', 'explore', 'places', 'seams'])], all = Object.fromEntries(keys.map((k) => [k, [no]]));
     const one = await page.evaluate(async ([{ ui: u, ng }, ks, bad]) => { const out = [], e = document.getElementById('imagenote'); for (const k of ks) for (const v of [bad, [bad]]) await window.__shell.restore({ ui: { ...u, [k]: v }, ng })
       .then(() => (e.hidden ? !Array.isArray(v) && ['annotate', 'review', 'explore'].includes(k) : /^The view could not be read in full: these choices of its view cannot be read: [^,]+\.$/.test(e.firstChild.textContent)) || out.push(`${k}: ${e.hidden ? 'no message' : e.firstChild.textContent}`), (err) => out.push(`${k}: ${err.message}`));   // an object without a known field is an empty choice of these three
       return out; }, [saved, keys, no]);
@@ -173,7 +184,15 @@ check('the toggle lists models, and none with hand-written weights (#177)', r.ex
   await page.waitForFunction(() => !!(window.__shell && window.__shell.hook() && window.__shell.hook().ready), null, { timeout: 120000 }).catch(() => {});   // the viewer's page reads it too
   const took = Date.now() - t0, names = await layersNow(page);
   check('a link of 700 KB with many addresses in it opens in a short time', names.includes('mine') && took < 15000, `${took} ms; layers ${names.join(', ')}`);
+  const shared = await page.evaluate(async (many) => { const h = window.__shell.hook(), was = h.viewState, say = (p) => p.then((u) => u.length, (e) => e.message), fits = await say(window.__shell.shareUrl()); h.viewState = () => ({ ...was(), layers: [...was().layers, many] }); const large = await say(window.__shell.shareUrl()); h.viewState = was; return [fits, large]; }, notes(25000));
+  check('its copied link is short; a view with 25,000 notes, which the viewer could not open again, is not copied, and the page says so', shared[0] < 10000 && /^this view is too large for a link/.test(shared[1]), JSON.stringify(shared));
   await page.close();
+  // nearly as much as a link can hold: it opens, with all its notes
+  const text = (n) => encodeURIComponent(JSON.stringify({ v: 1, ui, ng: { layers: [image, notes(n)] } })).length; let n = 25000; while (text(n) > 1990000) n -= 100;
+  const last = await browser.newPage(); await last.goto(`http://127.0.0.1:${PORT}/index.html${packedHash({ v: 1, ui, ng: { layers: [image, notes(n)] } })}`);
+  await last.waitForFunction(() => !!(window.__shell && window.__shell.hook() && window.__shell.hook().ready), null, { timeout: 120000 }).catch(() => {});
+  const got = await last.evaluate(() => { try { return (window.__shell.hook().viewState().layers.find((l) => l.name === 'notes') || { annotations: [] }).annotations.length; } catch (e) { return e.message; } }), note = await noteNow(last);
+  check('a link with nearly as much as it can hold opens with all its notes', got === n && !note, `${got} of ${n} notes, ${text(n)} characters in the address of the viewer; ${note}`); await last.close();
 }
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.close();

@@ -45,8 +45,8 @@ await to(p, 'LEC'); let s = await state(p); await shown(p, 'LEC'); check('nothin
 await draw(p); await p.evaluate(() => { window.__frame = document.getElementById('ng'); });
 await pick(p, 'YO'); await sleep(500); s = await state(p); await p.screenshot({ path: path.join(SHOTS, 'unsaved.png') });
 check('a traced label: another stain asks first, in the page, and the view is still there', s.asks && /MITU01h3 LEC sample 4/.test(s.text) && /1 traced label /.test(s.text) && s.at === KEY('LEC') && s.edits === 1, JSON.stringify(s));
-const side = () => p.evaluate(() => [...document.querySelectorAll('#chanpanel')].map((e) => e.textContent).join(' ') + [...document.querySelectorAll('[data-stain]')].filter((e) => e.offsetParent).map((e) => ' box ' + e.dataset.stain).join(''));
-const names = await side(); check('the sidebar still names the stains of the slab on screen', !/Only one stain was imaged/.test(names) && / box LEC box YO box NN$/.test(names), names.slice(-200));
+const side = () => p.evaluate(() => [...document.querySelectorAll('#chanpanel')].map((e) => e.textContent).join(' ') + [...document.querySelectorAll('#ci-rows [data-stain]')].filter((e) => !e.closest('#ci-rows [hidden]')).map((e) => ' box ' + e.dataset.stain).join(''));
+const names = await side(); check('the panel still names the stains of the slab on screen', !/Only one stain was imaged/.test(names) && / box LEC box YO box NN$/.test(names), names.slice(-200));
 await p.keyboard.press('Escape'); await sleep(300); s = await state(p);
 check('Escape stays: the same viewer, its label, and the pickers name it again', !s.asks && s.at === KEY('LEC') && s.pick === KEY('LEC') && s.edits === 1 && await p.evaluate(() => window.__frame === document.getElementById('ng')), JSON.stringify(s));
 // the same while the browser's report of the closed question does not come, as on a busy computer (#414)
@@ -67,12 +67,15 @@ check('"Go on without it": the other slab opens, asked once', !s.asks && !(await
 
 // labels and annotations that a file or the link has
 await to(p, 'LEC'); await sleep(200); await shown(p, 'LEC');
-await p.evaluate((t) => window.__shell.hook().trace.loadJson(t), labels); await to(p, 'NN'); await sleep(200); s = await state(p); check('labels just loaded from a file: no question', !s.asks, JSON.stringify(s)); await shown(p, 'NN');
+await sleep(1500); await p.evaluate((t) => { const tr = window.__shell.hook().trace; tr.clear(); return tr.loadJson(t); }, labels);   // cleared: the saved shape is back with its image (#539), and a file of the same shape is refused then
+ await to(p, 'NN'); await sleep(200); s = await state(p); check('labels just loaded from a file: no question', !s.asks, JSON.stringify(s)); await shown(p, 'NN');
 const note = (q) => q.evaluate(() => { const h = window.__shell.hook(), j = h.core.state(), c = h.core.position(); h.core.setLayers((cur) => [...cur, { type: 'annotation', name: 'mine', source: { url: 'local://annotations', transform: { outputDimensions: j.dimensions } }, annotations: [{ type: 'point', id: 'n1', point: [...c] }] }]); });
 await note(p); await sleep(800); const link2 = await p.evaluate(() => window.__shell.shareUrl());
 await pick(p, 'LEC'); await sleep(300); s = await state(p); check('an annotation drawn with Neuroglancer\'s tools: it asks', s.asks && /1 annotation /.test(s.text), JSON.stringify(s)); await p.click('#leave-go'); await shown(p, 'LEC');
 for (const [what, url, stain] of [['a traced outline', link, 'LEC'], ['an annotation', link2, 'NN']]) {
-  const q = await newPage(url); await shown(q, stain); await sleep(what === 'an annotation' ? 1500 : 6000); const n = (await state(q)).edits;
+  const q = await newPage(url); await shown(q, stain);
+  if (what === 'an annotation') await sleep(1500); else await q.waitForFunction(() => { const t = window.__shell.hook().trace; return !t.busy && t.info().edits === 1; }, null, { timeout: 60000 }).catch(() => {});   // the outline of the link is filled again, however long that takes here
+  const n = (await state(q)).edits;
   await pick(q, 'YO'); await sleep(300); s = await state(q); check(`${what} that the link carries: no question`, !s.asks && (what === 'an annotation' || n === 1), `${n} ${JSON.stringify(s)}`); await shown(q, 'YO');
   const end = await closes(q); check('... and the tab closes without one', end === 'closed', end); if (!q.isClosed()) await q.close();
 }
@@ -100,6 +103,7 @@ const again = JSON.parse(await exported(p, () => p.click('#hw-export-json'))); c
 await to(p, 'LEC'); await sleep(200); await shown(p, 'LEC'); l = await load(p, file); check('the queue loads on its own slab', l.n === 20 && /^Queue of MITU01h3 LEC sample 4/.test(l.slab), JSON.stringify(l));
 
 // a shape that is not finished, and another mode
+await p.evaluate(() => window.__shell.hook().trace.clear());   // the saved shape of this slab is back (#539): start without shapes
 await p.click('#hw-modeswitch button[data-mode="annotate"]'); await sleep(800); await p.evaluate(() => { const e = document.getElementById('trace-tool'); e.value = 'polygon'; e.dispatchEvent(new Event('change', { bubbles: true })); const fill = document.getElementById('trace-fill'); fill.checked = true; fill.dispatchEvent(new Event('change', { bubbles: true })); const o = document.getElementById('trace-on'); o.checked = true; o.dispatchEvent(new Event('change', { bubbles: true })); }); await sleep(500);
 const box = await (await p.$('#ng')).boundingBox(), vert = async (dx, dy) => { await p.mouse.click(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy); await sleep(150); }, placing = () => p.evaluate(() => window.__shell.hook().trace.info().placing);
 await vert(-60, -60); await vert(60, -60); const placed = await placing(); await p.click('#hw-modeswitch button[data-mode="review"]'); await sleep(300); s = await state(p); await p.keyboard.press('Escape'); await sleep(300);

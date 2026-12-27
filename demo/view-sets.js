@@ -489,6 +489,7 @@ var TOOLS = [
   { name: "Freehand", id: "freehand", key: "d", how: "drag to draw a line; end where you started to close it" },
   { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter ends, the first corner closes" }
 ];
+var DISPLAY = { name: "Display", key: "C", title: "Black and white point, color and more of the image (key C)" };
 var KEY_LIST = [
   { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
   {
@@ -516,9 +517,11 @@ var KEY_LIST = [
     keys: [
       ["Space + drag", "always moves the image; so does the middle button"],
       ["Ctrl + wheel", "zoom (or pinch)"],
-      ["Wheel or , .", "plane before, next plane; with Shift + , . ten planes"],
+      ["Wheel or , .", "plane before, next plane (also Page Up, Page Down); with Shift + , . ten planes"],
       ["F", "next stain"],
       ["M", "hide or show model results"],
+      [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
+      [`Shift + ${DISPLAY.key}`, "Auto: black and white point from the part in view"],
       ["I", "even illumination on or off"]
     ]
   }
@@ -599,7 +602,7 @@ function installSetBar(o) {
     const now = set2?.set ?? "";
     const no = offered.some((s) => s.set === "mri") ? "" : noPicture(has);
     o.bar.hidden = !offered.length && !text && !no;
-    const wide = o.wide() && (o.bar.parentElement?.clientWidth ?? 0) > ROOM;
+    const wide = o.wide() && (o.bar.closest("main")?.clientWidth ?? 0) > ROOM;
     const key = JSON.stringify([
       offered.map((s) => s.set),
       now,
