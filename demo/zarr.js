@@ -37,10 +37,11 @@ export const READS = {
   outside: 0,                                                                  // how many parts are on their way that the page hears of only when they are whole: Neuroglancer reads the MRI itself (ng-hook.js)
   seen: 0, looked: 0, awake: 0,                                                // `follow`: the other copy's `heard` at the last look, the time of that look, and the first look after a pause
   all: false,                                                                  // whether this page hears what comes for others (ng-hook.js). If not, a read has no limit until it is answered: it may stand behind them
-  /** `read(signal, came)` is one read; it calls `came` when its answer begins, and for each piece of it. `last`: when something last came that counts for it */
+  /** `read(signal, came)` is one read; it calls `came` when its answer begins, and for each piece of it. `last`: when something last came that counts for it.
+   *  A read that takes the place of one that was given up brings no news, so its start does not count */
   async go(signal, read, { behind = false, small = false } = {}) {
     this.n = Math.max(this.n + 1e-3, Date.now());                              // no two alike
-    const ctl = new AbortController(), stop = () => ctl.abort(), me = { n: this.n, ticks: 0, waits: true, asked: Date.now(), last: Date.now(), began: 0, behind, small, stop, why: '' };
+    const ctl = new AbortController(), stop = () => ctl.abort(), me = { n: this.n, ticks: 0, waits: true, asked: Date.now(), last: this.heard, began: 0, behind, small, stop, why: '' };
     const came = () => { const now = me.last = Date.now(); me.ticks = 0; if (me.waits) { me.waits = false; me.began = now; if (now - me.asked > Zarr.cacheTime) this.answered = Math.max(this.answered, me.n); } this.hear(); };
     if (signal.aborted) stop(); signal.addEventListener('abort', stop); this.on.add(me); this.timer ||= setInterval(() => this.tick(), Zarr.quietLimit / 4);
     try { return await read(ctl.signal, came); } catch (e) { throw me.why ? Object.assign(new Error(me.why), { silent: true }) : e; }

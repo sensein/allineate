@@ -40,7 +40,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   asked = [];
   READS.all = true;
-  Object.assign(READS, { n: 0, answered: 0, outside: 0, seen: 0, looked: 0, awake: 0 }); // the clock starts anew in each test
+  Object.assign(READS, { n: 0, answered: 0, heard: -Infinity, outside: 0, seen: 0, looked: 0, awake: 0 }); // the clock starts anew in each test
   vi.stubGlobal('fetch', (url: string, o: { signal: AbortSignal; priority?: string }) =>
     new Promise<Response>((ok, no) => {
       let body!: ReadableStreamDefaultController<Uint8Array>;
@@ -389,12 +389,40 @@ describe('a small file or a list of files (#438)', () => {
       a.end('');
       await a.got;
     });
+    it('names a silent archive after a minute while the MRI is on its way, at whatever moment the silence begins', async () => {
+      const named: number[] = [];
+      for (let k = 0; k < 60; k++) {
+        const begun = Date.now();
+        const gone = new AbortController();
+        // two at once; when one is given up, the next in the line is asked for at once (shell.js)
+        const ask = () => {
+          const read = (s: AbortSignal) => new Promise<never>((_, no) => s.addEventListener('abort', () => no(new Error('aborted'))));
+          READS.go(gone.signal, read, { small: true }).catch(() => gone.signal.aborted || ask());
+        };
+        ask();
+        ask();
+        await sec(k / 4); // the reads are counted every 15 s, and the page looks once a second
+        const frame = { heard: Date.now(), answered: 0, outside: 6 };
+        let n = 0;
+        do {
+          await sec(1.01);
+          n++;
+          READS.follow(frame as typeof READS);
+        } while (!READS.late(begun) && n < 200);
+        named.push(n);
+        gone.abort();
+        await sec(0);
+        READS.looked = 0;
+      }
+      expect(named.filter((n) => n < 60 || n > 62)).toEqual([]);
+    });
     it('is on its own once the viewer got what it asked for later, although more comes there', async () => {
       const a = list();
+      const begun = Date.now();
       const frame = { heard: 0, answered: Date.now() + 5000, outside: 0 };
       const more = async (n: number) => {
         frame.heard = Date.now();
-        return said(frame, n);
+        return said(frame, n, begun);
       };
       expect(await more(15)).toBe(false);
       expect(await more(8)).toBe(true);
