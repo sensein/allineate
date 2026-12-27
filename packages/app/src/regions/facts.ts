@@ -59,6 +59,11 @@ export interface SetFacts {
 
 /** Which template placed the labels, and whose names they have; labels of a slab came from the MRI of the same brain, without a template. */
 function cameFrom(s: Obj): string {
+  const [template, atlas] = [obj(s.template), obj(s.atlas)];
+  if (str(template.name) && str(atlas.title)) {
+    const of = (name: string, version: string) => (version && !name.includes(version) ? `${name} (${version})` : name);
+    return `Template: ${of(str(template.name, 80), str(template.version, 80))} · Atlas: ${of(str(atlas.title, 80), str(atlas.atlas_version, 80))}`;
+  }
   const mri = /[/_]ses-MRI[/_]/.test(str(s.SpatialReference, 400));
   const where = str(s.Template) ? `Template: ${str(s.Template)}` : mri ? 'From the MRI of this brain' : 'Template not stated';
   const program = str(obj(s.made_with).version, 80) || str(obj(s.made_with).program, 80);
@@ -76,6 +81,22 @@ function cameFrom(s: Obj): string {
   return `${where} · ${what}`;
 }
 
+const PIECE: Record<string, string> = { W: 'Whole section', L: 'Left half', R: 'Right half', H: 'Brainstem and cerebellum' };
+/** Sections whose order along the brain is not settled: which ones, and what the other order would do to this one. '' when it is settled. */
+function orderText(s: Obj): string {
+  const o = obj(s.order_in_question);
+  const which = list(o.sections).filter((n): n is number => Number.isInteger(n)).slice(0, 12); // prettier-ignore
+  if (!which.length) return '';
+  const series = str(o.series, 20);
+  const all = which.length > 1 ? `sections ${which.slice(0, -1).join(', ')} and ${which.at(-1)}` : `section ${which[0]}`;
+  const [here, there] = [number(s.depth_by_number_mm), number(s.depth_by_images_mm)];
+  const far = here === null || there === null ? 0 : Math.abs(there - here);
+  const moves =
+    far >= 0.05
+      ? ` The images suggest another order, which would move this section by ${far.toFixed(1)} mm.`
+      : ' The images suggest another order.';
+  return `The order of ${series ? `${series} ` : ''}${all} is in question. The regions follow the sample numbers.${moves} Names may be wrong here.`;
+}
 export const UNCHECKED = 'Made by software, not checked by an anatomist.';
 /** a stain tells nothing about the fit when the labels lie hardly closer to its border than the same labels 8 mm away: more than this share */
 export const NO_BETTER = 0.9;
@@ -109,7 +130,16 @@ export function setFacts(side: unknown): SetFacts {
       ? `Over the MRI and the photo beside the slab, the regions lie off${moved === null ? '' : ` by about ${moved.toFixed(1)} mm`}: this slab got a new place.`
       : '';
 
+  const order = orderText(s);
+  if (order) warn.unshift({ text: order, file: false });
+  if (str(s.no_place)) warn.push({ text: `This section has no regions: ${str(s.no_place)}.`, file: true });
+
   const trust: string[] = [];
+  for (const p of list(s.pieces).slice(0, 12).map(obj)) {
+    const [sd, part] = [number(p.depth_sd_mm), PIECE[str(p.piece, 8)]];
+    if (sd !== null) trust.push(`${part ?? 'Section'}: place along the brain uncertain by ${sd} mm.`);
+  }
+  if (str(s.not_assigned_note, 600)) trust.push(str(s.not_assigned_note, 600));
   for (const p of list(s.Pieces).slice(0, 12).map(obj)) {
     const [dice, sd, agree] = [number(p.outline_dice), number(p.depth_sd_mm), number(p.gray_white_agreement)];
     const said = [
@@ -136,7 +166,17 @@ export function setFacts(side: unknown): SetFacts {
   const assigned = number(s.AssignedPercent);
   if (assigned !== null) trust.push(`${assigned} % of the tissue has a name.`);
   const made = obj(s.made_with);
-  const source = [str(s.Atlas), str(s.Template), str(made.version) || str(made.program), str(s.how_the_source_was_made)];
+  const atlas = obj(s.atlas);
+  const cite = list(atlas.cite).slice(0, 4).map((c) => str(c, 160)); // prettier-ignore
+  const source = [
+    str(s.Atlas) || str(atlas.atlas),
+    str(s.Template) || (str(atlas.atlas_template) && `Drawn on ${str(atlas.atlas_template)}`),
+    str(atlas.to_template),
+    ...cite,
+    str(atlas.terms),
+    str(made.version) || str(made.program),
+    str(s.how_the_source_was_made),
+  ].map((t) => t.replace(/\.$/, ''));
   const status = checked ? `${UNCHECKED} The file says it was checked by ${by.replace(/\.$/, '')}.` : UNCHECKED;
   return { status, warn, beside, blind, trust, from: cameFrom(s), source: source.filter(Boolean).join('. ') };
 }
@@ -150,6 +190,15 @@ const JOINED = new RegExp(`^(?:${WORDS})+$`);
 /** `caudalanteriorcingulate`: caudal anterior cingulate. A name that is not made of these words stays as it is. */
 export const inWords = (name: string): string =>
   name === 'bankssts' ? 'banks of the superior temporal sulcus' : JOINED.test(name) ? name.match(new RegExp(WORDS, 'g'))!.join(' ') : name;
+/** `CL_areas_24a_and_24b`: areas 24a and 24b. The letters before are the atlas (CHARM, SARM) and the side. */
+const plain = (name: string): string => name.replace(/^[CS][LR]_/, '').replace(/_/g, ' ');
+/** The levels above a region in the table of its atlas, the nearest first, each once: its numbered levels, or its groups. */
+function levelsIn(row: Record<string, string>, own: string): string[] {
+  const numbered = [6, 5, 4, 3, 2, 1].map((n) => plain(str(row[`level${n}_name`], 160)));
+  const groups = [row.subgroup, row.group].map((g) => str(g, 160)).filter((g) => !/^no group/.test(g));
+  const all = [...numbered, ...groups, SIDE[str(row.side, 20)] ?? ''].filter((t) => t && t !== own);
+  return [...new Set(all)];
+}
 /** The names of FreeSurfer say where a region is: `ctx-rh-insula`, `Right-Putamen`. */
 export function freeSurfer(name: string): { name: string; above: string[] } | null {
   const ctx = /^ctx-(lh|rh)-([a-z]+)$/.exec(name);
@@ -191,13 +240,18 @@ export function regionsOf(
     const fs = freeSurfer(full);
     const mm = number(row.border_median_mm);
     const verdict = str(kinds.get(id)?.verdict, 60);
+    const own = str(row.plain_name, 160);
+    const side = str(row.side, 20);
+    const levels = levelsIn(row, own || full);
     out.set(id, {
       id,
-      name: fs?.name ?? (full || `label ${id}, without a name`),
-      inFile: fs ? full : '',
+      name: fs?.name ?? (own ? `${own}${SIDE[side] ? `, ${side}` : ''}` : full || `label ${id}, without a name`),
+      inFile: fs || (own && own !== full) ? full : '',
       color: n.color,
-      above: fs?.above ?? levelsAbove(terms, row.homba_id ?? row.uberon_id ?? ''),
+      above: fs?.above ?? (levels.length || row.group ? levels : levelsAbove(terms, row.homba_id ?? row.uberon_id ?? '')),
       trust: [
+        n.certainty && n.certainty.replace(/^./, (c) => c.toUpperCase()) + (n.testedAs ? `, as ${n.testedAs}` : ''),
+        n.borderMm !== undefined && `border off by ${n.borderMm} mm there`,
         verdict && `${verdict} when the software runs on other forms of the image`,
         mm !== null &&
           `border off by ${mm} mm (median) in ${number(row.n_tests) ?? 'some'} tests against ${str(row.tested_with, 80) || 'others'}`,
