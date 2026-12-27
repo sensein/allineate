@@ -3,13 +3,14 @@
 // "editor-b") loads it: the loaded shapes come with their own voxels and can be edited with the shape tools (#147): B moves
 // the first, inserts a vertex and deletes one, and the fill follows; it deletes the second with the right panel's Delete
 // button (two shapes changed: the count says 2); the third is not touched. B saves. In Node, with the page's reader
-// (demo/project.js): the edited shape keeps its id, author, created time and label, and records who edited it and when
-// (properties.edited_by / edited); the deleted one is gone; the untouched ones are written byte for byte as A wrote them; the
-// export that omits the current name names editor-b nowhere, not even as who edited the shape. A third profile (C) loads B's
+// (demo/project.js): the edited shape keeps its id, author, created time and label, and its history records who edited it,
+// when, what kind of edit and what it replaced (properties.records, label schema 1.5.0; issue #451); the deleted one is gone; the
+// untouched ones are written byte for byte as A wrote them; the export that omits the current name names editor-b nowhere, not
+// even as who edited the shape. A third profile (C) loads B's
 // file: the edits come back, voxels included, and the edited shape can be edited again. Then C loads B's labels with A's
 // record turned into a model's: its shapes keep their outline and class, and can be deleted; undone, the file comes back as it
 // was. A fourth profile (D) loads B's labels with the cut-out turned into a hole of the third shape (rings_um, label schema
-// 1.4.0; it takes voxels) and a coverage region: the right panel says why the outline stays, a move is refused with that
+// 1.4.0 and later; it takes voxels) and a coverage region: the right panel says why the outline stays, a move is refused with that
 // reason; the shape is relabeled, named and colored while hidden, the hole stays empty, undo takes back one step, and the file
 // keeps the hole; the coverage region cannot be deleted (Delete is off, with the reason). A fifth profile (E) opens D's file:
 // the same voxels, and the shape can be edited again; an edit made without a name is signed later. All of it under the
@@ -19,6 +20,7 @@ import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
+import { isDeepStrictEqual } from 'util';
 import { readProject } from '../project.js';
 import { ctl, press, VIEW } from './controls.mjs';
 import { watchCsp } from './csp_watch.mjs';
@@ -148,8 +150,13 @@ st = await T(B.page);
 const e1 = st.shapes.find((s) => s.id === S1.id);
 check('B: a loaded shape can be moved, and have a vertex inserted and deleted', r1.join() === 'ok,ok,ok' && e1 && e1.vertices.length === 4 && e1.loaded,
   `${r1.join()} | ${e1 && JSON.stringify(e1.vertices)}`);
-check('B: it keeps its author and created time, and says who edited it and when', !!e1 && e1.author === 'author-a' && e1.created === S1.created
-  && e1.edited_by === 'editor-b' && Date.parse(e1.edited) >= Date.parse(S1.created), e1 && JSON.stringify({ author: e1.author, created: e1.created, edited_by: e1.edited_by, edited: e1.edited }));
+// the history of a shape (#451): its records of one kind of edit
+const hist = (l, kind) => (l || []).filter((r) => r.kind === kind);
+const recB = e1 && hist(e1.records, 'shape.outline')[0];
+check('B: it keeps its author and created time, and its history says who edited it, when, what kind of edit, and what made the outline before (one record for three edits)',
+  !!e1 && e1.author === 'author-a' && e1.created === S1.created && !e1.edited_by && (e1.records || []).length === 1 && !!recB && recB.by === 'editor-b' && recB.shape === S1.id
+  && Date.parse(recB.at) >= Date.parse(S1.created) && !!recB.from && recB.from.source === 'human' && recB.from.annotator === 'author-a',
+  e1 && JSON.stringify({ author: e1.author, created: e1.created, records: e1.records, edited_by: e1.edited_by }));
 const v1 = [await at(B.page, P1.left), await at(B.page, P1.right)];
 check('B: its fill follows (inside its old low edge is empty, past its old high edge is filled)', v1.join() === '0,5', v1.join());
 // the second, deleted with the right panel's button
@@ -163,25 +170,29 @@ const unsavedB = await B.page.evaluate(() => window.__shell.hook().trace.unsaved
 check('B: one shape edited and one deleted: 2 changes not saved', !!unsavedB && unsavedB.count === 2, JSON.stringify(unsavedB));
 await choose(B.page, S1.id);
 const metaB = await B.page.$eval('#hw-facts', (m) => m.textContent).catch(() => '');
-check('B: the right panel says who drew it and who edited it', /by author-a/.test(metaB) && /edited by editor-b/.test(metaB), metaB);
+const histB = await B.page.$eval('#hw-history', (h) => [h.querySelector('p').textContent, ...[...h.querySelectorAll('li')].map((l) => l.textContent)]).catch(() => []);
+check('B: the right panel says who drew it, and in the history of the shape who edited it and how', /by author-a/.test(metaB) && !/edited by/.test(metaB)
+  && histB[0] === 'Drafted by author-a, edited by editor-b.' && histB.length === 2 && /editor-b changed the outline or fill$/.test(histB[1]), `${metaB} | ${JSON.stringify(histB)}`);
 const countsB = await B.page.evaluate(() => window.__shell.hook().trace.counts('regions'));
 const saveB = await save(B, 'edited.allineate.zip');
 const a1 = saveA.anns[S1.id], b1 = saveB.anns[S1.id];
 check('B: the saved file has the edited shape and the untouched ones, not the deleted one', Object.keys(saveB.anns).sort().join() === [S1.id, S3.id, H.id].sort().join(),
   Object.keys(saveB.anns).join());
-check('B: the edited shape keeps its id, author, created time and label, and records the edit (properties.edited_by / edited)', !!b1 && b1.author === 'author-a'
-  && b1.created === a1.created && JSON.stringify(b1.label) === JSON.stringify(a1.label) && b1.properties.edited_by === 'editor-b'
-  && b1.properties.edited === e1.edited && JSON.stringify(b1.geometry) !== JSON.stringify(a1.geometry), b1 && JSON.stringify({ author: b1.author, created: b1.created, properties: b1.properties }));
-const prov = JSON.parse(saveB.text).provenance, recB = b1 && prov.find((p) => p.id === b1.prov);
-check('B: its provenance record is the editing session\'s (editor-b), A\'s record stays', !!recB && recB.annotator === 'editor-b' && b1.prov !== a1.prov
+check('B: the edited shape keeps its id, author, created time and label, and the file has its history as the page had it (properties.records), no edited_by',
+  !!b1 && b1.author === 'author-a' && b1.created === a1.created && JSON.stringify(b1.label) === JSON.stringify(a1.label) && isDeepStrictEqual(b1.properties.records, e1.records)
+  && !('edited_by' in b1.properties) && !('edited' in b1.properties) && JSON.stringify(b1.geometry) !== JSON.stringify(a1.geometry),
+  b1 && JSON.stringify({ author: b1.author, created: b1.created, properties: b1.properties }));
+const prov = JSON.parse(saveB.text).provenance, provB = b1 && prov.find((p) => p.id === b1.prov);
+check('B: its provenance record is the editing session\'s (editor-b), A\'s record stays', !!provB && provB.annotator === 'editor-b' && b1.prov !== a1.prov
   && prov.some((p) => p.id === a1.prov && p.annotator === 'author-a'), JSON.stringify(prov));
 check('B: the untouched shapes are written byte for byte as A wrote them', [S3, H].every((s) => JSON.stringify(saveB.anns[s.id]) === JSON.stringify(saveA.anns[s.id])),
   `${JSON.stringify(saveB.anns[S3.id]).slice(0, 160)}`);
 // "Omit my current name" (#76): the export names editor-b nowhere, not even as who edited the shape
 const omit = await B.page.evaluate(() => window.__shell.hook().trace.exportJson({ anonymous: true })).catch((e) => String(e));
 const o1 = (() => { try { return JSON.parse(omit).annotations.find((a) => a.id === S1.id); } catch { return null; } })();
-check('B: "Omit my current name" writes "anonymous" as who edited the shape, and editor-b nowhere', !!o1 && o1.author === 'author-a'
-  && o1.properties.edited_by === 'anonymous' && !/editor-b/.test(omit), o1 ? JSON.stringify(o1.properties) : String(omit).slice(0, 200));
+check('B: "Omit my current name" writes "anonymous" as who edited the shape (the time, kind and what it replaced stay), and editor-b nowhere', !!o1 && o1.author === 'author-a'
+  && (o1.properties.records || []).length === 1 && isDeepStrictEqual(o1.properties.records[0], { ...recB, by: 'anonymous' }) && !('edited_by' in o1.properties) && !/editor-b/.test(omit),
+  o1 ? JSON.stringify(o1.properties) : String(omit).slice(0, 200));
 check('B: no page errors', !B.errs.length, B.errs.slice(0, 3).join(' | '));
 await B.ctx.close();
 
@@ -193,8 +204,9 @@ await until(C.page, () => window.__shell.hook().trace.regions().length === 3, nu
 st = await T(C.page);
 const c1 = st.shapes.find((s) => s.id === S1.id), c3 = st.shapes.find((s) => s.id === S3.id);
 const close = (a, b) => !!a && !!b && a.length === b.length && a.every((v, i) => Math.abs(v[0] - b[i][0]) < 1e-3 && Math.abs(v[1] - b[i][1]) < 1e-3);
-check('C: the edited shape comes back edited (vertices, author, who edited it), the untouched one as drawn', close(c1 && c1.vertices, e1.vertices) && c1.author === 'author-a'
-  && c1.edited_by === 'editor-b' && close(c3 && c3.vertices, S3.vertices) && !c3.edited_by && st.regions.every((r) => !r.fixed), JSON.stringify(c1 && { v: c1.vertices, e: c1.edited_by }));
+check('C: the edited shape comes back edited (vertices, author, its history: who edited it, when, how, from what), the untouched one as drawn, without a history',
+  close(c1 && c1.vertices, e1.vertices) && c1.author === 'author-a' && isDeepStrictEqual(c1.records, e1.records) && !c1.edited_by && close(c3 && c3.vertices, S3.vertices)
+  && !(c3.records || []).length && !c3.edited_by && st.regions.every((r) => !r.fixed), JSON.stringify(c1 && { v: c1.vertices, records: c1.records, c3: c3 && c3.records }));
 const v3 = [await at(C.page, P1.left), await at(C.page, P1.right), await at(C.page, P2.centre), await at(C.page, P3.left)];
 const countsC = await C.page.evaluate(() => window.__shell.hook().trace.counts('regions'));
 check('C: the voxels are as B left them (moved, deleted, untouched)', v3.join() === '0,5,0,5' && JSON.stringify(countsC) === JSON.stringify(countsB), `${v3.join()} | ${JSON.stringify(countsC)} vs ${JSON.stringify(countsB)}`);
@@ -272,9 +284,14 @@ check('D: undo takes back the color, not more', (await at(D.page, P3.left)) === 
 const out = JSON.parse(outText), o3 = out.annotations.find((a) => a.id === S3.id);
 // the file is written with its keys in order, so compare the geometry in that order
 const sorted = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([p], [q]) => (p < q ? -1 : 1))) : x));
-check('D: the file keeps the hole, with the new class, name and color, and who edited it', !!o3 && o3.class === 'white_matter' && o3.properties.edited_by === 'editor-d'
+const cover = out.annotations.find((a) => a.id === 'scover') || { properties: {} };
+const d3r = (kind) => hist(o3 && o3.properties.records, kind);
+check('D: the file keeps the hole, with the new class, name and color, and its history: editor-d changed the label (author-a\'s record before), the name and the color',
+  !!o3 && o3.class === 'white_matter' && (o3.properties.records || []).length === 3 && ['shape.class', 'shape.name', 'shape.color'].every((k) => d3r(k).length === 1
+    && d3r(k)[0].by === 'editor-d' && d3r(k)[0].shape === S3.id && !Number.isNaN(Date.parse(d3r(k)[0].at)))
+  && !!d3r('shape.class')[0].from && d3r('shape.class')[0].from.source === 'human' && d3r('shape.class')[0].from.annotator === 'author-a' && !('edited_by' in o3.properties)
   && o3.properties.name === 'ring' && o3.properties.color === '#123456' && sorted(o3.geometry) === sorted(r3.geometry)
-  && sorted(out.annotations.find((a) => a.id === 'scover')) === sorted(coverage),
+  && sorted({ ...cover, properties: { ...cover.properties, number: undefined } }) === sorted(coverage) && cover.properties.number === 1,   // a changed file has the numbers of all its shapes
   JSON.stringify(o3 ? { cls: o3.class, props: o3.properties, rings: o3.geometry.rings_um } : null));
 check('D: no page errors', !D.errs.length, D.errs.slice(0, 3).join(' | '));
 await D.ctx.close();
@@ -290,11 +307,18 @@ const rel2 = await edit(E.page, S3.id, { op: 'label', label: { source: 'list', l
 check('E: it can be edited again', rel2 === 'ok' && (await at(E.page, P3.left)) === 5 && (await at(E.page, PH.centre)) === 0, rel2);
 await ctl(E.page, '#trace-annotator', '');
 const nmE = await edit(E.page, S1.id, { op: 'name', name: 'first' });
+const delE = await edit(E.page, S3.id, { op: 'remove' });                        // a deletion without a name, too
 const before = await E.page.evaluate(() => window.__shell.hook().trace.unsigned());
 await E.page.evaluate(() => window.__shell.hook().trace.sign('editor-e'));
 const after = await E.page.evaluate(() => window.__shell.hook().trace.unsigned()), e1s = (await T(E.page)).shapes.find((s) => s.id === S1.id);
-check('E: a loaded shape edited without a name counts as unsigned, and signing names its editor', nmE === 'ok' && before === 1 && after === 0 && !!e1s && e1s.edited_by === 'editor-e',
-  `${nmE} | ${before} -> ${after} | ${e1s && e1s.edited_by}`);
+const e1n = e1s && hist(e1s.records, 'shape.name');
+check('E: a loaded shape edited without a name counts as unsigned, and signing names its editor in its history (the earlier edit stays editor-b\'s)',
+  nmE === 'ok' && before === 2 && after === 0 && !!e1s && !e1s.edited_by && e1n.length === 1 && e1n[0].by === 'editor-e' && e1n[0].shape === S1.id
+  && hist(e1s.records, 'shape.outline').map((r) => r.by).join() === 'editor-b', `${nmE} | ${before} -> ${after} | ${e1s && JSON.stringify(e1s.records)}`);
+const goneE = (JSON.parse(await E.page.evaluate(() => window.__shell.hook().trace.exportJson())).records || []).filter((r) => r.shape === S3.id);
+check('E: a deletion without a name counts as unsigned too, and signing names who deleted it; the edits before keep their names', delE === 'ok'
+  && hist(goneE, 'shape.delete').map((r) => r.by).join() === 'editor-e' && goneE.filter((r) => r.kind !== 'shape.delete').map((r) => r.by).sort().join() === 'editor-d,editor-d,editor-d,editor-e'
+  && goneE.every((r) => !r.kind.startsWith('comment.')), JSON.stringify(goneE));
 check('E: no page errors', !E.errs.length, E.errs.slice(0, 3).join(' | '));
 await E.ctx.close();
 
@@ -305,30 +329,39 @@ const talkFile = path.join(OUT, 'talked-labels.json'); fs.writeFileSync(talkFile
 const F = await fresh('F', 'editor-f');
 await F.page.setInputFiles('#trace-load', talkFile);
 await until(F.page, () => window.__shell.hook().trace.regions().length === 3, null, 120000);
-const said = async (id) => (((await T(F.page)).shapes.find((s) => s.id === id) || {}).records || []).length;
+const recsF = async (id) => ((await T(F.page)).shapes.find((s) => s.id === id) || {}).records || [];
+const said = async (id) => hist(await recsF(id), 'comment.add').length;   // the comments; its history is in the same list (#451)
 st = await T(F.page);
 check('F: loaded shapes with comments come with them, and are as free as those without (nothing fixed or kept)', (await said(S1.id)) === 1 && (await said(S3.id)) === 1
   && st.regions.length === 3 && st.regions.every((r) => !r.fixed && !r.keeps), JSON.stringify(st.regions.map((r) => [r.id, r.fixed, r.keeps])));
 const talkF = await edit(F.page, S1.id, { op: 'comment', act: { op: 'add', text: 'yes, it is' } }), movedF = await edit(F.page, S1.id, { op: 'translate', d: [0, 5] });
-const afterMove = await said(S1.id);
+const afterMove = await said(S1.id), movedBy = hist(await recsF(S1.id), 'shape.outline');
 await F.page.evaluate(() => window.__shell.hook().trace.undo());
 const f1 = (await T(F.page)).shapes.find((s) => s.id === S1.id);
-check('F: a comment and a move on a loaded shape; undo takes back the move, and both comments stay', talkF === 'ok' && movedF === 'ok' && afterMove === 2 && (await said(S1.id)) === 2
-  && close(f1 && f1.vertices, e1.vertices), `${talkF} | ${movedF} | ${afterMove}`);
+check('F: a comment and a move on a loaded shape; undo takes back the move and its record, and both comments stay', talkF === 'ok' && movedF === 'ok' && afterMove === 2
+  && movedBy.length === 1 && movedBy[0].by === 'editor-f' && (await said(S1.id)) === 2 && (await recsF(S1.id)).length === 2 && close(f1 && f1.vertices, e1.vertices),
+  `${talkF} | ${movedF} | ${afterMove} | ${JSON.stringify(movedBy)} | ${JSON.stringify(f1 && f1.records)}`);
 const delF = await edit(F.page, S3.id, { op: 'remove' });
 const outDel = JSON.parse(await F.page.evaluate(() => window.__shell.hook().trace.exportJson()));
 await F.page.evaluate(() => window.__shell.hook().trace.undo());
-check('F: deleted, a shape takes its comments out of the file; undone, it is back with them', delF === 'ok' && !outDel.annotations.some((a) => a.id === S3.id)
-  && !outDel.annotations.some((a) => (a.properties.records || []).some((r) => r.shape === S3.id)) && (await said(S3.id)) === 1, `${delF} | ${outDel.annotations.map((a) => a.id).join()}`);
+// its history goes to the file's own list (#451): who deleted it, when, and who drew it, when and from what; its comments go
+const goneF = (outDel.records || []).filter((r) => r.shape === S3.id), delR = hist(goneF, 'shape.delete')[0], s3F = talked.annotations.find((a) => a.id === S3.id);
+check('F: deleted, a shape takes its comments out of the file, and the file keeps who deleted it; undone, it is back with them', delF === 'ok'
+  && !outDel.annotations.some((a) => a.id === S3.id) && !outDel.annotations.some((a) => (a.properties.records || []).some((r) => r.shape === S3.id))
+  && !/is this the edge\?/.test(JSON.stringify(outDel.records || [])) && goneF.length === 1 && !!delR && delR.by === 'editor-f' && delR.of === S3.id && delR.author === s3F.author && delR.created === s3F.created
+  && !!delR.from && delR.from.annotator === 'author-a' && (await said(S3.id)) === 1 && (await recsF(S3.id)).length === 1,
+  `${delF} | ${outDel.annotations.map((a) => a.id).join()} | ${JSON.stringify(outDel.records)}`);
 const nmF = await edit(F.page, S1.id, { op: 'name', name: 'edge' });
 // a new color of the label of both: the other shape takes it, and nobody edited that one (it keeps its record and has no editor)
 const coF = await edit(F.page, S1.id, { op: 'color', color: '#2a6f3c' });
 const outF = JSON.parse(await F.page.evaluate(() => window.__shell.hook().trace.exportJson())), f1o = outF.annotations.find((a) => a.id === S1.id), f3o = outF.annotations.find((a) => a.id === S3.id);
-check('F: the file has both comments on the renamed shape, with who edited it, and the comment on the other one', nmF === 'ok' && !!f1o && !!f3o
-  && (f1o.properties.records || []).map((r) => r.by).join() === 'Ana,editor-f' && f1o.properties.name === 'edge' && f1o.properties.edited_by === 'editor-f'
+const f1r = (kind) => hist(f1o && f1o.properties.records, kind);
+check('F: the file has both comments on the renamed shape, with its history (editor-f renamed it and gave it a color; the move was undone), and the comment on the other one',
+  nmF === 'ok' && !!f1o && !!f3o && f1r('comment.add').map((r) => r.by).join() === 'Ana,editor-f' && f1o.properties.name === 'edge' && !('edited_by' in f1o.properties)
+  && (f1o.properties.records || []).length === 4 && ['shape.name', 'shape.color'].every((k) => f1r(k).length === 1 && f1r(k)[0].by === 'editor-f') && !f1r('shape.outline').length
   && (f3o.properties.records || []).length === 1, JSON.stringify(f1o && f1o.properties));
 const t3 = talked.annotations.find((a) => a.id === S3.id);
 check('F: the shape that only took the new color of its label has it, keeps its record and names no editor', coF === 'ok' && !!f3o && f3o.properties.color === '#2a6f3c'
-  && f1o.properties.color === '#2a6f3c' && !('edited_by' in f3o.properties) && !('edited' in f3o.properties) && f3o.prov === t3.prov, JSON.stringify(f3o && { p: f3o.properties, prov: f3o.prov, was: t3.prov }));
+  && f1o.properties.color === '#2a6f3c' && !('edited_by' in f3o.properties) && !('edited' in f3o.properties) && hist(f3o.properties.records, 'comment.add').length === 1 && f3o.prov === t3.prov, JSON.stringify(f3o && { p: f3o.properties, prov: f3o.prov, was: t3.prov }));
 check('F: no page errors', !F.errs.length, F.errs.slice(0, 3).join(' | '));
 await finish();

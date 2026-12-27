@@ -14,8 +14,8 @@ const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '
 const csp = watchCsp(browser);
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 900) : '')); };
 
-/** a browser of its own, with the image or this link; `before`: what is set up first */
-async function person(url = URL1, before = () => null) {
+/** a browser of its own, with the image or this link; `before`: what is set up first; `rest`: ms before the person acts */
+async function person(url = URL1, before = () => null, rest = 800) {
   const ctx = await browser.newContext({ viewport: { width: 1300, height: 850 } }), p = await ctx.newPage(); p.on('dialog', (d) => d.accept()); p.on('pageerror', (e) => check('page error', false, e.message));
   await ctx.addInitScript(() => { try { if (window.top === window) sessionStorage.setItem('hw-annotator', 'Ana'); } catch { /* a frame without storage */ } });
   const until = (f, a, timeout = 60000) => p.waitForFunction(f, a, { timeout }).then(() => true, () => false);
@@ -39,7 +39,7 @@ async function person(url = URL1, before = () => null) {
     const a = (await readProject(new Uint8Array(fs.readFileSync(await file.path())))).labels.flatMap((l) => l.doc.annotations);
     return { asked, ids: a.map((s) => s.id).sort().join(), texts: a.flatMap((s) => (s.properties.records || []).map((r) => `${s.id} ${r.text}`)).join() };
   };
-  await before(ctx); await p.goto(url); await ready(); await sleep(800); return o;
+  await before(ctx); await p.goto(url); await ready(); await sleep(rest); return o;
 }
 const list = (l) => [...l].sort().join(), J = JSON.stringify;
 /** deletes a layer, as the trash button in Neuroglancer's own list does; what is left */
@@ -80,8 +80,12 @@ for (const mode of ['explore', 'review']) {
   const more = await b.draw(300), next = await b.save(); check('... and the next Save in this view does not ask again', next.ids === list([...all, more]) && !next.asked, J([next, all, more])); await b.close();
   // more than 20 wait for the person, and the layer is hidden
   const c = await person(), many = []; for (let i = 0; i < 21; i++) many.push(await c.draw(-900 + i * 85, {}, false)); await c.key('explore', '2'); const long = await c.link(); await c.close(); const d = await person(long), waits = await d.save();
-  check('21 shapes on a hidden layer wait until the person allows them: Save says how many, and where to allow them', /shows 21 shapes that are not in the list/.test(waits.asked) && /allow them in the bar above/.test(waits.asked) && !waits.ids, J(waits));
+  check('21 shapes on a hidden layer wait until the person approves them: Save says how many, and where', /shows 21 shapes that are not in the list/.test(waits.asked) && /approve them in the bar above/.test(waits.asked) && !waits.ids, J(waits));
   await d.p.click('#rv-bar-review'); await d.p.check('#rv-dialog .rv-item input[type=checkbox]'); await d.until(() => !document.getElementById('rv-allow').disabled); await d.p.screenshot({ path: path.join(SHOTS, 'hidden_layer_waits.png') }); await d.p.click('#rv-allow'); const then = await d.save(); check('... once they are allowed, the file has all of them', then.ids === list(many) && !then.asked, J([then.asked, then.ids && then.ids.split(',').length])); await d.close(); }
+
+// ---- a link, and the person acts as soon as the viewer is there: Save alone, and one more shape and then Save
+{ const a = await person(), all = [await a.draw(-500), await a.draw(-250)], link = await a.link(); await a.close(); const b = await person(link, () => null, 0), at = await b.save(); check('a link, and Save at once: the file has its shapes, without a question', at.ids === list(all) && !at.asked, J([at, all])); await b.close();
+  const c = await person(link, () => null, 0), more = await c.draw(300), three = await c.save(); check('a link, a shape drawn at once, and Save at once: the file has all three', three.ids === list([...all, more]) && !three.asked, J([three, all, more])); await c.close(); }
 
 // ---- the shapes cannot be redrawn, as when Python does not load: Save asks, and the page has no error of its own
 { const a = await person(), all = [await a.draw(-500), await a.draw(-250)]; await a.key('explore', '2'); const link = await a.link(); await a.close(); const b = await person(link, (c) => c.route(/\/pyodide\.js/, (r) => r.abort())), no = await b.save();
