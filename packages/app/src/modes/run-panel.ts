@@ -398,7 +398,7 @@ export function runPanel(d: RunDeps): RunPanel {
   /** why it cannot run now, or '' */
   function why(): string {
     if (!images.length) return asking ? 'Looking at the images …' : NONE;
-    const out = runProblems(model!, choice());
+    const out = runProblems(model!, choice(), { layers: images.map((i) => i.layer), dims: 0 });
     if (!(typed(leaveOut) >= 0)) out.push('Leave out: a number from 0 up.');
     return out.join(' ');
   }
@@ -500,7 +500,7 @@ export function runPanel(d: RunDeps): RunPanel {
     for (const b of formBox.children) b.setAttribute('aria-pressed', String((b as HTMLElement).dataset.form === form));
     planesRow.hidden = form === 'shown' || !input().planes;
     const at = d.plane();
-    planesText.textContent = at === null ? '' : `around plane ${at}`;
+    planesText.textContent = at === null ? '' : `in all, around plane ${at}`;
     for (const q of model.run!.settings ?? []) {
       const e = settingsBox.querySelector(`#hw-run-set-${CSS.escape(q.name)}`);
       e?.setAttribute('aria-invalid', String(Object.hasOwn(values, q.name) && !settingFits(q, values[q.name])));

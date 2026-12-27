@@ -784,8 +784,9 @@ window.__hwNg.shapeInputs = async () => {
 const thousands = (n) => n.toLocaleString('en-US');
 async function findShapes(ctx, choice, o) {
   needRegistry(); const { signal } = ctx, entry = REG.models.find((m) => m.id === choice.model && findsShapes(m)); if (!entry) throw new Error('This model is not in the list.');
-  const wrong = runProblems(entry, choice); if (wrong.length) throw new Error(wrong.join(' '));
-  const pick = choice.inputs[0], j = core.state(), l = (j.layers || []).find((x) => x.type === 'image' && x.name === pick.layer); if (!l) throw new Error('This image is no longer in the view. Choose another one.');
+  const j = core.state(), wrong = runProblems(entry, choice, { layers: (j.layers || []).filter((x) => x.type === 'image').map((x) => x.name), dims: Object.keys(j.dimensions || {}).length }); if (wrong.length) throw new Error(wrong.join(' '));
+  const pick = choice.inputs[0]; if (pick.position) throw new Error('This model runs at the place on screen only.');
+  const l = (j.layers || []).find((x) => x.type === 'image' && x.name === pick.layer); if (!l) throw new Error('This image is no longer in the view. Choose another one.');
   const srcSpec = imageSource({ layers: [l] }); notForFiles(srcSpec, 'Models'); const fov = await probeFov(), d = j.dimensions || {}; if (!(d.x && d.y && d.z)) throw new Error('This image has no x, y and z.');
   const { z: zarr, off } = await openSource(srcSpec), A = axisIdx(d), span = (i) => [fov.tl[i], fov.br[i]].sort((a, b) => a - b), gx = span(A.x), gy = span(A.y), z = fov.c[A.z];
   if (!(gx[1] - gx[0] > 1 && gy[1] - gy[0] > 1)) throw new Error('A model reads the xy plane. Show that plane, then run again.');

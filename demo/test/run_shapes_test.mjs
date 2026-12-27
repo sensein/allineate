@@ -50,7 +50,7 @@ for (const [id, bad, good, says] of [['#hw-run-planes', '99', '3', /choose 3 to 
   check(`${id} = "${bad}" cannot run, and it says why`, no[0] && says.test(no[1]) && !(await p.isDisabled('#hw-run-go')), no.join(' | '));
 }
 const refused = await p.evaluate(async (m) => { const h = window.__shell.hook(), [i] = await h.shapeInputs(), o = { spec: { task: 'tissue', cls: 4, label: { source: 'list', list: 'tissue', text: 'tissue', class: 4 } }, leaveOut: 0 }, q = { name: 'image', layer: i.layer, form: 'planes', planes: 3 };
-  const out = []; for (const c of [{ model: 'python', inputs: [q] }, { model: m, inputs: [q], settings: { channel: 1 } }, { model: m, inputs: [{ ...q, layer: 'other' }] }, { model: m, inputs: [{ ...q, planes: 1000 }] }]) out.push((await h.runShapes(c, o)).error || 'ran'); return out; }, MODEL);
+  const out = []; for (const c of [{ model: 'python', inputs: [q] }, { model: m, inputs: [q], settings: { channel: 1 } }, { model: m, inputs: [{ ...q, layer: 'other' }] }, { model: m, inputs: [{ ...q, planes: 1000 }] }, { model: m, inputs: null }, { model: m, inputs: [null] }, { model: m, inputs: [{ ...q, position: [1, 2] }] }, { model: m, inputs: [{ ...q, position: h.core.position() }] }]) out.push((await h.runShapes(c, o)).error || 'ran'); return out; }, MODEL);
 check('the viewer itself refuses what the model does not declare', !refused.includes('ran'), refused.join(' | '));
 
 // ---- a shape that a person drew first
