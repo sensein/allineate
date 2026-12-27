@@ -1,5 +1,6 @@
 // The regions on the panels of the viewer (issue #419): a canvas over each cross-section, like the outlines of a review
 // (structures/overlay.ts), drawn again with each picture of the viewer. Switching or hiding them loads nothing of the image again.
+import type { PointerAt, RegionAt } from '../modes/at-pointer.js';
 import { panelView, toPixels, type OverlayViewer, type PanelView } from '../structures/overlay.js';
 
 export interface DrawnRegion {
@@ -21,12 +22,14 @@ export interface RegionLayer {
   /** what to draw at a plane of the viewer; null: nothing there */
   set(at: ((z: number) => readonly DrawnRegion[]) | null, look: Look): void;
   redraw(): void;
+  /** what is at the pointer, in lines, and its outline is drawn stronger; null: nothing there, or no pointer */
+  mark(e: PointerAt | null): RegionAt | null;
   /** the views in which regions can be drawn: does one show their plane, and which layers of images are on in them */
   seen(): { flat: boolean; layers: string[] };
   dispose(): void;
 }
 /** what is at a place of the viewer (voxels): its region, and lines of text, the first of them its name */
-export type Tell = (x: number, y: number, z: number) => { id: number; lines: string[] } | null;
+export type Tell = (x: number, y: number, z: number) => { id: number; lines: string[]; brief: string[] } | null;
 
 /** how much of the opacity an area has, so that the image stays readable below it */
 export const FILL = 0.35;
@@ -156,67 +159,34 @@ export function createRegionLayer(viewer: OverlayViewer, doc: Document, tell: Te
     }
   }
 
-  // what is under the pointer, or under a finger that touches
-  const tag = doc.createElement('div');
-  tag.className = 'hw-region-name';
-  tag.style.cssText =
-    'position:fixed;z-index:20;display:none;pointer-events:none;max-width:320px;padding:4px 8px;border-radius:5px;' +
-    'background:rgba(0,0,0,.85);color:#fff;font:13px/1.35 system-ui,sans-serif;overflow-wrap:anywhere';
-  doc.body.append(tag);
-  let asked = 0;
-  function point(e: PointerEvent) {
-    if (asked) return;
-    asked = win.requestAnimationFrame(() => {
-      asked = 0;
-      const busy = e.buttons && e.pointerType !== 'touch';
-      const p = at && !busy ? panels().find((q) => q.element.contains(e.target as Node)) : undefined;
-      let hit: ReturnType<Tell> = null;
-      if (p) {
-        const box = p.element.getBoundingClientRect();
-        const v = viewOf(p);
-        const m = pixels(v);
-        const det = m && m[0] * m[3] - m[1] * m[2];
-        if (m && det) {
-          const [px, py] = [e.clientX - box.left - p.element.clientLeft - m[4], e.clientY - box.top - p.element.clientTop - m[5]];
-          hit = tell((m[3] * px - m[2] * py) / det, (m[0] * py - m[1] * px) / det, v.mid.z);
-        }
+  function mark(e: PointerAt | null): RegionAt | null {
+    const p = at && e ? panels().find((q) => q.element.contains(e.target as Node)) : undefined;
+    let hit: ReturnType<Tell> = null;
+    if (p && e) {
+      const box = p.element.getBoundingClientRect();
+      const v = viewOf(p);
+      const m = pixels(v);
+      const det = m && m[0] * m[3] - m[1] * m[2];
+      if (m && det) {
+        const [px, py] = [e.clientX - box.left - p.element.clientLeft - m[4], e.clientY - box.top - p.element.clientTop - m[5]];
+        hit = tell((m[3] * px - m[2] * py) / det, (m[0] * py - m[1] * px) / det, v.mid.z);
       }
-      if ((hit?.id ?? 0) !== over) {
-        over = hit?.id ?? 0;
-        redraw();
-      }
-      tag.style.display = hit ? 'block' : 'none';
-      if (!hit) return;
-      tag.replaceChildren(
-        ...hit.lines.map((t, i) => {
-          const line = doc.createElement('div');
-          line.textContent = t;
-          line.style.cssText = i ? 'font-size:12px;opacity:.85' : 'font-weight:600';
-          return line;
-        }),
-      );
-      tag.style.left = `${Math.max(4, Math.min(e.clientX + 14, win.innerWidth - tag.offsetWidth - 4))}px`;
-      tag.style.top = `${e.clientY + 14 + tag.offsetHeight > win.innerHeight ? e.clientY - 14 - tag.offsetHeight : e.clientY + 14}px`;
-    });
-  }
-  const leave = () => {
-    tag.style.display = 'none';
-    if (over) {
-      over = 0;
+    }
+    if ((hit?.id ?? 0) !== over) {
+      over = hit?.id ?? 0;
       redraw();
     }
-  };
-  win.addEventListener('pointermove', point, true);
-  win.addEventListener('pointerdown', point, true);
-  doc.documentElement.addEventListener('pointerleave', leave);
+    return hit;
+  }
   const off = viewer.display.updateFinished?.add(redraw);
   return {
     set(f, l) {
       [at, look] = [f, l];
-      if (!f) leave();
+      if (!f) over = 0;
       redraw();
     },
     redraw,
+    mark,
     seen() {
       try {
         const now = panels();
@@ -231,10 +201,6 @@ export function createRegionLayer(viewer: OverlayViewer, doc: Document, tell: Te
     dispose() {
       if (win.createImageBitmap === withRegions) win.createImageBitmap = cut;
       off?.();
-      win.removeEventListener('pointermove', point, true);
-      win.removeEventListener('pointerdown', point, true);
-      doc.documentElement.removeEventListener('pointerleave', leave);
-      tag.remove();
       for (const c of made.values()) c.remove();
       made.clear();
     },
