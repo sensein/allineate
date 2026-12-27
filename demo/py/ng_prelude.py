@@ -940,7 +940,8 @@ class trace:
         every other one with its own record. An edited annotation keeps its id, author (from its record when the file has
         none), created time, place in the document, label set, instance and the properties the page did not change; who
         edited it, when and how is in its records (issue #451): `properties.edited_by` / `edited` of an older file stay as
-        they were and are no longer written. Its prov becomes this session's record only
+        they were and are no longer written, but for an edit of a page before #451 that was not saved before the update (it has
+        no record). Its prov becomes this session's record only
         when its outline, class or voxels change, which only a person's shape may (`_not_a_person`); a new name or color, or a
         label of the same class, keeps its record and its voxels. Shapes nobody edited, and their voxels, stay as they were.
         What the page refuses is refused here too: a change of the voxels of a set that does not split, of a coverage region
@@ -1045,6 +1046,11 @@ class trace:
                     keep[k] = props[k]
                 else:
                     keep.pop(k, None)
+            if isinstance(st.get("edited_by"), str) and 0 < len(st["edited_by"]) <= 200 and st["edited_by"] != a.properties.get("edited_by"):
+                keep["edited_by"] = st["edited_by"]                      # an edit of a page before #451, unsaved through the update:
+                keep.pop("edited", None)                                 # it has no record, and its name stays as an older file says it
+                if isinstance(st.get("edited"), str) and 0 < len(st["edited"]) <= 40:
+                    keep["edited"] = st["edited"]
             author = trace._first_author(doc, a)
             label = a.label if st.get("label") == view["label"] else trace._shape_label(L, a.label_set, st)
             pid = prov_for(e) if sid in drawn or not same or cls != a.cls else a.prov
