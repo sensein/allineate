@@ -7,7 +7,8 @@
 // - a name's menu, the boxes, x, + View, "changed" and Back to, enlarging (button, Enter, double-click, Escape), F in one view;
 // - the set stays on the next slab and in Annotate (where a shape is drawn in the second view), Review puts it aside; a slab with one
 //   stain says so, and the set comes back after it;
-// - on a small screen one view is shown and F goes to the next view.
+// - on a small screen one view is shown and F goes to the next view;
+// - with one view at a time the modes change in every order, also when the viewer refuses the layout of a mode.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import http from 'http';
@@ -183,11 +184,23 @@ try {
     await mode(o, 'explore'); await quiet(); await mode(o, 'annotate'); await quiet(); await pick('Stains'); await on(o, 4); await mode(o, 'explore'); await on(o, 4); await quiet(); await o.click('#set-channels'); b = await bars(); check('begun in Annotate, ended in Explore: the bar and the lines of the viewer', b === 'true,true,false', b);
     await o.context().close(); }
 
+  // Review takes the views away, and with one view on screen the page then asked for a layout whose layers were gone: it stayed in Review (#523)
+  const press = async (pg, m) => { await pg.click(`#hw-modeswitch button[data-mode="${m}"]`); const came = await pg.waitForFunction((q) => document.body.dataset.hwMode === q, m, { timeout: 5000 }).then(() => true, () => false); if (m === 'review') await pg.waitForFunction(() => !window.__shell.hook().sets.on, null, { timeout: 20000 }).catch(() => {}); else if (came) await on(pg, 1).catch(() => {});
+    return pg.evaluate(() => [window.__modes.mode, document.body.dataset.hwMode, ...[...document.querySelectorAll('#hw-modeswitch [aria-pressed="true"]')].map((b) => b.dataset.mode)].join()); };
+  const orders = async (pg, name) => { for (const order of [['annotate', 'review', 'explore'], ['annotate', 'explore', 'review', 'annotate'], ['explore', 'review', 'explore']]) { const got = []; for (const m of order) got.push(await press(pg, m)); check(`${name}, one view at a time: ${order.join(', ')}`, order.every((m, i) => got[i] === `${m},${m},${m}`) && right(await views(pg)), got.join(' > ')); await press(pg, 'explore'); } };
   // step through in one view
   await page.click('#set-flip'); await on(page, 1); const seen = [names(await views(page))];
   const good = (w) => right(w) || names(w) === 'photo';   // the archive is a stand-in here, which has no photo: slab_mri_test looks at it
   for (let i = 0; i < 5; i++) { await page.keyboard.press('f'); await on(page, 1); let w = await views(page); for (let k = 0; k < 10 && !good(w); k++) w = await views(page); /* the name follows with the next frame */ seen.push(good(w) ? names(w) : `wrong image (${names(w)}: ${w.map((x) => x.drawn)})`); }
-  check('F steps through the stains, the MRI and the photo, and round', new Set(seen).size === 5 && seen[0] === seen[5], seen.join(' > ')); await page.context().close();
+  check('F steps through the stains, the MRI and the photo, and round', new Set(seen).size === 5 && seen[0] === seen[5], seen.join(' > '));
+  await page.click('#set-stains'); await on(page, 4); await page.click('#set-flip'); await on(page, 1); await orders(page, 'Flip');
+  // a layout that the viewer refuses: the mode changes all the same, with its panels; the log says why; and the page does not ask for that layout again
+  await page.click('#set-channels'); await page.waitForFunction(() => !window.__shell.hook().sets.on); await page.evaluate(() => { const l = window.__shell.hook().core.viewer.layout, real = l.restoreState.bind(l); l.restoreState('xz'); window.__asked = []; l.restoreState = (x) => { window.__asked.push(x); if (x === 'xz') throw new Error('refused by the test'); return real(x); }; });
+  { const go_ = (m) => page.click(`#hw-modeswitch button[data-mode="${m}"]`).then(() => page.waitForTimeout(700)), now = () => page.evaluate(() => { const c = window.__shell.hook().core, vis = (q) => !!document.querySelector(q)?.checkVisibility(); return [window.__modes.mode, document.body.dataset.hwMode, c.viewer.layout.toJSON(), window.__asked.splice(0).join('+'), vis('#hw-explore-view'), vis('#hw-rail')].join(); });
+    await go_('annotate'); const a_ = await now(); await go_('explore'); const b_ = await now(); await go_('explore'); const c_ = await now(); await go_('review'); await now(); await go_('explore'); const d_ = await now();
+    const said = await page.evaluate(() => { document.getElementById('bn-toggle').click(); const t = document.getElementById('bn-log').textContent; document.getElementById('bn-toggle').click(); return t.split('\n').filter((l) => /refused by the test/.test(l)); });
+    check('a layout that the viewer refuses does not stop the change of mode, and is not asked for again', a_ === 'annotate,annotate,xy,xy,false,true' && b_ === 'explore,explore,xy,xz,true,false' && [c_, d_].every((x) => x === 'explore,explore,xy,,true,false'), [a_, b_, c_, d_].join(' | ')); check('and the log says why', said.length === 1 && /Explore/.test(said[0]), said.join(' / ')); }
+  await page.context().close();
 
   const small = await start(`${BASE}?app=explore&sub=MITU01&stain=YO&sample=99&even=0`, { width: 700, height: 600 });
   await small.waitForSelector('#set-menu'); await small.click('#set-menu'); await small.locator('.vs-pop button', { hasText: /^Stains$/ }).click(); await on(small, 1); let w = await views(small); const a = names(w);
@@ -195,6 +208,7 @@ try {
   { const o = await (await browser.newContext({ viewport: { width: 820, height: 1100 }, hasTouch: true, isMobile: true })).newPage(); await o.goto(`${BASE}?app=explore&sub=MITU01&stain=YO&sample=99&even=0`); await ready(o); await o.evaluate(() => document.querySelector('#set-stains, #set-menu').click()); if (await o.locator('.vs-pop').isVisible()) await o.locator('.vs-pop button', { hasText: /^Stains$/ }).click(); await on(o); await o.waitForTimeout(800);
     const h = await ng(o).evaluate(() => [...document.querySelectorAll('.hwv-head button')].map((b) => b.getBoundingClientRect()).map((r) => Math.min(r.width, r.height))); check('buttons on the views are large enough for a finger', h.length > 1 && h.every((q) => q >= 44), h.join()); await o.screenshot({ path: path.join(OUT, 'view_sets_touch.png') }); await o.context().close(); }
   await small.screenshot({ path: path.join(OUT, 'view_sets_small.png') });
+  await orders(small, 'Stains on a small screen');
 } catch (e) { check('the test ran to its end', false, e.stack); for (const c of browser.contexts()) for (const p of c.pages()) { await p.screenshot({ path: path.join(OUT, 'view_sets_fail.png') }).catch(() => {}); console.log(await info(p).catch((x) => x.message)); } }
 check('no page errors', !errs.length, errs.slice(0, 3).join(' / ')); check('no policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.close(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);

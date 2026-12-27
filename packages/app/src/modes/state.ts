@@ -223,8 +223,10 @@ export const KEY_LIST: readonly { title: string; keys: readonly (readonly [strin
   },
 ];
 
-/** a layout made of layer groups (images side by side): not a layout to come back to */
-export const isGroupLayout = (l: Layout | undefined): boolean => !!l && typeof l === 'object' && (l.type === 'row' || l.type === 'column');
+/** a layout made of layer groups (images side by side, or one of them alone: `viewer`). It names layers that go with the views, so it is not
+ *  a layout to come back to */
+export const isGroupLayout = (l: Layout | undefined): boolean =>
+  !!l && typeof l === 'object' && ['row', 'column', 'viewer'].includes(String(l.type));
 
 export interface SwitchPlan {
   session: ModeSession;
