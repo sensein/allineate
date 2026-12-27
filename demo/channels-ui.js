@@ -5,7 +5,7 @@
 // (state, presets, shader, link form) is demo/channels.js, built from packages/app/src/channels.ts. Docs: docs/user/CHANNELS.md.
 import {
   CHANNEL_SHADER, acquisitionStains, applyPreset, asChannelLayer, autoWindow, backTo, channelControls, channelKind, channelState, channelVolume,
-  isOriginal, isReset, isShown, sameColors, showOnly, openedAs, originalOf, rangesKept, resetChannel, showStains, colorsUntouched, wantShown, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState, SP_TOL, STAIN_NOTES,
+  isOriginal, isStainReset, isShown, sameColors, showOnly, openedAs, originalOf, rangesKept, resetStain, showStains, colorsUntouched, wantShown, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState, SP_TOL, STAIN_NOTES,
   presetOf, setBlend, setDisplay, setOverlay, tissueWindow, zarrIdsOf,
 } from './channels.js';
 import { Slab, Zarr } from './zarr.js';
@@ -281,8 +281,8 @@ export function installChannels(o) {
     async add(stain) { extras = [...new Set([...extras, stain])]; adding = true; changedView(); try { await addStain(stain); } finally { adding = false; changedView(); } },
     get adding() { return adding; },
     auto: autoChannel, original,
-    isReset: (layer) => !state || !start || isReset(state, start, layer),
-    reset(layer) { read(); if (state && start) { status(''); commit(resetChannel(state, start, layer)); } },
+    isReset: (layer) => !state || !opened || isStainReset(opened, state, layer),
+    reset(layer) { read(); if (!state || !opened) return; status(''); const next = resetStain(opened, state, layer); opened = wantShown(opened, state, next.channels.map((c) => isShown(next, c))); commit(next); },
     preset: (p, layer) => edit((s) => applyPreset(s, p, layer)),
     /** the preset on screen; `active`: the channel that the panel is about */
     chosen: (active) => (!state || !start ? null : isOriginal(state, start) ? 'original' : presetOf(state.channels.map((c) => ({ visible: isShown(state, c), color: c.color, fire: c.lut === 'fire' })), active)),
