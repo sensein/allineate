@@ -282,15 +282,20 @@ export const commentsText = ({ comments, shapes }: { comments: number; shapes: n
   `${comments} comment${comments === 1 ? '' : 's'} on ${shapes} shape${shapes === 1 ? '' : 's'}`;
 
 // ------------------------------------------------------------ over a reload (issue #506)
-/** what a file has and this page does not since it was loaded again. unknown: the view was kept by a page that did not keep comments */
+/** what a file has and this page does not since it was loaded again: ids only, no text */
 export interface Away {
-  comments: number;
-  /** earlier texts of comments */
-  earlier: number;
+  comments: string[];
+  /** earlier texts of comments (`earlierId`) */
+  earlier: string[];
+  /** other label sets of the project file */
+  sets: number;
+  /** there may be more: the view was kept by a page that did not keep comments, or a part of it could not be read */
   unknown?: boolean;
 }
 /** the comments that a tab keeps beside its view, for a reload */
 export interface KeptTalk {
+  /** the image; null: not known */
+  asset: string | null;
   /** the records of each shape, as last saved, without the text of any deleted comment */
   of: [string, Rec[]][];
   /** shapes with a deletion that no file has yet */
@@ -299,54 +304,83 @@ export interface KeptTalk {
   mine: string[];
   away: Away | null;
 }
+export const NONE_AWAY: Away = { comments: [], earlier: [], sets: 0 };
+const earlierId = (r: Rec): string => `${r.id} ${r.of as string}`;
+const isWas = (r: Rec): boolean => r.kind === WAS;
 /** The records of a shape for that view: as they were saved, and with the deletions since then, so that no text of a deleted comment is kept.
- *  `earlier`: texts that went with that; `changed`: a deletion is in it that was not saved */
-export function recordsForView(saved: readonly Rec[], now: readonly Rec[] = saved): { records: Rec[]; earlier: number; changed: boolean } {
+ *  `earlier`: the earlier texts that went with that, saved or not; `changed`: a deletion is in it that was not saved */
+export function recordsForView(
+  saved: readonly Rec[],
+  now: readonly Rec[] = saved,
+): { records: Rec[]; earlier: string[]; changed: boolean } {
   const [was, is] = [byComment(saved), byComment(now)];
   const news = [...is].filter(([id, c]) => c.gone && was.has(id) && was.get(id)!.gone?.id !== c.gone.id).map(([, c]) => c.gone!);
   const all = joinAll(saved, news);
   const gone = new Set([...byComment(all)].filter(([, c]) => c.gone).map(([id]) => id));
-  const records = all.filter((r) => r.kind !== WAS || !gone.has(r.of as string));
-  return { records, earlier: saved.filter((r) => r.kind === WAS && gone.has(r.of as string)).length, changed: news.length > 0 };
+  const lost = (r: Rec) => isWas(r) && gone.has(r.of as string);
+  return { records: all.filter((r) => !lost(r)), earlier: joinAll(saved, now).filter(lost).map(earlierId), changed: news.length > 0 };
 }
 /** what a tab kept, checked as a file is; null: there is nothing */
 export function readTalk(v: unknown): KeptTalk | null {
   if (!v || typeof v !== 'object') return null;
   const k = v as { [K in keyof KeptTalk]?: unknown };
   const ids = (l: unknown) => (Array.isArray(l) ? l.filter((x): x is string => typeof x === 'string') : []);
-  const a = k.away as Partial<Away> | null | undefined;
-  const n = (x: unknown) => (Number.isSafeInteger(x) && (x as number) > 0 ? (x as number) : 0);
-  return {
-    of: (Array.isArray(k.of) ? k.of : [])
-      .filter((e): e is [string, unknown] => Array.isArray(e) && typeof e[0] === 'string')
-      .map(([id, list]) => [id, readRecords(list).records]),
-    changed: ids(k.changed),
-    mine: ids(k.mine),
-    away: a ? { comments: n(a.comments), earlier: n(a.earlier), ...(a.unknown ? { unknown: true } : {}) } : null,
+  const a = k.away as { [K in keyof Away]?: unknown } | null | undefined;
+  let bad = 0;
+  const of = (Array.isArray(k.of) ? k.of : [])
+    .filter((e): e is [string, unknown] => Array.isArray(e) && typeof e[0] === 'string')
+    .map(([id, list]): [string, Rec[]] => {
+      const r = readRecords(list);
+      bad += r.leftOut;
+      return [id, r.records];
+    });
+  const away: Away = {
+    comments: ids(a?.comments),
+    earlier: ids(a?.earlier),
+    sets: Number.isSafeInteger(a?.sets) ? Math.max(0, a!.sets as number) : 0,
+    ...(bad || a?.unknown ? { unknown: true } : {}),
   };
+  const asset = typeof k.asset === 'string' ? k.asset : null;
+  return { asset, of, changed: ids(k.changed), mine: ids(k.mine), away: noneAway(away) ? null : away };
 }
 /** `a`, and the comments of this list are not here either */
 export const alsoAway = (a: Away | null, l: readonly Rec[]): Away => ({
+  ...NONE_AWAY,
   ...a,
-  comments: (a?.comments ?? 0) + countComments(l).comments,
-  earlier: (a?.earlier ?? 0) + l.filter((r) => r.kind === WAS).length,
+  comments: [
+    ...(a?.comments ?? []),
+    ...threadsOf(l)
+      .flatMap(standingIn)
+      .map((c) => c.id),
+  ],
+  earlier: [...(a?.earlier ?? []), ...l.filter(isWas).map(earlierId)],
 });
-/** the same for a tab with too little room: how many comments there were */
+/** what of `a` is still not here, when the shapes have these records. A file that brings something else changes nothing */
+export function stillAway(a: Away | null, lists: readonly (readonly Rec[])[]): Away | null {
+  if (!a) return null;
+  const all = lists.flat();
+  const [adds, was] = [new Set(all.filter((r) => r.kind === 'comment.add').map((r) => r.id)), new Set(all.filter(isWas).map(earlierId))];
+  const rest = { ...a, comments: a.comments.filter((id) => !adds.has(id)), earlier: a.earlier.filter((id) => !was.has(id)) };
+  return noneAway(rest) ? null : rest;
+}
+/** the same for a tab with too little room, or without the shapes: which comments there were */
 export function withoutTalk(v: unknown): KeptTalk | null {
   const k = readTalk(v);
   if (!k) return null;
   const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
-  return { of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
+  return { asset: k.asset, of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
 }
-export const noneAway = (a: Away | null): boolean => !a || !(a.comments || a.earlier || a.unknown);
+export const noneAway = (a: Away | null): boolean => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown);
 /** "The saved file has 3 comments and 1 earlier text of comments that the reload could not bring back" */
 export function awayText(a: Away): string {
-  if (a.unknown)
-    return 'The page was updated, and this reload could not bring back comments. If the saved file has some, they are not here';
-  const some = [a.comments ? `${a.comments} comment${a.comments === 1 ? '' : 's'}` : '', a.earlier ? earlierText(a.earlier) : ''].filter(
-    Boolean,
-  );
-  return `The saved file has ${some.join(' and ')} that the reload could not bring back`;
+  const some = [
+    a.comments.length ? `${a.comments.length} comment${a.comments.length === 1 ? '' : 's'}` : '',
+    a.earlier.length ? earlierText(a.earlier.length) : '',
+    a.sets ? `${a.sets} other label set${a.sets === 1 ? '' : 's'}` : '',
+  ].filter(Boolean);
+  if (!some.length) return 'The reload could not bring back all comments. If the saved file has more, they are not here';
+  const list = some.length < 3 ? some.join(' and ') : `${some.slice(0, -1).join(', ')} and ${some.at(-1)}`;
+  return `The saved file has ${list} that the reload could not bring back${a.unknown ? ', and may have more' : ''}`;
 }
 
 /** the records `ids` get the name `to` in place of `from` */
