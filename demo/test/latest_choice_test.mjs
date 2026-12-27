@@ -58,7 +58,7 @@ p.rules = { YO: { wait: Infinity } }; await pick(p, { stain: 'YO' }); await pick
 check('a slab that never answers: nothing is shown under its name', !n.id && !n.current && /^Opening MITU01h3 YO sample 4/.test(n.wait) && !n.fail, JSON.stringify(n)); await p.screenshot({ path: path.join(SHOTS, 'opening.png') });
 p.rules = { YO: { status: 404 } }; await pick(p, { stain: 'NN' }); await pick(p, { sample: '4' }); await shown(p, 'NN'); await pick(p, { stain: 'YO' }); await pick(p, { sample: '4', session: SES });
 await p.waitForFunction(() => !document.getElementById('openfail').hidden, null, { timeout: 30000 }).catch(() => {}); await sleep(1500); n = await names(p);
-const rows = await p.evaluate(() => document.querySelectorAll('#ch-rows > *').length);
+const rows = await p.evaluate(() => document.querySelectorAll('#ci-rows .ci-hd').length);
 check('a failure leaves no channels, notes or plane line of the slab before', /YO sample 4 cannot be shown/.test(n.fail) && !n.notes && !n.wait && rows === 0, `${rows} rows ${JSON.stringify(n)}`);
 
 // Explore: two samples chosen one after the other, the first one slower
@@ -107,7 +107,7 @@ const comes = (q, s) => until(() => s.ids.some((i) => q.blocks.has(i))), brief =
 }
 {
   const q = await busy('index.html?app=explore'); await q.waitForFunction(() => !!window.__modes, null, { timeout: 60000 }); await q.evaluate(() => { void window.__shell.openSample({ sub: 'MITU01', sample: '105', stain: 'YO', channels: ['NN'] }); });
-  await until(async () => (await stains(q))[1]?.waits); const press = () => q.locator('#ch-rows > .ch-row').nth(1).locator('.ch-mute').evaluate((b) => b.click()), l = await stains(q); check('Explore: a stain added to the slab is hidden, and waits', l.length === 2 && !l[1].shown && l[1].waits, brief(l));
+  await until(async () => (await stains(q))[1]?.waits); const press = () => q.locator('#ci-rows [data-show="1"]').evaluate((b) => b.click()), l = await stains(q); check('Explore: a stain added to the slab is hidden, and waits', l.length === 2 && !l[1].shown && l[1].waits, brief(l));
   await press(); await until(async () => !(await stains(q))[1].waits, 5000); await press(); const m = await stains(q); await press();
   check('switched on, off and on again before its files are there: it asks for its blocks', !m[1].shown && !m[1].waits && await comes(q, l[1]), brief(m)); await q.close();
 }
