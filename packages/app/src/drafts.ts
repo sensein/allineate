@@ -542,6 +542,25 @@ export class Drafts {
     }
     return gone;
   }
+  /** this browser still has it, for its own tab only, after `remove` */
+  async stillKept(d: Draft): Promise<boolean> {
+    return (await this.doneNow()).some((x) => x.id === d.id && !!x.kept);
+  }
+  /** Deleted work goes now, not when its time is over. open: its own tab is there again, and has it. kept: the browser refused */
+  async removeNow(d: Draft): Promise<'gone' | 'open' | 'kept'> {
+    const c = this.locks.claim(d.id, true);
+    try {
+      if (!(await c.got)) return 'open';
+      const x = (await this.store.done()).find((q) => q.id === d.id);
+      if (!x?.kept) return (await this.store.all()).some((q) => q.id === d.id) ? 'open' : 'gone';
+      await this.store.remove({ ...x, kept: false });
+      return 'gone';
+    } catch {
+      return 'kept';
+    } finally {
+      c.end();
+    }
+  }
 }
 
 /** "14:32", with the day when it was another one */
