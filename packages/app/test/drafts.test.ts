@@ -120,7 +120,7 @@ describe('unsaved work in the browser (#492)', () => {
     const work = { now: 'the shapes' as string | null };
     const p = b.page(work);
     const id = p.id;
-    expect(await p.leave()).toBe(true); // written first
+    expect(await p.setAside()).toBe(true); // written first
     work.now = null; // the view without them
     p.changed();
     await p.flush();
@@ -131,7 +131,27 @@ describe('unsaved work in the browser (#492)', () => {
     expect(b.kept.size).toBe(2);
     b.seen.full = true;
     const q = b.page({ now: 'too much' }, new Map());
-    expect(await q.leave()).toBe(false); // the browser has no room
+    expect(await q.setAside()).toBe(false); // the browser has no room
+  });
+  it('is set aside whole while an earlier write is under way, and the page knows when the last one failed (#568)', async () => {
+    for (const full of [false, true]) {
+      const b = browser();
+      const work = { now: 'one shape' as string | null };
+      const p = b.page(work);
+      const id = p.id;
+      b.seen.slow = 30;
+      void p.flush();
+      await new Promise((r) => setTimeout(r, 5)); // the store has not answered yet
+      work.now = 'two shapes';
+      const aside = p.setAside();
+      if (full) while (!b.kept.size) await new Promise((r) => setTimeout(r, 1));
+      b.seen.full = full;
+      expect(await aside).toBe(!full);
+      expect([...b.kept.values()].map((d) => [d.id, d.state])).toEqual([[id, full ? 'one shape' : 'two shapes']]);
+      work.now = null;
+      await p.flush();
+      expect(b.kept.size).toBe(1); // the new entry does not take the old one with it
+    }
   });
   it('is gone at once when it is saved, also after a write that took long', async () => {
     const b = browser();

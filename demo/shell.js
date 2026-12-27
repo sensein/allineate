@@ -1341,7 +1341,7 @@ async function backSaved(o) {
   const asset = readyFor(o), f = frameAgain; if (o.asks || !asset || (f && infoHook !== hook())) return; o.asks = true; let why = '';
   const again = f && { now: f.draft && f.draft.asset === asset ? { ...f.draft.state, sets: 0 } : null };   // sets: this page has them yet
   const how = await savedShapes.back(hook(), asset, { again, plain: plainView === opens && !o.own, empty: f ? o.t.asLoaded : !hasShapes(o), still: () => traceApi() === o.t, kept: keepView, failed: (e) => { why = `: ${e.message || e}`; banner.log('saved shapes' + why, 'error'); } });   // own: the unsaved work of this tab came back, and the saved shapes with it
-  const left = f && f.draft && how !== 'back' && traceApi() === o.t, kept = left && (await drafts.leave());
+  const left = f && f.draft && how !== 'back' && traceApi() === o.t, kept = left && (await drafts.setAside());
   if (traceApi() !== o.t) return;
   if (f) { frameAgain = null; savedNotes = { hook: hook(), has: f.notes || savedNotes.has }; if (how !== 'missing' && shutAway === f.t) shutAway = o.t; drafts.changed(); keepView(); }
   if (left) tell(`The unsaved work on this image could not be brought back${why}.${kept ? ' It is still kept in this browser.' : ''}`, 'error'); else if (f && f.lost) tell('The last change before the reload was not saved, and could not be brought back.', 'error', '', 15000);
