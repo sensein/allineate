@@ -159,6 +159,19 @@ def test_a_merge_joins_the_records_of_every_input_and_keeps_each_shapes_own():
         assert back.records == m.records and L.validate(m.to_dict()) == []
 
 
+def test_a_merge_keeps_the_numbers_of_the_shapes_and_of_a_deleted_one():
+    """"Cortex 2" (packages/annotate/src/numbers.ts): two files can both have one, and the id says which shape it is."""
+    one, two = drafted(), drafted(deleted=False)
+    for d in (one, two):
+        d.annotations["s1"].properties["number"] = 2
+    one.records[1].update(label={"source": "list", "list": "regions", "text": "Cortex", "class": 5}, number=3)
+    m = M.merge_documents({"a1": one, "b2": two}, merged_by="dave", date="2026-12-26", doc_id="m").doc
+    back = L.LabelDocument.from_dict(json.loads(L.canonical_json(m.to_dict())))
+    assert [back.annotations[f"{a}/s1"].properties["number"] for a in ("a1", "b2")] == [2, 2]
+    gone = [r for r in back.records if r["kind"] == "shape.delete"]
+    assert [(r["number"], r["label"]["text"]) for r in gone] == [(3, "Cortex")] and L.validate(m.to_dict()) == []
+
+
 def test_a_shape_that_one_input_deleted_and_another_kept_stays_with_the_deletion():
     """As approved: the merge keeps the shape with the deletion, and a person decides. The deleted copy is the same
     shape by the id, the author and the time it was drawn that its shape.delete names (`of`, `author`, `created`). Its edits
@@ -289,3 +302,22 @@ def test_a_copy_kept_beside_the_one_deleted_in_a_merged_file_says_nothing_of_the
     assert ra["not_taken"]["edits"] == {"regions__b2": [{"shape": line.id, "by": "Dana", "what": "name", "record": "dana-name-000001"}]}
     assert "records" not in ra["not_taken"]
     assert L.validate(json.loads(text)) == []
+
+
+def test_no_number_of_a_shape_is_given_twice():
+    """The highest number of each label stays with the document, and a merge keeps the higher one (#600)."""
+    def doc(name, numbers):
+        d = L.LabelDocument(VOL, doc_id=name)
+        d.add_label_set("regions", "regions")
+        d = d.to_dict()
+        return {**d, "numbers": numbers} if numbers is not None else d
+
+    a, b = doc("a", {"0000000a": 5, "0000000b": 1}), doc("b", {"0000000a": 3, "0000000c": 2})
+    assert L.LabelDocument.from_dict(a).to_dict() == a
+    assert "numbers" not in L.LabelDocument.from_dict(doc("c", None)).to_dict()
+    res = M.merge_documents([M.AuthorInput(n, L.LabelDocument.from_dict(d)) for n, d in (("a", a), ("b", b), ("c", doc("c", None)))],
+                            merged_by="merger", date="2026-12-27", doc_id="merged")
+    assert res.doc.to_dict()["numbers"] == {"0000000a": 5, "0000000b": 1, "0000000c": 2}
+    for other in ({"0000000a": "5"}, {"Cortex": 5}, [5], {"0000000a": 0}, {"0000000a": True}):      # of another program: kept, not used
+        d = L.LabelDocument.from_dict(doc("x", other))
+        assert d.numbers == {} and d.to_dict()["extra"]["numbers"] == other

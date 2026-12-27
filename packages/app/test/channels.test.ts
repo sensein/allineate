@@ -11,6 +11,7 @@ import {
   isOriginal,
   originalColors,
   backToLook,
+  backToRange,
   isLook,
   openedAs,
   rangeSet,
@@ -462,6 +463,9 @@ describe('the way back to what was on screen (issue #482)', () => {
     const set = setDisplay(open, layer, { lo: 5, color: '#ff0000' });
     expect([rangeSet(o, set, layer), isLook(o, set, layer), rangeSet(o, set, open.channels[0]!.layer)]).toEqual([true, false, false]);
     expect(rangeSet(o, setDisplay(open, layer, { color: '#ff0000' }), layer)).toBe(false); // a color is no range
+    const range = backToRange(o, set, layer); // Auto: the range as it opened, the color stays
+    expect(rangeSet(o, range, layer)).toBe(false);
+    expect(range.channels[1]).toMatchObject({ color: '#ff0000' });
     const back = backToLook(o, set, layer);
     expect([rangeSet(o, back, layer), isLook(o, back, layer)]).toEqual([false, true]);
     expect(back.channels.map((c) => c.visible)).toEqual(open.channels.map((c) => c.visible));

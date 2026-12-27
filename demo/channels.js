@@ -573,6 +573,11 @@ function backToLook(o, s, layer) {
     return e ? { ...inColorOf(c, e), ...numbersOf(e), kind: e.kind } : c;
   });
 }
+function backToRange(o, s, layer) {
+  const c = entry(s, layer);
+  const e = c && openedEntry(o, s, c);
+  return e ? setDisplay(s, layer, { lo: e.lo, hi: e.hi, gamma: e.gamma, brightness: e.brightness, contrast: e.contrast }) : s;
+}
 function colored(s) {
   const bare = (c) => c.kind !== "custom" && !c.gray && isWhite(c);
   if (s.solo || s.channels.filter((c) => c.visible).length < 2 || !s.channels.some((c) => c.visible && bare(c))) return s;
@@ -867,6 +872,7 @@ export {
   asChannelLayer,
   autoWindow,
   backToLook,
+  backToRange,
   channelControls,
   channelFromLayer,
   channelKind,
