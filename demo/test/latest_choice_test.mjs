@@ -31,7 +31,7 @@ const pick = (p, v) => p.evaluate((v_) => { for (const [id, x] of Object.entries
 /** every name the page gives, and the slab its image layer reads */
 const names = (p) => p.evaluate(() => {
   const h = window.__shell.hook(), v = (i) => document.getElementById(i).value, c = window.__shell.current, t = (i) => { const e = document.getElementById(i); return e && !e.hidden ? e.textContent : ''; };
-  let share = null; try { const s = JSON.parse(new URLSearchParams(new URL(window.__shell.shareUrl()).hash.slice(1)).get('s')).ui; share = [s.sub, s.stain, s.sample, s.session].join('/'); } catch (e) { share = 'none: ' + e.message; }
+  let share = null; try { const s = window.__shell.sharedView().ui; share = [s.sub, s.stain, s.sample, s.session].join('/'); } catch (e) { share = 'none: ' + e.message; }
   return { pick: [v('sub'), v('stain'), v('sample'), v('session')].join('/'), current: c && [c.at.sub, c.at.stain, c.at.sample, c.at.session].join('/'), share, line: document.getElementById('hw-dataline').title,
     id: h && h.core ? ((h.core.layerSourceUrls().find((u) => /\/slab\//.test(u)) || '').split('/slab/')[1] || '').slice(0, 36) : null, wait: t('openwait'), fail: t('openfail'), notes: t('missnote') + t('evennote') + t('slabdepth') };
 });
@@ -75,11 +75,11 @@ p.rules = { LEC: { wait: 2000 } };
 const load = p.evaluate((b) => window.__project.load(new File([new Uint8Array(b)], 'x.allineate.zip')).then(() => window.__project.last), bytes); await sleep(900); await pick(p, { stain: 'NN' }); await pick(p, { sample: '4' });
 const said = await load; r = await settled(p, 'NN', 5000); check('a project whose slab is replaced while it loads says that its labels were not loaded', file && said && !said.ok && /another slab was chosen/.test(said.msg) && r.ok, JSON.stringify(said) + r.n);
 // a link that names one slab and holds another (made while two slabs were being opened, before this fix)
-const good = await p.evaluate(() => JSON.parse(new URLSearchParams(new URL(window.__shell.shareUrl()).hash.slice(1)).get('s'))); await p.context().close();
+const good = await p.evaluate(() => window.__shell.sharedView()); await p.context().close();
 p = await open(link({ ...good.ui, sub: 'MITU01', stain: 'YO', sample: '90', session: '' }, good.ng)); r = await settled(p, 'NN', 4000); n = await names(p);
 check('a link whose names do not fit its image: the image is shown under its own name, and the page says so', r.ok && /names MITU01 YO sample 90, but its image is MITU01h3 NN sample 4/.test(await p.textContent('#imagenote')), r.n); await p.context().close();
 // one strip: which one it is belongs to its name
-p = await open(link({ ...AT('NN'), mode: 'strip' })); await shown(p, 'NN'); const one = await p.evaluate(() => { const s = JSON.parse(new URLSearchParams(new URL(window.__shell.shareUrl()).hash.slice(1)).get('s')); return { ...s, others: [...document.getElementById('strip').options].map((o) => o.value).filter((v) => v !== s.ui.strip) }; });
+p = await open(link({ ...AT('NN'), mode: 'strip' })); await shown(p, 'NN'); const one = await p.evaluate(() => { const s = window.__shell.sharedView(); return { ...s, others: [...document.getElementById('strip').options].map((o) => o.value).filter((v) => v !== s.ui.strip) }; });
 // A hidden stain (issue #371): the files that describe it are read with low priority. Here such a read never gets a connection, as when the
 // archive has other reads to answer: it waits until the page gives it up. `p.blocks`: the strips whose blocks were asked for
 async function busy(url) {

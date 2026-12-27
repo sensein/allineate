@@ -8,6 +8,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { packedHash, viewIn } from './link.mjs';
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8477), BASE = `http://127.0.0.1:${PORT}/`;
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
   '.wasm': 'application/wasm', '.py': 'text/plain', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.png': 'image/png' };
@@ -44,7 +45,7 @@ const ready = (p) => p.waitForFunction(() => { const h = window.__shell && windo
 // an image on DANDI (the other datasets of the front page): no test reaches the archive, so the viewer cannot get ready; the frames
 // are looked at until the modes code is there and two seconds more
 const settled = (p) => p.waitForFunction(() => !!window.__modes, null, { timeout: 90000, polling: 100 }).then(() => p.waitForTimeout(2000)).then(() => true, () => false);
-const hashView = (href) => { try { return JSON.parse(new URLSearchParams(new URL(href, BASE).hash.slice(1)).get('s')); } catch { return null; } };
+const hashView = (href) => { try { return viewIn(new URL(href, BASE).href); } catch { return null; } };
 
 // every frame from the start of the page until the viewer is ready
 const look = async (name, p, { mode, still = true, view = null, image = true }) => {
@@ -92,6 +93,7 @@ for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
   check(`${size}, an old link that names Compare: the page says it opened in Explore`, /unknown mode \("compare"\); opened in Explore/.test(said), said);
   await p.goto('about:blank'); await p.goto(BASE + 'index.html?app=annotate'); await look(`${size}, ?app=annotate`, p, { mode: 'annotate', still: false });
   await p.goto('about:blank'); await p.goto(link({})); await look(`${size}, a link without a mode`, p, { mode: 'explore', view: slab });
+  await p.goto('about:blank'); await p.goto(BASE + 'index.html' + packedHash({ ...slab, ui: { ...slab.ui, app: 'annotate' } })); await look(`${size}, a copied link of Annotate (packed, #466)`, p, { mode: 'annotate', still: false, view: slab });
   // ?data= lists a dandiset and opens no image: the top bar has no state of even illumination, and the first frame knows it (#426)
   await p.goto('about:blank'); await p.goto(BASE + 'index.html?data=000108'); await look(`${size}, ?data= that lists a dandiset`, p, { mode: 'explore', image: false });
   await ctx.close();
@@ -133,17 +135,14 @@ for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
     await p.evaluate(([a, b]) => { for (const [k, v] of [['hw-review-set', a], ['pr-1/hw-review-set', b]]) if (v) sessionStorage.setItem(k, v); else sessionStorage.removeItem(k); }, [live, preview]);
     await p.goto(BASE + 'pr-1/index.html?app=explore');
     const up = await settled(p), f = await p.evaluate(() => window.__painted);
-    const room = await p.evaluate(() => {   // the width of what the even state's button says, without its padding
-      const b = document.getElementById('evenstate'), cs = getComputedStyle(b);
-      return b.textContent ? null : Math.round(b.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
-    });
+    const room = await p.evaluate(() => document.querySelectorAll('#hw-top #evenctl').length);   // it is in the panel over the image (#374)
     return { up, frames: f.length, modes: [...new Set(f.map((x) => (x.modes ? x.mode : 'no modes')))].join(), sidebar: f.some((x) => x.sidebar), top: [...new Set(f.map((x) => x.main[1]))].join(), room };
   };
   let r = await kept('a-set-of-the-live-site', null);
   check('a preview, where this tab has a review set open in the live site only: every frame shows Explore', r.up && r.frames > 1 && r.modes === 'explore' && !r.sidebar, JSON.stringify(r));
   r = await kept(null, 'a-set-of-the-preview');
   check('a preview, where this tab has a review set open in the preview: every frame shows Review', r.up && r.frames > 1 && r.modes === 'review' && !r.sidebar, JSON.stringify(r));
-  check('... the empty even state keeps no room, and the viewer does not move', r.room === 0 && r.top === '44', JSON.stringify(r));
+  check('... the switch for even illumination is not in the top bar, and the viewer does not move', r.room === 0 && r.top === '44', JSON.stringify(r));
   await ctx.close();
 }
 // modes.css late or not at all (#426): the page is never drawn without it. A late file: nothing shows until it is there, then the page

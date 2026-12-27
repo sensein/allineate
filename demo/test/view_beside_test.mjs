@@ -12,6 +12,7 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { viewIn } from './link.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8476);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm' };
@@ -163,7 +164,7 @@ try {
   { const p = await start(`${BASE}?app=explore&sub=MITU01&stain=LEC&sample=99&even=0`); await p.evaluate(() => window.__shell.showBeside('slab:MITU01/100/LEC')); await on(p, 2); await loaded(p); const l = [await lit(p, 0), await lit(p, 1)]; await p.screenshot({ path: path.join(OUT, 'view_beside_far_strip.png') });
     check('a slab with a strip far away in depth is not black beside another one', await names(p) === 'LEC | 100 · LEC' && l[1] > 0.15 && l[1] > l[0] / 3, `${await names(p)}, not dark: ${l.map((q) => q.toFixed(2)).join(' and ')}`); await p.context().close(); }
   // links of before: Compare, and a slab that is not there
-  { const p = await start(`${BASE}?app=compare&sub=MITU01&stain=YO&sample=99&even=0`); const state = (q) => q.evaluate(() => ({ mode: window.__modes.mode, at: window.__shell.current && window.__shell.current.at.sample })); check('an old link of Compare opens its slab, in Explore', JSON.stringify(await state(p)) === '{"mode":"explore","at":"99"}', JSON.stringify(await state(p))); const u = new URL(await p.evaluate(() => window.__shell.shareUrl())); const s = JSON.parse(decodeURIComponent(u.hash.slice(3)));
+  { const p = await start(`${BASE}?app=compare&sub=MITU01&stain=YO&sample=99&even=0`); const state = (q) => q.evaluate(() => ({ mode: window.__modes.mode, at: window.__shell.current && window.__shell.current.at.sample })); check('an old link of Compare opens its slab, in Explore', JSON.stringify(await state(p)) === '{"mode":"explore","at":"99"}', JSON.stringify(await state(p))); const u = new URL(await p.evaluate(() => window.__shell.shareUrl())); const s = viewIn(u.href);
     s.ui.app = 'compare'; s.ng.layout = { type: 'row', children: [{ type: 'viewer', layers: s.ng.layers.map((l) => l.name), layout: 'xy' }, { type: 'viewer', layers: s.ng.layers.map((l) => l.name), layout: 'xy' }] }; const o = await start(`${BASE}#s=${encodeURIComponent(JSON.stringify(s))}`); await o.waitForTimeout(1500);
     const slices = () => ng(o).evaluate(() => [...window.__hwNg.core.viewer.display.panels].filter((q) => q.sliceView).length), opened = JSON.stringify(await state(o)), drawn = await loaded(o), n0 = await slices(); await mode(o, 'annotate'); await o.waitForTimeout(1500); const n1 = await slices();
     check('also with the two views that it held: the image is there, and Annotate shows it in one view', opened === '{"mode":"explore","at":"99"}' && drawn && n0 > 0 && n1 === 1, `${opened}, loaded ${drawn}, views ${n0} then ${n1}`); await o.context().close();

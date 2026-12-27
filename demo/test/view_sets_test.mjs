@@ -16,6 +16,7 @@ import fs from 'fs';
 import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
 import { freehand } from './controls.mjs';
+import { viewIn } from './link.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8471);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm' };
@@ -132,7 +133,7 @@ try {
     const l = await other.evaluate(() => { const m = window.__shell.hook().core.viewer.layerManager.managedLayers; return m.map((q) => [q.name, q.visible]); });
     check('Channels goes back to the person\'s own view', l.length === 3 && l.filter((q) => q[1]).length === 1 && l[0][1], JSON.stringify(l)); await other.context().close(); }
   // Annotate, from a link whose views each look elsewhere: they move together, so what the plane bar says is what one sees and draws on
-  { const hash = url.slice(url.indexOf('#')), j = JSON.parse(decodeURIComponent(hash.slice(3))); check('the link has views that look elsewhere', j.ui.views.views.some((q) => q.own)); j.ui.app = 'annotate';
+  { const j = viewIn(url); check('the link has views that look elsewhere', j.ui.views.views.some((q) => q.own)); j.ui.app = 'annotate';
     const o = await start(BASE + '#s=' + encodeURIComponent(JSON.stringify(j))); await on(o, 4); let w = await views(o); const one = (l) => new Set(l.map((x) => JSON.stringify([x.place, +x.zoom.toPrecision(6)]))).size === 1;
     check('in Annotate they move together, also from such a link', one(w) && (await info(o)).linked, JSON.stringify(w.map((x) => [x.place, x.zoom])));
     check('no other plane can be picked there', await o.isDisabled('#hw-plane')); await o.click('#set-menu'); check('and no menu lets them go', !/move together/.test(await o.locator('.vs-pop').textContent())); await o.keyboard.press('Escape');

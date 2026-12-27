@@ -87,6 +87,7 @@ for (const id of shown) { await p.click(`.f-card[data-dataset="${id}"] .f-link`)
   check('Tab reaches every control, with a visible ring, and nothing hidden', seen.length === want && !seen.some((s) => /OUTSIDE|NO-RING/.test(s)), `${seen.length} of ${want}: ${seen.join(' | ')}`); }
 await p.click('text=About and credits'); await p.waitForFunction(() => document.getElementById('about').dataset.ready === '1' && document.getElementById('about').getClientRects().length > 0, null, { timeout: 20000 });
 check('About opens on the front page', true); await p.keyboard.press('Escape');
+await p.waitForFunction(() => !location.search && !document.getElementById('about').open);   // its ?about= goes again with a step back (#444)
 
 // 3. a dandiset by its number; a pasted view; back
 await p.fill('#f-dandi', '000108'); await p.keyboard.press('Enter'); await p.waitForURL('**/?data=000108'); check('a dandiset number goes to the app', await shell(p));
