@@ -13,7 +13,11 @@
   "additionalProperties": false,
   "properties": {
     "v": { "description": "version of this format", "const": 1 },
-    "id": { "description": "number of the dandiset, and the name of this file", "$ref": "#/$defs/dandiset" },
+    "id": {
+      "description": "name of this file: the number of the dandiset, and a word behind it where a dandiset has more than one entry",
+      "type": "string",
+      "pattern": "^[0-9]{6}(-[a-z0-9]+)?$"
+    },
     "name": { "description": "short name, shown to people", "type": "string", "minLength": 1, "maxLength": 120 },
     "license": { "description": "SPDX name, as the archive gives it", "type": "string", "minLength": 1, "maxLength": 80 },
     "citation": { "description": "as the archive gives it", "type": "string", "minLength": 1, "maxLength": 4000 },
@@ -91,6 +95,10 @@
       "additionalProperties": false,
       "properties": {
         "tiles": { "description": "the strips that make up a slab", "$ref": "#/$defs/data" },
+        "slabs": {
+          "description": "where each slab lies in a stack of slabs (packages/app/src/compare/in-stack.ts)",
+          "$ref": "#/$defs/data"
+        },
         "labels": {
           "description": "OME-Zarr label images with regions or layers: shown over the image that they name (packages/app/src/regions)",
           "type": "object",
@@ -169,6 +177,11 @@
         },
         "cite_also": { "$ref": "#/$defs/citations" },
         "browse": { "description": "text of the link to all its images", "type": "string", "maxLength": 80 },
+        "browse_open": {
+          "description": "a short address of the app, which that link opens instead of the list",
+          "type": "string",
+          "pattern": "^\\?app=(explore|annotate)(&[A-Za-z0-9_]+=[A-Za-z0-9_.-]+)+$"
+        },
         "note": { "description": "what a person should know about it", "type": "string", "maxLength": 1000 },
         "open": {
           "description": "a short address of the app, which the card opens instead of \"view\"",

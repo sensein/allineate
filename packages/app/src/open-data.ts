@@ -65,7 +65,7 @@ import {
   type SpecAsset,
 } from './image-spec.js';
 import { factsIn, listedFacts, siteEntries } from './entries.js';
-import { knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
+import { inKnownSpace, knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
 import { leftText as leftOfLink, ONLY_IMAGES, readPasted, tooLong, type PastedLink } from './pasted-link.js';
 import { seenIn } from './layer-list.js';
@@ -196,7 +196,7 @@ export function installOpenData(o: OpenDataOptions) {
     if (!zarrs && typeof how !== 'object') return reader.open(files.map(inputOf), { ...options, known: files });
     if (zarrs < files.length) throw new ReadError('OME-Zarrs and other files cannot be open together yet: open them apart');
     const z = await openOmeZarrs(files, zarrJson, undefined, how);
-    const { info } = z.opened;
+    const info = inKnownSpace(await known, z.opened.info);
     return {
       info,
       opened: z.opened,

@@ -52,11 +52,16 @@ describe('the list of featured datasets', async () => {
     expect(all.datasets).toHaveLength(made.length);
   });
   it('opens a short address where one is given, and only one of the app', async () => {
-    const d = file.datasets.find((q) => q.id === '000026')!;
+    const d = file.datasets.find((q) => q.id === '000108-mri')!;
     const href = async (open: unknown) => (await readFeatured({ datasets: [{ ...d, front: { ...d.front, open } }] })).datasets[0]!.href;
-    expect(await href(d.front.open)).toBe('index.html?app=explore&sub=MITU01&stain=NN&sample=33&views=mri');
+    expect(await href(d.front.browse_open)).toBe('index.html?app=explore&sub=MITU01&stain=NN&sample=33&views=mri');
     for (const bad of [undefined, 'https://example.org/?app=explore&a=b', '?app=other&a=b', '?app=explore&a=<b>', 'javascript:0'])
       expect(await href(bad), String(bad)).toMatch(/^index\.html#s=[\w-]+$/);
+    // the second link too: else it is the list
+    const second = async (browse_open: unknown) =>
+      (await readFeatured({ datasets: [{ ...d, front: { ...d.front, browse_open } }] })).datasets[0]!.browse!.href;
+    expect(await second(d.front.browse_open)).toBe(await href(d.front.browse_open));
+    for (const bad of [undefined, 'https://example.org/?app=explore&a=b']) expect(await second(bad)).toMatch(/^\?explore=/);
   });
   it('says for each fact where it was looked up', () => {
     for (const d of file.datasets.filter((q) => q.front.picture)) {
@@ -79,7 +84,7 @@ describe('the list of featured datasets', async () => {
           id: string;
           thumb?: string;
           props: { subject: string; sample: string };
-          open: { assets?: unknown[] };
+          open: { assets: unknown[]; asCard?: boolean };
         }[];
       };
       expect(e.dataset).toBe(d.id);
@@ -87,7 +92,7 @@ describe('the list of featured datasets', async () => {
       for (const q of e.entries) {
         expect(q.props.subject && q.props.sample).toBeTruthy();
         if (q.thumb || !d.front.hidden) expect(fs.statSync(new URL(`collections/${q.thumb}`, DEMO)).size).toBeLessThan(20_000);
-        expect(q.open.assets).toHaveLength(1);
+        expect(q.open.assets.length === 1 || q.open.asCard).toBe(true);
       }
     }
   });

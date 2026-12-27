@@ -3010,6 +3010,8 @@ var NEUROGLANCER = "https://neuroglancer-demo.appspot.com";
 var MAX = 2e4;
 var UUID4 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var DANDISET = /^\d{6}$/;
+var DATASET = /^\d{6}(-[a-z0-9]+)?$/;
+var dandisetOf = (dataset2) => dataset2.slice(0, 6);
 var VERSION = /^(draft|\d+\.\d+\.\d+)$/;
 var FILE = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
 var obj = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
@@ -3022,16 +3024,17 @@ function parseIndex(json) {
     const id = text2(d.id, 40);
     const entries = d.entries === void 0 ? "" : text2(d.entries, 200);
     const file = FILE.test(entries) && entries.endsWith(".json");
-    if (!DANDISET.test(id) || seen.has(id) || d.entries !== void 0 && !file) return [];
+    if (!DATASET.test(id) || seen.has(id) || d.entries !== void 0 && !file) return [];
     seen.add(id);
     const citations = [d.citation, ...list(d.cite_also), ...list(obj(d.front).cite_also)].map((c) => text2(c, 4e3)).filter(Boolean);
     return [
       {
         id,
-        name: text2(d.name, 120) || `DANDI:${id}`,
+        name: text2(d.name, 120) || `DANDI:${dandisetOf(id)}`,
         entries,
         license: text2(d.license, 80),
-        citations: [...new Set(citations)].slice(0, 10)
+        citations: [...new Set(citations)].slice(0, 10),
+        ...obj(d.front).view ? { view: obj(d.front).view } : {}
       }
     ];
   });
@@ -3040,11 +3043,11 @@ function parseOpen(x, dataset2, version, path) {
   const o = obj(x);
   if (Array.isArray(o.assets)) {
     const assets2 = o.assets.map(obj).map((a2) => {
-      const [asset, d, v] = [text2(a2.asset, 40), text2(a2.dandiset, 40) || dataset2, text2(a2.version, 40) || version];
+      const [asset, d, v] = [text2(a2.asset, 40), text2(a2.dandiset, 40) || dandisetOf(dataset2), text2(a2.version, 40) || version];
       const at = placeIn(a2.path ?? (o.assets.length === 1 ? path : void 0));
       return UUID4.test(asset) && DANDISET.test(d) && VERSION.test(v) ? { asset, dandiset: d, version: v, ...at ? { path: at } : {} } : null;
     });
-    return assets2.length && assets2.every((a2) => a2) ? { assets: assets2 } : null;
+    return assets2.length && assets2.every((a2) => a2) ? { assets: assets2, ...o.asCard === true ? { asCard: true } : {} } : null;
   }
   try {
     const u = new URL(typeof o.neuroglancer === "string" ? o.neuroglancer : "");
@@ -3921,7 +3924,7 @@ function buildExplore(d) {
   function sayDataset() {
     const one = datasets.find((x) => x.id === (filters.dataset ?? (datasets.length === 1 ? BUILT_IN.id : "")));
     const unlisted = othersThere && !one ? filters.dataset : void 0;
-    title.textContent = one ? `DANDI ${one.id}: ${one.name}` : unlisted ? `DANDI ${unlisted}` : "Samples of all datasets";
+    title.textContent = one ? `DANDI ${dandisetOf(one.id)}: ${one.name}` : unlisted ? `DANDI ${unlisted}` : "Samples of all datasets";
     const cite = one?.citations.length ? `Cite: ${one.citations.join(" And: ")}` : "";
     about.textContent = one ? [one.license && `License: ${one.license}.`, cite].filter(Boolean).join(" ") : unlisted ? 'Explore has no list of this dataset. "Clear" shows the samples of the others.' : "";
     about.hidden = !about.textContent;
@@ -4118,14 +4121,20 @@ function buildExplore(d) {
   }
   function fillFilters() {
     const o = filterOptions(filterSamples(samples, filters.dataset ? { dataset: filters.dataset } : {}));
-    const put = (sel, k, all, values, note = () => "") => {
+    const put = (sel, k, all, values, note = () => "", name) => {
       const v = filters[k];
       const gone = v && !values.includes(v) ? [v] : [];
-      fill(sel, all, [...gone, ...values], (x) => gone.includes(x) ? othersThere ? " (not in this list)" : " (loading…)" : note(x));
+      fill(
+        sel,
+        all,
+        [...gone, ...values],
+        (x) => gone.includes(x) ? othersThere ? " (not in this list)" : " (loading…)" : note(x),
+        name
+      );
       sel.value = v ?? "";
     };
     const sets = datasets.map((x) => x.id);
-    put(fSet.s, "dataset", "all datasets", sets, (v) => `: ${nameOfSet(v)}`);
+    put(fSet.s, "dataset", "all datasets", sets, (v) => `: ${nameOfSet(v)}`, dandisetOf);
     fSet.wrap.hidden = sets.length < 2 && !filters.dataset;
     put(fSub.s, "sub", "all subjects", o.subs);
     put(fStain.s, "stain", "all stains", o.stains, (v) => STAIN_NOTES[v] ? ` (${STAIN_NOTES[v]})` : "");
@@ -4156,8 +4165,8 @@ function buildExplore(d) {
     fillFilters();
     renderList();
   }
-  function fill(sel, all, values, note = () => "") {
-    sel.replaceChildren(h("option", { value: "" }, all), ...values.map((v) => h("option", { value: v }, v + note(v))));
+  function fill(sel, all, values, note = () => "", name = (v) => v) {
+    sel.replaceChildren(h("option", { value: "" }, all), ...values.map((v) => h("option", { value: v }, name(v) + note(v))));
   }
   let openings = 0;
   async function openNow(s2, primary, choice = true, part, leavesList = true, say2 = "") {
@@ -4195,7 +4204,8 @@ function buildExplore(d) {
     try {
       if (e && "assets" in e.open) {
         if (leavesList) tell(`Opening ${nameOf(s2)}…`, true);
-        await d.shell.openEntry({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same, say: say2 });
+        const view2 = e.open.asCard ? datasets.find((x) => x.id === e.dataset)?.view : void 0;
+        await d.shell.openEntry({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same, say: say2, view: view2 });
         if (n && n === openings) renderOpened(primary);
         else if (!n && said.textContent === `Opening ${nameOf(s2)}…`) tell("");
         return n;
@@ -4745,7 +4755,8 @@ async function dataset(x) {
   const view = obj3(o.view);
   const license = web({ name: row.license, url: o.license_url });
   const archive = web(o.archive);
-  const short = /^\?app=(explore|annotate)(&\w+=[\w.-]+)+$/.test(text3(o.open)) ? `index.html${text3(o.open)}` : "";
+  const address = (x2) => /^\?app=(explore|annotate)(&\w+=[\w.-]+)+$/.test(text3(x2)) ? `index.html${text3(x2)}` : "";
+  const short = address(o.open);
   const href = short || (view.v === 1 ? `index.html${await packedHash(JSON.stringify(view)) ?? ""}` : "");
   const stains = list2(o.stains).map(text3).filter(Boolean);
   const d = {
@@ -4770,7 +4781,12 @@ async function dataset(x) {
     ...d,
     license,
     archive,
-    ...text3(o.browse) ? { browse: { text: text3(o.browse), href: `?explore=${encodeURIComponent(JSON.stringify({ filter: { dataset: d.id } }))}` } } : {}
+    ...text3(o.browse) ? {
+      browse: {
+        text: text3(o.browse),
+        href: address(o.browse_open) || `?explore=${encodeURIComponent(JSON.stringify({ filter: { dataset: d.id } }))}`
+      }
+    } : {}
   };
 }
 async function readFeatured(x) {

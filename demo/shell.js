@@ -22,7 +22,7 @@ import { readAnnotateSettings } from './project.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
 import { askChoice, copyInClick, SavedShapes, talkWithSets, withoutTalk, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, Drafts, draftTime, keepStart, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
 import { createStateGuard } from './state-guard.js';
-import { fitTo, inColors, installSetBar, mriFor, photoFor, readLooks, readViewSet, slabBeside, isNear, isResultLayer, resultOver, resultsAgain } from './view-sets.js';
+import { fitTo, inColors, installSetBar, installStackChip, mriFor, photoFor, readLooks, readViewSet, slabBeside, isNear, isResultLayer, resultOver, resultsAgain } from './view-sets.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -425,7 +425,7 @@ function noImage(dataset, keep = false) {
 async function openList({ dataset, all }, note) {
   const n = clearView('Opening an image of the list…', 'No image'), rows = all ? await fetch('collections/index.json').then((r) => r.json()).then((j) => j.datasets, () => []) : [];
   if (n !== opens) return; const card = (rows || []).find((d) => d.id === dataset), view = card && card.front && card.front.view;
-  if (view && view.ui && view.ui.image) { const mine = listed = { files: view.ui.image.files }; const at = opens; let ok; try { ok = await openSpec(view.ui.image, view.ng, 'link', null, note); } finally { if (listed === mine) listed = null; } if (ok || opens !== at + 1) return; }   // it cannot be opened, and nothing else was opened meanwhile: the first of the list
+  if (view && view.ui && view.ui.image) { const mine = listed = { files: [...view.ui.image.files, ...view.ui.image.beside || []] }; const at = opens; let ok; try { ok = await openSpec(view.ui.image, view.ng, 'link', null, note); } finally { if (listed === mine) listed = null; } if (ok || opens !== at + 1) return; }   // it cannot be opened, and nothing else was opened meanwhile: the first of the list
   if (!await window.__modes.openFirst(note) && !current) { noImage(dataset, true); sayOver(note); }
 }
 /** an image as a link or project file names it (packages/app/src/image-spec.ts) */
@@ -551,6 +551,13 @@ async function showBeside(role) {
   setBar.say('Opening the other sample…'); const b = await nearSlab(role, c, h).catch((e) => ({ no: `The other sample cannot be shown: ${e.message}.` })); await undrawn(h); if (current !== c || !h.sets.on) return;
   setBar.say(b.no || (h.sets.info().set.views.length > 3 ? 'Four views at most.' : '')); if (!b.no) { h.sets.bring(b); h.sets.add([role]); }
 }
+// the stack of all slabs over the MRI, and one slab: which slab is at a point, and there and back (#267, packages/app/src/compare/stack-chip.ts)
+const stackChip = installStackChip({ root: document.querySelector('main'), core: () => { const h = hook(); return h && h.ready && h.core || null; }, places: () => readPlaces().then(() => places),
+  now() { const c = current; if (!c) return null; if (c.image) { const v = c.image.voxel; return { image: { paths: filesIn(c.image).map((f) => (f.dandi ? f.dandi.path : '')), voxel: [v[2], v[1], v[0]] } }; }
+    return isSlab(c) ? { slab: { ...c.at, sp: c.sp, off: c.off, corrected: !!c.joins && $('even').checked } } : {}; },
+  openSlab: async (o) => !!await openSample(o),
+  async openStack(at) { const d = await fetch('collections/index.json').then((r) => r.json()).then((j) => j.datasets, () => []), e = d.find((q) => q.features && q.features.slabs && q.front && q.front.view), v = e && e.front.view; if (!v) return; const m = v.ng.dimensions, p = at(['x', 'y', 'z'].map((k) => m[k][0] * 1e6));
+    await openEntry({ assets: [...v.ui.image.files, ...v.ui.image.beside || []], facts: [], view: { ...v, ng: { ...v.ng, position: p } } }); } });
 const withoutPlaces = (set) => set && { ...set, views: set.views.map(({ show, over, color }) => ({ show, ...(over ? { over } : {}), ...(color === undefined ? {} : { color }) })) };   // where views look by themselves is kept for this slab only
 /** the views of the slab on screen are as the person and the mode want them; another stain that a view needs is added as a hidden channel, as Explore does */
 async function syncSets(mode = modeNow()) {
@@ -791,7 +798,7 @@ setInterval(() => {
   if (h.ready && fovRules) { const sc = viewScaleNow(h), c = sc && sc.center, key = sc ? `${sc.umPerPx.toPrecision(3)}|${sc.fovUm.toPrecision(3)}|${c ? [c.x, c.y, c.z].map(Math.round).join(',') : ''}` : ''; if (key !== lastScaleKey) { lastScaleKey = key; updateInfo(); } }   // zoom or pan changed: refresh the Visible line
   for (const e of h.events) if (e.n > polled) { polled = e.n; banner.log((/^trace/.test(e.msg) ? '' : 'model: ') + e.msg, /^error|request failed:/.test(e.msg) ? 'error' : /^trace: /.test(e.msg) ? 'quiet' : 'info'); }   // numbered: the hook keeps only the last 200
   if (h.ready && hasSets(current)) { const key = h.core.viewer.layerManager.managedLayers.map((l) => l.name).join('|'); if (key !== layersKey) { layersKey = key; refreshSets(); } fitResults(h); }   // a result or a label came: they can stand side by side
-  if (h.ready) { updateEven(h); updateDepth(h); updatePlaces(h); if (current && current.image) { showPlanes(); onePlane(h); awaitImage(h); if (current.image.beside && layerList) layerList.then((l) => l.refresh()); } } if (alignBar) alignBar.then((b) => b.refresh());
+  if (h.ready) { updateEven(h); updateDepth(h); updatePlaces(h); if (current && current.image) { showPlanes(); onePlane(h); awaitImage(h); if (current.image.beside && layerList) layerList.then((l) => l.refresh()); } } if (alignBar) alignBar.then((b) => b.refresh()); stackChip.refresh();
   if (h.busy && !wasBusy) runTask = banner.start('infer', `${MODELS.find((m) => m.key === $('model').value)?.label || 'model'} on the current view`);
   if (!h.busy && wasBusy && runTask) { const last = h.events[h.events.length - 1]; banner.finish(runTask, !/^error/.test(last ? last.msg : ''), last ? last.msg : ''); runTask = null; updateInfo(); }
   if (runTask && h.events.length) banner.update(runTask, { detail: h.events[h.events.length - 1].msg });
@@ -1578,10 +1585,10 @@ async function openSample(o) {
     setPickers(at); nameNote = ''; fillModels(); legend(); return open(null, (o.channels || []).filter((st) => typeof st === 'string'), skip);
   });
 }
-/** open an image of Explore's list by its assets in the archive (packages/app/src/entries.ts); `facts`: what is known about each; `same`: it is of the sample on screen, and keeps the place if both have the same voxels; `say`: said over it */
-async function openEntry({ assets: files, facts, opening, same = false, say = '' }) {
-  const mine = listed = { files, opening, same, say };
-  try { await (await dataPanel()).openAssets(files, facts); } finally { if (listed === mine) listed = null; }
+/** open an image of Explore's list by its assets in the archive (packages/app/src/entries.ts); `facts`: what is known about each; `same`: it is of the sample on screen, and keeps the place if both have the same voxels; `say`: said over it; `view`: that of the card of its dataset */
+async function openEntry({ assets: files, facts, opening, same = false, say = '', view }) {
+  const mine = listed = { files, opening, same, say }, spec = view && view.ui && view.ui.image;
+  try { const p = await dataPanel(); if (!spec) await p.openAssets(files, facts); else { const im = await p.fromSpec(spec, 'link', view.ng); if (im && listed === mine) await showImage(im, view.ng); } } finally { if (listed === mine) listed = null; }
 }
 /** the files of the image on screen, as a project lists its sources */
 const imageSources = () => (current && current.image ? filesIn(current.image).slice(0, 5000).map((f) => ({ asset: f.dandi ? f.dandi.path : f.local ? f.local.path : f.name, ...(f.local ? { computer: true, folder: f.local.folder } : {}), ...(f.dandi ? { asset_id: f.dandi.asset, dandiset: f.dandi.dandiset, version: f.dandi.version } : {}), ...(f.url ? { url: f.url } : {}), size: f.size, digest: f.digest, layers: [current.channels[0].layer] })) : []);

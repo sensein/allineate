@@ -456,11 +456,11 @@
    }
   },
   {
-   "id": "000026",
-   "name": "MRI and slabs of one brain",
-   "entries": "000026.json",
+   "id": "000108-mri",
+   "name": "Slabs on MRI",
+   "entries": "000108-mri.json",
    "license": "CC-BY-4.0",
-   "citation": "Mazzamuto, Giacomo; Costantini, Irene; Di Meo, Danila; Castelli, Filippo Maria; Pesce, Luca; Scardigli, Marina; Pavone, Francesco Saverio; Roffilli, Matteo; Silvestri, Ludovico; Brady, Niamh; Ramazzotti, Josephine; Hof, Patrick R.; Boas, David A.; Fischl, Bruce; Morgan, Leah; Yang, Jiarui; Chang, Shuaibin; Laffey, Jessie; Magnain, Caroline; Varadarajan, Divya; Wang, Hui; Frost, Robert; Kouwe, Andre van der; Player, Allison Stevens; Atzeni, Alessia; Gonzalez, Juan Eugenio Iglesias; Balbastre, Yael; Vera, Matthew; Cordero, Devani; Nestor, Kimberly; Ammon, William; Nolan, Jackson; Mora, Jocelyn; Pallares, Erendira Garcia; Augustinack, Jean; Diamond, Bram; Fogarty, Morgan; Boyd, Emma; Varghese, Merina; Dalca, Adrian V.; Edlow, Brian; Frosche, Matthew; Wicinski, Bridget; Chen, I-Chun Anderson; Gavryusev, Vladislav (2025) Human brain cell census for BA 44/45 (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000026/draft",
+   "citation": "Park, Juhyuk; Wang, Ji; Guan, Webster; Gjesteby, Lars; Pollack, Dylan; Kamentsky, Lee; Evans, Nicholas B.; Stirman, Jeff; Gu, Xinyi; Zhao, Victor; Marx, Slayton; Kim, Minyoung E.; Choi, Seo Woo; Snyder, Michael; Chavez, David; Su-Arcaro, Clover; Tian, Yuxuan; Park, Chang Sin; Zhang, Qiangge; Yun, Dae Hee; Moukheiber, Mira; Feng, Guoping; Yang, X. William; Keene, Christopher Dirk; Hof, Patrick R.; Ghosh, Satrajit S.; Frosch, Matthew P.; Brattain, Laura J.; Chung, Kwanghun (2026) Light sheet imaging of the human brain (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000108/draft",
    "properties": [
     {
      "key": "subject",
@@ -472,40 +472,10 @@
     },
     {
      "key": "contrast",
-     "label": "Stain or contrast",
-     "first": [
-      "YO",
-      "NN",
-      "LEC"
-     ]
+     "label": "Stain or contrast"
     }
    ],
    "contrasts": [
-    {
-     "id": "YO",
-     "meaning": "nuclei",
-     "also": [
-      "YOYO-1"
-     ],
-     "color": "#ff5be0"
-    },
-    {
-     "id": "NN",
-     "meaning": "neurons",
-     "also": [
-      "NeuN"
-     ],
-     "color": "#4be06b"
-    },
-    {
-     "id": "LEC",
-     "meaning": "vessels",
-     "also": [
-      "blood vessels",
-      "lectin"
-     ],
-     "color": "#4aa8ff"
-    },
     {
      "id": "MRI"
     }
@@ -514,7 +484,7 @@
     "path": "derivatives/EPIC/sub-MITU01/ses-MRI/anat/sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr"
    },
    "front": {
-    "text": "The 7 T MRI of a hemisphere, and 102 of its light-sheet slabs put at their place in it. See a slab beside the MRI and its photo, at the same place.",
+    "text": "The 7 T MRI of a hemisphere, with 102 of its light-sheet slabs put at their place in it: an overview at 0.12 mm. Click a slab in it to open that slab in full detail.",
     "picture": {
      "src": "featured/mri.webp",
      "alt": "The same section of one brain twice: the MRI above, and neurons in a light-sheet slab below",
@@ -541,27 +511,26 @@
      "blood vessels"
     ],
     "samples": "1 hemisphere",
-    "bytes": 5079934722,
+    "bytes": 5098116762,
     "voxel": "0.12 mm",
     "archive": {
      "name": "DANDI:000108, derivatives",
      "url": "https://dandiarchive.org/dandiset/000108/draft/files?location=derivatives"
     },
     "facts_from": {
-     "text": "MagneticFieldStrength 7 in the sidecar of the MRI. 102 slabs: docs/models/STACK.md, and the slabs marked \"shown\" in docs/models/runs/stack/slabs.json",
+     "text": "MagneticFieldStrength 7 in the sidecar of the MRI. 102 slabs: demo/stack-slabs.json, the slabs in any of the three stacked volumes",
      "samples": "derivatives/allineate, sample-hemisphere",
-     "bytes": "Sum of the files under derivatives/EPIC and derivatives/allineate, DANDI API, 2026-12-22",
+     "bytes": "Size of the MRI and of the three stacked volumes, DANDI API, 2026-12-27",
      "voxel": "OME-Zarr metadata of the MRI and the stacks",
-     "license": "dataset_description.json of derivatives/EPIC and README of derivatives/allineate; the MRI comes from DANDI:000026",
-     "note": "README of derivatives/allineate: about 1.1 mm in the plane, median per slab, estimated automatically, above 2 mm in 13 slabs. The picture: error_in_plane_mm of slab 98 in docs/models/runs/stack/slabs.json, 2.4 to 2.9 mm by stain. The slab that opens: slab 33, 1.0 to 1.1 mm"
+     "license": "dataset_description.json of derivatives/EPIC and README of derivatives/allineate; both datasets, 000108 and 000026, are CC-BY-4.0",
+     "note": "Side files of the stacked volumes, 27 December 2026"
     },
     "license_url": "https://creativecommons.org/licenses/by/4.0/",
     "cite_also": [
-     "Park, Juhyuk; Wang, Ji; Guan, Webster; Gjesteby, Lars; Pollack, Dylan; Kamentsky, Lee; Evans, Nicholas B.; Stirman, Jeff; Gu, Xinyi; Zhao, Victor; Marx, Slayton; Kim, Minyoung E.; Choi, Seo Woo; Snyder, Michael; Chavez, David; Su-Arcaro, Clover; Tian, Yuxuan; Park, Chang Sin; Zhang, Qiangge; Yun, Dae Hee; Moukheiber, Mira; Feng, Guoping; Yang, X. William; Keene, Christopher Dirk; Hof, Patrick R.; Ghosh, Satrajit S.; Frosch, Matthew P.; Brattain, Laura J.; Chung, Kwanghun (2026) Light sheet imaging of the human brain (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000108/draft"
+     "Mazzamuto, Giacomo; Costantini, Irene; Di Meo, Danila; Castelli, Filippo Maria; Pesce, Luca; Scardigli, Marina; Pavone, Francesco Saverio; Roffilli, Matteo; Silvestri, Ludovico; Brady, Niamh; Ramazzotti, Josephine; Hof, Patrick R.; Boas, David A.; Fischl, Bruce; Morgan, Leah; Yang, Jiarui; Chang, Shuaibin; Laffey, Jessie; Magnain, Caroline; Varadarajan, Divya; Wang, Hui; Frost, Robert; Kouwe, Andre van der; Player, Allison Stevens; Atzeni, Alessia; Gonzalez, Juan Eugenio Iglesias; Balbastre, Yael; Vera, Matthew; Cordero, Devani; Nestor, Kimberly; Ammon, William; Nolan, Jackson; Mora, Jocelyn; Pallares, Erendira Garcia; Augustinack, Jean; Diamond, Bram; Fogarty, Morgan; Boyd, Emma; Varghese, Merina; Dalca, Adrian V.; Edlow, Brian; Frosche, Matthew; Wicinski, Bridget; Chen, I-Chun Anderson; Gavryusev, Vladislav (2025) Human brain cell census for BA 44/45 (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000026/draft"
     ],
-    "browse": "Browse the volumes",
-    "note": "The places were fitted by software, with an error of about 1 mm in most slabs, also in the one that opens, and 2 to 3 mm in the one of the picture. No anatomist has checked them.",
-    "open": "?app=explore&sub=MITU01&stain=NN&sample=33&views=mri",
+    "browse": "See one slab",
+    "note": "The slabs were placed on the MRI and bent within their plane by software. No anatomist has checked them. The MRI is from DANDI:000026, where the lab that made it uploaded it.",
     "view": {
      "v": 1,
      "ui": {
@@ -575,13 +544,33 @@
       "image": {
        "v": 2,
        "id": "f2a360464f8173dff9c963590072b69aa9e1a1586a094e06b7072b5e62acbfb01",
-       "content": "22baa9",
+       "content": "22baa950c61a23b4dc5658f6",
        "files": [
         {
          "asset": "ead846ff-77d2-4984-be40-6259148527ed",
          "dandiset": "000108",
          "version": "draft",
          "path": "derivatives/EPIC/sub-MITU01/ses-MRI/anat/sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr"
+        }
+       ],
+       "beside": [
+        {
+         "asset": "eb439e2b-a99a-4372-a2f8-341bd3647666",
+         "dandiset": "000108",
+         "version": "draft",
+         "path": "derivatives/allineate/sub-MITU01/micr/sub-MITU01_sample-hemisphere_stain-NN_space-individual_desc-stacked_SPIM.ome.zarr"
+        },
+        {
+         "asset": "647636ef-04c4-493d-99cb-d574dec630d0",
+         "dandiset": "000108",
+         "version": "draft",
+         "path": "derivatives/allineate/sub-MITU01/micr/sub-MITU01_sample-hemisphere_stain-YO_space-individual_desc-stacked_SPIM.ome.zarr"
+        },
+        {
+         "asset": "c4ee79ca-4fb9-4fec-823a-bc21c2c9b449",
+         "dandiset": "000108",
+         "version": "draft",
+         "path": "derivatives/allineate/sub-MITU01/micr/sub-MITU01_sample-hemisphere_stain-LEC_space-individual_desc-stacked_SPIM.ome.zarr"
         }
        ],
        "options": {},
@@ -596,7 +585,7 @@
       "app": "explore",
       "explore": {
        "filter": {
-        "dataset": "000026"
+        "dataset": "000108-mri"
        }
       }
      },
@@ -621,110 +610,15 @@
        "z"
       ],
       "position": [
-       344.2,
-       802.9,
-       730.2
+       318.2,
+       772.1,
+       690
       ],
-      "crossSectionScale": 1.15,
-      "projectionScale": 2080,
+      "crossSectionScale": 2.6,
+      "projectionScale": 1900,
       "layers": [
        {
         "type": "image",
-        "source": {
-         "url": "zarr://https://dandiarchive.s3.amazonaws.com/zarr/cbaf26b7-01c0-49dc-9674-7bfe9a4b0759/",
-         "transform": {
-          "matrix": [
-           [
-            1,
-            0,
-            0,
-            0,
-            0,
-            0.5
-           ],
-           [
-            0,
-            1,
-            0,
-            0,
-            0,
-            0.5
-           ],
-           [
-            0,
-            0,
-            1,
-            0,
-            0,
-            0.5
-           ],
-           [
-            0,
-            0,
-            0,
-            1,
-            0,
-            0.5
-           ],
-           [
-            0,
-            0,
-            0,
-            0,
-            1,
-            0.5
-           ]
-          ],
-          "outputDimensions": {
-           "d0'": [
-            1,
-            ""
-           ],
-           "d1'": [
-            1,
-            ""
-           ],
-           "z": [
-            0.000119999997318,
-            "m"
-           ],
-           "y": [
-            0.000119999997318,
-            "m"
-           ],
-           "x": [
-            0.000119999997318,
-            "m"
-           ]
-          },
-          "inputDimensions": {
-           "t": [
-            1,
-            ""
-           ],
-           "c'": [
-            1,
-            ""
-           ],
-           "z": [
-            0.000119999997318,
-            "m"
-           ],
-           "y": [
-            0.000119999997318,
-            "m"
-           ],
-           "x": [
-            0.000119999997318,
-            "m"
-           ]
-          }
-         },
-         "subsources": {
-          "default": true
-         },
-         "enableDefaultSubsources": false
-        },
         "localDimensions": {
          "d0'": [
           1,
@@ -742,28 +636,135 @@
         "tab": "rendering",
         "opacity": 1,
         "shader": "// allineate gray image v1\n#uicontrol invlerp value\n#uicontrol vec3 color color(default=\"#ffffff\")\n#uicontrol bool fire checkbox(default=false)\n#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)\n#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)\n#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)\nfloat tone(float u, float light, float steep, float power) {\n  // what is at its default is left out: every step counts where the page is drawn without a graphics card\n  if (steep != 1.0 || light != 0.0) u = clamp((u - 0.5) * steep + 0.5 + light, 0.0, 1.0);\n  return power != 1.0 ? pow(u, power) : u;\n}\nvec3 tint(float u, vec3 rgb, bool lut) {\n  return lut ? clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0) : rgb * u;\n}\nvoid main() {\n  float u = tone(value(), brightness, contrast, gamma);\n  // in 3-D, gray lets the dark parts through and a color does not\n  if (!fire && color == vec3(1.0)) emitGrayscale(u);\n  else emitRGB(tint(u, color, fire));\n}",
+        "name": "image",
         "shaderControls": {
          "value": {
           "range": [
-           16,
-           60
+           14,
+           100
           ]
          }
+        }
+       },
+       {
+        "type": "image",
+        "localDimensions": {
+         "d0'": [
+          1,
+          ""
+         ],
+         "d1'": [
+          1,
+          ""
+         ]
         },
-        "name": "image"
+        "localPosition": [
+         0.5,
+         0.5
+        ],
+        "tab": "rendering",
+        "shader": "// allineate gray image v1\n#uicontrol invlerp value\n#uicontrol vec3 color color(default=\"#ffffff\")\n#uicontrol bool fire checkbox(default=false)\n#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)\n#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)\n#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)\nfloat tone(float u, float light, float steep, float power) {\n  // what is at its default is left out: every step counts where the page is drawn without a graphics card\n  if (steep != 1.0 || light != 0.0) u = clamp((u - 0.5) * steep + 0.5 + light, 0.0, 1.0);\n  return power != 1.0 ? pow(u, power) : u;\n}\nvec3 tint(float u, vec3 rgb, bool lut) {\n  return lut ? clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0) : rgb * u;\n}\nvoid main() {\n  float u = tone(value(), brightness, contrast, gamma);\n  // in 3-D, gray lets the dark parts through and a color does not\n  if (!fire && color == vec3(1.0)) emitGrayscale(u);\n  else emitRGB(tint(u, color, fire));\n}",
+        "name": "image 2",
+        "shaderControls": {
+         "value": {
+          "range": [
+           250,
+           1900
+          ]
+         },
+         "color": "#ffd23c"
+        },
+        "opacity": 1,
+        "blend": "additive"
+       },
+       {
+        "type": "image",
+        "localDimensions": {
+         "d0'": [
+          1,
+          ""
+         ],
+         "d1'": [
+          1,
+          ""
+         ]
+        },
+        "localPosition": [
+         0.5,
+         0.5
+        ],
+        "tab": "rendering",
+        "shader": "// allineate gray image v1\n#uicontrol invlerp value\n#uicontrol vec3 color color(default=\"#ffffff\")\n#uicontrol bool fire checkbox(default=false)\n#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)\n#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)\n#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)\nfloat tone(float u, float light, float steep, float power) {\n  // what is at its default is left out: every step counts where the page is drawn without a graphics card\n  if (steep != 1.0 || light != 0.0) u = clamp((u - 0.5) * steep + 0.5 + light, 0.0, 1.0);\n  return power != 1.0 ? pow(u, power) : u;\n}\nvec3 tint(float u, vec3 rgb, bool lut) {\n  return lut ? clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0) : rgb * u;\n}\nvoid main() {\n  float u = tone(value(), brightness, contrast, gamma);\n  // in 3-D, gray lets the dark parts through and a color does not\n  if (!fire && color == vec3(1.0)) emitGrayscale(u);\n  else emitRGB(tint(u, color, fire));\n}",
+        "shaderControls": {
+         "value": {
+          "range": [
+           250,
+           1900
+          ]
+         },
+         "color": "#5a96ff"
+        },
+        "name": "image 3",
+        "opacity": 1,
+        "blend": "additive",
+        "visible": false
+       },
+       {
+        "type": "image",
+        "localDimensions": {
+         "d0'": [
+          1,
+          ""
+         ],
+         "d1'": [
+          1,
+          ""
+         ]
+        },
+        "localPosition": [
+         0.5,
+         0.5
+        ],
+        "tab": "rendering",
+        "shader": "// allineate gray image v1\n#uicontrol invlerp value\n#uicontrol vec3 color color(default=\"#ffffff\")\n#uicontrol bool fire checkbox(default=false)\n#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)\n#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)\n#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)\nfloat tone(float u, float light, float steep, float power) {\n  // what is at its default is left out: every step counts where the page is drawn without a graphics card\n  if (steep != 1.0 || light != 0.0) u = clamp((u - 0.5) * steep + 0.5 + light, 0.0, 1.0);\n  return power != 1.0 ? pow(u, power) : u;\n}\nvec3 tint(float u, vec3 rgb, bool lut) {\n  return lut ? clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0) : rgb * u;\n}\nvoid main() {\n  float u = tone(value(), brightness, contrast, gamma);\n  // in 3-D, gray lets the dark parts through and a color does not\n  if (!fire && color == vec3(1.0)) emitGrayscale(u);\n  else emitRGB(tint(u, color, fire));\n}",
+        "shaderControls": {
+         "value": {
+          "range": [
+           250,
+           1900
+          ]
+         },
+         "color": "#ff5a5a"
+        },
+        "name": "image 4",
+        "opacity": 1,
+        "blend": "additive",
+        "visible": false
        }
       ],
       "showDefaultAnnotations": false,
-      "layout": "xy",
+      "layout": "4panel",
       "crossSectionOrientation": [
-       0.47161,
-       0.32479,
-       -0.44728,
-       0.68705
+       1,
+       0,
+       0,
+       0
+      ],
+      "projectionOrientation": [
+       1,
+       0,
+       0,
+       0
       ],
       "crossSectionBackgroundColor": "#000000",
-      "showAxisLines": false
+      "projectionBackgroundColor": "#000000"
      }
+    },
+    "browse_open": "?app=explore&sub=MITU01&stain=NN&sample=33&views=mri"
+   },
+   "features": {
+    "slabs": {
+     "file": "stack-slabs.json"
     }
    }
   },

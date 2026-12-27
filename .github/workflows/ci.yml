@@ -254,6 +254,10 @@ jobs:
         if: matrix.shard == 12
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/start_empty_test.mjs
+      - name: The slabs of one brain on its MRI (the card and the list open the same; the slab at a point is named and opened there, and back; issue #267)
+        if: matrix.shard == 5
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/slab_stack_test.mjs
       - name: Pull request preview path (the site at /allineate/ and /allineate/pr-1/ in one profile; each its own worker, a slab and a model run in both)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

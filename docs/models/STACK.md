@@ -18,7 +18,9 @@
 
 To use a file, paste it into the state editor (`{}`) of any recent Neuroglancer. All of them read public data only.
 
-**The overview volumes** are derivatives in the draft of [DANDI:000108](https://dandiarchive.org/dandiset/000108/draft), about 200 MB each, OME-Zarr 0.6, 0.12 mm. Path: `derivatives/allineate/sub-MITU01/micr/sub-MITU01_sample-hemisphere_stain-<NN, YO or LEC>_space-individual_desc-stacked_SPIM.ome.zarr`. The JSON file next to each one lists its slabs, sources and known problems.
+**The overview volumes** are derivatives in the draft of [DANDI:000108](https://dandiarchive.org/dandiset/000108/draft), about 200 MB each, OME-Zarr 0.6, 0.12 mm. Path: `derivatives/allineate/sub-MITU01/micr/sub-MITU01_sample-hemisphere_stain-<NN, YO or LEC>_space-individual_desc-stacked_SPIM.ome.zarr`. The JSON file next to each one lists its slabs, sources and known problems. Since 27 December 2026 they use the places in `runs/stack/moves.json` and the bend of each slab.
+
+**In allineate**, the card "Slabs on MRI" on the front page opens them over the MRI, with one stain on. The page names the slab at the cross, or where you click, and opens it at the same point. `demo/stack-slabs.json` says where each slab lies. At 200 points in each of 98 slabs, 89 % get the slab that the volume shows, and 99.6 % get that slab or a neighbor.
 
 | Stain | Address (add `\|zarr3:` in Neuroglancer) |
 |---|---|

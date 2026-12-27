@@ -727,7 +727,8 @@ async function dataset(x) {
   const view = obj2(o.view);
   const license = web({ name: row.license, url: o.license_url });
   const archive = web(o.archive);
-  const short = /^\?app=(explore|annotate)(&\w+=[\w.-]+)+$/.test(text(o.open)) ? `index.html${text(o.open)}` : "";
+  const address = (x2) => /^\?app=(explore|annotate)(&\w+=[\w.-]+)+$/.test(text(x2)) ? `index.html${text(x2)}` : "";
+  const short = address(o.open);
   const href = short || (view.v === 1 ? `index.html${await packedHash(JSON.stringify(view)) ?? ""}` : "");
   const stains = list(o.stains).map(text).filter(Boolean);
   const d = {
@@ -752,7 +753,12 @@ async function dataset(x) {
     ...d,
     license,
     archive,
-    ...text(o.browse) ? { browse: { text: text(o.browse), href: `?explore=${encodeURIComponent(JSON.stringify({ filter: { dataset: d.id } }))}` } } : {}
+    ...text(o.browse) ? {
+      browse: {
+        text: text(o.browse),
+        href: address(o.browse_open) || `?explore=${encodeURIComponent(JSON.stringify({ filter: { dataset: d.id } }))}`
+      }
+    } : {}
   };
 }
 async function readFeatured(x) {

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { VolumeInfo } from '@hwseg/core';
 import { bidsProperties, inheritedFrom, ordered, sideFile } from '../src/bids.js';
 import { API, assetOf, blobUrl, cutPath, DandiCollection, dandisetInfo, openTarget, parseTarget, type Get } from '../src/dandi.js';
-import { knownPixel, readKnown } from '../src/known.js';
+import { inKnownSpace, knownPixel, readKnown } from '../src/known.js';
 import {
   describe as describeImage,
   filesOfSpec,
@@ -353,7 +353,26 @@ describe('facts beside the archive', () => {
     expect(f.pixels.size).toBeGreaterThan(50);
     expect(f.examples.length).toBeGreaterThan(2);
     for (const e of f.examples) expect(parseTarget(e.open)).not.toBeNull();
-    expect(readKnown('x')).toEqual({ examples: [], pixels: new Map() });
+    expect(readKnown('x')).toEqual({ examples: [], pixels: new Map(), spaces: [] });
+  });
+  it('images that are known to lie in one space are said to, where they stand by their own numbers', () => {
+    const k = readKnown({ spaces: [{ name: 'MRI of this brain', dandiset: '000108', files: ['a', 'b'] }, { name: 7 }] });
+    const f = (path: string, dandiset = '000108') => ({
+      name: path,
+      size: 1,
+      digest: '',
+      dandi: { asset: '', dandiset, version: 'draft', path },
+    });
+    const v = (first: string, ...b: [string, string, string?][]) =>
+      ({ files: [f(first)], beside: b.map(([p, how, d]) => ({ file: f(p, d), how })) }) as unknown as Parameters<typeof inKnownSpace>[1];
+    const how = (x: ReturnType<typeof v>) => inKnownSpace(k, x).beside!.map((b) => [b.how, b.space]);
+    expect(how(v('a', ['b', 'own'], ['c', 'own'], ['b', 'center'], ['b', 'own', '000026']))).toEqual([
+      ['space', 'MRI of this brain'],
+      ['own', undefined],
+      ['center', undefined],
+      ['own', undefined],
+    ]);
+    expect(how(v('c', ['b', 'own']))).toEqual([['own', undefined]]);
   });
 });
 

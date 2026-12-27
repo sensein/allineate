@@ -3653,6 +3653,8 @@ var NEUROGLANCER = "https://neuroglancer-demo.appspot.com";
 var MAX = 2e4;
 var UUID3 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var DANDISET = /^\d{6}$/;
+var DATASET = /^\d{6}(-[a-z0-9]+)?$/;
+var dandisetOf = (dataset) => dataset.slice(0, 6);
 var VERSION = /^(draft|\d+\.\d+\.\d+)$/;
 var FILE = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
 var obj3 = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
@@ -3665,16 +3667,17 @@ function parseIndex(json) {
     const id = text3(d.id, 40);
     const entries = d.entries === void 0 ? "" : text3(d.entries, 200);
     const file = FILE.test(entries) && entries.endsWith(".json");
-    if (!DANDISET.test(id) || seen.has(id) || d.entries !== void 0 && !file) return [];
+    if (!DATASET.test(id) || seen.has(id) || d.entries !== void 0 && !file) return [];
     seen.add(id);
     const citations = [d.citation, ...list2(d.cite_also), ...list2(obj3(d.front).cite_also)].map((c) => text3(c, 4e3)).filter(Boolean);
     return [
       {
         id,
-        name: text3(d.name, 120) || `DANDI:${id}`,
+        name: text3(d.name, 120) || `DANDI:${dandisetOf(id)}`,
         entries,
         license: text3(d.license, 80),
-        citations: [...new Set(citations)].slice(0, 10)
+        citations: [...new Set(citations)].slice(0, 10),
+        ...obj3(d.front).view ? { view: obj3(d.front).view } : {}
       }
     ];
   });
@@ -3683,11 +3686,11 @@ function parseOpen(x, dataset, version, path) {
   const o = obj3(x);
   if (Array.isArray(o.assets)) {
     const assets = o.assets.map(obj3).map((a) => {
-      const [asset, d, v] = [text3(a.asset, 40), text3(a.dandiset, 40) || dataset, text3(a.version, 40) || version];
+      const [asset, d, v] = [text3(a.asset, 40), text3(a.dandiset, 40) || dandisetOf(dataset), text3(a.version, 40) || version];
       const at = placeIn(a.path ?? (o.assets.length === 1 ? path : void 0));
       return UUID3.test(asset) && DANDISET.test(d) && VERSION.test(v) ? { asset, dandiset: d, version: v, ...at ? { path: at } : {} } : null;
     });
-    return assets.length && assets.every((a) => a) ? { assets } : null;
+    return assets.length && assets.every((a) => a) ? { assets, ...o.asCard === true ? { asCard: true } : {} } : null;
   }
   try {
     const u = new URL(typeof o.neuroglancer === "string" ? o.neuroglancer : "");
@@ -3754,7 +3757,7 @@ function factsIn(entries) {
 }
 
 // packages/app/src/known.ts
-var NOTHING_KNOWN = { examples: [], pixels: /* @__PURE__ */ new Map() };
+var NOTHING_KNOWN = { examples: [], pixels: /* @__PURE__ */ new Map(), spaces: [] };
 function readKnown(x) {
   const j = x && typeof x === "object" ? x : {};
   const list4 = (v) => Array.isArray(v) ? v : [];
@@ -3767,8 +3770,17 @@ function readKnown(x) {
   }
   return {
     examples: list4(j.examples).filter((e) => typeof e?.name === "string" && typeof e.open === "string").map((e) => ({ name: e.name, open: e.open })),
-    pixels
+    pixels,
+    spaces: list4(j.spaces).flatMap(
+      (s) => typeof s?.name === "string" && typeof s.dandiset === "string" && Array.isArray(s.files) ? [{ name: s.name.slice(0, 80), files: new Set(s.files.map((f) => `${s.dandiset}/${f}`)) }] : []
+    )
   };
+}
+function inKnownSpace(k, v) {
+  const of = (f) => k.spaces.find((s) => f?.dandi && s.files.has(`${f.dandi.dandiset}/${f.dandi.path}`));
+  const mine = v.beside && of(v.files[0]);
+  if (!mine) return v;
+  return { ...v, beside: v.beside.map((b) => b.how === "own" && of(b.file) === mine ? { ...b, how: "space", space: mine.name } : b) };
 }
 function knownPixel(k, assets, planes) {
   const all = assets.map((id, i) => {
@@ -4070,7 +4082,8 @@ function shortNames(names) {
   const words = names.map((n) => n.replace(/\.ome\.zarr\b/, "").split("_"));
   const all = (w) => words.every((q) => q.includes(w));
   return words.map((q, i) => {
-    const own = q.filter((w) => !all(w));
+    const alone = q.filter((w) => words.filter((o) => o.includes(w)).length === 1);
+    const own = alone.length ? alone : q.filter((w) => !all(w));
     return names.length > 1 && own.length ? own.join("_") : names[i];
   });
 }
@@ -4695,7 +4708,7 @@ function installOpenData(o) {
     if (!zarrs && typeof how !== "object") return reader.open(files.map(inputOf), { ...options, known: files });
     if (zarrs < files.length) throw new ReadError("OME-Zarrs and other files cannot be open together yet: open them apart");
     const z = await openOmeZarrs(files, zarrJson, void 0, how);
-    const { info } = z.opened;
+    const info = inKnownSpace(await known, z.opened.info);
     return {
       info,
       opened: z.opened,

@@ -1,0 +1,41 @@
+// The slabs of one brain on its MRI (#267): the card and the list open the same four images, the MRI and one stain on; the page names the
+// slab at the cross and where one clicks, opens it at the same point of the brain, and leads back to it. Env: SITE, SHOT_DIR, PORT
+import { chromium } from 'playwright';
+import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+import { watchCsp } from './csp_watch.mjs';
+const PORT = +(process.env.PORT || 8474), SHOTS = process.env.SHOT_DIR || '.', SITE = process.env.SITE, HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
+const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), SITE, String(PORT)]);
+await new Promise((res) => srv.stdout.once('data', res));
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const csp = watchCsp(browser), json = (f) => JSON.parse(fs.readFileSync(path.join(SITE, f), 'utf8'));
+let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
+const card = json('collections/index.json').datasets.find((d) => d.features?.slabs), view = card.front.view, files = [...view.ui.image.files, ...view.ui.image.beside].map((f) => f.path);
+const errors = []; const p = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage(); p.on('pageerror', (e) => errors.push(e.message));
+const start = async () => { await p.goto(URL0 + '?app=explore'); await p.waitForSelector(`#hw-start .f-card[data-dataset="${card.id}"]`, { timeout: 60000 }); };
+const ready = (image) => p.waitForFunction((image) => { const c = window.__shell.current, h = c && window.__shell.hook(); return c && !!c.image === image && h && h.ready; }, image, { timeout: 180000 }).then(() => true, () => false);
+const now = () => p.evaluate(() => { const c = window.__shell.current, h = window.__shell.hook(), im = c.image; return { files: im ? [im.files[0], ...(im.beside || []).map((b) => b.file)].map((f) => f.dandi.path) : [], laid: im ? (im.beside || []).map((b) => b.how) : [], on: h.core.layers().filter((l) => l.visible !== false).map((l) => l.name), all: h.core.layers().length, at: h.core.position(), names: h.core.dimensionNames(), sample: c.at && c.at.sample, layout: h.core.state().layout }; });
+const chip = () => p.textContent('#hw-stackchip'), said = (re) => p.waitForFunction((s) => new RegExp(s).test(document.getElementById('hw-stackchip')?.textContent || ''), re, { timeout: 30000 }).then(() => true, () => false);
+const xyz = (s) => ['x', 'y', 'z'].map((n) => s.at[s.names.indexOf(n)]), far = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+
+await start();
+check('the card says what it is, and that the slabs were placed by software', /0\.12 mm/.test(await p.textContent(`#hw-start .f-card[data-dataset="${card.id}"]`)));
+await p.click(`#hw-start .f-card[data-dataset="${card.id}"] .f-button`); let up = await ready(true), s = await now();
+check('the card opens the MRI and the stack in each stain', up && JSON.stringify(s.files) === JSON.stringify(files), s.files.join(' ')); check('the MRI and one stain are on, the others are there', s.on.length === 2 && s.all === files.length, `${s.on.join()} of ${s.all}`);
+check('all lie in the space of the MRI', s.laid.every((h) => h === 'space'), s.laid.join());
+check('models and Python are off for them', await p.isDisabled('#run') || await p.evaluate(() => !document.querySelector('#model option:not([value=""])')));
+const cards = () => p.evaluate((id) => [...document.querySelectorAll(`#hw-ex-list .hw-ex-card[data-set="${id}"]`)].length, card.id);
+check('the list is that of the card, with one entry', await cards() === 1, `${await cards()}`); check('its title has the number of the dandiset', new RegExp(`DANDI ${card.id.slice(0, 6)}: ${card.name}$`).test(await p.evaluate(() => document.querySelector('#hw-explore h3, #hw-explore h2').textContent)));
+
+check('the page names the slab at the cross', await said('^Slab \\w+ at the cross'), await chip()); const from = xyz(s), sample = /^Slab (\w+)/.exec(await chip())?.[1];
+await p.screenshot({ path: path.join(SHOTS, 'slab-stack.png') });
+await p.click('#hw-stackchip button'); up = await ready(false); await said('^Show in the stack'); s = await now(); check('its button opens that slab', up && s.sample === sample, `${sample}: ${s.sample}`);
+check('not in the middle, but where the cross was', up && await p.evaluate(() => { const c = window.__shell.current, q = window.__shell.hook().core.position(); return Math.abs(q[0] - c.shape[2] / 2) > 5; }), String(xyz(s))); await p.screenshot({ path: path.join(SHOTS, 'slab-stack-slab.png') });
+await p.click('#hw-stackchip button'); up = await ready(true); await said('^Slab'); s = await now(); check('and back is the same point of the brain', up && far(xyz(s), from) < 0.6, `${from} ${xyz(s)}`); check('with the same slab at it', /^Slab (\w+)/.exec(await chip())?.[1] === sample, await chip());
+
+await p.evaluate(() => window.__shell.hook().core.moveTo({ x: 5, y: 5, z: 5 })); check('outside of the brain there is no slab to open', await said('^No slab at the cross') && !await p.isVisible('#hw-stackchip button'), await chip());
+await p.evaluate(() => window.__modes.setMode('annotate')); await p.waitForTimeout(500); check('Annotate does not have it', !await p.isVisible('#hw-stackchip'));
+
+await start(); await p.fill('#hw-ex-text', 'slabs on MRI').catch(() => p.fill('#hw-explore input[type=search], #hw-explore input', 'slabs on MRI')); await p.waitForFunction((id) => document.querySelector(`#hw-ex-list .hw-ex-card[data-set="${id}"]`), card.id, { timeout: 60000 }).catch(() => {});
+await p.click(`#hw-ex-list .hw-ex-card[data-set="${card.id}"] .hw-ex-thumb`); up = await ready(true); s = await now(); check('the entry of the list opens the same view as the card', up && JSON.stringify(s.files) === JSON.stringify(files) && s.on.length === 2 && s.layout === view.ng.layout && far(xyz(s), view.ng.position) < 0.1, `${s.on.join()} ${s.layout} ${xyz(s)}`);
+check('no page errors', !errors.length, errors.join(' // ')); check('nothing was refused by the policy of the site', csp.ok(), csp.summary());
+await browser.close(); srv.kill(); console.log(fails ? `${fails} FAILED` : 'ALL PASS'); process.exit(fails ? 1 : 0);

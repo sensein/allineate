@@ -56,7 +56,7 @@ import { h } from './dom.js';
 import { rowsOf, type Row } from './places.js';
 import { arrange, gapsOf, sectionKey, sectionsOf, stepIn, type Gap, type Group } from '../arrange.js';
 import { tellApart } from '../compare/together.js';
-import { isOpen, parseEntries, parseIndex, type Dataset, type Entry } from '../entries.js';
+import { dandisetOf, isOpen, parseEntries, parseIndex, type Dataset, type Entry } from '../entries.js';
 import type { Facts } from '../facts.js';
 import type { SpecAsset } from '../image-spec.js';
 import { PictureTurn } from '../picture-turn.js';
@@ -100,6 +100,8 @@ export interface ExploreShell {
     opening?: () => void;
     same?: boolean;
     say?: string;
+    /** the view to open them with: that of the card of their dataset */
+    view?: unknown;
   }): Promise<void>;
 }
 export interface ExploreDeps {
@@ -916,7 +918,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   function sayDataset() {
     const one = datasets.find((x) => x.id === (filters.dataset ?? (datasets.length === 1 ? BUILT_IN.id : '')));
     const unlisted = othersThere && !one ? filters.dataset : undefined;
-    title.textContent = one ? `DANDI ${one.id}: ${one.name}` : unlisted ? `DANDI ${unlisted}` : 'Samples of all datasets';
+    title.textContent = one ? `DANDI ${dandisetOf(one.id)}: ${one.name}` : unlisted ? `DANDI ${unlisted}` : 'Samples of all datasets';
     const cite = one?.citations.length ? `Cite: ${one.citations.join(' And: ')}` : '';
     about.textContent = one
       ? [one.license && `License: ${one.license}.`, cite].filter(Boolean).join(' ')
@@ -1162,14 +1164,21 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   /** the values to choose from: those of the chosen dataset. A value that the list does not have stays, says so, and can be taken off. */
   function fillFilters() {
     const o = filterOptions(filterSamples(samples, filters.dataset ? { dataset: filters.dataset } : {}));
-    const put = (sel: HTMLSelectElement, k: keyof Filters, all: string, values: string[], note: (v: string) => string = () => '') => {
+    type Say = (v: string) => string;
+    const put = (sel: HTMLSelectElement, k: keyof Filters, all: string, values: string[], note: Say = () => '', name?: Say) => {
       const v = filters[k];
       const gone = v && !values.includes(v) ? [v] : [];
-      fill(sel, all, [...gone, ...values], (x) => (gone.includes(x) ? (othersThere ? ' (not in this list)' : ' (loading…)') : note(x)));
+      fill(
+        sel,
+        all,
+        [...gone, ...values],
+        (x) => (gone.includes(x) ? (othersThere ? ' (not in this list)' : ' (loading…)') : note(x)),
+        name,
+      );
       sel.value = v ?? '';
     };
     const sets = datasets.map((x) => x.id);
-    put(fSet.s, 'dataset', 'all datasets', sets, (v) => `: ${nameOfSet(v)}`);
+    put(fSet.s, 'dataset', 'all datasets', sets, (v) => `: ${nameOfSet(v)}`, dandisetOf);
     fSet.wrap.hidden = sets.length < 2 && !filters.dataset;
     put(fSub.s, 'sub', 'all subjects', o.subs);
     put(fStain.s, 'stain', 'all stains', o.stains, (v) => (STAIN_NOTES[v] ? ` (${STAIN_NOTES[v]})` : ''));
@@ -1204,8 +1213,8 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     renderList();
   }
 
-  function fill(sel: HTMLSelectElement, all: string, values: string[], note: (v: string) => string = () => '') {
-    sel.replaceChildren(h('option', { value: '' }, all), ...values.map((v) => h('option', { value: v }, v + note(v))));
+  function fill(sel: HTMLSelectElement, all: string, values: string[], note: (v: string) => string = () => '', name = (v: string) => v) {
+    sel.replaceChildren(h('option', { value: '' }, all), ...values.map((v) => h('option', { value: v }, name(v) + note(v))));
   }
 
   // ------------------------------------------------------------ open
@@ -1255,7 +1264,8 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     try {
       if (e && 'assets' in e.open) {
         if (leavesList) tell(`Opening ${nameOf(s)}…`, true); // else the view says it, and the list may have to say something
-        await d.shell.openEntry!({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same, say });
+        const view = e.open.asCard ? datasets.find((x) => x.id === e.dataset)?.view : undefined;
+        await d.shell.openEntry!({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same, say, view });
         if (n && n === openings) renderOpened(primary);
         else if (!n && said.textContent === `Opening ${nameOf(s)}…`) tell('');
         return n;

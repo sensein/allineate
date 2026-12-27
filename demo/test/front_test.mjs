@@ -178,7 +178,7 @@ for (const d of f.datasets.filter((x) => x.entries && !x.front.hidden && !x.fron
   check(`with the images of ${d.id} beside it`, await q.waitForFunction((n) => document.body.dataset.hwList === 'thumbs' && [...document.querySelectorAll('.hw-panel[data-for="explore"] img')].filter((i) => i.naturalWidth).length >= Math.min(n, 4), n, { timeout: 30000 }).then(() => true, () => false));
   await q.waitForTimeout(+(process.env.VIEW_MS || 8000)); await q.screenshot({ path: path.join(OUT, `front-opened-${d.id}.png`) }); await q.context().close(); }
 
-for (const d of f.datasets.filter((x) => x.entries && x.front.browse && !x.front.hidden)) { const q = await open(BASE), asked = []; await archive(q); q.context().on('request', (r) => asked.push(r.url())); await front(q); await q.click(`.f-card[data-dataset="${d.id}"] .f-go .f-browse`); await shell(q);
+for (const d of f.datasets.filter((x) => x.entries && x.front.browse && !x.front.browse_open && !x.front.hidden)) { const q = await open(BASE), asked = []; await archive(q); q.context().on('request', (r) => asked.push(r.url())); await front(q); await q.click(`.f-card[data-dataset="${d.id}"] .f-go .f-browse`); await shell(q);
   const n = JSON.parse(fs.readFileSync(path.join(ROOT, 'collections', d.entries), 'utf8')).entries.length; await q.waitForTimeout(6000); const t = await q.evaluate(() => document.body.innerText);
   check(`"Browse" lists ${d.id} in Explore`, t.includes(d.citation.slice(0, 30)), `${n} entries`); const other = asked.filter((u) => (u.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g) || []).some((z) => SLABS.has(z)));
   const first = d.front.view.ui.name;
