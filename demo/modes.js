@@ -4087,9 +4087,15 @@ function buildExplore(d) {
       stepping = 0;
       tell("");
     }
-    if (!d.shell.openSample) return d.log("this page cannot open a sample by name (an older shell)", "error");
+    if (!d.shell.openSample) {
+      d.log("this page cannot open a sample by name (an older shell)", "error");
+      return 0;
+    }
     const e = primary.entry;
-    if (e && (!("assets" in e.open) || !d.shell.openEntry)) return d.log("this page cannot open this image yet", "error");
+    if (e && (!("assets" in e.open) || !d.shell.openEntry)) {
+      d.log("this page cannot open this image yet", "error");
+      return 0;
+    }
     const chans = e || part?.strip ? [] : channelsWith(s, primary).map((x) => x.stain);
     let n = 0;
     const at = here();
@@ -4113,7 +4119,7 @@ function buildExplore(d) {
         await d.shell.openEntry({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same, say: say2 });
         if (n && n === openings) renderOpened(primary);
         else if (!n && said.textContent === `Opening ${nameOf(s)}…`) tell("");
-        return;
+        return n;
       }
       await d.shell.openSample({
         sub: s.sub,
@@ -4136,6 +4142,7 @@ function buildExplore(d) {
     } finally {
       if (n === openings) delete document.body.dataset.hwExploreOpening;
     }
+    return n;
   }
   function stripsText(p) {
     if (!openedPart) return String(p.strips);
@@ -4146,11 +4153,17 @@ function buildExplore(d) {
   async function openFirst(say2 = "") {
     load();
     await others_;
-    if (openings) return true;
-    const first = cards.find((c) => c.s.dataset === filters.dataset && canOpen(c.primary));
-    if (!first) return false;
-    await openNow(first.s, first.primary, false, void 0, false, say2);
-    return openings > 0 && !failedAt && !!d.onScreen();
+    let mine = 0;
+    for (let tried = false; ; tried = true) {
+      let waited = false;
+      for (; d.openingElsewhere(); waited = true) await new Promise((r) => setTimeout(r, 200));
+      if (openings > mine || d.onScreen()) return true;
+      if (tried && !waited) return false;
+      const first = cards.find((c) => c.s.dataset === filters.dataset && canOpen(c.primary));
+      if (!first) return false;
+      const before = openings;
+      mine = await openNow(first.s, first.primary, false, void 0, false, say2) || before;
+    }
   }
   let openedPart;
   function renderOpened(primary) {
@@ -8025,6 +8038,9 @@ async function installModes(o) {
       if (!cur?.at) return null;
       return cur.image ? { ...cur.at, files: cur.image.files.map((f) => ({ asset: f.dandi?.asset ?? "", path: f.dandi?.path ?? "" })) } : cur.at;
     },
+    // the page says "Opening …" for a slab or image that is not on screen yet, and takes it away when that cannot be opened. While a
+    // list waits for its first image, the page says that no image is open (demo/shell.js, clearView)
+    openingElsewhere: () => !shell.current && !document.body.dataset.hwExploreOpening && document.body.dataset.hwNone !== "No image" && byId("openwait")?.hidden === false,
     onState: () => render(),
     toAnnotate: () => chooseMode("annotate"),
     log: (msg, kind = "info") => {
