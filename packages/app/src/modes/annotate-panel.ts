@@ -160,6 +160,8 @@ export const talkText = (r: Pick<PanelRegion, 'comments' | 'open'>): string =>
 
 export interface PanelDeps {
   regions(): PanelRegion[] | null;
+  /** how many shapes of the saved file wait for the person's approval of their layer, after a reload (#531) */
+  waiting?(): number;
   current(): Label;
   classes(): Label[];
   classColor(l: Label): string;
@@ -493,7 +495,8 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
         };
       }),
     ]);
-    const now = [...lines.map((l) => l.from), all.length, unsaved, filter].join('\n');
+    const waits = d.waiting?.() ?? 0;
+    const now = [...lines.map((l) => l.from), all.length, unsaved, filter, waits].join('\n');
     let fresh = ''; // one that was just drawn, not many of a link or a file
     if (force || now !== sig) {
       sig = now;
@@ -541,7 +544,9 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
         same?.querySelector<HTMLElement>(`.${held.cls}`)?.focus({ preventScroll: true });
       }
       empty.textContent = !all.length
-        ? 'Nothing here yet. Pick Freehand or Polygon and draw on the image.'
+        ? waits
+          ? `${waits} shape${waits === 1 ? '' : 's'} of the saved file wait${waits === 1 ? 's' : ''} for your approval in the bar above.`
+          : 'Nothing here yet. Pick Freehand or Polygon and draw on the image.'
         : shown.some((g) => g.rows.length)
           ? ''
           : 'Nothing here.';

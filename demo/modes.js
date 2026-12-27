@@ -1022,7 +1022,8 @@ function annotatePanel(d, addButton) {
         };
       })
     ]);
-    const now = [...lines.map((l) => l.from), all.length, unsaved, filter].join("\n");
+    const waits = d.waiting?.() ?? 0;
+    const now = [...lines.map((l) => l.from), all.length, unsaved, filter, waits].join("\n");
     let fresh = "";
     if (force || now !== sig) {
       sig = now;
@@ -1064,7 +1065,7 @@ function annotatePanel(d, addButton) {
         });
         same?.querySelector(`.${held.cls}`)?.focus({ preventScroll: true });
       }
-      empty.textContent = !all.length ? "Nothing here yet. Pick Freehand or Polygon and draw on the image." : shown.some((g) => g.rows.length) ? "" : "Nothing here.";
+      empty.textContent = !all.length ? waits ? `${waits} shape${waits === 1 ? "" : "s"} of the saved file wait${waits === 1 ? "s" : ""} for your approval in the bar above.` : "Nothing here yet. Pick Freehand or Polygon and draw on the image." : shown.some((g) => g.rows.length) ? "" : "Nothing here.";
       if (found) known = new Set(all.map((r) => r.id));
       const id = all.find((r) => r.chosen)?.id ?? "";
       if (id !== chosen) {
@@ -8167,6 +8168,7 @@ async function installModes(o) {
   const annots = annotatePanel(
     {
       regions: () => shell.hook()?.trace?.regions?.() ?? null,
+      waiting: () => shell.hook()?.trace?.waiting ?? 0,
       current: currentLabel,
       classes: () => classes().map(listLabel),
       classColor: (l) => CLASS_COLORS[l.class ?? NaN] ?? "#999",

@@ -61,6 +61,23 @@ describe('a file after a reload', () => {
     );
     expect(notBackText({}, true)).toBe('Shapes filled with ng.trace.fill come back with the usual fill.');
   });
+  it('says which shapes wait for approval, and what else is not here (#531)', () => {
+    expect(awayText({ ...none, waiting: 60 })).toBe('60 shapes of the saved file wait for your approval in the bar above');
+    expect(awayText({ ...none, waiting: 1, comments: ['c1'] })).toBe(
+      '1 shape of the saved file waits for your approval in the bar above. The saved file has 1 comment that the reload could not bring back',
+    );
+    expect(noneAway({ ...none, waiting: 2 })).toBe(false);
+    expect(awayKinds({ ...none, waiting: 2 })).toBe('shapes');
+  });
+  it('keeps the shapes drawn here for the reload, and counts them away when the view has none of them (#531)', () => {
+    const kept = { asset: null, of: [], changed: [], mine: [], own: ['d1', 'd2'], away: null };
+    expect(readTalk(JSON.parse(JSON.stringify(kept)))).toEqual(kept);
+    expect(readTalk({ ...kept, own: ['d1', 4, 'd1'] })!.own).toEqual(['d1']);
+    expect(readTalk({ ...kept, own: [] })).toEqual({ asset: null, of: [], changed: [], mine: [], away: null });
+    expect(withoutTalk(kept)).toEqual(kept); // too little room: the view still has them
+    expect(withoutTalk(kept, true)).toEqual({ asset: null, of: [], changed: [], mine: [], away: { ...none, shapes: ['d1', 'd2'] } });
+    expect(withoutTalk({ ...kept, away: { ...none, shapes: ['f1', 'd1'] } }, true)!.away).toEqual({ ...none, shapes: ['f1', 'd1', 'd2'] });
+  });
   it('counts each comment once when the same file comes twice', () => {
     const add = { id: 'c1', shape: 's1', by: 'Ana', at: '2026-12-25T21:18:13.123Z', kind: 'comment.add', text: 'x' } as Rec;
     expect(alsoAway(alsoAway(null, [add]), [add]).comments).toEqual(['c1']);
