@@ -25,6 +25,9 @@ interface Asked {
 }
 let asked: Asked[] = [];
 const min = (n: number) => vi.advanceTimersByTimeAsync(n * 60_000);
+const sec = (n: number) => vi.advanceTimersByTimeAsync(n * 1000);
+/** as long as the archive takes at least: an answer that comes sooner can be the browser's own copy */
+const trip = () => sec(0.3);
 const last = (x: number) => asked.filter((a) => a.x === x).at(-1)!;
 const strip = (keep = true) => {
   const z = new Zarr('00000000-0000-0000-0000-00000000000a', keep);
@@ -37,7 +40,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   asked = [];
   READS.all = true;
-  READS.n = READS.answered = 0; // the clock starts anew in each test
+  Object.assign(READS, { n: 0, answered: 0, outside: 0, seen: 0, looked: 0, awake: 0 }); // the clock starts anew in each test
   vi.stubGlobal('fetch', (url: string, o: { signal: AbortSignal; priority?: string }) =>
     new Promise<Response>((ok, no) => {
       let body!: ReadableStreamDefaultController<Uint8Array>;
@@ -158,7 +161,7 @@ describe('a read of image data', () => {
     const z = strip();
     const stalled = z.chunk(0, 0, 0, 1);
     const long = z.chunk(0, 0, 0, 2);
-    await min(0);
+    await trip();
     last(2).answer();
     for (let i = 0; i < 40; i += 8) {
       await min(0.4);
@@ -223,7 +226,6 @@ describe('a read of image data', () => {
 });
 
 describe('a part that takes longer than one request', () => {
-  const sec = (n: number) => vi.advanceTimersByTimeAsync(n * 1000);
   /** the page's answers; part `x` is one voxel, made from chunk `x` of the archive */
   function page() {
     const z = strip();
@@ -325,5 +327,89 @@ describe('a small file or a list of files (#438)', () => {
     }
     a.end('all');
     expect(await a.got).toBe('all');
+  });
+  it('is given up when it is not complete after five minutes, but not while it waits for a connection', async () => {
+    const a = list();
+    const no = expect(a.got).rejects.toMatchObject({ silent: true, message: 'not complete after 5 minutes' });
+    for (let i = 0; i < 20; i++) {
+      await min(0.5);
+      READS.hear();
+    }
+    for (let i = 0; i < 28; i++) {
+      a.came(); // a byte
+      await sec(10);
+    }
+    expect(READS.on.size).toBe(1);
+    for (let i = 0; i < 4; i++) {
+      if (READS.on.size) a.came();
+      await sec(10);
+    }
+    await no;
+  });
+  it("still waits for a connection when the browser's own copy of a part comes at once, as on a second visit", async () => {
+    const a = list();
+    const z = strip();
+    for (let x = 1; x < 6; x++) {
+      await sec(18);
+      const part = z.chunk(0, 0, 0, x);
+      await sec(0.04);
+      last(x).answer();
+      last(x).send(0, 48);
+      last(x).end();
+      await part;
+      expect(a.me.last).toBe(Date.now());
+      await sec(4);
+      expect(READS.late(0)).toBe(false);
+    }
+    a.end('');
+    await a.got;
+  });
+
+  describe('that shell.js asks for, while the viewer reads in its own frame', () => {
+    /** what shell.js does in `n` seconds; whether the page would say in one of them that the archive has not answered */
+    const said = async (frame: Partial<typeof READS>, n: number, since = 0) => {
+      let late = false;
+      for (let i = 0; i < n; i++) {
+        await sec(1);
+        READS.follow(frame as typeof READS);
+        late ||= READS.late(since);
+      }
+      return late;
+    };
+    it('waits longer while parts of the MRI are on their way, since they are heard only when they are whole', async () => {
+      const a = list();
+      const frame = { heard: Date.now(), answered: 0, outside: 6 };
+      for (let i = 0; i < 4; i++) {
+        expect(await said(frame, 30)).toBe(false);
+        frame.heard = Date.now();
+      }
+      frame.outside = 0; // the MRI is complete
+      expect(await said(frame, 20)).toBe(false);
+      expect(await said(frame, 2)).toBe(true);
+      a.end('');
+      await a.got;
+    });
+    it('is on its own once the viewer got what it asked for later, although more comes there', async () => {
+      const a = list();
+      const frame = { heard: 0, answered: Date.now() + 5000, outside: 0 };
+      const more = async (n: number) => {
+        frame.heard = Date.now();
+        return said(frame, n);
+      };
+      expect(await more(15)).toBe(false);
+      expect(await more(8)).toBe(true);
+      a.end('');
+      await a.got;
+    });
+    it('gets its time anew after the computer slept', async () => {
+      const a = list();
+      const frame = { heard: Date.now(), answered: 0, outside: 0 };
+      expect(await said(frame, 5)).toBe(false);
+      vi.setSystemTime(Date.now() + 3_600_000);
+      expect(await said(frame, 19)).toBe(false);
+      expect(await said(frame, 3)).toBe(true);
+      a.end('');
+      await a.got;
+    });
   });
 });
