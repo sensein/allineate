@@ -83,7 +83,7 @@ async function meanColor(t) {
   const pb = await t.frame().evaluate(() => { const r = document.querySelector('.neuroglancer-rendered-data-panel').getBoundingClientRect();
     return { x: r.left, y: r.top, w: r.width, h: r.height }; });
   const clip = { x: fb.x + pb.x + pb.w * 0.3, y: fb.y + pb.y + pb.h * 0.38, width: pb.w * 0.4, height: pb.h * 0.24 };
-  const png = (await t.page.screenshot({ clip })).toString('base64');
+  const png = (await t.page.screenshot({ clip, ...D.BARE })).toString('base64');
   return t.page.evaluate(async (b64) => {
     const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
     const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d'); g.drawImage(img, 0, 0);
@@ -156,9 +156,9 @@ const shaderProblems = (t) => t.frame().evaluate(() => window.viewer.layerManage
     return e || (p && p.length) ? `${ml.name}: ${e ? e.message || JSON.stringify(e) : ''} ${p && p.length ? JSON.stringify(p) : ''}` : null; })
   .filter(Boolean));
 const removeSegs = (t) => t.frame().evaluate(() => window.__hwNg.core.removeLayer((l) => l.type === 'segmentation'));
-/** the channel manager unfolded (Explore shows it open; a click on its summary would fold it) */
+/** the panel with the settings, over the image */
 async function openPanel(t) {
-  if (!(await t.page.evaluate(() => document.getElementById('chanpanel').open))) await t.page.click('#chanpanel > summary');
+  await t.page.waitForFunction(() => !document.getElementById('hw-fl').hidden); await D.open(t.page);
   await sleep(300);
 }
 /** switch the UI mode from the top bar (#185) */
@@ -605,16 +605,15 @@ const ctxM = await newCtx();
 const M = await openShell(ctxM, BASE + 'index.html?sub=MITU01&stain=YO&sample=90&even=0', 'M');   // a link to a sample: Explore's viewing layout
 {
   const where = () => M.page.evaluate(() => {
-    const c = document.getElementById('chanpanel'), r = c.getBoundingClientRect(), p = c.parentElement;
-    return { mode: document.body.dataset.hwMode, for: c.closest('[data-for]')?.dataset.for ?? null, slot: p.id || p.dataset.chanFor || '',
-      open: c.open, shown: r.width > 0 && r.height > 0 };
+    const c = document.getElementById('hw-display-pop'), shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }, at = document.getElementById('hw-display').getBoundingClientRect(), m = document.querySelector('main').getBoundingClientRect();
+    return { mode: document.body.dataset.hwMode, button: shown(document.getElementById('hw-display')) && at.left - m.left < 200 && m.bottom - at.bottom < 120, open: shown(c), has: shown(document.getElementById('ci-black')) };
   });
   const mode = async (m) => { await setMode(M, m); return where(); };
   const ready = (n) => M.page.waitForFunction((n) => { const h = window.__shell.hook();
     return h && h.ready && h.core && h.core.layers().filter((l) => l.type === 'image').length === n; }, n, { timeout: 180000 });
   const ex = await where();
-  check('Explore: the channel manager is beside the view, and open',
-    ex.mode === 'explore' && ex.for === 'explore' && ex.slot === 'hw-ex-chanslot' && ex.open && ex.shown, JSON.stringify(ex));
+  check('Explore: the panel waits under its button on the image', ex.mode === 'explore' && ex.button && !ex.open, JSON.stringify(ex));
+  await M.page.click('#hw-display'); await sleep(300);
   // in one step: the page draws the boxes again when the view is ready, and $$eval finds them first and looks at them later
   await D.line(M.page, 'YO').waitFor();
   const seen = await M.page.evaluate(() => [...document.querySelectorAll('#ci-rows input[data-stain]')].filter((e) => e.offsetParent).map((e) => [e.dataset.stain, e.checked]));
@@ -643,15 +642,13 @@ const M = await openShell(ctxM, BASE + 'index.html?sub=MITU01&stain=YO&sample=90
   im = await images(M);
   check('opening the sample again: one layer per stain (the manager adds no NN next to the one Explore opens)',
     im.length === 2 && im.filter((l) => /^NN/.test(l.name)).length === 1, im.map((l) => l.name).join(' | '));
-  const an = await mode('annotate');
-  check('Annotate: the panel waits under Brightness', an.slot === 'annotate' && an.open && !an.shown, JSON.stringify(an));
-  await M.page.click('#hw-bright'); await sleep(300); const up = await where();
-  check('Annotate: Brightness opens it', up.shown && up.open, JSON.stringify(up));
-  const wb = await mode('workbench');
-  check('Workbench: the panel is with the other controls, folded', wb.for === 'workbench' && !wb.open && wb.shown, JSON.stringify(wb));
-  const an2 = await mode('annotate'), ex2 = await mode('explore');
-  check('back in Annotate and Explore the panel is open (in Annotate under Brightness)',
-    an2.slot === 'annotate' && an2.open && ex2.for === 'explore' && ex2.open && ex2.shown, JSON.stringify({ an2, ex2 }));
+  // one place in every mode, and it stays as the person left it
+  for (const m of ['annotate', 'review', 'workbench', 'explore']) { const w = await mode(m); check(`${m}: the same panel at the same place, still open`, w.mode === m && w.button && w.open && w.has, JSON.stringify(w)); }
+  // the keys: C opens and closes, Shift + C is Auto
+  await M.page.click('#hw-display-close'); const shut = await where(); await M.page.keyboard.press('c'); const again = await where(); await M.page.keyboard.press('c');
+  check('× closes it, C opens and closes it', !shut.open && again.open && !(await where()).open, JSON.stringify([shut, again]));
+  await M.page.evaluate(() => { document.getElementById('ch-status').textContent = ''; }); await M.page.keyboard.press('Shift+C'); await M.page.waitForFunction(autoDone, null, { timeout: 120000 }).catch(() => {});
+  check('Shift + C is Auto, with the panel closed too', /auto window: [\d.]+/.test(await M.page.textContent('#ch-status')), await M.page.textContent('#ch-status'));
 }
 await ctxM.close();
 
