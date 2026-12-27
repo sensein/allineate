@@ -1075,18 +1075,17 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   /** the button and the key: open it, unfold it, close it */
   const switchDisplay = () => (displayFolded && !displayPop.hidden ? foldDisplay(false) : showDisplay(displayPop.hidden === true));
   /**
-   * Its title stays where it is, and what is below it grows down and scrolls. It opens over its button (over the slider of the planes where
-   * that is in the way), at once as high as most images need, so that what comes later has room. Its title is always in reach: below the top
-   * bar, and in the window. A smaller window moves it in; a larger one gives its place back. Until the person moves it, it ends above its
-   * button, or stands beside it in a window that is too low for that.
+   * Its title stays where it is, and what is below it grows down and scrolls. It opens over its button, at once as high as most images need,
+   * so that what comes later has room. Its title is always in reach: below the top bar, and in the window. A smaller window moves it in; a
+   * larger one gives its place back. Until the person moves it, it ends above its button, or stands beside it in a window that is too low
+   * for that.
    */
   function placeDisplay() {
     const box = document.querySelector('main')?.getBoundingClientRect();
     const r = displayBtn.getBoundingClientRect();
     if (displayPop.hidden || !box || !r.height) return;
     const highest = Math.max(0, top.getBoundingClientRect().bottom) + 8;
-    const t = coarse.matches && track.parentElement !== viewBar ? track.getBoundingClientRect() : null;
-    const foot = Math.min(r.top, t?.height ? t.top : r.top) - 6;
+    const foot = r.top - 6;
     if (!displayAt) {
       displayPop.style.maxHeight = '';
       displayHigh ||= Math.max(displayPop.offsetHeight, coarse.matches ? 440 : 380);
@@ -1216,10 +1215,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     (session.mode === 'annotate' ? rail : viewBar).append(planeNav);
     placeTrack();
   };
-  // with fingers the track needs more room to hit it: a line of the bar, or, in Annotate, the lower part of the image
+  // with fingers the track needs more room to hit it: what is left of the bar, or a line of its own there
   const coarse = matchMedia('(pointer: coarse)');
   const placeTrack = () => {
-    if (coarse.matches) (session.mode === 'annotate' ? document.querySelector('main') : viewBar)?.append(track);
+    if (coarse.matches) (session.mode === 'annotate' ? rail : viewBar).append(track);
     else planeNav.append(track);
   };
   placeTrack();
