@@ -5,7 +5,8 @@
   "name": "allineate",
   "url": "https://github.com/sensein/allineate",
   "licence": "Apache-2.0",
-  "citation_file": "https://github.com/sensein/allineate/blob/main/CITATION.cff"
+  "citation_file": "https://github.com/sensein/allineate/blob/main/CITATION.cff",
+  "summary": "Open and compare brain images, from a whole hemisphere down to cells. Label structures, and line up images of the same brain. Then train models from the labels. It all happens in your browser, with nothing to install."
  },
  "data": [
   {
@@ -193,7 +194,7 @@
    "url": "https://www.python.org",
    "bundled_in": "pyodide",
    "licence_file": "vendor/LICENSE-cpython",
-   "used_for": "The Python interpreter inside Pyodide, and its standard library (python_stdlib.zip, served with this licence next to it)"
+   "used_for": "The Python interpreter inside Pyodide, and its standard library (python_stdlib.zip, served with this license next to it)"
   },
   {
    "id": "emscripten",
@@ -226,7 +227,7 @@
    "cites": [
     "virtanen2020"
    ],
-   "used_for": "Image filters and labelling in the Python panel (Pyodide wheel, pinned; loaded on import)"
+   "used_for": "Image filters and labeling in the Python panel (Pyodide wheel, pinned; loaded on import)"
   },
   {
    "id": "onnxruntime-web",
@@ -278,7 +279,7 @@
    "url": "https://github.com/geotiffjs/geotiff.js",
    "pinned_in": "package-lock.json",
    "licence_file": "vendor/LICENSE-geotiff",
-   "used_for": "Reading TIFF and OME-TIFF images (bundled into vendor/geotiff.js by scripts/build.mjs, with pako, zstddec, xml-utils, float16, quick-lru, parse-headers (MIT, Zlib, BSD-3-Clause, CC0-1.0), lerc and web-worker (Apache-2.0); their licences are in the same file)"
+   "used_for": "Reading TIFF and OME-TIFF images (bundled into vendor/geotiff.js by scripts/build.mjs, with pako, zstddec, xml-utils, float16, quick-lru, parse-headers (MIT, Zlib, BSD-3-Clause, CC0-1.0), lerc and web-worker (Apache-2.0); their licenses are in the same file)"
   },
   {
    "id": "fflate",
@@ -480,7 +481,7 @@
    "cites": [
     "virtanen2020"
    ],
-   "used_for": "Filters, labelling and statistics in the Python code"
+   "used_for": "Filters, labeling and statistics in the Python code"
   },
   {
    "id": "zarr-python",
@@ -589,7 +590,7 @@
    "cites": [
     "xu2024"
    ],
-   "used_for": "Reference model: 3-D vessel network (code MIT; the ONNX weights state no licence and are fetched at run time, not redistributed)"
+   "used_for": "Reference model: 3-D vessel network (code MIT; the ONNX weights state no license and are fetched at run time, not redistributed)"
   },
   {
    "id": "neurodesk",
@@ -631,7 +632,7 @@
    "cites": [
     "mauri2026"
    ],
-   "used_for": "Vessel segmenter (code MIT; weights from the MGH LCN public FTP, no licence stated; the authors were asked in chiara-mauri/VesSynth issue 8) evaluated zero-shot and fine-tuned on synthetic lectin volumes (issue #225); neither its weights nor the fine-tuned ones are redistributed or shipped in the page"
+   "used_for": "Vessel segmenter (code MIT; weights from the MGH LCN public FTP, no license stated; the authors were asked in chiara-mauri/VesSynth issue 8) evaluated zero-shot and fine-tuned on synthetic lectin volumes (issue #225); neither its weights nor the fine-tuned ones are redistributed or shipped in the page"
   },
   {
    "id": "oct_vesselseg",
@@ -828,7 +829,7 @@
    "ids": [
     "nd_vesselboost"
    ],
-   "origin": "trained by the VesselBoost authors on MR angiography; weights fetched at run time, no licence stated",
+   "origin": "trained by the VesselBoost authors on MR angiography; weights fetched at run time, no license stated",
    "runs_with": "ONNX Runtime Web",
    "cites": [
     "xu2024"
