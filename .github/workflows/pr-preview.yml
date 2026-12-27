@@ -145,8 +145,9 @@ jobs:
   deployments:
     # Each preview that is online as a deployment of its pull request ("View deployment", issue #505), and the list in the run's
     # summary (scripts/pr_previews.py deployments). A job of its own: the only one that may write deployments, and it may write
-    # nothing else. A call that GitHub refuses is a warning.
+    # nothing else. A call that GitHub refuses is a warning, and nothing here turns the run red: the site is online already.
     name: Show the previews as deployments
+    continue-on-error: true
     needs: [assemble, deploy]
     if: >-
       always() && github.ref == 'refs/heads/main' && needs.assemble.result == 'success' && needs.deploy.result == 'success' &&

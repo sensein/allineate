@@ -681,12 +681,12 @@ class Deployments:
     def __init__(self, page=100):
         self.all, self.calls, self.refuse, self.page = [], [], lambda path, body: False, page
 
-    def add(self, pr, sha, state="SUCCESS", url=None, task=None):
-        said = state and {"state": state, "environmentUrl": url or f"{URL}pr-{pr}/"}
+    def add(self, pr, sha, state="SUCCESS", url=None, task=None, at="2026-12-20T10:00:00Z"):
+        said = state and {"state": state, "environmentUrl": url or f"{URL}pr-{pr}/", "createdAt": at}
         self.all.append({"databaseId": 1000 + len(self.all), "task": task or f"preview:pr-{pr}", "commitOid": sha, "latestStatus": said or None})
 
     def json(self, path, *, paginate=False, method="GET", body=None):
-        assert method == "POST", (method, path)
+        assert method in ("POST", "DELETE"), (method, path)
         if self.refuse(path, body):
             raise pp.PreviewError(f"gh api POST {path} failed: gh: Resource not accessible\nby integration (HTTP 403)")
         if path == "graphql":
@@ -700,8 +700,12 @@ class Deployments:
         if path == f"repos/{REPO}/deployments":
             self.add(0, body["ref"], state=None, task=body["task"])
             return {"id": self.all[-1]["databaseId"]}
+        if method == "DELETE":
+            assert body is None
+            self.all = [d for d in self.all if path != f"repos/{REPO}/deployments/{d['databaseId']}"]
+            return None
         d = next(d for d in self.all if path == f"repos/{REPO}/deployments/{d['databaseId']}/statuses")
-        d["latestStatus"] = {"state": body["state"].upper(), "environmentUrl": body.get("environment_url")}
+        d["latestStatus"] = {"state": body["state"].upper(), "environmentUrl": body.get("environment_url"), "createdAt": "2099-01-01T00:00:00Z"}
         return {"id": 1}
 
     def online(self):
@@ -821,6 +825,49 @@ def test_a_deployment_left_without_a_status_is_finished_not_made_twice(deployed)
     deployed.refuse = lambda path, body: False
     deployed.run({7: A})
     assert deployed.online() == {"preview:pr-7": A} and len(deployed.all) == 1
+
+
+def test_only_a_whole_commit_and_the_live_sites_address_are_used_and_each_pull_request_has_its_own(deployed, tmp_path):
+    deployed.add(7, B, url="https://sensein.group/allineate/pr-7/")
+    text = deployed.run({7: B, 8: B, 9: "main", 10: A + "\n", 11: "../" + A})
+    assert [(p, b.get("ref"), b.get("task"), b.get("environment_url")) for p, b in deployed.calls] == [
+        ("", B, "preview:pr-7", None), ("/1001/statuses", None, None, f"{URL}pr-7/"),   # it was online at another address
+        ("", B, "preview:pr-8", None), ("/1002/statuses", None, None, f"{URL}pr-8/"),   # the same commit, another pull request
+        ("/1000/statuses", None, None, None)]
+    assert "/commit/main" not in text and "../" not in text and f"/commit/{A}" not in text
+    deployed.calls.clear()
+    for url in ("https://sensein.group.example/allineate/", "https://sensein.group/other/", "https://sensein.group/allineate/pr-1/", "javascript:alert(1)"):
+        assert pp.main(["deployments", "--manifest", str(tmp_path / "m.json"), "--url", url]) == 1, url
+    assert deployed.calls == []
+
+
+def test_only_our_deployments_that_ended_long_ago_are_deleted_and_not_all_at_once(deployed, monkeypatch, capsys):
+    monkeypatch.setattr(pp, "DELETED_PER_RUN", 2)
+    old = "2026-01-01T00:00:00Z"
+    for _ in range(3):
+        deployed.add(7, C, state="INACTIVE", at=old)
+    deployed.add(7, B, state="INACTIVE", at="2099-01-01T00:00:00Z")   # ended just now
+    deployed.add(7, A, at=old)                                        # online for a long time
+    deployed.add(7, C, state="INACTIVE", at=old, task="deploy")
+    ids = lambda: [d["databaseId"] - 1000 for d in deployed.all]   # noqa: E731
+    deployed.run({7: A})
+    assert ids() == [2, 3, 4, 5] and "2 deployments that ended" in capsys.readouterr().out, "the oldest first"
+    deployed.refuse = lambda path, body: path != "graphql"
+    deployed.run({7: A})
+    assert ids() == [2, 3, 4, 5]
+    deployed.refuse = lambda path, body: False
+    deployed.run({7: A})
+    deployed.run({7: A})
+    assert ids() == [3, 4, 5]
+
+
+@pytest.mark.parametrize("where", ["graphql", "deployments"])
+def test_an_answer_that_is_not_json_is_a_warning(deployed, monkeypatch, capsys, where):
+    def odd(path, **kw):
+        return json.loads("<html>") if path.endswith(where) else deployed.json(path, **kw)
+    monkeypatch.setattr(pp, "gh_json", odd)
+    deployed.run({7: A})
+    assert deployed.online() == {} and capsys.readouterr().out.count("::warning ") == 1
 
 
 @pytest.mark.parametrize("answer", ["refused", {"data": {"repository": None}}])
@@ -1032,8 +1079,8 @@ def test_comment_links_an_http_page_url_over_https(tmp_path, monkeypatch):
     monkeypatch.setattr(pp, "recently_closed", lambda: [])
     monkeypatch.setattr(pp, "comment_body", lambda state, url, *rest: seen.append(url) or "")
     (tmp_path / "m.json").write_text(json.dumps({"previews": [{"pr": 7, "sha": "a" * 40, "run_id": 1, "bytes": 1}]}))
-    pp.main(["comment", "--manifest", str(tmp_path / "m.json"), "--url", "http://example.org/allineate"])
-    assert seen and all(u == "https://example.org/allineate/" for u in seen)
+    pp.main(["comment", "--manifest", str(tmp_path / "m.json"), "--url", "http://sensein.group/allineate"])
+    assert seen and all(u == "https://sensein.group/allineate/" for u in seen)
 
 
 def test_production_is_the_newest_main_run_that_published_without_its_previews(tmp_path, monkeypatch):
