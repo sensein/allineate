@@ -132,8 +132,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   /** `a` with the own shapes that are not here, and their comments: for the unsaved work that the browser keeps, which has them no more (#496) */
   function ownAway(a) { const off = notHere([...own]), o = new Set(off); return [...left].filter(([id]) => o.has(id)).reduce((x, [, l]) => alsoAway(x, l), withMissing(a, off)); }
   function awayAll() {
-    const { off, waits } = ownNow(), w = new Set(waits);
-    return [...left].filter(([id]) => !w.has(id)).reduce((a, [, l]) => alsoAway(a, l), withMissing(awayNow(), off.filter((id) => !w.has(id))));
+    const { off, waits } = ownNow(), w = new Set(waits), o = off.filter((id) => !w.has(id)), not = new Set(o);   // not those that are here, or no longer saved
+    return [...left].filter(([id]) => not.has(id)).reduce((a, [, l]) => alsoAway(a, l), withMissing(awayNow(), o));
   }
   const mine = new Set(back ? back.mine : []), fromFile = new Map(), talks = new WeakMap(), NO_RECORDS = [];
   const recordsOf = (s) => s.records || NO_RECORDS, talkOf = (s) => { const l = recordsOf(s); if (!l.length) return null; if (!talks.has(l)) talks.set(l, countComments(l)); return talks.get(l); };
@@ -1090,6 +1090,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     get renew() { return renew; },
     /** how many shapes, as last saved, wait for the person's approval of their layer (#531) */
     get waiting() { const a = awayNow(); return (a && a.waiting) || 0; },
+    /** how many of them the redraw is to bring back now: not those that wait for the approval, nor those that nothing brings (#531) */
+    get coming() { awayNow(); const { off, waits, late } = ownNow(); return off.length - waits.length - late.length; },
     /** what the last file has and this page does not since a reload, in words, or null. all: also what is still to come */
     away(all = false) { const a = all ? awayAll() : awayNow(); return noneAway(a) ? null : awayText(a); },
     /** the same in short ("shapes and comments"), or null. Not the shapes that wait (waiting) */
@@ -1133,7 +1135,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     get asset() { try { return imageSource(core.state()).ids.join('+'); } catch (e) { return null; } },
     /** the shapes of a draft take the place of those here. pin: outlines of a link that were not redrawn stay (after a reload); false: the person chose the draft */
     async takeDraft(d, pin) {
-      const at = ++cleared, before = pin ? null : awayNow(); endWork(); if (drawing) endDrawing(); select(null);
+      const at = ++cleared, was = pin ? null : ownAway(awayNow()), before = was && { ...was, waiting: 0 }; endWork(); if (drawing) endDrawing(); select(null);   // own shapes not here: the work taken may not have them
       const g = await makeGrid(d.level, imageSource(core.state())); if (at !== cleared) throw new Error('another image was opened meanwhile');
       if (String(g.shape) !== String(d.shape)) throw new Error('the image has another size now');
       cleared++;   // also what began meanwhile, as the redrawing of a link: it must not add to these shapes
