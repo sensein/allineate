@@ -444,7 +444,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
   renderSave();
   top.append(saved, h('span', { className: 'hw-saves' }, save, project));
-  if (copy) top.append(copy, byId('copied') ?? '');
+  if (copy) top.append(h('span', { id: 'hw-share' }, copy, byId('copied') ?? '')); // one box: what Share says stands on the button (#497)
   document.body.prepend(top);
   document.body.append(projPop);
 
