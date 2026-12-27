@@ -4,7 +4,7 @@ name: PR previews
 # CI run on main that published) and every live preview (the `site` artifact of each open pull request's latest successful
 # CI run). Nothing stores the previews and nothing here writes to the repository: a closed pull request drops out at the
 # next deployment. While the branch `staging` exists, its newest successful CI run is the sandbox at <site>/staging/ (issue #377),
-# collected in the same way. scripts/pr_previews.py collects the artifacts, checks their sizes and paths, and writes the comments.
+# collected in the same way. scripts/pr_previews.py collects the artifacts, checks their sizes and paths, and writes the comments and the deployments.
 # workflow_run workflows run from the default branch's copy of this file, so it acts once on main. A merged pull request
 # drops out when main's CI completes (its workflow_run run redeploys); one closed without merging drops out at the next
 # deployment of any kind, at the latest the daily run.
@@ -141,3 +141,29 @@ jobs:
         run: |
           printf '%s' "$MANIFEST" > "$RUNNER_TEMP/manifest.json"
           python3 scripts/pr_previews.py comment --manifest "$RUNNER_TEMP/manifest.json" --url "$PAGE_URL"
+
+  deployments:
+    # Each preview that is online as a deployment of its pull request ("View deployment", issue #505), and the list in the run's
+    # summary (scripts/pr_previews.py deployments). A job of its own: the only one that may write deployments, and it may write
+    # nothing else. A call that GitHub refuses is a warning, and nothing here turns the run red: the site is online already.
+    name: Show the previews as deployments
+    continue-on-error: true
+    needs: [assemble, deploy]
+    if: >-
+      always() && github.ref == 'refs/heads/main' && needs.assemble.result == 'success' && needs.deploy.result == 'success' &&
+      needs.deploy.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read, deployments: write }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      MANIFEST: ${{ needs.assemble.outputs.manifest }}
+      PAGE_URL: ${{ needs.deploy.outputs.page_url || format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: main }
+      - name: Write the deployments, and the list of previews into the summary
+        run: |
+          printf '%s' "$MANIFEST" > "$RUNNER_TEMP/manifest.json"
+          python3 scripts/pr_previews.py deployments --manifest "$RUNNER_TEMP/manifest.json" --url "$PAGE_URL"
