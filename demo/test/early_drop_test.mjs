@@ -4,7 +4,7 @@
 // page has started the file loads in full: its mode and both stains. Save does not wait. A file dropped after the start loads
 // in full too. When the start stops with an error, the file still loads, and Save and Load project work. When the archive does
 // not answer, the file does not wait for the start's own view. On a link of another slab, a reload while the file's viewer still
-// loads keeps the file's slab, not the link's layers. All of it under the site's Content Security Policy.
+// loads opens the file's slab, not the link's. All of it under the site's Content Security Policy.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import http from 'http';
@@ -167,29 +167,24 @@ for (const [tag, how] of [['B', 'dropped on the page'], ['C', 'chosen with "Load
   await t.ctx.close();
 }
 
-// ---------------------------------------------------------------- G: on a link of another slab, the page goes while the file's viewer loads
+// ---------------------------------------------------------------- G: on a link of another slab, a reload while the file's viewer loads
 {
   const X = await fresh('index.html?app=explore&sub=MITU01&stain=NN&sample=99');
   const link = (await settled(X.page)) ? await X.page.evaluate(() => window.__shell.shareUrl()) : null; await X.ctx.close();
-  const viewOf = (hash) => (/^#s=/.test(hash || '') ? JSON.parse(decodeURIComponent(hash.slice(3))) : {});
-  const images = (ng) => JSON.stringify(((ng && ng.layers) || []).filter((l) => l.type === 'image').map((l) => l.source));
+  const slab = (p) => p.evaluate(() => { const c = window.__shell && window.__shell.current; return c && c.at ? `${c.at.sub} ${c.at.stain} ${c.at.sample}` : ''; });
   if (!link) check('G: a link of another slab', false);
   else {
-    const linked = viewOf(new URL(link).hash).ng, t = await fresh('index.html' + new URL(link).hash, { archive: true, viewer: true }), t0 = Date.now();
+    const t = await fresh('index.html' + new URL(link).hash, { archive: true, viewer: true }), t0 = Date.now();
     if (!(await until(t.page, () => !!(window.__modes && window.__project), null, 60000))) check('G: the page starts', false);
     else {
       const t1 = Date.now(); await drop(t.page);
       while (!t.asked && Date.now() - t1 < WAIT_MOST) await sleep(100);
       free(t);                                                                    // the start's view gives way; the file's waits for its viewer
       const opening = await until(t.page, () => { const c = window.__shell.current; return !!(c && c.at && String(c.at.sample) === '90'); }, null, 120000);
-      const kept = await t.page.evaluate(() => { window.dispatchEvent(new Event('pagehide')); const k = JSON.parse(sessionStorage.getItem('hw-again') || 'null'); return k && k.hash; });
-      const ng = viewOf(kept).ng;
-      check('G: the page goes while the file\'s viewer loads: what it keeps for a reload has none of the link\'s layers', opening && !!kept && images(ng) !== images(linked),
-        `${opening ? 'the file\'s slab opening' : 'the file\'s slab did not open'}; kept ${kept ? (ng ? `layers ${images(ng).slice(0, 160)}` : 'no layers') : 'nothing'} (${secs(t0)})`);
-      show(t);
-      const ok = await settled(t.page), got = await seen(t.page), last = await t.page.evaluate(() => window.__project.last);
-      check('G: then the file is there in full', ok && !!last && /^loaded/.test(last.msg) && got.mode === want.mode && got.images.join() === want.images.join(),
-        `${JSON.stringify(got)} | ${last && last.msg} (${secs(t0)})`);
+      await t.page.reload({ waitUntil: 'commit' }); show(t);                       // the page goes while the file's viewer loads, and comes again
+      const ok = await settled(t.page), now = await slab(t.page);
+      check('G: a reload while the file\'s viewer loads opens the file\'s slab, not the link\'s', opening && ok && now === 'MITU01 YO 90',
+        `${opening ? 'the file\'s slab was opening' : 'the file\'s slab did not open'}; after the reload: ${now || 'none'} (${secs(t0)})`);
       check('G: no page errors', t.errs.length === 0, t.errs.join(' ; '));
     }
     await t.ctx.close();
