@@ -65,6 +65,11 @@ console.log(`quick reloads: ${all} of ${ROUNDS}`);
   await a.evaluate(() => sessionStorage.setItem('test-late', '1')); await a.reload(); await ready(a); await told(a, /is back/); now = await state(a); check('the last change is not in the browser: the shapes are back, and the page says that it may be missing', now.ids === wa.ids && /is back, but the last change before the reload may be missing\. Check the shapes before you save\./.test(now.told), now.told); await ctx.close();
   ctx = await fresh(); a = await open(ctx); await a.evaluate(() => { IDBObjectStore.prototype.put = () => { throw new DOMException('full', 'QuotaExceededError'); }; }); await draw(a, 0); await sleep(1000); await a.reload(); await ready(a); check('nothing of it is in the browser: the page says so', await told(a, /was not saved, and could not be brought back/), (await state(a)).told); await ctx.close();
 
+  // ---- a reload without the image, as without a network (#527): the unsaved work waits, too
+  ctx = await fresh(); let off = false; await ctx.route(/dandiarchive/, (r) => (off ? r.abort('internetdisconnected') : r.fallback())); a = await open(ctx); await draw(a, 0); await talk(a, add('Saved.')); await saved(a); await draw(a, 800); const unsent = await state(a);
+  for (let i = 0; i < 2; i++) { off = true; await a.reload(); await until(a, () => !!(window.__modes && window.__project && window.__shell)); await sleep(4000); off = false; } await a.reload(); await ready(a); await told(a, /is back/); await sleep(1000); now = await state(a);
+  check('two reloads without the image, and one with it: saved and unsaved shapes are back', same(unsent, now) && BACK.test(now.told) && (await kept(a)).n === '1', JSON.stringify([unsent, now])); await ctx.close();
+
   // ---- nothing is missing: the work was deleted, or saved in another tab. The page says nothing then
   const NOT = /could not be brought back|open in another tab/, quiet = async (q) => { await sleep(4000); const s = await state(q); return [!NOT.test(s.told) && !s.ask, JSON.stringify(s)]; };
   ctx = await fresh(); a = await open(ctx); await draw(a, 0); await saved(a); const link = await a.evaluate(() => window.__shell.shareUrl()); await draw(a, 800); await keeps(a, '1'); await a.goto('about:blank'); await a.goto(link); await ready(a); await asks(a);
