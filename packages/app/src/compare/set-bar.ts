@@ -26,6 +26,7 @@ export { photoFor } from './slab-photo.js';
 export { slabBeside } from './slab-near.js';
 export { isResultLayer, isTraceLayer } from '../modes/state.js';
 export { fitTo, inColors, isNear, readViewSet, resultOver, resultsAgain } from './view-set.js';
+export { readLooks } from './picture-look.js';
 
 export interface SetBarOptions {
   bar: HTMLElement;

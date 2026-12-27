@@ -3,12 +3,14 @@
 // tablet. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+import { recordedLists } from './archive_lists.mjs';   // no list of files is asked of the archive (#414)
 const PORT = +(process.env.PORT || 8466), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 400) : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+recordedLists(browser);
 const ctx = await browser.newContext({ viewport: { width: 1194, height: 834 }, hasTouch: true, isMobile: true }), p = await ctx.newPage();
 p.on('pageerror', (e) => check('page error', false, e.message));
 await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
@@ -25,7 +27,10 @@ const tool = (t) => p.tap(`#hw-rail button[data-tool="${t}"]`), placing = () => 
 
 // ---- one finger draws, and stays on the plane
 const z0 = await plane(); await tool('freehand'); await ring(-150, -120, 60); check('one finger with Freehand draws a shape', await shapes(1), await T('t.status')); check('and does not change the plane', (await plane()) === z0, await plane());
-await tool('polygon'); await tap(80, -160); check('a tap places a point', (await placing()) === 1, await placing()); await tap(180, -160); await tap(180, -80);
+await tool('polygon'); await p.evaluate(() => { const t = document.createElement('textarea'); t.id = 'typing'; t.style.cssText = 'position:fixed;left:0;top:0;width:40px;height:40px'; document.body.append(t); t.focus(); });   // somebody types in the page (#561)
+await tap(80, -160); check('a tap places a point', (await placing()) === 1, await placing());
+{ const has = await p.evaluate(() => document.activeElement.id), a = await where(); await p.keyboard.press('ArrowRight'); await sleep(200); const b = await where(); await p.keyboard.press('ArrowLeft'); await sleep(200); await p.evaluate(() => document.getElementById('typing').remove()); check('and takes the keyboard from a text box of the page: the arrow keys move the image', has === 'ng' && a.at.join() !== b.at.join(), JSON.stringify([has, a.at, b.at])); }
+await tap(180, -160); await tap(180, -80);
 const bar = await p.evaluate(() => [...document.querySelectorAll('#draft button')].map((b) => { const r = b.getBoundingClientRect(); return [b.textContent, Math.round(r.width), Math.round(r.height), b.disabled]; })); check('Finish, Undo point and Cancel are on the image, 44 points or more', bar.length === 3 && bar.every((b) => b[1] >= 44 && b[2] >= 44) && !(await p.isHidden('#draft')), JSON.stringify(bar)); await p.screenshot({ path: path.join(SHOTS, 'touch_polygon.png') });
 await tap(100, -60); await p.tap('#draft-back'); check('Undo point takes back the last point', (await placing()) === 3, await placing());
 

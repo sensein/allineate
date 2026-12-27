@@ -124,8 +124,8 @@ or whose name you press at the top of the panel.
 - **A stain has the same color in every view**, alone or beside others, and its name on the view has it too. A stain that no one gave a
   color is gray alone, and has a color beside others. If you then look at it alone, it keeps that color.
 - **Reset** is how the picture opened.
-- The settings of the MRI, the photo and other slabs stay when you open the next slab or choose other views. Links and project files keep
-  them.
+- The settings of the MRI, the photo and other slabs stay when you open the next slab, choose other views or go to **Channels**. Links and
+  project files keep them. Each other slab has its own settings.
 
 The MRI is brighter toward its edge, because of how it was recorded. The panel sets one range for the whole picture and does not
 correct that.
