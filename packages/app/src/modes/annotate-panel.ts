@@ -160,7 +160,7 @@ export const talkText = (r: Pick<PanelRegion, 'comments' | 'open'>): string =>
 
 export interface PanelDeps {
   regions(): PanelRegion[] | null;
-  /** how many shapes of the saved file wait for the person's approval of their layer, after a reload (#531) */
+  /** how many shapes, as last saved, wait for the person's approval of their layer, after a reload (#531) */
   waiting?(): number;
   current(): Label;
   classes(): Label[];
@@ -545,7 +545,7 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       }
       empty.textContent = !all.length
         ? waits
-          ? `${waits} shape${waits === 1 ? '' : 's'} of the saved file wait${waits === 1 ? 's' : ''} for your approval in the bar above.`
+          ? `${waits} shape${waits === 1 ? '' : 's'} wait${waits === 1 ? 's' : ''} for your approval in the bar above.`
           : 'Nothing here yet. Pick Freehand or Polygon and draw on the image.'
         : shown.some((g) => g.rows.length)
           ? ''

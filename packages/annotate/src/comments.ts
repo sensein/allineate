@@ -296,7 +296,7 @@ export interface Away {
   shapes?: string[];
   /** the files (their doc_id) that have labels that no shape holds */
   labels?: string[];
-  /** how many shapes drawn here, as last saved, wait for the person's approval of their layer: they come back then (#531). Not kept */
+  /** how many shapes drawn here, as last saved, wait for the person's approval of their layer: they come back then, with their comments (#531). Not kept */
   waiting?: number;
 }
 /** the comments that a tab keeps beside its view, for a reload */
@@ -398,7 +398,7 @@ const and = (l: readonly string[]): string => (l.length > 1 ? `${l.slice(0, -1).
  *  1 shape and labels that no shape holds. The reload could not bring them back" */
 export function awayText(a: Away): string {
   const w = a.waiting ?? 0,
-    wait = w ? `${w} shape${w === 1 ? '' : 's'} of the saved file wait${w === 1 ? 's' : ''} for your approval in the bar above` : '';
+    wait = w ? `${w} shape${w === 1 ? '' : 's'} wait${w === 1 ? 's' : ''} for your approval in the bar above` : '';
   return [wait, noneAway({ ...a, waiting: 0 }) ? '' : lostText(a)].filter(Boolean).join('. ');
 }
 function lostText(a: Away): string {
@@ -415,11 +415,11 @@ function lostText(a: Away): string {
   if (!some.length) return 'The reload could not bring back all comments. If the saved file has more, they are not here';
   return `The saved file has ${and(some)} that the reload could not bring back${more}`;
 }
-/** what is away, in short: "shapes and comments" */
+/** what is away, in short: "shapes and comments". Not the shapes that wait: awayText says them */
 export function awayKinds(a: Away): string {
   return and(
     [
-      a.shapes?.length || a.waiting ? 'shapes' : '',
+      a.shapes?.length ? 'shapes' : '',
       a.labels?.length ? 'labels' : '',
       a.comments.length || a.earlier.length || a.unknown ? 'comments' : '',
       a.sets ? 'other label sets' : '',

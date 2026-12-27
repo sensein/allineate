@@ -63,12 +63,13 @@ describe('a file after a reload', () => {
     expect(notBackText({}, true)).toBe('Shapes filled with ng.trace.fill come back with the usual fill.');
   });
   it('says which shapes wait for approval, and what else is not here (#531)', () => {
-    expect(awayText({ ...none, waiting: 60 })).toBe('60 shapes of the saved file wait for your approval in the bar above');
+    expect(awayText({ ...none, waiting: 60 })).toBe('60 shapes wait for your approval in the bar above');
     expect(awayText({ ...none, waiting: 1, comments: ['c1'] })).toBe(
-      '1 shape of the saved file waits for your approval in the bar above. The saved file has 1 comment that the reload could not bring back',
+      '1 shape waits for your approval in the bar above. The saved file has 1 comment that the reload could not bring back',
     );
     expect(noneAway({ ...none, waiting: 2 })).toBe(false);
-    expect(awayKinds({ ...none, waiting: 2 })).toBe('shapes');
+    expect(awayKinds({ ...none, waiting: 2 })).toBe(''); // said apart
+    expect(awayKinds({ ...none, waiting: 2, shapes: ['s1'] })).toBe('shapes');
   });
   it('keeps the shapes drawn here for the reload, and counts them away when the view has none of them (#531)', () => {
     const kept = { asset: null, of: [], changed: [], mine: [], own: ['d1', 'd2'], away: null };

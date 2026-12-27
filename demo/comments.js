@@ -320,7 +320,7 @@ function withoutTalk(v, noShapes = false) {
 var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length || a.waiting);
 var and = (l) => l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}` : l[0] ?? "";
 function awayText(a) {
-  const w = a.waiting ?? 0, wait = w ? `${w} shape${w === 1 ? "" : "s"} of the saved file wait${w === 1 ? "s" : ""} for your approval in the bar above` : "";
+  const w = a.waiting ?? 0, wait = w ? `${w} shape${w === 1 ? "" : "s"} wait${w === 1 ? "s" : ""} for your approval in the bar above` : "";
   return [wait, noneAway({ ...a, waiting: 0 }) ? "" : lostText(a)].filter(Boolean).join(". ");
 }
 function lostText(a) {
@@ -340,7 +340,7 @@ function lostText(a) {
 function awayKinds(a) {
   return and(
     [
-      a.shapes?.length || a.waiting ? "shapes" : "",
+      a.shapes?.length ? "shapes" : "",
       a.labels?.length ? "labels" : "",
       a.comments.length || a.earlier.length || a.unknown ? "comments" : "",
       a.sets ? "other label sets" : ""
