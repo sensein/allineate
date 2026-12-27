@@ -178,6 +178,8 @@ Stains and sections side by side are planes of one stack, in one Neuroglancer vi
 - `match.ts`: the pairs of points a person places. `rough.ts`: a first fit from the outline of the tissue alone.
 - `arrangement.ts`: which image is in which view and where it looks. In links and project files: `ui.views`, and
   `ui.image.planes[].align` and `.pixel`.
+- `picture-look.ts`: how the MRI, the photo and other slabs beside the stains are shown (`ui.views.looks`). Links and project files carry only
+  numbers, a color and a flag in it, never a shader.
 - `views.ts` runs in the Neuroglancer page, `bar.ts` in the page around it. `packages/core/src/panels.ts` has the parts that touch
   Neuroglancer.
 

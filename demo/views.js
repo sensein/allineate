@@ -219,6 +219,18 @@ function inverse(m) {
 var applied = (m, p) => m.map((r) => r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]);
 
 // packages/core/src/chunkvalues.ts
+function valueWindow(values, low = 2e-3, high = 0.998) {
+  let v = Float64Array.from(values).filter((x) => Number.isFinite(x)).sort();
+  if (!v.length) return null;
+  const ends = [v[0], v[v.length - 1]];
+  const some = v.filter((x) => x !== 0);
+  if (some.length && v.length - some.length > 0.02 * v.length) v = some;
+  const at = (q) => v[Math.min(v.length - 1, Math.floor(q * v.length))];
+  const [lo, hi] = [at(low), at(high)];
+  if (hi > lo) return [lo, hi, ...ends];
+  const [a, b] = [v[0], v[v.length - 1]];
+  return b > a ? [a, b, ...ends] : a > 0 ? [0, a, 0, a] : [a, a + 1, a, a + 1];
+}
 var VIEW_PIXELS = 512 * 512;
 
 // packages/core/src/color.ts
@@ -232,7 +244,90 @@ var COLOR_DEFAULT = {
   gray: 0,
   invert: 0
 };
+var COLOR_RANGE = {
+  black: [0, 1, 2e-3],
+  white: [0, 1, 2e-3],
+  brightness: [-0.5, 0.5, 0.01],
+  contrast: [0.2, 4, 0.05],
+  gamma: [0.2, 3, 0.05],
+  saturation: [0, 3, 0.05],
+  gray: [0, 4, 1],
+  invert: [0, 1, 1]
+};
 var KEYS = Object.keys(COLOR_DEFAULT);
+var TAG = "// allineate color image v1";
+var name = (k, set) => set ? `${k}_${set}` : k;
+var LUMINANCE = [0.2126, 0.7152, 0.0722];
+var isColorShader = (shader) => typeof shader === "string" && shader.startsWith(TAG);
+function colorDisplay(controls2, set = 0) {
+  const out = { ...COLOR_DEFAULT };
+  for (const k of KEYS) {
+    const v = controls2?.[name(k, set)];
+    if (typeof v === "number" && Number.isFinite(v)) out[k] = Math.min(COLOR_RANGE[k][1], Math.max(COLOR_RANGE[k][0], v));
+  }
+  return out;
+}
+function withColorDisplay(controls2, change, set = 0) {
+  const now = change ? { ...colorDisplay(controls2, set), ...change } : COLOR_DEFAULT;
+  const out = { ...controls2 };
+  for (const k of KEYS) {
+    const v = Math.round(Math.min(COLOR_RANGE[k][1], Math.max(COLOR_RANGE[k][0], now[k])) * 1e3) / 1e3;
+    if (v === COLOR_DEFAULT[k]) delete out[name(k, set)];
+    else out[name(k, set)] = v;
+  }
+  return out;
+}
+var BINS = 512;
+var Histogram = class {
+  n = new Float64Array(BINS);
+  total = 0;
+  add(v) {
+    this.n[Math.min(BINS - 1, Math.max(0, Math.floor(v * BINS)))]++;
+    this.total++;
+  }
+  /** the value that this part of all values is below */
+  at(part) {
+    let sum = 0;
+    for (let b = 0; b < BINS; b++) if ((sum += this.n[b]) >= part * this.total) return b / (BINS - 1);
+    return 1;
+  }
+  /** the most common value; light and dark parts of an image are told apart with it */
+  mode() {
+    let best = 0;
+    for (let b = 1; b < BINS; b++) if (this.n[b] > this.n[best]) best = b;
+    return best / (BINS - 1);
+  }
+};
+var DARK = 0.35;
+var BLANK = 0.98;
+function colorLook(data, n, most, gray = 0) {
+  const [low, all, high] = [new Histogram(), new Histogram(), new Histogram()];
+  let [some, blank] = [0, 0];
+  for (let i = 0; i < n; i++) {
+    const [r, g, b] = [data[i] / most, data[n + i] / most, data[2 * n + i] / most];
+    const l = LUMINANCE[0] * r + LUMINANCE[1] * g + LUMINANCE[2] * b;
+    const one = gray ? [r, g, b, l][gray - 1] : null;
+    all.add(one ?? l);
+    if (r === 0 && g === 0 && b === 0) continue;
+    some++;
+    if (Math.min(r, g, b) >= BLANK) {
+      blank++;
+      continue;
+    }
+    low.add(one ?? l);
+    high.add(one ?? Math.max(r, g, b));
+  }
+  if (some < 100) return null;
+  if (some - blank < 1e-3 * some) return { black: 0, white: 1, gamma: 1, dark: false };
+  const back = low.mode();
+  if (back > 0.5) {
+    const white2 = low.at(0.98);
+    return { black: Math.max(0, Math.min(low.at(2e-3), white2 - 0.05)), white: white2, gamma: 1, dark: false };
+  }
+  const black = all.at(5e-3);
+  const white = Math.min(1, Math.max(high.at(0.998), black + 0.01));
+  return { black, white, gamma: 1, dark: high.at(0.95) < DARK };
+}
 
 // packages/core/src/gray.ts
 var GRAY_RANGE = {
@@ -242,6 +337,17 @@ var GRAY_RANGE = {
 };
 var TONES = Object.keys(GRAY_RANGE);
 var MOST = 2n ** 64n - 1n;
+var written = (v, dtype) => dtype === "uint64" ? String(v >= 2 ** 64 ? MOST : BigInt(Math.max(0, Math.round(v)))) : v;
+var windowControl = ([black, white, lowest, highest], dtype) => {
+  const both = (a, b) => [written(a, dtype), written(b, dtype)];
+  return {
+    range: both(black, white),
+    ...lowest === void 0 || highest === void 0 ? {} : { window: both(Math.min(black, white, lowest), Math.max(black, white, highest)) }
+  };
+};
+var TAG2 = "// allineate gray image v1";
+var isGrayShader = (shader) => typeof shader === "string" && shader.startsWith(TAG2);
+var key = (k, at) => at.channels > 1 ? `${k}${at.channel}` : k;
 var LIMITS = {
   uint8: [0, 255],
   int8: [-128, 127],
@@ -252,6 +358,64 @@ var LIMITS = {
   uint64: [0, 2 ** 64],
   float32: [0, 1]
 };
+var isWholeText = (v) => typeof v === "string" && /^(0|[1-9][0-9]{0,19})$/.test(v) && BigInt(v) <= MOST;
+var pair = (v) => {
+  if (!Array.isArray(v) || v.length !== 2) return null;
+  const n = v.map((x) => isWholeText(x) ? Number(x) : x);
+  return n.every((x) => typeof x === "number" && Number.isFinite(x)) ? n : null;
+};
+var nextTo = (v, dtype, span) => dtype === "float32" ? span / 1e3 : Math.max(1, 2 ** (Math.floor(Math.log2(Math.abs(v) || 1)) - 51));
+var between = (v, [lo, hi, , normal]) => typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : normal;
+function grayDisplay(controls2, at, dtype) {
+  const get = (k) => controls2?.[key(k, at)];
+  const [black, white] = pair(get("value")?.range) ?? LIMITS[dtype];
+  const color = get("color");
+  return {
+    show: get("show") !== false,
+    color: typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color) ? color.toLowerCase() : "#ffffff",
+    fire: get("fire") === true,
+    black,
+    white,
+    brightness: between(get("brightness"), GRAY_RANGE.brightness),
+    contrast: between(get("contrast"), GRAY_RANGE.contrast),
+    gamma: between(get("gamma"), GRAY_RANGE.gamma)
+  };
+}
+function grayTrack(controls2, at, dtype) {
+  const value = controls2?.[key("value", at)];
+  const range = pair(value?.range);
+  if (!range) return [...LIMITS[dtype]];
+  const [lo, hi] = [Math.min(...range), Math.max(...range)];
+  const window2 = pair(value?.window);
+  if (window2 && window2[1] > window2[0]) return [Math.min(lo, window2[0]), Math.max(hi, window2[1])];
+  const most = hi + (hi - lo || 1) / 4;
+  return dtype === "float32" ? [Math.min(0, lo), most] : [Math.min(0, lo), Math.min(LIMITS[dtype][1], Math.ceil(most))];
+}
+function withGrayDisplay(controls2, change, at, dtype) {
+  const now = { ...grayDisplay(controls2, at, dtype), ...change };
+  const out = { ...controls2 };
+  const put = (k, v, normal) => {
+    if (v === normal) delete out[key(k, at)];
+    else out[key(k, at)] = v;
+  };
+  if (change.black !== void 0 || change.white !== void 0) {
+    const [lowest, highest] = grayTrack(controls2, at, dtype);
+    const stored = (v) => dtype === "float32" ? Number(v.toPrecision(6)) : Math.round(v);
+    let black = stored(now.black);
+    let white = stored(now.white);
+    if (white === black) {
+      const step = nextTo(black, dtype, highest - lowest);
+      if (black + step > highest) black -= step;
+      else white += step;
+    }
+    out[key("value", at)] = windowControl([black, white, lowest, highest], dtype);
+  }
+  if (at.channels > 1) put("show", now.show, true);
+  put("color", now.color, "#ffffff");
+  put("fire", now.fire, false);
+  for (const k of TONES) put(k, Math.round(between(now[k], GRAY_RANGE[k]) * 1e3) / 1e3, GRAY_RANGE[k][3]);
+  return out;
+}
 
 // packages/core/src/panels.ts
 var near = (a, b, tol, part = 0) => a.length === b.length && Array.from(a).every((v, i) => Math.abs(v - b[i]) <= Math.max(tol, part * Math.abs(v)));
@@ -614,8 +778,8 @@ function bidsProperties(path) {
   const parts = stemOf(path).split("_");
   for (const p of parts) {
     const m = p.match(/^([a-zA-Z]+)-(.+)$/);
-    const key = m && ENTITY[m[1]];
-    if (key && m) out[key] = m[2];
+    const key2 = m && ENTITY[m[1]];
+    if (key2 && m) out[key2] = m[2];
   }
   const last = parts[parts.length - 1] ?? "";
   if (parts.length > 1 && /^[A-Za-z0-9]+$/.test(last)) {
@@ -690,10 +854,10 @@ function pickViews(images, now, n) {
   for (const i of more) if (out.length < n && !out.includes(i)) out.push(i);
   return out;
 }
-function tellApart(name, names) {
+function tellApart(name2, names) {
   const parts = (n) => n.replace(/\.[A-Za-z0-9]{1,5}$/, "").split(/[_\s]+/);
   const all = names.map((n) => new Set(parts(n)));
-  return parts(name).filter((t) => !all.every((s) => s.has(t))).join(" ");
+  return parts(name2).filter((t) => !all.every((s) => s.has(t))).join(" ");
 }
 
 // packages/app/src/side-files.ts
@@ -1192,7 +1356,7 @@ function installViews(o) {
       twins.map((k) => planes()[k]?.name ?? "")
     ) || file})` : p.contrast;
   };
-  const name = (i) => {
+  const name2 = (i) => {
     const p = planes()[i];
     const what = p?.contrast || sameSection(placed_(), i).length > 1 ? stain(i) : "";
     const who = new Set(placed_().map((q) => q.subject)).size > 1 ? placed_()[i]?.subject : void 0;
@@ -1261,12 +1425,12 @@ function installViews(o) {
   function header(i, h2) {
     const v = views[i];
     const said = status(i);
-    const key = JSON.stringify([v.plane, !!v.own, !!align, said, placed_().map((p) => [p.subject, p.section, p.contrast]), views.length]);
-    if (key === h2.key) return;
-    h2.key = key;
+    const key2 = JSON.stringify([v.plane, !!v.own, !!align, said, placed_().map((p) => [p.subject, p.section, p.contrast]), views.length]);
+    if (key2 === h2.key) return;
+    h2.key = key2;
     const pick = document.createElement("select");
     pick.setAttribute("aria-label", `Image in view ${i + 1}`);
-    pick.append(...sectionsOf(placed_()).flatMap((g) => g.images.map((k) => new Option(name(k), String(k)))));
+    pick.append(...sectionsOf(placed_()).flatMap((g) => g.images.map((k) => new Option(name2(k), String(k)))));
     pick.value = String(v.plane);
     pick.onchange = () => {
       setActive(i);
@@ -1371,7 +1535,7 @@ function installViews(o) {
       }
       const bad = many && i !== active ? o.problem(v.plane) : null;
       const wait = going?.slow && going.view === i ? going.plane : many && i !== active && o.loading(v.plane) ? v.plane : null;
-      const text = bad ? `This image cannot be shown: ${bad}.` : wait !== null ? `Loading ${name(wait)}…` : "";
+      const text = bad ? `This image cannot be shown: ${bad}.` : wait !== null ? `Loading ${name2(wait)}…` : "";
       h2.none.style.display = text ? "" : "none";
       h2.none.textContent = text;
       const next = align?.way === "points" ? nextPoint(align.match) : null;
@@ -1906,7 +2070,7 @@ function installViews(o) {
         on: !!info,
         views: (info ? views : []).map((v, i) => ({
           ...v,
-          name: name(v.plane),
+          name: name2(v.plane),
           status: status(i).map((s) => s.text).join(", ")
         })),
         active,
@@ -2019,8 +2183,8 @@ var isPlainShader = (shader) => typeof shader === "string" && /#uicontrol float 
 function channelKind(l) {
   return isChannelShader(l.shader) ? "channel" : isPlainShader(l.shader) ? "plain" : "custom";
 }
-function stainFromName(name) {
-  const m = name.match(/^([A-Za-z0-9]+) (?:slab|strip)\b/);
+function stainFromName(name2) {
+  const m = name2.match(/^([A-Za-z0-9]+) (?:slab|strip)\b/);
   return m?.[1] ?? "";
 }
 function channelFromLayer(l, stainOf) {
@@ -2050,6 +2214,30 @@ function channelFromLayer(l, stainOf) {
 }
 function channelControls(c) {
   return { color: c.color, fire: c.lut === "fire", lo: c.lo, hi: c.hi, contrast: c.contrast, brightness: c.brightness, gamma: c.gamma };
+}
+function autoWindow(v, o = {}) {
+  const pLo = o.pLo ?? 5e-3, pHi = o.pHi ?? 0.998, floor = o.floor ?? Math.log(11);
+  const BINS2 = 1200, W = 12 / BINS2, hist = new Float64Array(BINS2);
+  let n = 0, sum = 0;
+  for (let i = 0; i < v.length; i++) {
+    const x = v[i] ?? 0;
+    if (!(x >= floor)) continue;
+    hist[Math.min(BINS2 - 1, Math.floor(x / W))]++;
+    n++;
+    sum += x;
+  }
+  if (n < 100) return null;
+  const pct = (p) => {
+    let acc = 0;
+    for (let b = 0; b < BINS2; b++) if ((acc += hist[b]) >= p * n) return (b + 0.5) * W;
+    return 12;
+  };
+  const lo = clamp(pct(pLo), CONTROL_RANGE.lo);
+  const hi = clamp(Math.max(pct(pHi), lo + 0.5), CONTROL_RANGE.hi);
+  const um2 = Math.min(0.95, Math.max(0.05, (sum / n - lo) / Math.max(hi - lo, 0.01)));
+  const gamma = clamp(Math.log(0.4) / Math.log(um2), [0.4, 2.5]);
+  const r2 = (x) => Math.round(x * 100) / 100;
+  return { lo: r2(lo), hi: r2(hi), gamma: r2(gamma) };
 }
 
 // packages/app/src/modes/state.ts
@@ -2098,6 +2286,54 @@ var KEY_LIST = [
 var MODEL_LAYER = /^(allineate |hwseg |python )/;
 var isTraceLayer = (l) => l.name.startsWith("trace: ") || l.name === "trace outlines";
 var isResultLayer = (l) => l.type === "segmentation" && !isTraceLayer(l) || MODEL_LAYER.test(l.name);
+
+// packages/app/src/compare/picture-look.ts
+var ONE = { channel: 0, channels: 1 };
+var TYPE = "float32";
+function pictureKind(l) {
+  if (isGrayShader(l.shader)) return "gray";
+  if (isColorShader(l.shader)) return "color";
+  return channelKind(l) === "custom" ? null : "stain";
+}
+var controls = (l) => l.shaderControls ?? {};
+function pictureLook(l) {
+  const kind = pictureKind(l);
+  if (kind === "gray") {
+    const { black, white, brightness: brightness2, contrast: contrast2, gamma: gamma2, color: color2, fire } = grayDisplay(controls(l), ONE, TYPE);
+    return { black, white, brightness: brightness2, contrast: contrast2, gamma: gamma2, color: color2, fire };
+  }
+  if (kind === "color") return colorDisplay(controls(l));
+  const { lo, hi, brightness, contrast, gamma, color, lut } = channelFromLayer(l);
+  return { black: lo, white: hi, brightness, contrast, gamma, color, fire: lut === "fire" };
+}
+var pictureTrack = (l) => pictureKind(l) === "gray" ? grayTrack(controls(l), ONE, TYPE) : pictureKind(l) === "color" ? [0, 1] : [0, MOST_LOG];
+function withLook(l, look) {
+  if (!look || !Object.keys(look).length) return l;
+  const kind = pictureKind(l);
+  if (kind === "gray") return { ...l, shaderControls: withGrayDisplay(controls(l), look, ONE, TYPE) };
+  if (kind === "color") return { ...l, shaderControls: withColorDisplay(controls(l), look) };
+  if (!kind) return l;
+  const c = channelFromLayer(l);
+  const {
+    black: lo = c.lo,
+    white: hi = c.hi,
+    fire,
+    color = c.color,
+    brightness = c.brightness,
+    contrast = c.contrast,
+    gamma = c.gamma
+  } = look;
+  const d = { ...c, lo, hi, color, brightness, contrast, gamma, lut: fire ?? c.lut === "fire" ? "fire" : "color" };
+  return { ...l, shader: CHANNEL_SHADER, shaderControls: channelControls(d) };
+}
+function changedLook(l, look, change) {
+  const start = pictureLook(l);
+  const all = Object.entries({ ...look, ...change }).filter(([k]) => k in start);
+  const points = all.some(([k, v]) => (k === "black" || k === "white") && v !== start[k]);
+  const out = Object.fromEntries(all.filter(([k, v]) => k === "black" || k === "white" ? points : v !== start[k]));
+  return change && Object.keys(out).length ? out : void 0;
+}
+var TONES2 = { ...GRAY_RANGE, saturation: COLOR_RANGE.saturation, gray: COLOR_RANGE.gray, invert: COLOR_RANGE.invert };
 
 // packages/app/src/modes/dom.ts
 function h(tag, props = {}, ...kids) {
@@ -2170,7 +2406,7 @@ function openMenu(at, title, rows, foot = "") {
   const outside = (e) => {
     if (!pop.contains(e.target) && !at.contains(e.target)) close?.(false);
   };
-  const key = (e) => {
+  const key2 = (e) => {
     if (e.key === "Escape") close?.(true);
     else if (!pop.contains(e.target)) return;
     if (e.key !== "Tab" && e.key !== "Enter" && e.key !== " ") e.preventDefault();
@@ -2182,12 +2418,12 @@ function openMenu(at, title, rows, foot = "") {
     pop.remove();
     at.setAttribute("aria-expanded", "false");
     view.removeEventListener("pointerdown", outside, true);
-    view.removeEventListener("keydown", key, true);
+    view.removeEventListener("keydown", key2, true);
     view.removeEventListener("blur", away);
     if (back && at.isConnected) at.focus();
   };
   view.addEventListener("pointerdown", outside, true);
-  view.addEventListener("keydown", key, true);
+  view.addEventListener("keydown", key2, true);
   view.addEventListener("blur", away);
   pop.querySelector("button, input")?.focus();
 }
@@ -2252,6 +2488,7 @@ function installSetViews(o) {
   let was = null;
   let colors = [];
   let ranges = /* @__PURE__ */ new Map();
+  let owned = /* @__PURE__ */ new Set();
   let match = null;
   let size = { width: 1, height: 1 };
   let quick = false;
@@ -2261,6 +2498,10 @@ function installSetViews(o) {
   const besideIn = (show2) => beside.find((b) => b.role === otherIn(show2, has()));
   const nameOf2 = (show2) => besideIn(show2)?.name ?? viewText(show2);
   const theName = (show2) => besideIn(show2)?.name ? `Slab ${besideIn(show2).name}` : `The ${viewText(show2)}`;
+  const shortName = (show2) => {
+    const name2 = besideIn(show2) ? nameOf2(show2) : stainsIn(show2, has()).join(" + ");
+    return name2.charAt(0).toUpperCase() + name2.slice(1);
+  };
   const asks = (show2) => {
     const b = besideIn(show2);
     return b?.ask && !known.has(b.ask) ? b.ask : "";
@@ -2293,6 +2534,7 @@ function installSetViews(o) {
     const c = channelFromLayer(l);
     return c.kind === "channel" && c.color !== "#ffffff" ? c.color : COLORS[stains[i].stain] ?? paletteColor(i);
   }
+  const measured = (stain) => owned.has(stain) ? void 0 : ranges.get(stain);
   function make(list) {
     const on = new Set([...seen().map((i) => set.views[i].show), ...going ? [going.from] : []].flatMap(namesOf));
     const out = [];
@@ -2302,14 +2544,14 @@ function installSetViews(o) {
     });
     colors = found.map(({ s, i, l }) => ({ stain: s.stain, color: color(l, i) }));
     const base = (l) => ({ type: "image", source: l.source });
-    const hidden = (name) => on.has(name) ? {} : { visible: false };
+    const hidden = (name2) => on.has(name2) ? {} : { visible: false };
     for (const { s, l } of found) {
       const c = channelFromLayer(l);
       const look = c.kind === "channel" ? { shader: CHANNEL_SHADER, shaderControls: channelControls({ ...c, color: "#ffffff", lut: "color" }) } : { shader: l.shader, shaderControls: l.shaderControls ?? {} };
       out.push({ ...base(l), ...look, name: alone(s.stain), opacity: 1, blend: "default", ...hidden(alone(s.stain)) });
     }
     for (const { s, i, l } of found) {
-      const c = { ...channelFromLayer(l), ...ranges.get(s.stain), color: color(l, i), lut: "color" };
+      const c = { ...channelFromLayer(l), ...measured(s.stain), color: color(l, i), lut: "color" };
       out.push({
         ...base(l),
         name: inColor(s.stain),
@@ -2322,7 +2564,12 @@ function installSetViews(o) {
     }
     for (const b of beside)
       if (on.has(other(b.role))) {
-        if (b.layer) out.push({ ...b.layer, ...rough && fine(b) ? { crossSectionRenderScale: ROUGH } : {}, name: other(b.role) });
+        if (b.layer)
+          out.push({
+            ...withLook(b.layer, set.looks?.[b.role]),
+            ...rough && fine(b) ? { crossSectionRenderScale: ROUGH } : {},
+            name: other(b.role)
+          });
         else bringIn(b);
       }
     return out;
@@ -2485,6 +2732,7 @@ function installSetViews(o) {
     stains = [...of];
     beside = [...others];
     ranges = /* @__PURE__ */ new Map();
+    owned = /* @__PURE__ */ new Set();
     size = um2;
     panels = [];
     measure();
@@ -2759,9 +3007,9 @@ function installSetViews(o) {
     const one = seen().length === 1;
     const drawn = overOf(v);
     const over2 = drawn && overText(drawn);
-    const key = JSON.stringify([i, letters, over2, n, one, enlarged, tight()]);
-    if (key === h2.key) return;
-    h2.key = key;
+    const key2 = JSON.stringify([i, letters, over2, n, one, enlarged, tight()]);
+    if (key2 === h2.key) return;
+    h2.key = key2;
     const pick = button("", "What this view shows", () => menu(pick, i));
     pick.className = "hwv-pick";
     pick.setAttribute("aria-haspopup", "true");
@@ -2815,17 +3063,17 @@ function installSetViews(o) {
       const here = performance.now() < noDraw && i === set.active && besideIn(set.views[i].show);
       const lost = failed(set.views[i].show);
       const slow = late(set.views[i].show);
-      const name = nameOf2(set.views[i].show);
+      const name2 = nameOf2(set.views[i].show);
       h2.say.style.display = wait || here || lost || slow ? "" : "none";
-      h2.say.textContent = here ? isNear(here.role) ? "Draw in a view of the open sample" : "Draw in a view of a stain" : lost || (slow === "long" ? `${theName(set.views[i].show)} has not come yet: ${why()}. The page keeps asking.` : wait || slow ? loading(set.views[i].show, name) : "");
+      h2.say.textContent = here ? isNear(here.role) ? "Draw in a view of the open sample" : "Draw in a view of a stain" : lost || (slow === "long" ? `${theName(set.views[i].show)} has not come yet: ${why()}. The page keeps asking.` : wait || slow ? loading(set.views[i].show, name2) : "");
       const at = sp && mouse && mouse.view !== k && panels[mouse.view] ? seenAt(mouse, k, sp) : null;
       h2.cross.style.display = at ? "" : "none";
       if (at) h2.cross.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;
     });
   }
-  function loading(show_, name) {
+  function loading(show_, name2) {
     const b = besideIn(show_);
-    if (!b?.part) return `Loading ${name}…`;
+    if (!b?.part) return `Loading ${name2}…`;
     const part = b.part();
     return `${theName(show_)} is loading…${part ? ` ${Math.floor(100 * part)} %` : ""}`;
   }
@@ -2871,6 +3119,30 @@ function installSetViews(o) {
     const of = managedLayers.filter((m) => names.has(m.name)).flatMap((m) => m.layer?.renderLayers.map((r) => r.layerChunkProgressInfo) ?? []);
     const wanted = of.filter((q) => q?.numVisibleChunksNeeded);
     return wanted.length > 0 && wanted.every((q) => !q.numVisibleChunksAvailable);
+  }
+  function valuesIn(k, layer) {
+    const c = panels[k] && cameraOf(panels[k].nav);
+    const sp = steps();
+    const l = core.viewer.layerManager.managedLayers.find((q) => q.name === layer);
+    const from = l?.layer?.renderLayers.find((r) => r.getValueAt);
+    if (!c || !sp || !from) return [];
+    const { clientWidth: w, clientHeight: h2 } = panels[k].panel.element;
+    const [ix, iy] = ["x", "y"].map((d) => core.dimensionNames().indexOf(d));
+    const px = c.zoom * sp.least;
+    const step = Math.max(1, Math.sqrt(w * h2 / 4e4));
+    const out = [];
+    for (let y = step / 2; y < h2; y += step)
+      for (let x = step / 2; x < w; x += step) {
+        const at = Float32Array.from(c.position);
+        at[ix] += (x - w / 2) * px / sp.x;
+        at[iy] += (y - h2 / 2) * px / sp.y;
+        const v = from.getValueAt(at);
+        if (v === null || v === void 0) continue;
+        (Array.isArray(v) || ArrayBuffer.isView(v) ? [...v] : [v]).forEach(
+          (q, i) => (out[i] ??= []).push(Number(q))
+        );
+      }
+    return out;
   }
   function seenAt(m, i, sp) {
     const [a, b] = [cameraOf(panels[m.view].nav), cameraOf(panels[i].nav)];
@@ -3035,7 +3307,8 @@ function installSetViews(o) {
       going = null;
       enlarged = null;
       const here = linked() ? void 0 : whereIs(0);
-      set = structuredClone(next);
+      const { looks } = set;
+      set = { ...structuredClone(next), ...looks ? { looks } : {} };
       if (here) for (const v of set.views) v.own = { ...here };
       changed();
       return true;
@@ -3052,6 +3325,71 @@ function installSetViews(o) {
     /** what the menu of a view does for its stains: a range for the part of the image on screen (the ranges of a whole slab are too wide at cell level) */
     onMatch(cb) {
       match = cb;
+    },
+    /** the picture that the chosen view shows; null: it shows stains */
+    picture() {
+      const b = set && besideIn(set.views[set.active].show);
+      if (!b) return null;
+      const show_ = set.views[set.active].show;
+      const name2 = nameOf2(show_);
+      const l = asks(show_) ? void 0 : b.layer;
+      const kind = l ? pictureKind(l) : null;
+      if (!l || !kind) return { role: b.role, name: name2, kind: null, look: {}, opened: {}, track: [0, 1] };
+      const now = withLook(l, set.looks?.[b.role]);
+      return { role: b.role, name: name2, kind, look: pictureLook(now), opened: pictureLook(l), track: pictureTrack(now) };
+    },
+    /** changes how a picture beside the stains is shown; null: as it opened */
+    setLook(role, change) {
+      const b = beside.find((q) => q.role === role);
+      if (!set || !b?.layer) return;
+      const looks = { ...set.looks, [role]: changedLook(b.layer, set.looks?.[role], change) };
+      if (!looks[role]) delete looks[role];
+      if (Object.keys(looks).length) set.looks = looks;
+      else delete set.looks;
+      core.refreshViews();
+      told();
+    },
+    /** black and white point (and gamma) that suit a picture, from its part in the chosen view; null: nothing of it is there */
+    autoLook(role) {
+      const b = beside.find((q) => q.role === role);
+      const k = set ? seen().indexOf(set.active) : -1;
+      if (!b?.layer || k < 0) return null;
+      const kind = pictureKind(b.layer);
+      const v = valuesIn(k, other(role));
+      const n = v[0]?.length ?? 0;
+      if (!n) return null;
+      if (kind === "color") {
+        const l = colorLook(v.flat(), n, 255, set.looks?.[role]?.gray ?? 0);
+        return l && { black: l.black, white: l.white, gamma: l.gamma };
+      }
+      if (kind === "stain") {
+        const w2 = autoWindow(v[0].map((x) => Math.log(x + 1)));
+        return w2 && { black: w2.lo, white: w2.hi, gamma: w2.gamma };
+      }
+      const w = valueWindow(v[0], 5e-3, 0.998);
+      return w && { black: w[0], white: w[1], gamma: 1 };
+    },
+    /** the stains as the chosen view shows them; null: it shows another picture */
+    stains() {
+      if (!set || besideIn(set.views[set.active].show)) return null;
+      const on = stainsIn(set.views[set.active].show, has());
+      const list = core.layers();
+      return stains.flatMap((s, i) => {
+        const l = list.find((x) => x.name === s.layer);
+        if (!l) return [];
+        const range = on.length > 1 ? measured(s.stain) : void 0;
+        const own = channelFromLayer(l).color;
+        return [{ ...s, shown: on.includes(s.stain), color: on.length > 1 ? color(l, i) : own, ...range ? { range } : {} }];
+      });
+    },
+    /** the names of the views on screen, for a person who picks one */
+    names: () => set ? seen().map((i) => ({ view: i, name: shortName(set.views[i].show) })) : [],
+    /** the layers whose range a person set: where several are combined, too, it takes the place of the measured one */
+    setOwned(layers) {
+      const next = stains.filter((s) => layers.includes(s.layer)).map((s) => s.stain);
+      if (next.length === owned.size && next.every((s) => owned.has(s))) return;
+      owned = new Set(next);
+      if (set) core.refreshViews();
     },
     /** each stain gets its own brightness range where several are combined (at one range for all they look alike) */
     setRanges(next) {
@@ -3169,11 +3507,11 @@ function installAlign3d(o) {
     if (!w) return [];
     const b = beside();
     return SIDES.flatMap(
-      (side) => w.layers[side].flatMap((name) => {
-        const l = list.find((q) => q.name === name);
+      (side) => w.layers[side].flatMap((name2) => {
+        const l = list.find((q) => q.name === name2);
         if (!l) return [];
         const source = side === "own" ? besideSource({ ...b, matrix: shownBy }, w.info) : l.source;
-        return [{ ...l, name: copyOf(side, name), source, visible: true, opacity: 1 }];
+        return [{ ...l, name: copyOf(side, name2), source, visible: true, opacity: 1 }];
       })
     );
   }
@@ -3330,9 +3668,9 @@ function installAlign3d(o) {
       box.append(marks, scale, next);
       const head = el("div", "al3-head");
       head.dataset.side = side;
-      const name = el("b", "", w.names[side]);
-      name.title = w.names[side];
-      head.append(name, el("span"));
+      const name2 = el("b", "", w.names[side]);
+      name2.title = w.names[side];
+      head.append(name2, el("span"));
       let plane = null;
       if (!flat(side)) {
         plane = el("input");
