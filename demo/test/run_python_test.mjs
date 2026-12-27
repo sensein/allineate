@@ -1,0 +1,78 @@
+// Python in the Run tab (issue #450): the code stands in a drawer beside the image, what it marks is proposed as outlines, and code of others never
+// runs by itself. One made-up strip (zarr_stores.mjs); Python comes from the site itself. Env: SITE, SHOT_DIR, PORT
+import { chromium } from 'playwright';
+import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+import { watchCsp } from './csp_watch.mjs';
+import { makeZarr, serveZarrs } from './zarr_stores.mjs';
+const PORT = +(process.env.PORT || 8499), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), SITE = process.env.SITE;
+const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), SITE, String(PORT)]);
+await new Promise((res) => srv.stdout.once('data', res));
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const csp = watchCsp(browser);
+let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + String(detail).slice(0, 600) : '')); };
+
+// ---- a strip with a bright disk that has a dark hole, a bright square, and one that is small
+const um = (name) => ({ name, type: 'space', unit: 'micrometer' }), ID = 'e4500000-0000-4000-8000-000000000450';
+const bright = (y, x) => { const r = Math.hypot(y - 90, x - 80); return (r < 50 && r > 14) || (y >= 60 && y < 130 && x >= 170 && x < 230) || (y >= 160 && y < 168 && x >= 150 && x < 158); };
+const store = makeZarr({ v: 2, codecName: 'blosc', dtype: 'uint16', axes: [{ name: 't', type: 'time', unit: 'second' }, { name: 'c', type: 'channel' }, um('z'), um('y'), um('x')], shape: [1, 1, 8, 192, 256], chunk: [1, 1, 8, 64, 64],
+  scale: [1, 1, 5, 2, 2], levels: 3, value: ([, , , y, x]) => (bright(y, x) ? 2000 : 20) });
+const strip = { zarr: ID, sub: 'MADEUP', session: '20260101h00m00s00', sample: '1', stain: 'YO', chunk: 1 }, link = { v: 1, ui: { sub: strip.sub, stain: strip.stain, sample: strip.sample, session: strip.session, mode: 'slab', app: 'annotate' } };
+const until = (p, f, ms = 30000, arg = null) => p.waitForFunction(f, arg, { timeout: ms }).then(() => true, () => false);
+async function open() {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } }), p = await ctx.newPage(); p.errs = []; p.on('pageerror', (e) => p.errs.push(e.message)); p.on('dialog', (d) => d.accept());
+  await ctx.route((u) => u.hostname !== '127.0.0.1', (r) => { p.errs.push(`asked for ${r.request().url()}`); return r.abort(); });
+  await serveZarrs(ctx, new Map([[ID, store]]));
+  await ctx.route(/dandiarchive\.s3\.amazonaws\.com\/\?/, (r) => { const q = new URL(r.request().url()).searchParams, keys = [...store.keys()].map((k) => `zarr/${ID}/${k}`).filter((k) => k.startsWith(q.get('prefix')) && k > (q.get('start-after') || '')).sort();
+    return r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/xml', body: `<ListBucketResult><KeyCount>${keys.length}</KeyCount><IsTruncated>false</IsTruncated>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('')}</ListBucketResult>` }); });
+  await ctx.route('**/assets.json', (r) => r.fulfill({ json: [strip] }));
+  await p.goto(`http://127.0.0.1:${PORT}/index.html#s=${encodeURIComponent(JSON.stringify(link))}`);
+  check('the page opens the strip in Annotate', await until(p, () => { const h = window.__modes && window.__shell.hook(); return !!(h && h.ready && h.core && h.core.layerSourceUrls().length && window.__modes.mode === 'annotate'); }, 90000), p.errs.join(' ; ')); return p;
+}const p = await open(), text = (q) => p.textContent(q), T = (js) => p.evaluate(`(() => { const t = window.__shell.hook().trace; return ${js}; })()`), found = () => T('t.proposals()'), shapes = () => T('t.regions()');
+const layers = () => p.evaluate(() => window.__shell.hook().core.layers().map((l) => l.name).join()), mainWidth = () => p.$eval('main', (e) => Math.round(e.getBoundingClientRect().width));
+const run = async (b = '#hw-run-go') => { await p.click(b); const ok = await until(p, () => !document.getElementById('hw-run-result').hidden && document.getElementById('hw-run-progress').hidden, 180000); return ok ? text('#hw-run-result') : 'nothing after three minutes'; };
+const write = (code) => p.fill('#hw-code-text', code);
+
+// ---- the drawer
+await p.keyboard.press('r'); await until(p, () => document.querySelector('#hw-run-model')?.options.length >= 3); await p.selectOption('#hw-run-model', 'python:example');
+check('the example is in the list of models, with its setting', (await p.inputValue('#hw-run-set-smooth')) === '300' && /^9 lines, by this site/.test(await text('#hw-run-coderow')), await text('#hw-run-panel'));
+check('the drawer is closed at first', !(await p.isVisible('#hw-code'))); const wide = await mainWidth(), had = await layers();
+await p.click('#hw-run-code'); check('Read code pulls the drawer out, and the image keeps the rest', (await p.isVisible('#hw-code-text')) && (await mainWidth()) < wide - 200, `${wide} -> ${await mainWidth()}`);
+check('the example is only read', await p.$eval('#hw-code-text', (e) => e.readOnly && /ng\.read/.test(e.value)));
+{ const w = await mainWidth(); await p.click('#hw-code-larger'); check('Larger makes it larger, and leaves the image room', (await mainWidth()) < w && (await mainWidth()) >= 200, await mainWidth()); await p.click('#hw-code-larger'); }
+await p.click('#hw-sidetabs [data-side="list"]'); check('it goes with the tab', !(await p.isVisible('#hw-code'))); await p.click('#hw-sidetabs [data-side="run"]'); check('... and comes back with it', await p.isVisible('#hw-code'));
+
+// ---- the example runs; what it marks is proposed
+await until(p, () => !document.getElementById('hw-run-go').disabled); await p.fill('#hw-run-set-smooth', '5000'); check('a setting out of its range cannot run, and it says why', (await p.isDisabled('#hw-run-go')) && (await p.isDisabled('#hw-code-go')) && /from 0 to 2000/.test(await text('#hw-run-problem')), await text('#hw-run-problem'));
+await p.fill('#hw-run-set-smooth', '4'); await p.fill('#hw-run-leave', '0.001'); const said = await run('#hw-code-go'), list = await found();
+check('it finds the disk and the square', /^2 shapes found on plane \d+\./.test(said) && list.length === 2, said + JSON.stringify(list)); check('what it printed is under the code', /^bright side of \d/.test(await text('#hw-code-out')), await text('#hw-code-out'));
+check('no layer was added', (await layers()) === had, await layers()); check('they are on the image, with dashes', await until(p, () => document.getElementById('ng').contentDocument.querySelectorAll('[data-trace-proposals] polygon').length === 2, 10000));
+{ const want = Math.PI * (50 * 50) * 4e-6, big = Math.max(...list.map((x) => x.area + 0)); check('the disk has its place and size', Math.abs(big - (want - Math.PI * 14 * 14 * 4e-6)) < 0.15 * want, `${big} of ${want}`); }
+await p.screenshot({ path: path.join(SHOTS, 'run_python.png') });
+await run(); check('the same again takes the place of the open ones', (await found()).length === 2);
+await p.click('#hw-run-see'); await p.click('#hw-found li:first-child button.hw-found-keep'); check('Keep makes an annotation of it', await until(p, () => window.__shell.hook().trace.regions().length === 1, 60000));
+{ const s = (await T('t.shapes()'))[0], r = s.params.run, id = (await shapes())[0].id; check('it says which code and settings made it', r.model === 'python' && /^[0-9a-f]{64}$/.test(r.code_sha256) && r.settings.smooth === 4 && r.input.stain === 'YO', JSON.stringify(r));
+  await p.evaluate(([i]) => { const t = window.__shell.hook().trace; t.edit(i, { op: 'translate', d: [1, 1] }); t.select(i); }, [id]); await until(p, () => document.getElementById('hw-history')); const h = await text('#hw-history').catch(() => ''); check('its history says Python code, not a model', /Drafted by Python code \(allineate\.run python@[0-9a-f]{12}\)/.test(h), h); }
+await p.evaluate(() => window.__shell.hook().trace.discard()); await p.evaluate(() => window.__shell.hook().trace.select(null));
+
+// ---- code of one's own
+await p.click('#hw-sidetabs [data-side="run"]'); p.removeAllListeners('dialog'); let asked = ''; p.on('dialog', (d) => { asked = d.message(); d.accept(); });
+await p.click('#hw-code-copy'); check('Change this code makes it the person\'s own, without asking when there is only a demo', !asked && (await p.inputValue('#hw-run-model')) === 'python:own' && !(await p.$eval('#hw-code-text', (e) => e.readOnly)), asked);
+await write('# setting: cut 4, 0 to 9\nv = await ng.read(depth=3)\nprint("cut", cut, v.data.shape[0])\nawait ng.annotations([[0, 1, 1]], view=v)\nawait ng.segmentation(v.data > cut, view=v, name="<img src=x onerror=alert(1)>")');
+check('the settings follow the code', await until(p, () => document.querySelector('#hw-run-set-cut')?.value === '4' && !document.querySelector('#hw-run-set-smooth'))); await p.fill('#hw-run-set-cut', '5');
+const mine = await run('#hw-code-go'); check('it runs with the setting; the three pieces are found, points are named as left out', /^3 shapes/.test(mine) && /1 point not shown/.test(mine) && /^cut 5(\.0)? 3/.test(await text('#hw-code-out')) && (await layers()) === had, mine + (await text('#hw-code-out')));
+check('no text of the code becomes a label', (await found()).every((x) => x.label.text === 'tissue')); await p.evaluate(() => window.__shell.hook().trace.discard());
+await write('v = await ng.read(depth=1)\nprint("so far")\nnothing_here'); const bad = await run('#hw-code-go'); check('an error is said in one line, and in full under the code', /^NameError: name 'nothing_here' is not defined/.test(bad) && /^so far[^]*line 3/.test(await text('#hw-code-out')), bad + ' | ' + (await text('#hw-code-out')));
+await write('v = await ng.read(depth=1)'); const none = await run('#hw-code-go'); check('code that marks nothing says so', /did not call ng\.segmentation/.test(none), none);
+await write('import numpy as np\nv = await ng.read(depth=1)\nclass V:\n    data = np.zeros((1, 2, 2))\nawait ng.segmentation(np.ones((1, 2, 2)), view=V)'); const odd = await run('#hw-code-go'); check('marks of another shape are refused', /shape of the last ng\.read/.test(odd) && !(await found()).length, odd);
+await write('# setting: cut\nprint(1)'); check('a setting that cannot be read stops the run, with its line', (await until(p, () => /Line 1 of the code/.test(document.getElementById('hw-run-problem').textContent))) && (await p.isDisabled('#hw-code-go')));
+await p.focus('#hw-code-text'); await p.keyboard.type('rf'); check('letters are typed, not taken as keys of the page', (await p.isVisible('#hw-code')) && /rf/.test(await p.inputValue('#hw-code-text')));
+const kept = await p.inputValue('#hw-code-text'); await p.keyboard.press('Escape'); check('Escape closes the drawer, and the focus goes to its button', !(await p.isVisible('#hw-code')) && (await p.evaluate(() => document.activeElement.id)) === 'hw-run-code'); check('the image has its width back', (await mainWidth()) === wide);
+await p.click('#hw-run-code'); check('the code is still there', (await p.inputValue('#hw-code-text')) === kept);
+await p.selectOption('#hw-run-model', 'python:example'); asked = ''; await p.click('#hw-code-copy'); check('code of one\'s own is replaced only after asking', /takes the place/.test(asked), asked);
+
+// ---- blind, and code that a file brings
+await p.evaluate(() => { const b = document.getElementById('hw-blind'); b.checked = true; b.dispatchEvent(new Event('change')); }); check('blind closes it: no result of software can be made', await until(p, () => getComputedStyle(document.getElementById('hw-code')).display === 'none' || !document.getElementById('hw-code').offsetParent, 5000)); await p.evaluate(() => { const b = document.getElementById('hw-blind'); b.checked = false; b.dispatchEvent(new Event('change')); });
+await until(p, () => !!document.getElementById('hw-code').offsetParent, 5000); await p.setViewportSize({ width: 820, height: 1100 }); check('on a narrow page it stands under the image, and all of it is in reach', await p.evaluate(() => { const c = document.getElementById('hw-code').getBoundingClientRect(), m = document.querySelector('main').getBoundingClientRect(); return c.top >= m.bottom - 1 && c.left >= 0 && c.right <= innerWidth && c.bottom <= innerHeight && m.height > 200; }));
+
+check('no page errors', !p.errs.length, p.errs.join(' ; ')); check('no Content Security Policy violations', csp.ok(), csp.summary());
+await browser.close(); srv.kill(); console.log(fails ? `${fails} FAILED` : 'ALL PASS'); process.exit(fails ? 1 : 0);

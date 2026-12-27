@@ -170,7 +170,8 @@ export function runOf(params: unknown): Record<string, unknown> | null {
 export function runProvenance(params: unknown): Record<string, unknown> | null {
   const run = runOf(params);
   if (!run) return null;
-  const sha = isText(run.weights_sha256) ? `@${run.weights_sha256.slice(0, 12)}` : '';
+  const hash = run.model === 'python' ? run.code_sha256 : run.weights_sha256;
+  const sha = isText(hash) ? `@${hash.slice(0, 12)}` : '';
   const date =
     isText(run.at) && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/.test(run.at) && Number.isFinite(Date.parse(run.at)) ? run.at : null;
   return {
@@ -179,6 +180,6 @@ export function runProvenance(params: unknown): Record<string, unknown> | null {
     tool_version: `${isText(run.model) ? run.model.slice(0, 100) : 'unknown model'}${sha}`,
     ...(date ? { date } : {}),
     params: run,
-    notes: 'A model found this shape, and a person kept it.',
+    notes: `${run.model === 'python' ? 'Python code' : 'A model'} found this shape, and a person kept it.`,
   };
 }

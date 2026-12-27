@@ -261,6 +261,8 @@ export interface ModesApi {
    * the editor from the review panel (#67) is then on screen even when they had collapsed the pane.
    */
   showPythonPane(): void;
+  /** the editor with the person's own code, in the mode on screen */
+  showCode(): void;
 }
 
 const CLASS_NAMES: Record<number, string> = {
@@ -951,7 +953,22 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       document.body.dataset.hwSide = tab;
       runBtn.setAttribute('aria-pressed', String(tab === 'run'));
     },
+    code: {
+      get: () => byId<HTMLTextAreaElement>('pycode')?.value ?? '',
+      set: (code) => {
+        const e = byId<HTMLTextAreaElement>('pycode');
+        if (!e) return;
+        e.value = code;
+        e.dispatchEvent(new Event('input')); // the shell keeps it in this browser
+      },
+      own: () => !!byId<HTMLTextAreaElement>('pycode')?.value.trim() && !byId('pycode')?.dataset.demo,
+    },
+    drawer: (state) => {
+      document.body.dataset.hwCode = state;
+      ngResize();
+    },
   });
+  panel('annotate', 'code', runs.drawer);
   document.body.dataset.hwSide = 'list';
   regions.querySelector('#regions-show')?.after(runs.found);
   /** the button and the key: open the tab with the models; once more: back to the list */
@@ -1507,6 +1524,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   function showPythonPane() {
     if (session.mode !== 'workbench') setMode('workbench');
     setPaneOpen(true, false);
+  }
+  /** the person's own code: in the drawer of Run in Annotate, elsewhere in the Python pane */
+  function showCode() {
+    if (session.mode !== 'annotate') return showPythonPane();
+    setList(true);
+    runs.showCode();
   }
   /** set the pane's size (kept within its limits), opening it; drawn at once, stored and sent to Neuroglancer by the caller */
   function sizePane(x: number) {
@@ -2709,6 +2732,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     },
     openFirst: explore.openFirst,
     showPythonPane,
+    showCode,
     linkState: () => encodeModes(session),
     get session() {
       return session;

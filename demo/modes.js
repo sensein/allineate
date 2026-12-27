@@ -401,7 +401,8 @@ var NUMBER_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven",
 var countText = (n, one, many) => `${n < NUMBER_WORDS.length ? NUMBER_WORDS[n] : n} ${n === 1 ? one : many}`;
 var madeToolText = (m, name) => m.tool ? ` (${[m.tool, m.tool_version].filter((t) => !!t).map((t) => name(t)).join(" ")})` : "";
 function madeText(m, name = (s2) => s2) {
-  if (m.source === "pseudo") return "a model" + madeToolText(m, name);
+  if (m.source === "pseudo")
+    return (m.tool === "allineate.run" && /^python(@|$)/.test(m.tool_version ?? "") ? "Python code" : "a model") + madeToolText(m, name);
   if (m.source === "program") return "a program" + madeToolText(m, name);
   if (m.source === "consensus") return "a consensus";
   if (m.source === "human") return m.annotator && m.annotator !== NO_NAME ? name(m.annotator) : "a person";
@@ -436,7 +437,7 @@ var STEP_WHAT = {
 function historySteps(list2, earlier = null, kept2) {
   const steps = list2.filter(isHistory).map((r) => ({ at: r.at, by: r.by, what: STEP_WHAT[r.kind] }));
   if (earlier) steps.push({ at: earlier.at, by: earlier.by || NO_NAME, what: "edited it" });
-  if (kept2) steps.unshift({ at: kept2.at, by: kept2.by || NO_NAME, what: "kept what the model found" });
+  if (kept2) steps.unshift({ at: kept2.at, by: kept2.by || NO_NAME, what: "kept what was found" });
   return steps.sort((a2, b) => a2.at < b.at ? -1 : a2.at > b.at ? 1 : 0);
 }
 
@@ -4623,6 +4624,49 @@ function reviewCsv(s2) {
   return [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\n") + "\n";
 }
 
+// packages/annotate/src/python-run.ts
+var PYTHON_EXAMPLE = `# Tissue: the bright side of the smoothed image.
+# A line like the next one makes a box in the Run tab.
+# setting: smooth 300, 0 to 2000 um
+v = await ng.read(depth=1)
+s = ng.util.sigma_vox(v, smooth)
+g = ng.util.gaussian(v.data, s)
+t = ng.util.otsu(g[v.plane], mask=v.valid[v.plane])
+print("bright side of", round(t, 2))
+await ng.segmentation(g > t, view=v)
+`;
+var PYTHON_SETTINGS = 8;
+var NUM = String.raw`(-?\d{1,12}(?:\.\d{1,12})?)`;
+var LINE = new RegExp(String.raw`^([A-Za-z][A-Za-z0-9_]{0,30})\s+${NUM}\s*,\s*${NUM}\s+to\s+${NUM}(?:\s+(\S{1,8}))?$`);
+function pythonSettings(code) {
+  const settings = [];
+  const problems = [];
+  for (const [i, raw] of code.split(/\r?\n/).entries()) {
+    const head = /^#\s*setting:/.exec(raw);
+    if (!head) continue;
+    const m = LINE.exec(raw.slice(head[0].length, 300).trim());
+    const [name = "", v, lo, hi] = [m?.[1], Number(m?.[2]), Number(m?.[3]), Number(m?.[4])];
+    const bad = (why) => problems.push(`Line ${i + 1} of the code: ${why}`);
+    if (!m) bad('write a setting like "# setting: smooth 300, 0 to 2000 um".');
+    else if (name === "ng" || settings.some((s2) => s2.name === name)) bad(`the name ${name} is taken.`);
+    else if (!(lo <= v && v <= hi)) bad(`${name}: ${v} is not from ${lo} to ${hi}.`);
+    else if (settings.length >= PYTHON_SETTINGS) bad(`more than ${PYTHON_SETTINGS} settings.`);
+    else {
+      const text3 = name.replace(/_/g, " ").trim();
+      settings.push({
+        name,
+        label: text3[0].toUpperCase() + text3.slice(1),
+        type: "number",
+        default: v,
+        range: [lo, hi],
+        ...m[5] ? { unit: m[5].replace(/^um$/, "µm") } : {}
+      });
+    }
+  }
+  return { settings, problems };
+}
+var codeLines = (code) => code.replace(/\s+$/, "").split("\n").length;
+
 // packages/models/src/registry.ts
 var isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 function typeOk(t, v) {
@@ -4699,6 +4743,24 @@ function warnText(m) {
   const rules = /no human labels/i.test(m.training_data) ? " It learned from labels made by rules, not by people." : "";
   return `${m.status === "experimental" ? "Experimental." : ""}${rules} Check every result.`.trim();
 }
+var EXAMPLE = "python:example";
+var OWN_CODE = "python:own";
+var isPython = (id) => id === EXAMPLE || id === OWN_CODE;
+var pythonModel = (id, code) => ({
+  id,
+  label: id === EXAMPLE ? "Python: tissue, an example" : "Python: your code",
+  status: "supported",
+  training_data: "",
+  licence: "",
+  limits: [],
+  input: { stains: [] },
+  outputs: { type: "semantic", classes: ["tissue"] },
+  run: {
+    inputs: [{ name: "image", label: "Image", forms: ["planes"] }],
+    settings: pythonSettings(code).settings,
+    result: { kind: "annotation" }
+  }
+});
 var OWN = {
   tissue: { task: "tissue", cls: 4, label: { source: "list", list: "tissue", text: "tissue", class: 4 } }
 };
@@ -4719,12 +4781,14 @@ var s = (n, what) => `${n} ${what}${n === 1 ? "" : "s"}`;
 function resultLines(r) {
   if (r.stopped) return ["Stopped. Nothing was added."];
   if (r.error) return [r.error];
+  const points = r.points ? [`${s(r.points, "point")} not shown: only ng.segmentation gives shapes here.`] : [];
+  if (r.unmarked) return ["Nothing found: the code did not call ng.segmentation.", ...points];
   const out = [r.found ? `${s(r.found, "shape")} found on plane ${r.plane}.` : `Nothing found on plane ${r.plane}.`];
   if (r.more) out.push(`${r.more} more were left out. These are the largest.`);
   if (r.small) out.push(`${s(r.small, "smaller piece")} left out.`);
   if (r.holes) out.push(`An outline cannot have holes: ${s(r.holes, "hole")} not shown.`);
   if (r.partial) out.push(`Only part of the view was run: ${r.partial.used} of ${r.partial.tiles} tiles. Zoom in, then run again.`);
-  return out;
+  return [...out, ...points];
 }
 var FORMS = [
   ["shown", "As shown", "the view as it is on the screen"],
@@ -4750,6 +4814,9 @@ function runPanel(d) {
   let labelSig = "";
   let imageSig = "";
   let foundSig = "";
+  let codeSig = "";
+  let wide = "";
+  let sentWide = "";
   const mark = h("span", { className: "hw-runmark", hidden: true });
   const tabBtn = (t, name, controls2, ...kids) => h("button", { type: "button", role: "tab", dataset: { side: t }, "aria-controls": controls2, onclick: () => show(t) }, name, ...kids);
   const buttons = [tabBtn("list", "Annotations", "regionspanel"), tabBtn("run", "Run", "hw-run-panel", mark)];
@@ -4767,6 +4834,9 @@ function runPanel(d) {
   const about = h("details", { id: "hw-run-about" }, h("summary", {}, "About this model"), aboutText);
   const imageSel = h("select", { id: "hw-run-image", onchange: () => render() });
   const formBox = h("div", { className: "hw-run-forms", role: "group", "aria-label": "How the image goes in" });
+  const codeText = h("span", { className: "note" });
+  const codeBtn = h("button", { type: "button", id: "hw-run-code", "aria-controls": "hw-code", onclick: () => openCode(!wide) });
+  const codeRow = h("div", { className: "hw-run-row", id: "hw-run-coderow" }, codeText, codeBtn);
   const planes = h("input", { type: "number", id: "hw-run-planes", step: "1", oninput: () => render() });
   const planesText = h("span", { className: "note" });
   const planesRow = h("div", { className: "hw-run-row" }, h("label", { htmlFor: "hw-run-planes" }, "Planes"), planes, planesText);
@@ -4784,8 +4854,9 @@ function runPanel(d) {
     { id: "hw-run-progress", hidden: true },
     bar,
     h("div", { className: "hw-run-row" }, barText, stop),
-    h("p", { className: "note" }, "You can go on drawing, and move the image.")
+    h("p", { className: "note" })
   );
+  const waitText = progress3.lastElementChild;
   const resultText = h("div", { role: "status" });
   const seeBtn = h("button", { type: "button", id: "hw-run-see", onclick: () => show("list") }, "See them in Annotations");
   const resultBox = h("div", { id: "hw-run-result", hidden: true }, resultText, seeBtn);
@@ -4795,6 +4866,7 @@ function runPanel(d) {
     modelSel,
     warn,
     about,
+    codeRow,
     h("section", {}, inputHead, imageSel, formBox, planesRow),
     h(
       "section",
@@ -4815,6 +4887,115 @@ function runPanel(d) {
   );
   const none = h("p", { className: "note", id: "hw-run-none" });
   const panel = h("section", { id: "hw-run-panel", role: "tabpanel", "aria-label": "Run a model" }, none, controls, progress3, resultBox);
+  const text3 = h("textarea", {
+    id: "hw-code-text",
+    spellcheck: false,
+    "aria-label": "Python code",
+    autocomplete: "off",
+    oninput: () => {
+      d.code.set(text3.value);
+      render();
+    }
+  });
+  text3.setAttribute("autocapitalize", "off");
+  text3.setAttribute("autocorrect", "off");
+  const codeGo = h("button", { type: "button", id: "hw-code-go", className: "primary", onclick: () => void run2() }, "Run");
+  const larger = h("button", {
+    type: "button",
+    id: "hw-code-larger",
+    onclick: () => {
+      wide = wide === "larger" ? "open" : "larger";
+      render();
+    }
+  });
+  const copyBtn = h(
+    "button",
+    { type: "button", id: "hw-code-copy", title: 'Puts it in "Python: your code"', onclick: copy },
+    "Change this code"
+  );
+  const outBox = h("pre", { id: "hw-code-out", tabIndex: 0, "aria-label": "Output" });
+  const drawer = h(
+    "section",
+    { id: "hw-code", "aria-label": "Python code" },
+    h(
+      "div",
+      { className: "hw-code-bar" },
+      h("b", {}, "Python code"),
+      codeGo,
+      larger,
+      h(
+        "button",
+        {
+          type: "button",
+          id: "hw-code-close",
+          title: "Close (keeps the code)",
+          "aria-label": "Close the code",
+          onclick: () => openCode(false)
+        },
+        "✕"
+      )
+    ),
+    text3,
+    copyBtn,
+    h("p", { className: "note" }, "Output"),
+    outBox,
+    h(
+      "p",
+      { className: "note" },
+      "Closing keeps the code. Python runs in this page. It has to load the first time, and it cannot be stopped."
+    )
+  );
+  drawer.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    e.stopPropagation();
+    openCode(false);
+  });
+  const python = () => !!model && isPython(model.id);
+  const code = () => model?.id === EXAMPLE ? PYTHON_EXAMPLE : d.code.get();
+  function openCode(on) {
+    wide = on ? "open" : "";
+    render();
+    if (on) text3.focus({ preventScroll: true });
+    else if (tab === "run") codeBtn.focus({ preventScroll: true });
+  }
+  function copy() {
+    if (d.code.own() && !confirm('This takes the place of the code you have in "Python: your code". Go on?')) return;
+    d.code.set(PYTHON_EXAMPLE);
+    choose(OWN_CODE);
+    text3.focus({ preventScroll: true });
+  }
+  function showCode() {
+    if (!models.length) wanted2 = OWN_CODE;
+    else choose(OWN_CODE);
+    wide = wide || "open";
+    show("run");
+  }
+  let wanted2 = "";
+  function renderCode() {
+    const on = python() && tab === "run" && !d.blind();
+    const now = on ? wide : "";
+    if (now !== sentWide) d.drawer(sentWide = now);
+    if (!python()) return;
+    const src = code();
+    if (text3.value !== src) text3.value = src;
+    if (model.id === OWN_CODE && src !== codeSig) {
+      codeSig = src;
+      const next = pythonModel(OWN_CODE, src);
+      if (JSON.stringify(next.run) !== JSON.stringify(model.run)) {
+        model = next;
+        values = Object.fromEntries(
+          Object.entries(values).filter(([n, v]) => next.run.settings.some((q) => q.name === n && settingFits(q, v)))
+        );
+        drawSettings();
+      }
+    }
+    text3.readOnly = model.id === EXAMPLE;
+    copyBtn.hidden = !text3.readOnly;
+    codeText.textContent = `${s(codeLines(src), "line")}${text3.readOnly ? ", by this site" : ""}`;
+    codeBtn.textContent = wide ? "Close code" : text3.readOnly ? "Read code" : "Open code";
+    codeBtn.setAttribute("aria-expanded", String(!!wide));
+    larger.textContent = wide === "larger" ? "Smaller" : "Larger";
+  }
   const rows = h("ul", {});
   const foundHead = h("b", {});
   const all = (what, title, id, f) => h("button", { type: "button", id, title, onclick: () => void Promise.resolve(f()).then(() => render()) }, what);
@@ -4848,7 +5029,7 @@ function runPanel(d) {
         const swatch = h("i", { className: "hw-swatch" });
         swatch.style.background = p.color;
         const notes = [p.holes ? `${s(p.holes, "hole")} not shown` : "", p.cut ? "reaches the edge of what was run" : ""].filter(Boolean);
-        const act = (cls, text3, what, f) => h(
+        const act = (cls, text4, what, f) => h(
           "button",
           {
             type: "button",
@@ -4857,7 +5038,7 @@ function runPanel(d) {
             "aria-label": `${what}: ${name}`,
             onclick: () => void Promise.resolve(f()).then(render)
           },
-          text3
+          text4
         );
         const li = h(
           "li",
@@ -4919,14 +5100,27 @@ function runPanel(d) {
       render();
     }
   }
+  function drawSettings() {
+    const list2 = model.run.settings ?? [];
+    settingsBox.replaceChildren(...list2.map(settingRow));
+    for (const q of list2) {
+      const e = settingsBox.querySelector(`#hw-run-set-${CSS.escape(q.name)}`);
+      if (e && Object.hasOwn(values, q.name) && e.type === "number") e.value = String(values[q.name]);
+    }
+  }
   function choose(id) {
     model = models.find((m) => m.id === id) ?? models[0] ?? null;
+    if (model?.id === OWN_CODE) model = pythonModel(OWN_CODE, codeSig = d.code.get());
+    outBox.textContent = "";
     values = {};
     result = null;
     labelSig = "";
     if (!model) return render();
     modelSel.value = model.id;
-    warn.textContent = warnText(model);
+    warn.textContent = python() ? "Check every result." : warnText(model);
+    about.hidden = python();
+    codeRow.hidden = !python();
+    waitText.textContent = python() ? "The page can stand still while the code computes." : "You can go on drawing, and move the image.";
     aboutText.replaceChildren(
       ...[model.label, `Learned from: ${model.training_data}`, `License: ${model.licence}`, ...model.limits].map((t) => h("p", {}, t))
     );
@@ -4944,7 +5138,8 @@ function runPanel(d) {
       [planes.min, planes.max] = [String(i.planes[0]), String(i.planes[1])];
       planes.value = String(i.planes[0]);
     }
-    settingsBox.replaceChildren(...(model.run.settings ?? []).map(settingRow));
+    formBox.hidden = python();
+    drawSettings();
     render();
   }
   const choice = () => {
@@ -4968,31 +5163,42 @@ function runPanel(d) {
   const labelNow = () => labels[+labelSel.value];
   function why() {
     if (!images.length) return asking ? "Looking at the images …" : NONE;
-    const out = runProblems(model, choice(), { layers: images.map((i) => i.layer), dims: 0 });
+    const out = python() ? [
+      ...code().trim() ? [] : ["There is no code to run."],
+      ...pythonSettings(code()).problems,
+      ...(model.run.settings ?? []).filter((q) => Object.hasOwn(values, q.name) && !settingFits(q, values[q.name])).map((q) => `${q.label}: a number from ${q.range[0]} to ${q.range[1]}.`)
+    ] : runProblems(model, choice(), { layers: images.map((i) => i.layer), dims: 0 });
     if (!(typed(leaveOut) >= 0)) out.push("Leave out: a number from 0 up.");
     return out.join(" ");
   }
   async function run2() {
     const hook = d.hook();
     const spec = labelNow();
-    if (!hook?.runShapes || !model || running2 || !spec || d.blind() || why()) return render();
+    if (!hook?.runShapes || !hook.runShapesPython || !model || running2 || !spec || d.blind() || why()) return render();
     running2 = { done: 0, total: 0 };
     result = null;
     news = false;
     render();
     const own = running2;
-    const r = await hook.runShapes(choice(), {
+    const py = python();
+    outBox.textContent = "";
+    if (py) await new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 0)));
+    const job = py ? hook.runShapesPython(code(), { layer: imageSel.value, settings: { ...values } }, { spec, leaveOut: typed(leaveOut) }) : hook.runShapes(choice(), {
       spec,
       leaveOut: typed(leaveOut),
       onProgress: (p) => {
         Object.assign(own, p);
         if (running2 === own) render();
       }
-    }).catch((e) => ({ error: String(e?.message ?? e) }));
+    });
+    const r = await job.catch((e) => ({ error: String(e?.message ?? e) }));
     if (running2 !== own) return;
     running2 = null;
     result = r;
     news = tab !== "run" && !r.stopped;
+    if (py) outBox.textContent = r.out?.trim() || (r.error ? r.error : "The code printed nothing.");
+    outBox.classList.toggle("hw-warn", py && !!r.error);
+    if (py && r.error && r.out) wide = wide || "open";
     render();
   }
   function show(t) {
@@ -5036,9 +5242,9 @@ function runPanel(d) {
       imageSel.replaceChildren();
     }
     if (!models.length && hook?.ready) {
-      models = hook.shapeModels?.() ?? [];
+      models = [...hook.shapeModels?.() ?? [], pythonModel(EXAMPLE, PYTHON_EXAMPLE), pythonModel(OWN_CODE, "")];
       modelSel.replaceChildren(...models.map((m) => h("option", { value: m.id }, modelName(m))));
-      if (models.length) return choose(models[0].id);
+      return choose(wanted2 || models[0].id);
     }
     buttons.forEach((b, i) => {
       const on = i === 0 === (tab === "list");
@@ -5049,10 +5255,11 @@ function runPanel(d) {
     mark.hidden = !running2 && !news;
     mark.textContent = running2 ? part === null ? "…" : `${part} %` : result?.error ? "!" : "done";
     renderFound();
+    renderCode();
     if (tab !== "run") return;
     if (hook?.ready) askImages(hook);
     const blind = d.blind();
-    none.textContent = blind ? BLIND : model ? "" : hook?.ready ? "No model for outlines is in the list." : "The image is loading …";
+    none.textContent = blind ? BLIND : model ? "" : "The image is loading …";
     none.hidden = !none.textContent;
     controls.hidden = !model || blind;
     progress3.hidden = !running2;
@@ -5062,7 +5269,7 @@ function runPanel(d) {
     for (const b of formBox.children) b.setAttribute("aria-pressed", String(b.dataset.form === form));
     planesRow.hidden = form === "shown" || !input().planes;
     const at = d.plane();
-    planesText.textContent = at === null ? "" : `in all, around plane ${at}`;
+    if (!planesRow.hidden) planesText.textContent = at === null ? "" : `in all, around plane ${at}`;
     for (const q of model.run.settings ?? []) {
       const e = settingsBox.querySelector(`#hw-run-set-${CSS.escape(q.name)}`);
       e?.setAttribute("aria-invalid", String(Object.hasOwn(values, q.name) && !settingFits(q, values[q.name])));
@@ -5070,13 +5277,14 @@ function runPanel(d) {
     const no = why();
     problem.textContent = no;
     problem.hidden = !no;
-    go.disabled = !!running2 || !!no;
+    go.disabled = codeGo.disabled = !!running2 || !!no;
+    stop.hidden = python();
     if (running2) {
       if (running2.total) {
         bar.max = running2.total;
         bar.value = running2.done;
       } else bar.removeAttribute("value");
-      barText.textContent = running2.total ? `Part ${Math.min(running2.done + 1, running2.total)} of ${running2.total}` : "Loading the model …";
+      barText.textContent = running2.total ? `Part ${Math.min(running2.done + 1, running2.total)} of ${running2.total}` : python() ? "Python is running …" : "Loading the model …";
     }
     if (result) {
       const lines = resultLines(result);
@@ -5093,6 +5301,8 @@ function runPanel(d) {
     tabs,
     panel,
     found,
+    drawer,
+    showCode,
     get tab() {
       return tab;
     },
@@ -8898,8 +9108,23 @@ async function installModes(o) {
     shown: (tab) => {
       document.body.dataset.hwSide = tab;
       runBtn.setAttribute("aria-pressed", String(tab === "run"));
+    },
+    code: {
+      get: () => byId("pycode")?.value ?? "",
+      set: (code) => {
+        const e = byId("pycode");
+        if (!e) return;
+        e.value = code;
+        e.dispatchEvent(new Event("input"));
+      },
+      own: () => !!byId("pycode")?.value.trim() && !byId("pycode")?.dataset.demo
+    },
+    drawer: (state) => {
+      document.body.dataset.hwCode = state;
+      ngResize();
     }
   });
+  panel("annotate", "code", runs.drawer);
   document.body.dataset.hwSide = "list";
   regions.querySelector("#regions-show")?.after(runs.found);
   function switchRun() {
@@ -9405,6 +9630,11 @@ async function installModes(o) {
   function showPythonPane() {
     if (session.mode !== "workbench") setMode("workbench");
     setPaneOpen(true, false);
+  }
+  function showCode() {
+    if (session.mode !== "annotate") return showPythonPane();
+    setList(true);
+    runs.showCode();
   }
   function sizePane(x) {
     if (stacked()) pane.h = clampPane(x, window.innerHeight, PANE_MIN_H);
@@ -10492,6 +10722,7 @@ async function installModes(o) {
     },
     openFirst: explore.openFirst,
     showPythonPane,
+    showCode,
     linkState: () => encodeModes(session),
     get session() {
       return session;

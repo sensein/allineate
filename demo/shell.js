@@ -1027,7 +1027,7 @@ cm = np.array(ndi.center_of_mass(mask, labels, range(1, n + 1)))
 if n: await ng.annotations(cm, view=v, radii_um=5, name="python centroids")
 `;
 try { $('pycode').value = localStorage.getItem('hw-py-code') || PY_EXAMPLE; } catch (e) { $('pycode').value = PY_EXAMPLE; }
-$('pycode').oninput = () => { try { localStorage.setItem('hw-py-code', $('pycode').value); } catch (e) { /* private mode */ } };
+$('pycode').oninput = (e) => { if (e) delete $('pycode').dataset.demo; try { localStorage.setItem('hw-py-code', $('pycode').value); } catch (e) { /* private mode */ } };
 const pyShow = (ok, text) => { $('pyout').style.color = ok ? 'var(--muted)' : '#d33'; $('pyout').textContent = text; };
 async function runPyUi(code, label) {
   const h = hook(); if (!h || !h.runPython) { pyShow(false, 'The Neuroglancer view is not ready yet: wait for the banner to say "ready", then try again.'); return; }
@@ -1042,7 +1042,7 @@ $('pyselftest').onclick = async () => { try { runPyUi(await (await fetch('py/sel
 try {                                                                              // demo picker
   const demos = await (await fetch('py/demos/index.json')).json(); $('pydemo').add(new Option('(your code)', ''));
   demos.forEach((d) => $('pydemo').add(new Option(d.title, d.file)));
-  $('pydemo').onchange = async () => { if (!$('pydemo').value) return; const f = $('pydemo').value; try { const t = await (await fetch('py/demos/' + f)).text(); if ($('pydemo').value === f) { $('pycode').value = t; $('pycode').oninput(); } } catch (e) { pyShow(false, 'could not load the demo: ' + e.message); } };
+  $('pydemo').onchange = async () => { if (!$('pydemo').value) return; const f = $('pydemo').value; try { const t = await (await fetch('py/demos/' + f)).text(); if ($('pydemo').value === f) { $('pycode').value = t; $('pycode').oninput(); $('pycode').dataset.demo = f; } } catch (e) { pyShow(false, 'could not load the demo: ' + e.message); } };
   let stored = null; try { stored = localStorage.getItem('hw-py-code'); } catch (e) { /* private mode */ }
   if (!stored) { $('pydemo').value = '03_blobs.py'; $('pydemo').onchange(); }                // a new visitor starts on a demo that works at any zoom
 } catch (e) { $('pydemo').add(new Option('(demos unavailable)', '')); }
@@ -1463,7 +1463,7 @@ const review = installReviewPanel({
   toEditor: (sha) => {
     const o = editorOffers.get(sha); if (!o || framedBy().length) return;
     o.decision = 'approved'; $('pycode').value = o.code; $('pypanel').open = true;
-    if (window.__modes) window.__modes.showPythonPane();                            // the modes UI: Workbench, the docked Python pane open (#218)
+    delete $('pycode').dataset.demo; if (window.__modes) window.__modes.showCode();   // the drawer of Run in Annotate (#450); else Workbench with the Python pane open (#218)
     $('pyout').textContent = `Code from ${o.source}, put in the editor after your review (SHA-256 ${sha.slice(0, 16)}...). It has not been run.`;
   },
   discard: (sha) => { editorOffers.delete(sha); },
