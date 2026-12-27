@@ -1264,17 +1264,19 @@ const hasShapes = (o) => o.t.info().edits > 0 || (hook().core.state().layers || 
 /** the image of the view, once it can take unsaved work */
 const readyFor = (o) => { const h = hook(); return h && h.ready && current && !(window.__project && window.__project.busy) && window.__modes && window.__modes.mode && firstView !== null && h.core.layerSourceUrls().length ? o.t.asset : null; };
 /** brings it back; false: it was not possible, and it is still kept */
-async function bringBack(o, d, pin) {
-  drafts.hold(); try { await o.t.takeDraft(d.state, pin); if (traceApi() !== o.t) { drafts.settle(); return false; } drafts.adopt(d); return true; }
+async function bringBack(o, d, own) {
+  drafts.hold(); try { await o.t.takeDraft(d.state, own); if (traceApi() !== o.t) { drafts.settle(); return false; } drafts.adopt(d, !own); return true; }
   catch (e) { drafts.settle(); banner.log('draft: ' + (e.message || e), 'error'); tell(`The unsaved work from ${draftTime(d.at)} could not be brought back: ${e.message || e}. It is still kept in this browser.`, 'error'); return false; }
 }
+const backText = (o, d) => `Your unsaved work from ${draftTime(d.at)} is back${o.part === d.id ? ', but the last change before the reload may be missing. Check the shapes before you save' : ''}.`;
 /** the work of this tab from before the reload. The page writes nothing until this is through */
 async function ownDraft(o) {
   const asset = readyFor(o); if (o.asks || !asset) return; o.asks = true;
   const k = o.first ? await drafts.own(asset) : null, d = k && k.draft;
   if (traceApi() !== o.t) return;                                                // another image: the next view settles it
   let back = false; if (d && o.t.asLoaded && (from.again || !hasShapes(o))) back = await bringBack(o, d, true);
-  if (back) tell(k.whole ? `Your unsaved work from ${draftTime(d.at)} is back.` : `Your unsaved work from ${draftTime(d.at)} is back, but the last change before the reload may be missing. Check the shapes before you save.`, 'back');
+  if (d && !k.whole) o.part = d.id;                                              // also when it is asked about later
+  if (back) tell(backText(o, d), 'back');
   else { drafts.settle(); if (k && !d) tell(k.elsewhere ? 'Your unsaved work on this image is open in another tab.' : 'The last change before the reload was not saved, and could not be brought back.', 'error', '', 15000); }
   o.asks = false;
 }
@@ -1290,9 +1292,9 @@ async function offerDrafts(o) {
     if (traceApi() !== o.t) return;
     if (r.button === 'later' || !['take', 'delete'].includes(r.button)) continue;
     if (!(await drafts.free(d.id))) { tell('This work is open in another tab now.', 'error'); continue; }
-    if (r.button === 'delete') { await drafts.remove(d.id); tell('The unsaved work was deleted.'); continue; }
+    if (r.button === 'delete') { await drafts.remove(d); tell('The unsaved work was deleted.'); continue; }
     if (traceApi() !== o.t) return;
-    await drafts.flush(); if (await bringBack(o, d, false)) tell(`Your unsaved work from ${when} is back.`); return;
+    await drafts.flush(); if (await bringBack(o, d, false)) tell(backText(o, d), '', '', o.part === d.id ? 15000 : undefined); return;
   }
 }
 setInterval(() => {                                                              // a new Neuroglancer frame (another sample, a link): push the controls into it

@@ -215,14 +215,14 @@ function readTalk(v) {
     bad += r.leftOut;
     return [id, r.records];
   });
-  const away = {
+  const away2 = {
     comments: ids(a?.comments),
     earlier: ids(a?.earlier),
     sets: Number.isSafeInteger(a?.sets) ? Math.max(0, a.sets) : 0,
     ...bad || a?.unknown ? { unknown: true } : {}
   };
   const asset = typeof k.asset === "string" ? k.asset : null;
-  return { asset, of, changed: ids(k.changed), mine: ids(k.mine), away: noneAway(away) ? null : away };
+  return { asset, of, changed: ids(k.changed), mine: ids(k.mine), away: noneAway(away2) ? null : away2 };
 }
 var alsoAway = (a, l) => ({
   ...NONE_AWAY,
@@ -238,8 +238,8 @@ var alsoAway = (a, l) => ({
 function withoutTalk(v) {
   const k = readTalk(v);
   if (!k) return null;
-  const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
-  return { asset: k.asset, of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
+  const away2 = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
+  return { asset: k.asset, of: [], changed: [], mine: [], away: noneAway(away2) ? null : away2 };
 }
 var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown);
 var NEAR = 24 * 3600 * 1e3;
@@ -598,10 +598,14 @@ var TAB_KEY = "hw-draft";
 var CHANNEL = "allineate-drafts";
 var ASK = "who is open?";
 var STORE = "drafts";
+var DONE = "done";
+var DONE_FOR = 30 * 24 * 3600 * 1e3;
 var opened = null;
 var open = () => opened ??= new Promise((res, rej) => {
-  const r = indexedDB.open("allineate-drafts", 1);
-  r.onupgradeneeded = () => r.result.createObjectStore(STORE, { keyPath: "id" });
+  const r = indexedDB.open("allineate-drafts", 2);
+  r.onupgradeneeded = () => {
+    for (const n of [STORE, DONE]) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: "id" });
+  };
   r.onsuccess = () => {
     const again = () => opened = null;
     r.result.onversionchange = () => {
@@ -620,17 +624,31 @@ var open = () => opened ??= new Promise((res, rej) => {
 async function run(mode, f) {
   const db = await open();
   return new Promise((res, rej) => {
-    const t = db.transaction(STORE, mode);
-    const r = f(t.objectStore(STORE));
+    const t = db.transaction([STORE, DONE], mode);
+    const r = f(t.objectStore(STORE), t.objectStore(DONE));
     t.oncomplete = () => res(r.result);
     t.onerror = t.onabort = () => rej(t.error ?? new Error("IndexedDB"));
     t.commit?.();
   });
 }
+var away = (drafts, done, d) => {
+  done.put(d);
+  return drafts.delete(d.id);
+};
 var browserDrafts = {
   all: () => run("readonly", (s) => s.getAll()),
-  put: (d) => run("readwrite", (s) => s.put(d)),
-  remove: (id) => run("readwrite", (s) => s.delete(id))
+  async done() {
+    const all = await run("readonly", (_s, done) => done.getAll());
+    const old = all.filter((d) => Date.now() - d.at > DONE_FOR).map((d) => d.id);
+    for (const id of old) await run("readwrite", (_s, done) => done.delete(id)).catch(() => {
+    });
+    return all;
+  },
+  put: (d, was) => run("readwrite", (s, done) => {
+    if (was) away(s, done, was);
+    return s.put(d);
+  }),
+  remove: (d) => run("readwrite", (s, done) => away(s, done, d))
 };
 var openPages = {
   hold(me) {
@@ -664,7 +682,13 @@ function readNote(tab) {
   try {
     const k = JSON.parse(tab?.getItem(TAB_KEY) ?? "null");
     if (!k || typeof k.id !== "string" || typeof k.n !== "number") return null;
-    return { id: k.id, asset: typeof k.asset === "string" ? k.asset : null, n: k.n, making: k.making === true };
+    return {
+      id: k.id,
+      ...typeof k.was === "string" ? { was: k.was } : {},
+      asset: typeof k.asset === "string" ? k.asset : null,
+      n: k.n,
+      making: k.making === true
+    };
   } catch {
     return null;
   }
@@ -684,6 +708,7 @@ var Drafts = class {
   entry = crypto.randomUUID();
   before;
   held = false;
+  replaces = null;
   n = 0;
   seen = "";
   written = "";
@@ -711,7 +736,9 @@ var Drafts = class {
   changed() {
     if (!this.settled) return;
     this.note();
-    if (this.timer === void 0 && this.seen !== this.written) this.timer = setTimeout(() => void this.flush(), this.wait);
+    if (this.seen === this.written) return;
+    if (!this.d.now().unsaved) void this.flush();
+    else this.timer ??= setTimeout(() => void this.flush(), this.wait);
   }
   /** writes now what is not written yet (the page may go) */
   flush() {
@@ -721,13 +748,20 @@ var Drafts = class {
     this.note();
     return this.work = this.work.then(() => this.write());
   }
-  noted = "";
+  noted = null;
+  // null: what the tab has is not of this page
   note() {
     const mark = this.d.mark();
     if (mark !== this.seen) this.n++;
     this.seen = mark;
     const { asset, unsaved, making } = this.d.now();
-    const k = { id: this.entry, asset, n: this.n, ...making ? { making } : {} };
+    const k = {
+      id: this.entry,
+      asset,
+      n: this.n,
+      ...this.replaces ? { was: this.replaces.id } : {},
+      ...making ? { making } : {}
+    };
     const text = unsaved || making ? JSON.stringify(k) : "";
     if (text === this.noted) return;
     this.noted = text;
@@ -745,11 +779,15 @@ var Drafts = class {
     const from = Date.now();
     try {
       if (now) {
-        await this.store.put({ ...now, id: this.entry, v: DRAFT_FORM, at: from, n: this.n });
+        const old = this.replaces;
+        await this.store.put({ ...now, id: this.entry, v: DRAFT_FORM, at: from, n: this.n }, old ? this.done(old) : void 0);
         this.has = true;
+        if (this.replaces === old) this.replaces = null;
         this.d.kept?.();
-      } else if (this.has) {
-        await this.store.remove(this.entry);
+      } else {
+        if (this.replaces) await this.store.remove(this.done(this.replaces));
+        if (this.has) await this.store.remove({ id: this.entry, n: this.n, at: from });
+        this.replaces = null;
         this.has = false;
       }
       this.written = mark;
@@ -762,6 +800,7 @@ var Drafts = class {
       }
     }
   }
+  done = (d) => ({ id: d.id, n: d.n ?? 0, at: Date.now() });
   async all(asset) {
     const all = await this.store.all().catch(() => []);
     return all.filter((d) => d.v === DRAFT_FORM && d.asset === asset).sort((a, b) => b.at - a.at);
@@ -770,9 +809,15 @@ var Drafts = class {
   async own(asset) {
     const k = this.before;
     if (!k || k.asset !== null && k.asset !== asset) return null;
-    const draft = (await this.all(asset)).find((d) => d.id === k.id) ?? null;
+    const [all, done] = await Promise.all([this.all(asset), this.store.done().catch(() => [])]);
+    const draft = all.find((d) => d.id === k.id) ?? all.find((d) => d.id === k.was) ?? null;
+    if (!draft) {
+      const gone = done.find((d) => d.id === k.id);
+      if (gone && gone.n >= k.n && !k.making) return null;
+      return { draft, whole: false, elsewhere: false };
+    }
     const elsewhere = (await this.alive.others(this.page)).some((p) => p.has === k.id || p.wants === k.id && p.page < this.page);
-    return { draft: elsewhere ? null : draft, whole: !!draft && draft.n === k.n && !k.making, elsewhere };
+    return { draft: elsewhere ? null : draft, whole: draft.n === k.n && !k.making, elsewhere };
   }
   /** an entry is about to be brought back: nothing is written until `adopt` or `settle` */
   hold() {
@@ -780,18 +825,20 @@ var Drafts = class {
     this.timer = void 0;
     this.held = true;
   }
-  /** the page shows the work of this entry now, and goes on in it. What it had in its own entry stays there, for later */
-  adopt(d) {
+  /** The page shows the work of this entry now, and goes on in it. `other`: it was that of another tab, and moves into a new entry of this one;
+   *  what this page had in its own stays there, for later */
+  adopt(d, other = false) {
     clearTimeout(this.timer);
     this.timer = void 0;
     this.before = null;
     this.held = false;
-    this.entry = d.id;
-    this.has = true;
+    this.entry = other ? crypto.randomUUID() : d.id;
+    this.replaces = other ? d : null;
+    this.has = !other;
     this.n = d.n ?? 0;
     this.seen = this.d.mark();
     this.written = "";
-    this.noted = "";
+    this.noted = null;
     void this.flush();
   }
   /** nothing is brought back by itself: this page has an entry of its own. An older one stays, and is asked about */
@@ -812,8 +859,8 @@ var Drafts = class {
   async free(id) {
     return !(await this.alive.others(this.page)).some((p) => p.has === id || p.wants === id);
   }
-  remove(id) {
-    return this.store.remove(id).catch(() => {
+  async remove(d) {
+    await this.store.remove(this.done(d)).catch(() => {
     });
   }
 };

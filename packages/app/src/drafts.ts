@@ -21,19 +21,33 @@ const TAB_KEY = 'hw-draft';
 const CHANNEL = 'allineate-drafts';
 const ASK = 'who is open?';
 const STORE = 'drafts';
+const DONE = 'done';
+const DONE_FOR = 30 * 24 * 3600 * 1000;
+
+/** What stays of an entry that was saved, deleted or taken over: up to which change it went. A tab that still has its note then knows that
+ *  nothing is missing */
+export interface Done {
+  id: string;
+  n: number;
+  at: number;
+}
 
 /** where the entries are: IndexedDB in the page, a map in tests */
 export interface DraftStore {
   all(): Promise<Draft[]>;
-  put(d: Draft): Promise<unknown>;
-  remove(id: string): Promise<unknown>;
+  done(): Promise<Done[]>;
+  /** `was`: this entry takes its place, both at once */
+  put(d: Draft, was?: Done): Promise<unknown>;
+  remove(done: Done): Promise<unknown>;
 }
 // The store stays open: a page that goes has no time to open it, but a change that is given to an open one at that moment is still written
 let opened: Promise<IDBDatabase> | null = null;
 const open = (): Promise<IDBDatabase> =>
   (opened ??= new Promise<IDBDatabase>((res, rej) => {
-    const r = indexedDB.open('allineate-drafts', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore(STORE, { keyPath: 'id' });
+    const r = indexedDB.open('allineate-drafts', 2);
+    r.onupgradeneeded = () => {
+      for (const n of [STORE, DONE]) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: 'id' });
+    };
     r.onsuccess = () => {
       const again = () => (opened = null);
       r.result.onversionchange = () => {
@@ -49,21 +63,35 @@ const open = (): Promise<IDBDatabase> =>
     opened = null;
     throw e;
   }));
-async function run<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+async function run<T>(mode: IDBTransactionMode, f: (drafts: IDBObjectStore, done: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const db = await open();
   return new Promise((res, rej) => {
-    const t = db.transaction(STORE, mode);
-    const r = f(t.objectStore(STORE));
+    const t = db.transaction([STORE, DONE], mode);
+    const r = f(t.objectStore(STORE), t.objectStore(DONE));
     // when the transaction is through, not the request: a full disk is told only then
     t.oncomplete = () => res(r.result);
     t.onerror = t.onabort = () => rej(t.error ?? new Error('IndexedDB'));
     t.commit?.();
   });
 }
+const away = (drafts: IDBObjectStore, done: IDBObjectStore, d: Done) => {
+  done.put(d);
+  return drafts.delete(d.id);
+};
 export const browserDrafts: DraftStore = {
   all: () => run('readonly', (s) => s.getAll() as IDBRequest<Draft[]>),
-  put: (d) => run('readwrite', (s) => s.put(d)),
-  remove: (id) => run('readwrite', (s) => s.delete(id)),
+  async done() {
+    const all = await run('readonly', (_s, done) => done.getAll() as IDBRequest<Done[]>);
+    const old = all.filter((d) => Date.now() - d.at > DONE_FOR).map((d) => d.id);
+    for (const id of old) await run('readwrite', (_s, done) => done.delete(id)).catch(() => {});
+    return all;
+  },
+  put: (d, was) =>
+    run('readwrite', (s, done) => {
+      if (was) away(s, done, was);
+      return s.put(d);
+    }),
+  remove: (d) => run('readwrite', (s, done) => away(s, done, d)),
 };
 
 /** an open page: the entry that it writes, and the one of its tab from before a reload, until it has looked at that */
@@ -114,6 +142,8 @@ interface Note {
   id: string;
   asset: string | null;
   n: number;
+  /** the entry of another tab that this one takes the place of, until that is written */
+  was?: string;
   /** a shape or a change was still being made: no entry has it */
   making?: boolean;
 }
@@ -121,7 +151,13 @@ function readNote(tab: Session | null): Note | null {
   try {
     const k = JSON.parse(tab?.getItem(TAB_KEY) ?? 'null') as Partial<Note> | null;
     if (!k || typeof k.id !== 'string' || typeof k.n !== 'number') return null;
-    return { id: k.id, asset: typeof k.asset === 'string' ? k.asset : null, n: k.n, making: k.making === true };
+    return {
+      id: k.id,
+      ...(typeof k.was === 'string' ? { was: k.was } : {}),
+      asset: typeof k.asset === 'string' ? k.asset : null,
+      n: k.n,
+      making: k.making === true,
+    };
   } catch {
     return null; // storage that is turned off, or a note of another form
   }
@@ -157,6 +193,7 @@ export class Drafts {
   private entry: string = crypto.randomUUID();
   private before: Note | null;
   private held = false;
+  private replaces: Draft | null = null;
   private n = 0;
   private seen = '';
   private written = '';
@@ -193,7 +230,10 @@ export class Drafts {
   changed(): void {
     if (!this.settled) return;
     this.note();
-    if (this.timer === undefined && this.seen !== this.written) this.timer = setTimeout(() => void this.flush(), this.wait);
+    if (this.seen === this.written) return;
+    // saved or discarded: the entry goes at once, also when writes take long
+    if (!this.d.now().unsaved) void this.flush();
+    else this.timer ??= setTimeout(() => void this.flush(), this.wait);
   }
   /** writes now what is not written yet (the page may go) */
   flush(): Promise<void> {
@@ -203,13 +243,19 @@ export class Drafts {
     this.note();
     return (this.work = this.work.then(() => this.write()));
   }
-  private noted = '';
+  private noted: string | null = null; // null: what the tab has is not of this page
   private note(): void {
     const mark = this.d.mark();
     if (mark !== this.seen) this.n++;
     this.seen = mark;
     const { asset, unsaved, making } = this.d.now();
-    const k: Note = { id: this.entry, asset, n: this.n, ...(making ? { making } : {}) };
+    const k: Note = {
+      id: this.entry,
+      asset,
+      n: this.n,
+      ...(this.replaces ? { was: this.replaces.id } : {}),
+      ...(making ? { making } : {}),
+    };
     const text = unsaved || making ? JSON.stringify(k) : '';
     if (text === this.noted) return;
     this.noted = text;
@@ -228,11 +274,15 @@ export class Drafts {
     const from = Date.now();
     try {
       if (now) {
-        await this.store.put({ ...now, id: this.entry, v: DRAFT_FORM, at: from, n: this.n });
+        const old = this.replaces;
+        await this.store.put({ ...now, id: this.entry, v: DRAFT_FORM, at: from, n: this.n }, old ? this.done(old) : undefined);
         this.has = true;
+        if (this.replaces === old) this.replaces = null;
         this.d.kept?.();
-      } else if (this.has) {
-        await this.store.remove(this.entry);
+      } else {
+        if (this.replaces) await this.store.remove(this.done(this.replaces));
+        if (this.has) await this.store.remove({ id: this.entry, n: this.n, at: from });
+        this.replaces = null;
         this.has = false;
       }
       this.written = mark;
@@ -246,6 +296,7 @@ export class Drafts {
       }
     }
   }
+  private done = (d: Draft): Done => ({ id: d.id, n: d.n ?? 0, at: Date.now() });
   private async all(asset: string): Promise<Draft[]> {
     const all = await this.store.all().catch(() => []);
     return all.filter((d) => d.v === DRAFT_FORM && d.asset === asset).sort((a, b) => b.at - a.at);
@@ -254,10 +305,16 @@ export class Drafts {
   async own(asset: string): Promise<Own | null> {
     const k = this.before;
     if (!k || (k.asset !== null && k.asset !== asset)) return null;
-    const draft = (await this.all(asset)).find((d) => d.id === k.id) ?? null;
+    const [all, done] = await Promise.all([this.all(asset), this.store.done().catch((): Done[] => [])]);
+    const draft = all.find((d) => d.id === k.id) ?? all.find((d) => d.id === k.was) ?? null;
+    if (!draft) {
+      const gone = done.find((d) => d.id === k.id);
+      if (gone && gone.n >= k.n && !k.making) return null; // saved, deleted or brought back elsewhere, with every change
+      return { draft, whole: false, elsewhere: false };
+    }
     // of two pages that start with the same note, one goes on with it
     const elsewhere = (await this.alive.others(this.page)).some((p) => p.has === k.id || (p.wants === k.id && p.page < this.page));
-    return { draft: elsewhere ? null : draft, whole: !!draft && draft.n === k.n && !k.making, elsewhere };
+    return { draft: elsewhere ? null : draft, whole: draft.n === k.n && !k.making, elsewhere };
   }
   /** an entry is about to be brought back: nothing is written until `adopt` or `settle` */
   hold(): void {
@@ -265,18 +322,20 @@ export class Drafts {
     this.timer = undefined;
     this.held = true;
   }
-  /** the page shows the work of this entry now, and goes on in it. What it had in its own entry stays there, for later */
-  adopt(d: Draft): void {
+  /** The page shows the work of this entry now, and goes on in it. `other`: it was that of another tab, and moves into a new entry of this one;
+   *  what this page had in its own stays there, for later */
+  adopt(d: Draft, other = false): void {
     clearTimeout(this.timer);
     this.timer = undefined;
     this.before = null;
     this.held = false;
-    this.entry = d.id;
-    this.has = true;
+    this.entry = other ? crypto.randomUUID() : d.id;
+    this.replaces = other ? d : null;
+    this.has = !other;
     this.n = d.n ?? 0;
     this.seen = this.d.mark(); // the same work: the note says so until the next change
     this.written = '';
-    this.noted = '';
+    this.noted = null;
     void this.flush();
   }
   /** nothing is brought back by itself: this page has an entry of its own. An older one stays, and is asked about */
@@ -297,8 +356,8 @@ export class Drafts {
   async free(id: string): Promise<boolean> {
     return !(await this.alive.others(this.page)).some((p) => p.has === id || p.wants === id);
   }
-  remove(id: string): Promise<unknown> {
-    return this.store.remove(id).catch(() => {});
+  async remove(d: Draft): Promise<void> {
+    await this.store.remove(this.done(d)).catch(() => {});
   }
 }
 
