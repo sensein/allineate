@@ -215,31 +215,35 @@ function readTalk(v) {
     bad += r.leftOut;
     return [id, r.records];
   });
-  const away = {
+  const away2 = {
     comments: ids(a?.comments),
     earlier: ids(a?.earlier),
     sets: Number.isSafeInteger(a?.sets) ? Math.max(0, a.sets) : 0,
-    ...bad || a?.unknown ? { unknown: true } : {}
+    ...bad || a?.unknown ? { unknown: true } : {},
+    ...ids(a?.shapes).length ? { shapes: [...new Set(ids(a?.shapes))] } : {},
+    ...ids(a?.labels).length ? { labels: [...new Set(ids(a?.labels))] } : {}
   };
   const asset = typeof k.asset === "string" ? k.asset : null;
-  return { asset, of, changed: ids(k.changed), mine: ids(k.mine), away: noneAway(away) ? null : away };
+  return { asset, of, changed: ids(k.changed), mine: ids(k.mine), away: noneAway(away2) ? null : away2 };
 }
 var alsoAway = (a, l) => ({
   ...NONE_AWAY,
   ...a,
   comments: [
-    ...a?.comments ?? [],
-    ...threadsOf(l).flatMap(standingIn).map((c) => c.id)
+    .../* @__PURE__ */ new Set([
+      ...a?.comments ?? [],
+      ...threadsOf(l).flatMap(standingIn).map((c) => c.id)
+    ])
   ],
-  earlier: [...a?.earlier ?? [], ...l.filter(isWas).map(earlierId)]
+  earlier: [.../* @__PURE__ */ new Set([...a?.earlier ?? [], ...l.filter(isWas).map(earlierId)])]
 });
 function withoutTalk(v) {
   const k = readTalk(v);
   if (!k) return null;
-  const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
-  return { asset: k.asset, of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
+  const away2 = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
+  return { asset: k.asset, of: [], changed: [], mine: [], away: noneAway(away2) ? null : away2 };
 }
-var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown);
+var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length);
 var NEAR = 24 * 3600 * 1e3;
 
 // packages/core/src/source.ts
@@ -406,14 +410,14 @@ function pythonLines(code) {
 function linkContents(ng, approved = () => true) {
   const c = { images: [], models: [], code: [], pyAnnotations: [], outlines: 0, names: [], other: [] };
   for (const l of ng.layers ?? []) {
-    const run = runOf(l);
+    const run2 = runOf(l);
     if (l.type === "image") c.images.push(l.name);
-    else if (run && run.params.kind === "py") {
-      const code = typeof run.params.code === "string" ? run.params.code : "";
+    else if (run2 && run2.params.kind === "py") {
+      const code = typeof run2.params.code === "string" ? run2.params.code : "";
       c.code.push({ name: l.name, lines: pythonLines(code), bytes: new TextEncoder().encode(code).length, approved: approved(l) });
-    } else if (run && run.params.kind === "trace")
+    } else if (run2 && run2.params.kind === "trace")
       continue;
-    else if (run) c.models.push({ name: l.name, kind: String(run.params.kind) });
+    else if (run2) c.models.push({ name: l.name, kind: String(run2.params.kind) });
     else if (l.type === "annotation") {
       const n = Array.isArray(l.annotations) ? l.annotations.length : 0;
       if (l.name === "trace outlines") {
@@ -510,11 +514,11 @@ function describeLabelExport(doc, since, until = (/* @__PURE__ */ new Date()).to
     const v = a?.properties?.params?.image;
     if (typeof v === "string") images.set(shownName(v, 20), (images.get(shownName(v, 20)) ?? 0) + 1);
   }
-  const open = (doc.annotations ?? []).filter((a) => {
+  const open2 = (doc.annotations ?? []).filter((a) => {
     const p = a?.properties;
     return p?.tool === "trace" && p.fill === false;
   }).length;
-  if (open) out.push(`${plural(open, "shape")} ${open === 1 ? "is" : "are"} not filled: outlines only, no area`);
+  if (open2) out.push(`${plural(open2, "shape")} ${open2 === 1 ? "is" : "are"} not filled: outlines only, no area`);
   const own = typedNames(doc);
   if (own.length) out.push(namesLine(own));
   if (commentsLine([doc])) out.push(commentsLine([doc]));
@@ -553,6 +557,10 @@ function namesInLabels(doc) {
   add(doc.version?.author, "version.author");
   for (const h of doc.history ?? []) add(h.author, "history[].author");
   for (const a of doc.annotations ?? []) if (a && typeof a === "object") add(a.author, "annotations[].author");
+  for (const a of doc.annotations ?? []) {
+    const p = a && typeof a === "object" ? a.properties : null;
+    if (p && typeof p === "object") add(p.edited_by, "annotations[].properties.edited_by");
+  }
   for (const a of doc.annotations ?? []) {
     const list = a?.properties?.records;
     for (const r of Array.isArray(list) ? list : []) add(r?.by, "annotations[].properties.records[].by");
@@ -619,8 +627,85 @@ function copyInClick(w = window) {
   };
 }
 
-// packages/app/src/again.ts
-var AGAIN_KEY = "hw-again";
+// packages/app/src/drafts.ts
+var DRAFT_FORM = 1;
+var TAB_KEY = "hw-draft";
+var CHANNEL = "allineate-drafts";
+var ASK = "who is open?";
+var STORE = "drafts";
+var DONE = "done";
+var DONE_FOR = 30 * 24 * 3600 * 1e3;
+var opened = null;
+var open = () => opened ??= new Promise((res, rej) => {
+  const r = indexedDB.open("allineate-drafts", 2);
+  r.onupgradeneeded = () => {
+    for (const n of [STORE, DONE]) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: "id" });
+  };
+  r.onsuccess = () => {
+    const again = () => opened = null;
+    r.result.onversionchange = () => {
+      r.result.close();
+      again();
+    };
+    r.result.onclose = again;
+    res(r.result);
+  };
+  r.onblocked = () => rej(new Error("the store is in use"));
+  r.onerror = () => rej(r.error ?? new Error("IndexedDB"));
+}).catch((e) => {
+  opened = null;
+  throw e;
+});
+async function run(mode, f) {
+  const db = await open();
+  return new Promise((res, rej) => {
+    const t = db.transaction([STORE, DONE], mode);
+    const r = f(t.objectStore(STORE), t.objectStore(DONE));
+    t.oncomplete = () => res(r.result);
+    t.onerror = t.onabort = () => rej(t.error ?? new Error("IndexedDB"));
+    t.commit?.();
+  });
+}
+var away = (drafts, done, d) => {
+  done.put(d);
+  return drafts.delete(d.id);
+};
+var browserDrafts = {
+  all: () => run("readonly", (s) => s.getAll()),
+  async done() {
+    const all = await run("readonly", (_s, done) => done.getAll());
+    const old = all.filter((d) => Date.now() - d.at > DONE_FOR).map((d) => d.id);
+    for (const id of old) await run("readwrite", (_s, done) => done.delete(id)).catch(() => {
+    });
+    return all;
+  },
+  put: (d, was) => run("readwrite", (s, done) => {
+    if (was) away(s, done, was);
+    return s.put(d);
+  }),
+  remove: (d) => run("readwrite", (s, done) => away(s, done, d))
+};
+var openPages = {
+  hold(me) {
+    const c = new BroadcastChannel(CHANNEL);
+    c.onmessage = (e) => {
+      if (e.data === ASK) c.postMessage(me());
+    };
+  },
+  async others(me) {
+    const c = new BroadcastChannel(CHANNEL);
+    const pages = [];
+    c.onmessage = (e) => {
+      const p = e.data;
+      if (p && typeof p === "object" && typeof p.page === "string" && typeof p.has === "string" && p.page !== me)
+        pages.push({ page: p.page, has: p.has, wants: typeof p.wants === "string" ? p.wants : null });
+    };
+    c.postMessage(ASK);
+    await new Promise((r) => setTimeout(r, 600));
+    c.close();
+    return pages;
+  }
+};
 var session = () => {
   try {
     return sessionStorage;
@@ -628,7 +713,295 @@ var session = () => {
     return null;
   }
 };
-function keepStart(start, at = location, store = session()) {
+function readNote(tab) {
+  try {
+    const k = JSON.parse(tab?.getItem(TAB_KEY) ?? "null");
+    if (!k || typeof k.id !== "string" || typeof k.n !== "number") return null;
+    return {
+      id: k.id,
+      ...typeof k.was === "string" ? { was: k.was } : {},
+      asset: typeof k.asset === "string" ? k.asset : null,
+      n: k.n,
+      making: k.making === true
+    };
+  } catch {
+    return null;
+  }
+}
+var Drafts = class {
+  constructor(d) {
+    this.d = d;
+    this.store = d.store ?? browserDrafts;
+    this.alive = d.alive ?? openPages;
+    this.tab = d.tab === void 0 ? session() : d.tab;
+    this.wait = d.wait ?? 400;
+    this.before = readNote(this.tab);
+    this.alive.hold(() => ({ page: this.page, has: this.entry, wants: this.before?.id ?? null }));
+  }
+  d;
+  page = crypto.randomUUID();
+  entry = crypto.randomUUID();
+  before;
+  held = false;
+  replaces = null;
+  n = 0;
+  seen = "";
+  written = "";
+  has = false;
+  timer;
+  work = Promise.resolve();
+  wait;
+  told = false;
+  store;
+  alive;
+  tab;
+  /** the entry of this page */
+  get id() {
+    return this.entry;
+  }
+  /** this page has an entry now */
+  get kept() {
+    return this.has;
+  }
+  /** nothing of this tab waits to be brought back: this page may write */
+  get settled() {
+    return this.before === null && !this.held;
+  }
+  /** something happened: it is written a little later, and once for many changes in a row */
+  changed() {
+    if (!this.settled) return;
+    this.note();
+    if (this.seen === this.written) return;
+    if (!this.d.now().unsaved) void this.flush();
+    else this.timer ??= setTimeout(() => void this.flush(), this.wait);
+  }
+  /** writes now what is not written yet (the page may go) */
+  flush() {
+    clearTimeout(this.timer);
+    this.timer = void 0;
+    if (!this.settled) return this.work;
+    this.note();
+    return this.work = this.work.then(() => this.write());
+  }
+  noted = null;
+  // null: what the tab has is not of this page
+  note() {
+    const mark = this.d.mark();
+    if (mark !== this.seen) this.n++;
+    this.seen = mark;
+    const { asset, unsaved, making } = this.d.now();
+    const k = {
+      id: this.entry,
+      asset,
+      n: this.n,
+      ...this.replaces ? { was: this.replaces.id } : {},
+      ...making ? { making } : {}
+    };
+    const text = unsaved || making ? JSON.stringify(k) : "";
+    if (text === this.noted) return;
+    this.noted = text;
+    try {
+      if (text) this.tab?.setItem(TAB_KEY, text);
+      else this.tab?.removeItem(TAB_KEY);
+    } catch {
+    }
+  }
+  async write() {
+    const mark = this.d.mark();
+    if (mark === this.written) return;
+    this.note();
+    const now = this.d.take();
+    const from = Date.now();
+    try {
+      if (now) {
+        const old = this.replaces;
+        await this.store.put({ ...now, id: this.entry, v: DRAFT_FORM, at: from, n: this.n }, old ? this.done(old) : void 0);
+        this.has = true;
+        if (this.replaces === old) this.replaces = null;
+        this.d.kept?.();
+      } else {
+        if (this.replaces) await this.store.remove(this.done(this.replaces));
+        if (this.has) await this.store.remove({ id: this.entry, n: this.n, at: from });
+        this.replaces = null;
+        this.has = false;
+      }
+      this.written = mark;
+      this.wait = Math.max(this.d.wait ?? 400, 5 * (Date.now() - from));
+    } catch {
+      this.written = mark;
+      if (now && !this.told) {
+        this.told = true;
+        this.d.failed();
+      }
+    }
+  }
+  done = (d) => ({ id: d.id, n: d.n ?? 0, at: Date.now() });
+  async all(asset) {
+    const all = await this.store.all().catch(() => []);
+    return all.filter((d) => d.v === DRAFT_FORM && d.asset === asset).sort((a, b) => b.at - a.at);
+  }
+  /** the unsaved work of this tab on this image, from before a reload; null: there was none */
+  async own(asset) {
+    const k = this.before;
+    if (!k || k.asset !== null && k.asset !== asset) return null;
+    const [all, done] = await Promise.all([this.all(asset), this.store.done().catch(() => [])]);
+    const draft = all.find((d) => d.id === k.id) ?? all.find((d) => d.id === k.was) ?? null;
+    if (!draft) {
+      const gone = done.find((d) => d.id === k.id);
+      if (gone && gone.n >= k.n && !k.making) return null;
+      return { draft, whole: false, elsewhere: false };
+    }
+    const elsewhere = (await this.alive.others(this.page)).some((p) => p.has === k.id || p.wants === k.id && p.page < this.page);
+    return { draft: elsewhere ? null : draft, whole: draft.n === k.n && !k.making, elsewhere };
+  }
+  /** an entry is about to be brought back: nothing is written until `adopt` or `settle` */
+  hold() {
+    clearTimeout(this.timer);
+    this.timer = void 0;
+    this.held = true;
+  }
+  /** The page shows the work of this entry now, and goes on in it. `other`: it was that of another tab, and moves into a new entry of this one;
+   *  what this page had in its own stays there, for later */
+  adopt(d, other = false) {
+    clearTimeout(this.timer);
+    this.timer = void 0;
+    this.before = null;
+    this.held = false;
+    this.entry = other ? crypto.randomUUID() : d.id;
+    this.replaces = other ? d : null;
+    this.has = !other;
+    this.n = d.n ?? 0;
+    this.seen = this.d.mark();
+    this.written = "";
+    this.noted = null;
+    void this.flush();
+  }
+  /** nothing is brought back by itself: this page has an entry of its own. An older one stays, and is asked about */
+  settle() {
+    if (this.settled) return;
+    this.before = null;
+    this.held = false;
+    this.changed();
+  }
+  /** the entries for this image that no open page has, the latest first. None when the browser keeps nothing */
+  async find(asset) {
+    const mine = (await this.all(asset)).filter((d) => d.id !== this.entry);
+    if (!mine.length) return [];
+    const open2 = await this.alive.others(this.page);
+    return mine.filter((d) => !open2.some((p) => p.has === d.id || p.wants === d.id));
+  }
+  /** no other page has taken it since */
+  async free(id) {
+    return !(await this.alive.others(this.page)).some((p) => p.has === id || p.wants === id);
+  }
+  async remove(d) {
+    await this.store.remove(this.done(d)).catch(() => {
+    });
+  }
+};
+function draftTime(at, now = /* @__PURE__ */ new Date()) {
+  const d = new Date(at);
+  const time = d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  if (d.toDateString() === now.toDateString()) return time;
+  const year = d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" };
+  return `${d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...year })}, ${time}`;
+}
+
+// packages/app/src/saved-shapes.ts
+var KEY = "hw-saved";
+var MAX = 10;
+var cleaned = (asset, away2) => readTalk({ asset, of: [], away: away2 })?.away ?? null;
+var talkWithSets = (talk, sets) => sets ? { ...talk, away: { ...talk?.away, sets: sets + (talk?.away?.sets ?? 0) } } : talk;
+var SavedShapes = class {
+  constructor(project, tab) {
+    this.project = project;
+    this.tab = tab;
+    try {
+      const was = JSON.parse(tab?.getItem(KEY) ?? "{}");
+      for (const [asset, a] of Object.entries(was)) {
+        const away2 = cleaned(asset, a);
+        if (away2) this.of.set(asset, { away: away2, state: null, project: null });
+      }
+    } catch {
+    }
+  }
+  project;
+  tab;
+  of = /* @__PURE__ */ new Map();
+  note() {
+    try {
+      const all = [...this.of].filter(([, k]) => k.away).map(([asset, k]) => [asset, k.away]);
+      if (all.length) this.tab?.setItem(KEY, JSON.stringify(Object.fromEntries(all)));
+      else this.tab?.removeItem(KEY);
+    } catch {
+    }
+  }
+  /** the page starts from a kept view: these comments and the outlines with these ids are what was saved on its image, until they are back */
+  start(talk, shapes) {
+    if (!talk?.asset) return;
+    const had = withoutTalk(talk)?.away;
+    const away2 = cleaned(talk.asset, { ...had, shapes: [...had?.shapes ?? [], ...shapes] });
+    if (!away2) return;
+    this.of.set(talk.asset, { away: away2, state: null, project: null });
+    this.note();
+  }
+  /** the view goes */
+  park(h) {
+    const k = h.trace.parked();
+    if (!k) return;
+    const project = this.project().shownIn(h);
+    const away2 = { ...k.away, sets: k.away.sets + (project ? project.docs.length - 1 : 0) };
+    this.of.delete(k.asset);
+    this.of.set(k.asset, { away: noneAway(away2) ? null : away2, state: k.state, project });
+    const full = [...this.of.values()].filter((v) => v.state);
+    if (full.length > MAX) full[0].state = null;
+    this.note();
+  }
+  /** The image is open again. plain: no link, file or project brought its shapes, and no unsaved work; empty: it shows none. Then its saved shapes
+   *  come back ('back'), or they are away ('missing'). `still`: the view is on screen yet; `kept`: keeps the view for a reload, before the copy
+   *  here goes. null: there was nothing, or the view went */
+  async back(h, asset, {
+    plain,
+    empty,
+    still,
+    kept,
+    failed
+  }) {
+    const k = this.of.get(asset);
+    if (!k) return null;
+    let how = null;
+    if (plain && empty && k.state) {
+      try {
+        await h.trace.takeDraft(k.state, false);
+        if (!still()) return null;
+        if (k.project) this.project().follow(h, k.project);
+        how = "back";
+      } catch (e) {
+        failed(e);
+      }
+    }
+    if (!still()) return null;
+    if (plain && !how && k.away) {
+      h.trace.miss(k.away);
+      how = "missing";
+    }
+    if (how) kept();
+    this.of.delete(asset);
+    this.note();
+    return how;
+  }
+};
+
+// packages/app/src/again.ts
+var AGAIN_KEY = "hw-again";
+var session2 = () => {
+  try {
+    return sessionStorage;
+  } catch {
+    return null;
+  }
+};
+function keepStart(start, at = location, store = session2()) {
   try {
     store?.removeItem(AGAIN_KEY);
     if (start) store?.setItem(AGAIN_KEY, JSON.stringify({ href: at.href, ...start }));
@@ -784,14 +1157,17 @@ function askChoice(o) {
   });
 }
 export {
+  Drafts,
   NAME_FIELDS,
   NOTES_FIELD,
+  SavedShapes,
   askChoice,
   commentsLine,
   copyInClick,
   describeKeptNames,
   describeLabelExport,
   describeLink,
+  draftTime,
   drawnAsSaved,
   hasPython,
   isCodeLayer,
@@ -808,6 +1184,7 @@ export {
   pythonLines,
   runOf,
   shownName,
+  talkWithSets,
   typedNames,
   withMode,
   withoutTalk

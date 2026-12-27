@@ -148,6 +148,7 @@ def test_every_section_has_entries_or_says_why_not():
     ai = c["ai"]
     assert ai["summary"] and ai["used_for"] and ai["checking"] and ai["models_in_app"] and ai["not_used_for"]
     assert c["people"]["contributors"] and c["people"]["maintainers"]
+    assert c["project"]["summary"]  # About begins with it, as the front page does (#444)
 
 
 def test_funding_lists_each_award_with_its_page_in_nih_reporter_and_the_readme_says_the_same():

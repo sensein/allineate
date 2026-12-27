@@ -17,8 +17,14 @@ const MRI = JSON.parse(fs.readFileSync(path.join(HERE, '../slab-places.json'))).
 async function open(look, at = '&sub=MITU01&stain=NN&sample=99') {
   const ctx = await browser.newContext({ viewport: { width: 1210, height: 760 }, ...look });
   await ctx.route((u) => u.href.startsWith(MRI), () => {});                       // the MRI never comes
-  // the next `n` parts of images cannot be read into memory
-  await ctx.addInitScript(() => { const read = Response.prototype.arrayBuffer, s = (window.__noRoom = { n: 0, failed: 0 }); Response.prototype.arrayBuffer = function () { if (s.n > 0 && /\/zarr\/[0-9a-f-]{36}\/\d+\/0\/0\//.test(this.url)) { s.n--; s.failed++; return Promise.reject(new RangeError('Out of memory')); } return read.call(this); }; });
+  // the next `n` parts of images find no more memory in the middle: after their first piece
+  await ctx.addInitScript(() => {
+    const own = Object.getOwnPropertyDescriptor(Response.prototype, 'body'), s = (window.__noRoom = { n: 0, failed: 0 });
+    Object.defineProperty(Response.prototype, 'body', { ...own, get() {
+      const body = own.get.call(this); if (!body || !(s.n > 0) || !/\/zarr\/[0-9a-f-]{36}\/\d+\/0\/0\//.test(this.url)) return body;
+      s.n--; return { getReader() { const from = body.getReader(); let first = true; return { read() { if (first) { first = false; return from.read(); } s.failed++; from.cancel().catch(() => {}); return Promise.reject(new RangeError('Out of memory')); } }; } };
+    } });
+  });
   // the parts of the slab that the service worker asked the page for: how many wait for an answer now, waited together at most, and the longest wait
   await ctx.addInitScript(() => {
     const s = window.__parts = { wait: new Set(), most: 0, longest: 0 }, add = EventTarget.prototype.addEventListener;   // not navigator.serviceWorker here: read so early, it serves no page

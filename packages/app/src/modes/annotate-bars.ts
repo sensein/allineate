@@ -15,6 +15,7 @@ const PATHS: Record<string, readonly string[]> = {
   eyeoff: ['M1 10c4-7 14-7 18 0-4 7-14 7-18 0z', '', 'M10 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z', 'M3 17L17 3'],
   bub: ['M3 4h14v9.5H9.5L5.5 17v-3.5H3z'],
   ok: ['M3.5 10.5l4 4 9-9'],
+  sliders: ['M2 4.5h16M2 10h16M2 15.5h16', 'M13 2.3a2.2 2.2 0 1 0 .01 0zM7 7.8a2.2 2.2 0 1 0 .01 0zM12 13.3a2.2 2.2 0 1 0 .01 0z'],
   fill: ['M4 13c-3-7 6-11 10-8s6 9 0 11-8-1-10-3z', 'M4 13c-1-2-1-4 0-6l13 5c0 2-1 3-3 4-6 2-8-1-10-3z'],
 };
 const NS = 'http://www.w3.org/2000/svg';
@@ -44,6 +45,11 @@ export interface Region {
   hidden: boolean;
   chosen: boolean;
   loaded?: boolean;
+  /** what of a shape loaded from a file cannot change, and why (demo/trace-ui.js `held`); its name and color always can */
+  fixed?: string;
+  keeps?: ('outline' | 'fill' | 'class' | 'delete')[];
+  /** who changed a shape loaded from a file, as the file says */
+  edited_by?: string;
   /** subtract: it cuts out of the other shapes */
   mode?: string;
   /** what people said about it: how many comments, and how many threads are open */
@@ -58,9 +64,11 @@ export const labelName = (l: { text: string; source?: string }): string => {
   return t.charAt(0).toUpperCase() + t.slice(1);
 };
 
-/** why a shape cannot be changed, or '' */
+/** why the fill of a shape cannot be changed, or '' */
 export const lockedText = (r: Region): string =>
-  r.loaded ? 'Loaded from a file: it cannot be changed yet.' : r.filling ? 'It is still being filled.' : '';
+  r.filling ? 'It is still being filled.' : r.keeps?.includes('fill') ? (r.fixed ?? '') : '';
+/** why the outline of a shape cannot be changed, or '' */
+export const outlineText = (r: Region): string => (r.keeps?.includes('outline') ? (r.fixed ?? '') : '');
 /** what the button for the fill of the selected shape says */
 export function fillText(r: Region): string {
   const cut = r.mode === 'subtract';
@@ -91,9 +99,7 @@ function toolText(s: ChipState): { title: string; text: string } {
     return s.selected
       ? {
           title: `${short(s.name ?? labelName(s.selected.label))} selected`,
-          text: s.selected.loaded
-            ? lockedText(s.selected)
-            : 'Drag a point. Double-click a point to remove it. Drag the outline to add one.',
+          text: outlineText(s.selected) || 'Drag a point. Double-click a point to remove it. Drag the outline to add one.',
         }
       : { title: 'Select', text: 'Click a shape to select it. Drag to move the image.' };
   const how =

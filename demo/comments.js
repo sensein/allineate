@@ -266,7 +266,21 @@ function recordsForView(saved, now = saved) {
   const all = joinAll(saved, news);
   const gone = new Set([...byComment(all)].filter(([, c]) => c.gone).map(([id]) => id));
   const lost = (r) => isWas(r) && gone.has(r.of);
-  return { records: all.filter((r) => !lost(r)), earlier: joinAll(saved, now).filter(lost).map(earlierId), changed: news.length > 0 };
+  const here = new Set(now.filter(isWas).map(earlierId));
+  const records = all.filter((r) => !lost(r) && (!isWas(r) || here.has(earlierId(r))));
+  const removed = saved.some((r) => isWas(r) && !here.has(earlierId(r)));
+  return { records, earlier: joinAll(saved, now).filter(lost).map(earlierId), changed: news.length > 0 || removed };
+}
+function withRecordsIn(text, of) {
+  const doc = JSON.parse(text);
+  const lab = doc.schema === "hwseg.project" ? doc.labels : doc;
+  for (const a of Array.isArray(lab.annotations) ? lab.annotations : []) {
+    const l = typeof a?.id === "string" ? of.get(a.id) : void 0;
+    if (!l) continue;
+    a.properties = { ...a.properties, records: l };
+    if (!l.length) delete a.properties.records;
+  }
+  return JSON.stringify(doc);
 }
 function readTalk(v) {
   if (!v || typeof v !== "object") return null;
@@ -283,7 +297,9 @@ function readTalk(v) {
     comments: ids(a?.comments),
     earlier: ids(a?.earlier),
     sets: Number.isSafeInteger(a?.sets) ? Math.max(0, a.sets) : 0,
-    ...bad || a?.unknown ? { unknown: true } : {}
+    ...bad || a?.unknown ? { unknown: true } : {},
+    ...ids(a?.shapes).length ? { shapes: [...new Set(ids(a?.shapes))] } : {},
+    ...ids(a?.labels).length ? { labels: [...new Set(ids(a?.labels))] } : {}
   };
   const asset = typeof k.asset === "string" ? k.asset : null;
   return { asset, of, changed: ids(k.changed), mine: ids(k.mine), away: noneAway(away) ? null : away };
@@ -292,11 +308,26 @@ var alsoAway = (a, l) => ({
   ...NONE_AWAY,
   ...a,
   comments: [
-    ...a?.comments ?? [],
-    ...threadsOf(l).flatMap(standingIn).map((c) => c.id)
+    .../* @__PURE__ */ new Set([
+      ...a?.comments ?? [],
+      ...threadsOf(l).flatMap(standingIn).map((c) => c.id)
+    ])
   ],
-  earlier: [...a?.earlier ?? [], ...l.filter(isWas).map(earlierId)]
+  earlier: [.../* @__PURE__ */ new Set([...a?.earlier ?? [], ...l.filter(isWas).map(earlierId)])]
 });
+function bothAway(a, b) {
+  if (!a || !b) return a ?? b;
+  const all = (x = [], y = []) => [.../* @__PURE__ */ new Set([...x, ...y])];
+  const [shapes, labels] = [all(a.shapes, b.shapes), all(a.labels, b.labels)];
+  return {
+    comments: all(a.comments, b.comments),
+    earlier: all(a.earlier, b.earlier),
+    sets: Math.max(a.sets, b.sets),
+    ...a.unknown || b.unknown ? { unknown: true } : {},
+    ...shapes.length ? { shapes } : {},
+    ...labels.length ? { labels } : {}
+  };
+}
 function stillAway(a, lists) {
   if (!a) return null;
   const all = lists.flat();
@@ -310,16 +341,46 @@ function withoutTalk(v) {
   const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
   return { asset: k.asset, of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
 }
-var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown);
+var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length);
+var and = (l) => l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}` : l[0] ?? "";
 function awayText(a) {
+  const k = a.shapes?.length ?? 0;
   const some = [
+    k ? `${k} shape${k === 1 ? "" : "s"}` : "",
     a.comments.length ? `${a.comments.length} comment${a.comments.length === 1 ? "" : "s"}` : "",
     a.earlier.length ? earlierText(a.earlier.length) : "",
     a.sets ? `${a.sets} other label set${a.sets === 1 ? "" : "s"}` : ""
   ].filter(Boolean);
+  const more = a.unknown ? ", and may have more" : "";
+  if (a.labels?.length)
+    return `The saved file has ${and([...some, "labels that no shape holds"])}${more}. The reload could not bring them back`;
   if (!some.length) return "The reload could not bring back all comments. If the saved file has more, they are not here";
-  const list = some.length < 3 ? some.join(" and ") : `${some.slice(0, -1).join(", ")} and ${some.at(-1)}`;
-  return `The saved file has ${list} that the reload could not bring back${a.unknown ? ", and may have more" : ""}`;
+  return `The saved file has ${and(some)} that the reload could not bring back${more}`;
+}
+function awayKinds(a) {
+  return and(
+    [
+      a.shapes?.length ? "shapes" : "",
+      a.labels?.length ? "labels" : "",
+      a.comments.length || a.earlier.length || a.unknown ? "comments" : "",
+      a.sets ? "other label sets" : ""
+    ].filter(Boolean)
+  );
+}
+function fileHere(a, shapes, files) {
+  if (!a || !(a.shapes?.length || a.labels?.length)) return a;
+  const [here, opened] = [new Set(shapes), new Set(files)];
+  const { shapes: was, labels: had, ...rest } = a;
+  const left = (was ?? []).filter((id) => !here.has(id)), still = (had ?? []).filter((id) => !opened.has(id));
+  const b = { ...rest, ...left.length ? { shapes: left } : {}, ...still.length ? { labels: still } : {} };
+  return noneAway(b) ? null : b;
+}
+function notBackText(skipped, custom = false) {
+  const why = (w) => w.replace(/ per link$/, "").replace(/^over the link limit/, "over the limit");
+  return [
+    ...Object.entries(skipped).filter(([, n]) => n > 0).map(([w, n]) => `${n} shape${n === 1 ? "" : "s"} did not come back: ${why(w)}.`),
+    custom ? "Shapes filled with ng.trace.fill come back with the usual fill." : ""
+  ].filter(Boolean).join(" ");
 }
 function rename(list, ids, from, to) {
   return list.map((r) => ids.has(r.id) && r.by === from ? { ...r, by: to } : r);
@@ -366,16 +427,20 @@ export {
   NO_NAME,
   act,
   alsoAway,
+  awayKinds,
   awayText,
+  bothAway,
   commentsIn,
   commentsText,
   countComments,
   earlierIn,
   earlierText,
+  fileHere,
   joinAll,
   joinRecords,
   limitFile,
   noneAway,
+  notBackText,
   readRecords,
   readTalk,
   recordsForView,
@@ -384,5 +449,6 @@ export {
   stillAway,
   takeIn,
   threadsOf,
+  withRecordsIn,
   withoutTalk
 };
