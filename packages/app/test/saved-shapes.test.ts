@@ -207,14 +207,30 @@ class Page {
     const ids = layers.flatMap((l) => l.annotations ?? []).map((a) => a.id);
     this.saved.start(talk, ids.filter((id) => id.startsWith('trace-')).map((id) => id.slice(6))); // prettier-ignore
   }
-  private back(plain: boolean) {
+  back(plain: boolean, again: { now: TraceState | null } | null = null, fails = false) {
     const h = this.hook;
-    const empty = h.trace.info().edits === 0;
-    return this.saved.back(h, this.image, { plain, empty, still: () => true, kept: () => {}, failed: (e) => { throw e; } }); // prettier-ignore
+    const empty = again ? h.trace.asLoaded : h.trace.info().edits === 0;
+    const failed = (e: unknown) => {
+      if (!fails) throw e;
+    };
+    return this.saved.back(h, this.image, { plain, empty, again, still: () => true, kept: () => {}, failed });
   }
   /** the first shape on screen, whole */
   shape(): Shape {
     return JSON.parse(JSON.stringify(this.hook.trace.shapes()[0])) as Shape;
+  }
+  /** the browser loads the viewer's page alone again (#568): its address has the view as it is on screen */
+  async frame(fails = false) {
+    const t = this.hook.trace;
+    const now = t.draft()?.state ?? null;
+    const layers = JSON.parse(JSON.stringify(this.hook.layers())) as Layer[];
+    const talk = JSON.parse(JSON.stringify(t.savedTalk())) as KeptTalk;
+    this.saved.park(this.hook);
+    parent.__talkAgain = () => talk;
+    this.hook = viewer(this.image, layers);
+    if (fails) this.hook.trace.takeDraft = () => Promise.reject(new Error('the image cannot be read'));
+    await this.hook.shown();
+    return this.back(false, { now }, fails);
   }
   /** opens an image with the pickers. The page has asked, and what was not saved is given up */
   async open(image: string) {
@@ -317,6 +333,10 @@ const TRIPS: Record<string, string[]> = {
   'another image and back': ['NN', 'LEC'],
   'twice another image and back': ['NN', 'LEC', 'NN', 'LEC'],
   'the same image again': ['LEC'],
+  'the frame alone': ['frame'],
+  'the frame alone, and a reload': ['frame', 'reload'],
+  'a reload, and twice the frame alone': ['reload', 'frame', 'frame'],
+  'another image and back, the frame alone, and the same way': ['NN', 'LEC', 'frame', 'NN', 'LEC'],
   'a reload': ['reload'],
   'two reloads': ['reload', 'reload'],
   'another image, a reload there, and back': ['NN', 'reload', 'LEC'],
@@ -334,6 +354,10 @@ async function go(p: Page, trip: string[], m: Model, saved: Model, dirty: boolea
   for (const step of trip) {
     if (step === 'reload') {
       await p.reload();
+      continue;
+    }
+    if (step === 'frame') {
+      await p.frame();
       continue;
     }
     if (dirty) expect(p.hook.trace.unsaved(), 'the page asks before it opens another image').not.toBeNull();
@@ -474,6 +498,40 @@ describe('the saved file after every order of steps (#539)', () => {
       await change(p, 'a comment', m);
       await check(p, m, sets);
     }
+  });
+  it('the frame alone, before anything was saved: the shapes and comments are back, and not saved (#568)', async () => {
+    const p = new Page();
+    await draw(p, 2);
+    await comment(p, p.hook.trace.shapes()[0]!.id, 'first');
+    const m = onScreen(p);
+    // an outline of a link that the page could not make a shape of
+    const outlines = p.hook.layers().find((l) => l.annotations?.length)!;
+    const one = outlines.annotations![0] as { id: string; points: unknown[] };
+    outlines.annotations!.push({ ...one, id: 'trace-odd', points: one.points.slice(0, 1) } as { id: string });
+    expect(await p.frame()).toBe('back');
+    expect(onScreen(p)).toEqual(m);
+    expect(p.hook.trace.unsaved()?.count).toBe(1);
+    expect(p.hook.layers().flatMap((l) => l.annotations ?? []).map((a) => a.id), 'it stays on screen').toContain('trace-odd'); // prettier-ignore
+  });
+  it('the frame alone, and the image cannot be read: what its view does not bring back is missing, and Save asks (#568)', async () => {
+    const p = await begin('a project with two label sets');
+    const m = onScreen(p);
+    expect(await p.frame(true)).toBe('missing');
+    expect(p.hook.trace.away()).toMatch(/2 shapes, 1 comment and 1 other label set/);
+    expect(p.hook.trace.unsaved()).toMatchObject({ away: true });
+    const q = await begin('drawn');
+    await q.frame(true);
+    expect(q.hook.trace.away(), 'the view has these').toBeNull();
+    expect(onScreen(q).size).toBe(m.size);
+  });
+  it('the frame alone, and a shape was drawn before the others are back: it stays, and Save names the others (#568)', async () => {
+    const p = await begin('a project');
+    p.saved.park(p.hook);
+    p.hook = viewer('LEC');
+    await draw(p, 40);
+    expect(await p.back(false, { now: null })).toBe('missing');
+    expect(onScreen(p).size).toBe(1);
+    expect(p.hook.trace.away()).toMatch(/2 shapes and 1 comment/);
   });
   it('an image whose shapes are kept no longer, after ten others: Save asks', async () => {
     const p = await begin('drawn');

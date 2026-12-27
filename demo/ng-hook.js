@@ -1046,6 +1046,7 @@ const onThisPage = (st) => JSON.parse(withPageToken(JSON.stringify(st), SITE, TO
   if (HELD && hashGate.opened !== null) openedNote = await restoreHash(hashGate.opened, true);
   applyHash = async () => { const h = hashWaiting; hashWaiting = null; if (h === null) return; const note = await restoreHash(h, false); if (note) say(note); };
 }
+if (hashGate) hashGate.starts = false;                                        // Neuroglancer has the view, and may write its address
 window.__hwNg.ready = true; say(REG_ERROR || 'ready'); if (openedNote) say(openedNote); started();
 if (!hashGate) say('hash changes are not checked on this page (ng-early.js did not run before Neuroglancer)');
 if (hashWaiting !== null) applyHash();                                       // a hash that changed during start-up
