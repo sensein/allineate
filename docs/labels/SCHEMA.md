@@ -266,21 +266,28 @@ lose. `author`, `created` and `prov` stay on the shape, and no record repeats th
 
 | kind | also has |
 |---|---|
-| `shape.outline`, `shape.class` | `from`: the provenance record that the edit replaced, written out (`source`, and `annotator`, `tool`, `tool_version`, `date` where it has them), not as its id, which a merge numbers again |
+| `shape.outline`, `shape.class` | `from`: the provenance record that the edit replaced, written out (`source`, and `annotator`, `tool`, `tool_version`, `date` where it has them), not as its id, which a merge numbers again. After a merge, `annotator` is the name the person had (`params.identity.annotator`), not the key of the input. `shape.class` is also a new label text of the same class, then without `from` |
 | `shape.name`, `shape.color` | nothing more |
 | `shape.join`, `shape.split`, `shape.delete` | what the old shape had: `of` (its id), `author`, `created`, `from` |
 
-- The edits of one kind by one person on one page are one record: the first, with what it replaced.
+- The edits of one kind by one person on one page are one record: the first, with what it replaced. An edit that changes nothing
+  (a move by 0, the same fill, the same label) is none.
 - The first draft is the `from` of the earliest `shape.outline` or `shape.class` record. Without one, it is the shape's own `prov`.
-- The records of a shape that is no longer in the document stay in the document's own list `records` (at the top level), with
-  its `shape.delete`. A reader before 1.5.0 put an unknown key under `extra`; `hwseg.labels` takes `records` back from there.
+- The history of a shape that is no longer in the document stays in the document's own list `records` (at the top level), with
+  its `shape.delete`; its comments go with the shape. At most 200,000: the page does not save more. Before 1.5.0, `records` is
+  a key of another program and is kept as it is. A reader before 1.5.0 put an unknown key under `extra`; `hwseg.labels` takes back
+  from there what looks like a record, and leaves the rest.
+- Two copies of a record are joined field by field, whatever their order: a value before none, a name before "anonymous"
+  (`by`, `author`, `from.annotator`), and else the larger one; of copies of different times, the earlier one whole
+  (`records.ts` `sameRec`, `hwseg.labels.join_records`; the cases are in `tests/fixtures/history/join.json`).
 - A merge (`hwseg.merge`) keeps the records of each shape, with the `shape` id they had, and joins the `records` of every
-  input, each once (by `kind` and `id`).
+  input, each once (by `kind` and `id`). A shape that one input deleted and another still has stays, with the records of both,
+  and a person decides: its `shape.delete` names the same id, author and time it was drawn (`of`, `author`, `created`).
 - A save without names changes `by`, `author` and `from.annotator`, in the shapes and in `records`. "Omit my current name"
   changes `by` where it is the current name.
 - The page shows the history of a shape of a file in its box: one line, such as "Drafted by a model (cellpose 3.0.10),
-  edited by two people.", then each edit, oldest first. It has no tool yet that joins or splits shapes; such records are read
-  and kept.
+  edited by two people." or "Drafted by Ana, edited by Ben.", then each edit, oldest first. A draft by a person is named by the
+  shape's `author`. It has no tool yet that joins or splits shapes; such records are read and kept.
 - Nothing in the history says how much a shape counts. Training and benchmarks read the voxels and their provenance as before
   (`training_targets`, `evaluation_labels`). A group decides which shapes go into a benchmark set ([QA.md](QA.md)).
 - The limits of comments hold for each shape: at most 1,000 records of other kinds, and the earliest stay, so a cut never

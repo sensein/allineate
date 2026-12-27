@@ -1317,25 +1317,27 @@ def someone_else(ng):
     return doc
 
 
-def test_the_records_of_deleted_shapes_go_from_the_file_to_the_page_and_back(ng):
-    """trace.load gives the page the records of shapes that are no longer in the file (label schema 1.5.0, #451); the export
-    writes them with those of the shapes deleted here, each once, and Omit my current name covers who deleted a shape."""
+def test_the_records_of_deleted_shapes_stay_in_the_file_with_those_deleted_here(ng):
+    """The records of shapes that are no longer in the file (label schema 1.5.0, #451) stay in it: the export writes them with
+    those of the shapes deleted here, each once; Omit my current name covers who deleted a shape. More than a file can hold
+    are not saved."""
     d = json.loads(saved_session(ng))
     old = [{"id": "hist-0001", "shape": "sgone", "by": "ana", "at": "2026-12-20T09:00:00.000Z", "kind": "shape.delete", "of": "sgone"}]
     d["records"] = old
     if isinstance(d.get("version"), dict):
         d["version"]["content_hash"] = L.stored_hash(d)
     text = L.canonical_json(d)
-    assert json.loads(ng.trace.load_js(text)[0])["gone"] == old
-    assert json.loads(ng.trace.load_js(saved_session(ng))[0])["gone"] == []
     vol, _blocks, o = loaded(ng, text)
     new = [{"id": "hist-0002", "shape": "sover", "by": "editor-b", "at": "2026-12-22T09:00:00.000Z", "kind": "shape.delete", "of": "sover",
             "author": o["sover"]["author"]}]
-    out = page_export(ng, vol, [removal("sover")], text, gone=[*old, *new])
+    out = page_export(ng, vol, [removal("sover")], text, gone=new)
     assert out["records"] == [*old, *new] and "sover" not in by_id(out) and L.validate(out) == []
-    out = page_export(ng, vol, [removal("sover")], text, annotator="anonymous", omit="editor-b", gone=[*old, *new])
+    out = page_export(ng, vol, [removal("sover")], text, annotator="anonymous", omit="editor-b", gone=new)
     assert [r["by"] for r in out["records"]] == ["ana", "anonymous"]
     assert page_export(ng, vol, [], text)["records"] == old                # nothing deleted here: the file's stay
+    many = [{**new[0], "id": f"hist-{i:06d}", "shape": f"s{i}", "of": f"s{i}"} for i in range(L.LIMITS["records"])]
+    with pytest.raises(L.SchemaError, match="more than a label file can hold"):
+        page_export(ng, vol, [removal("sover")], text, gone=many)
 
 
 def merged(ng, text):

@@ -7,17 +7,18 @@ import { shownText } from '../../../annotate/src/project.js';
 import { timeText, writerText } from './comments-panel.js';
 import { h } from './dom.js';
 
-/** what the panel gets of a shape of a file: its history records, the record of its voxels, and an edit of an older file (#254) */
+/** what the panel gets of a shape of a file: its history records, the record of its voxels, an edit of an older file (#254), who drew it */
 export interface ShapeHistory {
   records: readonly Rec[];
   was: Made | null;
   earlier: Earlier | null;
+  author?: string;
 }
 
 /** what the box says of a shape's history: the line, then each step, oldest first */
 export function historyTexts(hist: ShapeHistory, now: Date = new Date()): { line: string; steps: string[] } {
   return {
-    line: historyLine(hist.records, hist.was, hist.earlier, shownText),
+    line: historyLine(hist.records, hist.was, hist.earlier, shownText, hist.author),
     steps: historySteps(hist.records, hist.earlier).map(
       (s) => `${s.at ? timeText(s.at, now) + ' · ' : ''}${writerText(shownText(s.by))} ${s.what}`,
     ),

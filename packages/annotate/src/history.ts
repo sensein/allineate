@@ -7,7 +7,7 @@
 // The records of a shape that is no longer in a document stay in the document's own `records` (label schema 1.5.0), with its
 // `shape.delete`. The page has no tool that joins or splits shapes yet; their records are read and kept like the others.
 // Nothing here decides how much a shape counts: whoever trains or makes a benchmark chooses from the history (docs/labels/QA.md).
-import { inTime, isRec, joinRecs, newId, NO_NAME, timeAfter, type Rec } from './records.js';
+import { inTime, joinRecs, newId, NO_NAME, timeAfter, type Rec } from './records.js';
 
 export const HISTORY_KINDS = [
   'shape.outline',
@@ -32,11 +32,22 @@ export interface Made {
 }
 const MADE_FIELDS = ['annotator', 'tool', 'tool_version', 'date'] as const;
 const isMadeObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-/** a provenance record written out, as `from` keeps it: not its id, which a merge numbers again; null when it is not one */
+/** at most `n` characters, never half of one: a record with half a character is not read (records.ts isText) */
+const cut = (s: string, n: number): string =>
+  Array.from(s)
+    .slice(0, n)
+    .join('')
+    .replace(/\p{Cs}/gu, '');
+/**
+ * A provenance record written out, as `from` keeps it: not its id, which a merge numbers again; null when it is not one. After a merge
+ * (hwseg.merge) a person's record names the key of the input, and the name it had is in `params.identity.annotator`: that one is taken
+ */
 export function madeOf(p: unknown): Made | null {
   if (!isMadeObj(p) || typeof p.source !== 'string' || !p.source) return null;
-  const out: Made = { source: p.source.slice(0, 40) };
-  for (const k of MADE_FIELDS) if (typeof p[k] === 'string' && p[k]) out[k] = (p[k] as string).slice(0, 200);
+  const out: Made = { source: cut(p.source, 40) };
+  for (const k of MADE_FIELDS) if (typeof p[k] === 'string' && p[k]) out[k] = cut(p[k] as string, 200);
+  const was = isMadeObj(p.params) && isMadeObj(p.params.identity) ? p.params.identity.annotator : undefined;
+  if (p.source === 'human' && typeof was === 'string' && was) out.annotator = cut(was, 200);
   return out;
 }
 
@@ -73,12 +84,6 @@ export function edited(
   return { records: [...list, r].sort(inTime), id: r.id };
 }
 
-/** at most this many records in a document's own list, as hwseg.labels LIMITS.records */
-export const GONE_LIMIT = 200_000;
-/** a document's own list as a file has it: records that keep the rules, each once, in the order of time; the earliest stay */
-export function readGone(v: unknown): Rec[] {
-  return Array.isArray(v) ? joinRecs(v.filter(isRec)).slice(0, GONE_LIMIT) : [];
-}
 /** the records of two copies of a document's own list (shapes that are gone): each once, in the order of time */
 export const joinGone = (a: readonly Rec[], b: readonly Rec[]): Rec[] => joinRecs([...a, ...b]);
 
@@ -110,12 +115,17 @@ export function firstDraft(list: readonly Rec[], own: Made | null): Made | null 
 const NUMBER_WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
 const countText = (n: number, one: string, many: string): string =>
   `${n < NUMBER_WORDS.length ? NUMBER_WORDS[n] : n} ${n === 1 ? one : many}`;
-const madeToolText = (m: Made): string => (m.tool ? ` (${[m.tool, m.tool_version].filter(Boolean).join(' ')})` : '');
-/** "a model (cellpose 3.0.10)", "Ana", "a person": who or what a record names. A name is as stored, not checked */
-export function madeText(m: Made | null, name: (s: string) => string = (s) => s): string {
-  if (!m) return 'nothing that is known';
-  if (m.source === 'pseudo') return 'a model' + madeToolText(m);
-  if (m.source === 'program') return 'a program' + madeToolText(m);
+const madeToolText = (m: Made, name: (s: string) => string): string =>
+  m.tool
+    ? ` (${[m.tool, m.tool_version]
+        .filter((t): t is string => !!t)
+        .map((t) => name(t)) // not name(t, index): shownText takes a length
+        .join(' ')})`
+    : '';
+/** "a model (cellpose 3.0.10)", "Ana", "a person": who or what a record names. `name` shows a text of a file (a name, a tool) */
+export function madeText(m: Made, name: (s: string) => string = (s) => s): string {
+  if (m.source === 'pseudo') return 'a model' + madeToolText(m, name);
+  if (m.source === 'program') return 'a program' + madeToolText(m, name);
   if (m.source === 'consensus') return 'a consensus';
   if (m.source === 'human') return m.annotator && m.annotator !== NO_NAME ? name(m.annotator) : 'a person';
   return `a record of kind “${name(m.source)}”`;
@@ -125,20 +135,36 @@ const historyEditors = (list: readonly Rec[], earlier: Earlier | null): string[]
   ...new Set([...(earlier ? [earlier.by || NO_NAME] : []), ...list.filter(isHistory).map((r) => r.by)]),
 ];
 
-/** "Drafted by a model, edited by two people." */
-export function historyLine(list: readonly Rec[], own: Made | null, earlier: Earlier | null = null, name?: (s: string) => string): string {
-  const n = historyEditors(list, earlier).length;
-  return `Drafted by ${madeText(firstDraft(list, own), name)}${n ? `, edited by ${countText(n, 'person', 'people')}` : ''}.`;
+/**
+ * "Drafted by a model, edited by two people.", "Drafted by Ana, edited by Ben.", "It is not known who drafted it." `author`: the shape's
+ * own, who drew it; it names a draft by a person before the record does, which can be the name of a later editor (a file of #254, or one
+ * saved under another name) or the key of a merge's input
+ */
+export function historyLine(
+  list: readonly Rec[],
+  own: Made | null,
+  earlier: Earlier | null = null,
+  name: (s: string) => string = (s) => s,
+  author?: string,
+): string {
+  const who = historyEditors(list, earlier);
+  const one =
+    who.length === 1 ? (who[0] === NO_NAME ? 'a person without a name' : name(who[0]!)) : countText(who.length, 'person', 'people');
+  const edits = who.length ? `edited by ${one}` : '';
+  const d = firstDraft(list, own);
+  if (!d) return edits ? `It is not known who drafted it; it was ${edits}.` : 'It is not known who drafted it.';
+  const by = d.source === 'human' && author && author !== NO_NAME ? name(author) : madeText(d, name);
+  return `Drafted by ${by}${edits ? `, ${edits}` : ''}.`;
 }
 
 const STEP_WHAT: Record<HistoryKind, string> = {
-  'shape.outline': 'changed the outline',
-  'shape.class': 'changed the class',
+  'shape.outline': 'changed the outline or fill',
+  'shape.class': 'changed the label',
   'shape.name': 'changed the name',
   'shape.color': 'changed the color',
   'shape.join': 'joined another shape into it',
   'shape.split': 'split it from another shape',
-  'shape.delete': 'deleted it',
+  'shape.delete': 'deleted it in another file', // a shape that is here: a merge kept it, as the other file had it
 };
 /** one step of the history, as the page lists it */
 export interface Step {

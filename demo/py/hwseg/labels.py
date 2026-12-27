@@ -611,15 +611,72 @@ _KNOWN_KEYS = frozenset({"schema", "schema_version", "doc_id", "volume", "classe
                          "annotations", "records", "version", "history", "extra"})
 
 
+_RECORD_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
+_RECORD_KIND = re.compile(r"[a-z]{1,20}\.[a-z_]{1,30}")
+_RECORD_FIELD = re.compile(r"[a-z][a-z0-9_]{0,39}")
+_RECORD_TIME = re.compile(r"(20\d\d)-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z")
+ANONYMOUS = "anonymous"   # the name on what was written without one, or saved without names (records.ts NO_NAME)
+_NAMED_FIELDS = frozenset({"by", "author", "annotator"})   # a name goes before ANONYMOUS in these
+
+
+def is_record(r) -> bool:
+    """Whether ``r`` looks like a record of a shape (issues #462, #451; packages/annotate/src/records.ts ``isRec``): an object
+    with an ``id``, a ``kind`` (``word.word``), the ``shape``, who (``by``) and when (``at``, UTC with milliseconds), and
+    at most 20 fields with plain names. Only such objects are read as records; anything else is left where it was."""
+    def text(v, n):
+        return isinstance(v, str) and 0 < len(v) <= n
+    return (isinstance(r, dict) and len(r) <= 20 and all(isinstance(k, str) and _RECORD_FIELD.fullmatch(k) for k in r)
+            and isinstance(r.get("id"), str) and bool(_RECORD_ID.fullmatch(r["id"]))
+            and isinstance(r.get("kind"), str) and bool(_RECORD_KIND.fullmatch(r["kind"]))
+            and text(r.get("shape"), 300) and text(r.get("by"), 200)
+            and isinstance(r.get("at"), str) and bool(_RECORD_TIME.fullmatch(r["at"])))
+
+
+def _text_of(v) -> str:
+    """A value as one text whatever the order of its keys, as records.ts ``textOf`` writes it."""
+    if isinstance(v, list):
+        return "[" + ",".join(_text_of(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{" + ",".join(json.dumps(k, ensure_ascii=False) + ":" + _text_of(v[k]) for k in sorted(v)) + "}"
+    return json.dumps(v, ensure_ascii=False)
+
+
+def _join_fields(a: dict, b: dict) -> dict:
+    out = dict(a)
+    for k, y in b.items():
+        if k not in out:
+            out[k] = y
+            continue
+        x = out[k]
+        if k == "from" and isinstance(x, dict) and isinstance(y, dict):
+            out[k] = _join_fields(x, y)
+        elif k in _NAMED_FIELDS and (x == ANONYMOUS) != (y == ANONYMOUS):
+            out[k] = y if x == ANONYMOUS else x
+        elif (y > x if isinstance(x, str) and isinstance(y, str) else _text_of(y) > _text_of(x)):
+            out[k] = y
+    return out
+
+
+def same_record(a: dict, b: dict) -> dict:
+    """One record from two copies of it (records.ts ``sameRec``): the earlier one whole when their times differ; else, field
+    by field, a value before none, a name before "anonymous" (``by``, ``author``, ``from.annotator``), and else the larger
+    one, so that the order of the copies does not matter."""
+    if a.get("at") != b.get("at"):
+        return a if str(a.get("at")) < str(b.get("at")) else b
+    return _join_fields(a, b)
+
+
 def join_records(*lists) -> list[dict]:
-    """Records of shapes (issues #462, #451) from several copies, each once (by ``kind`` and ``id``; the first copy wins), in
-    the order of time (``at``, then ``id``). What a record means is for the reader of its kind: here it is kept as it is."""
+    """Records of shapes (issues #462, #451) from several copies, each once (by ``kind`` and ``id``, :func:`same_record`), in
+    the order of time (``at``, then ``id``, then ``kind``), as the page joins them. Only what :func:`is_record` takes is read;
+    what a record means is for the reader of its kind. tests/fixtures/history/join.json holds the cases for both."""
     out: dict = {}
     for lst in lists:
         for r in lst or ():
-            if isinstance(r, dict):
-                out.setdefault((str(r.get("kind")), str(r.get("id"))), copy.deepcopy(r))
-    return sorted(out.values(), key=lambda r: (str(r.get("at")), str(r.get("id")), str(r.get("kind"))))
+            if is_record(r):
+                key = (r["kind"], r["id"])
+                out[key] = copy.deepcopy(r) if key not in out else same_record(out[key], copy.deepcopy(r))
+    return sorted(out.values(), key=lambda r: (r["at"], r["id"], r["kind"]))
 
 
 class LabelDocument:
@@ -837,11 +894,20 @@ class LabelDocument:
         doc.version = copy.deepcopy(d.get("version"))
         doc.history = copy.deepcopy(d.get("history", []))
         doc.extra = copy.deepcopy(d.get("extra", {}))
-        for k in set(d) - _KNOWN_KEYS:  # keys of another program: keep them
+        ours = (_parse_version(d.get("schema_version")) or (0, 0, 0)) >= (1, 5, 0)   # before 1.5.0, `records` is a key of another program
+        for k in set(d) - (_KNOWN_KEYS if ours else _KNOWN_KEYS - {"records"}):  # keys of another program: keep them
             doc.extra[k] = copy.deepcopy(d[k])
-        # a reader older than 1.5.0 kept the records of deleted shapes under `extra` (issue #451): they come back here
-        older = doc.extra.pop("records", None) if isinstance(doc.extra.get("records"), list) else None
-        doc.records = join_records(d.get("records"), older)
+        # the records of deleted shapes (issue #451); a reader before 1.5.0 kept a document's `records` under `extra`: what looks
+        # like a record comes back from there, and the rest stays as it was
+        older = doc.extra.get("records")
+        if isinstance(older, list) and any(is_record(r) for r in older):
+            rest = [r for r in older if not is_record(r)]
+            doc.extra.pop("records")
+            if rest:
+                doc.extra["records"] = rest
+        else:
+            older = None
+        doc.records = join_records(d.get("records") if ours else None, older)
         if deep:
             errs = validate_deep(doc)
             if errs:
@@ -1112,7 +1178,8 @@ def validate(d: Any) -> list[str]:
         return [f"schema_version: {older_error(d['schema_version'])}"]
     if not isinstance(d.get("doc_id"), str) or not d.get("doc_id"):
         e.append("doc_id: non-empty string required")
-    if not isinstance(d.get("records", []), list) or not all(isinstance(r, dict) for r in d.get("records", [])):
+    gone = d.get("records", [])            # before 1.5.0 a key of another program, kept under `extra`
+    if v is not None and v >= (1, 5, 0) and (not isinstance(gone, list) or not all(isinstance(r, dict) for r in gone)):
         e.append("records: a list of objects required (the records of shapes that are no longer in the document)")
     vol = d.get("volume")
     vox = vol.get("voxel_size_um") if isinstance(vol, dict) else None

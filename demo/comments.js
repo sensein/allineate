@@ -47,16 +47,21 @@ function textOf(v) {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${textOf(v[k])}`).join()}}`;
 }
 var inTime = (a, b) => cmp(a.at, b.at) || cmp(a.id, b.id) || cmp(a.kind, b.kind);
-function sameRec(a, b) {
-  if (a.at !== b.at) return cmp(a.at, b.at) < 0 ? a : b;
+var NAMED = /* @__PURE__ */ new Set(["by", "author", "annotator"]);
+function joinFields(a, b) {
   const out = { ...a };
   for (const [k, y] of Object.entries(b)) {
     const x = Object.hasOwn(out, k) ? out[k] : void 0;
-    if (x === void 0 || k === "by" && x === NO_NAME) out[k] = y;
-    else if (!(k === "by" && y === NO_NAME) && (typeof x === "string" && typeof y === "string" ? cmp(y, x) : cmp(textOf(y), textOf(x))) > 0)
-      out[k] = y;
+    if (x === void 0) out[k] = y;
+    else if (k === "from" && isPlain(x) && isPlain(y)) out[k] = joinFields(x, y);
+    else if (NAMED.has(k) && x === NO_NAME !== (y === NO_NAME)) out[k] = x === NO_NAME ? y : x;
+    else if ((typeof x === "string" && typeof y === "string" ? cmp(y, x) : cmp(textOf(y), textOf(x))) > 0) out[k] = y;
   }
   return out;
+}
+function sameRec(a, b) {
+  if (a.at !== b.at) return cmp(a.at, b.at) < 0 ? a : b;
+  return joinFields(a, b);
 }
 function joinRecs(list, also = () => "") {
   const all = /* @__PURE__ */ new Map();
@@ -91,10 +96,13 @@ var HISTORY_SET = new Set(HISTORY_KINDS);
 var isHistory = (r) => HISTORY_SET.has(r.kind);
 var MADE_FIELDS = ["annotator", "tool", "tool_version", "date"];
 var isMadeObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var cut = (s, n) => Array.from(s).slice(0, n).join("").replace(/\p{Cs}/gu, "");
 function madeOf(p) {
   if (!isMadeObj(p) || typeof p.source !== "string" || !p.source) return null;
-  const out = { source: p.source.slice(0, 40) };
-  for (const k of MADE_FIELDS) if (typeof p[k] === "string" && p[k]) out[k] = p[k].slice(0, 200);
+  const out = { source: cut(p.source, 40) };
+  for (const k of MADE_FIELDS) if (typeof p[k] === "string" && p[k]) out[k] = cut(p[k], 200);
+  const was = isMadeObj(p.params) && isMadeObj(p.params.identity) ? p.params.identity.annotator : void 0;
+  if (p.source === "human" && typeof was === "string" && was) out.annotator = cut(was, 200);
   return out;
 }
 function edited(list, e, fresh, now = Date.now()) {
@@ -109,10 +117,6 @@ function edited(list, e, fresh, now = Date.now()) {
     if (e.of.from) r.from = e.of.from;
   }
   return { records: [...list, r].sort(inTime), id: r.id };
-}
-var GONE_LIMIT = 2e5;
-function readGone(v) {
-  return Array.isArray(v) ? joinRecs(v.filter(isRec)).slice(0, GONE_LIMIT) : [];
 }
 var joinGone = (a, b) => joinRecs([...a, ...b]);
 function historyWithoutName(list, name) {
@@ -132,11 +136,10 @@ function firstDraft(list, own) {
 }
 var NUMBER_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
 var countText = (n, one, many) => `${n < NUMBER_WORDS.length ? NUMBER_WORDS[n] : n} ${n === 1 ? one : many}`;
-var madeToolText = (m) => m.tool ? ` (${[m.tool, m.tool_version].filter(Boolean).join(" ")})` : "";
+var madeToolText = (m, name) => m.tool ? ` (${[m.tool, m.tool_version].filter((t) => !!t).map((t) => name(t)).join(" ")})` : "";
 function madeText(m, name = (s) => s) {
-  if (!m) return "nothing that is known";
-  if (m.source === "pseudo") return "a model" + madeToolText(m);
-  if (m.source === "program") return "a program" + madeToolText(m);
+  if (m.source === "pseudo") return "a model" + madeToolText(m, name);
+  if (m.source === "program") return "a program" + madeToolText(m, name);
   if (m.source === "consensus") return "a consensus";
   if (m.source === "human") return m.annotator && m.annotator !== NO_NAME ? name(m.annotator) : "a person";
   return `a record of kind “${name(m.source)}”`;
@@ -144,18 +147,24 @@ function madeText(m, name = (s) => s) {
 var historyEditors = (list, earlier) => [
   .../* @__PURE__ */ new Set([...earlier ? [earlier.by || NO_NAME] : [], ...list.filter(isHistory).map((r) => r.by)])
 ];
-function historyLine(list, own, earlier = null, name) {
-  const n = historyEditors(list, earlier).length;
-  return `Drafted by ${madeText(firstDraft(list, own), name)}${n ? `, edited by ${countText(n, "person", "people")}` : ""}.`;
+function historyLine(list, own, earlier = null, name = (s) => s, author) {
+  const who = historyEditors(list, earlier);
+  const one = who.length === 1 ? who[0] === NO_NAME ? "a person without a name" : name(who[0]) : countText(who.length, "person", "people");
+  const edits = who.length ? `edited by ${one}` : "";
+  const d = firstDraft(list, own);
+  if (!d) return edits ? `It is not known who drafted it; it was ${edits}.` : "It is not known who drafted it.";
+  const by = d.source === "human" && author && author !== NO_NAME ? name(author) : madeText(d, name);
+  return `Drafted by ${by}${edits ? `, ${edits}` : ""}.`;
 }
 var STEP_WHAT = {
-  "shape.outline": "changed the outline",
-  "shape.class": "changed the class",
+  "shape.outline": "changed the outline or fill",
+  "shape.class": "changed the label",
   "shape.name": "changed the name",
   "shape.color": "changed the color",
   "shape.join": "joined another shape into it",
   "shape.split": "split it from another shape",
-  "shape.delete": "deleted it"
+  "shape.delete": "deleted it in another file"
+  // a shape that is here: a merge kept it, as the other file had it
 };
 function historySteps(list, earlier = null) {
   const steps = list.filter(isHistory).map((r) => ({ at: r.at, by: r.by, what: STEP_WHAT[r.kind] }));
@@ -482,7 +491,6 @@ function act(list, shape, by, a, { now = Date.now(), id = newId(), lim = COMMENT
 }
 export {
   COMMENT_LIMITS,
-  GONE_LIMIT,
   HISTORY_KINDS,
   NONE_AWAY,
   NO_NAME,
@@ -510,7 +518,6 @@ export {
   madeText,
   noneAway,
   notBackText,
-  readGone,
   readRecords,
   readTalk,
   recordsForView,

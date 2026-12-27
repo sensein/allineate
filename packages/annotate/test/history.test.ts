@@ -1,18 +1,9 @@
 // The history of a shape (issue #451): what made its first draft, and each edit since, as records beside its comments.
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { joinRecords, readRecords } from '../src/comments.js';
-import {
-  edited,
-  firstDraft,
-  historyLine,
-  historySteps,
-  historyWithoutName,
-  joinGone,
-  madeOf,
-  readGone,
-  type Made,
-} from '../src/history.js';
-import type { Rec } from '../src/records.js';
+import { edited, firstDraft, historyLine, historySteps, historyWithoutName, joinGone, madeOf, type Made } from '../src/history.js';
+import { isRec, joinRecs, type Rec } from '../src/records.js';
 
 const MODEL: Made = { source: 'pseudo', tool: 'cellpose', tool_version: '3.0.10', date: '2026-12-01' };
 const ANA: Made = { source: 'human', annotator: 'Ana', date: '2026-12-02' };
@@ -26,6 +17,25 @@ describe('a record of an edit', () => {
     expect(madeOf({ source: 'human', annotator: 'Ana', date: '2026-12-02', notes: 'x' })).toEqual(ANA);
     expect(madeOf(null)).toBeNull();
     expect(madeOf({ annotator: 'Ana' })).toBeNull();
+  });
+
+  it('after a merge, takes the name a person had, not the key of the input (params.identity.annotator)', () => {
+    const merged = { source: 'human', annotator: 'p1', date: '2026-12-02', params: { identity: { annotator: 'Ana', display_name: 'A.' } } };
+    expect(madeOf(merged)).toEqual(ANA);
+    expect(madeOf({ ...merged, source: 'pseudo', tool: 'cellpose' })).toEqual({
+      source: 'pseudo',
+      annotator: 'p1',
+      tool: 'cellpose',
+      date: '2026-12-02',
+    });
+  });
+
+  it('cuts a long text without halving a character: a record with half of one is not read', () => {
+    const m = madeOf({ source: 'pseudo', tool: 'a'.repeat(199) + '\u{1F600}' + 'b', tool_version: '\u{1F600}'.repeat(300) })!;
+    expect(m.tool).toBe('a'.repeat(199) + '\u{1F600}');
+    expect([...m.tool_version!]).toHaveLength(200);
+    const rec = edited([], { shape: 's', by: 'Ben', kind: 'shape.outline', from: m }, new Set(), T0).records;
+    expect(readRecords(rec).records).toEqual(rec);
   });
 
   it('has the form of the comments (#475), and the readers of comments keep it', () => {
@@ -99,16 +109,31 @@ describe('the history in plain words', () => {
     expect(historyLine([], { source: 'human', annotator: 'anonymous' })).toBe('Drafted by a person.');
     expect(historyLine([], { source: 'consensus', annotator: 'Dee' })).toBe('Drafted by a consensus.');
     expect(historyLine(step([], 'Ben', 'shape.name', null, T0), { source: 'program', tool: 'hwseg.hier_programs.cells' })).toBe(
-      'Drafted by a program (hwseg.hier_programs.cells), edited by one person.',
+      'Drafted by a program (hwseg.hier_programs.cells), edited by Ben.',
     );
-    // names come from files: the page shows them through its own function
+    expect(historyLine(step([], 'anonymous', 'shape.name', null, T0), ANA)).toBe('Drafted by Ana, edited by a person without a name.');
+    expect(historyLine([], null)).toBe('It is not known who drafted it.');
+    expect(historyLine(step([], 'Ben', 'shape.name', null, T0), null)).toBe('It is not known who drafted it; it was edited by Ben.');
+    // names come from files, and so do the names of tools: the page shows them through its own function
     expect(historyLine([], ANA, null, (s) => `[${s}]`)).toBe('Drafted by [Ana].');
+    expect(historyLine([], MODEL, null, (s) => `[${s}]`)).toBe('Drafted by a model ([cellpose] [3.0.10]).');
+  });
+
+  it("a draft by a person is named by the shape's author first: its record can name a later editor, or the key of a merge", () => {
+    const ben: Made = { source: 'human', annotator: 'Ben' };
+    expect(historyLine([], ben, null, undefined, 'Ana')).toBe('Drafted by Ana.');
+    expect(historyLine(step([], 'Cy', 'shape.outline', { source: 'human', annotator: 'p1' }, T0), ben, null, undefined, 'Ana')).toBe(
+      'Drafted by Ana, edited by Cy.',
+    );
+    expect(historyLine([], ben, null, undefined, 'anonymous')).toBe('Drafted by Ben.');
+    expect(historyLine([], MODEL, null, undefined, 'Ana')).toBe('Drafted by a model (cellpose 3.0.10).');
   });
 
   it('an edit of an older file (edited_by, edited) is one edit of a kind that is not known', () => {
     const earlier = { by: 'Ben', at: '2026-12-10T10:00:00.000Z' };
     const l = step([], 'Cy', 'shape.name', null, T0);
     expect(historyLine(l, ANA, earlier)).toBe('Drafted by Ana, edited by two people.');
+    expect(historyLine([], ANA, earlier)).toBe('Drafted by Ana, edited by Ben.');
     expect(historySteps(l, earlier)).toEqual([
       { at: '2026-12-10T10:00:00.000Z', by: 'Ben', what: 'edited it' },
       { at: new Date(T0).toISOString(), by: 'Cy', what: 'changed the name' },
@@ -122,7 +147,15 @@ describe('the history in plain words', () => {
       ...ben,
       { id: 'c'.repeat(16), shape: 's', by: 'Dee', at: new Date(T0 + 1).toISOString(), kind: 'comment.add', text: 'hi' },
     ];
-    expect(historySteps(l).map((s) => `${s.by} ${s.what}`)).toEqual(['Ben changed the outline', 'Cy changed the class']);
+    expect(historySteps(l).map((s) => `${s.by} ${s.what}`)).toEqual(['Ben changed the outline or fill', 'Cy changed the label']);
+    // a shape that a merge kept, as one file had it, while another file deleted it (#451)
+    const gone = edited(
+      [],
+      { shape: 's', by: 'Eve', kind: 'shape.delete', of: { id: 's', author: 'Ana', from: ANA } },
+      new Set(),
+      T0,
+    ).records;
+    expect(historySteps(gone).map((s) => `${s.by} ${s.what}`)).toEqual(['Eve deleted it in another file']);
   });
 });
 
@@ -148,11 +181,17 @@ describe('the records of shapes that are gone', () => {
     expect(ab.map((r) => r.shape)).toEqual(['s1', 's2']);
   });
 
-  it('are read as a file has them: what breaks a rule is left out', () => {
-    const good = del('s1', 'Ben', T0);
-    expect(readGone([...good, { id: 'short', kind: 'shape.delete' }, 'text', null])).toEqual(good);
-    expect(readGone('nothing')).toEqual([]);
-  });
+  // tests/fixtures/history/join.json: the same cases as hwseg.labels join_records (tests/test_shape_history.py)
+  const JOIN = JSON.parse(readFileSync(new URL('../../../tests/fixtures/history/join.json', import.meta.url), 'utf8')) as {
+    cases: { what: string; copies: unknown[][]; joined: Rec[] }[];
+  };
+  for (const c of JOIN.cases)
+    it(`are joined as hwseg.labels joins them: ${c.what}`, () => {
+      const join = (copies: unknown[][]) => joinRecs(copies.flat().filter(isRec));
+      expect(join(c.copies)).toEqual(c.joined);
+      expect(join([...c.copies].reverse())).toEqual(c.joined);
+      expect(join([c.joined, c.joined])).toEqual(c.joined);
+    });
 
   it('lose their names in a copy without names: who edited, who drew the old shape, who made its voxels', () => {
     const l = [...del('s1', 'Ben', T0), ...edited([], { shape: 's2', by: 'Ana', kind: 'shape.outline', from: ANA }, new Set(), T0).records];

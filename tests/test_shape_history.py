@@ -31,13 +31,19 @@ def outline(shape="s1", by="ana", n=1, at=T1):
 
 
 def drafted(history=True, deleted=True):
-    """A model's region that two people edited (ana moved its outline, ben renamed it), with a comment, and the records
-    of a second shape that ben deleted."""
+    """A model's region that two people edited (ana moved its outline, ben renamed it), with a comment; a region of the
+    model's own voxels that ben renamed (its outline and class are the model's, #451 b); and the records of a second shape
+    that ben deleted."""
     d = L.LabelDocument(VOL, doc_id="history")
-    d.add_provenance("pseudo", tool="cellpose", tool_version="3.0.10", date="2026-12-14")
+    m = d.add_provenance("pseudo", tool="cellpose", tool_version="3.0.10", date="2026-12-14")
     h = d.add_provenance("human", annotator="ana", date=T1, tool="allineate.trace")
     d.add_label_set("regions", "regions", (3, 8, 8))
     d.paint("regions", (slice(1, 2), slice(0, 4), slice(0, 4)), "cortex", h)
+    d.paint("regions", (slice(1, 2), slice(4, 8), slice(4, 8)), "white_matter", m)
+    corner = [[8.5, 8.5], [8.5, 15.5], [15.5, 15.5], [15.5, 8.5]]
+    d.add_annotation("polygon", "white_matter", m, {"plane": {"axis": "z", "position_um": 4.0}, "vertices_um": corner}, ann_id="s4",
+                     label_set="regions", properties={"tool": "trace", "kind": "polygon", "mode": "add", "fill": True, "level": 3,
+                                                      **({"records": [rec(7, "s4", "ben", "shape.name", T2)]} if history else {})})
     props = {"tool": "trace", "kind": "polygon", "mode": "add", "fill": True, "level": 3}
     if history:
         props["records"] = [outline(), rec(2, "s1", "ben", "shape.name", T2),
@@ -55,7 +61,7 @@ def test_the_history_of_a_shape_and_of_a_deleted_one_is_kept_as_it_is():
     out = json.loads(L.canonical_json(d.to_dict()))
     assert out["schema_version"] == L.SCHEMA_VERSION == "1.5.0" and L.validate(out) == []
     assert out["records"] == drafted().records and "extra" not in out
-    (a,) = out["annotations"]
+    a = next(x for x in out["annotations"] if x["id"] == "s1")
     assert [r["kind"] for r in a["properties"]["records"]] == ["shape.outline", "shape.name", "comment.add"]
     back = L.LabelDocument.from_dict(out)
     assert back.records == d.records and L.canonical_json(back.to_dict()) == L.canonical_json(out)
@@ -67,7 +73,8 @@ def test_a_document_without_deleted_shapes_has_no_records_key():
 
 
 def test_records_that_an_older_reader_kept_under_extra_come_back():
-    """A reader older than 1.5.0 writes the top-level key it does not know back under `extra`."""
+    """A reader older than 1.5.0 writes the top-level key it does not know back under `extra`: what looks like a record comes
+    back from there, and the rest stays as it was."""
     d = drafted().to_dict()
     r0, r1 = d.pop("records")
     d["extra"] = {"records": [r1, r0], "other": {"x": 1}}
@@ -75,6 +82,19 @@ def test_records_that_an_older_reader_kept_under_extra_come_back():
     assert back.records == [r0, r1] and back.extra == {"other": {"x": 1}}
     d["records"], d["extra"]["records"] = [r1], [r0, r1]                 # both: each record once
     assert L.LabelDocument.from_dict(d).records == [r0, r1]
+    d["extra"]["records"] = ["a text", r0, {"note": "no id"}, {"note": "no id either"}]
+    back = L.LabelDocument.from_dict(d)
+    assert back.records == [r0, r1] and back.extra["records"] == ["a text", {"note": "no id"}, {"note": "no id either"}]
+
+
+def test_a_file_before_1_5_0_with_records_of_another_program_opens_and_keeps_them():
+    """Before 1.5.0, a top-level `records` is a key of another program: it is not read as the history, nor refused, and it is
+    written back as it was (under `extra`, as every unknown key)."""
+    d = drafted(history=False, deleted=False).to_dict()
+    d["schema_version"], d["records"] = "1.4.0", ["first run", "second run", {"id": "x"}]
+    assert L.validate(d) == []
+    back = L.LabelDocument.from_dict(d)
+    assert back.records == [] and back.extra["records"] == ["first run", "second run", {"id": "x"}]
 
 
 @pytest.mark.parametrize("bad", ["records", {"a": 1}, [1], [{"id": "x"}, None]])
@@ -89,12 +109,22 @@ def test_the_records_of_a_document_have_a_limit():
     assert L.limit_errors(d, {"records": 1}) == ["records: 2 records (limit 1)"] and L.limit_errors(d) == []
 
 
-def test_join_records_keeps_each_record_once_the_first_copy_and_the_order_of_time():
+def test_join_records_keeps_each_record_once_in_the_order_of_time_whatever_the_order_of_the_copies():
     a, b, c = outline(n=1, at=T2), outline("s2", n=2, at=T1), rec(1, "s1", "ben", "shape.name", T1)
     changed = {**a, "by": "someone else"}
-    assert L.join_records([a, b], [changed, c, "not a record"], None) == [c, b, a]   # same id, another kind: both
-    assert L.join_records([changed], [a]) == [changed]
+    assert L.join_records([a, b], [changed, c, "not a record"], None) == [c, b, {**a, "by": "someone else"}]   # the larger name
+    assert L.join_records([changed], [a]) == L.join_records([a], [changed])
     assert L.join_records([a, b, c]) == L.join_records([c], [b, a])
+
+
+@pytest.mark.parametrize("case", json.loads((Path(__file__).parent / "fixtures" / "history" / "join.json").read_text())["cases"],
+                         ids=lambda c: c["what"])
+def test_join_records_joins_as_the_page_does(case):
+    """tests/fixtures/history/join.json: the same cases as records.ts joinRecs (packages/annotate/test/history.test.ts). A name
+    goes before "anonymous" in `by`, `author` and `from.annotator`, whatever the order of the copies."""
+    assert L.join_records(*case["copies"]) == case["joined"]
+    assert L.join_records(*reversed(case["copies"])) == case["joined"]
+    assert L.join_records(case["joined"], case["joined"]) == case["joined"]
 
 
 def test_a_merge_joins_the_records_of_every_input_and_keeps_each_shapes_own():
@@ -107,6 +137,24 @@ def test_a_merge_joins_the_records_of_every_input_and_keeps_each_shapes_own():
             assert m.annotations[f"{author}/s1"].properties["records"] == one.annotations["s1"].properties["records"]
         back = L.LabelDocument.from_dict(json.loads(L.canonical_json(m.to_dict())))
         assert back.records == m.records and L.validate(m.to_dict()) == []
+
+
+def test_a_shape_that_one_input_deleted_and_another_kept_stays_with_the_records_of_both():
+    """As approved: the merge keeps the shape with the records of both, and a person decides. The deleted copy is the same
+    shape by the id, the author and the time it was drawn that its shape.delete names (`of`, `author`, `created`)."""
+    kept, cut = drafted(deleted=False), drafted(deleted=False)
+    del cut.annotations["s1"]
+    took = [rec(8, "s1", "cy", "shape.outline", T2, **{"from": MODEL}),
+            rec(9, "s1", "cy", "shape.delete", T3, of="s1", author="ana", created=T0, **{"from": MODEL})]
+    other = rec(10, "s9", "cy", "shape.delete", T3, of="s9", author="ana", created=T0)       # a shape nobody kept
+    cut.records = [*took, other]
+    for order in ((("a1", kept), ("b2", cut)), (("b2", cut), ("a1", kept))):
+        m = M.merge_documents(dict(order), merged_by="dave", date="2026-12-26", doc_id="m").doc
+        assert m.annotations["a1/s1"].properties["records"] == L.join_records(kept.annotations["s1"].properties["records"], took)
+        assert m.records == [other] and "b2/s1" not in m.annotations
+    cut.records = [took[0], {**took[1], "created": T1}, other]                                 # drawn at another time: another shape
+    m = M.merge_documents({"a1": kept, "b2": cut}, merged_by="dave", date="2026-12-26", doc_id="m").doc
+    assert m.annotations["a1/s1"].properties["records"] == kept.annotations["s1"].properties["records"] and len(m.records) == 3
 
 
 def test_a_resampled_document_keeps_its_records():
@@ -130,6 +178,10 @@ def test_what_a_training_or_a_benchmark_takes_does_not_change_with_the_history()
             assert np.array_equal(ca, cb) and np.array_equal(wa, wb)
             assert np.array_equal(L.evaluation_labels(a, s), L.evaluation_labels(b, s))
         assert L.PseudoLabelPolicy().prov_weights(a) == L.PseudoLabelPolicy().prov_weights(b)
+    # the model's voxels stay the model's when a person renamed its shape (s4): not truth, and with the model's weight
+    model = next(pid for pid, p in with_h.provenance.items() if p.source == "pseudo")
+    assert with_h.annotations["s4"].properties["records"] and not L.evaluation_labels(with_h, "regions")[1, 4:8, 4:8].any()
+    assert L.PseudoLabelPolicy().prov_weights(with_h)[model] == L.PseudoLabelPolicy().prov_weights(without)[model] < 1.0
     for r in [*with_h.records, *with_h.annotations["s1"].properties["records"]]:
         assert not {"weight", "status", "truth", "accepted", "benchmark"} & set(r)
 
@@ -151,5 +203,7 @@ def test_the_merge_of_the_files_of_the_browser_test_keeps_the_history_of_each_sh
     for sid, records in said.items():
         assert m.annotations[f"a1/{sid}"].properties.get("records", []) == records
         assert m.annotations[f"b2/{sid}"].properties.get("records", []) == []           # the draft had none
-    assert m.records == edited.records and L.validate(json.loads(text)) == []
+    (gone,) = edited.records                     # the outline the second person deleted is still in the draft: the merge keeps it
+    assert m.records == [] and m.annotations[f"b2/{gone['of']}"].properties["records"] == [gone]   # with the deletion
+    assert L.validate(json.loads(text)) == []
     assert not any("edited_by" in a.properties for a in m.annotations.values())

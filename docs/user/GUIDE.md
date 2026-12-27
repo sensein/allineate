@@ -481,7 +481,8 @@ work. Closing or reloading the tab makes the browser ask too.
 
 Shapes loaded from a project or a label file can be edited like your own. Each keeps who drew it, and the file records who
 edited it, when and how. The box of such a shape in the right panel says it in one line, such as "Drafted by a model, edited
-by two people.", and lists the edits under it, oldest first. When a shape's outline or fill must stay as it is, its box says why: for example a
+by two people.", and lists the edits under it, oldest first. When you delete such a shape, its comments go, and the file keeps
+who drew it and who deleted it. When a shape's outline or fill must stay as it is, its box says why: for example a
 shape with holes or more than one piece, or labels where another tool painted over the shapes.
 A reload does not bring back what came from a file: its shapes, its other labels and their comments. Their outlines are not drawn then.
 The page says what the saved file has that is not here, counts it as not saved, and asks before you save. Open the file again to have them.

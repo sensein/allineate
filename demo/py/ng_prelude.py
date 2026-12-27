@@ -409,6 +409,9 @@ class trace:
                 a.properties = {**{k: v for k, v in a.properties.items() if k != "records"}, **({"records": said} if said else {})}
         if gone:
             doc.records = L.join_records(doc.records, gone)
+            if len(doc.records) > L.LIMITS["records"]:                   # a reader would refuse the file
+                raise L.SchemaError(f"This file would keep the records of {len(doc.records):,} deleted shapes, more than a label "
+                                    f"file can hold ({L.LIMITS['records']:,}), so it was not saved.")
         now = volume.get("places")
         if base is not None and now and now != (doc.volume.places or "stated"):   # the strips lay elsewhere when the loaded file was made
             doc.volume = dataclasses.replace(doc.volume, places="mixed")
@@ -1090,9 +1093,8 @@ class trace:
         return L.canonical_json(out)
 
     @staticmethod
-    def load(d, gone=None):
-        """Label JSON (a document or a project file) -> (volume dict, blocks, outlines), for display; `gone`, a list, gets the
-        records of shapes that are no longer in the document (label schema 1.5.0, issue #451). Blocks: one per (task,
+    def load(d):
+        """Label JSON (a document or a project file) -> (volume dict, blocks, outlines), for display. Blocks: one per (task,
         chunk, provenance id) with class values of semantic sets; outlines: every shape on a plane (polygon annotations,
         and polylines bound to a plane) as {id, task, cls, mode, kind, fill, label, author, created, axis, index,
         vertices, prov, params}, in the order they were painted. A polygon without kind, label, author or created (one of
@@ -1113,8 +1115,6 @@ class trace:
         if errs:
             raise L.SchemaError(errs)
         doc = L.from_project(d)[0] if d.get("schema") == L.PROJECT_SCHEMA else L.LabelDocument.from_dict(d)
-        if gone is not None:
-            gone.extend(doc.records)
         blocks, outlines, shown, splits, costs = [], [], 0, {}, trace._costs(doc)
         for name, ls in sorted(doc.label_sets.items()):
             if ls.kind != "semantic":
@@ -1171,13 +1171,12 @@ class trace:
         """Viewer import: label JSON text -> (JSON of volume / blocks and shape masks without data / outlines, concatenated
         bytes of the blocks, then of the masks)."""
         import json
-        gone = []
-        vol, blocks, outlines = trace.load(json.loads(text), gone)
+        vol, blocks, outlines = trace.load(json.loads(text))
         parts, off = [], 0
         for b in [*blocks, *(o["mask"] for o in outlines if "mask" in o)]:  # a shape's voxels: offset / length in its mask
             d = np.ascontiguousarray(b.pop("data"), np.uint8).reshape(-1)
             b["offset"], b["length"] = off, int(d.size); off += d.size; parts.append(d)
-        return json.dumps({"volume": vol, "blocks": blocks, "outlines": outlines, "gone": gone}), (np.concatenate(parts) if parts else np.zeros(0, np.uint8))
+        return json.dumps({"volume": vol, "blocks": blocks, "outlines": outlines}), (np.concatenate(parts) if parts else np.zeros(0, np.uint8))
 
 
 _DEFAULT_FILL = trace.__dict__["fill"]

@@ -17,7 +17,7 @@ describe('the history of a shape in the panel (#451)', () => {
     ];
     expect(historyTexts({ records, was: { source: 'human', annotator: 'Ana' }, earlier: null }, NOW)).toEqual({
       line: 'Drafted by a model (cellpose 3.0.10), edited by two people.',
-      steps: ['Dec 26, 09:30 · Ana changed the outline', 'Dec 26, 11:05 · Ben changed the name'],
+      steps: ['Dec 26, 09:30 · Ana changed the outline or fill', 'Dec 26, 11:05 · Ben changed the name'],
     });
   });
   it('a shape nobody edited: the line alone, from its own record', () => {
@@ -39,7 +39,15 @@ describe('the history of a shape in the panel (#451)', () => {
   it('names from a file are text: cut, with signs that turn the line around shown as "?"', () => {
     const long = { source: 'human', annotator: 'x'.repeat(300) };
     const t = historyTexts({ records: [rec(1, 'ab\u202eba', 'shape.class', at(10), { from: long })], was: null, earlier: null }, NOW);
-    expect(t.line).toBe(`Drafted by ${'x'.repeat(80)}..., edited by one person.`);
-    expect(t.steps).toEqual(['Dec 26, 10:00 · ab?ba changed the class']);
+    expect(t.line).toBe(`Drafted by ${'x'.repeat(80)}..., edited by ab?ba.`);
+    expect(t.steps).toEqual(['Dec 26, 10:00 · ab?ba changed the label']);
+    // the name and version of a model too
+    const tool = { source: 'pseudo', tool: 'cell\u202epose', tool_version: 'v'.repeat(300) };
+    expect(historyTexts({ records: [], was: tool, earlier: null }, NOW).line).toBe(`Drafted by a model (cell?pose ${'v'.repeat(80)}...).`);
+  });
+  it("a draft by a person names the shape's author, who drew it, before its record", () => {
+    const was = { source: 'human', annotator: 'p1' }; // after a merge without the name it had, or an older file with its editor's
+    expect(historyTexts({ records: [], was, earlier: null, author: 'Ana' }, NOW).line).toBe('Drafted by Ana.');
+    expect(historyTexts({ records: [], was: null, earlier: null }, NOW).line).toBe('It is not known who drafted it.');
   });
 });

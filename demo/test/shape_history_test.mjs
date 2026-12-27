@@ -74,12 +74,17 @@ const ben = await person('Ben');
 check('Ben opens the draft', await load(ben, draft, OUT));
 const h0 = await histories(ben, [OUT, LINE]);
 check('before an edit the panel says who or what drafted each shape', h0[OUT][0] === 'Drafted by Ana.' && h0[OUT].length === 1 && h0[LINE][0] === 'Drafted by a model (cellpose 3.0.10).', JSON.stringify(h0));
+const unsaved = () => ben.evaluate(() => (window.__shell.hook().trace.unsaved() || { count: 0 }).count);
+const lab0 = await ben.evaluate((id) => window.__shell.hook().trace.shapes().find((s) => s.id === id).label, OUT);
+const none = [await edit(ben, OUT, { op: 'translate', d: [0, 0] }), await edit(ben, OUT, { op: 'label', label: lab0 })];
+check('an edit that changes nothing (a move by 0, the same label) is no edit: no record, nothing to save', none.every((x) => x === 'ok') && (await unsaved()) === 0
+  && !(await ben.evaluate((id) => window.__shell.hook().trace.records(id), OUT)).length, JSON.stringify([none, await unsaved(), lab0]));
 const done = [await edit(ben, OUT, { op: 'translate', d: [1, 1] }), await edit(ben, OUT, { op: 'translate', d: [1, 0] }), await edit(ben, LINE, { op: 'name', name: 'edge' }), await edit(ben, GONE, { op: 'remove' })];
 check('Ben moves an outline twice, renames the line, deletes an outline', done.every((x) => x === 'ok'), JSON.stringify(done));
 const h1 = await histories(ben, [OUT, LINE]);
 const step = (h, what) => h.length === 2 && new RegExp(`^\\w{3} \\d+, \\d\\d:\\d\\d · Ben ${what}$`).test(h[1]);
-check('the panel: one line, then the edit; two moves of one person are one edit', h1[OUT][0] === 'Drafted by Ana, edited by one person.' && step(h1[OUT], 'changed the outline'), JSON.stringify(h1[OUT]));
-check('the model\'s line: drafted by the model, renamed by Ben', h1[LINE][0] === 'Drafted by a model (cellpose 3.0.10), edited by one person.' && step(h1[LINE], 'changed the name'), JSON.stringify(h1[LINE]));
+check('the panel: one line, then the edit; two moves of one person are one edit', h1[OUT][0] === 'Drafted by Ana, edited by Ben.' && step(h1[OUT], 'changed the outline or fill'), JSON.stringify(h1[OUT]));
+check('the model\'s line: drafted by the model, renamed by Ben', h1[LINE][0] === 'Drafted by a model (cellpose 3.0.10), edited by Ben.' && step(h1[LINE], 'changed the name'), JSON.stringify(h1[LINE]));
 await ben.screenshot({ path: path.join(SHOTS, 'shape_history.png') });
 
 // ---- saved: the records are in the file, in the form of #475, with what each edit replaced written out
@@ -92,6 +97,10 @@ if (r1) {
   check('the renamed line: one record, by Ben, and the model\'s record stays the shape\'s', r1.shapes[LINE].length === 1 && n.by === 'Ben' && !n.from && f1.doc.annotations.find((a) => a.id === LINE).prov === pid, JSON.stringify(r1.shapes[LINE]));
   check('the deleted outline is gone, and its record stays in the document\'s own list: who drew it, when, and from what', !f1.doc.annotations.some((a) => a.id === GONE) && r1.gone.length === 1 && g.of === GONE && g.by === 'Ben' && g.author === 'Ana' && g.from.annotator === 'Ana', JSON.stringify(r1.gone));
   check('no edited_by, and nothing that says how much a shape counts', !/"edited_by"|"edited"|"weight"|"truth"/.test(f1.text));
+  // Ana adds the comments of Ben's file to her shapes: Ben wrote none, and how he edited his copy does not come with them
+  const took = await ana.evaluate((d) => window.__shell.hook().trace.addComments([d], async () => true).then((r) => r && r.comments, (e) => e.message), f1.doc);
+  const anaSaid = await ana.evaluate((l) => l.map((id) => window.__shell.hook().trace.records(id)), [OUT, LINE]);
+  check('Ana adds the comments of Ben\'s file: none, and his edits do not come with them', took === 0 && anaSaid.every((l) => !l.length), JSON.stringify([took, anaSaid]));
 }
 
 // ---- opened again by a third person: the same history; an export without edits keeps every record
@@ -116,7 +125,7 @@ else {
   const [edited, merged] = [fs.readFileSync(fixed[1], 'utf8'), fs.readFileSync(fixed[2], 'utf8')], E = JSON.parse(edited), M = JSON.parse(merged);
   /** the line and the steps (who, what, when) of a shape of a document, as the panel makes them */
   const read = (doc, id) => { const a = doc.annotations.find((x) => x.id === id), l = (a.properties.records || []).filter(isHistory);
-    return { line: historyLine(l, madeOf(doc.provenance.find((p) => p.id === a.prov))), steps: historySteps(l).map((x) => [x.by, x.what, x.at]) }; };
+    return { line: historyLine(l, madeOf(doc.provenance.find((p) => p.id === a.prov)), null, undefined, a.author), steps: historySteps(l).map((x) => [x.by, x.what, x.at]) }; };
   const kept = E.annotations.filter((a) => (a.properties.records || []).length).map((a) => a.id);
   const dee = await person('Dee');
   check('Dee opens the file Ben saved then', await load(dee, edited, kept[0]));
@@ -125,7 +134,10 @@ else {
     && inFile[id].steps.every(([by, what], k) => shown[id][k + 1].endsWith(` · ${by} ${what}`))), JSON.stringify([shown, inFile]));
   const inMerge = Object.fromEntries(kept.map((id) => [id, read(M, `a1/${id}`)]));
   check('merged, each shape has the same history: the same line, the same steps', JSON.stringify(inMerge) === JSON.stringify(inFile) && inFile[kept[0]].steps.length === 1, JSON.stringify(inMerge));
-  check('and the record of the deleted shape stays in the merged file', JSON.stringify(M.records) === JSON.stringify(E.records) && M.records.length === 1 && M.records[0].kind === 'shape.delete');
+  const back = M.annotations.find((a) => a.id === `b2/${E.records[0].of}`);   // the outline Ben deleted is still in the draft
+  check('the outline Ben deleted is still in the draft: the merge keeps it with his record of the deletion, and a person decides', !M.records
+    && E.records.length === 1 && E.records[0].kind === 'shape.delete' && !!back && JSON.stringify(back.properties.records) === JSON.stringify(E.records)
+    && read(M, back.id).steps.map(([by, what]) => `${by} ${what}`).join() === 'Ben deleted it in another file', JSON.stringify(back && read(M, back.id)));
   const out = recordsOf(JSON.parse(await dee.evaluate(() => window.__shell.hook().trace.exportJson()))), want = recordsOf(E);
   check('exported again, the file keeps every record: of each shape, and of the deleted one', JSON.stringify(out) === JSON.stringify(want) && want.gone.length === 1, JSON.stringify(out).slice(0, 300));
 }
