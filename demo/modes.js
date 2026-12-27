@@ -226,7 +226,8 @@ var CHOICES = [
   ["alpha", "opacity", isSingle],
   ["even", "even illumination", isSingle],
   ["seams", "seams", isSingle],
-  ["places", "places of the strips", isSingle],
+  ["places", "version of the places of the strips", isSingle],
+  ["strips", "places of the strips", isSingle],
   ["views", "views side by side", hasViews],
   ["looks", "settings of the MRI, the photo and other slabs", isRecord],
   ["ch", "channels", hasChannels],
@@ -6002,8 +6003,9 @@ function otherPlaces(im, shown) {
   if (im.kind !== "slab" || shown === im.strip_places) return null;
   if (!shown) return "";
   const text4 = (where, now) => `The outlines of this set were made with the strips ${where}. The outlines would lie beside the tissue. ${now}`;
-  if (im.strip_places === "stated") return text4("where the archive states them", "Switch even illumination off to answer.");
-  if (shown === "stated") return text4("where they fit together", "Switch even illumination on to answer; if it is on, reload the page.");
+  if (im.strip_places === "stated") return text4("where the archive states them", "Switch “Strips where the files put them” on to answer.");
+  if (shown === "stated")
+    return text4("where they fit together", "Switch “Strips where the files put them” off to answer; if it is off, reload the page.");
   return text4(`at ${im.strip_places} places, the page has ${shown} ones`, "Ask for a new set.");
 }
 var ALONE2 = /^[A-Z][A-Za-z]?\d+\w*\b|\b(layers?|areas?|fields?|laminae?|regions?|zones?) ([IVX]+|\d+|[A-Z]{1,3}\d*)\b/;
@@ -7727,8 +7729,12 @@ Cancel, and press "Save my answers" to keep them.`);
   const signText = h("p", { role: "status" });
   const signBtn = h("button", { type: "button", id: "hw-sign-again", onclick: () => tryAgain() }, "Try again");
   const skipBtn = h("button", { type: "button", id: "hw-sign-skip", onclick: () => goNext() }, "Skip");
-  const evenBtn = h("button", { type: "button", id: "hw-sign-even", onclick: () => shell.toggleEven?.() }, "Switch even illumination");
-  const sign = h("div", { id: "hw-set-wait", hidden: true }, signText, evenBtn, signBtn, skipBtn);
+  const placesBtn = h(
+    "button",
+    { type: "button", id: "hw-sign-places", onclick: () => shell.toggleFilesPlaces?.() },
+    "Switch the places of the strips"
+  );
+  const sign = h("div", { id: "hw-set-wait", hidden: true }, signText, placesBtn, signBtn, skipBtn);
   let nothing = false;
   let failed = "";
   function tryAgain() {
@@ -7744,7 +7750,7 @@ Cancel, and press "Save my answers" to keep them.`);
     const why = s2 && refused.get(imageOf(s2));
     const text4 = !s2 || !active || !card2.hidden || canAnswer() || !canShow(imageOf(s2)) ? "" : why ? `This is not the image of the set: ${why}. Its structures are left out.` : failed || ready && beside() || (nothing ? "There is no picture yet. The connection may be slow." : "Loading the picture...");
     sign.hidden = !text4;
-    evenBtn.hidden = !ready || !/ Switch /.test(beside() ?? "");
+    placesBtn.hidden = !ready || !/ Switch /.test(beside() ?? "");
     signBtn.hidden = !why && !failed && !nothing;
     skipBtn.hidden = !failed && !nothing;
     if (signText.textContent !== text4) signText.textContent = text4;

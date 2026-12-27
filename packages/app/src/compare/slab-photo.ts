@@ -56,10 +56,10 @@ export function photoFor(
   const own = all[at.stain];
   // it lies mirrored against the other stains: their fit does not hold for it, at the corrected places either
   if (isTurned(own?.no)) return { no: `The photo cannot be shown for this image: ${own!.no}.` };
-  if (!at.corrected && isMisplaced(own?.no))
-    return {
-      no: `The photo cannot be shown for this image: ${own!.no}.${page ? ' With even illumination on, they stand at their corrected places.' : ''}`,
-    };
+  if (!at.corrected && isMisplaced(own?.no)) {
+    const also = page ? ' With “Strips where the files put them” off, they stand at their corrected places.' : '';
+    return { no: `The photo cannot be shown for this image: ${own!.no}.${also}` };
+  }
   if (at.corrected && !page)
     return { no: `The photo cannot be shown for this slab: ${own?.no ?? Object.values(all)[0]?.no ?? 'its place is not known'}.` };
   // the stains of an acquisition share a space: without a fit of its own, that of another stain holds
