@@ -37,6 +37,12 @@ class FakeTrace {
     this.loaded = null;
     this.edits = 0;
   }
+  unsaved() {
+    return null;
+  }
+  async isOf() {
+    return true;
+  }
   async loadFile(f: File) {
     return this.loadJson(await f.text());
   }
