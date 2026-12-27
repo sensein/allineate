@@ -748,6 +748,32 @@ export function pointInPolygon(pts: readonly (readonly [number, number])[], p: r
   return inside;
 }
 
+/**
+ * Whether a closed polygon (even-odd rule, as pointInPolygon) holds a point of whole numbers: the centre of a voxel of its plane, were
+ * the plane to go on beyond the image. An outline that holds no voxel centre of the image, but one here, lies beside the image and is
+ * not too small (#365). By rows, from the top: a large outline finds one in its first rows.
+ */
+export function holdsVoxelCentre(pts: readonly (readonly [number, number])[]): boolean {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const p of pts) {
+    lo = Math.min(lo, p[1]);
+    hi = Math.max(hi, p[1]);
+  }
+  for (let y = Math.ceil(lo); y <= hi; y++) {
+    const xs: number[] = [];
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const [xi, yi] = pts[i]!;
+      const [xj, yj] = pts[j]!;
+      if (yi > y !== yj > y) xs.push(((xj - xi) * (y - yi)) / (yj - yi) + xi);
+    }
+    xs.sort((a, b) => a - b);
+    // inside where an odd number of crossings lie to the right: from xs[2k] up to, not including, xs[2k + 1]
+    for (let k = 0; k + 1 < xs.length; k += 2) if (Math.ceil(xs[k]!) < xs[k + 1]!) return true;
+  }
+  return false;
+}
+
 /** Absolute area of a closed polygon (shoelace). */
 export function polygonArea(pts: readonly (readonly [number, number])[]): number {
   let s = 0;

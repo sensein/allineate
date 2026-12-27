@@ -20,7 +20,7 @@
 //              re-import as label-schema JSON (docs/labels/SCHEMA.md; provenance source=human, tool=allineate.trace).
 import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, planeSlab, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds,
   isClosedKind, minVertices, endsAtStart, simplifyClosed, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
-  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeCentre, factorAt, rescaleLabels } from './trace.js';
+  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, holdsVoxelCentre, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeCentre, factorAt, rescaleLabels } from './trace.js';
 import { labelKey } from './labels.js';
 import { COMMENT_LIMITS, act, alsoAway, awayText, commentsText, countComments, joinAll, limitFile, NO_NAME, noneAway, NONE_AWAY, readRecords, readTalk, recordsForView, rename, stillAway, takeIn, withRecordsIn } from './comments.js';
 import { contentChange, levelFactor, xPerPixel } from './core.js';
@@ -298,7 +298,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const sim = kind === 'polygon' ? 0 : simplify, smo = kind === 'polygon' ? 0 : smooth, simplifyUm = sim * Math.min(...spacing);   // placed vertices are kept as placed
       r = await pyFill(vertices, shape2, spacing, simplifyUm, smo); if (gone()) return null;
       for (const v of r.mask) n += v ? 1 : 0;
-      if (!n) return fail('trace: the outline encloses no voxel centre', TOO_SMALL);
+      // none of the image's voxel centres: too small, or drawn beside the image, where a larger outline would not help either (#365)
+      if (!n) return holdsVoxelCentre(r.vertices) ? fail(`trace: the ${what} is outside the image: it holds no voxel of it`, 'Nothing is kept here: there is no image where it was drawn.')
+        : fail('trace: the outline encloses no voxel centre', TOO_SMALL);
       e = shapeEdit(store.newId(), spec.task, { ...base, vertices: r.vertices, params: meta.params || { simplify_um: +simplifyUm.toFixed(4), smooth: smo, ...(r.custom_fill ? { custom_fill: true } : {}), ...on } }, r);
       changed = changedVoxels(store.edits, e);                                   // voxels whose label the shape changes; n: voxels inside the outline
     } else {
