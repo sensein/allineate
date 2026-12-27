@@ -356,6 +356,35 @@ export class Drafts {
     this.held = false;
     this.changed();
   }
+  /** The viewer's page was loaded again, and shows the same work (#568). Its mark is another one, but nothing has changed: a page that starts
+   *  now must not miss a change that there never was */
+  same(): void {
+    const mark = this.d.mark();
+    if (this.seen === this.written) this.written = mark;
+    this.seen = mark;
+    this.changed();
+  }
+  /** Has the browser all that is not saved now? As the store says, not `has`: a write may have failed. No, when it does not answer in time */
+  async whole(limit = 5000): Promise<boolean> {
+    const asks = this.flush().then(async () => {
+      const { entry, n } = this;
+      return (await this.store.all()).some((d) => d.id === entry && d.n === n);
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<boolean>((r) => (timer = setTimeout(() => r(false), limit)));
+    return Promise.race([asks.catch(() => false), late]).finally(() => clearTimeout(timer));
+  }
+  /** What this page has now could not be shown again (#568): it stays in its entry, as that of another tab, and is asked about. The page goes on
+   *  in a new one. False: the browser did not keep all of it (whole) */
+  async setAside(limit?: number): Promise<boolean> {
+    const kept = await this.whole(limit);
+    this.entry = crypto.randomUUID();
+    this.has = false;
+    this.replaces = null;
+    this.n = 0;
+    this.seen = this.written = '';
+    return kept;
+  }
   /** the entries for this image that no open page has, the latest first. None when the browser keeps nothing */
   async find(asset: string): Promise<Draft[]> {
     const mine = (await this.all(asset)).filter((d) => d.id !== this.entry);
