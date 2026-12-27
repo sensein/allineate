@@ -80,7 +80,10 @@ export interface RunDeps {
   hook(): RunHook | null | undefined;
   /** the labels of the label set in use, and the one that is drawn next */
   labels(): RunLabel[];
+  /** the plane on screen, or null: another cut, or no image yet */
   plane(): number | null;
+  /** which data is on screen */
+  at(): string;
   /** results of software are hidden */
   blind(): boolean;
   /** another tab is on screen */
@@ -154,6 +157,8 @@ export function runPanel(d: RunDeps): RunPanel {
   let asking = false;
   let running: { done: number; total: number } | null = null;
   let result: RunResult | null = null;
+  /** the data that it was found on */
+  let ranAt = '';
   /** a run ended while the other tab was on screen */
   let news = false;
   // what the person chose, for the model on screen
@@ -236,7 +241,7 @@ export function runPanel(d: RunDeps): RunPanel {
 
   // ---- what a run found, in the first tab
   const rows = h('ul', {});
-  const foundHead = h('b', {});
+  const foundHead = h('strong', {});
   const all = (what: string, title: string, id: string, f: () => unknown) =>
     h('button', { type: 'button', id, title, onclick: () => void Promise.resolve(f()).then(() => render()) }, what);
   const found = h(
@@ -398,6 +403,7 @@ export function runPanel(d: RunDeps): RunPanel {
   /** why it cannot run now, or '' */
   function why(): string {
     if (!images.length) return asking ? 'Looking at the images …' : NONE;
+    if (d.plane() === null) return 'A model reads the xy plane. Show that plane to run it.';
     const out = runProblems(model!, choice(), { layers: images.map((i) => i.layer), dims: 0 });
     if (!(typed(leaveOut) >= 0)) out.push('Leave out: a number from 0 up.');
     return out.join(' ');
@@ -407,6 +413,7 @@ export function runPanel(d: RunDeps): RunPanel {
     const spec = labelNow();
     if (!hook?.runShapes || !model || running || !spec || d.blind() || why()) return render();
     running = { done: 0, total: 0 };
+    ranAt = d.at();
     result = null;
     news = false;
     render();
@@ -473,6 +480,7 @@ export function runPanel(d: RunDeps): RunPanel {
       [running, result, news, images, imageSig] = [null, null, false, [], ''];
       imageSel.replaceChildren();
     }
+    if (result && !running && ranAt !== d.at()) [result, news] = [null, false]; // another slab: what was said is about the one before
     if (!models.length && hook?.ready) {
       models = hook.shapeModels?.() ?? [];
       modelSel.replaceChildren(...models.map((m) => h('option', { value: m.id }, modelName(m))));

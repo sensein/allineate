@@ -332,10 +332,11 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const add = async () => { adding++; try { return await makeShape(points, axis, spec, o); } finally { if (!--adding) next = null; } };
     if (o.redraw) return add(); const late = shapesOut(); await shapesBack(); await linkFirst(); return late ? track(add()) : add();   // late: what waited until then is counted anew (endWork)
   }
+  /** which image is on screen (#273) and where its strips lie (#295, docs/models/STRIPS.md), as a shape's parameters keep it */
+  const drawnOnto = () => { const image = imageOnScreen(), places = placesOnScreen(); return { ...(image ? { image } : {}), ...(places ? { places } : {}) }; };
   async function makeShape(points, axis, spec, { kind = 'freehand', fill = opt.fill, simplify = opt.simplify, smooth = opt.smooth, idx = null, meta = {}, redraw = false, refresh = true, budget = null, quiet = false, into = null } = {}) {
     failWhy = ''; const at = cleared, gone = () => at !== cleared && !!(failWhy = 'cleared');
-    // which image the label was drawn on (#273) and where its strips lay (#295, docs/models/STRIPS.md), kept with the shape's parameters; a link's redrawn shapes keep what they say
-    const image = redraw ? null : imageOnScreen(), places = redraw ? null : placesOnScreen(), on = { ...(image ? { image } : {}), ...(places ? { places } : {}) };
+    const on = redraw ? {} : drawnOnto();                                        // a link's redrawn shapes keep what they say
     const g = await ensureGrid(redraw), { index, vertices } = pathToPlane(points, axis, idx || dimIdx(), g.off, g.f), ai = AXIS_INDEX[axis], [pa, pb] = inPlaneAxes(axis);
     if (gone()) return null;
     const closed = isClosedKind(kind), filled = closed && !!fill, what = kind === 'line' ? 'line' : kind === 'polygon' ? 'polygon' : 'outline';
@@ -859,13 +860,13 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     return props.filter((q) => proposalShown(q) && pointInPolygon(q.points.map((v) => clientOf(panel, propGlobal(q, v))), p)).sort((a, b) => a.area - b.area)[0] || null;
   }
   /** Take in what a run found. z: the plane; slab: the planes that the plane of the run covers; items: [{ points: [[y, x]] in voxels of the image,
-   *  area (mm2), holes, cut }]; spec: { task, cls, label }; run: what made them; ran: [y0, y1, x0, x1], where the whole run looked (null: a part was not run).
+   *  area (mm2), holes, cut }]; spec: { task, cls, label }; run: what made them; ran: [y0, y1, x0, x1], where the whole run looked (null: a part was not run); on: drawnOnto() when the run began.
    *  They take the place of open ones that the same model found there on this plane with this label; other open ones stay */
-  function propose({ z, slab, items, spec, run, ran = null }) {
+  function propose({ z, slab, items, spec, run, ran = null, on = {} }) {
     const lab = sanitizeLabel(spec.label, isClass); if (!lab || !(TRACE_TASKS[spec.task] || []).includes(spec.cls) || (lab.source === 'list' && lab.list !== spec.task)) throw new Error('choose a label for the shapes');
     if (![z, ...slab].every(Number.isFinite)) throw new Error('the plane of the result is not known');
     const own = { task: spec.task, cls: spec.cls, label: { ...lab, class: spec.cls } }, add = items.filter((q) => q.points.length >= 3 && q.points.length <= MAX_VERTICES && q.points.every((v) => v.every(Number.isFinite)))
-      .map((q) => ({ id: 'p' + nextProp++, z, slab, points: q.points, spec: own, area: q.area, holes: q.holes, cut: !!q.cut, run }));
+      .map((q) => ({ id: 'p' + nextProp++, z, slab, points: q.points, spec: own, area: q.area, holes: q.holes, cut: !!q.cut, run, on }));
     const within = (q) => { const m = [0, 1].map((k) => q.points.reduce((t, v) => t + v[k], 0) / q.points.length); return m[0] >= ran[0] && m[0] <= ran[1] && m[1] >= ran[2] && m[1] <= ran[3]; };
     const again = (q) => ran && q.run.model === run.model && JSON.stringify(q.run.input.assets) === JSON.stringify(run.input.assets) && JSON.stringify(q.spec) === JSON.stringify(own) && z >= q.slab[0] && z < q.slab[1] && within(q);
     setProps([...props.filter((q) => !again(q)), ...add]); return add.length;
@@ -878,7 +879,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     try {
       const edits = [], done = new Set(); let why = '';
       for (const p of take) {
-        const params = { run: { ...p.run, kept: ids ? 'one by one' : 'all at once', ...(p.holes ? { holes_left_out: p.holes } : {}), ...(p.cut ? { reaches_the_edge: true } : {}) } };
+        const params = { ...p.on, run: { ...p.run, kept: ids ? 'one by one' : 'all at once', ...(p.holes ? { holes_left_out: p.holes } : {}), ...(p.cut ? { reaches_the_edge: true } : {}) } };
         const e = await addShape(p.points.map((v) => propGlobal(p, v)), 'z', { task: p.spec.task, cls: p.spec.cls, mode: 'add' }, { kind: 'freehand', fill: false, simplify: 0, smooth: 0, quiet: true, refresh: false, into: edits, meta: { label: p.spec.label, params } });
         if (at !== cleared) return 0; if (e) { drawnOn.set(e.shape.id, Math.floor(p.z)); done.add(p.id); } else why = failWhy;
       }
@@ -1288,7 +1289,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
         const earlier = s.edited_by ? { by: s.edited_by, at: s.edited || '' } : null;   // an older file's edited_by is in its history
         const others = (copiesOf(s) || []).filter((x) => x.id !== s.id), whose = (x) => (x.id.endsWith('/' + x.same) ? x.id.slice(0, -x.same.length - 1) : x.id);   // whose labels have it too (#469)
         const outline = (x) => JSON.stringify([x.axis, x.index, x.kind, x.vertices]), also = others.map(whose), otherOutline = others.filter((x) => outline(x) !== outline(s)).map(whose);
-        return { history: { records: recordsOf(s).filter(isHistory), was: e.was || null, earlier, author: s.author, ...(run && e.was && e.was.source === 'pseudo' ? kept : {}), ...(also.length ? { also, otherOutline } : {}) }, edited_by: undefined, edited: undefined };
+        return { history: { records: recordsOf(s).filter(isHistory), was: e.was || null, earlier, author: s.author, ...(run && e.was && e.was.source === 'pseudo' && e.was.tool === 'allineate.run' ? kept : {}), ...(also.length ? { also, otherOutline } : {}) }, edited_by: undefined, edited: undefined };
       };
       const list = store.edits.filter((e) => e.shape).map((e) => {
         const s = e.shape, here = !!grid && inSlab(pos[gi[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], factorAt(grid.f, s.axis)));
@@ -1309,7 +1310,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     showOnly(ids) { const keep = ids && new Set(ids); hidden.clear(); if (keep) for (const s of store.shapes) if (!keep.has(s.id)) hidden.add(s.id); hideRev++; refreshLayers(); },
     listen(f) { heard = f; },
     // what a model found and the person has not kept yet (Run, #450)
-    propose, keep, discard,
+    propose, keep, discard, drawnOnto,
     proposals: () => props.map((p) => ({ id: p.id, label: JSON.parse(JSON.stringify(p.spec.label)), color: outlineColor(p.spec), area: p.area, holes: p.holes, cut: p.cut, plane: Math.floor(p.z), here: proposalShown(p), chosen: p.id === chosenProp })),
     chooseProposal(id) { chosenProp = props.some((p) => p.id === id) ? id : null; propRev++; if (chosenProp) pick(null); heard(); },
     goToProposal(id) { const p = props.find((q) => q.id === id); if (!p || hold()) return; api.chooseProposal(id); const at = [0, 1].map((k) => { const v = p.points.map((q) => q[k]); return (Math.min(...v) + Math.max(...v)) / 2; }); core.moveTo({ z: p.z, y: at[0], x: at[1] }); },
