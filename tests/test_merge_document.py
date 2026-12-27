@@ -242,6 +242,38 @@ def test_common_grid_takes_the_finest_level_and_the_union_extent():
         M.common_grid([fine, L.VolumeRef((4, 8, 8), (2.0, 1.0, 1.0), asset="other")])
 
 
+def _page_level(level, base=(131, 475, 963), first=3):
+    """A level of a volume as the page writes it: each level half the size of the one before, rounded up, and the center of the
+    first voxel as origin (demo/trace-ui.js, volumeDict)."""
+    f = 2 ** (level - first)
+    size = (2.5 * f, 1.8 * f, 1.8 * f)
+    off = (100.0, -36.0, 0.0)  # where a slab begins in the volume
+    return L.VolumeRef(tuple(-(-n // f) for n in base), size, tuple(o + s / 2 for o, s in zip(off, size)), asset=ASSET, level=level)
+
+
+@pytest.mark.parametrize("levels", [(4, 5), (3, 5), (3, 4, 6)])
+def test_files_of_different_zoom_levels_of_the_page_go_on_the_finest_of_them(levels):
+    """Issue #453: the coarser level is rounded up to whole voxels, which made the merged grid larger than any level of the
+    volume, and the page refused the file. The labels lie where they were drawn."""
+    vols = [_page_level(k) for k in levels]
+    for order in (vols, vols[::-1]):
+        g = M.common_grid(order)
+        assert g.to_dict() == vols[0].to_dict()
+    for v in vols[1:]:
+        f = 2 ** (v.level - levels[0])
+        for axis in range(3):
+            assert M._axis_index(v, vols[0], axis).tolist() == [i // f for i in range(vols[0].shape[axis])]
+        for axis in range(3):  # and back: the finer voxel at or after the center of the coarser one
+            back = M._axis_index(vols[0], v, axis)
+            assert all(b in (-1, f * j + f // 2) for j, b in enumerate(back.tolist()))
+
+
+def test_a_coarser_level_that_is_really_larger_still_makes_the_grid_larger():
+    fine = L.VolumeRef((4, 8, 8), (1.0, 1.0, 1.0), (0.5, 0.5, 0.5), asset=ASSET, level=2)
+    coarse = L.VolumeRef((2, 4, 6), (2.0, 2.0, 2.0), (1.0, 1.0, 1.0), asset=ASSET, level=3)
+    assert M.common_grid([fine, coarse]).shape == (4, 8, 12)
+
+
 def test_coarse_labels_are_upsampled_by_nearest_neighbor_and_levels_recorded():
     fine_vol = L.VolumeRef((4, 8, 8), (2.0, 1.0, 1.0), asset=ASSET, level=2)
     coarse_vol = L.VolumeRef((2, 4, 4), (4.0, 2.0, 2.0), asset=ASSET, level=3)

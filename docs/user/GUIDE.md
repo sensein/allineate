@@ -500,6 +500,12 @@ nobody has accepted them yet. What each person drew is there as outlines. The bo
 finds a person's shapes by that name. In Explore, a click on a layer such as `trace: regions__alice` shows that person's labels
 filled. Saving keeps everything.
 
+- What you draw goes to your own labels in the file, under the name you gave. It never counts as accepted.
+- When the people drew at different zoom levels, the file has the finest of them. Shapes from a coarser one keep their outline: the
+  box of the shape says so. To change one, change it in that person's own file and merge again.
+- The page opens up to 256 MB of labels, counted as they are in memory. The labels of each person add to it, so a merged file gets
+  there sooner than the files it was made from. If it is refused, merge fewer people into one file.
+
 ## 7. Compare samples and results
 
 The row above the image has the views, in Explore and in Annotate. The menu on the name of each view changes what it shows. For the

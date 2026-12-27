@@ -59,7 +59,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
    */
   async function labelsToSave(h) {
     const t = h.trace, ti = t && t.info(), has = !!(ti && ti.grid && ti.edits), kept = state.project;
-    const current = async (name = 'trace') => ({ name, text: await t.exportJson() });   // painted labels and outlines (docs/labels/SCHEMA.md)
+    const current = async (name = 'trace') => ({ name, text: await t.exportJson({ names: $('proj-names').checked }) });   // painted labels and outlines (docs/labels/SCHEMA.md)
     if (!kept) return has ? { labels: [await current()], said: ['"trace"'] } : { labels: [], said: [] };
     const file = shownText(kept.file), act = kept.active, others = kept.docs.filter((d) => d.name !== act);
     const asLoaded = others.map((d) => `"${d.name}" (as loaded, not shown)`), dropped = `${kept.docs.length} document(s) of ${file} left out (you chose to)`;

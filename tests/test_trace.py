@@ -1315,6 +1315,61 @@ def test_a_merged_file_keeps_the_list_of_each_label_and_saves_as_it_was(ng):
     assert {i for i, a in by_id(was).items() if by_id(out)[i] != a} == {"lab1/s1"}
 
 
+def test_a_merge_of_two_zoom_levels_opens_on_the_finer_one_and_says_why_the_coarser_shapes_stay(ng):
+    # each file as the page writes it, bob's at the next coarser level: the grid is the finer file's own (issue #453)
+    from hwseg import merge as M
+    bob = L.LabelDocument(L.VolumeRef.from_dict({**VOLUME, "shape": [5, 20, 25], "voxel_size_um": [12.0, 6.0, 6.0],
+                                                 "origin_um": [6.0, 3.0, 3.0], "level": 2}))
+    bob.add_label_set("regions", "regions")
+    prov = bob.add_provenance("human", annotator="bob", tool="allineate.trace")
+    verts = [[2, 2], [2, 9], [9, 9], [9, 2]]
+    bob.add_annotation("polygon", 5, prov, {"plane": {"axis": "z", "position_um": 2 * 12.0 + 6.0},
+                                            "vertices_um": [[r * 6.0 + 3.0, c * 6.0 + 3.0] for r, c in verts]}, ann_id="b1", label_set="regions",
+                       properties={"tool": "trace", "kind": "polygon", "mode": "add", "level": 2, "fill": True}, created=T.format(1), author="bob")
+    r0, c0, m, _ = ng.trace.fill(np.asarray(verts, float), (20, 25))
+    bob.paint("regions", (slice(2, 3), slice(r0, r0 + m.shape[0]), slice(c0, c0 + m.shape[1])), 5, prov, mask=m[None] > 0)
+    alice = L.LabelDocument(L.VolumeRef.from_dict({**VOLUME, "shape": [9, 39, 49]}))
+    alice.add_label_set("regions", "regions")
+    drawn(ng, alice, "a1", 5, alice.add_provenance("human", annotator="alice", tool="allineate.trace"), square(5, 5, 12), plane=(39, 49),
+          author="alice", created=T.format(0), properties={"tool": "trace", "kind": "polygon", "mode": "add", "level": 1, "fill": True})
+    text = L.canonical_json(M.merge_documents({"alice": alice, "bob": bob}, merged_by="dave", date="2026-12-24").doc.to_dict())
+    got, blocks, o = loaded(ng, text)
+    assert got == alice.volume.to_dict()
+    assert "fixed" not in o["alice/a1"] and "mask" in o["alice/a1"]                          # alice's can be edited as before
+    assert o["bob/b1"]["fixed"] == "shapes of label set regions__bob were drawn at level 2 of the image, and this file has level 1"
+    # bob's outline lies on his voxels, and his voxels where he drew them
+    assert o["bob/b1"]["index"] in (4, 5) and o["bob/b1"]["vertices"][0] == [4.5, 4.5]
+    his = np.argwhere(composed(got, blocks, list(o.values()), "regions__bob"))
+    assert his.min(0).tolist() == [4, 2 * r0, 2 * c0] and len(his) == 8 * (m > 0).sum()
+
+
+def test_a_new_shape_in_a_merged_file_goes_into_the_set_of_its_person_and_accepts_nothing(ng):
+    # the page names the set (packages/annotate/src/trace.ts, personSet); a set `regions` would mean that a reviewer accepted it (issue #453)
+    from hwseg import merge as M
+    result = M.merge_documents({"lab1": L.LabelDocument.from_dict(json.loads(first_draft(ng, traced=True))), "lab2": someone_else(ng)},
+                               merged_by="dave", date="2026-12-24", doc_id="m1")
+    m = L.canonical_json(result.doc.to_dict())
+    new = {**stroke(ng, "regions__ana-m", 5, "add", square(25, 5, 8)), "shape": {
+        "id": "s9", "kind": "polygon", "closed": True, "fill": True, "mode": "add", "cls": 5, "axis": "z", "index": 4, "vertices": square(25, 5, 8),
+        "label": {"source": "list", "list": "regions", "class": 5, "text": "cortex"}, "author": "Ana M.", "created": T.format(9)}}
+    vol, _blocks, _o = loaded(ng, m)
+    out, was = page_export(ng, vol, [new], m, annotator="Ana M."), json.loads(m)
+    assert L.validate(out) == [] and by_id(out)["s9"]["label"]["class"] == 5
+    assert set(out["label_sets"]) - set(was["label_sets"]) == {"regions__ana-m"} and out["label_sets"]["regions__ana-m"]["task"] == "regions"
+    assert all(out["label_sets"][n] == s for n, s in was["label_sets"].items())
+    doc = L.LabelDocument.from_dict(out)
+    with pytest.raises(L.SchemaError):                                     # not truth, by its name
+        L.evaluation_labels(doc, "regions__ana-m", strict=True)
+    result.doc = doc
+    M.accept(result, "regions", reviewer="carol", date="2026-12-24")       # and the computed set can still be accepted
+    assert "regions" in doc.label_sets
+    # opened again, it is a shape like any other, also when it went into the set that the person has
+    own = page_export(ng, vol, [{**new, "task": "regions__lab2"}], m, annotator="bob")
+    for d, name in ((out, "regions__ana-m"), (own, "regions__lab2")):
+        _vol, _blocks, o = loaded(ng, L.canonical_json(d))
+        assert o["s9"]["task"] == name and "fixed" not in o["s9"] and "fixed" not in o["lab2/s1"]
+
+
 def test_the_first_author_stays_through_edits_saves_and_a_merge_when_the_file_has_no_author_key(ng):
     text = first_draft(ng, traced=False)
     vol, _blocks, o = loaded(ng, text)

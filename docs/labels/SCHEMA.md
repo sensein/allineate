@@ -490,7 +490,15 @@ The page opens a merged document with all its sets (issue #453). Of each task it
 sets of the persons, and a candidate derived for a task that nobody labeled, are layers that start switched off. The shapes
 of every person are there as outlines, and keep their author, editors and comments. A person's shape can be edited as in any
 other file ("Edited shapes" above): the edit changes that person's set only, and the candidate and the accepted set stay as they
-were. A new shape goes into `<task>` with the record of who drew it, which accepts nothing. Saving writes every set.
+were. Saving writes every set.
+
+A new shape goes into the set of who drew it, never into `<task>`, which means that a reviewer accepted it. When the person has a set
+in the file (by the id, or by the one name that the merge recorded for it), that is the one. Otherwise the page makes `<task>__<id>`
+from the name that the person gave: without accents, other characters than letters, digits and `_` as `-`, cut to the length above.
+Without a usable name, or when names are left out of the file, it is `<task>__new`.
+
+Files of different levels are merged on the finest level among them, as that file has it. The shapes of a coarser file keep their
+outline, class and voxels when the page opens the result: their voxels are blocks there, larger than what the outline fills.
 
 ### Names in merged documents
 

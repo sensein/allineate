@@ -10,6 +10,8 @@ import {
   fractionalTransform,
   mergedSets,
   outlineSkipReason,
+  peopleNames,
+  personSet,
   fromLevelCoord,
   inPlaneAxes,
   inSlab,
@@ -163,7 +165,7 @@ describe('the label sets of a merged file (#453)', () => {
       ...layers.slice(1),
     ]);
   });
-  it('a set without an accepted record, such as a shape drawn into a merged file, does not take the place of the computed one', () => {
+  it('a set `regions` without an accepted record does not take the place of the computed one', () => {
     const names = ['regions', ...people, 'regions__candidate'];
     expect([...mergedSets(new Map(names.map((n) => [n, 'regions']))).quiet]).toEqual(people);
   });
@@ -174,6 +176,53 @@ describe('the label sets of a merged file (#453)', () => {
   it('leaves other files alone: their own sets, and names that only look like it', () => {
     expect(of('regions', 'tissue')).toMatchObject({ whose: new Map(), people: [], quiet: new Set() });
     expect(mergedSets(new Map([['first__try', 'regions'], ['regions__', 'regions'], ['__proto__', 'regions']])).whose.size).toBe(0); // prettier-ignore
+  });
+});
+
+describe('the set of a merged file that a new shape goes into (#453)', () => {
+  const people = ['alice', 'lab-2'];
+  it('is the one of who drew it, never the plain one, which means accepted', () => {
+    expect(personSet('regions', 'alice', people)).toBe('regions__alice');
+    expect(personSet('regions', ' Alice ', people)).toBe('regions__alice');
+    expect(personSet('layers', 'Lab 2', people)).toBe('layers__lab-2');
+    expect(personSet('regions', 'Ana', people)).toBe('regions__Ana');
+  });
+  it('has an id that a set name can hold', () => {
+    expect(personSet('regions', 'Zoë Müller-Łoś (MIT)', people)).toBe('regions__Zoe-Muller-os-MIT');
+    expect(personSet('regions', 'ana@lab.org', people)).toBe('regions__ana-lab-org');
+    const long = personSet('regions', 'x'.repeat(54) + ' y'.repeat(40), people);
+    expect(long).toBe('regions__' + 'x'.repeat(54));
+    expect(personSet('regions', 'x'.repeat(300), people)).toHaveLength(64);
+  });
+  it('is a neutral one without a usable name, and never the computed one', () => {
+    for (const who of ['', '  ', 'anonymous', 'Anonymous', '山田', '--', '__', 'candidate', 'Candidate'])
+      expect(personSet('regions', who, people)).toBe('regions__new');
+  });
+  it('finds a person by the name that the file has for the id', () => {
+    const whose = new Map([['regions__a1', 'a1'], ['regions__b2', 'b2'], ['regions__c3', 'c3'], ['regions__candidate', 'candidate']]); // prettier-ignore
+    const by = (task: string, identity: unknown, source = 'human') => ({ task, prov: { source, params: { identity } } });
+    const names = peopleNames(
+      [
+        by('regions__a1', { display_name: 'Ana M.', annotator: 'ana' }),
+        by('regions__a1', { display_name: 'Ana M.', annotator: 'ana' }),
+        by('regions__b2', { annotator: 'bob' }), // bob's labels, with some that eve edited: neither name says whose the set is
+        by('regions__b2', { annotator: 'eve' }),
+        by('regions__c3', { display_name: 'Chris' }),
+        by('regions__c3', 'Dan'),
+        by('regions__c3', { display_name: 7 }),
+        by('regions__candidate', { display_name: 'Mia' }),
+        by('regions', { display_name: 'Rob' }),
+        by('regions__c3', { display_name: 'Net' }, 'pseudo'),
+        { task: 'regions__c3', prov: null },
+      ],
+      whose,
+    );
+    expect([...names]).toEqual([['ana m.', 'a1'], ['chris', 'c3'], ['ana', 'a1']]); // prettier-ignore
+    expect(personSet('regions', 'ANA M.', ['a1', 'b2'], names)).toBe('regions__a1');
+    expect(personSet('regions', 'eve', ['a1', 'b2'], names)).toBe('regions__eve');
+    // a name that two people have is nobody's
+    const two = peopleNames([by('regions__a1', { display_name: 'Sam' }), by('regions__b2', { display_name: 'Sam' })], whose);
+    expect(personSet('regions', 'Sam', ['a1', 'b2'], two)).toBe('regions__Sam');
   });
 });
 

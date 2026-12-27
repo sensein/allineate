@@ -433,7 +433,7 @@ class trace:
                 continue
             task = e["task"]
             if task not in doc.label_sets:
-                doc.add_label_set(task, task)
+                doc.add_label_set(task, task.split(L.MERGE_SET_SEP)[0])  # regions__ana: a new person's set in a merged file (#453)
             elif doc.label_sets[task].kind != "semantic":
                 raise L.SchemaError(f"label set {task!r} in the loaded document is not semantic; tracing paints semantic sets")
             z0, y0, x0, nz, ny, nx = (int(v) for v in e["box"])
@@ -705,10 +705,12 @@ class trace:
         except (ValueError, MemoryError):
             return {"why": f"the filled shapes of label set {name} are too large or too detailed to split into its shapes here"}
         masks = {k: v for k, v in filled.items() if v is not None and k not in cover}
+        if touched is not None and touched != "other":
+            return {"set": ls, "masks": {a.id: masks[a.id] for a in shapes if a.id in masks}, "touched": touched, "cover": cover}
+        if (level := trace._drawn_at(doc, shapes)) is not None:          # a merge of files of different levels
+            return {"why": f"shapes of label set {name} were drawn at level {level} of the image, and this file has level {doc.volume.level}"}
         if touched == "other":
             return {"why": other}
-        if touched is not None:
-            return {"set": ls, "masks": {a.id: masks[a.id] for a in shapes if a.id in masks}, "touched": touched, "cover": cover}
         return {"why": trace._why_not_split(doc, name, shapes, masks)}
 
     @staticmethod
@@ -878,6 +880,18 @@ class trace:
             m = sp["masks"][a.id][1][src]
             lab[dst][m] = 0; prov[dst][m] = 0
         return lab, prov
+
+    @staticmethod
+    def _drawn_at(doc, shapes):
+        """The level of the image that a shape was drawn at, when that is not the level of the file; else None. A merge puts the
+        labels of all levels on the finest one (hwseg.merge.common_grid), where the voxels of a coarser shape are larger blocks
+        than its outline fills there."""
+        for a in shapes:
+            traced = a.properties.get("tool") == "trace"
+            at = a.properties.get("level") if traced else (doc.provenance[int(a.prov)].params or {}).get("level")
+            if isinstance(at, int) and at != doc.volume.level:
+                return at
+        return None
 
     @staticmethod
     def _why_not_split(doc, name, shapes, masks):
