@@ -25,7 +25,7 @@ export interface TraceApi extends SavedTrace<TraceState> {
   saved(m: unknown): void;
   away(all?: boolean): string | null;
   /** outlines in the view whose shapes are not in the list (#580) */
-  readonly notListed: { shapes: number; how: 'ask' | 'soon' | 'lost' };
+  readonly notListed: { shapes: number; how: 'ask' | 'soon' | 'lost' | 'stay' };
   draft(): { asset: string; count: number; state: TraceState } | null;
   savedTalk(): KeptTalk;
   savedOutlines(layers: readonly object[]): { name: string; ids: Set<string>; outlines: { id: string }[] } | null;
