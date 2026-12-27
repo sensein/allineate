@@ -30,7 +30,8 @@ const state = () => p.evaluate(() => { const t = window.__shell.hook().trace; re
 /** loads the page again; how many shapes are to come back */
 const again = async (n) => { await p.reload(); await ready(); await until((k) => { const t = window.__shell.hook().trace; return t.shapes().length === k && !t.busy; }, n); await sleep(1200); return state(); };
 /** what the page says about comments that did not come back; it may say for a moment what else happened */
-const says = async (re) => { await until((r) => new RegExp(r).test(document.getElementById('told').textContent), re.source, 15000); return state(); };
+const says = async (re) => {   // for longer than another message is shown (4 s): what is said in between does not count, and what is read is what the page ends with
+  let s, last = 0; for (let i = 0; i < 80; i++) { s = await state(); if (!re.test(s.told)) last = 0; else if (!last) last = Date.now(); else if (Date.now() - last > 4500) break; await sleep(250); } return s; };
 /** Save in the top bar; `away`: the question about comments that are not here, and its answer */
 const save = async (answer) => {
   const got = p.waitForEvent('download', { timeout: 60000 }).catch(() => null); let away = ''; await p.click('#hw-save-project'); const open = (id) => until((i) => !!document.querySelector(`#${i}[open]`), id, 4000);
