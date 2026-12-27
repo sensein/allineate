@@ -600,8 +600,8 @@ and `demo/py/ng_prelude.py` show the rest of the `ng` module. The **Layers** tab
 ## 10. Share a link
 
 **Copy link** copies a link to the clipboard. It holds the mode, the data and channel choices, the full Neuroglancer view
-and your shapes. Whoever opens it gets the same view in the same mode. The page says **Link copied** next to the button. When
-the browser refuses to copy, the page shows the link, so that you can try again or copy it yourself.
+and your shapes. Whoever opens it gets the same view in the same mode. The button then says **Link copied** for
+a few seconds. When the browser refuses to copy, the page shows the link, so that you can try again or copy it yourself.
 
 - When the view has Python layers, the page first says what the link would carry and offers a copy without them.
   [SHARING.md](SHARING.md) lists what a link and an exported label file contain.
