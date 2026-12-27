@@ -45,6 +45,8 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   // doc and rev identify the tracing store the shown document `active` went into, so a save can tell whether it changed
   // unopened: the view of a project file whose labels could not be opened ({ hook, file }): Save asks before it writes it without them (#526)
   const state = { busy: false, last: null, project: null, unopened: null };
+  const shows = new WeakMap();                                                   // the project whose labels a view shows, by its hook: they go with the shapes when their image opens again (#539)
+  const nowOpen = (p) => { state.project = p; shows.set(p.hook, p); };
   const say = (msg, ok = true) => {
     $('proj-status').textContent = msg; $('proj-status').style.color = ok ? '' : '#d33';
     banner.log('project: ' + msg, ok ? 'info' : 'error'); state.last = { ok, msg };
@@ -219,7 +221,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
       const hid = hide.length ? h.trace.regions().filter((r) => r.hidden).length : 0;
       if (hid) notes.push(`${hid} shape(s) hidden in the list of annotations, as saved`);
       const docs = p.labels.map(({ name, text }) => ({ name, text }));
-      state.project = { file: file.name, hook: h, doc: h.trace.info().doc, rev: h.trace.rev, active: doc.name, docs };
+      nowOpen({ file: file.name, hook: h, doc: h.trace.info().doc, rev: h.trace.rev, active: doc.name, docs });
       const rest = p.labels.filter((l) => l !== doc).map((l) => `"${l.name}"`);
       if (rest.length) notes.push(`${rest.length} more label document(s) (${rest.join(', ')}) are not shown (this page shows one); saving keeps them`);
     }
@@ -253,6 +255,9 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   };
   const reach = () => { for (const t of ['dragover', 'drop']) $('ng').contentWindow.addEventListener(t, hand, true); };
   reach(); document.addEventListener('load', (e) => { if (e.target === $('ng')) reach(); }, true);
-  window.__project = { save: guarded(save, NOT_SAVED), load: guarded(load, NOT_OPENED), loadLabels: guarded(loadLabels, NOT_OPENED), addComments: guarded(addComments, NOT_ADDED), takes, otherSets: (h) => (state.project ? state.project.docs.length - (h === state.project.hook ? 1 : 0) : 0), get busy() { return state.busy; }, get last() { return state.last; } };   // also for tests
+  /** the project whose labels this view shows, for `follow`: another view shows its shapes now. same: they are as they were loaded */
+  const shownIn = (h) => { const p = shows.get(h); return p ? { ...p, same: h.trace.info().doc === p.doc && h.trace.rev === p.rev } : null; };
+  const follow = (h, p) => nowOpen({ ...p, hook: h, doc: p.same ? h.trace.info().doc : null, rev: h.trace.rev });
+  window.__project = { shownIn, follow, save: guarded(save, NOT_SAVED), load: guarded(load, NOT_OPENED), loadLabels: guarded(loadLabels, NOT_OPENED), addComments: guarded(addComments, NOT_ADDED), takes, otherSets: (h) => (state.project ? state.project.docs.length - (h === state.project.hook ? 1 : 0) : 0), get busy() { return state.busy; }, get last() { return state.last; } };   // also for tests
   return window.__project;
 }
