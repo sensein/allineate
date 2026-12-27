@@ -472,6 +472,25 @@ function pointInPolygon(pts, p) {
   }
   return inside;
 }
+function holdsVoxelCentre(pts) {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const p of pts) {
+    lo = Math.min(lo, p[1]);
+    hi = Math.max(hi, p[1]);
+  }
+  for (let y = Math.ceil(lo); y <= hi; y++) {
+    const xs = [];
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const [xi, yi] = pts[i];
+      const [xj, yj] = pts[j];
+      if (yi > y !== yj > y) xs.push((xj - xi) * (y - yi) / (yj - yi) + xi);
+    }
+    xs.sort((a, b) => a - b);
+    for (let k = 0; k + 1 < xs.length; k += 2) if (Math.ceil(xs[k]) < xs[k + 1]) return true;
+  }
+  return false;
+}
 function polygonArea(pts) {
   let s = 0;
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) s += (pts[j][0] + pts[i][0]) * (pts[j][1] - pts[i][1]);
@@ -614,6 +633,14 @@ var TraceStore = class {
   shapeEdit(sid) {
     return this.edits.find((e) => e.shape?.id === sid);
   }
+  /** The shape with id `sid` as it was last, also when it was removed since (up to this step). */
+  lastShape(sid) {
+    for (let i = this.at; i >= 0; i--) {
+      const e = this.history[i].find((x) => x.shape?.id === sid);
+      if (e) return e.shape;
+    }
+    return void 0;
+  }
   /** Change edits in every step of the history (a name given later, say): undo does not take it back. `f` returns an unchanged edit as it is. */
   rewrite(f) {
     const seen = /* @__PURE__ */ new Map();
@@ -712,6 +739,7 @@ export {
   fractionalTransform,
   fromLevelCoord,
   globalToPlane,
+  holdsVoxelCentre,
   inPlaneAxes,
   inSlab,
   isClosedKind,

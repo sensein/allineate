@@ -281,6 +281,158 @@ export const earlierText = (n: number): string => `${n} earlier text${n === 1 ? 
 export const commentsText = ({ comments, shapes }: { comments: number; shapes: number }): string =>
   `${comments} comment${comments === 1 ? '' : 's'} on ${shapes} shape${shapes === 1 ? '' : 's'}`;
 
+// ------------------------------------------------------------ over a reload (issue #506)
+/** what a file has and this page does not since it was loaded again: ids only, no text */
+export interface Away {
+  comments: string[];
+  /** earlier texts of comments (`earlierId`) */
+  earlier: string[];
+  /** other label sets of the project file */
+  sets: number;
+  /** there may be more: the view was kept by a page that did not keep comments, or a part of it could not be read */
+  unknown?: boolean;
+  /** the shapes of a file, by id: a reload brings back no shape of a file, as a link has none (#254) */
+  shapes?: string[];
+  /** the files (their doc_id) that have labels that no shape holds */
+  labels?: string[];
+}
+/** the comments that a tab keeps beside its view, for a reload */
+export interface KeptTalk {
+  /** the image; null: not known */
+  asset: string | null;
+  /** the records of each shape, as last saved, without the text of any deleted comment */
+  of: [string, Rec[]][];
+  /** shapes with a deletion that no file has yet */
+  changed: string[];
+  /** the records that were written on this page (`rename`) */
+  mine: string[];
+  away: Away | null;
+}
+export const NONE_AWAY: Away = { comments: [], earlier: [], sets: 0 };
+const earlierId = (r: Rec): string => `${r.id} ${r.of as string}`;
+const isWas = (r: Rec): boolean => r.kind === WAS;
+/** The records of a shape for that view: as they were saved, and with the deletions since then, so that no text of a deleted comment is kept.
+ *  `earlier`: the earlier texts that went with that, saved or not; `changed`: a deletion is in it that was not saved */
+export function recordsForView(
+  saved: readonly Rec[],
+  now: readonly Rec[] = saved,
+): { records: Rec[]; earlier: string[]; changed: boolean } {
+  const [was, is] = [byComment(saved), byComment(now)];
+  const news = [...is].filter(([id, c]) => c.gone && was.has(id) && was.get(id)!.gone?.id !== c.gone.id).map(([, c]) => c.gone!);
+  const all = joinAll(saved, news);
+  const gone = new Set([...byComment(all)].filter(([, c]) => c.gone).map(([id]) => id));
+  const lost = (r: Rec) => isWas(r) && gone.has(r.of as string);
+  return { records: all.filter((r) => !lost(r)), earlier: joinAll(saved, now).filter(lost).map(earlierId), changed: news.length > 0 };
+}
+/** what a tab kept, checked as a file is; null: there is nothing */
+export function readTalk(v: unknown): KeptTalk | null {
+  if (!v || typeof v !== 'object') return null;
+  const k = v as { [K in keyof KeptTalk]?: unknown };
+  const ids = (l: unknown) => (Array.isArray(l) ? l.filter((x): x is string => typeof x === 'string') : []);
+  const a = k.away as { [K in keyof Away]?: unknown } | null | undefined;
+  let bad = 0;
+  const of = (Array.isArray(k.of) ? k.of : [])
+    .filter((e): e is [string, unknown] => Array.isArray(e) && typeof e[0] === 'string')
+    .map(([id, list]): [string, Rec[]] => {
+      const r = readRecords(list);
+      bad += r.leftOut;
+      return [id, r.records];
+    });
+  const away: Away = {
+    comments: ids(a?.comments),
+    earlier: ids(a?.earlier),
+    sets: Number.isSafeInteger(a?.sets) ? Math.max(0, a!.sets as number) : 0,
+    ...(bad || a?.unknown ? { unknown: true } : {}),
+    ...(ids(a?.shapes).length ? { shapes: [...new Set(ids(a?.shapes))] } : {}),
+    ...(ids(a?.labels).length ? { labels: [...new Set(ids(a?.labels))] } : {}),
+  };
+  const asset = typeof k.asset === 'string' ? k.asset : null;
+  return { asset, of, changed: ids(k.changed), mine: ids(k.mine), away: noneAway(away) ? null : away };
+}
+/** `a`, and the comments of this list are not here either */
+export const alsoAway = (a: Away | null, l: readonly Rec[]): Away => ({
+  ...NONE_AWAY,
+  ...a,
+  comments: [
+    ...new Set([
+      ...(a?.comments ?? []),
+      ...threadsOf(l)
+        .flatMap(standingIn)
+        .map((c) => c.id),
+    ]),
+  ],
+  earlier: [...new Set([...(a?.earlier ?? []), ...l.filter(isWas).map(earlierId)])],
+});
+/** what of `a` is still not here, when the shapes have these records. A file that brings something else changes nothing */
+export function stillAway(a: Away | null, lists: readonly (readonly Rec[])[]): Away | null {
+  if (!a) return null;
+  const all = lists.flat();
+  const [adds, was] = [new Set(all.filter((r) => r.kind === 'comment.add').map((r) => r.id)), new Set(all.filter(isWas).map(earlierId))];
+  const rest = { ...a, comments: a.comments.filter((id) => !adds.has(id)), earlier: a.earlier.filter((id) => !was.has(id)) };
+  return noneAway(rest) ? null : rest;
+}
+/** the same for a tab with too little room, or without the shapes: which comments there were */
+export function withoutTalk(v: unknown): KeptTalk | null {
+  const k = readTalk(v);
+  if (!k) return null;
+  const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
+  return { asset: k.asset, of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
+}
+export const noneAway = (a: Away | null): boolean =>
+  !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length);
+const and = (l: readonly string[]): string => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}` : (l[0] ?? ''));
+/** "The saved file has 2 shapes and 3 comments that the reload could not bring back"; with labels that no shape holds: "The saved file has
+ *  1 shape and labels that no shape holds. The reload could not bring them back" */
+export function awayText(a: Away): string {
+  const k = a.shapes?.length ?? 0;
+  const some = [
+    k ? `${k} shape${k === 1 ? '' : 's'}` : '',
+    a.comments.length ? `${a.comments.length} comment${a.comments.length === 1 ? '' : 's'}` : '',
+    a.earlier.length ? earlierText(a.earlier.length) : '',
+    a.sets ? `${a.sets} other label set${a.sets === 1 ? '' : 's'}` : '',
+  ].filter(Boolean);
+  const more = a.unknown ? ', and may have more' : '';
+  if (a.labels?.length)
+    return `The saved file has ${and([...some, 'labels that no shape holds'])}${more}. The reload could not bring them back`;
+  if (!some.length) return 'The reload could not bring back all comments. If the saved file has more, they are not here';
+  return `The saved file has ${and(some)} that the reload could not bring back${more}`;
+}
+/** what is away, in short: "shapes and comments" */
+export function awayKinds(a: Away): string {
+  return and(
+    [
+      a.shapes?.length ? 'shapes' : '',
+      a.labels?.length ? 'labels' : '',
+      a.comments.length || a.earlier.length || a.unknown ? 'comments' : '',
+      a.sets ? 'other label sets' : '',
+    ].filter(Boolean),
+  );
+}
+/** what of `a` is still not here, when these shapes of a file are here (or were removed here: the file is), and these files (doc_id), with
+ *  their labels. The comments are for stillAway */
+export function fileHere(a: Away | null, shapes: Iterable<string>, files: Iterable<string>): Away | null {
+  if (!a || !(a.shapes?.length || a.labels?.length)) return a;
+  const [here, opened] = [new Set(shapes), new Set(files)];
+  const { shapes: was, labels: had, ...rest } = a;
+  const left = (was ?? []).filter((id) => !here.has(id)),
+    still = (had ?? []).filter((id) => !opened.has(id));
+  const b: Away = { ...rest, ...(left.length ? { shapes: left } : {}), ...(still.length ? { labels: still } : {}) };
+  return noneAway(b) ? null : b;
+}
+/** what a reload says when it did not draw all shapes again, '' when it did: "10 shapes did not come back: over the limit of 500 outlines.".
+ *  skipped: how many, by why, as a link says it; custom: some were filled with ng.trace.fill. What came from a file is said by awayText */
+export function notBackText(skipped: Readonly<Record<string, number>>, custom = false): string {
+  const why = (w: string) => w.replace(/ per link$/, '').replace(/^over the link limit/, 'over the limit');
+  return [
+    ...Object.entries(skipped)
+      .filter(([, n]) => n > 0)
+      .map(([w, n]) => `${n} shape${n === 1 ? '' : 's'} did not come back: ${why(w)}.`),
+    custom ? 'Shapes filled with ng.trace.fill come back with the usual fill.' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 /** the records `ids` get the name `to` in place of `from` */
 export function rename(list: readonly Rec[], ids: ReadonlySet<string>, from: string, to: string): Rec[] {
   return list.map((r) => (ids.has(r.id) && r.by === from ? { ...r, by: to } : r));

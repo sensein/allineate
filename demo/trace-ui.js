@@ -20,9 +20,9 @@
 //              re-import as label-schema JSON (docs/labels/SCHEMA.md; provenance source=human, tool=allineate.trace).
 import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, planeSlab, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds, countLabels,
   isClosedKind, minVertices, endsAtStart, simplifyClosed, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
-  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeCentre, factorAt, rescaleLabels, mergedSets, MERGED, peopleNames, personSet } from './trace.js';
+  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, holdsVoxelCentre, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeCentre, factorAt, rescaleLabels, mergedSets, MERGED, peopleNames, personSet } from './trace.js';
 import { labelKey } from './labels.js';
-import { COMMENT_LIMITS, act, commentsText, countComments, joinAll, limitFile, NO_NAME, readRecords, rename, takeIn } from './comments.js';
+import { COMMENT_LIMITS, act, alsoAway, awayKinds, awayText, commentsText, countComments, fileHere, joinAll, limitFile, NO_NAME, noneAway, NONE_AWAY, notBackText, readRecords, readTalk, recordsForView, rename, stillAway, takeIn } from './comments.js';
 import { contentChange, levelFactor, xPerPixel } from './core.js';
 import { PROJECT_LIMITS, checkLabelFile, checkLabelFileSize } from './project.js';   // the caps every label and project file reader shares
 
@@ -96,7 +96,22 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const hidden = new Set(); let hideRev = 0;                                     // shapes hidden in this view (list of annotations, #149): outline and fill; not in exports or links, kept in project files (#253)
   // comments on shapes (#462): the records written here, and those of each shape as its file has them (a shape whose list is another one now is
   // written into the file again). A shape's list is never changed in place, so what is counted from it is kept
-  const mine = new Set(), fromFile = new Map(), talks = new WeakMap(), NO_RECORDS = [];
+  // After a reload (#506) the page around has the comments of the link's shapes, which no outline carries. left: those whose shape is not there yet; away: what the saved file has and
+  // this page does not (Away of comments.ts); loose: the saved form of a shape whose comment was deleted, and no file has that yet
+  const back = (() => { try { const f = window.parent !== window && window.parent.__talkAgain; return f ? readTalk(f()) : null; } catch (e) { return null; } })(), left = new Map(back ? back.of : []), loose = new WeakSet();   // another origin above: none
+  let away = back ? back.away : null, renew = 0, seenAway = {}, asked = !(back && back.asset);
+  const imageIds = () => { try { return imageSource(core.state()).ids.join('+'); } catch (e) { return null; } };   // null: there is none yet
+  /** what is away now. Not of another image that the person chose while the page started, and not what a file brought back; it comes again with Undo.
+   *  The shapes of a file are here when they are in the list or were removed here (#254), as are their comments, and its labels when that file is open */
+  function awayNow() {
+    if (!asked) { const id = imageIds(); if (id) { asked = true; if (id !== back.asset) { left.clear(); away = null; } } }
+    if (!away) return null; if (seenAway.of !== away || seenAway.store !== store || seenAway.rev !== store.rev) {
+      const removed = store.edits.filter((e) => e.removed).map((e) => e.removed), lists = [...store.shapes.map(recordsOf), ...removed.map((id) => fromFile.get(id) || NO_RECORDS)];
+      seenAway = { of: away, store, rev: store.rev, now: fileHere(stillAway(away, lists), [...store.shapes.map((q) => q.id), ...removed], store.edits.filter((e) => e.loaded).map(fileOf)) };
+    }
+    return seenAway.now;
+  }
+  const mine = new Set(back ? back.mine : []), fromFile = new Map(), talks = new WeakMap(), NO_RECORDS = [];
   const recordsOf = (s) => s.records || NO_RECORDS, talkOf = (s) => { const l = recordsOf(s); if (!l.length) return null; if (!talks.has(l)) talks.set(l, countComments(l)); return talks.get(l); };
   const withRecords = (s, records) => { const shape = { ...s }; if (records.length) shape.records = records; else delete shape.records; return shape; };
   const className = (c) => CLASS_NAMES[c] || String(c);
@@ -191,6 +206,13 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     return { type: 'polyline', id: 'trace-' + s.id, points: pts, description: JSON.stringify(m), props: [names.indexOf(s.axis), slab.plane, slab.half, outlineColor(s), hidden.has(s.id) ? 1 : 0] };
   }
   const hasLoaded = () => store.edits.some((e) => e.loaded);
+  const heldByNone = (e) => !e.shape && !e.removed && !!e.data && e.data.length > 0;   // voxels of a file that no shape holds
+  // the file of a loaded edit, by its doc_id, which stays over a save; read from the file's text, so it comes along wherever that goes. One file is loaded at a time
+  let idText = null, idSeen = '';
+  const fileOf = (e) => {
+    const t = bases.get(e.loaded); if (t !== idText) { idText = t; try { const d = JSON.parse(t), lab = d && d.schema === 'hwseg.project' ? d.labels : d; idSeen = (lab && typeof lab.doc_id === 'string' && lab.doc_id) || ''; } catch (x) { idSeen = ''; } }
+    return idSeen || String(e.loaded);
+  };
   // What the last export or project file holds: the edits as they were then (stale: they were changed since in another way). Labels a link redrew and a file just
   // loaded count as saved (the link and the file have them). Asked before the view goes (shell.js, unsaved).
   const mark = () => ({ store, rev: store.rev, edits: new Set(store.edits) });
@@ -220,8 +242,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const changes = () => { const now = new Set(store.edits); return new Set([...store.edits.filter((e) => !isSaved(e)), ...[...saved.edits].filter((e) => !now.has(e))].map((e) => (e.shape ? e.shape.id : e.removed || e.id))).size; };   // a deleted loaded shape: its mark has its id
   /** null when nothing would be lost; count: shapes that differ from the last save; own: traced labels that are not saved, loaded: a file's labels are part of it, drawing: a shape is not finished */
   function unsaved() {
-    const n = changes(), changed = n > 0 || !!saved.stale;
-    return changed || drawing || making.length || refills ? { own: store.edits.filter((e) => !e.loaded && !isSaved(e)).length + making.length, changed: changed || refills > 0, count: (changed ? Math.max(1, n) : 0) + making.length,
+    const n = changes(), changed = n > 0 || !!saved.stale, gone = awayNow();
+    return changed || drawing || making.length || refills || gone ? { own: store.edits.filter((e) => !e.loaded && !isSaved(e)).length + making.length, changed: changed || refills > 0, count: (changed ? Math.max(1, n) : 0) + making.length + (gone ? 1 : 0), away: !!gone,
       loaded: changed && hasLoaded(), drawing: !!drawing } : null;
   }
   const drawable = (e) => e.shape && e.shape.vertices.length >= minVertices(e.shape.kind);
@@ -278,7 +300,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const shape2 = [g.shape[AXIS_INDEX[pa]], g.shape[AXIS_INDEX[pb]]], spacing = [g.vs[AXIS_INDEX[pa]], g.vs[AXIS_INDEX[pb]]];
     lastTry = { axis, index, kind, lo: lo.map((v) => +v.toFixed(1)), hi: hi.map((v) => +v.toFixed(1)), shape: shape2, level: g.level, off: g.off };
     const base = { id: meta.id || shapeId(), kind, closed, fill: filled, mode: filled || redraw ? spec.mode : 'add', cls: spec.cls, label: meta.label || labelFor(spec),
-      axis, index, level: g.level, author: meta.author || opt.annotator || 'anonymous', created: meta.created || drawnAt(), ...(shapeName(meta.name) ? { name: shapeName(meta.name) } : {}) };
+      axis, index, level: g.level, author: meta.author || opt.annotator || 'anonymous', created: meta.created || drawnAt(), ...(shapeName(meta.name) ? { name: shapeName(meta.name) } : {}), ...(meta.records && meta.records.length ? { records: meta.records } : {}) };
     const color = redraw ? shapeColor(meta.color) : shapeColor(meta.color) || colorOfLabel(base.label); if (color) base.color = color;
     if (store.shapes.some((q) => q.id === base.id)) return fail(`trace: a shape with id ${base.id} is already in the view`);
     let e, n = 0, changed = 0, r = null;
@@ -290,7 +312,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const sim = kind === 'polygon' ? 0 : simplify, smo = kind === 'polygon' ? 0 : smooth, simplifyUm = sim * Math.min(...spacing);   // placed vertices are kept as placed
       r = await pyFill(vertices, shape2, spacing, simplifyUm, smo); if (gone()) return null;
       for (const v of r.mask) n += v ? 1 : 0;
-      if (!n) return fail('trace: the outline encloses no voxel centre', TOO_SMALL);
+      // none of the image's voxel centres: too small, or drawn beside the image, where a larger outline would not help either (#365)
+      if (!n) return holdsVoxelCentre(r.vertices) ? fail(`trace: the ${what} is outside the image: it holds no voxel of it`, 'Nothing is kept here: there is no image where it was drawn.')
+        : fail('trace: the outline encloses no voxel centre', TOO_SMALL);
       e = shapeEdit(store.newId(), spec.task, { ...base, vertices: r.vertices, params: meta.params || { simplify_um: +simplifyUm.toFixed(4), smooth: smo, ...(r.custom_fill ? { custom_fill: true } : {}), ...on } }, r);
       changed = changedVoxels(inSets(store.edits), inSets([e])[0]);                                   // voxels whose label the shape changes; n: voxels inside the outline
     } else {
@@ -634,7 +658,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   function comment(e, a) {
     const s = e.shape, before = recordsOf(s), had = new Set(before.map((r) => r.id));
     if (a.op === 'add' && store.shapes.reduce((n, x) => n + ((talkOf(x) || {}).comments || 0), 0) >= COMMENT_LIMITS.file) throw new Error('These shapes have 20,000 comments, and cannot have more.');
-    const records = act(before, s.id, opt.annotator || NO_NAME, a, { wrote: mine.has(a.of) }); for (const r of records) if (!had.has(r.id)) mine.add(r.id);
+    const records = act(before, s.id, opt.annotator || NO_NAME, a, { wrote: mine.has(a.of) }); for (const r of records) if (!had.has(r.id)) mine.add(r.id); if (a.op === 'delete' || a.op === 'forget') renew++;
     store.replace(e.id, { ...e, shape: withRecords(s, records) });
     last = { op: 'comment', sid: s.id, act: a.op }; note(`trace: comment (${a.op}) on the ${s.kind} on plane ${s.axis} ${planeOf(s)}`, ...SAID[a.op]); return last;
   }
@@ -674,6 +698,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       if (!(await ask(r.news))) { note('trace: the comments of a file were not added', 'Nothing was added.'); return null; }
       if (store === was && store.rev === rev) break; r = readComments(docs);       // the shapes changed meanwhile: what was said is not true any more
     }
+    renew++;
     const { next, news, shapes, elsewhere, leftOut } = r, comments = news.added.length, deleted = news.deleted.length + news.deletedByOther.length, n = (k, what) => (k ? `${what}: ${k}.` : '');
     const changed = store.replaceEach((e) => (e.shape && next.has(e.shape.id) ? { ...e, shape: withRecords(e.shape, next.get(e.shape.id)) } : e));
     const told = [comments ? `New: ${commentsText({ comments, shapes })}.` : '', n(news.changed.length, 'Changed'), n(deleted, 'Deleted'), n(news.threads, 'Resolved or opened again')].filter(Boolean).join(' ');
@@ -787,7 +812,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       for (let i = 0; i < ok.length; i++) {
         const x = ok[i], { a, m, s } = x, pts = s.closed ? a.points.slice(0, -1) : a.points, ax = s.axis || constantAxis(pts, idx, 0.1);
         if (!ax) { skip('not on an x-y, x-z or y-z plane', x); continue; }
-        const meta = { ...(s.id ? { id: s.id } : {}), label: s.label, author: s.author || 'anonymous', ...(s.created ? { created: s.created } : {}), ...(s.params ? { params: s.params } : {}), ...(s.color ? { color: s.color } : {}), ...(s.name ? { name: s.name } : {}) };
+        const meta = { ...(s.id ? { id: s.id } : {}), label: s.label, author: s.author || 'anonymous', ...(s.created ? { created: s.created } : {}), ...(s.params ? { params: s.params } : {}), ...(s.color ? { color: s.color } : {}), ...(s.name ? { name: s.name } : {}), ...(left.has(s.id) ? { records: left.get(s.id) } : {}) };
         const was = store.rev;
         if (await addShape(pts, ax, { task: m.task, cls: s.cls, mode: s.mode }, { kind: s.kind, fill: s.fill, simplify: 0, smooth: 0, idx, meta, redraw: true, refresh: false, budget, quiet: true })) { n++; if (saved.store === store && saved.rev === was && store.rev === was + 1) saved = mark(); }   // not when the person drew meanwhile
         else if (!budget.hit) { skip(failWhy.replace(/[;(].*/, '').trim() || 'not drawn', x); rebuildLog.push({ id: a.id, axis: ax, why: failWhy }); }
@@ -801,8 +826,12 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       // the outlines are redrawn from the rebuilt shapes (so an older link's outlines get their plane data); outlines that were not
       // rebuilt (loaded from a file, over a limit, ...) stay as the link had them
       pinned.clear(); for (const id of pin) pinned.add(id);
+      awayNow(); if (left.size) {                                                           // comments of shapes that did not come are not here
+        for (const q of store.shapes) left.delete(q.id); away = [...left.values()].reduce(alsoAway, away); left.clear();
+        const late = new Set(back.changed); if (late.size) saved = { ...saved, edits: new Set([...saved.edits].map((e) => { if (!e.shape || !late.has(e.shape.id)) return e; const o = { ...e }; loose.add(o); return o; })) };
+      }
       refreshLayers();
-      note(`trace: redrew ${n} strokes from the link's outlines${sk ? ` (skipped: ${sk})` : ''}${linkNote ? '. Note: ' + linkNote : ''}`);
+      note(`trace: redrew ${n} strokes from the link's outlines${sk ? ` (skipped: ${sk})` : ''}${linkNote ? '. Note: ' + linkNote : ''}`, back ? notBackText(skipped, custom) : undefined);   // a reload: no link to speak of, and only what did not come back
     })();
     rebuilding = { started: Promise.race([startedP, done]), done }; track(done).catch(() => {});
     done.then(() => { if (foreign.has(P.doc)) rebuilding = null; }, () => {});
@@ -872,7 +901,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const twice = [...ids.values()].filter((k) => k > 1).length, last = rest ? `${rest} more` : n.pop(), fill = [on.has('') ? 'the accepted labels' : '', on.has(MERGED) ? 'the merged labels, which nobody has reviewed yet' : ''].filter(Boolean).join(', and ');
     return `Merged from the labels of ${n.length ? `${n.join(', ')} and ` : ''}${last}. ${fill ? `Filled: ${fill}. ` : ''}${edits.some((e) => e.shape && merged.whose.has(e.task)) ? 'Outlines: what each person drew. ' : ''}${twice ? `${twice} shape${twice === 1 ? ' is' : 's are'} in the labels of more than one person. ` : ''}Saving keeps everything`;
   }
-  async function loadJson(text) {
+  /** `replace`: the labels take the place of those on screen (a project file), which go only once these are read and checked (#526) */
+  async function loadJson(text, replace = false) {
     const at = cleared, d = JSON.parse(text), lab = d && d.schema === 'hwseg.project' ? d.labels : d, vol = lab && lab.volume; if (!vol) throw new Error('not a label document (docs/labels/SCHEMA.md)');
     checkLabelFile(d);
     const src = imageSource(core.state());
@@ -881,10 +911,10 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (vol.asset && vol.asset !== src.ids.join('+') && src.virtual && named.length > 1 && (inIt(named, src.ids) || inIt(src.ids, named))) throw new Error(OLDER);
     const img = (await openSource(src)).z.file;
     if (vol.asset && vol.asset !== src.ids.join('+') && !(img && img.former && img.former.includes(vol.asset))) throw new Error(`these labels belong to another volume (${vol.asset.slice(0, 40)}...)`);
-    if (hasLoaded()) throw new Error('labels from a file are already loaded: export (or clear) first, then load the next file');
+    if (!replace && hasLoaded()) throw new Error('labels from a file are already loaded: export (or clear) first, then load the next file');
     // nothing here changes before the whole file was read: one that cannot be opened leaves the view as it was (#453)
-    const fits = () => { if (grid && store.edits.length && grid.level !== vol.level) throw new Error(`labels are at level ${vol.level}, the traced labels at level ${grid.level}: clear first`); };
-    fits(); const g = grid && store.edits.length ? grid : await makeGrid(vol.level, src);
+    const fits = () => { if (!replace && grid && store.edits.length && grid.level !== vol.level) throw new Error(`labels are at level ${vol.level}, the traced labels at level ${grid.level}: clear first`); };
+    fits(); const g = !replace && grid && store.edits.length ? grid : await makeGrid(vol.level, src);
     if (String(g.shape) !== String(vol.shape) && src.virtual && vol.asset && !g.z.file) throw new Error(placesFailed(src.ids) ? 'The table with the places of the strips could not be read, so labels cannot be loaded. Reload the page and try again. The file is unchanged.' : OLDER);
     if (String(g.shape) !== String(vol.shape)) throw new Error(`label grid ${vol.shape} does not match level ${g.level} of this volume (${g.shape})`);
     // the labels of an opened image are tied to its pixels: when it had another pixel size (or none) as they were saved, their places follow (#269)
@@ -901,9 +931,16 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     // (`fixed`: why). All are marked, so export keeps the file as it was (but for the shapes edited here) and links say they
     // cannot carry them
     const piece = (m) => r.data.slice(m.offset, m.offset + m.length);
-    const have = new Set(store.shapes.map((q) => q.id)), dup = r.meta.outlines.filter((o) => have.has(o.id)).length;
+    const have = new Set(store.shapes.map((q) => q.id)), dup = replace ? 0 : r.meta.outlines.filter((o) => have.has(o.id)).length;
     if (dup) throw new Error(`${dup} shapes of this file are already in the view (an export of this session?): clear first`);
-    const was = { grid, store, saved }, bid = nextBase++;
+    const was = { grid, store, saved, merged, known, away, doc }, lists = [hidden, drawnOn, bases, sets, pinned, mine, fromFile, left].map((m) => [m, [...m]]);
+    const undo = (e) => {                                                        // these cannot be shown: all as it was
+      was.store.rev = Math.max(was.store.rev, store.rev) + 1; ({ grid, store, saved, merged, known, away, doc } = was);
+      for (const [m, all] of lists) { m.clear(); for (const x of all) if (m instanceof Map) m.set(...x); else m.add(x); }
+      refreshLayers(); throw e;
+    };
+    if (replace) try { api.clear(); } catch (e) { undo(e); }                      // read and checked: now the labels on screen go (#526)
+    const bid = nextBase++;
     if (!grid || !store.edits.length) { if (grid && grid.level !== g.level) { store = new TraceStore(); store.rev = was.store.rev + 1; } grid = g; }   // undo steps of another grid do not fit
     for (const [name, s] of Object.entries(lab.label_sets)) sets.set(name, s.task);
     merged = mergedSets(sets, new Set(r.meta.blocks.filter((b) => b.prov.source === 'consensus' && (b.prov.params || {}).status === 'accepted').map((b) => b.task)));
@@ -925,11 +962,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     for (const e of edits) if (e.shape && e.shape.records) fromFile.set(e.shape.id, e.shape.records);
     if (!edits.length) edits.push({ id: store.newId(), task: Object.keys(TRACE_TASKS)[0], box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid });   // keeps the file for export
     bases.set(bid, text); store.addBase(...edits); saved = { ...saved, edits: new Set([...saved.edits, ...edits]) };
-    try { refreshLayers(); } catch (e) {                                         // not shown: all as it was
-      store.takeBase(...edits); was.store.rev = store.rev; ({ grid, store, saved } = was); bases.delete(bid); sets.clear(); merged = mergedSets(sets); known = new Map();
-      for (const x of edits) if (x.shape) fromFile.delete(x.shape.id);
-      refreshLayers(); throw e;
-    }
+    try { refreshLayers(); } catch (e) { store.takeBase(...edits); undo(e); }
     const drawn = edits.filter((e) => e.shape).length, others = r.meta.outlines.length - drawn;
     const change = grid.z.file ? contentChange(vol.content, grid.z.file.content) : 'same', changed = change === 'changed' ? 'The image has changed on DANDI since these labels were made: check that they still fit. ' : change === 'unknown' ? 'This page cannot tell whether the image has changed since these labels were made: DANDI has, or had, no checksum for it. ' : '';
     const lost = leftOut ? `. ${leftOut} comment record${leftOut === 1 ? ' was' : 's were'} left out: not readable, or over the limit` : '';
@@ -999,11 +1032,11 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     afterPen() { if (!penSaid) note(status, 'You use a pen, so a finger moves the image. It draws again a minute after the pen.', 'hint'); penSaid = true; },
     /** give up a stroke or a drag that began; points that were placed stay */
     drop() { if (drawing && !drawing.clicks) endDrawing(); drag = null; },
-    undo() { return step('undo'); }, redo() { return step('redo'); },
+    undo() { renew++; return step('undo'); }, redo() { renew++; return step('redo'); },
     /** what just happened on the page is the next step for undo: { undo, redo }, or null when it no longer counts */
     aside(s) { aside = s && { ...s, store, place: place(), undone: false }; },
     thickness,
-    clear() { cleared++; endWork(); if (drawing) endDrawing(); select(null); hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); sets.clear(); merged = mergedSets(sets); known = new Map(); pinned.clear(); mine.clear(); fromFile.clear(); doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
+    clear() { cleared++; endWork(); if (drawing) endDrawing(); select(null); hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); sets.clear(); merged = mergedSets(sets); known = new Map(); pinned.clear(); mine.clear(); fromFile.clear(); left.clear(); away = null; doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
     counts: (task = opt.task) => countLabels(inSets(store.edits), task),
     info: () => ({ grid: grid && { level: grid.level, shape: grid.shape, vs: grid.vs, off: grid.off }, edits: store.edits.length, doc, last, loaded: hasLoaded(), drawing: !!drawing, placing: drawing && drawing.clicks ? drawing.pts.length : 0, low: !!drawing && drawing.down.y > innerHeight / 2, ready: !!(drawing && drawing.clicks && drawing.pts.length >= minVertices(kindNow(drawing))), byHand: reach > 1, linkNote, lastTry, rebuildLog }),
     bounds: (task = opt.task) => taskBounds(inSets(store.edits), task),
@@ -1033,11 +1066,33 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     /** shapes are still being filled; settled(): until they are not */
     get busy() { return work.size > 0; }, settled, loadJson, loadFile,
     // take mark() before an export starts and give it to saved() once the file is out: what was drawn in between stays unsaved
-    unsaved, mark, saved(m) { saved = m; heard(); },
+    unsaved, mark, saved(m) { saved = m; away = null; heard(); },   // the person was asked about what is away (shell.js)
+    /** goes up when the view that the tab keeps for a reload may have a text of a comment that was deleted since */
+    get renew() { return renew; },
+    /** what the last file has and this page does not since a reload, in words, or null. all: also what is still to come */
+    away(all = false) {
+      const now = awayNow(), a = all ? [...left.values()].reduce(alsoAway, now) : now; return noneAway(a) ? null : awayText(a);
+    },
+    /** the same in short ("shapes and comments"), or null */
+    awayKinds(all = false) { const now = awayNow(), a = all ? [...left.values()].reduce(alsoAway, now) : now; return noneAway(a) ? null : awayKinds(a); },
+    /** the comments as they were last saved, for a reload (KeptTalk of comments.ts). Those on the shapes of a file stay in that file, as the shapes do */
+    savedTalk() {
+      const of = [...left], changed = back ? back.changed.filter((id) => left.has(id)) : [], ids = new Set(); awayNow(); let gone = stillAway(away, [...saved.edits].filter((e) => e.shape && !e.loaded).map((e) => recordsOf(e.shape))) || NONE_AWAY;
+      const shapes = new Set(gone.shapes || []), labels = new Set(gone.labels || []);   // a file, its shapes included, does not come back (#254)
+      for (const e of saved.edits) {
+        if (e.loaded) { if (e.shape) shapes.add(e.shape.id); else if (heldByNone(e)) labels.add(fileOf(e)); }
+        const l = e.shape ? recordsOf(e.shape) : NO_RECORDS; if (!l.length) continue; if (e.loaded) { gone = alsoAway(gone, l); continue; }
+        const now = store.lastShape(e.shape.id), v = recordsForView(l, now ? recordsOf(now) : l); of.push([e.shape.id, v.records]); gone = { ...gone, earlier: [...new Set([...gone.earlier, ...v.earlier])] }; if (v.changed || loose.has(e)) changed.push(e.shape.id);
+        for (const r of v.records) if (mine.has(r.id)) ids.add(r.id);
+      }
+      gone = { ...gone, ...(shapes.size ? { shapes: [...shapes] } : {}), ...(labels.size ? { labels: [...labels] } : {}) };
+      return { asset: imageIds(), of, changed, mine: [...ids, ...(back ? back.mine.filter((id) => mine.has(id) && !ids.has(id)) : [])], away: noneAway(gone) ? null : gone };
+    },
     /** for a reload (#483): the ids of the outlines in `layers` (of a view state) that belong to shapes of this page, and the outlines of the
      *  shapes as they were last saved; null when a layer that these need is gone */
     savedOutlines(layers) {
-      const kept = [...saved.edits].filter(drawable), old = layers.find((l) => l.name === OUTLINES), ids = new Set([...store.edits, ...saved.edits].filter((e) => e.shape).map((e) => 'trace-' + e.shape.id));
+      // a file's shapes are left out: they do not come back, and an outline without its shape in the list misleads (#254)
+      const kept = [...saved.edits].filter((e) => drawable(e) && !e.loaded), old = layers.find((l) => l.name === OUTLINES), ids = new Set([...store.edits, ...saved.edits].filter((e) => e.shape).map((e) => 'trace-' + e.shape.id));
       if (kept.length && !(grid && old && kept.every((e) => layers.some((l) => l.name === 'trace: ' + setOf(e))))) return null;
       const names = kept.length ? Object.keys(outlineDims(old)) : []; return { name: OUTLINES, ids, outlines: kept.map((e) => outlineAnnotation(e, names)) };
     },

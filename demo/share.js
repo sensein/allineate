@@ -201,6 +201,49 @@ var earlierIn = (annotations = []) => annotations.reduce((n, a) => {
 }, 0);
 var earlierText = (n) => `${n} earlier text${n === 1 ? "" : "s"} of comments`;
 var commentsText = ({ comments, shapes }) => `${comments} comment${comments === 1 ? "" : "s"} on ${shapes} shape${shapes === 1 ? "" : "s"}`;
+var NONE_AWAY = { comments: [], earlier: [], sets: 0 };
+var earlierId = (r) => `${r.id} ${r.of}`;
+var isWas = (r) => r.kind === WAS;
+function readTalk(v) {
+  if (!v || typeof v !== "object") return null;
+  const k = v;
+  const ids = (l) => Array.isArray(l) ? l.filter((x) => typeof x === "string") : [];
+  const a = k.away;
+  let bad = 0;
+  const of = (Array.isArray(k.of) ? k.of : []).filter((e) => Array.isArray(e) && typeof e[0] === "string").map(([id, list]) => {
+    const r = readRecords(list);
+    bad += r.leftOut;
+    return [id, r.records];
+  });
+  const away = {
+    comments: ids(a?.comments),
+    earlier: ids(a?.earlier),
+    sets: Number.isSafeInteger(a?.sets) ? Math.max(0, a.sets) : 0,
+    ...bad || a?.unknown ? { unknown: true } : {},
+    ...ids(a?.shapes).length ? { shapes: [...new Set(ids(a?.shapes))] } : {},
+    ...ids(a?.labels).length ? { labels: [...new Set(ids(a?.labels))] } : {}
+  };
+  const asset = typeof k.asset === "string" ? k.asset : null;
+  return { asset, of, changed: ids(k.changed), mine: ids(k.mine), away: noneAway(away) ? null : away };
+}
+var alsoAway = (a, l) => ({
+  ...NONE_AWAY,
+  ...a,
+  comments: [
+    .../* @__PURE__ */ new Set([
+      ...a?.comments ?? [],
+      ...threadsOf(l).flatMap(standingIn).map((c) => c.id)
+    ])
+  ],
+  earlier: [.../* @__PURE__ */ new Set([...a?.earlier ?? [], ...l.filter(isWas).map(earlierId)])]
+});
+function withoutTalk(v) {
+  const k = readTalk(v);
+  if (!k) return null;
+  const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
+  return { asset: k.asset, of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
+}
+var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length);
 var NEAR = 24 * 3600 * 1e3;
 
 // packages/core/src/source.ts
@@ -617,6 +660,7 @@ dialog.sh-dialog h2 { margin:0 0 6px; font-size:16px; } dialog.sh-dialog ul { ma
 dialog.sh-dialog li { word-break:break-word; }
 dialog.sh-dialog label { display:flex; gap:6px; align-items:flex-start; margin:10px 0 0; color:var(--ink,#1c1c1a); font-size:13px; }
 dialog.sh-dialog label input { width:auto; margin-top:3px; }
+dialog.sh-dialog .sh-field { width:100%; box-sizing:border-box; padding:7px 8px; font:13px ui-monospace,monospace; }
 dialog.sh-dialog .sh-actions { display:flex; flex-wrap:wrap; gap:8px; padding:10px 18px; border-top:1px solid var(--line,#d9d9d3); }
 dialog.sh-dialog .sh-actions button { width:auto; margin:0; padding:5px 12px; }
 dialog.sh-dialog .sh-note { flex-basis:100%; margin:0; color:var(--muted,#6b6b66); font-size:12px; }
@@ -651,6 +695,14 @@ function askChoice(o) {
   const ul = el("ul");
   for (const line of o.lines) ul.append(el("li", "", line));
   body.append(h, el("p", "", o.intro), ul);
+  const field = o.field && el("input", "sh-field");
+  if (o.field && field) {
+    field.id = `${o.id}-field`;
+    field.readOnly = true;
+    field.value = o.field.value;
+    field.setAttribute("aria-label", o.field.label);
+    body.append(field);
+  }
   for (const sec of o.sections ?? []) {
     const div = el("div", "sh-section");
     div.id = `${o.id}-${sec.id}`;
@@ -702,12 +754,13 @@ function askChoice(o) {
       act.append(btn);
     }
     if (o.note) act.append(el("p", "sh-note", o.note));
-    if (first) first.autofocus = true;
+    if (first && !field) first.autofocus = true;
     d.replaceChildren(body, act);
     d.addEventListener("close", onClose);
     d.addEventListener("cancel", onCancel);
     d.showModal();
-    first?.focus();
+    if (field) field.select();
+    else first?.focus();
   });
 }
 export {
@@ -735,5 +788,6 @@ export {
   runOf,
   shownName,
   typedNames,
-  withMode
+  withMode,
+  withoutTalk
 };
