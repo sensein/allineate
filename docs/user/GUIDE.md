@@ -479,6 +479,9 @@ exported. Before anything drops unsaved work (opening another sample or stain, *
 the page lists what would be lost and asks. **Stay** (or Esc) keeps the current view, and **Go on without it** drops the
 work. Closing or reloading the tab makes the browser ask too.
 
+**Large projects.** A project with tens of thousands of notes opens like any other. After a reload it comes back as long as the browser has
+room for it in the tab, about 5 MB. If not, the page says so: open the project file again.
+
 Shapes loaded from a project or a label file cannot be edited yet: their box says "from a file".
 [PROJECT-FILE.md](PROJECT-FILE.md) gives the details: what is saved, the limits on files from others, and how to read a
 project file in Python.

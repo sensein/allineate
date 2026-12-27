@@ -76,7 +76,7 @@ export function firstLayout(
 ): FirstLayout {
   // the link as the shell reads it (#356): what cannot be read is left out, and the shell says so
   const s = hashValue(hash, 's');
-  const ui: unknown = s ? readLinkedView(s).view?.ui : null;
+  const ui: unknown = s ? readLinkedView(s, again ? Infinity : undefined).view?.ui : null;
   const { mode, explore } = decodeModes(ui, search).session;
   const review = reviewAsked(search, hash, session);
   // as the shell starts: a review set opens its images, then a link's image, then ?data= lists a dandiset without one

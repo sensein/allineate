@@ -215,6 +215,12 @@ describe('a packed link', () => {
     expect((await unpackedHash(`#s=${await packText(large, Infinity, 'deflate')}`)).unread).toBe(no);
     expect(readLinkedView(large)).toEqual({ view: null, problems: [no] });
   });
+  it('a view that did not come in a link has no such limit (#366)', () => {
+    const large = JSON.stringify({ v: 1, ui: { name: 'x'.repeat(VIEW_BYTES) } });
+    expect(readLinkedView(large).view).toBeNull();
+    expect(readLinkedView(large, Infinity).problems).toEqual([]);
+    expect(readLinkedView('{"v":1', Infinity).problems).toHaveLength(1);
+  });
   it('a word that is longer than such a view can need is not unpacked at all', async () => {
     const unpack = vi.fn();
     vi.stubGlobal('DecompressionStream', unpack);

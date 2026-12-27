@@ -46,6 +46,7 @@
       const text = store?.getItem(AGAIN_KEY);
       if (!text) return plain;
       const k = JSON.parse(text);
+      if (reload && k?.href === at.href && k.lost) return { ...plain, lost: true };
       if (!reload || k?.href !== at.href || typeof k.search !== "string" || typeof k.hash !== "string") {
         store?.removeItem(AGAIN_KEY);
         return plain;
@@ -230,10 +231,10 @@
       clearTimeout(timer);
     }
   }
-  function readLinkedView(text) {
+  function readLinkedView(text, most = VIEW_BYTES) {
     let saved;
     try {
-      if (text.length > VIEW_BYTES || encodeURIComponent(text).length > VIEW_BYTES) return { view: null, problems: [LARGE] };
+      if (text.length > most || most < Infinity && encodeURIComponent(text).length > most) return { view: null, problems: [LARGE] };
       saved = JSON.parse(text);
     } catch {
       return { view: null, problems: ["it is not complete, or not a link of this page"] };
@@ -390,7 +391,7 @@
   }
   function firstLayout(search, hash, local = storage("localStorage"), session2 = storage("sessionStorage"), again) {
     const s = hashValue(hash, "s");
-    const ui = s ? readLinkedView(s).view?.ui : null;
+    const ui = s ? readLinkedView(s, again ? Infinity : void 0).view?.ui : null;
     const { mode, explore } = decodeModes(ui, search).session;
     const review = reviewAsked(search, hash, session2);
     const listed = !review.pending && !(ui && typeof ui === "object" && ui.image) && !!new URLSearchParams(search).get("data");

@@ -31,6 +31,7 @@ export * from './csp.js';
 export * from './runschema.js';
 export * from './sanitize.js';
 export * from './hash-gate.js';
+export * from './frame-view.js';
 export * from './url-safe.js';
 export * from './budget.js';
 export * from './memory.js';

@@ -4,7 +4,7 @@
 export * from './share.js';
 export { copyInClick } from './clipboard.js';
 export { withoutTalk } from '../../annotate/src/comments.js';
-export { drawnAsSaved, keepStart, notesAsSaved, otherAddress, withMode } from './again.js';
+export { drawnAsSaved, keepLost, keepStart, keptHash, notesAsSaved, otherAddress, withMode } from './again.js';
 
 export interface ChoiceOptions {
   doc: Document;
