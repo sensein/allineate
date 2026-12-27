@@ -19,7 +19,10 @@ export interface PanelRegion extends Region {
   /** typed by a person for this one shape */
   name?: string;
   cls: number;
+  /** the list of its label set */
   task: string;
+  /** in a merged file (#453): whose labels it is one of, '' for those that the merge computed */
+  of?: string;
   kind: string;
   mode: string;
   /** the planes of the image that it fills, first and last */
@@ -102,7 +105,7 @@ export function groupShapes(o: GroupInput): Group[] {
   const q = o.query.trim().toLowerCase();
   const hit = (r: PanelRegion) =>
     (o.filter === 'all' || (o.filter === 'here' ? r.here : o.filter === 'open' ? !!r.open : !r.saved)) &&
-    (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ''} ${r.plane}`.toLowerCase().includes(q));
+    (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ''} ${r.plane} ${r.of ?? ''}`.toLowerCase().includes(q));
   // one pass over the shapes: a file can have thousands of them, each with a label of its own
   for (const r of o.regions) {
     const g = group(r.label);
@@ -146,9 +149,10 @@ export function planeText(r: PanelRegion): string {
  */
 export function factLines(r: PanelRegion, stain: string): [string, string] {
   const who = r.drawnHere ? 'by you' : r.author && r.author !== 'anonymous' ? `by ${shownText(r.author)}` : 'no name given';
+  const from = !r.loaded ? '' : r.of === undefined ? 'from a file' : r.of ? `from the labels of ${shownText(r.of)}` : 'made by the merge';
   return [
     [kindText(r), planeText(r), stain, sizeText(r)].filter(Boolean).join(' · '),
-    [r.label.term && shownText(r.label.term), who, r.loaded ? 'from a file' : '', r.edited_by ? `edited by ${shownText(r.edited_by)}` : '']
+    [r.label.term && shownText(r.label.term), who, from, r.edited_by ? `edited by ${shownText(r.edited_by)}` : '']
       .filter(Boolean)
       .join(' · '),
   ];

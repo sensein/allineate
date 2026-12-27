@@ -145,7 +145,7 @@ The tool is not kept: Annotate always opens with Select, whether from a file, a 
 | `simplify`, `smooth`, `edit_tol` | One of the tracing panel's choices: `simplify` 0, 0.5, 1 or 2 voxels; `smooth` 0, 1 or 2 passes; `edit_tol` 0.5, 1, 2 or 4 voxels. |
 | `ontologies` | The ontologies the label search uses: `uberon,cl`, `uberon`, `cl` or `""` (free text only). |
 | `label` | The label picked for new shapes, or `null`: a shape label as in [docs/labels/SCHEMA.md](../labels/SCHEMA.md) with `source` `ontology` or `text`. |
-| `hidden` | Shape ids (`[A-Za-z0-9_.-]{1,64}`, at most 200,000) the list of annotations hid when the file was saved. The page hides those of the loaded label document's shapes. |
+| `hidden` | Shape ids (`[A-Za-z0-9_./-]{1,128}`, at most 200,000; after a merge an id is `<author>/<id>`) the list of annotations hid when the file was saved. The page hides those of the loaded label document's shapes. |
 
 Both readers check each key and leave out one that does not fit, with a warning such as
 `a setting was left out (view.ui.annotate.simplify: one of [0,0.5,1,2])`. The rest of the file still loads. Keys neither

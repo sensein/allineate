@@ -131,7 +131,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   /** "Load labels", or a label file dropped: trace-ui checks its size before it reads it (#77); what is wrong is said as for a project file (#357) */
   async function loadLabels(file) {
     const r = await (await readyHook()).trace.loadFile(file);
-    say(`loaded labels from ${file.name}: ${r.blocks} label blocks, ${r.outlines} outlines`); wrong.delete(NOT_OPENED);
+    say(`loaded labels from ${file.name}: ${r.blocks} label blocks, ${r.outlines} outlines${r.merged || ''}`); wrong.delete(NOT_OPENED);
   }
   /** "Add only the comments": those of a project or label file go onto the shapes that are on screen, and nothing else of the file comes in (#462) */
   async function addComments(file) {
@@ -153,7 +153,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
 
   async function loadLabelText(h, text, what) {
     const r = await h.trace.loadJson(text);
-    return `${what}: ${r.blocks} label blocks, ${r.outlines} outlines`;
+    return `${what}: ${r.blocks} label blocks, ${r.outlines} outlines${r.merged || ''}`;
   }
 
   async function load(file) {

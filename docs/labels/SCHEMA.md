@@ -486,6 +486,12 @@ than 64 characters before it builds anything. Provenance: author sets keep the a
 the user id); candidate and accepted sets use `consensus` records whose `params.status` is `"candidate"` or
 `"accepted"`, with the rule and its parameters.
 
+The page opens a merged document with all its sets (issue #453). Of each task it paints the accepted set, else the candidate; the
+sets of the persons, and a candidate derived for a task that nobody labeled, are layers that start switched off. The shapes
+of every person are there as outlines, and keep their author, editors and comments. A person's shape can be edited as in any
+other file ("Edited shapes" above): the edit changes that person's set only, and the candidate and the accepted set stay as they
+were. A new shape goes into `<task>` with the record of who drew it, which accepts nothing. Saving writes every set.
+
 ### Names in merged documents
 
 Names live in one removable place, never in free text (issue #129). An author's `human` records carry

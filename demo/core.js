@@ -3493,7 +3493,7 @@ var STAMP = /^[a-z0-9]{1,32}(?:\.[a-z0-9]{1,16})?$/;
 var DOC_ID = /^[a-z0-9]{1,16}$/;
 var DANDI_HOST = "dandiarchive.s3.amazonaws.com";
 var BUILTIN_KINDS = ["cells", "vessels", "regions", "hregions", "onnx", "py", "trace"];
-var TRACE_TASK_NAMES = ["tissue", "regions", "layers"];
+var LABEL_SET = /^[A-Za-z0-9_-]{1,64}$/;
 var LAYER_TYPES = /* @__PURE__ */ new Set(["image", "segmentation", "annotation"]);
 var FORMATS = /* @__PURE__ */ new Set(["precomputed", "zarr", "zarr2", "zarr3", "n5", "nifti", "deepzoom"]);
 var ZARR_FORMATS = /* @__PURE__ */ new Set(["zarr", "zarr2", "zarr3"]);
@@ -3736,8 +3736,8 @@ function checkRunParams(p, ctx, levels = null) {
   checkSrc(e, p.src, "src", ctx);
   const L = checkLevel(e, p.level, "level", levels);
   if (kind === "trace") {
-    const tasks = ctx.traceTasks ?? new Set(TRACE_TASK_NAMES);
-    if (typeof p.task !== "string" || !tasks.has(p.task)) e.push(`task: one of ${[...tasks].join(", ")} required`);
+    if (typeof p.task !== "string" || !LABEL_SET.test(p.task))
+      e.push("task: the name of a label set (1 to 64 letters, digits, _ and -) required");
     if (typeof p.doc !== "string" || !DOC_ID.test(p.doc)) e.push("doc: a short id (1 to 16 lowercase letters or digits) required");
     if (p.loaded !== void 0 && p.loaded !== 1) e.push("loaded: 1 or absent");
     return e;
@@ -4423,7 +4423,6 @@ export {
   TILE_ALIGNS,
   TILE_RULES,
   TRACE_OUTLINE_SHADER,
-  TRACE_TASK_NAMES,
   UUID,
   VIEW_DEPTH,
   VIEW_LIMITS,
