@@ -235,7 +235,8 @@ colors that can be told apart, and **Original** brings back the colors from befo
 
 **Regions.** Some images have labels: brain regions or layers that somebody drew or a program made. For these, **Display** has a line **Regions**.
 It is off at first. Switch it on to see the outlines over the image. Point at a region, or touch it, to read its name and the
-larger parts of the brain it belongs to. The line below the name of the labels says which template and which atlas they come from.
+larger parts of the brain it belongs to. With the mouse, your annotations at that place are named below it
+([section 4](#4-draw-and-label-regions-annotate)). The line below the name of the labels says which template and which atlas they come from.
 **The warning sign** above the image shows how many warnings hold for what is on screen, such as "Made by software, not checked by an
 anatomist." Point at it, or touch it, to read them. **How sure is it?** shows what the file says about its own errors. A picture saved with
 the camera of the viewer has the outlines and that first sentence in it. A broken line marks a region that the file says not to use. When several sets exist, choose one from the list. A link
@@ -429,6 +430,9 @@ the plane and the stain it was drawn on, an eye, and a trash.
 
 <img src="img/regions.png" width="280" alt="The annotations, grouped by label, and the box of the selected shape with its name, label, color, plane, stain and area.">
 
+- Point at the image to read what lies there: the region, when **Regions** is on, and then each annotation whose area holds that place, the
+  smallest first. A closed outline counts without its fill, a line within a few pixels, and a cut-out says "cut out". There are at most four,
+  and then how many more. Hidden annotations are not named, and nothing is while you draw or drag. On a touch screen, a tap names the region only.
 - Click a heading, or press its number, to draw with that label next. The tool stays as it is. **＋** adds a label.
 - Click a row to go to its shape and select it. A shape that you draw, or select in the image, marks its row.
 - The eye hides a shape or shows it, and the eye of a heading does so for all shapes with that label. With Alt, only that label is shown.
