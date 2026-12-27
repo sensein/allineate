@@ -2470,7 +2470,8 @@ var CHOICES = [
   ["annotate", "Annotate", isRecord],
   ["review", "Review", isRecord],
   ["explore", "list of Explore", isRecord],
-  ["regions", "regions", isRecord]
+  ["regions", "regions", isRecord],
+  ["fill", "fill of the annotations", isRecord]
 ];
 function readableChoices(ui) {
   const out = { ...ui };
@@ -3179,12 +3180,12 @@ function createViewerCore(viewer) {
       });
       return n;
     },
-    setSelectedAlpha(alpha) {
+    setSelectedAlpha(alpha, which = () => true) {
       const a = Math.max(0, Math.min(1, +alpha));
       let n = 0;
       for (const ml of viewer.layerManager.managedLayers) {
         const sa = ml.layer?.displayState?.selectedAlpha;
-        if (sa) {
+        if (sa && which(ml.name)) {
           sa.value = a;
           n++;
         }

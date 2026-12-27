@@ -26,7 +26,7 @@ const setEven = (page, on) => page.evaluate((v) => { const e = document.getEleme
 // one 128 x 128 x 32 chunk of the slab on screen at level 5, as Neuroglancer gets it (through the service worker)
 const chunk = (page) => page.evaluate(async () => {
   const u = window.__shell.hook().core.layerSourceUrls().find((q) => /\/slab\//.test(q)).replace('precomputed://', '');
-  let r; for (let k = 0; k < 60; k++) { r = await document.getElementById('ng').contentWindow.fetch(`${u}/5/640-768_128-256_0-32`); if (r.status !== 503) break; await new Promise((f) => setTimeout(f, 1000)); }   // 503: ask again, as Neuroglancer does
+  let r; for (let k = 0; k < 50; k++) { r = await document.getElementById('ng').contentWindow.fetch(`${u}/5/640-768_128-256_0-32`); if (r.status !== 503) break; await new Promise((f) => setTimeout(f, 1000)); }   // 503: ask again, as Neuroglancer does
   if (r.status !== 200) return { status: r.status, why: (await r.text()).slice(0, 200) };
   const a = new Uint16Array(await r.arrayBuffer());
   let s = 0, zeros = 0; for (const v of a) { s += v; if (!v) zeros++; } return { status: r.status, n: a.length, mean: s / a.length, zeros };

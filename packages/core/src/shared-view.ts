@@ -59,6 +59,7 @@ const CHOICES: readonly (readonly [key: string, words: string, form: (x: unknown
   ['review', 'Review', isRecord],
   ['explore', 'list of Explore', isRecord],
   ['regions', 'regions', isRecord],
+  ['fill', 'fill of the annotations', isRecord],
 ];
 
 /** `ui` with only the choices that have their form, and the names of the others. A choice that is null counts as not made. */

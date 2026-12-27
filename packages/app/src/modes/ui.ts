@@ -187,6 +187,8 @@ export interface ShellLike extends ExploreShell {
   readonly unsavedCount?: number;
   /** switch even illumination on or off (#273) */
   toggleEven?(): void;
+  /** the fill of the annotations on screen, on or off (demo/fill-ui.js) */
+  toggleFill?(): void;
   /** images of a stack are side by side (#280): the page places the views itself, in every mode */
   readonly ownsLayout?: boolean;
   /** the mode is about to change: views that the next mode does not have are put aside (#306) */
@@ -2584,6 +2586,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         setFill(true);
         setStroke(k === 'a' ? 'add' : 'subtract');
         syncTool();
+      } else if (k === 'h' && e.shiftKey) {
+        if (!e.repeat) shell.toggleFill?.();
       } else if (k === 'h' && chosen) t?.setHidden?.(chosen.id, !chosen.hidden);
       else if ((e.key === 'Delete' || e.key === 'Backspace') && !inFrame(e) && t?.selection?.()) t.deleteKey?.(e);
       else if (stepKey(e.key)) used = true;

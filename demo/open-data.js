@@ -542,7 +542,8 @@ var CHOICES = [
   ["annotate", "Annotate", isRecord],
   ["review", "Review", isRecord],
   ["explore", "list of Explore", isRecord],
-  ["regions", "regions", isRecord]
+  ["regions", "regions", isRecord],
+  ["fill", "fill of the annotations", isRecord]
 ];
 function readableChoices(ui) {
   const out = { ...ui };

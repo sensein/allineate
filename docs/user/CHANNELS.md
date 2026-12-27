@@ -224,6 +224,7 @@ too, and a link shows its own.
 
 Model results are Neuroglancer segmentation layers. The panel lists them behind **More**, under **Results of models**, with a check box for
 visibility and a slider for the opacity of the segments, next to the channels. They are saved in links like the channels.
+Your own shapes have a line of their own, **Annotations**, at the end of the panel ([guide](GUIDE.md#4-draw-and-label-regions-annotate)).
 
 ![The hierarchical regions model on YO, over the YO + NN composite, listed under Model results](img/channels-overlay.jpg)
 

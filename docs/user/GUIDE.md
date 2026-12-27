@@ -376,6 +376,10 @@ Freehand and Polygon close every shape and fill it with its label. **Add** (`A`)
 label or takes it away. The two keys also switch **Close and fill** on. To fill a line later, select it and press **Close and fill** in the bar. The
 page closes it with a straight line and says how long that line is. **Remove fill** takes the fill away again.
 
+To see the image under filled shapes, open **Display** and go to the line **Annotations**, below Regions. **Fill** (`Shift + H`) shows or hides the
+fill of all shapes, and **Opacity** makes it lighter or stronger. This changes only what you see: no shape and no file changes. With the fill off, a
+cut-out has a red outline. Labels of a file that have no outline are not shown then; the page says so. Links and projects keep the choice.
+
 A line has no area. It is saved, loaded and exported as a line, and it is never part of the painted labels.
 
 - A shape belongs to the plane it began on. While you draw, the wheel, the keys and the slider do not change the plane. Finish the
