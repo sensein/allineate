@@ -4303,7 +4303,7 @@ function showHash(w, hash, state) {
   if (w.location.hash !== hash) throw new Error("the link could not be taken out of the address bar");
 }
 function installHashGate(w, failed) {
-  const gate = { opened: null, passed: "", hash: null, onHash: null };
+  const gate = { opened: null, passed: "", starts: false, hash: null, onHash: null };
   const orFail = (step2) => {
     try {
       step2();
@@ -4314,6 +4314,14 @@ function installHashGate(w, failed) {
   };
   orFail(() => {
     w.__hwHashGate = gate;
+    const { history } = w;
+    const write = history.replaceState;
+    history.replaceState = function(state, unused, url) {
+      const own2 = String(url).startsWith("#");
+      if (own2 && gate.starts) return;
+      const was = history.state;
+      write.call(this, own2 && url.length > 1 && was?.hwOpened !== void 0 ? { hwOpened: url } : state, unused, url);
+    };
     w.addEventListener(
       "hashchange",
       (e) => {
@@ -4341,6 +4349,7 @@ function installHashGate(w, failed) {
     const kept = w.history.state?.hwOpened;
     const hash = w.location.hash.length > 1 ? w.location.hash : typeof kept === "string" ? kept : "";
     if (!hash) return;
+    gate.starts = true;
     if (checkedByShell(w)) {
       gate.passed = w.location.hash;
       return;

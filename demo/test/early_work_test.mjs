@@ -1,6 +1,7 @@
 // What a person draws, saves or deletes right after a reload, before the page has read the work that the browser kept (#492): it counts, whatever
 // that read brings later. The older work is not lost either: the page asks about it. Here the browser's store answers a read only when the
-// test says so, so the person is always first. Also: what the page says when the last change was not kept, or when the browser has no room. Env: SITE, SHOT_DIR, PORT
+// test says so, so the person is always first. Also: what the page says when the last change was not kept, when the browser has no room, or while
+// the image has not answered. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
@@ -37,6 +38,16 @@ async function start(fill = false) {
 }
 const set = (q, k, v) => q.evaluate(([k, v]) => sessionStorage.setItem(k, v), [k, v]), answer = (q) => q.evaluate(() => window.__answer());
 const late = async (q, ids, how = 'hold', note = '') => { await set(q, 'test-late-read', how); if (note) await set(q, 'test-note', note); await again(q); const ok = await has(q, ids); if (!ok) check('the saved shape is there, and the rest not yet', false, JSON.stringify(await state(q))); };
+const told = (q, t, ms = 15000) => until(q, (t) => new RegExp(t).test(document.getElementById('told').textContent), t, ms), LOST = '^The last change before the reload was not saved';
+/** a polygon drawn with the mouse; until its shape is made, which needs Python for a filled one and the image for each */
+const mouse = async (q, fill) => { await q.evaluate((fill) => { for (const [id, k, v] of [['trace-tool', 'value', 'polygon'], ['trace-fill', 'checked', fill], ['trace-on', 'checked', true]]) { const e = document.getElementById(id); e[k] = v; e.dispatchEvent(new Event('change', { bubbles: true })); } }, fill); await sleep(500);
+  const b = await (await q.$('#ng')).boundingBox(); for (const [x, y] of [[-60, -60], [60, -60], [60, 60]]) { await q.mouse.click(b.x + b.width / 2 + x, b.y + b.height / 2 + y); await sleep(150); } await q.keyboard.press('Enter'); return until(q, () => window.__shell.hook().trace.draftNow.making, null, 10000); };
+/** requests that wait until the test lets them go */
+const holds = async (ctx, url, which = () => true) => { const h = { on: true, all: [], async go(how = 'fallback') { h.on = false; for (const r of h.all.splice(0)) await r[how]().catch(() => {}); } }; await ctx.route(url, (r) => (h.on && which(r.request()) ? h.all.push(r) : r.fallback())); return h; };
+/** Save asks before it makes the file: what it says, or nothing. The file is not made */
+const saveAsks = async (q, ms = 15000) => { await q.click('#hw-save-project'); const asked = await until(q, () => !!document.querySelector('#away-dialog[open]'), null, ms), text = await q.evaluate(() => document.querySelector('#away-dialog')?.innerText ?? ''); if (asked) await q.click('#away-dialog-cancel'); return text; };
+/** the shapes in the project file that comes */
+const inFile = async (got) => { const d = await got; return d ? (await readProject(new Uint8Array(fs.readFileSync(await d.path())))).labels.flatMap((l) => l.doc.annotations.map((a) => a.id)).sort().join() : null; };
 const OLDER = /Unsaved work on this image[\s\S]*1 changed shape/;
 
 { // ---- nobody does anything: as before
@@ -49,6 +60,9 @@ const OLDER = /Unsaved work on this image[\s\S]*1 changed shape/;
   await again(other); const own = await back(other) && await has(other, [Z]); check('... and the work of the other tab is still its own', own, JSON.stringify([Z, await state(other)])); await ctx.close(); }
 { // ---- drawn and saved, and the page stays: what the store has does not take its place
   const { ctx, q, A } = await start(); await late(q, [A]); const C = await draw(q, 1600); await saved(q); await answer(q); await sleep(2500); const now = await state(q); check('... and without a reload, once the store has answered: what was saved stays', now.ids.join() === [A, C].join() && now.unsaved === 0, JSON.stringify([A, C, now]));
+  await ctx.close(); }
+{ // ---- the same in Review, where the page does not ask about the older work: Save does
+  const { ctx, q, A } = await start(); await late(q, [A]); await draw(q, 1600); await saved(q); await q.click('#hw-modeswitch button[data-mode="review"]'); await answer(q); await sleep(2500); const text = await saveAsks(q); check('older work that is not back, and that the page has not asked about: Save asks', /from \d\d:\d\d that you had not saved are not back yet\./.test(text) && /still kept in this browser/.test(text), text);
   await ctx.close(); }
 { // ---- drawn and saved before the page does anything with the new view, as on a slow computer
   const { ctx, q, A } = await start(); await late(q, [A], 'still'); const C = await draw(q, 1600); await saved(q); await answer(q); await sleep(4000); const now = await state(q); check('... and when the page had not even looked at the new view', now.ids.join() === [A, C].join() && now.unsaved === 0, JSON.stringify([A, C, now]));
@@ -64,11 +78,24 @@ const OLDER = /Unsaved work on this image[\s\S]*1 changed shape/;
   await sleep(1500); await late(q, [A, B]); await edit(q, A, { op: 'name', name: 'Mine' }); await again(q); const ok = await back(q), name = await q.evaluate(() => window.__shell.hook().trace.shapes()[0]?.name); check('a deleted comment and then a new name before the store answered, neither saved: the name is back', ok && name === 'Mine', JSON.stringify([name, await state(q)]));
   await ctx.close(); }
 { // ---- the last change before the reload was not kept, and the person draws at once
-  const { ctx, q, A, B } = await start(), told = (t) => until(q, (t) => new RegExp(t).test(document.getElementById('told').textContent), t, 15000); await late(q, [A], 'still', 'gone'); await draw(q, 1600); await answer(q); check('the last change before the reload was not kept, and the person draws at once: the page says that it is lost', await told('^The last change before the reload was not saved'), (await state(q)).told);
-  await ctx.close(); const two = await start(), r = two.q; await late(r, [two.A], 'still', 'more'); await draw(r, 1600); await answer(r); const asked = await asks(r); if (asked) await r.click('#draft-dialog-take'); const ok = asked && await has(r, [two.A, two.B]), t = (await state(r)).told; check('... or that it may be missing, when the older work is brought back', ok && /is back, but the last change before the reload may be missing/.test(t), JSON.stringify([B, t]));
+  const { ctx, q, A, B } = await start(); await late(q, [A], 'still', 'gone'); await draw(q, 1600); await answer(q); check('the last change before the reload was not kept, and the person draws at once: the page says that it is lost', await told(q, LOST), (await state(q)).told);
+  await ctx.close(); const two = await start(), r = two.q; await late(r, [two.A], 'still', 'more'); await draw(r, 1600); await answer(r); const asked = await asks(r), text = (await state(r)).ask; check('... or that it may be missing: the question about the older work says so', asked && /The last change before the reload may be missing/.test(text), text);
+  if (asked) await r.click('#draft-dialog-take'); const ok = asked && await has(r, [two.A, two.B]), t = (await state(r)).told; check('... and once more, when the older work is brought back', ok && /is back, but the last change before the reload may be missing/.test(t), JSON.stringify([B, t]));
   await two.ctx.close(); }
+{ // ---- a filled shape is not ready yet (Python does not come), and a reload. The browser stops it while the page goes, and the page still sees that
+  const { ctx, q, A, B } = await start(); let python = await holds(ctx, /\/pyodide\//); const making = await mouse(q, true); await sleep(1000); await q.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide'))); await python.go('abort'); await until(q, () => !window.__shell.hook().trace.draftNow.making); await sleep(700); await again(q); check('a reload while a shape is still being filled: the page says that the last change may be missing', making && await has(q, [A, B]) && await told(q, 'is back, but the last change before the reload may be missing'), JSON.stringify([making, await state(q)]));
+  // the same, and "Reload frame" in the browser's menu, before the page knows of the older work
+  python = await holds(ctx, /\/pyodide\//); await late(q, [A]); const more = await mouse(q, true); await sleep(1000); await q.evaluate(() => { window.__was = window.__shell.hook().trace; document.getElementById('ng').contentWindow.location.reload(); }); await until(q, () => { const h = window.__shell.hook(); return !!h && h.ready && !!h.trace && h.trace !== window.__was; }); await ready(q); await sleep(1000); await answer(q);
+  check('"Reload frame" while a shape is filled, before the page has looked for older work: the page says that the shape is lost', more && await told(q, LOST), JSON.stringify([more, await state(q)])); check('... and asks about the older work', await asks(q) && OLDER.test((await state(q)).ask), JSON.stringify(await state(q))); await ctx.close(); }
+{ // ---- the image does not answer: older work needs it
+  const { ctx, q, A, B } = await start(), slow = () => holds(ctx, /dandiarchive.*\/(\.z\w+|zarr\.json)(\?|$)/, (r) => /\/ng\//.test(r.frame().url())); let image = await slow(); await again(q); const said = await told(q, '^Your unsaved work from .* is not back yet: it waits for the image', 20000); check('the image does not answer for ten seconds: the page says that the unsaved work waits for it', said, (await state(q)).told);
+  const text = await saveAsks(q); check('... and Save asks', /that you had not saved are not back yet: they wait for the image/.test(text) && /still kept in this browser/.test(text), text);
+  await image.go(); check('... and once the image has answered, the work is back', await has(q, [A, B]) && await back(q), JSON.stringify(await state(q)));
+  image = await slow(); await again(q); await sleep(3000); const making = await mouse(q, false); await sleep(1000); await image.go(); const both = await until(q, (a) => { const l = window.__shell.hook().trace.shapes().map((s) => s.id); return l.length === 2 && l.includes(a); }, A, 20000), now = await state(q); check('a shape drawn while the image has not answered stays', making && both && !now.ids.includes(B), JSON.stringify([making, A, B, now]));
+  check('... and the page asks about the older work', await asks(q) && OLDER.test((await state(q)).ask), JSON.stringify(await state(q))); await q.click('#draft-dialog-take', { timeout: 3000 }).catch(() => {}); check('... and brings it back', await has(q, [A, B]), JSON.stringify(await state(q)));
+  image = await slow(); await again(q); const got = q.waitForEvent('download', { timeout: 90000 }).catch(() => null); await q.click('#hw-save-project'); await sleep(3000); await image.go(); const ids = await inFile(got); check('Save right after a reload, while the image has not answered: the file has the unsaved shape too', ids === [A, B].sort().join(), JSON.stringify([ids, A, B, await state(q)])); await ctx.close(); }
 { // ---- the store never answers
-  const { ctx, q, A } = await start(); await late(q, [A]); const said = await until(q, () => /^This browser has not said yet whether it has unsaved work of yours/.test(document.getElementById('told').textContent), null, 20000); check('a store that does not answer: the page says so', said, (await state(q)).told);
+  const { ctx, q, A } = await start(); await late(q, [A]); const said = await until(q, () => /^This browser has not said yet whether it has unsaved work of yours/.test(document.getElementById('told').textContent), null, 20000); check('a store that does not answer: the page says so', said, (await state(q)).told); const text = await saveAsks(q); check('... and Save asks', /has not said yet whether it has shapes or comments that you had not saved/.test(text), text);
   await answer(q); const ok = await back(q); check('... and when it answers after all, the unsaved work is back', ok, (await state(q)).told); await ctx.close(); }
 let file = null;                                                                 // what "Save the project first" gave
 { // ---- no room for what the person does now

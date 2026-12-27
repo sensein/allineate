@@ -211,6 +211,9 @@ export class Drafts {
   private wait: number;
   private told = false;
   private failed = false;
+  /** The page has gone (`pagehide`), and what the tab noted stays as it is. The browser now stops the shape that is being filled. A note without it
+   *  would say that nothing is missing */
+  gone = false;
   private store: DraftStore;
   private alive: Alive;
   private tab: Session | null;
@@ -256,6 +259,7 @@ export class Drafts {
   /** A person who changes something before the page has found the work from before the reload goes first: what they do is kept from now on, and the
    *  older work stays in the browser and is asked about. Else the next reload brought back the older work, in place of what was saved since */
   private personFirst(): boolean {
+    if (this.gone) return false;
     if (this.before && !this.held && this.d.touched?.()) this.first = true;
     return this.settled;
   }
@@ -297,6 +301,7 @@ export class Drafts {
   }
   private noted: string | null = null; // null: what the tab has is not of this page
   private note(): void {
+    if (this.gone) return;
     const mark = this.d.mark();
     if (mark !== this.seen) this.n++;
     this.seen = mark;
@@ -406,6 +411,35 @@ export class Drafts {
     this.before = null;
     this.held = false;
     this.changed();
+  }
+  /** The viewer's page was loaded again, and shows the same work (#568). Its mark is another one, but nothing has changed: a page that starts
+   *  now must not miss a change that there never was */
+  same(): void {
+    const mark = this.d.mark();
+    if (this.seen === this.written) this.written = mark;
+    this.seen = mark;
+    this.changed();
+  }
+  /** Has the browser all that is not saved now? As the store says, not `has`: a write may have failed. No, when it does not answer in time */
+  async whole(limit = 5000): Promise<boolean> {
+    const asks = this.flush().then(async () => {
+      const { entry, n } = this;
+      return (await this.store.all()).some((d) => d.id === entry && d.n === n);
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<boolean>((r) => (timer = setTimeout(() => r(false), limit)));
+    return Promise.race([asks.catch(() => false), late]).finally(() => clearTimeout(timer));
+  }
+  /** What this page has now could not be shown again (#568): it stays in its entry, as that of another tab, and is asked about. The page goes on
+   *  in a new one. False: the browser did not keep all of it (whole) */
+  async setAside(limit?: number): Promise<boolean> {
+    const kept = await this.whole(limit);
+    this.entry = crypto.randomUUID();
+    this.has = false;
+    this.replaces = null;
+    this.n = 0;
+    this.seen = this.written = '';
+    return kept;
   }
   /** The entries for this image that no page has, the latest first: neither an open one, nor one that may still be loading (then `waits`). None when
    *  the browser keeps nothing */

@@ -101,6 +101,40 @@ describe('the hash a page is opened with (issue #120)', () => {
   });
 });
 
+describe('while Neuroglancer starts (issue #568)', () => {
+  it('it writes no address, so a page that loads again then finds the view it was opened with; our own scripts do', () => {
+    const shell = { __shell: {}, location: { origin: new URL(SITE).origin } };
+    const checked = () => win(`${PAGE}?embedded=1${LINK}`, { parent: shell, src: `ng/index.html?embedded=1${LINK}` });
+    for (const [w, hash] of [
+      [win(PAGE + LINK), ''],
+      [checked(), LINK],
+    ] as const) {
+      const gate = install(w);
+      w.history.replaceState(null, '', '#!%7B%7D'); // as Neuroglancer writes it
+      expect([gate.starts, w.location.hash]).toEqual([true, hash]);
+      if (gate.opened) expect(install(win(PAGE, { state: w.history.state })).opened).toBe(LINK);
+      w.history.replaceState(null, '', PAGE + OTHER);
+      expect(w.location.hash).toBe(OTHER);
+      gate.starts = false; // the hook, once Neuroglancer has the view
+      w.history.replaceState(null, '', LINK);
+      expect(w.location.hash).toBe(LINK);
+    }
+  });
+  it('a reload that was asked for right before its first address still finds the view', () => {
+    const w = win(PAGE + LINK);
+    install(w).starts = false;
+    w.history.replaceState(null, '', OTHER); // Neuroglancer, while the browser already loads PAGE again
+    expect(w.location.hash).toBe(OTHER);
+    expect(install(win(PAGE, { state: w.history.state })).opened).toBe(OTHER);
+  });
+  it('a page that was opened without a view writes at once', () => {
+    const w = win(PAGE);
+    install(w);
+    w.history.replaceState(null, '', LINK);
+    expect(w.location.hash).toBe(LINK);
+  });
+});
+
 describe('a gate that cannot keep the hash', () => {
   const throws = (w: Win) => (w.history.replaceState = denied);
   const ignores = (w: Win) => (w.history.replaceState = () => {}); // as a browser does after too many changes in a row
@@ -205,7 +239,7 @@ describe('a changed hash (issue #69)', () => {
       [embedded, LINK],
     ] as const) {
       const gate = install(w);
-      w.history.replaceState(null, '', OTHER); // no event yet
+      w.history.replaceState(null, '', withoutHash(w.location.href) + OTHER); // no event yet
       expect(neuroglancerReads(w)).toBe(reads);
       expect(gate.hash).toBe(OTHER); // for the hook
     }
