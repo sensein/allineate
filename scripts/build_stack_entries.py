@@ -2,7 +2,8 @@
 
     python scripts/build_stack_entries.py 001762 "Macaque brain sections"
 
-It reads the public archive only, writes demo/collections/<dandiset>.json, a small picture of each image, and the name, license and
+The order, the positions, and which sections have an order in question stand in derivatives/labels/sections.tsv, the table of the labels.
+`--sections FILE` takes that table from a file, before it is uploaded. It reads the public archive only otherwise, writes demo/collections/<dandiset>.json, a small picture of each image, and the name, license and
 citation in datasets/<dandiset>.json; then run `npm run format` and `npm run build`. It stops when an image of the table is not in
 the archive or an image of rawbids/ is not in the table.
 The form is described in packages/app/src/entries.ts. Needs Python >= 3.11, zarr >= 3, numpy, Pillow, aiohttp, imagecodecs.
@@ -13,6 +14,7 @@ The section is the sample label as a whole ("c19s13"): two series can use one nu
 automatic registration that nobody checked, so they are marked as assumed.
 """
 
+import argparse
 import concurrent.futures as cf
 import csv
 import io
@@ -84,12 +86,38 @@ def thumb(asset: dict) -> str:
     return f"{asset['dandiset']}/{asset['asset_id'][:8]}.webp"
 
 
+def in_words(items: list[str]) -> str:
+    return " and ".join(items) if len(items) < 3 else f"{', '.join(items[:-1])}, and {items[-1]}"
+
+
+def placed(rows: list[dict]) -> dict[str, dict]:
+    """what the table of the labels says of each section: its order and position, and a note where its order is in question"""
+    groups: dict[str, list[dict]] = {}
+    for r in rows:
+        if r["order_group"] != "n/a":
+            groups.setdefault(r["order_group"], []).append(r)
+    out: dict[str, dict] = {}
+    for r in rows:
+        # a section in two parts (cerebrum and hindbrain) has a line for each: it stands where its first part does
+        if r["sample_id"] in out:
+            continue
+        note = ""
+        if r["order_group"] in groups:
+            of = groups[r["order_group"]]
+            names = in_words(list(dict.fromkeys(x["section"] for x in of)))
+            note = f"The order of {of[0]['series']} sections {names} is in question. They stand by their numbers; the images suggest another order."
+        out[r["sample_id"]] = {"order": r["order"], "position_mm": r["position_mm"], "note": note}
+    return out
+
+
 def entry(row: dict, asset: dict) -> dict:
     subject = row["filename"].split("/")[0].removeprefix("sub-")
     # images of a tracer are told apart by how they were taken; a stain by its name
     facts = {"section": row["sample_id"].removeprefix("sample-"), "contrast": STAINS.get(row["stain"], row["contrast"])}
     if row["position_mm"] != "n/a":
         facts |= {"position": round(float(row["position_mm"]) * 1000), "from": "assumed"}
+    if row["order"] != "n/a":
+        facts["order"] = int(row["order"])
     part = " ".join(f"{k} {int(row[k])}" for k in ("chunk", "run") if row[k] != "n/a")
     return {
         "id": asset["asset_id"],
@@ -98,6 +126,7 @@ def entry(row: dict, asset: dict) -> dict:
         "props": {"subject": subject, "sample": facts["section"]},
         "facts": facts,
         "thumb": thumb(asset),
+        **({"note": row["note"]} if row["note"] else {}),
         "open": {"assets": [{"asset": asset["asset_id"]}]},
     }
 
@@ -115,9 +144,22 @@ def dataset_file(dandiset: str, name: str, license: str, citation: str) -> None:
         write(DATASETS / "index.json", index | {"order": [*index["order"], dandiset]})
 
 
-def main(dandiset: str, name: str, version: str = "draft") -> None:
-    table = assets(dandiset, version, "derivatives/stack/stack.tsv")
-    rows = list(csv.DictReader(io.StringIO(get(f"{API}/assets/{table[0]['asset_id']}/download/").decode()), delimiter="\t"))
+def main(dandiset: str, name: str, version: str = "draft", sections: str = "") -> None:
+    def table(path: str) -> list[dict]:
+        found = assets(dandiset, version, path)
+        if not found:
+            sys.exit(f"{path} is not in {dandiset}")
+        return list(csv.DictReader(io.StringIO(get(f"{API}/assets/{found[0]['asset_id']}/download/").decode()), delimiter="\t"))
+
+    rows = table("derivatives/stack/stack.tsv")
+    if sections:
+        lines = list(csv.DictReader(io.StringIO(Path(sections).read_text()), delimiter="\t"))
+    else:
+        lines = table("derivatives/labels/sections.tsv")
+    at = placed(lines)
+    if {r["sample_id"] for r in rows} != set(at):
+        sys.exit(f"the two tables name other sections: {sorted({r['sample_id'] for r in rows} ^ set(at))[:5]}")
+    rows = [r | at[r["sample_id"]] for r in rows]
     images = {a["path"]: a | {"dandiset": dandiset} for a in assets(dandiset, version, "rawbids/*.ome.zarr")}
     named = {f"rawbids/{r['filename']}" for r in rows}
     if named != set(images):
@@ -127,6 +169,8 @@ def main(dandiset: str, name: str, version: str = "draft") -> None:
 
     def draw(r: dict) -> None:
         a = images[f"rawbids/{r['filename']}"]
+        if (OUT / thumb(a)).exists():  # an asset never changes
+            return
         picture(STORE.format(a["zarr"]), r["contrast"] == "DF").save(OUT / thumb(a), quality=70, method=6)
 
     with cf.ThreadPoolExecutor(8) as pool:
@@ -141,4 +185,10 @@ def main(dandiset: str, name: str, version: str = "draft") -> None:
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    p = argparse.ArgumentParser()
+    p.add_argument("dandiset")
+    p.add_argument("name")
+    p.add_argument("--version", default="draft")
+    p.add_argument("--sections", default="", help="a local derivatives/labels/sections.tsv")
+    a = p.parse_args()
+    main(a.dandiset, a.name, a.version, a.sections)

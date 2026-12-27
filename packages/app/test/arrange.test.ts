@@ -17,6 +17,15 @@ describe('order', () => {
     expect(ids(inOrder(measured, 'position'))).toBe('10NN 57NN 53NN');
     expect(ids(inOrder([item('10', 'NN'), item('9', 'NN')], 'position'))).toBe('9NN 10NN');
   });
+  it('follows an order that the data state, whatever the positions, and then says nothing of missing sections', () => {
+    const at = (s: string, position: number | undefined, order?: number): Placed => {
+      const t = item(s, 'a', position);
+      return { ...t, facts: { ...t.facts, order } };
+    };
+    const l = [at('c09s42', 6, 3), at('loose', undefined), at('c09s41', 7, 2), at('c19s41', 1, 1), at('c09s43', 30, 4)];
+    expect(inOrder(l, 'position').map((t) => t.facts.section)).toEqual(['c19s41', 'c09s41', 'c09s42', 'c09s43', 'loose']);
+    expect(gapsOf(sectionsOf(l)).size).toBe(0);
+  });
   it('never mixes the positions of two subjects', () => {
     const l = [item('1', 'a', 50, { subject: 'B' }), item('2', 'a', 10, { subject: 'A' }), item('3', 'a', 90, { subject: 'A' })];
     expect(ids(inOrder(l, 'position'))).toBe('2a 3a 1a');
