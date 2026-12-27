@@ -3,6 +3,7 @@
 // not there, it could never work for this image. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+import { recordedLists } from './archive_lists.mjs';   // no list of files is asked of the archive (#414)
 import * as D from './display.mjs';
 import { openData } from './controls.mjs';
 import { archive } from './made_images.mjs';
@@ -11,6 +12,7 @@ const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.m
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail === '' ? '' : ' | ' + String(detail).slice(0, 900))); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+recordedLists(browser);
 async function page(at, made, screen = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, ...screen }); if (made) await archive(ctx);
   const p = await ctx.newPage(); p.on('pageerror', (e) => check('no page error', false, e.message)); await p.goto(at); await p.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); return p;
