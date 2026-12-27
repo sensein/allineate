@@ -44,6 +44,11 @@ export interface RunJobOptions {
   signal?: AbortSignal;
   onProgress?: (p: RunProgress) => void;
   say?: (text: string) => void;
+  /**
+   * other values for the settings that the registry entry declares (`run.settings`), checked by the caller (runProblems): they take the
+   * place of those in its onnx.decode. They change how the output is read, not the output, so cached tiles stay good. No link carries them
+   */
+  settings?: Record<string, unknown>;
   /** a new run from the view (the backend may pick a tiling that the link then stores) */
   fresh?: boolean;
   center?: readonly [number, number];
@@ -68,6 +73,17 @@ export function withOnnx(workerUrl: string | URL, o: OnnxOptions | undefined): s
   return u.href;
 }
 
+/** A job whose network's output is read with other values. Only a number that the entry has can change: anything else is refused. */
+export function withSettings(job: JobDescription, settings: Record<string, unknown> | undefined): JobDescription {
+  const names = Object.keys(settings ?? {});
+  if (!names.length) return job;
+  const decode = job.onnx?.decode as unknown as Record<string, unknown> | undefined;
+  for (const n of names)
+    if (!decode || !Object.hasOwn(decode, n) || typeof decode[n] !== 'number' || !Number.isFinite(settings![n]))
+      throw new RangeError(`${job.model}: the setting ${n} cannot be changed`);
+  return { ...job, onnx: { ...job.onnx!, decode: { ...job.onnx!.decode, ...settings } } };
+}
+
 /** The tile cache's own budget (bytes). */
 export const DEFAULT_CACHE_BYTES = 512 * 2 ** 20;
 /** The cache and the results of the runs in progress together (bytes): with a 768 MiB result running, the cache keeps 256 MiB. */
@@ -83,7 +99,10 @@ export class SegRuntime {
   private ready: Promise<DeviceInfo> | null = null;
 
   constructor(readonly o: RuntimeOptions) {
-    this.scheduler = new JobScheduler({ lanes: { view: 'latest', link: 'queue' }, ...(o.onEvent ? { onEvent: o.onEvent } : {}) });
+    this.scheduler = new JobScheduler({
+      lanes: { view: 'latest', link: 'queue', shapes: 'queue' },
+      ...(o.onEvent ? { onEvent: o.onEvent } : {}),
+    });
     this.cache = new ByteLru<TileOutput>(o.cacheBytes ?? DEFAULT_CACHE_BYTES, Infinity, o.memoryBytes ?? DEFAULT_MEMORY_BYTES);
     this.limits = { ...DEFAULT_LIMITS, ...o.limits };
   }
@@ -140,7 +159,7 @@ export class SegRuntime {
   /** run a job now (callers that need ordering submit it to the scheduler) */
   async run(P: SegParams, o: RunJobOptions = {}): Promise<JobResult> {
     await this.init();
-    const job = this.resolve(P, !!o.fresh);
+    const job = withSettings(this.resolve(P, !!o.fresh), o.settings);
     return runJob(job, this.backend(job.backend!), { ...this.limits, cache: this.cache, ...o });
   }
 

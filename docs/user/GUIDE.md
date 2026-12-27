@@ -467,6 +467,20 @@ called by the middle of the planes that it fills, and its row shows them.
 stains side by side). At the lower right are the place under the pointer (click to copy it), a scale bar, − and + to zoom, and
 **Fit**, which shows the whole slab.
 
+**Let a model find shapes (experimental).** Press **Run** in the bar (`R`). The column on the right then shows a second tab with the settings.
+
+1. Choose the model, the image it reads, and how many planes. Only what the model can use is offered. Today that is one model: the tissue outline.
+2. Choose the label for what it finds, and leave out small pieces if you like. **Run** works on the part of the slab that you see, on this plane.
+   You can go on drawing meanwhile. **Stop** ends it.
+3. What it finds is shown with dashed lines. It is only a proposal. **Keep** makes an annotation of it, **Remove** drops it. **Keep all** and
+   **Remove all** do so for all of them, and Undo takes a **Keep** back.
+
+A run never changes the shapes that are there. A kept shape is an outline without a fill, and the file says which model found it. Holes are not in
+the outline, and the page says how many there were. Running the same model again replaces its proposals that are still open in that place.
+You can correct a kept shape like one that you drew, also after you saved and opened it. Its history says which model drafted it, who kept it
+and who changed it.
+Proposals are not saved: keep the good ones before you close the page. No result has been checked by people, so look at every shape.
+
 **•••** in the top bar holds what you need less often: **Open data**, the results of software in the view with a box for each (`M` hides and shows them),
 **Hide results of software (blind)** for labeling a gold set, how new shapes are smoothed and simplified, **Clear all shapes**, **Viewer controls (Neuroglancer)** and **About**. Esc or a press elsewhere closes a menu.
 If the view has lines that were drawn with Neuroglancer's own tool, **Fill lines drawn in Neuroglancer** is there, too: it makes filled shapes of them.
@@ -626,7 +640,8 @@ a note to check that it is the right one.
 
 ## 9. Models and Python
 
-Both will move to Annotate ([#450](https://github.com/sensein/allineate/issues/450)). Until then they run in Workbench, which has no button anymore: open
+The tissue model runs in Annotate ([section 4](#4-draw-and-label-regions-annotate)). The other models and Python will move there too
+([#450](https://github.com/sensein/allineate/issues/450)). Until then they run in Workbench, which has no button anymore: open
 <https://sensein.github.io/allineate/?app=workbench>. Models are on the left, Python is in a pane beside the viewer.
 
 **Models.** No model has passed every acceptance gate yet, so the model menu offers only *None (image only)*. Tick
