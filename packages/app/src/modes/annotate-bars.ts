@@ -3,6 +3,7 @@
 import { shownText } from '../../../annotate/src/project.js';
 import { scaleBar } from '../compare/arrangement.js';
 import { h } from './dom.js';
+import type { ShapeHistory } from './history-panel.js';
 
 const PATHS: Record<string, readonly string[]> = {
   edit: ['M5 3l12 9-6 1-3 6z'],
@@ -48,8 +49,10 @@ export interface Region {
   /** what of a shape loaded from a file cannot change, and why (demo/trace-ui.js `held`); its name and color always can */
   fixed?: string;
   keeps?: ('outline' | 'fill' | 'class' | 'delete')[];
-  /** who changed a shape loaded from a file, as the file says */
+  /** who changed a shape loaded from a file last, as a file older than records says (#254) */
   edited_by?: string;
+  /** a shape of a file: its history (#451) */
+  history?: ShapeHistory;
   /** subtract: it cuts out of the other shapes */
   mode?: string;
   /** what people said about it: how many comments, and how many threads are open */

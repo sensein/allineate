@@ -100,7 +100,8 @@ async function points(page, sample, stain, down = 0) {
   return { right, wrong, out };
 }
 
-/** colors under the mouse at 40 places of the photo's view, against those of the upright photo as the browser reads it; `beside`: the same, 60 pixels off */
+/** colors under the mouse at 40 places of the photo's view, against those of the upright photo as the browser reads it: the nearest color within
+ *  3 pixels, since a place on an edge of the tissue changes its color within one pixel; `beside`: the same, 60 pixels off */
 async function colors(page, sample, stain, corrected) { const c = await colorsNow(page, sample, stain, corrected); if (same(c)) return c; await page.waitForTimeout(5000); return colorsNow(page, sample, stain, corrected); }   // on a slow machine a coarser level can still stand there
 async function colorsNow(page, sample, stain, corrected) {
   await page.waitForFunction(() => { const v = window.__shell.hook().core.viewer, p = [...v.display.panels].find((q) => q.sliceView && q.sliceView.layerManager.managedLayers.some((l) => l.name === 'view: photo, no stain' && l.visible && l.layer && l.layer.renderLayers.length)); return !!p && p.sliceView.isReady(); }, null, { timeout: 90000 }); await page.waitForTimeout(800);
@@ -110,12 +111,12 @@ async function colorsNow(page, sample, stain, corrected) {
   return page.evaluate(async ([blob, px]) => {
     const url = [...window.__openImages.values()].flatMap((o) => o.info.files).map((q) => q.url).find((u) => u.endsWith(blob));
     const img = await createImageBitmap(await (await fetch(url)).blob()), c = new OffscreenCanvas(img.width, img.height).getContext('2d'); c.drawImage(img, 0, 0);
-    const off = (dx) => { const d = px.flatMap(([x, y, q]) => { if (x < 5 || y < 5 || x > img.width - 70 || y > img.height - 5 || !Array.isArray(q)) return []; const w = c.getImageData(Math.round(x) + dx, Math.round(y), 1, 1).data; return [Math.abs(w[0] - q[0]) + Math.abs(w[1] - q[1]) + Math.abs(w[2] - q[2])]; }).sort((m, n) => m - n); return { n: d.length, median: d[d.length >> 1] ?? null, most: d[Math.floor(d.length * 0.9)] ?? null }; };
+    const off = (dx) => { const d = px.flatMap(([x, y, q]) => { if (x < 5 || y < 5 || x > img.width - 70 || y > img.height - 5 || !Array.isArray(q)) return []; const w = c.getImageData(Math.round(x) + dx - 3, Math.round(y) - 3, 7, 7).data; let least = Infinity; for (let i = 0; i < w.length; i += 4) least = Math.min(least, Math.abs(w[i] - q[0]) + Math.abs(w[i + 1] - q[1]) + Math.abs(w[i + 2] - q[2])); return [least]; }).sort((m, n) => m - n); return { n: d.length, median: d[d.length >> 1] ?? null, most: d[Math.floor(d.length * 0.9)] ?? null }; };
     return { at: off(0), beside: off(60), size: [img.width, img.height], first: px[0] };
   }, [ARCHIVE[at.photo][1], px]);
 }
-// `most`: nine of ten places differ by less. Two readers of a JPEG differ by a little everywhere
-const same = (c) => c.at.n >= 20 && c.at.median <= 12 && c.beside.most > 2.5 * c.at.most;
+// `most`: nine of ten places differ by less. Two readers of a JPEG differ by a little everywhere (8 at most, in windows from 800 to 1000 pixels high), and 60 pixels off by 29 or more
+const same = (c) => c.at.n >= 20 && c.at.most <= 12 && c.beside.most > 2.5 * c.at.most;
 
 try {
   const page = await start(`${BASE}?app=explore&sub=MITU01&stain=NN&sample=99&even=0`), f = () => page.frameLocator('#ng');

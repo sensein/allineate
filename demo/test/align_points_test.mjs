@@ -6,6 +6,7 @@ import { chromium } from 'playwright';
 import fs from 'fs'; import os from 'os'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { MARKS, sectionTiff, toPixel, toTissue } from './sections.mjs';
 import { openData } from './controls.mjs';
+import { recordedLists } from './archive_lists.mjs';   // no list of files is asked of the archive (#414)
 const PORT = +(process.env.PORT || 8463), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]); await new Promise((res) => srv.stdout.once('data', res));
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 500) : '')); };
@@ -16,6 +17,7 @@ const TOP = fs.mkdtempSync(path.join(os.tmpdir(), 'align-')), folder = (name, fi
 const small = (c, um = 4) => ({ c, w: 1200, h: 900, um, says: true });
 const DISK = folder('Sections', IM), SUBJECTS = folder('Subjects', { 'sub-01/sub-01_sample-1_DF': small('DF'), 'sub-01/sub-01_sample-1_stain-Nissl_BF': small('NS'), 'sub-02/sub-02_sample-1_DF': small('DF') }), FOLDERS = folder('Folders', { 'a/s1_DF': small('DF'), 'b/s1_DF': small('DF') }), SIZES = folder('Sizes', { s1_DF: small('DF', 4), s1_nissl: { ...small('NS', 5) } });
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+recordedLists(browser);
 const p = await (await browser.newContext({ viewport: { width: 1600, height: 1000 } })).newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); p.on('dialog', (d) => d.accept());
 await p.addInitScript(() => { if (window.top === window) window.showDirectoryPicker = undefined; window.__wheels = []; addEventListener('wheel', (e) => window.__wheels.push(e.timeStamp), true); });
 await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 });

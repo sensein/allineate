@@ -4,6 +4,7 @@
 import { labelKey as key } from '../../../annotate/src/labels.js';
 import { shownText } from '../../../annotate/src/project.js';
 import { icon, labelName, type Region } from './annotate-bars.js';
+import { historyBox } from './history-panel.js';
 import { h } from './dom.js';
 
 export interface Label {
@@ -434,6 +435,7 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       select.title = r.fixed;
     }
     const [what, who] = factLines(r, stain);
+    const hist = historyBox(r.history);
     box.replaceChildren(
       h(
         'div',
@@ -444,6 +446,7 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       h('div', { className: 'hw-line' }, select, color),
       h('p', { id: 'hw-facts' }, what, h('br'), `${who} · `, r.saved ? 'saved' : h('span', { className: 'hw-warn' }, 'not saved')),
       h('p', { id: 'hw-fixed', hidden: !r.fixed }, r.fixed ?? ''),
+      ...(hist ? [hist] : []),
       h(
         'div',
         { className: 'hw-line' },
