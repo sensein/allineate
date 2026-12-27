@@ -2,32 +2,18 @@
 // panel is about the view that a person chose, and each setting changes that view and no other. The settings go along to the next slab, to a slab
 // that has only a photo, and into links and project files; "Reset" is how a view opened. By touch at iPad size too. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
-import { createHash } from 'crypto'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import * as D from './display.mjs';
 const PORT = +(process.env.PORT || 8468), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]); await new Promise((res) => srv.stdout.once('data', res));
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail === '' ? '' : ' | ' + String(detail).slice(0, 900))); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-const ng = (p) => p.frames().find((f) => /\/ng\/index\.html/.test(f.url())), sets = (p, f, ...a) => p.evaluate(([f, a]) => { const s = window.__shell.hook().sets; return s[f](...a); }, [f, a]);
-/** all views are there, and nothing more comes */
-async function still(p, n) {
-  await p.waitForFunction((k) => { const h = window.__shell && window.__shell.hook(), i = h && h.ready && h.sets && h.sets.info(); return i && i.on && !i.loading && i.seen.length === k && h.sets.names().length === k; }, n, { timeout: 180000 });
-  for (let i = 0, k = 0; i < 180 && k < 4; i++) { await sleep(700); k = await ng(p).evaluate(() => window.viewer.display.isReady() && window.viewer.layerManager.managedLayers.every((l) => !l.visible || l.layer)).catch(() => false) ? k + 1 : 0; }
-}
+const { still, sets, changed } = D, pictures = (p) => D.pictures(p, process.env.EACH && SHOTS);
 async function start(url, n, screen = {}, route = null) {
   const c = await browser.newContext({ viewport: { width: 1900, height: 900 }, ...screen }); if (route) await route(c); const p = await c.newPage(); p.on('pageerror', (e) => check('no page error', false, e.message));
   await p.goto(url); await still(p, n); await D.open(p); await sleep(900); return p;
 }
-/** what each view shows, by its name */
-async function pictures(p) {
-  await sleep(700); await still(p, (await sets(p, 'names')).length); const o = await p.locator('#ng').boundingBox(), out = {};
-  const at = await ng(p).evaluate(() => { const boxes = [...window.viewer.display.panels].filter((q) => q.sliceView).map((q) => q.element.getBoundingClientRect()); return [...document.querySelectorAll('.hwv-head')].map((h) => { const r = h.getBoundingClientRect(), b = boxes.find((q) => Math.abs(q.left - r.left) < 3 && Math.abs(q.top - r.bottom) < 3); return [b.left, b.top, b.width, b.height]; }); });
-  const names = (await sets(p, 'names')).map((v) => v.name);
-  for (const [i, [x, y, w, h]] of at.entries()) { const b = await p.screenshot({ ...D.BARE, clip: { x: o.x + x + 4, y: o.y + y + 4, width: w - 8, height: h - 8 } }); if (process.env.EACH) (await import('fs')).writeFileSync(path.join(SHOTS, `each_${String(++count).padStart(3, '0')}_${names[i]}.png`), b); out[names[i]] = createHash('md5').update(b).digest('hex').slice(0, 8); }
-  return out;
-}
-let count = 0; const changed = (a, b) => Object.keys(a).filter((k) => a[k] !== b[k]).join();
 const val = (p, k) => p.inputValue(`#ci-${k}-v`), type = async (p, k, v) => { await p.fill(`#ci-${k}-v`, v); await p.press(`#ci-${k}-v`, 'Enter'); await sleep(600); };
 /** how the pictures beside the stains are drawn */
 const drawn = (p) => p.evaluate(() => JSON.stringify(window.__shell.hook().core.viewer.layerManager.managedLayers.filter((l) => /^view: (mri|photo)/.test(l.name)).map((l) => [l.name, l.layer.toJSON().shaderControls]).sort()));
@@ -74,7 +60,7 @@ await p.evaluate(() => void window.__shell.openSample({ sub: 'MITU01', stain: 'N
 check('the next slab has the same settings', JSON.stringify(await looks(p)) === JSON.stringify(kept), JSON.stringify(await looks(p))); await D.open(p); await choose(p, 'Photo'); check('and the panel shows them', await val(p, 'gamma') === '1.60', await val(p, 'gamma')); await p.context().close();
 
 // the other sets of views, on slab 98: each control changes the view that is chosen, or is not there
-const s = await start(`${URL0}?app=explore&sub=MITU01&stain=NN&sample=98&views=stains`, 4), OFFERED = ['View', 'Show', 'Color', 'Only', 'Black point', 'White point', 'Gamma', 'Auto', 'Reset', 'Brightness', 'Contrast', 'Results of models', 'Background Black', 'Background Gray', 'Background White', 'Another background color'];
+const s = await start(`${URL0}?app=explore&sub=MITU01&stain=NN&sample=98&views=stains`, 4), OFFERED = ['View', 'Show', 'Color', 'Only', 'Distinct colors', 'Original', 'Black point', 'White point', 'Gamma', 'Auto', 'Reset', 'Brightness', 'Contrast', 'Results of models', 'Background Black', 'Background Gray', 'Background White', 'Another background color'];
 for (const [set, n] of [['stains', 4], ['flip', 1], ['samples', 2]]) {
   if (set !== 'stains') { await s.click(`#set-${set}`); await still(s, n); } await D.more(s); const l = (await sets(s, 'names')).map((v) => v.name);
   for (const name of set === 'samples' ? l : [l[0], ...(n > 2 ? [l.at(-1)] : [])]) {
