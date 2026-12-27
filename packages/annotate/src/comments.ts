@@ -384,6 +384,20 @@ export const alsoAway = (a: Away | null, l: readonly Rec[]): Away => ({
   ],
   earlier: [...new Set([...(a?.earlier ?? []), ...l.filter(isWas).map(earlierId)])],
 });
+/** what is away in one of the two, once (#539). Other label sets have no ids: the larger number */
+export function bothAway(a: Away | null, b: Away | null): Away | null {
+  if (!a || !b) return a ?? b;
+  const all = (x: readonly string[] = [], y: readonly string[] = []) => [...new Set([...x, ...y])];
+  const [shapes, labels] = [all(a.shapes, b.shapes), all(a.labels, b.labels)];
+  return {
+    comments: all(a.comments, b.comments),
+    earlier: all(a.earlier, b.earlier),
+    sets: Math.max(a.sets, b.sets),
+    ...(a.unknown || b.unknown ? { unknown: true } : {}),
+    ...(shapes.length ? { shapes } : {}),
+    ...(labels.length ? { labels } : {}),
+  };
+}
 /** what of `a` is still not here, when the shapes have these records. A file that brings something else changes nothing */
 export function stillAway(a: Away | null, lists: readonly (readonly Rec[])[]): Away | null {
   if (!a) return null;
