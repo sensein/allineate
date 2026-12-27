@@ -190,6 +190,9 @@ export interface ShellLike extends ExploreShell {
   readonly viewSetOn?: boolean;
   /** the stains of the slab, those on screen, and a stain put on screen in the one view (#306) */
   stainButtons?(): { all: string[]; on: string[] } | null;
+  /** the plane in the middle of a slab at this place, and how far it is; null: no slab with a measured depth */
+  middle?(): Promise<number | null>;
+  middleText?(): string;
   showStain?(stain: string): void;
   /** the mode changed: the views follow it */
   modeViews?(mode: ModeName): void;
@@ -234,6 +237,8 @@ export interface ModesApi {
   readonly unsentComments: number;
   /** Annotate shows the panel that looks along this axis: the list goes to a shape on another kind of plane */
   /** the views beside each other came or went: the scale bar of the page follows at once */
+  /** the control for the planes and the bar above the image, for what is open now */
+  updatePlane(): void;
   scaleBar(): void;
   /** draw the list of annotations again, while it is on screen */
   panel(): void;
@@ -316,7 +321,7 @@ function readPlace(key: string): { x: number; y: number } | null {
 
 /** Build the modes UI around today's controls. Resolves once the style sheet is in, so the frame has its final size. */
 /** planes to go: with Shift ten */
-const PLANE_KEYS: Record<string, number> = { ',': -1, '.': 1, '<': -10, '>': 10 };
+const PLANE_KEYS: Record<string, number> = { ',': -1, '.': 1, '<': -10, '>': 10, PageUp: -1, PageDown: 1 };
 
 export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const decoded = decodeModes(o.ui, o.search);
@@ -645,12 +650,14 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   };
   const planeSel = h('select', {
     id: 'hw-plane',
-    title: 'Panel: the plane to draw on; all: the three planes and 3-D',
     onchange: () => setPlane(planeSel.value),
   });
   for (const p of ['xy', 'xz', 'yz']) planeSel.add(new Option(p, p));
   planeSel.add(new Option('all', ALL_PLANES));
   planeSel.lastElementChild!.setAttribute('title', 'All three planes, and 3-D');
+  const noPlane = new Option('–', ''); // what the list shows while the view is turned; not one to choose
+  noPlane.hidden = noPlane.disabled = true;
+  planeSel.add(noPlane);
   const keysBtn = h(
     'button',
     { type: 'button', id: 'hw-keys-open', title: 'The keys in Annotate (?)', 'aria-label': 'Keys', onclick: showKeys },
@@ -1064,7 +1071,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (displayPop.hidden || !box || !r.height) return;
     const highest = Math.max(0, top.getBoundingClientRect().bottom) + 8;
     if (!displayAt) {
-      const t = coarse.matches ? track.getBoundingClientRect() : null;
+      const t = coarse.matches && track.parentElement !== viewBar ? track.getBoundingClientRect() : null;
       const foot = Math.min(r.top, t?.height ? t.top : r.top);
       displayPop.style.maxHeight = '';
       const high = Math.max(displayPop.offsetHeight, coarse.matches ? 440 : 380);
@@ -1133,8 +1140,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   );
   document.querySelector('main')?.append(chip, look, place);
   const setbar = byId('setbar');
-  const setbarHome = h('span', { hidden: true });
-  setbar?.before(setbarHome);
+  // the bar above the image: the views of a slab on the left, the planes on the right. Annotate has them in its own bars
+  const viewBar = h('div', { id: 'hw-viewbar', hidden: true });
+  setbar?.before(viewBar);
   /** what the modes share stands in the bar, and in Annotate where it is needed */
   function placeShared() {
     const here = session.mode === 'annotate';
@@ -1146,13 +1154,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     } else {
       if (bannerRow) bannerRow.append(...[openData, about].filter((x) => x !== null));
       dataLine.after(status);
-      if (setbar) setbarHome.after(setbar);
+      if (setbar) viewBar.prepend(setbar);
     }
   }
   rail.append(labelPop, options, undoGroup);
   app.append(rail);
 
-  const planeLabel = h('b', { id: 'hw-plane-z' }, 'plane');
+  const planeLabel = h('b', { id: 'hw-plane-z' }, '');
   const planeSlider = h('input', {
     type: 'range',
     id: 'hw-plane-slider',
@@ -1161,24 +1169,31 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     step: '1',
     oninput: () => goPlane(+planeSlider.value),
   });
-  const nav = (txt: string, d: number, title: string) => h('button', { type: 'button', title, onclick: () => stepPlane(d) }, txt);
+  const nav = (id: string, txt: string, d: number, title: string) =>
+    h('button', { type: 'button', id, title, 'aria-label': title, onclick: () => stepPlane(d) }, txt);
+  const midBtn = h('button', { type: 'button', id: 'hw-plane-mid', onclick: () => void goMiddle() }, 'Middle');
   const marks = h('span', { id: 'hw-marks', role: 'group', 'aria-label': 'Planes with annotations' });
   const track = h('div', { id: 'hw-track' }, planeSlider, marks);
   planeSlider.setAttribute('aria-label', 'Plane');
   const planeNav = h(
     'div',
     { id: 'hw-planenav', role: 'group', 'aria-label': 'Plane' },
-    nav('‹', -1, 'Previous plane (,)'),
     planeSel,
+    nav('hw-plane-prev', '‹', -1, 'Previous plane (, or Page Up; Shift + , ten planes)'),
     planeLabel,
-    nav('›', 1, 'Next plane (.)'),
+    nav('hw-plane-next', '›', 1, 'Next plane (. or Page Down; Shift + . ten planes)'),
+    midBtn,
     track,
   );
   rail.append(planeNav);
-  // with fingers the track lies over the lower part of the image, where there is room to hit it
+  const placePlanes = () => {
+    (session.mode === 'annotate' ? rail : viewBar).append(planeNav);
+    placeTrack();
+  };
+  // with fingers the track needs more room to hit it: a line of the bar, or, in Annotate, the lower part of the image
   const coarse = matchMedia('(pointer: coarse)');
   const placeTrack = () => {
-    if (coarse.matches) document.querySelector('main')?.append(track);
+    if (coarse.matches) (session.mode === 'annotate' ? document.querySelector('main') : viewBar)?.append(track);
     else planeNav.append(track);
   };
   placeTrack();
@@ -1588,12 +1603,11 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (info) (session.mode === 'workbench' ? aboutSec : explore.infoSlot).append(info);
     structures.setActive(session.mode === 'review');
     placeShared();
+    placePlanes();
     explore.setActive(session.mode === 'explore'); // its catalog and thumbnails load only while its list is on screen
     checkRoom();
     regions.dataset.live = session.mode === 'annotate' ? '1' : '0'; // the list is drawn only while it is on screen
     for (const [m, b] of modeButtons) b.setAttribute('aria-pressed', String(m === session.mode));
-    planeSel.value =
-      typeof session.layouts.annotate === 'string' && PLANE_AXIS[session.layouts.annotate] ? session.layouts.annotate : planeSel.value;
   }
 
   function showData() {
@@ -2026,23 +2040,59 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (d < 0) return null;
     const slab = cur.ids.length > 1;
     const lo = slab ? 0 : Math.round((cur.off[si] ?? 0) / (cur.sp[si] ?? 1));
-    const steps = !document.body.classList.contains('hw-image') || document.body.classList.contains('hw-cut'); // else the bar of the images steps
-    return { axis, d, lay, steps, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
+    return { axis, d, lay, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
   }
+  /** one control for the planes of every image (#374): in the bar above the image, off where the view shows no plane */
   function updatePlane() {
-    planeSel.disabled = !!shell.viewSetOn; // the views of a set show the plane of the slab
+    const cur = shell.current;
+    const apart = !!cur?.image && !document.body.classList.contains('hw-cut'); // sections are separate pictures: no other direction
     const p = planeInfo();
-    if (!p) return;
-    if (document.activeElement !== planeSel && [...planeSel.options].some((q) => q.value === p.lay))
+    const n = p ? p.hi - p.lo + 1 : (cur?.shape[0] ?? 0); // known before the image is there, so that the bar does not move it
+    planeNav.hidden = track.hidden = !cur || structures.open || (n < 2 && apart);
+    viewBar.hidden = session.mode === 'annotate' || !cur || (planeNav.hidden && setbar?.hidden !== false);
+    document.body.classList.toggle('hw-bar', !viewBar.hidden);
+    document.body.style.setProperty('--hw-bar', `${viewBar.offsetHeight}px`); // what lies over the image starts below it
+    if (!core() || planeNav.hidden) return;
+    planeSel.disabled = !!shell.viewSetOn || apart; // the views of a set show the plane of the slab
+    planeSel.title = apart
+      ? 'Sections are separate pictures: they have one direction'
+      : shell.viewSetOn
+        ? 'Views beside each other show this direction only'
+        : 'The direction of the planes; all: three directions and 3-D';
+    for (const e of planeNav.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input')) e.disabled = !p;
+    planeSlider.disabled = !p;
+    track.style.visibility = p ? '' : 'hidden';
+    if (!p) {
+      if (planeSel.value) planeSel.value = ''; // so that every direction can be chosen, the one before too
+      planeLabel.textContent = 'at an angle';
+      planeLabel.title = 'The view is cut at an angle. Choose a direction to go through planes';
+      return;
+    }
+    if ((document.activeElement !== planeSel || !planeSel.value) && [...planeSel.options].some((q) => q.value === p.lay))
       // a turned view: the plane that it shows
       planeSel.value = PLANE_AXIS[String(p.lay)] ? Object.keys(PLANE_AXIS).find((k) => PLANE_AXIS[k] === p.axis)! : String(p.lay);
-    const z = Math.floor(p.pos[p.d] ?? 0);
-    planeLabel.textContent = `${p.axis} ${z}`;
-    planeLabel.title = `Plane ${z} of ${p.lo} to ${p.hi}`;
-    drawMarks(marks, planeMarks(shell.hook()?.trace?.regions?.() ?? [], p.axis, p.lo, p.hi), p.axis, goPlane);
+    const z = Math.max(p.lo, Math.min(p.hi, Math.floor(p.pos[p.d] ?? 0)));
+    planeLabel.textContent = `${z} (${p.lo}–${p.hi})`; // the numbers of Neuroglancer: from 0
+    planeLabel.title = `Plane ${z} along ${p.axis}, of the planes ${p.lo} to ${p.hi}`;
+    midBtn.title = (p.axis === 'z' && shell.middleText?.()) || 'Go to the plane in the middle';
+    const drawn = session.mode === 'annotate' ? (shell.hook()?.trace?.regions?.() ?? []) : [];
+    drawMarks(marks, planeMarks(drawn, p.axis, p.lo, p.hi), p.axis, goPlane);
     planeSlider.min = String(p.lo);
     planeSlider.max = String(p.hi);
     if (document.activeElement !== planeSlider) planeSlider.value = String(z);
+  }
+  /** a slab is bent: its middle is that of the tissue at this place */
+  async function goMiddle() {
+    const p = planeInfo();
+    if (!p) return;
+    const z = p.axis === 'z' ? await shell.middle?.() : null;
+    goPlane(z ?? Math.floor((p.lo + p.hi) / 2));
+  }
+  /** a key for the planes */
+  function stepKey(key: string): boolean {
+    if (!PLANE_KEYS[key] || planeNav.hidden || !planeInfo()) return false;
+    stepPlane(PLANE_KEYS[key]!);
+    return true;
   }
   function goPlane(z: number) {
     const p = planeInfo();
@@ -2375,7 +2425,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (e.ctrlKey || e.metaKey || e.altKey || typing || document.querySelector('dialog[open]')) return;
     const k = e.key.toLowerCase();
     let used = false;
-    if (session.mode === 'explore' && k === 't' && !e.shiftKey) {
+    if (session.mode !== 'annotate' && !structures.open && stepKey(e.key)) {
+      used = true;
+    } else if (session.mode === 'explore' && k === 't' && !e.shiftKey) {
       used = true;
       if (!e.repeat) setListWidth(nextListWidth(listWidth));
     } else if (session.mode === 'explore' && (k === 'j' || k === 'k') && !e.shiftKey) {
@@ -2418,7 +2470,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         syncTool();
       } else if (k === 'h' && chosen) t?.setHidden?.(chosen.id, !chosen.hidden);
       else if ((e.key === 'Delete' || e.key === 'Backspace') && !inFrame(e) && t?.selection?.()) t.deleteKey?.(e);
-      else if (PLANE_KEYS[e.key] && planeInfo()?.steps) stepPlane(PLANE_KEYS[e.key]!);
+      else if (stepKey(e.key)) used = true;
       else if (k === 'm') flashReference();
       else used = false;
     } else if (session.mode === 'review' && structures.open) {
@@ -2525,8 +2577,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     renderStains();
     placeFeet();
     placeDisplay();
+    updatePlane();
     if (session.mode === 'annotate') {
-      updatePlane();
       syncTool();
       renderLabel();
       if (tick % 2 === 0) renderRef();
@@ -2558,6 +2610,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   new MutationObserver(() => renderDataLine()).observe(document.body, { attributes: true, attributeFilter: ['data-hw-none'] });
   if (decoded.notice) status.append(h('span', { className: 'hw-notice', role: 'alert' }, decoded.notice));
   const api: ModesApi = {
+    updatePlane,
     get mode() {
       return session.mode;
     },

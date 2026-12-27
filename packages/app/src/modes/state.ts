@@ -218,7 +218,7 @@ export const KEY_LIST: readonly { title: string; keys: readonly (readonly [strin
     keys: [
       ['Space + drag', 'always moves the image; so does the middle button'],
       ['Ctrl + wheel', 'zoom (or pinch)'],
-      ['Wheel or , .', 'plane before, next plane; with Shift + , . ten planes'],
+      ['Wheel or , .', 'plane before, next plane (also Page Up, Page Down); with Shift + , . ten planes'],
       ['F', 'next stain'],
       ['M', 'hide or show model results'],
       [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
