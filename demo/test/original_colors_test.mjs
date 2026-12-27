@@ -47,7 +47,7 @@ async function there(p, name, { first, least = 1 } = {}) {
 async function none(p, name) { await D.more(p); check(`${name}: the panel has no colors that the views do not follow`, await p.isVisible('#ci-black') && !(await p.isVisible('#ch-presets'))); }
 const open = async (at, how = DESK) => { const p = await (await browser.newContext(how)).newPage(); p.touch = how.hasTouch; p.on('pageerror', (e) => check('no page error', false, e.message)); await p.goto(at.startsWith('http') ? at : BASE + at); return p; };
 /** from the home page: the button of the slabs */
-async function home(how) { const p = await open('', how), b = 'a.f-button[href*="000108"] >> nth=0'; await p.waitForSelector(b, { timeout: 60000 }); await press(p, b); await shown(p); return p; }
+async function home(how) { const p = await open('', how), b = '.f-card[data-dataset="000108"] .f-button'; await p.waitForSelector(b, { timeout: 60000 }); await press(p, b); await shown(p); return p; }
 const layers = (p) => p.evaluate(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => `${l.name.split(' ')[0]} ${l.shaderControls?.color ?? 'gray'}`).join()), end = (p) => p.context().close();
 const SLAB = 'index.html?app=explore&sub=MITU01&stain=NN&sample=98';
 const CASES = {
