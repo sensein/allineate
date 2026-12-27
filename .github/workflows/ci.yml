@@ -463,7 +463,7 @@ jobs:
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/zoom_out_test.mjs
-      - name: A slab on a slow connection (the page does not blame the archive while data come; issue #438; about two minutes)
+      - name: A slab on a slow connection (the page does not blame the archive while data come; issue #438; about a minute)
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/slow_connection_test.mjs

@@ -28,18 +28,22 @@ UNPACK.onroom = () => LINE.next();
 // What takes the connections is not always heard: another tab, and in a hidden tab the MRI. A read that waits behind these can count as silent. That
 // costs little: nothing of it has come yet, and it is asked for again.
 // Small files and lists of files (`small`) count too. The page asks for some of them outside the viewer's frame, with a copy of this file of its own: `n`, the
-// time of asking, is the same clock in both, so shell.js can tell its reads what came in the frame (issue #438).
+// time of asking, is the same clock in both, so shell.js can tell its reads what came in the frame (`follow`, issue #438).
+// The browser's cache answers without a connection, and does not say so: the archive sends no Timing-Allow-Origin. So an answer within Zarr.cacheTime does
+// not show that reads asked for before it have a connection.
 export const READS = {
   on: new Set(), n: 0, answered: 0, timer: 0,
   heard: -Infinity,                                                            // when something last came (Date.now())
+  outside: 0,                                                                  // how many parts are on their way that the page hears of only when they are whole: Neuroglancer reads the MRI itself (ng-hook.js)
+  seen: 0, looked: 0, awake: 0,                                                // `follow`: the other copy's `heard` at the last look, the time of that look, and the first look after a pause
   all: false,                                                                  // whether this page hears what comes for others (ng-hook.js). If not, a read has no limit until it is answered: it may stand behind them
   /** `read(signal, came)` is one read; it calls `came` when its answer begins, and for each piece of it. `last`: when something last came that counts for it */
   async go(signal, read, { behind = false, small = false } = {}) {
     this.n = Math.max(this.n + 1e-3, Date.now());                              // no two alike
-    const ctl = new AbortController(), stop = () => ctl.abort(), me = { n: this.n, ticks: 0, waits: true, last: Date.now(), behind, small, stop, silent: false };
-    const came = () => { me.ticks = 0; me.last = Date.now(); if (me.waits) { me.waits = false; this.answered = Math.max(this.answered, me.n); } this.hear(); };
+    const ctl = new AbortController(), stop = () => ctl.abort(), me = { n: this.n, ticks: 0, waits: true, asked: Date.now(), last: Date.now(), began: 0, behind, small, stop, why: '' };
+    const came = () => { const now = me.last = Date.now(); me.ticks = 0; if (me.waits) { me.waits = false; me.began = now; if (now - me.asked > Zarr.cacheTime) this.answered = Math.max(this.answered, me.n); } this.hear(); };
     if (signal.aborted) stop(); signal.addEventListener('abort', stop); this.on.add(me); this.timer ||= setInterval(() => this.tick(), Zarr.quietLimit / 4);
-    try { return await read(ctl.signal, came); } catch (e) { throw me.silent ? Object.assign(new Error(`nothing came from the archive for ${Zarr.quietLimit / 1000} s`), { silent: true }) : e; }
+    try { return await read(ctl.signal, came); } catch (e) { throw me.why ? Object.assign(new Error(me.why), { silent: true }) : e; }
     finally { signal.removeEventListener('abort', stop); this.on.delete(me); if (!this.on.size) { clearInterval(this.timer); this.timer = 0; } }
   },
   /** something came: for one of these reads, or for another one that takes a connection (Neuroglancer reads the MRI itself, ng-hook.js). `answered`: of another
@@ -48,7 +52,23 @@ export const READS = {
     this.heard = Date.now(); this.answered = Math.max(this.answered, answered);
     for (const r of this.on) if (r.waits && r.n > this.answered) { r.ticks = 0; r.last = this.heard; }
   },
-  tick() { for (const r of this.on) if (!(r.waits && (r.behind || !(this.all || r.small))) && ++r.ticks > 4) { r.silent = true; r.stop(); } },
+  tick() {
+    for (const r of this.on) {
+      if (r.small && r.began && Date.now() - r.began > Zarr.smallLimit) r.why = `not complete after ${Zarr.smallLimit / 60000} minutes`;
+      else if (!(r.waits && (r.behind || !(this.all || r.small))) && ++r.ticks > 4) r.why = `nothing came from the archive for ${Zarr.quietLimit / 1000} s`;
+      if (r.why) r.stop();
+    }
+  },
+  /** each second (shell.js): what came in the viewer's frame since the last look. `other`: the frame's copy of this object */
+  follow(other) {
+    const now = Date.now(); if (now - this.looked > 10000) this.awake = now; this.looked = now;   // the computer slept, or the page stood still: the archive gets its time anew
+    if (!other) return; this.outside = other.outside || 0; if (other.heard > this.seen) { this.seen = other.heard; this.hear(other.answered); }
+  },
+  /** whether nothing came for too long for a small file or a list that waits since `since`. Longer while parts come that are heard only when they are whole */
+  late(since) {
+    const last = Math.max(since, this.awake, ...[...this.on].filter((r) => r.small).map((r) => r.last));
+    return Date.now() - last >= (this.outside ? Zarr.quietLimit : Zarr.newsLimit);
+  },
 };
 /** the bytes of an answer, read piece by piece; `came` is called for each */
 async function bytesOf(r, came) {
@@ -137,6 +157,8 @@ export class Zarr {
   static reads = READS;                    // for other files of the page: a browser can have an older copy of this one for some minutes, and an import that it lacks would stop them
   static retryDelays = [250, 750, 2000];   // ms before each retry of a failed chunk fetch
   static quietLimit = 60000;               // ms without anything from the archive until a read is given up, and tried again (READS)
+  static smallLimit = 300000;              // ms from the first byte until a small file or a list is given up, also when something still comes
+  static cacheTime = 200;                  // ms: an answer that takes no longer can come from the browser's cache (READS)
   static newsLimit = 20000;                // ms without news from the archive until the page names the strips that still wait for a clear answer (shell.js): on a slow connection the listings wait behind the image
   /** `keep` false: the chunks are not kept, neither here nor in the cache that all zarrs share (small pictures, issue #407) */
   constructor(id, keep = true) {

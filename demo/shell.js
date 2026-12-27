@@ -621,15 +621,11 @@ const looked = new Set();
 // does not tell. The note names them, those that wait after Zarr.newsLimit: missing data must not pass for empty tissue. `inNote`: those it has named so far.
 const unclear = new Map(), inNote = new Set();
 // On a slow connection their lists of files wait behind the images, which the viewer reads in its own frame (#438). What comes there is news too, while a list
-// still waits for a connection (zarr.js READS); from then on only its own data are.
-let cameAt = 0;
-const hearFrame = () => { const h = hook(), r = h && h.reads; if (r && r.heard > cameAt && Zarr.reads) { cameAt = r.heard; Zarr.reads.hear(r.answered); } };
+// still waits for a connection (zarr.js READS); from then on only its own data are. Without `late`, the browser has an older copy of zarr.js for some minutes.
+const READS = Zarr.reads && Zarr.reads.late ? Zarr.reads : null, hearFrame = () => { const h = hook(); if (READS) READS.follow(h && h.reads); };
 setInterval(hearFrame, 1000);
 /** whether a strip that waits since `since` has waited too long: 0 is an answer that does not tell. Asks the frame first, since the timers of a hidden page run late */
-const noNews = (since) => {
-  hearFrame(); const heard = Zarr.reads ? [...Zarr.reads.on].filter((r) => r.small).map((r) => r.last) : [];
-  return !since || Date.now() - Math.max(since, ...heard) >= Zarr.newsLimit;
-};
+const noNews = (since) => { hearFrame(); return !since || (READS ? READS.late(since) : Date.now() - since >= Zarr.newsLimit); };
 let lack = { stop: new AbortController() };                                    // the look at the strips on screen: it stops with their slab
 /** zarr ids of the strips of a slab that are left out because the archive states them on top of others; `p`: its places (ng-hook.js) */
 const notShown = (s, p) => (s.joined && p.known ? p.over.filter((id) => !p.back.includes(id)) : p.over);
@@ -644,7 +640,7 @@ function updateLacking(h, on, show) {
   for (const id of new Set(slabs.flatMap(({ rows }) => rows.map((q) => q.zarr)))) if (!looked.has(id) && !lacking.has(id) && unclear.get(id) !== 0) {
     strips.set(id, (current && current.members.find((m) => m.base.endsWith(id))) || new Zarr(id)); if (!inNote.has(id)) unclear.set(id, Date.now());
   }
-  const after = (ms, fn) => { const t = setTimeout(() => fn(), ms); signal.addEventListener('abort', () => clearTimeout(t)); };
+  const after = (ms, fn) => { const end = () => clearTimeout(t), t = setTimeout(() => { signal.removeEventListener('abort', end); fn(); }, ms); signal.addEventListener('abort', end); };
   let said = '', due = false;
   const write = async () => { const [text, open] = await lackingText(h, slabs); if (signal.aborted) return; for (const id of open) inNote.add(id); show(said = text); };
   const soon = () => { if (due) return; due = true; after(said ? 5000 : 1000, () => { due = false; write(); }); };   // several strips at once: a screen reader reads the whole note at each change

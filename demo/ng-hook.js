@@ -261,7 +261,7 @@ if ('serviceWorker' in navigator) {
 const el = (t, css, ...kids) => { const e = document.createElement(t); if (css) e.style.cssText = css; e.append(...kids); return e; };   // kids: nodes or text, never markup
 const viewer = await waitForViewer(window);
 core = createViewerCore(viewer); ngMemory = new ViewerMemory(viewer.chunkQueueManager, room, viewLimits(window)); const missingParts = new MissingParts(viewer.chunkQueueManager);   // parts of the images that a server does not give (issue #445)
-setInterval(() => { const n = missingParts.came; if (document.visibilityState === 'visible') missingParts.look().then(() => { if (missingParts.came !== n && Zarr.reads) Zarr.reads.hear(); }); }, 1000);
+setInterval(() => { const n = missingParts.came; if (document.visibilityState === 'visible') missingParts.look().then(() => { if (!Zarr.reads) return; Zarr.reads.outside = missingParts.coming; if (missingParts.came !== n) Zarr.reads.hear(); }); }, 1000);
 setInterval(() => { if (document.visibilityState === 'visible') ngMemory.fit().then(() => { memory.tooMuch = ngMemory.tooMuch; }); }, 1000);   // a view that needs more gets more, up to an end
 // the color around the image, in cross sections and in 3-D: black, unless the view names another (Neuroglancer starts with a gray, exactly 0.5)
 const grounds = [viewer.crossSectionBackgroundColor, viewer.perspectiveViewBackgroundColor];

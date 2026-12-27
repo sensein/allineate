@@ -121,7 +121,13 @@ export const READS: {
   n: number;
   answered: number;
   all: boolean;
+  /** how many parts are on their way that are heard only when they are whole (the MRI) */
+  outside: number;
   hear(answered?: number): void;
+  /** each second: what came for `other`, the copy of the file in the viewer's frame */
+  follow(other?: Pick<typeof READS, 'heard' | 'answered' | 'outside'> | null): void;
+  /** whether nothing came for too long for what waits since `since` */
+  late(since: number): boolean;
   go<T>(
     signal: AbortSignal,
     read: (signal: AbortSignal, came: () => void) => Promise<T>,
