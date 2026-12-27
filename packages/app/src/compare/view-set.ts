@@ -18,6 +18,11 @@ export interface SetView {
   over?: string[];
   /** the views do not move together: this one looks here */
   own?: Place;
+  /**
+   * how a stain is drawn that is alone in it. True: as beside others, because the person came from such a view; false: gray, as links from
+   * before #549 have it; left out: in the color that was given to it, or gray
+   */
+  color?: boolean;
 }
 /**
  * `flip`: one view, and one steps through the images; `stains`: every stain, and all of them combined; `mri`: the MRI, the photo, and
@@ -83,6 +88,12 @@ export function viewText(show: readonly Role[]): string {
   return show.map((r) => (r === ALL ? 'All stains combined' : nameOf(r))).join(' + ');
 }
 
+const isStain = (show: readonly Role[]) => show.length === 1 && stainIn(show[0]!) !== null;
+/** The set with each stain that is alone in a view drawn as beside others. */
+export const inColors = (s: ViewSet): ViewSet => ({ ...s, views: s.views.map((v) => (isStain(v.show) ? { ...v, color: true } : v)) });
+/** ... if `from` has it so */
+const colorsAs = (s: ViewSet, from: ViewSet): ViewSet => (from.views.some((v) => v.color) ? inColors(s) : s);
+
 const set = (id: SetId, shows: Role[][]): ViewSet => ({ set: id, views: shows.map((show) => ({ show })), active: 0 });
 /** The sets a sample can fill. `first`: the stain that is on screen now. */
 export function defaultSets(has: Has, first?: string): ViewSet[] {
@@ -110,8 +121,9 @@ const roles = (s: ViewSet) => s.views.map((v) => [v.show.join('+'), ...(v.over ?
 /** Results, made again when labels or a result came or went; null: it is right as it is, or a person changed it. */
 export function resultsAgain(now: ViewSet, has: Has, first?: string): ViewSet | null {
   if (now.set !== 'results' || now.changed) return null;
-  const next = defaultSets(has, first).find((s) => s.set === 'results');
-  if (!next || roles(next) === roles(now)) return null;
+  const found = defaultSets(has, first).find((s) => s.set === 'results');
+  if (!found || roles(found) === roles(now)) return null;
+  const next = colorsAs(found, now);
   const key = (v?: SetView) => v?.over?.join();
   const active = next.views.findIndex((v) => key(v) === key(now.views[now.active]));
   return {
@@ -157,7 +169,7 @@ export function fitTo(chosen: ViewSet, has: Has, first?: string): { set: ViewSet
     };
   }
   const layout = { ...(chosen.layout ? { layout: chosen.layout } : {}), ...(chosen.looks ? { looks: chosen.looks } : {}) }; // what stays
-  const fresh = own && (roles(own) === roles(chosen) ? chosen : { ...own, ...layout });
+  const fresh = own && (roles(own) === roles(chosen) ? chosen : { ...colorsAs(own, chosen), ...layout });
   if (fresh && !chosen.changed && chosen.set === 'stains') {
     const out = has.stains.slice(MAX_VIEWS - 1);
     const note = out.length ? `${list(out, 'and')}: only in the combined view, four views at most.` : '';
@@ -174,7 +186,7 @@ export function fitTo(chosen: ViewSet, has: Has, first?: string): { set: ViewSet
   const views = chosen.views.map((v) => ({ ...v, show: v.show.filter(there) })).filter((v) => v.show.length);
   if (!views.length) {
     const alone = own ?? set('flip', [[stainRole(first && has.stains.includes(first) ? first : has.stains[0]!)]]);
-    return { set: { ...alone, ...layout }, note: `${no} ${viewText(alone.views[0]!.show)} is shown.` };
+    return { set: { ...colorsAs(alone, chosen), ...layout }, note: `${no} ${viewText(alone.views[0]!.show)} is shown.` };
   }
   return {
     set: { ...chosen, views, active: Math.min(chosen.active, views.length - 1) },
@@ -198,12 +210,12 @@ export function bestGrid(n: number, width: number, height: number, shape: number
 const obj = (x: unknown): Record<string, unknown> =>
   x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>) : {};
 const ROLE = /^(stain:[\w-]{1,24}|stains|mri|photo|next|before|slab:[\w-]{1,40}\/[\w-]{1,60}\/[\w-]{1,24})$/;
-/** A set from a link or a project file; null when it is not one (an arrangement of a stack, say). */
+/** A set from a link or a project file (`v: 2`; one without it is from before #549); null when it is not one (an arrangement of a stack, say). */
 export function readViewSet(x: unknown): ViewSet | null {
   const o = obj(x);
   const id = (Object.keys(SET_NAMES) as SetId[]).find((k) => k === o.set);
   const views = (Array.isArray(o.views) ? o.views : []).slice(0, MAX_VIEWS).flatMap((v): SetView[] => {
-    const { show, own, over } = obj(v);
+    const { show, own, over, color } = obj(v);
     const roles = (Array.isArray(show) ? show : []).filter((r): r is Role => typeof r === 'string' && ROLE.test(r));
     const other = roles.find((r) => !stainIn(r) && r !== ALL);
     const p = readPlace(own);
@@ -216,6 +228,7 @@ export function readViewSet(x: unknown): ViewSet | null {
         show: other ? [other] : [...new Set(roles)].slice(0, 8),
         ...(drawn ? { over: [...new Set(drawn)].slice(0, 16) } : {}),
         ...(p ? { own: p } : {}),
+        ...(typeof color === 'boolean' ? { color } : o.v !== 2 && isStain(roles) ? { color: false } : {}),
       },
     ];
   });

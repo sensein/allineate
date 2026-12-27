@@ -2143,7 +2143,7 @@ void main() {
   u = pow(clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0), gamma);
   emitRGB(fire ? fireLut(u) : color * u);
 }`;
-var CHANNEL_PALETTE = ["#00ff00", "#ff00ff", "#00ffff", "#ffff00", "#ff8000", "#4080ff"];
+var CHANNEL_PALETTE = ["#ff5be0", "#4be06b", "#4aa8ff", "#ffe14a", "#ff8000", "#7a5cff", "#b8f5ff"];
 var paletteColor = (i) => CHANNEL_PALETTE[(i % CHANNEL_PALETTE.length + CHANNEL_PALETTE.length) % CHANNEL_PALETTE.length];
 var MOST_LOG = Math.log(65536);
 var NG_IMAGE_OPACITY = 0.5;
@@ -2212,6 +2212,7 @@ function channelFromLayer(l, stainOf) {
     visible: l.visible !== false
   };
 }
+var isWhite = (c) => c.color === "#ffffff" && c.lut === "color";
 function channelControls(c) {
   return { color: c.color, fire: c.lut === "fire", lo: c.lo, hi: c.hi, contrast: c.contrast, brightness: c.brightness, gamma: c.gamma };
 }
@@ -2469,7 +2470,6 @@ var LONG = 15e3;
 var ROUGH = 3.5;
 var ROUGH_FOR = 3e4;
 var ANSWER = 2500;
-var COLORS = { NN: "#4be06b", YO: "#ff5be0", LEC: "#4aa8ff" };
 var NARROW = 330;
 var alone = (stain) => `view: ${stain}`;
 var inColor = (stain) => `view: ${stain} in color`;
@@ -2491,6 +2491,7 @@ function installSetViews(o) {
   let colors = [];
   let ranges = /* @__PURE__ */ new Map();
   let owned = /* @__PURE__ */ new Set();
+  let grays = /* @__PURE__ */ new Set();
   let match = null;
   let size = { width: 1, height: 1 };
   let quick = false;
@@ -2526,34 +2527,41 @@ function installSetViews(o) {
     if (!set) return [];
     return enlarged !== null || tight() ? [set.active] : set.views.map((_, i) => i);
   }
-  function namesOf(show2) {
-    const b = besideIn(show2);
-    if (b) return asks(show2) ? [] : [other(b.role)];
-    const of = stainsIn(show2, has());
-    return of.length === 1 ? [alone(of[0])] : of.map(inColor);
+  function namesOf(v) {
+    const b = besideIn(v.show);
+    if (b) return asks(v.show) ? [] : [other(b.role)];
+    const of = stainsIn(v.show, has());
+    return of.length === 1 && !v.color ? [alone(of[0])] : of.map(inColor);
   }
-  function color(l, i) {
-    const c = channelFromLayer(l);
-    return c.kind === "channel" && c.color !== "#ffffff" ? c.color : COLORS[stains[i].stain] ?? paletteColor(i);
+  function lookBeside(l, i) {
+    const { kind, color, lut } = channelFromLayer(l);
+    const own = kind === "channel" && (!isWhite({ color, lut }) || grays.has(stains[i].stain));
+    return own ? { color, lut } : { color: stains[i].color ?? paletteColor(i), lut: "color" };
   }
+  const grayAlone = (stain) => !!set?.views.some((v) => v.color === false && stainsIn(v.show, has()).join() === stain);
+  function lookAlone(l, i) {
+    const { color, lut } = channelFromLayer(l);
+    return grayAlone(stains[i].stain) ? { color: "#ffffff", lut: "color" } : { color, lut };
+  }
+  const nameColor = (c) => c.lut === "fire" || isWhite(c) ? "" : c.color;
   const measured = (stain) => owned.has(stain) ? void 0 : ranges.get(stain);
   function make(list) {
-    const on = new Set([...seen().map((i) => set.views[i].show), ...going ? [going.from] : []].flatMap(namesOf));
+    const on = new Set([...seen().map((i) => set.views[i]), ...going ? [going.from] : []].flatMap(namesOf));
     const out = [];
     const found = stains.flatMap((s, i) => {
       const l = list.find((x) => x.name === s.layer);
       return l ? [{ s, i, l }] : [];
     });
-    colors = found.map(({ s, i, l }) => ({ stain: s.stain, color: color(l, i) }));
+    colors = found.map(({ s, i, l }) => ({ stain: s.stain, color: nameColor(lookBeside(l, i)), own: nameColor(lookAlone(l, i)) }));
     const base = (l) => ({ type: "image", source: l.source });
     const hidden = (name2) => on.has(name2) ? {} : { visible: false };
-    for (const { s, l } of found) {
+    for (const { s, i, l } of found) {
       const c = channelFromLayer(l);
-      const look = c.kind === "channel" ? { shader: CHANNEL_SHADER, shaderControls: channelControls({ ...c, color: "#ffffff", lut: "color" }) } : { shader: l.shader, shaderControls: l.shaderControls ?? {} };
+      const look = c.kind === "channel" ? { shader: CHANNEL_SHADER, shaderControls: channelControls({ ...c, ...lookAlone(l, i) }) } : { shader: l.shader, shaderControls: l.shaderControls ?? {} };
       out.push({ ...base(l), ...look, name: alone(s.stain), opacity: 1, blend: "default", ...hidden(alone(s.stain)) });
     }
     for (const { s, i, l } of found) {
-      const c = { ...channelFromLayer(l), ...measured(s.stain), color: color(l, i), lut: "color" };
+      const c = { ...channelFromLayer(l), ...measured(s.stain), ...lookBeside(l, i) };
       out.push({
         ...base(l),
         name: inColor(s.stain),
@@ -2617,7 +2625,7 @@ function installSetViews(o) {
     const images = new Set(all.filter((l) => l.type === "image").map((l) => l.name));
     const used = /* @__PURE__ */ new Set();
     const out = seen().map((i) => {
-      const next = namesOf(set.views[i].show);
+      const next = namesOf(set.views[i]);
       const from = going?.view === i ? namesOf(going.from) : [];
       const here = [...new Set(from.length === 1 ? [...next, ...from] : [...from, ...next])].filter((n) => names.includes(n));
       for (const n of here) used.add(n);
@@ -2735,6 +2743,7 @@ function installSetViews(o) {
     beside = [...others];
     ranges = /* @__PURE__ */ new Map();
     owned = /* @__PURE__ */ new Set();
+    grays = /* @__PURE__ */ new Set();
     size = um2;
     panels = [];
     measure();
@@ -2802,7 +2811,7 @@ function installSetViews(o) {
     if (!set || i === set.active || !set.views[i]) return;
     const one = seen().length === 1 && set.views.length > 1;
     if (one) keepPlaces();
-    const from = set.views[set.active].show;
+    const from = set.views[set.active];
     set.active = i;
     if (enlarged !== null) enlarged = i;
     if (one) {
@@ -2817,7 +2826,8 @@ function installSetViews(o) {
   async function show(i, next) {
     const v = set?.views[i];
     if (!set || !v || sameImages(v.show, next) || !(stainsIn(next, has()).length || besideIn(next)) || o.drawing()) return;
-    const before = v.show;
+    const before = { ...v };
+    if (stainsIn(v.show, has()).length > 1) v.color = true;
     v.show = [...next];
     if (set.set !== "flip" || next.length > 1 || next[0] === ALL) set.changed = true;
     if (seen().includes(i)) await arrive(i, before);
@@ -2841,11 +2851,16 @@ function installSetViews(o) {
   function ready(i) {
     const p = panels[seen().indexOf(i)];
     if (!p || !set?.views[i]) return false;
-    const names = new Set(namesOf(set.views[i].show));
+    const names = new Set(namesOf(set.views[i]));
     if (!names.size || besideIn(set.views[i].show)?.lost) return true;
     const { managedLayers } = core.viewer.layerManager;
     const drawn = new Set(managedLayers.filter((m) => names.has(m.name)).flatMap((m) => m.layer?.renderLayers ?? []));
     return drawn.size > 0 && imageReady(p.panel.sliceView, (l) => drawn.has(l));
+  }
+  function colored() {
+    const of = (v2) => stainsIn(v2.show, has()).length;
+    const v = set && [set.views[set.active], ...set.views].find(of);
+    return !!v && (of(v) > 1 || !!v.color);
   }
   async function flip(by = 1) {
     if (!set || o.drawing()) return;
@@ -2856,7 +2871,7 @@ function installSetViews(o) {
   function add(show_) {
     if (!set || set.views.length >= MAX_VIEWS || o.drawing()) return;
     enlarged = null;
-    set.views.push({ show: [...show_] });
+    set.views.push({ show: [...show_], ...colored() ? { color: true } : {} });
     set.active = set.views.length - 1;
     set.changed = true;
     changed();
@@ -2945,7 +2960,7 @@ function installSetViews(o) {
   }
   const overText = (over2) => over2.length ? `with ${over2.map((o2) => o2 === LABELS ? "labels" : o2.slice(7).replace(/^(allineate|hwseg) /, "")).join(", ")}` : "image only";
   const overOf = (v) => v.over && !quick && !v.over.includes(LABELS) && core.layers().some(isTraceLayer) ? [LABELS, ...v.over] : v.over;
-  const colorOf = (stain) => colors.find((c) => c.stain === stain)?.color ?? "#ffffff";
+  const colorOf = (stain) => colors.find((c) => c.stain === stain)?.color || "#ffffff";
   function menu(at, i) {
     const now = () => stainsIn(set?.views[i]?.show ?? [], has());
     const pic = besideIn(set?.views[i]?.show ?? []);
@@ -3004,7 +3019,8 @@ function installSetViews(o) {
     const v = set.views[i];
     const of = stainsIn(v.show, has());
     const alone2 = of[0] ?? besideIn(v.show)?.name ?? viewText(v.show);
-    const letters = of.length > 1 ? of.map((s) => ({ text: s, color: colorOf(s) })) : [{ text: alone2, color: "" }];
+    const own = colors.find((c) => c.stain === of[0])?.own;
+    const letters = of.length > 1 ? of.map((s) => ({ text: s, color: colorOf(s) })) : [{ text: alone2, color: v.color && of[0] ? colorOf(of[0]) : own ?? "" }];
     const n = set.views.length;
     const one = seen().length === 1;
     const drawn = overOf(v);
@@ -3061,7 +3077,7 @@ function installSetViews(o) {
         h2.scale.replaceChildren(b.text, bar);
       }
       words(h2, set.views[i].show);
-      const wait = going?.slow && going.view === i || empty(set.views[i].show);
+      const wait = going?.slow && going.view === i || empty(set.views[i]);
       const here = performance.now() < noDraw && i === set.active && besideIn(set.views[i].show);
       const lost = failed(set.views[i].show);
       const slow = late(set.views[i].show);
@@ -3106,16 +3122,16 @@ function installSetViews(o) {
     const b = besideIn(show_);
     if (!b || b.lost || asks(show_)) return null;
     const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role));
-    const drawn = l?.layer?.renderLayers.length && !empty(show_);
+    const drawn = l?.layer?.renderLayers.length && !empty({ show: [...show_] });
     const part = b.part?.();
     if (drawn) askedAt.delete(b.role);
     else if (!askedAt.has(b.role) || part !== void 0 && part !== parts.get(b.role)) askedAt.set(b.role, performance.now());
     if (part !== void 0) parts.set(b.role, part);
     return drawn ? null : performance.now() - askedAt.get(b.role) > LONG ? "long" : "soon";
   }
-  function empty(show_) {
-    const names = new Set(namesOf(show_));
-    const b = besideIn(show_);
+  function empty(v) {
+    const names = new Set(namesOf(v));
+    const b = besideIn(v.show);
     if (b && names.size && !b.layer) return !b.lost;
     const { managedLayers } = core.viewer.layerManager;
     const of = managedLayers.filter((m) => names.has(m.name)).flatMap((m) => m.layer?.renderLayers.map((r) => r.layerChunkProgressInfo) ?? []);
@@ -3374,24 +3390,36 @@ function installSetViews(o) {
     /** the stains as the chosen view shows them; null: it shows another picture */
     stains() {
       if (!set || besideIn(set.views[set.active].show)) return null;
-      const on = stainsIn(set.views[set.active].show, has());
+      const v = set.views[set.active];
+      const on = stainsIn(v.show, has());
+      const mixed = on.length > 1 || !!v.color;
       const list = core.layers();
       return stains.flatMap((s, i) => {
         const l = list.find((x) => x.name === s.layer);
         if (!l) return [];
-        const range = on.length > 1 ? measured(s.stain) : void 0;
-        const own = channelFromLayer(l).color;
-        return [{ ...s, shown: on.includes(s.stain), color: on.length > 1 ? color(l, i) : own, ...range ? { range } : {} }];
+        const range = mixed ? measured(s.stain) : void 0;
+        const { color, lut } = (mixed ? lookBeside : lookAlone)(l, i);
+        return [{ layer: s.layer, stain: s.stain, shown: on.includes(s.stain), color, fire: lut === "fire", ...range ? { range } : {} }];
       });
     },
     /** the names of the views on screen, for a person who picks one */
     names: () => set ? seen().map((i) => ({ view: i, name: shortName(set.views[i].show) })) : [],
-    /** the layers whose range a person set: where several are combined, too, it takes the place of the measured one */
-    setOwned(layers) {
-      const next = stains.filter((s) => layers.includes(s.layer)).map((s) => s.stain);
-      if (next.length === owned.size && next.every((s) => owned.has(s))) return;
-      owned = new Set(next);
+    /** the layers whose range a person set: where several are combined, too, it takes the place of the measured one; and those made gray */
+    setOwned(ranged, gray) {
+      const of = (layers) => new Set(stains.filter((s) => layers.includes(s.layer)).map((s) => s.stain));
+      const same = (a, b) => a.size === b.size && [...a].every((s) => b.has(s));
+      const [r, g] = [of(ranged), of(gray)];
+      if (same(r, owned) && same(g, grays)) return;
+      owned = r;
+      grays = g;
       if (set) core.refreshViews();
+    },
+    colored,
+    /** a person gave a stain a color: a set from an old link, where a stain alone is gray, shows it from now on */
+    recolored() {
+      if (set) {
+        for (const v of set.views) if (v.color === false) delete v.color;
+      }
     },
     /** each stain gets its own brightness range where several are combined (at one range for all they look alike) */
     setRanges(next) {
