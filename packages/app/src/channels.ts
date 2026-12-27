@@ -5,6 +5,8 @@
 // renders it, and the viewer core applies the edits (ViewerCore.patchLayer: no reload of the image data).
 // Why one layer per channel and not one volume with num_channels > 1: see docs/user/CHANNELS.md ("Design").
 import {
+  autoLook,
+  type Auto,
   imageSource,
   layerSourceUrl,
   NG_SHADER,
@@ -714,41 +716,18 @@ export function parseChannelState(x: unknown, inner = false): ChannelState | nul
 // ---- automatic window
 
 /**
- * A window for a channel from a sample of its image (log(I+1) values, e.g. one plane at the coarsest level): lo and hi are
- * low and high percentiles of the voxels above `floor` (zeros are outside the data), gamma brings the mean to 0.4 (the form
- * of the exposure program's answer). null when fewer than 100 voxels are above the floor.
+ * What Auto sets for a stain that is shown alone (@hwseg/core autolook.ts), from log(I+1) values: `seen` in view, `plane` of the whole plane,
+ * coarser. Counts under 10 are outside the data. null when there is hardly any tissue in view.
  */
 export function autoWindow(
-  v: ArrayLike<number>,
-  o: { pLo?: number; pHi?: number; floor?: number } = {},
-): { lo: number; hi: number; gamma: number } | null {
-  const pLo = o.pLo ?? 0.005,
-    pHi = o.pHi ?? 0.998,
-    floor = o.floor ?? Math.log(11);
-  const BINS = 1200,
-    W = 12 / BINS,
-    hist = new Float64Array(BINS);
-  let n = 0,
-    sum = 0;
-  for (let i = 0; i < v.length; i++) {
-    const x = v[i] ?? 0;
-    if (!(x >= floor)) continue;
-    hist[Math.min(BINS - 1, Math.floor(x / W))]!++;
-    n++;
-    sum += x;
-  }
-  if (n < 100) return null;
-  const pct = (p: number) => {
-    let acc = 0;
-    for (let b = 0; b < BINS; b++) if ((acc += hist[b]!) >= p * n) return (b + 0.5) * W;
-    return 12;
-  };
-  const lo = clamp(pct(pLo), CONTROL_RANGE.lo);
-  const hi = clamp(Math.max(pct(pHi), lo + 0.5), CONTROL_RANGE.hi);
-  const um = Math.min(0.95, Math.max(0.05, (sum / n - lo) / Math.max(hi - lo, 0.01)));
-  const gamma = clamp(Math.log(0.4) / Math.log(um), [0.4, 2.5]);
-  const r2 = (x: number) => Math.round(x * 100) / 100;
-  return { lo: r2(lo), hi: r2(hi), gamma: r2(gamma) };
+  seen: ArrayLike<number>,
+  plane: ArrayLike<number> = seen,
+): { lo: number; hi: number; gamma: number; of: Auto['of'] } | null {
+  const above = (v: ArrayLike<number>, floor: number) => Array.from(v).filter((x) => x > floor);
+  const w = autoLook(above(seen, Math.log(10.5)), above(plane, 0), { narrow: 0.5 });
+  if (!w) return null;
+  const r2 = (x: number, r: readonly [number, number]) => Math.round(clamp(x, r) * 100) / 100;
+  return { lo: r2(w.black, CONTROL_RANGE.lo), hi: r2(w.white, CONTROL_RANGE.hi), gamma: r2(w.gamma, CONTROL_RANGE.gamma), of: w.of };
 }
 
 /**
