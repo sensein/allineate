@@ -288,6 +288,10 @@ export interface Away {
   /** earlier texts of comments */
   earlier: number;
   unknown?: boolean;
+  /** the shapes of a file, by id: a reload brings back no shape of a file, as a link has none (#254) */
+  shapes?: string[];
+  /** a file has labels that no shape holds */
+  labels?: boolean;
 }
 /** the comments that a tab keeps beside its view, for a reload */
 export interface KeptTalk {
@@ -322,7 +326,15 @@ export function readTalk(v: unknown): KeptTalk | null {
       .map(([id, list]) => [id, readRecords(list).records]),
     changed: ids(k.changed),
     mine: ids(k.mine),
-    away: a ? { comments: n(a.comments), earlier: n(a.earlier), ...(a.unknown ? { unknown: true } : {}) } : null,
+    away: a
+      ? {
+          comments: n(a.comments),
+          earlier: n(a.earlier),
+          ...(a.unknown ? { unknown: true } : {}),
+          ...(ids(a.shapes).length ? { shapes: [...new Set(ids(a.shapes))] } : {}),
+          ...(a.labels ? { labels: true } : {}),
+        }
+      : null,
   };
 }
 /** `a`, and the comments of this list are not here either */
@@ -338,15 +350,47 @@ export function withoutTalk(v: unknown): KeptTalk | null {
   const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
   return { of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
 }
-export const noneAway = (a: Away | null): boolean => !a || !(a.comments || a.earlier || a.unknown);
-/** "The saved file has 3 comments and 1 earlier text of comments that the reload could not bring back" */
+export const noneAway = (a: Away | null): boolean => !a || !(a.comments || a.earlier || a.unknown || a.shapes?.length || a.labels);
+const and = (l: readonly string[]): string => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}` : (l[0] ?? ''));
+/** "The saved file has 2 shapes and 3 comments that the reload could not bring back"; "The saved file has labels that no shape holds.
+ *  The reload could not bring them back" */
 export function awayText(a: Away): string {
   if (a.unknown)
     return 'The page was updated, and this reload could not bring back comments. If the saved file has some, they are not here';
-  const some = [a.comments ? `${a.comments} comment${a.comments === 1 ? '' : 's'}` : '', a.earlier ? earlierText(a.earlier) : ''].filter(
-    Boolean,
+  const k = a.shapes?.length ?? 0;
+  const some = [
+    k ? `${k} shape${k === 1 ? '' : 's'}` : '',
+    a.comments ? `${a.comments} comment${a.comments === 1 ? '' : 's'}` : '',
+    a.earlier ? earlierText(a.earlier) : '',
+  ].filter(Boolean);
+  if (a.labels) return `The saved file has ${and([...some, 'labels that no shape holds'])}. The reload could not bring them back`;
+  return `The saved file has ${and(some)} that the reload could not bring back`;
+}
+/** what is away, in short: "shapes and comments" */
+export function awayKinds(a: Away): string {
+  return and(
+    [a.shapes?.length ? 'shapes' : '', a.labels ? 'labels' : '', a.comments || a.earlier || a.unknown ? 'comments' : ''].filter(Boolean),
   );
-  return `The saved file has ${some.join(' and ')} that the reload could not bring back`;
+}
+/** `a` once a file is opened: the shapes of it are back, and its labels if it has some. Its comments are back when it brought back all
+ *  that was away of a file (it is the saved file), and not when it is another file */
+export function fileBack(a: Away | null, shapes: Iterable<string>, labels: boolean): Away | null {
+  if (!a) return null;
+  const here = new Set(shapes);
+  const left = (a.shapes ?? []).filter((id) => !here.has(id));
+  const rest = left.length > 0 || (!!a.labels && !labels);
+  const b: Away = {
+    ...(rest ? { comments: a.comments, earlier: a.earlier, ...(a.unknown ? { unknown: true } : {}) } : { comments: 0, earlier: 0 }),
+    ...(left.length ? { shapes: left } : {}),
+    ...(a.labels && !labels ? { labels: true } : {}),
+  };
+  return noneAway(b) ? null : b;
+}
+/** `a` once the comments are back ("Add only the comments" of the saved file): its shapes and labels are not */
+export function commentsBack(a: Away | null): Away | null {
+  if (!a) return null;
+  const b: Away = { comments: 0, earlier: 0, ...(a.shapes?.length ? { shapes: a.shapes } : {}), ...(a.labels ? { labels: true } : {}) };
+  return noneAway(b) ? null : b;
 }
 
 /** the records `ids` get the name `to` in place of `from` */

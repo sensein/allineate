@@ -22,7 +22,7 @@ import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, dis
   isClosedKind, minVertices, endsAtStart, simplifyClosed, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
   inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeCentre, factorAt, rescaleLabels } from './trace.js';
 import { labelKey } from './labels.js';
-import { COMMENT_LIMITS, act, alsoAway, awayText, commentsText, countComments, joinAll, limitFile, NO_NAME, noneAway, readRecords, readTalk, recordsForView, rename, takeIn } from './comments.js';
+import { COMMENT_LIMITS, act, alsoAway, awayKinds, awayText, commentsBack, commentsText, countComments, fileBack, joinAll, limitFile, NO_NAME, noneAway, readRecords, readTalk, recordsForView, rename, takeIn } from './comments.js';
 import { contentChange, levelFactor, xPerPixel } from './core.js';
 import { PROJECT_LIMITS, checkLabelFile, checkLabelFileSize } from './project.js';   // the caps every label and project file reader shares
 
@@ -194,6 +194,13 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     return { type: 'polyline', id: 'trace-' + s.id, points: pts, description: JSON.stringify(m), props: [names.indexOf(s.axis), slab.plane, slab.half, outlineColor(s), hidden.has(s.id) ? 1 : 0] };
   }
   const hasLoaded = () => store.edits.some((e) => e.loaded);
+  const heldByNone = (e) => !e.shape && !e.removed && !!e.data && e.data.length > 0;   // voxels of a file that no shape holds
+  /** what is away, less the shapes and labels of a file that are here again by another way (#496 brings back what was not saved) */
+  function awayNow(all = false) {
+    const a = all ? [...left.values()].reduce(alsoAway, away) : away; if (!a || !(a.shapes || a.labels)) return noneAway(a) ? null : a;
+    const here = new Set(store.shapes.map((q) => q.id)), b = { ...a, shapes: (a.shapes || []).filter((id) => !here.has(id)), labels: !!a.labels && !store.edits.some((e) => e.loaded && heldByNone(e)) };
+    if (!b.shapes.length) delete b.shapes; if (!b.labels) delete b.labels; return noneAway(b) ? null : b;
+  }
   // What the last export or project file holds: the edits as they were then (stale: they were changed since in another way). Labels a link redrew and a file just
   // loaded count as saved (the link and the file have them). Asked before the view goes (shell.js, unsaved).
   const mark = () => ({ store, rev: store.rev, edits: new Set(store.edits) });
@@ -223,7 +230,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const changes = () => { const now = new Set(store.edits); return new Set([...store.edits.filter((e) => !isSaved(e)), ...[...saved.edits].filter((e) => !now.has(e))].map((e) => (e.shape ? e.shape.id : e.removed || e.id))).size; };   // a deleted loaded shape: its mark has its id
   /** null when nothing would be lost; count: shapes that differ from the last save; own: traced labels that are not saved, loaded: a file's labels are part of it, drawing: a shape is not finished */
   function unsaved() {
-    const n = changes(), changed = n > 0 || !!saved.stale;
+    const n = changes(), changed = n > 0 || !!saved.stale, away = awayNow();
     return changed || drawing || making.length || refills || away ? { own: store.edits.filter((e) => !e.loaded && !isSaved(e)).length + making.length, changed: changed || refills > 0, count: (changed ? Math.max(1, n) : 0) + making.length + (away ? 1 : 0), away,
       loaded: changed && hasLoaded(), drawing: !!drawing } : null;
   }
@@ -672,7 +679,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       if (!(await ask(r.news))) { note('trace: the comments of a file were not added', 'Nothing was added.'); return null; }
       if (store === was && store.rev === rev) break; r = readComments(docs);       // the shapes changed meanwhile: what was said is not true any more
     }
-    if (!r.elsewhere && !r.leftOut && away) { away = null; heard(); }
+    if (!r.elsewhere && !r.leftOut && away) { away = commentsBack(away); heard(); }   // the shapes and labels of a file are not back with its comments
     const { next, news, shapes, elsewhere, leftOut } = r, comments = news.added.length, deleted = news.deleted.length + news.deletedByOther.length, n = (k, what) => (k ? `${what}: ${k}.` : '');
     const changed = store.replaceEach((e) => (e.shape && next.has(e.shape.id) ? { ...e, shape: withRecords(e.shape, next.get(e.shape.id)) } : e));
     const told = [comments ? `New: ${commentsText({ comments, shapes })}.` : '', n(news.changed.length, 'Changed'), n(deleted, 'Deleted'), n(news.threads, 'Resolved or opened again')].filter(Boolean).join(' ');
@@ -913,7 +920,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     }
     for (const e of edits) if (e.shape && e.shape.records) fromFile.set(e.shape.id, e.shape.records);
     if (!edits.length) edits.push({ id: store.newId(), task: Object.keys(TRACE_TASKS)[0], box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid });   // keeps the file for export
-    store.addBase(...edits); saved = { ...saved, edits: new Set([...saved.edits, ...edits]) }; away = null; refreshLayers();
+    store.addBase(...edits); saved = { ...saved, edits: new Set([...saved.edits, ...edits]) }; away = fileBack(away, r.meta.outlines.map((o) => o.id), edits.some(heldByNone)); refreshLayers();
     const change = grid.z.file ? contentChange(vol.content, grid.z.file.content) : 'same', changed = change === 'changed' ? 'The image has changed on DANDI since these labels were made: check that they still fit. ' : change === 'unknown' ? 'This page cannot tell whether the image has changed since these labels were made: DANDI has, or had, no checksum for it. ' : '';
     const lost = leftOut ? `. ${leftOut} comment record${leftOut === 1 ? ' was' : 's were'} left out: not readable, or over the limit` : '';
     note(`trace: ${changed}loaded ${r.meta.blocks.length} label blocks and ${r.meta.outlines.length} outlines (level ${grid.level})${talk.comments ? `, ${commentsText(talk)}` : ''}${madeBy([...r.meta.blocks, ...r.meta.outlines])}; links cannot carry loaded labels, export instead${elsewhere(vol)}${lost}`, ...(changed || lost ? [`${changed}Loaded: ${r.meta.blocks.length} label blocks and ${r.meta.outlines.length} outlines${elsewhere(vol)}${lost}.`] : []));
@@ -1018,23 +1025,27 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     // take mark() before an export starts and give it to saved() once the file is out: what was drawn in between stays unsaved
     unsaved, mark, saved(m) { saved = m; away = null; heard(); },   // the person was asked about what is away (shell.js)
     /** what the last file has and this page does not since a reload, in words, or null. all: also what is still to come */
-    away(all = false) {
-      const a = all ? [...left.values()].reduce(alsoAway, away) : away; return noneAway(a) ? null : awayText(a);
-    },
+    away(all = false) { const a = awayNow(all); return a && awayText(a); },
+    /** the same in short ("shapes and comments"), or null */
+    awayKinds(all = false) { const a = awayNow(all); return a && awayKinds(a); },
     /** the comments as they were last saved, for a reload (KeptTalk of comments.ts). Those on the shapes of a file stay in that file, as the shapes do */
     savedTalk() {
       const of = [...left], changed = back ? back.changed.filter((id) => left.has(id)) : [], ids = new Set(); let gone = { comments: 0, earlier: 0, ...away };
+      const shapes = new Set((away && away.shapes) || []); let labels = !!(away && away.labels);   // a file, its shapes included, does not come back (#254)
       for (const e of saved.edits) {
+        if (e.loaded) { if (e.shape) shapes.add(e.shape.id); else if (heldByNone(e)) labels = true; }
         const l = e.shape ? recordsOf(e.shape) : NO_RECORDS; if (!l.length) continue; if (e.loaded) { gone = alsoAway(gone, l); continue; }
         const now = store.shapeEdit(e.shape.id), v = recordsForView(l, now ? recordsOf(now.shape) : l); of.push([e.shape.id, v.records]); gone.earlier += v.earlier; if (v.changed || loose.has(e)) changed.push(e.shape.id);
         for (const r of v.records) if (mine.has(r.id)) ids.add(r.id);
       }
+      gone = { ...gone, ...(shapes.size ? { shapes: [...shapes] } : {}), ...(labels ? { labels: true } : {}) };
       return { of, changed, mine: [...ids, ...(back ? back.mine.filter((id) => mine.has(id) && !ids.has(id)) : [])], away: noneAway(gone) ? null : gone };
     },
     /** for a reload (#483): the ids of the outlines in `layers` (of a view state) that belong to shapes of this page, and the outlines of the
      *  shapes as they were last saved; null when a layer that these need is gone */
     savedOutlines(layers) {
-      const kept = [...saved.edits].filter(drawable), old = layers.find((l) => l.name === OUTLINES), ids = new Set([...store.edits, ...saved.edits].filter((e) => e.shape).map((e) => 'trace-' + e.shape.id));
+      // a file's shapes are left out: they do not come back, and an outline without its shape in the list misleads (#254)
+      const kept = [...saved.edits].filter((e) => drawable(e) && !e.loaded), old = layers.find((l) => l.name === OUTLINES), ids = new Set([...store.edits, ...saved.edits].filter((e) => e.shape).map((e) => 'trace-' + e.shape.id));
       if (kept.length && !(grid && old && kept.every((e) => layers.some((l) => l.name === 'trace: ' + e.task)))) return null;
       const names = kept.length ? Object.keys(outlineDims(old)) : []; return { name: OUTLINES, ids, outlines: kept.map((e) => outlineAnnotation(e, names)) };
     },
