@@ -130,6 +130,8 @@ The composite palette starts with green and magenta, which stay distinct for peo
 
 **Original** takes back presets, colors, **Only**, hidden stains and **Add the channels up**. It works in the same way however the
 slab was opened: in gray, as a scene of the home page in colors of its own, or with stains that you added before you changed colors.
+Stains that you showed or added stay; one that you hid and that was there at the start comes back. The order in which you show and hide
+stains makes no difference: a stain that opened in gray is gray again as soon as it is alone, unless you chose a color.
 A range, gamma or opacity that you set by hand stays, and the panel says so for range and gamma. **Reset** takes those back too, for one channel.
 Both go back to the same start. The button is marked while the
 original colors are on screen. A link to a view with changed colors holds the start too, so **Original** also works for the person

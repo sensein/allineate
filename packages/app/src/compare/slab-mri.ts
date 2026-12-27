@@ -137,6 +137,12 @@ function fitted(p: SlabPlaces, at: Pick<SlabGrid, 'sample' | 'session' | 'stain'
 /** the error of the stain `of`, which stands where `by` was fitted */
 export const offText = (off: number, of: string, by: string) => `about ${off} mm off${of === by ? '' : ` in ${of}`}`;
 export const isMisplaced = (no: string | undefined) => /wrong places/.test(no ?? '');
+/**
+ * How coarse the MRI may be, in voxels per pixel of the screen (issue #473). Neuroglancer compares them in all three directions, also in
+ * depth, where nothing is seen, and there the fits stretch the MRI by a few percent. At 1 it therefore read the finest level for a whole
+ * slab on a laptop, 120 of 167 MB. Zoomed in, the finest level comes as before.
+ */
+const MRI_SCALE = 1.5;
 /** The fit counts in the voxel size of the files: at their places, a slab that is drawn with another one does not fit. */
 const otherSize = (at: SlabGrid, high?: number | null) => !at.corrected && !!high && Math.abs(at.sp[1]! / high - 1) > 0.05;
 export function placeOf(p: SlabPlaces, at: SlabGrid): Affine | null {
@@ -197,6 +203,7 @@ export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | n
       shader: `#uicontrol invlerp normalized(range=[${p.mri.range.join(', ')}])\nvoid main() { emitGrayscale(normalized()); }`,
       opacity: 1,
       blend: 'default',
+      crossSectionRenderScale: MRI_SCALE,
     } as unknown as LayerSpec,
     text,
     trust: trust(of, off),

@@ -2225,6 +2225,8 @@ function bestGrid(n, width, height, shape, layout = "auto", head = 0) {
 var WAIT = 3e4;
 var SAY = 250;
 var LONG = 15e3;
+var ROUGH = 3.5;
+var ROUGH_FOR = 3e4;
 var ANSWER = 2500;
 var COLORS = { NN: "#4be06b", YO: "#ff5be0", LEC: "#4aa8ff" };
 var NARROW = 330;
@@ -2243,6 +2245,7 @@ function installSetViews(o) {
   let answers = () => {
   };
   let going = null;
+  let rough = 0;
   let was = null;
   let colors = [];
   let ranges = /* @__PURE__ */ new Map();
@@ -2316,10 +2319,22 @@ function installSetViews(o) {
     }
     for (const b of beside)
       if (on.has(other(b.role))) {
-        if (b.layer) out.push({ ...b.layer, name: other(b.role) });
+        if (b.layer) out.push({ ...b.layer, ...rough && fine(b) ? { crossSectionRenderScale: ROUGH } : {}, name: other(b.role) });
         else bringIn(b);
       }
     return out;
+  }
+  const fine = (b) => b.layer?.crossSectionRenderScale;
+  function refine() {
+    if (!set || !rough) return;
+    const waits = seen().some((i) => stainsIn(set.views[i].show, has()).length && !ready(i));
+    if (waits && performance.now() - rough < ROUGH_FOR) return;
+    rough = 0;
+    for (const b of beside) {
+      const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role));
+      const target = l?.layer?.sliceViewRenderScaleTarget;
+      if (target && fine(b)) target.value = fine(b);
+    }
   }
   function bringIn(b) {
     const { load } = b;
@@ -2473,6 +2488,7 @@ function installSetViews(o) {
     going = null;
     enlarged = null;
     set = structuredClone(next);
+    rough = performance.now();
     if (!quick) together2(set);
     if (first)
       was = {
@@ -2947,6 +2963,7 @@ function installSetViews(o) {
   });
   setInterval(() => {
     if (!set) return;
+    refine();
     if (stale()) return settle();
     if (inUse()) return draw();
     measure();

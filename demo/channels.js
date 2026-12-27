@@ -385,15 +385,50 @@ var sameColors = (s, start) => s.blend === start.blend && s.channels.every((c) =
   return !o || c.color === o.color && c.lut === o.lut;
 });
 var isOriginal = (s, start) => sameColors(s, start) && s.solo === start.solo && s.channels.every((c) => c.visible === (entry(start, c.layer)?.visible ?? c.visible));
-function keepColors(now, was) {
-  const changed = !!was && (was.changed ? !isOriginal(now, was.start) : !sameColors(now, was.start));
-  return { start: changed ? was.start : was ? withNumbers(now, was.start) : now, changed };
-}
 var NUMBERS = ["lo", "hi", "gamma", "contrast", "brightness"];
-var withNumbers = (s, start) => withChannels(s, (c) => {
-  const o = entry(start, c.layer) ?? start.channels.find((q) => q.stain && q.stain === c.stain);
-  return o ? { ...c, ...numbersOf(o), kind: c.color === "#ffffff" && c.lut === "color" && c.kind !== "custom" ? o.kind : c.kind } : c;
-});
+var openedEntry = (o, now, c) => entry(o.view, c.layer) ?? o.view.channels.find((q) => q.stain && q.stain === c.stain && !entry(now, q.layer));
+function openedAs(now, was, added = /* @__PURE__ */ new Set()) {
+  if (!was || !was.view.channels.length) return { view: now, wanted: {} };
+  const more = now.channels.filter((c) => !openedEntry(was, now, c));
+  if (!more.length) return was;
+  const bare = (c) => added.has(c.layer) ? { ...c, color: "#ffffff", lut: "color" } : c;
+  const wanted = Object.fromEntries(more.map((c) => [c.layer, c.visible]));
+  return {
+    view: { ...was.view, channels: [...was.view.channels, ...more.map((c) => ({ ...bare(c), visible: false }))] },
+    wanted: { ...was.wanted, ...wanted }
+  };
+}
+function wantShown(o, now, shown, gone = false) {
+  const wanted = { ...o.wanted };
+  now.channels.forEach((c, i) => {
+    const e = openedEntry(o, now, c);
+    if (!e || !gone && isShown(now, c) === !!shown[i]) return;
+    if (shown[i] || !e.visible || gone) wanted[e.layer] = !!shown[i];
+    else delete wanted[e.layer];
+  });
+  return { ...o, wanted };
+}
+function openedLook(o, now, shown) {
+  const channels = now.channels.map((c, i) => {
+    const e = openedEntry(o, now, c);
+    return { ...e ?? c, layer: c.layer, visible: !!shown[i] };
+  });
+  const solo = channels.some((c) => c.layer === o.view.solo) ? o.view.solo : null;
+  return colored({ ...now, channels, blend: o.view.blend, solo, preset: o.view.preset });
+}
+var originalOf = (o, now) => openedLook(
+  o,
+  now,
+  now.channels.map((c) => {
+    const e = openedEntry(o, now, c);
+    return !e || (o.wanted[e.layer] ?? e.visible);
+  })
+);
+var showStains = (o, s, shown, untouched = colorsUntouched(o, s)) => untouched ? { ...backTo(s, openedLook(o, s, shown)), solo: null } : setShown(s, shown);
+function colorsUntouched(o, s) {
+  const shown = s.channels.map((c) => c.visible);
+  return sameColors(s, openedLook(o, s, shown));
+}
 var numbersOf = (c) => ({ ...Object.fromEntries(NUMBERS.map((k) => [k, c[k]])), opacity: c.opacity });
 function backTo(s, start) {
   const solo = s.channels.some((c) => c.layer === start.solo) ? start.solo : null;
@@ -444,14 +479,6 @@ function showOnly(s, layer) {
     s,
     s.channels.map(() => true)
   ) : setSolo(s, layer);
-}
-function startWith(start, now) {
-  const channels = now.channels.map((c, i) => {
-    const o = entry(start, c.layer) ?? start.channels.find((q) => q.stain && q.stain === c.stain && !entry(now, q.layer));
-    if (!o) return c;
-    return o.kind === "plain" && i === 0 ? { ...o, layer: c.layer, kind: "channel", color: paletteColor(0), visible: true } : { ...o, layer: c.layer };
-  });
-  return { ...start, channels, blend: "additive", solo: channels.find((c) => c.layer === start.solo)?.layer ?? null };
 }
 function channelControls(c) {
   return { color: c.color, fire: c.lut === "fire", lo: c.lo, hi: c.hi, contrast: c.contrast, brightness: c.brightness, gamma: c.gamma };
@@ -747,17 +774,20 @@ export {
   channelPatch,
   channelState,
   channelVolume,
+  colorsUntouched,
   controlDefaults,
   gapText,
   isChannelShader,
   isOriginal,
   isReset,
   isShown,
-  keepColors,
   layerPatches,
   memoryOf,
   normColor,
   offsetTransform,
+  openedAs,
+  openedLook,
+  originalOf,
   paletteColor,
   parseChannelState,
   parseStainList,
@@ -776,11 +806,11 @@ export {
   setShown,
   setSolo,
   showOnly,
+  showStains,
   stainFromName,
-  startWith,
   statedGap,
   tissueEdge,
   tissueWindow,
-  withNumbers,
+  wantShown,
   zarrIdsOf2 as zarrIdsOf
 };

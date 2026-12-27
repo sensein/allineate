@@ -9,14 +9,16 @@ import {
   applyPreset,
   backTo,
   isOriginal,
-  keepColors,
+  openedAs,
+  originalOf,
+  showStains,
+  wantShown,
   rangesKept,
   isReset,
   presetOf,
   resetChannel,
   setShown,
   showOnly,
-  startWith,
   PRESETS,
   asChannelLayer,
   autoWindow,
@@ -285,18 +287,47 @@ describe('the way back to what was on screen (issue #482)', () => {
       expect(rangesKept(back, open)).toBe(false);
     }
   });
-  it('the start follows what is on screen until a color changes, and again once the colors are back', () => {
-    const open = scene();
-    const first = keepColors(open, null);
-    expect(first).toEqual({ start: open, changed: false });
-    const fewer = setMuted(open, NN, true);
-    const shown = keepColors(fewer, first);
-    expect(shown).toEqual({ start: fewer, changed: false });
-    const red = applyPreset(fewer, 'red-green');
-    const kept = keepColors(red, shown);
-    expect(kept).toEqual({ start: fewer, changed: true });
-    expect(keepColors(setMuted(red, YO, true), kept).start).toEqual(fewer);
-    expect(keepColors(backTo(red, fewer), kept).changed).toBe(false);
+  it('Original brings the stains of the opening back, and keeps those that the person showed', () => {
+    const open = setMuted(scene(), NN, true);
+    let o = openedAs(open, null);
+    expect(originalOf(o, open)).toEqual(open);
+    expect(originalOf(o, applyPreset(open, 'red-green'))).toEqual(open);
+    o = wantShown(o, open, [true, true]);
+    expect(originalOf(o, open).channels.map((c) => c.visible)).toEqual([true, true]);
+    // one that was there at the start and is switched off comes back
+    o = wantShown(o, showStains(o, open, [true, true]), [false, true]);
+    expect(originalOf(o, open).channels.map((c) => c.visible)).toEqual([true, true]);
+    expect(isOriginal(showStains(o, open, [false, true]), originalOf(o, open))).toBe(false);
+  });
+  it('in any order of showing and hiding, only what is shown decides the colors', () => {
+    const LEC = 'LEC slab';
+    const plain = channelState([single(), { ...single(), name: 'NN slab', visible: false }, { ...single(), name: LEC, visible: false }], {
+      stainOf,
+    });
+    let seed = 7;
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (const open of [plain, setDisplay(scene(), YO, { gamma: 0.8 })])
+      for (let run = 0; run < 40; run++) {
+        const first = open.channels.map((c) => c.visible);
+        let s = open;
+        let o = openedAs(open, null);
+        const set = (shown: boolean[]) => {
+          o = wantShown(o, s, shown);
+          s = showStains(o, s, shown);
+        };
+        for (let k = 0; k < 9; k++) {
+          const i = Math.floor(random() * first.length);
+          set(s.channels.map((c, n) => (n === i ? !c.visible : c.visible)));
+          expect(
+            s.channels.filter((c) => c.visible && c.color === '#ffffff').length && s.channels.filter((c) => c.visible).length > 1,
+          ).toBeFalsy();
+        }
+        expect(backTo(s, originalOf(o, s)).channels.every((c, i) => c.visible || !first[i])).toBe(true);
+        first.forEach((on, i) => on || set(s.channels.map((c, n) => (n === i ? false : c.visible))));
+        expect(backTo(s, originalOf(o, s))).toEqual(open);
+        set(first);
+        expect(s).toEqual(open);
+      }
   });
   it('a range set by hand after the change stays', () => {
     const open = scene();
@@ -312,16 +343,20 @@ describe('the way back to what was on screen (issue #482)', () => {
   it('a stain that is added after the change is there after the way back, in the colors that adding gives', () => {
     const open = channelState([single()], { stainOf });
     const fire = applyPreset(open, 'fire');
-    const added = {
+    const now = {
       ...channelState(two(), { stainOf }),
       channels: [{ ...fire.channels[0]!, layer: YO }, channelFromLayer(two()[1]!, stainOf)],
     };
-    const back = backTo(added, startWith(open, added));
+    const o = openedAs(now, openedAs(open, null), new Set([NN]));
+    const back = backTo(now, originalOf(o, now));
     expect(back.channels.map((c) => [c.layer, c.kind, c.color, c.lut, c.visible])).toEqual([
       [YO, 'channel', '#00ff00', 'color', true],
       [NN, 'channel', '#ff00ff', 'color', true],
     ]);
     expect(back.blend).toBe('additive');
+    // taken out of the view again: one stain, as it opened
+    const left = { ...now, channels: [now.channels[0]!] };
+    expect(backTo(left, originalOf(o, left)).channels).toEqual([{ ...open.channels[0]!, layer: YO }]);
   });
   it('Reset takes one channel back with its range and gamma, and leaves the others', () => {
     const open = scene();
@@ -350,13 +385,12 @@ describe('the way back to what was on screen (issue #482)', () => {
   });
   it('a range set before the change does not move the start', () => {
     const open = scene();
-    const first = keepColors(open, null);
     const moved = setDisplay(open, YO, { lo: 6 });
-    expect(keepColors(moved, first)).toEqual({ start: open, changed: false });
+    expect(originalOf(openedAs(moved, openedAs(open, null)), moved)).toEqual(open);
     const plain = channelState([single()], { stainOf });
     const dark = setDisplay(plain, plain.channels[0]!.layer, { lo: 6 });
     expect(dark.channels[0]!.kind).toBe('channel');
-    expect(keepColors(dark, keepColors(plain, null))).toEqual({ start: plain, changed: false });
+    expect(originalOf(openedAs(dark, openedAs(plain, null)), dark)).toEqual(plain);
   });
   it('a second stain gives both a color, and they add up; one of its own stays', () => {
     const plain = channelState([single(), { ...single(), name: 'NN slab', visible: false }], { stainOf });

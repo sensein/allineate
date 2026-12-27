@@ -4263,6 +4263,7 @@ function modesCss(slow = CSS_SLOW) {
     mine.addEventListener(
       "load",
       () => {
+        if (!mine.sheet?.cssRules.length) return failed();
         clearTimeout(late);
         document.getElementById("hw-css-note")?.remove();
         root.dataset.hwCss = "ok";
@@ -4270,16 +4271,13 @@ function modesCss(slow = CSS_SLOW) {
       },
       { once: true }
     );
-    mine.addEventListener(
-      "error",
-      () => {
-        if (link !== mine) return;
-        clearTimeout(late);
-        say();
-        setTimeout(() => ask(true), 5e3);
-      },
-      { once: true }
-    );
+    mine.addEventListener("error", failed, { once: true });
+    function failed() {
+      if (link !== mine) return;
+      clearTimeout(late);
+      say();
+      setTimeout(() => ask(true), 5e3);
+    }
     mine.href = "modes.css";
   }
 }
@@ -4290,6 +4288,7 @@ function say() {
   again.addEventListener("click", () => location.reload());
   note.append(Object.assign(document.createElement("p"), { textContent: CSS_NOTE }), again);
   (document.body ?? document.documentElement).append(note);
+  again.focus();
 }
 
 // packages/app/src/modes/review.ts
@@ -8373,7 +8372,7 @@ async function installModes(o) {
   panel("annotate", "right", backToReview, regions, talk.box).id = "hw-side";
   const coarseBox = h("div", { id: "hw-coarse", role: "status", hidden: true });
   const partBox = h("div", { id: "hw-part", role: "status", hidden: true });
-  document.querySelector("main")?.append(h("div", { id: "hw-notes" }, partBox, coarseBox));
+  byId("notes")?.append(partBox, coarseBox);
   function sayPart() {
     const run2 = session.mode === "annotate" ? shell.hook()?.partial?.() : null;
     partBox.hidden = !run2;
