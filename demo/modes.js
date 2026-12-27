@@ -9228,6 +9228,26 @@ async function installModes(o) {
     const low = lane && coarse.matches && !track.hidden && main.clientWidth < 620;
     const [host, before] = session.mode === "annotate" && setbar?.parentElement === look2 ? [look2, setbar] : !lane ? [main, null] : low ? [viewBar, null] : [viewBar, planeNav.parentElement === viewBar ? planeNav : null];
     if (warnSign.parentElement !== host || warnSign !== before && warnSign.nextSibling !== before) host.insertBefore(warnSign, before);
+    placeMeasuring();
+  }
+  const measuring = byId("hw-measuring");
+  function placeMeasuring() {
+    const bar = planeNav.parentElement;
+    if (!measuring || !bar) return;
+    if (measuring.parentElement !== bar) bar.append(measuring);
+    if (!measuring.textContent) return void (measuring.style.visibility = "hidden");
+    const [row, all, own2] = [planeNav.getBoundingClientRect(), bar.getBoundingClientRect(), measuring.getBoundingClientRect()];
+    const taken = [...bar.querySelectorAll("button, select, input, span, b, svg, #hw-opt")].filter((e) => !measuring.contains(e)).map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.bottom > row.top && r.top < row.bottom).sort((a2, b) => a2.left - b.left);
+    let [end, gap, at] = [all.left, 0, 0];
+    for (const { left, right } of [...taken, { left: all.right, right: all.right }]) {
+      if (left - end > gap) [gap, at] = [left - end, end];
+      end = Math.max(end, right);
+    }
+    const fits = row.width > 0 && gap >= own2.width + 20;
+    measuring.style.visibility = fits ? "visible" : "hidden";
+    if (!fits) return;
+    measuring.style.left = `${at - all.left - bar.clientLeft + 10}px`;
+    measuring.style.top = `${(row.top + row.bottom - own2.height) / 2 - all.top - bar.clientTop}px`;
   }
   function placeShared() {
     const here = session.mode === "annotate";
