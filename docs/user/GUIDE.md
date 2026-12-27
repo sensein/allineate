@@ -538,6 +538,8 @@ replaced before you say yes.
   person can see it.
 - Not kept: a polygon that is not finished, a comment that was not sent, annotations drawn with Neuroglancer's own tools, and corrected image facts.
 - Undo starts new after the work is brought back.
+- The shapes of a layer that you had hidden come back too, also with a link. If the image shows more shapes than the list has, Save says how many
+  and asks first.
 - If the image takes long, the page says after ten seconds that your unsaved work waits for it. **Save project** waits for that work, too, and asks before
   it makes a file without it.
 - **Reload frame** in the browser's menu loads only the image view again. Saved and unsaved shapes and comments stay, also those of a file.
@@ -556,6 +558,8 @@ outline is another. When a shape's outline or fill must stay as it is, its box s
 shape with holes or more than one piece, or labels where another tool painted over the shapes.
 A reload does not bring back what came from a file: its shapes, its other labels and their comments. Their outlines are not drawn then.
 The page says what the saved file has that is not here, counts it as not saved, and asks before you save. Open the file again to have them.
+Your own shapes come back with the reload, and Save waits until they are back. With more than 20, they wait for your approval in the bar
+above, and Save asks first. The page says which ones the reload could not bring back, for example over the limit of 500.
 [PROJECT-FILE.md](PROJECT-FILE.md) gives the details: what is saved, the limits on files from others, and how to read a
 project file in Python.
 
