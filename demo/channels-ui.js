@@ -5,7 +5,7 @@
 // (state, colors, shader, link form) is demo/channels.js, built from packages/app/src/channels.ts. Docs: docs/user/CHANNELS.md.
 import {
   CHANNEL_SHADER, acquisitionStains, asChannelLayer, autoWindow, channelControls, channelFromLayer, channelState, channelVolume,
-  distinctColors, isDistinct, isOriginal, isStainReset, isShown, isWhite, showOnly, openedAs, originalColors, rangesKept, resetStain, setShown, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState, SP_TOL, STAIN_NOTES,
+  distinctColors, isDistinct, isOriginal, isStainReset, isOpeningRange, isShown, isWhite, fitted, showOnly, openedAs, originalColors, rangesKept, resetStain, setShown, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState, SP_TOL, STAIN_NOTES,
   backToLook, isLook, rangeSet, setBlend, setDisplay, setOverlay, tissueWindow, zarrIdsOf,
 } from './channels.js';
 import { Slab, Zarr } from './zarr.js';
@@ -46,6 +46,11 @@ export function installChannels(o) {
   let linked = null;        // that of the link that is being opened
   let sig = '';             // the layer list `state` was read from
   let rowsKey = '';         // model results the rows were built for
+  let fresh = false;        // the page made this view: no link, project or file gave its settings
+  let bare = null;          // of a link: its layers with nothing of their own, so that the page may choose their range beside others
+  const fits = new Map();   // the range measured for a stain in this view, so that Channels and the views side by side have the same
+  const asked = new Set();  // layers whose measured range was put in or is being read
+  let linkedFits = new Map(), linkedOurs = new Set(), failed = 0;               // the measured ranges that a link holds
   const added = new Set();  // layers of stains that the person added to this view
   let changedView = () => {}, round = 0;                                      // counts the views, so that the panel knows another one
   let dragging = false, adding = false;
@@ -67,7 +72,14 @@ export function installChannels(o) {
     const s = JSON.stringify(layers.map((l) => [l.name, l.type, l.visible, l.opacity, l.blend, l.shader && l.shader.slice(0, 40), l.shaderControls,
       l.selectedAlpha, l.source]));
     if (!force && s === sig) return false;
-    sig = s; state = channelState(layers, { stainOf, placeOf, memory }); memory = memoryOf(state);
+    sig = s;
+    if (!bare) {                                                              // the first look at this view
+      const l = channelState(layers, { stainOf, memory }), shown = l.channels.filter((ch) => isShown(l, ch)), on = shown.length;
+      bare = new Set(l.channels.filter((ch) => ch.kind === 'plain' && isOpeningRange(ch) && (on < 2 || !isShown(l, ch))).map((ch) => ch.layer));
+      if (!fresh && on > 1) for (const ch of shown) asked.add(ch.layer);         // several in a link stay as they came
+      for (const [k, v] of linkedFits) { fits.set(k, v); } linkedOurs = new Set(linkedFits.keys()); linkedFits = new Map();
+    }
+    state = channelState(layers, { stainOf, placeOf, memory, fitOf }); memory = memoryOf(state);
     if (!opened && linked) opened = openedAs(linked, null);
     linked = null; follow();
     const first = state.channels[0];
@@ -76,6 +88,32 @@ export function installChannels(o) {
       extras = state.channels.slice(1).filter((ch) => ch.kind !== 'plain' || isShown(state, ch)).map((ch) => ch.stain).filter((st) => st && av.has(st));
     }
     return true;
+  }
+  /** whether the page chose the range of a layer. What came with a link or a file stays as it came */
+  const ours = (layer) => fresh || added.has(layer) || !!(bare && bare.has(layer)), fitOf = (ch) => (linkedOurs.has(ch.stain) || ours(ch.layer) ? fits.get(ch.stain) : undefined);
+  /** the range of a stain beside others, measured once for a view; null: hardly any tissue in it */
+  const reading = new Map();
+  function measure(layer, stain) {
+    if (fits.has(stain)) return Promise.resolve({ ...fits.get(stain), gamma: 1 });
+    const n = round, key = `${n} ${stain}`;
+    if (!reading.has(key)) reading.set(key, samplePlane(layer, true).then((v) => { const r = tissueWindow(v); if (r && n === round) fits.set(stain, { lo: r.lo, hi: r.hi }); return r; }).finally(() => reading.delete(key)));
+    return reading.get(key);
+  }
+  /** several stains are shown: each one whose range the page chose gets the one that was measured for it, as beside the MRI (#549) */
+  function fitRanges() {
+    const h = o.hook(); if (!state || !h || (h.sets && h.sets.on)) return;     // views side by side have their own
+    const on = state.channels.filter((ch) => isShown(state, ch)), n = round; if (on.length < 2) return;
+    for (const { layer, stain } of on.filter((ch) => ch.stain && isOpeningRange(ch) && !asked.has(ch.layer) && (ours(ch.layer) || linkedOurs.has(ch.stain)))) {
+      asked.add(layer);
+      measure(layer, stain).then((r) => {
+        if (!r || n !== round) return;
+        if (o.hook() && o.hook().sets && o.hook().sets.on) return void asked.delete(layer);
+        const with_ = (s) => ({ ...s, channels: s.channels.map((ch) => (ch.stain === stain ? { ...ch, fit: fits.get(stain) } : ch)) });
+        read(true); if (!state) return;
+        if (opened && fresh) opened = fitted(with_(opened));                      // the way back is this range too, where several opened together
+        commit(fitted(with_(state)));
+      }, (e) => { if (n !== round) return; if (++failed < 4) asked.delete(layer); o.log(`channels: the range of ${stain} could not be measured (${e.message})`, 'info'); });
+    }
   }
   const follow = () => { opened = openedAs(state, opened, added); };
   /** back to the colors of the opening. What is shown stays */
@@ -88,7 +126,7 @@ export function installChannels(o) {
     const c = core(); if (!c || !state) return;
     for (const { layer, patch } of layerPatches(state, next)) c.patchLayer(layer, patch);
     state = next; memory = memoryOf(next); sig = ''; follow();
-    render();
+    render(); fitRanges();
   }
   const edit = (f) => { if (!state && !read(true)) return; commit(f(state)); };
 
@@ -127,6 +165,7 @@ export function installChannels(o) {
    * added, as { stain, layer }.
    */
   async function decorate(st, g) {
+    fresh = true;
     const a = o.at(), have = new Set(available().map((x) => x.stain)), present = new Set(st.layers.filter((l) => l.type === 'image').map(stainOf));
     const want = extras.filter((s) => s !== a.stain && have.has(s) && !present.has(s));
     const i = st.layers.findIndex((l) => l.type === 'image');
@@ -250,8 +289,9 @@ export function installChannels(o) {
   let tick = 0;
   setInterval(() => {                                                          // follow the view (model runs, Neuroglancer's own panel, links)
     tick++;
-    if (document.visibilityState !== 'visible' || (!o.root.open && tick % 4)) return;
+    if (document.visibilityState !== 'visible' || (!o.root.open && state && tick % 4)) return;
     if (read() || !state) render();
+    fitRanges();
   }, 700);
 
   /** what the panel shows of a slab, and what it does with it (demo/color-ui.js) */
@@ -293,10 +333,10 @@ export function installChannels(o) {
   return {
     decorate, stainOf, original, colorFor, panel,
     /** the range of a stain where the views of a set combine several (issue #306), from the whole plane on screen, or `here`: from its part on screen; null: hardly any tissue in it */
-    rangeOf: async (layer, here = false) => tissueWindow(await samplePlane(layer, !here)),
+    rangeOf: async (layer, here = false) => { const l = !here && state && state.channels.find((c) => c.layer === layer); return l && l.stain ? measure(layer, l.stain) : tissueWindow(await samplePlane(layer, !here)); },
     /** a new Neuroglancer frame (open()): forget the previous view's layers, and drop their rows (until the new view is read,
      * their controls would act on layers that are gone: "auto" failed with "not a DANDI image") */
-    reset() { state = opened = null; sig = ''; rowsKey = ''; round++; added.clear(); results.replaceChildren(nothing); status(''); changedView(); },
+    reset() { state = opened = bare = null; fresh = false; failed = 0; linkedOurs = new Set(); fits.clear(); asked.clear(); sig = ''; rowsKey = ''; round++; added.clear(); results.replaceChildren(nothing); status(''); changedView(); },
     /** channel state for a link (`ui.ch`), or null for a plain single-stain view */
     linkState() {
       read();
@@ -306,7 +346,7 @@ export function installChannels(o) {
     /** before the first open: a link's channel state (solo, visibility under it) and a deep link's `?channels=` */
     restore(ch, list) {
       const p = parseChannelState(ch);
-      if (p) { memory = memoryOf(p); linked = p.start || null; extras = p.channels.slice(1).map((c) => c.stain).filter(Boolean); }
+      if (p) { linkedFits = new Map(p.channels.filter((c) => c.fit).map((c) => [c.stain, c.fit])); memory = memoryOf(p); linked = p.start || null; extras = p.channels.slice(1).map((c) => c.stain).filter(Boolean); }
       const l = parseStainList(list, known); if (l.length) extras = l;
     },
     /** the sidebar stain becomes `stain`: the previous one becomes an extra channel in its place */

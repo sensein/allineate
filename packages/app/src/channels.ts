@@ -76,6 +76,12 @@ export interface Channel extends ChannelDisplay {
   gray?: true;
   /** its place among the stains of the dataset, which gives it the same color in every view; left out: its place in the list */
   at?: number;
+  /** the range that the page measured for it beside other stains (`tissueWindow`). Only where the page chose the range, so not one that came with a link */
+  fit?: Fit;
+}
+export interface Fit {
+  lo: number;
+  hi: number;
 }
 /** A model result (segmentation layer) listed next to the channels: visibility and selected-segment opacity. */
 export interface Overlay {
@@ -239,6 +245,8 @@ export function channelState(
     stainOf?: (l: LayerSpec) => string | undefined;
     /** the place of a stain in the dataset */
     placeOf?: (stain: string) => number;
+    /** the range measured for a channel, where the page may choose it */
+    fitOf?: (c: Channel) => Fit | undefined;
     memory?: ChannelMemory | null;
   } = {},
 ): ChannelState {
@@ -247,8 +255,10 @@ export function channelState(
     .map((l): Channel => {
       const c = channelFromLayer(l, o.stainOf);
       const at = c.stain ? o.placeOf?.(c.stain) : undefined;
+      const fit = o.fitOf?.(c);
       return {
         ...c,
+        ...(fit ? { fit } : {}),
         ...(o.memory?.gray?.includes(c.layer) && isWhite(c) ? { gray: true } : {}),
         ...(at !== undefined && at >= 0 ? { at } : {}),
       };
@@ -373,12 +383,18 @@ export function openedAs(now: ChannelState, was: ChannelState | null, added: Rea
 export function openedLook(o: ChannelState, now: ChannelState, shown: readonly boolean[]): ChannelState {
   const channels = now.channels.map((c, i): Channel => {
     const e = openedEntry(o, now, c);
-    return { ...(e ?? c), layer: c.layer, visible: !!shown[i], ...(c.at === undefined ? {} : { at: c.at }) };
+    return {
+      ...(e ?? c),
+      layer: c.layer,
+      visible: !!shown[i],
+      ...(c.at === undefined ? {} : { at: c.at }),
+      ...(c.fit ? { fit: c.fit } : {}),
+    };
   });
   const solo = channels.some((c) => c.layer === o.solo) ? o.solo : null;
   const look = { ...now, channels, blend: o.blend, solo };
   // exactly what the view opened with is left as it was; of other stains, those without a color of their own get one
-  return now.channels.every((c, i) => !!shown[i] === !!openedEntry(o, now, c)?.visible) ? look : colored(look);
+  return now.channels.every((c, i) => !!shown[i] === !!openedEntry(o, now, c)?.visible) ? look : beside(look);
 }
 const opening = (o: ChannelState, s: ChannelState) =>
   openedLook(
@@ -388,17 +404,19 @@ const opening = (o: ChannelState, s: ChannelState) =>
   );
 /** Whether the channels have the colors of the opening. */
 export const isOriginal = (o: ChannelState, s: ChannelState): boolean =>
-  sameColors(s, opening(o, s)) && s.channels.every((c) => !c.gray === !openedEntry(o, s, c)?.gray);
+  sameColors(s, opening(o, s)) && s.channels.every((c) => !c.gray === !openedEntry(o, s, c)?.gray) && !pageRanges(o, s).length;
 /**
- * "Original": the colors, tables and blending of the opening. What is shown stays, and so do the ranges, gamma and opacity, which a person
- * set by hand.
+ * "Original": the colors, tables and blending of the opening. What is shown stays, and so do the ranges, gamma and opacity that a person
+ * set by hand. A range that the page chose is again the one of the opening.
  */
 export function originalColors(o: ChannelState, s: ChannelState): ChannelState {
   const start = opening(o, s);
+  const back = pageRanges(o, s);
   return {
     ...withChannels(s, (c) => {
       const e = entry(start, c.layer);
-      return e ? { ...inColorOf(c, e), kind: c.kind === 'custom' ? c.kind : e.kind } : c;
+      const range = e && back.includes(c.layer) ? { lo: e.lo, hi: e.hi } : {};
+      return e ? { ...inColorOf(c, e), ...range, kind: c.kind === 'custom' ? c.kind : e.kind } : c;
     }),
     blend: start.blend,
   };
@@ -406,11 +424,24 @@ export function originalColors(o: ChannelState, s: ChannelState): ChannelState {
 const numbersOf = (c: Channel) => ({ ...Object.fromEntries(NUMBERS.map((k) => [k, c[k]])), opacity: c.opacity }) as Partial<Channel>;
 const sameNumbers = (c: Channel, o: Channel, keys: readonly (keyof ChannelDisplay)[] = NUMBERS) =>
   keys.every((k) => Math.abs((c[k] as number) - (o[k] as number)) < 1e-6);
+/** as it opened, or with the range that the page measured for it */
+const asOpened = (c: Channel, e: Channel, keys: readonly (keyof ChannelDisplay)[] = NUMBERS) =>
+  sameNumbers(c, e, keys) || (!!c.fit && sameNumbers(c, { ...e, ...c.fit }, keys));
+/** The channels whose range the page chose, and which has another one in the view of the opening with the same stains shown. */
+function pageRanges(o: ChannelState, s: ChannelState): string[] {
+  const start = opening(o, s);
+  return s.channels
+    .filter((c) => {
+      const [e, then] = [openedEntry(o, s, c), entry(start, c.layer)];
+      return !!c.fit && !!e && !!then && asOpened(c, e, ['lo', 'hi']) && !sameNumbers(c, then, ['lo', 'hi']);
+    })
+    .map((c) => c.layer);
+}
 /** Whether a range or gamma differs from that of the opening: the person set it. */
 export const rangesKept = (o: ChannelState, s: ChannelState): boolean =>
   s.channels.some((c) => {
     const e = openedEntry(o, s, c);
-    return !!e && !sameNumbers(c, e);
+    return !!e && !asOpened(c, e);
   });
 /** Whether one channel is as in `start`, and shown: "Reset" has nothing to do. */
 export function isReset(s: ChannelState, start: ChannelState, layer: string): boolean {
@@ -450,7 +481,7 @@ export function resetStain(o: ChannelState, s: ChannelState, layer: string): Cha
   const look = lookWith(o, s, layer);
   const c = entry(s, layer);
   const comesUp = !!c && !isShown(s, c) && look.channels.filter((q) => q.visible).length > 1;
-  const out = colored(resetChannel(s, look, layer));
+  const out = beside(resetChannel(s, look, layer));
   return comesUp ? { ...out, blend: look.blend } : out;
 }
 /**
@@ -460,12 +491,12 @@ export function resetStain(o: ChannelState, s: ChannelState, layer: string): Cha
 export function rangeSet(o: ChannelState, s: ChannelState, layer: string): boolean {
   const c = entry(s, layer);
   const e = c && openedEntry(o, s, c);
-  return !!c && !!e && !sameNumbers(c, e, ['lo', 'hi', 'gamma']);
+  return !!c && !!e && !asOpened(c, e, ['lo', 'hi', 'gamma']);
 }
 export function isLook(o: ChannelState, s: ChannelState, layer: string): boolean {
   const c = entry(s, layer);
   const e = c && openedEntry(o, s, c);
-  return !c || !e || (c.color === e.color && c.lut === e.lut && !c.gray === !e.gray && sameNumbers(c, e));
+  return !c || !e || (c.color === e.color && c.lut === e.lut && !c.gray === !e.gray && asOpened(c, e));
 }
 export function backToLook(o: ChannelState, s: ChannelState, layer: string): ChannelState {
   return withChannels(s, (c) => {
@@ -482,9 +513,22 @@ function colored(s: ChannelState): ChannelState {
     setBlend(s, 'additive'),
   );
 }
-/** Shows these channels, in their order, and no others; solo ends. Each keeps its color, also when it is alone then. */
+/** the range that every stain has when the page opens it alone */
+const OPENING = { lo: 4, hi: 9, gamma: 1 } as const;
+/** Whether nobody has set the range of this channel: it is the one of a stain alone. */
+export const isOpeningRange = (c: Channel): boolean =>
+  c.kind !== 'custom' && c.lo === OPENING.lo && c.hi === OPENING.hi && c.gamma === OPENING.gamma;
+/** Of several stains, each one that still has the range of a stain alone gets the range that was measured for it. */
+export function fitted(s: ChannelState): ChannelState {
+  const on = s.channels.filter((c) => isShown(s, c));
+  if (on.length < 2) return s;
+  return on.reduce((t, c) => (c.fit && isOpeningRange(c) ? setDisplay(t, c.layer, { lo: c.fit.lo, hi: c.fit.hi }) : t), s);
+}
+/** How stains look beside each other: in colors, and each in its range. */
+const beside = (s: ChannelState): ChannelState => fitted(colored(s));
+/** Shows these channels, in their order, and no others; solo ends. Each keeps its color and its range, also when it is alone then. */
 export const setShown = (s: ChannelState, shown: readonly boolean[]): ChannelState =>
-  colored({ ...withChannels(s, (c, i) => ({ ...c, visible: !!shown[i] })), solo: null });
+  beside({ ...withChannels(s, (c, i) => ({ ...c, visible: !!shown[i] })), solo: null });
 /** "Only": this channel alone. Again: what was shown before, or all of them when this one was alone already. */
 export function showOnly(s: ChannelState, layer: string): ChannelState {
   const alone = !s.solo && s.channels.every((c) => c.visible === (c.layer === layer));
@@ -493,7 +537,7 @@ export function showOnly(s: ChannelState, layer: string): ChannelState {
         s,
         s.channels.map(() => true),
       )
-    : colored(setSolo(s, layer));
+    : beside(setSolo(s, layer));
 }
 // ---- what the viewer must show
 
@@ -609,6 +653,7 @@ export function serializeChannelState(s: ChannelState, start?: ChannelState | nu
       opacity: r3(c.opacity),
       visible: c.visible,
       ...(c.gray ? { gray: true as const } : {}),
+      ...(c.fit ? { fit: { lo: r3(c.fit.lo), hi: r3(c.fit.hi) } } : {}),
     })),
     overlays: s.overlays.map((o) => ({ layer: o.layer, visible: o.visible, opacity: r3(o.opacity) })),
   };
@@ -618,6 +663,11 @@ const str = (v: unknown, max = MAX_NAME): string | null => (typeof v === 'string
 const numIn = (v: unknown, k: NumericKey, dflt: number): number =>
   typeof v === 'number' && Number.isFinite(v) ? r3(clamp(v, CONTROL_RANGE[k])) : dflt;
 
+function readFit(x: unknown): { fit?: Fit } {
+  const { lo, hi } = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+  const fit = { lo: numIn(lo, 'lo', 0), hi: numIn(hi, 'hi', 0) };
+  return fit.lo < fit.hi ? { fit } : {};
+}
 /**
  * A channel state from JSON (a link, a project file). Returns null when it is not one (wrong version or shape); entries that
  * are not valid channels or overlays are dropped, numbers are clamped to the controls' ranges, unknown keys are ignored.
@@ -646,6 +696,7 @@ export function parseChannelState(x: unknown, inner = false): ChannelState | nul
       opacity: numIn(c.opacity, 'opacity', 1),
       visible: c.visible !== false,
       ...(c.gray === true && isWhite(look) ? { gray: true } : {}),
+      ...readFit(c.fit),
     });
   }
   const overlays: Overlay[] = [];
