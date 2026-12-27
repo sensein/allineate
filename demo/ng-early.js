@@ -30,7 +30,7 @@
     if (w2.location.hash !== hash) throw new Error("the link could not be taken out of the address bar");
   }
   function installHashGate(w2, failed2) {
-    const gate = { opened: null, passed: "", hash: null, onHash: null };
+    const gate = { opened: null, passed: "", starts: false, hash: null, onHash: null };
     const orFail = (step) => {
       try {
         step();
@@ -41,6 +41,14 @@
     };
     orFail(() => {
       w2.__hwHashGate = gate;
+      const { history } = w2;
+      const write = history.replaceState;
+      history.replaceState = function(state, unused, url) {
+        const own = String(url).startsWith("#");
+        if (own && gate.starts) return;
+        const was = history.state;
+        write.call(this, own && url.length > 1 && was?.hwOpened !== void 0 ? { hwOpened: url } : state, unused, url);
+      };
       w2.addEventListener(
         "hashchange",
         (e) => {
@@ -68,6 +76,7 @@
       const kept = w2.history.state?.hwOpened;
       const hash = w2.location.hash.length > 1 ? w2.location.hash : typeof kept === "string" ? kept : "";
       if (!hash) return;
+      gate.starts = true;
       if (checkedByShell(w2)) {
         gate.passed = w2.location.hash;
         return;

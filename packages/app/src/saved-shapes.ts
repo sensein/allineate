@@ -7,7 +7,7 @@ import { noneAway, readTalk, withoutTalk, type Away, type KeptTalk } from '../..
 /** the part of trace-ui.js that this uses */
 export interface SavedTrace<S> {
   parked(): { asset: string; away: Away; state: S | null } | null;
-  takeDraft(state: S, pin: boolean): Promise<void>;
+  takeDraft(state: S, pin: boolean, may?: () => boolean): Promise<boolean>;
   miss(a: Away): void;
 }
 interface View<S> {
@@ -80,33 +80,48 @@ export class SavedShapes<S, P extends { sets: number }, H extends View<S>> {
   }
   /** The image is open again. plain: no link, file or project brought its shapes, and no unsaved work; empty: it shows none. Then its saved shapes
    *  come back ('back'), or they are away ('missing'). `still`: the view is on screen yet; `kept`: keeps the view for a reload, before the copy
-   *  here goes. null: there was nothing, or the view went */
+   *  here goes. null: there was nothing, or the view went.
+   *  again: the browser loaded the viewer's page alone again (#568), and its view has the outlines of all shapes. They come back whole, with the
+   *  work that was not saved (now). empty: nothing was drawn there since. may: asked once the image has
+   *  answered, whether that is still so; else what the person did stays, and these count as away */
   async back(
     h: H,
     asset: string,
     {
       plain,
       empty,
+      again,
       still,
+      may,
       kept,
       failed,
-    }: { plain: boolean; empty: boolean; still: () => boolean; kept: () => void; failed: (e: unknown) => void },
+    }: {
+      plain: boolean;
+      empty: boolean;
+      again?: { now: S | null } | null;
+      still: () => boolean;
+      may?: () => boolean;
+      kept: () => void;
+      failed: (e: unknown) => void;
+    },
   ): Promise<'back' | 'missing' | null> {
-    const k = this.of.get(asset);
+    const k = this.of.get(asset) ?? (again?.now ? { away: null, state: null, project: null } : null);
     if (!k) return null;
     let how: 'back' | 'missing' | null = null;
-    if (plain && empty && k.state) {
+    const state = again?.now ?? k.state;
+    const mine = again ? !!state : plain; // again, without a state: the view brings back what it has, as at the start of the page
+    if (mine && empty && state) {
       try {
-        await h.trace.takeDraft(k.state, false);
+        const came = await h.trace.takeDraft(state, !!again, may);
         if (!still()) return null;
-        if (k.project) this.project().follow(h, k.project);
-        how = 'back';
+        if (came && k.project) this.project().follow(h, k.project);
+        if (came) how = 'back';
       } catch (e) {
         failed(e);
       }
     }
     if (!still()) return null;
-    if (plain && !how && k.away) {
+    if (mine && !how && k.away) {
       h.trace.miss(k.away);
       how = 'missing';
     }
