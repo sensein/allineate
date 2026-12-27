@@ -909,12 +909,13 @@ export function sanitizeState(state: unknown, ctx: SanitizeContext): SanitizeRes
     let custom = false;
     let dropShader = false;
     for (const s of shaders) {
-      const own = s.where === 'shader' && s.text ? presetShader(type, s.text) : null;
+      const fits = !!s.text && s.text.length <= limits.shaderChars; // first: nothing looks into a text that is too long
+      const own = fits && s.where === 'shader' ? presetShader(type, s.text) : null;
       if (own) {
         layer.shader = own;
         continue;
       }
-      if (!s.text || s.text.length > limits.shaderChars) {
+      if (!fits) {
         res.refused.push({
           layer: layer.name,
           reason: `${s.where} dropped (${s.text ? `${s.text.length} characters, limit ${limits.shaderChars}` : 'not text'})`,
