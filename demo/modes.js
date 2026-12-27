@@ -324,10 +324,13 @@ var HISTORY_SET = new Set(HISTORY_KINDS);
 var isHistory = (r) => HISTORY_SET.has(r.kind);
 var MADE_FIELDS = ["annotator", "tool", "tool_version", "date"];
 var isMadeObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var cut = (s, n) => Array.from(s).slice(0, n).join("").replace(/\p{Cs}/gu, "");
 function madeOf(p) {
   if (!isMadeObj(p) || typeof p.source !== "string" || !p.source) return null;
-  const out = { source: p.source.slice(0, 40) };
-  for (const k of MADE_FIELDS) if (typeof p[k] === "string" && p[k]) out[k] = p[k].slice(0, 200);
+  const out = { source: cut(p.source, 40) };
+  for (const k of MADE_FIELDS) if (typeof p[k] === "string" && p[k]) out[k] = cut(p[k], 200);
+  const was = isMadeObj(p.params) && isMadeObj(p.params.identity) ? p.params.identity.annotator : void 0;
+  if (p.source === "human" && typeof was === "string" && was) out.annotator = cut(was, 200);
   return out;
 }
 function firstDraft(list2, own) {
@@ -336,11 +339,10 @@ function firstDraft(list2, own) {
 }
 var NUMBER_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
 var countText = (n, one, many) => `${n < NUMBER_WORDS.length ? NUMBER_WORDS[n] : n} ${n === 1 ? one : many}`;
-var madeToolText = (m) => m.tool ? ` (${[m.tool, m.tool_version].filter(Boolean).join(" ")})` : "";
+var madeToolText = (m, name) => m.tool ? ` (${[m.tool, m.tool_version].filter((t) => !!t).map((t) => name(t)).join(" ")})` : "";
 function madeText(m, name = (s) => s) {
-  if (!m) return "nothing that is known";
-  if (m.source === "pseudo") return "a model" + madeToolText(m);
-  if (m.source === "program") return "a program" + madeToolText(m);
+  if (m.source === "pseudo") return "a model" + madeToolText(m, name);
+  if (m.source === "program") return "a program" + madeToolText(m, name);
   if (m.source === "consensus") return "a consensus";
   if (m.source === "human") return m.annotator && m.annotator !== NO_NAME ? name(m.annotator) : "a person";
   return `a record of kind “${name(m.source)}”`;
@@ -348,18 +350,24 @@ function madeText(m, name = (s) => s) {
 var historyEditors = (list2, earlier) => [
   .../* @__PURE__ */ new Set([...earlier ? [earlier.by || NO_NAME] : [], ...list2.filter(isHistory).map((r) => r.by)])
 ];
-function historyLine(list2, own, earlier = null, name) {
-  const n = historyEditors(list2, earlier).length;
-  return `Drafted by ${madeText(firstDraft(list2, own), name)}${n ? `, edited by ${countText(n, "person", "people")}` : ""}.`;
+function historyLine(list2, own, earlier = null, name = (s) => s, author) {
+  const who = historyEditors(list2, earlier);
+  const one = who.length === 1 ? who[0] === NO_NAME ? "a person without a name" : name(who[0]) : countText(who.length, "person", "people");
+  const edits = who.length ? `edited by ${one}` : "";
+  const d = firstDraft(list2, own);
+  if (!d) return edits ? `It is not known who drafted it; it was ${edits}.` : "It is not known who drafted it.";
+  const by2 = d.source === "human" && author && author !== NO_NAME ? name(author) : madeText(d, name);
+  return `Drafted by ${by2}${edits ? `, ${edits}` : ""}.`;
 }
 var STEP_WHAT = {
-  "shape.outline": "changed the outline",
-  "shape.class": "changed the class",
+  "shape.outline": "changed the outline or fill",
+  "shape.class": "changed the label",
   "shape.name": "changed the name",
   "shape.color": "changed the color",
   "shape.join": "joined another shape into it",
   "shape.split": "split it from another shape",
-  "shape.delete": "deleted it"
+  "shape.delete": "deleted it in another file"
+  // a shape that is here: a merge kept it, as the other file had it
 };
 function historySteps(list2, earlier = null) {
   const steps = list2.filter(isHistory).map((r) => ({ at: r.at, by: r.by, what: STEP_WHAT[r.kind] }));
@@ -638,9 +646,9 @@ var labelName = (l) => {
 var lockedText = (r) => r.filling ? "It is still being filled." : r.keeps?.includes("fill") ? r.fixed ?? "" : "";
 var outlineText = (r) => r.keeps?.includes("outline") ? r.fixed ?? "" : "";
 function fillText(r) {
-  const cut = r.mode === "subtract";
-  if (!r.closed) return cut ? "Close and cut out" : "Close and fill";
-  return r.fill ? cut ? "Remove cut" : "Remove fill" : cut ? "Cut out" : "Fill";
+  const cut2 = r.mode === "subtract";
+  if (!r.closed) return cut2 ? "Close and cut out" : "Close and fill";
+  return r.fill ? cut2 ? "Remove cut" : "Remove fill" : cut2 ? "Cut out" : "Fill";
 }
 function chipText(s) {
   const said = toolText(s);
@@ -1062,7 +1070,7 @@ function commentsPanel(d, about) {
 // packages/app/src/modes/history-panel.ts
 function historyTexts(hist, now = /* @__PURE__ */ new Date()) {
   return {
-    line: historyLine(hist.records, hist.was, hist.earlier, shownText),
+    line: historyLine(hist.records, hist.was, hist.earlier, shownText, hist.author),
     steps: historySteps(hist.records, hist.earlier).map(
       (s) => `${s.at ? timeText(s.at, now) + " · " : ""}${writerText(shownText(s.by))} ${s.what}`
     )
@@ -5231,8 +5239,8 @@ function toPixels(v, axis) {
   const [a2, b, c, d] = [v.down[q] / det, -v.right[q] / det, -v.down[p] / det, v.right[p] / det];
   return [a2, b, c, d, v.width / 2 - a2 * v.mid[p] - c * v.mid[q], v.height / 2 - b * v.mid[p] - d * v.mid[q]];
 }
-function crossings(s, cut, at) {
-  const k = IN_PLANE[s.axis].indexOf(cut);
+function crossings(s, cut2, at) {
+  const k = IN_PLANE[s.axis].indexOf(cut2);
   if (k < 0) return [];
   const ts = [];
   for (const r of s.rings)
@@ -6081,7 +6089,7 @@ function installStructures(o) {
     ["yz", "y-z", "Cut y-z"],
     ["4panel-alt", "All", "The three cuts together"]
   ]) {
-    const b = h("button", { type: "button", title: hint, dataset: { cut: lay }, onclick: () => cut(lay) }, text3);
+    const b = h("button", { type: "button", title: hint, dataset: { cut: lay }, onclick: () => cut2(lay) }, text3);
     cutBtns.set(lay, b);
     cuts.append(b);
   }
@@ -7034,7 +7042,7 @@ Cancel, and press "Save my answers" to keep them.`);
     const v = o.core()?.viewer.crossSectionScale;
     if (v) v.value *= f;
   }
-  function cut(lay) {
+  function cut2(lay) {
     const c = o.core();
     if (c) setLayout(c.viewer, lay);
     setTimeout(renderBelow, 80);
@@ -8951,12 +8959,12 @@ async function installModes(o) {
       selFill.title = lockedText(shape);
       selFill.disabled = !!selFill.title;
     }
-    const cut = byId("trace-mode")?.value === "subtract";
+    const cut2 = byId("trace-mode")?.value === "subtract";
     const said = chipText({
       tool: currentTool,
       label: labelNow(),
       fill,
-      cut,
+      cut: cut2,
       selected: shape,
       name: shape ? annots.nameOf(shape.id) : void 0,
       touch: coarse.matches,

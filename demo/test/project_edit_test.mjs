@@ -172,7 +172,7 @@ await choose(B.page, S1.id);
 const metaB = await B.page.$eval('#hw-facts', (m) => m.textContent).catch(() => '');
 const histB = await B.page.$eval('#hw-history', (h) => [h.querySelector('p').textContent, ...[...h.querySelectorAll('li')].map((l) => l.textContent)]).catch(() => []);
 check('B: the right panel says who drew it, and in the history of the shape who edited it and how', /by author-a/.test(metaB) && !/edited by/.test(metaB)
-  && histB[0] === 'Drafted by author-a, edited by one person.' && histB.length === 2 && /editor-b changed the outline$/.test(histB[1]), `${metaB} | ${JSON.stringify(histB)}`);
+  && histB[0] === 'Drafted by author-a, edited by editor-b.' && histB.length === 2 && /editor-b changed the outline or fill$/.test(histB[1]), `${metaB} | ${JSON.stringify(histB)}`);
 const countsB = await B.page.evaluate(() => window.__shell.hook().trace.counts('regions'));
 const saveB = await save(B, 'edited.allineate.zip');
 const a1 = saveA.anns[S1.id], b1 = saveB.anns[S1.id];
@@ -285,7 +285,7 @@ const out = JSON.parse(outText), o3 = out.annotations.find((a) => a.id === S3.id
 // the file is written with its keys in order, so compare the geometry in that order
 const sorted = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([p], [q]) => (p < q ? -1 : 1))) : x));
 const d3r = (kind) => hist(o3 && o3.properties.records, kind);
-check('D: the file keeps the hole, with the new class, name and color, and its history: editor-d changed the class (author-a\'s record before), the name and the color',
+check('D: the file keeps the hole, with the new class, name and color, and its history: editor-d changed the label (author-a\'s record before), the name and the color',
   !!o3 && o3.class === 'white_matter' && (o3.properties.records || []).length === 3 && ['shape.class', 'shape.name', 'shape.color'].every((k) => d3r(k).length === 1
     && d3r(k)[0].by === 'editor-d' && d3r(k)[0].shape === S3.id && !Number.isNaN(Date.parse(d3r(k)[0].at)))
   && !!d3r('shape.class')[0].from && d3r('shape.class')[0].from.source === 'human' && d3r('shape.class')[0].from.annotator === 'author-a' && !('edited_by' in o3.properties)
@@ -306,13 +306,18 @@ const rel2 = await edit(E.page, S3.id, { op: 'label', label: { source: 'list', l
 check('E: it can be edited again', rel2 === 'ok' && (await at(E.page, P3.left)) === 5 && (await at(E.page, PH.centre)) === 0, rel2);
 await ctl(E.page, '#trace-annotator', '');
 const nmE = await edit(E.page, S1.id, { op: 'name', name: 'first' });
+const delE = await edit(E.page, S3.id, { op: 'remove' });                        // a deletion without a name, too
 const before = await E.page.evaluate(() => window.__shell.hook().trace.unsigned());
 await E.page.evaluate(() => window.__shell.hook().trace.sign('editor-e'));
 const after = await E.page.evaluate(() => window.__shell.hook().trace.unsigned()), e1s = (await T(E.page)).shapes.find((s) => s.id === S1.id);
 const e1n = e1s && hist(e1s.records, 'shape.name');
 check('E: a loaded shape edited without a name counts as unsigned, and signing names its editor in its history (the earlier edit stays editor-b\'s)',
-  nmE === 'ok' && before === 1 && after === 0 && !!e1s && !e1s.edited_by && e1n.length === 1 && e1n[0].by === 'editor-e' && e1n[0].shape === S1.id
+  nmE === 'ok' && before === 2 && after === 0 && !!e1s && !e1s.edited_by && e1n.length === 1 && e1n[0].by === 'editor-e' && e1n[0].shape === S1.id
   && hist(e1s.records, 'shape.outline').map((r) => r.by).join() === 'editor-b', `${nmE} | ${before} -> ${after} | ${e1s && JSON.stringify(e1s.records)}`);
+const goneE = (JSON.parse(await E.page.evaluate(() => window.__shell.hook().trace.exportJson())).records || []).filter((r) => r.shape === S3.id);
+check('E: a deletion without a name counts as unsigned too, and signing names who deleted it; the edits before keep their names', delE === 'ok'
+  && hist(goneE, 'shape.delete').map((r) => r.by).join() === 'editor-e' && goneE.filter((r) => r.kind !== 'shape.delete').map((r) => r.by).sort().join() === 'editor-d,editor-d,editor-d,editor-e'
+  && goneE.every((r) => !r.kind.startsWith('comment.')), JSON.stringify(goneE));
 check('E: no page errors', !E.errs.length, E.errs.slice(0, 3).join(' | '));
 await E.ctx.close();
 
@@ -338,11 +343,11 @@ check('F: a comment and a move on a loaded shape; undo takes back the move and i
 const delF = await edit(F.page, S3.id, { op: 'remove' });
 const outDel = JSON.parse(await F.page.evaluate(() => window.__shell.hook().trace.exportJson()));
 await F.page.evaluate(() => window.__shell.hook().trace.undo());
-// its records go to the file's own list (#451), with who deleted it, when, and who drew it, when and from what
+// its history goes to the file's own list (#451): who deleted it, when, and who drew it, when and from what; its comments go
 const goneF = (outDel.records || []).filter((r) => r.shape === S3.id), delR = hist(goneF, 'shape.delete')[0], s3F = talked.annotations.find((a) => a.id === S3.id);
-check('F: deleted, a shape leaves the shapes with its comments: they stay in the file\'s own list, with the deletion; undone, it is back with them', delF === 'ok'
+check('F: deleted, a shape takes its comments out of the file, and the file keeps who deleted it; undone, it is back with them', delF === 'ok'
   && !outDel.annotations.some((a) => a.id === S3.id) && !outDel.annotations.some((a) => (a.properties.records || []).some((r) => r.shape === S3.id))
-  && goneF.length === 2 && hist(goneF, 'comment.add').length === 1 && !!delR && delR.by === 'editor-f' && delR.of === S3.id && delR.author === s3F.author && delR.created === s3F.created
+  && !/is this the edge\?/.test(JSON.stringify(outDel.records || [])) && goneF.length === 1 && !!delR && delR.by === 'editor-f' && delR.of === S3.id && delR.author === s3F.author && delR.created === s3F.created
   && !!delR.from && delR.from.annotator === 'author-a' && (await said(S3.id)) === 1 && (await recsF(S3.id)).length === 1,
   `${delF} | ${outDel.annotations.map((a) => a.id).join()} | ${JSON.stringify(outDel.records)}`);
 const nmF = await edit(F.page, S1.id, { op: 'name', name: 'edge' });

@@ -1300,6 +1300,7 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
     author_docs: dict[str, LabelDocument] = {}
     pid_maps: dict[str, dict[int, int]] = {}
     report_authors = []
+    had: dict[str, str] = {}  # merged annotation id -> the id it had in its input
 
     # 1. author layers
     for a in inputs:
@@ -1347,6 +1348,7 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
             if task_filter is not None and t is not None and t not in task_filter:
                 continue
             an.id = f"{a.author}/{aid}"
+            had[an.id] = aid
             an.prov = pmap[an.prov]
             if an.label_set is not None:
                 if an.label_set in renamed:
@@ -1361,7 +1363,7 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
 
     # the records of shapes that are no longer in an input (#451): those of every input, each once. The shapes themselves
     # keep theirs in their properties, with the id they had (`shape`), under their new id
-    doc.records = join_records(*(author_docs[a.author].records for a in inputs))
+    doc.records = _keep_deleted_and_kept(doc, had, join_records(*(author_docs[a.author].records for a in inputs)))
     report: dict = {"grid": grid.to_dict(), "merged_by": merged_by, "params": p.to_dict(), "authors": report_authors,
                     "tasks": {}}
     result = MergeResult(doc, report, p, names, author_sets)
@@ -1394,6 +1396,24 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
     if errs:  # a bug here, not bad input: the inputs were valid documents
         raise SchemaError(errs)
     return result
+
+
+def _keep_deleted_and_kept(doc: LabelDocument, had: Mapping[str, str], gone: list[dict]) -> list[dict]:
+    """A shape that one input deleted and another still has (#451): the merge keeps it, with the records of both, and a
+    person decides. The deleted copy is the same shape when its ``shape.delete`` names the same id, author and time it was
+    drawn (``of``, ``author``, ``created``); its records then go to each copy that is kept. Gives back the rest of ``gone``."""
+    kept: dict[tuple, list[Annotation]] = {}
+    for new_id, aid in had.items():
+        a = doc.annotations[new_id]
+        if a.created:
+            kept.setdefault((aid, a.author, a.created), []).append(a)
+    moved = {r["shape"]: kept[k] for r in gone if r["kind"] == "shape.delete"
+             and (k := (r.get("of"), r.get("author"), r.get("created"))) in kept}
+    for sid, copies in moved.items():
+        took = [r for r in gone if r["shape"] == sid]
+        for a in copies:
+            a.properties = {**a.properties, "records": join_records(a.properties.get("records"), took)}
+    return [r for r in gone if r["shape"] not in moved]
 
 
 def _vote_task(result: MergeResult, task: str, from_task: str, inputs_rec: dict, merged_by: str, date: str, chunks,
