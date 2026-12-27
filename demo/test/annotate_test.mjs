@@ -6,6 +6,7 @@ import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { filled, label } from './controls.mjs';
 import { readProject } from '../project.js';
+import { textIn } from './link.mjs';
 import { watchCsp } from './csp_watch.mjs';   // and with it the answers of other services from a record (#414)
 const PORT = +(process.env.PORT || 8463), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
@@ -171,7 +172,7 @@ await p.click('#hw-rail button[data-tool="polygon"]'); await p.mouse.move(...at(
   await q.evaluate(() => { document.getElementById('proj-names').checked = false; }); r = await save(button, 'cancel'); check('without "include names" the page says it too, and Cancel saves nothing', /names typed for 2 shapes: free text/.test(r.said || '') && !r.file && (await unsaved()) === 1, JSON.stringify([r.said, r.file, await unsaved()]));
   r = await save(button); check('and the summary of the file says it', r.names === 'Left edge,Right edge' && /names typed for 2 shapes/.test(r.status), r.status); await q.evaluate(() => { document.getElementById('proj-names').checked = true; });
   const copied = () => q.evaluate(() => window.__shell.lastCopied), share = async (answer, ms = 30000) => { await q.click('#copy'); const said = await dialog('share-dialog', ms); if (said) { await q.screenshot({ path: path.join(SHOTS, 'annotate_share.png') }); await q.click(`#share-dialog-${answer}`); } await sleep(500); return said; };
-  let said = await share('cancel'); check('Share says that typed names go into the link, and Cancel copies nothing', /names typed for 2 shapes: free text/.test(said || '') && !(await copied()), said); await share('copy'); check('then it copies the link with them', /Left%20edge/.test((await copied()) || ''), ((await copied()) || '').length); check('and does not ask again for the same names', (await share('cancel', 4000)) === null);
+  let said = await share('cancel'); check('Share says that typed names go into the link, and Cancel copies nothing', /names typed for 2 shapes: free text/.test(said || '') && !(await copied()), said); await share('copy'); check('then it copies the link with them', /Left edge/.test(textIn((await copied()) || 'about:blank#s=')), ((await copied()) || '').length); check('and does not ask again for the same names', (await share('cancel', 4000)) === null);
   await q.evaluate(() => document.getElementById('trace-export').click()); said = await dialog('export-dialog', 60000); check('so does the notice before a label file', /names typed for 2 shapes: free text/.test(said || ''), said); await q.click('#export-dialog-cancel');
 
   // ---- a save that fails

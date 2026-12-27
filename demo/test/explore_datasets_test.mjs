@@ -2,12 +2,14 @@
 // does not depend on what the site lists or on the archive), a link that filters the list, the dataset's license and citation, subjects of
 // the same name in two datasets, a stain that only Neuroglancer opens yet, an image opened by its asset with the list beside it, next and
 // previous past an image that cannot be opened, and a link to a view that carries the filter. Env: SITE, SHOT_DIR, PORT
+import * as D from './display.mjs';
 import { chromium } from 'playwright';
 import jpeg from 'jpeg-js';
 import fs from 'fs'; import os from 'os'; import path from 'path'; import zlib from 'zlib'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { openData } from './controls.mjs';
+import { viewIn } from './link.mjs';
 const PORT = +(process.env.PORT || 8457), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -110,7 +112,7 @@ await p.selectOption('#hw-ex-group', ''); await p.selectOption('#hw-ex-set', '00
 await p.click('#hw-ex-list .hw-ex-card[data-sample="1"] .hw-ex-open');
 check('Open shows the image, and Explore stays', await until(p, () => document.body.dataset.hwMode === 'explore' && document.body.dataset.hwExplore === 'view', null, 20000) && await shows(p, 1), await p.evaluate(() => JSON.stringify([window.__shell.current?.image?.name, document.body.dataset.hwMode, document.body.dataset.hwExplore])));
 check('what the entry says goes with the image, and the panel names it', await p.evaluate(() => { const q = window.__shell.current.image.planes[0]; return q.section === '1' && q.contrast === 'Nissl'; }) && /M1 · sample 1/.test(await p.textContent('#hw-ex-title')) && /Made-up sections/.test(await p.textContent('#hw-ex-meta')) && !(await visible(p, '#hw-ex-sidecar')));
-check('the Channels panel stands there with what this image has to set, without the presets of the slabs', await p.isVisible('#ci-more') && await p.isVisible('#ci') && !(await p.isVisible('#ch-presets')), (await p.innerText('#chanpanel')).replace(/\s+/g, ' ').slice(0, 200));
+await D.open(p); check('the panel has what this image has to set, without the presets of the slabs', await p.isVisible('#ci-more') && await p.isVisible('#ci') && !(await p.isVisible('#ch-presets')), (await p.innerText('#chanpanel')).replace(/\s+/g, ' ').slice(0, 200)); await D.open(p, false);
 check('the card on screen is marked', await until(p, () => document.querySelector('#hw-ex-list [aria-current]')?.dataset.key === '000001:M1/1', null, 5000)); await p.screenshot({ path: path.join(SHOTS, 'explore_datasets_view.png') });
 await p.evaluate(() => document.activeElement.blur()); await p.keyboard.press('j');
 check('an image that the archive does not have: the page says so, and the view stays', await until(p, () => /Could not open M1 · sample 2/.test(document.getElementById('hw-ex-said').textContent), null, 20000) && await shows(p, 1), await p.textContent('#hw-ex-said'));
@@ -134,7 +136,7 @@ check('... and stops when it is there', await shows(p, 3) && await until(p, () =
   if (still.asks) { await f.fill('#od-px', '1'); await f.click('#od-ok'); } check('... which then opens', await until(f, () => { const q = window.__shell.current; return !!(q && q.image && q.image.name === 'own.png'); }, null, 30000)); await f.context().close(); fs.rmSync(dir, { recursive: true }); }
 
 // 5. a link to this view carries the filter: the list stands beside it as thumbnails
-const link = await p.evaluate(() => window.__shell.shareUrl()), carried = JSON.parse(new URLSearchParams(new URL(link).hash.slice(1)).get('s')).ui.explore;
+const link = await p.evaluate(() => window.__shell.shareUrl()), carried = viewIn(link).ui.explore;
 check('the link carries the filter', JSON.stringify(carried) === '{"group":[],"order":"position","filter":{"dataset":"000001"}}', JSON.stringify(carried)); await p.context().close();
 const q = await fresh(link);
 check('... and opens the image with the thumbnails of that dataset beside it, the current one marked', await shows(q, 3) && await q.evaluate(() => document.body.dataset.hwMode === 'explore' && document.body.dataset.hwList === 'thumbs') && await until(q, () => document.querySelectorAll('#hw-ex-list > li').length === 4 && document.querySelector('#hw-ex-list [aria-current]')?.dataset.key === '000001:M1/3', null, 30000), await q.evaluate(() => JSON.stringify([document.body.dataset.hwMode, document.body.dataset.hwList, document.querySelectorAll('#hw-ex-list > li').length])));

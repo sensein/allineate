@@ -266,7 +266,21 @@ function recordsForView(saved, now = saved) {
   const all = joinAll(saved, news);
   const gone = new Set([...byComment(all)].filter(([, c]) => c.gone).map(([id]) => id));
   const lost = (r) => isWas(r) && gone.has(r.of);
-  return { records: all.filter((r) => !lost(r)), earlier: joinAll(saved, now).filter(lost).map(earlierId), changed: news.length > 0 };
+  const here = new Set(now.filter(isWas).map(earlierId));
+  const records = all.filter((r) => !lost(r) && (!isWas(r) || here.has(earlierId(r))));
+  const removed = saved.some((r) => isWas(r) && !here.has(earlierId(r)));
+  return { records, earlier: joinAll(saved, now).filter(lost).map(earlierId), changed: news.length > 0 || removed };
+}
+function withRecordsIn(text, of) {
+  const doc = JSON.parse(text);
+  const lab = doc.schema === "hwseg.project" ? doc.labels : doc;
+  for (const a of Array.isArray(lab.annotations) ? lab.annotations : []) {
+    const l = typeof a?.id === "string" ? of.get(a.id) : void 0;
+    if (!l) continue;
+    a.properties = { ...a.properties, records: l };
+    if (!l.length) delete a.properties.records;
+  }
+  return JSON.stringify(doc);
 }
 function readTalk(v) {
   if (!v || typeof v !== "object") return null;
@@ -301,6 +315,19 @@ var alsoAway = (a, l) => ({
   ],
   earlier: [.../* @__PURE__ */ new Set([...a?.earlier ?? [], ...l.filter(isWas).map(earlierId)])]
 });
+function bothAway(a, b) {
+  if (!a || !b) return a ?? b;
+  const all = (x = [], y = []) => [.../* @__PURE__ */ new Set([...x, ...y])];
+  const [shapes, labels] = [all(a.shapes, b.shapes), all(a.labels, b.labels)];
+  return {
+    comments: all(a.comments, b.comments),
+    earlier: all(a.earlier, b.earlier),
+    sets: Math.max(a.sets, b.sets),
+    ...a.unknown || b.unknown ? { unknown: true } : {},
+    ...shapes.length ? { shapes } : {},
+    ...labels.length ? { labels } : {}
+  };
+}
 function stillAway(a, lists) {
   if (!a) return null;
   const all = lists.flat();
@@ -402,6 +429,7 @@ export {
   alsoAway,
   awayKinds,
   awayText,
+  bothAway,
   commentsIn,
   commentsText,
   countComments,
@@ -421,5 +449,6 @@ export {
   stillAway,
   takeIn,
   threadsOf,
+  withRecordsIn,
   withoutTalk
 };
