@@ -423,6 +423,7 @@ can edit or delete your own comments. Undo takes back each step. Shapes loaded f
 - After a reload the saved comments are back with their shapes. Some things are not: comments on shapes that were loaded from a file, the
   **Earlier text** of a comment that somebody else deleted, the other label sets of a project file, and all comments when the browser has no
   room. The page then says what is missing, counts that as not saved, and asks before you save. Open the saved file again to have them.
+  When the image cannot be read after a reload, as without a network, reload again later: shapes and comments come back with the image.
 - To get the comments of a colleague onto your own shapes, use **Add only the comments of a file** under ▾ beside **Save**. Nothing else of
   the file comes in, and a comment that you already have is not added twice. The page first says how many comments
   are new, changed or deleted, and who wrote them. A text that the file changes stays under the comment as **Earlier text**, until you
@@ -603,7 +604,8 @@ and `demo/py/ng_prelude.py` show the rest of the `ng` module. The **Layers** tab
 ## 10. Share a link
 
 **Copy link** copies a link to the clipboard. It holds the mode, the data and channel choices, the full Neuroglancer view
-and your shapes. Whoever opens it gets the same view in the same mode.
+and your shapes. Whoever opens it gets the same view in the same mode. The button then says **Link copied** for
+a few seconds. When the browser refuses to copy, the page shows the link, so that you can try again or copy it yourself.
 
 - When the view has Python layers, the page first says what the link would carry and offers a copy without them.
   [SHARING.md](SHARING.md) lists what a link and an exported label file contain.

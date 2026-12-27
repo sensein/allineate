@@ -79,6 +79,22 @@ function centre(s, grid) {
 const setPos = (fr, g) => fr.evaluate((q) => { const v = window.viewer, n = Array.from(v.coordinateSpace.value.names), pos = Float32Array.from(v.navigationState.position.value);
   for (const [k, val] of Object.entries(q)) if (n.includes(k)) pos[n.indexOf(k)] = val; v.navigationState.position.value = pos; }, g);
 const show = (fr, on) => fr.evaluate((v) => window.viewer.layerManager.getLayerByName('trace outlines').setVisible(v), on);
+/** the parts in view that Neuroglancer still waits for (its states 2 to 5 at the first priority, "visible", as in original_colors_test.mjs); -1 while it is not ready */
+const waiting = (fr) => fr.evaluate(async () => { const v = window.viewer; if (!v.isReady()) return -1; let n = 0;
+  for (const st of (await v.chunkQueueManager.getStatistics()).values()) for (let i = 2; i < 6; i++) n += st[i * 9]; return n; });
+/** a picture of the viewer (the page clipped to it) once Neuroglancer has every part in view and two pictures in a row are the same (#510):
+ *  right after a load or a move, parts can still arrive between the pictures with and without the outlines */
+async function still(p, fr, clip) {
+  await settle(fr);
+  let last = null, idle = false; const end = Date.now() + 60000;
+  for (;;) {
+    const left = await waiting(fr), now = await p.screenshot({ clip });
+    if (idle && !left && now.equals(last)) return now;
+    idle = !left; last = now;
+    if (Date.now() > end) { console.log(`  the picture did not settle in 60 s (${left} parts in view still wait)`); return now; }
+    await p.waitForTimeout(100);
+  }
+}
 const R = 45, STRIP = 4, LONG = 35;                                         // page pixels around each panel's centre
 /**
  * Outline pixels per panel at a position (hiding the outline layer changes them): in the panel looking along `axis`, a box around
@@ -88,10 +104,10 @@ const R = 45, STRIP = 4, LONG = 35;                                         // p
 async function outlinePixels(p, fr, g, axis) {
   await setPos(fr, g); await settle(fr);
   const fb = await p.$('#ng').then((e) => e.boundingBox()), panels = await slicePanels(fr);
-  const rects = panels.map((q) => { const cx = fb.x + q.x + q.w / 2, cy = fb.y + q.y + q.h / 2;
+  const rects = panels.map((q) => { const cx = q.x + q.w / 2, cy = q.y + q.h / 2;                // in the picture of the viewer
     return q.axis === axis ? { x: cx - R, y: cy - R, w: 2 * R, h: 2 * R }
       : q.hx === axis ? { x: cx - STRIP, y: cy - LONG, w: 2 * STRIP, h: 2 * LONG } : { x: cx - LONG, y: cy - STRIP, w: 2 * LONG, h: 2 * STRIP }; });
-  const on = await p.screenshot(); await show(fr, false); await settle(fr); const off = await p.screenshot(); await show(fr, true);
+  const on = await still(p, fr, fb); await show(fr, false); const off = await still(p, fr, fb); await show(fr, true);
   const n = await diffIn(on, off, rects);
   return Object.fromEntries(panels.map((q, i) => [q.axis, n[i]]));
 }

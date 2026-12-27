@@ -175,7 +175,7 @@
     <label class="check"><input type="checkbox" id="auto"> re-run when the view settles</label>
     <label for="segalpha">Segmentation opacity <span id="segalpha-v">55%</span></label><input type="range" id="segalpha" min="0" max="100" value="55" style="width:100%">
     <button id="fit">Fit whole slab</button>
-    <button id="copy">Copy link to this view</button>
+    <button id="copy">Copy link to this view</button><span id="copied" role="status"></span>
     <button id="regen" title="Recompute the segmentation layers from their stored parameters (they are held in memory, not uploaded)">Regenerate segmentations</button>
     <details id="projpanel" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Project file</summary>
       <p class="note">One file with this view and your annotations, to go on later.</p>
