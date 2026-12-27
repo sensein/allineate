@@ -184,6 +184,18 @@ await A.page.waitForTimeout(500);
 const banner = await A.page.textContent('#bn-log');
 check('... and in the shell banner', /virtual volume request failed/.test(banner), banner.slice(-200));
 
+// ---- parts that the service worker gave up on after 290 s (issue #442): one line for many, none when the page was hidden meanwhile
+const gaveUp = (n, id) => A.frame.evaluate(([n, id]) => {
+  const src = window.__hwNg.core.layerSourceUrls().map((u) => /\/virtual\/([^/]+)\/([a-z]+)\/([^/]+)/.exec(u)).find((m) => m && m[2] === 'slab');
+  for (let i = 0; i < n; i++) navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { source: navigator.serviceWorker.controller, data: { kind: 'hw-volume-error', v: 1, which: 'slab', id: id || src[3], path: `0/${i}`, status: 504, message: 'the page did not answer (no answer in 290 s)', token: src[1] } }));
+}, [n, id]);
+const told = () => A.frame.evaluate(() => window.__hwNg.events.map((e) => e.msg).filter((m) => /no answer in/.test(m)));
+await A.frame.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); });
+await gaveUp(30); await A.frame.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); }); await gaveUp(30); await sleep(3000);
+check('requests that waited while the page was hidden: no line', (await told()).length === 0, (await told()).join(' | '));
+await A.frame.evaluate(() => { const now = window.__now = Date.now; Date.now = () => now() + 300000; }); await gaveUp(30); await gaveUp(5, 'another'); await sleep(3000);   // five minutes later: in sight all the time
+check('... and when it was in sight: one line for all of them', (await told()).join(' | ') === '30 parts of the view got no answer in time; the viewer asks again', (await told()).join(' | '));
+await A.frame.evaluate(() => { Date.now = window.__now; });
 // ---- continuous mode with mouse hover (a real model run per settled view)
 if (process.env.CONTINUOUS) {
   const runs0 = await A.frame.evaluate(() => window.__hwNg.runs);

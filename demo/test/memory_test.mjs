@@ -17,8 +17,14 @@ const MRI = JSON.parse(fs.readFileSync(path.join(HERE, '../slab-places.json'))).
 async function open(look, at = '&sub=MITU01&stain=NN&sample=99') {
   const ctx = await browser.newContext({ viewport: { width: 1210, height: 760 }, ...look });
   await ctx.route((u) => u.href.startsWith(MRI), () => {});                       // the MRI never comes
-  // the next `n` parts of images cannot be read into memory
-  await ctx.addInitScript(() => { const read = Response.prototype.arrayBuffer, s = (window.__noRoom = { n: 0, failed: 0 }); Response.prototype.arrayBuffer = function () { if (s.n > 0 && /\/zarr\/[0-9a-f-]{36}\/\d+\/0\/0\//.test(this.url)) { s.n--; s.failed++; return Promise.reject(new RangeError('Out of memory')); } return read.call(this); }; });
+  // the next `n` parts of images find no more memory in the middle: after their first piece
+  await ctx.addInitScript(() => {
+    const own = Object.getOwnPropertyDescriptor(Response.prototype, 'body'), s = (window.__noRoom = { n: 0, failed: 0 });
+    Object.defineProperty(Response.prototype, 'body', { ...own, get() {
+      const body = own.get.call(this); if (!body || !(s.n > 0) || !/\/zarr\/[0-9a-f-]{36}\/\d+\/0\/0\//.test(this.url)) return body;
+      s.n--; return { getReader() { const from = body.getReader(); let first = true; return { read() { if (first) { first = false; return from.read(); } s.failed++; from.cancel().catch(() => {}); return Promise.reject(new RangeError('Out of memory')); } }; } };
+    } });
+  });
   // the parts of the slab that the service worker asked the page for: how many wait for an answer now, waited together at most, and the longest wait
   await ctx.addInitScript(() => {
     const s = window.__parts = { wait: new Set(), most: 0, longest: 0 }, add = EventTarget.prototype.addEventListener;   // not navigator.serviceWorker here: read so early, it serves no page
@@ -68,7 +74,7 @@ try {
   await page.waitForTimeout(5500); await short(page, 5); await zoom(page, 1 / 2); await until(async () => await failed(page) === 5, 60000); await whole(page); await page.waitForTimeout(1000);
   const log = await lines(page); check('it is said once, also when it happens again', await said(page) === '' && log.filter((l) => l.includes(TEXT)).length === 1, `${await said(page)} | ${log.filter((l) => l.includes(TEXT)).length} lines`);
   check('and there is no line for each read', !log.some((l) => /request failed|could not read/i.test(l)), log.filter((l) => /request failed|could not read/i.test(l)).slice(0, 2).join(' / '));
-  const link = await page.evaluate(() => decodeURIComponent(window.__shell.shareUrl())); check('a link does not carry the limits of this device', !/MemoryLimit/.test(link));
+  const link = await page.evaluate(() => JSON.stringify(window.__shell.sharedView())); check('a link does not carry the limits of this device', !/MemoryLimit/.test(link));
 
   await page.click('#set-mri'); const why = () => ng(page).evaluate(() => [...document.querySelectorAll('.hwv-none')].filter((e) => e.style.display !== 'none').map((e) => e.textContent).join());
   await until(async () => /not come yet|cannot be read/.test(await why()), 40000); check('an MRI that does not come: the reason is memory, not the archive', /^The MRI .*this device is short of memory/.test(await why()), await why());

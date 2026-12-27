@@ -20,6 +20,7 @@ import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
 import { headerPolicy, NG, serialize, SHELL, WORKER } from '../csp.js';
 import { checkNgIndex } from '../../scripts/check_ng_index.mjs';
+import { viewIn } from './link.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8441), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
@@ -230,7 +231,7 @@ await p4.screenshot({ path: path.join(OUT, 'csp_framed_link.png') });
 
 // ---- 6. view-state values a link sets are shown as text: markup in the image layer's shaderControls (the sidebar's info rows)
 {
-  const st = JSON.parse(decodeURIComponent(new URL(link).hash.slice(3))), MARK = '<img src=x data-hostile=1><b>bold</b>';
+  const st = viewIn(link), MARK = '<img src=x data-hostile=1><b>bold</b>';
   const im = (st.ng.layers || []).find((l) => l.type === 'image');
   if (im) im.shaderControls = { ...(im.shaderControls || {}), lo: MARK, hi: MARK, gamma: MARK };
   delete st.ng.hwsegPython; delete st.py;

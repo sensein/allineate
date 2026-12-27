@@ -249,7 +249,7 @@ async function show(): Promise<void> {
   let f: Featured | null = null;
   try {
     const r = await fetch('collections/index.json');
-    if (r.ok) f = readFeatured(await r.json());
+    if (r.ok) f = await readFeatured(await r.json());
   } catch {
     /* the page says so, and its other ways in work */
   }

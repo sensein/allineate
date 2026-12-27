@@ -6,6 +6,7 @@ import { chromium } from 'playwright';
 import fs from 'fs'; import os from 'os'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { readProject } from '../project.js';
 import { watchCsp } from './csp_watch.mjs';
+import { textIn } from './link.mjs';
 const PORT = +(process.env.PORT || 8458), HERE = path.dirname(fileURLToPath(import.meta.url)), SHOTS = process.env.SHOT_DIR || '.', TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'loaded-reload-'));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -68,7 +69,7 @@ check('Ben opens the project: two shapes in the list', now.shapes.length === 2 &
 await B.edit(c, { op: 'translate', d: [0, 6] }); await B.edit(c, { op: 'comment', act: { op: 'add', text: 'By Ben' } });
 const link = await B.p.evaluate(() => window.__shell.shareUrl()), saved = await B.save();
 check('saved, with no question: the file has both shapes and both comments', !saved.asked && J(saved.ids) === J(first.ids) && J(saved.doc).includes('By Ben'), J([saved.asked, saved.ids]));
-check('a copied link still has the outlines of the shapes of the file', decodeURIComponent(link).includes(`trace-${c}`) && decodeURIComponent(link).includes(`trace-${a}`));
+check('a copied link still has the outlines of the shapes of the file', textIn(link).includes(`trace-${c}`) && textIn(link).includes(`trace-${a}`));
 now = await B.again(0); await B.p.screenshot({ path: path.join(SHOTS, 'loaded_reload.png') });
 check('after a reload no outline of the file is drawn, as its shapes are not in the list', now.shapes.length === 0 && now.rows === 0 && now.drawn.length === 0, J(now));
 check('the page says what the saved file has and the reload could not bring back, and counts it as not saved',

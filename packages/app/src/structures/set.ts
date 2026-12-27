@@ -3,6 +3,7 @@
 // image is named by ids of the archive only, and every number has a limit. Pure: no DOM, no network (scripts/check_review_set.mjs runs
 // the same checks from the command line).
 import { type ShapeLabel, sanitizeLabel } from '../../../annotate/src/trace.js';
+import { packText, unpackText } from '../../../core/src/pack.js';
 import { type ImageSpec, readSpec } from '../image-spec.js';
 
 export const SET_SCHEMA = 'allineate.review-set';
@@ -938,49 +939,17 @@ export function readAnswers(text: string, set: ReviewSet, sha256: string): Answe
 /** a longer link is cut by some mail and chat programs */
 export const LINK_LONG = 8000;
 export const LINK_MAX = 60_000;
-const through = async (bytes: Uint8Array, t: CompressionStream | DecompressionStream, max: number): Promise<Uint8Array> => {
-  const out = new Blob([bytes as BlobPart])
-    .stream()
-    .pipeThrough(t as unknown as TransformStream<Uint8Array, Uint8Array>)
-    .getReader();
-  const parts: Uint8Array[] = [];
-  let n = 0;
-  for (;;) {
-    const { done, value } = await out.read();
-    if (done) break;
-    n += value.length;
-    if (n > max) {
-      await out.cancel();
-      throw new Error('too large');
-    }
-    parts.push(value);
-  }
-  const all = new Uint8Array(n);
-  let at = 0;
-  for (const p of parts) {
-    all.set(p, at);
-    at += p.length;
-  }
-  return all;
-};
-/** The text of a set as one word for a link (deflate, base64url), or null when it is too long for one. The very bytes come back, so the
- * hash of the set stays the same. */
+/** The text of a set as one word for a link, or null when it is too long for one. The very bytes come back, so the hash of the set stays
+ * the same. */
 export async function packSet(text: string): Promise<string | null> {
-  const b = await through(new TextEncoder().encode(text), new CompressionStream('deflate-raw'), LIMITS.bytes);
-  if (b.length > (LINK_MAX * 3) / 4) return null;
-  let s = '';
-  for (const q of b) s += String.fromCharCode(q);
-  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const word = await packText(text, LIMITS.bytes, 'deflate-raw').catch(() => null);
+  return word && word.length <= LINK_MAX ? word : null;
 }
 export async function unpackSet(word: string): Promise<string> {
-  if (word.length > LINK_MAX || !/^[A-Za-z0-9_-]+$/.test(word)) throw new Error('the link is cut or changed');
-  try {
-    const raw = atob(word.replace(/-/g, '+').replace(/_/g, '/'));
-    const b = Uint8Array.from(raw, (c) => c.charCodeAt(0));
-    return new TextDecoder('utf-8', { fatal: true }).decode(await through(b, new DecompressionStream('deflate-raw'), LIMITS.bytes));
-  } catch {
+  if (word.length > LINK_MAX) throw new Error('the link is cut or changed');
+  return unpackText(word, LIMITS.bytes, 'deflate-raw').catch(() => {
     throw new Error('the link is cut or changed');
-  }
+  });
 }
 export async function sha256Of(text: string): Promise<string> {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
