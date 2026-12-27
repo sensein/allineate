@@ -905,9 +905,49 @@ function wholeChunk(info, s, box2, data) {
   return out;
 }
 
+// packages/core/src/answer.ts
+var STALLED = 6e4;
+function timeLimit(stop, ms = STALLED) {
+  const c = new AbortController();
+  let timer;
+  const again2 = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => c.abort(new Error(`nothing came for ${ms / 1e3} s`)), ms);
+  };
+  const given = () => c.abort(stop.reason);
+  if (stop?.aborted) given();
+  else {
+    stop?.addEventListener("abort", given);
+    again2();
+  }
+  const done = () => {
+    clearTimeout(timer);
+    stop?.removeEventListener("abort", given);
+  };
+  return { signal: c.signal, again: again2, done };
+}
+async function textUpTo(r, most) {
+  const from = r.body?.getReader();
+  if (!from) return "";
+  const words2 = new TextDecoder();
+  let [out, n] = ["", 0];
+  for (; ; ) {
+    const { done, value } = await from.read();
+    if (done) return out + words2.decode();
+    n += value.length;
+    if (n > most) {
+      await from.cancel().catch(() => {
+      });
+      return null;
+    }
+    out += words2.decode(value, { stream: true });
+  }
+}
+
 // packages/core/src/protocol.ts
 var PROTOCOL_VERSION = 1;
 var CLAIM = { none: 0, canCompute: 1, inLayers: 2, holds: 3 };
+var SERVE_TIMEOUT_MS = 29e4;
 var isClaimRank = (x) => x === 0 || x === 1 || x === 2 || x === 3;
 function isClaimReply(x) {
   const r = x;
@@ -943,6 +983,10 @@ function pickOwner(cands, requesterId) {
 // packages/core/src/host.ts
 var ZARR_PROBE = /(^|\/)(zarr\.json|\.zgroup|\.zattrs|\.zarray|\.zmetadata)$/;
 var TRANSIENT_NOTE_MS = 1e4;
+var ANSWER_MS = 24e4;
+var LINGER_MS = 15e3;
+var UNANSWERED_MS = 2e3;
+var UNANSWERED_PAUSE_MS = 6e4;
 var VolumeError = class extends Error {
   constructor(status, message, quiet = false) {
     super(message);
@@ -1031,7 +1075,21 @@ var VolumeHost = class {
    * this page made when the worker picked it; when its claim is lower now, it answers 421 (not here any more).
    */
   async serve(req, minRank, signal) {
+    const limit = timeLimit(signal, ANSWER_MS);
+    const work = timeLimit(signal, ANSWER_MS + LINGER_MS);
+    const late = new Promise(
+      (answer) => limit.signal.addEventListener("abort", () => signal?.aborted || answer(errorReply(503, "not ready in time: ask again")))
+    );
+    try {
+      return await Promise.race([late, this.answer(req, minRank, work.signal, limit.signal, signal).finally(work.done)]);
+    } finally {
+      limit.done();
+    }
+  }
+  /** `signal` ends the work. `late`: the request has its answer, so what becomes of the work is not said; `gone`: nobody waits for it */
+  async answer(req, minRank, signal, late, gone) {
     const st = this.stat(req);
+    const since = Date.now();
     st.requests++;
     let r;
     let expected = null;
@@ -1071,7 +1129,8 @@ var VolumeHost = class {
       }
       r = checkReply(r, req, expected);
     } catch (e) {
-      if (signal?.aborted) return errorReply(499, "nobody waits for this chunk any more");
+      if (gone?.aborted) return errorReply(499, "nobody waits for this chunk any more");
+      if (late.aborted) return errorReply(503, "not ready in time: ask again");
       if (e instanceof VolumeError && e.quiet) return errorReply(e.status, e.message);
       if (req.which !== "seg" && this.options.short?.(e)) return errorReply(503, "this device has no more memory");
       transient = e?.transient === true;
@@ -1081,12 +1140,30 @@ var VolumeHost = class {
     if (r.status >= 400) {
       st.errors++;
       st.lastError = new TextDecoder().decode(r.body);
-      const quiet = transient && Date.now() - this.lastTransientNote < TRANSIENT_NOTE_MS;
+      const quiet = transient && (Date.now() - this.lastTransientNote < TRANSIENT_NOTE_MS || !!this.options.wasHidden?.(since));
       if (transient && !quiet) this.lastTransientNote = Date.now();
       if (r.status !== 421 && r.status !== 403 && !quiet)
         this.options.onError?.(`virtual volume request failed: ${st.lastError.slice(0, 300)}`);
     }
     return r;
+  }
+  unanswered = 0;
+  nextUnanswered = -Infinity;
+  /**
+   * The service worker gave up on a request (504). A page that stood still while it was hidden has not failed, and many requests make one
+   * message (#442). The service worker does not say when it asked: at most SERVE_TIMEOUT_MS ago.
+   */
+  gaveUp(n) {
+    const now = Date.now();
+    if (this.options.wasHidden?.(now - SERVE_TIMEOUT_MS) || !this.options.shows?.(n.which, n.id)) return;
+    if (this.unanswered++) return;
+    const wait = Math.max(UNANSWERED_MS, this.nextUnanswered - now);
+    this.nextUnanswered = now + wait + UNANSWERED_PAUSE_MS;
+    setTimeout(() => {
+      const many = this.unanswered === 1 ? "one part" : `${this.unanswered} parts`;
+      this.unanswered = 0;
+      this.options.onError?.(`${many} of the view got no answer in time; the viewer asks again`);
+    }, wait);
   }
   /**
    * Answer the service worker's messages on `container` (navigator.serviceWorker). Returns a function that stops it. With
@@ -1123,7 +1200,11 @@ var VolumeHost = class {
           this.options.short?.(e);
           send(errorReply(503, "the answer could not be sent"));
         }
-      } else if (m.kind === "hw-volume-error" && onNotice && (token2 === null || this.isMine(token2))) onNotice(m);
+      } else if (m.kind === "hw-volume-error" && (token2 === null || this.isMine(token2))) {
+        const n = m;
+        if (n.status === 504 && this.options.shows) this.gaveUp(n);
+        else onNotice?.(n);
+      }
     };
     container.addEventListener("message", handler);
     container.startMessages?.();
@@ -1201,16 +1282,14 @@ function pixelSize(viewer) {
 }
 var Wanted = class {
   /**
-   * `pixel`: the size of a pixel now (um), null when not known, and then nothing is put aside. `holdMs`: how long a chunk waits before it is
-   * answered with 503, which Neuroglancer asks again (the service worker waits no longer than 290 s).
+   * `pixel`: the size of a pixel now (um), null when not known, and then nothing is put aside. How long a chunk may wait is not decided here:
+   * its request has one time limit, however often it is put aside (host.ts, ANSWER_MS).
    */
-  constructor(pixel, holdMs = 24e4, everyMs = 150) {
+  constructor(pixel, everyMs = 150) {
     this.pixel = pixel;
-    this.holdMs = holdMs;
     this.everyMs = everyMs;
   }
   pixel;
-  holdMs;
   everyMs;
   looks = /* @__PURE__ */ new Set();
   timer;
@@ -1254,11 +1333,9 @@ var Wanted = class {
   }
   back(voxel, signal) {
     if (!signal?.aborted && this.needs(voxel)) return Promise.resolve();
-    const since = Date.now();
     return new Promise((go, no) => {
       const off = this.watch(() => {
-        const late = Date.now() - since > this.holdMs;
-        if (signal?.aborted || late) {
+        if (signal?.aborted) {
           off();
           no(new VolumeError(503, "no view needs this level now", true));
         } else if (this.needs(voxel)) {
@@ -1429,45 +1506,6 @@ function zarrIdsOf(source) {
 }
 var besideOf = (source, v) => (v?.beside ?? []).findIndex((b) => readsImage(source, { zarr: [b.zarr] }));
 var readsImage = (source, v) => !!v?.zarr?.length && zarrIdsOf(source)?.join() === v.zarr.map((p) => p.zarr).join();
-
-// packages/core/src/answer.ts
-var STALLED = 6e4;
-function timeLimit(stop, ms = STALLED) {
-  const c = new AbortController();
-  let timer;
-  const again2 = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => c.abort(new Error(`nothing came for ${ms / 1e3} s`)), ms);
-  };
-  const given = () => c.abort(stop.reason);
-  if (stop?.aborted) given();
-  else {
-    stop?.addEventListener("abort", given);
-    again2();
-  }
-  const done = () => {
-    clearTimeout(timer);
-    stop?.removeEventListener("abort", given);
-  };
-  return { signal: c.signal, again: again2, done };
-}
-async function textUpTo(r, most) {
-  const from = r.body?.getReader();
-  if (!from) return "";
-  const words2 = new TextDecoder();
-  let [out, n] = ["", 0];
-  for (; ; ) {
-    const { done, value } = await from.read();
-    if (done) return out + words2.decode();
-    n += value.length;
-    if (n > most) {
-      await from.cancel().catch(() => {
-      });
-      return null;
-    }
-    out += words2.decode(value, { stream: true });
-  }
-}
 
 // packages/core/src/align3d.ts
 var HAND_POINTS = 100;
@@ -4374,7 +4412,7 @@ var ViewerMemory = class {
 };
 
 // packages/core/src/parts.ts
-var [DOWNLOADING2, QUEUED] = [3, 4];
+var [HELD2, DOWNLOADING2, QUEUED] = [2, 3, 4];
 function isImage(source) {
   const { spec, parameters } = source;
   return !!spec && volumeIdOf(parameters?.url ?? "")?.which !== "seg";
@@ -4387,10 +4425,25 @@ var MissingParts = class {
   /** how many parts in view were given up, and how many are still on their way */
   failed = 0;
   waiting = 0;
+  /**
+   * how often parts were found that have come since the look before, of images that Neuroglancer reads itself, such as the MRI. The page does
+   * not see these reads, but its own can wait for a connection behind them (#442)
+   */
+  came = 0;
+  held = /* @__PURE__ */ new WeakMap();
   asked = 0;
   async look() {
     const { asked } = this;
     const all = [...await this.queue.getStatistics()].filter(([source]) => isImage(source));
+    let more = false;
+    for (const [source, s] of all) {
+      if (volumeIdOf(source.parameters?.url ?? "")) continue;
+      let n = 0;
+      for (let i = 0; i < 3 * (HELD2 + 1); i++) n += partCount(s, Math.floor(i / 3), i % 3);
+      more ||= n > (this.held.get(source) ?? 0);
+      this.held.set(source, n);
+    }
+    if (more) this.came++;
     if (asked !== this.asked) return;
     const inView = (state) => all.reduce((a, [, s]) => a + partCount(s, state, VISIBLE), 0);
     this.failed = inView(FAILED);
@@ -4407,6 +4460,7 @@ var MissingParts = class {
   }
 };
 export {
+  ANSWER_MS,
   AheadView,
   BLEND_UM,
   BUILTIN_KINDS,
@@ -4433,6 +4487,7 @@ export {
   KINDS,
   LEGACY_HW_PREFIX,
   LINE_SHADER,
+  LINGER_MS,
   Lru,
   MEMORY_LIMITS,
   MissingParts,
@@ -4456,6 +4511,7 @@ export {
   RUN_SCHEMA_VERSION,
   RunBudget,
   SAME,
+  SERVE_TIMEOUT_MS,
   SHELL,
   SPREAD,
   STALLED,

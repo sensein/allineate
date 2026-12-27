@@ -261,6 +261,7 @@ var DroppedRequests = class {
 // packages/core/src/protocol.ts
 var PROTOCOL_VERSION = 1;
 var CLAIM = { none: 0, canCompute: 1, inLayers: 2, holds: 3 };
+var SERVE_TIMEOUT_MS = 29e4;
 var isClaimRank = (x) => x === 0 || x === 1 || x === 2 || x === 3;
 function isClaimReply(x) {
   const r = x;
@@ -299,7 +300,7 @@ var DEFAULT_ROUTER_OPTIONS = {
   retryMs: 250,
   waitForOwnerMs: 1e4,
   waitForBusyMs: 6e4,
-  serveTimeoutMs: 29e4,
+  serveTimeoutMs: SERVE_TIMEOUT_MS,
   maxPending: 512,
   scope: ""
 };
