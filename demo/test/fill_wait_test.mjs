@@ -18,7 +18,7 @@ const ctx = await browser.newContext({ viewport: { width: 1500, height: 900 }, a
 await ctx.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'tester'); } catch { /* a frame without storage */ } });   // else the first save asks for a name
 await ctx.addInitScript(copyOnlyInClick); const p = await ctx.newPage(); let leaving = 0;
 p.on('pageerror', (e) => check('page error', false, e.message)); p.on('dialog', (d) => { if (d.type() === 'beforeunload') { leaving++; d.dismiss(); } else d.accept(); });
-await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
+await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
 const py = (code) => p.evaluate((c) => window.__shell.hook().runPython(c), code), slow = () => p.evaluate((s) => { window.__slow = window.__shell.hook().runPython(`import asyncio\nawait asyncio.sleep(${s})`); }, HOLD);
 const o = await (await p.$('#ng')).boundingBox(), at = (dx, dy) => [o.x + o.width / 2 + dx, o.y + o.height / 2 + dy], edits = () => p.evaluate(() => window.__shell.hook().trace.info().edits);
 async function draw(dx, dy, r = 60) { await freehand(p); await p.mouse.move(...at(dx + r, dy)); await p.mouse.down(); for (let k = 1; k <= 12; k++) await p.mouse.move(...at(dx + r * Math.cos(k * 0.52), dy + r * Math.sin(k * 0.52)), { steps: 2 }); await p.mouse.up(); }

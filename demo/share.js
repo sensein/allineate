@@ -981,6 +981,13 @@ var Drafts = class {
     const open2 = await this.alive.others(this.page);
     return mine.filter((d) => !open2.some((p) => p.has === d.id || p.wants === d.id));
   }
+  /** the entries for any image that no open page has, the latest first: while no image is open, the page says what waits (start-panel.ts) */
+  async waiting() {
+    const all = (await this.store.all().catch(() => [])).filter((d) => d.v === DRAFT_FORM && d.id !== this.entry);
+    if (!all.length) return [];
+    const open2 = await this.alive.others(this.page);
+    return all.filter((d) => !open2.some((p) => p.has === d.id || p.wants === d.id)).sort((a, b) => b.at - a.at);
+  }
   /** no other page has taken it since */
   async free(id) {
     return !(await this.alive.others(this.page)).some((p) => p.has === id || p.wants === id);

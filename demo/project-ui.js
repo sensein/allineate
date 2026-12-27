@@ -126,8 +126,12 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
     return { labels: [...docs, ...now], said, then };
   }
 
+  /** the page asks what to open (#267): no viewer is on its way */
+  const NO_IMAGE = 'no image is open. Open the image that these labels belong to, then this file again';
+  const empty = () => document.body.dataset.hwStart === '1';
+
   async function save() {
-    const viewer = () => { const v = hook(); if (!v || !v.ready || !v.viewState) throw new Error('the viewer is not ready yet'); return v; }; viewer();
+    const viewer = () => { const v = hook(); if (!v || !v.ready || !v.viewState) throw new Error(empty() ? 'no image is open' : 'the viewer is not ready yet'); return v; }; viewer();
     const lost = state.unopened && state.unopened.view === onScreen() ? `The labels of ${shownText(state.unopened.file, 80)} could not be opened, so this view does not have them` : '';
     if (!(await askAway(lost))) { say('not saved'); return null; }                // at once: the labels need Python, which takes seconds to start
     state.unopened = null; const h = viewer();                                    // now: it may have been loaded again while that waited (#568)
@@ -169,6 +173,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
     const up = (h) => h && h.ready && h.trace, now = hook();
     if (up(now)) return now;
     for (const t0 = Date.now(); Date.now() - t0 < timeoutMs; await sleep(300)) {
+      if (empty()) throw new Error(NO_IMAGE);
       try { const h = hook(); if (up(h) && (h.viewState().layers || []).some((l) => l.type === 'image')) return h; } catch (e) { /* starting */ }
     }
     throw new Error('the viewer is not ready yet');
@@ -232,7 +237,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
       if (g && g.waiting.length) notes.push(`${g.waiting.length} layer(s) with data from other sites or custom shaders wait for your approval (banner above)`);
       h = await nextHook(before, opened);
       if (pythonLayers.length) notes.push(`Python layer(s) ${pythonLayers.join(', ')} wait for your review (banner above)`);
-    } else if (!h || !h.trace) throw new Error('the viewer is not ready yet');
+    } else if (!h || !h.trace) throw new Error(empty() ? NO_IMAGE : 'the viewer is not ready yet');
     if (p.labels.length) {
       // the documents can be of several images (#565): the one of the image that is open is shown, the others when their image opens (openFor)
       const first = p.labels.find((l) => l.name === 'trace') || p.labels[0]; let doc = first;

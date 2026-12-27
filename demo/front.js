@@ -39,7 +39,7 @@ var TooLong = class extends Error {
 };
 async function through(bytes, t, max, piece) {
   const to = t.writable.getWriter();
-  const out2 = t.readable.getReader();
+  const out3 = t.readable.getReader();
   let over = false;
   void (async () => {
     for (let i = 0; i < bytes.length && !over; i += piece) await to.write(bytes.slice(i, i + piece));
@@ -49,12 +49,12 @@ async function through(bytes, t, max, piece) {
   const parts = [];
   let n = 0;
   for (; ; ) {
-    const { done, value } = await out2.read();
+    const { done, value } = await out3.read();
     if (done) break;
     n += value.length;
     if (n > max) {
       over = true;
-      void out2.cancel().catch(() => {
+      void out3.cancel().catch(() => {
       });
       throw new TooLong(`larger than ${max} bytes`);
     }
@@ -122,14 +122,14 @@ var CHOICES = [
   ["regions", "regions", isRecord]
 ];
 function readableChoices(ui) {
-  const out2 = { ...ui };
+  const out3 = { ...ui };
   const lost = [];
   for (const [key, words, form] of CHOICES) {
-    if (out2[key] === void 0 || form(out2[key])) continue;
-    if (out2[key] !== null) lost.push(words);
-    delete out2[key];
+    if (out3[key] === void 0 || form(out3[key])) continue;
+    if (out3[key] !== null) lost.push(words);
+    delete out3[key];
   }
-  return { ui: out2, lost };
+  return { ui: out3, lost };
 }
 function readableView(saved) {
   if (!isRecord(saved)) return { view: null, problems: ["it does not hold a view"] };
@@ -256,13 +256,13 @@ function decodeModes(ui, search) {
 }
 function decodeAnnotate(x, base = DEFAULT_ANNOTATE) {
   const an = obj(x);
-  const out2 = { ...base };
-  if (typeof an.task === "string" && an.task.length <= 40) out2.task = an.task;
+  const out3 = { ...base };
+  if (typeof an.task === "string" && an.task.length <= 40) out3.task = an.task;
   const cls = int(an.cls, 0, 255);
-  if (cls !== null) out2.cls = cls;
-  if (an.stroke === "add" || an.stroke === "subtract") out2.stroke = an.stroke;
-  if (typeof an.blind === "boolean") out2.blind = an.blind;
-  return out2;
+  if (cls !== null) out3.cls = cls;
+  if (an.stroke === "add" || an.stroke === "subtract") out3.stroke = an.stroke;
+  if (typeof an.blind === "boolean") out3.blind = an.blind;
+  return out3;
 }
 var TOOLS = [
   { name: "Select", id: "edit", key: "v", how: "drag to move the image, click a shape to select it, drag its points" },
@@ -426,6 +426,12 @@ function reviewAsked(search, hash, session2 = storage("sessionStorage")) {
   const other = /(^|[#&])(s|id)=/.test(hash) || /[?&](sample|data)=/.test(search);
   return { named, word, again, guest, pending: !!(named || word || again && !other) };
 }
+var NAMES = ["data", "sample", "sub", "stain", "channels", "views", "regions", "review"];
+function startsEmpty(search, hash, session2 = storage("sessionStorage")) {
+  if (/(^|[#&])(s|id|r)=/.test(hash) || reviewAsked(search, hash, session2).pending) return false;
+  const q = new URLSearchParams(search);
+  return !NAMES.some((k) => q.get(k)) && !Object.values(decodeModes(null, search).session.explore.filter).some(Boolean);
+}
 function firstLayout(search, hash, local = storage("localStorage"), session2 = storage("sessionStorage"), again) {
   const s = hashValue(hash, "s");
   const ui = s ? readLinkedView(s).view?.ui : null;
@@ -441,10 +447,18 @@ function firstLayout(search, hash, local = storage("localStorage"), session2 = s
     review: review.pending ? "set" : "queue",
     guest: review.guest,
     py: parsePane(read(local, PANE_KEY)).open ? "open" : "closed",
-    ...listed ? { image: false } : {}
+    ...listed || startsEmpty(search, hash, session2) ? { image: false } : {}
   };
 }
-var PLAIN = { mode: "explore", explore: "browse", list: "list", review: "queue", guest: false, py: "open" };
+var PLAIN = {
+  mode: "explore",
+  explore: "browse",
+  list: "list",
+  review: "queue",
+  guest: false,
+  py: "open",
+  image: false
+};
 function safeLayout(search, hash, again) {
   try {
     return firstLayout(search, hash, void 0, void 0, again);
@@ -523,10 +537,6 @@ function drawFirst(body, l) {
   showLoading(l, () => void modesCss().then(() => say()));
 }
 
-// packages/app/src/pasted-link.ts
-var MOST = { text: 2e6, sources: 2e3 };
-var handedOn = (text2) => (text2.length > MOST.text ? `${text2.slice(0, MOST.text)}…` : text2).replace(/\p{Surrogate}/gu, "�");
-
 // packages/app/src/front/address.ts
 var TRACKING = /^(utm_\w+|fbclid|gclid|mc_[ce]id|ref)$/;
 var OVER = "about";
@@ -540,12 +550,152 @@ function leaveForFront() {
 }
 var FRONT_TITLE = "Allineate: See, Annotate, Train";
 
+// packages/app/src/pasted-link.ts
+var MOST = { text: 2e6, sources: 2e3 };
+var handedOn = (text2) => (text2.length > MOST.text ? `${text2.slice(0, MOST.text)}…` : text2).replace(/\p{Surrogate}/gu, "�");
+
+// packages/app/src/front/scale.ts
+var TEXT = [
+  [1e4, "cm"],
+  [1e3, "mm"],
+  [1, "µm"]
+];
+function scaleBar(um, longest) {
+  if (!(um > 0) || !(longest >= 1)) return null;
+  const most = um * longest;
+  const ten = 10 ** Math.floor(Math.log10(most) + 1e-9);
+  const long = [5, 2, 1].map((k) => k * ten).find((v) => v <= most * (1 + 1e-9));
+  const [unit, name] = TEXT.find(([u]) => long >= u) ?? [1, "µm"];
+  return { px: long / um, text: `${+(long / unit).toPrecision(3)} ${name}` };
+}
+function cover(w, h2, box) {
+  const k = Math.max(box.width / w, box.height / h2);
+  return { k, x: (box.width - w * k) / 2, y: (box.height - h2 * k) / 2 };
+}
+
+// packages/app/src/front/cards.ts
+var out = (href, ...kids) => h("a", { href, target: "_blank", rel: "noopener" }, ...kids);
+var placed = /* @__PURE__ */ new WeakMap();
+var watch = new ResizeObserver((l) => l.forEach((e) => placed.get(e.target)?.()));
+function picture(p, width, height, lazy, name = "") {
+  const img = h("img", { src: p.src, alt: p.alt, width, height, decoding: "async", ...lazy ? { loading: "lazy" } : {} });
+  const line = h("i");
+  const long = h("span");
+  const marks = p.marks.map((m) => h("span", { className: "f-mark" }, m.text));
+  const box = h(
+    "span",
+    { className: "f-shot" },
+    img,
+    ...marks,
+    name ? h("span", { className: "f-name" }, name) : "",
+    h("span", { className: "f-bar" }, long, line)
+  );
+  placed.set(box, () => {
+    const room = { width: box.clientWidth, height: box.clientHeight };
+    if (!room.width || !room.height) return;
+    const { k, x, y } = cover(width, height, room);
+    const bar = scaleBar(p.um / (width * k), room.width * 0.3);
+    long.textContent = bar?.text ?? "";
+    line.style.width = `${bar?.px ?? 0}px`;
+    marks.forEach((m, i) => {
+      m.style.left = `${Math.min(room.width - m.offsetWidth - 6, Math.max(6, x + p.marks[i].x * width * k + 6))}px`;
+      m.style.top = `${Math.max(6, y + p.marks[i].y * height * k + 6)}px`;
+    });
+  });
+  watch.observe(box);
+  return box;
+}
+var facts = (d) => h("p", { className: "f-facts" }, d.what, h("br"), d.amount);
+function details(d, id) {
+  const title = `${id}-more-${d.id}`;
+  const box = h(
+    "dialog",
+    { className: "f-more", "aria-labelledby": title },
+    h("h3", { id: title }, d.name),
+    h("p", {}, d.text),
+    facts(d),
+    d.note ? h("p", {}, d.note) : "",
+    h("p", {}, "Data: ", out(d.archive.url, d.archive.name), ". License: ", out(d.license.url, d.license.name), "."),
+    d.browse ? h("p", {}, h("a", { href: d.browse.href }, d.browse.text), " in Explore.") : "",
+    h("h4", {}, "How to cite"),
+    ...d.citation.map((c) => h("p", { className: "f-facts" }, c)),
+    h("form", { method: "dialog" }, h("button", { type: "submit" }, "Close"))
+  );
+  box.addEventListener("click", (e) => {
+    if (e.target === box) box.close();
+  });
+  return box;
+}
+function card(d, id = "f") {
+  const name = `${id}-${d.id}`;
+  const open = h("a", { className: "f-button", href: d.href }, "Open in Explore");
+  open.setAttribute("aria-describedby", name);
+  const more = details(d, id);
+  const show2 = h("button", { type: "button", className: "f-link", "aria-haspopup": "dialog", onclick: () => more.showModal() }, "Details");
+  show2.setAttribute("aria-describedby", name);
+  return h(
+    "li",
+    { className: "f-card", dataset: { dataset: d.id } },
+    // the picture opens the same view; it is not a second stop for the keyboard
+    h("a", { className: "f-pic", href: d.href, tabIndex: -1 }, picture(d.picture, 720, 450, false)),
+    h("h3", { id: name }, d.name),
+    h("p", { className: "f-text" }, d.text),
+    facts(d),
+    h("p", { className: "f-go" }, open, d.browse ? h("a", { className: "f-browse", href: d.browse.href }, d.browse.text) : "", show2),
+    more
+  );
+}
+function waysIn(w) {
+  const field = `${w.id}-dandi`;
+  const title = `${w.id}-ways`;
+  const id = h("input", { type: "text", id: field, autocomplete: "off", placeholder: "000108, or a link", spellcheck: false });
+  const form = h(
+    "form",
+    {
+      onsubmit: (e) => {
+        e.preventDefault();
+        const v = handedOn(id.value.trim());
+        if (v) w.data(v);
+        else id.focus();
+      }
+    },
+    h("label", { htmlFor: field }, "A dandiset: number or link"),
+    h("span", { className: "f-row" }, id, h("button", { type: "submit" }, "Open"))
+  );
+  const file = h("input", {
+    type: "file",
+    id: `${w.id}-project`,
+    accept: ".zip,application/zip",
+    hidden: true,
+    // the button below opens it: the browser's own control does not match the others
+    onchange: () => {
+      const f = file.files?.[0];
+      file.value = "";
+      if (f) w.project(f);
+    }
+  });
+  return h(
+    "section",
+    { className: "f-ways", "aria-labelledby": title },
+    h("h2", { id: title }, w.title),
+    form,
+    h("p", {}, "From your computer, where it stays:"),
+    h(
+      "span",
+      { className: "f-row" },
+      h("button", { type: "button", id: `${w.id}-folder`, onclick: () => w.folder() }, "Folder…"),
+      h("button", { type: "button", id: `${w.id}-load`, onclick: () => file.click() }, "Project file…"),
+      file
+    )
+  );
+}
+
 // packages/app/src/front/featured.ts
 var obj2 = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
 var list = (x) => Array.isArray(x) ? x : [];
 var text = (x) => typeof x === "string" ? x.trim() : "";
 var num = (x) => typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0;
-var picture = (x) => /^featured\/[\w-]+\.webp$/.test(text(x)) ? text(x) : "";
+var picture2 = (x) => /^featured\/[\w-]+\.webp$/.test(text(x)) ? text(x) : "";
 var web = (x) => {
   const o = obj2(x);
   const url = URL.canParse(text(o.url)) ? new URL(text(o.url)) : null;
@@ -576,7 +726,7 @@ async function dataset(x) {
     name: text(row.name),
     text: text(o.text),
     picture: {
-      src: picture(pic.src),
+      src: picture2(pic.src),
       alt: text(pic.alt),
       um: num(pic.um),
       marks: list(pic.marks).map(obj2).map((m) => ({ text: text(m.text), x: num(m.x), y: num(m.y) })).filter((m) => m.text)
@@ -600,28 +750,9 @@ async function readFeatured(x) {
   const o = obj2(x);
   const datasets = (await Promise.all(list(o.datasets).map(dataset))).filter((d) => !!d);
   const z = obj2(obj2(o.front).zoom);
-  const steps = list(z.steps).map(obj2).map((s) => ({ src: picture(s.src), um: num(s.um), text: text(s.text) })).filter((s) => s.src && s.um);
+  const steps = list(z.steps).map(obj2).map((s) => ({ src: picture2(s.src), um: num(s.um), text: text(s.text) })).filter((s) => s.src && s.um);
   const of = datasets.some((d) => d.id === z.dataset) ? text(z.dataset) : "";
   return { datasets, zoom: of && steps.length ? { dataset: of, caption: text(z.caption), steps } : null };
-}
-
-// packages/app/src/front/scale.ts
-var TEXT = [
-  [1e4, "cm"],
-  [1e3, "mm"],
-  [1, "µm"]
-];
-function scaleBar(um, longest) {
-  if (!(um > 0) || !(longest >= 1)) return null;
-  const most = um * longest;
-  const ten = 10 ** Math.floor(Math.log10(most) + 1e-9);
-  const long = [5, 2, 1].map((k) => k * ten).find((v) => v <= most * (1 + 1e-9));
-  const [unit, name] = TEXT.find(([u]) => long >= u) ?? [1, "µm"];
-  return { px: long / um, text: `${+(long / unit).toPrecision(3)} ${name}` };
-}
-function cover(w, h2, box) {
-  const k = Math.max(box.width / w, box.height / h2);
-  return { k, x: (box.width - w * k) / 2, y: (box.height - h2 * k) / 2 };
 }
 
 // packages/app/src/front/index.ts
@@ -629,77 +760,7 @@ var SOURCE = "https://github.com/sensein/allineate";
 var ISSUES = `${SOURCE}/issues`;
 var app = window;
 var APP_TITLE = "allineate: annotate and segment light-sheet brain images";
-var out = (href, ...kids) => h("a", { href, target: "_blank", rel: "noopener" }, ...kids);
-var placed = /* @__PURE__ */ new WeakMap();
-var watch = new ResizeObserver((l) => l.forEach((e) => placed.get(e.target)?.()));
-function picture2(p, width, height, lazy, name = "") {
-  const img = h("img", { src: p.src, alt: p.alt, width, height, decoding: "async", ...lazy ? { loading: "lazy" } : {} });
-  const line = h("i");
-  const long = h("span");
-  const marks = p.marks.map((m) => h("span", { className: "f-mark" }, m.text));
-  const box = h(
-    "span",
-    { className: "f-shot" },
-    img,
-    ...marks,
-    name ? h("span", { className: "f-name" }, name) : "",
-    h("span", { className: "f-bar" }, long, line)
-  );
-  placed.set(box, () => {
-    const room = { width: box.clientWidth, height: box.clientHeight };
-    if (!room.width || !room.height) return;
-    const { k, x, y } = cover(width, height, room);
-    const bar = scaleBar(p.um / (width * k), room.width * 0.3);
-    long.textContent = bar?.text ?? "";
-    line.style.width = `${bar?.px ?? 0}px`;
-    marks.forEach((m, i) => {
-      m.style.left = `${Math.min(room.width - m.offsetWidth - 6, Math.max(6, x + p.marks[i].x * width * k + 6))}px`;
-      m.style.top = `${Math.max(6, y + p.marks[i].y * height * k + 6)}px`;
-    });
-  });
-  watch.observe(box);
-  return box;
-}
-var facts = (d) => h("p", { className: "f-facts" }, d.what, h("br"), d.amount);
-function details(d) {
-  const title = `f-more-${d.id}`;
-  const box = h(
-    "dialog",
-    { className: "f-more", "aria-labelledby": title },
-    h("h3", { id: title }, d.name),
-    h("p", {}, d.text),
-    facts(d),
-    d.note ? h("p", {}, d.note) : "",
-    h("p", {}, "Data: ", out(d.archive.url, d.archive.name), ". License: ", out(d.license.url, d.license.name), "."),
-    d.browse ? h("p", {}, h("a", { href: d.browse.href }, d.browse.text), " in Explore.") : "",
-    h("h4", {}, "How to cite"),
-    ...d.citation.map((c) => h("p", { className: "f-facts" }, c)),
-    h("form", { method: "dialog" }, h("button", { type: "submit" }, "Close"))
-  );
-  box.addEventListener("click", (e) => {
-    if (e.target === box) box.close();
-  });
-  return box;
-}
-function card(d) {
-  const name = `f-${d.id}`;
-  const open = h("a", { className: "f-button", href: d.href }, "Open in Explore");
-  open.setAttribute("aria-describedby", name);
-  const more = details(d);
-  const show2 = h("button", { type: "button", className: "f-link", "aria-haspopup": "dialog", onclick: () => more.showModal() }, "Details");
-  show2.setAttribute("aria-describedby", name);
-  return h(
-    "li",
-    { className: "f-card", dataset: { dataset: d.id } },
-    // the picture opens the same view; it is not a second stop for the keyboard
-    h("a", { className: "f-pic", href: d.href, tabIndex: -1 }, picture2(d.picture, 720, 450, false)),
-    h("h3", { id: name }, d.name),
-    h("p", { className: "f-text" }, d.text),
-    facts(d),
-    h("p", { className: "f-go" }, open, d.browse ? h("a", { className: "f-browse", href: d.browse.href }, d.browse.text) : "", show2),
-    more
-  );
-}
+var out2 = (href, ...kids) => h("a", { href, target: "_blank", rel: "noopener" }, ...kids);
 function zoom(f) {
   const d = f.zoom && f.datasets.find((q) => q.id === f.zoom.dataset);
   if (!f.zoom || !d) return "";
@@ -709,7 +770,7 @@ function zoom(f) {
     h(
       "a",
       { href: d.href, "aria-label": `${f.zoom.caption} Opens it in Explore.` },
-      ...f.zoom.steps.map((s) => picture2({ src: s.src, alt: "", um: s.um, marks: [] }, 560, 420, false, s.text))
+      ...f.zoom.steps.map((s) => picture({ src: s.src, alt: "", um: s.um, marks: [] }, 560, 420, false, s.text))
     ),
     h("figcaption", {}, f.zoom.caption)
   );
@@ -740,50 +801,7 @@ function enter(data = "") {
 var loadProject = async (f) => {
   if (f) await (await enter()).__project?.load(f);
 };
-function waysIn() {
-  const id = h("input", { type: "text", id: "f-dandi", autocomplete: "off", placeholder: "000108, or a link", spellcheck: false });
-  const form = h(
-    "form",
-    {
-      onsubmit: (e) => {
-        e.preventDefault();
-        const v = handedOn(id.value.trim());
-        if (!v) id.focus();
-        else if (v.includes("#") || v.length > 1e3) void enter(v);
-        else location.assign(`?data=${encodeURIComponent(v)}`);
-      }
-    },
-    h("label", { htmlFor: "f-dandi" }, "A dandiset: number or link"),
-    h("span", { className: "f-row" }, id, h("button", { type: "submit" }, "Open"))
-  );
-  const file = h("input", {
-    type: "file",
-    id: "f-project",
-    accept: ".zip,application/zip",
-    hidden: true,
-    // the button below opens it: the browser's own control does not match the others
-    onchange: () => void loadProject(file.files?.[0])
-  });
-  const folder = h(
-    "button",
-    { type: "button", id: "f-folder", onclick: async () => void (await (await enter()).__shell?.dataPanel())?.open() },
-    "Folder…"
-  );
-  return h(
-    "section",
-    { className: "f-ways", "aria-labelledby": "f-ways" },
-    h("h2", { id: "f-ways" }, "Open something else"),
-    form,
-    h("p", {}, "From your computer, where it stays:"),
-    h(
-      "span",
-      { className: "f-row" },
-      folder,
-      h("button", { type: "button", id: "f-load", onclick: () => file.click() }, "Project file…"),
-      file
-    )
-  );
-}
+var openData = (v) => v.includes("#") || v.length > 1e3 ? void enter(v) : location.assign(`?data=${encodeURIComponent(v)}`);
 function page(f) {
   const about = h("button", { type: "button", className: "f-link", onclick: () => app.__about?.open() }, "About and credits");
   return h(
@@ -798,8 +816,8 @@ function page(f) {
         { "aria-label": "Site" },
         h("a", { href: "?app=explore" }, "Explore"),
         about,
-        out(SOURCE, "GitHub"),
-        out(ISSUES, "Tell us what is missing")
+        out2(SOURCE, "GitHub"),
+        out2(ISSUES, "Tell us what is missing")
       )
     ),
     h(
@@ -835,14 +853,20 @@ function page(f) {
             )
           )
         ),
-        waysIn()
+        waysIn({
+          title: "Open something else",
+          id: "f",
+          data: openData,
+          folder: async () => void (await (await enter()).__shell?.dataPanel())?.open(),
+          project: loadProject
+        })
       ),
       f ? zoom(f) : "",
       h(
         "section",
         { className: "f-data", "aria-labelledby": "f-data" },
         h("h2", { id: "f-data" }, "Featured datasets"),
-        f?.datasets.length ? h("ul", { className: "f-cards" }, ...f.datasets.map(card)) : h("p", { role: "status" }, "The list could not be loaded. ", h("a", { href: "?app=explore" }, "Explore"), " works without it.")
+        f?.datasets.length ? h("ul", { className: "f-cards" }, ...f.datasets.map((d) => card(d))) : h("p", { role: "status" }, "The list could not be loaded. ", h("a", { href: "?app=explore" }, "Explore"), " works without it.")
       )
     )
   );

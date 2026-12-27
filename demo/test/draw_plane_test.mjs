@@ -20,7 +20,7 @@ const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '
 recordedLists(browser);
 const p = await (await browser.newContext({ viewport: { width: 1300, height: 850 } })).newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); p.on('dialog', (d) => d.accept());
 await p.addInitScript(() => { if (window.top === window) window.showDirectoryPicker = undefined; });
-await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
+await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
 const plane = () => p.evaluate(() => { const c = window.__shell.hook().core; return Math.floor(c.position()[c.dimensionNames().indexOf('z')]); });
 const shapes = () => p.evaluate(() => window.__shell.hook().trace.shapes().map((s) => ({ kind: s.kind, index: s.index, n: s.vertices.length, v: s.vertices.map((q) => q.map(Math.round)) }))), status = () => p.evaluate(() => window.__shell.hook().trace.status);
 const box = async () => (await p.$('#ng')).boundingBox(), xy = async (dx, dy) => { const o = await box(); return [o.x + o.width / 2 + dx, o.y + o.height / 2 + dy]; };
