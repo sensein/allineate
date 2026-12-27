@@ -24,18 +24,21 @@ const decoded = (s: string): string => {
 };
 const idsIn = (s: string): string[] => [...s.matchAll(IN_ARCHIVE)].map((m) => m[1]!);
 
-/** the addresses of a layer's `source`: a text, an object with `url`, or a list of these */
+/** the addresses of a layer's `source`: a text, an object with `url` (a text), or a list of these */
 function addresses(source: unknown): string[] {
-  if (typeof source === 'string') return [source];
-  if (Array.isArray(source)) return source.slice(0, MOST.sources).flatMap((x) => (Array.isArray(x) ? [] : addresses(x)));
-  return source && typeof source === 'object' ? addresses((source as { url?: unknown }).url) : [];
+  return (Array.isArray(source) ? source.slice(0, MOST.sources) : [source])
+    .map((x: unknown) => (x && typeof x === 'object' ? (x as { url?: unknown }).url : x))
+    .filter((x) => typeof x === 'string');
 }
 
 /** what to say of a text that is too long to be looked at, else '' */
-export const tooLong = (text: string): string =>
-  text.trim().length > MOST.text
+export function tooLong(text: string): string {
+  const t = text.trim();
+  if (t.length <= MOST.text) return '';
+  return /^[a-z][a-z0-9+|]*:\/\/|^#/i.test(t)
     ? 'This link is too long: this page reads up to 2,000,000 characters. Copy it again with fewer layers or notes.'
-    : '';
+    : 'This text is too long: this page reads up to 2,000,000 characters. Type the number of a dandiset, or paste a link.';
+}
 
 /** Null when the text is not a link with a view of Neuroglancer in it. */
 export function readLink(text: string): PastedLink | null {

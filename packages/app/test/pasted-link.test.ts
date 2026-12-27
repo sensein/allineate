@@ -56,7 +56,17 @@ describe('a pasted link of Neuroglancer', () => {
   });
   it('says that a text is too long to be looked at', () => {
     expect(tooLong(` ${'x'.repeat(MOST.text)} `)).toBe('');
-    expect(tooLong('x'.repeat(MOST.text + 1))).toMatch(/^This link is too long: .* 2,000,000 characters\. Copy it again with fewer/);
+    const long = 'x'.repeat(MOST.text + 1);
+    for (const t of [`https://x.org/#!${long}`, `#s=${long}`])
+      expect(tooLong(t)).toMatch(/^This link is too long: .* 2,000,000 characters\. Copy it again with fewer/);
+    expect(tooLong(long)).toMatch(/^This text is too long: .* 2,000,000 characters\. Type the number of a dandiset, or paste a link\.$/);
+  });
+  it('reads the `url` of a source only when it is a text, however deep the object is', async () => {
+    const deep = `{"layers":[{"source":${'{"url":'.repeat(200_000)}"${zarr(A)}"${'}'.repeat(200_000)}}]}`;
+    expect(readLink(`https://x.org/#!${deep}`)).toEqual({ zarrs: [], others: 0 });
+    const view = `{"v":1,"ng":${deep}}`;
+    for (const hash of [`#s=${encodeURIComponent(view)}`, await packedHash(view)])
+      expect((await readPasted(`https://x.org/index.html${hash}`)).link?.zarrs ?? []).toEqual([]);
   });
   it('says how many images stay out', () => {
     expect(leftText(0)).toBe('');

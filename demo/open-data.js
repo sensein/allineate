@@ -2454,7 +2454,9 @@ var getJson = async (url, signal, most) => {
     await new Promise((r) => setTimeout(r, WAIT2[t]));
   }
 };
-var inZarr = (path) => path.replace(/(\.zarr)\/.*$/i, "$1");
+var MOST_PATH = 4e3;
+var cutPath = (path) => path.length > 100 ? `${path.slice(0, 99)}…` : path;
+var inZarr = (path) => path.replace(/(\.zarr)\/[^]*$/i, "$1");
 function locationOf(query) {
   const raw = /(?:^|[?&])location=([^&]*)/.exec(query)?.[1];
   if (!raw) return void 0;
@@ -2468,7 +2470,7 @@ function locationOf(query) {
 }
 function parseTarget(text5) {
   const t = text5.trim();
-  let m = t.match(/^(?:dandi:|dandiset\s*)?(\d{6})(?:\/(draft|\d+\.\d+\.\d+))?(?:\/+(.*))?$/i);
+  let m = t.match(/^(?:dandi:|dandiset\s*)?(\d{6})(?:\/(draft|\d+\.\d+\.\d+))?(?:\/+([^]*))?$/i);
   if (m) return { dandiset: m[1], ...m[2] ? { version: m[2].toLowerCase() } : {}, ...m[3] ? { path: inZarr(m[3]) } : {} };
   if (IS_UUID.test(t)) return { asset: t };
   const zarr = zarrIdOf(t.replace(/\/?$/, "/"));
@@ -2685,10 +2687,12 @@ async function openTarget(t, get = getJson, thumb) {
       item: one
     };
   }
+  if (new URLSearchParams({ path: t.path ?? "" }).toString().length > MOST_PATH)
+    throw new DandiError("this path is too long for the archive");
   const collection = new DandiCollection(await dandisetInfo(t.dandiset, t.version, get), t.path ?? "", get, thumb);
   if (!t.path || !IMAGE.test(t.path)) return { collection };
   for await (const p of collection.items()) if (p.items[0]) return { collection, item: p.items[0] };
-  throw new DandiError(`dandiset ${t.dandiset} has no file ${t.path}`);
+  throw new DandiError(`dandiset ${t.dandiset} has no file ${cutPath(t.path)}`);
 }
 
 // packages/app/src/facts.ts
@@ -3739,11 +3743,13 @@ var decoded = (s) => {
 };
 var idsIn = (s) => [...s.matchAll(IN_ARCHIVE)].map((m) => m[1]);
 function addresses(source2) {
-  if (typeof source2 === "string") return [source2];
-  if (Array.isArray(source2)) return source2.slice(0, MOST3.sources).flatMap((x) => Array.isArray(x) ? [] : addresses(x));
-  return source2 && typeof source2 === "object" ? addresses(source2.url) : [];
+  return (Array.isArray(source2) ? source2.slice(0, MOST3.sources) : [source2]).map((x) => x && typeof x === "object" ? x.url : x).filter((x) => typeof x === "string");
 }
-var tooLong = (text5) => text5.trim().length > MOST3.text ? "This link is too long: this page reads up to 2,000,000 characters. Copy it again with fewer layers or notes." : "";
+function tooLong(text5) {
+  const t = text5.trim();
+  if (t.length <= MOST3.text) return "";
+  return /^[a-z][a-z0-9+|]*:\/\/|^#/i.test(t) ? "This link is too long: this page reads up to 2,000,000 characters. Copy it again with fewer layers or notes." : "This text is too long: this page reads up to 2,000,000 characters. Type the number of a dandiset, or paste a link.";
+}
 function readLink(text5) {
   const t = text5.trim();
   if (t.length > MOST3.text || !/^[a-z0-9+|]+:\/\//i.test(t)) return null;
@@ -4919,9 +4925,12 @@ function installOpenData(o) {
         `${imagesText(items.length)} in dandiset ${info.id} (${info.version}), ${info.title}` + (info.license ? `. License: ${info.license}` : "") + missing
       );
       if (!items.length && scenes.length)
-        tell(`No images in ${c.under}, but ${scenes.length === 1 ? "a scene" : "scenes"} of dandiset ${info.id}.`);
+        tell(`No images in ${cutPath(c.under)}, but ${scenes.length === 1 ? "a scene" : "scenes"} of dandiset ${info.id}.`);
       else if (!items.length)
-        tell(`Dandiset ${info.id} has no TIFF, PNG, JPEG or OME-Zarr images${c.under ? ` in ${c.under}` : ""}. NIfTI comes later.`, true);
+        tell(
+          `Dandiset ${info.id} has no TIFF, PNG, JPEG or OME-Zarr images${c.under ? ` in ${cutPath(c.under)}` : ""}. NIfTI comes later.`,
+          true
+        );
     } catch (e) {
       if (!mine.signal.aborted) tell(String(e.message ?? e), true);
     }

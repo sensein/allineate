@@ -27,7 +27,17 @@ import {
   type OpenedZarr,
 } from '@hwseg/readers';
 import { ordered } from './bids.js';
-import { DandiCollection, dandisetInfo, filesOfScene, getJson, openTarget, parseTarget, type DandiItem, type Get } from './dandi.js';
+import {
+  cutPath,
+  DandiCollection,
+  dandisetInfo,
+  filesOfScene,
+  getJson,
+  openTarget,
+  parseTarget,
+  type DandiItem,
+  type Get,
+} from './dandi.js';
 import { inStackOrder, withFacts, type Facts } from './facts.js';
 import { factsEditor } from './facts-ui.js';
 import {
@@ -452,9 +462,12 @@ export function installOpenData(o: OpenDataOptions) {
           missing,
       );
       if (!items.length && scenes.length)
-        tell(`No images in ${c.under}, but ${scenes.length === 1 ? 'a scene' : 'scenes'} of dandiset ${info.id}.`);
+        tell(`No images in ${cutPath(c.under)}, but ${scenes.length === 1 ? 'a scene' : 'scenes'} of dandiset ${info.id}.`);
       else if (!items.length)
-        tell(`Dandiset ${info.id} has no TIFF, PNG, JPEG or OME-Zarr images${c.under ? ` in ${c.under}` : ''}. NIfTI comes later.`, true);
+        tell(
+          `Dandiset ${info.id} has no TIFF, PNG, JPEG or OME-Zarr images${c.under ? ` in ${cutPath(c.under)}` : ''}. NIfTI comes later.`,
+          true,
+        );
     } catch (e) {
       if (!mine.signal.aborted) tell(String((e as Error).message ?? e), true);
     }

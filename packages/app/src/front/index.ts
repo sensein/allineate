@@ -124,10 +124,12 @@ function zoom(f: Featured): HTMLElement | '' {
  */
 let entered: Promise<App> | null = null;
 function enter(data = ''): Promise<App> {
-  return (entered ??= (async () => {
+  if (entered) return entered;
+  const start = (async () => {
+    const at = '?app=explore';
+    const from: Start = { search: at + (data && `&data=${encodeURIComponent(data)}`), hash: '' };
     await modesCss(); // the front page stays until the app can be drawn in Explore (#367)
-    history.pushState(null, '', '?app=explore');
-    const from: Start = { search: location.search + (data && `&data=${encodeURIComponent(data)}`), hash: '' };
+    history.pushState(null, '', at);
     app.__hwStart = from;
     keepStart(data ? from : null); // for a reload before the app keeps its view; what an earlier visit kept is forgotten
     try {
@@ -139,7 +141,10 @@ function enter(data = ''): Promise<App> {
     document.title = APP_TITLE;
     await import('@legacy/shell.js');
     return app;
-  })());
+  })();
+  entered = start;
+  start.catch(() => (entered = null)); // the next click tries again
+  return start;
 }
 const loadProject = async (f: File | undefined) => {
   if (f) await (await enter()).__project?.load(f);
@@ -152,10 +157,11 @@ function waysIn(): HTMLElement {
     {
       onsubmit: (e: Event) => {
         e.preventDefault();
-        const v = id.value.trim();
+        let v = id.value.trim();
+        if (v.length > MOST.text) v = `${v.slice(0, MOST.text)}…`; // the app says that it is too long
+        v = v.replace(/\p{Surrogate}/gu, '\ufffd'); // half a sign, as at such a cut: no address holds one
         if (!v) id.focus();
-        // of a text that is too long, one character more than is read: the app says so
-        else if (v.includes('#') || v.length > 1000) void enter(v.slice(0, MOST.text + 1));
+        else if (v.includes('#') || v.length > 1000) void enter(v);
         else location.assign(`?data=${encodeURIComponent(v)}`);
       },
     },
