@@ -113,6 +113,7 @@ check("the viewer's page alone: the comments are back, and nothing is unsaved or
 await talk({ op: 'add', text: 'Not saved yet.' }); await draw(1600); was = await state(); now = await alone(3);
 check('a comment and a shape that were not saved are there, and still not saved', JSON.stringify(now.records) === JSON.stringify(was.records) && now.unsaved === was.unsaved && now.unsaved > 0 && await drafts(/Not saved yet/, true), JSON.stringify([was, now]));
 now = await again(3); check('... and after a reload of the whole page, too', JSON.stringify(now.records) === JSON.stringify(was.records) && now.unsaved === was.unsaved, JSON.stringify(now));
+await p.evaluate(() => document.getElementById('ng').contentWindow.location.reload()); now = await again(3); check('... and when the whole page is loaded again before the viewer is up', JSON.stringify(now.records) === JSON.stringify(was.records) && now.unsaved === was.unsaved, JSON.stringify(now));
 two = await alone(3, () => save()); check('Save at that moment waits for them: the file has all of it, without a question', !two.away && /Not saved yet/.test(two.shapes) && two.doc.annotations.length === 3 && (await state()).unsaved === 0, JSON.stringify([two.away, two.shapes]));
 
 // ---- shapes of a file are not back after a reload, and their comments neither; nor is a second label set
