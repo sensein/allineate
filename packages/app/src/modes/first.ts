@@ -116,10 +116,11 @@ export const CSS_NOTE = 'A part of this page did not load. Check the connection,
 /**
  * The styles of the modes (demo/modes.css): one wait for the whole page (#426). start.js asks for them while the head is read, so
  * the app's page is not drawn before they are there; the front page asks when it shows the app (its own link has no address
- * until then); the modes code waits for the same file. Nothing of the app's page shows without them: demo/index.html hides it,
- * and modes.css shows it. When they take longer than `slow` ms, or cannot be loaded, the page says so with a button that loads it
- * again. They are still waited for, and when they come the page goes on by itself. The pages of one tab share the wait through
- * the document: `data-hw-css` on <html> ("wait", "ok") and the event "hw-css" when they are there.
+ * until then); the modes code waits for the same file. Nothing of the app's page shows while they are waited for: demo/index.html
+ * hides it while `data-hw-css` is "wait". When they take longer than `slow` ms, cannot be loaded, or what comes is not CSS, the
+ * page says so with a button that loads it again. They are still waited for, and when they come the page goes on by itself. The
+ * pages of one tab share the wait through the document: `data-hw-css` on <html> ("wait", "ok") and the event "hw-css" when they
+ * are there.
  */
 export function modesCss(slow = CSS_SLOW): Promise<void> {
   const root = document.documentElement;
@@ -147,6 +148,7 @@ export function modesCss(slow = CSS_SLOW): Promise<void> {
     mine.addEventListener(
       'load',
       () => {
+        if (!mine.sheet?.cssRules.length) return failed(); // an answer that is not CSS (a page of a proxy, say) holds no rules
         clearTimeout(late);
         document.getElementById('hw-css-note')?.remove();
         root.dataset.hwCss = 'ok';
@@ -154,16 +156,13 @@ export function modesCss(slow = CSS_SLOW): Promise<void> {
       },
       { once: true },
     );
-    mine.addEventListener(
-      'error',
-      () => {
-        if (link !== mine) return;
-        clearTimeout(late);
-        say();
-        setTimeout(() => ask(true), 5000); // the server may answer again
-      },
-      { once: true },
-    );
+    mine.addEventListener('error', failed, { once: true });
+    function failed(): void {
+      if (link !== mine) return;
+      clearTimeout(late);
+      say();
+      setTimeout(() => ask(true), 5000); // the server may answer again
+    }
     mine.href = 'modes.css';
   }
 }
@@ -176,6 +175,7 @@ function say(): void {
   again.addEventListener('click', () => location.reload());
   note.append(Object.assign(document.createElement('p'), { textContent: CSS_NOTE }), again);
   (document.body ?? document.documentElement).append(note);
+  again.focus(); // the one thing to do; on the front page, the button would be many Tabs away
 }
 
 /** lay the page out in it: demo/modes.css draws each mode from these, before the modes code is there */

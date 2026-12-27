@@ -221,7 +221,7 @@ which. If the content of a file changed, the project does not open.
 **Channels.** Tick a stain under **Channels** to add it to the view. Each channel is its own image layer with its own
 color, window (`lo`, `hi`), gamma and opacity. **S** shows one channel alone (solo) and **M** hides it (mute). The
 presets **Gray**, **Fire**, **Red-green** and **Composite** set the colors of every channel at once, and **Original** brings
-back the colors that the slab opened with. **auto** sets a channel's window from the image on screen. The first channel is the main stain: models and Python read it.
+back the stains and colors that were on screen before you changed them. **auto** sets a channel's window from the image on screen. The first channel is the main stain: models and Python read it.
 [CHANNELS.md](CHANNELS.md) describes the panel in full.
 
 **Even illumination**, in the top bar of every mode, removes the strips, the fine lines and the change of brightness with
@@ -258,7 +258,8 @@ The row above a slab chooses what stands on the screen, in Explore and in Annota
 - **Stains**: a view for each stain, and one with all of them in color. With more than three stains, the first three have a view, and
   the page says which are left out.
 - **MRI and photo**: the MRI of the same brain, cut in the plane of the slab, the photo of the cut face, and the stains. For most slabs of
-  MITU01. The button says **MRI** or **Photo** when a slab has only one of them.
+  MITU01. The button says **MRI** or **Photo** when a slab has only one of them. The MRI is coarse at first, and gets sharp when the stains
+  are there.
   An address can ask for it: `?app=explore&sub=MITU01&stain=NN&sample=33&views=mri`.
 
 The places of the MRI and the photo are approximate: software fitted them, and nobody has checked them. Each view says how far off it may
@@ -419,6 +420,9 @@ can edit or delete your own comments. Undo takes back each step. Shapes loaded f
   leaves only the shapes with open threads.
 - Your name stands on what you write. You type it under ▾ beside **Save**, and nobody checks it.
 - Comments are saved in project files and label files, **not in links**. The page says so before the first file. Without names, the texts stay as written.
+- After a reload the saved comments are back with their shapes. Some things are not: comments on shapes that were loaded from a file, the
+  **Earlier text** of a comment that somebody else deleted, the other label sets of a project file, and all comments when the browser has no
+  room. The page then says what is missing, counts that as not saved, and asks before you save. Open the saved file again to have them.
 - To get the comments of a colleague onto your own shapes, use **Add only the comments of a file** under ▾ beside **Save**. Nothing else of
   the file comes in, and a comment that you already have is not added twice. The page first says how many comments
   are new, changed or deleted, and who wrote them. A text that the file changes stays under the comment as **Earlier text**, until you
@@ -658,6 +662,9 @@ To cite allineate, use [`CITATION.cff`](../../CITATION.cff).
 - **The list of samples does not load:** the DANDI API may be down. The app falls back to its stored list and says so.
 - **No image, or bright bands where strips overlap:** the service worker is not running. Allow it, or leave private
   browsing.
+- **"Some parts of the image could not be read":** the server did not send them, also after a few tries. Their place is
+  black, or blurred where a coarser version is there. **Try again** asks for them once more. The image can be blurred for
+  a moment, because all parts at this zoom are read again. The message goes when the parts have come or are out of view.
 - **A stroke does nothing:** check that a drawing tool is chosen (not **Select**) and that you draw on an x-y, x-z or y-z
   panel. The status line says why a shape was refused.
 - **Python does not start:** run **Self-test** (see [Models and Python](#9-models-and-python)).

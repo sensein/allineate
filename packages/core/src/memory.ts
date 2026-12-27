@@ -63,8 +63,11 @@ export interface Use {
 interface LimitLike {
   sizeLimit: { value: number; defaultValue: number };
 }
-interface SourceLike {
+export interface SourceLike {
   invalidateCache(): void;
+  /** only the parts of an image have one */
+  spec?: object;
+  parameters?: { url?: string };
 }
 /** the parts of Neuroglancer's ChunkQueueManager that are used here */
 export interface ChunkQueueLike {
@@ -72,9 +75,13 @@ export interface ChunkQueueLike {
   getStatistics(): Promise<Map<SourceLike, ArrayLike<number>>>;
 }
 // Neuroglancer's counts of a source: for each state of a chunk and each priority its number, bytes in memory and bytes on the graphics card
-const [ON_CARD, HELD, DOWNLOADING, FAILED] = [0, 2, 3, 6] as const; // a state holds what those before it hold too
-const [VISIBLE, PREFETCH, RECENT] = [0, 1, 2] as const;
+const [ON_CARD, HELD, DOWNLOADING] = [0, 2, 3] as const; // a state holds what those before it hold too
+export const FAILED = 6;
+export const VISIBLE = 0;
+const [PREFETCH, RECENT] = [1, 2] as const;
 const count = (s: ArrayLike<number>, state: number, tier: number, what: 0 | 1 | 2) => s[(state * 3 + tier) * 3 + what] ?? 0;
+/** how many parts of a source are in this state, at this priority */
+export const partCount = (s: ArrayLike<number>, state: number, tier: number): number => count(s, state, tier, 0);
 const sum = (s: ArrayLike<number>, last: number, tiers: readonly number[], what: 0 | 1 | 2) =>
   Array.from({ length: last + 1 }, (_, st) => tiers.reduce((a, t) => a + count(s, st, t, what), 0)).reduce((a, b) => a + b, 0);
 

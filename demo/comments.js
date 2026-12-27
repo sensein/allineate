@@ -257,6 +257,75 @@ var earlierIn = (annotations = []) => annotations.reduce((n, a) => {
 }, 0);
 var earlierText = (n) => `${n} earlier text${n === 1 ? "" : "s"} of comments`;
 var commentsText = ({ comments, shapes }) => `${comments} comment${comments === 1 ? "" : "s"} on ${shapes} shape${shapes === 1 ? "" : "s"}`;
+var NONE_AWAY = { comments: [], earlier: [], sets: 0 };
+var earlierId = (r) => `${r.id} ${r.of}`;
+var isWas = (r) => r.kind === WAS;
+function recordsForView(saved, now = saved) {
+  const [was, is] = [byComment(saved), byComment(now)];
+  const news = [...is].filter(([id, c]) => c.gone && was.has(id) && was.get(id).gone?.id !== c.gone.id).map(([, c]) => c.gone);
+  const all = joinAll(saved, news);
+  const gone = new Set([...byComment(all)].filter(([, c]) => c.gone).map(([id]) => id));
+  const lost = (r) => isWas(r) && gone.has(r.of);
+  const here = new Set(now.filter(isWas).map(earlierId));
+  const records = all.filter((r) => !lost(r) && (!isWas(r) || here.has(earlierId(r))));
+  const removed = saved.some((r) => isWas(r) && !here.has(earlierId(r)));
+  return { records, earlier: joinAll(saved, now).filter(lost).map(earlierId), changed: news.length > 0 || removed };
+}
+function readTalk(v) {
+  if (!v || typeof v !== "object") return null;
+  const k = v;
+  const ids = (l) => Array.isArray(l) ? l.filter((x) => typeof x === "string") : [];
+  const a = k.away;
+  let bad = 0;
+  const of = (Array.isArray(k.of) ? k.of : []).filter((e) => Array.isArray(e) && typeof e[0] === "string").map(([id, list]) => {
+    const r = readRecords(list);
+    bad += r.leftOut;
+    return [id, r.records];
+  });
+  const away = {
+    comments: ids(a?.comments),
+    earlier: ids(a?.earlier),
+    sets: Number.isSafeInteger(a?.sets) ? Math.max(0, a.sets) : 0,
+    ...bad || a?.unknown ? { unknown: true } : {}
+  };
+  const asset = typeof k.asset === "string" ? k.asset : null;
+  return { asset, of, changed: ids(k.changed), mine: ids(k.mine), away: noneAway(away) ? null : away };
+}
+var alsoAway = (a, l) => ({
+  ...NONE_AWAY,
+  ...a,
+  comments: [
+    .../* @__PURE__ */ new Set([
+      ...a?.comments ?? [],
+      ...threadsOf(l).flatMap(standingIn).map((c) => c.id)
+    ])
+  ],
+  earlier: [.../* @__PURE__ */ new Set([...a?.earlier ?? [], ...l.filter(isWas).map(earlierId)])]
+});
+function stillAway(a, lists) {
+  if (!a) return null;
+  const all = lists.flat();
+  const [adds, was] = [new Set(all.filter((r) => r.kind === "comment.add").map((r) => r.id)), new Set(all.filter(isWas).map(earlierId))];
+  const rest = { ...a, comments: a.comments.filter((id) => !adds.has(id)), earlier: a.earlier.filter((id) => !was.has(id)) };
+  return noneAway(rest) ? null : rest;
+}
+function withoutTalk(v) {
+  const k = readTalk(v);
+  if (!k) return null;
+  const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
+  return { asset: k.asset, of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
+}
+var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown);
+function awayText(a) {
+  const some = [
+    a.comments.length ? `${a.comments.length} comment${a.comments.length === 1 ? "" : "s"}` : "",
+    a.earlier.length ? earlierText(a.earlier.length) : "",
+    a.sets ? `${a.sets} other label set${a.sets === 1 ? "" : "s"}` : ""
+  ].filter(Boolean);
+  if (!some.length) return "The reload could not bring back all comments. If the saved file has more, they are not here";
+  const list = some.length < 3 ? some.join(" and ") : `${some.slice(0, -1).join(", ")} and ${some.at(-1)}`;
+  return `The saved file has ${list} that the reload could not bring back${a.unknown ? ", and may have more" : ""}`;
+}
 function rename(list, ids, from, to) {
   return list.map((r) => ids.has(r.id) && r.by === from ? { ...r, by: to } : r);
 }
@@ -298,8 +367,11 @@ function act(list, shape, by, a, { now = Date.now(), id = newId(), lim = COMMENT
 }
 export {
   COMMENT_LIMITS,
+  NONE_AWAY,
   NO_NAME,
   act,
+  alsoAway,
+  awayText,
   commentsIn,
   commentsText,
   countComments,
@@ -308,9 +380,14 @@ export {
   joinAll,
   joinRecords,
   limitFile,
+  noneAway,
   readRecords,
+  readTalk,
+  recordsForView,
   rename,
   standingIn,
+  stillAway,
   takeIn,
-  threadsOf
+  threadsOf,
+  withoutTalk
 };

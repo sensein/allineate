@@ -5,6 +5,7 @@
 // and not the production one, a stitched slab opens and a model runs on it in the preview, a shared Neuroglancer link of the
 // preview opened directly (production worker only) reloads once into the preview's worker, and afterwards the production
 // page still works in the same profile: its own worker, its slab, a model run. No virtual-volume request may cross sites.
+// A model run counts when the cells it found lie in the labels that Neuroglancer shows, and when the model came from the site's own files.
 // The preview is the one a deployment holds: without the runtimes the production site has too (placed.mjs, #378).
 // Env: SITE=<assembled tree> (production and preview; PREVIEW_SITE=<another tree> for the preview), SHOT_DIR, PORT, PYTHON.
 import { chromium } from 'playwright';
@@ -36,10 +37,11 @@ const ctx = await browser.newContext({ viewport: { width: 1500, height: 900 } })
 const problems = [], crossed = [];
 ctx.on('page', (pg) => watch(pg));
 const net = { failed: [], open: new Map() };   // requests that failed or are still waiting: what an open that did not happen met
+const files = [];   // the files of the models and the worker that runs them, as each tab asked for them (its frame and its workers too)
 function watch(pg) {
   pg.on('dialog', (d) => { problems.push(`a browser dialog (${d.type()})`); d.accept().catch(() => {}); });   // the page's own reload asks nothing (#249)
   pg.on('pageerror', (e) => problems.push('pageerror: ' + e.message.slice(0, 200)));
-  pg.on('request', (q) => net.open.set(q, Date.now()));
+  pg.on('request', (q) => { net.open.set(q, Date.now()); if (/^[^?#]*\/(models\/|runtime-worker\.js)/.test(q.url())) files.push({ pg, url: q.url().split('?')[0] }); });
   pg.on('requestfinished', (q) => net.open.delete(q));
   pg.on('requestfailed', (q) => { net.open.delete(q); net.failed.push({ t: Date.now(), url: q.url().slice(0, 100), error: (q.failure() || {}).errorText }); });
   failedRequests(pg, problems);
@@ -107,19 +109,31 @@ const pickSlab = async () => {   // a stitched slab of another sample than the d
   await hookReady(); await page.waitForTimeout(5000);
   return first ? `${want}, opened on a second pick (the first: ${JSON.stringify(first)})` : want;
 };
-const runModel = async () => {   // the hier_regions model on a small view, by name: it left the menu (#177)
-  await page.setViewportSize({ width: 640, height: 480 }); await page.waitForTimeout(3000);
-  // the view was fitted to a wide window. Seen this close, the model takes level 5, which needs more than five minutes on a runner without a
-  // graphics card: a little further out it takes level 6
-  await page.evaluate(() => { window.__shell.hook().core.viewer.navigationState.zoomFactor.value *= 1.5; }); await page.waitForTimeout(1000);
-  const since = await page.evaluate(() => Date.now()); await runNamed(page, 'hier_regions');
-  const done = (t) => page.evaluate((t_) => { const h = window.__shell.hook(); return h && (h.events || []).filter((e) => e.t >= t_ && /hierarchical regions|error|zoom in/.test(e.msg)).map((e) => e.msg).pop(); }, t);   // no hook while the frame reloads: not done yet
-  let msg = null; const ts = Date.now();
-  while (!msg && Date.now() - ts < 300000) { await page.waitForTimeout(1000); msg = await done(since); }
-  const last = await page.evaluate(() => { const h = window.__shell.hook(); return h && h.last; }), c = (last && last.counts) || [], n = c.reduce((a, b) => a + b, 0);
-  const ok = !!msg && /hierarchical regions/.test(msg) && !!(last && last.hregions) && n - (c[0] || 0) > 0;
-  await page.setViewportSize({ width: 1500, height: 900 });
-  return [ok && (await ngLayers()).some((l) => /^allineate /.test(l.name)), String(msg).slice(0, 120)];
+// A light model on a small, close view, by name: it left the menu (#177). It counts when the cells it found are in the labels on the
+// screen (a layer with the right name is not enough), and when its files are those of the site `base`. `from`: where the requests of
+// this page begin in `files`.
+const MODEL = 'fable_blobs_v2';
+const runModel = async (base, from) => {
+  await page.setViewportSize({ width: 640, height: 480 }); await ctl(page, '#depth', 1); await page.waitForTimeout(3000);
+  const zoom = (s) => page.evaluate((s_) => { const c = window.__shell.hook().core.viewer.crossSectionScale, was = c.value; c.value = s_; return was; }, s);
+  const far = await zoom(0.3); await page.waitForTimeout(1000);   // about 1 um for each pixel: one tile
+  const since = await page.evaluate(() => Date.now()); await runNamed(page, MODEL);
+  const done = (t) => page.evaluate((t_) => { const h = window.__shell.hook(); return h && (h.events || []).filter((e) => e.t >= t_ && /^segmentation: |error|zoom in|cancelled/.test(e.msg)).map((e) => e.msg).pop(); }, t);   // no hook while the frame reloads: not done yet
+  let msg = null, cells = null; const ts = Date.now();
+  while (!msg && Date.now() - ts < 300000) { await page.waitForTimeout(500); msg = await done(since); }
+  // the cells found, and how many of them have a label of their own at their center
+  const labels = () => page.evaluate(() => {
+    const h = window.__shell.hook(), last = h.last || {}, seg = h.core.viewer.layerManager.managedLayers.find((l) => l.name.startsWith('allineate cell segmentation'));
+    const found = (h.viewState().layers.find((l) => l.name === 'allineate detections') || {}).annotations || [];
+    const at = found.map((c) => String((seg && seg.layer && seg.layer.getValueAt(Float32Array.from(c.center), {})) || 0)).filter((v) => v !== '0');
+    return { model: last.model, cells: last.n, cached: last.cached, found: found.length, labeled: new Set(at).size };
+  });
+  const good = (c) => c.model === MODEL && c.cached === 0 && c.found > 9 && c.found === c.cells && c.labeled >= 0.8 * c.found;
+  if (/^segmentation: /.test(msg || '')) for (const t = Date.now(); !good(cells = await labels()) && Date.now() - t < 60000;) await page.waitForTimeout(500);   // the labels come a moment after the message
+  await zoom(far); await page.setViewportSize({ width: 1500, height: 900 });
+  const asked = files.slice(from).filter((f) => f.pg === page).map((f) => f.url), other = asked.filter((u) => !u.startsWith(base + 'models/') && u !== base + 'runtime-worker.js');
+  const own = [`models/${MODEL}.json`, 'runtime-worker.js'].every((f) => asked.includes(base + f));
+  return [!!cells && good(cells) && own && !other.length, `${String(msg).slice(0, 120)} | ${JSON.stringify(cells)} | ${asked.length} files, ${other.length ? `not its own: ${[...new Set(other)].slice(0, 3).join(', ')}` : own ? 'all its own' : 'the model or its worker is not among them'}`];
 };
 // what the slab layers are, for the failure detail (origins dropped): an intermittent failure here needs to show which source it saw
 const slabDetail = async () => (await ngLayers()).map((l) => `${l.type}:${l.name}=${l.source.replace(/https?:\/\/[^/"]+/g, '').slice(0, 110)}`).join(' ; ');
@@ -141,14 +155,14 @@ await page.waitForTimeout(5000);
 check('production Neuroglancer frame is controlled by the production worker', (await ngController()) === PROD + 'sw.js', String(await ngController()));
 
 // 2. the preview, in the same tab and profile
-await page.goto(PR + '?app=explore');
+const fromPr = files.length; await page.goto(PR + '?app=explore');
 await step('preview page loads, Neuroglancer hook ready', async () => { await hookReady(); return [true]; });
 await page.waitForTimeout(5000);
 const scopes = async () => (await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).map((r) => r.scope))).sort();
 check('preview registers its own worker next to the production one', JSON.stringify(await scopes()) === JSON.stringify([PROD, PR]), JSON.stringify(await scopes()));
 check('preview Neuroglancer frame is controlled by the preview worker', (await ngController()) === PR + 'sw.js', String(await ngController()));
 await step('preview opens a stitched slab (virtual volume under /allineate/pr-1/)', async () => { const s = await pickSlab(), ok = await slabSources(PR); return [ok, 'sample ' + s + (ok ? '' : ' | ' + (await slabDetail()))]; });
-await step('preview runs the model hier_regions on that slab', runModel);
+await step(`preview runs the model ${MODEL} on that slab, with its own files`, () => runModel(PR, fromPr));
 const ngLink = ngFrame() ? ngFrame().url() : null;
 await page.screenshot({ path: path.join(OUT, 'preview_path_pr.png') });
 
@@ -197,13 +211,13 @@ await step('a preview link opened directly reloads once into the preview worker 
 const prTab = page, served = () => prTab.frames().find((f) => /\/ng\/index\.html/.test(f.url()))
   .evaluate(() => [...window.__hwNg.volumes.host.stats].filter(([k]) => k.startsWith('slab:')).reduce((n, [, v]) => n + v.requests, 0));
 const servedBefore = await served();
-page = await ctx.newPage();
+page = await ctx.newPage(); const fromProd = files.length;
 await page.goto(PROD + '?app=explore');
 await step('production page still loads after the preview, hook ready', async () => { await hookReady(); return [true]; });
 await page.waitForTimeout(5000);
 check('production Neuroglancer frame is still controlled by the production worker', (await ngController()) === PROD + 'sw.js', String(await ngController()));
 await step('production opens a stitched slab (virtual volume under /allineate/)', async () => { const s = await pickSlab(), ok = await slabSources(PROD); return [ok, 'sample ' + s + (ok ? '' : ' | ' + (await slabDetail()) + ' | controller ' + (await ngController()))]; });
-await step('production runs the model hier_regions', runModel);
+await step(`production runs the model ${MODEL}, with its own files`, () => runModel(PROD, fromProd));
 await page.screenshot({ path: path.join(OUT, 'preview_path_prod.png') });
 const servedAfter = await served();
 check('the open preview tab served none of the production page\'s slab requests', servedAfter === servedBefore, `preview tab slab requests ${servedBefore} -> ${servedAfter}`);
