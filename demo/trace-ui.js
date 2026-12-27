@@ -1171,6 +1171,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     /** another text after each thing that the person does here. Outlines that a link redraws leave it as it is */
     get did() { return `${cleared} ${store.rev - (drew.get(store) || 0)} ${making.length} ${refills} ${!!drawing}`; },
     /** the image on screen, as draft() names it; null while there is none */
+    /** labels of this image can be shown here: it is the one that is open (also under the name that an opened image had before) */
+    async isOf(asset) { const src = imageSource(core.state()); if (!asset || asset === src.ids.join('+')) return true; const f = (await openSource(src)).z.file; return !!(f && f.former && f.former.includes(asset)); },
     get asset() { try { return imageSource(core.state()).ids.join('+'); } catch (e) { return null; } },
     /** the shapes of a draft take the place of those here. pin: outlines of a link that were not redrawn stay (after a reload); false: the person chose the draft.
      *  The image may answer late. What is here stays until then, and may(): are they still wanted? False, and nothing has changed, when they are not */
