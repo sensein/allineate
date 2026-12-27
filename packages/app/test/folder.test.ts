@@ -276,9 +276,9 @@ describe('a project with images of a folder', () => {
       ],
     };
     expect([0, 1, 2].map((z) => planeText(w, z))).toEqual([
-      'Plane 1 of 3: section 1, A/s1.tif',
-      'Plane 2 of 3: section 1, B/s1.tif',
-      'Plane 3 of 3: section 2',
+      'Plane 0 (0–2): section 1, A/s1.tif',
+      'Plane 1 (0–2): section 1, B/s1.tif',
+      'Plane 2 (0–2): section 2',
     ]);
   });
   it('is not trusted', () => {

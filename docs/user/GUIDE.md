@@ -116,7 +116,12 @@ JPEG file is loaded as a whole: from 20 MB on, the page says how large it is bef
 - OME-Zarr 0.4, 0.5 and 0.6 are read, with whole numbers of up to 32 bits and 32-bit floats. Of a time series, the first time point
   is shown. When a file cannot be opened, the page says why.
 
-The bar under the image shows the plane, with a slider and the keys **Page Up** and **Page Down**, and the pixel size. Click
+The control for the **planes** is at the right end of the bar above the image, for every image and in every mode: the direction, one plane back
+and forward, a slider, and **Middle**. On a touch screen the slider is wider. The keys are `,` and `.` or **Page Up**
+and **Page Down**; with Shift, `,` and `.` go ten planes. Planes have the numbers of Neuroglancer, which count from 0, as links and files do; the range is in brackets. A slab is bent, so
+**Middle** goes to the middle of the tissue at the place you look at. Sections are separate pictures and have one direction.
+
+The bar under the image says which section it is, and the pixel size. Click
 the pixel size to give or correct it. Shapes stay where they are in the image.
 
 #### Images together
@@ -304,7 +309,7 @@ image is an outline in the others.](img/compare-images.jpg)
   what is known: same section, neighboring section, another section, another subject, or not known. The same number of two subjects
   is not one section. Without a subject in the name, a number read from names in two folders is not taken for one section either: type
   the section under **Sections and contrasts** when it is. The view with the blue frame is the active one.
-  The bar, `F`, the wheel and Page Up and Page Down work on it.
+  The control for the planes, `F`, the wheel and Page Up and Page Down work on it.
 - The views are **linked**: they move and zoom together, by size in micrometers. A blue mark shows the place of the cursor in the
   other views. **Let go** moves a view alone, and **Link again** brings it back.
 - **Images with different pixel sizes** can stand in one stack when their files give the size. Leave the pixel size empty when the page

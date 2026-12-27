@@ -32,7 +32,7 @@ const cleaned = (asset: string, away: unknown): Away | null => readTalk({ asset,
 export const talkWithSets = (talk: KeptTalk | null, sets: number): KeptTalk | null =>
   sets ? ({ ...talk, away: { ...talk?.away, sets: sets + (talk?.away?.sets ?? 0) } } as KeptTalk) : talk;
 
-export class SavedShapes<S, P extends { docs: readonly unknown[] }, H extends View<S>> {
+export class SavedShapes<S, P extends { sets: number }, H extends View<S>> {
   private readonly of = new Map<string, Kept<S, P>>();
   constructor(
     private readonly project: () => ProjectOf<H, P>,
@@ -71,7 +71,7 @@ export class SavedShapes<S, P extends { docs: readonly unknown[] }, H extends Vi
     const k = h.trace.parked();
     if (!k) return;
     const project = this.project().shownIn(h);
-    const away = { ...k.away, sets: k.away.sets + (project ? project.docs.length - 1 : 0) };
+    const away = { ...k.away, sets: k.away.sets + (project?.sets ?? 0) };
     this.of.delete(k.asset);
     this.of.set(k.asset, { away: noneAway(away) ? null : away, state: k.state, project });
     const full = [...this.of.values()].filter((v) => v.state);
