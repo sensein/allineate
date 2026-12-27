@@ -33,7 +33,9 @@ zoomed into cortex, with **auto** pressed on both channels. Pictures of the pane
 ## Where the panel is
 
 The panel is called **Display**. Its button, with the sliders icon, is at the lower left of the image in Explore, Annotate and Review,
-for every image. The key **C** opens and closes it too. It lies over the lower left of the image and stays open until you close it.
+for every image. The key **C** opens and closes it too. It opens over the lower left of the image and stays open until you close it.
+Drag it by its title to another place, with the mouse or a finger. It stays there, in every mode and at your next visit. The small arrow
+in the title folds the panel down to the title and opens it again.
 **Shift+C** presses **Auto**.
 
 At the top of the panel is **Even illumination**, for images that have a correction. The key **I** switches it.
