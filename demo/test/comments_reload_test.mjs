@@ -6,6 +6,7 @@ import fs from 'fs'; import path from 'path'; import { spawn } from 'child_proce
 import { act } from '../comments.js';
 import { readProject, resolveView, writeProject } from '../project.js';
 import { watchCsp } from './csp_watch.mjs';
+import { textIn } from './link.mjs';
 const PORT = +(process.env.PORT || 8457), HERE = path.dirname(fileURLToPath(import.meta.url)), SHOTS = process.env.SHOT_DIR || '.';
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -61,7 +62,7 @@ let two = await save(); check('saved again without a question: the comments of t
 await talk({ op: 'delete', of: id }); was = await state(); check('the text of a deleted comment leaves the tab at once', !(await tabHas('This one goes.'))); now = await again(2);
 check('a deletion that was not saved is still there after a reload, and still not saved', JSON.stringify(now.records) === JSON.stringify(was.records) && now.records[0].some((r) => r.kind === 'comment.delete' && r.by === 'Ana') && now.unsaved === 1, JSON.stringify(now));
 check('the tab does not keep the text of the deleted comment', !(await tabHas('This one goes.')) && await tabHas('This one stays.')); now = await again(2); check('... also after a second reload', now.unsaved === 1 && !(await tabHas('This one goes.')), JSON.stringify(now));
-check('until the file is saved, the draft in this browser has the text for "Discard"; a link does not', await drafts(/This one goes/, true) && !/This one|comment\.(add|delete)/.test(decodeURIComponent(await p.evaluate(() => window.__shell.shareUrl()))));
+check('until the file is saved, the draft in this browser has the text for "Discard"; a link does not', await drafts(/This one goes/, true) && !/This one|comment\.(add|delete)/.test(textIn(await p.evaluate(() => window.__shell.shareUrl()))));
 await p.click('#told button:has-text("Discard")'); await sleep(800); now = await state(); check('"Discard" brings the deleted comment back', now.unsaved === 0 && now.records[0].some((r) => r.text === 'This one goes.') && !now.records[0].some((r) => r.kind === 'comment.delete'), JSON.stringify(now)); await talk({ op: 'delete', of: id });
 one = await save(); check('once the file is saved, the text is not in this browser any more, and not in the file', await drafts(/This one/, false) && !(await tabHas('This one goes.')) && !/This one goes/.test(JSON.stringify(one.doc)), await draft()); now = await again(2); two = await save(); check('with a deleted comment the two files are the same, too, and say who deleted it', now.unsaved === 0 && !two.away && two.shapes === one.shapes && /comment\.delete/.test(two.shapes) && !/This one goes/.test(two.shapes), JSON.stringify([two.away, two.shapes, one.shapes]));
 

@@ -1,7 +1,8 @@
 // Reading a shared view (issue #356): the text of a link (`#s=`) or a saved view of a project file, before anything looks into it.
 // Anybody can write a link, so its parts may be anything. What is not of the right form is left out, and `problems` says what it was,
 // in words for the person; the rest of the page then works with a view of the form it expects. What the view may load is checked after
-// this (sanitize.ts). Pure.
+// this (sanitize.ts). A copied link holds the text packed (#466); it is written out first, and then read like any other.
+import { packText, TooLong, unpackText, WORD } from './pack.js';
 
 type Obj = Record<string, unknown>;
 const isRecord = (x: unknown): x is Obj => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -119,10 +120,65 @@ export function hashValue(hash: string, key: string): string | null {
   return part === undefined ? null : new URLSearchParams(part).get(key);
 }
 
+/**
+ * The longest view that a link can hold, as an address, where many signs take three characters: the viewer gets its view in the address
+ * of its frame, and Chromium opens none over 2,097,152 characters (#366). The text itself is never longer than that, in bytes.
+ */
+export const VIEW_BYTES = 2_000_000;
+/** unpacking takes some milliseconds; a page that waits longer goes on without the view */
+export const UNPACK_MS = 10_000;
+const LARGE = 'it holds more than a link can (2 MB)';
+const OLD = 'this browser is too old. Open it in a newer one';
+const LATE = 'unpacking it took more than 10 seconds. Try again';
+
+/**
+ * The part after # of a link to the view with this text (JSON), or null when it is too long for a link. A browser that cannot pack
+ * writes it out in full: that form is read as well.
+ */
+export async function packedHash(text: string): Promise<string | null> {
+  const full = encodeURIComponent(text);
+  if (full.length > VIEW_BYTES) return null;
+  return `#s=${await packText(text, VIEW_BYTES, 'deflate').catch(() => full)}`;
+}
+
+/** The packed view in the part after # of an address, or null: a view that is written out begins with a brace, which no word has. */
+export const packedIn = (hash: string): string | null => {
+  const s = hashValue(hash, 's');
+  return s !== null && WORD.test(s) ? s : null;
+};
+
+/**
+ * The part after # with its view written out, as all that reads a link expects it. A word that holds no view stays as it is, and
+ * `readLinkedView` says so. `unread`: why the view was not written out.
+ */
+export async function unpackedHash(hash: string): Promise<{ hash: string; unread?: string }> {
+  const word = packedIn(hash);
+  if (word === null) return { hash };
+  if (typeof DecompressionStream === 'undefined') return { hash, unread: OLD };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tooLate = new Error(LATE);
+  const late = new Promise<never>((_, no) => {
+    timer = setTimeout(() => no(tooLate), UNPACK_MS);
+  });
+  try {
+    const text = encodeURIComponent(await Promise.race([unpackText(word, VIEW_BYTES, 'deflate'), late]));
+    if (text.length > VIEW_BYTES) return { hash, unread: LARGE };
+    const parts = hash.replace(/^#/, '').split('&');
+    parts[parts.findIndex((p) => p.startsWith('s='))] = `s=${text}`;
+    return { hash: `#${parts.join('&')}` };
+  } catch (e) {
+    if (e === tooLate) return { hash, unread: LATE };
+    return e instanceof TooLong ? { hash, unread: LARGE } : { hash };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** `readableView` of the text of a link. */
 export function readLinkedView(text: string): { view: SharedView | null; problems: string[] } {
   let saved: unknown;
   try {
+    if (text.length > VIEW_BYTES || encodeURIComponent(text).length > VIEW_BYTES) return { view: null, problems: [LARGE] };
     saved = JSON.parse(text);
   } catch {
     return { view: null, problems: ['it is not complete, or not a link of this page'] };
