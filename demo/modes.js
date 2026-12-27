@@ -861,7 +861,7 @@ function commentsPanel(d, about) {
     const old = fields.get(key);
     if (old) return old;
     const id = shape;
-    let busy = false;
+    let busy2 = false;
     const text3 = h("textarea", { rows: 1, maxLength: COMMENT_LIMITS.text, placeholder: o.hint, "aria-label": o.hint });
     text3.defaultValue = o.start ?? "";
     text3.dir = "auto";
@@ -874,7 +874,7 @@ function commentsPanel(d, about) {
       const me = d.me();
       who.textContent = me === NO_NAME ? "no name given" : `as ${oneLine(me)}`;
       who.title = me === NO_NAME ? "You can type your name under Save. It is asked for when you save" : "The name typed under Save. Nobody checks it";
-      send.disabled = busy || !text3.value.trim() || text3.value === o.start;
+      send.disabled = busy2 || !text3.value.trim() || text3.value === o.start;
     };
     const leave = () => {
       fields.delete(key);
@@ -883,8 +883,8 @@ function commentsPanel(d, about) {
       o.done();
     };
     async function go() {
-      if (busy || !text3.value.trim() || text3.value === o.start) return;
-      busy = true;
+      if (busy2 || !text3.value.trim() || text3.value === o.start) return;
+      busy2 = true;
       wrong.hidden = true;
       update();
       try {
@@ -894,7 +894,7 @@ function commentsPanel(d, about) {
         wrong.textContent = e instanceof Error ? e.message : String(e);
         wrong.hidden = false;
       } finally {
-        busy = false;
+        busy2 = false;
         update();
       }
     }
@@ -4633,13 +4633,88 @@ function reviewCsv(s2) {
   return [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\n") + "\n";
 }
 
+// packages/app/src/modes/busy.ts
+var BUSY = "Python is running. This waits until it ends.";
+var FREE = /* @__PURE__ */ new Set([
+  "Tab",
+  "Shift",
+  "Control",
+  "Alt",
+  "Meta",
+  "Escape",
+  "Enter",
+  " ",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "+",
+  "-",
+  "="
+]);
+function keyWaits(e, typing) {
+  const k = e.key.toLowerCase();
+  if (e.ctrlKey || e.metaKey) return ["s", "z", "y", "o"].includes(k);
+  return !typing && !e.altKey && !FREE.has(e.key) && k !== "d";
+}
+function busy(d, win = window) {
+  let held = [];
+  let on = false;
+  const stop = (e) => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+  const key = (e) => {
+    const typing = !!e.target?.matches?.("input, textarea, select");
+    if (!keyWaits(e, typing)) return;
+    stop(e);
+    if (!e.repeat) d.tell(BUSY);
+  };
+  const press = (e) => {
+    const t = e.target;
+    const over = (r) => e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom;
+    if (held.some((x) => t.contains(x) && over(x.getBoundingClientRect()))) d.tell(BUSY);
+  };
+  const file = (e) => {
+    stop(e);
+    if (e.type === "drop") d.tell(BUSY);
+  };
+  function set(next) {
+    if (next === on) return;
+    on = next;
+    const listen = on ? win.addEventListener.bind(win) : win.removeEventListener.bind(win);
+    listen("keydown", key, true);
+    listen("pointerdown", press, true);
+    listen("dragover", file, true);
+    listen("drop", file, true);
+    if (on) {
+      held = d.parts().filter((x) => !!x && !x.inert);
+      for (const x of held) x.inert = true;
+    } else {
+      for (const x of held) x.inert = false;
+      held = [];
+    }
+    win.document.body.classList.toggle("hw-busy", on);
+    d.image(on ? keyWaits : null, BUSY);
+  }
+  return {
+    get on() {
+      return on;
+    },
+    set
+  };
+}
+
 // packages/annotate/src/python-run.ts
 var PYTHON_EXAMPLE = `# Tissue: the bright side of the smoothed image.
 # A line like the next one makes a box in the Run tab.
 # setting: smooth 300, 0 to 2000 um
 v = await ng.read(depth=1)
+# How far it is, from 0 to 1. The page draws only during an "await": put one in long loops.
+await ng.progress(0.2, "Smoothing")
 s = ng.util.sigma_vox(v, smooth)
 g = ng.util.gaussian(v.data, s)
+await ng.progress(0.8, "Finding the threshold")
 t = ng.util.otsu(g[v.plane], mask=v.valid[v.plane])
 print("bright side of", round(t, 2))
 await ng.segmentation(g > t, view=v)
@@ -4746,6 +4821,72 @@ function runProblems(m, c, scene) {
   return [...new Set(out)];
 }
 
+// packages/app/src/modes/run-status.ts
+var WORDS = {
+  start: "Running …",
+  python: "Loading Python …",
+  model: "Loading the model …",
+  read: "Reading the image …",
+  tile: "Computing …",
+  compute: "Computing …",
+  code: "Computing …",
+  outline: "Making outlines …"
+};
+var partDone = (p) => Number.isFinite(p.total) && p.total > 0 && Number.isFinite(p.done) ? Math.min(1, Math.max(0, p.done / p.total)) : null;
+function stepText(p) {
+  const known = partDone(p) !== null;
+  if (known && p.step === "read") return `Reading the image: ${p.done} of ${p.total} files`;
+  if (known && p.step === "tile") return `Part ${Math.min(p.done + 1, p.total)} of ${p.total}`;
+  if (p.step === "code") {
+    const said = shownText(p.text ?? "", 80).trim();
+    return `${said || "Computing"}: ${Math.round(100 * (partDone(p) ?? 0))} %`;
+  }
+  return WORDS[p.step ?? "start"];
+}
+function timeText2(seconds) {
+  const s2 = Math.floor(seconds);
+  return s2 < 60 ? `${s2} s` : `${Math.floor(s2 / 60)} min ${s2 % 60} s`;
+}
+var doneText = (seconds) => seconds < 1 ? "Done in under a second." : `Done in ${timeText2(Math.round(seconds))}.`;
+function runStatus(onStop) {
+  const bar = h("progress", { id: "hw-run-bar", "aria-label": "Progress" });
+  const step2 = h("span", { id: "hw-run-step", role: "status" });
+  const time = h("span", { id: "hw-run-time", className: "note" });
+  const stop = h("button", { type: "button", id: "hw-run-stop", onclick: onStop }, "Stop");
+  const note = h("p", { className: "note" });
+  const box = h("div", { id: "hw-run-progress", hidden: true }, bar, h("div", { className: "hw-run-row" }, step2, time, stop), note);
+  let began = 0;
+  let timer;
+  const seconds = () => (performance.now() - began) / 1e3;
+  const tick = () => time.textContent = timeText2(seconds());
+  function set(p) {
+    const part = partDone(p);
+    if (part === null) bar.removeAttribute("value");
+    else bar.value = part;
+    const text3 = stepText(p);
+    if (step2.textContent !== text3) step2.textContent = text3;
+    tick();
+  }
+  return {
+    box,
+    start(text3, canStop) {
+      began = performance.now();
+      note.textContent = text3;
+      stop.hidden = !canStop;
+      box.hidden = false;
+      set({ step: "start" });
+      clearInterval(timer);
+      timer = setInterval(tick, 500);
+    },
+    set,
+    end() {
+      clearInterval(timer);
+      box.hidden = true;
+      return seconds();
+    }
+  };
+}
+
 // packages/app/src/modes/run-panel.ts
 var modelName = (m) => m.label.replace(/ \(.*$/, "");
 function warnText(m) {
@@ -4791,8 +4932,9 @@ function resultLines(r) {
   if (r.stopped) return ["Stopped. Nothing was added."];
   if (r.error) return [r.error];
   const points = r.points ? [`${s(r.points, "point")} not shown: only ng.segmentation gives shapes here.`] : [];
-  if (r.unmarked) return ["Nothing found: the code did not call ng.segmentation.", ...points];
-  const out = [r.found ? `${s(r.found, "shape")} found on plane ${r.plane}.` : `Nothing found on plane ${r.plane}.`];
+  const took = r.seconds === void 0 ? "" : ` ${doneText(r.seconds)}`;
+  if (r.unmarked) return [`Nothing found: the code did not call ng.segmentation.${took}`, ...points];
+  const out = [(r.found ? `${s(r.found, "shape")} found on plane ${r.plane}.` : `Nothing found on plane ${r.plane}.`) + took];
   if (r.more) out.push(`${r.more} more were left out. These are the largest.`);
   if (r.small) out.push(`${s(r.small, "smaller piece")} left out.`);
   if (r.holes) out.push(`An outline cannot have holes: ${s(r.holes, "hole")} not shown.`);
@@ -4856,17 +4998,7 @@ function runPanel(d) {
   const labelSel = h("select", { id: "hw-run-label" });
   const problem = h("p", { id: "hw-run-problem", className: "hw-warn", role: "status" });
   const go = h("button", { type: "button", id: "hw-run-go", className: "primary", onclick: () => void run2() }, "Run on this view");
-  const bar = h("progress", { id: "hw-run-bar", "aria-label": "Progress" });
-  const barText = h("span", {});
-  const stop = h("button", { type: "button", id: "hw-run-stop", onclick: () => d.hook()?.stopShapes?.() }, "Stop");
-  const progress3 = h(
-    "div",
-    { id: "hw-run-progress", hidden: true },
-    bar,
-    h("div", { className: "hw-run-row" }, barText, stop),
-    h("p", { className: "note" })
-  );
-  const waitText = progress3.lastElementChild;
+  const status = runStatus(() => d.hook()?.stopShapes?.());
   const resultText = h("div", { role: "status" });
   const seeBtn = h("button", { type: "button", id: "hw-run-see", onclick: () => show("list") }, "See them in Annotations");
   const resultBox = h("div", { id: "hw-run-result", hidden: true }, resultText, seeBtn);
@@ -4896,7 +5028,7 @@ function runPanel(d) {
     go
   );
   const none = h("p", { className: "note", id: "hw-run-none" });
-  const panel = h("section", { id: "hw-run-panel", role: "tabpanel", "aria-label": "Run a model" }, none, controls, progress3, resultBox);
+  const panel = h("section", { id: "hw-run-panel", role: "tabpanel", "aria-label": "Run a model" }, none, controls, status.box, resultBox);
   const text3 = h("textarea", {
     id: "hw-code-text",
     spellcheck: false,
@@ -4911,6 +5043,17 @@ function runPanel(d) {
   text3.setAttribute("autocorrect", "off");
   const fromText = h("p", { id: "hw-code-from", className: "note" });
   const codeGo = h("button", { type: "button", id: "hw-code-go", className: "primary", onclick: () => void run2() }, "Run");
+  const closeBtn = h(
+    "button",
+    {
+      type: "button",
+      id: "hw-code-close",
+      title: "Close (keeps the code)",
+      "aria-label": "Close the code",
+      onclick: () => openCode(false)
+    },
+    "✕"
+  );
   const larger = h("button", {
     type: "button",
     id: "hw-code-larger",
@@ -4928,24 +5071,7 @@ function runPanel(d) {
   const drawer = h(
     "section",
     { id: "hw-code", "aria-label": "Python code" },
-    h(
-      "div",
-      { className: "hw-code-bar" },
-      h("strong", {}, "Python code"),
-      codeGo,
-      larger,
-      h(
-        "button",
-        {
-          type: "button",
-          id: "hw-code-close",
-          title: "Close (keeps the code)",
-          "aria-label": "Close the code",
-          onclick: () => openCode(false)
-        },
-        "✕"
-      )
-    ),
+    h("div", { className: "hw-code-bar" }, h("strong", {}, "Python code"), codeGo, larger, closeBtn),
     fromText,
     text3,
     copyBtn,
@@ -4954,7 +5080,7 @@ function runPanel(d) {
     h(
       "p",
       { className: "note" },
-      "The code runs in this page: it can read and change what the page can, such as your shapes. It cannot be stopped. Closing keeps the code."
+      "The code runs in this page: it can read and change what the page can, such as your shapes. The page can stand still while it computes, and it cannot be stopped. Closing keeps the code."
     )
   );
   drawer.addEventListener("keydown", (e) => {
@@ -4965,6 +5091,7 @@ function runPanel(d) {
   const python = () => !!model && isPython(model.id);
   const code = () => model?.id === EXAMPLE ? PYTHON_EXAMPLE : d.code.get();
   function openCode(on) {
+    if (running2?.py) return;
     wide = on ? "open" : "";
     render();
     if (on) text3.focus({ preventScroll: true });
@@ -5002,13 +5129,15 @@ function runPanel(d) {
         drawSettings();
       }
     }
-    text3.readOnly = model.id === EXAMPLE;
-    copyBtn.hidden = !text3.readOnly;
-    const from = text3.readOnly ? "" : shownText(d.code.from(), 120);
+    const ours = model.id === EXAMPLE;
+    text3.readOnly = ours || !!running2?.py;
+    copyBtn.hidden = !ours;
+    copyBtn.disabled = closeBtn.disabled = !!running2?.py;
+    const from = ours ? "" : shownText(d.code.from(), 120);
     fromText.hidden = !from;
     fromText.textContent = `From ${from}. Read it before you run it: it can read and change what this page can, such as your shapes.`;
-    codeText.textContent = `${s(codeLines(src), "line")}${text3.readOnly ? ", by this site" : from ? `, from ${from}` : ""}`;
-    codeBtn.textContent = wide ? "Close code" : text3.readOnly ? "Read code" : "Open code";
+    codeText.textContent = `${s(codeLines(src), "line")}${ours ? ", by this site" : from ? `, from ${from}` : ""}`;
+    codeBtn.textContent = wide ? "Close code" : ours ? "Read code" : "Open code";
     codeBtn.setAttribute("aria-expanded", String(!!wide));
     larger.textContent = wide === "larger" ? "Smaller" : "Larger";
   }
@@ -5136,7 +5265,6 @@ function runPanel(d) {
     warn.textContent = python() ? "Check every result." : warnText(model);
     about.hidden = python();
     codeRow.hidden = !python();
-    waitText.textContent = python() ? "The page can stand still while the code computes." : "You can go on drawing, and move the image.";
     aboutText.replaceChildren(
       ...[model.label, `Learned from: ${model.training_data}`, `License: ${model.licence}`, ...model.limits].map((t) => h("p", {}, t))
     );
@@ -5192,42 +5320,61 @@ function runPanel(d) {
     const hook = d.hook();
     const spec = labelNow();
     if (!hook?.runShapes || !hook.runShapesPython || !model || running2 || !spec || d.blind() || why()) return render();
-    running2 = { done: 0, total: 0 };
+    if (python() && hook.trace?.info?.().drawing) {
+      result = { error: "Finish the shape that you draw first (Enter), or cancel it (Esc)." };
+      return render();
+    }
+    running2 = { py: python() };
     ranAt = d.at();
     result = null;
     news = false;
-    render();
     const own = running2;
-    const py = python();
+    const py = own.py;
     outBox.textContent = "";
+    status.start(
+      py ? "The page can stand still while the code computes. You can move the image. Shapes, tools, planes, other images and Save wait until it ends." : "You can go on drawing, and move the image.",
+      !py
+    );
+    render();
+    status.box.scrollIntoView({ block: "nearest" });
+    const onProgress = (p) => {
+      if (running2 !== own) return;
+      Object.assign(own, { done: void 0, total: void 0, text: void 0 }, p);
+      status.set(own);
+      renderMark();
+    };
+    try {
+      await start(hook, spec, own, py, onProgress);
+    } finally {
+      const seconds = status.end();
+      if (running2 === own) running2 = null;
+      const r = result;
+      if (r?.found !== void 0) r.seconds = seconds;
+      render();
+    }
+  }
+  async function start(hook, spec, own, py, onProgress) {
     const src = code();
     if (py) {
       const safe = await d.keepWork().catch(() => false);
       if (!safe && !confirm("This browser could not keep what you have not saved. If the code does not end, it is lost. Run anyway?")) {
-        running2 = null;
-        return render();
+        return;
       }
-      await new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 0)));
+      await new Promise((ok) => {
+        requestAnimationFrame(() => setTimeout(ok, 0));
+        setTimeout(ok, 200);
+      });
       if (running2 !== own) return;
     }
-    const job = py ? hook.runShapesPython(src, { layer: imageSel.value, settings: { ...values } }, { spec, leaveOut: typed(leaveOut) }) : hook.runShapes(choice(), {
-      spec,
-      leaveOut: typed(leaveOut),
-      onProgress: (p) => {
-        Object.assign(own, p);
-        if (running2 === own) render();
-      }
-    });
+    const job = py ? hook.runShapesPython(src, { layer: imageSel.value, settings: { ...values } }, { spec, leaveOut: typed(leaveOut), onProgress }) : hook.runShapes(choice(), { spec, leaveOut: typed(leaveOut), onProgress });
     const r = await job.catch((e) => ({ error: String(e?.message ?? e) }));
     if (py && r.code_sha256) d.keepCode(r.code_sha256, src);
     if (running2 !== own) return;
-    running2 = null;
     result = r;
     news = tab !== "run" && !r.stopped;
     if (py) outBox.textContent = r.out?.trim() || (r.error ? r.error : "The code printed nothing.");
     outBox.classList.toggle("hw-warn", py && !!r.error);
     if (py && r.error && r.out) wide = wide || "open";
-    render();
   }
   function show(t) {
     tab = t;
@@ -5262,6 +5409,11 @@ function runPanel(d) {
     const same = was ? next.findIndex((l) => JSON.stringify(l) === JSON.stringify(was)) : 0;
     labelSel.value = String(Math.max(0, same));
   }
+  function renderMark() {
+    const part = running2 && partDone(running2);
+    mark.hidden = !running2 && !news;
+    mark.textContent = running2 ? part === null ? "…" : `${Math.round(100 * part)} %` : result?.error ? "!" : "done";
+  }
   function render() {
     const hook = d.hook() ?? null;
     if (hook !== hookIn) {
@@ -5280,9 +5432,8 @@ function runPanel(d) {
       b.setAttribute("aria-selected", String(on));
       b.tabIndex = on ? 0 : -1;
     });
-    const part = running2?.total ? Math.round(100 * running2.done / running2.total) : null;
-    mark.hidden = !running2 && !news;
-    mark.textContent = running2 ? part === null ? "…" : `${part} %` : result?.error ? "!" : "done";
+    renderMark();
+    d.busy(!!running2?.py);
     renderFound();
     renderCode();
     if (tab !== "run") return;
@@ -5291,7 +5442,7 @@ function runPanel(d) {
     none.textContent = blind ? BLIND : model ? "" : "The image is loading …";
     none.hidden = !none.textContent;
     controls.hidden = !model || blind;
-    progress3.hidden = !running2;
+    controls.inert = !!running2?.py;
     resultBox.hidden = !result || !!running2 || blind;
     if (!model) return;
     renderLabels();
@@ -5307,14 +5458,6 @@ function runPanel(d) {
     problem.textContent = no;
     problem.hidden = !no;
     go.disabled = codeGo.disabled = !!running2 || !!no;
-    stop.hidden = python();
-    if (running2) {
-      if (running2.total) {
-        bar.max = running2.total;
-        bar.value = running2.done;
-      } else bar.removeAttribute("value");
-      barText.textContent = running2.total ? `Part ${Math.min(running2.done + 1, running2.total)} of ${running2.total}` : python() ? "Python is running …" : "Loading the model …";
-    }
     if (result) {
       const lines = resultLines(result);
       const sig = lines.join("\n");
@@ -6539,14 +6682,14 @@ function readFrames(x) {
     if (typeof f?.length === "number" && f.slabs && typeof f.slabs === "object") out[sub] = f;
   return out;
 }
-var WORDS = [
+var WORDS2 = [
   ["right", "left"],
   ["anterior", "posterior"],
   ["superior", "inferior"]
 ];
 function direction(d) {
   const n = Math.hypot(...d) || 1;
-  const parts = d.map((v, i) => ({ v: Math.abs(v) / n, w: WORDS[i][v >= 0 ? 0 : 1] })).sort((a2, b) => b.v - a2.v);
+  const parts = d.map((v, i) => ({ v: Math.abs(v) / n, w: WORDS2[i][v >= 0 ? 0 : 1] })).sort((a2, b) => b.v - a2.v);
   return parts[1].v > 0.6 * parts[0].v ? `${parts[0].w}, ${parts[1].w}` : parts[0].w;
 }
 function sidesOf(v, f, voxel) {
@@ -7310,10 +7453,10 @@ Cancel, and press "Save my answers" to keep them.`);
     };
   };
   let writing = Promise.resolve();
-  let busy = false;
+  let busy2 = false;
   let more_ = false;
   function keep() {
-    if (busy) {
+    if (busy2) {
       more_ = true;
       return writing;
     }
@@ -7324,7 +7467,7 @@ Cancel, and press "Save my answers" to keep them.`);
       sessionStorage.setItem(WHO_KEY, who);
     } catch {
     }
-    busy = true;
+    busy2 = true;
     const write = async () => {
       do {
         more_ = false;
@@ -7371,7 +7514,7 @@ Cancel, and press "Save my answers" to keep them.`);
           });
         }
       } while (more_);
-      busy = false;
+      busy2 = false;
       renderSaved();
       if (set && answers && !same()) await keep();
     };
@@ -9118,6 +9261,31 @@ async function installModes(o) {
   );
   const regions = annots.list;
   new MutationObserver(() => regions.dataset.live === "1" && annots.render()).observe(regions, { attributeFilter: ["data-live"] });
+  const waiting = busy({
+    // Share, the list beside the image with its two tabs, Display, zoom and Fit stay free
+    parts: () => [
+      top.querySelector(".hw-brand"),
+      whole,
+      switcher,
+      dataLine,
+      ...[
+        "hw-save-project",
+        "hw-project",
+        "hw-rail",
+        "regionspanel",
+        "hw-one",
+        "hw-found",
+        "setbar",
+        "rv-bar",
+        "draft",
+        "banner",
+        "hw-more"
+      ].map((id) => byId(id)),
+      stainBtns
+    ],
+    image: (waits, why) => shell.hook()?.trace?.wait?.(waits, why),
+    tell: (text3) => shell.tell?.(text3)
+  });
   const runs = runPanel({
     hook: () => shell.hook(),
     labels: () => {
@@ -9152,6 +9320,10 @@ async function installModes(o) {
     },
     keepCode: (sha256, code) => shell.runCodes?.put(sha256, code),
     keepWork: () => shell.keepNow?.() ?? Promise.resolve(true),
+    busy: (on) => {
+      if (on && !waiting.on) closePop();
+      waiting.set(on);
+    },
     drawer: (state) => {
       document.body.dataset.hwCode = state;
       ngResize();

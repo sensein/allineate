@@ -7,8 +7,11 @@ export const PYTHON_EXAMPLE = `# Tissue: the bright side of the smoothed image.
 # A line like the next one makes a box in the Run tab.
 # setting: smooth 300, 0 to 2000 um
 v = await ng.read(depth=1)
+# How far it is, from 0 to 1. The page draws only during an "await": put one in long loops.
+await ng.progress(0.2, "Smoothing")
 s = ng.util.sigma_vox(v, smooth)
 g = ng.util.gaussian(v.data, s)
+await ng.progress(0.8, "Finding the threshold")
 t = ng.util.otsu(g[v.plane], mask=v.valid[v.plane])
 print("bright side of", round(t, 2))
 await ng.segmentation(g > t, view=v)

@@ -74,6 +74,7 @@ import {
   type ReviewSlab,
   type ReviewState,
 } from './review.js';
+import { busy } from './busy.js';
 import { runPanel, type RunHook } from './run-panel.js';
 import { installStructures, type ReviewShell, type StructuresApi } from '../structures/panel.js';
 import {
@@ -122,6 +123,7 @@ interface TraceLike extends NonNullable<RunHook['trace']> {
   info?(): { drawing?: boolean };
   /** true while a shape is drawn: the plane stays, and the person is told why */
   hold?(): boolean;
+  wait?(keys: ((e: KeyboardEvent, typing: boolean) => boolean) | null, why?: string): void;
   /** Space is held: a drag moves the image */
   hand?(on: boolean): void;
   draftPress?(key: string): boolean;
@@ -937,6 +939,31 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   // drawn as Annotate opens: on a page that is busy the timer can come many seconds later (#268)
   new MutationObserver(() => regions.dataset.live === '1' && annots.render()).observe(regions, { attributeFilter: ['data-live'] });
   // the second tab of the column: a model finds shapes (#450)
+  const waiting = busy({
+    // Share, the list beside the image with its two tabs, Display, zoom and Fit stay free
+    parts: () => [
+      top.querySelector<HTMLElement>('.hw-brand'),
+      whole,
+      switcher,
+      dataLine,
+      ...[
+        'hw-save-project',
+        'hw-project',
+        'hw-rail',
+        'regionspanel',
+        'hw-one',
+        'hw-found',
+        'setbar',
+        'rv-bar',
+        'draft',
+        'banner',
+        'hw-more',
+      ].map((id) => byId(id)),
+      stainBtns,
+    ],
+    image: (waits, why) => shell.hook()?.trace?.wait?.(waits, why),
+    tell: (text) => shell.tell?.(text),
+  });
   const runs = runPanel({
     hook: () => shell.hook(),
     labels: () => {
@@ -971,6 +998,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     },
     keepCode: (sha256, code) => shell.runCodes?.put(sha256, code),
     keepWork: () => shell.keepNow?.() ?? Promise.resolve(true),
+    busy: (on) => {
+      if (on && !waiting.on) closePop();
+      waiting.set(on);
+    },
     drawer: (state) => {
       document.body.dataset.hwCode = state;
       ngResize();

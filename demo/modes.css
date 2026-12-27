@@ -455,4 +455,5 @@ body[data-hw-list="thumbs"] .hw-ex-card[aria-current] .hw-ex-cap { color:var(--a
 .hw-ex-dl { grid-template-columns:auto 1fr; margin-top:4px; }
 #hw-ex-info > dl { margin-top:2px; } #hw-ex-info .run, #hw-ex-meta:not(:empty) + #hw-ex-info .same { display:none; }
 .hw-ex-next { margin-top:12px; }
-
+/* Python runs: what waits looks disabled (busy.ts) */
+body.hw-busy [inert] { opacity:.45; cursor:default; } #hw-run-progress { padding:8px 10px; margin-top:10px; border:1px solid var(--line); border-radius:6px; } #hw-run-progress #hw-run-bar { margin-top:0; } #hw-run-step { flex:1; min-width:0; overflow-wrap:anywhere; } #hw-run-time { flex:none; white-space:nowrap; font-variant-numeric:tabular-nums; }
