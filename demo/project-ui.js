@@ -31,7 +31,7 @@ export function modeAfterLoad(savedUi, now = '') {
 /**
  * Wire the "Project file" controls. `restore({ ui, ng }, source)` opens a saved view in a new Neuroglancer frame (shell.js); `hook()` is
  * that frame's window.__hwNg, `onScreen()` the slab on screen (restore resolves to the one it opened); `assets` the DANDI zarr rows (assets.json) the sources are described with;
- * `askAway()` asks about what the last file has and this page does not since a reload, false: do not save;
+ * `askAway(also)` asks about what the last file has and this page does not since a reload, and about `also`, false: do not save;
  * `sayNames(texts)` says that names typed for the shapes of these label documents go into the file, false: do not save;
  * `failed(text, close)` shows what went wrong on the image, '': no longer; `close()`: the person has read it;
  * `offerEditorCode(code, source)` puts code for the Python editor in the review panel; `modes()` the modes UI (window.__modes: `setMode`), or null without it.
@@ -43,13 +43,14 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   const site = () => new URL('.', location.href).href;
   // project: the label documents of the last project loaded ({ file, hook, doc, rev, active, docs: [{ name, text }] }); hook,
   // doc and rev identify the tracing store the shown document `active` went into, so a save can tell whether it changed
-  const state = { busy: false, last: null, project: null };
+  // unopened: the view of a project file whose labels could not be opened ({ hook, file }): Save asks before it writes it without them (#526)
+  const state = { busy: false, last: null, project: null, unopened: null };
   const say = (msg, ok = true) => {
     $('proj-status').textContent = msg; $('proj-status').style.color = ok ? '' : '#d33';
     banner.log('project: ' + msg, ok ? 'info' : 'error'); state.last = { ok, msg };
   };
   // what went wrong is also said on the image: this panel is closed most of the time, and Save stands in the top bar. It stays until a save or load works
-  const NOT_SAVED = 'The file was not saved', NOT_OPENED = 'The file was not opened', NOT_ADDED = 'The comments were not added', wrong = new Map();
+  const NOT_SAVED = 'The file was not saved', NOT_OPENED = 'The file was not opened', NOT_SHOWN = 'Its labels were not opened', NOT_ADDED = 'The comments were not added', wrong = new Map();
   const fail = (what, why) => { say(why, false); wrong.set(what, `${what}: ${shownText(why, 300)}${/[.!?]$/.test(why) ? '' : '.'}`); };
   const guarded = (f, what, waits = f !== save) => async (...a) => {
     if (state.busy) { say('busy with the previous file; try again in a moment', false); return; }
@@ -98,7 +99,9 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
 
   async function save() {
     const h = hook(); if (!h || !h.ready || !h.viewState) throw new Error('the viewer is not ready yet');
-    if (!(await askAway())) { say('not saved'); return null; }                    // at once: the labels need Python, which takes seconds to start
+    const lost = state.unopened && state.unopened.hook === h ? `The labels of ${shownText(state.unopened.file, 80)} could not be opened, so this view does not have them` : '';
+    if (!(await askAway(lost))) { say('not saved'); return null; }                // at once: the labels need Python, which takes seconds to start
+    state.unopened = null;
     await shapesDone(h, say, 'file');                                            // a shape that is still being filled belongs into the file
     if ($('proj-names').checked && !(await askName(h.trace))) { say('not saved'); return null; }
     const done = savePoint(h), { labels, said } = await labelsToSave(h);
@@ -144,6 +147,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   /** "Load labels", or a label file dropped: trace-ui checks its size before it reads it (#77); what is wrong is said as for a project file (#357) */
   async function loadLabels(file) {
     const r = await (await readyHook()).trace.loadFile(file);
+    state.unopened = null;                                                         // labels are here now: Save no longer asks about those of a project (#526)
     say(`loaded labels from ${file.name}: ${r.blocks} label blocks, ${r.outlines} outlines`); wrong.delete(NOT_OPENED);
   }
   /** "Add only the comments": those of a project or label file go onto the shapes that are on screen, and nothing else of the file comes in (#462) */
@@ -164,8 +168,9 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
     void guarded(load, NOT_OPENED)(file); return true;
   }
 
+  /** the labels of a project file in place of those on screen, which stay when these cannot be opened (#526) */
   async function loadLabelText(h, text, what) {
-    const r = await h.trace.loadJson(text);
+    const r = await h.trace.loadJson(text, true);
     return `${what}: ${r.blocks} label blocks, ${r.outlines} outlines`;
   }
 
@@ -181,10 +186,10 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
       + (lost.length ? `\n\nNot saved in the current view, and lost:\n${lost.map((l) => '- ' + l).join('\n')}` : '');
     if (!window.confirm(ask)) { say(`did not load ${file.name}`); return; }
     // the modes UI: the mode the project was saved in, before its view comes (a new viewer gets that mode's layout: Annotate
-    // shows one plane)
-    const m = modes();
-    if (m && typeof m.setMode === 'function' && m.mode !== modeAfterLoad(p.manifest.view.ui, m.mode)) m.setMode(modeAfterLoad(p.manifest.view.ui, m.mode));
-    state.project = null; wrong.clear();                                           // the documents of an earlier project go with its view
+    // shows one plane). Without a view, once its labels are there
+    const m = modes(), toMode = () => { if (m && typeof m.setMode === 'function' && m.mode !== modeAfterLoad(p.manifest.view.ui, m.mode)) m.setMode(modeAfterLoad(p.manifest.view.ui, m.mode)); };
+    if (hasView) { toMode(); state.project = state.unopened = null; }              // the documents of an earlier project go with its view
+    wrong.clear();
     let h = hook(), notes = [];
     if (hasView) {
       const { ng, pythonLayers } = resolveView(p, site(), Date.now().toString(36));
@@ -199,8 +204,14 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
     } else if (!h || !h.trace) throw new Error('the viewer is not ready yet');
     if (p.labels.length) {
       const doc = p.labels.find((l) => l.name === 'trace') || p.labels[0];
-      h.trace.clear();
-      notes.push(await loadLabelText(h, doc.text, `labels "${doc.name}"`));
+      try { notes.push(await loadLabelText(h, doc.text, `labels "${doc.name}"`)); state.unopened = null; } catch (e) {
+        const why = String(e.message || e).replace(/[.!?\s]+$/, '');
+        if (!hasView) throw new Error(`${why}. The shapes on screen are as they were`);
+        // the view came with a new viewer, so the shapes of the earlier one went with it (the question said so)
+        state.unopened = { hook: h, file: file.name };
+        fail(NOT_SHOWN, `${why}. On screen is the view of ${shownText(file.name, 80)} without its labels; the shapes that were on screen went with the earlier view`);
+        return;
+      }
       // the shapes the list of annotations hid when the file was saved (issue #253; ids in this document, checked by readProject):
       // all in one pass, with one rebuild of the layers; the note counts those that are there
       const hide = readAnnotateSettings(p.manifest.view.ui.annotate).settings.hidden || [];
@@ -212,6 +223,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
       const rest = p.labels.filter((l) => l !== doc).map((l) => `"${l.name}"`);
       if (rest.length) notes.push(`${rest.length} more label document(s) (${rest.join(', ')}) are not shown (this page shows one); saving keeps them`);
     }
+    if (!hasView) toMode();
     const ed = p.manifest.editor_code, code = ed ? p.code.get(ed.entry) : null;
     if (code) { offerEditorCode(code, `the project file ${file.name}`); notes.push('code for the Python editor waits for your review (banner above)'); }
     say(`loaded ${file.name}${notes.length ? ': ' + notes.join('; ') : ''}`);
