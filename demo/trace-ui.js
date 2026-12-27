@@ -20,7 +20,7 @@
 //              re-import as label-schema JSON (docs/labels/SCHEMA.md; provenance source=human, tool=allineate.trace).
 import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, planeSlab, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds,
   isClosedKind, minVertices, endsAtStart, simplifyClosed, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
-  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeCentre, factorAt, rescaleLabels } from './trace.js';
+  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, holdsVoxelCentre, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeCentre, factorAt, rescaleLabels } from './trace.js';
 import { labelKey } from './labels.js';
 import { COMMENT_LIMITS, act, alsoAway, awayKinds, awayText, commentsText, countComments, fileHere, joinAll, limitFile, NO_NAME, noneAway, NONE_AWAY, notBackText, readRecords, readTalk, recordsForView, rename, stillAway, takeIn, withMissing } from './comments.js';
 import { contentChange, levelFactor, xPerPixel } from './core.js';
@@ -329,7 +329,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const sim = kind === 'polygon' ? 0 : simplify, smo = kind === 'polygon' ? 0 : smooth, simplifyUm = sim * Math.min(...spacing);   // placed vertices are kept as placed
       r = await pyFill(vertices, shape2, spacing, simplifyUm, smo); if (gone()) return null;
       for (const v of r.mask) n += v ? 1 : 0;
-      if (!n) return fail('trace: the outline encloses no voxel centre', TOO_SMALL);
+      // none of the image's voxel centres: too small, or drawn beside the image, where a larger outline would not help either (#365)
+      if (!n) return holdsVoxelCentre(r.vertices) ? fail(`trace: the ${what} is outside the image: it holds no voxel of it`, 'Nothing is kept here: there is no image where it was drawn.')
+        : fail('trace: the outline encloses no voxel centre', TOO_SMALL);
       e = shapeEdit(store.newId(), spec.task, { ...base, vertices: r.vertices, params: meta.params || { simplify_um: +simplifyUm.toFixed(4), smooth: smo, ...(r.custom_fill ? { custom_fill: true } : {}), ...on } }, r);
       changed = changedVoxels(store.edits, e);                                   // voxels whose label the shape changes; n: voxels inside the outline
     } else {
@@ -909,7 +911,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   };
   // a file made with the strips of the slab at other places than those on screen (#295); a file that does not say: as the archive states them
   const elsewhere = (vol) => { const on = placesOnScreen(), was = vol.places || 'stated'; return !on || on === was ? '' : `. Of note: these labels were made with the strips at ${was === 'mixed' ? 'different' : was} places, the screen shows ${on} ones, so near the edges of the strips they can lie beside the tissue`; };
-  async function loadJson(text) {
+  /** `replace`: the labels take the place of those on screen (a project file), which go only once these are read and checked (#526) */
+  async function loadJson(text, replace = false) {
     const at = cleared, d = JSON.parse(text), lab = d && d.schema === 'hwseg.project' ? d.labels : d, vol = lab && lab.volume; if (!vol) throw new Error('not a label document (docs/labels/SCHEMA.md)');
     checkLabelFile(d);
     const src = imageSource(core.state());
@@ -918,18 +921,20 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (vol.asset && vol.asset !== src.ids.join('+') && src.virtual && named.length > 1 && (inIt(named, src.ids) || inIt(src.ids, named))) throw new Error(OLDER);
     const img = (await openSource(src)).z.file;
     if (vol.asset && vol.asset !== src.ids.join('+') && !(img && img.former && img.former.includes(vol.asset))) throw new Error(`these labels belong to another volume (${vol.asset.slice(0, 40)}...)`);
-    if (hasLoaded()) throw new Error('labels from a file are already loaded: export (or clear) first, then load the next file');
-    if (grid && store.edits.length && grid.level !== vol.level) throw new Error(`labels are at level ${vol.level}, the traced labels at level ${grid.level}: clear first`);
-    if (!grid || !store.edits.length) { const was = grid; grid = await makeGrid(vol.level, src); if (was && was.level !== grid.level) { const rev = store.rev; store = new TraceStore(); store.rev = rev + 1; } }   // undo steps of another grid do not fit
-    if (String(grid.shape) !== String(vol.shape) && src.virtual && vol.asset && !grid.z.file) throw new Error(placesFailed(src.ids) ? 'The table with the places of the strips could not be read, so labels cannot be loaded. Reload the page and try again. The file is unchanged.' : OLDER);
-    if (String(grid.shape) !== String(vol.shape)) throw new Error(`label grid ${vol.shape} does not match level ${grid.level} of this volume (${grid.shape})`);
+    if (!replace && hasLoaded()) throw new Error('labels from a file are already loaded: export (or clear) first, then load the next file');
+    if (!replace && grid && store.edits.length && grid.level !== vol.level) throw new Error(`labels are at level ${vol.level}, the traced labels at level ${grid.level}: clear first`);
+    const g = replace || !grid || !store.edits.length ? await makeGrid(vol.level, src) : grid;   // with `replace`, the grid on screen stays until these labels can be shown
+    if (!replace && g !== grid) { const was = grid; grid = g; if (was && was.level !== grid.level) { const rev = store.rev; store = new TraceStore(); store.rev = rev + 1; } }   // undo steps of another grid do not fit
+    if (String(g.shape) !== String(vol.shape) && src.virtual && vol.asset && !g.z.file) throw new Error(placesFailed(src.ids) ? 'The table with the places of the strips could not be read, so labels cannot be loaded. Reload the page and try again. The file is unchanged.' : OLDER);
+    if (String(g.shape) !== String(vol.shape)) throw new Error(`label grid ${vol.shape} does not match level ${g.level} of this volume (${g.shape})`);
     // the labels of an opened image are tied to its pixels: when it had another pixel size (or none) as they were saved, their places follow (#269)
-    const px = pixelAxes(grid);   // 1 um and a pixel of unknown size are both stored as 1
-    if (grid.z.file && (vol.voxel_size_um.some((v, a) => Math.abs(v - grid.vs[a]) > 1e-9 * grid.vs[a]) || (Array.isArray(vol.pixel_axes) ? [...vol.pixel_axes] : []).sort().join() !== [...px].sort().join())) text = rescaleLabels(text, vol.voxel_size_um, grid.vs, px);
+    const px = pixelAxes(g);   // 1 um and a pixel of unknown size are both stored as 1
+    if (g.z.file && (vol.voxel_size_um.some((v, a) => Math.abs(v - g.vs[a]) > 1e-9 * g.vs[a]) || (Array.isArray(vol.pixel_axes) ? [...vol.pixel_axes] : []).sort().join() !== [...px].sort().join())) text = rescaleLabels(text, vol.voxel_size_um, g.vs, px);
     const r = await pyCall(async (py) => { await withLabels(py); const fn = py.pyimport('ng').trace.load_js, t = fn(text);
       try { const meta = JSON.parse(t.get(0)), m = t.get(1), b = m.getBuffer('u8'); const data = b.data.slice(); b.release(); m.destroy(); return { meta, data }; } finally { t.destroy(); fn.destroy(); } })
       .catch((e) => { throw new Error(pyWhy(e)); });
     if (at !== cleared) throw new Error('the labels were cleared meanwhile');
+    if (replace) { api.clear(); grid = g; }                                         // read and checked: now the labels on screen go
     const bid = nextBase++; bases.set(bid, text);
     // loaded voxels are shown as blocks and loaded shapes drawn, in the order they were painted (#254): in a label set that splits
     // into its shapes (trace.load), the blocks hold what no shape covers and each filled shape brings its own voxels (`mask`), so it
