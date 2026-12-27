@@ -457,5 +457,17 @@ const g9 = await G.page.evaluate(() => { const t = window.__shell.hook().trace; 
 check('G: after a reload with a merged file open, the page says how many of its shapes are not here, and the own one is back', drew9 && save9.anns[id9]?.label_set === mineG && g9.ids.join() === id9 && /^The saved file has 8 shapes, 2 comments and labels that no shape holds\. The reload could not bring them back\./.test(g9.told) && g9.unsaved > 0, JSON.stringify([id9, save9.anns[id9]?.label_set, g9]));
 const G9 = await loadFile(G, save9.file); await until(G.page, () => window.__shell.hook().trace.regions().length === 9, null, 60000); const [was9, now9] = [save9.text, await written(G)].map((t) => JSON.parse(t)), diff9 = [...Object.keys(was9), ...Object.keys(now9)].filter((k) => JSON.stringify(was9[k]) !== JSON.stringify(now9[k]));
 check('G: ... and the saved file brings all back, each in its set', G9.ok && !diff9.length && !(await G.page.evaluate(() => window.__shell.hook().trace.away())), `${G9.msg} | ${diff9} ${diff9.map((k) => { const a = JSON.stringify(was9[k]), b = JSON.stringify(now9[k]); let i = 0; while (a[i] === b[i]) i++; return a.slice(Math.max(0, i - 80), i + 200) + ' <> ' + b.slice(Math.max(0, i - 80), i + 200); })}`);
+// ... and with unsaved work beside it (#492): all of it comes back, each shape in its set, and "Discard" goes back to the merged file
+await clearG(); await open(G, mergedFiles[1]); const drew10 = await drawNew(own[4]), moved10 = await edit(G.page, own[0], { op: 'translate', d: [0, 5] }), said10 = await edit(G.page, own[4], { op: 'comment', act: { op: 'add', text: 'Not saved yet.' } });
+const all10 = async () => { const { layers, shapes } = await seen(G); return JSON.stringify([JSON.parse(await written(G)), layers, shapes, await G.page.evaluate(() => [window.__shell.unsavedCount, window.__shell.hook().trace.away()])], (k, v) => (k === 'date' || k === 'chosen' ? undefined : v)); };   // not the time of writing the file, and which shape is chosen
+const was10 = await all10(), sets10 = JSON.parse(await written(G)).label_sets, back10 = [];
+for (let i = 0; i < 2; i++) {
+  await G.page.reload(); await hookReady(G.page); await until(G.page, () => /is back/.test(document.getElementById('told').textContent), null, 90000); await G.page.waitForTimeout(1500);
+  back10.push((await all10()) === was10, await G.page.textContent('#told'));
+}
+check('G: unsaved work in a merged file is back after a reload, and after a second one, with the file and each shape in its set', drew10 && moved10 === 'ok' && said10 === 'ok' && mineG in sets10 && back10[0] && back10[2] && [back10[1], back10[3]].every((x) => /^Your unsaved work from \d\d:\d\d is back\.Discard$/.test(x)), `${Object.keys(sets10)} | ${JSON.stringify(back10)}`);
+await G.page.screenshot({ path: path.join(OUT, 'merged_back.png') });
+await G.page.click('#told button:has-text("Discard")'); await until(G.page, () => !window.__shell.unsavedCount); const g10 = await seen(G);
+check('G: ... and "Discard" goes back to the merged file as it was opened', (await written(G)) === mergedText[1] && JSON.stringify(g10.layers) === JSON.stringify(g6.layers) && !g10.unsaved, `${JSON.stringify(g10.layers)} ${JSON.stringify(g10.unsaved)}`);
 check('G: no page errors', !G.errs.length, G.errs.slice(0, 3).join(' | '));
 await finish();
