@@ -637,6 +637,13 @@ function keepStart(start, at = location, store = session()) {
     return false;
   }
 }
+function keepLost(at = location, store = session()) {
+  try {
+    store?.setItem(AGAIN_KEY, JSON.stringify({ href: at.href, lost: true }));
+  } catch {
+  }
+}
+var keptHash = (text) => `#s=${text.replace(/[%&+#]/g, encodeURIComponent)}`;
 function withMode(search, mode) {
   const q = search.replace(/^\?/, "").split("&").filter((p) => p && !/^app(=|$)/.test(p));
   return `?${[`app=${mode}`, ...q].join("&")}`;
@@ -796,7 +803,9 @@ export {
   hasPython,
   isCodeLayer,
   isPyPointsLayer,
+  keepLost,
   keepStart,
+  keptHash,
   linkContents,
   linkLayers,
   namesInLabels,

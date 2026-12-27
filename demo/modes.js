@@ -278,10 +278,10 @@ function hashValue(hash, key) {
 }
 var VIEW_BYTES = 2e6;
 var LARGE = "it holds more than a link can (2 MB)";
-function readLinkedView(text3) {
+function readLinkedView(text3, most = VIEW_BYTES) {
   let saved;
   try {
-    if (text3.length > VIEW_BYTES || encodeURIComponent(text3).length > VIEW_BYTES) return { view: null, problems: [LARGE] };
+    if (text3.length > most || most < Infinity && encodeURIComponent(text3).length > most) return { view: null, problems: [LARGE] };
     saved = JSON.parse(text3);
   } catch {
     return { view: null, problems: ["it is not complete, or not a link of this page"] };
@@ -4272,7 +4272,7 @@ function reviewAsked(search, hash, session = storage("sessionStorage")) {
 }
 function firstLayout(search, hash, local = storage("localStorage"), session = storage("sessionStorage"), again) {
   const s = hashValue(hash, "s");
-  const ui = s ? readLinkedView(s).view?.ui : null;
+  const ui = s ? readLinkedView(s, again ? Infinity : void 0).view?.ui : null;
   const { mode, explore } = decodeModes(ui, search).session;
   const review = reviewAsked(search, hash, session);
   const listed = !review.pending && !(ui && typeof ui === "object" && ui.image) && !!new URLSearchParams(search).get("data");
