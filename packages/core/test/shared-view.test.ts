@@ -16,6 +16,7 @@ import {
   readLinkedView,
   sanitizeState,
   unpackedHash,
+  UNPACK_MS,
   VIEW_BYTES,
   VIEW_DEPTH,
   withPageToken,
@@ -198,8 +199,21 @@ describe('a packed link', () => {
     const read = await unpackedHash(`#s=${word}`);
     expect(read).toEqual({ hash: `#s=${word}`, unread: 'it holds more than a link can (2 MB)' });
     expect(readLinkedView(large)).toEqual({ view: null, problems: [read.unread] }); // the same when it is written out
-    const most = JSON.stringify({ v: 1, ui: { name: 'x'.repeat(VIEW_BYTES - 30) } });
+    const most = JSON.stringify({ v: 1, ui: { name: 'x'.repeat(VIEW_BYTES - 100) } });
     expect(hashValue((await unpackedHash((await packedHash(most))!)).hash, 's')).toBe(most);
+  });
+  it('counts what the viewer gets: the view as an address, where many signs take three characters', async () => {
+    const view = (n: number) =>
+      JSON.stringify({ v: 1, ng: { layers: [{ annotations: Array(n).fill({ type: 'point', point: [1, 2, 3] }) }] } });
+    const [fits, large] = [view(25_000), view(35_000)];
+    expect(encodeURIComponent(fits).length).toBeLessThan(VIEW_BYTES);
+    expect(hashValue((await unpackedHash((await packedHash(fits))!)).hash, 's')).toBe(fits);
+    expect(readLinkedView(fits).problems).toEqual([]);
+    expect(large.length).toBeLessThan(VIEW_BYTES / 1.5);
+    const no = 'it holds more than a link can (2 MB)';
+    expect(await packedHash(large)).toBeNull();
+    expect((await unpackedHash(`#s=${await packText(large, Infinity, 'deflate')}`)).unread).toBe(no);
+    expect(readLinkedView(large)).toEqual({ view: null, problems: [no] });
   });
   it('a word that is longer than such a view can need is not unpacked at all', async () => {
     const unpack = vi.fn();
@@ -207,6 +221,28 @@ describe('a packed link', () => {
     expect((await unpackedHash(`#s=${'A'.repeat(1.4 * VIEW_BYTES + 1)}`)).unread).toBe('it holds more than a link can (2 MB)');
     expect(unpack).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
+  });
+  it('a browser that cannot unpack says that it is too old', async () => {
+    const hash = (await packedHash(text))!;
+    vi.stubGlobal('DecompressionStream', undefined);
+    expect(await unpackedHash(hash)).toEqual({ hash, unread: 'this browser is too old. Open it in a newer one' });
+    expect(await unpackedHash(`#s=${text}`)).toEqual({ hash: `#s=${text}` }); // written out: read as ever
+    vi.unstubAllGlobals();
+  });
+  it('unpacking that does not end is given up', async () => {
+    const hash = (await packedHash(text))!;
+    vi.useFakeTimers();
+    vi.stubGlobal('DecompressionStream', function () {
+      return { readable: new ReadableStream(), writable: new WritableStream() };
+    });
+    let read: unknown;
+    void unpackedHash(hash).then((r) => (read = r));
+    await vi.advanceTimersByTimeAsync(UNPACK_MS - 1);
+    expect(read).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(read).toEqual({ hash });
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
   it('one changed character is found, wherever it is', async () => {
     const word = (await packedHash(text))!.slice(3);

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { acquisitionsOf } from '../src/modes/catalog.js';
 import { parseTarget } from '../src/dandi.js';
-import { leftText, readLink } from '../src/pasted-link.js';
+import { packedHash } from '../../core/src/shared-view.js';
+import { leftText, readLink, readPasted } from '../src/pasted-link.js';
 
 const A = '0bda7c93-58c4-4b4e-b1b8-1de2ff0bbd1f';
 const B = '1bda7c93-58c4-4b4e-b1b8-1de2ff0bbd1f';
@@ -29,6 +30,23 @@ describe('a pasted link of Neuroglancer', () => {
     expect(readLink('https://x.org/#!https://y.org/state.json')?.elsewhere).toBe(true);
     for (const t of ['', '000108', 'https://example.org/', 'https://x.org/#!%', 'javascript:alert(1)', link({ layers: 3 }), link(null)])
       expect(readLink(t)).toBeNull();
+  });
+  it('reads a link copied from this page, whose view is packed (#466), as it reads the one written out', async () => {
+    const view = JSON.stringify({ v: 1, ui: { mode: 'strip' }, ng: { layers: [{ source: zarr(A) }] } });
+    const at = 'https://x.org/index.html';
+    const packed = at + (await packedHash(view));
+    const is = { link: { zarrs: [A], others: 0 }, say: '' };
+    expect(readLink(packed)).toBeNull();
+    expect(await readPasted(` ${packed} `)).toEqual(is);
+    expect(await readPasted(`${at}#s=${encodeURIComponent(view)}`)).toEqual(is);
+    expect((await readPasted(link({ layers: [{ source: zarr(B) }] }))).link?.zarrs).toEqual([B]);
+    // cut: said; without an image of the archive: as any other text
+    expect(await readPasted(packed.slice(0, -9))).toEqual({
+      link: null,
+      say: 'The link could not be read: it is not complete, or not a link of this page.',
+    });
+    expect(await readPasted(at + (await packedHash('{"v":1}')))).toEqual({ link: null, say: '' });
+    expect(await readPasted('000108')).toEqual({ link: null, say: '' });
   });
   it('says how many images stay out', () => {
     expect(leftText(0)).toBe('');

@@ -2473,13 +2473,13 @@ function hashValue(hash, key2) {
   return part === void 0 ? null : new URLSearchParams(part).get(key2);
 }
 var VIEW_BYTES = 2e6;
+var UNPACK_MS = 1e4;
 var LARGE = "it holds more than a link can (2 MB)";
+var OLD = "this browser is too old. Open it in a newer one";
 async function packedHash(text) {
-  try {
-    return `#s=${await packText(text, VIEW_BYTES, "deflate")}`;
-  } catch (e) {
-    return e instanceof TooLong ? null : `#s=${encodeURIComponent(text)}`;
-  }
+  const full = encodeURIComponent(text);
+  if (full.length > VIEW_BYTES) return null;
+  return `#s=${await packText(text, VIEW_BYTES, "deflate").catch(() => full)}`;
 }
 var packedIn = (hash) => {
   const s = hashValue(hash, "s");
@@ -2488,19 +2488,27 @@ var packedIn = (hash) => {
 async function unpackedHash(hash) {
   const word = packedIn(hash);
   if (word === null) return { hash };
+  if (typeof DecompressionStream === "undefined") return { hash, unread: OLD };
+  let timer;
+  const late = new Promise((_, no) => {
+    timer = setTimeout(() => no(new Error("it takes too long")), UNPACK_MS);
+  });
   try {
-    const text = encodeURIComponent(await unpackText(word, VIEW_BYTES, "deflate"));
+    const text = encodeURIComponent(await Promise.race([unpackText(word, VIEW_BYTES, "deflate"), late]));
+    if (text.length > VIEW_BYTES) return { hash, unread: LARGE };
     const parts = hash.replace(/^#/, "").split("&");
     parts[parts.findIndex((p) => p.startsWith("s="))] = `s=${text}`;
     return { hash: `#${parts.join("&")}` };
   } catch (e) {
     return e instanceof TooLong ? { hash, unread: LARGE } : { hash };
+  } finally {
+    clearTimeout(timer);
   }
 }
 function readLinkedView(text) {
-  if (text.length > VIEW_BYTES) return { view: null, problems: [LARGE] };
   let saved;
   try {
+    if (text.length > VIEW_BYTES || encodeURIComponent(text).length > VIEW_BYTES) return { view: null, problems: [LARGE] };
     saved = JSON.parse(text);
   } catch {
     return { view: null, problems: ["it is not complete, or not a link of this page"] };
@@ -4507,6 +4515,7 @@ export {
   TILE_RULES,
   TRACE_OUTLINE_SHADER,
   TRACE_TASK_NAMES,
+  UNPACK_MS,
   UUID,
   VIEW_BYTES,
   VIEW_DEPTH,

@@ -120,20 +120,24 @@ export function hashValue(hash: string, key: string): string | null {
   return part === undefined ? null : new URLSearchParams(part).get(key);
 }
 
-/** the longest text of a view that a link can hold, in bytes: about what the viewer can open (#366) */
+/**
+ * The longest view that a link can hold, as an address, where many signs take three characters: the viewer gets its view in the address
+ * of its frame, and Chromium opens none over 2,097,152 characters (#366). The text itself is never longer than that, in bytes.
+ */
 export const VIEW_BYTES = 2_000_000;
+/** unpacking takes some milliseconds; a page that waits longer goes on without the view */
+export const UNPACK_MS = 10_000;
 const LARGE = 'it holds more than a link can (2 MB)';
+const OLD = 'this browser is too old. Open it in a newer one';
 
 /**
  * The part after # of a link to the view with this text (JSON), or null when it is too long for a link. A browser that cannot pack
  * writes it out in full: that form is read as well.
  */
 export async function packedHash(text: string): Promise<string | null> {
-  try {
-    return `#s=${await packText(text, VIEW_BYTES, 'deflate')}`;
-  } catch (e) {
-    return e instanceof TooLong ? null : `#s=${encodeURIComponent(text)}`;
-  }
+  const full = encodeURIComponent(text);
+  if (full.length > VIEW_BYTES) return null;
+  return `#s=${await packText(text, VIEW_BYTES, 'deflate').catch(() => full)}`;
 }
 
 /** The packed view in the part after # of an address, or null: a view that is written out begins with a brace, which no word has. */
@@ -149,21 +153,29 @@ export const packedIn = (hash: string): string | null => {
 export async function unpackedHash(hash: string): Promise<{ hash: string; unread?: string }> {
   const word = packedIn(hash);
   if (word === null) return { hash };
+  if (typeof DecompressionStream === 'undefined') return { hash, unread: OLD };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, no) => {
+    timer = setTimeout(() => no(new Error('it takes too long')), UNPACK_MS);
+  });
   try {
-    const text = encodeURIComponent(await unpackText(word, VIEW_BYTES, 'deflate'));
+    const text = encodeURIComponent(await Promise.race([unpackText(word, VIEW_BYTES, 'deflate'), late]));
+    if (text.length > VIEW_BYTES) return { hash, unread: LARGE };
     const parts = hash.replace(/^#/, '').split('&');
     parts[parts.findIndex((p) => p.startsWith('s='))] = `s=${text}`;
     return { hash: `#${parts.join('&')}` };
   } catch (e) {
     return e instanceof TooLong ? { hash, unread: LARGE } : { hash };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 /** `readableView` of the text of a link. */
 export function readLinkedView(text: string): { view: SharedView | null; problems: string[] } {
-  if (text.length > VIEW_BYTES) return { view: null, problems: [LARGE] };
   let saved: unknown;
   try {
+    if (text.length > VIEW_BYTES || encodeURIComponent(text).length > VIEW_BYTES) return { view: null, problems: [LARGE] };
     saved = JSON.parse(text);
   } catch {
     return { view: null, problems: ['it is not complete, or not a link of this page'] };
