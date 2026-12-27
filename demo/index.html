@@ -146,6 +146,7 @@
   /* the app's page shows nothing while it waits for the styles of the modes, but for what it says when they do not come (#426). Only
      the wait hides it: a modes.css from before, kept by the browser, or a file that is not CSS cannot keep it hidden */
   html[data-page="app"][data-hw-css="wait"] body { visibility:hidden; }
+  html[data-hw-link] body { visibility:hidden !important; }   /* until the view of a copied link is unpacked (start.js, #466) */
   #hw-css-note { visibility:visible; position:fixed; z-index:100; left:50%; top:30%; transform:translateX(-50%); width:min(26em, 90vw); padding:16px 20px; text-align:center; font:15px/1.4 system-ui, sans-serif; color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:8px; }
   #hw-css-note p { margin:0 0 12px; } #hw-css-note button { font:inherit; padding:6px 16px; }
 </style>

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { wantsFront } from '../src/front/address.js';
+import { unpackedHash } from '../../core/src/shared-view.js';
 import { readFeatured, size } from '../src/front/featured.js';
 import { cover, scaleBar } from '../src/front/scale.js';
 
@@ -25,25 +26,25 @@ describe('which addresses show the front page', () => {
   });
 });
 
-describe('the list of featured datasets', () => {
-  const f = readFeatured(file);
+describe('the list of featured datasets', async () => {
+  const f = await readFeatured(file);
   it('every entry that is not hidden is complete and shown, in order', () => {
     expect(f.datasets.map((d) => d.id)).toEqual(file.datasets.filter((d) => !d.front.hidden).map((d) => d.id));
     expect(f.datasets.length).toBeGreaterThan(0);
     expect(f.zoom?.steps).toHaveLength(4);
   });
-  it('a hidden entry becomes complete with a view, when it is no longer hidden', () => {
+  it('a hidden entry becomes complete with a view, when it is no longer hidden', async () => {
     const view = { v: 1 };
     const made = file.datasets.filter((d) => d.front.picture); // one without a picture waits for its card
-    const all = readFeatured({ datasets: made.map((d) => ({ ...d, front: { view, ...d.front, hidden: undefined } })) });
+    const all = await readFeatured({ datasets: made.map((d) => ({ ...d, front: { view, ...d.front, hidden: undefined } })) });
     expect(all.datasets).toHaveLength(made.length);
   });
-  it('opens a short address where one is given, and only one of the app', () => {
+  it('opens a short address where one is given, and only one of the app', async () => {
     const d = file.datasets.find((q) => q.id === '000026')!;
-    const href = (open: unknown) => readFeatured({ datasets: [{ ...d, front: { ...d.front, open } }] }).datasets[0]!.href;
-    expect(href(d.front.open)).toBe('index.html?app=explore&sub=MITU01&stain=NN&sample=33&views=mri');
+    const href = async (open: unknown) => (await readFeatured({ datasets: [{ ...d, front: { ...d.front, open } }] })).datasets[0]!.href;
+    expect(await href(d.front.open)).toBe('index.html?app=explore&sub=MITU01&stain=NN&sample=33&views=mri');
     for (const bad of [undefined, 'https://example.org/?app=explore&a=b', '?app=other&a=b', '?app=explore&a=<b>', 'javascript:0'])
-      expect(href(bad), String(bad)).toMatch(/^index\.html#s=/);
+      expect(await href(bad), String(bad)).toMatch(/^index\.html#s=[\w-]+$/);
   });
   it('says for each fact where it was looked up', () => {
     for (const d of file.datasets.filter((q) => q.front.picture)) {
@@ -84,20 +85,22 @@ describe('the list of featured datasets', () => {
     expect(Math.max(...bytes)).toBeLessThan(80_000);
     expect(bytes.reduce((a, b) => a + b, 0)).toBeLessThan(400_000);
   });
-  it('every dataset opens in Explore, with its other images beside the view', () => {
+  it('every dataset opens in Explore, with its other images beside the view', async () => {
     for (const d of f.datasets) {
       if (file.datasets.find((q) => q.id === d.id)!.front.open) {
         expect(d.href).toMatch(/^index\.html\?app=explore&/); // a slab, with the list of its own dataset
         continue;
       }
-      const [page, hash] = d.href.split('#s=');
+      const [page, word] = d.href.split('#s=');
       expect(page).toBe('index.html');
-      const view = JSON.parse(decodeURIComponent(hash!)) as { ui: { app: string; explore: { filter: unknown } } };
+      expect(word!.length).toBeLessThan(3000); // packed, as Share copies it (#466)
+      const { hash } = await unpackedHash(`#s=${word}`);
+      const view = JSON.parse(decodeURIComponent(hash.slice(3))) as { ui: { app: string; explore: { filter: unknown } } };
       expect(view.ui.app).toBe('explore');
       expect(view.ui.explore.filter).toEqual({ dataset: d.id });
     }
   });
-  it('leaves out what is not complete, and does not throw', () => {
+  it('leaves out what is not complete, and does not throw', async () => {
     const d = file.datasets[0]!;
     const front = [
       { archive: { name: 'x', url: 'javascript:alert(1)' } },
@@ -107,8 +110,8 @@ describe('the list of featured datasets', () => {
       { picture: { ...(d.front.picture as object), um: 0 } },
     ].map((q) => ({ ...d, front: { ...d.front, ...q } }));
     const bad = [...front, { ...d, license: '' }, 7];
-    expect(readFeatured({ datasets: bad }).datasets).toEqual([]);
-    expect(readFeatured(null)).toEqual({ datasets: [], zoom: null });
+    expect((await readFeatured({ datasets: bad })).datasets).toEqual([]);
+    expect(await readFeatured(null)).toEqual({ datasets: [], zoom: null });
   });
   it('gives sizes as the archive does', () => {
     expect([376778821796357, 6910900278488, 5079934722, 12].map(size)).toEqual(['377 TB', '6.9 TB', '5.1 GB', '12 bytes']);

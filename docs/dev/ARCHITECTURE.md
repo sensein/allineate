@@ -48,7 +48,7 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 `demo/collections/index.json`, the list that Explore
 reads too, with pictures in `demo/featured/`. To add one, add a line; its `front` holds facts with where each was looked up, a small
 WebP picture made from the data with its width in micrometers (for the scale bar), and `view`, what a link copied from the app holds
-after `#s=`. With `open`, a short address such as `?app=explore&sub=MITU01&stain=NN&sample=33&views=mri`, the card opens that instead;
+after `#s=`, unpacked. With `open`, a short address such as `?app=explore&sub=MITU01&stain=NN&sample=33&views=mri`, the card opens that instead;
 `view` is then what stands beside the list of the dataset. `scripts/build_entries.py` writes the entries of a dataset for Explore. `hidden` keeps it off the page. From 761 px of
 width on the page fits on one screen; `demo/front.css` says what a low window drops, and in which order. `packages/app/test/front.test.ts` checks the file.
 
@@ -316,6 +316,11 @@ browser, plus pan-cancel promptness, continuous mode and main-thread responsiven
 [RUNTIME-BENCHMARKS.md](RUNTIME-BENCHMARKS.md); exported networks: [ONNX-BROWSER.md](ONNX-BROWSER.md).
 
 ## Shared state (issue #69)
+
+A copied link holds its view packed (issue #466): `#s=` and one word, deflate in base64url (`packages/core/src/pack.ts`).
+`demo/start.js` writes it out before anything else reads the address, so all that follows is the same as for a view that is written
+out, which a link may hold too. Unpacking takes the word in small pieces and stops at `VIEW_BYTES`; Share makes no longer one.
+The limit counts the view as an address, because the viewer's frame gets it there.
 
 A link or a project file may also hold something that is no view at all (issue #356). `readLinkedView` and `readableView`
 (`packages/core/src/shared-view.ts`, pure) read it first: a part of the wrong form, an entry of the layer list that is no

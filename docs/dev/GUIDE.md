@@ -240,10 +240,10 @@ A dataset is one file, `datasets/<number of the dandiset>.json`, and no code. Th
      `"src": "featured/<name>.webp"`, what is seen, how it was made, and how many micrometers it is wide. One picture may have
      80,000 bytes, and all pictures of the page together 400,000. About 10,000 are left, plus those of a card that you hide.
    - **View.** [Run the page](#run-the-page-locally), open `?explore={"filter":{"dataset":"<number>"}}` and choose the image. When it
-     is there, set it up as the card should open it, and press **Share**. `view` is the part of the copied link after `#s=`, decoded:
+     is there, set it up as the card should open it, and press **Share**. `view` is the part of the copied link after `#s=`, unpacked:
 
      ```bash
-     node -p 'JSON.stringify(JSON.parse(decodeURIComponent(process.argv[1].split("#s=")[1])), null, 2)' '<the link>'
+     node -p 'JSON.stringify(JSON.parse(zlib.inflateSync(Buffer.from(process.argv[1].split("#s=")[1], "base64url"))), null, 2)' '<the link>'
      ```
 
    - **Check.** Do step 4 again, then run `scripts/e2e.sh --only front`. This test does not ask the archive: add what the archive says

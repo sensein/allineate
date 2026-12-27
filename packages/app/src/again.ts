@@ -11,6 +11,8 @@ export interface Start {
   hash: string;
   /** the part after # that the address had when the page started (front/start.ts) */
   at?: string;
+  /** why the packed view of the link could not be written out (front/start.ts), for the person */
+  unread?: string;
   /** after a reload only: how Explore stood (its list or a view), and what no file held of an opened image */
   again?: {
     explore: 'view' | 'browse';
