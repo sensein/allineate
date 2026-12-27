@@ -576,6 +576,14 @@ jobs:
         if: matrix.shard == 5
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/same_controls_test.mjs
+      - name: The settings of the MRI, the photo and the stains side by side (slab 33; each changes its own view, next slab, link, a photo alone; issue #547; about four minutes)
+        if: matrix.shard == 7
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/view_settings_test.mjs
+      - name: The settings in the other sets of views (slab 98; Stains, Flip, Samples, two other slabs at once, low windows; issue #547; about four minutes)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/view_settings_slabs_test.mjs
       - name: Color images (as stored, black and white point, gray, per contrast, dark images, links) and the background
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

@@ -151,6 +151,7 @@
     ["seams", "seams", isSingle],
     ["places", "places of the strips", isSingle],
     ["views", "views side by side", hasViews],
+    ["looks", "settings of the MRI, the photo and other slabs", isRecord],
     ["ch", "channels", hasChannels],
     ["annotate", "Annotate", isRecord],
     ["review", "Review", isRecord],

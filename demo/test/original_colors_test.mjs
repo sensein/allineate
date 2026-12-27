@@ -43,6 +43,8 @@ async function there(p, name, { first, least = 1, only = PRESETS } = {}) {   // 
   }
   check(`${name}: Original brings the picture back after ${only === PRESETS ? 'each default color' : only}`, !off.length && seen >= least, off.join('; ') || `${seen} of ${tries.length} colors change the picture`); return start;
 }
+/** views side by side show each stain in its own way: the panel has no button for the colors of a slab there */
+async function none(p, name) { await D.more(p); check(`${name}: the panel has no colors that the views do not follow`, await p.isVisible('#ci-black') && !(await p.isVisible('#ch-presets'))); }
 const open = async (at, how = DESK) => { const p = await (await browser.newContext(how)).newPage(); p.touch = how.hasTouch; p.on('pageerror', (e) => check('no page error', false, e.message)); await p.goto(at.startsWith('http') ? at : BASE + at); return p; };
 /** from the home page: the button of the slabs */
 async function home(how) { const p = await open('', how), b = '.f-card[data-dataset="000108"] .f-button'; await p.waitForSelector(b, { timeout: 60000 }); await press(p, b); await shown(p); return p; }
@@ -96,8 +98,8 @@ const CASES = {
     await tick('YO', 2); await tick('YO', 1); await tick('NN', 1); await tick('YO', 2); await choose(p, 'original'); check('added twice: Original gives both a color', /^NN #00ff00,YO #ff00ff$/.test(await layers(p)), await layers(p));
     await tick('YO', 1); const d = await differ(first, await picture(p, 'twice_end'), 48); check('added twice and taken away: gray again', d <= 0.02 && await marked(p) === 'Original', `${d} % of the pixels, ${await layers(p)}`); await end(p);
   },
-  async views() { const p = await open(SLAB); await shown(p); await p.click('#set-stains'); await p.waitForFunction(() => { const h = window.__shell.hook(); return h.sets.on && !h.sets.info().loading; }, null, { timeout: 120000 }); await sleep(15000); await there(p, 'views', { only: ['composite'] }); await end(p); },   // side by side, and over each other; the page measures their ranges first
-  async beside() { const p = await open(SLAB.replace('=98', '=99') + '&views=mri'); await shown(p); await p.waitForFunction(() => { const h = window.__shell.hook(); return h.sets.on && !h.sets.info().loading && h.sets.info().seen.length === 3; }, null, { timeout: 120000 }); await sleep(20000); await there(p, 'beside', { least: 2 }); await end(p); },   // the MRI, the photo and the stains over each other
+  async views() { const p = await open(SLAB); await shown(p); await p.click('#set-stains'); await p.waitForFunction(() => { const h = window.__shell.hook(); return h.sets.on && !h.sets.info().loading; }, null, { timeout: 120000 }); await sleep(15000); await none(p, 'views'); await end(p); },   // side by side, and over each other; the page measures their ranges first
+  async beside() { const p = await open(SLAB.replace('=98', '=99') + '&views=mri'); await shown(p); await p.waitForFunction(() => { const h = window.__shell.hook(); return h.sets.on && !h.sets.info().loading && h.sets.info().seen.length === 3; }, null, { timeout: 120000 }); await sleep(20000); await none(p, 'beside'); await end(p); },   // the MRI, the photo and the stains over each other
 };
 for (const [name, run] of Object.entries(CASES)) if (!ONLY || ONLY.includes(name)) await run().catch((e) => check(`${name}: ran to the end`, false, e.message));
 check('no Content Security Policy violations', csp.ok(), csp.summary());
