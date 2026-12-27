@@ -1,0 +1,220 @@
+// A read of image data that gets nothing from the archive is given up and tried once more; a slow one goes on (demo/zarr.js READS, issue #442).
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { freeChunks, LINE, READS, Zarr } from '@legacy/zarr.js';
+
+/** a memcpy-coded blosc chunk of 1 x 4 x 4 uint16 voxels, all `v` */
+function blosc(v: number): Uint8Array {
+  const out = new Uint8Array(48);
+  const dv = new DataView(out.buffer);
+  out.set([2, 1, 2, 2]);
+  [32, 32, 48].forEach((n, i) => dv.setUint32(4 + 4 * i, n, true));
+  new Uint16Array(out.buffer, 16).fill(v);
+  return out;
+}
+/** one request of the page: `answer` begins it, `send` gives bytes from .. to of the chunk, `end` ends it, `fail` breaks it */
+interface Asked {
+  x: number;
+  priority?: string;
+  stopped: boolean;
+  answer(): void;
+  send(from: number, to: number): void;
+  end(): void;
+  fail(e: Error): void;
+}
+let asked: Asked[] = [];
+const min = (n: number) => vi.advanceTimersByTimeAsync(n * 60_000);
+const last = (x: number) => asked.filter((a) => a.x === x).at(-1)!;
+const strip = (keep = true) => {
+  const z = new Zarr('00000000-0000-0000-0000-00000000000a', keep);
+  z.levels = [{ path: '0', shape: [1, 4, 256], chunks: [1, 4, 4], sp: [1, 1, 1], tr: [0, 0, 0] }];
+  z.top = 0;
+  return z;
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  asked = [];
+  READS.all = true;
+  vi.stubGlobal('fetch', (url: string, o: { signal: AbortSignal; priority?: string }) =>
+    new Promise<Response>((ok, no) => {
+      let body!: ReadableStreamDefaultController<Uint8Array>;
+      const stream = new ReadableStream<Uint8Array>({ start: (c) => void (body = c) });
+      const a: Asked = {
+        x: +url.split('/').at(-1)!,
+        priority: o.priority,
+        stopped: false,
+        answer: () => ok(new Response(stream as unknown as BodyInit)),
+        send: (from, to) => body.enqueue(blosc(7).slice(from, to)),
+        end: () => body.close(),
+        fail: (e) => body.error(e),
+      };
+      asked.push(a);
+      o.signal.addEventListener('abort', () => {
+        a.stopped = true;
+        const e = new DOMException('The operation was aborted', 'AbortError');
+        no(e);
+        try {
+          body.error(e);
+        } catch {
+          /* it has ended */
+        }
+      });
+    }),
+  ); // prettier-ignore
+});
+afterEach(() => {
+  expect([READS.on.size, LINE.run, vi.getTimerCount()]).toEqual([0, 0, 0]);
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  freeChunks(false);
+});
+
+describe('a read of image data', () => {
+  it('without an answer is given up after a minute, and tried once more', async () => {
+    const got = strip().chunk(0, 0, 0, 1);
+    await min(1.3);
+    expect(asked.map((a) => a.stopped)).toEqual([true, false]);
+    last(1).answer();
+    last(1).send(0, 48);
+    last(1).end();
+    expect((await got)[0]).toBe(7);
+  });
+  it('fails when the second try gets nothing either, and is asked for again later', async () => {
+    const z = strip();
+    const got = expect(z.chunk(0, 0, 0, 1)).rejects.toMatchObject({
+      transient: true,
+      message: expect.stringContaining('nothing came from the archive for 60 s'),
+    });
+    await min(3);
+    await got;
+    expect(asked.map((a) => a.stopped)).toEqual([true, true]);
+    expect([z.cache.size, z.inflight.size]).toEqual([0, 0]); // never kept as "no data"
+  });
+  it('that stalls in the middle is given up too', async () => {
+    const got = strip().chunk(0, 0, 0, 1);
+    await min(0);
+    last(1).answer();
+    last(1).send(0, 20);
+    await min(1.3);
+    expect(asked.map((a) => a.stopped)).toEqual([true, false]);
+    last(1).answer();
+    last(1).send(0, 48);
+    last(1).end();
+    expect((await got)[0]).toBe(7);
+  });
+  it('that is slow goes on for as long as something comes', async () => {
+    const got = strip().chunk(0, 0, 0, 1);
+    await min(0.8);
+    last(1).answer();
+    for (let i = 0; i < 48; i += 8) {
+      await min(0.8);
+      last(1).send(i, i + 8);
+    }
+    last(1).end();
+    expect((await got)[0]).toBe(7);
+    expect(asked).toHaveLength(1);
+  });
+  it('that waits for a connection behind others goes on while something comes for them', async () => {
+    const z = strip();
+    const [first, second] = [z.chunk(0, 0, 0, 1), z.chunk(0, 0, 0, 2)];
+    await min(0);
+    last(1).answer();
+    for (let i = 0; i < 48; i += 8) {
+      await min(0.8);
+      last(1).send(i, i + 8);
+    }
+    last(1).end();
+    await first;
+    await min(0.8);
+    last(2).answer();
+    last(2).send(0, 48);
+    last(2).end();
+    expect((await second)[0]).toBe(7);
+    expect(asked).toHaveLength(2);
+  });
+  it('that waits behind what the page does not see, such as the MRI, goes on while that comes', async () => {
+    const got = strip().chunk(0, 0, 0, 1);
+    for (let i = 0; i < 5; i++) {
+      await min(0.8);
+      READS.hear();
+    }
+    last(1).answer();
+    last(1).send(0, 20);
+    for (let i = 0; i < 3; i++) {
+      await min(0.4);
+      READS.hear(); // it has a connection now: what comes for others does not count any more
+    }
+    await min(0.2);
+    expect(asked.map((a) => a.stopped)).toEqual([true, false]);
+    last(1).answer();
+    last(1).send(0, 48);
+    last(1).end();
+    expect((await got)[0]).toBe(7);
+  });
+  it('that alone gets nothing is given up, although others get theirs: one asked for later was answered', async () => {
+    const z = strip();
+    const stalled = z.chunk(0, 0, 0, 1);
+    const long = z.chunk(0, 0, 0, 2);
+    await min(0);
+    last(2).answer();
+    for (let i = 0; i < 40; i += 8) {
+      await min(0.4);
+      last(2).send(i, i + 8);
+    }
+    expect(asked.map((a) => [a.x, a.stopped])).toEqual([[1, true], [2, false], [1, false]]); // prettier-ignore
+    last(1).answer();
+    last(1).send(0, 48);
+    last(1).end();
+    last(2).send(40, 48);
+    last(2).end();
+    expect([(await stalled)[0], (await long)[0]]).toEqual([7, 7]);
+  });
+  it('of a small picture waits behind all others, without a limit until it is answered', async () => {
+    const got = strip(false).chunk(0, 0, 0, 1);
+    await min(10);
+    expect(asked.map((a) => [a.priority, a.stopped])).toEqual([['low', false]]);
+    last(1).answer();
+    await min(1.3);
+    expect(asked.map((a) => a.stopped)).toEqual([true, false]);
+    last(1).answer();
+    last(1).send(0, 48);
+    last(1).end();
+    expect((await got)[0]).toBe(7);
+  });
+  it('that finds no more memory in the middle is read again', async () => {
+    const got = strip().chunk(0, 0, 0, 1);
+    await min(0);
+    last(1).answer();
+    last(1).send(0, 20);
+    await min(0);
+    last(1).fail(new RangeError('Out of memory'));
+    await min(0.1);
+    expect(asked).toHaveLength(2);
+    last(1).answer();
+    last(1).send(0, 48);
+    last(1).end();
+    expect((await got)[0]).toBe(7);
+  });
+  it('where the page does not hear what comes for others has no limit until it is answered', async () => {
+    READS.all = false;
+    const got = strip().chunk(0, 0, 0, 1);
+    await min(10);
+    expect(asked.map((a) => a.stopped)).toEqual([false]);
+    last(1).answer();
+    await min(1.3);
+    expect(asked.map((a) => a.stopped)).toEqual([true, false]);
+    last(1).answer();
+    last(1).send(0, 48);
+    last(1).end();
+    expect((await got)[0]).toBe(7);
+  });
+  it('that nobody wants any more ends at once, and is not tried again', async () => {
+    const ctl = new AbortController();
+    const got = expect(strip().chunk(0, 0, 0, 1, ctl.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    await min(0.5);
+    ctl.abort();
+    await got;
+    await min(3);
+    expect(asked.map((a) => a.stopped)).toEqual([true]);
+  });
+});
