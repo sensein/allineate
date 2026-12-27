@@ -116,6 +116,7 @@ function edited(list, e, fresh, now = Date.now()) {
     if (e.of.created) r.created = e.of.created;
     if (e.of.from) r.from = e.of.from;
   }
+  if (e.had?.number) [r.label, r.number] = [{ ...e.had.label }, e.had.number];
   return { records: [...list, r].sort(inTime), id: r.id };
 }
 var joinGone = (a, b) => joinRecs([...a, ...b]);

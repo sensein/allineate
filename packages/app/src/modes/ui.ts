@@ -21,6 +21,7 @@ import {
   chipText,
   fillText,
   lockedText,
+  outlineText,
   drawMarks,
   drawScale,
   icon,
@@ -34,7 +35,10 @@ import {
   type Region,
   type ZoomViewer,
 } from './annotate-bars.js';
+import { labelAtPointer, type PointerAt, type RegionAt, type ShapeAt } from './at-pointer.js';
+import type { OverlayViewer } from '../structures/overlay.js';
 import { annotatePanel, type Label, type PanelRegion } from './annotate-panel.js';
+import { shownText } from '../../../annotate/src/project.js';
 import { commentsPanel } from './comments-panel.js';
 import type { Rec } from '../../../annotate/src/comments.js';
 import { BUILT_IN } from './catalog.js';
@@ -127,8 +131,13 @@ interface TraceLike extends NonNullable<RunHook['trace']> {
   draftPress?(key: string): boolean;
   /** the shape that Select works on */
   selection?(): { id: string; vertex: number | null } | null;
+  /** lines drawn with Neuroglancer's own tool, which are no shapes yet */
+  ngLines?(): number;
   select?(id: string | null): unknown;
   deleteKey?(e: KeyboardEvent): void;
+  /** the shapes whose area holds a point of the frame (client pixels), the smallest first; null while the person draws or drags */
+  at?(x: number, y: number): ShapeAt[] | null;
+  readonly did?: string;
   /** every shape as the list shows it */
   regions?(): Region[];
   setHidden?(id: string, on: boolean): boolean;
@@ -169,6 +178,7 @@ export interface SlabName {
   local?: boolean;
 }
 export interface ShellLike extends ExploreShell {
+  regions?: { mark?(e: PointerAt | null): RegionAt | null };
   openImage?(spec: unknown): Promise<unknown>;
   hook(): HookLike | null | undefined;
   /** the label of new shapes, and how to choose another (demo/shell.js) */
@@ -824,21 +834,38 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     icon('fill'),
     'Close and fill',
   );
-  const addBtn = h('button', { type: 'button', id: 'hw-add', title: 'Add (A)', onclick: () => setStroke('add') }, 'Add');
+  const addBtn = h('button', { type: 'button', id: 'hw-add', title: 'Add (A)', onclick: () => setStroke('add') }, icon('add'), 'Add');
   const subBtn = h(
     'button',
     { type: 'button', id: 'hw-sub', title: 'Cut out of what is there (S)', onclick: () => setStroke('subtract') },
+    icon('cut'),
     'Cut out',
   );
   const strokeGroup = h('div', { id: 'hw-stroke', role: 'group', 'aria-label': 'How it draws' }, fillBtn, addBtn, subBtn);
   adopt(strokeGroup, ['trace-fill']);
   const selFill = h('button', { type: 'button', id: 'hw-sel-fill', onclick: () => fillSelected() });
   const selGroup = h('div', { id: 'hw-sel', role: 'group', 'aria-label': 'The selected shape', hidden: true }, selFill);
-  adopt(selGroup, ['trace-del-shape']);
-  const delBtn = selGroup.querySelector<HTMLElement>('#trace-del-shape');
+  adopt(selGroup, ['trace-toggle-closed', 'trace-simplify-shape', 'trace-del-vertex', 'trace-del-shape']);
+  /** a button of the bar for the selected shape: an icon with a word, like the tools beside it */
+  const say = (b: HTMLButtonElement, picture: string, word: string, title: string, off = false) => {
+    if (b.dataset.word !== word) {
+      b.dataset.word = word;
+      b.replaceChildren(icon(picture), ...(word ? [h('span', {}, word)] : []));
+    }
+    b.title = title;
+    b.disabled = off;
+  };
+  const shapeTool = (id: string) => selGroup.querySelector<HTMLButtonElement>(`#${id}`);
+  const openBtn = shapeTool('trace-toggle-closed');
+  const simplifyBtn = shapeTool('trace-simplify-shape');
+  const pointBtn = shapeTool('trace-del-vertex');
+  // the trash of the list, here only while the row of the selected shape is not on the screen (#410)
+  const delBtn = shapeTool('trace-del-shape');
   if (delBtn) {
-    delBtn.textContent = 'Delete';
-    delBtn.title = 'Delete the shape (Delete)';
+    delBtn.onclick = () => {
+      const x = chosenShape();
+      if (x) void annots.remove(x.id);
+    };
   }
   const options = h('div', { id: 'hw-opt' }, strokeGroup, selGroup);
   const undoGroup = h('div', { className: 'hw-undo', role: 'group', 'aria-label': 'Undo and redo' });
@@ -853,8 +880,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     b.setAttribute('aria-label', word);
     b.title = id === 'trace-undo' ? 'Undo (Ctrl or Cmd + Z)' : 'Redo (Ctrl or Cmd + Shift + Z)';
   }
-  // what is seldom needed for the selected shape (#147): its points one by one, open and close, fewer points
-  const editSec = h('section', { id: 'hw-points' }, h('h3', {}, 'The selected shape'));
+  // how many points the selected shape has, and how far Simplify may go (#147): in its box in the panel
+  const editSec = h('section', { id: 'hw-points' });
   adopt(editSec, ['trace-edit']);
   editSec.hidden = true;
   // the right panel: the annotations, and the selected one
@@ -901,6 +928,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         shell.goToShape?.(r);
       },
       close: () => shell.hook()?.trace?.select?.(null),
+      more: editSec,
       edit: async (id, op) => shell.hook()?.trace?.edit?.(id, op),
       hide: (ids, on) => shell.hook()?.trace?.setHiddenAll?.(ids, on),
       showOnly: (ids) => shell.hook()?.trace?.showOnly?.(ids),
@@ -980,8 +1008,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       'Hide results of software (blind)',
     ),
   );
-  const advSec = h('section', {}, h('h3', {}, 'Smooth and simplify new outlines'));
-  adopt(advSec, ['trace-simplify', 'trace-smooth', 'trace-polylines', 'trace-clear', 'trace-status']);
+  const advSec = h('section', {}, h('h3', {}, 'New shapes'));
+  adopt(advSec, ['trace-simplify', 'trace-smooth', 'trace-polylines', 'trace-clear']);
+  const ngLinesBtn = advSec.querySelector<HTMLButtonElement>('#trace-polylines'); // only for lines of the viewer's own tool, where there are some
   const annSec = h('section', {});
   adopt(annSec, ['trace-annotator']);
   const annLabel = annSec.querySelector('label[for="trace-annotator"]');
@@ -1010,12 +1039,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   );
   const moreLast = h('section', { className: 'hw-items' }, viewerBtn);
   const moreState = h('section', {}, h('h3', {}, 'What the page does now'));
+  adopt(moreState, ['trace-status']);
   const morePop = popButton(
     'hw-more',
     'More',
     'More: open data, results, outlines, the viewer, about',
     '•••',
-    editSec,
     moreFirst,
     resultsSec,
     advSec,
@@ -1040,6 +1069,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     listOn = on;
     document.body.classList.toggle('hw-nolist', !on);
     listBtn.setAttribute('aria-pressed', String(on));
+    syncTool();
   }
   let ngOwn = false;
   function setNgOwn(on: boolean) {
@@ -1235,6 +1265,34 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
             ? [viewBar, null]
             : [viewBar, planeNav.parentElement === viewBar ? planeNav : null];
     if (warnSign.parentElement !== host || (warnSign !== before && warnSign.nextSibling !== before)) host.insertBefore(warnSign, before);
+    placeMeasuring();
+  }
+  /**
+   * "Setting brightness…" lies in the largest free gap of the row with the planes. It is no part of the row, so nothing there moves; where
+   * no gap is wide enough, it is not shown.
+   */
+  const measuring = byId('hw-measuring');
+  function placeMeasuring() {
+    const bar = planeNav.parentElement;
+    if (!measuring || !bar) return;
+    if (measuring.parentElement !== bar) bar.append(measuring);
+    if (!measuring.textContent) return void (measuring.style.visibility = 'hidden');
+    const [row, all, own] = [planeNav.getBoundingClientRect(), bar.getBoundingClientRect(), measuring.getBoundingClientRect()];
+    const taken = [...bar.querySelectorAll('button, select, input, span, b, svg, #hw-opt')]
+      .filter((e) => !measuring.contains(e))
+      .map((e) => e.getBoundingClientRect())
+      .filter((r) => r.width && r.bottom > row.top && r.top < row.bottom)
+      .sort((a, b) => a.left - b.left);
+    let [end, gap, at] = [all.left, 0, 0];
+    for (const { left, right } of [...taken, { left: all.right, right: all.right }]) {
+      if (left - end > gap) [gap, at] = [left - end, end];
+      end = Math.max(end, right);
+    }
+    const fits = row.width > 0 && gap >= own.width + 20;
+    measuring.style.visibility = fits ? 'visible' : 'hidden';
+    if (!fits) return;
+    measuring.style.left = `${at - all.left - bar.clientLeft + 10}px`;
+    measuring.style.top = `${(row.top + row.bottom - own.height) / 2 - all.top - bar.clientTop}px`;
   }
   /** what the modes share stands in the bar, and in Annotate where it is needed */
   function placeShared() {
@@ -1853,15 +1911,36 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     for (const [k, b] of toolButtons) b.setAttribute('aria-pressed', String(k === currentTool));
     const shape = currentTool === 'edit' ? chosenShape() : null;
     editSec.hidden = !shape;
+    if (ngLinesBtn && openPop?.pop.contains(ngLinesBtn)) ngLinesBtn.hidden = !shell.hook()?.trace?.ngLines?.();
     const fill = !!byId<HTMLInputElement>('trace-fill')?.checked;
     strokeGroup.hidden = !drawsShape();
     fillBtn.setAttribute('aria-pressed', String(fill));
     addBtn.hidden = subBtn.hidden = !fill;
     selGroup.hidden = !shape;
     if (shape) {
-      selFill.textContent = fillText(shape);
-      selFill.title = lockedText(shape);
-      selFill.disabled = !!selFill.title;
+      say(selFill, 'fill', fillText(shape), lockedText(shape), !!lockedText(shape));
+      const locked = shape.filling ? 'It is still being filled.' : outlineText(shape);
+      const point = shell.hook()?.trace?.selection?.()?.vertex ?? null;
+      const within = byId<HTMLSelectElement>('trace-edit-tol')?.selectedOptions[0]?.textContent ?? '';
+      if (openBtn)
+        if (shape.closed) say(openBtn, 'open', 'Open', locked || 'Make it a line, without a fill', !!locked);
+        else say(openBtn, 'shut', 'Close', locked || 'Join its ends with a straight line', !!locked);
+      if (simplifyBtn) say(simplifyBtn, 'simplify', 'Simplify', locked || `Fewer points, at most ${within} off`, !!locked);
+      if (pointBtn)
+        say(
+          pointBtn,
+          'point',
+          'Delete point',
+          locked || (point === null ? 'Click a point first' : 'Delete the point (Delete)'),
+          !!locked || point === null,
+        );
+      if (delBtn) {
+        const what = `Delete ${shownText(annots.nameOf(shape.id) ?? labelName(shape.label))}`;
+        const kept = shape.keeps?.includes('delete') ? (shape.fixed ?? '') : '';
+        delBtn.hidden = annots.removable(shape.id);
+        delBtn.setAttribute('aria-label', what);
+        say(delBtn, 'trash', '', kept || `${what} (Delete)`, !!kept || !!shape.filling);
+      }
     }
     const cut = byId<HTMLSelectElement>('trace-mode')?.value === 'subtract';
     const said = chipText({
@@ -2098,7 +2177,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
           `Each of your shapes fills ${depth}.`,
           'Shapes on planes nearby lie on top of each other. ' +
             (now.shapes
-              ? 'To draw plane by plane: save your work, clear the labels, zoom in, and draw again.'
+              ? 'To draw plane by plane: save your work, clear all shapes, zoom in, and draw again.'
               : 'To draw plane by plane, start again from a closer zoom.'),
         ];
     const key = `${head}${text}`;
@@ -2114,7 +2193,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         !now.fixed
           ? button('hw-coarse-zoom', 'Zoom in', zoom)
           : now.shapes
-            ? button('hw-coarse-clear', 'Clear labels…', () => byId('trace-clear')?.click())
+            ? button('hw-coarse-clear', 'Clear all shapes…', () => byId('trace-clear')?.click())
             : button('hw-coarse-again', 'Start again', () => {
                 if (
                   now.history &&
@@ -2673,6 +2752,18 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       seenCore = c; // a new Neuroglancer frame (first load, other data, a link): put this mode's layout, chrome and keys into it
       byId<HTMLIFrameElement>('ng')?.contentWindow?.addEventListener('keydown', onKey, true);
       byId<HTMLIFrameElement>('ng')?.contentWindow?.addEventListener('pointerdown', () => closePop(), true);
+      const page = byId<HTMLIFrameElement>('ng')?.contentDocument;
+      if (page)
+        labelAtPointer(
+          page,
+          {
+            region: (e) => shell.regions?.mark?.(e) ?? null,
+            shapes: (x, y) => (shell.hook()?.trace?.at ? shell.hook()!.trace!.at!(x, y) : []),
+            nameOf: (id) => annots.nameOf(id),
+            did: () => shell.hook()?.trace?.did ?? '',
+          },
+          (f) => (c.viewer as unknown as OverlayViewer).display.updateFinished?.add(f),
+        );
       blindHidden = [];
       // a link or project file brings the panels it was made with
       const own = shell.current?.layout;
