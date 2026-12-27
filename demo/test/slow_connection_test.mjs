@@ -40,10 +40,11 @@ await context.route(/^https:\/\/dandiarchive\.s3\.amazonaws\.com\/\?/, (r) => r.
 
 line.rate = 3e6 / 8;
 const page = await context.newPage(); page.on('pageerror', (e) => errors.push(e.message));
-// `idle`: for how many seconds lists have waited without an answer to any of them
-const lists = new Set(); let done = 0, since = Date.now(); const idle = () => (lists.size ? (Date.now() - since) / 1000 : 0);
-page.on('request', (r) => { if (r.url().includes('list-type')) { if (!lists.size) since = Date.now(); lists.add(r); } });
-page.on('requestfinished', (r) => { if (lists.delete(r)) { done++; since = Date.now(); } }); page.on('requestfailed', (r) => { if (lists.delete(r)) since = Date.now(); });
+// `idle`: for how many seconds lists have waited without an answer to any of them. The small files that the page reads before a strip's list count too
+const lists = new Set(), waits = (r) => r.url().includes('list-type') || (/\/\.z(attrs|array)$/.test(r.url()) && r.frame() === page.mainFrame());
+let done = 0, since = Date.now(); const idle = () => (lists.size ? (Date.now() - since) / 1000 : 0);
+page.on('request', (r) => { if (waits(r)) { if (!lists.size) since = Date.now(); lists.add(r); } });
+page.on('requestfinished', (r) => { if (lists.delete(r)) { done += r.url().includes('list-type'); since = Date.now(); } }); page.on('requestfailed', (r) => { if (lists.delete(r)) since = Date.now(); });
 await page.goto(`http://127.0.0.1:${PORT}/index.html?app=explore&sub=MITU01&stain=NN&sample=33`);
 await page.waitForFunction(() => !!(window.__shell && window.__shell.current), null, { timeout: 180000 });
 await page.evaluate(async () => { Object.assign((await import('./zarr.js')).Zarr, { newsLimit: 14000, quietLimit: 30000 }); const e = document.getElementById('missnote'); window.__said = [e.textContent]; new MutationObserver(() => window.__said.push(e.textContent)).observe(e, { childList: true }); });
