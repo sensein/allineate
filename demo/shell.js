@@ -915,13 +915,15 @@ const shareUrl = (choice = {}) => shareInfo(choice).url;
 const LINK_WARN = 32 * 1024;                                                    // bigger links break in some chat tools and browsers
 const FRAGMENT_NOTE = 'Everything after # stays in the browser: it is not sent to the site or to DANDI. Chat logs, browser history and link shorteners keep the whole link.';
 let lastCopied = null;                                                          // for tests
-/** "Link copied" next to Share, for a few seconds (#497): the next message takes the message row at once, and in Annotate that row is in a menu */
+/** "Link copied" on Share, for a few seconds (#497): the next message takes the message row at once, and in Annotate that row is in a menu */
 let copiedTimer = 0; const sayCopied = (text, ms = 5000) => { clearTimeout(copiedTimer); $('copied').textContent = text; if (text && ms) copiedTimer = setTimeout(() => sayCopied(''), ms); };
+/** the clipboard's answer; a page at an address without https has no clipboard */
+const toClipboard = async (text) => { if (!navigator.clipboard) throw new Error('A page can only copy at an https address.'); return navigator.clipboard.writeText(text); };
 /** whether the link is on the clipboard; `put`: the clipboard's answer. A browser can refuse, also because the click was too long ago: then the person gets the link in a field, and a button for one more try */
 async function linkCopied(url, put) {
-  for (;; put = navigator.clipboard.writeText(url)) {
+  for (;; put = toClipboard(url)) {
     let why; try { await put; return true; } catch (e) { why = e.message; banner.log('could not copy: ' + why, 'error'); }
-    const r = await askChoice({ doc: document, id: 'share-dialog', title: 'The link is not copied yet', intro: 'The browser did not let the page copy it. Try once more, or copy it from here:', lines: [], field: { label: 'Link to this view', value: url }, buttons: [{ id: 'again', label: 'Copy link', primary: true }, { id: 'close', label: 'Close' }], note: `The browser says: ${why}` });
+    const r = await askChoice({ doc: document, id: 'share-dialog', title: 'The link is not copied yet', intro: 'The browser did not let the page copy it. Try once more, or copy it from here:', lines: [], field: { label: 'Link to this view', value: url }, buttons: [{ id: 'again', label: 'Copy link', primary: true }, { id: 'close', label: 'Close' }], note: `Reason: ${why}` });
     if (r.button !== 'again') return false;
   }
 }
@@ -947,7 +949,7 @@ $('copy').onclick = async () => {
         buttons: [{ id: 'copy', label: 'Copy link', primary: true }, { id: 'cancel', label: 'Cancel' }], note: `Clear a name in the box of its shape to leave it out. ${FRAGMENT_NOTE}` });
       if (r.button !== 'copy') { banner.log('copy link: canceled'); return; }
     }
-    const { url: u, left } = shareInfo(choice); if (!await linkCopied(u, navigator.clipboard.writeText(u))) return; lastCopied = u; sayCopied('Link copied'); nowSaid('link', c.names);
+    const { url: u, left } = shareInfo(choice); if (!await linkCopied(u, toClipboard(u))) return; lastCopied = u; sayCopied('Link copied'); nowSaid('link', c.names);
     banner.log(`copied a link with the full view (${(u.length / 1024).toFixed(1)} KB), even illumination ${$('even').checked ? 'on' : 'off'}; segmentations are regenerated when it is opened`);
     const why = { code: 'Python code layer', points: 'Python annotation points', 'not approved': 'code not approved on this page' };
     if (left.length) banner.log(`the link leaves out ${left.map((x) => `${x.name} (${why[x.why]})`).join(', ')}`);
