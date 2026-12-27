@@ -1070,7 +1070,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   /**
    * Its title stays where it is, and what is below it grows down and scrolls. It opens over its button, at once as high as most images need,
    * so that what comes later has room. Its title is always in reach: below the top bar, and in the window. A smaller window moves it in; a
-   * larger one gives its place back. Until the person moves it, it ends above its button, or stands beside it where the image is too low
+   * larger one gives its place back. Until the person moves it, it ends above its button, or stands beside it in a window that is too low
    * for that.
    */
   function placeDisplay() {
@@ -1088,11 +1088,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     }
     const lowest = innerHeight - 8 - (displayFolded ? displayPop.offsetHeight : DISPLAY_LEAST);
     const y = Math.max(highest, Math.min(displayAt.y, lowest));
-    const inside = (at: number) => Math.max(8, Math.min(at, innerWidth - displayPop.offsetWidth - 8));
-    const over = !displayPut && inside(displayAt.x) < r.right && y < r.top;
-    const low = over && foot - y < DISPLAY_LOW;
-    const x = inside(low ? r.right + 8 : displayAt.x);
-    const end = over && !low ? foot : innerHeight - 8;
+    const x = Math.max(8, Math.min(displayAt.x, innerWidth - displayPop.offsetWidth - 8));
+    const over = !displayPut && x < r.right && y < r.top;
+    const end = over ? Math.max(foot, y + DISPLAY_LOW) : innerHeight - 8;
     Object.assign(displayPop.style, { left: `${x}px`, top: `${y}px`, maxHeight: `${end - y}px` });
     // the hint at the upper left goes away where the panel reaches it
     const [p, c] = [displayPop, chip].map((e) => e.getBoundingClientRect()) as [DOMRect, DOMRect];
