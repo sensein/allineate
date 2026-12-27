@@ -1502,13 +1502,13 @@ async function buildProject(input) {
   }
   const drafted = [...new Set(summaries.flatMap((x) => x.codes))];
   const without2 = [];
-  let shapeCodes = 0;
+  let shapeCodes2 = 0;
   for (const sha of drafted) {
     const text = includeCode ? input.codeOf?.(sha) ?? null : null;
     if (text === null || await sha256Hex(enc.encode(text)) !== sha) without2.push(sha);
     else {
       runs.push({ layer: null, params: { kind: SHAPE_CODE, code_sha256: sha }, code: await addCode(text) });
-      shapeCodes++;
+      shapeCodes2++;
     }
   }
   const editor = includeCode && input.editorCode && input.editorCode.trim() ? await addCode(input.editorCode, "editor") : null;
@@ -1539,9 +1539,9 @@ async function buildProject(input) {
   }
   const contains = [
     "view (position, zoom, layers)",
-    ...runs.length > shapeCodes ? [`${runs.length - shapeCodes} model run${runs.length - shapeCodes > 1 ? "s" : ""} (parameters)`] : [],
+    ...runs.length > shapeCodes2 ? [`${runs.length - shapeCodes2} model run${runs.length - shapeCodes2 > 1 ? "s" : ""} (parameters)`] : [],
     ...summaries.length ? [`painted labels and ${shapesText(summaries.reduce((n, x) => n + x.shapes, 0))}`] : [],
-    ...shapeCodes ? [`the Python code that drafted shapes (${shapeCodes})`] : [],
+    ...shapeCodes2 ? [`the Python code that drafted shapes (${shapeCodes2})`] : [],
     ...without2.length ? [`not the Python code that drafted some shapes (${without2.length}): ${includeCode ? "this browser does not have it" : "left out"}`] : [],
     ...pythonRuns || editor ? [
       `Python code (${[pythonRuns ? `${pythonRuns} layer${pythonRuns > 1 ? "s" : ""}` : "", editor ? "editor" : ""].filter(Boolean).join(", ")})`
@@ -1768,6 +1768,19 @@ function shownText(s, max = 80) {
   const cps = [...s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?")];
   return cps.length > max ? cps.slice(0, max).join("") + "..." : cps.join("");
 }
+function shapeCodes(p) {
+  const named = new Set(p.labels.flatMap((l) => codesOf(l.doc)));
+  const runs = p.manifest.model_runs.filter(isShapeCode);
+  const codes = /* @__PURE__ */ new Map();
+  let others = 0;
+  for (const r of runs) {
+    const sha = r.code.sha256;
+    const text = p.code.get(r.code.entry);
+    if (text !== void 0 && r.params.code_sha256 === sha && named.has(sha)) codes.set(sha, text);
+    else others++;
+  }
+  return { codes: [...codes], others };
+}
 function describeProject(p) {
   const m = p.manifest;
   const py = m.model_runs.filter((r) => r.code && r.layer).map((r) => shownText(r.layer));
@@ -1777,9 +1790,11 @@ function describeProject(p) {
     `view: ${(m.view.neuroglancer.layers ?? []).length} layers, ${m.sources.length - mine} DANDI source${m.sources.length - mine === 1 ? "" : "s"}`,
     ...mine ? [`${mine} image file${mine === 1 ? "" : "s"} on a computer: the page asks for the folder`] : []
   ];
-  const drafted = m.model_runs.filter(isShapeCode).length;
-  const computed = m.model_runs.length - drafted;
+  const { codes, others } = shapeCodes(p);
+  const drafted = codes.length;
+  const computed = m.model_runs.filter((r) => !isShapeCode(r)).length;
   if (drafted) lines.push(`Python code that drafted shapes (${drafted}): never run on load`);
+  if (others) lines.push(`other Python code that no shape of the file names (${others}): not used`);
   if (computed) lines.push(`${computed} model run${computed > 1 ? "s" : ""} (segmentations are recomputed from their parameters)`);
   for (const { name, doc } of p.labels) {
     const s = summarizeLabels(name, doc);
@@ -1841,6 +1856,7 @@ export {
   resolveView,
   runParamsOf,
   sha256Hex,
+  shapeCodes,
   shownText,
   sniffProject,
   summarizeLabels,

@@ -24,6 +24,7 @@ import {
   checkLabelFileSize,
   labelDocBytes,
   describeProject,
+  shapeCodes,
   isShapeCode,
   readProject,
   readZip,
@@ -179,6 +180,18 @@ describe('project file: build', () => {
     const p = await readProject(bytes);
     expect(p.code.get(own[0]!.code!.entry)).toBe(code);
     expect(describeProject(p).join('\n')).toMatch(/drafted shapes \(1\): never run on load[^]*2 model runs/);
+    expect(shapeCodes(p)).toEqual({ codes: [[sha, code]], others: 0 });
+    // other code under the name of the first, and code that no shape names, are not taken for it
+    const runs = p.manifest.model_runs;
+    const mine = runs.find(isShapeCode)!;
+    const text = 'print("other")\n';
+    const sha2 = createHash('sha256').update(text).digest('hex');
+    const swapped = { ...mine, code: { ...mine.code!, entry: 'code/b.py', sha256: sha2 } };
+    const extra = { ...swapped, params: { ...mine.params, code_sha256: sha2 } };
+    const code2 = new Map([...p.code, ['code/b.py', text]]);
+    const changed = { ...p, code: code2, manifest: { ...p.manifest, model_runs: [...runs.filter((r) => r !== mine), swapped, extra] } };
+    expect(shapeCodes(changed)).toEqual({ codes: [], others: 2 });
+    expect(describeProject(changed).join('\n')).toMatch(/other Python code that no shape of the file names \(2\): not used/);
     const without = await save({ includeCode: false });
     expect(without.manifest.model_runs.filter(isShapeCode)).toEqual([]);
     expect(without.report.contains.join('; ')).toMatch(/not the Python code that drafted some shapes \(2\): left out/);
