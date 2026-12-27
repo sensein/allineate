@@ -15,7 +15,7 @@ import { EvenFields, evenState } from './illumination.js';
 import { cutAxis, hashValue, Joins, layByHand, memoryLimits, onThisSite, parseSlabId, problemsText, readableView, readLinkedView, volumeIdOf, withSlabValues, withWholeSlabs } from './core.js';
 import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText } from './channels.js';
 import { specOf, shorten, withoutSources, imageLevels, withVoxel, fileNgState, fileVolumeAddress, ownImage, zarrSourceUrl, filesIn, zarrsIn } from './image.js';
-import { installProject } from './project-ui.js';
+import { installProject, waitForStart } from './project-ui.js';
 import { readAnnotateSettings } from './project.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
 import { askChoice, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, keepStart, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
@@ -175,10 +175,12 @@ const askShape = () => ask('Another mode ends the shape that you are drawing.', 
 window.addEventListener('beforeunload', (e) => { if (unsaved({}).length || (dataNow && dataNow.lost().length)) { e.preventDefault(); e.returnValue = true; } });
 // A reload opens what is on screen now: the mode, the image and the place (#483). Shapes and annotations are as they were last saved, or as the
 // link has them: the browser has asked about the changes. An image of this computer needs its files again, and a review set knows its own way: for both, the address counts.
-let firstView = null;                                                            // `opens` of the view that the page started with, once it is there
+// firstView: `opens` of the view that the page started with, from the moment it begins: a project file may replace it before the start is
+// over (#387). startOver: the start has ended, also with an error
+let firstView = null, startOver = false;
 function viewNow() {
   if (otherLink()) return null;                                                  // a link typed into this tab: the reload opens it
-  const m = window.__modes; if (!m || (from.again && firstView === null)) return undefined; if (m.structures.open || isLocal(current && current.image)) return null;
+  const m = window.__modes; if (!m || (from.again && !startOver)) return undefined; if (m.structures.open || isLocal(current && current.image)) return null;
   const again = { explore: document.body.dataset.hwExplore, corrected: !!(current && current.corrected), aligned: !!(current && current.aligned) };
   const as = (ng) => new URL(linkOf(ng)).hash, search = m.mode === 'workbench' ? '?app=workbench' : '';   // a link never names Workbench (#450)
   try {
@@ -1359,11 +1361,11 @@ function openedSlab() {
   return { dandiset: '000108', subject: sub, sample, session, strips, leftOut, voxel: c.sp };
 }
 window.__shell = { chooseLabel, dropPicked, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, showBeside, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
-// the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
 // a project file that comes while the page starts waits until the start's own view has begun (that view gives way to the file's),
 // or until the start is over: a review set and a list open images one after the other (#387)
-let started; const starting = new Promise((r) => { started = r; });
-const project = installProject({ $, shapesDone, askName, sayNames, failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null, marking, tell: (t) => tell(t), started: starting });
+let started; waitForStart(new Promise((r) => { started = r; }));
+// the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
+const project = installProject({ $, shapesDone, askName, sayNames, failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null, marking, tell: (t) => tell(t) });
 window.__shell.takeFile = (f) => project.takes(f);                             // a label or project file dropped in Review (#357)
 try {                                                                            // the start: also when it stops with an error, a file that waits goes on
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in four modes (Workbench holds
@@ -1372,12 +1374,11 @@ try {                                                                           
 { try { window.__modes = await (await import('./modes.js')).installModes({ shell: window.__shell, ui, search: from.search, hash: from.hash, again: from.again && from.again.explore, css: new URL('modes.css', location.href).href }); } catch (e) { banner.log('UI modes unavailable: ' + (e.message || e), 'error'); document.body.classList.remove('hw-modes'); for (const k of Object.keys(document.body.dataset)) if (/^hw[A-Z]/.test(k)) delete document.body.dataset[k]; } }
 const startNote = nameNote;                                                       // for what opens no view of the link: clearView forgets it
 if (window.__modes && window.__modes.structures.pending && !shared) { const n = opens, set = window.__modes.structures; await set.start(); if (n === opens || set.open) sayOver(startNote); }   // a review set (#288): it opens its own images. Without a set, what the person opened meanwhile stays as it is
-else if (ui.image) { const shown = openSpec(ui.image, shared.ng, 'link', ui.views, nameNote), mine = opens; started(); await shown; if (from.again && current && current.image && mine === opens) { current.corrected = !!from.again.corrected; current.aligned = !!from.again.aligned; } } else if (q.get('data')) {
+else if (ui.image) { const shown = openSpec(ui.image, shared.ng, 'link', ui.views, nameNote); firstView = opens; started(); await shown; if (from.again && current && current.image && firstView === opens) { current.corrected = !!from.again.corrected; current.aligned = !!from.again.aligned; } } else if (q.get('data')) {
   // ?data=<dandiset>[/<version>][/<path>], a link or an asset (docs/user/SHARING.md): a dandiset is listed, one image opens. A plus in a name is a plus. Nothing else is loaded for it, also when the person closes the dialog without an image
   let text = q.get('data'); try { text = decodeURIComponent(/[?&]data=([^&]*)/.exec(from.search)[1]); } catch (e) { /* as the browser reads it */ }
   const empty = clearView('', 'Open data'); unsaid = () => (empty === opens ? startNote : ''); const p = await dataPanel(); p.dialog.addEventListener('close', () => { const n = opens; setTimeout(() => { if (n === opens && !current && $('openwait').hidden) noImage((/(?:^|dandiset\/)(\d{6})(?!\d)/.exec(text) || [])[1] || null), sayOver(startNote); }, 1000); }, { once: true }); p.open(text.slice(0, 1200)); sayOver(startNote);
 }
 else if (!namesView && window.__modes && window.__modes.listOf) await openList(window.__modes.listOf, startNote);
-else { const shown = open(shared && shared.ng ? rebase(shared.ng) : null); started(); await shown; }
-firstView = opens;
-} finally { started(); }
+else { const shown = open(shared && shared.ng ? rebase(shared.ng) : null); firstView = opens; started(); await shown; }
+} finally { firstView ??= opens; startOver = true; started(); }   // a review set, a list, ?data=: what is open at the end

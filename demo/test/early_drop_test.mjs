@@ -3,7 +3,8 @@
 // connection): dropped on the page, and chosen with "Load project". Each time the page says that the file waits, and once the
 // page has started the file loads in full: its mode and both stains. Save does not wait. A file dropped after the start loads
 // in full too. When the start stops with an error, the file still loads, and Save and Load project work. When the archive does
-// not answer, the file does not wait for the start's own view. All of it under the site's Content Security Policy.
+// not answer, the file does not wait for the start's own view. On a link of another slab, a reload while the file's viewer still
+// loads keeps the file's slab, not the link's layers. All of it under the site's Content Security Policy.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import http from 'http';
@@ -37,15 +38,18 @@ const HOLD = 2500;                                                              
 const WAIT_MOST = 15000;                                                          // ms a file may wait while the archive does not answer
 /**
  * a fresh tab; `hold`: the code of the modes comes HOLD ms late; `init`: [function, argument] run in the page before its own code; `archive`: the
- * archive's answers wait in `t.held` while `t.holding`. The question before a project file loads is answered yes (`t.asked`: when)
+ * archive's answers wait in `t.held` while `t.holding`; `viewer`: the viewer's page waits in `t.frames` while `t.framing`. The question
+ * before a project file loads is answered yes (`t.asked`: when)
  */
-async function fresh(url, { hold = false, init = null, archive = false } = {}) {
-  const ctx = await browser.newContext({ viewport: VIEW, acceptDownloads: true }), page = await ctx.newPage(), t = { ctx, page, errs: [], held: [], holding: archive, asked: 0 };
+async function fresh(url, { hold = false, init = null, archive = false, viewer = false } = {}) {
+  const ctx = await browser.newContext({ viewport: VIEW, acceptDownloads: true }), page = await ctx.newPage();
+  const t = { ctx, page, errs: [], held: [], holding: archive, frames: [], framing: viewer, asked: 0 };
   page.on('pageerror', (e) => t.errs.push(e.message.slice(0, 200)));
   page.on('dialog', (d) => { t.asked ||= Date.now(); d.accept(); });
   if (hold) await ctx.route(/\/modes\.js$/, async (r) => { await sleep(HOLD); await r.continue(); });
   if (init) await ctx.addInitScript(...init);
   if (archive) await ctx.route(/dandiarchive\.s3\.amazonaws\.com/, (r) => (t.holding ? t.held.push(r) : r.fallback()));   // its data; the API has its stub
+  if (viewer) await ctx.route(/\/ng\/index\.html/, (r) => (t.framing ? t.frames.push(r) : r.fallback()));
   await page.goto(`http://127.0.0.1:${PORT}/${url}`, { waitUntil: 'commit' });
   return t;
 }
@@ -65,6 +69,7 @@ async function settled(p) {
   await sleep(3000); return until(p, ready, null, 60000);
 }
 const free = (t) => { t.holding = false; for (const r of t.held.splice(0)) r.fallback().catch(() => {}); };
+const show = (t) => { t.framing = false; for (const r of t.frames.splice(0)) r.fallback().catch(() => {}); };
 const drop = async (p) => {
   const dt = await fileIn(p, bytes, 'early-drop.allineate.zip');
   await p.dispatchEvent('body', 'dragover', { dataTransfer: dt }); await p.dispatchEvent('body', 'drop', { dataTransfer: dt });
@@ -160,5 +165,34 @@ for (const [tag, how] of [['B', 'dropped on the page'], ['C', 'chosen with "Load
     check('F: no page errors', t.errs.length === 0, t.errs.join(' ; '));
   }
   await t.ctx.close();
+}
+
+// ---------------------------------------------------------------- G: on a link of another slab, the page goes while the file's viewer loads
+{
+  const X = await fresh('index.html?app=explore&sub=MITU01&stain=NN&sample=99');
+  const link = (await settled(X.page)) ? await X.page.evaluate(() => window.__shell.shareUrl()) : null; await X.ctx.close();
+  const viewOf = (hash) => (/^#s=/.test(hash || '') ? JSON.parse(decodeURIComponent(hash.slice(3))) : {});
+  const images = (ng) => JSON.stringify(((ng && ng.layers) || []).filter((l) => l.type === 'image').map((l) => l.source));
+  if (!link) check('G: a link of another slab', false);
+  else {
+    const linked = viewOf(new URL(link).hash).ng, t = await fresh('index.html' + new URL(link).hash, { archive: true, viewer: true }), t0 = Date.now();
+    if (!(await until(t.page, () => !!(window.__modes && window.__project), null, 60000))) check('G: the page starts', false);
+    else {
+      const t1 = Date.now(); await drop(t.page);
+      while (!t.asked && Date.now() - t1 < WAIT_MOST) await sleep(100);
+      free(t);                                                                    // the start's view gives way; the file's waits for its viewer
+      const opening = await until(t.page, () => { const c = window.__shell.current; return !!(c && c.at && String(c.at.sample) === '90'); }, null, 120000);
+      const kept = await t.page.evaluate(() => { window.dispatchEvent(new Event('pagehide')); const k = JSON.parse(sessionStorage.getItem('hw-again') || 'null'); return k && k.hash; });
+      const ng = viewOf(kept).ng;
+      check('G: the page goes while the file\'s viewer loads: what it keeps for a reload has none of the link\'s layers', opening && !!kept && images(ng) !== images(linked),
+        `${opening ? 'the file\'s slab opening' : 'the file\'s slab did not open'}; kept ${kept ? (ng ? `layers ${images(ng).slice(0, 160)}` : 'no layers') : 'nothing'} (${secs(t0)})`);
+      show(t);
+      const ok = await settled(t.page), got = await seen(t.page), last = await t.page.evaluate(() => window.__project.last);
+      check('G: then the file is there in full', ok && !!last && /^loaded/.test(last.msg) && got.mode === want.mode && got.images.join() === want.images.join(),
+        `${JSON.stringify(got)} | ${last && last.msg} (${secs(t0)})`);
+      check('G: no page errors', t.errs.length === 0, t.errs.join(' ; '));
+    }
+    await t.ctx.close();
+  }
 }
 await finish();
