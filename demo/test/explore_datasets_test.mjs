@@ -9,6 +9,7 @@ import fs from 'fs'; import os from 'os'; import path from 'path'; import zlib f
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { openData } from './controls.mjs';
+import { viewIn } from './link.mjs';
 const PORT = +(process.env.PORT || 8457), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -135,7 +136,7 @@ check('... and stops when it is there', await shows(p, 3) && await until(p, () =
   if (still.asks) { await f.fill('#od-px', '1'); await f.click('#od-ok'); } check('... which then opens', await until(f, () => { const q = window.__shell.current; return !!(q && q.image && q.image.name === 'own.png'); }, null, 30000)); await f.context().close(); fs.rmSync(dir, { recursive: true }); }
 
 // 5. a link to this view carries the filter: the list stands beside it as thumbnails
-const link = await p.evaluate(() => window.__shell.shareUrl()), carried = JSON.parse(new URLSearchParams(new URL(link).hash.slice(1)).get('s')).ui.explore;
+const link = await p.evaluate(() => window.__shell.shareUrl()), carried = viewIn(link).ui.explore;
 check('the link carries the filter', JSON.stringify(carried) === '{"group":[],"order":"position","filter":{"dataset":"000001"}}', JSON.stringify(carried)); await p.context().close();
 const q = await fresh(link);
 check('... and opens the image with the thumbnails of that dataset beside it, the current one marked', await shows(q, 3) && await q.evaluate(() => document.body.dataset.hwMode === 'explore' && document.body.dataset.hwList === 'thumbs') && await until(q, () => document.querySelectorAll('#hw-ex-list > li').length === 4 && document.querySelector('#hw-ex-list [aria-current]')?.dataset.key === '000001:M1/3', null, 30000), await q.evaluate(() => JSON.stringify([document.body.dataset.hwMode, document.body.dataset.hwList, document.querySelectorAll('#hw-ex-list > li').length])));

@@ -112,7 +112,7 @@ function zarrIdsOf(source) {
   const list = Array.isArray(source) ? source : [source];
   const ids = list.map((s) => {
     const url = typeof s === "string" ? s : s?.url;
-    return typeof url === "string" ? zarrIdOf(url.replace(/\|.*$/, "")) : null;
+    return typeof url === "string" ? zarrIdOf(url.replace(/^([^|]*)\|.*$/, "$1")) : null;
   });
   return ids.length && ids.every((x) => x !== null) ? ids : null;
 }
