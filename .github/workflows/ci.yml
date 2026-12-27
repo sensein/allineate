@@ -358,6 +358,10 @@ jobs:
         if: matrix.shard == 12
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/comments_reload_test.mjs
+      - name: The viewer loaded again while a file is saved or opened (issue #615; about two minutes)
+        if: matrix.shard == 10
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/file_job_reload_test.mjs
       - name: The history of a shape (a draft, edited by a second person, saved, opened again, merged, exported; issue 451)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
