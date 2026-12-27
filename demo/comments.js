@@ -257,6 +257,47 @@ var earlierIn = (annotations = []) => annotations.reduce((n, a) => {
 }, 0);
 var earlierText = (n) => `${n} earlier text${n === 1 ? "" : "s"} of comments`;
 var commentsText = ({ comments, shapes }) => `${comments} comment${comments === 1 ? "" : "s"} on ${shapes} shape${shapes === 1 ? "" : "s"}`;
+function recordsForView(saved, now = saved) {
+  const [was, is] = [byComment(saved), byComment(now)];
+  const news = [...is].filter(([id, c]) => c.gone && was.has(id) && was.get(id).gone?.id !== c.gone.id).map(([, c]) => c.gone);
+  const all = joinAll(saved, news);
+  const gone = new Set([...byComment(all)].filter(([, c]) => c.gone).map(([id]) => id));
+  const records = all.filter((r) => r.kind !== WAS || !gone.has(r.of));
+  return { records, earlier: saved.filter((r) => r.kind === WAS && gone.has(r.of)).length, changed: news.length > 0 };
+}
+function readTalk(v) {
+  if (!v || typeof v !== "object") return null;
+  const k = v;
+  const ids = (l) => Array.isArray(l) ? l.filter((x) => typeof x === "string") : [];
+  const a = k.away;
+  const n = (x) => Number.isSafeInteger(x) && x > 0 ? x : 0;
+  return {
+    of: (Array.isArray(k.of) ? k.of : []).filter((e) => Array.isArray(e) && typeof e[0] === "string").map(([id, list]) => [id, readRecords(list).records]),
+    changed: ids(k.changed),
+    mine: ids(k.mine),
+    away: a ? { comments: n(a.comments), earlier: n(a.earlier), ...a.unknown ? { unknown: true } : {} } : null
+  };
+}
+var alsoAway = (a, l) => ({
+  ...a,
+  comments: (a?.comments ?? 0) + countComments(l).comments,
+  earlier: (a?.earlier ?? 0) + l.filter((r) => r.kind === WAS).length
+});
+function withoutTalk(v) {
+  const k = readTalk(v);
+  if (!k) return null;
+  const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
+  return { of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
+}
+var noneAway = (a) => !a || !(a.comments || a.earlier || a.unknown);
+function awayText(a) {
+  if (a.unknown)
+    return "The page was updated, and this reload could not bring back comments. If the saved file has some, they are not here";
+  const some = [a.comments ? `${a.comments} comment${a.comments === 1 ? "" : "s"}` : "", a.earlier ? earlierText(a.earlier) : ""].filter(
+    Boolean
+  );
+  return `The saved file has ${some.join(" and ")} that the reload could not bring back`;
+}
 function rename(list, ids, from, to) {
   return list.map((r) => ids.has(r.id) && r.by === from ? { ...r, by: to } : r);
 }
@@ -300,6 +341,8 @@ export {
   COMMENT_LIMITS,
   NO_NAME,
   act,
+  alsoAway,
+  awayText,
   commentsIn,
   commentsText,
   countComments,
@@ -308,9 +351,13 @@ export {
   joinAll,
   joinRecords,
   limitFile,
+  noneAway,
   readRecords,
+  readTalk,
+  recordsForView,
   rename,
   standingIn,
   takeIn,
-  threadsOf
+  threadsOf,
+  withoutTalk
 };

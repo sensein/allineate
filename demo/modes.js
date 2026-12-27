@@ -4293,6 +4293,7 @@ function modesCss(slow = CSS_SLOW) {
     mine.addEventListener(
       "load",
       () => {
+        if (!mine.sheet?.cssRules.length) return failed();
         clearTimeout(late);
         document.getElementById("hw-css-note")?.remove();
         root.dataset.hwCss = "ok";
@@ -4300,16 +4301,13 @@ function modesCss(slow = CSS_SLOW) {
       },
       { once: true }
     );
-    mine.addEventListener(
-      "error",
-      () => {
-        if (link !== mine) return;
-        clearTimeout(late);
-        say();
-        setTimeout(() => ask(true), 5e3);
-      },
-      { once: true }
-    );
+    mine.addEventListener("error", failed, { once: true });
+    function failed() {
+      if (link !== mine) return;
+      clearTimeout(late);
+      say();
+      setTimeout(() => ask(true), 5e3);
+    }
     mine.href = "modes.css";
   }
 }
@@ -4320,6 +4318,7 @@ function say() {
   again.addEventListener("click", () => location.reload());
   note.append(Object.assign(document.createElement("p"), { textContent: CSS_NOTE }), again);
   (document.body ?? document.documentElement).append(note);
+  again.focus();
 }
 
 // packages/app/src/modes/review.ts

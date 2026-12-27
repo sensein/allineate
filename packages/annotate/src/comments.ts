@@ -281,6 +281,74 @@ export const earlierText = (n: number): string => `${n} earlier text${n === 1 ? 
 export const commentsText = ({ comments, shapes }: { comments: number; shapes: number }): string =>
   `${comments} comment${comments === 1 ? '' : 's'} on ${shapes} shape${shapes === 1 ? '' : 's'}`;
 
+// ------------------------------------------------------------ over a reload (issue #506)
+/** what a file has and this page does not since it was loaded again. unknown: the view was kept by a page that did not keep comments */
+export interface Away {
+  comments: number;
+  /** earlier texts of comments */
+  earlier: number;
+  unknown?: boolean;
+}
+/** the comments that a tab keeps beside its view, for a reload */
+export interface KeptTalk {
+  /** the records of each shape, as last saved, without the text of any deleted comment */
+  of: [string, Rec[]][];
+  /** shapes with a deletion that no file has yet */
+  changed: string[];
+  /** the records that were written on this page (`rename`) */
+  mine: string[];
+  away: Away | null;
+}
+/** The records of a shape for that view: as they were saved, and with the deletions since then, so that no text of a deleted comment is kept.
+ *  `earlier`: texts that went with that; `changed`: a deletion is in it that was not saved */
+export function recordsForView(saved: readonly Rec[], now: readonly Rec[] = saved): { records: Rec[]; earlier: number; changed: boolean } {
+  const [was, is] = [byComment(saved), byComment(now)];
+  const news = [...is].filter(([id, c]) => c.gone && was.has(id) && was.get(id)!.gone?.id !== c.gone.id).map(([, c]) => c.gone!);
+  const all = joinAll(saved, news);
+  const gone = new Set([...byComment(all)].filter(([, c]) => c.gone).map(([id]) => id));
+  const records = all.filter((r) => r.kind !== WAS || !gone.has(r.of as string));
+  return { records, earlier: saved.filter((r) => r.kind === WAS && gone.has(r.of as string)).length, changed: news.length > 0 };
+}
+/** what a tab kept, checked as a file is; null: there is nothing */
+export function readTalk(v: unknown): KeptTalk | null {
+  if (!v || typeof v !== 'object') return null;
+  const k = v as { [K in keyof KeptTalk]?: unknown };
+  const ids = (l: unknown) => (Array.isArray(l) ? l.filter((x): x is string => typeof x === 'string') : []);
+  const a = k.away as Partial<Away> | null | undefined;
+  const n = (x: unknown) => (Number.isSafeInteger(x) && (x as number) > 0 ? (x as number) : 0);
+  return {
+    of: (Array.isArray(k.of) ? k.of : [])
+      .filter((e): e is [string, unknown] => Array.isArray(e) && typeof e[0] === 'string')
+      .map(([id, list]) => [id, readRecords(list).records]),
+    changed: ids(k.changed),
+    mine: ids(k.mine),
+    away: a ? { comments: n(a.comments), earlier: n(a.earlier), ...(a.unknown ? { unknown: true } : {}) } : null,
+  };
+}
+/** `a`, and the comments of this list are not here either */
+export const alsoAway = (a: Away | null, l: readonly Rec[]): Away => ({
+  ...a,
+  comments: (a?.comments ?? 0) + countComments(l).comments,
+  earlier: (a?.earlier ?? 0) + l.filter((r) => r.kind === WAS).length,
+});
+/** the same for a tab with too little room: how many comments there were */
+export function withoutTalk(v: unknown): KeptTalk | null {
+  const k = readTalk(v);
+  if (!k) return null;
+  const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
+  return { of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
+}
+export const noneAway = (a: Away | null): boolean => !a || !(a.comments || a.earlier || a.unknown);
+/** "The saved file has 3 comments and 1 earlier text of comments that the reload could not bring back" */
+export function awayText(a: Away): string {
+  if (a.unknown)
+    return 'The page was updated, and this reload could not bring back comments. If the saved file has some, they are not here';
+  const some = [a.comments ? `${a.comments} comment${a.comments === 1 ? '' : 's'}` : '', a.earlier ? earlierText(a.earlier) : ''].filter(
+    Boolean,
+  );
+  return `The saved file has ${some.join(' and ')} that the reload could not bring back`;
+}
+
 /** the records `ids` get the name `to` in place of `from` */
 export function rename(list: readonly Rec[], ids: ReadonlySet<string>, from: string, to: string): Rec[] {
   return list.map((r) => (ids.has(r.id) && r.by === from ? { ...r, by: to } : r));

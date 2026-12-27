@@ -50,11 +50,16 @@
         store?.removeItem(AGAIN_KEY);
         return plain;
       }
-      const { explore, corrected, aligned } = k.again ?? { explore: "view" };
+      const { explore, corrected, aligned, talk } = k.again ?? { explore: "view" };
       return {
         search: k.search,
         hash: k.hash,
-        again: { explore: explore === "browse" ? "browse" : "view", corrected: !!corrected, aligned: !!aligned }
+        again: {
+          explore: explore === "browse" ? "browse" : "view",
+          corrected: !!corrected,
+          aligned: !!aligned,
+          ...talk === void 0 ? {} : { talk }
+        }
       };
     } catch {
       return plain;
@@ -355,6 +360,7 @@
       mine.addEventListener(
         "load",
         () => {
+          if (!mine.sheet?.cssRules.length) return failed();
           clearTimeout(late);
           document.getElementById("hw-css-note")?.remove();
           root.dataset.hwCss = "ok";
@@ -362,16 +368,13 @@
         },
         { once: true }
       );
-      mine.addEventListener(
-        "error",
-        () => {
-          if (link2 !== mine) return;
-          clearTimeout(late);
-          say();
-          setTimeout(() => ask(true), 5e3);
-        },
-        { once: true }
-      );
+      mine.addEventListener("error", failed, { once: true });
+      function failed() {
+        if (link2 !== mine) return;
+        clearTimeout(late);
+        say();
+        setTimeout(() => ask(true), 5e3);
+      }
       mine.href = "modes.css";
     }
   }
@@ -382,6 +385,7 @@
     again.addEventListener("click", () => location.reload());
     note.append(Object.assign(document.createElement("p"), { textContent: CSS_NOTE }), again);
     (document.body ?? document.documentElement).append(note);
+    again.focus();
   }
   function drawFirst(body, l) {
     body.classList.add("hw-modes");
