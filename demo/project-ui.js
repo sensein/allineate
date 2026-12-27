@@ -258,6 +258,6 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   /** the project whose labels this view shows, for `follow`: another view shows its shapes now. same: they are as they were loaded */
   const shownIn = (h) => { const p = shows.get(h); return p ? { ...p, same: h.trace.info().doc === p.doc && h.trace.rev === p.rev } : null; };
   const follow = (h, p) => nowOpen({ ...p, hook: h, doc: p.same ? h.trace.info().doc : null, rev: h.trace.rev });
-  window.__project = { shownIn, follow, save: guarded(save, NOT_SAVED), load: guarded(load, NOT_OPENED), loadLabels: guarded(loadLabels, NOT_OPENED), addComments: guarded(addComments, NOT_ADDED), takes, otherSets: (h) => (state.project && h === state.project.hook ? state.project.docs.length - 1 : 0), get busy() { return state.busy; }, get last() { return state.last; } };   // also for tests
+  window.__project = { shownIn, follow, save: guarded(save, NOT_SAVED), load: guarded(load, NOT_OPENED), loadLabels: guarded(loadLabels, NOT_OPENED), addComments: guarded(addComments, NOT_ADDED), takes, otherSets: (h) => (state.project ? state.project.docs.length - (h === state.project.hook ? 1 : 0) : 0), get busy() { return state.busy; }, get last() { return state.last; } };   // also for tests
   return window.__project;
 }
