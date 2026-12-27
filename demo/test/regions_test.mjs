@@ -6,6 +6,7 @@
 // - of a slab: the places of the strips count, a single strip or stored places say why nothing is drawn, warnings of the file are shown;
 // - one store holds two slabs and two sets of labels: what is drawn is what the file has for the slab and the set on screen, also when the
 //   answer for the set before comes late. (With files kept by the address of the store, the first set stayed on screen under every name.)
+// - a store that lists its samples with their images: the first atlas, the place on another picture of the section, how sure, the order
 // - the sign with the number of warnings: above the image in every mode, its list follows the set, the slab and the view, a file that says it
 //   was checked does not take our sentence away, the image does not move, the slider and the tabs stay free; a saved picture has the sentence.
 // Env: SITE, SHOT_DIR, PORT
@@ -57,6 +58,17 @@ add('derivatives/labels/sub-MITU01/micr/sub-MITU01_sample-hemisphere_desc-labels
   [`${G2}/zarr.json`, group({ allineate: { known_problems: [EVIL] } })], [`${G2}/labels/zarr.json`, group({ ome: { version: '0.6', labels: ['regions'] } })], ...[...other].map(([k, v]) => [`${G2}/labels/regions/${k}`, v]),
   [`${G}/labels/zarr.json`, group({ ome: { version: '0.6', labels: ['regions', 'layers'] } })], ...[...strips].map(([k, v]) => [`${G}/labels/regions/${k}`, v]), ...[...layers].map(([k, v]) => [`${G}/labels/layers/${k}`, v])]));
 { const k = `${G}/labels/layers/zarr.json`, f = L.at(-1).o, g = JSON.parse(f.get(k)); g.attributes.allineate = { checked_by_person: true, checked_by: 'somebody' }; f.set(k, Buffer.from(JSON.stringify(g))); }
+// a store with one section, shown by two images: the second one lies 100 um to the right and 50 um down
+const RAW9 = 'rawbids/sub-MR9/micr/sub-MR9_sample-c9s2_stain-FS_', SETS = ['ARM', 'certainty-ARM', 'D99'], S9 = 'sample-c9s2';
+const box9 = (id, name) => labeled({ axes: [um('y'), um('x')], shape: [240, 320], chunk: [64, 64], scale: [20, 20], place: [10, 10], value: ([y, x]) => (y >= 50 && y < 100 && x >= 100 && x < 150 ? id : 0) }, [{ 'label-value': id, name }]);
+for (const k of ['DF', 'BF']) add(`${RAW9}${k}.ome.zarr`, slide('0.6'));
+add('derivatives/labels/seg-ARM_dseg.tsv', 'index\tname\tplain_name\tside\tlevel5_name\n4\tCL_area_24a\tarea 24a\tleft\tCL_area_24\n');
+add('derivatives/labels/sub-MR9/micr/sub-MR9_desc-labels_dseg.ome.zarr', new Map([
+  ['zarr.json', group({ allineate: { opens_first: 'ARM', template: { name: 'A template', version: '3' }, label_sets: { D99: { title: 'D99 v2', version: '2.0' }, ARM: { title: `CHARM ${EVIL}`, version: '2' } },
+    order_groups: { 'N1/2': { series: 'Nissl', sections: [1, 2] } }, samples: [{ path: S9, labels: ['D99', 'ARM', 'certainty-ARM'], order_group: 'N1/2', images: [{ path: `bids:raw:${RAW9.slice(8)}DF.ome.zarr`, space: 'section' }, { path: `bids:raw:${RAW9.slice(8)}BF.ome.zarr`, space: 'bright field' }] }] } })],
+  [`${S9}/zarr.json`, group({ ome: { version: '0.6', scene: { coordinateTransformations: [{ type: 'affine', input: { name: 'section' }, output: { name: 'bright field' }, affine: [[1, 0, 50], [0, 1, 100]] }] } }, allineate: { depth_by_number_mm: 1, depth_by_images_mm: 2.5 } })],
+  [`${S9}/labels/zarr.json`, group({ ome: { version: '0.6', labels: SETS } })],
+  ...[box9(4, 'CL_area_24a'), box9(5, 'near a border'), box9(6, 'caudate nucleus')].flatMap((m, i) => [...m].map(([k, v]) => [`${S9}/labels/${SETS[i]}/${k}`, v]))]));
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-expose-headers': '*' }, asked = []; let slow = null; // [part of an address, ms]
 async function archive(ctx) {
   const json = (r, v, status = 200) => r.fulfill({ status, contentType: 'application/json', headers: cors, body: JSON.stringify(v) });
@@ -97,6 +109,20 @@ const counts = (p, n) => p.waitForFunction((k) => window.__shell.warnings.texts.
 /** which of the sign, the slider and the tabs are covered or out of the window: what lies at the middle of each */
 const hidden = (p) => p.evaluate(() => ['#warn-sign', '#hw-plane-slider', '#hw-plane-next', '#setbar button'].filter((s) => { const e = document.querySelector(s), r = e?.getBoundingClientRect(); if (!r?.width) return false; const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return r.right > innerWidth || !(h && (e.contains(h) || (s === '#hw-plane-slider' && h.closest('#hw-track')))); }));
 try {
+  // ---- a store that lists its samples with their images
+  for (const [k, dx, dy] of [['DF', 0, 0], ['BF', 10, 5]]) {
+    const p = await fresh(`${URL0}?data=001762/draft/${RAW9}${k}.ome.zarr&regions=1`); await up(p); await shown(p);
+    const inside = await at(p, { x: 250 + dx, y: 150 + dy }), left = await at(p, { x: 200 + dx, y: 150 + dy }), out = await at(p, { x: 199 + dx, y: 150 + dy }, 0.5);
+    check(`a store with its images, ${k}: the first atlas, at the place of this picture`, inside.text?.[0] === 'area 24a, left' && !inside.line && left.line && !out.text, JSON.stringify([inside, left, out]));
+    check(`${k}: how sure it is at this place`, /At this place: near a border\./.test(inside.text?.join()), inside.text?.join());
+    if (k === 'BF') { await p.context().close(); continue; }
+    const list = await p.evaluate(() => ({ sets: [...document.querySelectorAll('#regions-set option')].map((e) => e.textContent), from: document.getElementById('regions-from').textContent, warn: window.__shell.warnings.texts }));
+    check('the atlases by their titles as text, then how sure', list.sets.length === 3 && list.sets[0].includes('<img') && list.sets[1] === 'D99 v2' && /^How sure: CHARM/.test(list.sets[2]) && !(await p.evaluate(() => window.__evil)), list.sets.join(' | '));
+    check('template and atlas with their versions; the sign says the order is in question', /Template: A template \(3\)/.test(list.from) && /order of Nissl sections 1 and 2 is in question/.test(list.warn.join()), JSON.stringify(list));
+    await p.evaluate(() => { const e = document.getElementById('regions-set'); e.value = 'certaintyARM'; e.onchange(); }); await p.waitForFunction(() => window.__shell.regions.info.set === 'certaintyARM' && window.__shell.regions.info.shown, null, { timeout: 60000 }).catch(() => 0);
+    const sure = await at(p, { x: 250, y: 150 }); check('how sure can be looked at, as areas', sure.text?.[0] === 'near a border' && await p.isChecked('#regions-fill'), JSON.stringify(sure)); await p.context().close();
+  }
+  asked.length = 0;
   // ---- an opened image, once with an image of 0.5 and once of 0.6
   const A = await fresh(`${URL0}?data=001762/draft/${IMG}c1_stain-FS_DF.ome.zarr`); await up(A); await A.waitForTimeout(1500);
   check('off at first, and no label is asked for', !(await info(A)).on && !asked.length && await A.isChecked('#regions-on') === false, asked.join());

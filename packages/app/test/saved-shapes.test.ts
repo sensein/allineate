@@ -12,7 +12,7 @@ import { readProject, writeProject, type KeptTalk } from '../../annotate/src/ind
 import { drawnAsSaved } from '../src/again.js';
 import { SavedShapes, talkWithSets } from '../src/saved-shapes.js';
 
-type Layer = { type: string; name: string; source?: unknown; annotations?: { id: string }[] };
+type Layer = { type: string; name: string; visible?: boolean; source?: unknown; annotations?: { id: string }[] };
 type Shape = Record<string, unknown> & { id: string; vertices: number[][]; records?: unknown[] };
 const g = globalThis as unknown as Record<string, unknown>;
 const SIZE = [4, 64, 64];
@@ -93,15 +93,19 @@ interface Hook {
   viewState: () => { layers: Layer[] };
   trace: TraceApi;
   layers: () => Layer[];
-  /** Neuroglancer asks for the label layers, which redraws the shapes of a kept view */
+  /** Neuroglancer asks for the label layers that are shown, and the page looks for itself (#580): the shapes of a kept view are redrawn */
   shown: () => Promise<void>;
 }
+/** the next viewer (#531). waits: the shapes of its kept view wait for the person's approval, as more than 20 do; late: the page is left
+ *  before Neuroglancer asks for them */
+const nextView = { waits: false, late: false };
 /** the viewer with this image, and the layers of a kept view */
 function viewer(asset: string, layers: Layer[] = []): Hook {
   const at = { layers };
   const dims = { x: [1e-6, 'm'], y: [1e-6, 'm'], z: [1e-6, 'm'] };
-  const { api, serve } = installTrace({
+  const { api, serve, wake } = installTrace({
     core: {
+      viewer: { state: { changed: { add: () => {} } }, layerManager: { get managedLayers() { return at.layers; } } }, // prettier-ignore
       state: () => ({ dimensions: dims, crossSectionScale: 1, layers: at.layers }),
       setLayers: (f: (l: Layer[]) => Layer[]) => void (at.layers = f(at.layers)),
       dimensionNames: () => ['x', 'y', 'z'],
@@ -119,12 +123,20 @@ function viewer(asset: string, layers: Layer[] = []): Hook {
     imageOnScreen: () => null,
     pyCall: async (f: (py: unknown) => unknown) => f(PY),
     here: 'http://127.0.0.1/',
+    linkGate: () => {
+      if (nextView.waits) throw new Error('more to compute: waits for approval');
+    },
   });
   const shown = async () => {
-    for (const l of at.layers.filter((x) => x.name.startsWith('trace: '))) {
-      await serve(JSON.parse((l.source as { url: string }).url), 0, 1, 0, 1, 0, 1, [0, 0, 0], 'r');
+    if (nextView.late) return;
+    for (const l of at.layers.filter((x) => x.name.startsWith('trace: ') && x.visible !== false)) {
+      await serve(JSON.parse((l.source as { url: string }).url), 0, 1, 0, 1, 0, 1, [0, 0, 0], 'r').catch((e: unknown) => {
+        if (!nextView.waits) throw e;
+      });
       await api.settled();
     }
+    await wake();
+    await api.settled();
   };
   return { ready: true, viewState: () => ({ layers: [] }), trace: api, layers: () => at.layers, shown };
 }
@@ -193,7 +205,8 @@ class Page {
       uiState: () => ({}),
       restore: async () => {},
       askAway: async (also = '') => {
-        this.asked = [also, this.hook.trace.away(true)].filter(Boolean).join('. ');
+        const only = this.hook.trace.notListed.shapes; // outlines whose shapes are not in the list, and that away() does not say (#580)
+        this.asked = [also, this.hook.trace.away(true), only && `This view shows ${only} more`].filter(Boolean).join('. ');
         return true;
       },
       savePoint: () => {
@@ -566,6 +579,70 @@ describe('the saved file after every order of steps (#539)', () => {
     expect(onScreen(p).size).toBe(1);
     expect(p.hook.trace.away()).toMatch(/2 shapes and 1 comment/);
   });
+  for (const how of ['a reload', 'the frame alone'])
+    it(`the layer of the labels is hidden, then ${how}: the file has the shapes and comments, and the layer stays hidden (#580)`, async () => {
+      const p = await begin('drawn');
+      const m = onScreen(p);
+      const hidden = () => p.hook.layers().filter((l) => l.visible === false).map((l) => l.name); // prettier-ignore
+      p.hook.layers().find((l) => l.name === 'trace: regions')!.visible = false;
+      await (how === 'a reload' ? p.reload() : p.frame());
+      expect(onScreen(p)).toEqual(m);
+      expect(hidden()).toEqual(['trace: regions']);
+      await check(p, m, 1);
+      expect(p.asked).toBe('');
+      await draw(p, 40);
+      expect(hidden(), 'a new shape shows it again').toEqual([]);
+      expect((await p.save()).flatMap((l) => l.shapes)).toHaveLength(3);
+    });
+  it('the layer of the labels is deleted, then a reload: the file has the shapes and comments, and the layer is back (#580)', async () => {
+    const p = await begin('drawn');
+    const m = onScreen(p);
+    const labels = () => p.hook.layers().filter((l) => l.name === 'trace: regions').map((l) => l.visible !== false); // prettier-ignore
+    p.hook.layers().splice(
+      p.hook.layers().findIndex((l) => l.name === 'trace: regions'),
+      1,
+    );
+    expect(labels()).toEqual([]);
+    await p.reload();
+    expect(onScreen(p)).toEqual(m);
+    expect(labels()).toEqual([true]);
+    await check(p, m, 1);
+    expect(p.asked).toBe('');
+  });
+  /** one more outline in the view, like the first one */
+  const outline = (p: Page, id: string, change: (a: { points: unknown[]; description: string }) => object) => {
+    const all = p.hook.layers().find((l) => l.annotations?.length)!.annotations as { id: string }[];
+    const one = all[0] as { id: string; points: unknown[]; description: string };
+    all.push({ ...one, ...change(one), id });
+  };
+  const short = (a: { points: unknown[] }) => ({ points: a.points.slice(0, 1) });
+  it('an outline that the page can make no shape of: it counts as not in the list (#580)', async () => {
+    const p = await begin('drawn');
+    outline(p, 'trace-odd', short);
+    expect(p.hook.trace.notListed).toEqual({ shapes: 1, how: 'lost' });
+    expect(await p.frame()).toBe('back');
+    expect(p.hook.trace.notListed, 'a reload does not help').toEqual({ shapes: 1, how: 'stay' });
+    await p.save();
+    expect(p.asked).toBe('This view shows 1 more');
+    await p.save();
+    expect(p.asked, 'asked once in this view').toBe('');
+    outline(p, 'trace-odd-2', short);
+    await p.save();
+    expect(p.asked, 'but another one is asked about').toBe('This view shows 1 more');
+    await p.reload();
+    await p.save();
+    expect(p.asked).toBe('This view shows 2 more');
+  });
+  it('an outline of a second document stays an outline: it counts as not in the list, also after a reload (#580)', async () => {
+    const p = await begin('drawn');
+    const m = onScreen(p);
+    outline(p, 'trace-other', (a) => ({ description: JSON.stringify({ ...(JSON.parse(a.description) as object), doc: 'other' }) }));
+    for (let i = 0; i < 2; i++) {
+      await p.reload();
+      expect(onScreen(p)).toEqual(m);
+      expect(p.hook.trace.notListed).toEqual({ shapes: 1, how: 'stay' });
+    }
+  });
   it('a shape that is drawn while the image has not answered yet stays, and Save names the saved ones (#492)', async () => {
     const p = await begin('drawn');
     const m = onScreen(p);
@@ -765,5 +842,77 @@ describe('the saved file after every order of steps (#539)', () => {
       const all = (await q.save()).flatMap((d) => d.shapes.map((s) => s.id));
       expect(all.sort()).toEqual([...lec.keys(), ...nn.keys()].sort());
     });
+  });
+});
+
+describe('own shapes after a reload that are not back yet (#531)', () => {
+  // They wait for the person's approval (more than 20), or another image opens before Neuroglancer asks for them. Then they are missing, so
+  // Save names them, also after another image and a reload there
+  const many = async (n: number) => {
+    const p = new Page();
+    for (let i = 0; i < n; i++) {
+      const [x, y] = [2 + (i % 6) * 9, 2 + Math.floor(i / 6) * 9];
+      await p.hook.trace.trace([[x, y, 1], [x + 8, y, 1], [x + 8, y + 8, 1], [x, y + 8, 1]], 'z', {}, { kind: 'polygon', fill: true }); // prettier-ignore
+    }
+    await comment(p, p.hook.trace.shapes()[0]!.id, 'first');
+    await p.save();
+    return p;
+  };
+  const reload = async (p: Page, how: Partial<typeof nextView>) => {
+    Object.assign(nextView, how);
+    try {
+      await p.reload();
+    } finally {
+      Object.assign(nextView, { waits: false, late: false });
+    }
+  };
+  for (const [what, n, waits] of [
+    ['21 that wait for approval', 21, true],
+    ['5 that were not redrawn yet', 5, false],
+  ] as const)
+    for (const trip of [
+      ['NN', 'LEC'],
+      ['NN', 'reload', 'LEC'],
+    ])
+      it(`${what}, then ${trip.join(', ')}: Save names them`, async () => {
+        const p = await many(n);
+        const m = onScreen(p);
+        await reload(p, waits ? { waits } : { late: true });
+        expect(p.hook.trace.waiting).toBe(waits ? n : 0);
+        await go(p, trip, m, m, false);
+        expect(p.hook.trace.away()).toMatch(new RegExp(`\\b${n} shapes and 1 comment\\b`));
+        await check(p, m, 1);
+      });
+  it('21 that wait for approval, and "Save without them": then none waits or is missing', async () => {
+    const p = await many(21);
+    await reload(p, { waits: true });
+    expect([p.hook.trace.waiting, p.hook.trace.coming]).toEqual([21, 0]);
+    expect((await p.save()).flatMap((l) => l.shapes)).toHaveLength(0);
+    expect([p.hook.trace.waiting, p.hook.trace.away(), p.hook.trace.away(true)]).toEqual([0, null, null]);
+  });
+  for (const [what, n, waits] of [
+    ['5 not redrawn yet', 5, false],
+    ['21 that wait for approval', 21, true],
+  ] as const)
+    it(`${what}, and the work of another tab is taken: Save names the ${n}`, async () => {
+      const p = await many(n);
+      const q = new Page();
+      await draw(q, 40);
+      const d = structuredClone(q.hook.trace.draft()!.state);
+      await reload(p, waits ? { waits } : { late: true });
+      expect(p.hook.trace.coming).toBe(waits ? 0 : n);
+      await p.hook.trace.takeDraft(d, false);
+      expect([p.hook.trace.coming, p.hook.trace.waiting]).toEqual([0, 0]);
+      expect(p.hook.trace.away(true)).toMatch(new RegExp(`^The saved file has ${n} shapes and 1 comment that`));
+    });
+  it('21 that wait for approval, a shape drawn, a reload: Save names the 21', async () => {
+    const p = await many(21);
+    const m = onScreen(p);
+    await reload(p, { waits: true });
+    await draw(p, 40);
+    for (const [id, s] of onScreen(p)) m.set(id, s);
+    await reload(p, { waits: true });
+    expect(onScreen(p).size).toBe(1);
+    await check(p, m, 1);
   });
 });
