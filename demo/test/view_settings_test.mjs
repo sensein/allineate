@@ -71,7 +71,7 @@ check('the next slab has the same settings', JSON.stringify(await looks(p)) === 
 }
 if (SLABS) {
 // the other sets of views, on slab 98: each control changes the view that is chosen, or is not there
-const s = await start(`${URL0}?app=explore&sub=MITU01&stain=NN&sample=98&views=stains`, 4), OFFERED = ['View', 'Show', 'Color', 'Only', 'Distinct colors', 'Original', 'Black point', 'White point', 'Gamma', 'Auto', 'Reset', 'Brightness', 'Contrast', 'Results of models', 'Background Black', 'Background Gray', 'Background White', 'Another background color'];
+const s = await start(`${URL0}?app=explore&sub=MITU01&stain=NN&sample=98&views=stains`, 4), OFFERED = ['View', 'Show', 'Color', 'Only', 'Distinct colors', 'Original', 'Black point', 'White point', 'Gamma', 'Auto', 'Reset', 'Strips where the files put them', 'Brightness', 'Contrast', 'Results of models', 'Background Black', 'Background Gray', 'Background White', 'Another background color'];
 for (const [set, n] of [['stains', 4], ['flip', 1], ['samples', 2]]) {
   if (set !== 'stains') { await s.click(`#set-${set}`); await still(s, n); } await D.more(s); const l = (await sets(s, 'names')).map((v) => v.name);
   for (const name of set === 'samples' ? l : [l[0], ...(n > 2 ? [l.at(-1)] : [])]) {
