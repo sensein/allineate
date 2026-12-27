@@ -10,3 +10,12 @@ export const viewIn = (url) => JSON.parse(textIn(url));
 export const withView = (url, view = viewIn(url)) => `${url.replace(/#.*$/s, '')}#s=${encodeURIComponent(JSON.stringify(view))}`;
 /** the part after # with `view` packed, as Share writes it */
 export const packedHash = (view) => `#s=${zlib.deflateSync(JSON.stringify(view)).toString('base64url')}`;
+/** for addInitScript: a browser that lets the page copy only in the click itself, as Safari does; `__asked`: each time the page asked, whether that was in the click, and the answer */
+export const copyOnlyInClick = () => {
+  if (!window.Clipboard) return;
+  let inClick = false; const over = new MessageChannel(), asked = window.__asked = []; over.port1.onmessage = () => { inClick = false; };
+  addEventListener('click', () => { inClick = true; over.port2.postMessage(0); }, true);
+  for (const how of ['write', 'writeText']) { const real = Clipboard.prototype[how];
+    Clipboard.prototype[how] = function (what) { const n = asked.push(`${how} ${inClick ? 'in the click' : 'late'}`) - 1, end = (e) => { asked[n] += e ? ': refused' : ': copied'; if (e) throw e; };
+      return (inClick ? real.call(this, what) : Promise.reject(new DOMException('the click is over', 'NotAllowedError'))).then(() => end(), end); }; }
+};

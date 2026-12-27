@@ -551,6 +551,33 @@ function describeKeptNames(omitted, current) {
   return { intro, lines };
 }
 
+// packages/app/src/clipboard.ts
+function copyInClick(w = window) {
+  let give = () => {
+  };
+  const later2 = new Promise((ok) => give = ok);
+  let taken = Promise.resolve(false);
+  try {
+    const blob = later2.then((text) => new w.Blob([text], { type: "text/plain" }));
+    blob.catch(() => {
+    });
+    taken = w.navigator.clipboard.write([new w.ClipboardItem({ "text/plain": blob })]).then(
+      () => true,
+      () => false
+    );
+  } catch {
+  }
+  return (text) => {
+    give(text);
+    const copied = text.then(async (t) => {
+      if (!await taken) await w.navigator.clipboard.writeText(t);
+    });
+    copied.catch(() => {
+    });
+    return copied;
+  };
+}
+
 // packages/app/src/again.ts
 var AGAIN_KEY = "hw-again";
 var session = () => {
@@ -710,6 +737,7 @@ export {
   NOTES_FIELD,
   askChoice,
   commentsLine,
+  copyInClick,
   describeKeptNames,
   describeLabelExport,
   describeLink,

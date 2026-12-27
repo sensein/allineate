@@ -18,7 +18,7 @@ import fs from 'fs';
 import path from 'path';
 import { ctl, inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 import { watchCsp } from './csp_watch.mjs';
-import { viewIn } from './link.mjs';
+import { copyOnlyInClick, viewIn } from './link.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8495), T0 = Date.now();
 const ORIGIN = `http://127.0.0.1:${PORT}`;
@@ -44,6 +44,7 @@ async function fresh(tag, url, init = null) {
   const ctx = await browser.newContext({ viewport: VIEW, acceptDownloads: true });
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: ORIGIN });
   if (init) await ctx.addInitScript(init.fn, init.arg);
+  await ctx.addInitScript(copyOnlyInClick);                                       // the button of the notice is the click, too (#466)
   const page = await ctx.newPage(), t = { ctx, page, tag, errs: [], dialogs: [] };
   page.on('pageerror', (e) => t.errs.push(`pageerror: ${e.message.slice(0, 200)}`));
   page.on('dialog', async (d) => { t.dialogs.push(d.message().slice(0, 200)); await d.dismiss(); });
