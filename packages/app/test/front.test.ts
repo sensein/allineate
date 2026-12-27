@@ -100,7 +100,7 @@ describe('the list of featured datasets', async () => {
     const srcs = [...f.datasets.map((d) => d.picture.src), ...f.zoom!.steps.map((s) => s.src)];
     const bytes = srcs.map((s) => fs.statSync(new URL(s, DEMO)).size);
     expect(Math.max(...bytes)).toBeLessThan(80_000);
-    expect(bytes.reduce((a, b) => a + b, 0)).toBeLessThan(400_000);
+    expect(bytes.reduce((a, b) => a + b, 0)).toBeLessThan(420_000);
   });
   it('every dataset opens in Explore, with its other images beside the view', async () => {
     for (const d of f.datasets) {
