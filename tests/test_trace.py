@@ -761,6 +761,23 @@ def test_edited_loaded_shapes_keep_their_author_and_record_the_edit(ng):
     assert again.content_hash() == back.content_hash()
 
 
+def test_an_edit_of_a_page_before_the_history_unsaved_through_the_update_keeps_its_name(ng):
+    """Unsaved work of a page before #451: a loaded shape it edited says who in the shape (`edited_by`, `edited`) and has no
+    record of the edit. Saved after the update, the file says it as an older file does; one of this page writes no edited_by."""
+    text = saved_session(ng)
+    vol, _blocks, outlines = ng.trace.load(json.loads(text))
+    o = {x["id"]: x for x in outlines}
+    e = page_edit(ng, o["sline"], [[2, 3], [9, 12], [12, 4]])
+    e.pop("records")
+    e["shape"].update(edited_by="editor-b", edited="2026-12-22T09:00:00.000Z")
+    a = by_id(page_export(ng, vol, [e], text))["sline"]
+    assert (a["properties"]["edited_by"], a["properties"]["edited"]) == ("editor-b", "2026-12-22T09:00:00.000Z")
+    assert "records" not in a["properties"]
+    assert by_id(page_export(ng, vol, [e], text, annotator="anonymous", omit="editor-b"))["sline"]["properties"]["edited_by"] == "anonymous"
+    new = page_edit(ng, o["sline"], [[2, 3], [9, 12], [12, 4]])
+    assert "edited_by" not in by_id(page_export(ng, vol, [new], text))["sline"]["properties"]
+
+
 def test_a_set_painted_over_by_another_tool_keeps_its_filled_shapes_fixed(ng):
     d = json.loads(saved_session(ng))
     doc = L.LabelDocument.from_dict(d)
@@ -1338,6 +1355,25 @@ def test_the_records_of_deleted_shapes_stay_in_the_file_with_those_deleted_here(
     many = [{**new[0], "id": f"hist-{i:06d}", "shape": f"s{i}", "of": f"s{i}"} for i in range(L.LIMITS["records"])]
     with pytest.raises(L.SchemaError, match="more than a label file can hold"):
         page_export(ng, vol, [removal("sover")], text, gone=many)
+
+
+def test_a_record_of_a_deleted_shape_that_breaks_a_rule_is_not_lost_when_the_page_saves(ng):
+    """One that another program wrote (here its time has no milliseconds): this version does not read it, and it stays under
+    `extra` when the page opens and saves the file, once, also when that file is opened and saved again."""
+    d = json.loads(saved_session(ng))
+    good = {"id": "hist-0001", "shape": "sgone", "by": "ana", "at": "2026-12-20T09:00:00.000Z", "kind": "shape.delete", "of": "sgone"}
+    wrong = {**good, "id": "hist-0002", "shape": "sold", "of": "sold", "at": "2026-12-20T09:00:00Z"}
+    d["records"] = [good, wrong]
+    if isinstance(d.get("version"), dict):
+        d["version"]["content_hash"] = L.stored_hash(d)
+    text = L.canonical_json(d)
+    vol, _blocks, _o = loaded(ng, text)
+    for edits in ([], [removal("sover")]):
+        out = page_export(ng, vol, edits, text)
+        assert out["records"] == [good] and out["extra"]["records"] == [wrong] and L.validate(out) == []
+        saved = L.canonical_json(out)
+        again = page_export(ng, loaded(ng, saved)[0], [], saved)
+        assert again["records"] == [good] and again["extra"] == out["extra"]
 
 
 def merged(ng, text):

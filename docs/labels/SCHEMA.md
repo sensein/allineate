@@ -276,13 +276,15 @@ lose. `author`, `created` and `prov` stay on the shape, and no record repeats th
 - The history of a shape that is no longer in the document stays in the document's own list `records` (at the top level), with
   its `shape.delete`; its comments go with the shape. At most 200,000: the page does not save more. Before 1.5.0, `records` is
   a key of another program and is kept as it is. A reader before 1.5.0 put an unknown key under `extra`; `hwseg.labels` takes back
-  from there what looks like a record, and leaves the rest.
+  from there what looks like a record, and leaves the rest. A record that breaks a rule of the table above (written by
+  another program, say) is not read: it goes under `extra.records`, before what is there, each once.
 - Two copies of a record are joined field by field, whatever their order: a value before none, a name before "anonymous"
   (`by`, `author`, `from.annotator`), and else the larger one; of copies of different times, the earlier one whole
   (`records.ts` `sameRec`, `hwseg.labels.join_records`; the cases are in `tests/fixtures/history/join.json`).
 - A merge (`hwseg.merge`) keeps the records of each shape, with the `shape` id they had, and joins the `records` of every
   input, each once (by `kind` and `id`). A shape that one input deleted and another still has stays, with the records of both,
-  and a person decides: its `shape.delete` names the same id, author and time it was drawn (`of`, `author`, `created`).
+  and a person decides: its `shape.delete` names the same id, author and time it was drawn (`of`, `author`, `created`). An
+  author "anonymous" (a copy saved without names) matches any.
 - A save without names changes `by`, `author` and `from.annotator`, in the shapes and in `records`. "Omit my current name"
   changes `by` where it is the current name.
 - The page shows the history of a shape of a file in its box: one line, such as "Drafted by a model (cellpose 3.0.10),
