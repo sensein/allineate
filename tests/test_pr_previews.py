@@ -668,6 +668,219 @@ def test_the_comment_says_whose_fault_it_is_that_there_is_no_preview(tmp_path, m
     assert [w[0] for w in fake.writes] == ["POST"] and says in fake.writes[0][2]["body"]
 
 
+# ---- deployments (#505)
+
+URL = "https://sensein.github.io/allineate/"
+A, B, C = "a" * 40, "b" * 40, "c" * 40
+
+
+class Deployments:
+    """Stands in for GitHub's deployments. The shape of the list is that of a real answer for this repository (environment github-pages, 26
+    December 2026)."""
+
+    def __init__(self, page=100):
+        self.all, self.calls, self.refuse, self.page = [], [], lambda path, body: False, page
+
+    def add(self, pr, sha, state="SUCCESS", url=None, task=None, at="2026-12-20T10:00:00Z"):
+        said = state and {"state": state, "environmentUrl": url or f"{URL}pr-{pr}/", "createdAt": at}
+        self.all.append({"databaseId": 1000 + len(self.all), "task": task or f"preview:pr-{pr}", "commitOid": sha, "latestStatus": said or None})
+
+    def json(self, path, *, paginate=False, method="GET", body=None):
+        assert method in ("POST", "DELETE"), (method, path)
+        if self.refuse(path, body):
+            raise pp.PreviewError(f"gh api POST {path} failed: gh: Resource not accessible\nby integration (HTTP 403)")
+        if path == "graphql":
+            v = body["variables"]
+            assert (v["owner"], v["name"], v["environment"]) == ("sensein", "allineate", "preview")
+            newest, at = self.all[::-1], int(v["after"] or 0)
+            more = at + self.page < len(newest)
+            nodes = json.loads(json.dumps(newest[at:at + self.page]))
+            return {"data": {"repository": {"deployments": {"pageInfo": {"hasNextPage": more, "endCursor": str(at + self.page)}, "nodes": nodes}}}}
+        self.calls.append((path.removeprefix(f"repos/{REPO}/deployments"), body))
+        if path == f"repos/{REPO}/deployments":
+            self.add(0, body["ref"], state=None, task=body["task"])
+            return {"id": self.all[-1]["databaseId"]}
+        if method == "DELETE":
+            assert body is None
+            self.all = [d for d in self.all if path != f"repos/{REPO}/deployments/{d['databaseId']}"]
+            return None
+        d = next(d for d in self.all if path == f"repos/{REPO}/deployments/{d['databaseId']}/statuses")
+        d["latestStatus"] = {"state": body["state"].upper(), "environmentUrl": body.get("environment_url"), "createdAt": "2099-01-01T00:00:00Z"}
+        return {"id": 1}
+
+    def online(self):
+        return {d["task"]: d["commitOid"] for d in self.all if (d["latestStatus"] or {}).get("state") == "SUCCESS"}
+
+
+@pytest.fixture
+def deployed(tmp_path, monkeypatch):
+    """GitHub's deployments, and a run of the command for the previews {pull request: commit} that are online."""
+    gh = Deployments()
+    monkeypatch.setenv("GH_REPO", REPO)
+    monkeypatch.setenv("GITHUB_RUN_ID", "77")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    monkeypatch.setattr(pp, "gh_json", gh.json)
+
+    def run(previews, skipped=()):
+        gh.calls.clear()
+        (tmp_path / "summary.md").write_text("")
+        entries = [{"pr": n, "sha": sha, "run_id": 500 + n, "bytes": 1} for n, sha in previews.items()]
+        (tmp_path / "m.json").write_text(json.dumps({"previews": entries, "skipped": [{"pr": n, "reason": r} for n, r in skipped]}))
+        assert pp.main(["deployments", "--manifest", str(tmp_path / "m.json"), "--url", URL]) == 0
+        return (tmp_path / "summary.md").read_text()
+
+    gh.run = run
+    return gh
+
+
+def test_a_preview_becomes_a_deployment_of_its_commit(deployed):
+    deployed.run({7: A})
+    (path, made), (at, status) = deployed.calls
+    assert path == "" and at == "/1000/statuses"
+    assert (made["ref"], made["environment"], made["task"]) == (A, "preview", "preview:pr-7")
+    assert made["auto_merge"] is False and made["required_contexts"] == [], "nothing is merged into the commit, and no check is waited for"
+    assert made["transient_environment"] is True and made["production_environment"] is False
+    assert status["state"] == "success" and status["auto_inactive"] is False, "those of the other pull requests stay"
+    assert status["environment_url"] == f"{URL}pr-7/" and status["log_url"] == f"https://github.com/{REPO}/actions/runs/77"
+    assert max(len(made["description"]), len(status["description"])) <= 140, "GitHub's limit for a status"
+
+
+def test_the_same_commit_again_writes_nothing(deployed):
+    deployed.run({7: A, 8: B})
+    deployed.run({7: A, 8: B})
+    assert deployed.calls == []
+
+
+def test_a_new_commit_ends_only_the_older_deployment_of_its_pull_request(deployed):
+    deployed.run({7: A, 8: B})
+    deployed.run({7: C, 8: B})
+    assert [(p, b.get("state")) for p, b in deployed.calls] == [("", None), ("/1002/statuses", "success"), ("/1000/statuses", "inactive")]
+    assert deployed.online() == {"preview:pr-7": C, "preview:pr-8": B}
+
+
+@pytest.mark.parametrize("skipped", [(), [(7, "budget")]], ids=["closed", "no space left"])
+def test_a_preview_that_is_not_online_any_more_is_inactive_once(deployed, skipped):
+    deployed.run({7: A, 8: B})
+    deployed.run({8: B}, skipped)
+    assert [(p, b["state"]) for p, b in deployed.calls] == [("/1000/statuses", "inactive")]
+    deployed.run({8: B}, skipped)
+    assert deployed.calls == []
+    deployed.run({7: A, 8: B})   # opened again, or there is space again: the same commit gets a new one
+    assert deployed.online() == {"preview:pr-7": A, "preview:pr-8": B} and len(deployed.all) == 3
+
+
+def test_without_a_preview_there_is_no_deployment_and_the_summary_says_why(deployed):
+    text = deployed.run({}, [(5, pp.NO_SITE), (6, pp.MISSING), (9, "<img src=x>")])
+    assert deployed.calls == [] and "changes only texts" in text and "no successful CI run" in text
+    assert "<img" not in text and "| [#9](https://github.com/sensein/allineate/pull/9) | not deployed |" in text
+    assert "None: no open pull request has one." in deployed.run({})
+
+
+def test_the_summary_lists_the_links_the_newest_pull_request_first(deployed):
+    text = deployed.run({7: A, 12: B}, [(9, "budget")])
+    rows = [line for line in text.splitlines() if line.startswith("| [#")]
+    assert [r.split("]")[0] for r in rows] == ["| [#12", "| [#9", "| [#7"]
+    assert f"| {URL}pr-12/ | [{B[:12]}](https://github.com/{REPO}/commit/{B}) |" in rows[0] and "no space left" in rows[1]
+
+
+def test_deployments_of_others_are_left_alone(deployed):
+    deployed.add(7, A, task="deploy")
+    deployed.add(7, A, task="preview:pr-7; rm")
+    deployed.run({8: B})
+    assert [p for p, _ in deployed.calls] == ["", "/1002/statuses"]
+
+
+def test_an_older_deployment_on_a_later_page_is_found(deployed):
+    deployed.page = 2
+    deployed.add(7, A)
+    for _ in range(5):
+        deployed.add(8, C, state="INACTIVE")
+    deployed.run({7: A})
+    assert deployed.calls == []
+
+
+def test_a_refused_call_is_a_warning_and_the_next_run_tries_again(deployed, capsys):
+    deployed.add(8, A)
+    deployed.refuse = lambda path, body: path != "graphql"
+    text = deployed.run({7: A, 8: B})
+    out = capsys.readouterr().out
+    assert f"{URL}pr-7/" in text, "the summary is there"
+    warnings = [line for line in out.splitlines() if line.startswith("::")]
+    assert len(warnings) == 1 and "refused 3 calls" in warnings[0] and "not accessible by integration" in warnings[0], warnings
+    deployed.refuse = lambda path, body: False
+    deployed.run({7: A, 8: B})
+    assert deployed.online() == {"preview:pr-7": A, "preview:pr-8": B}
+
+
+def test_one_refused_commit_does_not_stop_the_others(deployed):
+    deployed.refuse = lambda path, body: body.get("ref") == A
+    deployed.run({7: A, 8: B})
+    assert deployed.online() == {"preview:pr-8": B}
+
+
+def test_a_deployment_left_without_a_status_is_finished_not_made_twice(deployed):
+    deployed.refuse = lambda path, body: path.endswith("/statuses")
+    deployed.run({7: A})
+    assert deployed.online() == {} and len(deployed.all) == 1
+    deployed.refuse = lambda path, body: False
+    deployed.run({7: A})
+    assert deployed.online() == {"preview:pr-7": A} and len(deployed.all) == 1
+
+
+def test_only_a_whole_commit_and_the_live_sites_address_are_used_and_each_pull_request_has_its_own(deployed, tmp_path):
+    deployed.add(7, B, url="https://sensein.group/allineate/pr-7/")
+    text = deployed.run({7: B, 8: B, 9: "main", 10: A + "\n", 11: "../" + A})
+    assert [(p, b.get("ref"), b.get("task"), b.get("environment_url")) for p, b in deployed.calls] == [
+        ("", B, "preview:pr-7", None), ("/1001/statuses", None, None, f"{URL}pr-7/"),   # it was online at another address
+        ("", B, "preview:pr-8", None), ("/1002/statuses", None, None, f"{URL}pr-8/"),   # the same commit, another pull request
+        ("/1000/statuses", None, None, None)]
+    assert "/commit/main" not in text and "../" not in text and f"/commit/{A}" not in text
+    deployed.calls.clear()
+    for url in ("https://sensein.group.example/allineate/", "https://sensein.group/other/", "https://sensein.group/allineate/pr-1/", "javascript:alert(1)"):
+        assert pp.main(["deployments", "--manifest", str(tmp_path / "m.json"), "--url", url]) == 1, url
+    assert deployed.calls == []
+
+
+def test_only_our_deployments_that_ended_long_ago_are_deleted_and_not_all_at_once(deployed, monkeypatch, capsys):
+    monkeypatch.setattr(pp, "DELETED_PER_RUN", 2)
+    old = "2026-01-01T00:00:00Z"
+    for _ in range(3):
+        deployed.add(7, C, state="INACTIVE", at=old)
+    deployed.add(7, B, state="INACTIVE", at="2099-01-01T00:00:00Z")   # ended just now
+    deployed.add(7, A, at=old)                                        # online for a long time
+    deployed.add(7, C, state="INACTIVE", at=old, task="deploy")
+    ids = lambda: [d["databaseId"] - 1000 for d in deployed.all]   # noqa: E731
+    deployed.run({7: A})
+    assert ids() == [2, 3, 4, 5] and "2 deployments that ended" in capsys.readouterr().out, "the oldest first"
+    deployed.refuse = lambda path, body: path != "graphql"
+    deployed.run({7: A})
+    assert ids() == [2, 3, 4, 5]
+    deployed.refuse = lambda path, body: False
+    deployed.run({7: A})
+    deployed.run({7: A})
+    assert ids() == [3, 4, 5]
+
+
+@pytest.mark.parametrize("where", ["graphql", "deployments"])
+def test_an_answer_that_is_not_json_is_a_warning(deployed, monkeypatch, capsys, where):
+    def odd(path, **kw):
+        return json.loads("<html>") if path.endswith(where) else deployed.json(path, **kw)
+    monkeypatch.setattr(pp, "gh_json", odd)
+    deployed.run({7: A})
+    assert deployed.online() == {} and capsys.readouterr().out.count("::warning ") == 1
+
+
+@pytest.mark.parametrize("answer", ["refused", {"data": {"repository": None}}])
+def test_without_the_list_no_deployment_is_made(deployed, monkeypatch, capsys, answer):
+    """Else each run would make a second one for the same commit."""
+    if answer == "refused":
+        deployed.refuse = lambda path, body: path == "graphql"
+    else:
+        monkeypatch.setattr(pp, "gh_json", lambda *a, **kw: answer)
+    assert f"{URL}pr-7/" in deployed.run({7: A})
+    assert deployed.calls == [] and "::warning title=No deployments::" in capsys.readouterr().out
+
+
 def _tree(root, files):
     for name, data in files.items():
         f = root / name
@@ -866,8 +1079,8 @@ def test_comment_links_an_http_page_url_over_https(tmp_path, monkeypatch):
     monkeypatch.setattr(pp, "recently_closed", lambda: [])
     monkeypatch.setattr(pp, "comment_body", lambda state, url, *rest: seen.append(url) or "")
     (tmp_path / "m.json").write_text(json.dumps({"previews": [{"pr": 7, "sha": "a" * 40, "run_id": 1, "bytes": 1}]}))
-    pp.main(["comment", "--manifest", str(tmp_path / "m.json"), "--url", "http://example.org/allineate"])
-    assert seen and all(u == "https://example.org/allineate/" for u in seen)
+    pp.main(["comment", "--manifest", str(tmp_path / "m.json"), "--url", "http://sensein.group/allineate"])
+    assert seen and all(u == "https://sensein.group/allineate/" for u in seen)
 
 
 def test_production_is_the_newest_main_run_that_published_without_its_previews(tmp_path, monkeypatch):

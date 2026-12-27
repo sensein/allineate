@@ -2738,10 +2738,10 @@ function viewsLayout(n, layers, tall = false) {
   const line = (k, type = "row") => ({ type, children: Array.from({ length: k }, view) });
   return n === 4 ? { type: "column", children: [line(2), line(2)] } : line(n, tall ? "column" : "row");
 }
-function imageReady(slice, isImage) {
+function imageReady(slice, isImage2) {
   slice.isReady();
   const all = slice.visibleLayers;
-  const images2 = new Map([...all].filter(([layer, l]) => isImage(layer) && l.visibleSources.length > 0));
+  const images2 = new Map([...all].filter(([layer, l]) => isImage2(layer) && l.visibleSources.length > 0));
   if (!images2.size) return false;
   slice.visibleLayers = images2;
   try {
@@ -2751,9 +2751,9 @@ function imageReady(slice, isImage) {
   }
 }
 var AheadView = class {
-  constructor(panel, isImage) {
+  constructor(panel, isImage2) {
     this.panel = panel;
-    this.isImage = isImage;
+    this.isImage = isImage2;
     const of = (x) => x.constructor;
     const s = panel.sliceView;
     const n = s.navigationState;
@@ -4386,9 +4386,12 @@ function isTablet(page) {
 }
 var memoryLimits = (page) => MEMORY_LIMITS[isTablet(page) ? "tablet" : "computer"];
 var viewLimits = (page) => VIEW_LIMITS[isTablet(page) ? "tablet" : "computer"];
-var [ON_CARD, HELD, DOWNLOADING, FAILED] = [0, 2, 3, 6];
-var [VISIBLE, PREFETCH, RECENT] = [0, 1, 2];
+var [ON_CARD, HELD, DOWNLOADING] = [0, 2, 3];
+var FAILED = 6;
+var VISIBLE = 0;
+var [PREFETCH, RECENT] = [1, 2];
 var count2 = (s, state, tier, what) => s[(state * 3 + tier) * 3 + what] ?? 0;
+var partCount = (s, state, tier) => count2(s, state, tier, 0);
 var sum = (s, last, tiers, what) => Array.from({ length: last + 1 }, (_, st) => tiers.reduce((a, t) => a + count2(s, st, t, what), 0)).reduce((a, b) => a + b, 0);
 var ViewerMemory = class {
   constructor(queue, limits, most = limits, againMs = 15e3) {
@@ -4457,6 +4460,40 @@ var ViewerMemory = class {
     for (const [source, s] of await this.queue.getStatistics()) if (which(s)) source.invalidateCache();
   }
 };
+
+// packages/core/src/parts.ts
+var [DOWNLOADING2, QUEUED] = [3, 4];
+function isImage(source) {
+  const { spec, parameters } = source;
+  return !!spec && volumeIdOf(parameters?.url ?? "")?.which !== "seg";
+}
+var MissingParts = class {
+  constructor(queue) {
+    this.queue = queue;
+  }
+  queue;
+  /** how many parts in view were given up, and how many are still on their way */
+  failed = 0;
+  waiting = 0;
+  asked = 0;
+  async look() {
+    const { asked } = this;
+    const all = [...await this.queue.getStatistics()].filter(([source]) => isImage(source));
+    if (asked !== this.asked) return;
+    const inView = (state) => all.reduce((a, [, s]) => a + partCount(s, state, VISIBLE), 0);
+    this.failed = inView(FAILED);
+    this.waiting = inView(DOWNLOADING2) + inView(QUEUED);
+  }
+  /** Asks again for what is missing. Neuroglancer can only forget all parts of the same level, so those come again too. */
+  async again() {
+    this.asked++;
+    this.waiting += this.failed;
+    this.failed = 0;
+    for (const [source, s] of await this.queue.getStatistics())
+      if (isImage(source) && partCount(s, FAILED, VISIBLE)) source.invalidateCache();
+    this.asked++;
+  }
+};
 export {
   AheadView,
   BLEND_UM,
@@ -4472,6 +4509,7 @@ export {
   CONTENT,
   EVEN_FROM,
   FADE_UM,
+  FAILED,
   FILE_CHANNELS_MAX,
   FILE_VOLUME_ID,
   FINGERPRINT,
@@ -4485,6 +4523,7 @@ export {
   LINE_SHADER,
   Lru,
   MEMORY_LIMITS,
+  MissingParts,
   NG,
   NG_SHADER,
   ONNX_BACKENDS,
@@ -4520,6 +4559,7 @@ export {
   VIEW_BYTES,
   VIEW_DEPTH,
   VIEW_LIMITS,
+  VISIBLE,
   VOLUME_KINDS,
   ViewerMemory,
   VolumeError,
@@ -4644,6 +4684,7 @@ export {
   parseSlabId,
   parseVirtualPath,
   parseZarrPath,
+  partCount,
   partLoading,
   partVolumes,
   patchLayerSpec,
