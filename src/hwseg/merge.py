@@ -95,6 +95,7 @@ from hwseg.labels import (
     is_outline_only,
     is_record,
     join_copies,
+    join_numbers,
     join_records,
     join_same_shapes,
     polygon_rings,
@@ -388,6 +389,7 @@ def resample_document(doc: LabelDocument, grid: VolumeRef, *, chunks=None, doc_i
         out.label_sets[name] = LabelSet(name, ls.task, ls.kind, labels, prov, copy.deepcopy(ls.instances))
     out.annotations = {k: copy.deepcopy(v) for k, v in doc.annotations.items()}
     out.records = copy.deepcopy(doc.records)
+    out.numbers = dict(doc.numbers)
     out.extra = copy.deepcopy(doc.extra)
     return out
 
@@ -1706,6 +1708,7 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
     # keep theirs in their properties, with the id they had (`shape`), under their new id
     held = {a.author: ({r.get("id") for r in author_docs[a.author].records}, pre[a.author][2]) for a in inputs}
     doc.records = _keep_deleted_and_kept(doc, had, join_records(*(author_docs[a.author].records for a in inputs)), came, held)
+    doc.numbers = join_numbers(*(author_docs[a.author].numbers for a in inputs))   # no number is given again after the merge
     report: dict = {"grid": grid.to_dict(), "merged_by": merged_by, "params": p.to_dict(), "authors": report_authors,
                     "tasks": {}, "same_shapes": {"joined": same["joined"], "apart": same["apart"],
                                                  "left_out": sum(same["left_out"].values())},
