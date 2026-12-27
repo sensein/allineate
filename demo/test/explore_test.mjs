@@ -201,14 +201,14 @@ const ch = await page.evaluate(() => { const s = window.__shell, h = s.hook(); r
 check('the sample opens in the viewer with its channels (YO shown; NN, LEC as image layers)', opened && ch.map((c) => c.stain).join() === 'YO,NN,LEC' && ch[0].visible && !ch[1].visible && !ch[2].visible, JSON.stringify(ch));
 const fr = page.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
 check('Neuroglancer shows the image', fr && await fr.waitForFunction(() => [...window.viewer.display.panels].some((p) => p.sliceView && p.element.getBoundingClientRect().width > 100), null, { timeout: 90000 }).then(() => true, () => false));
-check('the viewing panel lists the channels, the sample and the sidecar', await until(() => document.querySelectorAll('#hw-ex-channels input[type=checkbox]').length === 3
+check('the viewing panel lists the channels, the sample and the sidecar', await until(() => document.querySelectorAll('#ci-rows input[data-stain]').length === 3
   && /MITU01 · sample 90/.test(document.getElementById('hw-ex-title').textContent) && /PFA \(stubbed sidecar\)/.test(document.getElementById('hw-ex-sidecar').textContent), null, 10000));
-check('one section of channels, and Neuroglancer\'s side panel is closed', await page.evaluate(() => [...document.querySelectorAll('#hw-explore-view :is(h4, summary)')].filter((e) => /^Channels/.test(e.textContent)).length === 1 && !!document.querySelector('#chanpanel #hw-ex-channels') && window.__shell.hook().viewState().selectedLayer?.visible !== true));
+check('one section of channels, and Neuroglancer\'s side panel is closed', await page.evaluate(() => [...document.querySelectorAll('#hw-explore-view :is(h4, summary)')].filter((e) => /^Channels/.test(e.textContent)).length === 1 && !!document.querySelector('#chanpanel #ci-rows') && window.__shell.hook().viewState().selectedLayer?.visible !== true));
 // what "All controls" had alone (#450): the information about the image on screen, and Fit
 { const text = await page.innerText('#hw-explore-view'), times = (w) => (text.match(new RegExp(`^(${w})$`, 'gm')) || []).length, q = await zoomThenFit(page, await lookOf(page));
   check('the panel says each thing about the slab once, and nothing about models', times('Strips') === 1 && times('Voxel|Voxel \\(level 0\\)') === 1 && times('Subject') === 1 && !/^(Models|Python|Last run|Visible|Window)/m.test(text), text.replace(/\n/g, ' / ').slice(-500));
   check('Fit shows the whole slab again after zooming in', q.ok, q.text); }
-await page.check('#hw-ex-channels input[data-stain="NN"]');
+await page.check('#ci-rows input[data-stain="NN"]');
 check('a channel box shows its layer in the viewer', await until(() => { const h = window.__shell.hook(), c = window.__shell.current.channels[1]; return h.core.layers().find((l) => l.name === c.layer)?.visible !== false; }, null, 5000));
 await shot('opened');
 
@@ -241,7 +241,7 @@ await page.keyboard.press('j'); check('after a sample that could not be shown, J
 { const lk = await page.evaluate(() => { const u = new URL('index.html', location.href), s = window.__shell.sharedView(); u.search = ''; delete s.ui.explore; u.hash = 's=' + encodeURIComponent(JSON.stringify(s)); return u.href; }), p = await ctx.newPage(); await p.goto(lk); await p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core); }, null, { timeout: 120000 }); const from = await p.evaluate(() => window.__shell.current.at.sample); await p.click('#hw-ex-next');
   const ok = await p.waitForFunction((w) => { const c = window.__shell.current; return !!c && c.at.sample === w; }, order_[order_.indexOf(from) + 1], { timeout: 60000 }).then(() => true, () => false); check('on a page opened from a link, Next loads the list and goes on', ok, `${from} -> ${await p.evaluate(() => window.__shell.current && window.__shell.current.at.sample)}; ${await p.textContent('#hw-ex-said')}`); await p.close(); }
 await page.evaluate(() => window.__shell.openSample({ sub: 'MITU01', sample: '90', stain: 'YO', channels: ['NN', 'LEC'] })); await stepTo(async () => {}, '90 YO'); await page.waitForTimeout(800);
-await until(() => document.querySelectorAll('#hw-ex-channels input[type=checkbox]').length === 3, null, 10000);
+await until(() => document.querySelectorAll('#ci-rows input[data-stain]').length === 3, null, 10000);
 // the left panel: full, thumbnails only, closed (issue #272)
 const wide = () => page.evaluate(() => ({ w: document.body.dataset.hwList, main: Math.round(document.querySelector('main').getBoundingClientRect().width), ng: Math.round(document.getElementById('ng').contentWindow.innerWidth) }));
 const full = await wide(); await page.focus('#hw-list-less'); await page.keyboard.press('Enter'); await page.waitForTimeout(300); const slim = await wide();
