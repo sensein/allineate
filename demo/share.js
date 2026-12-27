@@ -757,6 +757,9 @@ var Drafts = class {
   wait;
   told = false;
   failed = false;
+  /** The page has gone (`pagehide`), and what the tab noted stays as it is. The browser now stops the shape that is being filled. A note without it
+   *  would say that nothing is missing */
+  gone = false;
   store;
   alive;
   tab;
@@ -783,6 +786,7 @@ var Drafts = class {
   /** A person who changes something before the page has found the work from before the reload goes first: what they do is kept from now on, and the
    *  older work stays in the browser and is asked about. Else the next reload brought back the older work, in place of what was saved since */
   personFirst() {
+    if (this.gone) return false;
     if (this.before && !this.held && this.d.touched?.()) this.first = true;
     return this.settled;
   }
@@ -815,6 +819,7 @@ var Drafts = class {
   noted = null;
   // null: what the tab has is not of this page
   note() {
+    if (this.gone) return;
     const mark = this.d.mark();
     if (mark !== this.seen) this.n++;
     this.seen = mark;
@@ -1021,12 +1026,14 @@ var SavedShapes = class {
    *  come back ('back'), or they are away ('missing'). `still`: the view is on screen yet; `kept`: keeps the view for a reload, before the copy
    *  here goes. null: there was nothing, or the view went.
    *  again: the browser loaded the viewer's page alone again (#568), and its view has the outlines of all shapes. They come back whole, with the
-   *  work that was not saved (now). empty: nothing was drawn there since */
+   *  work that was not saved (now). empty: nothing was drawn there since. may: asked once the image has
+   *  answered, whether that is still so; else what the person did stays, and these count as away */
   async back(h, asset, {
     plain,
     empty,
     again,
     still,
+    may,
     kept,
     failed
   }) {
@@ -1037,10 +1044,10 @@ var SavedShapes = class {
     const mine = again ? !!state : plain;
     if (mine && empty && state) {
       try {
-        await h.trace.takeDraft(state, !!again);
+        const came = await h.trace.takeDraft(state, !!again, may);
         if (!still()) return null;
-        if (k.project) this.project().follow(h, k.project);
-        how = "back";
+        if (came && k.project) this.project().follow(h, k.project);
+        if (came) how = "back";
       } catch (e) {
         failed(e);
       }

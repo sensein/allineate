@@ -1135,14 +1135,16 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     /** The person changed something here since the view came up, or loaded a file: also when that is saved by now, and while a link is redrawn. What the
      *  link redraws does not count */
     get touched() { return !!drawing || making.length > 0 || refills > 0 || !!saved.stale || cleared > 0 || store.rev !== (drew.get(store) || 0); },
+    /** another text after each thing that the person does here. Outlines that a link redraws leave it as it is */
+    get did() { return `${cleared} ${store.rev - (drew.get(store) || 0)} ${making.length} ${refills} ${!!drawing}`; },
     /** the image on screen, as draft() names it; null while there is none */
     get asset() { try { return imageSource(core.state()).ids.join('+'); } catch (e) { return null; } },
-    /** the shapes of a draft take the place of those here. pin: outlines of a link that were not redrawn stay (after a reload); false: the person chose the draft */
-    async takeDraft(d, pin) {
-      const at = ++cleared, before = pin ? null : awayNow(); endWork(); if (drawing) endDrawing(); select(null);
-      const g = await makeGrid(d.level, imageSource(core.state())); if (at !== cleared) throw new Error('another image was opened meanwhile');
+    /** the shapes of a draft take the place of those here. pin: outlines of a link that were not redrawn stay (after a reload); false: the person chose the draft.
+     *  The image may answer late. What is here stays until then, and may(): are they still wanted? False, and nothing has changed, when they are not */
+    async takeDraft(d, pin, may = () => true) {
+      const at = cleared, g = await makeGrid(d.level, imageSource(core.state())); if (!may()) return false; if (at !== cleared) throw new Error('another image was opened meanwhile');
       if (String(g.shape) !== String(d.shape)) throw new Error('the image has another size now');
-      cleared++;   // also what began meanwhile, as the redrawing of a link: it must not add to these shapes
+      cleared++; const before = pin ? null : awayNow(); endWork(); if (drawing) endDrawing(); select(null);   // also what goes on, as the redrawing of a link: it must not add to these shapes
       const rev = store.rev, moved = String(g.vs) !== String(d.vs); grid = g; restock(d.edits, d.saved, rev); saved.stale = d.stale || moved;
       bases.clear(); for (const [k, text] of d.bases) { bases.set(k, moved ? rescaleLabels(text, d.vs, g.vs, pixelAxes(g)) : text); nextBase = Math.max(nextBase, k + 1); }
       hidden.clear(); for (const id of d.hidden) hidden.add(id); hideRev++; drawnOn.clear(); for (const [id, plane] of d.drawnOn) drawnOn.set(id, plane);
@@ -1155,7 +1157,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const ours = new Set([...store.edits, ...saved.edits].filter((e) => e.shape).map((e) => 'trace-' + e.shape.id)); pinned.clear();
       if (pin) for (const a of (outlineLayer() || {}).annotations || []) if (/^trace-/.test(a.id || '') && !ours.has(a.id) && !coming.has(a.id)) pinned.add(a.id);
       doc = Math.random().toString(36).slice(2, 10); for (const x of coming.values()) { x.m = { ...x.m, doc }; x.a = { ...x.a, description: JSON.stringify(x.m) }; }   // of the same document: a reload finds them
-      refreshLayers();
+      refreshLayers(); return true;
     },
     /** back to the shapes as they were last saved */
     dropUnsaved() { cleared++; endWork(); if (drawing) endDrawing(); select(null); restock([...saved.edits], [...saved.edits], store.rev); refreshLayers(); note('trace: the unsaved work was discarded', 'Discarded. The shapes are as they were last saved.'); },

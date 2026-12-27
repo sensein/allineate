@@ -108,7 +108,10 @@ function viewer(asset: string, layers: Layer[] = []): Hook {
       position: () => [10, 10, 1],
     },
     say: () => {},
-    openSource: async () => ({ z: { levels: [{ sp: [1, 1, 1], shape: SIZE }], top: 0 }, off: [0, 0, 0] }),
+    openSource: async () => {
+      await late;
+      return { z: { levels: [{ sp: [1, 1, 1], shape: SIZE }], top: 0 }, off: [0, 0, 0] };
+    },
     imageSource: () => ({ ids: [asset] }),
     segUrl: (P: unknown) => JSON.stringify(P),
     segSource: (url: string) => ({ url }),
@@ -126,10 +129,12 @@ function viewer(asset: string, layers: Layer[] = []): Hook {
   return { ready: true, viewState: () => ({ layers: [] }), trace: api, layers: () => at.layers, shown };
 }
 
+let late: Promise<void> | undefined; // the image answers after this
 let downloads: Blob[];
 let confirms: string[];
 let parent: Record<string, unknown>;
 beforeEach(() => {
+  late = undefined;
   downloads = [];
   confirms = [];
   parent = {};
@@ -209,11 +214,20 @@ class Page {
   }
   back(plain: boolean, again: { now: TraceState | null } | null = null, fails = false) {
     const h = this.hook;
+    const did = h.trace.did;
     const empty = again ? h.trace.asLoaded : h.trace.info().edits === 0;
     const failed = (e: unknown) => {
       if (!fails) throw e;
     };
-    return this.saved.back(h, this.image, { plain, empty, again, still: () => true, kept: () => {}, failed });
+    return this.saved.back(h, this.image, {
+      plain,
+      empty,
+      again,
+      still: () => true,
+      may: again ? undefined : () => h.trace.did === did,
+      kept: () => {},
+      failed,
+    });
   }
   /** the first shape on screen, whole */
   shape(): Shape {
@@ -532,6 +546,30 @@ describe('the saved file after every order of steps (#539)', () => {
     expect(await p.back(false, { now: null })).toBe('missing');
     expect(onScreen(p).size).toBe(1);
     expect(p.hook.trace.away()).toMatch(/2 shapes and 1 comment/);
+  });
+  it('a shape that is drawn while the image has not answered yet stays, and Save names the saved ones (#492)', async () => {
+    const p = await begin('drawn');
+    const m = onScreen(p);
+    await p.open('NN');
+    p.saved.park(p.hook);
+    p.image = 'LEC';
+    p.hook = viewer('LEC');
+    let answers = () => {};
+    late = new Promise((r) => (answers = r));
+    const back = p.back(true);
+    late = undefined;
+    await draw(p, 40);
+    answers();
+    expect([await back, onScreen(p).size]).toEqual(['missing', 1]);
+    expect(p.hook.trace.away()).toMatch(/2 shapes and 1 comment/);
+    // and unsaved work of an earlier page, which is still kept
+    const kept = structuredClone({ ...p.hook.trace.draft()!.state, sets: 0 });
+    const did = p.hook.trace.did;
+    late = new Promise((r) => (answers = r));
+    const took = p.hook.trace.takeDraft(kept, false, () => p.hook.trace.did === did);
+    p.hook.trace.clear();
+    answers();
+    expect([await took, onScreen(p).size, m.size]).toEqual([false, 0, 2]);
   });
   it('an image whose shapes are kept no longer, after ten others: Save asks', async () => {
     const p = await begin('drawn');

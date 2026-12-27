@@ -10,12 +10,12 @@ function browser() {
   const seen = { failed: 0, writes: 0, full: false, slow: 0, late: 0 };
   /** the store has it, and says so later */
   const answer = async () => void (seen.late && (await new Promise((r) => setTimeout(r, seen.late))));
-  const page = (work: { now: string | null; mark?: string }, session = tab) =>
+  const page = (work: { now: string | null; mark?: string; making?: boolean }, session = tab) =>
     new Drafts({
       touched: () => person.first,
       take: () => (work.now === null ? null : { asset: 'a', name: 'A', count: 1, state: work.now }),
       mark: () => work.mark ?? `${work.now}`,
-      now: () => ({ asset: 'a', unsaved: work.now !== null, making: false }),
+      now: () => ({ asset: 'a', unsaved: work.now !== null, making: !!work.making }),
       failed: () => seen.failed++,
       wait: 1,
       store: {
@@ -359,6 +359,22 @@ describe('unsaved work in the browser (#492)', () => {
     expect(await p.own('a')).toMatchObject({ draft: { state: 'one' }, whole: false });
     p.settle();
     expect(p.looked).toBe(true);
+  });
+  it('keeps what it noted of a shape that is being made when the page goes, as the browser stops that shape', async () => {
+    const b = browser();
+    const work: { now: string | null; making?: boolean } = { now: null, making: true };
+    const p = b.page(work);
+    p.changed();
+    void p.leave();
+    p.gone = true;
+    work.making = false;
+    p.changed();
+    await p.flush();
+    b.goes(p);
+    expect(await b.page({ now: null }).own('a')).toMatchObject({ draft: null, whole: false, elsewhere: false });
+    p.gone = false; // the browser shows this page again
+    p.changed();
+    expect(b.tab.size).toBe(0);
   });
   it('is known not to be in the browser after a write that failed, and the next try can work', async () => {
     const b = browser();
