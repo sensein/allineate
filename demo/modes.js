@@ -406,6 +406,8 @@ function byComment(list2) {
   }
   return all;
 }
+var NO_CUT = { text: Infinity, shape: Infinity, file: Infinity, others: Infinity };
+var UNCUT = { ...NO_CUT, text: COMMENT_LIMITS.text };
 function threadsOf(list2) {
   const earlierTexts = /* @__PURE__ */ new Map();
   for (const r of list2)
@@ -1069,10 +1071,14 @@ function commentsPanel(d, about) {
 }
 
 // packages/app/src/modes/history-panel.ts
-function alsoText(names = []) {
+var listText = (n) => n.length === 1 ? n[0] : `${n.slice(0, -1).join(", ")} and ${n.at(-1)}`;
+function alsoText(names = [], other = []) {
   const n = names.map((x) => shownText(x));
+  const o = other.map((x) => shownText(x));
   if (!n.length) return "";
-  return `Also in the labels of ${n.length === 1 ? n[0] : `${n.slice(0, -1).join(", ")} and ${n.at(-1)}`}, with the same comments and history.`;
+  if (o.length && o.length === n.length) return `Also in the labels of ${listText(n)}, with the same comments and another outline.`;
+  const theirs = o.length ? ` ${listText(o)} ${o.length === 1 ? "has" : "have"} another outline.` : "";
+  return `Also in the labels of ${listText(n)}, with the same comments.${theirs}`;
 }
 function historyTexts(hist, now = /* @__PURE__ */ new Date()) {
   return {
@@ -1080,7 +1086,7 @@ function historyTexts(hist, now = /* @__PURE__ */ new Date()) {
     steps: historySteps(hist.records, hist.earlier).map(
       (s) => `${s.at ? timeText(s.at, now) + " · " : ""}${writerText(shownText(s.by))} ${s.what}`
     ),
-    ...hist.also?.length ? { also: alsoText(hist.also) } : {}
+    ...hist.also?.length ? { also: alsoText(hist.also, hist.otherOutline) } : {}
   };
 }
 function historyBox(hist, now = /* @__PURE__ */ new Date()) {

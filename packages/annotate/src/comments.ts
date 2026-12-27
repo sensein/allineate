@@ -187,6 +187,51 @@ export function takeIn(
   return { records: standing(list, lim), news, over };
 }
 
+/** what the copies of a shape share (#469): its comments. The history and kinds that are not known are each copy's own */
+export const isTalk = (r: Rec): boolean => KINDS.has(r.kind) || r.kind === WAS;
+/** the own records of a copy with the comments of all: what the page writes to each copy after a comment */
+export const withTalk = (own: readonly Rec[], talk: readonly Rec[]): Rec[] =>
+  [...own.filter((r) => !isTalk(r)), ...talk.filter(isTalk)].sort(inTime);
+const UNCUT: Limits = { ...NO_CUT, text: COMMENT_LIMITS.text };
+/** what took the text of a comment away or replaced it is not by its writer */
+function byAnother(c: Said): boolean {
+  if (c.gone) return !byWriter(c.add, c.gone);
+  return !!c.edit && c.edit.by !== c.add.by && c.edit.by !== NO_NAME && c.add.by !== NO_NAME;
+}
+/**
+ * The records of the copies of one shape (#469; hwseg.labels `join_copies`): each keeps its own history, and all get the comments of all,
+ * read as one list is read. A text that one copy has and somebody other than its writer took away or replaced in another stays as
+ * `comment.was`, as in `takeIn`. Records that break a rule stay where they were, at the end of their copy. Gives the new list of each copy and
+ * how many records of each were left out (comments without a text); null when together they would be more than a shape can have: then each
+ * copy keeps its own. The order of the lists does not matter, and joining the result again changes nothing
+ */
+export function joinCopies(lists: readonly unknown[], lim: Limits = COMMENT_LIMITS): { lists: unknown[][]; leftOut: number[] } | null {
+  const read = lists.map((l) => readRecords(l, UNCUT));
+  const own = read.map((x) => x.records.filter((r) => !isTalk(r)));
+  let talk = readRecords(
+    read.flatMap((x) => x.records.filter(isTalk)),
+    UNCUT,
+  ).records;
+  const said = byComment(talk);
+  const was: Rec[] = [];
+  for (const x of read)
+    for (const [id, old] of byComment(x.records)) {
+      const had = textNow(old);
+      const c = said.get(id);
+      if (typeof had !== 'string' || !c || textNow(c) === had || !byAnother(c)) continue;
+      const r = old.edit ?? old.add;
+      was.push({ id: r.id, shape: r.shape, by: r.by, at: r.at, kind: WAS, of: id, text: had });
+    }
+  talk = readRecords([...talk, ...was], UNCUT).records;
+  const others = talk.filter((r) => !KINDS.has(r.kind)).length;
+  if (talk.filter((r) => r.kind === 'comment.add').length > lim.shape || own.some((o) => o.length + others > lim.others)) return null;
+  const aside = lists.map((l) => (Array.isArray(l) ? (l as unknown[]).filter((r) => !(isRec(r) && isKnown(r, lim.text))) : []));
+  return {
+    lists: own.map((o, i) => [...[...o, ...talk].sort(inTime), ...aside[i]!]),
+    leftOut: read.map((x, i) => x.leftOut - aside[i]!.length),
+  };
+}
+
 /** the limit for a whole file: the earliest comments of all its shapes stay. Gives back the lists, in the same order, and how many went */
 export function limitFile(lists: readonly (readonly Rec[])[], lim: Limits = COMMENT_LIMITS): { lists: Rec[][]; leftOut: number } {
   const adds = lists.flatMap((l, i) => l.filter((r) => r.kind === 'comment.add').map((r) => ({ r, i })));

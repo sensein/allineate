@@ -53,6 +53,7 @@
       "shape": "skxt2955kwg"
      }
     ],
+    "shape": "skxt2955kwg",
     "tool": "trace"
    },
    "prov": 2,
@@ -184,6 +185,7 @@
       "shape": "s5zm8s209ry"
      }
     ],
+    "shape": "s5zm8s209ry",
     "tool": "trace"
    },
    "prov": 4,
@@ -232,6 +234,7 @@
      "places": "corrected 3.4",
      "simplify_vox": 0.5
     },
+    "shape": "skxt2955kwg",
     "tool": "trace"
    },
    "prov": 5,
@@ -278,22 +281,6 @@
     "kind": "polygon",
     "level": 6,
     "mode": "add",
-    "records": [
-     {
-      "at": "2026-12-27T04:33:51.862Z",
-      "by": "Ben",
-      "from": {
-       "annotator": "Ana",
-       "date": "2026-12-27T04:33:46Z",
-       "source": "human",
-       "tool": "allineate.trace",
-       "tool_version": "1"
-      },
-      "id": "BCQLWvXGJb9YbzGJ",
-      "kind": "shape.outline",
-      "shape": "sz7hzv87iw7"
-     }
-    ],
     "shape": "sz7hzv87iw7",
     "tool": "trace"
    },
