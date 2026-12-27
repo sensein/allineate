@@ -318,6 +318,10 @@ jobs:
         if: matrix.shard == 6
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/comments_test.mjs
+      - name: Share says that the link is copied (three modes, a computer and a tablet held both ways, a browser that refuses; issue #497; under two minutes)
+        if: matrix.shard == 6
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/link_copied_test.mjs
       - name: Comments after a reload (saved, loaded again, saved again, the two files compared; about a minute)
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

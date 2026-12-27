@@ -7798,7 +7798,7 @@ async function installModes(o) {
   }
   renderSave();
   top.append(saved, h("span", { className: "hw-saves" }, save, project));
-  if (copy) top.append(copy);
+  if (copy) top.append(h("span", { id: "hw-share" }, copy, byId("copied") ?? ""));
   document.body.prepend(top);
   document.body.append(projPop);
   const panel = (mode, area, ...kids) => {
