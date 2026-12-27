@@ -450,7 +450,7 @@ async function pyRead(level, depth, margin) {
   // Python statistics and thresholds see only the image (ng.read docstring, demo/py/ng_prelude.py)
   const valid = new Uint8Array((view.zB - view.zA) * (y1 - y0) * (x1 - x0)), own = pyCtx && pyCtx.shapes, { signal } = new AbortController(); let done = 0, total = 0;
   if (own) { await stepOf(own.o, { step: 'read' }); PARTS.set(signal, (came, asked) => { done += came; total += asked; if (own.o.onProgress) own.o.onProgress({ step: 'read', done, total }); }); }
-  const data = await src.z.crop(view.level, view.zA, view.zB, y0, y1, x0, x1, valid, signal);
+  const data = await src.z.crop(view.level, view.zA, view.zB, y0, y1, x0, x1, valid, own ? signal : undefined);
   for (let i = 0; i < data.length; i++) if (!valid[i]) data[i] = NaN;
   if (!pyCtx || !pyCtx.forced) lastPyView = view;
   if (own) await stepOf(own.o, { step: 'compute' });

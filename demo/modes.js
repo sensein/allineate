@@ -4712,7 +4712,7 @@ function busy(d, win = window) {
   const press = (e) => {
     const t = e.target;
     const over = (r) => e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom;
-    if (held.some((x) => t.contains(x) && over(x.getBoundingClientRect()))) d.tell(BUSY);
+    if (held.some((x) => t.contains(x) && [x, ...x.children].some((y) => over(y.getBoundingClientRect())))) d.tell(BUSY);
   };
   const file = (e) => {
     stop(e);
