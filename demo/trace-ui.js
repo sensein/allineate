@@ -23,7 +23,7 @@ import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, dis
   inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, holdsVoxelCentre, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeNumber, shapeCentre, factorAt, rescaleLabels } from './trace.js';
 import { ShapeNumbers, labelKey } from './labels.js';
 import { runOf, runProvenance } from './proposals.js';
-import { COMMENT_LIMITS, act, alsoAway, awayKinds, awayText, bothAway, commentsText, countComments, fileHere, joinAll, limitFile, NO_NAME, noneAway, NONE_AWAY, notBackText, readRecords, readTalk, recordsForView, rename, stillAway, takeIn, withRecordsIn } from './comments.js';
+import { COMMENT_LIMITS, act, alsoAway, awayKinds, awayText, bothAway, commentsText, countComments, fileHere, joinAll, limitFile, NO_NAME, noneAway, NONE_AWAY, notBackText, readRecords, readTalk, recordsForView, rename, stillAway, takeIn, withMissing, withRecordsIn } from './comments.js';
 import { contentChange, levelFactor, xPerPixel } from './core.js';
 import { edited as historyEdit, isHistory, joinCopies, joinGone, madeOf, sameShapes, shapeKey, withTalk } from './comments.js';   // the history of a shape (#451), and its copies (#469)
 import { PROJECT_LIMITS, checkLabelFile, checkLabelFileSize, shownText } from './project.js';   // the caps every label and project file reader shares
@@ -84,7 +84,7 @@ const LINE_SHADER = `void main() {
 
 // linkGate(P, { outlines, voxels }, id): asked before a link's outlines are redrawn (issue #69); throws (a 403) while the person has not
 // agreed, i.e. beyond the automatic budget of the hook's RunBudget. Drawing loads Python (Pyodide) and fills on the main thread.
-export function installTrace({ core, say, openSource, imageSource, segUrl, segSource, pyCall, here, fillAlpha, setFillAlpha = () => {}, linkGate = () => {}, imageOnScreen = async () => null, placesOnScreen = () => null, placesFailed = () => '', unreadable = () => null, noStain = () => false }) {
+export function installTrace({ core, say, openSource, imageSource, segUrl, segSource, pyCall, here, fillAlpha, setFillAlpha = () => {}, linkGate = () => {}, imageOnScreen = async () => null, placesOnScreen = () => null, placesFailed = () => '', unreadable = () => null, noStain = () => false, traceLayers = () => [], volumeId = () => '', readable = async () => {} }) {
   let heard = () => {};                                                          // the page listens: shapes, the choice or the message changed
   const setLayerList = (mutate) => core.setLayers(mutate);                       // only the layer list: view, layout, display dimensions stay
   let store = new TraceStore(), cleared = 0;                                     // cleared: how often. A shape that was on its way then does not come any more (#424)
@@ -98,8 +98,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // The outlines of a link, or of the view that a reload brought back, whose shapes are not in the list yet: annotation id -> { a, m }. They stay in the
   // view until they are, and whoever keeps the shapes meanwhile (a draft, the saved shapes) keeps them too, as saved ones (#568)
   const coming = new Map(), idOf = (x) => x.a.id.slice('trace-'.length); let comingAsks = false;   // comingAsks: the person has to allow that they are drawn
-  /** until all of them are drawn, or have to wait for the person, or failed, or `limit` ms went */
-  const redrawn = async (limit = 20000) => { for (const from = Date.now(); coming.size && !comingAsks && tries < MAX_REBUILD_TRIES && Date.now() - from < limit;) await new Promise((r) => setTimeout(r, 50)); };
+  /** until all of them are drawn, and those that the redraw did not begin with yet (wake), or have to wait for the person, or failed, or `limit` ms went */
+  const redrawn = async (limit = 20000) => { for (const from = Date.now(); (await wake(), coming.size || toDraw().length) && !comingAsks && tries < MAX_REBUILD_TRIES && Date.now() - from < limit;) await new Promise((r) => setTimeout(r, 100)); };
+  const without = new Set();                                                     // the ids of shapes still to come, or whose outlines are in the view, that the last Save was made without: that file does not have them
   const hidden = new Set(); let hideRev = 0;                                     // shapes hidden in this view (list of annotations, #149): outline and fill; not in exports or links, kept in project files (#253)
   // comments on shapes (#462): the records written here, and those of each shape as its file has them (a shape whose list is another one now is
   // written into the file again). A shape's list is never changed in place, so what is counted from it is kept
@@ -108,15 +109,38 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const back = (() => { try { const f = window.parent !== window && window.parent.__talkAgain; return f ? readTalk(f()) : null; } catch (e) { return null; } })(), left = new Map(back ? back.of : []), loose = new WeakSet();   // another origin above: none
   let away = back ? back.away : null, missed = 0, renew = 0, seenAway = {}, asked = !(back && back.asset);
   const imageIds = () => { try { return imageSource(core.state()).ids.join('+'); } catch (e) { return null; } };   // null: there is none yet
+  // own: the shapes drawn here, as last saved, that the reload is to bring back from the view (#531). One that is not here waits while its layer waits
+  // for the person's approval (comingAsks) and the view still has its outline. It is missing once nothing brings it: no outline, or the redraw gave up.
+  // One removed here is not missing. While the redraw runs, its end says
+  const own = new Set(back ? back.own || [] : []), notHere = (ids) => { const here = new Set([...store.shapes.map((q) => q.id), ...store.edits.map((e) => e.removed)]); return ids.filter((id) => !here.has(id)); };
+  /** the shapes whose outline is in the view: a redraw brings them, also when their layer is hidden or gone (#580). Not those that it leaves as outlines */
+  const inView = () => new Set(linkItems({ any: true }).items.filter((x) => !pinned.has(x.a.id) && !foreign.has(x.m.doc)).map(idOf));
+  /** own shapes that are not here (off): those that wait for the approval, and those that nothing brings (late) */
+  function ownNow() {
+    const off = own.size && asked ? notHere([...own]) : [], look = off.length && !redrawing && tries < MAX_REBUILD_TRIES ? inView() : null;
+    const comes = (id) => !!look && look.has(id) && (coming.has('trace-' + id) || !store.edits.length);   // begin() redraws only into no shapes, or what is to come
+    return { off, waits: comingAsks ? off.filter(comes) : [], late: redrawing ? [] : off.filter((id) => !comes(id)) };
+  }
   /** what is away now. Not of another image that the person chose while the page started, and not what a file brought back; it comes again with Undo.
    *  The shapes of a file are here when they are in the list or were removed here (#254), as are their comments, and its labels when that file is open */
   function awayNow() {
-    if (!asked) { const id = imageIds(); if (id) { asked = true; if (id !== back.asset) { left.clear(); away = null; } } }
-    if (!away) return null; if (seenAway.of !== away || seenAway.store !== store || seenAway.rev !== store.rev) {
+    if (!asked) { const id = imageIds(); if (id) { asked = true; if (id !== back.asset) { left.clear(); away = null; own.clear(); } } }
+    const { waits, late } = ownNow(), key = `${late.join(' ')} ${waits.length}`;
+    if (!away && !late.length && !waits.length) return null; if (seenAway.of !== away || seenAway.store !== store || seenAway.rev !== store.rev || seenAway.key !== key) {
       const removed = store.edits.filter((e) => e.removed).map((e) => e.removed), lists = [...store.shapes.map(recordsOf), ...removed.map((id) => fromFile.get(id) || NO_RECORDS)];
-      seenAway = { of: away, store, rev: store.rev, now: fileHere(stillAway(away, lists), [...store.shapes.map((q) => q.id), ...removed], store.edits.filter((e) => e.loaded).map(fileOf)) };
+      const file = away && fileHere(stillAway(away, lists), [...store.shapes.map((q) => q.id), ...removed], store.edits.filter((e) => e.loaded).map(fileOf));
+      seenAway = { of: away, store, rev: store.rev, key, now: waits.length ? { ...NONE_AWAY, ...withMissing(file, late), waiting: waits.length } : withMissing(file, late) };
     }
     return seenAway.now;
+  }
+  /** `a` with the own shapes that are not here, and their comments: for the unsaved work that the browser keeps, which has them no more (#496). It has
+   *  those that are still to come (coming), so they are not in it, unless `all` */
+  function ownAway(a, all = false) { const off = notHere([...own]).filter((id) => all || !coming.has('trace-' + id)), o = new Set(off); return [...left].filter(([id]) => o.has(id)).reduce((x, [, l]) => alsoAway(x, l), withMissing(a, off)); }
+  /** what a file made now would not have: what is away, the comments of shapes that are not here, and own shapes that are not here. Those
+   *  that wait, and their comments, are said as waiting. The shapes of a link are not in it: it has no saved file (notListed) */
+  function awayAll() {
+    const now = awayNow(), { off, waits } = ownNow(), w = new Set(waits), o = off.filter((id) => !w.has(id)), not = new Set(o);   // not those that are here, or no longer saved
+    const a = [...left].filter(([id]) => not.has(id)).reduce((x, [, l]) => alsoAway(x, l), withMissing(now && { ...now, waiting: 0 }, o)); return waits.length ? { ...NONE_AWAY, ...a, waiting: waits.length } : a;
   }
   const mine = new Set(back ? back.mine : []), fromFile = new Map(), talks = new WeakMap(), NO_RECORDS = [];
   // the history of a shape (#451): `freshEdits`, the records of edits written here since the page opened (one kind of edit by one person is one
@@ -231,10 +255,12 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     return { type: 'polyline', id: 'trace-' + s.id, points: pts, description: JSON.stringify(m), props: [names.indexOf(s.axis), slab.plane, slab.half, cutShown(s) ? CUT_COLOR : outlineColor(s), hidden.has(s.id) ? 1 : 0] };
   }
   const hasLoaded = () => store.edits.some((e) => e.loaded);
+  /** the shape that an outline of the view describes, before it is redrawn */
+  const shapeOf = (x) => x.s || (x.s = shapeFromMeta(x.m, className, (c) => c in CLASS_NAMES));
   // The number of a shape within its label ("Cortex 2", packages/annotate/src/numbers.ts): a shape that is made takes the next one and keeps it
-  const numbers = new ShapeNumbers(), numbered = function* () { yield* store.shapes; yield* making; for (const x of coming.values()) yield x.s; };
+  const numbers = new ShapeNumbers(), numbered = function* () { yield* store.shapes; yield* making; for (const x of coming.values()) yield shapeOf(x); };
   try { const f = window.parent !== window && window.parent.__numbersAgain; if (f) numbers.take(f()); } catch (e) { /* another origin above */ }   // the highest ones of the view that comes up
-  const nextNumber = (label) => numbers.next(label, numbered()), numberAll = () => numbers.fill(store.shapes, [...making, ...[...coming.values()].map((x) => x.s)]);   // all: those of an older file or link
+  const nextNumber = (label) => numbers.next(label, numbered()), numberAll = () => numbers.fill(store.shapes, [...making, ...[...coming.values()].map(shapeOf)]);   // all: those of an older file or link
   const heldByNone = (e) => !e.shape && !e.removed && !!e.data && e.data.length > 0;   // voxels of a file that no shape holds
   // the file of a loaded edit, by its doc_id, which stays over a save; read from the file's text, so it comes along wherever that goes. One file is loaded at a time
   let idText = null, idSeen = '';
@@ -269,12 +295,12 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   }
   const isSaved = (e) => saved.edits.has(e);
   /** all that this module holds, with these shapes */
-  const stateWith = (edits) => ({ level: grid.level, shape: [...grid.shape], vs: [...grid.vs], edits, saved: [...saved.edits], stale: !!saved.stale, bases: [...bases], hidden: [...hidden], drawnOn: [...drawnOn], numbers: numbers.most(edits.flatMap((e) => e.shape || []), true), mine: [...mine], fromFile: [...fromFile], away,
+  const stateWith = (edits) => ({ level: grid.level, shape: [...grid.shape], vs: [...grid.vs], edits, saved: [...saved.edits], stale: !!saved.stale, bases: [...bases], hidden: [...hidden], drawnOn: [...drawnOn], numbers: numbers.most(edits.flatMap((e) => e.shape || []), true), mine: [...mine], fromFile: [...fromFile], away: ownAway(away),   // own shapes that are not here, nor still to come, stay missing (#531)
     ...(coming.size ? { coming: [...coming.values()].map((x) => ({ a: x.a, m: x.m, records: left.get(idOf(x)) || NO_RECORDS })), axes: Object.keys(outlineDims()) } : {}) });
   const withComing = (a) => (coming.size ? { ...[...coming.values()].reduce((b, x) => alsoAway(b, left.get(idOf(x)) || NO_RECORDS), a || NONE_AWAY), shapes: [...new Set([...((a && a.shapes) || []), ...[...coming.values()].map(idOf)])] } : a);
   /** everything that was last saved, as an Away: what is missing when this image opens again and its shapes do not come back (#539) */
   function savedAway() {
-    let a = withComing(away || NONE_AWAY); const shapes = new Set(a.shapes || []), labels = new Set(a.labels || []);
+    let a = withComing(ownAway(away) || NONE_AWAY); const shapes = new Set(a.shapes || []), labels = new Set(a.labels || []);
     for (const e of saved.edits) { if (e.shape) { shapes.add(e.shape.id); a = alsoAway(a, recordsOf(e.shape)); } else if (heldByNone(e)) labels.add(fileOf(e)); }
     return { ...a, ...(shapes.size ? { shapes: [...shapes] } : {}), ...(labels.size ? { labels: [...labels] } : {}) };
   }
@@ -297,7 +323,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const unnamed = (e) => !!e.shape && !e.loaded && drawnOn.has(e.shape.id) && e.shape.author === 'anonymous';   // an edit of a loaded shape is a record (#451)
   const blank = (l) => rename(l, mine, NO_NAME, '').some((r) => !r.by);         // records written here under no name: comments, edits, a deletion
   let refreshes = 0;                                                             // how often the layers were rebuilt (a test counts them, #253)
-  function refreshLayers(drop = new Set(), { segOnly = false } = {}) {
+  /** the layers from the shapes. asWas: a layer that the person hid stays hidden (#580); else they are all shown, as after a new shape */
+  function refreshLayers(drop = new Set(), { segOnly = false, asWas = false } = {}) {
     refreshes++;
     if (chosen && !store.shapeEdit(chosen) && !making.some((d) => d.id === chosen)) { sel = drag = null; pick(null); } queueMicrotask(() => heard());
     const tasks = new Set([...store.edits.filter((e) => e.data.length || e.shape).map((e) => e.task), ...Object.keys(TRACE_TASKS).filter((t) => (core.state().layers || []).some((l) => l.name === 'trace: ' + t) || [...coming.values()].some((x) => x.m.task === t))]);
@@ -307,15 +334,16 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const old = cur.find((l) => l.name === OUTLINES), keep = [...((old && old.annotations) || []).filter((a) => (!/^trace-/.test(a.id || '') || pinned.has(a.id)) && !drop.has(a.id)), ...[...coming.values()].map((x) => x.a)]
         .map((a) => (Array.isArray(a.props) && a.props.length < PROP_DEFAULTS.length ? { ...a, props: [...a.props, ...PROP_DEFAULTS.slice(a.props.length)] } : a));
       const out = cur.filter((l) => (segOnly || l.name !== OUTLINES) && !/^trace: /.test(l.name)), loaded = hasLoaded();
+      const off = (name) => { const l = asWas && cur.find((q) => q.name === name); return { ...(l && l.visible === false ? { visible: false } : {}), ...(l && l.archived ? { archived: true } : {}) }; };
       if (grid) for (const t of tasks) {
         const P = { kind: 'trace', task: t, doc, level: grid.level, src: grid.src, ...(loaded ? { loaded: 1 } : {}) };
         out.push({ type: 'segmentation', name: 'trace: ' + t, source: segSource(segUrl(P, nonce + store.rev + (hideRev ? '.' + hideRev : '')), grid.off, grid.level, grid.z), selectedAlpha: fillAlpha(), notSelectedAlpha: 0, tab: 'rendering',
-          segmentColors: Object.fromEntries(TRACE_TASKS[t].map((c) => [c, colorOfLabel(listLabel(t, c, className(c))) || COLORS[c]])) });
+          segmentColors: Object.fromEntries(TRACE_TASKS[t].map((c) => [c, colorOfLabel(listLabel(t, c, className(c))) || COLORS[c]])), ...off('trace: ' + t) });
       }
       if (segOnly) return out;
       const od = outlineDims(old), names = Object.keys(od), ann = [...keep, ...(grid ? store.edits.filter(drawable).map((e) => outlineAnnotation(e, names)) : [])];
       if (opt.on || ann.length || old) out.push({ type: 'annotation', name: OUTLINES, annotationColor: '#ffe14d', shader: LINE_SHADER, annotationProperties: OUTLINE_PROPS,
-        source: { url: 'local://annotations', transform: { outputDimensions: od } }, annotations: ann });
+        source: { url: 'local://annotations', transform: { outputDimensions: od } }, annotations: ann, ...off(OUTLINES) });
       return out;
     });
   }
@@ -923,7 +951,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // outlines of at most MAX_VERTICES points and LINK_MAX_VOXELS bounding-box voxels in total; outlines of labels loaded from a
   // file are never filled (their voxels travel in the exported JSON). Chunks are served as strokes arrive (the layer URL is
   // bumped as the rebuild goes), and a failed rebuild can be retried.
-  // A failed rebuild is tried again on a later chunk request, 5 s after the failure, at most MAX_REBUILD_TRIES times (issue #69).
+  // A failed rebuild is tried again on a later chunk request (or by wake), 5 s after the failure, at most MAX_REBUILD_TRIES times (issue #69).
   const MAX_REBUILD_TRIES = 3;
   let failedAt = 0, tries = 0, gaveUp = false; const foreign = new Set();
   /** the outlines of document P.doc in the view's outline layer, with their metadata, and the axis indices of their points (in the
@@ -954,9 +982,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       if (!items.length) { foreign.add(P.doc); started(); return; }               // a request for labels this view does not hold (e.g. a stale one from a previous view): leave this page's labels alone
       // shapes from the outlines' descriptions (shapeMeta; an older link's outline is a filled freehand region with no plane data:
       // its axis is the one its points keep constant); points are in the outline layer's own dimension order
-      const skipped = {}, skip = (why, x) => { skipped[why] = (skipped[why] || 0) + 1; if (x) { pinned.add(x.a.id); coming.delete(x.a.id); } }; let ok = []; if (!more) { pinned.clear(); coming.clear(); }
+      const skipped = {}, skip = (why, x) => { skipped[why] = (skipped[why] || 0) + 1; if (x) { pinned.add(x.a.id); coming.delete(x.a.id); } }; let ok = []; if (!more) { pinned.clear(); coming.clear(); for (const y of linkItems({ any: true }).items) if (y.m.doc !== P.doc) pinned.add(y.a.id); }   // those of another document stay outlines
       for (const x of items) {
-        x.s = shapeFromMeta(x.m, className, (c) => c in CLASS_NAMES); const need = x.s.closed ? 4 : 2;
+        const need = shapeOf(x).closed ? 4 : 2;
         const why = outlineSkipReason(x.m, TRACE_TASKS) || (!Array.isArray(x.a.points) || x.a.points.length < need ? 'too few points' : x.a.points.length > MAX_VERTICES + 1 ? `more than ${MAX_VERTICES} points` : null);
         if (why) skip(why, x); else ok.push(x);
       }
@@ -971,37 +999,68 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
         const meta = { ...(s.id ? { id: s.id } : {}), label: s.label, author: s.author || 'anonymous', ...(s.created ? { created: s.created } : {}), ...(s.params ? { params: s.params } : {}), ...(s.color ? { color: s.color } : {}), ...(s.name ? { name: s.name } : {}), ...(s.number ? { number: s.number } : {}), ...(left.has(s.id) ? { records: left.get(s.id) } : {}) };
         const made = await addShape(pts, ax, { task: m.task, cls: s.cls, mode: s.mode }, { kind: s.kind, fill: s.fill, simplify: 0, smooth: 0, idx, meta, redraw: true, refresh: false, budget, quiet: true });
         if (at !== cleared) return;                                              // others are to come now
-        if (made) { n++; coming.delete(a.id); saved = { ...saved, edits: new Set([...saved.edits, store.edits.at(-1)]) }; }   // saved, whatever the person drew meanwhile
+        if (made) { n++; coming.delete(a.id); if (!without.has(idOf(x))) saved = { ...saved, edits: new Set([...saved.edits, store.edits.at(-1)]) }; }   // saved, whatever the person drew meanwhile; not when the last Save was made without it
         else if (!budget.hit) { skip(failWhy.replace(/[;(].*/, '').trim() || 'not drawn', x); rebuildLog.push({ id: a.id, axis: ax, why: failWhy }); }
         if (budget.hit) { skipped[`over the link limit of ${LINK_MAX_VOXELS / 1e6}M voxels`] = ok.length - n; for (const y of ok.slice(i)) { pinned.add(y.a.id); coming.delete(y.a.id); } break; }
-        if (Date.now() - lastRefresh > 1500) { lastRefresh = Date.now(); refreshLayers(new Set(), { segOnly: true }); note(`trace: redrawing the link's labels, ${n} of ${ok.length} outlines...`, back || more ? '' : undefined); }
+        if (Date.now() - lastRefresh > 1500) { lastRefresh = Date.now(); refreshLayers(new Set(), { segOnly: true, asWas: true }); note(`trace: redrawing the link's labels, ${n} of ${ok.length} outlines...`, back || more ? '' : undefined); }
       }
       const custom = ok.some((x) => x.m.custom_fill), sk = Object.entries(skipped).map(([k, v]) => `${v} ${k}`).join(', ');
       linkNote = [P.loaded || skipped['loaded from a label file'] ? 'this link was made after loading labels from a file: those labels are not in links (load the exported JSON instead)' : '',
         custom ? 'some outlines were filled with a custom ng.trace.fill; the link redraws them with the default fill' : ''].filter(Boolean).join('; ');
       // the outlines are redrawn from the rebuilt shapes (so an older link's outlines get their plane data); outlines that were not
       // rebuilt (loaded from a file, over a limit, ...) stay as the link had them (pinned)
+      for (const x of items) if (!store.shapeEdit(x.s.id)) numbers.gone(x.s.label, x.s.number);   // not redrawn, but the saved file has it
       numberAll(); awayNow(); if (left.size) {                                                           // comments of shapes that did not come are not here
         for (const q of store.shapes) left.delete(q.id); away = [...left.values()].reduce(alsoAway, away); left.clear();
         const late = new Set(back ? back.changed : []); if (late.size) saved = { ...saved, edits: new Set([...saved.edits].map((e) => { if (!e.shape || !late.has(e.shape.id)) return e; const o = { ...e }; loose.add(o); return o; })) };
       }
-      refreshLayers();
+      if (own.size) { const missed = notHere([...own]); own.clear(); away = withMissing(away, missed); }   // those the redraw did not bring, over a limit, say (#531)
+      refreshLayers(new Set(), { asWas: true });
       note(`trace: redrew ${n} shapes of the link${sk ? ` (skipped: ${sk})` : ''}${linkNote ? '. Note: ' + linkNote : ''}`, back || more ? notBackText(skipped, custom) : undefined);   // a reload: no link to speak of, and only what did not come back
     })();
     redrawing = true; const drawn = () => { if (at === cleared) redrawing = false; }; done.then(drawn, drawn);
-    rebuilding = { started: Promise.race([startedP, done]), done }; track(done).catch(() => {});
+    rebuilding = { started: Promise.race([startedP, done]), done }; track(done).catch(() => {}); rebuilding.started.catch(() => {});   // nobody may wait for it (wake)
     done.then(() => { if (foreign.has(P.doc)) rebuilding = null; }, () => {});
     done.then(() => { tries = 0; }, () => {});
     done.catch((e) => { if (at !== cleared) return; failedAt = Date.now(); rebuilding = null; if (!more && !changes() && !making.length) { store = prev.store; saved = prev.saved; doc = prev.doc; grid = prev.grid; coming.clear(); } started(); note(`trace: could not redraw the link's labels (${tries < MAX_REBUILD_TRIES ? 'will retry' : 'gave up'}): ` + (e.message || e)); });
   }
-  async function serve(P, x0, x1, y0, y1, z0, z1, vo, id) {
+  const giveUp = () => { if (!gaveUp) { gaveUp = true; note(`trace: could not redraw the link's labels in ${MAX_REBUILD_TRIES} attempts; reload the page to try again`); } };
+  /** The shapes of the outlines of P.doc come into the list. Throws while the person has not agreed to a redraw over the budget (linkGate) */
+  function begin(P, id) {
     if (P.doc !== doc && !foreign.has(P.doc) && !store.edits.length && !rebuilding && Date.now() - failedAt > 5000) {
-      if (tries >= MAX_REBUILD_TRIES) { if (!gaveUp) { gaveUp = true; note(`trace: could not redraw the link's labels in ${MAX_REBUILD_TRIES} attempts; reload the page to try again`); } }
-      else { const link = linkItems(P); if (link.items.length) linkGate(P, estimate(link, P.level), id); tries++; startRebuild(P); }   // linkGate throws while the person has not agreed
+      if (tries >= MAX_REBUILD_TRIES) giveUp();
+      else { const link = linkItems(P); if (link.items.length) { try { linkGate(P, estimate(link, P.level), id); } catch (e) { if (!comingAsks) { comingAsks = true; heard(); } throw e; } } comingAsks = false; tries++; startRebuild(P); }   // linkGate throws while the person has not agreed
     }
     if (P.doc === doc && grid && coming.size && !redrawing && tries < MAX_REBUILD_TRIES && Date.now() - failedAt > 5000) {   // the rest, beside what the person has drawn; the person is asked first as for a link
-      const more = { items: [...coming.values()], idx: linkItems(P).idx }; comingAsks = false; try { linkGate(P, estimate(more, P.level), id); } catch (e) { comingAsks = true; } if (!comingAsks) { tries++; startRebuild(P, more); }
+      const more = { items: [...coming.values()], idx: linkItems(P).idx }, was = comingAsks; comingAsks = false; try { linkGate(P, estimate(more, P.level), id); } catch (e) { comingAsks = true; } if (was !== comingAsks) heard(); if (!comingAsks) { tries++; startRebuild(P, more); }
     }
+  }
+  /** the outlines in the view whose shapes are not in the list. Many of the view's notes are not outlines of a shape */
+  const onlyOutlines = () => { const items = linkItems({ any: true }).items; if (!items.length) return items; const here = new Set(store.edits.map((e) => e.shape && 'trace-' + e.shape.id)); return items.filter((x) => !here.has(x.a.id)); };
+  /** those that a redraw is still to begin with: not those that it left as outlines */
+  const toDraw = () => (rebuilding || store.edits.length || gaveUp ? [] : onlyOutlines().filter((x) => !pinned.has(x.a.id) && !foreign.has(x.m.doc)));
+  /** the ids of all that a redraw brings, when the person agrees and it does not fail */
+  const toCome = () => (tries >= MAX_REBUILD_TRIES && !redrawing ? [] : [...new Set([...coming.values(), ...toDraw()].map(idOf))]);
+  // Neuroglancer asks for no part of a layer that is hidden, or beside the view: serve is not called then, and the shapes would not come into the list
+  // (#580). So the page looks for itself, a few times a second. What it begins is what serve would, with the same check of the layer's parameters
+  // (readable) and the same question to the person. looks: the view changed since the last look
+  let looks = true, waking = false; core.viewer.state.changed.add(() => { looks = true; });
+  /** agreed: the person may have allowed what waits */
+  async function wake(agreed = false) {
+    if (agreed) { comingAsks = false; looks = true; } if (waking || redrawing || comingAsks || shapesOut() || Date.now() - failedAt < 5000) return;
+    if (coming.size ? !grid || tries >= MAX_REBUILD_TRIES : rebuilding || store.edits.length || gaveUp || !(looks || tries)) return;
+    if (!imageIds() || Object.values(dimIdx()).some((i) => i < 0)) return;       // the view is still starting
+    if (!core.viewer.layerManager.managedLayers.some((l) => l.name === OUTLINES)) return;
+    waking = true; looks = false; const at = cleared;
+    try {
+      const todo = coming.size ? [...coming.values()] : toDraw(); if (!todo.length) return;
+      const m = todo[0].m, l = traceLayers().find((q) => todo.some((x) => x.m.doc === q.P.doc));   // without its layer: from the first outline
+      const P = l ? l.P : { kind: 'trace', task: m.task, doc: m.doc, level: Number.isInteger(m.level) ? m.level : 0, src: grid ? grid.src : imageSource(core.state()) };
+      await readable(P); if (at === cleared) begin(P, l ? l.id : volumeId(P));
+    } catch (e) { looks = true; if (!comingAsks) { failedAt = Date.now(); say(`trace: could not redraw the link's labels: ${e.message || e}`); if (++tries >= MAX_REBUILD_TRIES) giveUp(); } } finally { waking = false; }
+  }
+  async function serve(P, x0, x1, y0, y1, z0, z1, vo, id) {
+    begin(P, id);
     if (rebuilding) await rebuilding.started.catch(() => {});
     if (P.doc !== doc) return new Uint32Array((x1 - x0) * (y1 - y0) * (z1 - z0));
     const edits = hidden.size ? store.edits.filter((e) => !(e.shape && hidden.has(e.shape.id))) : store.edits;   // hidden shapes: not in this view's fill
@@ -1109,6 +1168,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     }
     for (const e of edits) if (e.shape && e.shape.records) fromFile.set(e.shape.id, e.shape.records);
     if (!edits.length) edits.push({ id: store.newId(), task: Object.keys(TRACE_TASKS)[0], box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid });   // keeps the file for export
+    for (const e of edits) if (e.shape) coming.delete('trace-' + e.shape.id);   // the file brought it
     store.addBase(...edits); numbers.take(lab.numbers); for (const l of [lab.records, ...edits.map((e) => e.shape && e.shape.records)]) numbers.read(l); numberAll();   // the numbers of shapes that are gone, too
     saved = { ...saved, edits: new Set([...saved.edits, ...edits]) }; refreshLayers();
     const change = grid.z.file ? contentChange(vol.content, grid.z.file.content) : 'same', changed = change === 'changed' ? 'The image has changed on DANDI since these labels were made: check that they still fit. ' : change === 'unknown' ? 'This page cannot tell whether the image has changed since these labels were made: DANDI has, or had, no checksum for it. ' : '';
@@ -1189,7 +1249,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     /** what just happened on the page is the next step for undo: { undo, redo }, or null when it no longer counts */
     aside(s) { aside = s && { ...s, store, place: place(), undone: false }; },
     thickness,
-    clear() { cleared++; endWork(); for (const s of numbered()) numbers.gone(s.label, s.number); if (drawing) endDrawing(); select(null); setProps([]); hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); pinned.clear(); coming.clear(); mine.clear(); fromFile.clear(); left.clear(); away = null; doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next shape picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
+    clear() { cleared++; endWork(); for (const s of numbered()) numbers.gone(s.label, s.number); if (drawing) endDrawing(); select(null); setProps([]); hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); pinned.clear(); coming.clear(); mine.clear(); fromFile.clear(); left.clear(); away = null; own.clear(); without.clear(); comingAsks = false; doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next shape picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
     counts: (task = opt.task) => store.counts(task),
     info: () => ({ grid: grid && { level: grid.level, shape: grid.shape, vs: grid.vs, off: grid.off }, edits: store.edits.length, doc, last, loaded: hasLoaded(), drawing: !!drawing, placing: drawing && drawing.clicks ? drawing.pts.length : 0, low: !!drawing && drawing.down.y > innerHeight / 2, ready: !!(drawing && drawing.clicks && drawing.pts.length >= minVertices(kindNow(drawing))), byHand: reach > 1, linkNote, lastTry, rebuildLog }),
     bounds: (task = opt.task) => taskBounds(store.edits, task),
@@ -1218,31 +1278,46 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     records: (id) => { const e = store.shapeEdit(id); return e ? recordsOf(e.shape) : NO_RECORDS; }, wrote: (id) => mine.has(id), addComments,
     fillPolylines: () => track(fillPolylines()), ngLines, exportJson,
     /** the highest number of each label that no shape on screen shows, for a link, a project file and a reload (numbers.ts) */
-    numbers: () => numbers.most(numbered(), true),
+    numbers() {
+      const there = inView(), all = [...numbered()]; for (const e of store.edits) if (e.loaded && e.shape) there.delete(e.shape.id); for (const q of all) if (!there.has(q.id)) numbers.gone(q.label, q.number);   // of a file, or its outline is gone: a link or a reload does not bring it
+      return numbers.most(all.filter((q) => there.has(q.id)), true);
+    },
     /** shapes are still being filled; settled(): until they are not */
     get busy() { return work.size > 0; }, settled, loadJson, loadFile,
     // take mark() before an export starts and give it to saved() once the file is out: what was drawn in between stays unsaved
-    unsaved, mark, saved(m) { saved = m; away = null; fileNow(); heard(); },   // the person was asked about what is away (shell.js)
+    unsaved, mark: () => ({ ...mark(), without: [...coming.values(), ...onlyOutlines()].map(idOf) }),
+    saved(m) { saved = m; away = null; own.clear(); without.clear(); for (const id of m.without) without.add(id); fileNow(); heard(); },   // the person was asked about what is away, and about these (shell.js)
     /** goes up when the view that the tab keeps for a reload may have a text of a comment that was deleted since */
     get renew() { return renew; },
+    /** how many shapes wait for the person's approval of their layer (#531). Not those that the person has saved without */
+    get waiting() { awayNow(); return comingAsks ? toCome().filter((id) => !without.has(id)).length : 0; },
+    /** how many shapes the redraw is to bring now: not those that wait for the approval, nor those that nothing brings (#531) */
+    get coming() { awayNow(); return comingAsks ? 0 : toCome().length; },
     /** what the last file has and this page does not since a reload, in words, or null. all: also what is still to come */
-    away(all = false) {
-      const now = awayNow(), a = all ? withComing([...left.values()].reduce(alsoAway, now)) : now; return noneAway(a) ? null : awayText(a);
+    away(all = false) { const a = all ? awayAll() : awayNow(); return noneAway(a) ? null : awayText(a); },
+    /** how many shapes the view shows as outlines that are not in the list, whatever the cause: a file made now would not have them (#580). Not those that
+     *  away(true) counts, nor those that the person has saved without in this view. how: 'ask': they wait until the person allows the redraw; 'soon': the redraw brings them; 'lost': it failed;
+     *  'stay': the page leaves them as outlines (of a label file, of a second document, or no shape can be made of them) */
+    get notListed() {
+      const a = awayAll(), said = new Set([...((a && a.shapes) || []), ...ownNow().waits]), all = new Map([...onlyOutlines(), ...coming.values()].map((x) => [idOf(x), x]).filter(([id]) => !said.has(id) && !without.has(id)));
+      const stay = [...all.values()].every((x) => !coming.has(x.a.id) && (pinned.has(x.a.id) || foreign.has(x.m.doc)));
+      return { shapes: all.size, how: stay ? 'stay' : comingAsks ? 'ask' : redrawing || (coming.size && tries < MAX_REBUILD_TRIES) || toDraw().length ? 'soon' : 'lost' };
     },
-    /** the same in short ("shapes and comments"), or null */
-    awayKinds(all = false) { const now = awayNow(), a = all ? [...left.values()].reduce(alsoAway, now) : now; return noneAway(a) ? null : awayKinds(a); },
+    /** the same in short ("shapes and comments"), or null. Not the shapes that wait (waiting) */
+    awayKinds(all = false) { const a = all ? awayAll() : awayNow(); return (!noneAway(a) && awayKinds(a)) || null; },
     /** the comments as they were last saved, for a reload (KeptTalk of comments.ts). Those on the shapes of a file stay in that file, as the shapes do */
     savedTalk() {
       const of = [...left], changed = back ? back.changed.filter((id) => left.has(id)) : [], ids = new Set(); awayNow(); let gone = stillAway(away, [...saved.edits].filter((e) => e.shape && !e.loaded).map((e) => recordsOf(e.shape))) || NONE_AWAY;
-      const shapes = new Set(gone.shapes || []), labels = new Set(gone.labels || []);   // a file, its shapes included, does not come back (#254)
+      const files = [], labels = new Set(gone.labels || []);   // a file, its shapes included, does not come back (#254)
       for (const e of saved.edits) {
-        if (e.loaded) { if (e.shape) shapes.add(e.shape.id); else if (heldByNone(e)) labels.add(fileOf(e)); }
+        if (e.loaded) { if (e.shape) files.push(e.shape.id); else if (heldByNone(e)) labels.add(fileOf(e)); }
         const l = e.shape ? recordsOf(e.shape) : NO_RECORDS; if (!l.length) continue; if (e.loaded) { gone = alsoAway(gone, l); continue; }
         const now = store.lastShape(e.shape.id), v = recordsForView(l, now ? recordsOf(now) : l); of.push([e.shape.id, v.records]); gone = { ...gone, earlier: [...new Set([...gone.earlier, ...v.earlier])] }; if (v.changed || loose.has(e)) changed.push(e.shape.id);
         for (const r of v.records) if (mine.has(r.id)) ids.add(r.id);
       }
-      gone = { ...gone, ...(shapes.size ? { shapes: [...shapes] } : {}), ...(labels.size ? { labels: [...labels] } : {}) };
-      return { asset: imageIds(), of, changed, mine: [...ids, ...(back ? back.mine.filter((id) => mine.has(id) && !ids.has(id)) : [])], away: noneAway(gone) ? null : gone };
+      gone = withMissing({ ...gone, ...(labels.size ? { labels: [...labels] } : {}) }, files);
+      const drawn = [...new Set([...[...saved.edits].filter((e) => e.shape && !e.loaded).map((e) => e.shape.id), ...own, ...[...coming.values()].map(idOf)])];   // what the reload brings back from the view (#531)
+      return { asset: imageIds(), of, changed, mine: [...ids, ...(back ? back.mine.filter((id) => mine.has(id) && !ids.has(id)) : [])], ...(drawn.length ? { own: drawn } : {}), away: noneAway(gone) ? null : gone };
     },
     // ---- unsaved work in the browser (#492, packages/app/src/drafts.ts): all that this module holds, as it is
     /** changes with everything that draft() gives */
@@ -1251,7 +1326,6 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     get draftNow() { return { asset: grid ? grid.asset : null, unsaved: !!grid && (changes() > 0 || !!saved.stale), making: making.length > 0 || refills > 0 }; },
     /** no shape in the list was changed since the page was loaded. As asLoaded, but one that is being made does not count: it waits for them (shapesOut) */
     get untouched() { const late = new Set([...saved.edits].filter((e) => loose.has(e)).map((e) => e.shape.id)), now = new Set(store.edits); return !saved.stale && store.edits.every((e) => isSaved(e) || (e.shape && late.has(e.shape.id))) && [...saved.edits].every((e) => now.has(e) || loose.has(e)); },
-    redrawn,
     /** the shapes as they are and as they were last saved; null when nothing is unsaved. A shape that is not finished is not in it */
     draft() {
       const n = changes(); if (!grid || !(n || saved.stale)) return null; awayNow();
@@ -1282,29 +1356,30 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     async takeDraft(d, pin, may = () => true) {
       const at = cleared, g = await makeGrid(d.level, imageSource(core.state())); if (!may()) return false; if (at !== cleared) throw new Error('another image was opened meanwhile');
       if (String(g.shape) !== String(d.shape)) throw new Error('the image has another size now');
-      cleared++; const before = pin ? null : awayNow(); endWork(); if (drawing) endDrawing(); select(null);   // also what goes on, as the redrawing of a link: it must not add to these shapes
+      for (const q of [...numbered(), ...linkItems({ any: true }).items.map(shapeOf)]) numbers.gone(q.label, q.number);   // of shapes that go, but may be in the saved file
+      cleared++; const was = pin ? null : ownAway(awayNow(), true), before = was && { ...was, waiting: 0 }; endWork(); if (drawing) endDrawing(); select(null);   // also what goes on, as the redrawing of a link: it must not add to these shapes
       const rev = store.rev, moved = String(g.vs) !== String(d.vs); grid = g; restock(d.edits, d.saved, rev); saved.stale = d.stale || moved;
       bases.clear(); for (const [k, text] of d.bases) { bases.set(k, moved ? rescaleLabels(text, d.vs, g.vs, pixelAxes(g)) : text); nextBase = Math.max(nextBase, k + 1); }
       numbers.take(d.numbers); hidden.clear(); for (const id of d.hidden) hidden.add(id); hideRev++; drawnOn.clear(); for (const [id, plane] of d.drawnOn) drawnOn.set(id, plane);
       mine.clear(); for (const id of d.mine) mine.add(id); fromFile.clear(); for (const [id, l] of d.fromFile) fromFile.set(id, l);
-      left.clear(); coming.clear(); tries = 0; comingAsks = false; const axes = Object.keys(outlineDims()), here = (a) => (String(axes) === String(d.axes) ? a : { ...a, points: a.points.map((p) => axes.map((n) => p[d.axes.indexOf(n)])) });
-      for (const x of d.coming || []) { coming.set(x.a.id, { a: here(x.a), m: x.m }); if (x.records.length) left.set(idOf(x), x.records); }   // serve goes on with these
+      left.clear(); own.clear(); without.clear(); coming.clear(); tries = 0; comingAsks = false; const axes = Object.keys(outlineDims()), here = (a) => (String(axes) === String(d.axes) ? a : { ...a, points: a.points.map((p) => axes.map((n) => p[d.axes.indexOf(n)])) });
+      for (const x of d.coming || []) { coming.set(x.a.id, { a: here(x.a), m: x.m }); own.add(idOf(x)); if (x.records.length) left.set(idOf(x), x.records); }   // serve goes on with these
       asked = true; away = { ...NONE_AWAY, ...d.away }; away.sets += d.sets || 0; if (noneAway(away)) away = null;
-      if (before) away = bothAway(away, fileHere(stillAway(before, d.saved.filter((e) => e.shape).map((e) => recordsOf(e.shape))), d.saved.flatMap((e) => (e.shape ? [e.shape.id] : e.removed || [])), []));   // what was missing before still is, unless this work knew it (#539)
+      if (before) away = bothAway(away, fileHere(stillAway(before, d.saved.filter((e) => e.shape).map((e) => recordsOf(e.shape))), [...d.saved.flatMap((e) => (e.shape ? [e.shape.id] : e.removed || [])), ...[...coming.values()].map(idOf)], []));   // what was missing before still is, unless this work knew it (#539)
       // comments: written here, and as a file has them (the same lists as in the edits: the browser keeps that)
       const ours = new Set([...store.edits, ...saved.edits].filter((e) => e.shape).map((e) => 'trace-' + e.shape.id)); pinned.clear();
       if (pin) for (const a of (outlineLayer() || {}).annotations || []) if (/^trace-/.test(a.id || '') && !ours.has(a.id) && !coming.has(a.id)) pinned.add(a.id);
       doc = Math.random().toString(36).slice(2, 10); for (const x of coming.values()) { x.m = { ...x.m, doc }; x.a = { ...x.a, description: JSON.stringify(x.m) }; }   // of the same document: a reload finds them
-      refreshLayers(); return true;
+      refreshLayers(new Set(), { asWas: pin }); return true;
     },
     /** back to the shapes as they were last saved */
     dropUnsaved() { cleared++; endWork(); if (drawing) endDrawing(); select(null); restock([...saved.edits], [...saved.edits], store.rev); refreshLayers(); note('trace: the unsaved work was discarded', 'Discarded. The shapes are as they were last saved.'); },
     /** for a reload (#483): the ids of the outlines in `layers` (of a view state) that belong to shapes of this page, and the outlines of the
-     *  shapes as they were last saved; null when a layer that these need is gone */
+     *  shapes as they were last saved; null when the layer of the outlines is gone. The one with the labels need not be there: the redraw makes it (#580) */
     savedOutlines(layers) {
       // a file's shapes are left out: they do not come back, and an outline without its shape in the list misleads (#254)
       const kept = [...saved.edits].filter((e) => drawable(e) && !e.loaded), old = layers.find((l) => l.name === OUTLINES), ids = new Set([...store.edits, ...saved.edits].filter((e) => e.shape).map((e) => 'trace-' + e.shape.id));
-      if (kept.length && !(grid && old && kept.every((e) => layers.some((l) => l.name === 'trace: ' + e.task)))) return null;
+      if (kept.length && !(grid && old)) return null;
       const names = kept.length ? Object.keys(outlineDims(old)) : []; return { name: OUTLINES, ids, outlines: kept.map((e) => outlineAnnotation(e, names)) };
     },
     // shape editing (#147): the selection, and one edit of a shape (a ShapeOp of trace.ts: move / insert / delete a vertex,
@@ -1373,5 +1448,5 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     },
   };
   window.addEventListener('pagehide', (e) => { try { if (window.parent !== window && window.parent.__frameGoes) window.parent.__frameGoes(e, api); } catch (x) { /* another origin above */ } });   // "Reload frame" (#568)
-  return { api, serve };
+  return { api, serve, wake };
 }

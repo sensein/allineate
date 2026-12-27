@@ -15,6 +15,12 @@ Names and colors are the same in both. Regions that the file says not to use are
 **Display** has a line **Annotations** when shapes are filled: **Fill** (`Shift + H`) shows or hides the fill of all of them, and **Opacity** sets how
 strong it is. The shapes do not change. With the fill off, a cut-out has a red outline. The opacity in Workbench is for results of models only now.
 
+### Fewer edges between the strips of a slab
+
+The page brings neighboring strips to the same brightness. The numbers for it were partly wrong and made edges that the images do not have, such as the
+one at the bottom of slab 33. All joints were measured again, in the tissue that both strips show. This changes the display only: no data, no shape and
+no result of a model. See [Joining the strips of a slab](models/STRIPS.md#brightness-at-the-joints).
+
 ### Even illumination no longer moves the strips (issue #374)
 
 **Even illumination** changes the brightness only. The strips of a slab stay where they fit together, so the regions and layers stay on when you

@@ -174,7 +174,7 @@ const waitText = (id, P) => `this layer waits for your approval before it is com
 // The layer's source URL carries the run parameters (model, level, box, z slab, exposure, image source) as the volume id, so a
 // shared link regenerates the segmentation on demand in whoever opens it (core SegmentationStore); nothing is uploaded or stored.
 // Painted labels (kind 'trace') are rendered by the tracing module from its edit list (trace-ui.js) instead.
-let segAlpha = 0.55, fillAlpha = 0.55, traceServe = null, traceApi = null;
+let segAlpha = 0.55, fillAlpha = 0.55, traceServe = null, traceApi = null, traceWake = () => {};
 // Python-carrying segmentations (issue #67): ids of layers this page computed itself (the person ran that code here), and the code that
 // came with the view (a link, a project file) keyed by its SHA-256 and the data it asks to read (P.view: source, level, box, planes)
 // with the person's decision (review.js); the shell's review panel shows the layers waiting in pyPending. Approval holds for this page
@@ -527,13 +527,14 @@ const views = installViews({ core, drawing: () => !!traceApi && traceApi.hold('i
 window.__hwNg.views = views;
 const sets = window.__hwNg.sets = installSetViews({ core, short: () => memory.lacked, drawing: (look) => !!traceApi && traceApi.hold(look ? '' : 'image'), tool: () => !!traceApi && traceApi.options().on && traceApi.options().tool !== 'edit' && !traceApi.moving });   // the views of a slab's stains (#306)
 const align3d = window.__hwNg.align3d = installAlign3d({ core, drawing: () => !!traceApi && traceApi.hold('image') });   // two images that are open together, aligned by hand (#242); before tracing, whose tools wait meanwhile
-{ const t = installTrace({ core, noStain: (el) => sets.noStain(el), unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && imageProblem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, placesOnScreen, placesFailed: (ids) => joinFailed.get(slabKey(ids)) || '', here: import.meta.url, fillAlpha: () => fillAlpha, setFillAlpha, segSource,
+{ const t = installTrace({ core, traceLayers: () => core.layers().map((l) => segRun(l)).filter((q) => q && q.P.kind === 'trace'), volumeId: SegmentationStore.idOf, readable: segMeta, noStain: (el) => sets.noStain(el), unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && imageProblem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, placesOnScreen, placesFailed: (ids) => joinFailed.get(slabKey(ids)) || '', here: import.meta.url, fillAlpha: () => fillAlpha, setFillAlpha, segSource,
     segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev),   // under the site root, like every virtual volume URL
     linkGate: (P, est, id) => {                                                    // a link's traced outlines: redrawn without asking only under the budget (issue #69)
       const req = { kind: 'trace', download: pyP ? null : 'pyodide', outlines: est.outlines, voxels: est.voxels }, why = budget.take(id, req);
       if (why) { askRun(id, P, why, req); throw new VolumeError(403, `this layer waits for your approval before it is drawn: ${runWaitText(why, req)}`); }
     } });
-  window.__hwNg.trace = traceApi = t.api; traceServe = t.serve;
+  window.__hwNg.trace = traceApi = t.api; traceServe = t.serve; traceWake = t.wake;
+  hookStarted.then(() => { void t.wake(); setInterval(() => t.wake(), 500); }, () => {});   // the shapes of a layer that is hidden (#580)
   const aligning = () => { const v = views.on && views.info(); return align3d.on || !!(v && v.align); };
   installTouch({ on: (target, at) => (aligning() ? (core.slicePanelAt(target) ? { pan: false, taps: false, own: false, ...(align3d.on ? { two: (a, b) => align3d.pinch(target, a, b) } : {}) } : null) : t.api.touchOn(target, at)), reach: t.api.reach, drop: t.api.drop, hand: t.api.hand, afterPen: t.api.afterPen }); }
 window.__hwNg.pendingRuns = runPending;
@@ -544,11 +545,13 @@ window.__hwNg.approveRuns = async (ids) => {                                    
 };
 // ---- review of Python code that came with the view (issue #67): the shell's review panel (or, on a Neuroglancer page of its own, the
 // panel below) reads pyReview() and decides by content hash and data scope; approval is refused while this page is framed by another site
-/** the volume id and run parameters of a Python segmentation layer, or null */
-function pyLayer(l) {
+/** the volume id and run parameters of a segmentation layer that this page serves, or null */
+function segRun(l) {
   const v = l && l.type === 'segmentation' ? volumeIdOf(layerSourceUrl(l) || '') : null; if (!v || v.which !== 'seg') return null;
-  try { const P = SegmentationStore.paramsOf(v.id); return P.kind === 'py' ? { id: splitSegId(v.id).id, P } : null; } catch (e) { return null; }
+  try { return { id: splitSegId(v.id).id, P: SegmentationStore.paramsOf(v.id) }; } catch (e) { return null; }
 }
+/** the same of a layer of Python code */
+const pyLayer = (l) => { const q = segRun(l); return q && q.P.kind === 'py' ? q : null; };
 let pyScanned = null;
 function scanPy() {                                                              // Python layers of the view that may not run here, before Neuroglancer asks for them
   if (!core) return; const urls = core.layerSourceUrls(), sig = urls.join('\n'); if (sig === pyScanned) return; pyScanned = sig;
@@ -854,7 +857,7 @@ window.__hwNg.regenSeg = async (only = null) => {                            // 
   linkJobs.cancel(only);                                                         // their regenerations from the old source stop (#110)
   if (only === null && runPending.length) budget.approve(...runPending.splice(0).map((p) => p.id));   // "Regenerate segmentations": the person asks for every layer (Python keeps its own review)
   segStore.invalidate(only); runtime.cache.clear();                            // and the runtime's kept tiles
-  core.setLayers((cur) => { const r = restampSegSources(cur, stamp, only); n = r.n; return r.layers; });
+  core.setLayers((cur) => { const r = restampSegSources(cur, stamp, only); n = r.n; return r.layers; }); void traceWake(true);
   say(n ? `regenerating ${n} segmentation layer(s) from their parameters...` : 'no segmentation layers in this view'); return n;
 };
 window.__hwNg.probe = probeFov;
