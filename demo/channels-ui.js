@@ -6,7 +6,7 @@
 import {
   CHANNEL_SHADER, acquisitionStains, asChannelLayer, autoWindow, channelControls, channelFromLayer, channelState, channelVolume,
   distinctColors, isDistinct, isOriginal, isStainReset, isOpeningRange, isShown, isWhite, fitted, showOnly, openedAs, originalColors, rangesKept, resetStain, setShown, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState, SP_TOL, STAIN_NOTES,
-  backToLook, isLook, rangeSet, setBlend, setDisplay, setOverlay, tissueWindow, zarrIdsOf,
+  backToLook, backToRange, isLook, rangeSet, setBlend, setDisplay, setOverlay, tissueWindow, zarrIdsOf,
 } from './channels.js';
 import { Slab, Zarr } from './zarr.js';
 import { ZARR_URL, virtualUrl } from './ng-state.js';
@@ -337,7 +337,7 @@ export function installChannels(o) {
     isReset: (layer) => !state || !opened || isStainReset(opened, state, layer),
     reset(layer) { read(); if (!state || !opened) return; status(''); commit(resetStain(opened, state, layer)); },
     /** of views side by side, which say themselves what they show: the settings of a stain alone */
-    looks: { isReset: (layer) => !state || !opened || isLook(opened, state, layer), reset(layer) { read(); if (state && opened) commit(backToLook(opened, state, layer)); },
+    looks: { isReset: (layer) => !state || !opened || isLook(opened, state, layer), reset(layer) { read(); if (state && opened) commit(backToLook(opened, state, layer)); }, range(layer) { read(); if (state && opened) commit(backToRange(opened, state, layer)); },
       /** the layers whose range the person set */
       ranged: () => (state && opened ? state.channels.filter((c) => rangeSet(opened, state, c.layer)).map((c) => c.layer) : []),
       /** the layers that the person made gray */

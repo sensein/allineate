@@ -488,7 +488,7 @@ export function resetStain(o: ChannelState, s: ChannelState, layer: string): Cha
 }
 /**
  * The settings of one stain, whatever is shown: in views side by side, the views say what they show. `rangeSet`: a person set its range or
- * gamma; `isLook`: it is as it opened; `backToLook`: makes it so.
+ * gamma; `isLook`: it is as it opened; `backToLook`: makes it so; `backToRange`: the same without its color and opacity.
  */
 export function rangeSet(o: ChannelState, s: ChannelState, layer: string): boolean {
   const c = entry(s, layer);
@@ -505,6 +505,11 @@ export function backToLook(o: ChannelState, s: ChannelState, layer: string): Cha
     const e = c.layer === layer && openedEntry(o, s, c);
     return e ? { ...inColorOf(c, e), ...numbersOf(e), kind: e.kind } : c;
   });
+}
+export function backToRange(o: ChannelState, s: ChannelState, layer: string): ChannelState {
+  const c = entry(s, layer);
+  const e = c && openedEntry(o, s, c);
+  return e ? setDisplay(s, layer, { lo: e.lo, hi: e.hi, gamma: e.gamma, brightness: e.brightness, contrast: e.contrast }) : s;
 }
 /** White is for a stain alone, or for one that a person made gray: of several, each other one without a color gets one of the palette, and they add up. */
 function colored(s: ChannelState): ChannelState {
