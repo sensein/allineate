@@ -166,7 +166,7 @@ for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
   }
   css.delay = 3500; await p.goto(BASE + 'index.html'); await p.click('#f-folder');
   await look('modes.css after 3.5 s, "Open a folder" on the front page', p, { mode: 'explore', image: false });
-  check('... the front page stays until it is there, then the dialog opens', await p.evaluate(() => !!document.querySelector('dialog[open]') && document.documentElement.dataset.page === 'app'));
+  check('... the front page stays until it is there, then the dialog opens', await p.waitForFunction(() => !!document.querySelector('dialog[open]') && document.documentElement.dataset.page === 'app', null, { timeout: 20000 }).then(() => true, () => false));
   css.delay = 0; css.hang = true; await p.goto('about:blank'); await p.goto(link({}), { waitUntil: 'commit' });
   const said = await note(), hidden = await p.evaluate(() => getComputedStyle(document.body).visibility === 'hidden' && !window.__painted.length);
   check('modes.css does not come: the page says so, and shows nothing else', /did not load/.test(said) && hidden, said);
@@ -185,8 +185,34 @@ for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
   await q.goto(BASE + 'index.html'); await q.click('#f-folder');
   const front = await q.waitForSelector('#hw-css-note', { state: 'visible', timeout: 30000 }).then(() => q.textContent('#hw-css-note p'), () => '');
   const stays = await q.evaluate(() => document.documentElement.dataset.page === 'front' && !!document.getElementById('front')?.checkVisibility());
+  const focused = await q.evaluate(() => document.activeElement === document.querySelector('#hw-css-note button'));
   check('modes.css does not come: "Open a folder" on the front page says so, and the front page stays', /did not load/.test(front) && stays, front);
+  check('... and "Try again" has the focus', focused);
   await c2.close();
+  // around a deploy the browser may keep our files from before for a while (10 minutes), so old and new meet: the page is never blank
+  const mixed = async (name, { css = null, html = null }) => {
+    const c = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+    if (css) await c.route(/\/modes\.css$/, css);
+    if (html) await c.route(/\/index\.html$/, (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    const m = await c.newPage(); m.on('pageerror', (e) => errs.push(e.message));
+    const t0 = Date.now(); await m.goto(link({}), { waitUntil: 'commit' });
+    const st = await m.waitForFunction(() => {
+      const note = document.getElementById('hw-css-note'), b = document.body, shown = !!b && getComputedStyle(b).visibility !== 'hidden';
+      const modes = shown && !!window.__modes && !!document.getElementById('hw-top');
+      return modes || note?.checkVisibility() ? { modes, shown, note: !!note } : null;
+    }, null, { timeout: 25000 }).then((h) => h.jsonValue(), () => ({ blank: true }));
+    st.s = Math.round((Date.now() - t0) / 100) / 10; await c.close(); return st;
+  };
+  const OLD_CSS = fs.readFileSync(path.join(ROOT, 'modes.css'), 'utf8').replace(/^.*data-page="app"\] body.*$/gm, '');   // nothing in it shows the page
+  const oldCss = (r) => r.fulfill({ contentType: 'text/css', body: OLD_CSS });
+  { const st = await mixed('css', { css: oldCss });
+    check('a modes.css from before: the page shows, in its modes', st.modes && !st.note, JSON.stringify(st)); }
+  { const st = await mixed('not css', { css: (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>not css</title><p>not css' }) });
+    check('a modes.css that is not CSS (200, text/html): the page says so', !st.blank && st.note && !st.modes, JSON.stringify(st)); }
+  // an index.html from before #498 hides the app's page until modes.css shows it, also when nothing is waited for
+  const OLD_HTML = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').replace('html[data-page="app"][data-hw-css="wait"] body {', 'html[data-page="app"] body {');
+  { const st = OLD_HTML.includes('html[data-page="app"] body { visibility:hidden; }') ? await mixed('html', { html: OLD_HTML }) : { old: 'no rule to change' };
+    check('an index.html from before: the page shows, in its modes', st.modes && !st.note, JSON.stringify(st)); }
 }
 // a very long link (#369): start.js, the shell and the modes code each read the view from its own part of it, so the page is drawn
 // and usable about as soon as with a short one
