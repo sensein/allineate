@@ -25,7 +25,9 @@ export function copyInClick(w: ClipboardWindow = window): (text: Promise<string>
   return (text) => {
     give(text);
     const copied = text.then(async (t) => {
-      if (!(await taken)) await w.navigator.clipboard.writeText(t);
+      if (await taken) return;
+      if (!w.navigator.clipboard) throw new Error('A page can only copy at an https address.');
+      await w.navigator.clipboard.writeText(t);
     });
     copied.catch(() => {}); // whoever waits for it hears of it, also later
     return copied;
