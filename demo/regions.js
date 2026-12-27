@@ -1434,10 +1434,7 @@ function installRegions(o) {
     if (!id) return null;
     const g = named(p, id);
     const above = g.above.length > 4 ? [...g.above.slice(0, 3), "…", g.above.at(-1)] : g.above;
-    const [unused, unsure] = [
-      g.unused ? `Do not use this region: ${g.unused}.` : "",
-      certainAt(p, at)
-    ];
+    const [unused, unsure] = [g.unused ? `Do not use this region: ${g.unused}.` : "", certainAt(p, at)];
     return {
       id,
       brief: [g.name, unused, unsure, p.facts.from].filter(Boolean),
