@@ -90,7 +90,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // the class selected); null: the selected class's item of the label set's list
   let doc = Math.random().toString(36).slice(2, 10), grid = null, drawing = null, rebuilding = null, last = null, lastTry = null, rebuildLog = [], status = 'trace: off', linkNote = '';
   const nonce = Math.random().toString(36).slice(2, 6);                          // layer URL revisions differ between page sessions (a link's rev is not ours)
-  const bases = new Map(), docOf = new Map(); let nextBase = 1;                  // loaded label documents (their text, their doc_id), by id; re-export starts from them
+  const bases = new Map(); let nextBase = 1;                                     // loaded label documents (their text), by id; re-export starts from them
   const pinned = new Set();                                                      // outline annotations of a link that are shown but not rebuilt (loaded from a file)
   const hidden = new Set(); let hideRev = 0;                                     // shapes hidden in this view (list of annotations, #149): outline and fill; not in exports or links, kept in project files (#253)
   // comments on shapes (#462): the records written here, and those of each shape as its file has them (a shape whose list is another one now is
@@ -206,7 +206,12 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   }
   const hasLoaded = () => store.edits.some((e) => e.loaded);
   const heldByNone = (e) => !e.shape && !e.removed && !!e.data && e.data.length > 0;   // voxels of a file that no shape holds
-  const fileOf = (e) => docOf.get(e.loaded) || String(e.loaded);                     // the file of a loaded edit, by its doc_id: it stays over a save
+  // the file of a loaded edit, by its doc_id, which stays over a save; read from the file's text, so it comes along wherever that goes. One file is loaded at a time
+  let idText = null, idSeen = '';
+  const fileOf = (e) => {
+    const t = bases.get(e.loaded); if (t !== idText) { idText = t; try { const d = JSON.parse(t), lab = d && d.schema === 'hwseg.project' ? d.labels : d; idSeen = (lab && typeof lab.doc_id === 'string' && lab.doc_id) || ''; } catch (x) { idSeen = ''; } }
+    return idSeen || String(e.loaded);
+  };
   // What the last export or project file holds: the edits as they were then (stale: they were changed since in another way). Labels a link redrew and a file just
   // loaded count as saved (the link and the file have them). Asked before the view goes (shell.js, unsaved).
   const mark = () => ({ store, rev: store.rev, edits: new Set(store.edits) });
@@ -901,7 +906,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       try { const meta = JSON.parse(t.get(0)), m = t.get(1), b = m.getBuffer('u8'); const data = b.data.slice(); b.release(); m.destroy(); return { meta, data }; } finally { t.destroy(); fn.destroy(); } })
       .catch((e) => { throw new Error(pyWhy(e)); });
     if (at !== cleared) throw new Error('the labels were cleared meanwhile');
-    const bid = nextBase++; bases.set(bid, text); docOf.set(bid, lab.doc_id);
+    const bid = nextBase++; bases.set(bid, text);
     // loaded voxels are shown as blocks and loaded shapes drawn, in the order they were painted (#254): in a label set that splits
     // into its shapes (trace.load), the blocks hold what no shape covers and each filled shape brings its own voxels (`mask`), so it
     // can be edited as a drawn one is; in a set that does not, the blocks hold every voxel and its shapes come without voxels
@@ -999,7 +1004,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     /** what just happened on the page is the next step for undo: { undo, redo }, or null when it no longer counts */
     aside(s) { aside = s && { ...s, store, place: place(), undone: false }; },
     thickness,
-    clear() { cleared++; endWork(); if (drawing) endDrawing(); select(null); hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); docOf.clear(); pinned.clear(); mine.clear(); fromFile.clear(); left.clear(); away = null; doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
+    clear() { cleared++; endWork(); if (drawing) endDrawing(); select(null); hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); pinned.clear(); mine.clear(); fromFile.clear(); left.clear(); away = null; doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
     counts: (task = opt.task) => store.counts(task),
     info: () => ({ grid: grid && { level: grid.level, shape: grid.shape, vs: grid.vs, off: grid.off }, edits: store.edits.length, doc, last, loaded: hasLoaded(), drawing: !!drawing, placing: drawing && drawing.clicks ? drawing.pts.length : 0, low: !!drawing && drawing.down.y > innerHeight / 2, ready: !!(drawing && drawing.clicks && drawing.pts.length >= minVertices(kindNow(drawing))), byHand: reach > 1, linkNote, lastTry, rebuildLog }),
     bounds: (task = opt.task) => taskBounds(store.edits, task),
