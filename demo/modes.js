@@ -2768,7 +2768,7 @@ var OTHERS = new RegExp(
   "gi"
 );
 var TIES = {
-  position: ["position", "section", "contrast"],
+  position: ["order", "position", "section", "contrast"],
   section: ["section", "position", "contrast"],
   contrast: ["contrast", "position", "section"]
 };
@@ -2840,7 +2840,10 @@ function inOrder2(items, key, compare = {}) {
     const full = list2.map((t) => ({
       t,
       path: t.path,
-      facts: Object.fromEntries(FACTS.map((k) => [k, k === "position" ? valueOf(t, k) : valueOf(t, k)?.toString()]))
+      facts: {
+        ...Object.fromEntries(FACTS.map((k) => [k, k === "position" ? valueOf(t, k) : valueOf(t, k)?.toString()])),
+        order: t.facts.order
+      }
     }));
     if (FACTS.includes(key)) return inStackOrder(full, key).map((x) => x.t);
     const cmp2 = compare[key] ?? byName;
@@ -2878,6 +2881,7 @@ function sectionsOf(items, compare = {}) {
       block: blockOf(list2[0]),
       section: valueOf(list2[0], "section")?.toString(),
       position: at && valueOf(at, "position"),
+      order: list2.find((t) => t.facts.order !== void 0)?.facts.order,
       from: at?.facts.from,
       items: list2
     };
@@ -2890,6 +2894,7 @@ function gapsOf(sections) {
     const steps = pairs.map(([a2, b]) => a2.position !== void 0 && b.position !== void 0 ? b.position - a2.position : 0).filter((d) => d > 0).sort((a2, b) => a2 - b);
     const usual = steps[steps.length >> 1];
     for (const [a2, b] of pairs) {
+      if (a2.order !== void 0 || b.order !== void 0) continue;
       let gap;
       if (usual !== void 0) {
         if (a2.position !== void 0 && b.position !== void 0)
@@ -2925,7 +2930,8 @@ function rowsOf(samples, positions) {
       facts: {
         section: e?.section ?? s2.sample,
         contrast: slab.stain || void 0,
-        ...p ? { position: p[0], from: p[1] } : e?.position !== void 0 ? { position: e.position, from: e.from } : {}
+        ...p ? { position: p[0], from: p[1] } : e?.position !== void 0 ? { position: e.position, from: e.from } : {},
+        ...e?.order !== void 0 ? { order: e.order } : {}
       },
       s: s2,
       slab
@@ -3165,6 +3171,7 @@ function parseEntries(json, dataset) {
       ...section2 ? { section: section2 } : {},
       ...contrast ? { contrast } : {},
       ...typeof f.position === "number" && Number.isFinite(f.position) ? { position: f.position } : {},
+      ...Number.isSafeInteger(f.order) ? { order: f.order } : {},
       ...from ? { from } : {}
     };
     return [
