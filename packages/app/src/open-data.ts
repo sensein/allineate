@@ -57,7 +57,7 @@ import {
 import { factsIn, listedFacts, siteEntries } from './entries.js';
 import { knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
-import { leftText as leftOfLink, ONLY_IMAGES, readPasted, type PastedLink } from './pasted-link.js';
+import { leftText as leftOfLink, ONLY_IMAGES, readPasted, tooLong, type PastedLink } from './pasted-link.js';
 import { seenIn } from './layer-list.js';
 import { positive, twoWays } from './numbers.js';
 import { outOfMemory } from '@legacy/zarr.js';
@@ -394,6 +394,8 @@ export function installOpenData(o: OpenDataOptions) {
   const imagesText = (n: number) => `${n} image${n === 1 ? '' : 's'}`;
 
   async function look() {
+    const long = tooLong(input.value);
+    if (long) return tell(long, true);
     let t = parseTarget(input.value);
     const pasted = t ? null : await readPasted(input.value);
     const link = pasted?.link;

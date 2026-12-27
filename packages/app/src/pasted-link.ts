@@ -3,7 +3,7 @@
 import { hashValue, problemsText, readLinkedView, unpackedHash } from '../../core/src/shared-view.js';
 
 /** the most text that is looked at, and the most images of one link */
-const MOST = { text: 2_000_000, sources: 2000 };
+export const MOST = { text: 2_000_000, sources: 2000 };
 const IN_ARCHIVE = /dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![0-9a-f-])/g;
 
 export interface PastedLink {
@@ -30,6 +30,12 @@ function addresses(source: unknown): string[] {
   if (Array.isArray(source)) return source.slice(0, MOST.sources).flatMap((x) => (Array.isArray(x) ? [] : addresses(x)));
   return source && typeof source === 'object' ? addresses((source as { url?: unknown }).url) : [];
 }
+
+/** what to say of a text that is too long to be looked at, else '' */
+export const tooLong = (text: string): string =>
+  text.trim().length > MOST.text
+    ? 'This link is too long: this page reads up to 2,000,000 characters. Copy it again with fewer layers or notes.'
+    : '';
 
 /** Null when the text is not a link with a view of Neuroglancer in it. */
 export function readLink(text: string): PastedLink | null {

@@ -3,7 +3,7 @@
 import { readStart, type Start } from '../again.js';
 import { drawFirst, modesCss, safeLayout } from '../modes/first.js';
 import { packedIn, unpackedHash } from '../../../core/src/shared-view.js';
-import { FRONT_TITLE, wantsFront } from './address.js';
+import { FRONT_TITLE, leaveForFront, wantsFront } from './address.js';
 import { keepStorageApart } from '../../../core/src/nested-site.js';
 import { needSecureAddress } from './secure.js';
 import { showSiteLabel } from './site-label.js';
@@ -24,6 +24,11 @@ document.addEventListener(
 document.documentElement.dataset.page = front ? 'front' : 'app';
 if (front) document.title = FRONT_TITLE;
 if (!front) {
+  // an app that the front page opened on itself (front/index.ts) and that was loaded again: "back" then changes only the address
+  const { search } = location;
+  addEventListener('popstate', () => {
+    if (location.search !== search && wantsFront(location)) leaveForFront();
+  });
   const l = document.createElement('link');
   l.rel = 'modulepreload';
   l.href = 'shell.js';

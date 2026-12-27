@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { acquisitionsOf } from '../src/modes/catalog.js';
 import { parseTarget } from '../src/dandi.js';
 import { packedHash } from '../../core/src/shared-view.js';
-import { leftText, readLink, readPasted } from '../src/pasted-link.js';
+import { leftText, MOST, readLink, readPasted, tooLong } from '../src/pasted-link.js';
 
 const A = '0bda7c93-58c4-4b4e-b1b8-1de2ff0bbd1f';
 const B = '1bda7c93-58c4-4b4e-b1b8-1de2ff0bbd1f';
@@ -53,6 +53,10 @@ describe('a pasted link of Neuroglancer', () => {
     const say = { link: null, say: 'Open this link in the address bar.' };
     expect(await readPasted(`https://x.org/index.html${await packedHash(view)}`)).toEqual(say);
     expect(await readPasted(`https://x.org/index.html#s=${encodeURIComponent(view)}`)).toEqual(say);
+  });
+  it('says that a text is too long to be looked at', () => {
+    expect(tooLong(` ${'x'.repeat(MOST.text)} `)).toBe('');
+    expect(tooLong('x'.repeat(MOST.text + 1))).toMatch(/^This link is too long: .* 2,000,000 characters\. Copy it again with fewer/);
   });
   it('says how many images stay out', () => {
     expect(leftText(0)).toBe('');
