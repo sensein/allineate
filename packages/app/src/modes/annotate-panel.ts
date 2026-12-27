@@ -31,6 +31,8 @@ export interface PanelRegion extends Region {
   drawnHere: boolean;
   saved: boolean;
   author?: string;
+  /** a model found it, and a person kept it (#450) */
+  run?: boolean;
   /** when it was drawn (ISO time), as stored; a file may not say it */
   created?: string;
   area?: number;
@@ -137,7 +139,8 @@ export function planeText(r: PanelRegion): string {
  * is long, and its invisible characters are shown, so that it cannot turn around the words after it, such as "from a file"
  */
 export function factLines(r: PanelRegion, stain: string): [string, string] {
-  const who = r.drawnHere ? 'by you' : r.author && r.author !== 'anonymous' ? `by ${shownText(r.author)}` : 'no name given';
+  const by = r.drawnHere ? 'by you' : r.author && r.author !== 'anonymous' ? `by ${shownText(r.author)}` : 'no name given';
+  const who = r.run ? `found by a model, ${by.startsWith('by') ? `kept ${by}` : by}` : by;
   return [
     [kindText(r), planeText(r), stain, sizeText(r)].filter(Boolean).join(' · '),
     [r.label.term && shownText(r.label.term), who, r.loaded ? 'from a file' : '', r.edited_by ? `edited by ${shownText(r.edited_by)}` : '']
