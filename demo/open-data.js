@@ -48,18 +48,6 @@ var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
 var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
 
-// packages/core/src/host.ts
-var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
-
-// packages/core/src/zarrimage.ts
-var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
-var ZARR_URL = /^(?:zarr:\/\/)?https:\/\/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/(?:[A-Za-z0-9_.-]+\/)*$/;
-var zarrIdOf = (url) => /(^|\/)\.{1,2}(\/|$)/.test(url) ? null : ZARR_URL.exec(url)?.[1] ?? null;
-function imageLevels(v) {
-  if (v.zarr?.length !== 1) return planeLevels(v.size, v.voxel);
-  return v.zarr[0].levels.map((L) => ({ ...L, sp: L.factor.map((f, a) => f * (v.voxel[a] ?? 1)) }));
-}
-
 // packages/core/src/answer.ts
 var STALLED = 6e4;
 function timeLimit(stop, ms = STALLED) {
@@ -97,6 +85,18 @@ async function textUpTo(r, most) {
     }
     out += words.decode(value, { stream: true });
   }
+}
+
+// packages/core/src/host.ts
+var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
+
+// packages/core/src/zarrimage.ts
+var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
+var ZARR_URL = /^(?:zarr:\/\/)?https:\/\/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/(?:[A-Za-z0-9_.-]+\/)*$/;
+var zarrIdOf = (url) => /(^|\/)\.{1,2}(\/|$)/.test(url) ? null : ZARR_URL.exec(url)?.[1] ?? null;
+function imageLevels(v) {
+  if (v.zarr?.length !== 1) return planeLevels(v.size, v.voxel);
+  return v.zarr[0].levels.map((L) => ({ ...L, sp: L.factor.map((f, a) => f * (v.voxel[a] ?? 1)) }));
 }
 
 // packages/core/src/align3d.ts
@@ -450,6 +450,184 @@ var LIMITS = {
   uint64: [0, 2 ** 64],
   float32: [0, 1]
 };
+
+// packages/core/src/pack.ts
+var TooLong = class extends Error {
+};
+var WORD = /^[A-Za-z0-9_-]+$/;
+async function through(bytes2, t, max, piece) {
+  const to = t.writable.getWriter();
+  const out = t.readable.getReader();
+  let over = false;
+  void (async () => {
+    for (let i = 0; i < bytes2.length && !over; i += piece) await to.write(bytes2.slice(i, i + piece));
+    if (!over) await to.close();
+  })().catch(() => {
+  });
+  const parts = [];
+  let n = 0;
+  for (; ; ) {
+    const { done, value } = await out.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) {
+      over = true;
+      void out.cancel().catch(() => {
+      });
+      throw new TooLong(`larger than ${max} bytes`);
+    }
+    parts.push(value);
+  }
+  const all = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) {
+    all.set(p, at);
+    at += p.length;
+  }
+  return all;
+}
+async function unpackText(word, max, form) {
+  try {
+    if (word.length > 1.4 * max) throw new TooLong(`packed, it is larger than ${max} bytes`);
+    if (!WORD.test(word)) throw new Error("not a word");
+    const raw = atob(word.replace(/-/g, "+").replace(/_/g, "/"));
+    const b = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await through(b, new DecompressionStream(form), max, 4096));
+  } catch (e) {
+    if (e instanceof TooLong) throw e;
+    throw new Error("the link is cut or changed", { cause: e });
+  }
+}
+
+// packages/core/src/shared-view.ts
+var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+var VIEW_DEPTH = 100;
+function deeperThan(value, max) {
+  let level = [value];
+  for (let depth = 0; ; depth++) {
+    const next = [];
+    for (const v of level) if (v && typeof v === "object") for (const x of Object.values(v)) next.push(x);
+    if (!level.some((v) => v && typeof v === "object")) return false;
+    if (depth >= max) return true;
+    level = next;
+  }
+}
+var isSingle = (x) => typeof x === "string" || typeof x === "number" || typeof x === "boolean";
+var hasViews = (x) => isRecord(x) && Array.isArray(x.views);
+var hasChannels = (x) => isRecord(x) && Array.isArray(x.channels);
+var CHOICES = [
+  ["sub", "subject", isSingle],
+  ["stain", "stain", isSingle],
+  ["sample", "sample", isSingle],
+  ["session", "acquisition", isSingle],
+  ["mode", "slab or strip", isSingle],
+  ["strip", "strip", isSingle],
+  ["imageId", "image", isSingle],
+  ["name", "name of the image", isSingle],
+  ["local", "image of this computer", isSingle],
+  ["app", "mode of the page", isSingle],
+  ["model", "model", isSingle],
+  ["exp", "experimental models", isSingle],
+  ["depth", "depth", isSingle],
+  ["diam", "object diameter", isSingle],
+  ["auto", "run the model again", isSingle],
+  ["alpha", "opacity", isSingle],
+  ["even", "even illumination", isSingle],
+  ["seams", "seams", isSingle],
+  ["places", "places of the strips", isSingle],
+  ["views", "views side by side", hasViews],
+  ["ch", "channels", hasChannels],
+  ["annotate", "Annotate", isRecord],
+  ["review", "Review", isRecord],
+  ["explore", "list of Explore", isRecord]
+];
+function readableChoices(ui) {
+  const out = { ...ui };
+  const lost = [];
+  for (const [key, words, form] of CHOICES) {
+    if (out[key] === void 0 || form(out[key])) continue;
+    if (out[key] !== null) lost.push(words);
+    delete out[key];
+  }
+  return { ui: out, lost };
+}
+function readableView(saved) {
+  if (!isRecord(saved)) return { view: null, problems: ["it does not hold a view"] };
+  const problems = [];
+  const part = (key, what) => {
+    const v = saved[key];
+    if (v === void 0 || v === null) return void 0;
+    if (!isRecord(v)) problems.push(`${what} cannot be read`);
+    else if (deeperThan(v, VIEW_DEPTH))
+      problems.push(`${what} ${key === "ui" ? "are" : "is"} nested too deeply (more than ${VIEW_DEPTH} levels)`);
+    else return v;
+    return void 0;
+  };
+  const { ui, lost } = readableChoices(part("ui", "the choices of its view") ?? {});
+  if (lost.length) problems.push(`these choices of its view cannot be read: ${lost.join(", ")}`);
+  let ng = part("ng", "the state of its viewer");
+  if (ng && ng.layers !== void 0 && ng.layers !== null) {
+    const list4 = Array.isArray(ng.layers) ? ng.layers : null;
+    const layers = (list4 ?? []).filter(isRecord);
+    if (!list4) problems.push("its list of layers cannot be read");
+    else if (layers.length < list4.length) {
+      const n = list4.length - layers.length;
+      problems.push(`${n} ${n === 1 ? "entry of its list of layers is not a layer" : "entries of its list of layers are not layers"}`);
+    }
+    if (!list4 || layers.length < list4.length) ng = { ...ng, layers };
+  }
+  const view = { ...saved, ui, ng };
+  if (!ng) delete view.ng;
+  return { view, problems };
+}
+function hashValue(hash, key) {
+  const part = hash.replace(/^#/, "").split("&").find((x) => x === key || x.startsWith(`${key}=`));
+  return part === void 0 ? null : new URLSearchParams(part).get(key);
+}
+var VIEW_BYTES = 2e6;
+var UNPACK_MS = 1e4;
+var LARGE = "it holds more than a link can (2 MB)";
+var OLD = "this browser is too old. Open it in a newer one";
+var LATE = "unpacking it took more than 10 seconds. Try again";
+var packedIn = (hash) => {
+  const s = hashValue(hash, "s");
+  return s !== null && WORD.test(s) ? s : null;
+};
+async function unpackedHash(hash) {
+  const word = packedIn(hash);
+  if (word === null) return { hash };
+  if (typeof DecompressionStream === "undefined") return { hash, unread: OLD };
+  let timer;
+  const tooLate = new Error(LATE);
+  const late = new Promise((_, no) => {
+    timer = setTimeout(() => no(tooLate), UNPACK_MS);
+  });
+  try {
+    const text5 = encodeURIComponent(await Promise.race([unpackText(word, VIEW_BYTES, "deflate"), late]));
+    if (text5.length > VIEW_BYTES) return { hash, unread: LARGE };
+    const parts = hash.replace(/^#/, "").split("&");
+    parts[parts.findIndex((p) => p.startsWith("s="))] = `s=${text5}`;
+    return { hash: `#${parts.join("&")}` };
+  } catch (e) {
+    if (e === tooLate) return { hash, unread: LATE };
+    return e instanceof TooLong ? { hash, unread: LARGE } : { hash };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function readLinkedView(text5) {
+  let saved;
+  try {
+    if (text5.length > VIEW_BYTES || encodeURIComponent(text5).length > VIEW_BYTES) return { view: null, problems: [LARGE] };
+    saved = JSON.parse(text5);
+  } catch {
+    return { view: null, problems: ["it is not complete, or not a link of this page"] };
+  }
+  return readableView(saved);
+}
+function problemsText({ view, problems }, what) {
+  return problems.length ? `The ${what} could not be read${view ? " in full" : ""}: ${problems.join("; ")}.` : "";
+}
 
 // packages/core/src/ng-state.ts
 var apartName = (i) => i ? `image, channel ${i + 1}` : "image";
@@ -2534,7 +2712,7 @@ var ALONE = "(?![A-Za-z0-9µ]|[-.,]\\d)";
 var SECTION = new RegExp(`(?<![A-Za-z])(?:section|slice|sec)[ _-]{0,3}(?:(?:no|nr)\\.?|#)?[ _-]{0,3}(\\d{1,5})${ALONE}`, "gi");
 var BARE = new RegExp(`(?<![A-Za-z0-9'’])s[ _-]?(\\d{1,5})${ALONE}`, "gi");
 var SLIDE = /(?<![A-Za-z])slides?[ _-]{0,3}(?:(?:no|nr)\.?|#)?[ _-]{0,3}\d/i;
-var WORD = /(?<![A-Za-z])(?:section|slice|sec)s?[ _-]{0,3}(?:(?:no|nr)\.?|#)?[ _-]{0,3}\d/i;
+var WORD2 = /(?<![A-Za-z])(?:section|slice|sec)s?[ _-]{0,3}(?:(?:no|nr)\.?|#)?[ _-]{0,3}\d/i;
 var OTHERS = new RegExp(
   "(?<![A-Za-z])(?:sub|subject|mouse|mice|rat|monkey|animal|case|brain|id|region|roi|r|m|ch|channel|scene|series)[ _-]?\\d+(?![A-Za-z0-9])|(?<![A-Za-z0-9])\\d+(?:\\.\\d+)?(?:x|um|µm|nm)(?![A-Za-z0-9])",
   "gi"
@@ -2546,7 +2724,7 @@ var only = (text5, x) => {
 function guessSection(parts) {
   const texts = parts.map((p) => p.replace(DATES, "§"));
   if (texts.some((t) => SLIDE.test(t))) return void 0;
-  for (const t of texts) if (WORD.test(t)) return only(t, SECTION);
+  for (const t of texts) if (WORD2.test(t)) return only(t, SECTION);
   const name = texts[0];
   const rest = name.replace(OTHERS, "§").replace(BARE, "§");
   return /\d/.test(rest) ? void 0 : only(name, BARE);
@@ -3584,6 +3762,18 @@ function readLink(text5) {
   const zarrs = [...new Set(all.flatMap(idsIn))].slice(0, MOST3.sources);
   return { zarrs, others: all.filter((u) => !idsIn(u).length && !u.startsWith("local://")).length };
 }
+async function readPasted(text5) {
+  const t = text5.trim();
+  const at = t.indexOf("#");
+  const hash = at < 0 ? "" : t.slice(at);
+  if (hashValue(hash, "s") === null) return { link: readLink(t), say: "" };
+  const r = await unpackedHash(hash);
+  const link = readLink(t.slice(0, at) + r.hash);
+  if (link) return { link, say: "" };
+  const { view, problems } = readLinkedView(hashValue(r.hash, "s"));
+  if (view) return { link, say: "Open this link in the address bar." };
+  return { link, say: problemsText({ view, problems: r.unread ? [r.unread] : problems }, "link") };
+}
 var images = (n) => `${n} image${n === 1 ? "" : "s"}`;
 var leftText = (n) => n ? `The link has ${images(n)} more, which ${n === 1 ? "is" : "are"} not shown here.` : "";
 var ONLY_IMAGES = "Only the images of the link are used, not its colors or its position.";
@@ -4421,11 +4611,11 @@ function alignFile(v, i) {
   const [own, first] = [systemOf2(b), systemOf2(v)];
   const back = inverse(own.matrix);
   if (typeof fit2 === "string" || !back) return null;
-  const through = (p) => applied(first.matrix, applied(b.matrix, applied(back, p)));
+  const through2 = (p) => applied(first.matrix, applied(b.matrix, applied(back, p)));
   const [from, to] = [flat(b) ? [1, 2] : [0, 1, 2], flat(b) && flat(v) ? [1, 2] : [0, 1, 2]];
   const middle = flat(b) ? applied(own.matrix, [0.5, 0, 0])[0] : 0;
-  const zero = through([middle, 0, 0]);
-  const at = from.map((k) => through([0, 1, 2].map((j) => (j === k ? 1 : 0) + (j === 0 ? middle : 0))));
+  const zero = through2([middle, 0, 0]);
+  const at = from.map((k) => through2([0, 1, 2].map((j) => (j === k ? 1 : 0) + (j === 0 ? middle : 0))));
   const affine = to.map((r) => [...at.map((p) => p[r] - zero[r]), zero[r]]);
   const known = (x) => x.voxel[1] !== null && x.voxel[2] !== null;
   const system = (x, name, axes) => ({
@@ -4674,7 +4864,8 @@ function installOpenData(o) {
   const imagesText = (n) => `${n} image${n === 1 ? "" : "s"}`;
   async function look() {
     let t = parseTarget(input.value);
-    const link = t ? null : readLink(input.value);
+    const pasted = t ? null : await readPasted(input.value);
+    const link = pasted?.link;
     if (link?.elsewhere)
       return tell(
         "This link keeps its view on another server, and this page reads only what is in the link itself. Open it, and copy the long link.",
@@ -4683,7 +4874,8 @@ function installOpenData(o) {
     if (link && !link.zarrs.length)
       return tell("None of the images in this link is in the DANDI archive, and this page opens images from there.", true);
     if (link) t = { zarr: link.zarrs[0] };
-    if (!t) return tell("This is not a dandiset number, a link to the DANDI archive or to Neuroglancer, or an asset id.", true);
+    if (!t)
+      return tell(pasted?.say || "This is not a dandiset number, a link to the DANDI archive or to Neuroglancer, or an asset id.", true);
     if (!await mayReplace()) return;
     if (link && await o.slabOf?.(link)) return void dlg.close();
     const mine = begin();

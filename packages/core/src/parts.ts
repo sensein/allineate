@@ -3,7 +3,7 @@
 import { FAILED, partCount, VISIBLE, type ChunkQueueLike, type SourceLike } from './memory.js';
 import { volumeIdOf } from './volumes.js';
 
-const [DOWNLOADING, QUEUED] = [3, 4];
+const [HELD, DOWNLOADING, QUEUED] = [2, 3, 4];
 
 /** a part of an image, not a list of its sizes, a mesh or a result of a model: those have messages of their own */
 function isImage(source: SourceLike): boolean {
@@ -15,11 +15,26 @@ export class MissingParts {
   /** how many parts in view were given up, and how many are still on their way */
   failed = 0;
   waiting = 0;
+  /**
+   * how often parts were found that have come since the look before, of images that Neuroglancer reads itself, such as the MRI. The page does
+   * not see these reads, but its own can wait for a connection behind them (#442)
+   */
+  came = 0;
+  private readonly held = new WeakMap<SourceLike, number>();
   private asked = 0;
   constructor(private readonly queue: ChunkQueueLike) {}
   async look(): Promise<void> {
     const { asked } = this;
     const all = [...(await this.queue.getStatistics())].filter(([source]) => isImage(source));
+    let more = false;
+    for (const [source, s] of all) {
+      if (volumeIdOf(source.parameters?.url ?? '')) continue; // the page reads these
+      let n = 0;
+      for (let i = 0; i < 3 * (HELD + 1); i++) n += partCount(s, Math.floor(i / 3), i % 3);
+      more ||= n > (this.held.get(source) ?? 0);
+      this.held.set(source, n);
+    }
+    if (more) this.came++;
     if (asked !== this.asked) return;
     const inView = (state: number) => all.reduce((a, [, s]) => a + partCount(s, state, VISIBLE), 0);
     this.failed = inView(FAILED);
