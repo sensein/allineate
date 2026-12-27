@@ -413,10 +413,11 @@ var historyEditors = (list2, earlier) => [
     ...list2.filter((r) => isHistory(r) && r.kind !== "shape.delete").map((r) => r.by)
   ])
 ];
-function historyLine(list2, own, earlier = null, name = (s2) => s2, author) {
+function historyLine(list2, own, earlier = null, name = (s2) => s2, author, kept2) {
   const who = historyEditors(list2, earlier);
   const one = who.length === 1 ? who[0] === NO_NAME ? "a person without a name" : name(who[0]) : countText(who.length, "person", "people");
-  const edits = who.length ? `edited by ${one}` : "";
+  const keeper = kept2 && (kept2.by && kept2.by !== NO_NAME ? name(kept2.by) : "a person without a name");
+  const edits = [...keeper ? [`kept by ${keeper}`] : [], ...who.length ? [`edited by ${one}`] : []].join(", ");
   const d = firstDraft(list2, own);
   if (!d) return edits ? `It is not known who drafted it; it was ${edits}.` : "It is not known who drafted it.";
   const by2 = d.source === "human" && author && author !== NO_NAME ? name(author) : madeText(d, name);
@@ -432,9 +433,10 @@ var STEP_WHAT = {
   "shape.delete": "deleted it in another file"
   // a shape that is here: a merge kept it, as the other file had it
 };
-function historySteps(list2, earlier = null) {
+function historySteps(list2, earlier = null, kept2) {
   const steps = list2.filter(isHistory).map((r) => ({ at: r.at, by: r.by, what: STEP_WHAT[r.kind] }));
   if (earlier) steps.push({ at: earlier.at, by: earlier.by || NO_NAME, what: "edited it" });
+  if (kept2) steps.unshift({ at: kept2.at, by: kept2.by || NO_NAME, what: "kept what the model found" });
   return steps.sort((a2, b) => a2.at < b.at ? -1 : a2.at > b.at ? 1 : 0);
 }
 
@@ -1146,8 +1148,8 @@ function alsoText(names = [], other = []) {
 }
 function historyTexts(hist, now = /* @__PURE__ */ new Date()) {
   return {
-    line: historyLine(hist.records, hist.was, hist.earlier, shownText, hist.author),
-    steps: historySteps(hist.records, hist.earlier).map(
+    line: historyLine(hist.records, hist.was, hist.earlier, shownText, hist.author, hist.kept),
+    steps: historySteps(hist.records, hist.earlier, hist.kept).map(
       (s2) => `${s2.at ? timeText(s2.at, now) + " · " : ""}${writerText(shownText(s2.by))} ${s2.what}`
     ),
     ...hist.also?.length ? { also: alsoText(hist.also, hist.otherOutline) } : {}

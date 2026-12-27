@@ -463,6 +463,8 @@ stains side by side). At the lower right are the place under the pointer (click 
 
 A run never changes the shapes that are there. A kept shape is an outline without a fill, and the file says which model found it. Holes are not in
 the outline, and the page says how many there were. Running the same model again replaces its proposals that are still open in that place.
+You can correct a kept shape like one that you drew, also after you saved and opened it. Its history says which model drafted it, who kept it
+and who changed it.
 Proposals are not saved: keep the good ones before you close the page. No result has been checked by people, so look at every shape.
 
 **•••** in the top bar holds what you need less often: **Open data**, the results of software in the view with a box for each (`M` hides and shows them),

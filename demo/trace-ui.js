@@ -672,7 +672,11 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // keeps every other one as it was. What a loaded shape must keep says `held`. `touched`: it only takes the new color of its label,
   // which another shape was given: nobody edited it, so it records nothing
   function asLoaded(e, edit, touched = false, kind = 'shape.outline', replaces = true) {
-    if (!e.loaded) return edit;
+    if (!e.loaded) {                                                             // drawn here: its author says it. Found by a model and kept (#450): what the person changed is written down from the start
+      const made = touched ? null : madeOf(runProvenance(e.shape.params)); if (!made) return edit;
+      const h = historyEdit(recordsOf(edit.shape), { shape: edit.shape.id, by: opt.annotator || NO_NAME, kind, ...(replaces ? { from: made } : {}) }, freshEdits); if (h.id) { freshEdits.add(h.id); mine.add(h.id); }
+      return { ...edit, shape: withRecords(edit.shape, h.records) };
+    }
     const keep = { loaded: e.loaded, ...(e.fixed ? { fixed: e.fixed } : {}), ...(e.rings ? { rings: e.rings } : {}), ...(e.made ? { made: e.made } : {}), ...(e.was ? { was: e.was } : {}) };
     if (touched) return { ...edit, ...keep, ...(e.edited ? { edited: true } : { touched: true }) };
     const by = opt.annotator || NO_NAME, h = historyEdit(recordsOf(edit.shape), { shape: edit.shape.id, by, kind, ...(replaces && e.was ? { from: e.was } : {}) }, freshEdits);
@@ -1279,11 +1283,12 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     // the regions list (#149): every shape with what the list shows, and whether its plane passes through the current position
     regions() {
       const pos = core.position(), gi = dimIdx(), historyOf = (e) => {                   // a shape of a file: its history (#451); a drawn one: by its author
-        if (!e.loaded) return {};
-        const s = e.shape, earlier = s.edited_by ? { by: s.edited_by, at: s.edited || '' } : null;   // an older file's edited_by is in its history
+        const s = e.shape, run = runOf(s.params) && madeOf(runProvenance(s.params)), kept = run ? { kept: { by: s.author || NO_NAME, at: s.created || '' } } : {};   // found by a model, kept by its author (#450)
+        if (!e.loaded) return run ? { history: { records: recordsOf(s).filter(isHistory), was: run, earlier: null, author: s.author, ...kept } } : {};
+        const earlier = s.edited_by ? { by: s.edited_by, at: s.edited || '' } : null;   // an older file's edited_by is in its history
         const others = (copiesOf(s) || []).filter((x) => x.id !== s.id), whose = (x) => (x.id.endsWith('/' + x.same) ? x.id.slice(0, -x.same.length - 1) : x.id);   // whose labels have it too (#469)
         const outline = (x) => JSON.stringify([x.axis, x.index, x.kind, x.vertices]), also = others.map(whose), otherOutline = others.filter((x) => outline(x) !== outline(s)).map(whose);
-        return { history: { records: recordsOf(s).filter(isHistory), was: e.was || null, earlier, author: s.author, ...(also.length ? { also, otherOutline } : {}) }, edited_by: undefined, edited: undefined };
+        return { history: { records: recordsOf(s).filter(isHistory), was: e.was || null, earlier, author: s.author, ...(run && e.was && e.was.source === 'pseudo' ? kept : {}), ...(also.length ? { also, otherOutline } : {}) }, edited_by: undefined, edited: undefined };
       };
       const list = store.edits.filter((e) => e.shape).map((e) => {
         const s = e.shape, here = !!grid && inSlab(pos[gi[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], factorAt(grid.f, s.axis)));
