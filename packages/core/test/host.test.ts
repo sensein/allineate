@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ANSWER_MS,
   CLAIM,
+  LINGER_MS,
   SERVE_TIMEOUT_MS,
   SegmentationStore,
   VolumeError,
@@ -102,9 +103,24 @@ describe('VolumeHost.serve', () => {
       await vi.advanceTimersByTimeAsync(1000);
       expect((await first).status).toBe(503);
       expect(ANSWER_MS).toBeLessThan(SERVE_TIMEOUT_MS);
+      const stopped = () => vi.mocked(p.chunk).mock.calls.map((c) => c[3]!.aborted);
+      expect(stopped()).toEqual([false, false]); // the next request can join the work
+      await vi.advanceTimersByTimeAsync(LINGER_MS);
+      expect(stopped()).toEqual([true, false]);
       done(new Uint32Array(64 * 64 * 16)); // the work went on
       expect((await later).status).toBe(200);
-      expect(vi.mocked(p.chunk).mock.calls.map((c) => c[3]!.aborted)).toEqual([true, false]);
+      expect([onError.mock.calls.length, h.stats.get('seg:X')!.errors, vi.getTimerCount()]).toEqual([0, 0, 0]);
+    });
+    it('work that fails after that is no message and no error: the next request says it', async () => {
+      const onError = vi.fn();
+      let fail!: (e: Error) => void;
+      const work = new Promise<Uint32Array>((_, no) => (fail = no));
+      const h = host({ info: async () => segInfo(geom), chunk: () => work }, onError);
+      const r = h.serve(chunk);
+      await vi.advanceTimersByTimeAsync(ANSWER_MS);
+      expect((await r).status).toBe(503);
+      fail(new Error('broken'));
+      await vi.advanceTimersByTimeAsync(0);
       expect([onError.mock.calls.length, h.stats.get('seg:X')!.errors, vi.getTimerCount()]).toEqual([0, 0, 0]);
     });
     it('a read that failed while the page was hidden is no message', async () => {

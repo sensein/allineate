@@ -984,6 +984,7 @@ function pickOwner(cands, requesterId) {
 var ZARR_PROBE = /(^|\/)(zarr\.json|\.zgroup|\.zattrs|\.zarray|\.zmetadata)$/;
 var TRANSIENT_NOTE_MS = 1e4;
 var ANSWER_MS = 24e4;
+var LINGER_MS = 15e3;
 var UNANSWERED_MS = 2e3;
 var UNANSWERED_PAUSE_MS = 6e4;
 var VolumeError = class extends Error {
@@ -1074,18 +1075,19 @@ var VolumeHost = class {
    * this page made when the worker picked it; when its claim is lower now, it answers 421 (not here any more).
    */
   async serve(req, minRank, signal) {
-    const limit = timeLimit(signal, this.options.answerMs ?? ANSWER_MS);
+    const limit = timeLimit(signal, ANSWER_MS);
+    const work = timeLimit(signal, ANSWER_MS + LINGER_MS);
     const late = new Promise(
       (answer) => limit.signal.addEventListener("abort", () => signal?.aborted || answer(errorReply(503, "not ready in time: ask again")))
     );
     try {
-      return await Promise.race([late, this.answer(req, minRank, limit.signal, signal)]);
+      return await Promise.race([late, this.answer(req, minRank, work.signal, limit.signal, signal).finally(work.done)]);
     } finally {
       limit.done();
     }
   }
-  /** `signal` ends the work: the request is late, or `gone`, and nobody waits for it */
-  async answer(req, minRank, signal, gone) {
+  /** `signal` ends the work. `late`: the request has its answer, so what becomes of the work is not said; `gone`: nobody waits for it */
+  async answer(req, minRank, signal, late, gone) {
     const st = this.stat(req);
     const since = Date.now();
     st.requests++;
@@ -1128,7 +1130,7 @@ var VolumeHost = class {
       r = checkReply(r, req, expected);
     } catch (e) {
       if (gone?.aborted) return errorReply(499, "nobody waits for this chunk any more");
-      if (signal.aborted) return errorReply(503, "not ready in time: ask again");
+      if (late.aborted) return errorReply(503, "not ready in time: ask again");
       if (e instanceof VolumeError && e.quiet) return errorReply(e.status, e.message);
       if (req.which !== "seg" && this.options.short?.(e)) return errorReply(503, "this device has no more memory");
       transient = e?.transient === true;
@@ -4482,6 +4484,7 @@ export {
   KINDS,
   LEGACY_HW_PREFIX,
   LINE_SHADER,
+  LINGER_MS,
   Lru,
   MEMORY_LIMITS,
   MissingParts,

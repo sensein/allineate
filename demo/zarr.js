@@ -25,6 +25,8 @@ UNPACK.onroom = () => LINE.next();
 // when nothing came for Zarr.quietLimit. It may first wait for one of the six connections: what comes for others counts for it too, but only until a
 // read asked for after it is answered, since then it has a connection. A small picture goes behind all others, so it has no limit until it is answered.
 // Counted in four ticks, not by the clock: after the page itself stood still, what came meanwhile is read before the next tick.
+// What takes the connections is not always heard: another tab, and in a hidden tab the MRI. A read that waits behind these can count as silent. That
+// costs little: nothing of it has come yet, and it is asked for again.
 export const READS = {
   on: new Set(), n: 0, answered: 0, timer: 0,
   heard: -Infinity,                                                            // when something last came (Date.now())

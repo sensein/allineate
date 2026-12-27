@@ -159,7 +159,8 @@ Rules the core keeps:
   (`HostOptions.workerUrl` against the message's `source.scriptURL`): another service worker of the same origin (another
   project on a shared host such as `<user>.github.io` can message every window of the origin) gets no claims and no
   data. The page answers each request within 240 s of its start (`ANSWER_MS` in `host.ts`, #442), whatever holds it up: then with
-  503, and Neuroglancer asks again. A model run goes on meanwhile. The worker gives up on a page after 290 s
+  503, and Neuroglancer asks again. The reads go on for 15 s more (`LINGER_MS`), so that the next request joins them and a slow
+  connection does not start again from zero. A model run goes on meanwhile. The worker gives up on a page after 290 s
   (`SERVE_TIMEOUT_MS`; Chrome stops a service worker fetch after 5 min), so that is only for a page that stands still. The page
   says so once for many requests, and not when it was hidden, since a tablet stops a hidden page. The worker keeps at most
   512 requests waiting (503 beyond). Replies carry `x-content-type-options: nosniff`. Tests: `router.test.ts`,
