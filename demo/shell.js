@@ -94,7 +94,7 @@ const channels = installChannels({
 const colors = installColor({ root: $('chanpanel'), slab: channels.panel, main: document.querySelector('main'), hook: () => hook(), image: () => current && current.image, plane: () => planeNow(), log: (m, k) => banner.log(m, k) });   // color images, and the background
 $('chanpanel').querySelector('summary').after($('evenrow'));                     // next to the channels; the modes put them into the one panel over the image
 // labels and brain regions over the image (#419), below the settings of the image. Of a slab they hold for its strips at their corrected places
-const regions = installRegions({ root: $('chanpanel'), base: new URL('./', location.href).href, log: (m, k) => banner.log(m, k), shown: () => regionsOn(),
+const regions = installRegions({ root: $('chanpanel'), base: new URL('./', location.href).href, log: (m, k) => banner.log(m, k), shown: () => regionsOn(), layer: (l) => { const h = hook(); if (h && h.ready && h.core) h.core.setPageLayer(l); },
   viewer: () => { const h = hook(); return h && h.ready && h.core ? { viewer: h.core.viewer, doc: $('ng').contentDocument } : null; } });
 function regionsOn() {
   const c = current; if (!c) return null;
