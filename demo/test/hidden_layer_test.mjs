@@ -14,8 +14,8 @@ const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '
 const csp = watchCsp(browser);
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 900) : '')); };
 
-/** a browser of its own, with the image or this link */
-async function person(url = URL1) {
+/** a browser of its own, with the image or this link; `before`: what is set up first */
+async function person(url = URL1, before = () => null) {
   const ctx = await browser.newContext({ viewport: { width: 1300, height: 850 } }), p = await ctx.newPage(); p.on('dialog', (d) => d.accept()); p.on('pageerror', (e) => check('page error', false, e.message));
   await ctx.addInitScript(() => { try { if (window.top === window) sessionStorage.setItem('hw-annotator', 'Ana'); } catch { /* a frame without storage */ } });
   const until = (f, a, timeout = 60000) => p.waitForFunction(f, a, { timeout }).then(() => true, () => false);
@@ -39,7 +39,7 @@ async function person(url = URL1) {
     const a = (await readProject(new Uint8Array(fs.readFileSync(await file.path())))).labels.flatMap((l) => l.doc.annotations);
     return { asked, ids: a.map((s) => s.id).sort().join(), texts: a.flatMap((s) => (s.properties.records || []).map((r) => `${s.id} ${r.text}`)).join() };
   };
-  await p.goto(url); await ready(); await sleep(800); return o;
+  await before(ctx); await p.goto(url); await ready(); await sleep(800); return o;
 }
 const list = (l) => [...l].sort().join(), J = JSON.stringify;
 
@@ -79,6 +79,10 @@ for (const mode of ['explore', 'review']) {
   const c = await person(), many = []; for (let i = 0; i < 21; i++) many.push(await c.draw(-900 + i * 85, {}, false)); await c.key('explore', '2'); const long = await c.link(); await c.close(); const d = await person(long), waits = await d.save();
   check('21 shapes on a hidden layer wait until the person allows them: Save says how many, and where to allow them', /shows 21 shapes that are not in the list/.test(waits.asked) && /allow them in the bar above/.test(waits.asked) && !waits.ids, J(waits));
   await d.p.click('#rv-bar-review'); await d.p.check('#rv-dialog .rv-item input[type=checkbox]'); await d.until(() => !document.getElementById('rv-allow').disabled); await d.p.screenshot({ path: path.join(SHOTS, 'hidden_layer_waits.png') }); await d.p.click('#rv-allow'); const then = await d.save(); check('... once they are allowed, the file has all of them', then.ids === list(many) && !then.asked, J([then.asked, then.ids && then.ids.split(',').length])); await d.close(); }
+
+// ---- the shapes cannot be redrawn, as when Python does not load: Save asks, and the page has no error of its own
+{ const a = await person(), all = [await a.draw(-500), await a.draw(-250)]; await a.key('explore', '2'); const link = await a.link(); await a.close(); const b = await person(link, (c) => c.route(/\/pyodide\.js/, (r) => r.abort())), no = await b.save();
+  check('a link whose shapes cannot be redrawn: Save says how many are not in the list, and "Do not save" writes no file', new RegExp(`shows ${all.length} shapes that are not in the list`).test(no.asked) && !no.ids, J(no)); await b.close(); }
 
 // ---- the layer with the labels is gone from the view, and only the outlines are left
 { const a = await person(), all = [await a.draw(-500), await a.draw(-250)], link = await a.link(), view = viewIn(link); await a.close(); view.ng.layers = view.ng.layers.filter((l) => l.name !== 'trace: regions'); const b = await person(withView(link, view)), at = await b.save();

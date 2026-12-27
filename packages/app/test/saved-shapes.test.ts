@@ -190,7 +190,8 @@ class Page {
       uiState: () => ({}),
       restore: async () => {},
       askAway: async (also = '') => {
-        this.asked = [also, this.hook.trace.away(true)].filter(Boolean).join('. ');
+        const only = this.hook.trace.notListed.shapes; // outlines whose shapes are not in the list, and that away() does not say (#580)
+        this.asked = [also, this.hook.trace.away(true), only && `This view shows ${only} more`].filter(Boolean).join('. ');
         return true;
       },
       savePoint: () => {
@@ -559,6 +560,8 @@ describe('the saved file after every order of steps (#539)', () => {
     expect(p.hook.trace.notListed).toEqual({ shapes: 1, how: 'lost' });
     expect(await p.frame()).toBe('back');
     expect(p.hook.trace.notListed.shapes).toBe(1);
+    await p.save();
+    expect(p.asked).toBe('This view shows 1 more');
   });
   it('an image whose shapes are kept no longer, after ten others: Save asks', async () => {
     const p = await begin('drawn');
