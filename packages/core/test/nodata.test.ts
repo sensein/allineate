@@ -292,10 +292,10 @@ describe('strips the archive does not hold completely', () => {
   afterEach(() => void vi.unstubAllGlobals());
 
   it('a metadata read that never answers is given up and read again, so the slab opens with every strip (#268)', async () => {
-    const { metaLimit, retryDelays } = Zarr,
+    const { quietLimit, retryDelays } = Zarr,
       whole = archive({}),
       asked: string[] = [];
-    Zarr.metaLimit = 30;
+    Zarr.quietLimit = 30;
     Zarr.retryDelays = [0, 0, 0];
     try {
       vi.stubGlobal('fetch', (url: string, o?: { signal?: AbortSignal }) => {
@@ -309,13 +309,13 @@ describe('strips the archive does not hold completely', () => {
       expect(s.lacks).toEqual([]);
       expect(asked.filter((x) => x === asked[0]).length).toBe(2);
     } finally {
-      Zarr.metaLimit = metaLimit;
+      Zarr.quietLimit = quietLimit;
       Zarr.retryDelays = retryDelays;
     }
   });
   describe('reads behind the others (#371)', () => {
-    const { metaLimit, retryDelays } = Zarr;
-    afterEach(() => void Object.assign(Zarr, { metaLimit, retryDelays }));
+    const { quietLimit, retryDelays } = Zarr;
+    afterEach(() => void Object.assign(Zarr, { quietLimit, retryDelays }));
     /** answers nothing that is asked with low priority; `low` and `others`: the files asked for */
     const busy = (answer: (url: string) => Promise<Response>) => {
       const low: string[] = [],
@@ -329,7 +329,7 @@ describe('strips the archive does not hold completely', () => {
       return { low, others };
     };
     it('they have no limit of their own, and are asked again once they are wanted, each file once', async () => {
-      Zarr.metaLimit = 10;
+      Zarr.quietLimit = 10;
       Zarr.retryDelays = []; // no second try: a read that was given up must not count as a failed one
       const { low, others } = busy(archive({})),
         now = new AbortController(),
@@ -413,7 +413,7 @@ describe('strips the archive does not hold completely', () => {
     await expect(new Slab(['a', 'c', 'e'].map(u)).init()).rejects.toThrow(/HTTP 500/);
   });
   describe('Zarr.held: whether the archive holds a whole strip, from listings (#273, #395)', () => {
-    const { metaLimit, retryDelays } = Zarr,
+    const { quietLimit, retryDelays } = Zarr,
       z = strip(u('f'), 0, 1, []);
     z.levels = Array.from({ length: 5 }, (_, l) => ({ ...z.levels[0]!, path: String(l), shape: [128, 256, 256], chunks: [64, 64, 64] }));
     const chunks = (l: { path: string; shape: number[]; chunks: number[] }) => {
@@ -452,7 +452,7 @@ describe('strips the archive does not hold completely', () => {
       silent = (signal: AbortSignal) =>
         new Promise<Response>((_, no) => signal.addEventListener('abort', () => no(signal.reason as Error)));
     beforeEach(() => void (Zarr.retryDelays = [0, 0, 0]));
-    afterEach(() => void Object.assign(Zarr, { metaLimit, retryDelays }));
+    afterEach(() => void Object.assign(Zarr, { quietLimit, retryDelays }));
 
     it('tells a whole strip from one with missing parts and one without any image', async () => {
       at(whole);
@@ -476,10 +476,10 @@ describe('strips the archive does not hold completely', () => {
       const again = at(part, broken);
       await expect(z.held(undefined, [])).rejects.toThrow(); // the caller asks again later
       expect(again()).toBe(1);
-      Zarr.metaLimit = 30;
+      Zarr.quietLimit = 30;
       for (const no of [says(503), says(429), says(500), silent]) {
         const asked = at(part, no);
-        await expect(z.held()).rejects.toThrow(/HTTP (503|429|500)|no answer within/);
+        await expect(z.held()).rejects.toThrow(/HTTP (503|429|500)|nothing came from/);
         expect(asked()).toBe(1);
       }
     });

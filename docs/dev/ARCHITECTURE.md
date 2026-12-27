@@ -483,11 +483,19 @@ an older one, that address does not exist, and nothing else happens.
 nothing for a minute is given up and tried once more; after that Neuroglancer asks again later (`READS` in `demo/zarr.js`). A slow
 connection is not a stalled one: any piece of a read starts its minute again. A read can also wait for one of the six connections.
 So what comes for others counts for it too, until a read asked for after it is answered: from then on it has a connection of its
-own. Neuroglancer reads the MRI itself, and the page does not see these reads. `MissingParts` (`parts.ts`) looks each second
+own. The browser's cache answers without a connection. It does not say so (the archive sends no `Timing-Allow-Origin`), so an
+answer within 200 ms (`Zarr.cacheTime`) does not show this. Neuroglancer reads the MRI itself, and the page does not see these reads. `MissingParts` (`parts.ts`) looks each second
 whether parts of it have come, and they count as well. At 3 Mbit/s the parts of a slab waited more than a minute behind the MRI.
 A small picture goes behind all others, so its minute starts with its answer, and so does that of a read outside the viewer's page
-(a model run, for example), which does not hear what comes for the viewer. The files with the sizes of a strip have a limit of their
-own (`Zarr.metaLimit`).
+(a model run, for example), which does not hear what comes for the viewer.
+
+The small files of a strip and the lists of its files have the same limit. The app page asks for the lists, outside the viewer's frame,
+and each second it takes over from the frame when something last came there (#438). So on a slow connection, where a list waits behind
+the images, the page does not say that the archive has not answered. It says so 20 seconds (`Zarr.newsLimit`) after the last data, or
+after a list has a connection of its own and gets nothing. Neuroglancer takes a part of the MRI whole, which can take a minute at
+0.5 Mbit/s, and nothing tells the page of its pieces. So while parts of the MRI are on their way (`MissingParts.coming`), it is 60
+seconds (`Zarr.quietLimit`). A list that is not complete five minutes after its first byte is given up and asked for again
+(`Zarr.smallLimit`).
 
 **Opening a slab** (#329). Chunks are unpacked in up to four workers (`demo/unpack.js`, `demo/unpack-worker.js`), so the page
 answers meanwhile. A worker has two chunks at most. The others wait in the page, the coarsest level first, and one that nobody
