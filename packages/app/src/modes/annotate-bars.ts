@@ -18,6 +18,12 @@ const PATHS: Record<string, readonly string[]> = {
   ok: ['M3.5 10.5l4 4 9-9'],
   run: ['M6 3.5l10 6.5-10 6.5z'],
   sliders: ['M2 4.5h16M2 10h16M2 15.5h16', 'M13 2.3a2.2 2.2 0 1 0 .01 0zM7 7.8a2.2 2.2 0 1 0 .01 0zM12 13.3a2.2 2.2 0 1 0 .01 0z'],
+  trash: ['M3 5.5h14M7.5 5.5V3h5v2.5M5 5.5l.8 11.5h8.4L15 5.5M8.3 8.5v5.5M11.7 8.5v5.5'],
+  // fewer points, and one point less
+  simplify: ['M3 14.5L9.5 5l7.5 8', 'M3 12.5a2 2 0 1 0 .01 0zM9.5 3a2 2 0 1 0 .01 0zM17 11a2 2 0 1 0 .01 0z'],
+  point: ['M2 17l8-7 8 7M7.5 2.5l5 5M12.5 2.5l-5 5', 'M10 8a2.2 2.2 0 1 0 .01 0z'],
+  add: ['M10 4v12M4 10h12'],
+  cut: ['M4 10h12'],
   fill: ['M4 13c-3-7 6-11 10-8s6 9 0 11-8-1-10-3z', 'M4 13c-1-2-1-4 0-6l13 5c0 2-1 3-3 4-6 2-8-1-10-3z'],
 };
 const NS = 'http://www.w3.org/2000/svg';
