@@ -164,8 +164,8 @@ job. In short:
 - **deploy** publishes the site from `main`. Each open pull request from a branch of this repository also gets a preview
   at `https://sensein.github.io/allineate/pr-<n>/` once its CI passes (DEPLOY.md, "PR previews").
 
-A nightly workflow, `live-check.yml`, runs the smoke test against the deployed site, and compares the lists of files
-that the browser tests take from a record with the data archive.
+A nightly workflow, `live-check.yml`, runs the smoke test against the deployed site, and compares what the browser
+tests take from a record with the real services (E2E.md, "Answers from a record").
 
 ## End-to-end tests
 

@@ -7,7 +7,7 @@ through Playwright, with software WebGPU (SwiftShader), and exits nonzero on a f
 | ----- | --------- | ------- |
 | CI, every PR and push to `main` | the tests named in the `e2e_shards` jobs of `.github/workflows/ci.yml`, in parallel shards (plus the node-only ones in the `js` job) | automatic |
 | Slurm or a workstation | every test, CI and Slurm-only, in a fixed order with a summary | `scripts/e2e.sh`, `sbatch scripts/slurm/e2e.sbatch` |
-| Nightly, against the deployed site | the tests that support a live URL (today `smoke` and `archive_lists`) | `.github/workflows/live-check.yml` |
+| Nightly, against the deployed site | the tests that support a live URL (today `smoke`, `archive_lists` and `ontology_answers`) | `.github/workflows/live-check.yml` |
 | An ORCD GPU node | timings with hardware WebGPU | `sbatch scripts/slurm/gpu_bench.sbatch` |
 
 ## Set up once
@@ -107,16 +107,21 @@ registry's files; CI restores it from its cache, keyed by the file's SHA-256), a
 `build/weights-cache` (`WEIGHTS_CACHE`) with Node, checked by size and SHA-256 (`scripts/fetch_weights.mjs`), so it also
 runs where headless Chromium cannot reach the Hub.
 
-## Lists of the archive
+## Answers from a record
 
-Issue #414. For the note on missing parts, the page asks the data archive for one list of files for each strip. In the browser tests these lists
-come from a record, `demo/test/archive_lists.json`: `watchCsp` sees to it, and a test without it calls `recordedLists(browser)`
-(`demo/test/archive_lists.mjs`). Image data and what describes them still come from the archive.
+Issue #414. Small answers of other services come from a record in the browser tests, so that a busy service fails no test. `watchCsp` sees
+to it, on every context a test opens. Image data and what describes them still come from the archive.
+
+| What the page asks | Answer in the tests |
+| ------------------ | ------------------- |
+| The data archive: a list of files for each strip, for the note on missing parts | `demo/test/archive_lists.json` (`archive_lists.mjs`; a test without `watchCsp` calls `recordedLists(browser)`) |
+| The ontology service: terms for a label, and the release of each ontology | `demo/test/ontology_answers.json` (`ontology_stub.mjs`) |
+| The DANDI API: the files of a dandiset | an empty list (`dandi_api_stub.mjs`) |
 
 - **A test opens a strip that is not in the record:** the archive is asked, and the last lines of the test (`LISTS ...`) name the strip and
   the command that records it.
-- **Every night** `archive_lists_test.mjs` compares the record with the archive. If it finds a difference, look at the archive first. Write
-  the record again only when a person agrees that the archive has changed: `node demo/test/archive_lists_test.mjs --write`.
+- **Every night** `archive_lists_test.mjs` and `ontology_answers_test.mjs` compare the records with the real services. If one finds a difference,
+  look at the service first. Write the record again only when a person agrees that the service has changed: the same script with `--write`.
 
 ## Shards
 
@@ -151,11 +156,11 @@ CI test is in exactly one shard and that every shard has tests. When a shard gro
 ## The nightly live check
 
 `.github/workflows/live-check.yml` runs at 05:17 UTC and on demand: `scripts/e2e.sh --live https://sensein.github.io/allineate/`.
-Today that is the smoke test and `archive_lists` ("Lists of the archive" above). The smoke test: the page loads, the service worker controls it, the Neuroglancer hook is ready, the sidebar
-has choices and an image layer, the Python self-test passes, the hello demo and the blob demo (`03_blobs.py`, through the
-Python panel as a visitor runs it) finish on the default view, a link that names the retired model `hier_regions` opens with it and
-runs it on a small view, and no page error or failed request appears. It only reads: it loads
-pages and runs models in the browser.
+Today that is the smoke test, and `archive_lists` and `ontology_answers` ("Answers from a record" above). The smoke test: the page
+loads, the service worker controls it, the Neuroglancer hook is ready, the sidebar has choices and an image layer, the Python
+self-test passes, the hello demo and the blob demo (`03_blobs.py`, through the Python panel as a visitor runs it) finish on the
+default view, a link that names the retired model `hier_regions` opens with it and runs it on a small view, and no page error or
+failed request appears. It only reads: it loads pages and runs models in the browser.
 
 If a check fails, the job fails and opens an issue titled "Nightly live-site check is failing", or comments on the open one.
 The text comes from `scripts/live_check_issue.py`: the run link and the names of the failing tests and checks, reduced to

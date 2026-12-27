@@ -3,6 +3,7 @@
 # scripts/e2e.sh runs the tests listed here on Slurm or locally. A reason that starts with "manual:" marks a diagnostic that
 # prints results for a person to read (no pass/fail verdict) or needs inputs: scripts/e2e.sh runs it only with --all or --only.
 archive_lists asks the live data archive for the recorded lists of files (archive_lists.json); runs every night in live-check.yml, not on every push, so that a busy archive fails no pull request
+ontology_answers asks the live ontology service for the answers that the browser tests take from a record (ontology_answers.json); runs every night in live-check.yml, not on every push
 nd_bridge   manual: the retired Neurodesk StarDist model through onnxruntime-web; downloads its weights from Hugging Face (the fetch fails in headless Chromium on ORCD with HTTP 405) and takes minutes on SwiftShader
 ng_auto     manual: pilot diagnostic of continuous mode with the retired regions model; prints, no verdict; needs ASSET (a zarr asset id)
 ng_bridge   manual: pilot diagnostic of the hook (MODEL, default the retired cells model); prints per-plane label counts, no verdict; needs ASSET
