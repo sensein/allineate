@@ -65,6 +65,8 @@ async function page(name, { early = 0, fill = false } = {}) {
     /** the layers of the shapes shown or hidden; removed: taken away */
     layer: (how) => p.evaluate((h) => { const c = window.__shell.hook().core, mine = (l) => /^trace: /.test(l.name); return h === 'removed' ? c.removeLayer(mine) : c.setLayers((L) => L.map((l) => (mine(l) ? { ...l, visible: h === 'shown' } : l))); }, how),
     edit: (id, op) => p.evaluate(([i, o]) => window.__shell.hook().trace.edit(i, o), [id, op]),
+    /** the numbers of the shapes in the list (#600) */
+    numbers: () => p.evaluate(() => window.__shell.hook().trace.shapes().map((q) => q.number)),
     undo: () => p.evaluate(() => window.__shell.hook().trace.undo()),
     /** another sample in the pickers: what the question before it opens lists. Then Stay */
     leave: async () => { await p.evaluate(() => { const s = document.getElementById('sample'); s.value = [...s.options].find((o) => o.value !== s.value).value; s.dispatchEvent(new Event('change')); });
@@ -101,6 +103,7 @@ s = await A.save(); check('... and Save asks no more, and writes all 21, the com
 const WAIT = /^21 shapes wait for your approval in the bar above$/;
 await A.again(/wait for your approval/); await A.draw(600, 450); await sleep(3000); now = await A.state();
 check('a shape drawn while they wait: the 21 still wait, and it is here', WAIT.test(now.away) && now.waiting === 21 && now.shapes === 1, J(now));
+let nums = await A.numbers(); check('... with a number after theirs', J(nums) === '[22]', J(nums));
 s = await A.save('cancel'); check('... and Save asks about them, and says to approve them', /21 shapes wait for your approval.*approve them in the bar above before you save/.test(s.asked) && !/could not bring back/.test(s.asked) && !s.file, s.asked);
 await A.undo(); await sleep(1500); now = await A.state();
 check('... and after Undo too', WAIT.test(now.away) && now.waiting === 21 && now.shapes === 0, J(now));
@@ -115,9 +118,11 @@ await A.ctx.close();
 const C = await page('Cy'), five = await many(C, 5); s = await C.save(); check('Cy draws 5 shapes and saves them', !s.asked && s.ids.length === 5, J([s.asked, s.ids.length]));
 await C.p.reload(); await C.ready(); const was = await C.p.evaluate(() => window.__shell.hook().trace.shapes().length); s = await C.save();
 check('Save at once after a reload waits for the redraw: it asks nothing, and the file has all 5', was < 5 && !s.asked && J(s.ids) === J([...five].sort()), J([was, s.asked, s.ids]));
-await C.p.evaluate((id) => { window.__spoil = id; }, five[1]); now = await C.again(/could not bring back/); await C.shapes(4); now = await C.state();   // under the limit of 20: no approval
+await C.p.evaluate((id) => { window.__spoil = id; }, five[4]); now = await C.again(/could not bring back/); await C.shapes(4); now = await C.state();   // under the limit of 20: no approval
+nums = await C.numbers(); check('after a redraw, the shapes have their numbers', J(nums) === '[1,2,3,4]', J(nums));
 check('after the redraw, the shape it left out is missing, and is said to be', now.shapes === 4 && MISSING(1).test(now.away) && now.unsaved >= 1, J(now));
 s = await C.save('save'); check('... Save asks, and without it the file has 4', /has 1 shape that the reload could not bring back/.test(s.asked) && s.ids.length === 4, J([s.asked, s.ids && s.ids.length]));
+await C.draw(600, 300); nums = await C.numbers(); check('... and the next shape does not get its number', J(nums) === '[1,2,3,4,6]', J(nums)); await C.undo(); await sleep(1000);
 await C.p.evaluate(() => { window.__spoil = null; }); await C.layer('hidden'); await sleep(500); s = await C.save(); check('the layer of the shapes hidden, and saved', !s.asked && s.ids.length === 4, J([s.asked, s.ids.length]));
 await C.p.reload(); await C.ready(); let t0 = Date.now(); s = await C.save('cancel'); t0 = Date.now() - t0;
 check('a reload with the layer hidden, and Save at once: it asks at once about the 4, as nothing brings them', /has 4 shapes that the reload could not bring back/.test(s.asked) && !s.file && t0 < 15000, J([s.asked, t0]));
@@ -171,6 +176,7 @@ const gone = await B.layer('removed');
 now = await B.again(/could not bring back/);
 check('a layer taken away, then a reload: all 3 count as missing, the one he drew too', gone === 1 && now.shapes === 0 && MISSING(3).test(now.away) && now.unsaved >= 1, J([gone, now]));
 s = await B.save('cancel'); check('... and Save asks about the 3', /has 3 shapes that the reload could not bring back/.test(s.asked) && !s.file, s.asked);
+const top = Math.max(...kept.doc.annotations.map((a) => a.properties.number)); await B.draw(600, 0); nums = await B.numbers(); now = await B.state(); check('... and a new shape gets a number after theirs, and they are still missing', J(nums) === J([top + 1]) && MISSING(3).test(now.away), J([top, nums, now]));
 await B.ctx.close();
 
 check('no Content Security Policy violations', csp.ok(), csp.summary());
