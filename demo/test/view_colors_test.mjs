@@ -21,8 +21,11 @@ const drawn = (p) => p.evaluate(() => window.__shell.hook().core.viewer.layerMan
 /** the color of each stain where it is named over a view ('' : none), and on its line in the panel */
 const hex = (c) => { const m = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(c); return m ? '#' + m.slice(1).map((x) => (+x).toString(16).padStart(2, '0')).join('') : c; };
 const named = async (p) => (await ng(p).evaluate(() => [...document.querySelectorAll('.hwv-head')].map((h) => [...h.querySelectorAll('.hwv-pick b')].map((b) => [b.textContent, b.style.color])))).map((v) => v.map(([t, c]) => [t, hex(c)]));
-const lines = (p) => p.$$eval('#ci-rows .ci-swatch', (l) => l.map((e) => e.getAttribute('aria-label').replace(/^Color of (\w+).*: /, '$1 '))), PALETTE = ['#ffe14a', '#7a5cff', '#00b48a'];
-const CHOICES = { Fire: (p, s) => D.dye(p, s, 'fire'), Gray: (p, s) => D.dye(p, s, 'gray'), 'any color': (p, s) => D.paint(p, s, '#00ffff'), 'a color of the list': async (p, s) => { await D.colors(p, s); await p.click('#ci-colors [data-tint="#c04000"]'); } };
+/** the label says the name of a color; the layers have its code */
+const CODES = { yellow: '#ffe14a', violet: '#7a5cff', teal: '#00b48a', rust: '#c04000', pink: '#ff5be0', 'light green': '#4be06b', blue: '#4aa8ff' };
+const lines = (p) => p.$$eval('#ci-rows .ci-swatch', (l, codes) => l.map((e) => e.getAttribute('aria-label').replace(/^Color of (\w+).*: /, '$1 ').replace(/ (.*)$/, (_, n) => ` ${codes[n] || n}`)), CODES), PALETTE = ['#ffe14a', '#7a5cff', '#00b48a'];
+const CHOICES = { Fire: (p, s) => D.dye(p, s, 'fire'), Gray: (p, s) => D.dye(p, s, 'gray'), 'any color': (p, s) => D.paint(p, s, '#00ffff'), 'a color of the list': async (p, s) => { await D.colors(p, s); await p.click('#ci-colors [data-tint="#c04000"]'); await sleep(300);
+  const on = await p.$$eval('#ci-colors button', (l) => l.filter((e) => e.querySelector('svg')?.getBoundingClientRect().width).map((e) => e.getAttribute('aria-label'))); check('the color in use has a check mark, and a name', on.join() === 'Rust', on.join()); } };
 const SAYS = { Fire: 'fire', Gray: 'gray', 'any color': '#00ffff', 'a color of the list': '#c04000' };
 /** each choice for one stain changes the pictures of the views that show it, and only those; none changes what is shown */
 async function each(p, what, stain, views, opened) {
