@@ -109,11 +109,23 @@ describe('the button for the fill', () => {
     expect(fillText({ ...r, mode: 'subtract', closed: true })).toBe('Cut out');
     expect(fillText({ ...r, mode: 'subtract', closed: true, fill: true })).toBe('Remove cut');
   });
-  it('says why a shape cannot be changed', () => {
+  it('says why a shape cannot be changed: a shape from a file can be, but for what its file needs (#254)', () => {
+    const chip = (selected: Region) =>
+      chipText({ tool: 'edit', label: '', fill: false, cut: false, selected, touch: false, blind: false }).text;
     expect(lockedText(r)).toBe('');
-    expect(lockedText({ ...r, loaded: true })).toMatch(/Loaded from a file/);
-    expect(
-      chipText({ tool: 'edit', label: '', fill: false, cut: false, selected: { ...r, loaded: true }, touch: false, blind: false }).text,
-    ).toMatch(/Loaded from a file/);
+    expect(lockedText({ ...r, loaded: true })).toBe('');
+    expect(chip({ ...r, loaded: true })).toMatch(/^Drag a point/);
+    expect(lockedText({ ...r, filling: true })).toBe('It is still being filled.');
+    const holes = { ...r, loaded: true, fixed: 'It has holes or more than one piece, so its outline and fill stay as loaded.' };
+    expect(lockedText({ ...holes, keeps: ['outline', 'fill'] })).toBe(holes.fixed);
+    expect(chip({ ...holes, keeps: ['outline', 'fill'] })).toBe(holes.fixed);
+    // a line whose label set did not split into its shapes: it can be moved, not filled
+    const line = {
+      ...r,
+      loaded: true,
+      fixed: 'The voxels of label set regions are not its shapes painted in order, so it cannot be filled.',
+    };
+    expect(lockedText({ ...line, keeps: ['fill'] })).toBe(line.fixed);
+    expect(chip({ ...line, keeps: ['fill'] })).toMatch(/^Drag a point/);
   });
 });

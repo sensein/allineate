@@ -139,6 +139,9 @@ describe('what the box says', () => {
     const r = shape('a', cortex, { fill: true, area: 13.42, unit: 'mm' });
     expect(factLines(r, 'YO')).toEqual(['filled · plane 1181 · YO · 13.4 mm²', 'by you']);
     expect(factLines({ ...r, drawnHere: false, author: 'ab', loaded: true }, '')[1]).toBe('by ab · from a file');
+    expect(factLines({ ...r, drawnHere: false, author: 'ab', loaded: true, edited_by: 'cd' }, '')[1]).toBe(
+      'by ab · from a file · edited by cd',
+    );
     expect(factLines({ ...r, drawnHere: false, author: 'anonymous' }, '')[1]).toBe('no name given');
   });
   it('says that a shape cuts out only while it has its fill (#338)', () => {
