@@ -218,10 +218,10 @@ which. If the content of a file changed, the project does not open.
 
 ![An opened sample: YO and NN of the same acquisition as two channels, with the composite preset.](img/explore-open.jpg)
 
-**Channels.** Tick a stain under **Channels** to add it to the view. Each channel is its own image layer with its own
-color, window (`lo`, `hi`), gamma and opacity. **S** shows one channel alone (solo) and **M** hides it (mute). The
-presets **Gray**, **Fire**, **Red-green** and **Composite** set the colors of every channel at once, and **Original** brings
-back the stains and colors that were on screen before you changed them. **auto** sets a channel's window from the image on screen. The first channel is the main stain: models and Python read it.
+**Channels.** Tick a stain under **Channels** to show it. The panel is the same for every image. Click the name of a channel to set its black
+point, white point and gamma, or press **Auto**. **Only** shows one channel alone, and **Reset** takes a channel back to how it opened. **More** has
+brightness, contrast, opacity, the background and the colors: **Gray**, **Fire**, **Red-green** and **Composite** set the colors of every channel at once,
+and **Original** brings back the stains and colors that were on screen before you changed them. The first channel is the main stain: models and Python read it.
 [CHANNELS.md](CHANNELS.md) describes the panel in full.
 
 **Even illumination**, in the top bar of every mode, removes the strips, the fine lines and the change of brightness with
@@ -420,6 +420,10 @@ can edit or delete your own comments. Undo takes back each step. Shapes loaded f
   leaves only the shapes with open threads.
 - Your name stands on what you write. You type it under ▾ beside **Save**, and nobody checks it.
 - Comments are saved in project files and label files, **not in links**. The page says so before the first file. Without names, the texts stay as written.
+- After a reload the saved comments are back with their shapes. Some things are not: comments on shapes that were loaded from a file, the
+  **Earlier text** of a comment that somebody else deleted, the other label sets of a project file, and all comments when the browser has no
+  room. The page then says what is missing, counts that as not saved, and asks before you save. Open the saved file again to have them.
+  When the image cannot be read after a reload, as without a network, reload again later: shapes and comments come back with the image.
 - To get the comments of a colleague onto your own shapes, use **Add only the comments of a file** under ▾ beside **Save**. Nothing else of
   the file comes in, and a comment that you already have is not added twice. The page first says how many comments
   are new, changed or deleted, and who wrote them. A text that the file changes stays under the comment as **Earlier text**, until you
@@ -600,7 +604,8 @@ and `demo/py/ng_prelude.py` show the rest of the `ng` module. The **Layers** tab
 ## 10. Share a link
 
 **Copy link** copies a link to the clipboard. It holds the mode, the data and channel choices, the full Neuroglancer view
-and your shapes. Whoever opens it gets the same view in the same mode.
+and your shapes. Whoever opens it gets the same view in the same mode. The button then says **Link copied** for
+a few seconds. When the browser refuses to copy, the page shows the link, so that you can try again or copy it yourself.
 
 - When the view has Python layers, the page first says what the link would carry and offers a copy without them.
   [SHARING.md](SHARING.md) lists what a link and an exported label file contain.
@@ -648,6 +653,9 @@ To cite allineate, use [`CITATION.cff`](../../CITATION.cff).
 - **The list of samples does not load:** the DANDI API may be down. The app falls back to its stored list and says so.
 - **No image, or bright bands where strips overlap:** the service worker is not running. Allow it, or leave private
   browsing.
+- **"Some parts of the image could not be read":** the server did not send them, also after a few tries. Their place is
+  black, or blurred where a coarser version is there. **Try again** asks for them once more. The image can be blurred for
+  a moment, because all parts at this zoom are read again. The message goes when the parts have come or are out of view.
 - **A stroke does nothing:** check that a drawing tool is chosen (not **Select**) and that you draw on an x-y, x-z or y-z
   panel. The status line says why a shape was refused.
 - **Python does not start:** run **Self-test** (see [Models and Python](#9-models-and-python)).
