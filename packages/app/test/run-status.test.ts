@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { keyWaits } from '../src/modes/busy.js';
 import { doneText, partDone, stepText, timeText } from '../src/modes/run-status.js';
 
-const key = (k: string, o: Partial<KeyboardEvent> = {}) => ({ key: k, ctrlKey: false, metaKey: false, altKey: false, ...o });
+const key = (k: string, o: Partial<KeyboardEvent> = {}) => ({
+  key: k,
+  ctrlKey: false,
+  metaKey: false,
+  altKey: false,
+  shiftKey: false,
+  ...o,
+});
 
 describe('what a run says about itself (#450)', () => {
   it('gives a part only when it is known', () => {
@@ -35,6 +42,8 @@ describe('keys while Python runs', () => {
   });
   it('holds what changes shapes, planes, tools or saves', () => {
     for (const k of ['Delete', 'Backspace', 'r', 'f', '1', 'PageUp', ',', '.']) expect(keyWaits(key(k), false)).toBe(true);
+    expect(keyWaits(key('ArrowLeft', { shiftKey: true }), false)).toBe(true);
+    expect(keyWaits(key('ArrowLeft', { shiftKey: true }), true)).toBe(false);
     for (const k of ['s', 'z', 'Z', 'y']) expect(keyWaits(key(k, { metaKey: true }), true)).toBe(true);
   });
 });
