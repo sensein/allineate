@@ -4,14 +4,16 @@
 import { slabWarp, textUpTo, type JoinTable, type KnotRow, type LayerSpec } from '@hwseg/core';
 import { getJson } from '../dandi.js';
 import { h } from '../modes/dom.js';
+import type { SlabPlaces } from '../compare/slab-mri.js';
 import type { OverlayViewer } from '../structures/overlay.js';
 import { loadTerms, type TermList } from '../structures/terms.js';
 import type { Warning, Warnings } from '../warnings.js';
 import { regionsOf, rowsOf, setFacts, UNCHECKED, type Region, type SetFacts } from './facts.js';
 import { addressOf, findLabels, imageOf, labelPlace, type LabeledImage, type LabelPlace, type LabelSet } from './find.js';
 import { createRegionLayer, FILL, type DrawnRegion, type RegionLayer } from './layer.js';
+import { mriLabels, type MriLabels } from './mri.js';
 import { inSteps, outlines, type PlaneRegion } from './outline.js';
-import { LabelError, readLabels, type LabelImage, type ReadBytes } from './zarr.js';
+import { LabelError, readLabels, type LabelImage, type ReadBytes, type ReadPart } from './zarr.js';
 
 export * from './facts.js';
 export * from './find.js';
@@ -68,11 +70,13 @@ export interface RegionsOptions {
   log(message: string, kind?: string): void;
 }
 
-const bytes: ReadBytes = async (url, most) => {
+const bytes: ReadBytes = (url, most) => ask(url, most);
+const part: ReadPart = (url, from, length) => ask(url, length, from < 0 ? `bytes=${from}` : `bytes=${from}-${from + length - 1}`);
+async function ask(url: string, most: number, range?: string): Promise<Uint8Array | null> {
   for (let t = 0; ; t++) {
     let r: Response;
     try {
-      r = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+      r = await fetch(url, { signal: AbortSignal.timeout(60_000), ...(range ? { headers: { range } } : {}) });
     } catch (e) {
       if (t < 2) continue;
       throw e;
@@ -105,7 +109,7 @@ const bytes: ReadBytes = async (url, most) => {
     }
     return all;
   }
-};
+}
 
 /** a label file that is open, and how its voxels lie in the viewer */
 interface Open {
@@ -128,13 +132,16 @@ interface Placed extends Open {
 /** at most this many voxels between two places of a border over a slab */
 const STEP = 4;
 const KEPT = 6;
+/** the MRI beside a slab lies so far off it (docs/models/STRIPS.md) */
+const MRI_OFF =
+  'The MRI lies about 1 mm (median) off the slab, so the two views do not point at exactly the same place. Each has its own labels.';
 const cssColor = (c: string) => (/^#[0-9a-f]{6}$/.test(c) ? c : '#ffffff');
 
 export function installRegions(o: RegionsOptions) {
   let choice: RegionsChoice = { on: false };
   let key = '';
   let sets: LabelSet[] = [];
-  let now: { set: LabelSet; placed: Placed } | null = null;
+  let now: { set: LabelSet; placed: Placed; mri: MriLabels | null } | null = null;
   let layer: { of: OverlayViewer; o: RegionLayer } | null = null;
   let busy: AbortController | null = null;
   let listed = '';
@@ -153,6 +160,7 @@ export function installRegions(o: RegionsOptions) {
   };
   const datasets = once(() => site('collections/index.json'));
   const joins = once(() => site('joins.json') as Promise<JoinTable>);
+  const places = once(() => site('slab-places.json') as Promise<SlabPlaces>);
   const terms = once<TermList[]>(() => loadTerms(o.base));
 
   // ---- the controls
@@ -309,8 +317,26 @@ export function installRegions(o: RegionsOptions) {
       none: false,
     };
   const current = () => (o.shown()?.key ?? '') === key;
-  function tell(x: number, y: number, z: number) {
+  /** the MRI's own labels, for a view that shows it; null: there are none, and it has those of the slab */
+  const mriOf = (is: boolean) => (is && now?.mri && !now.mri.failed ? now.mri : null);
+  const linesOf = (g: Region, less = false) => {
+    const above = g.above.length > 4 ? [...g.above.slice(0, 3), '…', g.above.at(-1)!] : g.above;
+    return [
+      g.name,
+      above.length ? `in: ${above.join(' › ')}` : '',
+      g.unused ? `Do not use this region: ${g.unused}.` : '',
+      less ? 'Less certain here.' : '',
+      g.trust,
+      g.inFile ? `In the file: ${g.inFile}` : '',
+    ].filter(Boolean);
+  };
+  function tell(x: number, y: number, z: number, onMri = false) {
     const p = current() ? now?.placed : null;
+    const own = p && mriOf(onMri);
+    if (own) {
+      const g = own.tell(x, y, z);
+      return g && { id: g.id, lines: linesOf(g) };
+    }
     const i = p ? p.plane(z) : -1;
     if (!p || i < 0) return null;
     const { size, um, first, values } = p.image;
@@ -321,18 +347,7 @@ export function installRegions(o: RegionsOptions) {
     const id = values[at]!;
     if (!id) return null;
     const g = named(p, id);
-    const above = g.above.length > 4 ? [...g.above.slice(0, 3), '…', g.above.at(-1)!] : g.above;
-    return {
-      id,
-      lines: [
-        g.name,
-        above.length ? `in: ${above.join(' › ')}` : '',
-        g.unused ? `Do not use this region: ${g.unused}.` : '',
-        p.certain?.values[at] === 2 ? 'Less certain here.' : '',
-        g.trust,
-        g.inFile ? `In the file: ${g.inFile}` : '',
-      ].filter(Boolean),
-    };
+    return { id, lines: linesOf(g, p.certain?.values[at] === 2) };
   }
 
   // ---- showing
@@ -359,7 +374,10 @@ export function installRegions(o: RegionsOptions) {
     const [alpha, fill] = [(choice.alpha ?? 100) / 100, !!choice.fill];
     o.layer(fill && placed.um2 ? segmentationLayer(placed.image, placed.regions, set.key, placed.um2, alpha * FILL) : null);
     // another slab can be on screen before the clock below sees it
-    layer.o.set((z) => (current() ? planeOf(placed, z).regions : []), { alpha, fill: fill && !placed.um2 });
+    layer.o.set((z, onMri) => (!current() ? [] : (mriOf(onMri)?.at(z) ?? planeOf(placed, z).regions)), {
+      alpha,
+      fill: fill && !placed.um2,
+    });
   }
   /** the regions of the plane on screen, by name */
   function list() {
@@ -390,7 +408,11 @@ export function installRegions(o: RegionsOptions) {
   function details(f: SetFacts) {
     say(f.status);
     from.textContent = f.from;
-    const all = [...f.warn, { text: f.beside, file: false }, ...f.blind.map((b) => ({ text: b.text, file: false }))].filter((w) => w.text);
+    const all = [
+      ...f.warn,
+      { text: now?.mri ? f.photo : f.beside, file: false },
+      ...f.blind.map((b) => ({ text: b.text, file: false })),
+    ].filter((w) => w.text);
     warn.replaceChildren(...all.map((w) => h('p', {}, w.file ? 'From the file: ' : '', w.text)));
     said.replaceChildren(...[...f.trust, f.source].filter(Boolean).map(note));
     if (!said.childNodes.length) said.append(note('The file does not say.'));
@@ -411,10 +433,15 @@ export function installRegions(o: RegionsOptions) {
     if (placed.plane(at) < 0) return [{ text: 'No regions here. The labels do not reach this plane.' }];
     if (!planeOf(placed, at).regions.length) return [{ text: 'No regions here. The labels have none in this plane.' }];
     const f = placed.facts;
+    const [mri, photo] = ['mri', 'photo'].map((k) => layers.some((l) => new RegExp(`^view: ${k}\\b`).test(l)));
+    const own = mriOf(true);
+    const over = mri && !own ? f.beside : photo ? (own ? f.photo : f.beside) : '';
     const stains = new Set(layers.map((l) => /^view: ([A-Za-z0-9]+)( in color)?$/.exec(l)?.[1] ?? o.stainOf(l)));
     return [
       { text: UNCHECKED },
-      ...(f.beside && layers.some((l) => /^view: (mri|photo)\b/.test(l)) ? [{ text: f.beside }] : []),
+      ...(over ? [{ text: over }] : []),
+      ...(mri && own ? [{ text: MRI_OFF }] : []),
+      ...(mri && now.mri?.failed ? [{ text: 'The labels of the MRI could not be read, so it shows those of the slab.' }] : []),
       ...f.blind.filter((b) => stains.has(b.stain)).map((b) => ({ text: b.text })),
       ...f.warn.filter((w) => !w.stain || stains.has(w.stain)),
     ];
@@ -491,7 +518,21 @@ export function installRegions(o: RegionsOptions) {
       };
       const um = (a: string) => (cs.units?.[cs.names.indexOf(a)] === 'm' ? cs.scales![cs.names.indexOf(a)]! * 1e6 : NaN);
       if (!(um('x') > 0 && um('y') > 0)) throw new LabelError('the size of a pixel of this image is not known');
-      now = { set, placed: put(got, at, knots ?? null, [um('y'), um('x')]) };
+      const mri =
+        set.mri && at.slab
+          ? mriLabels({
+              at: set.mri,
+              side: set.side,
+              slab: at.slab,
+              places,
+              terms,
+              bytes,
+              part,
+              changed: () => layer?.o.redraw(),
+              log: o.log,
+            })
+          : null;
+      now = { set, placed: put(got, at, knots ?? null, [um('y'), um('x')]), mri };
       details(got.facts);
       render();
       draw();
@@ -560,6 +601,8 @@ export function installRegions(o: RegionsOptions) {
         set: now?.set.key ?? null,
         sets: sets.map((s) => s.key),
         status: status.textContent,
+        /** um per voxel of the MRI's own labels that are drawn now; null: none */
+        mri: now?.mri?.drawn(o.viewer()?.viewer.navigationState.position.value[2] ?? 0) ?? null,
         names: now ? [...now.placed.regions.values()].map((r) => r.name) : [],
       };
     },
