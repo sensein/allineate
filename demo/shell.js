@@ -131,14 +131,18 @@ function savePoint(h, all = true) {
   const c = all && current, im = c && c.image;
   return () => { if (t) t.saved(m); if (notes) savedNotes = notes; if (im && c.image === im) c.corrected = c.aligned = false; if (im && dataNow) dataNow.projectSaved(im); keepView(); };   // a page that ends without a word, as in a crash, starts again from that view
 }
+/** What `f` gives, while `h` is the viewer on screen. When another image is opened, or the viewer's page is loaded again alone (e.again, #576), the
+ *  frame goes, and what was begun in it never ends: this page's own timer sees that. Without `f` it only looks */
+async function whileOpen(h, f = () => null) {
+  const at = opens; let look; const gone = () => Object.assign(new Error(`${opens === at ? 'the image was loaded again' : 'another image was opened'} meanwhile`), { again: opens === at });
+  const left = new Promise((_, no) => { look = setInterval(() => { if (hook() !== h) no(gone()); }, 250); });
+  try { const r = await Promise.race([f(), left]); if (hook() !== h) throw gone(); return r; } finally { clearInterval(look); }
+}
 /** Before the labels go into a file or a link: every shape drawn so far is in them. It says that it waits, and throws when one is missing. */
 async function shapesDone(h, say, what) {
   const t = h && h.trace; if (!t || !t.busy) return;
   say('finishing the last shape …'); const slow = setTimeout(() => say(`still finishing the last shape. The first one loads Python. The ${what} is made when it is done`), 8000);
-  // the shapes are made in the viewer's frame. When another image is opened the frame goes, and its promise never settles: this page's own timer sees that
-  let look; const gone = new Promise((_, no) => { look = setInterval(() => { if (hook() !== h) no(new Error('another image was opened meanwhile')); }, 250); });
-  try { await Promise.race([t.settled(), gone]); } finally { clearTimeout(slow); clearInterval(look); }
-  if (hook() !== h) throw new Error('another image was opened meanwhile');
+  try { await whileOpen(h, () => t.settled()); } finally { clearTimeout(slow); }
 }
 let pyAt = '';                                                                  // the slab whose Python output the panel shows
 let seen = null;                                                                 // the slab on screen, or the last one that was
@@ -1024,7 +1028,7 @@ async function runPyUi(code, label) {
   const h = hook(); if (!h || !h.runPython) { pyShow(false, 'The Neuroglancer view is not ready yet: wait for the banner to say "ready", then try again.'); return; }
   const at = current.at; pyAt = ''; $('pyrun').disabled = $('pyselftest').disabled = true; pyShow(true, `${label}: running... (first use loads Python, a few seconds to a minute)`); const t = banner.start('other', label), t0 = Date.now();
   const tick = setInterval(() => { if (/running/.test($('pyout').textContent)) pyShow(true, `${label}: running... ${((Date.now() - t0) / 1000).toFixed(0)} s`); }, 1000);
-  try { const r = await Promise.race([h.runPython(code), viewLeft.then(() => { throw new Error('stopped: another slab was chosen while it ran'); })]); pyShow(r.ok, (r.ok ? '' : 'Error:\n') + (r.out || (r.ok ? 'done (the demo printed nothing)' : 'failed'))); pyAt = nameOf(at); banner.finish(t, r.ok, r.ok ? 'finished' : 'error'); }
+  try { const r = await Promise.race([whileOpen(h, () => h.runPython(code)), viewLeft.then(() => { throw new Error('stopped: another slab was chosen while it ran'); })]); pyShow(r.ok, (r.ok ? '' : 'Error:\n') + (r.out || (r.ok ? 'done (the demo printed nothing)' : 'failed'))); pyAt = nameOf(at); banner.finish(t, r.ok, r.ok ? 'finished' : 'error'); }
   catch (e) { pyShow(false, 'Error: ' + (e.message || e)); banner.finish(t, false, 'error'); }
   finally { clearInterval(tick); $('pyrun').disabled = $('pyselftest').disabled = false; }
 }
@@ -1115,7 +1119,7 @@ async function stillOut() {
 async function shapesHere() {
   for (const from = Date.now(); frameAgain && Date.now() - from < 20000;) { frameAgain.asked = true; await new Promise((r) => setTimeout(r, 100)); }
   if (frameAgain) throw new Error(await stillOut());
-  const t = traceApi(); if (t) await t.redrawn();
+  const h = hook(), t = traceApi(); if (t) await whileOpen(h, () => t.redrawn());
 }
 const KEEP_THEM = { ask: 'To keep them, allow them in the bar above before you save.', soon: 'They are still being drawn: wait until they are in the list, and save then.', lost: 'To keep them, reload the page. If they are still not in the list, keep the link or the file that has them.', stay: 'The page can show them only as outlines. To keep them, keep the link or the file that has them.' };
 /** before a file is made: what the last one has and this page does not, since a reload (#506), and `also` (#526), and outlines without their shape
@@ -1153,8 +1157,9 @@ $('trace-export').onclick = () => traceDo(async (t) => {
   await shapesDone(hook(), (m) => banner.log('trace: ' + m), 'file');
   if (!(await askAway()) || !(await askName(traceApi() || t))) { banner.log('trace: export canceled'); return; }
   const since = new Date(Date.now() - 1000).toISOString(), who = traceOpts().annotator;
-  const done = savePoint(hook(), false);                                         // the labels as exported, for the question about unsaved work (#249)
-  const named = who !== 'anonymous', file = await project.labelFile(hook(), named), { omitted } = file;
+  const h = hook(); if (!h || !h.trace) throw new Error('the image was loaded again meanwhile');
+  const done = savePoint(h, false);                                         // the labels as exported, for the question about unsaved work (#249)
+  const named = who !== 'anonymous', file = await whileOpen(h, () => project.labelFile(h, named)), { omitted } = file;
   let text = file.named;
   const kept = describeKeptNames(JSON.parse(omitted), who);
   const r = await askChoice({ doc: document, id: 'export-dialog', title: 'Export labels', intro: 'The file records:', lines: [...describeLabelExport(JSON.parse(text), since, new Date().toISOString()), ...(current && current.image && (current.image.planes || []).some((p) => p.pixel) ? ['lengths in pixels: the images have different pixel sizes, which this file does not hold (a project file does)'] : [])],
@@ -1547,7 +1552,7 @@ function openedSlab() {
 }
 window.__shell = { middle: slabMiddle, middleText: () => $('slabdepth').textContent, chooseLabel, dropPicked, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, showBeside, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, sharedView: (choice) => JSON.parse(shareView(choice).text), uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
-const project = installProject({ $, shapesDone, shapesHere, askName, askAway, sayNames, failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null, marking, tell: (t) => tell(t) });
+const project = installProject({ $, whileOpen, shapesDone, shapesHere, askName, askAway, sayNames, failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null, marking, tell: (t) => tell(t) });
 window.__shell.takeFile = (f) => project.takes(f);                             // a label or project file dropped in Review (#357)
 // a project file that comes while the page starts waits until the start's own view has begun (that view gives way to the file's),
 // or until the start is over: a review set and a list open images one after the other (#387)
