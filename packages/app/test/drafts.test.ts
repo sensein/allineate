@@ -144,6 +144,8 @@ describe('unsaved work in the browser (#492)', () => {
     b.seen.late = 200;
     work.now = null; // saved
     p.changed();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(states()).toEqual([]);
     work.now = '2'; // and one more change, right before a reload
     p.changed();
     void p.leave();
