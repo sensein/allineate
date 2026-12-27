@@ -497,6 +497,26 @@ export function resetStain(o: Opened, s: ChannelState, layer: string): ChannelSt
   const out = colored(resetChannel(s, look, layer));
   return comesUp ? { ...out, blend: look.blend } : out;
 }
+/**
+ * The settings of one stain, whatever is shown: in views side by side, the views say what they show. `rangeSet`: a person set its range or
+ * gamma; `isLook`: it is as it opened; `backToLook`: makes it so.
+ */
+export function rangeSet(o: Opened, s: ChannelState, layer: string): boolean {
+  const c = entry(s, layer);
+  const e = c && openedEntry(o, s, c);
+  return !!c && !!e && !sameNumbers(c, e, ['lo', 'hi', 'gamma']);
+}
+export function isLook(o: Opened, s: ChannelState, layer: string): boolean {
+  const c = entry(s, layer);
+  const e = c && openedEntry(o, s, c);
+  return !c || !e || (c.color === e.color && c.lut === e.lut && sameNumbers(c, e));
+}
+export function backToLook(o: Opened, s: ChannelState, layer: string): ChannelState {
+  return withChannels(s, (c) => {
+    const e = c.layer === layer && openedEntry(o, s, c);
+    return e ? { ...c, ...numbersOf(e), color: e.color, lut: e.lut, kind: e.kind } : c;
+  });
+}
 /** White is for a stain alone: of several, each one without a color of its own gets one of the palette, and they add up. */
 function colored(s: ChannelState): ChannelState {
   const bare = (c: Channel) => c.kind !== 'custom' && c.color === '#ffffff' && c.lut === 'color';

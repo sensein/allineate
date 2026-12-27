@@ -6,7 +6,7 @@
 import {
   CHANNEL_SHADER, acquisitionStains, applyPreset, asChannelLayer, autoWindow, backTo, channelControls, channelKind, channelState, channelVolume,
   isOriginal, isStainReset, isShown, sameColors, showOnly, openedAs, originalOf, rangesKept, resetStain, showStains, colorsUntouched, wantShown, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState, SP_TOL, STAIN_NOTES,
-  presetOf, setBlend, setDisplay, setOverlay, tissueWindow, zarrIdsOf,
+  backToLook, isLook, rangeSet, presetOf, setBlend, setDisplay, setOverlay, tissueWindow, zarrIdsOf,
 } from './channels.js';
 import { Slab, Zarr } from './zarr.js';
 import { ZARR_URL, virtualUrl } from './ng-state.js';
@@ -283,6 +283,10 @@ export function installChannels(o) {
     auto: autoChannel, original,
     isReset: (layer) => !state || !opened || isStainReset(opened, state, layer),
     reset(layer) { read(); if (!state || !opened) return; status(''); const next = resetStain(opened, state, layer); opened = wantShown(opened, state, next.channels.map((c) => isShown(next, c))); commit(next); },
+    /** of views side by side, which say themselves what they show: the settings of a stain alone */
+    looks: { isReset: (layer) => !state || !opened || isLook(opened, state, layer), reset(layer) { read(); if (state && opened) commit(backToLook(opened, state, layer)); },
+      /** the layers whose range the person set */
+      ranged: () => (state && opened ? state.channels.filter((c) => rangeSet(opened, state, c.layer)).map((c) => c.layer) : []) },
     preset: (p, layer) => edit((s) => applyPreset(s, p, layer)),
     /** the preset on screen; `active`: the channel that the panel is about */
     chosen: (active) => (!state || !start ? null : isOriginal(state, start) ? 'original' : presetOf(state.channels.map((c) => ({ visible: isShown(state, c), color: c.color, fire: c.lut === 'fire' })), active)),

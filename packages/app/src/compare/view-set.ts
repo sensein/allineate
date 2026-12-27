@@ -3,6 +3,7 @@
 // never a layer or a file, so the same set fits the next sample. Used in Explore and Annotate alike. Pure.
 import { PART_OF_VIEW } from '../../../core/src/layers.js';
 import { MAX_VIEWS, readPlace, type Place } from './arrangement.js';
+import { readLooks, type Looks } from './picture-look.js';
 
 /**
  * What a view can show: `stain:YO`; `stains`: all stains of the sample, laid over each other in colors; `mri`: the MRI of the same
@@ -34,6 +35,8 @@ export interface ViewSet {
   layout?: Exclude<SetLayout, 'auto'>;
   /** a person changed what the views show: the set is not made new for the next sample */
   changed?: true;
+  /** how a person set the pictures beside the stains; left out: as they open */
+  looks?: Looks;
 }
 /** What a sample has. */
 export interface Has {
@@ -111,7 +114,12 @@ export function resultsAgain(now: ViewSet, has: Has, first?: string): ViewSet | 
   if (!next || roles(next) === roles(now)) return null;
   const key = (v?: SetView) => v?.over?.join();
   const active = next.views.findIndex((v) => key(v) === key(now.views[now.active]));
-  return { ...next, active: Math.max(0, active), ...(now.layout ? { layout: now.layout } : {}) };
+  return {
+    ...next,
+    active: Math.max(0, active),
+    ...(now.layout ? { layout: now.layout } : {}),
+    ...(now.looks ? { looks: now.looks } : {}),
+  };
 }
 /** The image `by` steps further: one stain at a time, then the other pictures; from a combined view the first. */
 export function nextImage(has: Has, show: readonly Role[], by: 1 | -1): Role[] {
@@ -148,7 +156,7 @@ export function fitTo(chosen: ViewSet, has: Has, first?: string): { set: ViewSet
       note: `${why} ${chosen.set === 'mri' ? 'The set' : SET_NAMES[chosen.set]} comes back with the next slab that has ${what}.`,
     };
   }
-  const layout = chosen.layout ? { layout: chosen.layout } : {};
+  const layout = { ...(chosen.layout ? { layout: chosen.layout } : {}), ...(chosen.looks ? { looks: chosen.looks } : {}) }; // what stays
   const fresh = own && (roles(own) === roles(chosen) ? chosen : { ...own, ...layout });
   if (fresh && !chosen.changed && chosen.set === 'stains') {
     const out = has.stains.slice(MAX_VIEWS - 1);
@@ -214,11 +222,13 @@ export function readViewSet(x: unknown): ViewSet | null {
   if (!id || !views.length) return null;
   const active = Number.isInteger(o.active) && (o.active as number) >= 0 && (o.active as number) < views.length ? (o.active as number) : 0;
   const layout = (['row', 'column', 'single'] as const).find((k) => k === o.layout);
+  const looks = readLooks(o.looks);
   return {
     set: id,
     views,
     active,
     ...(layout ? { layout } : {}),
+    ...(looks ? { looks } : {}),
     ...(o.changed === true || (id === 'flip' && views.length > 1) ? { changed: true } : {}),
   };
 }
