@@ -155,7 +155,8 @@
     ["ch", "channels", hasChannels],
     ["annotate", "Annotate", isRecord],
     ["review", "Review", isRecord],
-    ["explore", "list of Explore", isRecord]
+    ["explore", "list of Explore", isRecord],
+    ["regions", "regions", isRecord]
   ];
   function readableChoices(ui) {
     const out = { ...ui };

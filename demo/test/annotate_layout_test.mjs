@@ -18,7 +18,8 @@ const problems = (p) => p.evaluate(() => {
   if (document.documentElement.scrollHeight > innerHeight || document.documentElement.scrollWidth > innerWidth) out.push('the page scrolls');
   for (const e of document.querySelectorAll('.hw-panel, #hw-labels, #hw-shape, #hw-top')) if (seen(e) && (e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1)) out.push(`${name(e)} is cut: ${e.scrollWidth}x${e.scrollHeight} in ${e.clientWidth}x${e.clientHeight}`);
   for (const e of document.querySelectorAll('#hw-rail button, #hw-planenav :is(button, select, input), #hw-labels :is(button, select, input), #hw-shape :is(button, select)')) {
-    if (!seen(e) || e.closest('.hw-pop')) continue; const r = e.getBoundingClientRect(), top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    if (!seen(e) || e.closest('.hw-pop') || (e.closest('#hw-marks') && matchMedia('(pointer: coarse)').matches)) continue;   // with fingers the slider takes the taps for the marks (touch_test.mjs)
+    const r = e.getBoundingClientRect(), top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
     if (r.x < 0 || r.y < 0 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5 || !(e === top || e.contains(top) || (top && top.contains(e)))) out.push(`${name(e)} is not in reach`); }
   return out; });
 for (const [size, width, height, touch] of SIZES) {
