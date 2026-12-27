@@ -6,8 +6,6 @@ black. The form of the files: packages/app/src/entries.ts. Needs Python >= 3.11,
 
   python scripts/build_entries.py 001278 --contrast HiP-CT --glob 'sourcedata/raw/*_XPCT.ome.zarr' \
       --glob 'derivatives/*Hemi_acq-overview_desc-masked_XPCT.ome.zarr'
-  python scripts/build_entries.py 000026 --from 000108 --contrast MRI --split --glob 'derivatives/*_VFA.ome.zarr' \
-      --glob 'derivatives/allineate/*_SPIM.ome.zarr'
 """
 
 import argparse

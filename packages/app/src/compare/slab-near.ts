@@ -1,7 +1,7 @@
 // Another slab beside the one on screen (issue #306): laid so that both show the same place of the brain, as far as their places in the MRI
 // (demo/slab-places.json) tell; else middle on middle. Only turned and moved: its shape and its scale stay true. Pure.
 import type { LayerSpec } from '@hwseg/core';
-import { placeOf, sourceTransform, type Affine, type Beside, type SlabGrid, type SlabPlaces } from './slab-mri.js';
+import { apply, inverse, placeOf, sourceTransform, type Affine, type Beside, type SlabGrid, type SlabPlaces } from './slab-mri.js';
 
 export interface NearSlab extends SlabGrid {
   sub: string;
@@ -19,22 +19,6 @@ const middle = (s: NearSlab): [number, number, number] => {
   const mid = (a: number) => s.off[a]! + ((s.shape[a]! - 1) / 2) * s.sp[a]!;
   return [mid(2), mid(1), s.plane];
 };
-const apply = (m: Affine, p: readonly number[]) => m.map((r) => r[0] * p[0]! + r[1] * p[1]! + r[2] * p[2]! + r[3]);
-function inverse(m: Affine): Affine {
-  const [a, b, c] = m;
-  const cross = (u: readonly number[], v: readonly number[]) => [
-    u[1]! * v[2]! - u[2]! * v[1]!,
-    u[2]! * v[0]! - u[0]! * v[2]!,
-    u[0]! * v[1]! - u[1]! * v[0]!,
-  ];
-  const [p, q, r] = [cross(b, c), cross(c, a), cross(a, b)];
-  const det = a[0] * p[0]! + a[1] * p[1]! + a[2] * p[2]!;
-  return [0, 1, 2].map((i) => {
-    const l = [p[i]! / det, q[i]! / det, r[i]! / det] as const;
-    return [...l, -(l[0] * a[3] + l[1] * b[3] + l[2] * c[3])];
-  }) as unknown as Affine;
-}
-
 /**
  * um of the other slab -> um of the slab on screen, in the plane of the slabs: the turn that is nearest to what the MRI says, and the middle
  * of the other slab at its place. In depth the planes on which the two open lie on each other. `placed` is false when the MRI does not tell.

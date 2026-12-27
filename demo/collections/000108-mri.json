@@ -1,0 +1,50 @@
+{
+ "v": 1,
+ "dataset": "000108-mri",
+ "version": "draft",
+ "entries": [
+  {
+   "id": "ead846ff-77d2-4984-be40-6259148527ed",
+   "name": "MITU01 · slabs on MRI",
+   "path": "derivatives/EPIC/sub-MITU01/ses-MRI/anat/sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr",
+   "props": {
+    "subject": "MITU01",
+    "sample": "hemisphere"
+   },
+   "facts": {
+    "contrast": "MRI"
+   },
+   "thumb": "000108-mri/stack.webp",
+   "note": "An overview at 0.12 mm. The slabs were placed on the MRI by software, bent within their plane, and no anatomist has checked them.",
+   "open": {
+    "asCard": true,
+    "assets": [
+     {
+      "asset": "ead846ff-77d2-4984-be40-6259148527ed",
+      "dandiset": "000108",
+      "version": "draft",
+      "path": "derivatives/EPIC/sub-MITU01/ses-MRI/anat/sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr"
+     },
+     {
+      "asset": "eb439e2b-a99a-4372-a2f8-341bd3647666",
+      "dandiset": "000108",
+      "version": "draft",
+      "path": "derivatives/allineate/sub-MITU01/micr/sub-MITU01_sample-hemisphere_stain-NN_space-individual_desc-stacked_SPIM.ome.zarr"
+     },
+     {
+      "asset": "647636ef-04c4-493d-99cb-d574dec630d0",
+      "dandiset": "000108",
+      "version": "draft",
+      "path": "derivatives/allineate/sub-MITU01/micr/sub-MITU01_sample-hemisphere_stain-YO_space-individual_desc-stacked_SPIM.ome.zarr"
+     },
+     {
+      "asset": "c4ee79ca-4fb9-4fec-823a-bc21c2c9b449",
+      "dandiset": "000108",
+      "version": "draft",
+      "path": "derivatives/allineate/sub-MITU01/micr/sub-MITU01_sample-hemisphere_stain-LEC_space-individual_desc-stacked_SPIM.ome.zarr"
+     }
+    ]
+   }
+  }
+ ]
+}
