@@ -75,7 +75,7 @@ const siteAssets = () => (assetsP ||= fetch(new URL('assets.json', import.meta.u
 // ---- virtual stitched-slab volume: this page computes the chunks the service worker (sw.js) is asked for
 const slabs = new Lru(CACHE_POLICY.MAX_SLABS);
 // values: false = the stored counts, 'joined' = even illumination (issue #236) with the strips at corrected places (issue #295), true = the former seam correction (links made with it),
-// 'places' = the stored counts at corrected places, each from one strip (what models and Python read where the page shows 'joined')
+// 'places' = the stored counts at corrected places, each from one strip (even illumination off, #374; and what models and Python read)
 const slabKey = (ids, values) => ids.join('+') + (values === true ? 's' : '');  // the even slab is a view of the stored one: same strips, same chunk cache
 function getSlab(ids, values, hidden) {   // hidden: the volume whose hidden layer asks. Its descriptions are read behind everything else until the layer is shown or somebody else asks (issue #371)
   if (values === 'places') return getSlab(ids, false, hidden).then(async (z) => joinSlab(z, z, true));
@@ -85,7 +85,7 @@ function getSlab(ids, values, hidden) {   // hidden: the volume whose hidden lay
   behind.asked(key, hidden); return p;
 }
 // the zarr ids and values of a slab volume id: DANDI zarrs this site lists, never a path (issue #69); null (slabOf) or 400 (slabArgs) otherwise
-const slabOf = (id) => { const a = checkSlabId(id, runCtx ? runCtx.zarrIds : undefined); return a && { ids: a.ids, values: a.joined ? 'joined' : a.seams }; };
+const slabOf = (id) => { const a = checkSlabId(id, runCtx ? runCtx.zarrIds : undefined); return a && { ids: a.ids, values: a.even ? 'joined' : a.joined ? 'places' : a.seams }; };
 const slabArgs = (id) => { const a = slabOf(id); if (!a) throw new VolumeError(400, `not a stitched slab of DANDI zarrs this site lists: ${id.slice(0, 80)}`); return a; };
 const evenFields = new EvenFields(new URL('./', import.meta.url).href, () => siteAssets()), evenOf = new WeakMap();   // stored slab -> its answer (illumination.js)
 const evenKnown = new Map(), keepAnswer = (ids, p) => p.then((a) => { evenKnown.set(slabKey(ids), { ok: !!a.field, retry: !!a.retry }); });   // the answers in hand, by slab: for what must not wait

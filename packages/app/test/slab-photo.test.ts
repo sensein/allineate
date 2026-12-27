@@ -53,7 +53,7 @@ describe('the photo in the space of a slab', () => {
     expect(photoFor(places, at('69', '20211214h18m26s20'), 500, open)).toEqual({
       no:
         'The photo cannot be shown for this image: the files put the strips of NN at wrong places. ' +
-        'With even illumination on, they stand at their corrected places.',
+        'With “Strips where the files put them” off, they stand at their corrected places.',
     });
   });
   it('is drawn through the whole depth', async () => {

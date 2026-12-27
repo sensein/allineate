@@ -20,7 +20,7 @@ async function open(ui) {
   await p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core && h.core.layerSourceUrls().length); }, null, { timeout: 120000 }); return p;
 }
 const text = async (p, id, re, wait = 90000) => { await p.waitForFunction(([i, s]) => new RegExp(s).test(document.getElementById(i).textContent), [id, re], { timeout: wait }).catch(() => {}); return p.textContent('#' + id); };
-const setEven = (p, on) => p.evaluate((v) => { const e = document.getElementById('even'); e.checked = v; e.dispatchEvent(new Event('change')); }, on);
+const setFits = (p, on) => p.evaluate((v) => { const e = document.getElementById('strips-files'); e.checked = !v; e.dispatchEvent(new Event('change')); }, on);   // the strips where they fit together, or where the files put them
 const settled = (p, on) => p.waitForFunction((v) => window.__shell.hook().core.layerSourceUrls().filter((u) => /\/slab\//.test(u)).every((u) => u.endsWith('~j') === v), on, { timeout: 30000 });
 const strips = async (p, re) => { await p.waitForFunction((s) => { const d = [...document.querySelectorAll('#info dt')].find((q) => q.textContent === 'Strips'); return d && new RegExp(s).test(d.nextElementSibling.textContent); }, re, { timeout: 60000 }).catch(() => {}); return p.evaluate(() => [...document.querySelectorAll('#info dt')].find((q) => q.textContent === 'Strips').nextElementSibling.textContent); };
 /** for each strip with a place: the share of voxels with data in the middle rows of its place on screen, as Neuroglancer gets them (level 5, at the plane on screen) */
@@ -46,11 +46,11 @@ check('110 NN: all 11 strips are drawn', Object.keys(d).length === 11 && Object.
 check('... and the note names those that the archive states on top of others', /states these strips at wrong places; the page shows them where they belong: NN 2, 3, 4, 5, 6, 7, 8, 9, 10, 11\./.test(t) && !/could not be measured/.test(t), t);
 t = await strips(p, '^11$'); check('... and the sidebar counts 11 strips', t === '11', t);
 await p.waitForTimeout(8000); await p.screenshot({ path: path.join(SHOTS, 'strips_110_on.png') });
-await setEven(p, false); await settled(p, false); t = await text(p, 'evennote', 'not shown where'); d = await drawn(p, NN, 'NN');
+await setFits(p, false); await settled(p, false); t = await text(p, 'evennote', 'not shown where'); d = await drawn(p, NN, 'NN');
 check('switched off: the stated places, where 110 NN has nothing below strip 4', [5, 6, 7, 8, 9, 10, 11].every((n) => d[n] === 0) && d[1] > 0.5, JSON.stringify(d));
-check('... and the note says so', /not shown where they lie on top of others: NN 2, 3, 4, 5, 6, 7, 8, 9, 10, 11\. Switched on, the page shows them where they belong\./.test(t), t);
+check('... and the note says so', /not shown where they lie on top of others: NN 2, 3, 4, 5, 6, 7, 8, 9, 10, 11\. With “Strips where the files put them” off, the page shows them where they belong\./.test(t), t);
 t = await strips(p, 'of 11'); check('... and the sidebar', t === '4 of 11 shown', t); await p.screenshot({ path: path.join(SHOTS, 'strips_110_off.png') });
-await setEven(p, true); await settled(p, true);
+await setFits(p, true); await settled(p, true);
 
 // labels made with the switch on load with it off
 const file = await p.evaluate(async () => {
@@ -63,10 +63,10 @@ const found = JSON.parse(await p.evaluate(async () => {
   t.propose({ z, slab: [z, z + 1], spec: { task: 'tissue', cls: 4, label: { source: 'list', list: 'tissue', text: 'tissue', class: 4 } }, run: { model: 'made up' }, on: t.drawnOnto(), items: [{ points: [[y, x], [y, x + 300], [y + 300, x + 300]], area: 1, holes: 0, cut: false }] });
   await t.keep(); const s = await t.exportJson(); t.clear(); return s; }));
 check('a file with only a kept shape of a model names the same places', found.annotations.length === 1 && found.volume.places === vol.places, `${found.annotations.length}, ${found.volume.places}`);
-await setEven(p, false); await settled(p, false);
+await setFits(p, false); await settled(p, false);
 const load = (x) => p.evaluate(async (s) => { const h = window.__shell.hook().trace; try { const r = await h.loadJson(s), v = JSON.parse(await h.exportJson()).volume, st = document.getElementById('ng').contentDocument.body.textContent; h.clear(); return { ...r, places: v.places, said: (st.match(/Of note: these labels were made.{0,200}?shows \S+( [\d.]+)? ones/) || [''])[0] }; } catch (e) { return { error: e.message }; } }, x);
 let r = await load(file); check('it loads with the switch off, and the page says that it was made at other places', r.outlines === 1 && /made with the strips at corrected [\d.]+ places, the screen shows stated ones/.test(r.said), JSON.stringify(r));
-await setEven(p, true); await settled(p, true); r = await load(file); check('... and with it on, without that note', r.outlines === 1 && r.said === '', JSON.stringify(r));
+await setFits(p, true); await settled(p, true); r = await load(file); check('... and with it on, without that note', r.outlines === 1 && r.said === '', JSON.stringify(r));
 r = await load(JSON.stringify(found)); check('... nor does the file with only the kept shape have it', r.outlines === 1 && r.said === '' && r.places === vol.places, JSON.stringify(r));
 
 // files of an earlier version: named by the strips that were kept then, on a smaller grid. The page says so; another volume stays another volume
@@ -127,7 +127,7 @@ check('64 NN: the note does not speak of other tissue that moves by 0 µm', /sho
   const got = await p.evaluate(async (s) => { const h = window.__shell.hook().trace; try { return await h.loadJson(s); } catch (e) { return { error: e.message }; } finally { h.clear(); } }, made);
   check('an old link with the strips in another order: the slab has its present name, and labels drawn there open in the normal page', now !== old && JSON.stringify(ng).includes(old) && await nameOf(l) === now && got.outlines === 1, JSON.stringify(got)); await l.close();
 }
-await setEven(p, false); await settled(p, false); t = await text(p, 'evennote', 'Switched on, the page also');
+await setFits(p, false); await settled(p, false); t = await text(p, 'evennote', '“Strips where the files put them” off, the page shows the strips');
 check('... nor with the switch off', /where they fit together\. Shapes and results do not move/.test(t) && !/ 0 µm|ther tissue/.test(t), t); await p.close();
 
 // 112 YO: the file of strip 1 says 1 um, and strip 7 is stated 224 mm from the others in depth; the slab opens on the tissue
@@ -137,8 +137,8 @@ check('112 YO opens on a plane where every strip is drawn', Object.keys(d).lengt
 // stains that the archive states apart: said with the stated places, not with corrected ones
 p = await open({ sub: 'MITU01', stain: 'NN', sample: '69', session: '20211214h18m26s20', even: true });
 await p.evaluate(async () => { await window.__shell.openSample({ sub: 'MITU01', sample: '69', stain: 'NN', session: '20211214h18m26s20', channels: ['YO'] }); for (let i = 0; i < 300; i++) { const h = window.__shell.hook(); if (h && h.ready && h.core && h.core.layers().filter((l) => l.type === 'image').length > 1) { h.core.setLayers((c) => c.map((l) => ({ ...l, visible: true }))); return; } await new Promise((q) => setTimeout(q, 200)); } });
-await setEven(p, false); t = await text(p, 'placenote', 'may not line up'); check('69: with the stated places the page says that the stains may not line up', /may not line up/.test(t), t);
-await setEven(p, true); await p.waitForFunction(() => document.getElementById('placenote').hidden, null, { timeout: 60000 }).catch(() => {}); t = await p.textContent('#placenote'); check('... and not with corrected ones', t === '', t); await p.close();
+await setFits(p, false); t = await text(p, 'placenote', 'may not line up'); check('69: with the stated places the page says that the stains may not line up', /may not line up/.test(t), t);
+await setFits(p, true); await p.waitForFunction(() => document.getElementById('placenote').hidden, null, { timeout: 60000 }).catch(() => {}); t = await p.textContent('#placenote'); check('... and not with corrected ones', t === '', t); await p.close();
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill();
 console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);
