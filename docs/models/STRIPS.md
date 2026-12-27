@@ -33,7 +33,7 @@ The page joins the strips, with even illumination on or off. **Strips where the 
 - **One set of places for all stains.** The places come from one stain whose stated places are in order. The middle of its strips stays where the archive states it, and the correction is spread between the middles. All other stains follow by their true places. So tissue that belongs together lies together, within a stain and between stains.
 - **The voxel height is part of it.** The places and the voxel height belong together: the page uses the corrected height with the places fitted for it, and never one without the other. It says so for each stain. In depth, voxels are drawn with the size in the file. Stains with a corrected height therefore fit in the middle of the slab, and are up to 0.2 mm apart at its two faces.
 - **The sharper strip.** A cut decides which strip is shown. It lies where the upper strip stops being the sharper one. Within 30 µm of it, the two are mixed.
-- **One brightness.** Both strips are brought to the same brightness at the cut, measured in the tissue that both show. The change fades out over 0.8 mm. Where a joint has too little tissue to measure, nothing is changed. This is for the eye only.
+- **One brightness.** Both strips are brought to the same brightness at the cut, measured in the tissue that both show ([below](#brightness-at-the-joints)). The change fades out over 0.8 mm. This is for the eye only.
 - **Whole voxels are moved.** No value is interpolated. Where the places change along y, a row is left out or shown twice.
 - **Strips stated on top of others** come back where they belong: 69 strips in 42 images. At the stated places, the page leaves them out and says so. The volume id, a label file and a link name all strips of the slab in both cases, and the grid has the same size, so labels made with one setting load with the other.
 
@@ -63,7 +63,26 @@ How far tissue moves on screen against the stated places, in z / y / x:
 
 At 55 joints, the joined view read 8 % fewer chunks from the archive than the average of both strips at full size, 5 % fewer at level 1 and the same at level 3.
 
-The brightness of the same tissue in the two strips differs by 27 % (median) in the stored values and by 3 % with even illumination alone; at the cut, 2 % is left. In one block of ten it is still more than 11 %. In dark blocks without tissue it differs more, so a step can show there.
+### Brightness at the joints
+
+The numbers were measured again on December 27, 2026. The first ones came from up to six small blocks at the cut, often in the dim rim of a strip or in dark places without tissue. They made steps that the images do not have, such as the edge at the bottom of slab 33 (YO). Now each number is the median over all tissue that both strips show near the cut, at level 5 (82 x 116 x 82 µm), without the first and the last row of the overlap.
+
+To test them, the tissue was split into blocks like the fields of a chessboard: the numbers from one half, the step in the other half.
+
+| Step left at a joint, median / 90 % / 99 % | without a number | first numbers | new numbers | joints over 10 %, first / new |
+|---|---|---|---|---|
+| Even illumination (2,703 joints) | 0.6 / 2.5 / 10 % | 2.2 / 9.2 / 29 % | 0.1 / 0.5 / 1.3 % | 230 / 1 |
+| Stored values (2,885 joints) | 21 / 74 / 186 % | 3.3 / 12 / 42 % | 0.1 / 0.5 / 1.8 % | 400 / 4 |
+
+With even illumination, 1,894 joints became better by more than 1 % and none worse. With the stored values, 2,249 became better and 6 worse. With even illumination the first numbers were worse than none at 1,574 joints, and 57 had the wrong sign.
+
+![Four joints before and after, with even illumination](figures/strips/light.jpg)
+
+*Slab 33 and the three joints with the largest change, with the same display settings on both sides.*
+
+- **Not measured: 223 of 3,109 joints.** At 114 there is too little tissue: nothing is changed. At 109 the two strips do not show the same tissue, most often because images are missing. There the page changes nothing with even illumination, and uses what the correction says about the light for the stored values. `unlit` in the table lists them.
+- **One number for all depths.** At 26 joints, more than 10 % is left at some depth; with the first numbers it was 366.
+- **Within about 60 µm of the cut** single places can still differ by 10 to 15 %, because the rim of a strip is dim. Zoomed out, a thin line can stay for the same reason: one row of level 5 or 6 covers 116 or 232 µm, so the dim rim is mixed into it.
 
 ## Three places, and how to convert
 
@@ -131,7 +150,7 @@ For each acquisition (`subject/session/sample`):
     - `cut`: row of the upper strip where the lower one takes over
     - `how`: 1 measured, 2 the usual step of the image, 0 not known
     - `light`: log of the brightness of the lower against the upper strip near the cut, median of the tissue that both show
-  - `unlit`: upper strips of the joints with too little tissue to measure the brightness. `light` is 0 there
+  - `unlit`: upper strips of the joints where the brightness was not measured in the tissue
 
 To make it again, with the list of corrected places (`strip_corrections.tsv`):
 
