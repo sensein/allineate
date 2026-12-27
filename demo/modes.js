@@ -1432,6 +1432,9 @@ function commentsPanel(d, about) {
   };
 }
 
+// packages/app/src/stains.ts
+var STAIN_NOTES = { YO: "nuclei", NN: "neurons", LEC: "vessels" };
+
 // packages/app/src/modes/catalog.ts
 var BUILT_IN = {
   id: "000108",
@@ -1444,7 +1447,6 @@ var BUILT_IN = {
   ]
 };
 var PRIMARY_STAINS = ["YO", "NN", "LEC"];
-var STAIN_NOTES = { YO: "nuclei", NN: "neurons", LEC: "vessels" };
 var STAIN_WORDS = {
   YO: ["nuclei", "YOYO-1"],
   NN: ["neurons", "NeuN"],
@@ -3314,8 +3316,7 @@ function buildExplore(d) {
   );
   const back = h("button", { type: "button", id: "hw-ex-back", onclick: () => show("browse") }, "‹ All samples");
   const vTitle = h("h3", { id: "hw-ex-title" });
-  const chans = h("div", { id: "hw-ex-channels", role: "group", "aria-label": "channels" });
-  const chanSlot = h("div", { id: "hw-ex-chanslot", className: "hw-chanslot" }, chans);
+  const chanSlot = h("div", { id: "hw-ex-chanslot", className: "hw-chanslot" });
   const vImages = h("div", { id: "hw-ex-images", className: "hw-ex-stains", role: "group", "aria-label": "images of this sample" });
   const vNote = h("p", { id: "hw-ex-note", className: "note hw-ex-warn" });
   const metaHead = h("h4", {});
@@ -3354,7 +3355,7 @@ function buildExplore(d) {
     state = s;
     document.body.dataset.hwExplore = s;
     d.onState(s);
-    if (s === "view") renderChannels();
+    if (s === "view") nameOpened();
     update();
   }
   function setWidth(w) {
@@ -3920,7 +3921,7 @@ function buildExplore(d) {
     if (!d.shell.openSample) return d.log("this page cannot open a sample by name (an older shell)", "error");
     const e = primary.entry;
     if (e && (!("assets" in e.open) || !d.shell.openEntry)) return d.log("this page cannot open this image yet", "error");
-    const chans2 = e || part?.strip ? [] : channelsWith(s, primary).map((x) => x.stain);
+    const chans = e || part?.strip ? [] : channelsWith(s, primary).map((x) => x.stain);
     let n = 0;
     const at = here();
     const now = samples.find((x) => x.key === at?.key);
@@ -3934,28 +3935,28 @@ function buildExplore(d) {
       asked = { key: s.key, stain: primary.stain };
       if (choice) chosen = primary.stain;
       document.body.dataset.hwExploreOpening = "1";
-      renderOpened(primary, []);
+      renderOpened(primary);
       if (leavesList) show("view");
     };
     try {
       if (e && "assets" in e.open) {
         if (leavesList) tell(`Opening ${nameOf(s)}…`, true);
         await d.shell.openEntry({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same, say: say2 });
-        if (n && n === openings) renderOpened(primary, []);
+        if (n && n === openings) renderOpened(primary);
         else if (!n && said.textContent === `Opening ${nameOf(s)}…`) tell("");
         return;
       }
-      const cur = await d.shell.openSample({
+      await d.shell.openSample({
         sub: s.sub,
         sample: primary.sample,
         stain: primary.stain,
         session: part?.session ?? primary.sessions[0],
         ...part?.strip ? { strip: part.strip } : {},
-        channels: chans2,
+        channels: chans,
         skip: s.stains.flatMap((x) => x.broken),
         opening
       });
-      if (n === openings) renderOpened(primary, cur?.channels ?? []);
+      if (n === openings) renderOpened(primary);
     } catch (err) {
       const why = `Could not open ${nameOf(s)}: ${err instanceof Error ? err.message : String(err)}`;
       d.log(why, "error");
@@ -3982,12 +3983,10 @@ function buildExplore(d) {
     await openNow(first.s, first.primary, false, void 0, false, say2);
     return openings > 0 && !failedAt && !!d.onScreen();
   }
-  let channels = [];
   let openedPart;
-  function renderOpened(primary, ch) {
+  function renderOpened(primary) {
     const s = opened;
     if (!s) return;
-    channels = ch;
     vTitle.textContent = nameOf(s);
     metaHead.textContent = "Sample";
     vImages.replaceChildren(...s.stains.length > 1 ? chips(s, primary) : []);
@@ -4014,8 +4013,7 @@ function buildExplore(d) {
     ];
     vMeta.replaceChildren(...rows2.filter(([, v]) => v).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
     sideHead.hidden = vSide.hidden = !!primary.entry;
-    chans.hidden = !!primary.entry;
-    if (primary.entry) return renderChannels();
+    if (primary.entry) return;
     vSide.replaceChildren(h("dd", { className: "note" }, "Loading…"));
     void sidecar(primary.sidecar).then((j) => {
       if (opened !== s) return;
@@ -4024,33 +4022,12 @@ function buildExplore(d) {
         ...r.length ? r.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]) : [h("dd", { className: "note" }, "No sidecar.")]
       );
     });
-    renderChannels();
   }
-  let chanSig = "";
-  function renderChannels() {
-    const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
-    const list3 = channels.length ? channels : d.currentChannels();
-    if (!opened) {
-      vTitle.textContent = "The view you opened";
-      metaHead.textContent = "Image";
-      sideHead.hidden = true;
-    }
-    const waits = d.viewSetOn();
-    chanSig = JSON.stringify([waits, list3.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null])]);
-    chans.replaceChildren(
-      ...list3.map((c) => {
-        const cb = h("input", {
-          type: "checkbox",
-          checked: vis.get(c.layer) ?? false,
-          disabled: waits,
-          dataset: { stain: c.stain },
-          onchange: () => d.setLayersVisible([c.layer], cb.checked)
-        });
-        const title2 = waits ? 'The row above the image says what the views show. Pick "Channels" there to use these.' : c.layer;
-        return h("label", { className: "check", title: title2 }, cb, c.stain + (STAIN_NOTES[c.stain] ? ` (${STAIN_NOTES[c.stain]})` : ""));
-      })
-    );
-    if (!list3.length) chans.append(h("p", { className: "note" }, "Opening…"));
+  function nameOpened() {
+    if (opened) return;
+    vTitle.textContent = "The view you opened";
+    metaHead.textContent = "Image";
+    sideHead.hidden = true;
   }
   function tick() {
     mark();
@@ -4058,17 +4035,12 @@ function buildExplore(d) {
     const at = here();
     if (opened && at && at.key !== opened.key) {
       opened = null;
-      channels = [];
       vMeta.replaceChildren();
       vSide.replaceChildren();
       vImages.replaceChildren();
       vNote.hidden = true;
-      chans.hidden = false;
-      renderChannels();
+      nameOpened();
     }
-    const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
-    const list3 = channels.length ? channels : d.currentChannels();
-    if (JSON.stringify([d.viewSetOn(), list3.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null])]) !== chanSig) renderChannels();
   }
   let settle;
   let list_;
@@ -4154,7 +4126,6 @@ function buildExplore(d) {
     view,
     chanSlot,
     infoSlot,
-    ticks: chans,
     get state() {
       return state;
     },
@@ -7851,7 +7822,7 @@ async function installModes(o) {
   const dataSec = section("Data", true);
   adopt(dataSec, ["stain", "sub", "sample", "session", "mode", "strip"]);
   const modelSec = section("Model", true);
-  adopt(modelSec, ["model", "showexp", "expwarn", "modelnote", "diam", "depth", "runrow", "modelreads", "auto"]);
+  adopt(modelSec, ["model", "modelstain", "showexp", "expwarn", "modelnote", "diam", "depth", "runrow", "modelreads", "auto"]);
   const displaySec = section("Display", true);
   adopt(displaySec, ["segalpha", "fit", "regen"]);
   const chanSec = chanSlot("workbench");
@@ -7887,13 +7858,6 @@ async function installModes(o) {
       }
     },
     catalogUrl: new URL("catalog.json", o.css).href,
-    setLayersVisible: (names, on) => {
-      const v = viewer();
-      if (v) setLayersVisible(v, names, on);
-    },
-    layers: () => core()?.layers() ?? [],
-    currentChannels: () => shell.current?.channels ?? [],
-    viewSetOn: () => !!shell.viewSetOn,
     loading: () => {
       if (document.body.dataset.hwExploreOpening) return true;
       if (!shell.current) return false;
@@ -8748,8 +8712,6 @@ async function installModes(o) {
     if (!chan || !slot || chanMode === session.mode) return;
     chanMode = session.mode;
     slot.append(chan);
-    if (slot === explore.chanSlot) chan.querySelector(":scope > summary")?.after(explore.ticks);
-    else explore.chanSlot.append(explore.ticks);
     chan.open = chanOpen[session.mode] ?? false;
   }
   function render() {
