@@ -229,7 +229,7 @@ function clearView(waiting, none = '') {
   if (runTask) { banner.finish(runTask, true, 'stopped: another slab was chosen'); runTask = null; }
   channels.reset(); evenKey = depthKey = placeKey = ''; evenView = null; $('evenstate').textContent = waiting && !none ? READING : ''; $('evenstate').dataset.state = 'wait'; nameNote = '';
   for (const id of ['evennote', 'modelreads', 'pyreads', 'missnote', 'placenote', 'slabdepth', 'trace-status']) $(id).textContent = '';
-  listNow(); $('missnote').hidden = $('placenote').hidden = $('slabmid').hidden = $('openfail').hidden = true; setBar.say('');
+  listNow(); $('missnote').hidden = $('placenote').hidden = $('openfail').hidden = true; setBar.say('');
   document.body.classList.remove('hw-image', 'hw-cut', 'hw-local', 'hw-stack'); $('layerlist').hidden = true; refreshSets(); $('planebar').hidden = $('imagenote').hidden = $('partsnote').hidden = true;
   if (pyAt) { $('pyout').textContent = `Output from ${pyAt}, in a view that is closed now:\n${$('pyout').textContent}`; pyAt = ''; }
   $('openwait').textContent = waiting; $('openwait').hidden = !waiting;
@@ -390,7 +390,7 @@ function showImage(im, ng = null, what = 'link', arrangement = null) {
     current = { arrangement, at, ...((ng || place) && state.layout ? { layout: state.layout } : {}), pickers: pick, skip: [], ids: [info.id], sp: levels[0].sp, off: [0, 0, 0], dropped: [], lacks: [], members: [], shape: info.size, image: info, channels: [{ stain: info.name, layer: state.layers[0].name }] }; seen = current; polled = 0; wasBusy = false; refreshSets();
     $('openwait').textContent = 'Loading the image…'; $('openwait').hidden = false; document.body.classList.add('hw-image'); document.body.classList.toggle('hw-local', isLocal(info)); document.body.classList.toggle('hw-stack', isStack(info));
     if (!own && window.__modes) window.__modes.follow(datasetOf(info), { keep: !!(ng && what === 'link' && ui.explore && ui.explore.filter) });   // Explore's list is that of this image from now on
-    fillModels(); annotateGeneric(true); showPlanes(); showLayers(info); updateInfo();
+    fillModels(); annotateGeneric(true); showPlanes(); if (window.__modes) window.__modes.updatePlane(); showLayers(info); updateInfo();   // the bar for the planes is there before the image
     banner.finish(bt, true, `${info.format}, ${info.size[2]} x ${info.size[1]} pixels${info.size[0] > 1 ? `, ${info.size[0]} planes` : ''}, ${info.voxel[2] === null ? 'pixel size not known' : `${+info.voxel[2].toPrecision(4)} µm per pixel`}`);
     return current;
   });
@@ -461,7 +461,7 @@ let slabHas = null, layersKey = '';                                             
 const setBar = installSetBar({ bar: $('setbar'), has: () => { if (current) slabHas = has_(current); const m = modeNow(); return !m || SET_MODES.includes(m) ? slabHas : null; }, views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate', shown: () => { const h = hook(); return h && h.ready ? h.core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => channels.stainOf(l)) : []; },
   pick(set) { const h = hook(); if (draws(h)) return setBar.say(DRAWN_FIRST); setBar.say(''); viewSet = set; forgetPhotos(PHOTO_LATE); if (h && h.sets && h.sets.on) h.sets.stop(); syncSets(); },
   near: (role) => void showBeside(role) });
-function refreshSets() { setBar.refresh(); document.body.classList.toggle('hw-sets', !$('setbar').hidden); document.body.classList.toggle('hw-views', setsOn()); if (window.__modes) window.__modes.scaleBar(); }
+function refreshSets() { setBar.refresh(); document.body.classList.toggle('hw-sets', !$('setbar').hidden); document.body.classList.toggle('hw-views', setsOn()); if (window.__modes) { window.__modes.scaleBar(); window.__modes.updatePlane(); } }
 // The MRI of the same brain and the photo of the section in the space of a slab: slab-places.json and photo-places.json say where they lie, and are read once, when a slab of
 // that brain is on screen. The photo itself is read when a view shows it.
 let places = null, photoPlaces = null, placesAsked = null, placesFailed = {};
@@ -557,7 +557,7 @@ async function syncSets(mode = modeNow()) {
     for (const s of all) channels.rangeOf(s.layer).then((r) => { if (r && current === c) h.sets.setRanges({ [s.stain]: r }); }, () => {});   // each stain its own range where they are combined
   } catch (e) { banner.log('the views are not available: ' + e.message, 'error'); } finally { c.setting = false; refreshSets(); if (c.anew) { c.anew = false; if (current === c) syncSets(); } }
 }
-// the bar under an opened image: its plane (slider, buttons, Page Up and Page Down) and its pixel size
+// the bar under an opened image: what its plane is (the section, the stain, the place) and its pixel size. The control for the planes is above the image
 let planeKey = '';
 /** the axis that the bar steps along: the one the view is square to; null for a view cut at an angle. Sections are always stepped by z. */
 const barAxis = () => { const h = hook(), im = current && current.image; return im && im.shape === 'volume' && h && h.ready ? cutAxis(h.core.state()) : 'z'; };
@@ -568,8 +568,7 @@ async function showPlanes() {
   // of images that are open together the finest one in the middle of the view is named, and beside it the first, whose size the button corrects
   const on = new Set(im.beside && names.length ? h.core.layers().filter((l) => l.visible !== false && l.opacity !== 0).map((l) => l.name) : []), px3 = im.beside && names.length ? pixelsAt(im, ['z', 'y', 'x'].map((k) => h.core.position()[names.indexOf(k)] ?? 0), (l) => on.has(l)) : null, fine = px3 && px3.finest && px3.finest.beside >= 0 ? px3.finest : null, size = (u) => `${+u.toPrecision(4)} µm per pixel`, cut = (n) => (n.length > 30 ? `${n.slice(0, 29)}…` : n);
   const key = [im.id, ax, z, px, px3 && px3.first.name, fine && fine.name, fine && fine.um].join('|'); if (key === planeKey && !$('planebar').hidden) return; planeKey = key;
-  $('plane-prev').hidden = $('plane-next').hidden = $('plane-at').hidden = n < 2; $('plane-at').max = String(n - 1); if (document.activeElement !== $('plane-at')) $('plane-at').value = String(z);
-  $('plane-text').textContent = ax === 'z' ? (n > 1 ? planeText(im, z) : im.name) : ax ? `Plane ${z + 1} of ${n} along ${ax}` : 'Cut at an angle'; $('plane-text').title = planePath(im, z) || (im.planes && im.planes[z] && im.planes[z].name) || im.name;
+  $('plane-text').textContent = ax === 'z' && n > 1 ? planeText(im, z).replace(/^Plane \d+ \(0–\d+\)(: )?/, '') : n > 1 || !ax ? '' : im.name; $('plane-text').hidden = !$('plane-text').textContent; $('plane-text').title = planePath(im, z) || (im.planes && im.planes[z] && im.planes[z].name) || im.name;
   $('plane-fine').hidden = !fine; $('plane-fine').textContent = fine ? `${cut(fine.name)}: ${size(fine.um)}${fine.file ? `, ${+fine.file.toPrecision(4)} by its file` : ''}` : ''; $('plane-fine').title = fine ? `The finest image in the middle of the view: ${fine.name}` : '';
   $('plane-size').textContent = `${px3 ? `${cut(px3.first.name)}: ` : ''}${px === null ? 'Pixel size not known: set it' : size(px)}`; $('plane-size').classList.toggle('missing', px === null);
 }
@@ -577,15 +576,11 @@ const NONE_POLLS = 15;   // a view that shows no part of the image (its layer is
 /** says for each plane that it is loading until its first part is on screen: reading a large file takes seconds, and the view is gray until then; and why it cannot be shown */
 function awaitImage(h) {
   const c = current; if (!c.image) return; const s = h.imageState(), many = c.image.size[0] > 1, z = planeNow(); if (c.waitZ !== z) { c.waitZ = z; c.none = 0; } if (s !== 'none') c.none = 0; else if ((c.none = (c.none || 0) + 1) < NONE_POLLS) return; const done = s !== 'loading'; $('openwait').hidden = done;
-  if (!done) { $('openwait').textContent = c.drawn && many ? `Loading plane ${z + 1}…` : 'Loading the image…'; $('openfail').hidden = true; return; } c.drawn = true;
-  if (s.error) $('openfail').textContent = `${many ? `Plane ${z + 1}` : 'The image'} cannot be read: ${s.error}.`; $('openfail').hidden = !s.error;
+  if (!done) { $('openwait').textContent = c.drawn && many ? `Loading plane ${z}…` : 'Loading the image…'; $('openfail').hidden = true; return; } c.drawn = true;
+  if (s.error) $('openfail').textContent = `${many ? `Plane ${z}` : 'The image'} cannot be read: ${s.error}.`; $('openfail').hidden = !s.error;
 }
 const goPlane = (z) => { const h = hook(), im = current && current.image, ax = barAxis(); if (!ax) return; if (h && h.trace && h.trace.hold()) { planeKey = ''; return; } if (h && h.ready && im) { h.core.moveTo({ [ax]: Math.max(0, Math.min(im.size['zyx'.indexOf(ax)] - 1, z)) + 0.5 }); planeKey = ''; showPlanes(); } };
 const planeNow = () => { const h = hook(), i = h && h.ready ? h.core.dimensionNames().indexOf('z') : -1; return i < 0 ? 0 : Math.floor(h.core.position()[i]); };
-const barNow = () => { const h = hook(), i = h && h.ready ? h.core.dimensionNames().indexOf(barAxis() || 'z') : -1; return i < 0 ? 0 : Math.floor(h.core.position()[i]); };
-$('plane-prev').onclick = () => goPlane(barNow() - 1); $('plane-next').onclick = () => goPlane(barNow() + 1); $('plane-at').oninput = () => goPlane(+$('plane-at').value);
-const planeKeys = (e) => { if (!(current && current.image) || e.ctrlKey || e.metaKey || e.altKey || (e.key !== 'PageUp' && e.key !== 'PageDown') || document.querySelector('dialog[open]')) return; e.preventDefault(); goPlane(barNow() + (e.key === 'PageDown' ? 1 : -1)); };
-document.addEventListener('keydown', planeKeys);
 let wheelAt = 0;   // the wheel steps through sections too (Neuroglancer's own step needs the axis on screen); with Ctrl it zooms, as everywhere
 const planeWheel = (e) => { const im = current && current.image; if (!im || im.shape === 'volume' || e.ctrlKey || e.metaKey || e.altKey || !e.deltaY || !(e.target.closest && e.target.closest('.neuroglancer-panel, .neuroglancer-rendered-data-panel'))) return; e.preventDefault(); e.stopPropagation(); if (im.size[0] < 2 || e.timeStamp - wheelAt < 60) return; wheelAt = e.timeStamp; goPlane(planeNow() + Math.sign(e.deltaY)); };
 $('plane-size').onclick = async () => {
@@ -761,7 +756,7 @@ setInterval(() => {
   updateEpBadge(h.ep); if (h.memory && h.memory.short) { h.memory.short = 0; sayShort(); freeChunks(false); }
   if (h.memory && h.memory.tooMuch) sayTooMuch();
   sayParts(h.parts);
-  if (h.ready && h !== infoHook) { infoHook = h; $('ng').contentWindow.addEventListener('keydown', setBar.onKey, true); syncSets(); startViews(h).catch((e) => banner.log('images side by side are not available: ' + e.message, 'error')); if (current && current.image) $('ng').contentWindow.addEventListener('keydown', planeKeys, true); if (current && current.image) $('ng').contentWindow.addEventListener('wheel', planeWheel, { capture: true, passive: false }); savedNotes = { hook: h, has: notesNow(h) }; updateInfo(); if (h.setAuto && $('auto').checked && $('model').value) h.setAuto(true, $('model').value, false); }                // a new viewer is ready: its window (from a link, say) joins the info rows
+  if (h.ready && h !== infoHook) { infoHook = h; $('ng').contentWindow.addEventListener('keydown', setBar.onKey, true); syncSets(); startViews(h).catch((e) => banner.log('images side by side are not available: ' + e.message, 'error')); if (current && current.image) if (current && current.image) $('ng').contentWindow.addEventListener('wheel', planeWheel, { capture: true, passive: false }); savedNotes = { hook: h, has: notesNow(h) }; updateInfo(); if (h.setAuto && $('auto').checked && $('model').value) h.setAuto(true, $('model').value, false); }                // a new viewer is ready: its window (from a link, say) joins the info rows
   if (h.ready && fovRules) { const sc = viewScaleNow(h), c = sc && sc.center, key = sc ? `${sc.umPerPx.toPrecision(3)}|${sc.fovUm.toPrecision(3)}|${c ? [c.x, c.y, c.z].map(Math.round).join(',') : ''}` : ''; if (key !== lastScaleKey) { lastScaleKey = key; updateInfo(); } }   // zoom or pan changed: refresh the Visible line
   for (const e of h.events) if (e.n > polled) { polled = e.n; banner.log((/^trace/.test(e.msg) ? '' : 'model: ') + e.msg, /^error|request failed:/.test(e.msg) ? 'error' : /^trace: /.test(e.msg) ? 'quiet' : 'info'); }   // numbered: the hook keeps only the last 200
   if (h.ready && hasSets(current)) { const key = h.core.viewer.layerManager.managedLayers.map((l) => l.name).join('|'); if (key !== layersKey) { layersKey = key; refreshSets(); } fitResults(h); }   // a result or a label came: they can stand side by side
@@ -894,11 +889,11 @@ let depthKey = '';
 async function updateDepth(h) {                                                  // how far the plane on screen is from the slab's middle, at the current x and y
   const key = `${evenKey}|${h.core.position().map(Math.round).join()}`; if (key === depthKey) return; depthKey = key;
   const d = await firstField(h).catch(() => null); if (key !== depthKey) return;
-  $('slabmid').hidden = !d; if (!d) { $('slabdepth').textContent = ''; return; }
+  $('slabdepth').hidden = !d || (d.z >= d.top && d.z <= d.bottom); if (!d) { $('slabdepth').textContent = ''; return; }   // said where the plane is outside the slab; else in the words over "Middle"
   const off = d.z - d.middle, um = Math.round(Math.abs(off) * d.um);
   $('slabdepth').textContent = d.z < d.top || d.z > d.bottom ? `This plane is outside the slab here, ${um} µm from its middle.` : `This plane is ${um} µm from the middle of the slab here.`;
 }
-$('slabmid').onclick = async () => { const h = hook(), d = h && h.ready && await firstField(h); if (d) h.core.moveTo({ z: Math.round(d.middle) }); };
+const slabMiddle = async () => { const h = hook(), d = h && h.ready && await firstField(h).catch(() => null); return d ? Math.round(d.middle) : null; };
 $('even').onchange = () => {
   askedSeams = false;
   const h = hook(); if (!(h && h.ready)) { evenAsked = true; return; }            // the viewer takes it when it has started
@@ -1050,8 +1045,9 @@ const traceOpts = () => ({ label: pickedLabel(), on: $('trace-on').checked, tool
 // what just happened, on the image and not in the far corner: a few seconds, a hint as long as the shape is being drawn
 let toldN = 0, tellTimer = 0, failure = null;                                   // failure: a save or load that did not work (project-ui.js): it comes back after each other message, until one works or the person closes it
 /** a message on the image, '': none. After a shape was made or changed it can be taken back there, and a new one be edited (`id`) */
-function tell(text, kind = '', id = '', ms = { hint: 0, error: 9000, added: 6000, undo: 6000, back: 0 }[kind] ?? 4000) {   // ms 0: until the next one, or the failure
+function tell(text, kind = '', id = '', ms = { hint: 0, error: 9000, added: 6000, undo: 6000, back: 0 }[kind] ?? 4000) {   // ms 0: until the next one, or the failure; below 0: until the person closes it or does something
   const el = $('told'), act = (name, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = name; b.onclick = () => { tell(''); traceDo(f); }; return b; };
+  if (kind === 'tool' && !el.hidden && ['error', 'back'].includes(el.dataset.kind)) return;   // how the tool works is also at the top: it does not take the place of what went wrong, or of "Discard"
   if (kind === 'hint' && failure) text = '';                                       // a hint of a tool does not cover what stays until it is closed
   const stays = !text && failure; if (stays) { text = failure.text; kind = 'error'; ms = 0; }
   el.replaceChildren(text);
@@ -1059,9 +1055,10 @@ function tell(text, kind = '', id = '', ms = { hint: 0, error: 9000, added: 6000
   if (kind === 'added' || kind === 'undo') el.append(act('Undo', (t) => t.undo()));
   if (kind === 'back') el.append(act('Discard', (t) => { t.dropUnsaved(); keepView(); }));
   if (stays && stays.act) { const b = act(stays.act[0]); b.onclick = stays.act[1]; el.append(b); }
+  const keep = !!text && ms < 0; el.toggleAttribute('data-keep', keep); if (keep) { const ok = act('OK'); ok.onclick = () => tell(''); el.append(ok); ms = 0; }   // the person has to read it: nothing that comes by itself takes its place
   if (stays) { const ok = act('OK'); ok.onclick = () => { stays.close(); failure = null; tell(''); }; el.append(ok); }
   el.dataset.kind = kind; el.toggleAttribute('data-failed', !!stays); el.hidden = !text; clearTimeout(tellTimer);
-  if (text && (ms || (failure && !stays && kind !== 'back'))) tellTimer = setTimeout(() => tell(''), ms || 6000);
+  if (text && !keep && (ms || (failure && !stays && kind !== 'back'))) tellTimer = setTimeout(() => tell(''), ms || 6000);
 }
 function hear(t) { const m = t.told; if (m.n !== toldN) { toldN = m.n; if (window.__modes && window.__modes.mode === 'annotate') tell(m.text, m.kind, m.id); } }
 const traceApi = () => { const h = hook(); return h && h.trace; };
@@ -1111,8 +1108,8 @@ async function askAway(also = '') {
 let shutAway = null;
 function sayAway(t) {
   const text = t.away(), said = failure && failure.away;
-  if (!text) { if (said) { failure = null; if ($('told').dataset.kind === 'error') tell(''); } return; }
-  const full = `${text}. Open the file again to have them.`; if (t !== shutAway && (!failure || (said && failure.text !== full))) { failure = { text: full, close: () => { shutAway = t; }, away: true, act: ['Load project', () => $('proj-load').click()] }; if ($('told').hidden || $('told').dataset.kind !== 'back') tell(''); }
+  if (!text) { if (said) { failure = null; if ($('told').dataset.kind === 'error' && !$('told').hasAttribute('data-keep')) tell(''); } return; }
+  const full = `${text}. Open the file again to have them.`; if (t !== shutAway && (!failure || (said && failure.text !== full))) { failure = { text: full, close: () => { shutAway = t; }, away: true, act: ['Load project', () => $('proj-load').click()] }; if ($('told').hidden || ($('told').dataset.kind !== 'back' && !$('told').hasAttribute('data-keep'))) tell(''); }
 }
 /** before a project file is made of these label documents; false: do not save */
 async function sayNames(texts) {
@@ -1284,8 +1281,8 @@ const drafts = new Drafts({
   mark: () => { const t = traceApi(); return t ? t.draftMark : ''; }, now: () => { const t = traceApi(); return t ? t.draftNow : { asset: null, unsaved: false, making: false }; }, take: () => { const t = traceApi(), d = t && current && t.draft(); return d ? { ...d, state: { ...d.state, sets: project.otherSets(hook()) }, name: nameOf(current.at) } : null; }, kept: keepView,
   failed: () => tell('This browser has no room to keep your unsaved work. Save the project before you leave the page.', 'error', '', 15000),
 });
-for (const e of ['beforeunload', 'pagehide']) window.addEventListener(e, () => void drafts.flush());   // while the browser asks there is time to write
-document.addEventListener('visibilitychange', () => { if (document.hidden) void drafts.flush(); });
+for (const e of ['beforeunload', 'pagehide']) window.addEventListener(e, () => void drafts.leave());   // while the browser asks there is time to write
+document.addEventListener('visibilitychange', () => { if (document.hidden) void drafts.leave(); });
 // What a tab keeps, and who writes it: (1) the note in sessionStorage, at each change: which entry has its unsaved work, and up to which change;
 // (2) that entry in IndexedDB, 0.4 s after a change and when the page goes; (3) the view with what was last saved (keepView), after a save, with
 // each entry and when the page goes. After a reload the page starts from (3), and (2) takes its place. None is replaced before it was brought back.
@@ -1307,7 +1304,7 @@ async function ownDraft(o) {
   let back = false; if (d && o.t.asLoaded && (from.again ? opens === firstView : !hasShapes(o))) back = await bringBack(o, d, true);
   if (d && !k.whole) o.part = d.id;                                              // also when it is asked about later
   o.own = back; if (back) tell(backText(o, d), 'back');
-  else { drafts.settle(); if (k && !d) tell(k.elsewhere ? 'Your unsaved work on this image is open in another tab.' : 'The last change before the reload was not saved, and could not be brought back.', 'error', '', 15000); }
+  else { drafts.settle(); if (k && !d) tell(k.elsewhere ? 'Your unsaved work on this image is open in another tab.' : 'The last change before the reload was not saved, and could not be brought back.', 'error', '', k.elsewhere ? 15000 : -1); }
   o.asks = false;
 }
 // ---- saved shapes come back when their image opens again on this page (#539): packages/app/src/saved-shapes.ts
@@ -1498,7 +1495,7 @@ function openedSlab() {
   for (const a of assets) if (a.sub === sub && a.sample === sample && a.session === session && !(strips[a.stain] || []).includes(a.zarr)) leftOut.push(a.zarr);
   return { dandiset: '000108', subject: sub, sample, session, strips, leftOut, voxel: c.sp };
 }
-window.__shell = { chooseLabel, dropPicked, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, showBeside, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, sharedView: (choice) => JSON.parse(shareView(choice).text), uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
+window.__shell = { middle: slabMiddle, middleText: () => $('slabdepth').textContent, chooseLabel, dropPicked, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, showBeside, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, sharedView: (choice) => JSON.parse(shareView(choice).text), uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
 const project = installProject({ $, imageName: (asset) => { const a = assets.find((q) => q.zarr === String(asset || '').split('+')[0]); return a ? nameOf(a) : null; }, shapesDone, askName, askAway, sayNames, failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null, marking, tell: (t, ms) => tell(t, '', '', ms) });
 window.__shell.takeFile = (f) => project.takes(f);                             // a label or project file dropped in Review (#357)

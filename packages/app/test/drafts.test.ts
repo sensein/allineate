@@ -6,7 +6,9 @@ function browser() {
   const done = new Map<string, Done>();
   const tab = new Map<string, string>();
   const open = new Map<string, () => Page>();
-  const seen = { failed: 0, writes: 0, full: false, slow: 0 };
+  const seen = { failed: 0, writes: 0, full: false, slow: 0, late: 0 };
+  /** the store has it, and says so later */
+  const answer = async () => void (seen.late && (await new Promise((r) => setTimeout(r, seen.late))));
   const page = (work: { now: string | null }, session = tab) =>
     new Drafts({
       take: () => (work.now === null ? null : { asset: 'a', name: 'A', count: 1, state: work.now }),
@@ -26,10 +28,12 @@ function browser() {
             done.set(was.id, was);
           }
           kept.set(d.id, d);
+          await answer();
         },
         remove: async (d) => {
           done.set(d.id, d);
-          return kept.delete(d.id);
+          kept.delete(d.id);
+          await answer();
         },
       },
       alive: {
@@ -130,6 +134,55 @@ describe('unsaved work in the browser (#492)', () => {
     expect(b.kept.size).toBe(0);
     expect(Date.now() - from).toBeLessThan(500);
     expect(b.tab.size).toBe(0);
+  });
+  it('is written when the page goes, also when the store has not answered to the write before (#496)', async () => {
+    const b = browser();
+    const work = { now: '1' as string | null };
+    const p = b.page(work);
+    const states = () => [...b.kept.values()].map((d) => d.state);
+    await p.flush();
+    b.seen.late = 200;
+    work.now = null; // saved
+    p.changed();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(states()).toEqual([]);
+    work.now = '2'; // and one more change, right before a reload
+    p.changed();
+    void p.leave();
+    await Promise.resolve();
+    expect(states()).toEqual(['2']);
+    // the page stayed: it is saved while that write has not answered, and the page goes again
+    work.now = null;
+    void p.leave();
+    await Promise.resolve();
+    expect(states()).toEqual([]);
+    expect(b.tab.size).toBe(0);
+    await p.flush();
+    work.now = '3';
+    await p.flush();
+    expect(states()).toEqual(['3']);
+    work.now = null;
+    await p.flush();
+    expect(states()).toEqual([]);
+  });
+  it('that came from another tab goes with the save, both entries at once, when the page goes', async () => {
+    const b = browser();
+    const one = b.page({ now: 'x' }, new Map());
+    await one.flush();
+    b.goes(one);
+    const work = { now: 'x' as string | null };
+    const p = b.page(work);
+    p.settle();
+    await p.flush();
+    b.seen.late = 200;
+    p.adopt(
+      [...b.kept.values()].find((d) => d.id === one.id)!,
+      true,
+    );
+    work.now = null;
+    void p.leave();
+    await Promise.resolve();
+    expect([...b.kept.values()].map((d) => d.id)).not.toContain(one.id);
   });
   it('that was deleted, or brought back and saved in another tab, is not missing', async () => {
     const b = browser();

@@ -29,7 +29,7 @@ const CSS = `
 #chanpanel button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
 #chanpanel .ci-why { color:var(--muted); font-size:11.5px; }
 #chanpanel #ci [hidden], #chanpanel #ci[hidden] { display:none; }
-#darknote { position:absolute; left:50%; transform:translateX(-50%); top:34px; width:max-content; max-width:calc(100% - 40px); box-sizing:border-box; margin:0; padding:5px 10px;
+#darknote { position:absolute; left:50%; transform:translateX(-50%); top:calc(34px + var(--hw-bar, 0px)); width:max-content; max-width:calc(100% - 40px); box-sizing:border-box; margin:0; padding:5px 10px;
   border:1px solid #777; border-radius:8px; background:rgba(20,21,26,.95); color:#eee; font-size:13px; z-index:5; }
 #darknote[hidden], #notes:has(> p:not([hidden])) ~ #darknote { display:none; }
 #darknote button { width:auto; margin:0 0 0 8px; padding:1px 8px; }
@@ -270,7 +270,7 @@ export function installColor(o) {
   }
   function tick() {
     look(); findDark(); render();
-    dark.hidden = !noted; dark.style.top = view?.h.views?.on ? '62px' : '';                                  // side by side: below the names of the views
+    dark.hidden = !noted; dark.style.top = view?.h.views?.on ? 'calc(62px + var(--hw-bar, 0px))' : '';                                  // side by side: below the names of the views
     const name = noted && (colorSetName(noted.im, noted.set) || (o.image()?.beside?.length ? plainName(noted.im) : '')); const bright = !!noted?.bright;
     text.textContent = `${name ? `The ${name} image` : 'This image'} is ${bright ? 'brightened' : 'dark'}.`; brighten.textContent = bright ? 'Show as stored' : 'Brighten it'; away.title = bright ? 'Close' : 'Leave it as it is'; away.setAttribute('aria-label', away.title);
   }
