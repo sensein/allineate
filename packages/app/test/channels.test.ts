@@ -411,6 +411,11 @@ describe('the way back to what was on screen (issue #482)', () => {
     it('right after opening it comes up in a color, and both add up', () => {
       const two = resetStain(o, open, 'NN slab');
       expect([colors(two), two.blend]).toEqual([[0, 1].map(paletteColor), 'additive']);
+      const shown = layerPatches(open, two).filter((q) => q.patch.shader);
+      expect(shown.map((q) => [q.patch.shader === CHANNEL_SHADER, q.patch.blend])).toEqual([
+        [true, 'additive'],
+        [true, 'additive'],
+      ]);
       // beside a stain in a color of its own, or in fire, too
       const fire = resetStain(o, setBlend(setDisplay(open, first, { lut: 'fire' }), 'default'), 'NN slab');
       expect([fire.channels[0]!.lut, fire.channels[1]!.color, fire.blend]).toEqual(['fire', paletteColor(1), 'additive']);
@@ -450,6 +455,7 @@ describe('the way back to what was on screen (issue #482)', () => {
               expect(isStainReset(w, s, layer), log.join(' ')).toBe(true);
             }
             const seen = s.channels.filter((c) => isShown(s, c));
+            if (seen.length > 1) expect(seen.every((c) => c.kind === 'channel')).toBe(true);
             if (seen.length > 1)
               expect([seen.some((c) => c.color === '#ffffff' && c.lut === 'color'), s.blend], log.join(' ')).toEqual([false, 'additive']);
           }

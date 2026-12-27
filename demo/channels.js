@@ -452,7 +452,12 @@ function resetChannel(s, start, layer) {
   const solo = s.solo === layer ? layer : null;
   const seen = (c) => c.layer === layer || (solo ? c.visible : isShown(s, c));
   const out = {
-    ...withChannels(s, (c) => ({ ...c, ...c.layer === layer ? { ...numbersOf(o), color: o.color, lut: o.lut } : {}, visible: seen(c) })),
+    ...withChannels(s, (c) => ({
+      ...c,
+      // a stain that opened hidden has the shader of a stain alone, which knows no color
+      ...c.layer === layer ? { ...numbersOf(o), color: o.color, lut: o.lut, kind: c.kind === "plain" ? o.kind : c.kind } : {},
+      visible: seen(c)
+    })),
     solo
   };
   const blend = out.channels.length === 1 ? start.blend : out.blend;
