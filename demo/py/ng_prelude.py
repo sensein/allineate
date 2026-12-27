@@ -921,12 +921,20 @@ class trace:
         return v
 
     @staticmethod
+    def _kept(doc, a):
+        """Whether a model of the page's Run tab found this shape and a person kept it (issue #450). Such a shape can be corrected,
+        and its record stays that of the model through every edit, so its voxels never count as a person's."""
+        rec, params = doc.provenance.get(int(a.prov)), a.properties.get("params")
+        return bool(rec and rec.source == "pseudo" and rec.tool == "allineate.run" and isinstance(params, dict) and isinstance(params.get("run"), dict))
+
+    @staticmethod
     def _not_a_person(doc, a):
-        """'' when a shape's record is a person's (source human); else why its outline and class stay as loaded. Voxels of a
-        model, a program or a consensus become truth by a review, never by an edit here (docs/labels/SCHEMA.md, "Merging")."""
+        """'' when a shape's record is a person's (source human), or a model found it and a person kept it (`_kept`); else why
+        its outline and class stay as loaded. Voxels of a model, a program or a consensus become truth by a review, never by an
+        edit here (docs/labels/SCHEMA.md, "Merging")."""
         rec = doc.provenance.get(int(a.prov))
         src = rec.source if rec else None
-        if src == "human":
+        if src == "human" or trace._kept(doc, a):
             return ""
         return {"pseudo": "it was made by a model", "program": "it was made by a program",
                 "consensus": "it is a consensus label"}.get(src, "it was not drawn by a person")
@@ -942,7 +950,7 @@ class trace:
         edited it, when and how is in its records (issue #451): `properties.edited_by` / `edited` of an older file stay as
         they were and are no longer written, but for an edit of a page before #451 that was not saved before the update (it has
         no record). Its prov becomes this session's record only
-        when its outline, class or voxels change, which only a person's shape may (`_not_a_person`); a new name or color, or a
+        when its outline, class or voxels change, which only a person's shape may (`_not_a_person`), and one that a model found and a person kept, whose record stays; a new name or color, or a
         label of the same class, keeps its record and its voxels. Shapes nobody edited, and their voxels, stay as they were.
         What the page refuses is refused here too: a change of the voxels of a set that does not split, of a coverage region
         left out of it, or of a shape that is not a person's."""
@@ -1013,7 +1021,7 @@ class trace:
             moved |= {k for s in new for k, _, _ in trace._pieces(ls.labels, new[s][0])}   # chunks where a shape was or is now
             for a in trace._shapes(doc, name):                          # in the order they are painted
                 if a.id in new:
-                    (region, m, v), pid = new[a.id], prov_for(changed[a.id])
+                    (region, m, v), pid = new[a.id], a.prov if trace._kept(doc, a) else prov_for(changed[a.id])
                 elif a.id in old and a.id not in gone:
                     (region, m), v, pid = old[a.id], trace._value(a), a.prov
                 else:
@@ -1053,7 +1061,7 @@ class trace:
                     keep["edited"] = st["edited"]
             author = trace._first_author(doc, a)
             label = a.label if st.get("label") == view["label"] else trace._shape_label(L, a.label_set, st)
-            pid = prov_for(e) if sid in drawn or not same or cls != a.cls else a.prov
+            pid = prov_for(e) if (sid in drawn or not same or cls != a.cls) and not trace._kept(doc, a) else a.prov
             doc.annotations.pop(sid)
             doc.add_annotation(typ, cls, pid, geom, ann_id=sid, label_set=a.label_set, instance=a.instance,
                                properties=keep, label=label, author=author, created=a.created)

@@ -1,7 +1,7 @@
 // The history of the selected shape (issue #451), in its box in the right panel of Annotate: one plain line, such as "Drafted by a model,
 // edited by two people", and under it each step, oldest first. What the records are is in packages/annotate/src/history.ts; names come
 // from files and are shown as text only, cut and with their invisible characters shown (shownText).
-import { historyLine, historySteps, type Earlier, type Made } from '../../../annotate/src/history.js';
+import { historyLine, historySteps, type Earlier, type Kept, type Made } from '../../../annotate/src/history.js';
 import type { Rec } from '../../../annotate/src/records.js';
 import { shownText } from '../../../annotate/src/project.js';
 import { timeText, writerText } from './comments-panel.js';
@@ -13,6 +13,8 @@ export interface ShapeHistory {
   was: Made | null;
   earlier: Earlier | null;
   author?: string;
+  /** a model found it, and this person kept it (#450) */
+  kept?: Kept;
   /** in a merged file (#469): whose labels have copies of this shape, with the same comments */
   also?: readonly string[];
   /** of those, whose copy has another outline */
@@ -36,8 +38,8 @@ export function alsoText(names: readonly string[] = [], other: readonly string[]
 /** what the box says of a shape's history: the line, then each step, oldest first */
 export function historyTexts(hist: ShapeHistory, now: Date = new Date()): { line: string; steps: string[]; also?: string } {
   return {
-    line: historyLine(hist.records, hist.was, hist.earlier, shownText, hist.author),
-    steps: historySteps(hist.records, hist.earlier).map(
+    line: historyLine(hist.records, hist.was, hist.earlier, shownText, hist.author, hist.kept),
+    steps: historySteps(hist.records, hist.earlier, hist.kept).map(
       (s) => `${s.at ? timeText(s.at, now) + ' · ' : ''}${writerText(shownText(s.by))} ${s.what}`,
     ),
     ...(hist.also?.length ? { also: alsoText(hist.also, hist.otherOutline) } : {}),
