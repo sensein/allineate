@@ -104,7 +104,9 @@ await p.click('#hw-sidetabs [data-side="list"]'); check('... in the list too', !
 await p.evaluate(() => { const b = document.getElementById('hw-blind'); b.checked = false; b.dispatchEvent(new Event('change')); }); check('they are back after it', await until(p, () => !document.getElementById('hw-found').hidden, 5000));
 await p.click('#hw-found-drop'); check('Remove all leaves none', !(await found()).length && !(await p.isVisible('#hw-found')));
 await p.click('#hw-sidetabs [data-side="run"]'); const told = await run(); const n1 = (await shapes()).length, more = (await found()).length; await p.click('#hw-sidetabs [data-side="list"]'); check('they can be made again', more > 0 && await p.isVisible('#hw-found-keep'), told); await p.click('#hw-found-keep', { timeout: 5000 }).catch(() => {});
-check('Keep all keeps them in one step', (await until(p, (n) => window.__shell.hook().trace.regions().length === n, 20000, n1 + more)) && !(await found()).length); await p.click('#trace-undo'); check('... that one Undo takes back', await until(p, (n) => window.__shell.hook().trace.regions().length === n, 10000, n1));
+check('Keep all keeps them in one step', (await until(p, (n) => window.__shell.hook().trace.regions().length === n, 20000, n1 + more)) && !(await found()).length);
+{ const l = (await p.evaluate(() => window.__shell.hook().trace.regions())).map((r) => `${JSON.stringify(r.label)} ${r.number}`); check('each has its own number', l.every((x) => / [1-9]\d*$/.test(x)) && new Set(l).size === l.length, l.join(', ')); }
+await p.click('#trace-undo'); check('... that one Undo takes back', await until(p, (n) => window.__shell.hook().trace.regions().length === n, 10000, n1));
 
 // ---- a leaving of the plane, and a click on the image
 await p.click('#hw-sidetabs [data-side="run"]'); await run(); const disk = (await found())[0]; await p.evaluate((id) => window.__shell.hook().trace.goToProposal(id), disk.id);
@@ -121,6 +123,10 @@ check('on another plane they are not drawn', await until(p, () => !document.getE
   const now = await S(q); check('and it changes', now.vertices !== back.vertices); await q.evaluate((id) => window.__shell.hook().trace.select(id), kept.id); await until(q, () => document.getElementById('hw-history')); const box = await q.textContent('#hw-history').catch(() => ''); check('the page says: drafted by a model, kept by a person, edited by two', /Drafted by a model \(allineate\.run tiny@0b2457b2d74a\), kept by .*, edited by two people\./.test(box), box);
   const two = await save(q), f2 = fact(two); check('saved again: the same model first, and both edits', f2.source === 'pseudo' && f2.version === f1.version && JSON.stringify(f2.run) === JSON.stringify(f1.run) && f2.author === f1.author && f2.records.length === 2 && f2.records[1] === 'Ben shape.outline pseudo', JSON.stringify(f2)); check('no record says that a person drew it', two.provenance.length === one.provenance.length, JSON.stringify(two.provenance.map((x) => x.source)));
   const r = await open(); await load(r, two); const last = await S(r); check('opened again: the corrected outline, the whole history, and it can be changed', last && last.vertices === now.vertices && last.history.records.length === 2 && !last.fixed, JSON.stringify(last)); for (const x of [q, r]) check('no page errors there', !x.errs.length, x.errs.join(' ; ')); }
+
+// ---- "Clear all shapes" also removes what a model found and nobody kept
+{ const open = (await found()).length; await p.evaluate(() => document.getElementById('trace-clear').click());
+  check('Clear all shapes takes the open ones too, from the list and the image', open > 0 && (await until(p, () => !window.__shell.hook().trace.proposals().length && !window.__shell.hook().trace.regions().length && document.getElementById('hw-found').hidden, 10000)) && !(await drawnNow()), `${open} open before, ${(await found()).length} after`); }
 
 check('no page errors', !p.errs.length, p.errs.join(' ; ')); check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill(); console.log(fails ? `${fails} FAILED` : 'ALL PASS'); process.exit(fails ? 1 : 0);
