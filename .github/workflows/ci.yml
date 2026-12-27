@@ -552,6 +552,10 @@ jobs:
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/compare_images_test.mjs
+      - name: One panel for every image (the same steps on a slab, a color stack, an MRI and an X-ray volume, in every mode; issue #374; about two minutes)
+        if: matrix.shard == 5
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/same_controls_test.mjs
       - name: Color images (as stored, black and white point, gray, per contrast, dark images, links) and the background
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

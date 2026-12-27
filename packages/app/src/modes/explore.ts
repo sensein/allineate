@@ -125,7 +125,8 @@ export interface ExploreApi {
   browse: HTMLElement;
   view: HTMLElement;
   /** where the viewing layout holds the panel with the settings of the image; the page moves it in */
-  chanSlot: HTMLElement;
+  /** what the page says about the slab: strips without data, how sure its place is */
+  noteSlot: HTMLElement;
   /** where the information about the open image stands (demo/shell.js, updateInfo) */
   infoSlot: HTMLElement;
   readonly state: ExploreState;
@@ -480,7 +481,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   // ------------------------------------------------------------ the opened sample
   const back = h('button', { type: 'button', id: 'hw-ex-back', onclick: () => show('browse') }, '‹ All samples');
   const vTitle = h('h3', { id: 'hw-ex-title' });
-  const chanSlot = h('div', { id: 'hw-ex-chanslot', className: 'hw-chanslot' });
+  const noteSlot = h('div', { id: 'hw-ex-noteslot' });
   const vImages = h('div', { id: 'hw-ex-images', className: 'hw-ex-stains', role: 'group', 'aria-label': 'images of this sample' });
   const vNote = h('p', { id: 'hw-ex-note', className: 'note hw-ex-warn' });
   const metaHead = h('h4', {});
@@ -505,7 +506,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     vTitle,
     vImages,
     vNote,
-    chanSlot,
+    noteSlot,
     metaHead,
     vMeta,
     infoSlot,
@@ -1431,7 +1432,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   return {
     browse,
     view,
-    chanSlot,
+    noteSlot,
     infoSlot,
     get state() {
       return state;

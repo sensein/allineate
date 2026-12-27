@@ -1,6 +1,7 @@
 // Strips the archive lists but does not hold completely: a slab opens with the strips that exist and the page names the others;
 // when none can be shown the page says so and the slab from before is gone; a server error is an error, not a missing strip.
 // The gaps are made here (routes answer 404 / 500); the rest is read from DANDI. Env: SITE=<assembled tree>, SHOT_DIR, PORT
+import * as D from './display.mjs';
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
@@ -134,7 +135,7 @@ check('whole strips that answer slowly: the page says nothing about them at any 
 // the strips are asked for anew when even illumination is switched: the time counts from there, and from each answer after it
 p = await open(link(SLAB), () => undefined, (id, n) => (id === NN[0].zarr || id === NN[1].zarr ? undefined : n < 3 ? 'hang' : { wait: id === NN[2].zarr ? 4000 : 10000 }), SOON); await record(p); await viewer(p);
 const askedFor = async (n) => { for (let i = 0; i < 300 && !(p.asked.get(NN[2].zarr) >= n && p.asked.get(NN[3].zarr) >= n); i++) await p.waitForTimeout(100); return Date.now(); };
-const at = [await askedFor(1)]; for (const n of [2, 3]) { await p.waitForTimeout(4500); await p.click('#even'); at.push(await askedFor(n)); }
+const at = [await askedFor(1)]; for (const n of [2, 3]) { await p.waitForTimeout(4500); await D.open(p); await p.click('#even'); at.push(await askedFor(n)); }
 for (let i = 0; i < 300 && p.waits.size; i++) await p.waitForTimeout(100); await p.waitForTimeout(1500); t = await p.evaluate(() => window.__said.join(' '));
 check('... nor when they are asked for anew', [2, 3].every((i) => p.asked.get(NN[i].zarr) === 3) && !p.waits.size && t === '', `${at.slice(1).map((v, i) => ((v - at[i]) / 1000).toFixed(1)).join(' and ')} s apart ${t}`); await p.context().close();
 // two strips hang, and the others get their turn when the time limit ends (here 9.5 s, not 60 s): the two stay named meanwhile
@@ -166,7 +167,7 @@ const bar = (q) => q.evaluate(async () => { const h = window.__shell.hook(), u =
 const right = (b) => b.nm.join() === '2563.3,3625,2563.3' && b.um.join() === '2.563,3.625,2.563' && b.high > 50;
 p = await open(link({ sub: 'MITU01', stain: 'LEC', sample: '110', mode: 'slab' }), () => undefined); await viewer(p); t = await missnote(p, 'voxel size'); const b1 = await bar(p);
 check('the page says that the size of strip 1 was replaced, and by what', /^The file of strip 1 of this slab \(LEC\) states a voxel size of 1 x 1 x 1 µm\. All other strips state 2\.563 x 3\.625 x 2\.563 µm, so the page uses that for it too\.$/.test(t.trim()), t);
-await p.waitForTimeout(6000); await p.screenshot({ path: path.join(SHOTS, 'strip1_size.png') }); await p.click('#even'); await p.waitForTimeout(3000); const b2 = await bar(p);
+await p.waitForTimeout(6000); await p.screenshot({ path: path.join(SHOTS, 'strip1_size.png') }); await D.open(p); await p.click('#even'); await p.waitForTimeout(3000); const b2 = await bar(p);
 check('the slab has that size, with even illumination on and off', right(b1) && right(b2) && b1.even !== b2.even, JSON.stringify([b1, b2])); await p.context().close();
 const S110 = assets.filter((q) => q.sub === 'MITU01' && q.sample === '110' && q.stain === 'LEC').sort((x, y) => x.chunk - y.chunk);
 p = await open(link({ sub: 'MITU01', stain: 'LEC', sample: '110', mode: 'strip', strip: S110[0].zarr }), () => undefined); await viewer(p); t = await missnote(p, 'voxel size'); check('that strip alone: the page says that its scale bar is wrong', /Sizes and the scale bar are wrong here/.test(t), t); await p.context().close();
