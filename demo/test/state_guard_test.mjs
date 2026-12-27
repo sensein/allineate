@@ -474,9 +474,9 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
     await answer(t, asked.map((i) => i.name)).catch((e) => check('E: the panel takes the answer', false, e.message));
     const t0 = Date.now();
     const done = await until(async () => {
-      await probe(f, 'trace: regions', 2000); const s = await f.evaluate(() => window.__hwNg.trace.status); return /redrew \d+ strokes/.test(s) ? s : null;
+      await probe(f, 'trace: regions', 2000); const s = await f.evaluate(() => window.__hwNg.trace.status); return /redrew \d+ shapes/.test(s) ? s : null;
     }, 300000, 3000);
-    const n = done ? +done.match(/redrew (\d+) strokes/)[1] : null;
+    const n = done ? +done.match(/redrew (\d+) shapes/)[1] : null;
     const why = done ? [] : (await events(f)).filter((m) => /^trace: /.test(m)).slice(-3);   // what the tracing module said instead
     check('E: allowed, the 24 outlines are redrawn', asked.length === 1 && asked[0].says.some((s) => /redraws 24 traced outlines/.test(s)) && n === 24,
       `${done || 'no redraw'} (${((Date.now() - t0) / 1000).toFixed(0)} s)${why.length ? ' | ' + why.join(' | ') : ''}`);

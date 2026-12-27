@@ -315,10 +315,8 @@ describe('project file: build', () => {
       annotators: ['annotator-a'],
       authors: ['annotator-b', 'annotator-a'],
     });
-    expect(report.contains.join('; ')).toContain('painted labels and 3 traced shapes (lines, polygons, freehand regions)');
-    expect(describeProject(p).join('\n')).toMatch(
-      /labels "trace": .*3 traced shapes \(lines, polygons, freehand regions\) and 3 other annotations/,
-    );
+    expect(report.contains.join('; ')).toContain('painted labels and 3 shapes (lines, polygons, freehand)');
+    expect(describeProject(p).join('\n')).toMatch(/labels "trace": .*3 shapes \(lines, polygons, freehand\) and 3 other annotations/);
   });
 
   it('a shape author is a name: names off makes it anonymous, and free-text labels are reported as kept', async () => {

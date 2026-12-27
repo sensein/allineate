@@ -253,7 +253,7 @@ try {
   while (Date.now() - tD < 120000 && !/redrew/.test(st = await D.frame.evaluate(() => window.__hwNg.trace.status))) await sleep(500);
   const rebuilt = await D.frame.evaluate(() => ({ doc: window.__hwNg.trace.info().doc, counts: window.__hwNg.trace.counts('regions') }));
   check("a tab opening a link to an older revision rebuilds it (not the newer labels of the tab that painted on)",
-    a1.ok && a2.ok && urlA1 !== urlA2 && /redrew 1 stroke/.test(st) && rebuilt.doc === a1.doc && JSON.stringify(rebuilt.counts) === JSON.stringify(a1.counts),
+    a1.ok && a2.ok && urlA1 !== urlA2 && /redrew 1 shape/.test(st) && rebuilt.doc === a1.doc && JSON.stringify(rebuilt.counts) === JSON.stringify(a1.counts),
     `A ${JSON.stringify(a1.counts)} -> ${JSON.stringify(a2.counts)}; D ${st} ${JSON.stringify(rebuilt.counts)}; docs ${a1.doc} / ${rebuilt.doc}`);
   const d1 = await paint(D, 150, 0, 420, 6), urlD = await traceUrl(D);
   await sleep(1000);
