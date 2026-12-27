@@ -140,6 +140,8 @@ interface TraceLike extends NonNullable<RunHook['trace']> {
   readonly did?: string;
   /** every shape as the list shows it */
   regions?(): Region[];
+  /** how many shapes of the saved file wait for the person's approval of their layer, after a reload (#531) */
+  readonly waiting?: number;
   setHidden?(id: string, on: boolean): boolean;
   setHiddenAll?(ids: string[], on: boolean): boolean;
   showOnly?(ids: string[] | null): void;
@@ -914,6 +916,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const annots = annotatePanel(
     {
       regions: () => (shell.hook()?.trace?.regions?.() as PanelRegion[] | undefined) ?? null,
+      waiting: () => shell.hook()?.trace?.waiting ?? 0,
       current: currentLabel,
       classes: () => classes().map(listLabel),
       classColor: (l) => CLASS_COLORS[l.class ?? NaN] ?? '#999',

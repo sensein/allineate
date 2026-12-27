@@ -81,7 +81,8 @@ export interface ReviewShell {
   readonly imageShown?: string | null;
   /** where the strips of the slab on screen lie (set.ts, otherPlaces); null while that is not known */
   readonly stripPlaces?: string | null;
-  toggleEven?(): void;
+  /** the strips of the slab at the places in the files, or at the corrected ones */
+  toggleFilesPlaces?(): void;
   /** the slab on screen as a set names one; null while it is not there */
   readonly openedSlab?: OpenedSlab | null;
   /** a dropped file that is a label or project file: loaded as on the other pages (#357); false: it is not one */
@@ -204,7 +205,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     const s = byIdOf(chosen);
     return s ? otherPlaces(imageOf(s), shell.stripPlaces ?? null) : null;
   };
-  /** the picture was waited for with the strips at other places: the switch for even illumination moved them */
+  /** the picture was waited for with the strips at other places: the switch for them moved them */
   let placesWere = '';
   let looking = false; // on the way to a structure: its picture is waited for at the end
   const moved = () => !!shell.stripPlaces && shell.stripPlaces !== placesWere;
@@ -1098,8 +1099,12 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   const signText = h('p', { role: 'status' });
   const signBtn = h('button', { type: 'button', id: 'hw-sign-again', onclick: () => tryAgain() }, 'Try again');
   const skipBtn = h('button', { type: 'button', id: 'hw-sign-skip', onclick: () => goNext() }, 'Skip');
-  const evenBtn = h('button', { type: 'button', id: 'hw-sign-even', onclick: () => shell.toggleEven?.() }, 'Switch even illumination');
-  const sign = h('div', { id: 'hw-set-wait', hidden: true }, signText, evenBtn, signBtn, skipBtn);
+  const placesBtn = h(
+    'button',
+    { type: 'button', id: 'hw-sign-places', onclick: () => shell.toggleFilesPlaces?.() },
+    'Switch the places of the strips',
+  );
+  const sign = h('div', { id: 'hw-set-wait', hidden: true }, signText, placesBtn, signBtn, skipBtn);
   let nothing = false; // no picture for a long time
   let failed = '';
   function tryAgain() {
@@ -1120,7 +1125,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
           ? `This is not the image of the set: ${why}. Its structures are left out.`
           : failed || (ready && beside()) || (nothing ? 'There is no picture yet. The connection may be slow.' : 'Loading the picture...');
     sign.hidden = !text;
-    evenBtn.hidden = !ready || !/ Switch /.test(beside() ?? '');
+    placesBtn.hidden = !ready || !/ Switch /.test(beside() ?? '');
     signBtn.hidden = !why && !failed && !nothing;
     skipBtn.hidden = !failed && !nothing;
     if (signText.textContent !== text) signText.textContent = text;

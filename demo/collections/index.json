@@ -827,6 +827,7 @@
     "labels": {
      "dandiset": "001762",
      "version": "draft",
+     "store": "derivatives/labels/*_desc-labels_dseg.ome.zarr",
      "files": [
       "derivatives/atlas/*_seg-HOMBA_dseg.ome.zarr",
       "derivatives/atlas/*_dseg.ome.zarr"
