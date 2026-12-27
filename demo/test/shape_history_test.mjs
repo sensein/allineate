@@ -155,6 +155,11 @@ else {
   check('merged again: the copy Dana kept says nothing of her, and the copy of the other file says that she deleted it', twin.length === 2 && !!k2 && !!d2
     && !/deleted|Dana/.test(k2.line) && k2.steps.length === 1 && k2.steps.every(([by, what]) => by === 'Ben' && !/deleted/.test(what))
     && d2.steps.map(([by, what]) => `${by} ${what}`).join() === 'Dana changed the outline or fill,Dana deleted it in another file', JSON.stringify([k2, d2]));
+  // Dana also renamed the draft's copy of the model's line in the merged file; the draft came in place of those labels, so the line
+  // here is the draft's own, and its history does not say that Dana renamed it (her name is only in the merged file)
+  const lineId = `b2/${E.annotations.find((a) => !a.author).id}`, line2 = M2.annotations.some((a) => a.id === lineId) && read(M2, lineId);
+  check('merged again: a copy that came from the draft itself does not say that Dana changed it', !!line2 && !/Dana/.test(line2.line)
+    && line2.steps.every(([by]) => by !== 'Dana'), JSON.stringify(line2));
 }
 
 // ---- copies of one shape (#469): a file in which the shape of Ana that Ben moved is there twice, as a merge writes it (`<person>/<id>`,
