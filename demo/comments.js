@@ -315,6 +315,19 @@ var alsoAway = (a, l) => ({
   ],
   earlier: [.../* @__PURE__ */ new Set([...a?.earlier ?? [], ...l.filter(isWas).map(earlierId)])]
 });
+function bothAway(a, b) {
+  if (!a || !b) return a ?? b;
+  const all = (x = [], y = []) => [.../* @__PURE__ */ new Set([...x, ...y])];
+  const [shapes, labels] = [all(a.shapes, b.shapes), all(a.labels, b.labels)];
+  return {
+    comments: all(a.comments, b.comments),
+    earlier: all(a.earlier, b.earlier),
+    sets: Math.max(a.sets, b.sets),
+    ...a.unknown || b.unknown ? { unknown: true } : {},
+    ...shapes.length ? { shapes } : {},
+    ...labels.length ? { labels } : {}
+  };
+}
 function stillAway(a, lists) {
   if (!a) return null;
   const all = lists.flat();
@@ -416,6 +429,7 @@ export {
   alsoAway,
   awayKinds,
   awayText,
+  bothAway,
   commentsIn,
   commentsText,
   countComments,

@@ -18,7 +18,7 @@ import { specOf, shorten, withoutSources, imageLevels, withVoxel, fileNgState, f
 import { installProject, waitForStart } from './project-ui.js';
 import { readAnnotateSettings } from './project.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
-import { askChoice, withoutTalk, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, Drafts, draftTime, keepStart, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
+import { askChoice, readTalk, withoutTalk, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, Drafts, draftTime, keepStart, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
 import { createStateGuard } from './state-guard.js';
 import { fitTo, installSetBar, mriFor, photoFor, readViewSet, slabBeside, isNear, isResultLayer, resultOver, resultsAgain } from './view-sets.js';
 
@@ -1108,7 +1108,7 @@ let shutAway = null;
 function sayAway(t) {
   const text = t.away(), said = failure && failure.away;
   if (!text) { if (said) { failure = null; if ($('told').dataset.kind === 'error') tell(''); } return; }
-  const full = `${text}. Open the file again to have them.`; if (t !== shutAway && (!failure || (said && failure.text !== full))) { failure = { text: full, close: () => { shutAway = t; }, away: true }; if ($('told').hidden || $('told').dataset.kind !== 'back') tell(''); }
+  const full = `${text}. Open the file again to have them.`; if (t !== shutAway && (!failure || (said && failure.text !== full))) { failure = { text: full, close: () => { shutAway = t; }, away: true, act: ['Load project', () => $('proj-load').click()] }; if ($('told').hidden || $('told').dataset.kind !== 'back') tell(''); }
 }
 /** before a project file is made of these label documents; false: do not save */
 async function sayNames(texts) {
@@ -1307,15 +1307,16 @@ async function ownDraft(o) {
   else { drafts.settle(); if (k && !d) tell(k.elsewhere ? 'Your unsaved work on this image is open in another tab.' : 'The last change before the reload was not saved, and could not be brought back.', 'error', '', 15000); }
   o.asks = false;
 }
-// ---- saved shapes come back when their image opens again on this page (#539). In memory only: after a reload in between the page knows how many there were, and says so
-const SAVED_KEY = 'hw-saved', SAVED_MAX = 10, savedOf = new Map((() => { try { return Object.entries(JSON.parse(sessionStorage.getItem(SAVED_KEY)) || {}).filter(([, n]) => Number.isSafeInteger(n) && n >= 0).map(([k, count]) => [k, { count, state: null }]); } catch (e) { return []; } })());
-const noteSaved = () => { try { if (savedOf.size) sessionStorage.setItem(SAVED_KEY, JSON.stringify(Object.fromEntries([...savedOf].map(([k, v]) => [k, v.count])))); else sessionStorage.removeItem(SAVED_KEY); } catch (e) { /* no storage: only this page knows */ } };
+// ---- saved shapes come back when their image opens again on this page (#539). In memory only: after a reload in between the page knows which there were (ids
+// alone, in the tab), and they count as away: the page says so, and Save asks
+const SAVED_KEY = 'hw-saved', SAVED_MAX = 10, awayIn = (asset, away) => { const k = readTalk({ asset, of: [], away }); return k && k.away; }, savedOf = new Map((() => { try { return Object.entries(JSON.parse(sessionStorage.getItem(SAVED_KEY)) || {}).map(([k, a]) => [k, { away: awayIn(k, a), state: null }]).filter(([, v]) => v.away); } catch (e) { return []; } })());
+const noteSaved = () => { try { if (savedOf.size) sessionStorage.setItem(SAVED_KEY, JSON.stringify(Object.fromEntries([...savedOf].map(([k, v]) => [k, v.away])))); else sessionStorage.removeItem(SAVED_KEY); } catch (e) { /* no storage: only this page knows */ } };
 /** the view goes: keeps the shapes of its image as they were last saved */
 function parkSaved() {
   try {
-    if (failure && failure.saved) { failure = null; tell(''); }
+    if (failure && failure.away) { failure = null; tell(''); }                    // of the image that goes
     const t = current && traceApi(); if (!t || !offer || offer.t !== t || !offer.back) return;   // what waited for this view was not brought back yet: it stays
-    const k = t.parked(); if (!k) return; savedOf.delete(k.asset); savedOf.set(k.asset, { count: k.count, state: k.state && { ...k.state, sets: project.otherSets(hook()) } });
+    const k = t.parked(); if (!k) return; savedOf.delete(k.asset); const sets = project.otherSets(hook()); savedOf.set(k.asset, { away: { ...k.away, sets: k.away.sets + sets }, state: k.state && { ...k.state, sets } });
     const full = [...savedOf.values()].filter((v) => v.state); if (full.length > SAVED_MAX) full[0].state = null; noteSaved();
   } catch (e) { banner.log('saved shapes: ' + (e.message || e), 'quiet'); }
 }
@@ -1334,9 +1335,8 @@ async function backSaved(o) {
     try { await o.t.takeDraft(k.state, false); if (traceApi() !== o.t) return; back = true; keepView(); } catch (e) { banner.log('saved shapes: ' + (e.message || e), 'error'); }
   }
   if (traceApi() !== o.t) return;
-  if (k && plain && !back) {
-    failure = { text: `This image has ${k.count ? `${k.count} saved shape${k.count === 1 ? '' : 's'}` : 'saved labels'} that the page does not show. Load the saved project to have ${k.count === 1 ? 'it' : 'them'}.`, saved: true, close: () => {}, act: ['Load project', () => $('proj-load').click()] }; tell('');
-  } else if (k) { savedOf.delete(asset); noteSaved(); }
+  if (k && plain && !back) { o.t.miss(k.away); keepView(); sayAway(o.t); }
+  if (k) { savedOf.delete(asset); noteSaved(); }
   o.back = true; o.asks = false;
 }
 /** what other tabs left: each is asked about, in Annotate, the latest first, until one is brought back */
@@ -1412,7 +1412,10 @@ const q = new URLSearchParams(from.search), hashS = hashValue(from.hash, 's'), h
 const linked = hashS !== null ? readLinkedView(hashS) : { view: null, problems: [] }, shared = linked.view;   // what of it can be read (issue #356)
 // The comments of the shapes, after a reload (#506): an outline has none. A view that was kept before that cannot say whether there were any
 const talkBack = !from.again ? null : from.again.talk !== undefined ? from.again.talk : ((shared && shared.ng && shared.ng.layers) || []).some((l) => l && Array.isArray(l.annotations) && l.annotations.some((a) => /^trace-/.test((a && a.id) || ''))) ? { away: { unknown: true } } : null;
-if (talkBack && talkBack.asset) { const n = ((shared && shared.ng && shared.ng.layers) || []).flatMap((l) => (l && Array.isArray(l.annotations) ? l.annotations : [])).filter((a) => /^trace-/.test((a && a.id) || '')).length; if (n) { savedOf.set(talkBack.asset, { count: n, state: null }); noteSaved(); } }
+if (talkBack && talkBack.asset) {
+  const ids = ((shared && shared.ng && shared.ng.layers) || []).flatMap((l) => (l && Array.isArray(l.annotations) ? l.annotations : [])).filter((a) => /^trace-/.test((a && a.id) || '')).map((a) => a.id.slice(6)), k = withoutTalk(talkBack);
+  const all = awayIn(talkBack.asset, { ...(k && k.away), shapes: [...((k && k.away && k.away.shapes) || []), ...ids] }); if (all) { savedOf.set(talkBack.asset, { away: all, state: null }); noteSaved(); }
+}
 window.__talkAgain = () => (firstView === null || opens === firstView ? talkBack : null);   // read by the viewer's page (trace-ui.js)
 const rebase = (ng) => onThisSite(ng, new URL('.', location.href).href);         // the link may come from another host: point our virtual volumes at this site
 /** says what of a link or file could not be read: in the log, and over the view that opens in its place */
