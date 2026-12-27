@@ -156,6 +156,8 @@ describe('the history in plain words', () => {
       T0,
     ).records;
     expect(historySteps(gone).map((s) => `${s.by} ${s.what}`)).toEqual(['Eve deleted it in another file']);
+    expect(historyLine(gone, ANA)).toBe('Drafted by Ana.'); // she did not edit this copy (review of #573)
+    expect(historyLine(step(gone, 'Eve', 'shape.name', null, T0 + 1), ANA)).toBe('Drafted by Ana, edited by Eve.');
   });
 });
 
