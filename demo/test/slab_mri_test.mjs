@@ -71,13 +71,15 @@ const loaded = (page) => page.waitForFunction(() => { const v = window.__shell.h
 const names = async (page) => { await page.waitForTimeout(700); return ng(page).evaluate(() => [...document.querySelectorAll('.hwv-head')].map((h) => [...h.querySelectorAll('.hwv-pick b')].map((b) => b.textContent).join()).join(' | ')); };
 const words = (page) => ng(page).evaluate(() => [...document.querySelectorAll('.hwv-what')].filter((e) => e.style.display !== 'none').map((e) => e.textContent).join(' // '));
 /** 40 places under the mouse in the view of `layer`, `edge` of its size off its border, and the value of the layer there. Neuroglancer says when the
- *  mouse is at the next place for it, and works out the value for that place when it is asked for. A mouse that does not get there ends the list. */
+ *  mouse is at the next place for it, and works out the value for that place when it is asked for. A mouse that does not get there ends the list.
+ *  It leaves the other views first, as a real mouse does: a view that still has it names its own place again each time it is drawn. */
 const under = (page, layer, edge) => ng(page).evaluate(async ([layer, edge]) => {
   const v = window.__hwNg.core.viewer, mouse = v.mouseState, l = v.layerManager.managedLayers.find((m) => m.name === layer), out = [];
-  const e = [...v.display.panels].find((p) => p.sliceView && p.sliceView.layerManager.managedLayers.some((m) => m === l)).element, b = e.getBoundingClientRect(), at = (i, k) => edge + (1 - 2 * edge) * ((i * k) % 1);
+  const e = [...v.display.panels].find((p) => p.sliceView && p.sliceView.layerManager.managedLayers.some((m) => m === l)).element, b = e.getBoundingClientRect(), at = (i, k) => edge + (1 - 2 * edge) * ((i * k) % 1), seen = new Set();
+  for (const p of v.display.panels) p.element.dispatchEvent(new MouseEvent('mouseleave'));
   for (let i = 0; i < 40; i++) {
-    const was = mouse.position.join(), there = new Promise((ok) => { const off = mouse.changed.add(() => { if (mouse.position.join() !== was) { off(); ok(true); } }); setTimeout(() => { off(); ok(false); }, 10000); });
-    e.dispatchEvent(new MouseEvent('mousemove', { clientX: b.left + b.width * at(i, 0.618), clientY: b.top + b.height * at(i, 0.377), bubbles: true })); if (!(await there)) break;
+    const there = new Promise((ok) => { const off = mouse.changed.add(() => { if (mouse.active && !seen.has(mouse.position.join())) { off(); ok(true); } }); setTimeout(() => { off(); ok(false); }, 10000); });
+    e.dispatchEvent(new MouseEvent('mousemove', { clientX: b.left + b.width * at(i, 0.618), clientY: b.top + b.height * at(i, 0.377), bubbles: true })); if (!(await there)) break; seen.add(mouse.position.join());
     let q = v.layerSelectedValues.get(l.layer)?.value; if (q && q.value !== undefined) q = q.value; out.push([[...mouse.position].slice(0, 3), q && q.length ? [...q].map(Number) : q]);
   }
   return out;
