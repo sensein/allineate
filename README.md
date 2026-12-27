@@ -23,7 +23,7 @@ The pilot this grew out of is archived in [`pilot/`](pilot/README.md).
 - **Viewing.** You choose subject, stain, sample and acquisition. Adjacent strips of a slab are stitched in the browser
   into one virtual volume, served to Neuroglancer by a service worker. Only the chunks in view are fetched from DANDI's S3
   bucket. You can also paste a dashboard or Neuroglancer link.
-- **Channels** (issue #18). The Channels panel (in Explore and Annotate) shows the
+- **Channels** (issue #18). The Display panel (in every mode) shows the
   other stains of the same acquisition (NN next to YO, or `?channels=NN` in a link) as channel layers, each with its own
   color, black point, white point, gamma and opacity, presets (gray, fire, red-green, composite) and model results as
   overlays. Links keep it. Models run on the first channel. See [`docs/user/CHANNELS.md`](docs/user/CHANNELS.md).
@@ -194,9 +194,10 @@ URLs, under their own licenses (listed in the registry), and ship none here.
 
 ## Credits and citation
 
-The **About** button in the page's status bar lists the data, the software in the page and the software used to build,
-train and evaluate, the models in the app, the publications they come from, how AI was used, the people involved and the
-licence files. It renders [`demo/credits.json`](demo/credits.json), the one machine-readable source;
+The **About** button, in the page's top bar and on the front page, shows the credits in five categories: About (what allineate
+is, how to cite it, the people and the funding), Data (with the ontologies), Models and papers, Software (in the page, for
+training and evaluation, design references and the license files) and AI use. A search looks in all of them, and each one has
+its own address, such as `?about=data`. It renders [`demo/credits.json`](demo/credits.json), the one machine-readable source;
 `tests/test_credits.py` fails when a bundled or vendored package or a registry model has no entry there. To cite
 allineate, use [`CITATION.cff`](CITATION.cff).
 

@@ -39,6 +39,7 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { packedHash, textIn, viewIn } from './link.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8461), OTHER = PORT + 200;
 const SITE_URL = `http://127.0.0.1:${PORT}/`;
@@ -77,7 +78,7 @@ let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const b64url = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
-const shellLink = (ui, ng, site = SITE_URL) => `${site}index.html#s=${encodeURIComponent(JSON.stringify({ v: 1, ui, ng }))}`;
+const shellLink = (ui, ng, site = SITE_URL) => `${site}index.html${packedHash({ v: 1, ui, ng })}`;   // packed, as Share copies it (#466)
 
 /** a fresh profile on `url`: browser prompts dismissed and logged (there should be none); every request URL recorded */
 async function fresh(tag, url) {
@@ -205,7 +206,7 @@ const painted = await fA.evaluate(async () => {
     { task: 'regions', cls: 5, mode: 'add' });
   return { ok: !!r, status: tr.status };
 });
-const traceShared = JSON.parse(decodeURIComponent(new URL(await A.page.evaluate(() => window.__shell.shareUrl())).hash.slice(3)));
+const traceShared = viewIn(await A.page.evaluate(() => window.__shell.shareUrl()));
 const ol = traceShared.ng.layers.find((l) => l.name === 'trace outlines'), a0 = ol && ol.annotations && ol.annotations[0];
 check('A: one outline is painted and its link carries it and the painted layer',
   painted.ok && !!a0 && traceShared.ng.layers.some((l) => l.name === 'trace: regions'), painted.status);
@@ -352,7 +353,7 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
       && JSON.stringify(g1.allowed) === '["marked"]' && g1.declined.length === 2 && bar1.state === 'declined' && /1 layer is left out, 1 layer keeps the default shader/.test(bar1.text),
       `${JSON.stringify(L1.map((l) => [l.name, l.shader.slice(0, 30)]))}; ${otherHits.length - hits0} requests, ${tried()} tried; ${JSON.stringify(bar1)}`);
     check('M: what the person did in the view stays', !!plain && plain.visible === false && at.every((v, i) => Math.abs(v - pos1[i]) < 1e-3), `${JSON.stringify(at)} ${JSON.stringify(pos1)}`);
-    const shared = decodeURIComponent(await t.page.evaluate(() => window.__shell.shareUrl()));
+    const shared = textIn(await t.page.evaluate(() => window.__shell.shareUrl()));
     check('M: a copied link has the shader that was allowed and nothing that was not', shared.includes('looks like a comment') && !shared.includes(`localhost:${OTHER}`) && !shared.includes('vec3(1.0, 0.0, 0.0)'));
     // "Review again": the other site after all
     await openPanel(t).catch(() => {});

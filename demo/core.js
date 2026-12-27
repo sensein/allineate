@@ -905,9 +905,49 @@ function wholeChunk(info, s, box2, data) {
   return out;
 }
 
+// packages/core/src/answer.ts
+var STALLED = 6e4;
+function timeLimit(stop, ms = STALLED) {
+  const c = new AbortController();
+  let timer;
+  const again2 = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => c.abort(new Error(`nothing came for ${ms / 1e3} s`)), ms);
+  };
+  const given = () => c.abort(stop.reason);
+  if (stop?.aborted) given();
+  else {
+    stop?.addEventListener("abort", given);
+    again2();
+  }
+  const done = () => {
+    clearTimeout(timer);
+    stop?.removeEventListener("abort", given);
+  };
+  return { signal: c.signal, again: again2, done };
+}
+async function textUpTo(r, most) {
+  const from = r.body?.getReader();
+  if (!from) return "";
+  const words2 = new TextDecoder();
+  let [out, n] = ["", 0];
+  for (; ; ) {
+    const { done, value } = await from.read();
+    if (done) return out + words2.decode();
+    n += value.length;
+    if (n > most) {
+      await from.cancel().catch(() => {
+      });
+      return null;
+    }
+    out += words2.decode(value, { stream: true });
+  }
+}
+
 // packages/core/src/protocol.ts
 var PROTOCOL_VERSION = 1;
 var CLAIM = { none: 0, canCompute: 1, inLayers: 2, holds: 3 };
+var SERVE_TIMEOUT_MS = 29e4;
 var isClaimRank = (x) => x === 0 || x === 1 || x === 2 || x === 3;
 function isClaimReply(x) {
   const r = x;
@@ -943,6 +983,10 @@ function pickOwner(cands, requesterId) {
 // packages/core/src/host.ts
 var ZARR_PROBE = /(^|\/)(zarr\.json|\.zgroup|\.zattrs|\.zarray|\.zmetadata)$/;
 var TRANSIENT_NOTE_MS = 1e4;
+var ANSWER_MS = 24e4;
+var LINGER_MS = 15e3;
+var UNANSWERED_MS = 2e3;
+var UNANSWERED_PAUSE_MS = 6e4;
 var VolumeError = class extends Error {
   constructor(status, message, quiet = false) {
     super(message);
@@ -1031,7 +1075,21 @@ var VolumeHost = class {
    * this page made when the worker picked it; when its claim is lower now, it answers 421 (not here any more).
    */
   async serve(req, minRank, signal) {
+    const limit = timeLimit(signal, ANSWER_MS);
+    const work = timeLimit(signal, ANSWER_MS + LINGER_MS);
+    const late = new Promise(
+      (answer) => limit.signal.addEventListener("abort", () => signal?.aborted || answer(errorReply(503, "not ready in time: ask again")))
+    );
+    try {
+      return await Promise.race([late, this.answer(req, minRank, work.signal, limit.signal, signal).finally(work.done)]);
+    } finally {
+      limit.done();
+    }
+  }
+  /** `signal` ends the work. `late`: the request has its answer, so what becomes of the work is not said; `gone`: nobody waits for it */
+  async answer(req, minRank, signal, late, gone) {
     const st = this.stat(req);
+    const since = Date.now();
     st.requests++;
     let r;
     let expected = null;
@@ -1071,7 +1129,8 @@ var VolumeHost = class {
       }
       r = checkReply(r, req, expected);
     } catch (e) {
-      if (signal?.aborted) return errorReply(499, "nobody waits for this chunk any more");
+      if (gone?.aborted) return errorReply(499, "nobody waits for this chunk any more");
+      if (late.aborted) return errorReply(503, "not ready in time: ask again");
       if (e instanceof VolumeError && e.quiet) return errorReply(e.status, e.message);
       if (req.which !== "seg" && this.options.short?.(e)) return errorReply(503, "this device has no more memory");
       transient = e?.transient === true;
@@ -1081,12 +1140,30 @@ var VolumeHost = class {
     if (r.status >= 400) {
       st.errors++;
       st.lastError = new TextDecoder().decode(r.body);
-      const quiet = transient && Date.now() - this.lastTransientNote < TRANSIENT_NOTE_MS;
+      const quiet = transient && (Date.now() - this.lastTransientNote < TRANSIENT_NOTE_MS || !!this.options.wasHidden?.(since));
       if (transient && !quiet) this.lastTransientNote = Date.now();
       if (r.status !== 421 && r.status !== 403 && !quiet)
         this.options.onError?.(`virtual volume request failed: ${st.lastError.slice(0, 300)}`);
     }
     return r;
+  }
+  unanswered = 0;
+  nextUnanswered = -Infinity;
+  /**
+   * The service worker gave up on a request (504). A page that stood still while it was hidden has not failed, and many requests make one
+   * message (#442). The service worker does not say when it asked: at most SERVE_TIMEOUT_MS ago.
+   */
+  gaveUp(n) {
+    const now = Date.now();
+    if (this.options.wasHidden?.(now - SERVE_TIMEOUT_MS) || !this.options.shows?.(n.which, n.id)) return;
+    if (this.unanswered++) return;
+    const wait = Math.max(UNANSWERED_MS, this.nextUnanswered - now);
+    this.nextUnanswered = now + wait + UNANSWERED_PAUSE_MS;
+    setTimeout(() => {
+      const many = this.unanswered === 1 ? "one part" : `${this.unanswered} parts`;
+      this.unanswered = 0;
+      this.options.onError?.(`${many} of the view got no answer in time; the viewer asks again`);
+    }, wait);
   }
   /**
    * Answer the service worker's messages on `container` (navigator.serviceWorker). Returns a function that stops it. With
@@ -1123,7 +1200,11 @@ var VolumeHost = class {
           this.options.short?.(e);
           send(errorReply(503, "the answer could not be sent"));
         }
-      } else if (m.kind === "hw-volume-error" && onNotice && (token2 === null || this.isMine(token2))) onNotice(m);
+      } else if (m.kind === "hw-volume-error" && (token2 === null || this.isMine(token2))) {
+        const n = m;
+        if (n.status === 504 && this.options.shows) this.gaveUp(n);
+        else onNotice?.(n);
+      }
     };
     container.addEventListener("message", handler);
     container.startMessages?.();
@@ -1201,16 +1282,14 @@ function pixelSize(viewer) {
 }
 var Wanted = class {
   /**
-   * `pixel`: the size of a pixel now (um), null when not known, and then nothing is put aside. `holdMs`: how long a chunk waits before it is
-   * answered with 503, which Neuroglancer asks again (the service worker waits no longer than 290 s).
+   * `pixel`: the size of a pixel now (um), null when not known, and then nothing is put aside. How long a chunk may wait is not decided here:
+   * its request has one time limit, however often it is put aside (host.ts, ANSWER_MS).
    */
-  constructor(pixel, holdMs = 24e4, everyMs = 150) {
+  constructor(pixel, everyMs = 150) {
     this.pixel = pixel;
-    this.holdMs = holdMs;
     this.everyMs = everyMs;
   }
   pixel;
-  holdMs;
   everyMs;
   looks = /* @__PURE__ */ new Set();
   timer;
@@ -1254,11 +1333,9 @@ var Wanted = class {
   }
   back(voxel, signal) {
     if (!signal?.aborted && this.needs(voxel)) return Promise.resolve();
-    const since = Date.now();
     return new Promise((go, no) => {
       const off = this.watch(() => {
-        const late = Date.now() - since > this.holdMs;
-        if (signal?.aborted || late) {
+        if (signal?.aborted) {
           off();
           no(new VolumeError(503, "no view needs this level now", true));
         } else if (this.needs(voxel)) {
@@ -1423,51 +1500,12 @@ function zarrIdsOf(source) {
   const list = Array.isArray(source) ? source : [source];
   const ids = list.map((s) => {
     const url = typeof s === "string" ? s : s?.url;
-    return typeof url === "string" ? zarrIdOf(url.replace(/\|.*$/, "")) : null;
+    return typeof url === "string" ? zarrIdOf(url.replace(/^([^|]*)\|.*$/, "$1")) : null;
   });
   return ids.length && ids.every((x) => x !== null) ? ids : null;
 }
 var besideOf = (source, v) => (v?.beside ?? []).findIndex((b) => readsImage(source, { zarr: [b.zarr] }));
 var readsImage = (source, v) => !!v?.zarr?.length && zarrIdsOf(source)?.join() === v.zarr.map((p) => p.zarr).join();
-
-// packages/core/src/answer.ts
-var STALLED = 6e4;
-function timeLimit(stop, ms = STALLED) {
-  const c = new AbortController();
-  let timer;
-  const again2 = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => c.abort(new Error(`nothing came for ${ms / 1e3} s`)), ms);
-  };
-  const given = () => c.abort(stop.reason);
-  if (stop?.aborted) given();
-  else {
-    stop?.addEventListener("abort", given);
-    again2();
-  }
-  const done = () => {
-    clearTimeout(timer);
-    stop?.removeEventListener("abort", given);
-  };
-  return { signal: c.signal, again: again2, done };
-}
-async function textUpTo(r, most) {
-  const from = r.body?.getReader();
-  if (!from) return "";
-  const words2 = new TextDecoder();
-  let [out, n] = ["", 0];
-  for (; ; ) {
-    const { done, value } = await from.read();
-    if (done) return out + words2.decode();
-    n += value.length;
-    if (n > most) {
-      await from.cancel().catch(() => {
-      });
-      return null;
-    }
-    out += words2.decode(value, { stream: true });
-  }
-}
 
 // packages/core/src/align3d.ts
 var HAND_POINTS = 100;
@@ -2331,6 +2369,62 @@ function withGrayDisplay(controls, change, at4, dtype) {
   return out;
 }
 
+// packages/core/src/pack.ts
+var TooLong = class extends Error {
+};
+var WORD = /^[A-Za-z0-9_-]+$/;
+async function through(bytes, t, max, piece) {
+  const to = t.writable.getWriter();
+  const out = t.readable.getReader();
+  let over = false;
+  void (async () => {
+    for (let i = 0; i < bytes.length && !over; i += piece) await to.write(bytes.slice(i, i + piece));
+    if (!over) await to.close();
+  })().catch(() => {
+  });
+  const parts = [];
+  let n = 0;
+  for (; ; ) {
+    const { done, value } = await out.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) {
+      over = true;
+      void out.cancel().catch(() => {
+      });
+      throw new TooLong(`larger than ${max} bytes`);
+    }
+    parts.push(value);
+  }
+  const all = new Uint8Array(n);
+  let at4 = 0;
+  for (const p of parts) {
+    all.set(p, at4);
+    at4 += p.length;
+  }
+  return all;
+}
+async function packText(text, max, form) {
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.length > max) throw new TooLong(`larger than ${max} bytes`);
+  const b = await through(bytes, new CompressionStream(form), Infinity, bytes.length);
+  const s = [];
+  for (let i = 0; i < b.length; i += 8192) s.push(String.fromCharCode(...b.subarray(i, i + 8192)));
+  return btoa(s.join("")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+async function unpackText(word, max, form) {
+  try {
+    if (word.length > 1.4 * max) throw new TooLong(`packed, it is larger than ${max} bytes`);
+    if (!WORD.test(word)) throw new Error("not a word");
+    const raw = atob(word.replace(/-/g, "+").replace(/_/g, "/"));
+    const b = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await through(b, new DecompressionStream(form), max, 4096));
+  } catch (e) {
+    if (e instanceof TooLong) throw e;
+    throw new Error("the link is cut or changed", { cause: e });
+  }
+}
+
 // packages/core/src/shared-view.ts
 var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var VIEW_DEPTH = 100;
@@ -2416,9 +2510,46 @@ function hashValue(hash, key2) {
   const part = hash.replace(/^#/, "").split("&").find((x) => x === key2 || x.startsWith(`${key2}=`));
   return part === void 0 ? null : new URLSearchParams(part).get(key2);
 }
+var VIEW_BYTES = 2e6;
+var UNPACK_MS = 1e4;
+var LARGE = "it holds more than a link can (2 MB)";
+var OLD = "this browser is too old. Open it in a newer one";
+var LATE = "unpacking it took more than 10 seconds. Try again";
+async function packedHash(text) {
+  const full = encodeURIComponent(text);
+  if (full.length > VIEW_BYTES) return null;
+  return `#s=${await packText(text, VIEW_BYTES, "deflate").catch(() => full)}`;
+}
+var packedIn = (hash) => {
+  const s = hashValue(hash, "s");
+  return s !== null && WORD.test(s) ? s : null;
+};
+async function unpackedHash(hash) {
+  const word = packedIn(hash);
+  if (word === null) return { hash };
+  if (typeof DecompressionStream === "undefined") return { hash, unread: OLD };
+  let timer;
+  const tooLate = new Error(LATE);
+  const late = new Promise((_, no) => {
+    timer = setTimeout(() => no(tooLate), UNPACK_MS);
+  });
+  try {
+    const text = encodeURIComponent(await Promise.race([unpackText(word, VIEW_BYTES, "deflate"), late]));
+    if (text.length > VIEW_BYTES) return { hash, unread: LARGE };
+    const parts = hash.replace(/^#/, "").split("&");
+    parts[parts.findIndex((p) => p.startsWith("s="))] = `s=${text}`;
+    return { hash: `#${parts.join("&")}` };
+  } catch (e) {
+    if (e === tooLate) return { hash, unread: LATE };
+    return e instanceof TooLong ? { hash, unread: LARGE } : { hash };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 function readLinkedView(text) {
   let saved;
   try {
+    if (text.length > VIEW_BYTES || encodeURIComponent(text).length > VIEW_BYTES) return { view: null, problems: [LARGE] };
     saved = JSON.parse(text);
   } catch {
     return { view: null, problems: ["it is not complete, or not a link of this page"] };
@@ -3822,7 +3953,10 @@ function ipv6Words(h) {
   return [...head, ...Array(fill).fill(0), ...tail];
 }
 function isLocalNetworkHost(hostname) {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  const name2 = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  let end = name2.length;
+  while (name2[end - 1] === ".") end--;
+  const h = name2.slice(0, end);
   if (h === "localhost" || /\.(localhost|local|internal|lan|home\.arpa)$/.test(h)) return true;
   const v4 = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
   if (v4) return isLocalV4(+v4[1], +v4[2], +v4[3]);
@@ -4080,12 +4214,13 @@ function sanitizeState(state, ctx) {
     let custom = false;
     let dropShader = false;
     for (const s of shaders) {
-      const own2 = s.where === "shader" && s.text ? presetShader(type, s.text) : null;
+      const fits = !!s.text && s.text.length <= limits.shaderChars;
+      const own2 = fits && s.where === "shader" ? presetShader(type, s.text) : null;
       if (own2) {
         layer.shader = own2;
         continue;
       }
-      if (!s.text || s.text.length > limits.shaderChars) {
+      if (!fits) {
         res.refused.push({
           layer: layer.name,
           reason: `${s.where} dropped (${s.text ? `${s.text.length} characters, limit ${limits.shaderChars}` : "not text"})`
@@ -4371,7 +4506,7 @@ var ViewerMemory = class {
 };
 
 // packages/core/src/parts.ts
-var [DOWNLOADING2, QUEUED] = [3, 4];
+var [HELD2, DOWNLOADING2, QUEUED] = [2, 3, 4];
 function isImage(source) {
   const { spec, parameters } = source;
   return !!spec && volumeIdOf(parameters?.url ?? "")?.which !== "seg";
@@ -4384,10 +4519,25 @@ var MissingParts = class {
   /** how many parts in view were given up, and how many are still on their way */
   failed = 0;
   waiting = 0;
+  /**
+   * how often parts were found that have come since the look before, of images that Neuroglancer reads itself, such as the MRI. The page does
+   * not see these reads, but its own can wait for a connection behind them (#442)
+   */
+  came = 0;
+  held = /* @__PURE__ */ new WeakMap();
   asked = 0;
   async look() {
     const { asked } = this;
     const all = [...await this.queue.getStatistics()].filter(([source]) => isImage(source));
+    let more = false;
+    for (const [source, s] of all) {
+      if (volumeIdOf(source.parameters?.url ?? "")) continue;
+      let n = 0;
+      for (let i = 0; i < 3 * (HELD2 + 1); i++) n += partCount(s, Math.floor(i / 3), i % 3);
+      more ||= n > (this.held.get(source) ?? 0);
+      this.held.set(source, n);
+    }
+    if (more) this.came++;
     if (asked !== this.asked) return;
     const inView = (state) => all.reduce((a, [, s]) => a + partCount(s, state, VISIBLE), 0);
     this.failed = inView(FAILED);
@@ -4404,6 +4554,7 @@ var MissingParts = class {
   }
 };
 export {
+  ANSWER_MS,
   AheadView,
   BLEND_UM,
   BUILTIN_KINDS,
@@ -4430,6 +4581,7 @@ export {
   KINDS,
   LEGACY_HW_PREFIX,
   LINE_SHADER,
+  LINGER_MS,
   Lru,
   MEMORY_LIMITS,
   MissingParts,
@@ -4453,6 +4605,7 @@ export {
   RUN_SCHEMA_VERSION,
   RunBudget,
   SAME,
+  SERVE_TIMEOUT_MS,
   SHELL,
   SPREAD,
   STALLED,
@@ -4462,7 +4615,9 @@ export {
   TILE_ALIGNS,
   TILE_RULES,
   TRACE_OUTLINE_SHADER,
+  UNPACK_MS,
   UUID,
+  VIEW_BYTES,
   VIEW_DEPTH,
   VIEW_LIMITS,
   VISIBLE,
@@ -4581,6 +4736,8 @@ export {
   openedByShell,
   openedControls,
   ownFileShader,
+  packedHash,
+  packedIn,
   padRange,
   parseChunkPath,
   parseFileVolumeAddress,
@@ -4640,6 +4797,7 @@ export {
   spreadChunks,
   textUpTo,
   timeLimit,
+  unpackedHash,
   upsertLayer,
   urlSafeToJson,
   valueWindow,
