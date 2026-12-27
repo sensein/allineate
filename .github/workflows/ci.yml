@@ -387,7 +387,7 @@ jobs:
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/trace_plane_test.mjs
-      - name: Multi-channel views (YO + NN of one acquisition, presets, solo / mute, live edits, link round trip; issue #18)
+      - name: Multi-channel views (YO + NN of one acquisition, colors, solo / mute, live edits, link round trip; issue #18)
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/channels_test.mjs
@@ -556,6 +556,10 @@ jobs:
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/view_settings_test.mjs
+      - name: Colors with views side by side (each choice changes the view and shows or hides no stain, a stain alone keeps its color, links; issue #549; about eight minutes)
+        if: matrix.shard == 4
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/view_colors_test.mjs
       - name: Color images (as stored, black and white point, gray, per contrast, dark images, links) and the background
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

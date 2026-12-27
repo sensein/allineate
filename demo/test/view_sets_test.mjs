@@ -65,7 +65,7 @@ const look = async (page) => {
     return l.every(Boolean) ? l : null;
   });
 };
-const right = (l) => l.every((v) => { const of = v.name.split(','); return JSON.stringify(v.drawn) === JSON.stringify(v.name === 'MRI' ? ['mri, no stain'] : of.length > 1 ? of.map((s) => s + ' in color') : of); });
+const right = (l) => l.every((v) => { const of = v.name.split(','); return JSON.stringify(v.drawn) === JSON.stringify(v.name === 'MRI' ? ['mri, no stain'] : of.length > 1 ? of.map((s) => s + ' in color') : v.drawn[0] === of[0] + ' in color' ? [of[0] + ' in color'] : of); });
 const names = (l) => l.map((v) => v.name).join(' | ');
 const own = (page) => page.evaluate(() => window.__shell.hook().core.layers().map((l) => [l.name, l.visible !== false]));
 const info = (page) => page.evaluate(() => window.__shell.hook().sets.info());

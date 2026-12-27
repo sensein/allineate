@@ -403,6 +403,9 @@ var nameOf = (r) => stainIn(r) ?? NAMES[r] ?? (isNear(r) ? r.slice(5).split("/")
 function viewText(show) {
   return show.map((r) => r === ALL ? "All stains combined" : nameOf(r)).join(" + ");
 }
+var isStain = (show) => show.length === 1 && stainIn(show[0]) !== null;
+var inColors = (s) => ({ ...s, views: s.views.map((v) => isStain(v.show) ? { ...v, color: true } : v) });
+var colorsAs = (s, from) => from.views.some((v) => v.color) ? inColors(s) : s;
 var set = (id, shows) => ({ set: id, views: shows.map((show) => ({ show })), active: 0 });
 function defaultSets(has, first) {
   const n = has.stains.length;
@@ -427,8 +430,9 @@ function defaultSets(has, first) {
 var roles = (s) => s.views.map((v) => [v.show.join("+"), ...v.over ?? []].join("|")).join();
 function resultsAgain(now, has, first) {
   if (now.set !== "results" || now.changed) return null;
-  const next = defaultSets(has, first).find((s) => s.set === "results");
-  if (!next || roles(next) === roles(now)) return null;
+  const found = defaultSets(has, first).find((s) => s.set === "results");
+  if (!found || roles(found) === roles(now)) return null;
+  const next = colorsAs(found, now);
   const key = (v) => v?.over?.join();
   const active = next.views.findIndex((v) => key(v) === key(now.views[now.active]));
   return {
@@ -466,7 +470,7 @@ function fitTo(chosen, has, first) {
     };
   }
   const layout = { ...chosen.layout ? { layout: chosen.layout } : {}, ...chosen.looks ? { looks: chosen.looks } : {} };
-  const fresh = own && (roles(own) === roles(chosen) ? chosen : { ...own, ...layout });
+  const fresh = own && (roles(own) === roles(chosen) ? chosen : { ...colorsAs(own, chosen), ...layout });
   if (fresh && !chosen.changed && chosen.set === "stains") {
     const out = has.stains.slice(MAX_VIEWS - 1);
     const note = out.length ? `${list(out, "and")}: only in the combined view, four views at most.` : "";
@@ -482,7 +486,7 @@ function fitTo(chosen, has, first) {
   const views = chosen.views.map((v) => ({ ...v, show: v.show.filter(there) })).filter((v) => v.show.length);
   if (!views.length) {
     const alone = own ?? set("flip", [[stainRole(first && has.stains.includes(first) ? first : has.stains[0])]]);
-    return { set: { ...alone, ...layout }, note: `${no} ${viewText(alone.views[0].show)} is shown.` };
+    return { set: { ...colorsAs(alone, chosen), ...layout }, note: `${no} ${viewText(alone.views[0].show)} is shown.` };
   }
   return {
     set: { ...chosen, views, active: Math.min(chosen.active, views.length - 1) },
@@ -495,7 +499,7 @@ function readViewSet(x) {
   const o = obj2(x);
   const id = Object.keys(SET_NAMES).find((k) => k === o.set);
   const views = (Array.isArray(o.views) ? o.views : []).slice(0, MAX_VIEWS).flatMap((v) => {
-    const { show, own, over } = obj2(v);
+    const { show, own, over, color } = obj2(v);
     const roles2 = (Array.isArray(show) ? show : []).filter((r) => typeof r === "string" && ROLE.test(r));
     const other = roles2.find((r) => !stainIn(r) && r !== ALL);
     const p = readPlace(own);
@@ -505,7 +509,8 @@ function readViewSet(x) {
       {
         show: other ? [other] : [...new Set(roles2)].slice(0, 8),
         ...drawn ? { over: [...new Set(drawn)].slice(0, 16) } : {},
-        ...p ? { own: p } : {}
+        ...p ? { own: p } : {},
+        ...typeof color === "boolean" ? { color } : o.v !== 2 && isStain(roles2) ? { color: false } : {}
       }
     ];
   });
@@ -958,6 +963,7 @@ function installSetBar(o) {
 }
 export {
   fitTo,
+  inColors,
   installSetBar,
   isNear,
   isResultLayer,
