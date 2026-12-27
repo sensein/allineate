@@ -667,6 +667,8 @@ def page_edit(ng, o, vertices=None, by="editor-b", at="2026-12-22T09:00:00.000Z"
     edit (`records`, which page_export sends as the page does). The page writes no edited_by / edited any more (#451)."""
     sh = {k: o[k] for k in ("id", "kind", "mode", "cls", "label", "axis", "index", "author", "created", "fill")}
     sh.update(closed=o["kind"] != "line", level=1, vertices=vertices or o["vertices"])
+    if o.get("params"):
+        sh["params"] = o["params"]
     e = {"task": o["task"], "base_shape": o["id"], "shape": sh, "edited": True, "box": [0] * 6, "data": np.zeros(0, np.uint8), "fill": None,
          "records": [*(o.get("records") or []), edit_record(o, by, at, kind)]}
     if sh["closed"] and sh["fill"]:
@@ -1002,6 +1004,43 @@ def test_shapes_that_are_not_a_persons_keep_their_outline_and_class_and_can_be_d
     assert np.array_equal(lab, want.class_and_prov("regions")[0]) and np.array_equal(prov, want.class_and_prov("regions")[1])
     # undone on the page, nothing is left to export: the file comes back as it was
     assert L.canonical_json(page_export(ng, vol, [], text)) == L.canonical_json(before)
+
+
+def kept_session(ng, tool="allineate.run", params=True):
+    """The mixed session, with the model's shape found by the Run tab and kept by a person (issue #450)."""
+    d = json.loads(mixed_session(ng))
+    a = by_id(d)["smodel"]
+    rec = next(p for p in d["provenance"] if p["id"] == a["prov"])
+    rec["tool"], rec["tool_version"] = tool, "tiny@0b2457b2d74a"
+    if params:
+        a.setdefault("properties", {})["params"] = {"run": {"model": "tiny", "settings": {"threshold": 0.5}}}
+    return json.dumps(d)
+
+
+def test_a_shape_that_a_model_found_and_a_person_kept_can_be_corrected_and_stays_the_models(ng):
+    text = kept_session(ng)
+    before = json.loads(text)
+    vol, _blocks, o = loaded(ng, text)
+    assert "made" not in o["smodel"] and o["sagreed"]["made"] == "it is a consensus label"
+    out = page_export(ng, vol, [page_edit(ng, o["smodel"], square(13, 13, 15))], text)
+    assert L.validate(out) == []
+    old, new = by_id(before), by_id(out)
+    assert new["smodel"]["geometry"] != old["smodel"]["geometry"]
+    assert new["smodel"]["prov"] == old["smodel"]["prov"] and out["provenance"] == before["provenance"]   # no person's record comes in
+    assert new["smodel"]["properties"]["params"] == old["smodel"]["properties"]["params"] and new["smodel"]["properties"]["records"]
+    lab, prov = L.LabelDocument.from_dict(out).class_and_prov("regions")
+    assert lab[4, 27, 27] == 6 and prov[4, 27, 27] == old["smodel"]["prov"]                                # its new voxels neither
+    _vol, _blocks, again = loaded(ng, L.canonical_json(out))
+    assert "made" not in again["smodel"]                                                                   # and it can be corrected again
+
+
+@pytest.mark.parametrize("how", [{"tool": "cellpose"}, {"params": False}])
+def test_other_shapes_of_a_model_stay_locked(ng, how):
+    text = kept_session(ng, **how)
+    vol, _blocks, o = loaded(ng, text)
+    assert o["smodel"]["made"] == "it was made by a model"
+    with pytest.raises(L.SchemaError, match="made by a model, so its outline and class cannot be changed here"):
+        page_export(ng, vol, [page_edit(ng, o["smodel"], square(13, 13, 15))], text)
 
 
 @pytest.mark.parametrize("person_first", [True, False])
