@@ -52,6 +52,7 @@ export function installChannels(o) {
   const asked = new Set();  // layers whose measured range was put in or is being read
   let linkedFits = new Map(), linkedOurs = new Set(), failed = 0;               // the measured ranges that a link holds
   const added = new Set();  // layers of stains that the person added to this view
+  const waiting = new Set(), tell = () => o.measuring(waiting.size > 0);        // the layers whose range is being measured: the page says so, until a person sets one
   let changedView = () => {}, round = 0;                                      // counts the views, so that the panel knows another one
   let dragging = false, adding = false;
   const core = () => { const h = o.hook(); return h && h.ready && h.core ? h.core : null; };
@@ -104,7 +105,7 @@ export function installChannels(o) {
     const h = o.hook(); if (!state || !h || (h.sets && h.sets.on)) return;     // views side by side have their own
     const on = state.channels.filter((ch) => isShown(state, ch)), n = round; if (on.length < 2) return;
     for (const { layer, stain } of on.filter((ch) => ch.stain && isOpeningRange(ch) && !asked.has(ch.layer) && (ours(ch.layer) || linkedOurs.has(ch.stain)))) {
-      asked.add(layer);
+      asked.add(layer); waiting.add(layer); tell();
       measure(layer, stain).then((r) => {
         if (!r || n !== round) return;
         if (o.hook() && o.hook().sets && o.hook().sets.on) return void asked.delete(layer);
@@ -112,7 +113,8 @@ export function installChannels(o) {
         read(true); if (!state) return;
         if (opened && fresh) opened = fitted(with_(opened));                      // the way back is this range too, where several opened together
         commit(fitted(with_(state)));
-      }, (e) => { if (n !== round) return; if (++failed < 4) asked.delete(layer); o.log(`channels: the range of ${stain} could not be measured (${e.message})`, 'info'); });
+      }, (e) => { if (n !== round) return; if (++failed < 4) asked.delete(layer); o.log(`channels: the range of ${stain} could not be measured (${e.message})`, 'info'); })
+        .finally(() => { if (n === round) { waiting.delete(layer); tell(); } });
     }
   }
   const follow = () => { opened = openedAs(state, opened, added); };
@@ -308,7 +310,7 @@ export function installChannels(o) {
     stains: () => available().map((x) => x.stain),
     /** the other stains of the acquisition that are not in the view: showing one adds it */
     offers() { const inView = new Set(state ? state.channels.map((c) => c.stain) : []), a = o.at(); return state ? available().filter((x) => x.stain !== a.stain && !inView.has(x.stain)).map((x) => x.stain) : []; },
-    set: (layer, change) => edit((s) => setDisplay(s, layer, change)),
+    set(layer, change) { if ('lo' in change || 'hi' in change) { waiting.clear(); tell(); } edit((s) => setDisplay(s, layer, change)); },
     /** shows these channels and no others. A stain that was added comes out again; any other one that is switched off comes back with "Original" */
     show(all) {
       read(); if (!state) return; const off = state.channels.filter((c, i) => isShown(state, c) && !all[i]);
@@ -339,7 +341,7 @@ export function installChannels(o) {
     rangeOf: async (layer, here = false) => { const l = !here && state && state.channels.find((c) => c.layer === layer); return l && l.stain ? measure(layer, l.stain) : tissueWindow(await samplePlane(layer, !here)); },
     /** a new Neuroglancer frame (open()): forget the previous view's layers, and drop their rows (until the new view is read,
      * their controls would act on layers that are gone: "auto" failed with "not a DANDI image") */
-    reset() { state = opened = bare = null; fresh = false; failed = 0; linkedOurs = new Set(); fits.clear(); asked.clear(); sig = ''; rowsKey = ''; round++; added.clear(); results.replaceChildren(nothing); status(''); changedView(); },
+    reset() { state = opened = bare = null; fresh = false; failed = 0; linkedOurs = new Set(); fits.clear(); asked.clear(); waiting.clear(); tell(); sig = ''; rowsKey = ''; round++; added.clear(); results.replaceChildren(nothing); status(''); changedView(); },
     /** channel state for a link (`ui.ch`), or null for a plain single-stain view */
     linkState() {
       read();
