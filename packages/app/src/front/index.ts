@@ -8,7 +8,7 @@ import { h } from '../modes/dom.js';
 import { drawFirst, modesCss, ownScript, safeLayout } from '../modes/first.js';
 import { FRONT_TITLE, leaveForFront, wantsFront } from './address.js';
 import { card, picture, waysIn } from './cards.js';
-import { readFeatured, type Featured } from './featured.js';
+import { readFeatured, type Featured, type Step } from './featured.js';
 
 const SOURCE = 'https://github.com/sensein/allineate';
 const ISSUES = `${SOURCE}/issues`;
@@ -24,19 +24,16 @@ const APP_TITLE = 'allineate: annotate and segment light-sheet brain images'; //
 
 const out = (href: string, ...kids: (string | Node)[]) => h('a', { href, target: '_blank', rel: 'noopener' }, ...kids);
 
+/** one place at four sizes: each picture opens the view it shows */
 function zoom(f: Featured): HTMLElement | '' {
-  const d = f.zoom && f.datasets.find((q) => q.id === f.zoom!.dataset);
-  if (!f.zoom || !d) return '';
-  return h(
-    'figure',
-    { className: 'f-zoom' },
+  if (!f.zoom) return '';
+  const step = (s: Step) =>
     h(
       'a',
-      { href: d.href, 'aria-label': `${f.zoom.caption} Opens it in Explore.` },
-      ...f.zoom.steps.map((s) => picture({ src: s.src, alt: '', um: s.um, marks: [] }, 560, 420, false, s.text)),
-    ),
-    h('figcaption', {}, f.zoom.caption),
-  );
+      { href: s.href, 'aria-label': `${s.text}: opens this place in Explore` },
+      picture({ src: s.src, alt: '', um: s.um, marks: [] }, 560, 420, false, s.text),
+    );
+  return h('figure', { className: 'f-zoom' }, h('div', {}, ...f.zoom.steps.map(step)), h('figcaption', {}, f.zoom.caption));
 }
 
 // ------------------------------------------------------------ the other ways in

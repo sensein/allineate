@@ -10,14 +10,11 @@ await new Promise((res) => srv.stdout.once('data', res));
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const csp = watchCsp(browser), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
-// image data of the archive. The small pictures of the list are made from the coarsest level of a slab, and from the files that say which one
-// that is; nothing finer may be read. How many levels a slab has: its own .zattrs
-const ARCHIVE = /dandiarchive\.s3|\/zarr\//, ABOUT = /\/(\.z(attrs|array|group|metadata)|zarr\.json)(\?|$)/, last = new Map();
-const coarsest = (id) => { if (!last.has(id)) last.set(id, fetch(`https://dandiarchive.s3.amazonaws.com/zarr/${id}/.zattrs`).then((r) => r.json()).then((j) => String(j.multiscales[0].datasets.at(-1).path), () => null)); return last.get(id); };
-async function finer(p) { const out = []; for (const u of p.read) { const [, id, level] = /\/zarr\/([0-9a-f-]{36})\/(\d+)\//.exec(u) || []; if (!id || level !== await coarsest(id)) out.push(u); } return out; }
+// what is read from the bucket of the archive: nothing, as long as no image is open. The small pictures of the list come with the site
+const ARCHIVE = /dandiarchive\.s3/;
 async function fresh(search, o = {}) {
   const ctx = o.ctx ?? await browser.newContext({ viewport: { width: 1440, height: 900 }, ...o }), p = await ctx.newPage();
-  p.errors = []; p.read = []; p.on('pageerror', (e) => p.errors.push(e.message)); ctx.on('request', (r) => { if (ARCHIVE.test(r.url()) && !ABOUT.test(r.url())) p.read.push(r.url()); });
+  p.errors = []; p.read = []; p.on('pageerror', (e) => p.errors.push(e.message)); ctx.on('request', (r) => { if (ARCHIVE.test(r.url())) p.read.push(r.url()); });
   await p.goto(URL0 + search); await p.waitForFunction(() => !!window.__modes, null, { timeout: 60000 }); return p;
 }
 const state = (p) => p.evaluate(() => {
@@ -29,21 +26,21 @@ const cardsOf = await (await fetch(`http://127.0.0.1:${PORT}/collections/index.j
 
 for (const [mode, title] of [['explore', 'Choose what to open'], ['annotate', 'Nothing to annotate yet'], ['review', 'Nothing to review yet'], ['workbench', 'Nothing is open yet']]) {
   const p = await fresh(`?app=${mode}`); await p.waitForSelector('#hw-start .f-card', { timeout: 30000 }).catch(() => {}); await sleep(5000);
-  const s = await state(p), more = await finer(p); check(`${mode}: no image is open, and nothing is read but the small pictures of the list`, !s.current && !more.length, `${p.read.length} parts for them ${more.slice(0, 3).join(' ')}`);
+  const s = await state(p); check(`${mode}: no image is open, and nothing is read from the archive`, !s.current && !p.read.length, p.read.slice(0, 3).join(' '));
   check(`${mode}: the page shows what can be opened`, s.start && s.title === title && s.ways && s.line === 'No image', JSON.stringify(s));
   check(`${mode}: the examples are those of the front page`, JSON.stringify(s.cards) === JSON.stringify(cardsOf), JSON.stringify(s.cards));
   const off = await p.evaluate(() => Object.fromEntries(['run', 'pyrun', 'pyselftest', 'hw-run-go'].map((id) => [id, document.getElementById(id)?.disabled])));
   check(`${mode}: models and Python are off`, off.run && off.pyrun && off.pyselftest && !(await p.isEnabled('#hw-run-go').catch(() => false) && await p.isVisible('#hw-run-go')), JSON.stringify(off));
-  const idle = await p.evaluate(() => ({ save: document.getElementById('hw-save-project').disabled, share: document.getElementById('copy').disabled, why: document.getElementById('hw-save-project').title, status: document.getElementById('banner').checkVisibility({ visibilityProperty: true }) }));
-  check(`${mode}: Save and Share are off and say why, and no status is shown`, idle.save && idle.share && idle.why === 'Open an image first' && !idle.status, JSON.stringify(idle));
+  const idle = await p.evaluate(() => ({ save: document.getElementById('hw-save-project').disabled, share: document.getElementById('copy').disabled, why: document.getElementById('hw-save-project').title, status: document.getElementById('bn-line').checkVisibility({ visibilityProperty: true }), buttons: ['bn-about', 'open-data'].every((id) => document.getElementById(id).checkVisibility({ visibilityProperty: true })) }));
+  check(`${mode}: Save and Share are off and say why, and no status is shown; Open data and About are there`, idle.save && idle.share && idle.why === 'Open an image first' && !idle.status && idle.buttons, JSON.stringify(idle));
   if (mode === 'explore') { const at = await p.evaluate(() => [...document.querySelectorAll('#hw-start .f-button')].map((b) => Math.round(b.getBoundingClientRect().top))); check('the buttons of the cards are on one line', new Set(at).size === 1, String(at)); await p.waitForFunction(() => document.querySelectorAll('#hw-ex-list .hw-ex-thumb img, #hw-ex-list .hw-ex-thumb canvas').length > 5, null, { timeout: 40000 }).catch(() => {}); }
   await p.screenshot({ path: path.join(SHOTS, `start-${mode}.png`) }); check(`${mode}: no error`, !p.errors.length, p.errors.join(' ; '));
   if (mode === 'explore') {
     check('Explore: its list is there', await p.evaluate(() => document.querySelectorAll('#hw-ex-list > li').length > 5));
-    await p.evaluate(() => window.__modes.setMode('annotate')); await sleep(300); check('another mode says it in its own words, and still loads nothing', (await state(p)).title === 'Nothing to annotate yet' && !(await finer(p)).length);
-    await p.evaluate(() => window.__modes.setMode('explore')); await p.reload(); await p.waitForSelector('#hw-start .f-card', { timeout: 60000 }); await sleep(2000); check('after a reload it is the same', (await state(p)).start && !(await finer(p)).length);
-    await Promise.all([p.waitForEvent('framenavigated', (f) => f === p.mainFrame()), p.click('#hw-start .f-card >> nth=0 >> .f-button')]); const up = await opened(p), since = Date.now(); while (!(await finer(p)).length && Date.now() - since < 60000) await sleep(200);
-    check('a card opens its data', up && !(await state(p)).start && (await finer(p)).length > 0 && await p.isEnabled('#hw-save-project') && await p.isEnabled('#copy'), `${up}, ${p.read.length} requests for image data, ${p.url().slice(0, 60)}`);
+    await p.evaluate(() => window.__modes.setMode('annotate')); await sleep(300); check('another mode says it in its own words, and still loads nothing', (await state(p)).title === 'Nothing to annotate yet' && !p.read.length);
+    await p.evaluate(() => window.__modes.setMode('explore')); await p.reload(); await p.waitForSelector('#hw-start .f-card', { timeout: 60000 }); await sleep(2000); check('after a reload it is the same', (await state(p)).start && !p.read.length);
+    await Promise.all([p.waitForEvent('framenavigated', (f) => f === p.mainFrame()), p.click('#hw-start .f-card >> nth=0 >> .f-button')]); const up = await opened(p), since = Date.now(); while (!p.read.length && Date.now() - since < 60000) await sleep(200);
+    check('a card opens its data', up && !(await state(p)).start && p.read.length > 0 && await p.isEnabled('#hw-save-project') && await p.isEnabled('#copy'), `${up}, ${p.read.length} requests for image data, ${p.url().slice(0, 60)}`);
     await p.goBack(); await p.waitForSelector('#hw-start .f-card', { timeout: 60000 }).catch(() => {}); check('"back" leads to the choice again', (await state(p)).start);
   }
   await p.context().close();
@@ -51,7 +48,7 @@ for (const [mode, title] of [['explore', 'Choose what to open'], ['annotate', 'N
 { const p = await fresh('?app=explore'); await p.waitForSelector('#hw-start .f-card'); await p.click('#start-folder'); await p.waitForSelector('dialog[open]', { timeout: 30000 });
   check('"Folder" opens its dialog', /folder/i.test(await p.textContent('dialog[open]'))); await p.keyboard.press('Escape');
   await p.fill('#start-dandi', '000026'); await p.click('#hw-start form button[type=submit]'); check('a dandiset by its number is listed', await p.waitForFunction(() => /000026/.test(document.querySelector('dialog[open]')?.textContent ?? ''), null, { timeout: 30000 }).then(() => true, () => false)); await p.keyboard.press('Escape');
-check('the list still makes its small pictures', await p.waitForFunction(() => document.querySelectorAll('#hw-ex-list .hw-ex-thumb img, #hw-ex-list .hw-ex-thumb canvas').length > 0, null, { timeout: 60000 }).then(() => true, () => false), `${p.read.length} parts`); check('and nothing else is read for them', !(await finer(p)).length, (await finer(p)).slice(0, 3).join(' ')); await p.context().close(); }
+check('the list shows its small pictures', await p.waitForFunction(() => document.querySelectorAll('#hw-ex-list .hw-ex-thumb img, #hw-ex-list .hw-ex-thumb canvas').length > 0, null, { timeout: 60000 }).then(() => true, () => false), ''); check('and nothing is read from the archive for them', !p.read.length, p.read.slice(0, 3).join(' ')); await p.context().close(); }
 for (const a of ['?app=explore&sub=MITU01', '?app=annotate&sub=MITU01&sample=33&stain=YO']) {
   const p = await fresh(a); check(`${a} opens its slab as before`, await opened(p) && !(await state(p)).start, JSON.stringify(await state(p))); await p.context().close();
 }

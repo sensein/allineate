@@ -219,7 +219,7 @@ A dataset is one file, `datasets/<number of the dandiset>.json`, and no code. Th
 `demo/collections/index.json`, the list that the front page and Explore read. Only public data with a clear license.
 
 1. **Images.** `entries` names a list of images in `demo/collections/`. `scripts/build_entries.py` and
-   `scripts/build_stack_entries.py` write such lists with small pictures, from the archive. `packages/app/src/entries.ts` says what
+   `scripts/build_stack_entries.py` write such lists with small pictures, from the archive. `scripts/build_slab_pictures.mjs` makes those of the slabs of 000108. `packages/app/src/entries.ts` says what
    a list holds.
 2. **The file.** Copy one of the others and change it. Give it `"front": { "hidden": "No card yet" }` for now: Explore lists the
    dataset then, and the front page does not.

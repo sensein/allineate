@@ -3334,6 +3334,8 @@ var turn = new PictureTurn();
 var look;
 var running = 0;
 var queue = [];
+var withPicture = /* @__PURE__ */ new Set();
+var pictureName = (s2) => `${s2.sub}_${s2.sample}_${s2.stain}`;
 var cardOf = /* @__PURE__ */ new Map();
 var listShown = false;
 function setListShown(on) {
@@ -3434,7 +3436,7 @@ var ORDER_TEXT = {
 var NUMBERS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 var gapText = (g) => g.by === "position" ? `Gap: about ${g.missing} section${g.missing === 1 ? "" : "s"} missing` : `${g.missing} number${g.missing === 1 ? "" : "s"} missing`;
 function buildExplore(d) {
-  turn.loading = d.loading;
+  turn.loading = () => document.body.dataset.hwStart === "1" || d.loading();
   let samples = [];
   let shown = [];
   let opened = null;
@@ -3857,6 +3859,19 @@ function buildExplore(d) {
         if (!entry.thumb) return nothing();
         li.dataset.thumb = "yes";
         img.replaceChildren(h("img", { src: new URL(entry.thumb, collectionsUrl).href, alt: "", onerror: nothing }));
+        return;
+      }
+      const own2 = pictureName(primary);
+      if (withPicture.has(own2)) {
+        const src = new URL(`${BUILT_IN.id}/slabs/${encodeURIComponent(own2)}.webp`, collectionsUrl).href;
+        li.dataset.thumb = "yes";
+        const lost2 = () => {
+          withPicture.delete(own2);
+          delete li.dataset.thumb;
+          img.textContent = "loading…";
+          li.hwLoad();
+        };
+        img.replaceChildren(h("img", { src, alt: "", onerror: lost2 }));
         return;
       }
       void thumbnail(primary, li).then((t) => {
@@ -4321,15 +4336,19 @@ function buildExplore(d) {
     builtIn = true;
     void (async () => {
       try {
-        const [catJson, assetJson, placeJson, photos] = await Promise.all([
+        const [catJson, assetJson, placeJson, photos, small] = await Promise.all([
           fetch(d.catalogUrl).then((r) => r.ok ? r.json() : Promise.reject(new Error(`catalog: HTTP ${r.status}`))),
           fetch(new URL("assets.json", d.catalogUrl).href).then((r) => r.ok ? r.json() : []),
           fetch(new URL("positions.json", d.catalogUrl).href).then((r) => r.ok ? r.json() : null).catch(() => null),
           // the order is then that of the numbers
-          get(BUILT_IN.entries).then((j) => parseEntries(j, BUILT_IN.id).entries).catch(() => [])
+          get(BUILT_IN.entries).then((j) => parseEntries(j, BUILT_IN.id).entries).catch(() => []),
           // the slabs stand without them
+          get(`${BUILT_IN.id}/slabs.json`).catch(() => null)
+          // their pictures are then made from the archive
         ]);
         pictures2 = slabsOfEntries(photos);
+        const names = small?.slabs;
+        withPicture = new Set(Array.isArray(names) ? names.filter((n) => typeof n === "string") : []);
         positions = parsePositions(placeJson);
         assets = Array.isArray(assetJson) ? assetJson : [];
         const snapshot = parseCatalog(catJson);
@@ -4710,6 +4729,15 @@ function size3(bytes2) {
   }
   return `${n < 9.95 && i ? n.toFixed(1) : Math.round(n)} ${units[i]}`;
 }
+var STEP_PX = 1e3;
+async function viewAt(view, position, um) {
+  const ng = obj3(view.ng);
+  const [size4, unit] = list2(obj3(ng.dimensions).x);
+  const at = list2(position);
+  if (view.v !== 1 || !num2(size4) || unit !== "m" || at.length !== 3 || !at.every(Number.isFinite)) return "";
+  const there = { ...view, ng: { ...ng, position: at, crossSectionScale: um / 1e6 / num2(size4) / STEP_PX } };
+  return `index.html${await packedHash(JSON.stringify(there)) ?? ""}`;
+}
 async function dataset(x) {
   const row = obj3(x);
   const o = obj3(row.front);
@@ -4749,9 +4777,19 @@ async function readFeatured(x) {
   const o = obj3(x);
   const datasets = (await Promise.all(list2(o.datasets).map(dataset))).filter((d) => !!d);
   const z = obj3(obj3(o.front).zoom);
-  const steps = list2(z.steps).map(obj3).map((s2) => ({ src: picture2(s2.src), um: num2(s2.um), text: text3(s2.text) })).filter((s2) => s2.src && s2.um);
-  const of = datasets.some((d) => d.id === z.dataset) ? text3(z.dataset) : "";
-  return { datasets, zoom: of && steps.length ? { dataset: of, caption: text3(z.caption), steps } : null };
+  const of = datasets.find((d) => d.id === z.dataset);
+  const view = obj3(
+    obj3(
+      list2(o.datasets).map(obj3).find((d) => d.id === z.dataset)?.front
+    ).view
+  );
+  const steps = (await Promise.all(
+    list2(z.steps).map(obj3).map(async (s2) => {
+      const um = num2(s2.um);
+      return { src: picture2(s2.src), um, text: text3(s2.text), href: await viewAt(view, s2.position, um) || (of?.href ?? "") };
+    })
+  )).filter((s2) => s2.src && s2.um);
+  return { datasets, zoom: of && steps.length ? { dataset: of.id, caption: text3(z.caption), steps } : null };
 }
 
 // packages/app/src/drafts.ts

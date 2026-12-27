@@ -33,6 +33,18 @@ describe('the list of featured datasets', async () => {
     expect(f.datasets.length).toBeGreaterThan(0);
     expect(f.zoom?.steps).toHaveLength(4);
   });
+  it('each picture of the zoom row has an address of its own', () => {
+    const links = f.zoom!.steps.map((s) => s.href);
+    expect(new Set(links).size).toBe(4);
+    for (const l of links) expect(l).toMatch(/^index\.html#s=[\w-]+$/);
+  });
+  it('a picture without a place opens the first view of its dataset', async () => {
+    const zoom = (file.front as { zoom: { dataset: string; steps: object[] } }).zoom;
+    const steps = zoom.steps.map((s) => ({ ...s, position: undefined }));
+    const g = await readFeatured({ ...file, front: { zoom: { ...zoom, steps } } });
+    const first = g.datasets.find((d) => d.id === zoom.dataset)!.href;
+    expect(g.zoom!.steps.map((s) => s.href)).toEqual(steps.map(() => first));
+  });
   it('a hidden entry becomes complete with a view, when it is no longer hidden', async () => {
     const view = { v: 1 };
     const made = file.datasets.filter((d) => d.front.picture); // one without a picture waits for its card
