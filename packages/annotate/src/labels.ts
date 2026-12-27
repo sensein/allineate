@@ -8,6 +8,7 @@
 // The label record itself (ShapeLabel) and its checks (sanitizeLabel) are in trace.ts.
 
 import { CURIE_RE, IRI_RE, type ShapeLabel, sanitizeLabel } from './trace.js';
+export * from './numbers.js';
 
 /** The ontologies the label picker searches, with the CURIE prefix of the terms each one defines. */
 export const ONTOLOGIES: Readonly<Record<string, { prefix: string; title: string }>> = {

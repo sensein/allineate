@@ -608,7 +608,19 @@ _ANNOTATION_KEYS = frozenset({"id", "type", "class", "prov", "geometry", "label_
 LABEL_SOURCES = ("list", "ontology", "text")
 SHAPE_KINDS = ("line", "polygon", "freehand")   # properties.kind of the viewer's traced shapes (issue #145)
 _KNOWN_KEYS = frozenset({"schema", "schema_version", "doc_id", "volume", "classes", "provenance", "label_sets",
-                         "annotations", "records", "version", "history", "extra"})
+                         "annotations", "records", "numbers", "version", "history", "extra"})
+_LABEL_CODE = re.compile(r"[0-9a-f]{8}")
+
+
+def join_numbers(*lists) -> dict[str, int]:
+    """The highest number that a shape of each label ever got, over several documents: ``{code of the label: number}``
+    (``numbers``; docs/labels/SCHEMA.md). What is no such entry is left out."""
+    out: dict[str, int] = {}
+    for d in lists:
+        for k, n in d.items() if isinstance(d, dict) else ():
+            if _LABEL_CODE.fullmatch(str(k)) and type(n) is int and 1 <= n <= 1_000_000:
+                out[k] = max(n, out.get(k, 0))
+    return dict(sorted(out.items()))
 
 
 _RECORD_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
@@ -932,6 +944,8 @@ class LabelDocument:
         # the records of shapes that are no longer in the document (label schema 1.5.0, issue #451): each with its
         # shape.delete, so that the history of a shape stays when it is deleted, joined or split; kept as they are
         self.records: list[dict] = []
+        # the highest number that a shape of each label ever got, by the code of the label, so that none is given twice
+        self.numbers: dict[str, int] = {}
         self.extra: dict = {}  # unknown keys, preserved on round trip
 
     # -- provenance
@@ -1097,6 +1111,8 @@ class LabelDocument:
             d["label_sets"][name] = e
         if self.records:
             d["records"] = copy.deepcopy(self.records)
+        if self.numbers:
+            d["numbers"] = dict(self.numbers)
         if self.extra:
             d["extra"] = copy.deepcopy(self.extra)
         if include_version:
@@ -1133,6 +1149,9 @@ class LabelDocument:
         ours = (_parse_version(d.get("schema_version")) or (0, 0, 0)) >= (1, 5, 0)   # before 1.5.0, `records` is a key of another program
         for k in set(d) - (_KNOWN_KEYS if ours else _KNOWN_KEYS - {"records"}):  # keys of another program: keep them
             doc.extra[k] = copy.deepcopy(d[k])
+        doc.numbers = join_numbers(d.get("numbers"))
+        if "numbers" in d and doc.numbers != d["numbers"]:   # of another program, or with entries that are none: kept as it was
+            doc.numbers, doc.extra["numbers"] = {}, copy.deepcopy(d["numbers"])
         # the records of deleted shapes (issue #451); a reader before 1.5.0 kept a document's `records` under `extra`: what looks
         # like a record comes back from there, and the rest stays as it was
         older = doc.extra.get("records")

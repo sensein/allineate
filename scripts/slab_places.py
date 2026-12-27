@@ -2,6 +2,7 @@
 """Where the MRI of the same brain lies in the space of each slab -> demo/slab-places.json, which the views of a slab read (issue #306).
 
   python scripts/slab_places.py
+  python scripts/slab_places.py --moves    only lays the later moves on the file that is there; needs no archive
 
 Reads docs/models/runs/stack/slabs.json (docs/models/STACK.md) and demo/assets.json. When the fit is repeated, run it again: the file says
 from which data it was made and on which day. A matrix takes um in the space of the MRI (its x, y, z) to the um that the files of a stain
@@ -25,6 +26,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from hwseg.places import StripPlaces  # noqa: E402
 
 FIT = "docs/models/runs/stack/slabs.json"
+MOVES = "docs/models/runs/stack/moves.json"  # later places of 49 slabs, the ones that the labels and the stacked overview use
 OUT = ROOT / "demo" / "slab-places.json"
 MRI = {
     "name": "MRI of the same brain (DANDI:000026)",
@@ -65,6 +67,26 @@ def inverse(m):
     ]
     r = [[v / det for v in row] for row in r]
     return [[*row, -(row[0] * x + row[1] * y + row[2] * z)] for row in r]
+
+
+def move(data):
+    """Lay the later moves of the slabs on their matrices. off_mm was measured at the earlier place: it is left out for a slab that moved."""
+    moves = json.loads((ROOT / MOVES).read_text())
+    if data.get("moves") == moves["date"]:
+        raise SystemExit("the moves are in the file already")
+    for key, m in moves["slabs"].items():
+        back = np.array([*inverse(m), [0, 0, 0, 1]])
+        for e in data["slabs"].get(key, {"stains": {}})["stains"].values():
+            if "slab_from_mri_um" in e:
+                e["slab_from_mri_um"] = [[float(f"{v:.8g}") for v in r] for r in np.array(e["slab_from_mri_um"]) @ back]
+                e["off_mm"] = None
+    rows = data.pop("slabs")                # last in the file, one slab on a line
+    return {**data, "moves": moves["date"], "slabs": rows}
+
+
+def write(data):
+    head = json.dumps({**data, "slabs": 0}, indent=1).replace('"slabs": 0\n}', '"slabs": {\n')
+    OUT.write_text(head + ",\n".join(f"{json.dumps(k)}:{json.dumps(v, separators=(',', ':'))}" for k, v in data["slabs"].items()) + "\n}}\n")
 
 
 def place(entry, strip_number):
@@ -131,6 +153,8 @@ def moved(table, name, stain, down, entry, assets):
 
 
 def main():
+    if "--moves" in sys.argv[1:]:
+        return write(move(json.loads(OUT.read_text())))
     fit = json.loads((ROOT / FIT).read_text())
     assets = {a["zarr"]: a for a in json.loads((ROOT / "demo" / "assets.json").read_text())}
     sessions = {}
@@ -190,9 +214,8 @@ def main():
         "mri": MRI,
         "slabs": dict(sorted(slabs.items())),
     }
-    head = json.dumps({**data, "slabs": 0}, indent=1).replace('"slabs": 0\n}', '"slabs": {\n')
-    OUT.write_text(head + ",\n".join(f"{json.dumps(k)}:{json.dumps(v, separators=(',', ':'))}" for k, v in data["slabs"].items()) + "\n}}\n")
-    n = sum("off_mm" in e for s in slabs.values() for e in s["stains"].values())
+    write(move(data))
+    n = sum("slab_from_mri_um" in e for s in slabs.values() for e in s["stains"].values())
     print(f"{OUT.name}: {len(slabs)} slabs, {n} images with a place, {OUT.stat().st_size} bytes")
 
 
