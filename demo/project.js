@@ -1233,7 +1233,7 @@ function withAnnotateSettings(ui) {
 }
 var isTracedShape = (a) => isObj(a) && isObj(a.properties) && a.properties.tool === "trace" && ["line", "polygon", "freehand"].includes(a.properties.kind);
 var annotationsList = (doc) => (doc.annotations ?? []).filter(isObj);
-var shapesText = (n) => n ? `${n} traced shape${n === 1 ? "" : "s"} (lines, polygons, freehand regions)` : "no traced shapes";
+var shapesText = (n) => n ? `${n} shape${n === 1 ? "" : "s"} (lines, polygons, freehand)` : "no shapes";
 function summarizeLabels(name, doc) {
   const sets = {};
   for (const [k, s] of Object.entries(doc.label_sets ?? {})) sets[k] = { kind: s.kind, chunks: Object.keys(s.labels?.data ?? {}).length };
