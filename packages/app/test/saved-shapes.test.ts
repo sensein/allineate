@@ -112,7 +112,8 @@ function viewer(asset: string, layers: Layer[] = []): Hook {
     },
     say: () => {},
     openSource: async () => ({ z: { levels: [{ sp: [1, 1, 1], shape: SIZE }], top: 0 }, off: [0, 0, 0] }),
-    imageSource: (j: { layers: Layer[] }) => ({ ids: [String(j.layers.find((l) => l.type === 'image')?.source ?? asset)] }), // the first image layer, as Neuroglancer's page takes it
+    // the first image layer, as the page around Neuroglancer takes it (#521)
+    imageSource: (j: { layers: Layer[] }) => ({ ids: [String(j.layers.find((l) => l.type === 'image')?.source ?? asset)] }),
     segUrl: (P: unknown) => JSON.stringify(P),
     segSource: (url: string) => ({ url }),
     segAlpha: () => 0.4,
@@ -518,10 +519,10 @@ describe('after a reload: a project on another image, and image layers in anothe
       await check(p, m, sets);
     });
   /** a second stain beside the first, as two image layers; then the second on top */
-  const stains = (p: Page) => p.hook.layers().unshift({ type: 'image', name: 'LEC', source: 'LEC' }, { type: 'image', name: 'NN', source: 'NN' }); // prettier-ignore
+  const stains = (p: Page) => p.hook.layers().unshift(...['LEC', 'NN'].map((name) => ({ type: 'image', name, source: name })));
   const swap = (p: Page) => {
     const l = p.hook.layers(),
-      [i, k] = ['LEC', 'NN'].map((n) => l.findIndex((x) => x.name === n));
+      [i, k] = ['LEC', 'NN'].map((n) => l.findIndex((x) => x.name === n)) as [number, number];
     [l[i], l[k]] = [l[k]!, l[i]!];
   };
   for (const then of ['a reload', 'a shape drawn', 'a reload and a shape drawn'])
