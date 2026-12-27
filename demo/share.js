@@ -242,8 +242,8 @@ function readTalk(v) {
     ...ids(a?.shapes).length ? { shapes: [...new Set(ids(a?.shapes))] } : {},
     ...ids(a?.labels).length ? { labels: [...new Set(ids(a?.labels))] } : {}
   };
-  const asset = typeof k.asset === "string" ? k.asset : null;
-  return { asset, of, changed: ids(k.changed), mine: ids(k.mine), away: noneAway(away2) ? null : away2 };
+  const asset = typeof k.asset === "string" ? k.asset : null, own = [...new Set(ids(k.own))];
+  return { asset, of, changed: ids(k.changed), mine: ids(k.mine), ...own.length ? { own } : {}, away: noneAway(away2) ? null : away2 };
 }
 var alsoAway = (a, l) => ({
   ...NONE_AWAY,
@@ -260,9 +260,9 @@ function withoutTalk(v) {
   const k = readTalk(v);
   if (!k) return null;
   const away2 = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
-  return { asset: k.asset, of: [], changed: [], mine: [], away: noneAway(away2) ? null : away2 };
+  return { asset: k.asset, of: [], changed: [], mine: [], ...k.own ? { own: k.own } : {}, away: noneAway(away2) ? null : away2 };
 }
-var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length);
+var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length || a.waiting);
 var NEAR = 24 * 3600 * 1e3;
 
 // packages/core/src/source.ts

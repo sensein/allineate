@@ -20,6 +20,8 @@ export interface Start {
     aligned?: boolean;
     /** the comments on the shapes (KeptTalk of comments.ts, which checks it); missing: it was kept before #506 */
     talk?: unknown;
+    /** the highest numbers of the shapes, when the view could not be kept with them (ShapeNumbers of numbers.ts, which checks them) */
+    numbers?: unknown;
   };
 }
 type Place = { href: string; search: string; hash: string };
@@ -45,7 +47,7 @@ export function readStart(at: Place = location, reload = reloaded(), store = ses
       store?.removeItem(AGAIN_KEY);
       return plain;
     }
-    const { explore, corrected, aligned, talk } = k.again ?? { explore: 'view' };
+    const { explore, corrected, aligned, talk, numbers } = k.again ?? { explore: 'view' };
     return {
       search: k.search,
       hash: k.hash,
@@ -54,6 +56,7 @@ export function readStart(at: Place = location, reload = reloaded(), store = ses
         corrected: !!corrected,
         aligned: !!aligned,
         ...(talk === undefined ? {} : { talk }),
+        ...(numbers === undefined ? {} : { numbers }),
       },
     };
   } catch {

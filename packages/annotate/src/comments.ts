@@ -338,10 +338,13 @@ export interface Away {
   sets: number;
   /** there may be more: the view was kept by a page that did not keep comments, or a part of it could not be read */
   unknown?: boolean;
-  /** the shapes of a file, by id: a reload brings back no shape of a file, as a link has none (#254) */
+  /** saved shapes that are not on screen, by id, whatever the cause: those of a file (a reload brings back none, as a link has none; #254),
+   *  and those drawn here that did not come back (#531). withMissing adds to it, fileHere takes out those that are here again */
   shapes?: string[];
   /** the files (their doc_id) that have labels that no shape holds */
   labels?: string[];
+  /** how many shapes drawn here, as last saved, wait for the person's approval of their layer: they come back then, with their comments (#531). Not kept */
+  waiting?: number;
 }
 /** the comments that a tab keeps beside its view, for a reload */
 export interface KeptTalk {
@@ -353,6 +356,8 @@ export interface KeptTalk {
   changed: string[];
   /** the records that were written on this page (`rename`) */
   mine: string[];
+  /** the shapes drawn here, as last saved: the reload brings them back from the view, and those it does not are away (#531) */
+  own?: string[];
   away: Away | null;
 }
 export const NONE_AWAY: Away = { comments: [], earlier: [], sets: 0 };
@@ -408,8 +413,9 @@ export function readTalk(v: unknown): KeptTalk | null {
     ...(ids(a?.shapes).length ? { shapes: [...new Set(ids(a?.shapes))] } : {}),
     ...(ids(a?.labels).length ? { labels: [...new Set(ids(a?.labels))] } : {}),
   };
-  const asset = typeof k.asset === 'string' ? k.asset : null;
-  return { asset, of, changed: ids(k.changed), mine: ids(k.mine), away: noneAway(away) ? null : away };
+  const asset = typeof k.asset === 'string' ? k.asset : null,
+    own = [...new Set(ids(k.own))];
+  return { asset, of, changed: ids(k.changed), mine: ids(k.mine), ...(own.length ? { own } : {}), away: noneAway(away) ? null : away };
 }
 /** `a`, and the comments of this list are not here either */
 export const alsoAway = (a: Away | null, l: readonly Rec[]): Away => ({
@@ -447,19 +453,29 @@ export function stillAway(a: Away | null, lists: readonly (readonly Rec[])[]): A
   const rest = { ...a, comments: a.comments.filter((id) => !adds.has(id)), earlier: a.earlier.filter((id) => !was.has(id)) };
   return noneAway(rest) ? null : rest;
 }
-/** the same for a tab with too little room, or without the shapes: which comments there were */
+/** `a` with the saved shapes `ids` as not on screen: the one place that adds to `shapes` (#531) */
+export function withMissing(a: Away | null, ids: readonly string[]): Away | null {
+  return ids.length ? { ...NONE_AWAY, ...a, shapes: [...new Set([...(a?.shapes ?? []), ...ids])] } : a;
+}
+/** the same for a tab with too little room, or without the shapes: which comments there were. The shapes drawn here stay: the next page names
+ *  those that do not come (#531) */
 export function withoutTalk(v: unknown): KeptTalk | null {
   const k = readTalk(v);
   if (!k) return null;
   const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
-  return { asset: k.asset, of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
+  return { asset: k.asset, of: [], changed: [], mine: [], ...(k.own ? { own: k.own } : {}), away: noneAway(away) ? null : away };
 }
 export const noneAway = (a: Away | null): boolean =>
-  !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length);
+  !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length || a.waiting);
 const and = (l: readonly string[]): string => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}` : (l[0] ?? ''));
 /** "The saved file has 2 shapes and 3 comments that the reload could not bring back"; with labels that no shape holds: "The saved file has
  *  1 shape and labels that no shape holds. The reload could not bring them back" */
 export function awayText(a: Away): string {
+  const w = a.waiting ?? 0,
+    wait = w ? `${w} shape${w === 1 ? '' : 's'} wait${w === 1 ? 's' : ''} for your approval in the bar above` : '';
+  return [wait, noneAway({ ...a, waiting: 0 }) ? '' : lostText(a)].filter(Boolean).join('. ');
+}
+function lostText(a: Away): string {
   const k = a.shapes?.length ?? 0;
   const some = [
     k ? `${k} shape${k === 1 ? '' : 's'}` : '',
@@ -473,7 +489,7 @@ export function awayText(a: Away): string {
   if (!some.length) return 'The reload could not bring back all comments. If the saved file has more, they are not here';
   return `The saved file has ${and(some)} that the reload could not bring back${more}`;
 }
-/** what is away, in short: "shapes and comments" */
+/** what is away, in short: "shapes and comments". Not the shapes that wait: awayText says them */
 export function awayKinds(a: Away): string {
   return and(
     [

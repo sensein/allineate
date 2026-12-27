@@ -165,7 +165,10 @@ function unsaved(next) {
   try { t = frameAgain ? frameAgain.unsaved : h && h.trace && h.trace.unsaved(); notes = h && savedNotes.hook === h ? drawnNotes(h).filter((a) => !savedNotes.has.has(a)) : []; } catch (e) { /* starting: nothing drawn yet */ }
   const keep = 'keep with "Export labels" in Annotate, or "Save project"';
   if (t && t.own) out.push(`${some(t.own, 'shape')} (${keep})`); else if (t && t.changed) out.push(`changes to ${t.loaded ? 'the labels loaded from a file' : 'labels saved before'} (${keep})`);
-  if (t && t.away) out.push(`${h.trace.awayKinds() || 'comments or label sets'} of the saved file that the reload could not bring back (open the file again)`);
+  if (t && t.away) {                                                             // shapes that wait for an approval (#531) come back with it
+    const w = (h && h.trace && h.trace.waiting) || 0, k = h && h.trace && h.trace.awayKinds(); if (w) out.push(`${some(w, 'shape')} that wait${w === 1 ? 's' : ''} for your approval in the bar above (approve ${w === 1 ? 'it' : 'them'}, or open the file again)`);
+    if (k || !w) out.push(`${k || 'comments or label sets'} of the saved file that the reload could not bring back (open the file again)`);
+  }
   if (t && t.drawing) out.push('a shape that is not finished');
   if (frameAgain && frameAgain.away) out.push(`${frameAgain.away} of the saved file that the reload could not bring back (open the file again)`);
   const begun = (window.__modes && window.__modes.unsentComments) || 0; if (begun) out.push(`${some(begun, 'comment')} that you began and did not send`);
@@ -214,7 +217,7 @@ function viewNow() {
   try {
     const h = hook(), { ng } = linkView();
     again.talk = talkWithSets(h.trace ? h.trace.savedTalk() : talkBack, project.otherSets(h));
-    if (h.trace) { const o = h.trace.savedOutlines(ng.layers); if (!o) { again.talk = withoutTalk(again.talk); return again.talk && again.talk.away ? { search: location.search, hash: location.hash, again } : null; } ng.layers = drawnAsSaved(ng.layers, o.name, o.ids, o.outlines); }   // null: such a layer was taken away by hand, and the address still has the shapes
+    if (h.trace) { const o = h.trace.savedOutlines(ng.layers); if (!o) { again.talk = withoutTalk(again.talk); return again.talk && (again.talk.away || again.talk.own) ? { search: location.search, hash: location.hash, again: { ...again, ...numbersOf(numbersNow()) } } : null; } ng.layers = drawnAsSaved(ng.layers, o.name, o.ids, o.outlines); }   // null: the layer of the outlines was taken away by hand, and the address still has the shapes
     if (savedNotes.hook === h) ng.layers = notesAsSaved(ng.layers, [...savedNotes.has.values()], isNote); return { search, hash: as(ng), again };
   } catch (e) { /* the image is not there yet */ }
   again.talk = firstView === null || opens === firstView ? talkBack : null;
@@ -967,10 +970,11 @@ window.addEventListener('blur', () => { if (document.activeElement === $('ng')) 
 // run parameters in the source URL, so opening the link regenerates them on demand; the (large) cell-centre annotation layer is left out.
 const uiState = () => ({ ...(current ? current.at : pickers()), ...(current && current.image ? { image: specOf(current.image) } : {}), ...(comparing() ? { views: comparing().arrangement() } : {}), ...(viewSet && hasSets(current) ? { views: { v: 2, ...(setsOn() ? hook().sets.set() : viewSet) } } : viewLooks && isSlab(current) ? { looks: viewLooks } : {}), even: $('even').checked, strips: filesPlaces() ? 'files' : 'page', ...(placesNow ? { places: placesNow } : {}), ...(regions.state() ? { regions: regions.state() } : {}), alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...numbersOf(numbersNow()), ...(window.__modes ? window.__modes.linkState() : {}) });
 // The highest number that each label ever got ("Cortex 5"), where no shape on screen shows it, so that none is given twice (packages/annotate/src/numbers.ts).
-// numbersBack: those of the view that a link, a project file or a reload brings; they are of its image, the next one that opens
+// numbersBack: those of the view that a link, a project file or a reload brings; they are of its image, the next one that opens. A reload that could not
+// keep the view, as its layer of the shapes was gone, has them beside it (viewNow)
 let numbersBack = null;
 const numbersNow = () => { const t = traceApi(); return t && t.numbers ? t.numbers() : window.__numbersAgain(); }, numbersOf = (n) => (n && Object.keys(n).length ? { numbers: n } : {});
-window.__numbersAgain = () => (frameAgain && frameAgain.numbers ? frameAgain.numbers : numbersBack && opens <= numbersBack.at ? numbersBack.of : null);   // read by the viewer's page (trace-ui.js)
+window.__numbersAgain = () => (frameAgain && frameAgain.numbers ? frameAgain.numbers : from.again && from.again.numbers && (firstView === null || opens === firstView) ? from.again.numbers : numbersBack && opens <= numbersBack.at ? numbersBack.of : null);   // read by the viewer's page (trace-ui.js)
 // What a link carries is said on copy (issue #76): Python code layers are named with their line counts and Python annotation layers
 // with their points, and all of them can be left out. Layers whose code was not approved on this page (waiting, ignored in the review
 // panel of issue #67, or refused) are left out unless the person ticks the one box that keeps them, in the copy notice: a link never
@@ -1157,6 +1161,15 @@ const saidNames = { file: new Set(), link: new Set() };
 let saidComments = false;                                                         // the texts of comments (#462): said once, before the first file that holds some
 const newNames = (way, names) => names.some((n) => !saidNames[way].has(n));
 const nowSaid = (way, names) => { for (const n of names) saidNames[way].add(n); };
+/** until the shapes that the redraw brings are here, after a reload (#531) or beside what the person drew first (#568), at most `limit` ms. Those that
+ *  wait for the approval, or that nothing brings, are not waited for: the question about them comes at once. Throws when another image opens meanwhile */
+async function shapesBack(limit = 60000) {
+  const t = traceApi(), n = (t && t.coming) || 0; if (!n) return;
+  const text = `Waiting for ${n === 1 ? 'the shape that is' : `the ${n} shapes that are`} not drawn again yet …`; tell(text, '', '', limit);
+  for (const end = Date.now() + limit; traceApi() === t && t.coming && Date.now() < end;) await sleep(250);
+  if ($('told').textContent === text) tell('');
+  if (traceApi() !== t) throw new Error('another image was opened meanwhile');   // the file would be made of the view that went
+}
 let notHere = null;                                                              // what was not saved and did not come back into the view `t` (#568): { t, kept: the browser has it }
 /** the viewer's page was loaded again alone, and its image is not back: what the page says */
 async function stillOut() {
@@ -1170,15 +1183,18 @@ async function shapesHere() {
   if (frameAgain) throw new Error(await stillOut());
   const out = () => { const t = traceApi(); meet(t); return !!t && offer.t === t && !offer.late && (!drafts.looked || !!offer.waits); }, text = 'Waiting for your unsaved work…';
   if (out()) { fileWaits = true; tell(text, '', '', 10000); for (const from = Date.now(); out() && Date.now() - from < 10000;) await new Promise((r) => setTimeout(r, 100)); fileWaits = false; if ($('told').textContent === text) tell(''); }
-  const t = traceApi(); if (t) await t.redrawn(offer && offer.waits ? 0 : undefined);   // both wait for the image
+  if (!(offer && offer.waits && offer.t === traceApi())) await shapesBack();     // else both wait for the image
 }
+const KEEP_THEM = { ask: 'To keep them, approve them in the bar above before you save.', soon: 'They are still being drawn: wait until they are in the list, and save then.', lost: 'To keep them, reload the page. If they are still not in the list, keep the link or the file that has them.', stay: 'The page can show them only as outlines. To keep them, keep the link or the file that has them.' };
 let fileWaits = false;                                                           // a file is made, and waits for unsaved work: this may come back now
-/** before a file is made: what the last one has and this page does not, since a reload (#506), and `also` (#526). False: do not save */
+/** before a file is made: what the last one has and this page does not, since a reload (#506), and `also` (#526), and outlines without
+ *  their shape (#580). False: do not save */
 async function askAway(also = '') {
-  await shapesHere(); const t = traceApi(), away = t && t.away(true), work = notHere && notHere.t === t, o = offer && offer.t === t ? offer : {}, d = o.waits || o.older;
+  await shapesHere(); const t = traceApi(), away = t && t.away(true), work = notHere && notHere.t === t, o = offer && offer.t === t ? offer : {}, d = o.waits || o.older, { shapes: only = 0, how } = (t && t.notListed) || {};
   const kept = d ? `Shapes or comments from ${draftTime(d.at)} that you had not saved are not back yet${o.waits ? ': they wait for the image' : ''}` : !drafts.looked && 'This browser has not said yet whether it has shapes or comments that you had not saved';
-  const text = [also, kept, work && 'Shapes or comments that you had not saved could not be brought back', away].filter(Boolean).join('. '); if (!text) return true;
-  const r = await askChoice({ doc: document, id: 'away-dialog', title: 'Save without them?', intro: `${text}.`, lines: ['The new file will not have them.', ...(d ? ['What you had not saved is still kept in this browser. The page brings it back later, or asks about it in Annotate.'] : []), ...(work && notHere.kept ? ['What you had not saved is still kept in this browser: reload the page, and choose "Bring it back".'] : []), ...(away ? ['To keep them, open the saved file again before you go on. Do not write over it.'] : [])],
+  const waits = away && t.waiting && !t.awayKinds(true);                           // they only wait for an approval (#531)
+  const text = [also, kept, work && 'Shapes or comments that you had not saved could not be brought back', away, only && `This view shows ${only} shape${only === 1 ? ' that is' : 's that are'} not in the list of shapes`].filter(Boolean).join('. '); if (!text) return true;
+  const r = await askChoice({ doc: document, id: 'away-dialog', title: 'Save without them?', intro: `${text}.`, lines: ['The new file will not have them.', ...(d ? ['What you had not saved is still kept in this browser. The page brings it back later, or asks about it in Annotate.'] : []), ...(work && notHere.kept ? ['What you had not saved is still kept in this browser: reload the page, and choose "Bring it back".'] : []), ...(waits ? [KEEP_THEM.ask] : away ? ['To keep them, open the saved file again before you go on. Do not write over it.'] : []), ...(only && !(waits && how === 'ask') ? [KEEP_THEM[how]] : [])],
     buttons: [{ id: 'cancel', label: 'Do not save', primary: true }, { id: 'save', label: 'Save without them' }] });
   if (r.button !== 'save') { shutAway = null; return false; }
   notHere = null; return true;
@@ -1188,7 +1204,7 @@ let shutAway = null;
 function sayAway(t) {
   const text = t.away(), said = failure && failure.away;
   if (!text) { if (said) { failure = null; if ($('told').dataset.kind === 'error' && !$('told').hasAttribute('data-keep')) tell(''); } return; }
-  const full = `${text}. Open the file again to have them.`; if (t !== shutAway && (!failure || (said && failure.text !== full))) { failure = { text: full, close: () => { shutAway = t; }, away: true, act: ['Load project', () => $('proj-load').click()] }; if ($('told').hidden || ($('told').dataset.kind !== 'back' && !$('told').hasAttribute('data-keep'))) tell(''); }
+  const full = `${text}. ${t.waiting ? 'Approve them there, or open the file again' : 'Open the file again'} to have them.`; if (t !== shutAway && (!failure || (said && failure.text !== full))) { failure = { text: full, close: () => { shutAway = t; }, away: true, act: ['Load project', () => $('proj-load').click()] }; if ($('told').hidden || ($('told').dataset.kind !== 'back' && !$('told').hasAttribute('data-keep'))) tell(''); }
 }
 /** before a project file is made of these label documents; false: do not save */
 async function sayNames(texts) {
