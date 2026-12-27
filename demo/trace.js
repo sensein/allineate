@@ -138,6 +138,7 @@ function shapeName(n) {
   const t = n.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim();
   return t.slice(0, LABEL_MAX).trim() || null;
 }
+var shapeNumber = (n) => Number.isInteger(n) && n >= 1 && n <= 1e6 ? n : null;
 function shapeId(rand = Math.random) {
   let s = "s";
   for (let i = 0; i < 10; i++) s += Math.floor(rand() * 36).toString(36);
@@ -212,7 +213,8 @@ function shapeMeta(s) {
     created: s.created,
     ...s.params ? { params: s.params } : {},
     ...s.color ? { color: s.color } : {},
-    ...s.name ? { name: s.name } : {}
+    ...s.name ? { name: s.name } : {},
+    ...s.number ? { number: s.number } : {}
   };
 }
 function shapeFromMeta(m, name, isClass = () => true) {
@@ -236,7 +238,8 @@ function shapeFromMeta(m, name, isClass = () => true) {
     created: typeof m.created === "string" ? m.created.slice(0, 64) : "",
     ...m.params && typeof m.params === "object" && !Array.isArray(m.params) ? { params: { ...m.params } } : {},
     ...shapeColor(m.color) ? { color: shapeColor(m.color) } : {},
-    ...shapeName(m.name) ? { name: shapeName(m.name) } : {}
+    ...shapeName(m.name) ? { name: shapeName(m.name) } : {},
+    ...shapeNumber(m.number) ? { number: shapeNumber(m.number) } : {}
   };
 }
 function axisIndices(names) {
@@ -712,6 +715,7 @@ export {
   shapeId,
   shapeMeta,
   shapeName,
+  shapeNumber,
   simplifyClosed,
   simplifyOpen,
   strokeEdit,
