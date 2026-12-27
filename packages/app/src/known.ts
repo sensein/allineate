@@ -40,7 +40,7 @@ export function readKnown(x: unknown): Known {
   };
 }
 /** Images that lie where the numbers in their files say: known to be in the space of the first one, or not. */
-export function inKnownSpace<V extends Pick<VolumeInfo, 'files' | 'beside'>>(k: Known, v: V): V {
+export function inKnownSpace<V extends Pick<VolumeInfo, 'files' | 'beside' | 'title'>>(k: Known, v: V): V {
   const of = (f?: FileRef) => k.spaces.find((s) => f?.dandi && s.files.has(`${f.dandi.dandiset}/${f.dandi.path}`));
   const mine = v.beside && of(v.files[0]);
   if (!mine) return v;
