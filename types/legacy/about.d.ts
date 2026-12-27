@@ -14,11 +14,9 @@ export interface Section {
   title?: string;
   minor?: boolean;
   intro?: string;
-  note?: string;
   long?: boolean;
   bare?: boolean;
   entries: Entry[];
-  after?: Piece[];
 }
 export interface Category {
   key: string;

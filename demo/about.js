@@ -1,6 +1,6 @@
 // About (issues #161, #444): the credits in five categories, in a row at the top: About, Data, Models and papers, Software and
-// AI use. A search beside the row looks in all of them and says how many entries each one has, and each category has an
-// address (?about=data). Everything comes from credits.json, the one machine-readable source: tests/test_credits.py keeps it
+// AI use. A search beside the row looks in all of them and says how many entries each one has (every text of credits.json is an
+// entry; headings and intros of this file are not), and each category has an address (?about=data). Everything comes from credits.json, the one machine-readable source: tests/test_credits.py keeps it
 // complete, and the unit test of this file that each of its parts is shown in one category. The DOM is built with createElement
 // and textContent only (no HTML strings), and links are limited to http(s) addresses and the license files the site serves, so
 // nothing in credits.json can inject markup or script. The button sits in the status banner, which the modes put in their top
@@ -22,8 +22,8 @@ export const unplaced = (c) => Object.keys(c).filter((k) => !UNSHOWN.includes(k)
 
 // ------------------------------------------------------------ what is shown, as data
 // An entry: `parts` in its line, each a string, a link { href, text } or a name { name }; a long entry also has `license`, and its
-// `lines` open with a click; `src` is what of credits.json it shows. A section: `title` (h3, or h4 with `minor`), `intro`, `note`
-// after the list, `long` entries.
+// `lines` open with a click; `src` is what of credits.json it shows; `cls` 'about-aside' for a note in the list. A section: `title`
+// (h3, or h4 with `minor`), `intro` (words of this file, not searched), `long` entries.
 const a = (href, text) => ({ href, text });
 const b = (name) => ({ name });
 /** "a · b · c" from the parts that are there */
@@ -34,6 +34,8 @@ function joined(parts) {
 const line = (...parts) => parts.filter((p) => p !== null && p !== undefined && p !== '');
 const long = (src, name, text, license, lines) => ({ src, long: true, parts: [b(name), text ? ' ' + text : ''], license: license || '', lines: lines.filter((l) => l && l.length) });
 const plain = (src, parts, extra = {}) => ({ src, parts: line(...parts), lines: [], ...extra });
+/** a note of credits.json, in the list so that the search finds it, but set like the note it is */
+const aside = (src, parts) => plain(src, parts, { cls: 'about-aside' });
 
 function shortCite(pubs, id) {
   const p = pubs.get(id); if (!p) return id;
@@ -62,7 +64,7 @@ export function grouped(c, site = {}) {
       { key: 'project', bare: true, entries: [
         plain(c.project, [c.project.summary], { cls: 'about-lead' }),
         plain(c.project, [`${c.project.name} is open source (license ${c.project.licence}). `, a(repo, 'Source code'), ' · ', a(c.project.citation_file, 'how to cite (CITATION.cff)')]),
-        plain(c.updated, [...(site.commit ? ['This site: commit ', a(`${repo}/commit/${site.commit}`, site.commit.slice(0, 7)), ' · '] : []), `credits updated ${c.updated}`]),
+        plain(c.updated, [...(site.commit ? ['This site: commit ', a(`${repo}/commit/${site.commit}`, site.commit.slice(0, 7)), ' · '] : []), `credits updated ${c.updated}`], { cls: 'about-site' }),
       ] },
       { key: 'people', title: 'People and contributors', entries: [
         ...pp.maintainers.map((m) => plain(m, [b(m.name), ' (' + m.role + ')'])),
@@ -79,7 +81,7 @@ export function grouped(c, site = {}) {
         line(d.citation), line(d.doi_note),
         line(d.contributors ? 'Contributors: ' + d.contributors.join(', ') + (d.funding ? '. Funding: ' + d.funding : '') : ''),
       ])) },
-      { key: 'ontologies', title: 'Ontologies', long: true, entries: c.ontologies.map((o) => software(o, pubs)), note: c.ontologies_note },
+      { key: 'ontologies', title: 'Ontologies', long: true, entries: [...c.ontologies.map((o) => software(o, pubs)), aside(c.ontologies_note, [c.ontologies_note])] },
     ],
     models: [
       { key: 'models', title: 'Models in the app', intro: 'The segmentation models of the model registry, with their model cards.', long: true,
@@ -100,13 +102,14 @@ export function grouped(c, site = {}) {
         [b(l.name + ' '), `(${l.licence}) `, a(l.file || l.url, l.file ? l.file : 'license text')])) },
     ],
     ai: [
-      { key: 'ai', title: 'How AI was used', intro: ai.summary, entries: [
+      { key: 'ai', title: 'How AI was used', entries: [
+        aside(ai.summary, [ai.summary]),
         ...ai.used_for.map((u) => plain(u, [b(u.area + ': '), u.text])),
         plain(ai.models_in_app, [b('Models in the app: '), ai.models_in_app]),
         ...ai.not_used_for.map((t) => plain(t, [b('Not used: '), t])),
       ] },
-      { key: 'checking', title: 'How the work was checked', minor: true, entries: ai.checking.map((k) => plain(k, [b(k.how + ': '), k.text])),
-        after: [ai.record + ' ', a(ai.history_url, 'Repository history')] },
+      { key: 'checking', title: 'How the work was checked', minor: true, entries: [...ai.checking.map((k) => plain(k, [b(k.how + ': '), k.text])),
+        aside(ai.record, [ai.record + ' ', a(ai.history_url, 'Repository history')])] },
     ],
   };
   return CATEGORIES.map((k) => ({ ...k, sections: sections[k.key] }));
@@ -194,14 +197,21 @@ function sectionEl(s, entries, w) {
   sec.dataset.section = s.key;
   if (s.intro) sec.append(el('p', { className: 'about-note', textContent: s.intro }));
   if (entries.length) sec.append(el('ul', { className: 'about-list' + (s.long ? ' long' : '') + (s.bare ? ' bare' : '') }, ...entries.map((e) => entryEl(e, w))));
-  if (s.note) sec.append(el('p', { className: 'about-note' + (entries.length ? '' : ' about-empty'), textContent: s.note }));
-  if (s.after) sec.append(el('p', { className: 'about-note' }, ...s.after.map(piece)));
   return sec;
 }
 
+/** how long credits.json may take, then the page says that it could not be loaded */
+const WAIT = 20000;
+/** the JSON at `url`, or an error; `ms`: at most that long, the body included */
+function json(url, init = {}, ms = 0) {
+  const stop = new AbortController(), timer = ms ? setTimeout(() => stop.abort(), ms) : 0;
+  return fetch(url, { ...init, signal: stop.signal }).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).finally(() => clearTimeout(timer));
+}
+const NOT_LOADED = 'The list of credits could not be loaded. Check the connection, then try again.';
+
 function install(dlg) {
-  const $ = (id) => document.getElementById(id), tabs = $('about-tabs'), find = $('about-find'), box = $('about-body');
-  let cur = CATEGORIES[0].key, cats = null, failed = false, loading = null;
+  const $ = (id) => document.getElementById(id), tabs = $('about-tabs'), find = $('about-find'), box = $('about-body'), said = $('about-said');
+  let cur = CATEGORIES[0].key, credits = null, commit = '', cats = null, failed = false, loading = null, version = null;
   const tab = (k) => $('about-tab-' + k);
   tabs.replaceChildren(...CATEGORIES.map((k) => {
     const t = el('button', { type: 'button', id: 'about-tab-' + k.key, textContent: k.name }, el('span', { className: 'n', hidden: true }));
@@ -221,34 +231,46 @@ function install(dlg) {
     if (dlg.open) tab(cur).scrollIntoView({ block: 'nearest', inline: 'nearest' });
     edge(); box.scrollTop = 0;
     if (failed) {
-      box.replaceChildren(el('div', { className: 'about-failed' }, el('p', { textContent: 'The list of credits could not be loaded. Check the connection, then try again.' }),
-        el('button', { type: 'button', id: 'about-again', textContent: 'Try again', onclick: () => { failed = false; show(); void load().then(() => tab(cur).focus()); } })));
+      say(NOT_LOADED);
+      box.replaceChildren(el('div', { className: 'about-failed' }, el('p', { textContent: NOT_LOADED }),
+        el('button', { type: 'button', id: 'about-again', textContent: 'Try again', onclick: () => { failed = false; show(); void load(true).then(() => tab(cur).focus()); } })));
       return;
     }
-    if (!cats) { box.replaceChildren(el('p', { className: 'about-note', textContent: 'Loading the credits…' })); return; }
+    if (!cats) { say(''); box.replaceChildren(el('p', { className: 'about-note', textContent: 'Loading the credits…' })); return; }
     const cat = cats.find((k) => k.key === cur), secs = [];
     for (const s of cat.sections) {
       const shown = w.length ? s.entries.filter((e) => matches(e, w)) : s.entries;
       if (!w.length || shown.length) secs.push(sectionEl(s, shown, w));
     }
     box.replaceChildren(...secs);
-    if (w.length && !secs.length) {
-      const there = cats.filter((k) => n[k.key]);
-      box.append(el('div', { className: 'about-elsewhere' },
-        el('span', { className: 'about-note', textContent: `Nothing in ${cat.name} matches “${find.value.trim()}”.` + (there.length ? ' Found in:' : '') }),
-        ...there.map((k) => el('button', { type: 'button', textContent: `${k.name} (${n[k.key]})`, onclick: () => { pick(k.key); tab(k.key).focus(); } }))));
-    }
+    if (!w.length) { say(''); return; }
+    const there = cats.filter((k) => n[k.key]), all = there.reduce((m, k) => m + n[k.key], 0), q = find.value.trim();
+    if (secs.length) { say(`${entries(n[cur])} in ${cat.name} ${n[cur] === 1 ? 'matches' : 'match'}, ${all} in all categories.`); return; }
+    const none = `No entry in ${cat.name} matches “${q}”.` + (there.length ? ' Found in:' : '');
+    say(none + (there.length ? ' ' + there.map((k) => `${k.name} (${n[k.key]})`).join(', ') + '.' : ''));
+    box.append(el('div', { className: 'about-elsewhere' }, el('span', { className: 'about-note', textContent: none }),
+      ...there.map((k) => el('button', { type: 'button', textContent: `${k.name} (${n[k.key]})`, onclick: () => { pick(k.key); tab(k.key).focus(); } }))));
   }
+  const entries = (k) => `${k} ${k === 1 ? 'entry' : 'entries'}`;
+  /** for a screen reader: what the search found, or that the list could not be loaded (role="status") */
+  function say(text) { if (said.textContent !== text) said.textContent = text; }
   /** where the row is wider than its place (a phone), it scrolls sideways, and fades out on the right while there is more */
   function edge() { tabs.classList.toggle('more', tabs.scrollLeft + tabs.clientWidth < tabs.scrollWidth - 2); }
   tabs.addEventListener('scroll', edge); addEventListener('resize', edge);
 
-  function load() {
-    return (loading ??= Promise.all([
-      fetch('credits.json').then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }),
-      fetch('version.json').then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    ]).then(([c, v]) => { cats = grouped(c, { commit: siteCommit(v, location.pathname) }); dlg.dataset.ready = '1'; delete dlg.dataset.failed; show(); })
+  // credits.json alone decides what is shown; version.json only names the commit, which is put in when it comes. "Try again"
+  // (`again`) asks past the browser's cache, which may hold the broken answer
+  function load(again = false) {
+    version ??= json('version.json').then((v) => { commit = siteCommit(v, location.pathname); if (commit && credits) { cats = grouped(credits, { commit }); site(); } })
+      .catch(() => { version = null; });
+    return (loading ??= json('credits.json', again ? { cache: 'reload' } : {}, WAIT)
+      .then((c) => { cats = grouped(c, { commit }); credits = c; dlg.dataset.ready = '1'; delete dlg.dataset.failed; show(); })
       .catch(() => { loading = null; failed = true; dlg.dataset.failed = '1'; show(); }));
+  }
+  /** the line with the commit of the site, in its place, without drawing the rest again (which would scroll to the top) */
+  function site() {
+    const old = box.querySelector('li.about-site'), e = cats[0].sections[0].entries.find((x) => x.cls === 'about-site');
+    if (old && e) old.replaceWith(entryEl(e, words(find.value)));
   }
 
   // the address names the category (?about=data): opening adds a step to the history, so that "back" closes About; another category
@@ -266,9 +288,9 @@ function install(dlg) {
     const was = dlg.open;
     if (!was) dlg.showModal();
     if (!fromAddress) address(!was);
-    if (failed) failed = false;
+    const again = failed; failed = false;
     show(); tab(cur).focus();
-    return load();
+    return load(again);
   }
   dlg.addEventListener('close', () => {
     if (aboutIn(location.search) === null) return;                              // "back" took it out already
@@ -281,6 +303,7 @@ function install(dlg) {
 
   // by keyboard: arrows go through the categories, Tab on to the search and the text; Esc empties the search, then closes
   tabs.addEventListener('keydown', (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;                              // Alt with an arrow is the browser's Back and Forward
     const i = CATEGORIES.findIndex((k) => k.key === cur), n = CATEGORIES.length;
     const to = { ArrowRight: (i + 1) % n, ArrowLeft: (i + n - 1) % n, Home: 0, End: n - 1 }[e.key];
     if (to === undefined) return;
