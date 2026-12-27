@@ -284,13 +284,14 @@ check('D: undo takes back the color, not more', (await at(D.page, P3.left)) === 
 const out = JSON.parse(outText), o3 = out.annotations.find((a) => a.id === S3.id);
 // the file is written with its keys in order, so compare the geometry in that order
 const sorted = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([p], [q]) => (p < q ? -1 : 1))) : x));
+const cover = out.annotations.find((a) => a.id === 'scover') || { properties: {} };
 const d3r = (kind) => hist(o3 && o3.properties.records, kind);
 check('D: the file keeps the hole, with the new class, name and color, and its history: editor-d changed the label (author-a\'s record before), the name and the color',
   !!o3 && o3.class === 'white_matter' && (o3.properties.records || []).length === 3 && ['shape.class', 'shape.name', 'shape.color'].every((k) => d3r(k).length === 1
     && d3r(k)[0].by === 'editor-d' && d3r(k)[0].shape === S3.id && !Number.isNaN(Date.parse(d3r(k)[0].at)))
   && !!d3r('shape.class')[0].from && d3r('shape.class')[0].from.source === 'human' && d3r('shape.class')[0].from.annotator === 'author-a' && !('edited_by' in o3.properties)
   && o3.properties.name === 'ring' && o3.properties.color === '#123456' && sorted(o3.geometry) === sorted(r3.geometry)
-  && sorted(out.annotations.find((a) => a.id === 'scover')) === sorted(coverage),
+  && sorted({ ...cover, properties: { ...cover.properties, number: undefined } }) === sorted(coverage) && cover.properties.number === 1,   // a changed file has the numbers of all its shapes
   JSON.stringify(o3 ? { cls: o3.class, props: o3.properties, rings: o3.geometry.rings_um } : null));
 check('D: no page errors', !D.errs.length, D.errs.slice(0, 3).join(' | '));
 await D.ctx.close();
