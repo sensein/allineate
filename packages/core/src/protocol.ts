@@ -60,6 +60,8 @@ export interface ClaimReply {
   /** the token is this page's own: the volume is this page's to serve (rank 0 then means it cannot, and the request fails at once) */
   mine?: boolean;
 }
+/** how long the worker waits for a page's answer to one request (router.ts, serveTimeoutMs). The page answers sooner (host.ts, ANSWER_MS) */
+export const SERVE_TIMEOUT_MS = 290_000;
 /** worker -> page: serve this request (answered on the transferred port with a VolumeReply). `ids` is the volume id. */
 export interface ServeRequest {
   kind: 'virtual';
