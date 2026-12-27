@@ -1412,6 +1412,22 @@ export function shownText(s: string, max = 80): string {
 }
 
 /** A short description of a project for the person loading it ("who" and "when" are what the file says, not verified). */
+/** the Python code of a project file that drafted its shapes: named by a shape, and with the SHA-256 that the run says (that of the text was checked on
+ *  reading). others: runs that say so of code which no shape names, or of other code than the one they hold. Those are not used */
+export function shapeCodes(p: Project): { codes: [sha256: string, code: string][]; others: number } {
+  const named = new Set(p.labels.flatMap((l) => codesOf(l.doc)));
+  const runs = p.manifest.model_runs.filter(isShapeCode);
+  const codes = new Map<string, string>();
+  let others = 0;
+  for (const r of runs) {
+    const sha = r.code!.sha256;
+    const text = p.code.get(r.code!.entry);
+    if (text !== undefined && r.params.code_sha256 === sha && named.has(sha)) codes.set(sha, text);
+    else others++;
+  }
+  return { codes: [...codes], others };
+}
+
 export function describeProject(p: Project): string[] {
   const m = p.manifest;
   const py = m.model_runs.filter((r) => r.code && r.layer).map((r) => shownText(r.layer!));
@@ -1421,9 +1437,11 @@ export function describeProject(p: Project): string[] {
     `view: ${(m.view.neuroglancer.layers ?? []).length} layers, ${m.sources.length - mine} DANDI source${m.sources.length - mine === 1 ? '' : 's'}`,
     ...(mine ? [`${mine} image file${mine === 1 ? '' : 's'} on a computer: the page asks for the folder`] : []),
   ];
-  const drafted = m.model_runs.filter(isShapeCode).length;
-  const computed = m.model_runs.length - drafted;
+  const { codes, others } = shapeCodes(p);
+  const drafted = codes.length;
+  const computed = m.model_runs.filter((r) => !isShapeCode(r)).length;
   if (drafted) lines.push(`Python code that drafted shapes (${drafted}): never run on load`);
+  if (others) lines.push(`other Python code that no shape of the file names (${others}): not used`);
   if (computed) lines.push(`${computed} model run${computed > 1 ? 's' : ''} (segmentations are recomputed from their parameters)`);
   for (const { name, doc } of p.labels) {
     const s = summarizeLabels(name, doc);
