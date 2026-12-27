@@ -123,8 +123,8 @@ or whose name you press at the top of the panel.
 - **The stains**: the check boxes and **Only** say which stains this view shows; one stays at least. A range that you set holds for the
   stain in every view. Until you set one, a view that combines stains uses a range that the page measured for it.
 - **Reset** is how the picture opened.
-- The settings of the MRI, the photo and other slabs stay when you open the next slab or choose other views. Links and project files keep
-  them.
+- The settings of the MRI, the photo and other slabs stay when you open the next slab, choose other views or go to **Channels**. Links and
+  project files keep them. Each other slab has its own settings.
 
 The MRI is brighter toward its edge, because of how it was recorded. The panel sets one range for the whole picture and does not
 correct that.
