@@ -107,8 +107,29 @@ export interface ChannelState {
 
 /** Colors for stains without one of their own, where several are laid over each other; by their place in the dataset, not by their names. */
 export const CHANNEL_PALETTE: readonly string[] = ['#ff5be0', '#4be06b', '#4aa8ff', '#ffe14a', '#ff8000', '#7a5cff', '#b8f5ff'];
-/** What "Distinct colors" gives, in this order: also with red-green color blindness no two of the first four look alike. The colors to choose from, too. */
-export const DISTINCT_COLORS: readonly string[] = ['#ffe14a', '#7a5cff', '#00b48a', '#56b4e9', '#c04000', '#b8f5ff', '#4be06b'];
+/**
+ * What "Distinct colors" gives, in this order, and the colors to choose from. With red-green color blindness (protanopia, deuteranopia) all
+ * of them can be told apart; with tritanopia, which is rare, teal and sky blue look much alike, and only a large change of one of them would
+ * repair that. color-distance.test.ts keeps the distances.
+ */
+export const DISTINCT_COLORS: readonly string[] = ['#ffe14a', '#7a5cff', '#00b48a', '#56b4e9', '#c04000', '#b8f5ff', '#e29118'];
+const COLOR_NAMES: Readonly<Record<string, string>> = {
+  '#ffe14a': 'Yellow',
+  '#7a5cff': 'Violet',
+  '#00b48a': 'Teal',
+  '#56b4e9': 'Sky blue',
+  '#c04000': 'Rust',
+  '#b8f5ff': 'Pale cyan',
+  '#e29118': 'Orange',
+  // the others that stains open with
+  '#ff5be0': 'Pink',
+  '#4be06b': 'Light green',
+  '#4aa8ff': 'Blue',
+  '#ff8000': 'Bright orange',
+  '#ffffff': 'Gray',
+};
+/** what a person calls a color of the page; any other keeps its code */
+export const colorName = (color: string): string => COLOR_NAMES[color.toLowerCase()] ?? color;
 export const paletteColor = (i: number): string =>
   CHANNEL_PALETTE[((i % CHANNEL_PALETTE.length) + CHANNEL_PALETTE.length) % CHANNEL_PALETTE.length]!;
 

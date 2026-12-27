@@ -141,12 +141,12 @@ channel, an MRI and an X-ray volume:
 | --- | --- |
 | **Gray** | gray, also beside others |
 | **Fire** | from black over red and yellow to white |
-| the colors, and the last box | any color |
+| the colors, and the last box with a dropper | any color. Point at a color to read its name. A check mark is on the one in use |
 
 Fire is hard to read when several channels are added up; the panel says so then.
 
 **All channels.** **Distinct colors** gives the channels that are shown colors that can be told apart, also with red-green color
-blindness, and adds them up. The ranges stay. It needs two or more that are shown.
+blindness, and adds them up. With tritanopia, which is rare, teal and sky blue look much alike. The ranges stay. It needs two or more that are shown.
 
 ![Slab 33 beside its MRI and its photo: as it opens, one stain as fire, and with distinct colors; then one stain alone, before and now](../design/mockups/2026-12/display-step7.jpg)
 
