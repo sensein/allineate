@@ -914,6 +914,35 @@ var Drafts = class {
     this.held = false;
     this.changed();
   }
+  /** The viewer's page was loaded again, and shows the same work (#568). Its mark is another one, but nothing has changed: a page that starts
+   *  now must not miss a change that there never was */
+  same() {
+    const mark = this.d.mark();
+    if (this.seen === this.written) this.written = mark;
+    this.seen = mark;
+    this.changed();
+  }
+  /** Has the browser all that is not saved now? As the store says, not `has`: a write may have failed. No, when it does not answer in time */
+  async whole(limit = 5e3) {
+    const asks = this.flush().then(async () => {
+      const { entry, n } = this;
+      return (await this.store.all()).some((d) => d.id === entry && d.n === n);
+    });
+    let timer;
+    const late = new Promise((r) => timer = setTimeout(() => r(false), limit));
+    return Promise.race([asks.catch(() => false), late]).finally(() => clearTimeout(timer));
+  }
+  /** What this page has now could not be shown again (#568): it stays in its entry, as that of another tab, and is asked about. The page goes on
+   *  in a new one. False: the browser did not keep all of it (whole) */
+  async setAside(limit) {
+    const kept = await this.whole(limit);
+    this.entry = crypto.randomUUID();
+    this.has = false;
+    this.replaces = null;
+    this.n = 0;
+    this.seen = this.written = "";
+    return kept;
+  }
   /** the entries for this image that no open page has, the latest first. None when the browser keeps nothing */
   async find(asset) {
     const mine = (await this.all(asset)).filter((d) => d.id !== this.entry);
@@ -990,20 +1019,25 @@ var SavedShapes = class {
   }
   /** The image is open again. plain: no link, file or project brought its shapes, and no unsaved work; empty: it shows none. Then its saved shapes
    *  come back ('back'), or they are away ('missing'). `still`: the view is on screen yet; `kept`: keeps the view for a reload, before the copy
-   *  here goes. null: there was nothing, or the view went */
+   *  here goes. null: there was nothing, or the view went.
+   *  again: the browser loaded the viewer's page alone again (#568), and its view has the outlines of all shapes. They come back whole, with the
+   *  work that was not saved (now). empty: nothing was drawn there since */
   async back(h, asset, {
     plain,
     empty,
+    again,
     still,
     kept,
     failed
   }) {
-    const k = this.of.get(asset);
+    const k = this.of.get(asset) ?? (again?.now ? { away: null, state: null, project: null } : null);
     if (!k) return null;
     let how = null;
-    if (plain && empty && k.state) {
+    const state = again?.now ?? k.state;
+    const mine = again ? !!state : plain;
+    if (mine && empty && state) {
       try {
-        await h.trace.takeDraft(k.state, false);
+        await h.trace.takeDraft(state, !!again);
         if (!still()) return null;
         if (k.project) this.project().follow(h, k.project);
         how = "back";
@@ -1012,7 +1046,7 @@ var SavedShapes = class {
       }
     }
     if (!still()) return null;
-    if (plain && !how && k.away) {
+    if (mine && !how && k.away) {
       h.trace.miss(k.away);
       how = "missing";
     }
