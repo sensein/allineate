@@ -21,10 +21,11 @@ const read = (f: string): string => fs.readFileSync(path.join(ROOT, f), 'utf8');
  */
 const KNOWN: Record<string, Record<string, number>> = {
   // Explore has 000108 built in (#375, step 3)
-  'packages/app/src/modes/catalog.ts': { '000108': 6, MITU01: 1, YO: 3, NN: 3, LEC: 3 },
+  'packages/app/src/modes/catalog.ts': { '000108': 6, MITU01: 1, YO: 2, NN: 2, LEC: 2 },
   'packages/app/src/modes/explore.ts': { '000108': 1 },
   'packages/app/src/modes/state.ts': { '000108': 1 },
   // names and colors of stains (step 4)
+  'packages/app/src/stains.ts': { YO: 1, NN: 1, LEC: 1 },
   'packages/app/src/structures/panel.ts': { YO: 1, NN: 1, LEC: 1, NPY: 2, SST: 2, CR: 1, calretinin: 1 },
   'packages/app/src/compare/set-views.ts': { YO: 1, NN: 1, LEC: 1 },
   // labels, projects and links that do not ask the image for its dataset (step 5)

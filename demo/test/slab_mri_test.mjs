@@ -70,27 +70,30 @@ const go = async (page, sample, stain) => { await page.evaluate(([s, st]) => voi
 const loaded = (page) => page.waitForFunction(() => { const v = window.__shell.hook().core.viewer; if (v.layerManager.managedLayers.some((l) => l.visible && !l.layer) || (window.__shell.hook().sets.info().set.views.some((q) => q.show.includes('photo')) && !v.layerManager.managedLayers.some((l) => l.name === 'view: photo, no stain'))) return false; const p = [...v.display.panels].find((q) => q.sliceView && q.sliceView.layerManager.managedLayers.some((l) => l.name === 'view: mri, no stain' && l.visible && l.layer && l.layer.renderLayers.length)); return !!p && p.sliceView.isReady(); }, null, { timeout: 60000 }).then(() => page.waitForTimeout(500)).then(() => true, () => false);
 const names = async (page) => { await page.waitForTimeout(700); return ng(page).evaluate(() => [...document.querySelectorAll('.hwv-head')].map((h) => [...h.querySelectorAll('.hwv-pick b')].map((b) => b.textContent).join()).join(' | ')); };
 const words = (page) => ng(page).evaluate(() => [...document.querySelectorAll('.hwv-what')].filter((e) => e.style.display !== 'none').map((e) => e.textContent).join(' // '));
+/** 40 places under the mouse in the view of `layer`, `edge` of its size off its border, and the value of the layer there. Neuroglancer says when the
+ *  mouse is at the next place for it, and works out the value for that place when it is asked for. A mouse that does not get there ends the list. */
+const under = (page, layer, edge) => ng(page).evaluate(async ([layer, edge]) => {
+  const v = window.__hwNg.core.viewer, mouse = v.mouseState, l = v.layerManager.managedLayers.find((m) => m.name === layer), out = [];
+  const e = [...v.display.panels].find((p) => p.sliceView && p.sliceView.layerManager.managedLayers.some((m) => m === l)).element, b = e.getBoundingClientRect(), at = (i, k) => edge + (1 - 2 * edge) * ((i * k) % 1);
+  for (let i = 0; i < 40; i++) {
+    const was = mouse.position.join(), there = new Promise((ok) => { const off = mouse.changed.add(() => { if (mouse.position.join() !== was) { off(); ok(true); } }); setTimeout(() => { off(); ok(false); }, 10000); });
+    e.dispatchEvent(new MouseEvent('mousemove', { clientX: b.left + b.width * at(i, 0.618), clientY: b.top + b.height * at(i, 0.377), bubbles: true })); if (!(await there)) break;
+    let q = v.layerSelectedValues.get(l.layer)?.value; if (q && q.value !== undefined) q = q.value; out.push([[...mouse.position].slice(0, 3), q && q.length ? [...q].map(Number) : q]);
+  }
+  return out;
+}, [layer, edge]);
 /** numbers of the voxels under the mouse at 40 places of the MRI's view, against those the fit gives for the same places */
-async function points(page, sample, stain, places = [...Array(40).keys()], wait = 400, down = 0) {
-  const got = await ng(page).evaluate(async ([places, wait]) => {
-    const v = window.__hwNg.core.viewer, l = v.layerManager.managedLayers.find((m) => m.name === 'view: mri, no stain'), out = [];
-    const e = [...v.display.panels].find((p) => p.sliceView && p.sliceView.layerManager.managedLayers.some((m) => m === l)).element, b = e.getBoundingClientRect();
-    for (const i of places) {
-      e.dispatchEvent(new MouseEvent('mousemove', { clientX: b.left + b.width * (0.1 + 0.8 * ((i * 0.618) % 1)), clientY: b.top + b.height * (0.1 + 0.8 * ((i * 0.377) % 1)), bubbles: true })); await new Promise((r) => setTimeout(r, wait));   // the value comes a moment after the place
-      let q = l.layer.selectionState && l.layer.selectionState.value; if (q && q.value !== undefined) q = q.value; out.push([[...v.mouseState.position].slice(0, 3), Array.isArray(q) || ArrayBuffer.isView(q) ? q[0] : q]);
-    }
-    return out;
-  }, [places, wait]);
+async function points(page, sample, stain, down = 0) {
+  const got = await under(page, 'view: mri, no stain', 0.1);
   const g = await page.evaluate(() => ({ sp: window.__shell.current.sp, off: window.__shell.current.off })), A = FIT[sample].stains[stain].scanner_um_from_file_um, k = [N.x, N.y, N.z];
-  let right = 0, wrong = [], out = 0; const late = [];
-  for (const [n, [p, value]] of got.entries()) {
+  let right = 0, out = 0; const wrong = [];
+  for (const [p, q] of got) {
+    const value = Array.isArray(q) ? q[0] : q;
     const um = [0, 1, 2].map((i) => (p[i] - 0.5) * g.sp[2 - i] + g.off[2 - i] - (i === 1 ? down : 0)), at = A.map((r, i) => (r[0] * um[0] + r[1] * um[1] + r[2] * um[2] + r[3] - [AT.x, AT.y, AT.z][i]) / STEP + 0.5);   // voxel edges are whole numbers here
     if (at.some((q, i) => q < 0 || q >= k[i])) { out++; continue; }
     if (at.some((q) => Math.abs(q - Math.round(q)) < 0.02)) continue;   // on the border of two voxels
-    const v = Math.floor(at[0]) + N.x * Math.floor(at[1]) + N.x * N.y * Math.floor(at[2]); if (v === value) right++; else { late.push(places[n]); wrong.push([p.map((q) => +q.toFixed(1)), value, v]); }
+    const v = Math.floor(at[0]) + N.x * Math.floor(at[1]) + N.x * N.y * Math.floor(at[2]); if (v === value) right++; else wrong.push([p.map((x) => +x.toFixed(1)), value, v]);
   }
-  // on a slow machine the value of the place before can still stand there: those places once more, with more time
-  if (wrong.length && wrong.length < 10 && wait < 1000) { const again = await points(page, sample, stain, late, 3000, down); return { right: right + again.right, wrong: again.wrong, out }; }
   return { right, wrong, out };
 }
 
@@ -98,14 +101,7 @@ async function points(page, sample, stain, places = [...Array(40).keys()], wait 
 async function colors(page, sample, stain, corrected) { const c = await colorsNow(page, sample, stain, corrected); if (same(c)) return c; await page.waitForTimeout(5000); return colorsNow(page, sample, stain, corrected); }   // on a slow machine a coarser level can still stand there
 async function colorsNow(page, sample, stain, corrected) {
   await page.waitForFunction(() => { const v = window.__shell.hook().core.viewer, p = [...v.display.panels].find((q) => q.sliceView && q.sliceView.layerManager.managedLayers.some((l) => l.name === 'view: photo, no stain' && l.visible && l.layer && l.layer.renderLayers.length)); return !!p && p.sliceView.isReady(); }, null, { timeout: 90000 }); await page.waitForTimeout(800);
-  const got = await ng(page).evaluate(async () => {
-    const v = window.__hwNg.core.viewer, l = v.layerManager.managedLayers.find((m) => m.name === 'view: photo, no stain'), out = [], e = [...v.display.panels].find((p) => p.sliceView && p.sliceView.layerManager.managedLayers.some((m) => m === l)).element, b = e.getBoundingClientRect();
-    for (let i = 0; i < 40; i++) {
-      e.dispatchEvent(new MouseEvent('mousemove', { clientX: b.left + b.width * (0.15 + 0.7 * ((i * 0.618) % 1)), clientY: b.top + b.height * (0.15 + 0.7 * ((i * 0.377) % 1)), bubbles: true })); await new Promise((r) => setTimeout(r, 400));
-      let q = l.layer.selectionState && l.layer.selectionState.value; if (q && q.value !== undefined) q = q.value; out.push([[...v.mouseState.position].slice(0, 3), q && q.length ? [...q].map(Number) : q]);
-    }
-    return out;
-  });
+  const got = await under(page, 'view: photo, no stain', 0.15);
   const slab = Object.entries(PHOTOS.slabs).find(([k]) => k.split(' ')[0] === sample)[1], at = corrected ? slab.page : slab.stains[stain], [[a, b, c], [d, e, f]] = at.slab_from_px_um, g = await page.evaluate(() => ({ sp: window.__shell.current.sp, off: window.__shell.current.off }));
   const px = got.map(([p, q]) => { const x = (p[0] - 0.5) * g.sp[2] + g.off[2] - c, y = (p[1] - 0.5) * g.sp[1] + g.off[1] - f, k = a * e - b * d; return [(e * x - b * y) / k, (a * y - d * x) / k, q]; });
   return page.evaluate(async ([blob, px]) => {
@@ -155,7 +151,7 @@ try {
   check('strips at wrong places: no MRI, and what helps', !(await page.evaluate(() => window.__shell.hook().sets.on)), await page.textContent('#set-note'));
   await ctl(page, '#even', true); await on(page, 3); check('both come with the corrected places', await loaded(page) && /fitted by software for LEC/.test(await words(page)) && /Photo of the cut face/.test(await words(page)), await words(page));
   const { page: shift } = JSON.parse(fs.readFileSync(path.join(ROOT, 'slab-places.json'))).slabs[`69 ${await page.evaluate(() => window.__shell.current.at.session)}`];
-  p = await points(page, '69', shift.by, undefined, undefined, shift.down_um || 0); check('at the place of the fit, moved with the slab', shift.down_um > 0 && p.right >= 15 && !p.wrong.length, JSON.stringify(p));
+  p = await points(page, '69', shift.by, shift.down_um || 0); check('at the place of the fit, moved with the slab', shift.down_um > 0 && p.right >= 15 && !p.wrong.length, JSON.stringify(p));
   c = await colors(page, '69', 'NN', true); check('the photo too', same(c), JSON.stringify(c));
   await ctl(page, '#even', false); await page.waitForFunction(() => !window.__shell.hook().sets.on, null, { timeout: 60000 }); check('and goes with them', !(await page.$('#set-mri')));
   await press(page, '#set-ok'); await press(page, '#set-no-mri'); check('its pale button says why', /wrong places.*even illumination on/.test(await page.textContent('#set-note')), await page.textContent('#set-note'));
