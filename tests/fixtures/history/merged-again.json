@@ -166,6 +166,25 @@
     "params": {
      "places": "corrected 3.4"
     },
+    "records": [
+     {
+      "at": "2026-12-27T04:33:51.927Z",
+      "author": "Ana",
+      "by": "Ben",
+      "created": "2026-12-27T04:33:43.913Z",
+      "from": {
+       "annotator": "Ana",
+       "date": "2026-12-27T04:33:46Z",
+       "source": "human",
+       "tool": "allineate.trace",
+       "tool_version": "1"
+      },
+      "id": "ByCd5eMbX_MJcnDs",
+      "kind": "shape.delete",
+      "of": "s5zm8s209ry",
+      "shape": "s5zm8s209ry"
+     }
+    ],
     "shape": "s5zm8s209ry",
     "tool": "trace"
    },
@@ -521,7 +540,7 @@
    "tool_version": "1"
   },
   {
-   "annotator": "a1",
+   "annotator": "b2",
    "date": "2026-12-27T04:33:46Z",
    "id": 4,
    "params": {

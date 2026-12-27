@@ -275,4 +275,7 @@ def test_a_copy_kept_beside_the_one_deleted_in_a_merged_file_says_nothing_of_the
     assert len(copies) == 2 and copies.pop(f"b2/{sid}") == dana and again.records == []
     (kept,) = copies.values()
     assert [(r["by"], r["kind"]) for r in kept] == [("Ben", "shape.outline")]
+    # the draft came in place of its labels in the merged file: what the first merge put on its shapes stays (Ben's deletion)
+    s5 = json.loads((HISTORY / "edited.json").read_text())["records"][0]["of"]          # the outline Ben deleted in his file
+    assert again.annotations[f"b2/{s5}"].properties["records"] == m.annotations[f"b2/{s5}"].properties["records"] != []
     assert L.validate(json.loads(text)) == []
