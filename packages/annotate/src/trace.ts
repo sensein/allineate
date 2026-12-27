@@ -851,7 +851,7 @@ export function applyShapeOp(
   const idx = (i: number, max: number) => Number.isInteger(i) && i >= 0 && i < max;
   switch (o.op) {
     case 'move':
-      if (!idx(o.i, n) || !finite(o.v)) return { error: 'no such vertex' };
+      if (!idx(o.i, n) || !finite(o.v)) return { error: 'no such point' };
       vs[o.i] = [o.v[0], o.v[1]];
       return { ...same, vertices: vs };
     case 'insert':
@@ -859,9 +859,9 @@ export function applyShapeOp(
       vs.splice(o.i, 0, [o.v[0], o.v[1]]);
       return { ...same, vertices: vs };
     case 'delete':
-      if (!idx(o.i, n)) return { error: 'no such vertex' };
+      if (!idx(o.i, n)) return { error: 'no such point' };
       if (n - 1 < minVertices(s.kind))
-        return { error: `a ${s.kind} needs at least ${minVertices(s.kind)} vertices: delete the shape instead` };
+        return { error: `a ${s.kind} needs at least ${minVertices(s.kind)} points: delete the shape instead` };
       vs.splice(o.i, 1);
       return { ...same, vertices: vs };
     case 'translate':
