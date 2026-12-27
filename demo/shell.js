@@ -144,7 +144,7 @@ function unsaved(next) {
   try { t = h && h.trace && h.trace.unsaved(); notes = h && savedNotes.hook === h ? drawnNotes(h).filter((a) => !savedNotes.has.has(a)) : []; } catch (e) { /* starting: nothing drawn yet */ }
   const keep = 'keep with "Export labels" in Annotate, or "Save project"';
   if (t && t.own) out.push(`${some(t.own, 'traced label')} (${keep})`); else if (t && t.changed) out.push(`changes to ${t.loaded ? 'the labels loaded from a file' : 'labels saved before'} (${keep})`);
-  if (t && t.away) out.push('comments or label sets of the saved file that the reload could not bring back (open the file again)');
+  if (t && t.away) out.push(`${h.trace.awayKinds() || 'comments or label sets'} of the saved file that the reload could not bring back (open the file again)`);
   if (t && t.drawing) out.push('a shape that is not finished');
   const begun = (window.__modes && window.__modes.unsentComments) || 0; if (begun) out.push(`${some(begun, 'comment')} that you began and did not send`);
   if (notes.length) out.push(`${some(notes.length, 'annotation')} drawn with Neuroglancer's tools (keep with "Save project")`);
@@ -1044,6 +1044,7 @@ let toldN = 0, tellTimer = 0, failure = null;                                   
 /** a message on the image, '': none. After a shape was made or changed it can be taken back there, and a new one be edited (`id`) */
 function tell(text, kind = '', id = '', ms = { hint: 0, error: 9000, added: 6000, undo: 6000 }[kind] ?? 4000) {   // ms 0: until the next one, or the failure
   const el = $('told'), act = (name, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = name; b.onclick = () => { tell(''); traceDo(f); }; return b; };
+  if (kind === 'hint' && failure) text = '';                                       // a hint of a tool does not cover what stays until it is closed
   const stays = !text && failure; if (stays) { text = failure.text; kind = 'error'; ms = 0; }
   el.replaceChildren(text);
   if (kind === 'added' && id) el.append(act('Edit it', async (t) => { const r = t.regions().find((x) => x.id === id); if (!r) return; $('trace-tool').value = 'edit'; $('trace-tool').dispatchEvent(new Event('change')); goToShape(r); }));
@@ -1115,7 +1116,7 @@ async function sayNames(texts) {
 // loaded labels) and offer to omit the current name (issue #76). "Omit my current name" writes the file exported with the panel's
 // name replaced by "anonymous" (the provenance it adds, and the author of the shapes drawn here under that name); the names still
 // in that file (loaded labels and what was merged into them: provenance annotators, notes, params.exported_annotator, version and
-// history authors, the authors of loaded shapes) are listed, read from that very file. It is not a de-identified
+// history authors, the authors of loaded shapes and who edited them) are listed, read from that very file. It is not a de-identified
 // export (#121, #129): records that came with loaded labels pass through untouched.
 $('trace-export').onclick = () => traceDo(async (t) => {
   await shapesDone(hook(), (m) => banner.log('trace: ' + m), 'file');
@@ -1274,6 +1275,8 @@ setInterval(() => {                                                             
   if (t) { $('trace-status').textContent = t.status; $('trace-undo').disabled = !t.canUndo; $('trace-redo').disabled = !t.canRedo;
     const s = t.selection && t.selection(), sh = s && t.shapes().find((x) => x.id === s.id), at = sh && t.regions().find((r) => r.id === s.id);
     for (const id of ['trace-del-shape', 'trace-simplify-shape', 'trace-toggle-closed']) $(id).disabled = !sh;
+    const del = $('trace-del-shape'), kept = !!at && !!at.keeps && at.keeps.includes('delete');   // a loaded shape its file needs (#254): off, with the reason
+    if (kept) { if (del.dataset.title === undefined) del.dataset.title = del.title; del.disabled = true; del.title = at.fixed; } else if (del.dataset.title !== undefined) { del.title = del.dataset.title; delete del.dataset.title; }
     $('trace-del-vertex').disabled = !sh || s.vertex === null;
     $('trace-selection').textContent = sh ? `${sh.label.text}, ${sh.axis} ${at.plane}: ${sh.vertices.length} points${s.vertex === null ? '' : `, point ${s.vertex + 1} chosen`}` : 'Click a shape in the image or in the list.'; }
 }, 500);

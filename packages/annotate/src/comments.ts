@@ -291,6 +291,10 @@ export interface Away {
   sets: number;
   /** there may be more: the view was kept by a page that did not keep comments, or a part of it could not be read */
   unknown?: boolean;
+  /** the shapes of a file, by id: a reload brings back no shape of a file, as a link has none (#254) */
+  shapes?: string[];
+  /** the files (their doc_id) that have labels that no shape holds */
+  labels?: string[];
 }
 /** the comments that a tab keeps beside its view, for a reload */
 export interface KeptTalk {
@@ -339,6 +343,8 @@ export function readTalk(v: unknown): KeptTalk | null {
     earlier: ids(a?.earlier),
     sets: Number.isSafeInteger(a?.sets) ? Math.max(0, a!.sets as number) : 0,
     ...(bad || a?.unknown ? { unknown: true } : {}),
+    ...(ids(a?.shapes).length ? { shapes: [...new Set(ids(a?.shapes))] } : {}),
+    ...(ids(a?.labels).length ? { labels: [...new Set(ids(a?.labels))] } : {}),
   };
   const asset = typeof k.asset === 'string' ? k.asset : null;
   return { asset, of, changed: ids(k.changed), mine: ids(k.mine), away: noneAway(away) ? null : away };
@@ -348,12 +354,14 @@ export const alsoAway = (a: Away | null, l: readonly Rec[]): Away => ({
   ...NONE_AWAY,
   ...a,
   comments: [
-    ...(a?.comments ?? []),
-    ...threadsOf(l)
-      .flatMap(standingIn)
-      .map((c) => c.id),
+    ...new Set([
+      ...(a?.comments ?? []),
+      ...threadsOf(l)
+        .flatMap(standingIn)
+        .map((c) => c.id),
+    ]),
   ],
-  earlier: [...(a?.earlier ?? []), ...l.filter(isWas).map(earlierId)],
+  earlier: [...new Set([...(a?.earlier ?? []), ...l.filter(isWas).map(earlierId)])],
 });
 /** what of `a` is still not here, when the shapes have these records. A file that brings something else changes nothing */
 export function stillAway(a: Away | null, lists: readonly (readonly Rec[])[]): Away | null {
@@ -370,17 +378,59 @@ export function withoutTalk(v: unknown): KeptTalk | null {
   const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
   return { asset: k.asset, of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
 }
-export const noneAway = (a: Away | null): boolean => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown);
-/** "The saved file has 3 comments and 1 earlier text of comments that the reload could not bring back" */
+export const noneAway = (a: Away | null): boolean =>
+  !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length);
+const and = (l: readonly string[]): string => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}` : (l[0] ?? ''));
+/** "The saved file has 2 shapes and 3 comments that the reload could not bring back"; with labels that no shape holds: "The saved file has
+ *  1 shape and labels that no shape holds. The reload could not bring them back" */
 export function awayText(a: Away): string {
+  const k = a.shapes?.length ?? 0;
   const some = [
+    k ? `${k} shape${k === 1 ? '' : 's'}` : '',
     a.comments.length ? `${a.comments.length} comment${a.comments.length === 1 ? '' : 's'}` : '',
     a.earlier.length ? earlierText(a.earlier.length) : '',
     a.sets ? `${a.sets} other label set${a.sets === 1 ? '' : 's'}` : '',
   ].filter(Boolean);
+  const more = a.unknown ? ', and may have more' : '';
+  if (a.labels?.length)
+    return `The saved file has ${and([...some, 'labels that no shape holds'])}${more}. The reload could not bring them back`;
   if (!some.length) return 'The reload could not bring back all comments. If the saved file has more, they are not here';
-  const list = some.length < 3 ? some.join(' and ') : `${some.slice(0, -1).join(', ')} and ${some.at(-1)}`;
-  return `The saved file has ${list} that the reload could not bring back${a.unknown ? ', and may have more' : ''}`;
+  return `The saved file has ${and(some)} that the reload could not bring back${more}`;
+}
+/** what is away, in short: "shapes and comments" */
+export function awayKinds(a: Away): string {
+  return and(
+    [
+      a.shapes?.length ? 'shapes' : '',
+      a.labels?.length ? 'labels' : '',
+      a.comments.length || a.earlier.length || a.unknown ? 'comments' : '',
+      a.sets ? 'other label sets' : '',
+    ].filter(Boolean),
+  );
+}
+/** what of `a` is still not here, when these shapes of a file are here (or were removed here: the file is), and these files (doc_id), with
+ *  their labels. The comments are for stillAway */
+export function fileHere(a: Away | null, shapes: Iterable<string>, files: Iterable<string>): Away | null {
+  if (!a || !(a.shapes?.length || a.labels?.length)) return a;
+  const [here, opened] = [new Set(shapes), new Set(files)];
+  const { shapes: was, labels: had, ...rest } = a;
+  const left = (was ?? []).filter((id) => !here.has(id)),
+    still = (had ?? []).filter((id) => !opened.has(id));
+  const b: Away = { ...rest, ...(left.length ? { shapes: left } : {}), ...(still.length ? { labels: still } : {}) };
+  return noneAway(b) ? null : b;
+}
+/** what a reload says when it did not draw all shapes again, '' when it did: "10 shapes did not come back: over the limit of 500 outlines.".
+ *  skipped: how many, by why, as a link says it; custom: some were filled with ng.trace.fill. What came from a file is said by awayText */
+export function notBackText(skipped: Readonly<Record<string, number>>, custom = false): string {
+  const why = (w: string) => w.replace(/ per link$/, '').replace(/^over the link limit/, 'over the limit');
+  return [
+    ...Object.entries(skipped)
+      .filter(([, n]) => n > 0)
+      .map(([w, n]) => `${n} shape${n === 1 ? '' : 's'} did not come back: ${why(w)}.`),
+    custom ? 'Shapes filled with ng.trace.fill come back with the usual fill.' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 /** the records `ids` get the name `to` in place of `from` */
