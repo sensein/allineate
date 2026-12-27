@@ -8,6 +8,9 @@ import { shownName } from '../share.js';
 /** the bytes at an address, at most `most`; null when there is nothing */
 export type ReadBytes = (url: string, most: number) => Promise<Uint8Array | null>;
 
+/** a part of a file; `from` below 0: its last bytes. Null when there is nothing */
+export type ReadPart = (url: string, from: number, length: number) => Promise<Uint8Array | null>;
+
 export const LIMITS = {
   /** voxels of the level that is read, and of one chunk or shard */
   voxels: 32e6,
@@ -17,6 +20,9 @@ export const LIMITS = {
   jsonBytes: 2e6,
   /** chunks of a level, inner chunks of a shard */
   chunks: 4096,
+  /** inner chunks of a file that is read in parts, and pixels of a cut through it */
+  inner: 16384,
+  cut: 12e6,
   levels: 16,
   labels: 4000,
   name: 160,
@@ -276,8 +282,7 @@ export interface LabelAt {
   group?: string;
   label?: string;
 }
-/** Reads a label image. A group is the image itself, or has its label images in `labels/`, as OME-Zarr puts them. */
-export async function readLabels(at: LabelAt, read: ReadBytes): Promise<LabelImage> {
+async function find(at: LabelAt, read: ReadBytes): Promise<{ base: string; ome: Obj }> {
   const steps = at.group ? at.group.split('/') : [];
   if (!steps.every(isStep)) return no('the name of its group is not valid');
   let base = [at.url.replace(/\/$/, ''), ...steps].join('/');
@@ -289,6 +294,11 @@ export async function readLabels(at: LabelAt, read: ReadBytes): Promise<LabelIma
     base += `/labels/${name}`;
     ome = obj(obj((await json(read, `${base}/zarr.json`))?.attributes).ome);
   }
+  return { base, ome };
+}
+/** Reads a label image. A group is the image itself, or has its label images in `labels/`, as OME-Zarr puts them. */
+export async function readLabels(at: LabelAt, read: ReadBytes): Promise<LabelImage> {
+  const { base, ome } = await find(at, read);
   const { axes, levels } = levelsOf(obj(list(ome.multiscales)[0]));
   for (const l of levels) {
     const a = arrayOf((await json(read, `${base}/${l.path}/zarr.json`)) ?? no('a level of it is missing'), axes.length);
@@ -306,4 +316,151 @@ export async function readLabels(at: LabelAt, read: ReadBytes): Promise<LabelIma
     };
   }
   return no('it is too large for this page');
+}
+
+type Three = [number, number, number];
+/** A cut through a volume: the voxel (z, y, x, parts of one too) of its first pixel, and the way from a pixel to the next one in a row, and to the next row */
+export interface Cut {
+  width: number;
+  height: number;
+  first: Three;
+  right: Three;
+  down: Three;
+}
+/** one level of a label volume that is too large to be read whole */
+export interface LabelVolume {
+  /** um per voxel, um of the middle of the first voxel, and how many there are (z, y, x) */
+  um: Three;
+  first: Three;
+  size: Three;
+  /** the label at each pixel of a cut; what the cut needs and was not read yet is read now */
+  cut(c: Cut): Promise<Uint32Array>;
+}
+/** two parts that lie closer in the file come in one answer */
+const GAP = 65536;
+/**
+ * Opens a label volume that is stored in shards: each cut reads the inner chunks that it goes through, and keeps them packed. The levels
+ * come as in the file, the finest first.
+ */
+export async function labelVolumes(
+  at: LabelAt,
+  read: ReadBytes,
+  part: ReadPart,
+): Promise<{ named: Map<number, Named>; levels: LabelVolume[] }> {
+  const { base, ome } = await find(at, read);
+  const { axes, levels } = levelsOf(obj(list(ome.multiscales)[0]));
+  if (axes.length !== 3) return no('it has no depth');
+  const open = async (l: Level): Promise<LabelVolume> => {
+    const a = arrayOf((await json(read, `${base}/${l.path}/zarr.json`)) ?? no('a level of it is missing'), 3);
+    const s = a.inner ?? no('it cannot be read in parts');
+    const per = a.chunk.map((v, i) => v / s.chunk[i]!) as Three; // chunks in a shard
+    const shards = a.shape.map((v, i) => Math.ceil(v / a.chunk[i]!)) as Three;
+    const grid = per.map((v, i) => v * shards[i]!) as Three;
+    if (product(grid) > LIMITS.inner || product(s.chunk) > LIMITS.chunk / 8) return no('its parts are too many or too large for this page');
+    const count = product(per);
+    const kept = new Map<number, Promise<Uint8Array | null>>();
+    const indexes = new Map<string, Promise<DataView | null>>();
+    const indexOf = (key: string) => {
+      let v = indexes.get(key);
+      if (!v) {
+        const size = count * 16 + (s.sum ? 4 : 0);
+        v = part(`${base}/${l.path}/${key}`, s.atEnd ? -size : 0, size).then((b) => {
+          if (b && b.length !== size) return no('a part of it is cut off');
+          return b && new DataView(b.buffer, b.byteOffset, count * 16);
+        });
+        indexes.set(key, v);
+        v.catch(() => indexes.delete(key));
+      }
+      return v;
+    };
+    /** asks for these chunks, those that lie beside each other in the file together */
+    async function fetchThem(ids: number[]): Promise<void> {
+      const by = new Map<string, { id: number; from: number; length: number }[]>();
+      for (const id of ids) {
+        const q = [Math.floor(id / (grid[1] * grid[2])), Math.floor(id / grid[2]) % grid[1], id % grid[2]];
+        const key = a.key(q.map((v, i) => Math.floor(v / per[i]!)));
+        const index = await indexOf(key);
+        const [z, y, x] = q.map((v, i) => v % per[i]!) as Three;
+        const k = ((z * per[1] + y) * per[2] + x) * 16;
+        const [from, length] = index ? [index.getBigUint64(k, true), index.getBigUint64(k + 8, true)] : [0n, 0n];
+        if (!index || (from === 0xffffffffffffffffn && length === 0xffffffffffffffffn)) kept.set(id, Promise.resolve(null));
+        else if (length > BigInt(LIMITS.chunkBytes) || from > BigInt(Number.MAX_SAFE_INTEGER) - length) no('a part of it is cut off');
+        else by.set(key, [...(by.get(key) ?? []), { id, from: Number(from), length: Number(length) }]);
+      }
+      const wait: (() => Promise<unknown>)[] = [];
+      for (const [key, all] of by) {
+        all.sort((p, q) => p.from - q.from);
+        for (let i = 0; i < all.length;) {
+          const start = all[i]!.from;
+          let end = start + all[i]!.length;
+          let n = i + 1;
+          while (n < all.length && all[n]!.from - end < GAP && all[n]!.from + all[n]!.length - start < 1e6) {
+            end = Math.max(end, all[n]!.from + all[n]!.length);
+            n++;
+          }
+          const these = all.slice(i, n);
+          let got: Promise<Uint8Array | null> | null = null;
+          const ask = () =>
+            (got ??= part(`${base}/${l.path}/${key}`, start, end - start).then((b) =>
+              b?.length === end - start ? b : no('a part of it is cut off'),
+            ));
+          let go!: () => void;
+          const turn = new Promise<void>((r) => (go = r));
+          for (const { id, from, length } of these) {
+            const p = turn.then(ask).then((b) => b!.slice(from - start, from - start + length));
+            kept.set(id, p);
+            p.catch(() => kept.delete(id));
+          }
+          wait.push(() => (go(), ask().catch(() => null)));
+          i = n;
+        }
+      }
+      await Promise.all(Array.from({ length: 6 }, async () => { for (let w; (w = wait.shift());) await w(); })); // prettier-ignore
+    }
+    const size = a.shape as Three;
+    const [cz, cy, cx] = s.chunk as Three;
+    /** calls `f` for each pixel in the volume, with its chunk and its place in it */
+    const each = (c: Cut, f: (i: number, chunk: number, at: number) => void) => {
+      for (let v = 0, i = 0; v < c.height; v++) {
+        const [z0, y0, x0] = c.first.map((o, k) => o + v * c.down[k]! + 0.5) as Three;
+        for (let u = 0; u < c.width; u++, i++) {
+          const z = Math.floor(z0 + u * c.right[0]);
+          const y = Math.floor(y0 + u * c.right[1]);
+          const x = Math.floor(x0 + u * c.right[2]);
+          if (z < 0 || y < 0 || x < 0 || z >= size[0] || y >= size[1] || x >= size[2]) continue;
+          const chunk = (Math.floor(z / cz) * grid[1] + Math.floor(y / cy)) * grid[2] + Math.floor(x / cx);
+          f(i, chunk, ((z % cz) * cy + (y % cy)) * cx + (x % cx));
+        }
+      }
+    };
+    return {
+      um: l.um as Three,
+      first: l.first as Three,
+      size,
+      async cut(c) {
+        if (!(c.width * c.height <= LIMITS.cut)) return no('the cut is too large for this page');
+        const need = new Uint8Array(product(grid));
+        each(c, (_i, chunk) => {
+          need[chunk] = 1;
+        });
+        const ids = [...need.keys()].filter((k) => need[k]);
+        await fetchThem(ids.filter((k) => !kept.has(k)));
+        const values = new Map<number, Values>();
+        for (const id of ids) {
+          const b = await kept.get(id);
+          if (b === undefined) return no('a part of it did not come');
+          if (b) values.set(id, unpacked(b, product(s.chunk), a.type, a.codec));
+        }
+        const out = new Uint32Array(c.width * c.height);
+        let last = -1;
+        let of: Values | undefined;
+        each(c, (i, chunk, at) => {
+          if (chunk !== last) [last, of] = [chunk, values.get(chunk)];
+          if (of) out[i] = of[at]!;
+        });
+        return out;
+      },
+    };
+  };
+  return { named: namesOf(ome['image-label']), levels: await Promise.all(levels.map(open)) };
 }

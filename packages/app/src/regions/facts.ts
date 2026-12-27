@@ -45,8 +45,10 @@ export interface SetFacts {
   status: string;
   /** what is wrong with it: the page's own sentences, some for one stain only, and those of the file */
   warn: { text: string; file: boolean; stain?: string }[];
-  /** what holds only over the MRI and the photo beside the slab; '' when nothing does */
+  /** the slab got a new place, by so many um: its labels lie off the MRI and the photo beside it. '' when they do not */
   beside: string;
+  /** the same for the photo alone, when the MRI has its own labels */
+  photo: string;
   /** of each stain: does its border tell whether the labels fit? Only the stains that do not */
   blind: { stain: string; text: string }[];
   /** what the file says of how sure it is */
@@ -104,10 +106,20 @@ export function setFacts(side: unknown): SetFacts {
   );
   const place = obj(s.place_in_the_MRI);
   const moved = number(place.moved_median_mm);
-  const beside =
+  const off = (over: string) =>
     place.state === 'moved'
-      ? `Over the MRI and the photo beside the slab, the regions lie off${moved === null ? '' : ` by about ${moved.toFixed(1)} mm`}: this slab got a new place.`
+      ? `Over ${over} beside the slab, the regions lie off${moved === null ? '' : ` by about ${moved.toFixed(1)} mm`}: this slab got a new place.`
       : '';
+  const [beside, photo] = [off('the MRI and the photo'), off('the photo')];
+  const barred = Object.values(obj(obj(s.do_not_use).regions)).slice(0, 40).map((n) => str(n, 80)).filter(Boolean); // prettier-ignore
+  if (barred.length) {
+    const why = str(obj(s.do_not_use).why);
+    const all = barred.map((n) => freeSurfer(n)?.name ?? n.replaceAll('_', ' '));
+    warn.unshift({
+      text: `Do not use these regions: ${all.join(', ')}${why && `. ${why.replace(/^./, (c) => c.toUpperCase())}`}.`,
+      file: true,
+    });
+  }
 
   const trust: string[] = [];
   for (const p of list(s.Pieces).slice(0, 12).map(obj)) {
@@ -138,7 +150,7 @@ export function setFacts(side: unknown): SetFacts {
   const made = obj(s.made_with);
   const source = [str(s.Atlas), str(s.Template), str(made.version) || str(made.program), str(s.how_the_source_was_made)];
   const status = checked ? `${UNCHECKED} The file says it was checked by ${by.replace(/\.$/, '')}.` : UNCHECKED;
-  return { status, warn, beside, blind, trust, from: cameFrom(s), source: source.filter(Boolean).join('. ') };
+  return { status, warn, beside, photo, blind, trust, from: cameFrom(s), source: source.filter(Boolean).join('. ') };
 }
 
 const NONE = /^(not assigned|unassigned|unknown|background)$/i;

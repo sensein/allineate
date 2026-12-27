@@ -36,6 +36,8 @@ export interface LabelSet {
   table: string | null;
   /** the label image that says where the labels are less certain */
   certain?: LabelAt;
+  /** the same labels in the space of the MRI that they came from, for all of it */
+  mri?: LabelAt;
 }
 
 const NAMES: Record<string, string> = {
@@ -108,6 +110,7 @@ async function inStore(place: LabelPlace, image: LabeledImage, get: Get, signal?
   if (!slab || !WORD.test(String(slab.session))) return [];
   const group = `sample-${image.sample}_ses-${String(slab.session)}`;
   const own = await about(`${group}/`);
+  const hemisphere = root.hemisphere;
   const names = ['regions', 'layers', 'ba4445'].filter((n) => has.includes(n));
   return Promise.all(
     names.map(async (label): Promise<LabelSet> => {
@@ -123,6 +126,9 @@ async function inStore(place: LabelPlace, image: LabeledImage, get: Get, signal?
         side,
         table: null,
         certain,
+        ...(typeof hemisphere === 'string' && /^[A-Za-z0-9-]{1,80}$/.test(hemisphere)
+          ? { mri: { url: file.url, group: hemisphere, label } }
+          : {}),
       };
     }),
   );
