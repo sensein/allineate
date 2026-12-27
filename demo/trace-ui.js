@@ -1102,6 +1102,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     miss(a) { awayNow(); away = bothAway(away, a); missed++; heard(); },
     /** nobody changed anything since the page was loaded: what is not saved came with the view of a reload (#506) */
     get asLoaded() { const now = new Set(store.edits), late = new Set([...saved.edits].filter((e) => loose.has(e)).map((e) => e.shape.id)); return !drawing && !making.length && !saved.stale && store.edits.every((e) => isSaved(e) || (e.shape && late.has(e.shape.id))) && [...saved.edits].every((e) => now.has(e) || loose.has(e)); },
+    /** the person changed something here since the view came up. What a link redraws does not count */
+    get touched() { return !redrawing && !api.asLoaded; },
     /** the image on screen, as draft() names it; null while there is none */
     get asset() { try { return imageSource(core.state()).ids.join('+'); } catch (e) { return null; } },
     /** the shapes of a draft take the place of those here. pin: outlines of a link that were not redrawn stay (after a reload); false: the person chose the draft */

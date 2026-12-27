@@ -671,6 +671,7 @@ var away = (drafts, done, d) => {
   return drafts.delete(d.id);
 };
 var browserDrafts = {
+  open,
   all: () => run("readonly", (s) => s.getAll()),
   async done() {
     const all = await run("readonly", (_s, done) => done.getAll());
@@ -736,6 +737,8 @@ var Drafts = class {
     this.tab = d.tab === void 0 ? session() : d.tab;
     this.wait = d.wait ?? 400;
     this.before = readNote(this.tab);
+    void this.store.open?.().catch(() => {
+    });
     this.alive.hold(() => ({ page: this.page, has: this.entry, wants: this.before?.id ?? null }));
   }
   d;
@@ -767,9 +770,15 @@ var Drafts = class {
   get settled() {
     return this.before === null && !this.held;
   }
+  /** A person who changes something before the page has found the work from before the reload goes first: what they do is kept from now on, and the
+   *  older work stays in the browser and is asked about. Else the next reload brought back the older work, in place of what was saved since */
+  personFirst() {
+    if (this.before && !this.held && this.d.touched?.()) this.before = null;
+    return this.settled;
+  }
   /** something happened: it is written a little later, and once for many changes in a row */
   changed() {
-    if (!this.settled) return;
+    if (!this.personFirst()) return;
     this.note();
     if (this.seen === this.written) return;
     if (!this.d.now().unsaved) void this.flush();
@@ -779,7 +788,7 @@ var Drafts = class {
   flush() {
     clearTimeout(this.timer);
     this.timer = void 0;
-    if (!this.settled) return this.work;
+    if (!this.personFirst()) return this.work;
     this.note();
     return this.work = this.work.then(() => this.write());
   }
@@ -787,7 +796,7 @@ var Drafts = class {
   leave() {
     clearTimeout(this.timer);
     this.timer = void 0;
-    if (!this.settled) return this.work;
+    if (!this.personFirst()) return this.work;
     this.note();
     const last = this.write();
     return this.work = Promise.all([this.work, last]).then(() => {

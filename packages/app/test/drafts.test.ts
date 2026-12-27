@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Drafts, draftTime, type Done, type Draft, type Page } from '../src/drafts.js';
 
 function browser() {
+  const person = { first: false }; // the person changed something before the page looked
   const kept = new Map<string, Draft>();
   const done = new Map<string, Done>();
   const tab = new Map<string, string>();
@@ -11,6 +12,7 @@ function browser() {
   const answer = async () => void (seen.late && (await new Promise((r) => setTimeout(r, seen.late))));
   const page = (work: { now: string | null }, session = tab) =>
     new Drafts({
+      touched: () => person.first,
       take: () => (work.now === null ? null : { asset: 'a', name: 'A', count: 1, state: work.now }),
       mark: () => `${work.now}`,
       now: () => ({ asset: 'a', unsaved: work.now !== null, making: false }),
@@ -46,7 +48,7 @@ function browser() {
   const goes = (d: Drafts) => {
     for (const [k, f] of open) if (f().has === d.id) open.delete(k);
   };
-  return { kept, tab, open, seen, page, goes };
+  return { person, kept, tab, open, seen, page, goes };
 }
 
 describe('unsaved work in the browser (#492)', () => {
@@ -231,6 +233,67 @@ describe('unsaved work in the browser (#492)', () => {
     await q.flush();
     b.goes(q);
     expect(await b.page({ now: null }).own('a')).toMatchObject({ draft: { state: 'y' }, whole: true });
+  });
+  it('of a person who goes first is kept from then on, and the older one stays for later', async () => {
+    const b = browser();
+    const older = b.page({ now: 'older' });
+    await older.flush();
+    b.goes(older);
+    // drawn while the page still looks for the older work, not saved, and a reload
+    const work = { now: null as string | null };
+    const starts = () => ((b.person.first = false), b.page(work));
+    let p = starts();
+    const looks = p.own('a');
+    work.now = 'a link that is still drawn';
+    p.changed();
+    expect(p.settled).toBe(false); // nobody did anything
+    work.now = 'newer';
+    b.person.first = true;
+    p.changed();
+    expect(p.settled).toBe(true);
+    await p.flush();
+    expect(await looks).toMatchObject({ draft: { state: 'older' } }); // comes too late: the page does not take it
+    b.goes(p);
+    p = starts();
+    expect(await p.own('a')).toMatchObject({ draft: { state: 'newer' }, whole: true });
+    // now saved while it looks: the next start has nothing of its own, and still finds the older work
+    b.person.first = true;
+    p.changed();
+    work.now = null;
+    await p.flush();
+    b.goes(p);
+    p = starts();
+    expect([p.settled, await p.own('a')]).toEqual([true, null]);
+    expect((await p.find('a')).map((d) => d.state).sort()).toEqual(['newer', 'older']);
+    // the page goes before it heard of the change
+    b.tab.set('hw-draft', JSON.stringify({ id: 'x', asset: 'a', n: 1 }));
+    p = starts();
+    work.now = 'last';
+    b.person.first = true;
+    await p.leave();
+    b.goes(p);
+    expect(await starts().own('a')).toMatchObject({ draft: { state: 'last' }, whole: true });
+  });
+  it('is written also when the page goes before it looked: the store is opened with the page', () => {
+    let opened = 0;
+    const store = {
+      open: async () => void opened++,
+      all: async () => [],
+      done: async () => [],
+      put: async () => {},
+      remove: async () => {},
+    };
+    const now = () => ({ asset: null, unsaved: false, making: false });
+    new Drafts({
+      take: () => null,
+      mark: () => '',
+      now,
+      failed: () => {},
+      store,
+      alive: { hold: () => {}, others: async () => [] },
+      tab: null,
+    });
+    expect(opened).toBe(1);
   });
   it('says when a change is not in it', async () => {
     const b = browser();
