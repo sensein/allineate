@@ -1,6 +1,6 @@
 // Own shapes after a reload (#531). Those that wait for the person's approval of their layer are said to wait; those that nothing brings any more (the
-// redraw left them out, no outline, a layer hidden or gone, the person drew first) are missing. The list and the page say so, and Save asks first, also
-// before the redraw is through. Env: SITE, SHOT_DIR, PORT
+// redraw left them out, no outline, a layer hidden or gone, the person drew first) are missing. The list and the page say so, and Save asks first. Save
+// waits for those that the redraw brings. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import os from 'os'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { readProject } from '../project.js';
@@ -107,18 +107,18 @@ check('one drawn, not saved, and a reload: the unsaved one is back (#496), and t
 s = await A.save('cancel'); check('... and Save asks, with the comment on one of them, and says to open the saved file', /has 21 shapes and 1 comment that the reload could not bring back.*open the saved file again/.test(s.asked) && !s.file, s.asked);
 await A.ctx.close();
 
-// ---- case 2 and the redraw: Save asks while the redraw is not through; a shape that the redraw leaves out (here a class its label set does not have,
-// as a shape over the limit of 500) stays missing; and with the layer of the shapes hidden, nothing brings them, until it is shown
-const C = await page('Cy', { early: 5 }), five = await many(C, 5); s = await C.save(); check('Cy draws 5 shapes and saves them', !s.asked && s.ids.length === 5, J([s.asked, s.ids.length]));
-await C.p.reload(); await C.ready(); await C.shapes(5); await sleep(1000);
-const early = await C.p.evaluate(() => window.__early), before = early.filter(([n]) => n < 5);
-check('before the redraw is through, Save would ask about those that are not here yet', before.some(([n, a]) => n < 5 && MISSING(5 - n).test(a || '')) && !(await C.p.evaluate(() => window.__shell.hook().trace.away(true))), J([before.length, before.slice(0, 3), before.slice(-2)]));
+// ---- case 2 and the redraw: Save at once after a reload waits until the redraw is through; a shape that the redraw leaves out (here a class its label
+// set does not have, as a shape over the limit of 500) stays missing; and with the layer of the shapes hidden, nothing brings them, until it is shown
+const C = await page('Cy'), five = await many(C, 5); s = await C.save(); check('Cy draws 5 shapes and saves them', !s.asked && s.ids.length === 5, J([s.asked, s.ids.length]));
+await C.p.reload(); await C.ready(); const was = await C.p.evaluate(() => window.__shell.hook().trace.shapes().length); s = await C.save();
+check('Save at once after a reload waits for the redraw: it asks nothing, and the file has all 5', was < 5 && !s.asked && J(s.ids) === J([...five].sort()), J([was, s.asked, s.ids]));
 await C.p.evaluate((id) => { window.__spoil = id; }, five[1]); now = await C.again(/could not bring back/); await C.shapes(4); now = await C.state();   // under the limit of 20: no approval
 check('after the redraw, the shape it left out is missing, and is said to be', now.shapes === 4 && MISSING(1).test(now.away) && now.unsaved >= 1, J(now));
 s = await C.save('save'); check('... Save asks, and without it the file has 4', /has 1 shape that the reload could not bring back/.test(s.asked) && s.ids.length === 4, J([s.asked, s.ids && s.ids.length]));
 await C.p.evaluate(() => { window.__spoil = null; }); await C.layer('hidden'); await sleep(500); s = await C.save(); check('the layer of the shapes hidden, and saved', !s.asked && s.ids.length === 4, J([s.asked, s.ids.length]));
-now = await C.again(/could not bring back/); check('a reload with the layer hidden: the 4 are missing', MISSING(4).test(now.away) && now.shapes === 0 && now.waiting === 0, J(now));
-s = await C.save('cancel'); check('... and Save asks', /has 4 shapes that the reload could not bring back/.test(s.asked) && !s.file, s.asked);
+await C.p.reload(); await C.ready(); let t0 = Date.now(); s = await C.save('cancel'); t0 = Date.now() - t0;
+check('a reload with the layer hidden, and Save at once: it asks at once about the 4, as nothing brings them', /has 4 shapes that the reload could not bring back/.test(s.asked) && !s.file && t0 < 15000, J([s.asked, t0]));
+now = await C.state(); check('... and the 4 are missing', MISSING(4).test(now.away) && now.shapes === 0 && now.waiting === 0, J(now));
 await C.layer('shown'); await C.shapes(4); await sleep(1500); now = await C.state(); check('the layer shown: they come back, and nothing is missing', now.shapes === 4 && !now.away, J(now));
 await C.ctx.close();
 

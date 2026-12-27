@@ -1098,8 +1098,18 @@ const saidNames = { file: new Set(), link: new Set() };
 let saidComments = false;                                                         // the texts of comments (#462): said once, before the first file that holds some
 const newNames = (way, names) => names.some((n) => !saidNames[way].has(n));
 const nowSaid = (way, names) => { for (const n of names) saidNames[way].add(n); };
-/** before a file is made: what the last one has and this page does not, since a reload (#506), and `also` (#526). False: do not save */
+/** after a reload: until the own shapes that the redraw brings back are here, at most `limit` ms (#531). Those that wait for the approval, or that
+ *  nothing brings, are not waited for: the question about them comes at once */
+async function shapesBack(limit = 60000) {
+  const t = traceApi(), n = (t && t.coming) || 0; if (!n) return;
+  const text = `Waiting for the ${n === 1 ? 'shape' : `${n} shapes`} that the reload brings back …`; tell(text, '', '', limit);
+  for (const end = Date.now() + limit; traceApi() === t && t.coming && Date.now() < end;) await sleep(250);
+  if ($('told').textContent === text) tell('');
+}
+/** before a file is made: what the last one has and this page does not, since a reload (#506), and `also` (#526). False: do not save.
+ *  It waits only for shapes that the redraw brings back (shapesBack), else it asks at once */
 async function askAway(also = '') {
+  await shapesBack();
   const t = traceApi(), away = t && t.away(true), text = [also, away].filter(Boolean).join('. '); if (!text) return true;
   const waits = away && !also && t.waiting && !t.awayKinds(true);                // they only wait for an approval (#531)
   const r = await askChoice({ doc: document, id: 'away-dialog', title: 'Save without them?', intro: `${text}.`, lines: ['The new file will not have them.', ...(waits ? ['To keep them, approve them in the bar above before you save.'] : away ? ['To keep them, open the saved file again before you go on. Do not write over it.'] : [])],
