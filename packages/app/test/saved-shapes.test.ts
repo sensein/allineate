@@ -112,7 +112,7 @@ function viewer(asset: string, layers: Layer[] = []): Hook {
     },
     say: () => {},
     openSource: async () => ({ z: { levels: [{ sp: [1, 1, 1], shape: SIZE }], top: 0 }, off: [0, 0, 0] }),
-    imageSource: () => ({ ids: [asset] }),
+    imageSource: (j: { layers: Layer[] }) => ({ ids: [String(j.layers.find((l) => l.type === 'image')?.source ?? asset)] }), // the first image layer, as Neuroglancer's page takes it
     segUrl: (P: unknown) => JSON.stringify(P),
     segSource: (url: string) => ({ url }),
     segAlpha: () => 0.4,
@@ -500,4 +500,44 @@ describe('own shapes after a reload that are not back yet (#531)', () => {
     expect(onScreen(p).size).toBe(1);
     await check(p, m, 1);
   });
+});
+
+describe('after a reload: a project on another image, and image layers in another order (#521)', () => {
+  for (const [from, sets] of [
+    ['a project', 1],
+    ['a project with two label sets', 2],
+  ] as const)
+    it(`${from}, another image, a reload there: nothing is said there; its own image names what is missing, and Save asks`, async () => {
+      const p = await begin(from);
+      const m = onScreen(p);
+      await go(p, ['NN', 'reload'], m, m, false);
+      expect(p.hook.trace.away(true), 'the other image does not speak of the project').toBeNull();
+      expect(p.hook.trace.unsaved(), 'and has nothing unsaved').toBeNull();
+      await go(p, ['reload', 'LEC'], m, m, false);
+      expect(p.hook.trace.away()).toMatch(new RegExp(`2 shapes${sets > 1 ? ', 1 comment and 1 other label set' : ' and 1 comment'}`));
+      await check(p, m, sets);
+    });
+  /** a second stain beside the first, as two image layers; then the second on top */
+  const stains = (p: Page) => p.hook.layers().unshift({ type: 'image', name: 'LEC', source: 'LEC' }, { type: 'image', name: 'NN', source: 'NN' }); // prettier-ignore
+  const swap = (p: Page) => {
+    const l = p.hook.layers(),
+      [i, k] = ['LEC', 'NN'].map((n) => l.findIndex((x) => x.name === n));
+    [l[i], l[k]] = [l[k]!, l[i]!];
+  };
+  for (const then of ['a reload', 'a shape drawn', 'a reload and a shape drawn'])
+    it(`two stains, the second moved on top, then ${then}: the shapes are those of the first stain, and come back`, async () => {
+      const p = new Page();
+      stains(p);
+      await draw(p, 2);
+      await draw(p, 20);
+      await comment(p, p.hook.trace.shapes()[0]!.id, 'first');
+      await p.save();
+      const m = onScreen(p);
+      swap(p);
+      if (then.includes('reload')) await p.reload();
+      expect(onScreen(p), 'the shapes are back').toEqual(m);
+      expect(p.hook.trace.away(true), 'nothing is missing').toBeNull();
+      if (then.includes('drawn')) await change(p, 'a new shape', m);
+      await check(p, m, 1);
+    });
 });
