@@ -321,19 +321,40 @@ function rowsOf(text) {
     return Object.fromEntries(heads.map((h2, i) => [h2, (cells[i] ?? "").trim()]).filter(([, v]) => v && v !== "n/a"));
   });
 }
+function cameFrom(s) {
+  const mri = /[/_]ses-MRI[/_]/.test(str(s.SpatialReference, 400));
+  const where = str(s.Template) ? `Template: ${str(s.Template)}` : mri ? "From the MRI of this brain" : "Template not stated";
+  const program = str(obj(s.made_with).version, 80) || str(obj(s.made_with).program, 80);
+  const names = /Desikan-Killiany/.test(str(s.Description, 1e3)) ? "Desikan-Killiany names" : "names";
+  const dandiset = str(obj(s.source_label).dandiset, 40);
+  const kind = /\blayers?\b/.test(str(s.what_the_labels_are)) ? "layer labels" : "labels";
+  const how = /^not documented/i.test(str(s.how_the_source_was_made)) ? " (how they were made is not documented)" : "";
+  const what = str(s.Atlas) ? `Atlas: ${str(s.Atlas).split(";")[0]}` : program ? `${names} by ${program}` : dandiset ? `${kind} of ${dandiset}${how}` : "atlas not stated";
+  return `${where} · ${what}`;
+}
 var UNCHECKED = "Made by software, not checked by an anatomist.";
+var NO_BETTER = 0.9;
 function setFacts(side) {
   const s = obj(side);
   const checked = s.checked_by_person === true || s.CheckedByPerson === true;
-  const warn = list(s.known_problems).slice(0, 5).map((p) => str(p, 400)).filter(Boolean);
-  const away = Object.entries(obj(obj(s.over_the_strips).strips_with_missing_images_that_lie_elsewhere_mm)).slice(0, 30).map(([strip, mm]) => `${str(strip, 40)} (${number(mm) === null ? "distance not known" : `${number(mm)} mm`})`);
-  if (away.length) warn.push(`Images are missing in these strips, so their tissue can lie off the regions by up to: ${away.join(", ")}.`);
+  const by = str(s.checked_by, 80) || str(s.CheckedBy, 80) || "a person";
+  const warn = list(s.known_problems).slice(0, 5).map((p) => ({ text: str(p, 400), file: true })).filter((w) => w.text);
+  const away = /* @__PURE__ */ new Map();
+  for (const [strip, mm] of Object.entries(obj(obj(s.over_the_strips).strips_with_missing_images_that_lie_elsewhere_mm)).slice(0, 30)) {
+    const stain = /^([A-Za-z0-9]{1,20}) strip /.exec(strip)?.[1] ?? "";
+    const far = `${str(strip, 40)} (${number(mm) === null ? "distance not known" : `${number(mm)} mm`})`;
+    away.set(stain, [...away.get(stain) ?? [], far]);
+  }
+  warn.unshift(
+    ...[...away].map(([stain, far]) => ({
+      text: `Images are missing in these strips, so their tissue can lie off the regions by up to: ${far.join(", ")}.`,
+      file: false,
+      stain
+    }))
+  );
   const place = obj(s.place_in_the_MRI);
   const moved = number(place.moved_median_mm);
-  if (place.state === "moved")
-    warn.push(
-      `Over the MRI and the photo beside the slab, the regions lie off${moved === null ? "" : ` by about ${moved.toFixed(1)} mm`}: this slab got a new place.`
-    );
+  const beside = place.state === "moved" ? `Over the MRI and the photo beside the slab, the regions lie off${moved === null ? "" : ` by about ${moved.toFixed(1)} mm`}: this slab got a new place.` : "";
   const trust = [];
   for (const p of list(s.Pieces).slice(0, 12).map(obj)) {
     const [dice, sd, agree] = [number(p.outline_dice), number(p.depth_sd_mm), number(p.gray_white_agreement)];
@@ -345,8 +366,14 @@ function setFacts(side) {
     ].filter(Boolean);
     if (said.length) trust.push(`${(str(p.piece, 40) || "section").replace(/^./, (c) => c.toUpperCase())}: ${said.join(", ")}.`);
   }
+  const blind = [];
   const stains = Object.entries(obj(obj(s.border_fit).after_the_bend)).slice(0, 8).flatMap(([stain, q]) => {
     const [mm, wrong] = [number(obj(q).median_mm), number(obj(obj(q).labels_moved_8_mm).median_mm)];
+    if (mm !== null && wrong !== null && mm > NO_BETTER * wrong)
+      blind.push({
+        stain: str(stain, 20),
+        text: `${str(stain, 20)} does not tell whether the regions fit: they lie ${mm} mm from its border, and ${wrong} mm when put at a wrong place.`
+      });
     return mm === null ? [] : [`${str(stain, 20)} ${mm} mm${wrong === null ? "" : ` (${wrong} mm for labels put at a wrong place)`}`];
   });
   if (stains.length) trust.push(`From the border of gray and white in the stain, median: ${stains.join(", ")}.`);
@@ -354,13 +381,17 @@ function setFacts(side) {
   if (assigned !== null) trust.push(`${assigned} % of the tissue has a name.`);
   const made = obj(s.made_with);
   const source = [str(s.Atlas), str(s.Template), str(made.version) || str(made.program), str(s.how_the_source_was_made)];
-  return { status: checked ? "Checked by a person, says the file." : UNCHECKED, warn, trust, source: source.filter(Boolean).join(". ") };
+  const status = checked ? `${UNCHECKED} The file says it was checked by ${by.replace(/\.$/, "")}.` : UNCHECKED;
+  return { status, warn, beside, blind, trust, from: cameFrom(s), source: source.filter(Boolean).join(". ") };
 }
 var NONE = /^(not assigned|unassigned|unknown|background)$/i;
 var SIDE = { lh: "left hemisphere", rh: "right hemisphere", left: "left hemisphere", right: "right hemisphere" };
+var WORDS = "caudal|rostral|lateral|medial|superior|inferior|anterior|posterior|middle|transverse|isthmus|pars|cingulate|frontal|temporal|parietal|occipital|orbitofrontal|orbitalis|opercularis|triangularis|pole";
+var JOINED = new RegExp(`^(?:${WORDS})+$`);
+var inWords = (name) => name === "bankssts" ? "banks of the superior temporal sulcus" : JOINED.test(name) ? name.match(new RegExp(WORDS, "g")).join(" ") : name;
 function freeSurfer(name) {
   const ctx = /^ctx-(lh|rh)-([a-z]+)$/.exec(name);
-  if (ctx) return { name: ctx[2], above: ["cerebral cortex", SIDE[ctx[1]]] };
+  if (ctx) return { name: inWords(ctx[2]), above: ["cerebral cortex", SIDE[ctx[1]]] };
   const side = /^(Left|Right)-([A-Za-z-]+)$/.exec(name);
   return side ? { name: side[2].replace(/-/g, " "), above: [SIDE[side[1].toLowerCase()]] } : null;
 }
@@ -392,6 +423,7 @@ function regionsOf(named, side, table, terms) {
     out.set(id, {
       id,
       name: fs?.name ?? (full || `label ${id}, without a name`),
+      inFile: fs ? full : "",
       color: n.color,
       above: fs?.above ?? levelsAbove(terms, row.homba_id ?? row.uberon_id ?? ""),
       trust: [
@@ -629,17 +661,35 @@ function createRegionLayer(viewer, doc, tell, caption) {
       g.lineWidth = 1.6 + wide;
       g.stroke(line);
     }
-    if (!seen.length) return;
-    g.setLineDash([]);
-    g.globalAlpha = 1;
-    g.font = "12px system-ui, sans-serif";
-    g.textAlign = "center";
-    g.lineWidth = 3;
-    g.strokeStyle = "rgba(0,0,0,.8)";
-    g.strokeText(caption, v.width / 2, 58, v.width - 16);
-    g.fillStyle = "#fff";
-    g.fillText(caption, v.width / 2, 58, v.width - 16);
   }
+  const cut = win.createImageBitmap;
+  const withRegions = async (...a) => {
+    const own = viewer.display.canvas;
+    const plain = await cut.apply(win, a);
+    if (!at || !own || a[0] !== own) return plain;
+    const c = doc.createElement("canvas");
+    [c.width, c.height] = [plain.width, plain.height];
+    const g = c.getContext("2d");
+    g.drawImage(plain, 0, 0);
+    const all = own.getBoundingClientRect();
+    const k = own.width / all.width;
+    const [x0, y0] = a.length > 3 ? [Number(a[1]), Number(a[2])] : [0, 0];
+    for (const [el, drawn] of made) {
+      const r = el.getBoundingClientRect();
+      const [x, y] = [(r.left + el.clientLeft - all.left) * k - x0, (r.top + el.clientTop - all.top) * k - y0];
+      g.drawImage(drawn, x, y, el.clientWidth * k, el.clientHeight * k);
+    }
+    const size = Math.max(11, Math.round(Math.min(c.height / 45, c.width / 40)));
+    g.fillStyle = "rgba(0,0,0,.75)";
+    g.fillRect(0, 0, c.width, size * 1.9);
+    g.font = `${size}px system-ui, sans-serif`;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillStyle = "#ffd48a";
+    g.fillText(caption, c.width / 2, size, c.width - size);
+    return cut.call(win, c);
+  };
+  win.createImageBitmap = withRegions;
   function redraw() {
     try {
       const now = panels();
@@ -710,7 +760,20 @@ function createRegionLayer(viewer, doc, tell, caption) {
       redraw();
     },
     redraw,
+    seen() {
+      try {
+        const now = panels();
+        return {
+          flat: now.some((p) => pixels(viewOf(p))),
+          layers: [...new Set(now.flatMap((p) => layersOf(p).filter((l) => l.visible).map((l) => l.name)))]
+          // prettier-ignore
+        };
+      } catch {
+        return { flat: true, layers: [] };
+      }
+    },
     dispose() {
+      if (win.createImageBitmap === withRegions) win.createImageBitmap = cut;
       off?.();
       win.removeEventListener("pointermove", point, true);
       win.removeEventListener("pointerdown", point, true);
@@ -765,6 +828,16 @@ function outlines(v, width, height, from = 0) {
       found.get(id).rings.push(Float32Array.from(ring));
     }
   return [...found].map(([id, r]) => ({ id, ...r })).sort((a, b) => b.area - a.area);
+}
+function inSteps(ring, most) {
+  const out = [];
+  for (let k = 0; k < ring.length; k += 2) {
+    const [x, y] = [ring[k], ring[k + 1]];
+    const [u, v] = [ring[(k + 2) % ring.length], ring[(k + 3) % ring.length]];
+    const n = Math.max(1, Math.ceil(Math.hypot(u - x, v - y) / most));
+    for (let i = 0; i < n; i++) out.push(x + (u - x) * i / n, y + (v - y) * i / n);
+  }
+  return out;
 }
 
 // packages/app/src/regions/zarr.ts
@@ -1046,6 +1119,7 @@ var bytes = async (url, most) => {
     return all;
   }
 };
+var STEP2 = 4;
 var KEPT = 6;
 var cssColor = (c) => /^#[0-9a-f]{6}$/.test(c) ? c : "#ffffff";
 function installRegions(o) {
@@ -1056,6 +1130,7 @@ function installRegions(o) {
   let layer = null;
   let busy = null;
   let listed = "";
+  let none = "";
   const opened = /* @__PURE__ */ new Map();
   const once = (f) => {
     let p = null;
@@ -1083,6 +1158,7 @@ function installRegions(o) {
     value: "100",
     "aria-label": "Opacity of the regions"
   });
+  const from = h("p", { className: "note", id: "regions-from" });
   const status = h("p", { className: "note", id: "regions-status", role: "status" });
   const warn = h("div", { id: "regions-warn" });
   const said = h("div", {});
@@ -1103,6 +1179,7 @@ function installRegions(o) {
     "div",
     { id: "regions", hidden: true },
     h("div", { className: "ci-bar" }, h("label", {}, box, h("b", {}, "Regions")), which),
+    from,
     status,
     rest
   );
@@ -1117,13 +1194,18 @@ function installRegions(o) {
 #regions li { display:flex; gap:6px; align-items:baseline; } #regions li i { flex:none; width:10px; height:10px; border:1px solid #8888; }
 #regions li small { color:var(--muted); }
 #regions-warn p { margin:4px 0 0; padding:4px 8px; border-left:3px solid #e0a040; font-size:12.5px; }
-#regions [hidden] { display:none; }
+#regions [hidden], #regions-from:empty { display:none; }
 @media (pointer:coarse) { #regions .ci-bar label, #regions summary { min-height:44px; line-height:44px; } }`
     })
   );
   const note = (t) => h("p", { className: "note" }, t);
   const say = (t) => {
     status.textContent = t;
+  };
+  const cannot = (t) => {
+    none = t;
+    say(t);
+    warnNow();
   };
   async function open(place, s, signal) {
     const table = async () => {
@@ -1181,8 +1263,9 @@ function installRegions(o) {
         const path = new Path2D();
         const box2 = [Infinity, Infinity, -Infinity, -Infinity];
         for (const ring of r.rings) {
-          for (let k = 0; k < ring.length; k += 2) {
-            const [x, y] = p.back(first[2] + (ring[k] - 0.5) * um[2], first[1] + (ring[k + 1] - 0.5) * um[1]);
+          const all = p.um2 ? ring : inSteps(ring, STEP2);
+          for (let k = 0; k < all.length; k += 2) {
+            const [x, y] = p.back(first[2] + (all[k] - 0.5) * um[2], first[1] + (all[k + 1] - 0.5) * um[1]);
             if (k) path.lineTo(x, y);
             else path.moveTo(x, y);
             box2[0] = Math.min(box2[0], x);
@@ -1198,9 +1281,19 @@ function installRegions(o) {
     }
     return d;
   }
-  const named = (p, id) => p.regions.get(id) ?? { id, name: `label ${id}, without a name`, color: "#ffffff", above: [], trust: "", unused: "", none: false };
+  const named = (p, id) => p.regions.get(id) ?? {
+    id,
+    name: `label ${id}, without a name`,
+    inFile: "",
+    color: "#ffffff",
+    above: [],
+    trust: "",
+    unused: "",
+    none: false
+  };
+  const current = () => (o.shown()?.key ?? "") === key;
   function tell(x, y, z) {
-    const p = now?.placed;
+    const p = current() ? now?.placed : null;
     const i = p ? p.plane(z) : -1;
     if (!p || i < 0) return null;
     const { size, um, first, values } = p.image;
@@ -1219,16 +1312,19 @@ function installRegions(o) {
         above.length ? `in: ${above.join(" › ")}` : "",
         g.unused ? `Do not use this region: ${g.unused}.` : "",
         p.certain?.values[at] === 2 ? "Less certain here." : "",
-        g.trust
+        g.trust,
+        g.inFile ? `In the file: ${g.inFile}` : ""
       ].filter(Boolean)
     };
   }
   function clear() {
     now = null;
+    none = "";
     listed = "";
     layer?.o.set(null, { alpha: 1, fill: false });
     o.layer(null);
     rest.hidden = true;
+    from.textContent = "";
   }
   function draw() {
     const v = o.viewer();
@@ -1237,13 +1333,13 @@ function installRegions(o) {
       layer?.o.dispose();
       layer = {
         of: v.viewer,
-        o: createRegionLayer(v.viewer, v.doc, tell, `Regions: ${now.placed.facts.status.replace(/^./, (c) => c.toLowerCase())}`)
+        o: createRegionLayer(v.viewer, v.doc, tell, `Regions: ${UNCHECKED.replace(/^./, (c) => c.toLowerCase())}`)
       };
     }
     const { placed, set } = now;
     const [alpha2, fill2] = [(choice.alpha ?? 100) / 100, !!choice.fill];
     o.layer(fill2 && placed.um2 ? segmentationLayer(placed.image, placed.regions, set.key, placed.um2, alpha2 * FILL) : null);
-    layer.o.set((z) => planeOf(placed, z).regions, { alpha: alpha2, fill: fill2 && !placed.um2 });
+    layer.o.set((z) => current() ? planeOf(placed, z).regions : [], { alpha: alpha2, fill: fill2 && !placed.um2 });
   }
   function list3() {
     const v = o.viewer();
@@ -1263,7 +1359,7 @@ function installRegions(o) {
         color.style.background = cssColor(g.color);
         return h(
           "li",
-          { title: [...g.above, g.trust].filter(Boolean).join(" · ") },
+          { title: [...g.above, g.trust, g.inFile && `in the file: ${g.inFile}`].filter(Boolean).join(" · ") },
           color,
           h("span", {}, g.name, g.unused ? h("small", {}, " do not use") : null)
         );
@@ -1272,10 +1368,47 @@ function installRegions(o) {
   }
   function details(f) {
     say(f.status);
-    warn.replaceChildren(...f.warn.map((t) => h("p", {}, t)));
+    from.textContent = f.from;
+    const all = [...f.warn, { text: f.beside, file: false }, ...f.blind.map((b) => ({ text: b.text, file: false }))].filter((w) => w.text);
+    warn.replaceChildren(...all.map((w) => h("p", {}, w.file ? "From the file: " : "", w.text)));
     said.replaceChildren(...[...f.trust, f.source].filter(Boolean).map(note));
     if (!said.childNodes.length) said.append(note("The file does not say."));
     rest.hidden = false;
+  }
+  function warnings() {
+    if (!choice.on) return [];
+    if (none) return [{ text: `No regions here. ${none}` }];
+    const v = o.viewer();
+    if (!now || !v || !layer) return [];
+    const { placed } = now;
+    const { flat, layers } = layer.o.seen();
+    const areas = !!choice.fill && !!placed.um2;
+    if (!flat && !areas) return [{ text: "No regions here. The outlines show in views of the xy plane only." }];
+    const z = v.viewer.coordinateSpace.value.names.indexOf("z");
+    const at = z < 0 ? 0 : v.viewer.navigationState.position.value[z];
+    if (placed.plane(at) < 0) return [{ text: "No regions here. The labels do not reach this plane." }];
+    if (!planeOf(placed, at).regions.length) return [{ text: "No regions here. The labels have none in this plane." }];
+    const f = placed.facts;
+    const stains = new Set(layers.map((l) => /^view: ([A-Za-z0-9]+)( in color)?$/.exec(l)?.[1] ?? o.stainOf(l)));
+    return [
+      { text: UNCHECKED },
+      ...f.beside && layers.some((l) => /^view: (mri|photo)\b/.test(l)) ? [{ text: f.beside }] : [],
+      ...f.blind.filter((b) => stains.has(b.stain)).map((b) => ({ text: b.text })),
+      ...f.warn.filter((w) => !w.stain || stains.has(w.stain))
+    ];
+  }
+  function warnNow() {
+    const all = warnings();
+    const sure = !!now && all.length > 0;
+    o.warnings.set("regions", all, {
+      text: sure ? "How sure is it?" : "Open Display",
+      go() {
+        o.openDisplay();
+        if (sure) more.open = true;
+        (sure ? more : own).scrollIntoView({ block: "nearest" });
+        (sure ? more.querySelector("summary") : box).focus({ preventScroll: true });
+      }
+    });
   }
   function render() {
     box.checked = choice.on;
@@ -1298,23 +1431,25 @@ function installRegions(o) {
     sets = [];
     say("");
     render();
+    warnNow();
     if (!place || !choice.on) return;
-    if (at.no) return say(at.no);
+    if (at.no) return cannot(at.no);
     say("Looking for regions…");
     try {
       const found = await findLabels(place, image, getJson, ctl.signal);
       if (old()) return;
       sets = found;
       const set = found.find((s) => s.key === choice.set) ?? found[0];
-      if (!set) return say("There are no regions for this image yet.");
+      if (!set) return cannot("There are no regions for this image yet.");
       render();
       which.value = set.key;
       say(`Reading ${set.name}…`);
-      let f = opened.get(set.url);
+      const id = JSON.stringify([set.url, set.group, set.label]);
+      let f = opened.get(id);
       if (!f) {
-        opened.set(set.url, f = open(place, set, new AbortController().signal));
-        f.catch(() => opened.delete(set.url));
-        for (const url of [...opened.keys()].slice(0, -KEPT)) opened.delete(url);
+        opened.set(id, f = open(place, set, new AbortController().signal));
+        f.catch(() => opened.delete(id));
+        for (const k of [...opened.keys()].slice(0, -KEPT)) opened.delete(k);
       }
       const knots = at.slab ? (await joins()).slabs[`${at.slab.sub}/${at.slab.session}/${at.slab.sample}`]?.knots : null;
       const got = await f;
@@ -1332,10 +1467,11 @@ function installRegions(o) {
       render();
       draw();
       list3();
+      warnNow();
     } catch (e) {
       if (old()) return;
       const why = e.message;
-      say(
+      cannot(
         e instanceof LabelError ? `The regions cannot be shown: ${why}.` : `The regions could not be read (${why}). Switch them off and on to try again.`
       );
       o.log(`regions: ${why}`, "error");
@@ -1349,6 +1485,7 @@ function installRegions(o) {
       busy?.abort();
       clear();
       own.hidden = true;
+      warnNow();
     }
   };
   box.onchange = () => {
@@ -1362,6 +1499,7 @@ function installRegions(o) {
   fill.onchange = () => {
     choice = { ...choice, fill: fill.checked };
     draw();
+    warnNow();
   };
   alpha.oninput = () => {
     choice = { ...choice, alpha: +alpha.value };
@@ -1372,6 +1510,7 @@ function installRegions(o) {
     else if (now) {
       if (layer?.of !== o.viewer()?.viewer) draw();
       list3();
+      warnNow();
     }
   }, 400);
   return {
@@ -1428,11 +1567,14 @@ function segmentationLayer(l, regions, key, um, alpha) {
 export {
   LIMITS2 as LIMITS,
   LabelError,
+  NO_BETTER,
   UNCHECKED,
   addressOf,
   findLabels,
   freeSurfer,
   imageOf,
+  inSteps,
+  inWords,
   installRegions,
   labelPlace,
   levelsAbove,

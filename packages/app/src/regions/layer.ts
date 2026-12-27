@@ -21,6 +21,8 @@ export interface RegionLayer {
   /** what to draw at a plane of the viewer; null: nothing there */
   set(at: ((z: number) => readonly DrawnRegion[]) | null, look: Look): void;
   redraw(): void;
+  /** the views in which regions can be drawn: does one show their plane, and which layers of images are on in them */
+  seen(): { flat: boolean; layers: string[] };
   dispose(): void;
 }
 /** what is at a place of the viewer (voxels): its region, and lines of text, the first of them its name */
@@ -41,6 +43,7 @@ const edgeOf = (color: string): string => {
   return 0.3 * r + 0.59 * g + 0.11 * b < 90 ? '#fff' : '#000';
 };
 
+/** `caption`: what a picture saved from the viewer says of the regions in it */
 export function createRegionLayer(viewer: OverlayViewer, doc: Document, tell: Tell, caption: string): RegionLayer {
   let at: ((z: number) => readonly DrawnRegion[]) | null = null;
   let look: Look = { alpha: 1, fill: false };
@@ -108,18 +111,37 @@ export function createRegionLayer(viewer: OverlayViewer, doc: Document, tell: Te
       g.lineWidth = 1.6 + wide;
       g.stroke(line);
     }
-    // below the notes that the page puts at the top of the image: also with every panel closed, and in a picture of the screen, it says what this is
-    if (!seen.length) return;
-    g.setLineDash([]);
-    g.globalAlpha = 1;
-    g.font = '12px system-ui, sans-serif';
-    g.textAlign = 'center';
-    g.lineWidth = 3;
-    g.strokeStyle = 'rgba(0,0,0,.8)';
-    g.strokeText(caption, v.width / 2, 58, v.width - 16);
-    g.fillStyle = '#fff';
-    g.fillText(caption, v.width / 2, 58, v.width - 16);
   }
+  // The camera of the viewer saves what is on its own canvas, which has no outline and none of the page's signs. The copy that it cuts out
+  // for the file gets both: the outlines as they are on screen, and the sentence on what they are.
+  const cut = win.createImageBitmap;
+  const withRegions = async (...a: Parameters<typeof createImageBitmap>): Promise<ImageBitmap> => {
+    const own = viewer.display.canvas;
+    const plain = await (cut as (...q: unknown[]) => Promise<ImageBitmap>).apply(win, a);
+    if (!at || !own || a[0] !== own) return plain;
+    const c = doc.createElement('canvas');
+    [c.width, c.height] = [plain.width, plain.height];
+    const g = c.getContext('2d')!;
+    g.drawImage(plain, 0, 0);
+    const all = own.getBoundingClientRect();
+    const k = own.width / all.width;
+    const [x0, y0] = a.length > 3 ? [Number(a[1]), Number(a[2])] : [0, 0];
+    for (const [el, drawn] of made) {
+      const r = el.getBoundingClientRect();
+      const [x, y] = [(r.left + el.clientLeft - all.left) * k - x0, (r.top + el.clientTop - all.top) * k - y0];
+      g.drawImage(drawn, x, y, el.clientWidth * k, el.clientHeight * k);
+    }
+    const size = Math.max(11, Math.round(Math.min(c.height / 45, c.width / 40)));
+    g.fillStyle = 'rgba(0,0,0,.75)';
+    g.fillRect(0, 0, c.width, size * 1.9);
+    g.font = `${size}px system-ui, sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = '#ffd48a';
+    g.fillText(caption, c.width / 2, size, c.width - size);
+    return (cut as (q: HTMLCanvasElement) => Promise<ImageBitmap>).call(win, c);
+  };
+  win.createImageBitmap = withRegions as typeof createImageBitmap;
   function redraw() {
     try {
       const now = panels();
@@ -195,7 +217,19 @@ export function createRegionLayer(viewer: OverlayViewer, doc: Document, tell: Te
       redraw();
     },
     redraw,
+    seen() {
+      try {
+        const now = panels();
+        return {
+          flat: now.some((p) => pixels(viewOf(p))),
+          layers: [...new Set(now.flatMap((p) => layersOf(p).filter((l) => l.visible).map((l) => l.name)))], // prettier-ignore
+        };
+      } catch {
+        return { flat: true, layers: [] }; // the panels are being rebuilt
+      }
+    },
     dispose() {
+      if (win.createImageBitmap === withRegions) win.createImageBitmap = cut;
       off?.();
       win.removeEventListener('pointermove', point, true);
       win.removeEventListener('pointerdown', point, true);

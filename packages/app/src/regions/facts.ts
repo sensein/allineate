@@ -28,6 +28,8 @@ export function rowsOf(text: string): Record<string, string>[] {
 export interface Region {
   id: number;
   name: string;
+  /** its name in the file, when it is shown in other words; else '' */
+  inFile: string;
   color: string;
   /** the levels above it, the nearest first */
   above: string[];
@@ -39,35 +41,73 @@ export interface Region {
   none: boolean;
 }
 export interface SetFacts {
-  /** who made it, and whether a person has checked it */
+  /** who made it, and whether a person has checked it: our words, and after them what the file says */
   status: string;
-  /** what is wrong with it or with its place: shown at once */
-  warn: string[];
+  /** what is wrong with it: the page's own sentences, some for one stain only, and those of the file */
+  warn: { text: string; file: boolean; stain?: string }[];
+  /** what holds only over the MRI and the photo beside the slab; '' when nothing does */
+  beside: string;
+  /** of each stain: does its border tell whether the labels fit? Only the stains that do not */
+  blind: { stain: string; text: string }[];
   /** what the file says of how sure it is */
   trust: string[];
-  /** where it came from */
+  /** which template and which atlas, in one line */
+  from: string;
+  /** where it came from, in the words of the file */
   source: string;
 }
 
+/** Which template placed the labels, and whose names they have; labels of a slab came from the MRI of the same brain, without a template. */
+function cameFrom(s: Obj): string {
+  const mri = /[/_]ses-MRI[/_]/.test(str(s.SpatialReference, 400));
+  const where = str(s.Template) ? `Template: ${str(s.Template)}` : mri ? 'From the MRI of this brain' : 'Template not stated';
+  const program = str(obj(s.made_with).version, 80) || str(obj(s.made_with).program, 80);
+  const names = /Desikan-Killiany/.test(str(s.Description, 1000)) ? 'Desikan-Killiany names' : 'names';
+  const dandiset = str(obj(s.source_label).dandiset, 40);
+  const kind = /\blayers?\b/.test(str(s.what_the_labels_are)) ? 'layer labels' : 'labels';
+  const how = /^not documented/i.test(str(s.how_the_source_was_made)) ? ' (how they were made is not documented)' : '';
+  const what = str(s.Atlas)
+    ? `Atlas: ${str(s.Atlas).split(';')[0]!}`
+    : program
+      ? `${names} by ${program}`
+      : dandiset
+        ? `${kind} of ${dandiset}${how}`
+        : 'atlas not stated';
+  return `${where} · ${what}`;
+}
+
 export const UNCHECKED = 'Made by software, not checked by an anatomist.';
-/** Only a file that says that a person has checked it is not called unchecked. */
+/** a stain tells nothing about the fit when the labels lie hardly closer to its border than the same labels 8 mm away: more than this share */
+export const NO_BETTER = 0.9;
+/** A file can say that somebody checked it. That is said too, but it does not take our own sentence back: anybody can write such a file. */
 export function setFacts(side: unknown): SetFacts {
   const s = obj(side);
   const checked = s.checked_by_person === true || s.CheckedByPerson === true;
-  const warn = list(s.known_problems)
+  const by = str(s.checked_by, 80) || str(s.CheckedBy, 80) || 'a person';
+  const warn: SetFacts['warn'] = list(s.known_problems)
     .slice(0, 5)
-    .map((p) => str(p, 400))
-    .filter(Boolean);
-  const away = Object.entries(obj(obj(s.over_the_strips).strips_with_missing_images_that_lie_elsewhere_mm))
-    .slice(0, 30)
-    .map(([strip, mm]) => `${str(strip, 40)} (${number(mm) === null ? 'distance not known' : `${number(mm)} mm`})`);
-  if (away.length) warn.push(`Images are missing in these strips, so their tissue can lie off the regions by up to: ${away.join(', ')}.`);
+    .map((p) => ({ text: str(p, 400), file: true }))
+    .filter((w) => w.text);
+  // the images of one stain can be missing where those of another are there: `YO strip 3`
+  const away = new Map<string, string[]>();
+  for (const [strip, mm] of Object.entries(obj(obj(s.over_the_strips).strips_with_missing_images_that_lie_elsewhere_mm)).slice(0, 30)) {
+    const stain = /^([A-Za-z0-9]{1,20}) strip /.exec(strip)?.[1] ?? '';
+    const far = `${str(strip, 40)} (${number(mm) === null ? 'distance not known' : `${number(mm)} mm`})`;
+    away.set(stain, [...(away.get(stain) ?? []), far]);
+  }
+  warn.unshift(
+    ...[...away].map(([stain, far]) => ({
+      text: `Images are missing in these strips, so their tissue can lie off the regions by up to: ${far.join(', ')}.`,
+      file: false,
+      stain,
+    })),
+  );
   const place = obj(s.place_in_the_MRI);
   const moved = number(place.moved_median_mm);
-  if (place.state === 'moved')
-    warn.push(
-      `Over the MRI and the photo beside the slab, the regions lie off${moved === null ? '' : ` by about ${moved.toFixed(1)} mm`}: this slab got a new place.`,
-    );
+  const beside =
+    place.state === 'moved'
+      ? `Over the MRI and the photo beside the slab, the regions lie off${moved === null ? '' : ` by about ${moved.toFixed(1)} mm`}: this slab got a new place.`
+      : '';
 
   const trust: string[] = [];
   for (const p of list(s.Pieces).slice(0, 12).map(obj)) {
@@ -80,10 +120,16 @@ export function setFacts(side: unknown): SetFacts {
     ].filter(Boolean);
     if (said.length) trust.push(`${(str(p.piece, 40) || 'section').replace(/^./, (c) => c.toUpperCase())}: ${said.join(', ')}.`);
   }
+  const blind: SetFacts['blind'] = [];
   const stains = Object.entries(obj(obj(s.border_fit).after_the_bend))
     .slice(0, 8)
     .flatMap(([stain, q]) => {
       const [mm, wrong] = [number(obj(q).median_mm), number(obj(obj(q).labels_moved_8_mm).median_mm)];
+      if (mm !== null && wrong !== null && mm > NO_BETTER * wrong)
+        blind.push({
+          stain: str(stain, 20),
+          text: `${str(stain, 20)} does not tell whether the regions fit: they lie ${mm} mm from its border, and ${wrong} mm when put at a wrong place.`,
+        });
       return mm === null ? [] : [`${str(stain, 20)} ${mm} mm${wrong === null ? '' : ` (${wrong} mm for labels put at a wrong place)`}`];
     });
   if (stains.length) trust.push(`From the border of gray and white in the stain, median: ${stains.join(', ')}.`);
@@ -91,15 +137,23 @@ export function setFacts(side: unknown): SetFacts {
   if (assigned !== null) trust.push(`${assigned} % of the tissue has a name.`);
   const made = obj(s.made_with);
   const source = [str(s.Atlas), str(s.Template), str(made.version) || str(made.program), str(s.how_the_source_was_made)];
-  return { status: checked ? 'Checked by a person, says the file.' : UNCHECKED, warn, trust, source: source.filter(Boolean).join('. ') };
+  const status = checked ? `${UNCHECKED} The file says it was checked by ${by.replace(/\.$/, '')}.` : UNCHECKED;
+  return { status, warn, beside, blind, trust, from: cameFrom(s), source: source.filter(Boolean).join('. ') };
 }
 
 const NONE = /^(not assigned|unassigned|unknown|background)$/i;
 const SIDE: Record<string, string> = { lh: 'left hemisphere', rh: 'right hemisphere', left: 'left hemisphere', right: 'right hemisphere' };
+const WORDS =
+  'caudal|rostral|lateral|medial|superior|inferior|anterior|posterior|middle|transverse|isthmus|pars|cingulate|frontal|temporal|parietal|' +
+  'occipital|orbitofrontal|orbitalis|opercularis|triangularis|pole';
+const JOINED = new RegExp(`^(?:${WORDS})+$`);
+/** `caudalanteriorcingulate`: caudal anterior cingulate. A name that is not made of these words stays as it is. */
+export const inWords = (name: string): string =>
+  name === 'bankssts' ? 'banks of the superior temporal sulcus' : JOINED.test(name) ? name.match(new RegExp(WORDS, 'g'))!.join(' ') : name;
 /** The names of FreeSurfer say where a region is: `ctx-rh-insula`, `Right-Putamen`. */
 export function freeSurfer(name: string): { name: string; above: string[] } | null {
   const ctx = /^ctx-(lh|rh)-([a-z]+)$/.exec(name);
-  if (ctx) return { name: ctx[2]!, above: ['cerebral cortex', SIDE[ctx[1]!]!] };
+  if (ctx) return { name: inWords(ctx[2]!), above: ['cerebral cortex', SIDE[ctx[1]!]!] };
   const side = /^(Left|Right)-([A-Za-z-]+)$/.exec(name);
   return side ? { name: side[2]!.replace(/-/g, ' '), above: [SIDE[side[1]!.toLowerCase()]!] } : null;
 }
@@ -140,6 +194,7 @@ export function regionsOf(
     out.set(id, {
       id,
       name: fs?.name ?? (full || `label ${id}, without a name`),
+      inFile: fs ? full : '',
       color: n.color,
       above: fs?.above ?? levelsAbove(terms, row.homba_id ?? row.uberon_id ?? ''),
       trust: [
