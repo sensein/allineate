@@ -170,7 +170,7 @@ class Page {
   hook!: Hook;
   image = 'LEC';
   project!: ProjectUi;
-  saved!: SavedShapes<TraceState, { docs: { name: string; text: string }[]; same: boolean }, Hook>;
+  saved!: SavedShapes<TraceState, { sets: number; same: boolean }, Hook>;
   asked = '';
   private tab = new Map<string, string>();
   constructor() {
@@ -238,6 +238,15 @@ class Page {
     await this.hook.shown();
     if (kept && this.hook.trace.asLoaded) await this.hook.trace.takeDraft(kept, true);
     await this.back(false);
+  }
+  /** "Export labels" */
+  async exportLabels() {
+    const t = this.hook.trace;
+    const m = t.mark();
+    const kept = this.project.savePoint(this.hook);
+    const text = await t.exportJson();
+    t.saved(m);
+    kept(text);
   }
   /** Save: the label documents of the file */
   async save() {
@@ -360,6 +369,30 @@ async function check(p: Page, m: Model, sets: number): Promise<Model> {
   return file;
 }
 
+/** Save on another image (#556). `m`: what was last saved on LEC. known: it belongs to a project that this page still has, so Save asks whether to keep
+ *  its labels, and they are in the file as they were last saved.
+ *  named: how many label sets a reload on that image lost: Save names them, once.
+ *  Shapes that were drawn here, or before a reload, are in their own file, and not here */
+async function saveElsewhere(p: Page, m: Model, sets: number, known: boolean, named = 0) {
+  await p.open('NN');
+  await draw(p, 30);
+  const own = [...onScreen(p).keys()];
+  const docs = await p.save();
+  const all = docs.filter((d) => d.name !== 'second').flatMap((d) => d.shapes);
+  expect(all.filter((s) => own.includes(s.id)).length, 'the shapes of this image, once').toBe(own.length);
+  const lec = all.filter((s) => !own.includes(s.id));
+  const file: Model = new Map(lec.map((s) => [s.id, { vertices: s.vertices, records: s.records ?? [] }]));
+  expect(lec.length, 'each shape of the project once').toBe(file.size);
+  expect(file, 'the shapes of the project as they were last saved').toEqual(known ? m : new Map());
+  expect(docs.filter((d) => d.name === 'second' && d.shapes.length === 1).length, 'the other label set').toBe(known ? sets - 1 : 0);
+  expect(confirms.length, 'Save asks once about the labels of the project').toBe(known ? 1 : 0);
+  if (known) expect(confirms.pop()).toMatch(/not shown.*Keep them/s);
+  expect(+(/(\d+) other label set/.exec(p.asked)?.[1] ?? 0), `label sets that Save names: ${p.asked}`).toBe(named);
+  expect(p.asked).not.toMatch(/shape|comment/);
+  await p.open('LEC');
+  await check(p, m, known ? sets : 1);
+}
+
 describe('the saved file after every order of steps (#539)', () => {
   for (const [from, sets] of [
     ['drawn', 1],
@@ -393,6 +426,28 @@ describe('the saved file after every order of steps (#539)', () => {
           await change(p, 'a comment', left);
           const second = await check(p, left, sets);
           await check(p, await go(p, ['NN', 'LEC'], new Map(second), second, false), 1 + (sets - 1) * (steps.includes('reload') ? 0 : 1));
+        });
+        it.each(Object.keys(CHANGES))('after %s that was saved, and Save on another image', async (what) => {
+          const p = await begin(from);
+          const m = onScreen(p);
+          await change(p, what, m);
+          const first = await check(p, m, sets);
+          const left = await go(p, steps, new Map(first), first, false);
+          await change(p, what, left);
+          const second = await check(p, left, sets);
+          const known = from !== 'drawn' && !steps.includes('reload');
+          const lost = from !== 'drawn' && steps.join().startsWith('NN,reload') ? sets : 0;
+          for (const named of [lost, 0]) await saveElsewhere(p, second, sets, known, named);
+        });
+        // where a reload lost the shapes, the rows above say what Save on this image asks
+        const whole = from === 'drawn' ? !steps.join().startsWith('NN,reload') : !steps.includes('reload');
+        it.each(whole ? Object.keys(CHANGES) : [])('after %s that was not saved, and Save on another image', async (what) => {
+          const p = await begin(from);
+          const saved = onScreen(p);
+          const m = await go(p, steps, new Map(saved), saved, false);
+          expect(onScreen(p)).toEqual(m);
+          await change(p, what, new Map());
+          await saveElsewhere(p, saved, sets, from !== 'drawn' && !steps.includes('reload'));
         });
       });
 
@@ -440,5 +495,29 @@ describe('the saved file after every order of steps (#539)', () => {
     const m = await check(p, onScreen(p), 1);
     for (const image of ['NN', 'LEC']) await p.open(image);
     expect((await check(p, m, 1)).size).toBe(1);
+  });
+  it('a project whose labels were cleared and left out: they stay out, also on another image', async () => {
+    const p = await begin('a project with two label sets');
+    p.hook.trace.clear();
+    const cleared = await p.save();
+    expect(cleared.map((d) => d.name)).toEqual(['second']);
+    expect(confirms.pop()).toMatch(/were cleared/);
+    await draw(p, 40);
+    const m = await check(p, onScreen(p), 2);
+    expect(m.size).toBe(1);
+    p.hook.trace.clear();
+    await p.save();
+    confirms.pop();
+    await p.open('NN');
+    await draw(p, 30);
+    expect((await p.save()).map((d) => [d.name, d.shapes.length])).toEqual([['second', 1], ['trace', 1]]); // prettier-ignore
+    expect(confirms.pop()).toMatch(/\("second"\) are not shown/);
+  });
+  it('labels that were exported to a label file count as saved, too', async () => {
+    const p = await begin('a project');
+    const m = onScreen(p);
+    await change(p, 'a comment', m);
+    await p.exportLabels();
+    await saveElsewhere(p, m, 1, true);
   });
 });
