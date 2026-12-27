@@ -568,6 +568,20 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (inside) return { part: 'inside', area: polygonArea(pts), d: Infinity };
     return null;
   }
+  // For the label at the pointer: every shape whose area holds the point, the smallest first; a line within a few pixels. The point goes into
+  // the units of the shapes, and only a shape whose box holds it is looked at closely: a move of the pointer costs little with many shapes.
+  const LINE_PX = 5, boxes = new WeakMap(), boxOf = (rings) => { let b = boxes.get(rings[0]); if (!b) { const [u, v] = [0, 1].map((k) => rings.flat().reduce(([lo, hi], p) => [Math.min(lo, p[k]), Math.max(hi, p[k])], [Infinity, -Infinity])); boxes.set(rings[0], (b = { u, v, area: polygonArea(rings[0]) })); } return b; };
+  function shapesAt(x, y) {
+    if (drawing || drag) return null; const el = document.elementFromPoint(x, y), panel = el && slicePanelAt(el), axis = grid && takes(panel) && panelAxis(panel); if (!axis) return [];
+    const p = toPlane(panel, axis, x, y), [q, r] = [toPlane(panel, axis, x + LINE_PX, y), toPlane(panel, axis, x, y + LINE_PX)], far = [0, 1].map((k) => Math.abs(q[k] - p[k]) + Math.abs(r[k] - p[k])), found = [];
+    for (const { shape: s, more } of store.edits) {
+      if (!s || s.axis !== axis || hidden.has(s.id)) continue; const rings = more ? [s.vertices, ...more] : [s.vertices], b = boxOf(rings);
+      if (p[0] < b.u[0] - far[0] || p[0] > b.u[1] + far[0] || p[1] < b.v[0] - far[1] || p[1] > b.v[1] + far[1]) continue;
+      const on = s.closed ? rings.filter((l) => pointInPolygon(l, p)).length % 2 : nearestEdge(toClient(panel, s), false, [x, y]).d <= LINE_PX;   // an odd number of rings: not in a hole
+      if (on && showsPlane(panel, s)) found.push({ id: s.id, color: outlineColor(s), label: { text: s.label.text, source: s.label.source }, cut: s.mode === 'subtract', area: s.closed ? b.area : 0 });
+    }
+    return found.sort((a, b) => a.area - b.area);
+  }
   // the shape under a point of a panel: the nearest vertex or edge, else the smallest closed shape around it
   function pickShape(panel, p) {
     let best = null;
@@ -687,7 +701,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const h = historyEdit(recordsOf(edit.shape), { shape: edit.shape.id, by: opt.annotator || NO_NAME, kind, ...(replaces ? { from: made } : {}), ...(had ? { had } : {}) }, freshEdits); if (h.id) { freshEdits.add(h.id); mine.add(h.id); }
       return { ...edit, shape: withRecords(edit.shape, h.records) };
     }
-    const keep = { loaded: e.loaded, ...(e.fixed ? { fixed: e.fixed } : {}), ...(e.rings ? { rings: e.rings } : {}), ...(e.made ? { made: e.made } : {}), ...(e.was ? { was: e.was } : {}) };
+    const keep = { loaded: e.loaded, ...(e.fixed ? { fixed: e.fixed } : {}), ...(e.rings ? { rings: e.rings, more: e.more } : {}), ...(e.made ? { made: e.made } : {}), ...(e.was ? { was: e.was } : {}) };
     if (touched) return { ...edit, ...keep, ...(e.edited ? { edited: true } : { touched: true }) };
     const by = opt.annotator || NO_NAME, h = historyEdit(recordsOf(edit.shape), { shape: edit.shape.id, by, kind, ...(replaces && e.was ? { from: e.was } : {}), ...(had ? { had } : {}) }, freshEdits);
     if (h.id) { freshEdits.add(h.id); mine.add(h.id); }
@@ -1088,7 +1102,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
         if (o.mask) edits.push({ id: store.newId(), task: o.task, ...vox, loaded: bid });
         continue;
       }
-      edits.push({ id: store.newId(), task: o.task, ...vox, loaded: bid, ...(o.fixed ? { fixed: plain(o.fixed) } : {}), ...(o.made ? { made: plain(o.made) } : {}), ...(Array.isArray(o.rings) && o.rings.length ? { rings: o.rings.length } : {}), ...(madeOf(o.prov) ? { was: madeOf(o.prov) } : {}),
+      edits.push({ id: store.newId(), task: o.task, ...vox, loaded: bid, ...(o.fixed ? { fixed: plain(o.fixed) } : {}), ...(o.made ? { made: plain(o.made) } : {}), ...(Array.isArray(o.rings) && o.rings.length ? { rings: o.rings.length, more: o.rings } : {}), ...(madeOf(o.prov) ? { was: madeOf(o.prov) } : {}),
         shape: { id: o.id, kind: o.kind, closed: isClosedKind(o.kind), fill: !!o.fill && isClosedKind(o.kind), mode: o.mode, cls: o.cls, label: o.label, axis: o.axis, index: o.index, level: grid.level,
           vertices: o.vertices, author: o.author || '', created: o.created || '', ...(o.params ? { params: o.params } : {}), ...(shapeColor(o.color) ? { color: shapeColor(o.color) } : {}), ...(shapeName(o.name) ? { name: shapeName(o.name) } : {}), ...(shapeNumber(o.number) ? { number: shapeNumber(o.number) } : {}),
           ...(o.edited_by ? { edited_by: plain(o.edited_by, 200), edited: plain(o.edited || '', 40) } : {}), ...(o.records.length ? { records: o.records } : {}), ...(typeof o.same === 'string' && o.same ? { same: o.same.slice(0, 300) } : {}) } });
@@ -1298,6 +1312,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     // shape editing (#147): the selection, and one edit of a shape (a ShapeOp of trace.ts: move / insert / delete a vertex,
     // translate, simplify (tol in label voxels), close / open; or { op: 'remove' }); each is one undo step
     select(id = null) { if (id !== null && !store.shapeEdit(id)) throw new Error(`no shape ${id} in this view`); select(id); return id; },
+    at: shapesAt,
     selection: () => (sel ? { id: sel.id, vertex: sel.vertex } : null),
     edit: (id, op) => (shapesOut() ? shapesBack().then(() => editShape(id, op)) : editShape(id, op)), deleteKey,
     // the regions list (#149): every shape with what the list shows, and whether its plane passes through the current position

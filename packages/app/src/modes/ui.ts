@@ -35,6 +35,8 @@ import {
   type Region,
   type ZoomViewer,
 } from './annotate-bars.js';
+import { labelAtPointer, type PointerAt, type RegionAt, type ShapeAt } from './at-pointer.js';
+import type { OverlayViewer } from '../structures/overlay.js';
 import { annotatePanel, type Label, type PanelRegion } from './annotate-panel.js';
 import { shownText } from '../../../annotate/src/project.js';
 import { commentsPanel } from './comments-panel.js';
@@ -135,6 +137,9 @@ interface TraceLike extends NonNullable<RunHook['trace']> {
   ngLines?(): number;
   select?(id: string | null): unknown;
   deleteKey?(e: KeyboardEvent): void;
+  /** the shapes whose area holds a point of the frame (client pixels), the smallest first; null while the person draws or drags */
+  at?(x: number, y: number): ShapeAt[] | null;
+  readonly did?: string;
   /** every shape as the list shows it */
   regions?(): Region[];
   setHidden?(id: string, on: boolean): boolean;
@@ -175,6 +180,7 @@ export interface SlabName {
   local?: boolean;
 }
 export interface ShellLike extends ExploreShell {
+  regions?: { mark?(e: PointerAt | null): RegionAt | null };
   openImage?(spec: unknown): Promise<unknown>;
   hook(): HookLike | null | undefined;
   /** the label of new shapes, and how to choose another (demo/shell.js) */
@@ -2808,6 +2814,18 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       seenCore = c; // a new Neuroglancer frame (first load, other data, a link): put this mode's layout, chrome and keys into it
       byId<HTMLIFrameElement>('ng')?.contentWindow?.addEventListener('keydown', onKey, true);
       byId<HTMLIFrameElement>('ng')?.contentWindow?.addEventListener('pointerdown', () => closePop(), true);
+      const page = byId<HTMLIFrameElement>('ng')?.contentDocument;
+      if (page)
+        labelAtPointer(
+          page,
+          {
+            region: (e) => shell.regions?.mark?.(e) ?? null,
+            shapes: (x, y) => (shell.hook()?.trace?.at ? shell.hook()!.trace!.at!(x, y) : []),
+            nameOf: (id) => annots.nameOf(id),
+            did: () => shell.hook()?.trace?.did ?? '',
+          },
+          (f) => (c.viewer as unknown as OverlayViewer).display.updateFinished?.add(f),
+        );
       blindHidden = [];
       // a link or project file brings the panels it was made with
       const own = shell.current?.layout;
