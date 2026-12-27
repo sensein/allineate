@@ -88,6 +88,16 @@ for (const [how, view] of Object.entries({ mouse: { width: 1440, height: 900 }, 
     else { await q.mouse.move(...at); await q.mouse.down(); await q.mouse.move(...to, { steps: 8 }); await q.mouse.up(); }
     await sleep(500);
   };
+  // before anyone moves it, its button is free: with "More", in every mode, in a low window too
+  const start = await q.evaluate(() => window.__modes.mode), free = () => q.evaluate(() => { const b = document.getElementById('hw-display'), r = b.getBoundingClientRect(); return [0.1, 0.5, 0.9].every((k) => b.contains(document.elementFromPoint(r.left + r.width * k, r.top + r.height / 2))); });
+  await D.more(q);
+  for (const [w, h] of [[view.width, view.height], [700, 600]]) {
+    await q.setViewportSize({ width: w, height: h }); await sleep(1200); const off = [];
+    for (const m of MODES) { await q.evaluate((x) => window.__modes.setMode(x), m); await sleep(1200); if (!(await free()) || !(await reach(q))) off.push([m, await free(), await reach(q), ...await box()]); }
+    check(`${how}, ${w} x ${h}: the panel leaves its button free, and its title is in reach`, !off.length, JSON.stringify(off)); await q.screenshot({ path: path.join(SHOTS, `same_free_${how}_${h}.png`) });
+  }
+  // the window comes last: where the panel opens follows from the window in the mode of that moment
+  await q.evaluate((m) => { document.getElementById('ci-more').open = false; window.__modes.setMode(m); }, start); await sleep(1200); await q.setViewportSize(view); await sleep(1200); check(`${how}: and in the window as before it is where it opened`, near(await box(), first), JSON.stringify([first, await box()]));
   await drag(420, -60); const put = await box(); check(`${how}: the panel is dragged by its title`, near(put, [first[0] + 420, first[1] - 60]), JSON.stringify([first, put]));
   await press('#hw-display-fold'); await sleep(300); const small = await box(); check(`${how}: it folds down to its title, which stays where it is`, near(small, put) && small[3] < 70 && !(await q.isVisible('#ci-black')), JSON.stringify([put, small]));
   await drag(-60, 90); const moved = await box(); check(`${how}: folded, it is dragged too`, near(moved, [small[0] - 60, small[1] + 90]), JSON.stringify([small, moved]));

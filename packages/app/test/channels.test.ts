@@ -9,7 +9,10 @@ import {
   applyPreset,
   backTo,
   isOriginal,
+  backToLook,
+  isLook,
   openedAs,
+  rangeSet,
   originalOf,
   showStains,
   wantShown,
@@ -392,6 +395,18 @@ describe('the way back to what was on screen (issue #482)', () => {
     const dark = setDisplay(plain, plain.channels[0]!.layer, { lo: 6 });
     expect(dark.channels[0]!.kind).toBe('channel');
     expect(originalOf(openedAs(dark, openedAs(plain, null)), dark)).toEqual(plain);
+  });
+  it('in views side by side, the settings of a stain have a way back that shows and hides nothing', () => {
+    const open = channelState([single(), { ...single(), name: 'NN slab', visible: false }], { stainOf });
+    const o = openedAs(open, null);
+    const layer = 'NN slab';
+    expect([rangeSet(o, open, layer), isLook(o, open, layer)]).toEqual([false, true]);
+    const set = setDisplay(open, layer, { lo: 5, color: '#ff0000' });
+    expect([rangeSet(o, set, layer), isLook(o, set, layer), rangeSet(o, set, open.channels[0]!.layer)]).toEqual([true, false, false]);
+    expect(rangeSet(o, setDisplay(open, layer, { color: '#ff0000' }), layer)).toBe(false); // a color is no range
+    const back = backToLook(o, set, layer);
+    expect([rangeSet(o, back, layer), isLook(o, back, layer)]).toEqual([false, true]);
+    expect(back.channels.map((c) => c.visible)).toEqual(open.channels.map((c) => c.visible));
   });
   describe('Reset of a stain that was hidden when the view opened', () => {
     const LEC = 'LEC slab';
