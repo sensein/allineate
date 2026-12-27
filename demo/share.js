@@ -633,22 +633,24 @@ var browserDrafts = {
   remove: (id) => run("readwrite", (s) => s.delete(id))
 };
 var openPages = {
-  hold(id) {
+  hold(me) {
     const c = new BroadcastChannel(CHANNEL);
     c.onmessage = (e) => {
-      if (e.data === ASK) c.postMessage(id);
+      if (e.data === ASK) c.postMessage(me());
     };
   },
-  async ids() {
+  async others(me) {
     const c = new BroadcastChannel(CHANNEL);
-    const ids = /* @__PURE__ */ new Set();
+    const pages = [];
     c.onmessage = (e) => {
-      if (typeof e.data === "string" && e.data !== ASK) ids.add(e.data);
+      const p = e.data;
+      if (p && typeof p === "object" && typeof p.page === "string" && typeof p.has === "string" && p.page !== me)
+        pages.push({ page: p.page, has: p.has, wants: typeof p.wants === "string" ? p.wants : null });
     };
     c.postMessage(ASK);
     await new Promise((r) => setTimeout(r, 600));
     c.close();
-    return ids;
+    return pages;
   }
 };
 var session = () => {
@@ -658,6 +660,15 @@ var session = () => {
     return null;
   }
 };
+function readNote(tab) {
+  try {
+    const k = JSON.parse(tab?.getItem(TAB_KEY) ?? "null");
+    if (!k || typeof k.id !== "string" || typeof k.n !== "number") return null;
+    return { id: k.id, asset: typeof k.asset === "string" ? k.asset : null, n: k.n, making: k.making === true };
+  } catch {
+    return null;
+  }
+}
 var Drafts = class {
   constructor(d) {
     this.d = d;
@@ -665,16 +676,16 @@ var Drafts = class {
     this.alive = d.alive ?? openPages;
     this.tab = d.tab === void 0 ? session() : d.tab;
     this.wait = d.wait ?? 400;
-    try {
-      this.before = this.tab?.getItem(TAB_KEY) ?? null;
-    } catch {
-    }
-    this.alive.hold(this.id);
+    this.before = readNote(this.tab);
+    this.alive.hold(() => ({ page: this.page, has: this.entry, wants: this.before?.id ?? null }));
   }
   d;
-  id = crypto.randomUUID();
-  /** the entry that this tab wrote before it was loaded again */
-  before = null;
+  page = crypto.randomUUID();
+  entry = crypto.randomUUID();
+  before;
+  held = false;
+  n = 0;
+  seen = "";
   written = "";
   has = false;
   timer;
@@ -684,39 +695,61 @@ var Drafts = class {
   store;
   alive;
   tab;
+  /** the entry of this page */
+  get id() {
+    return this.entry;
+  }
   /** this page has an entry now */
   get kept() {
     return this.has;
   }
+  /** nothing of this tab waits to be brought back: this page may write */
+  get settled() {
+    return this.before === null && !this.held;
+  }
   /** something happened: it is written a little later, and once for many changes in a row */
   changed() {
-    if (this.timer === void 0 && this.d.mark() !== this.written) this.timer = setTimeout(() => void this.flush(), this.wait);
+    if (!this.settled) return;
+    this.note();
+    if (this.timer === void 0 && this.seen !== this.written) this.timer = setTimeout(() => void this.flush(), this.wait);
   }
   /** writes now what is not written yet (the page may go) */
   flush() {
     clearTimeout(this.timer);
     this.timer = void 0;
+    if (!this.settled) return this.work;
+    this.note();
     return this.work = this.work.then(() => this.write());
   }
-  mine() {
+  noted = "";
+  note() {
+    const mark = this.d.mark();
+    if (mark !== this.seen) this.n++;
+    this.seen = mark;
+    const { asset, unsaved, making } = this.d.now();
+    const k = { id: this.entry, asset, n: this.n, ...making ? { making } : {} };
+    const text = unsaved || making ? JSON.stringify(k) : "";
+    if (text === this.noted) return;
+    this.noted = text;
     try {
-      this.tab?.setItem(TAB_KEY, this.id);
+      if (text) this.tab?.setItem(TAB_KEY, text);
+      else this.tab?.removeItem(TAB_KEY);
     } catch {
     }
   }
   async write() {
     const mark = this.d.mark();
     if (mark === this.written) return;
+    this.note();
     const now = this.d.take();
     const from = Date.now();
     try {
       if (now) {
-        this.mine();
-        await this.store.put({ ...now, id: this.id, v: DRAFT_FORM, at: from });
+        await this.store.put({ ...now, id: this.entry, v: DRAFT_FORM, at: from, n: this.n });
         this.has = true;
         this.d.kept?.();
       } else if (this.has) {
-        await this.store.remove(this.id);
+        await this.store.remove(this.entry);
         this.has = false;
       }
       this.written = mark;
@@ -729,13 +762,55 @@ var Drafts = class {
       }
     }
   }
+  async all(asset) {
+    const all = await this.store.all().catch(() => []);
+    return all.filter((d) => d.v === DRAFT_FORM && d.asset === asset).sort((a, b) => b.at - a.at);
+  }
+  /** the unsaved work of this tab on this image, from before a reload; null: there was none */
+  async own(asset) {
+    const k = this.before;
+    if (!k || k.asset !== null && k.asset !== asset) return null;
+    const draft = (await this.all(asset)).find((d) => d.id === k.id) ?? null;
+    const elsewhere = (await this.alive.others(this.page)).some((p) => p.has === k.id || p.wants === k.id && p.page < this.page);
+    return { draft: elsewhere ? null : draft, whole: !!draft && draft.n === k.n && !k.making, elsewhere };
+  }
+  /** an entry is about to be brought back: nothing is written until `adopt` or `settle` */
+  hold() {
+    clearTimeout(this.timer);
+    this.timer = void 0;
+    this.held = true;
+  }
+  /** the page shows the work of this entry now, and goes on in it. What it had in its own entry stays there, for later */
+  adopt(d) {
+    clearTimeout(this.timer);
+    this.timer = void 0;
+    this.before = null;
+    this.held = false;
+    this.entry = d.id;
+    this.has = true;
+    this.n = d.n ?? 0;
+    this.seen = this.d.mark();
+    this.written = "";
+    this.noted = "";
+    void this.flush();
+  }
+  /** nothing is brought back by itself: this page has an entry of its own. An older one stays, and is asked about */
+  settle() {
+    if (this.settled) return;
+    this.before = null;
+    this.held = false;
+    this.changed();
+  }
   /** the entries for this image that no open page has, the latest first. None when the browser keeps nothing */
   async find(asset) {
-    const all = await this.store.all().catch(() => []);
-    const mine = all.filter((d) => d.v === DRAFT_FORM && d.asset === asset && d.id !== this.id).sort((a, b) => b.at - a.at);
+    const mine = (await this.all(asset)).filter((d) => d.id !== this.entry);
     if (!mine.length) return [];
-    const open2 = await this.alive.ids();
-    return mine.filter((d) => !open2.has(d.id));
+    const open2 = await this.alive.others(this.page);
+    return mine.filter((d) => !open2.some((p) => p.has === d.id || p.wants === d.id));
+  }
+  /** no other page has taken it since */
+  async free(id) {
+    return !(await this.alive.others(this.page)).some((p) => p.has === id || p.wants === id);
   }
   remove(id) {
     return this.store.remove(id).catch(() => {

@@ -323,6 +323,18 @@ export function recordsForView(
   const removed = saved.some((r) => isWas(r) && !here.has(earlierId(r)));
   return { records, earlier: joinAll(saved, now).filter(lost).map(earlierId), changed: news.length > 0 || removed };
 }
+/** the text of a label document, with these records on its shapes: a deleted text that a saved file no longer has is then not kept here either */
+export function withRecordsIn(text: string, of: ReadonlyMap<string, readonly Rec[]>): string {
+  const doc = JSON.parse(text) as { schema?: unknown; labels?: unknown; annotations?: unknown };
+  const lab = (doc.schema === 'hwseg.project' ? doc.labels : doc) as { annotations?: unknown };
+  for (const a of (Array.isArray(lab.annotations) ? lab.annotations : []) as { id?: unknown; properties?: Record<string, unknown> }[]) {
+    const l = typeof a?.id === 'string' ? of.get(a.id) : undefined;
+    if (!l) continue;
+    a.properties = { ...a.properties, records: l };
+    if (!l.length) delete a.properties.records;
+  }
+  return JSON.stringify(doc);
+}
 /** what a tab kept, checked as a file is; null: there is nothing */
 export function readTalk(v: unknown): KeptTalk | null {
   if (!v || typeof v !== 'object') return null;

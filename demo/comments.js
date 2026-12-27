@@ -271,6 +271,17 @@ function recordsForView(saved, now = saved) {
   const removed = saved.some((r) => isWas(r) && !here.has(earlierId(r)));
   return { records, earlier: joinAll(saved, now).filter(lost).map(earlierId), changed: news.length > 0 || removed };
 }
+function withRecordsIn(text, of) {
+  const doc = JSON.parse(text);
+  const lab = doc.schema === "hwseg.project" ? doc.labels : doc;
+  for (const a of Array.isArray(lab.annotations) ? lab.annotations : []) {
+    const l = typeof a?.id === "string" ? of.get(a.id) : void 0;
+    if (!l) continue;
+    a.properties = { ...a.properties, records: l };
+    if (!l.length) delete a.properties.records;
+  }
+  return JSON.stringify(doc);
+}
 function readTalk(v) {
   if (!v || typeof v !== "object") return null;
   const k = v;
@@ -389,5 +400,6 @@ export {
   stillAway,
   takeIn,
   threadsOf,
+  withRecordsIn,
   withoutTalk
 };

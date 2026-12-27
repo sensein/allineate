@@ -1027,7 +1027,7 @@ function tell(text, kind = '', id = '', ms = { hint: 0, error: 9000, added: 6000
   el.replaceChildren(text);
   if (kind === 'added' && id) el.append(act('Edit it', async (t) => { const r = t.regions().find((x) => x.id === id); if (!r) return; $('trace-tool').value = 'edit'; $('trace-tool').dispatchEvent(new Event('change')); goToShape(r); }));
   if (kind === 'added' || kind === 'undo') el.append(act('Undo', (t) => t.undo()));
-  if (kind === 'back') el.append(act('Discard', (t) => t.dropUnsaved()));
+  if (kind === 'back') el.append(act('Discard', (t) => { t.dropUnsaved(); keepView(); }));
   if (stays) { const ok = act('OK'); ok.onclick = () => { stays.close(); failure = null; tell(''); }; el.append(ok); }
   el.dataset.kind = kind; el.toggleAttribute('data-failed', !!stays); el.hidden = !text; clearTimeout(tellTimer);
   if (text && (ms || (failure && !stays && kind !== 'back'))) tellTimer = setTimeout(() => tell(''), ms || 6000);
@@ -1251,30 +1251,54 @@ let traceHook = null, renewed = 0;                                              
 // ---- unsaved work stays in this browser (#492): a page that goes without a question, as on a tablet, loses nothing. After a reload it is back at
 // once. Any other time the person is asked, in Annotate, as the image may be open for something else, or by somebody else
 const drafts = new Drafts({
-  mark: () => { const t = traceApi(); return t ? t.draftMark : ''; }, take: () => { const t = traceApi(), d = t && current && t.draft(); return d ? { ...d, state: { ...d.state, sets: project.otherSets(hook()) }, name: nameOf(current.at) } : null; }, kept: keepView,
+  mark: () => { const t = traceApi(); return t ? t.draftMark : ''; }, now: () => { const t = traceApi(); return t ? t.draftNow : { asset: null, unsaved: false, making: false }; }, take: () => { const t = traceApi(), d = t && current && t.draft(); return d ? { ...d, state: { ...d.state, sets: project.otherSets(hook()) }, name: nameOf(current.at) } : null; }, kept: keepView,
   failed: () => tell('This browser has no room to keep your unsaved work. Save the project before you leave the page.', 'error', '', 15000),
 });
 for (const e of ['beforeunload', 'pagehide']) window.addEventListener(e, () => void drafts.flush());   // while the browser asks there is time to write
 document.addEventListener('visibilitychange', () => { if (document.hidden) void drafts.flush(); });
-let offer = null;                                                                // the view that may get a draft: { t, first: the page started with it, asks: it is looked for, or done }
-async function offerDraft(o) {
-  const h = hook(), asset = h && h.ready && current && !(window.__project && window.__project.busy) && h.core.layerSourceUrls().length ? o.t.asset : null, mode = window.__modes && window.__modes.mode;
-  if (o.asks || !asset || !mode || firstView === null || document.querySelector('dialog[open]')) return;
-  const here = () => o.t.info().edits > 0 || (h.core.state().layers || []).some((l) => l.type === 'annotation' && (l.annotations || []).some((a) => /^trace-/.test(a.id || '')));
-  o.asks = true; const all = o.found || (o.found = await drafts.find(asset)), d = all[0]; if (!d || traceApi() !== o.t) return;
-  const own = o.first && d.id === drafts.before && o.t.asLoaded && (from.again || !here()), when = draftTime(d.at);
-  if (!own && mode !== 'annotate') { o.asks = false; return; }                     // asked once the person annotates
-  if (!own) {
-    const r = await askChoice({ doc: document, id: 'draft-dialog', title: 'Unsaved work on this image', intro: `This browser kept work that was not saved to a file, from ${when}:`, lines: [`${d.count} changed shape${d.count === 1 ? '' : 's'} on ${d.name}`, ...(here() ? ['If you bring it back, it takes the place of the shapes that are here now.'] : [])],
-      buttons: [{ id: 'take', label: 'Bring it back', primary: true }, { id: 'later', label: 'Not now' }, { id: 'delete', label: 'Delete it' }], focus: here() ? 'later' : 'take', note: '"Not now" keeps it, and the page asks again next time.' });
-    if (r.button === 'delete') { await drafts.remove(d.id); tell('The unsaved work was deleted.'); return; } if (r.button !== 'take' || traceApi() !== o.t) return;
+// What a tab keeps, and who writes it: (1) the note in sessionStorage, at each change: which entry has its unsaved work, and up to which change;
+// (2) that entry in IndexedDB, 0.4 s after a change and when the page goes; (3) the view with what was last saved (keepView), after a save, with
+// each entry and when the page goes. After a reload the page starts from (3), and (2) takes its place. None is replaced before it was brought back.
+let offer = null;                                                                // the view that may get a draft: { t, first: the page started with it, own, asks: it is looked for, or done }
+const hasShapes = (o) => o.t.info().edits > 0 || (hook().core.state().layers || []).some((l) => l.type === 'annotation' && (l.annotations || []).some((a) => /^trace-/.test(a.id || '')));
+/** the image of the view, once it can take unsaved work */
+const readyFor = (o) => { const h = hook(); return h && h.ready && current && !(window.__project && window.__project.busy) && window.__modes && window.__modes.mode && firstView !== null && h.core.layerSourceUrls().length ? o.t.asset : null; };
+/** brings it back; false: it was not possible, and it is still kept */
+async function bringBack(o, d, pin) {
+  drafts.hold(); try { await o.t.takeDraft(d.state, pin); if (traceApi() !== o.t) { drafts.settle(); return false; } drafts.adopt(d); return true; }
+  catch (e) { drafts.settle(); banner.log('draft: ' + (e.message || e), 'error'); tell(`The unsaved work from ${draftTime(d.at)} could not be brought back: ${e.message || e}. It is still kept in this browser.`, 'error'); return false; }
+}
+/** the work of this tab from before the reload. The page writes nothing until this is through */
+async function ownDraft(o) {
+  const asset = readyFor(o); if (o.asks || !asset) return; o.asks = true;
+  const k = o.first ? await drafts.own(asset) : null, d = k && k.draft;
+  if (traceApi() !== o.t) return;                                                // another image: the next view settles it
+  let back = false; if (d && o.t.asLoaded && (from.again || !hasShapes(o))) back = await bringBack(o, d, true);
+  if (back) tell(k.whole ? `Your unsaved work from ${draftTime(d.at)} is back.` : `Your unsaved work from ${draftTime(d.at)} is back, but the last change before the reload may be missing. Check the shapes before you save.`, 'back');
+  else { drafts.settle(); if (k && !d) tell(k.elsewhere ? 'Your unsaved work on this image is open in another tab.' : 'The last change before the reload was not saved, and could not be brought back.', 'error', '', 15000); }
+  o.asks = false;
+}
+/** what other tabs left: each is asked about, in Annotate, the latest first, until one is brought back */
+async function offerDrafts(o) {
+  const asset = readyFor(o); if (o.asks || !asset || document.querySelector('dialog[open]')) return; o.asks = true;
+  const all = o.found || (o.found = await drafts.find(asset)); if (!all.length || traceApi() !== o.t) return;
+  if (window.__modes.mode !== 'annotate' || document.querySelector('dialog[open]')) { o.asks = false; return; }   // asked once the person annotates
+  for (const d of all) {
+    const here = hasShapes(o), when = draftTime(d.at), mine = o.t.draftNow.unsaved;
+    const r = await askChoice({ doc: document, id: 'draft-dialog', title: 'Unsaved work on this image', intro: `This browser kept work that was not saved to a file${mine ? ', from another tab' : ''}, from ${when}:`, lines: [`${d.count} changed shape${d.count === 1 ? '' : 's'} on ${d.name}`, ...(here ? [`If you bring it back, it takes the place of the shapes that are here now.${mine ? ' Your unsaved work here stays in this browser, and the page asks about it next time.' : ''}`] : [])],
+      buttons: [{ id: 'take', label: 'Bring it back', primary: true }, { id: 'later', label: 'Not now' }, { id: 'delete', label: 'Delete it' }], focus: here ? 'later' : 'take', note: '"Not now" keeps it, and the page asks again next time.' });
+    if (traceApi() !== o.t) return;
+    if (r.button === 'later' || !['take', 'delete'].includes(r.button)) continue;
+    if (!(await drafts.free(d.id))) { tell('This work is open in another tab now.', 'error'); continue; }
+    if (r.button === 'delete') { await drafts.remove(d.id); tell('The unsaved work was deleted.'); continue; }
+    if (traceApi() !== o.t) return;
+    await drafts.flush(); if (await bringBack(o, d, false)) tell(`Your unsaved work from ${when} is back.`); return;
   }
-  try { await o.t.takeDraft(d.state, own); await drafts.flush(); if (drafts.kept) await drafts.remove(d.id); tell(`Your unsaved work from ${when} is back.`, own ? 'back' : ''); } catch (e) { banner.log('draft: ' + (e.message || e), 'error'); tell(`The unsaved work from ${when} could not be brought back: ${e.message || e}. It is still kept in this browser.`, 'error'); }
 }
 setInterval(() => {                                                              // a new Neuroglancer frame (another sample, a link): push the controls into it
-  const t = traceApi(); if (t && t !== traceHook) { traceHook = t; syncTrace(); toldN = t.told.n; tell(''); t.fingers = () => !!window.__modes && ['annotate', 'review'].includes(window.__modes.mode); t.listen(() => { hear(t); listNow(); if (t.renew !== renewed && firstView !== null) { renewed = t.renew; keepView(); } draftBar(t); drafts.changed(); }); renewed = t.renew; drafts.changed(); offer = { t, first: offer === null, asks: false }; }
+  const t = traceApi(); if (t && t !== traceHook) { traceHook = t; syncTrace(); toldN = t.told.n; tell(''); t.fingers = () => !!window.__modes && ['annotate', 'review'].includes(window.__modes.mode); t.listen(() => { hear(t); listNow(); if (t.renew !== renewed && firstView !== null) { renewed = t.renew; keepView(); } draftBar(t); drafts.changed(); }); renewed = t.renew; offer = { t, first: offer === null, asks: false }; }
   if (t) sayAway(t);
-  if (t && offer && offer.t === t) offerDraft(offer);
+  if (t && offer && offer.t === t) { if (drafts.settled) { drafts.changed(); offerDrafts(offer); } else ownDraft(offer); }
   if (t) { $('trace-status').textContent = t.status; $('trace-undo').disabled = !t.canUndo; $('trace-redo').disabled = !t.canRedo;
     const s = t.selection && t.selection(), sh = s && t.shapes().find((x) => x.id === s.id), at = sh && t.regions().find((r) => r.id === s.id);
     for (const id of ['trace-del-shape', 'trace-simplify-shape', 'trace-toggle-closed']) $(id).disabled = !sh;

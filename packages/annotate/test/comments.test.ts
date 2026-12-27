@@ -23,6 +23,7 @@ import {
   recordsForView,
   stillAway,
   withoutTalk,
+  withRecordsIn,
   type CommentAct,
   type Rec,
 } from '../src/index.js';
@@ -460,6 +461,26 @@ describe('small things', () => {
 });
 
 describe('the comments that a tab keeps for a reload (#506)', () => {
+  it('puts the records of a newer file into the text of a loaded one, and changes nothing else', () => {
+    const rec = { id: 'a1', shape: 's', by: 'Ana', at: '2026-12-26T10:00:00.000Z', kind: 'comment.add' } as Rec;
+    const old = { ...rec, text: 'Gone.' };
+    const lab = {
+      annotations: [{ id: 's', properties: { fill: true, records: [old] } }, { id: 't', properties: { records: [old] } }, { id: 'u' }],
+      version: { number: 1 },
+    };
+    const want = {
+      ...lab,
+      annotations: [{ id: 's', properties: { fill: true, records: [rec] } }, { id: 't', properties: {} }, { id: 'u' }],
+    };
+    const of = new Map([
+      ['s', [rec]],
+      ['t', []],
+    ]);
+    expect(JSON.parse(withRecordsIn(JSON.stringify(lab), of))).toEqual(want);
+    const project = { schema: 'hwseg.project', labels: lab };
+    expect(JSON.parse(withRecordsIn(JSON.stringify(project), of))).toEqual({ ...project, labels: want });
+    expect(withRecordsIn('{"annotations":[null,{}]}', of)).toBe('{"annotations":[null,{}]}');
+  });
   const say = (l: readonly Rec[], by: string, a: CommentAct) => act(l, 'shape001', by, a);
   const first = say([], 'Ana', { op: 'add', text: 'Stays.' });
   const both = say(first, 'Ana', { op: 'add', text: 'Goes.' });
