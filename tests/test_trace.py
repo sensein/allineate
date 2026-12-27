@@ -1499,3 +1499,23 @@ def test_a_models_shape_keeps_its_voxels_and_record_when_its_mode_or_fill_change
         e["shape"]["fill"], e["data"], e["box"], e["fill"] = False, np.zeros(0, np.uint8), [0] * 6, None
     with pytest.raises(L.SchemaError, match="so its voxels cannot be changed here"):
         page_export(ng, vol, [e], text)
+
+
+def test_copies_of_one_shape_in_a_merged_file_open_and_save_with_one_thread(ng):
+    """A merged file with a shape from two files (#469): the page gets both outlines, each with the id it had (`same`) and
+    the same records, and when one copy is edited, the saved file has the edit in the records of both."""
+    from hwseg import merge as M
+    files = {k: L.LabelDocument.from_dict(json.loads(saved_session(ng, {"sbig": said("sbig", 1, by=who, start=i)})))
+             for i, (k, who) in enumerate((("lab1", "Ana"), ("lab2", "Ben")))}
+    text = L.canonical_json(M.merge_documents(files, merged_by="dave", date="2026-12-24", doc_id="m1").doc.to_dict())
+    vol, _blocks, o = loaded(ng, text)
+    both = [*said("sbig", 1), *said("sbig", 1, by="Ben", start=1)]
+    assert o["lab1/sbig"]["same"] == o["lab2/sbig"]["same"] == "sbig" and o["lab1/sbig"]["records"] == o["lab2/sbig"]["records"] == both
+    assert o["lab1/sline"]["same"] == "sline" and "records" not in o["lab1/sline"]
+    e = page_edit(ng, o["lab1/sbig"], [[7, 6], [7, 26], [27, 26], [27, 6]])
+    out = page_export(ng, vol, [e], text)
+    assert L.validate(out) == []
+    new = by_id(out)
+    in_time = sorted(e["records"], key=lambda r: (r["at"], r["id"], r["kind"]))                   # as the page reads them
+    assert new["lab1/sbig"]["properties"]["records"] == new["lab2/sbig"]["properties"]["records"] == in_time and e["records"][:-1] == both
+    assert new["lab1/sbig"]["geometry"] != new["lab2/sbig"]["geometry"]                        # each copy keeps its own outline

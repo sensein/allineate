@@ -1068,18 +1068,30 @@ function commentsPanel(d, about) {
 }
 
 // packages/app/src/modes/history-panel.ts
+function alsoText(names = []) {
+  const n = names.map((x) => shownText(x));
+  if (!n.length) return "";
+  return `Also in the labels of ${n.length === 1 ? n[0] : `${n.slice(0, -1).join(", ")} and ${n.at(-1)}`}, with the same comments and history.`;
+}
 function historyTexts(hist, now = /* @__PURE__ */ new Date()) {
   return {
     line: historyLine(hist.records, hist.was, hist.earlier, shownText, hist.author),
     steps: historySteps(hist.records, hist.earlier).map(
       (s) => `${s.at ? timeText(s.at, now) + " · " : ""}${writerText(shownText(s.by))} ${s.what}`
-    )
+    ),
+    ...hist.also?.length ? { also: alsoText(hist.also) } : {}
   };
 }
 function historyBox(hist, now = /* @__PURE__ */ new Date()) {
   if (!hist) return null;
-  const { line, steps } = historyTexts(hist, now);
-  return h("div", { id: "hw-history" }, h("p", {}, line), ...steps.length ? [h("ol", {}, ...steps.map((s) => h("li", {}, s)))] : []);
+  const { line, steps, also } = historyTexts(hist, now);
+  return h(
+    "div",
+    { id: "hw-history" },
+    h("p", {}, line),
+    ...also ? [h("p", { className: "hw-history-also" }, also)] : [],
+    ...steps.length ? [h("ol", {}, ...steps.map((s) => h("li", {}, s)))] : []
+  );
 }
 
 // packages/app/src/modes/annotate-panel.ts

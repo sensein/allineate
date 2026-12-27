@@ -468,6 +468,7 @@ class trace:
                 extra["label"] = trace._shape_label(L, task, st)
             doc.add_annotation(typ, int(st["cls"]), prov_for(e), geom, label_set=task,
                                properties=props, ann_id=sid if sid and sid not in doc.annotations else None, **extra)
+        L.join_same_shapes(doc.annotations.values())                     # an edit of one copy of a shape is in all (#469)
         return doc
 
     @staticmethod
@@ -1115,6 +1116,7 @@ class trace:
         if errs:
             raise L.SchemaError(errs)
         doc = L.from_project(d)[0] if d.get("schema") == L.PROJECT_SCHEMA else L.LabelDocument.from_dict(d)
+        L.join_same_shapes(doc.annotations.values())                     # copies of one shape hold the same records (#469)
         blocks, outlines, shown, splits, costs = [], [], 0, {}, trace._costs(doc)
         for name, ls in sorted(doc.label_sets.items()):
             if ls.kind != "semantic":
@@ -1163,6 +1165,8 @@ class trace:
                 o["mask"] = {"box": [region[0].start, region[1].start, region[2].start, *m.shape], "data": m.astype(np.uint8)}
             if isinstance(a.properties.get("records"), list):
                 o["records"] = a.properties["records"]                   # checked by the page (packages/annotate/src/comments.ts)
+            if isinstance(a.properties.get("shape"), str) and a.properties["shape"]:
+                o["same"] = a.properties["shape"]                        # the id it had before a merge: its copies have it too (#469)
             outlines.append(o)
         return doc.volume.to_dict(), blocks, outlines
 

@@ -172,6 +172,42 @@ function historySteps(list, earlier = null) {
   return steps.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
 }
 
+// packages/annotate/src/same.ts
+var filled = (v) => typeof v === "string" && v !== "";
+function shapeKey(c) {
+  const key = [filled(c.same) ? c.same : c.id, c.author, c.created];
+  return key.every(filled) ? JSON.stringify(key) : null;
+}
+function sameShapes(copies) {
+  const by = /* @__PURE__ */ new Map();
+  for (const c of copies) {
+    const key = shapeKey(c);
+    if (key === null) continue;
+    const ids = by.get(key);
+    if (ids) ids.push(c.id);
+    else by.set(key, [c.id]);
+  }
+  const out = /* @__PURE__ */ new Map();
+  for (const ids of by.values()) if (ids.length > 1) for (const id of ids) out.set(id, ids);
+  return out;
+}
+var joinCopies = (lists) => readRecords(lists.flatMap((l) => Array.isArray(l) ? l : [])).records;
+function joinSame(annotations) {
+  const twins = sameShapes(annotations.map((a) => ({ id: a.id, author: a.author, created: a.created, same: a.properties?.shape })));
+  const byId = new Map(annotations.map((a) => [a.id, a]));
+  const joined = /* @__PURE__ */ new Map();
+  return annotations.map((a) => {
+    const ids = twins.get(a.id);
+    if (!ids) return a;
+    if (!joined.has(ids)) joined.set(ids, joinCopies(ids.map((id) => byId.get(id)?.properties?.records)));
+    const records = joined.get(ids);
+    const rest = { ...a.properties };
+    delete rest.records;
+    const shape = filled(rest.shape) ? rest.shape : a.id;
+    return { ...a, properties: { ...rest, shape, ...records.length ? { records: structuredClone(records) } : {} } };
+  });
+}
+
 // packages/annotate/src/comments.ts
 var COMMENT_LIMITS = {
   /** characters of one text */
@@ -525,8 +561,10 @@ export {
   historyWithoutName,
   isHistory,
   joinAll,
+  joinCopies,
   joinGone,
   joinRecords,
+  joinSame,
   limitFile,
   madeOf,
   madeText,
@@ -536,6 +574,8 @@ export {
   readTalk,
   recordsForView,
   rename,
+  sameShapes,
+  shapeKey,
   standingIn,
   stillAway,
   takeIn,

@@ -4,7 +4,7 @@
 // edited_by any more, and nothing that says how much a shape counts.
 // The merge is hwseg.merge, which the page does not have and the browser jobs of CI have no Python for: tests/test_shape_history.py
 // merges the draft and Ben's file as this test saved them once (tests/fixtures/history/, SHOT_DIR has this run's), and this test reads
-// that merge (the page opens a merged file only with #515). Env: SITE, SHOT_DIR, PORT
+// that merge (the page opens a merged file only with #515). Last, a file with two copies of one shape (#469). Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { readProject } from '../project.js';
@@ -140,6 +140,34 @@ else {
     && read(M, back.id).steps.map(([by, what]) => `${by} ${what}`).join() === 'Ben deleted it in another file', JSON.stringify(back && read(M, back.id)));
   const out = recordsOf(JSON.parse(await dee.evaluate(() => window.__shell.hook().trace.exportJson()))), want = recordsOf(E);
   check('exported again, the file keeps every record: of each shape, and of the deleted one', JSON.stringify(out) === JSON.stringify(want) && want.gone.length === 1, JSON.stringify(out).slice(0, 300));
+}
+
+// ---- copies of one shape (#469): a file in which the shape of Ana that Ben moved is there twice, as a merge writes it (`<person>/<id>`,
+// with the id it had in properties.shape), and the copy of b2 has a comment of its own. Both open with one thread and one history
+if (fs.existsSync(fixed[1])) {
+  const E = JSON.parse(fs.readFileSync(fixed[1], 'utf8')), X = E.annotations.find((a) => a.author && a.created), A = `a1/${X.id}`, B = `b2/${X.id}`;
+  const mine = { id: 'note_b2_000001', shape: X.id, by: 'Ben', at: '2026-12-27T05:00:00.000Z', kind: 'comment.add', text: 'My copy.' };
+  const twice = { ...E, annotations: [...E.annotations.filter((a) => a !== X), { ...X, id: A, properties: { ...X.properties, shape: X.id } },
+    { ...X, id: B, properties: { ...X.properties, shape: X.id, records: [...(X.properties.records || []), mine] } }] };
+  const eve = await person('Eve');
+  check('Eve opens a file with two copies of one shape', await load(eve, JSON.stringify(twice), A));
+  const said = () => eve.evaluate((l) => l.map((id) => window.__shell.hook().trace.records(id)), [A, B]);
+  let [ra, rb] = await said();
+  check('both copies have the same records once the file is open: the comment of one copy is in both', JSON.stringify(ra) === JSON.stringify(rb)
+    && ra.some((r) => r.text === 'My copy.') && ra.some((r) => r.kind === 'shape.outline' && r.by === 'Ben'), JSON.stringify([ra, rb]));
+  const box = async (id) => { await pick(eve, id); return eve.evaluate(() => { const h = document.getElementById('hw-history'); return h ? [...h.querySelectorAll('p')].map((q) => q.textContent) : null; }); };
+  const [ba, bb] = [await box(A), await box(B)], also = (who) => `Also in the labels of ${who}, with the same comments and history.`;
+  check('the box of each copy says whose labels have it too, with the same history', !!ba && !!bb && ba[0] === bb[0] && ba[1] === also('b2') && bb[1] === also('a1'), JSON.stringify([ba, bb]));
+  const c = await edit(eve, A, { op: 'comment', act: { op: 'add', text: 'One thread.' } });
+  [ra, rb] = await said();
+  check('a comment on one copy is in both at once', c === 'ok' && JSON.stringify(ra) === JSON.stringify(rb) && ra.some((r) => r.text === 'One thread.' && r.by === 'Eve'), JSON.stringify([c, rb]));
+  const moved = await edit(eve, B, { op: 'translate', d: [3, 2] }), [ha, hb] = [await history(eve, A), await history(eve, B)];
+  check('an edit of one copy is in the history of both', moved === 'ok' && JSON.stringify(ha) === JSON.stringify(hb) && ha.at(-1).endsWith('Eve changed the outline or fill'), JSON.stringify([moved, ha, hb]));
+  const out = JSON.parse(await eve.evaluate(() => window.__shell.hook().trace.exportJson())), [oa, ob] = [A, B].map((id) => out.annotations.find((a) => a.id === id));
+  check('saved, both copies have the same records and the id they had, and each its own outline', !!oa && !!ob
+    && JSON.stringify(oa.properties.records) === JSON.stringify(ob.properties.records) && oa.properties.shape === X.id && ob.properties.shape === X.id
+    && ob.properties.records.some((r) => r.text === 'One thread.') && ob.properties.records.some((r) => r.by === 'Eve' && r.kind === 'shape.outline')
+    && JSON.stringify(oa.geometry) !== JSON.stringify(ob.geometry), JSON.stringify([oa && oa.properties, ob && ob.properties]).slice(0, 600));
 }
 
 await browser.close(); srv.kill();

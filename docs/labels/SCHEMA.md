@@ -283,6 +283,13 @@ lose. `author`, `created` and `prov` stay on the shape, and no record repeats th
 - A merge (`hwseg.merge`) keeps the records of each shape, with the `shape` id they had, and joins the `records` of every
   input, each once (by `kind` and `id`). A shape that one input deleted and another still has stays, with the records of both,
   and a person decides: its `shape.delete` names the same id, author and time it was drawn (`of`, `author`, `created`).
+- **One shape in several files (#469).** Two shapes are one when they had the same id in their files, the same `author` and
+  the same `created`. The same id alone is not enough, and a copy saved without names is another shape. A merge keeps the
+  outline of each copy in its person's set, and gives each copy `properties.shape`, the id it had, and the same `records`:
+  those of all copies, read as one list is read (comments by their id, the history by `kind` and `id`; `same.ts` `joinSame`,
+  `hwseg.labels.join_same_shapes`; the cases are in `tests/fixtures/history/same.json`). The order of the files does not
+  matter, and joining again changes nothing. The page opens the copies with one thread and one history: a comment goes to
+  every copy, and a save gives all copies the same records. A shape that one file has stays as it is.
 - A save without names changes `by`, `author` and `from.annotator`, in the shapes and in `records`. "Omit my current name"
   changes `by` where it is the current name.
 - The page shows the history of a shape of a file in its box: one line, such as "Drafted by a model (cellpose 3.0.10),
