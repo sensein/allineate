@@ -711,6 +711,15 @@ function size2(bytes) {
   }
   return `${n < 9.95 && i ? n.toFixed(1) : Math.round(n)} ${units[i]}`;
 }
+var STEP_PX = 1e3;
+async function viewAt(view, position, um) {
+  const ng = obj2(view.ng);
+  const [size3, unit] = list(obj2(ng.dimensions).x);
+  const at = list(position);
+  if (view.v !== 1 || !num(size3) || unit !== "m" || at.length !== 3 || !at.every(Number.isFinite)) return "";
+  const there = { ...view, ng: { ...ng, position: at, crossSectionScale: um / 1e6 / num(size3) / STEP_PX } };
+  return `index.html${await packedHash(JSON.stringify(there)) ?? ""}`;
+}
 async function dataset(x) {
   const row = obj2(x);
   const o = obj2(row.front);
@@ -750,9 +759,19 @@ async function readFeatured(x) {
   const o = obj2(x);
   const datasets = (await Promise.all(list(o.datasets).map(dataset))).filter((d) => !!d);
   const z = obj2(obj2(o.front).zoom);
-  const steps = list(z.steps).map(obj2).map((s) => ({ src: picture2(s.src), um: num(s.um), text: text(s.text) })).filter((s) => s.src && s.um);
-  const of = datasets.some((d) => d.id === z.dataset) ? text(z.dataset) : "";
-  return { datasets, zoom: of && steps.length ? { dataset: of, caption: text(z.caption), steps } : null };
+  const of = datasets.find((d) => d.id === z.dataset);
+  const view = obj2(
+    obj2(
+      list(o.datasets).map(obj2).find((d) => d.id === z.dataset)?.front
+    ).view
+  );
+  const steps = (await Promise.all(
+    list(z.steps).map(obj2).map(async (s) => {
+      const um = num(s.um);
+      return { src: picture2(s.src), um, text: text(s.text), href: await viewAt(view, s.position, um) || (of?.href ?? "") };
+    })
+  )).filter((s) => s.src && s.um);
+  return { datasets, zoom: of && steps.length ? { dataset: of.id, caption: text(z.caption), steps } : null };
 }
 
 // packages/app/src/front/index.ts
@@ -762,18 +781,13 @@ var app = window;
 var APP_TITLE = "allineate: annotate and segment light-sheet brain images";
 var out2 = (href, ...kids) => h("a", { href, target: "_blank", rel: "noopener" }, ...kids);
 function zoom(f) {
-  const d = f.zoom && f.datasets.find((q) => q.id === f.zoom.dataset);
-  if (!f.zoom || !d) return "";
-  return h(
-    "figure",
-    { className: "f-zoom" },
-    h(
-      "a",
-      { href: d.href, "aria-label": `${f.zoom.caption} Opens it in Explore.` },
-      ...f.zoom.steps.map((s) => picture({ src: s.src, alt: "", um: s.um, marks: [] }, 560, 420, false, s.text))
-    ),
-    h("figcaption", {}, f.zoom.caption)
+  if (!f.zoom) return "";
+  const step = (s) => h(
+    "a",
+    { href: s.href, "aria-label": `${s.text}: opens this place in Explore` },
+    picture({ src: s.src, alt: "", um: s.um, marks: [] }, 560, 420, false, s.text)
   );
+  return h("figure", { className: "f-zoom" }, h("div", {}, ...f.zoom.steps.map(step)), h("figcaption", {}, f.zoom.caption));
 }
 var entered = null;
 function enter(data = "") {

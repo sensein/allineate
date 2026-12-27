@@ -6,10 +6,10 @@
     "zoom": {
       "dataset": "000108",
       "steps": [
-        { "src": "featured/zoom-slab.webp", "text": "a whole slab", "um": 130000 },
-        { "src": "featured/zoom-cortex.webp", "text": "folds of the cortex", "um": 20000 },
-        { "src": "featured/zoom-layers.webp", "text": "layers", "um": 4000 },
-        { "src": "featured/zoom-cells.webp", "text": "cells", "um": 1000 }
+        { "src": "featured/zoom-slab.webp", "text": "a whole slab", "um": 130000, "position": [25400, 10700, 968.5] },
+        { "src": "featured/zoom-cortex.webp", "text": "folds of the cortex", "um": 20000, "position": [38300, 13300, 968.5] },
+        { "src": "featured/zoom-layers.webp", "text": "layers", "um": 4000, "position": [39013, 13880, 968.5] },
+        { "src": "featured/zoom-cells.webp", "text": "cells", "um": 1000, "position": [39420, 13760, 968.5] }
       ],
       "caption": "One slab of a human brain, from the whole slab down to cells. Nuclei are blue, neurons yellow, blood vessels red.",
       "made": "Slab 98 of MITU01, with even illumination, from this page's viewer; a white frame shows the next picture"
