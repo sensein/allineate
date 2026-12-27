@@ -122,5 +122,9 @@ check('on another plane they are not drawn', await until(p, () => !document.getE
   const two = await save(q), f2 = fact(two); check('saved again: the same model first, and both edits', f2.source === 'pseudo' && f2.version === f1.version && JSON.stringify(f2.run) === JSON.stringify(f1.run) && f2.author === f1.author && f2.records.length === 2 && f2.records[1] === 'Ben shape.outline pseudo', JSON.stringify(f2)); check('no record says that a person drew it', two.provenance.length === one.provenance.length, JSON.stringify(two.provenance.map((x) => x.source)));
   const r = await open(); await load(r, two); const last = await S(r); check('opened again: the corrected outline, the whole history, and it can be changed', last && last.vertices === now.vertices && last.history.records.length === 2 && !last.fixed, JSON.stringify(last)); for (const x of [q, r]) check('no page errors there', !x.errs.length, x.errs.join(' ; ')); }
 
+// ---- "Clear all shapes" also removes what a model found and nobody kept
+{ const open = (await found()).length; await p.evaluate(() => document.getElementById('trace-clear').click());
+  check('Clear all shapes takes the open ones too, from the list and the image', open > 0 && (await until(p, () => !window.__shell.hook().trace.proposals().length && !window.__shell.hook().trace.regions().length && document.getElementById('hw-found').hidden, 10000)) && !(await drawnNow()), `${open} open before, ${(await found()).length} after`); }
+
 check('no page errors', !p.errs.length, p.errs.join(' ; ')); check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill(); console.log(fails ? `${fails} FAILED` : 'ALL PASS'); process.exit(fails ? 1 : 0);

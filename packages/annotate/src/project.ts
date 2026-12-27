@@ -727,8 +727,7 @@ export interface LabelSummary {
 export const isTracedShape = (a: unknown): boolean =>
   isObj(a) && isObj(a.properties) && a.properties.tool === 'trace' && ['line', 'polygon', 'freehand'].includes(a.properties.kind as string);
 const annotationsList = (doc: LabelDocJson): Record<string, unknown>[] => (doc.annotations ?? []).filter(isObj);
-const shapesText = (n: number): string =>
-  n ? `${n} traced shape${n === 1 ? '' : 's'} (lines, polygons, freehand regions)` : 'no traced shapes';
+const shapesText = (n: number): string => (n ? `${n} shape${n === 1 ? '' : 's'} (lines, polygons, freehand)` : 'no shapes');
 
 /** the code that the shapes of a document name, once each; what is no SHA-256 is left out */
 function codesOf(doc: LabelDocJson): string[] {
