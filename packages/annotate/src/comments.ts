@@ -311,7 +311,7 @@ export interface KeptTalk {
 export const NONE_AWAY: Away = { comments: [], earlier: [], sets: 0 };
 const earlierId = (r: Rec): string => `${r.id} ${r.of as string}`;
 const isWas = (r: Rec): boolean => r.kind === WAS;
-/** The records of a shape for that view: as they were saved, and with the deletions since then, so that no text of a deleted comment is kept.
+/** The records of a shape for that view: as they were saved, and with the deletions since then, so that no text that was deleted or removed is kept.
  *  `earlier`: the earlier texts that went with that, saved or not; `changed`: a deletion is in it that was not saved */
 export function recordsForView(
   saved: readonly Rec[],
@@ -322,7 +322,22 @@ export function recordsForView(
   const all = joinAll(saved, news);
   const gone = new Set([...byComment(all)].filter(([, c]) => c.gone).map(([id]) => id));
   const lost = (r: Rec) => isWas(r) && gone.has(r.of as string);
-  return { records: all.filter((r) => !lost(r)), earlier: joinAll(saved, now).filter(lost).map(earlierId), changed: news.length > 0 };
+  const here = new Set(now.filter(isWas).map(earlierId));
+  const records = all.filter((r) => !lost(r) && (!isWas(r) || here.has(earlierId(r)))); // an earlier text that the person removed goes, too
+  const removed = saved.some((r) => isWas(r) && !here.has(earlierId(r)));
+  return { records, earlier: joinAll(saved, now).filter(lost).map(earlierId), changed: news.length > 0 || removed };
+}
+/** the text of a label document, with these records on its shapes: a deleted text that a saved file no longer has is then not kept here either */
+export function withRecordsIn(text: string, of: ReadonlyMap<string, readonly Rec[]>): string {
+  const doc = JSON.parse(text) as { schema?: unknown; labels?: unknown; annotations?: unknown };
+  const lab = (doc.schema === 'hwseg.project' ? doc.labels : doc) as { annotations?: unknown };
+  for (const a of (Array.isArray(lab.annotations) ? lab.annotations : []) as { id?: unknown; properties?: Record<string, unknown> }[]) {
+    const l = typeof a?.id === 'string' ? of.get(a.id) : undefined;
+    if (!l) continue;
+    a.properties = { ...a.properties, records: l };
+    if (!l.length) delete a.properties.records;
+  }
+  return JSON.stringify(doc);
 }
 /** what a tab kept, checked as a file is; null: there is nothing */
 export function readTalk(v: unknown): KeptTalk | null {
@@ -363,6 +378,20 @@ export const alsoAway = (a: Away | null, l: readonly Rec[]): Away => ({
   ],
   earlier: [...new Set([...(a?.earlier ?? []), ...l.filter(isWas).map(earlierId)])],
 });
+/** what is away in one of the two, once (#539). Other label sets have no ids: the larger number */
+export function bothAway(a: Away | null, b: Away | null): Away | null {
+  if (!a || !b) return a ?? b;
+  const all = (x: readonly string[] = [], y: readonly string[] = []) => [...new Set([...x, ...y])];
+  const [shapes, labels] = [all(a.shapes, b.shapes), all(a.labels, b.labels)];
+  return {
+    comments: all(a.comments, b.comments),
+    earlier: all(a.earlier, b.earlier),
+    sets: Math.max(a.sets, b.sets),
+    ...(a.unknown || b.unknown ? { unknown: true } : {}),
+    ...(shapes.length ? { shapes } : {}),
+    ...(labels.length ? { labels } : {}),
+  };
+}
 /** what of `a` is still not here, when the shapes have these records. A file that brings something else changes nothing */
 export function stillAway(a: Away | null, lists: readonly (readonly Rec[])[]): Away | null {
   if (!a) return null;

@@ -6,7 +6,8 @@ before you share it (issue #76, from the security review findings L6 and M2 and 
 
 ## A copied link
 
-**Copy link** (in the top bar, in every mode) puts the whole view into the link, after `#s=`:
+**Copy link** (in the top bar, in every mode) puts the whole view into the link, after `#s=`. It is packed there, which makes
+the link less than half as long. It is not secret: anybody who has the link can unpack it. It holds:
 
 - the view: position, zoom, layout, panel orientation, layer settings (opacity, shader controls), the data and model choices
   (subject, stain, sample, model, depth) and the mode the page shows;
@@ -40,10 +41,11 @@ panel, you chose **Ignore** there, or it was refused) is left out even with **Co
 code you did not run, unless you tick **Also include** in that notice. That box is the only control for it; the review panel
 has none. Whoever opens such a link reviews the code again before it runs.
 
-**A link that is not complete.** A chat or an email program may cut a long link off. The page still opens and says what it could
-not read, for example "The link could not be read: it is not complete, or not a link of this page." The message is over the
-image, in every mode; **OK** closes it. You then see the slab the page starts with, or the one the link names, and can go on
-from there. Ask for the link again, or for a project file.
+**A link that is not complete.** A chat or an email program may cut a long link off, or change it. The page still opens and
+says what it could not read, for example "The link could not be read: it is not complete, or not a link of this page." The
+message is over the image, in every mode; **OK** closes it. You then see the slab the page starts with, or the one the link
+names, and can go on from there. Ask for the link again, or for a project file. A link holds up to about 1 MB of text
+(2 MB as the viewer gets it). A larger view is not copied, and the page says so.
 
 **Where the link goes.** Browsers never send the part after `#` to a server: the site (GitHub Pages) and DANDI do not see it.
 But the whole link stays wherever you paste it: chat logs, email, browser history, bookmarks, link shorteners. Treat a link
