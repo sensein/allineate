@@ -58,6 +58,8 @@ export interface StainRow {
   copies?: [number, string][];
   strips: StripRow[];
   seams: SeamRow[];
+  /** upper strips of the seams where the brightness was not measured: too little tissue, or not the same tissue in both strips */
+  unlit?: number[];
 }
 
 /** One acquisition in `joins.json` */
