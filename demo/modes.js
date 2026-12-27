@@ -3080,7 +3080,7 @@ var KEY_LIST = [
     keys: [
       ["Space + drag", "always moves the image; so does the middle button"],
       ["Ctrl + wheel", "zoom (or pinch)"],
-      ["Wheel or , .", "plane before, next plane; with Shift + , . ten planes"],
+      ["Wheel or , .", "plane before, next plane (also Page Up, Page Down); with Shift + , . ten planes"],
       ["F", "next stain"],
       ["M", "hide or show model results"],
       [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
@@ -7526,7 +7526,7 @@ Cancel, and press "Save my answers" to keep them.`);
     [planeAt.max, planeAt.min] = [String(n - 1), "0"];
     if (document.activeElement !== planeAt) planeAt.value = String(z);
     const um = a2 && !isFlat() && imageOf(s).unit === "um";
-    planeText2.textContent = um ? `${mm((z + 0.5) * unitOf(a2))} of ${mm(n * unitOf(a2))}` : `plane ${z + 1} of ${n}`;
+    planeText2.textContent = um ? `${mm((z + 0.5) * unitOf(a2))} of ${mm(n * unitOf(a2))}` : `plane ${z} (0–${n - 1})`;
     const level = a2 === m.axis ? outlinedPlanes(s) : [];
     levels.hidden = level.length < 2;
     const near2 = level.reduce((best, q, k) => Math.abs(q - v.mid[m.axis]) < Math.abs(level[best] - v.mid[m.axis]) ? k : best, 0);
@@ -7725,7 +7725,7 @@ function readPlace(key) {
     return null;
   }
 }
-var PLANE_KEYS = { ",": -1, ".": 1, "<": -10, ">": 10 };
+var PLANE_KEYS = { ",": -1, ".": 1, "<": -10, ">": 10, PageUp: -1, PageDown: 1 };
 async function installModes(o) {
   const decoded = decodeModes(o.ui, o.search);
   let session = decoded.session;
@@ -8024,12 +8024,14 @@ async function installModes(o) {
   };
   const planeSel = h("select", {
     id: "hw-plane",
-    title: "Panel: the plane to draw on; all: the three planes and 3-D",
     onchange: () => setPlane(planeSel.value)
   });
   for (const p of ["xy", "xz", "yz"]) planeSel.add(new Option(p, p));
   planeSel.add(new Option("all", ALL_PLANES));
   planeSel.lastElementChild.setAttribute("title", "All three planes, and 3-D");
+  const noPlane = new Option("–", "");
+  noPlane.hidden = noPlane.disabled = true;
+  planeSel.add(noPlane);
   const keysBtn = h(
     "button",
     { type: "button", id: "hw-keys-open", title: "The keys in Annotate (?)", "aria-label": "Keys", onclick: showKeys },
@@ -8406,7 +8408,7 @@ async function installModes(o) {
     if (displayPop.hidden || !box || !r.height) return;
     const highest = Math.max(0, top.getBoundingClientRect().bottom) + 8;
     if (!displayAt) {
-      const t = coarse.matches ? track.getBoundingClientRect() : null;
+      const t = coarse.matches && track.parentElement !== viewBar ? track.getBoundingClientRect() : null;
       const foot = Math.min(r.top, t?.height ? t.top : r.top);
       displayPop.style.maxHeight = "";
       const high = Math.max(displayPop.offsetHeight, coarse.matches ? 440 : 380);
@@ -8470,8 +8472,8 @@ async function installModes(o) {
   );
   document.querySelector("main")?.append(chip, look2, place);
   const setbar = byId("setbar");
-  const setbarHome = h("span", { hidden: true });
-  setbar?.before(setbarHome);
+  const viewBar = h("div", { id: "hw-viewbar", hidden: true });
+  setbar?.before(viewBar);
   function placeShared() {
     const here = session.mode === "annotate";
     if (here) {
@@ -8482,12 +8484,12 @@ async function installModes(o) {
     } else {
       if (bannerRow) bannerRow.append(...[openData, about].filter((x) => x !== null));
       dataLine.after(status);
-      if (setbar) setbarHome.after(setbar);
+      if (setbar) viewBar.prepend(setbar);
     }
   }
   rail.append(labelPop, options, undoGroup);
   app.append(rail);
-  const planeLabel = h("b", { id: "hw-plane-z" }, "plane");
+  const planeLabel = h("b", { id: "hw-plane-z" }, "");
   const planeSlider = h("input", {
     type: "range",
     id: "hw-plane-slider",
@@ -8496,23 +8498,29 @@ async function installModes(o) {
     step: "1",
     oninput: () => goPlane(+planeSlider.value)
   });
-  const nav = (txt, d, title) => h("button", { type: "button", title, onclick: () => stepPlane(d) }, txt);
+  const nav = (id, txt, d, title) => h("button", { type: "button", id, title, "aria-label": title, onclick: () => stepPlane(d) }, txt);
+  const midBtn = h("button", { type: "button", id: "hw-plane-mid", onclick: () => void goMiddle() }, "Middle");
   const marks = h("span", { id: "hw-marks", role: "group", "aria-label": "Planes with annotations" });
   const track = h("div", { id: "hw-track" }, planeSlider, marks);
   planeSlider.setAttribute("aria-label", "Plane");
   const planeNav = h(
     "div",
     { id: "hw-planenav", role: "group", "aria-label": "Plane" },
-    nav("‹", -1, "Previous plane (,)"),
     planeSel,
+    nav("hw-plane-prev", "‹", -1, "Previous plane (, or Page Up; Shift + , ten planes)"),
     planeLabel,
-    nav("›", 1, "Next plane (.)"),
+    nav("hw-plane-next", "›", 1, "Next plane (. or Page Down; Shift + . ten planes)"),
+    midBtn,
     track
   );
   rail.append(planeNav);
+  const placePlanes = () => {
+    (session.mode === "annotate" ? rail : viewBar).append(planeNav);
+    placeTrack();
+  };
   const coarse = matchMedia("(pointer: coarse)");
   const placeTrack = () => {
-    if (coarse.matches) document.querySelector("main")?.append(track);
+    if (coarse.matches) (session.mode === "annotate" ? document.querySelector("main") : viewBar)?.append(track);
     else planeNav.append(track);
   };
   placeTrack();
@@ -8885,11 +8893,11 @@ async function installModes(o) {
     if (info) (session.mode === "workbench" ? aboutSec : explore.infoSlot).append(info);
     structures.setActive(session.mode === "review");
     placeShared();
+    placePlanes();
     explore.setActive(session.mode === "explore");
     checkRoom();
     regions.dataset.live = session.mode === "annotate" ? "1" : "0";
     for (const [m, b] of modeButtons) b.setAttribute("aria-pressed", String(m === session.mode));
-    planeSel.value = typeof session.layouts.annotate === "string" && PLANE_AXIS[session.layouts.annotate] ? session.layouts.annotate : planeSel.value;
   }
   function showData() {
     chooseMode("explore", () => {
@@ -9282,22 +9290,51 @@ async function installModes(o) {
     if (d < 0) return null;
     const slab = cur.ids.length > 1;
     const lo = slab ? 0 : Math.round((cur.off[si] ?? 0) / (cur.sp[si] ?? 1));
-    const steps = !document.body.classList.contains("hw-image") || document.body.classList.contains("hw-cut");
-    return { axis, d, lay, steps, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
+    return { axis, d, lay, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
   }
   function updatePlane() {
-    planeSel.disabled = !!shell.viewSetOn;
+    const cur = shell.current;
+    const apart = !!cur?.image && !document.body.classList.contains("hw-cut");
     const p = planeInfo();
-    if (!p) return;
-    if (document.activeElement !== planeSel && [...planeSel.options].some((q) => q.value === p.lay))
+    const n = p ? p.hi - p.lo + 1 : cur?.shape[0] ?? 0;
+    planeNav.hidden = track.hidden = !cur || structures.open || n < 2 && apart;
+    viewBar.hidden = session.mode === "annotate" || !cur || planeNav.hidden && setbar?.hidden !== false;
+    document.body.classList.toggle("hw-bar", !viewBar.hidden);
+    document.body.style.setProperty("--hw-bar", `${viewBar.offsetHeight}px`);
+    if (!core() || planeNav.hidden) return;
+    planeSel.disabled = !!shell.viewSetOn || apart;
+    planeSel.title = apart ? "Sections are separate pictures: they have one direction" : shell.viewSetOn ? "Views beside each other show this direction only" : "The direction of the planes; all: three directions and 3-D";
+    for (const e of planeNav.querySelectorAll("button, input")) e.disabled = !p;
+    planeSlider.disabled = !p;
+    track.style.visibility = p ? "" : "hidden";
+    if (!p) {
+      if (planeSel.value) planeSel.value = "";
+      planeLabel.textContent = "at an angle";
+      planeLabel.title = "The view is cut at an angle. Choose a direction to go through planes";
+      return;
+    }
+    if ((document.activeElement !== planeSel || !planeSel.value) && [...planeSel.options].some((q) => q.value === p.lay))
       planeSel.value = PLANE_AXIS[String(p.lay)] ? Object.keys(PLANE_AXIS).find((k) => PLANE_AXIS[k] === p.axis) : String(p.lay);
-    const z = Math.floor(p.pos[p.d] ?? 0);
-    planeLabel.textContent = `${p.axis} ${z}`;
-    planeLabel.title = `Plane ${z} of ${p.lo} to ${p.hi}`;
-    drawMarks(marks, planeMarks(shell.hook()?.trace?.regions?.() ?? [], p.axis, p.lo, p.hi), p.axis, goPlane);
+    const z = Math.max(p.lo, Math.min(p.hi, Math.floor(p.pos[p.d] ?? 0)));
+    planeLabel.textContent = `${z} (${p.lo}–${p.hi})`;
+    planeLabel.title = `Plane ${z} along ${p.axis}, of the planes ${p.lo} to ${p.hi}`;
+    midBtn.title = p.axis === "z" && shell.middleText?.() || "Go to the plane in the middle";
+    const drawn = session.mode === "annotate" ? shell.hook()?.trace?.regions?.() ?? [] : [];
+    drawMarks(marks, planeMarks(drawn, p.axis, p.lo, p.hi), p.axis, goPlane);
     planeSlider.min = String(p.lo);
     planeSlider.max = String(p.hi);
     if (document.activeElement !== planeSlider) planeSlider.value = String(z);
+  }
+  async function goMiddle() {
+    const p = planeInfo();
+    if (!p) return;
+    const z = p.axis === "z" ? await shell.middle?.() : null;
+    goPlane(z ?? Math.floor((p.lo + p.hi) / 2));
+  }
+  function stepKey(key) {
+    if (!PLANE_KEYS[key] || planeNav.hidden || !planeInfo()) return false;
+    stepPlane(PLANE_KEYS[key]);
+    return true;
   }
   function goPlane(z) {
     const p = planeInfo();
@@ -9603,7 +9640,9 @@ async function installModes(o) {
     if (e.ctrlKey || e.metaKey || e.altKey || typing || document.querySelector("dialog[open]")) return;
     const k = e.key.toLowerCase();
     let used = false;
-    if (session.mode === "explore" && k === "t" && !e.shiftKey) {
+    if (session.mode !== "annotate" && !structures.open && stepKey(e.key)) {
+      used = true;
+    } else if (session.mode === "explore" && k === "t" && !e.shiftKey) {
       used = true;
       if (!e.repeat) setListWidth(nextListWidth(listWidth));
     } else if (session.mode === "explore" && (k === "j" || k === "k") && !e.shiftKey) {
@@ -9644,7 +9683,7 @@ async function installModes(o) {
         syncTool();
       } else if (k === "h" && chosen) t?.setHidden?.(chosen.id, !chosen.hidden);
       else if ((e.key === "Delete" || e.key === "Backspace") && !inFrame(e) && t?.selection?.()) t.deleteKey?.(e);
-      else if (PLANE_KEYS[e.key] && planeInfo()?.steps) stepPlane(PLANE_KEYS[e.key]);
+      else if (stepKey(e.key)) used = true;
       else if (k === "m") flashReference();
       else used = false;
     } else if (session.mode === "review" && structures.open) {
@@ -9736,8 +9775,8 @@ async function installModes(o) {
     renderStains();
     placeFeet();
     placeDisplay();
+    updatePlane();
     if (session.mode === "annotate") {
-      updatePlane();
       syncTool();
       renderLabel();
       if (tick % 2 === 0) renderRef();
@@ -9765,6 +9804,7 @@ async function installModes(o) {
   new MutationObserver(() => renderDataLine()).observe(document.body, { attributes: true, attributeFilter: ["data-hw-none"] });
   if (decoded.notice) status.append(h("span", { className: "hw-notice", role: "alert" }, decoded.notice));
   const api = {
+    updatePlane,
     get mode() {
       return session.mode;
     },
