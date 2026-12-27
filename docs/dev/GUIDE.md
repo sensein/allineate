@@ -197,7 +197,11 @@ runtime has backends for WGSL programs (`webgpu-program`, `webgpu-hier`, `compos
 1. **Weights.** Networks are not committed. The registry gives each file a revision-pinned URL and its SHA-256, and the
    page checks both. Weights with a restrictive or missing license are not redistributed.
 2. **Registry entry**, valid against `demo/models/registry.schema.json`. Start at `"status": "experimental"`, and state
-   the license, the training data and the limits plainly: the model card is generated from them.
+   the license, the training data and the limits plainly: the model card is generated from them. The `run` block says what
+   a person chooses and what comes out (#450): `inputs` (how many views, and whether a view goes in as shown, as a MIP or as
+   planes), `settings` (type, default, range) and the kind of `result`. A result is a form that Neuroglancer reads: an annotation
+   layer, an OME-Zarr label image or image, or the transform of a layer source. The Run panel will be drawn from this block. For
+   an exported network it must agree with the `onnx` block, which is what runs.
 3. **Credits.** Add the model and its publications to `demo/credits.json`.
 4. **Gates.** Run the acceptance gates in `scripts/model_gates/` (each script's header says how and where), then
    `python scripts/model_gates/report.py --apply`, which writes the gate report, the card, STATUS.md and the status.

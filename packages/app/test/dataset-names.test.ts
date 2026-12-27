@@ -27,7 +27,6 @@ const KNOWN: Record<string, Record<string, number>> = {
   // names and colors of stains (step 4)
   'packages/app/src/stains.ts': { YO: 1, NN: 1, LEC: 1 },
   'packages/app/src/structures/panel.ts': { YO: 1, NN: 1, LEC: 1, NPY: 2, SST: 2, CR: 1, calretinin: 1 },
-  'packages/app/src/compare/set-views.ts': { YO: 1, NN: 1, LEC: 1 },
   // labels, projects and links that do not ask the image for its dataset (step 5)
   'demo/trace-ui.js': { '000108': 1 },
   'demo/project-ui.js': { '000108': 1 },
