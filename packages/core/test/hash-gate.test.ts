@@ -120,6 +120,13 @@ describe('while Neuroglancer starts (issue #568)', () => {
       expect(w.location.hash).toBe(LINK);
     }
   });
+  it('a reload that was asked for right before its first address still finds the view', () => {
+    const w = win(PAGE + LINK);
+    install(w).starts = false;
+    w.history.replaceState(null, '', OTHER); // Neuroglancer, while the browser already loads PAGE again
+    expect(w.location.hash).toBe(OTHER);
+    expect(install(win(PAGE, { state: w.history.state })).opened).toBe(OTHER);
+  });
   it('a page that was opened without a view writes at once', () => {
     const w = win(PAGE);
     install(w);

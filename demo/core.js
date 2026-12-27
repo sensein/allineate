@@ -4317,7 +4317,10 @@ function installHashGate(w, failed) {
     const { history } = w;
     const write = history.replaceState;
     history.replaceState = function(state, unused, url) {
-      if (!gate.starts || !String(url).startsWith("#")) write.call(this, state, unused, url);
+      const own2 = String(url).startsWith("#");
+      if (own2 && gate.starts) return;
+      const was = history.state;
+      write.call(this, own2 && url.length > 1 && was?.hwOpened !== void 0 ? { hwOpened: url } : state, unused, url);
     };
     w.addEventListener(
       "hashchange",

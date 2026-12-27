@@ -29,7 +29,7 @@ const until = (f, a, timeout = 60000) => p.waitForFunction(f, a, { timeout }).th
 const ready = () => until(() => { const c = window.__shell && window.__modes && window.__shell.current, h = c && window.__shell.hook(); return !!(h && h.ready && h.trace && h.core.layerSourceUrls().length); }, null, 90000);
 const draw = (dx, fill = false) => p.evaluate(async ([d, f]) => { const h = window.__shell.hook(), c = h.core.position(), n = h.core.dimensionNames(); await h.trace.trace([[-300, -300], [300, -300], [300, 300], [-300, 300]].map(([x, y]) => c.map((v, i) => v + (n[i] === 'x' ? x + d : n[i] === 'y' ? y : 0))), 'z', { mode: 'add' }, { kind: 'polygon', fill: f }); }, [dx, fill]);
 const talk = (a) => p.evaluate(async (a_) => { const t = window.__shell.hook().trace; await t.edit(t.shapes()[0].id, { op: 'comment', act: a_ }); }, a);
-const state = () => p.evaluate(() => { const t = window.__shell.hook().trace; return { shapes: t.shapes().length, records: t.shapes().map((s) => t.records(s.id)), mine: t.shapes().map((s) => t.records(s.id).map((r) => t.wrote(r.id))), unsaved: window.__shell.unsavedCount, told: document.getElementById('told').textContent }; });
+const state = () => p.evaluate(() => { const t = window.__shell.hook().trace; return { shapes: t.shapes().length, ids: t.shapes().map((s) => s.id), records: t.shapes().map((s) => t.records(s.id)), mine: t.shapes().map((s) => t.records(s.id).map((r) => t.wrote(r.id))), unsaved: window.__shell.unsavedCount, told: document.getElementById('told').textContent }; });
 /** loads the page again; how many shapes are to come back */
 const again = async (n) => { await p.reload(); await ready(); await until((k) => { const t = window.__shell.hook().trace; return t.shapes().length === k && !t.busy; }, n); await sleep(1200); return state(); };
 /** the browser loads the viewer's page alone again, as with "Reload frame" in its menu (#568); `then` at once */
@@ -97,7 +97,8 @@ two = await save('cancel'); check('Save asks at once, and "Do not save" makes no
   two = await save('save'); check('then Save asks only about that shape, and the two files are the same', /has 1 shape that/.test(two.away) && two.shapes === one.shapes && (await state()).unsaved === 0, JSON.stringify([two.away, two.shapes, one.shapes])); }
 
 // ---- the same deletion, taken in and not saved before the reload
-await talk({ op: 'add', text: 'Second.' }); one = await save(); await brings(bens(one.doc, 'Second.')); was = await state(); now = await again(2); check('with the unsaved work that the browser kept, nothing is missing', JSON.stringify(now.records) === JSON.stringify(was.records) && now.unsaved === 1 && !SAYS.test(now.told), JSON.stringify(now)); await noDraft(); await again(2); now = await says(/2 earlier/);
+await talk({ op: 'add', text: 'Second.' }); one = await save(); await brings(bens(one.doc, 'Second.')); was = await state(); now = await again(2); check('with the unsaved work that the browser kept, nothing is missing', JSON.stringify(now.records) === JSON.stringify(was.records) && now.unsaved === 1 && !SAYS.test(now.told), JSON.stringify(now)); await noDraft(); await again(2);
+now = await says(/was not saved, and could not be brought back/); check('the last change is not in this browser: the page says so until the person has read it', /was not saved, and could not be brought back/.test(now.told), now.told); await p.click('#told button:has-text("OK")'); now = await says(/2 earlier/);
 check("somebody else's deletion that was not saved: its earlier text is missed, too", /has 2 earlier texts of comments/.test(now.told) && now.unsaved === 2 && !(await tabHas('Second.')), JSON.stringify(now)); two = await save('cancel'); check('... and Save asks', /2 earlier texts/.test(two.away) && !two.bytes, two.away); await save('save');
 
 // ---- a view that was kept before this change; no room; another image
@@ -130,15 +131,17 @@ now = await again(3); check('... and after a reload of the page all of it is the
 // ---- a shape that is drawn while the saved ones are still redrawn: a filled one waits for Python here
 let hold = false; await ctx.route(/\/pyodide\.js/, (r) => (hold ? undefined : r.fallback()));
 /** the page starts again, and a shape is drawn before the filled one is back; true: it was like that until now */
-const drawEarly = async (n, dx) => { hold = true; await p.reload(); await ready(); await until((k) => window.__shell.hook().trace.shapes().length === k, n - 2); await sleep(1500); await draw(dx); await sleep(1500); hold = false; return (await state()).shapes === n - 1; };
-await draw(2400, true); await save(); const filled = (await state()).records; let was1 = await drawEarly(5, 3200); now = await alone(5);
-check('a shape drawn while the saved ones are redrawn, and "Reload frame": all are there, and only the new one is not saved', was1 && now.unsaved === 1 && filled.every((l) => JSON.stringify(now.records).includes(JSON.stringify(l))), JSON.stringify([was1, filled, now]));
-await save(); was1 = await drawEarly(6, 4000); now = await again(6); check('... and the same when the whole page is loaded again', was1 && now.unsaved === 1 && filled.every((l) => JSON.stringify(now.records).includes(JSON.stringify(l))), JSON.stringify([was1, filled, now])); two = await save(); check('... and the file has all of them', !two.away && two.doc.annotations.length === 6, JSON.stringify([two.away, two.shapes]));
+const drawEarly = async (n, dx) => { hold = true; await p.reload(); await ready(); await until((k) => window.__shell.hook().trace.shapes().length === k, n - 2); await draw(dx); const kept = await drafts(/"count":1/, true); hold = false; return kept && (await state()).shapes === n - 1; };
+/** all shapes that were there, with their comments, and one more, which is the only one that is not saved */
+const andOne = (old, s) => s.shapes === old.shapes + 1 && s.unsaved === 1 && old.ids.every((id, i) => JSON.stringify(s.records[s.ids.indexOf(id)]) === JSON.stringify(old.records[i]));
+await draw(2400, true); await save(); was = await state(); early = await drawEarly(5, 3200); now = await alone(5);
+check('a shape drawn while the saved ones are redrawn, and "Reload frame": all are there, and only the new one is not saved', early && now.shapes === 5 && andOne(was, now), JSON.stringify([early, was, now]));
+await save(); was = await state(); early = await drawEarly(6, 4000); now = await again(6); check('... and the same when the whole page is loaded again, with "Discard"', early && now.shapes === 6 && andOne(was, now) && /is back/.test(now.told), JSON.stringify([early, was, now])); two = await save(); check('... and the file has all of them', !two.away && two.doc.annotations.length === 6, JSON.stringify([two.away, two.shapes]));
 
 // ---- a label file that is opened before the shapes are back goes beside them
 { const more = structuredClone(one.doc); more.annotations = more.annotations.slice(0, 1); more.annotations[0].id = 'another-shape-2'; delete more.annotations[0].properties.records; was = await state();
   now = await alone(7, undefined, async () => { await frame(); await p.setInputFiles('#trace-load', { name: 'other.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(more)) }); });
-  check('a label file right after "Reload frame": its shape comes to those that were here', now.shapes === 7 && was.records.every((l) => JSON.stringify(now.records).includes(JSON.stringify(l))), JSON.stringify([was, now])); }
+  check('a label file right after "Reload frame": its shape comes to those that were here', andOne(was, { ...now, unsaved: 1 }), JSON.stringify([was, now])); }
 
 // ---- shapes of a file are not back after a reload, and their comments neither; nor is a second label set
 await p.evaluate(() => window.__shell.hook().trace.clear()); await p.evaluate((t) => window.__shell.hook().trace.loadJson(t), JSON.stringify(one.doc)); await sleep(1000); now = await state(); check('a file is loaded, with its comment', now.shapes === 2 && now.records.flat().some((r) => r.text === 'A new one.'), JSON.stringify(now));

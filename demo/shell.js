@@ -1067,8 +1067,9 @@ function tell(text, kind = '', id = '', ms = { hint: 0, error: 9000, added: 6000
   el.dataset.kind = kind; el.toggleAttribute('data-failed', !!stays); el.hidden = !text; clearTimeout(tellTimer);
   if (text && !keep && (ms || (failure && !stays && kind !== 'back'))) tellTimer = setTimeout(() => tell(''), ms || 6000);
 }
-/** what the viewer's page has to say. Not while shapes wait to come back (#568): what is missing is known only then */
-function hear(t) { const m = t.told; if (m.n !== toldN) { toldN = m.n; if (!frameAgain && window.__modes && window.__modes.mode === 'annotate') tell(m.text, m.kind, m.id); } }
+/** what the viewer's page has to say. Not while shapes wait to come back (#568): what is missing is known only then.
+ *  Nothing to say, as when the shapes of a reload are redrawn: what the person has to read stays, and so does "Discard" */
+function hear(t) { const m = t.told; if (m.n !== toldN) { toldN = m.n; if (!m.text && ($('told').hasAttribute('data-keep') || $('told').dataset.kind === 'back')) return; if (!frameAgain && window.__modes && window.__modes.mode === 'annotate') tell(m.text, m.kind, m.id); } }
 const traceApi = () => { const h = hook(); return h && h.trace; };
 const syncTrace = () => { const t = traceApi(); if (t) t.set(traceOpts()); return t; };
 const traceDo = async (f) => { const t = syncTrace(); if (!t) { banner.log('the Neuroglancer view is not ready yet', 'error'); return; } try { await f(t); } catch (e) { banner.log('trace: ' + (e.message || e), 'quiet'); tell(`${String(e.message || e).replace(/^./, (c) => c.toUpperCase())}${/[.!?]$/.test(e.message || e) ? '' : '.'}`, 'error'); } };
@@ -1352,7 +1353,7 @@ async function backSaved(o) {
   const how = await savedShapes.back(hook(), asset, { again, plain: plainView === opens && !o.own, empty: f ? o.t.untouched : !hasShapes(o), still: () => traceApi() === o.t, kept: keepView, failed: (e) => { why = `: ${e.message || e}`; banner.log('saved shapes' + why, 'error'); } });   // own: the unsaved work of this tab came back, and the saved shapes with it
   const left = f && f.draft && how !== 'back' && traceApi() === o.t, kept = left && (await drafts.setAside());
   if (traceApi() !== o.t) return;
-  if (f) { frameAgain = null; savedNotes = { hook: hook(), has: f.notes || savedNotes.has }; if (how !== 'missing' && shutAway === f.t) shutAway = o.t; notHere = left ? { t: o.t, kept } : null; if (how === 'back' && f.draft) drafts.same(); else drafts.changed(); keepView(); }
+  if (f) { frameAgain = null; if (/^The image is not back yet/.test($('told').textContent)) tell(''); savedNotes = { hook: hook(), has: f.notes || savedNotes.has }; if (how !== 'missing' && shutAway === f.t) shutAway = o.t; notHere = left ? { t: o.t, kept } : null; if (how === 'back' && f.draft) drafts.same(); else drafts.changed(); keepView(); }
   if (left) tell(`The unsaved work on this image could not be brought back${why}.${kept ? ' It is still kept in this browser.' : ''}`, 'error'); else if (f && f.lost) tell('The last change before the reload was not saved, and could not be brought back.', 'error', '', -1);
   if (how === 'missing') sayAway(o.t);
   o.back = true; o.asks = false;
@@ -1393,7 +1394,7 @@ function meet(t) {
 setInterval(() => {
   const t = traceApi(); meet(t);
   if (t && !frameAgain) sayAway(t);
-  if (frameAgain && !frameAgain.said && Date.now() - frameAgain.from > 20000) void stillOut().then((text) => { if (frameAgain) tell(text.replace(/^t/, 'T'), 'error', '', -1); });
+  const f = frameAgain; if (f && !f.said && Date.now() - f.from > 20000) void stillOut().then((text) => { if (frameAgain === f) tell(text.replace(/^t/, 'T'), 'error', '', -1); });
   if (t && offer && offer.t === t) { const ready = readyFor(offer);
     if (ready && openKept(offer, ready)) { /* it opens again */ } else if (!drafts.settled) ownDraft(offer); else { drafts.changed(); if (offer.back) offerDrafts(offer); else backSaved(offer); } }
   if (t) { $('trace-status').textContent = t.status; $('trace-undo').disabled = !t.canUndo; $('trace-redo').disabled = !t.canRedo;
