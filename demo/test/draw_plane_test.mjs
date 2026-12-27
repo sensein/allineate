@@ -4,6 +4,7 @@
 import { chromium } from 'playwright';
 import fs from 'fs'; import os from 'os'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { openData } from './controls.mjs';
+import { recordedLists } from './archive_lists.mjs';   // no list of files is asked of the archive (#414)
 const PORT = +(process.env.PORT || 8461), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -16,6 +17,7 @@ function tiff(w, h, v) {
 }
 const DISK = fs.mkdtempSync(path.join(os.tmpdir(), 'planes-')); for (const [i, v] of [60, 120, 180].entries()) fs.writeFileSync(path.join(DISK, `s${i + 1}.tif`), tiff(640, 480, v));
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+recordedLists(browser);
 const p = await (await browser.newContext({ viewport: { width: 1300, height: 850 } })).newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); p.on('dialog', (d) => d.accept());
 await p.addInitScript(() => { if (window.top === window) window.showDirectoryPicker = undefined; });
 await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
