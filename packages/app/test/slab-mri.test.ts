@@ -8,6 +8,7 @@ const places = read('demo/slab-places.json') as SlabPlaces;
 const fit = read('docs/models/runs/stack/slabs.json') as {
   slabs: Record<string, { session: string; stains: Record<string, { scanner_um_from_file_um: Affine }> }>;
 };
+const moves = (read('docs/models/runs/stack/moves.json') as { slabs: Record<string, Affine> }).slabs;
 const grid = { sp: [2.564, 3.625, 2.564], off: [-228.13, 1000, 20000] };
 /** a slab as the page draws it: with the voxel height that its files state */
 const at = (sample: string, stain: string, session = fit.slabs[sample]!.session) => {
@@ -30,6 +31,7 @@ describe('the MRI in the space of a slab', () => {
       ['99', 'NN'],
       ['60', 'YO'],
       ['128', 'LEC'],
+      ['120', 'NN'],
     ] as const) {
       const g = at(sample, stain);
       const b = mriFor(places, g) as Beside;
@@ -48,7 +50,9 @@ describe('the MRI in the space of a slab', () => {
         ];
         // back from the position in the viewer (the middle of a slab voxel is half a voxel further) to um of the file, then with the fit's own matrix
         const um = [(x - 0.5) * 2.564 + 20000, (y - 0.5) * g.sp[1]! + 1000, (z - 0.5) * 2.564 - 228.13];
-        const scanner = A.map((r) => r[0] * um[0]! + r[1] * um[1]! + r[2] * um[2]! + r[3]);
+        const fitted = A.map((r) => r[0] * um[0]! + r[1] * um[1]! + r[2] * um[2]! + r[3]);
+        const move = moves[`${sample} ${g.session}`];
+        const scanner = move ? move.map((r) => r[0] * fitted[0]! + r[1] * fitted[1]! + r[2] * fitted[2]! + r[3]) : fitted;
         [o.x + 120 * v[0], o.y + 120 * v[1], o.z + 120 * v[2]].forEach((q, i) => expect(Math.abs(scanner[i]! - q)).toBeLessThan(2));
       }
     }
