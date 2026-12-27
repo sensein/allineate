@@ -7655,6 +7655,7 @@ var ALL_PLANES = "4panel";
 var SHAPE_INDEX = { z: 0, y: 1, x: 2 };
 var DISPLAY_AT = "allineate.display.at";
 var DISPLAY_LEAST = 200;
+var DISPLAY_LOW = 120;
 function readPlace(key) {
   try {
     const p = JSON.parse(localStorage.getItem(key) ?? "null");
@@ -8315,7 +8316,10 @@ async function installModes(o) {
   );
   let displayFolded = false;
   let displayAt = readPlace(DISPLAY_AT);
+  let displayPut = displayAt !== null;
+  let displayHigh = 0;
   function putDisplay(x, y) {
+    displayPut = true;
     displayAt = { x: Math.round(x), y: Math.round(y) };
     try {
       localStorage.setItem(DISPLAY_AT, JSON.stringify(displayAt));
@@ -8345,20 +8349,24 @@ async function installModes(o) {
     const r = displayBtn.getBoundingClientRect();
     if (displayPop.hidden || !box || !r.height) return;
     const highest = Math.max(0, top.getBoundingClientRect().bottom) + 8;
+    const t = coarse.matches ? track.getBoundingClientRect() : null;
+    const foot = Math.min(r.top, t?.height ? t.top : r.top) - 6;
     if (!displayAt) {
-      const t = coarse.matches ? track.getBoundingClientRect() : null;
-      const foot = Math.min(r.top, t?.height ? t.top : r.top);
       displayPop.style.maxHeight = "";
-      const high = Math.max(displayPop.offsetHeight, coarse.matches ? 440 : 380);
-      displayAt = { x: Math.round(look2.getBoundingClientRect().left), y: Math.round(Math.max(highest, box.top + 8, foot - 6 - high)) };
+      displayHigh ||= Math.max(displayPop.offsetHeight, coarse.matches ? 440 : 380);
+      const beside = foot - highest < DISPLAY_LEAST;
+      const x2 = beside ? r.right + 8 : look2.getBoundingClientRect().left;
+      displayAt = { x: Math.round(x2), y: Math.round(Math.max(highest, box.top + 8, foot - displayHigh)) };
     }
     const lowest = innerHeight - 8 - (displayFolded ? displayPop.offsetHeight : DISPLAY_LEAST);
     const y = Math.max(highest, Math.min(displayAt.y, lowest));
     const x = Math.max(8, Math.min(displayAt.x, innerWidth - displayPop.offsetWidth - 8));
-    Object.assign(displayPop.style, { left: `${x}px`, top: `${y}px`, maxHeight: `${innerHeight - y - 8}px` });
+    const over = !displayPut && x < r.right && y < r.top;
+    const end = over ? Math.max(foot, y + DISPLAY_LOW) : innerHeight - 8;
+    Object.assign(displayPop.style, { left: `${x}px`, top: `${y}px`, maxHeight: `${end - y}px` });
     const [p, c] = [displayPop, chip].map((e) => e.getBoundingClientRect());
-    const over = p.top < c.bottom + 4 && p.bottom > c.top && p.left < c.right && p.right > c.left;
-    document.body.classList.toggle("hw-display-high", over);
+    const hidden = p.top < c.bottom + 4 && p.bottom > c.top && p.left < c.right && p.right > c.left;
+    document.body.classList.toggle("hw-display-high", hidden);
   }
   displayHead.addEventListener("touchstart", (e) => !e.target.closest("button") && e.preventDefault(), { passive: false });
   displayHead.addEventListener("pointerdown", (e) => {
@@ -8389,7 +8397,10 @@ async function installModes(o) {
     showDisplay(false, true);
     return true;
   };
-  window.addEventListener("resize", () => placeDisplay());
+  window.addEventListener("resize", () => {
+    if (!displayPut) displayAt = null;
+    placeDisplay();
+  });
   const look2 = h("div", { id: "hw-fl", hidden: true }, stainBtns, h("span", { className: "hw-popbox" }, displayBtn, displayPop));
   const posBtn = h("button", {
     type: "button",
