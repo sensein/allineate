@@ -282,16 +282,23 @@ lose. `author`, `created` and `prov` stay on the shape, and no record repeats th
   (`by`, `author`, `from.annotator`), and else the larger one; of copies of different times, the earlier one whole
   (`records.ts` `sameRec`, `hwseg.labels.join_records`; the cases are in `tests/fixtures/history/join.json`).
 - A merge (`hwseg.merge`) takes the shapes of the label sets it takes, and of a merged file those of the person whose sets
-  it takes: a shape in no set is the person's in its id (`<person>/<id>`). Merged again (`hwseg.merge.inputs_of`: one input
-  per person), each shape is there once, with the id it had, and each provenance record once (#562). When someone's own file
-  comes in place of their labels in a merged file, what was written on their shapes there stays: the comments on every
-  copy, the other records on their copy. The merge names what it did not take, in its report and in the inputs of the
-  candidate records (`not_taken`: shapes by `sets`, `tasks` and `people`, and `records` that went nowhere).
+  it takes: a shape in no set is the person's in its id (`<person>/<id>`), else its author's; only a shape of nobody goes
+  with the first input of the file. Merged again (`hwseg.merge.inputs_of`: one input per person, also for someone with
+  shapes but no set), each shape is there once, with the id it had, and each provenance record once (#562). When someone's
+  own file comes in place of their labels in a merged file, their file decides about their shapes: the comments others
+  wrote on them there go to every copy, and a deletion in another file to their copy, but edits there (outline, label,
+  name, color) stay in the merged file. A merged file given as one input that would take the sets of several people is
+  refused. The merge names what it did not take, in its report and in the inputs of the candidate records (`not_taken`):
+  shapes by `sets`, `tasks` and `people`; the labeled `voxels` of each set; `records` that went nowhere; and the `edits`
+  that stay in the merged file, each with the shape's id there, who (`by`), what (`outline`, `label`, `name`, `color`,
+  `join` or `split`) and the `record`.
 - A merge (`hwseg.merge`) keeps the records of each shape, with the `shape` id they had, and joins the `records` of every
   input, each once (by `kind` and `id`). A shape that one input deleted and another still has stays, with the records of both,
   and a person decides: its `shape.delete` names the same id, author and time it was drawn (`of`, `author`, `created`), by the
   rule of copies below (`of` may end with "/" and the id). An author "anonymous" (a copy saved without names) matches any.
-  A copy in the file that holds the deletion is one that the person kept: it gets none of these records.
+  A copy in the file that holds the deletion is one that the person kept: it gets none of these records. A deletion in a
+  merged file of one person's copy (`of` is `<person>/<id>`) is of that copy: only that person's copies get it. The edits
+  of the deleted copy (outline, label, name, color) stay in the list: they are of that copy, not of the one that stays.
 - **One shape in several files (#469).** Two shapes are one when they had the same id in the file they were drawn in, the
   same `author` (none for a model's shape) and the same `created`. The same id alone is not enough, and a copy saved without
   names is another shape. Shapes without an author that a program numbers and gives one time are one shape in every file, and

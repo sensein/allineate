@@ -1212,27 +1212,46 @@ def _task_sets(a: AuthorInput, doc: LabelDocument, tasks: set[str] | None) -> di
         for t, name in a.sets.items():
             if name is not None and (name not in doc.label_sets or doc.label_sets[name].task != t):
                 raise MergeError(f"author {a.author!r}: no label set {name!r} of task {t}")
+    chosen = {n for t, n in out.items() if a.sets is not None and t in a.sets}
+    if len({parse_set_name(n)[1] for n in set(out.values()) - chosen} - {None}) > 1:   # of a merged file (#562)
+        raise MergeError(f"author {a.author!r} would take the label sets of several people ({', '.join(sorted(out.values()))}):"
+                         " give each person of a merged file as an input (hwseg.merge.inputs_of), or choose with "
+                         "AuthorInput.sets")
     return out
 
 
 def inputs_of(doc: LabelDocument) -> list[AuthorInput]:
-    """A merged file as one input per person, so that it can be merged again (#562): each person of its label sets
-    (``<task>__<person>``) with these sets, and none of the tasks they have no set of. The candidate and accepted sets are
-    nobody's: a merge computes its own."""
-    people: dict[str, dict[str, str | None]] = {}
-    for name in sorted(doc.label_sets):
-        p = parse_set_name(name)[1]
-        if p is not None and p != CANDIDATE:
-            people.setdefault(p, {})[doc.label_sets[name].task] = name
+    """A merged file as one input per person, so that it can be merged again (#562): each person of the file
+    (:func:`_people`) with their label sets (``<task>__<person>``), and none of the tasks they have no set of. The candidate
+    and accepted sets are nobody's: a merge computes its own."""
+    people: dict[str, dict[str, str | None]] = {p: {} for p in sorted(_people(doc))}
     if not people:
         raise MergeError("not a merged file: no label set is named <task>__<person>")
+    for name in sorted(doc.label_sets):
+        if (p := parse_set_name(name)[1]) in people:
+            people[p][doc.label_sets[name].task] = name
     tasks = sorted({ls.task for ls in doc.label_sets.values()})
     return [AuthorInput(p, doc, sets={t: sets.get(t) for t in tasks}) for p, sets in people.items()]
 
 
+def _a_person(name) -> bool:
+    return isinstance(name, str) and bool(_NAME_RE.match(name)) and name not in (CANDIDATE, ANONYMOUS)
+
+
+def _owner(a: Annotation) -> str | None:
+    """Whose a shape in no label set of a merged file is (#562): the person in its id (``<person>/<id>``, as a merge names
+    the shapes it copies), else its author (one drawn in the merged file); None for a shape of nobody."""
+    p, cut, _ = a.id.partition("/")
+    return p if cut and _a_person(p) else a.author if _a_person(a.author) else None
+
+
 def _people(doc: LabelDocument) -> set[str]:
-    """The people of a merged file: those its label sets are named after (``<task>__<person>``); none for other files."""
-    return {p for n in doc.label_sets if (p := parse_set_name(n)[1]) not in (None, CANDIDATE)}
+    """The people of a merged file: those its label sets are named after (``<task>__<person>``), and those whose shapes in no
+    set are (:func:`_owner`), such as someone with points but no set; none for other files."""
+    out = {p for n in doc.label_sets if (p := parse_set_name(n)[1]) not in (None, CANDIDATE)}
+    if out:
+        out |= {p for a in doc.annotations.values() if a.label_set not in doc.label_sets and (p := _owner(a)) is not None}
+    return out
 
 
 def _records_pointed(src: LabelDocument, sets: Mapping[str, str]) -> set[int]:
@@ -1261,76 +1280,92 @@ def _person_of(a: Annotation) -> str | None:
     return parse_set_name(a.label_set)[1] if a.label_set else a.id.partition("/")[0]
 
 
-# edits of a shape: what they say is true of the copy they are on (packages/annotate/src/history.ts); a deletion is of a copy
-# in another file
-_EDITS = frozenset({"shape.outline", "shape.class", "shape.name", "shape.color", "shape.join", "shape.split"})
+# edits of a shape, and what the report calls them: what they say is true of the copy they are on
+# (packages/annotate/src/history.ts); a deletion is of a copy in another file
+_EDITS = {"shape.outline": "outline", "shape.class": "label", "shape.name": "name", "shape.color": "color",
+          "shape.join": "join", "shape.split": "split"}
 
 
-def _join_not_taken(doc: LabelDocument, had: Mapping[str, str],
-                    ghosts: list[tuple[str, str, str, Annotation]]) -> tuple[dict, dict]:
+def _put(c: Annotation, recs: list[dict]) -> bool:
+    """Records that are no comments, joined into those of a copy, each once; False when the copy could not hold them."""
+    if not recs:
+        return True
+    own = c.properties.get("records") or []
+    joined = join_records([r for r in own if is_record(r)], recs) + [r for r in own if not is_record(r)]
+    if sum(r.get("kind") not in _TALK for r in joined) > COMMENT_LIMITS["others"]:
+        return False
+    c.properties = {**c.properties, "records": joined}
+    return True
+
+
+def _join_not_taken(doc: LabelDocument, had: Mapping[str, str], came: Mapping[str, str],
+                    ghosts: list[tuple[str, str, str, Annotation]], files: Mapping[str, set[str]]) -> tuple[dict, dict]:
     """The records of shapes that a merge does not take, when it takes the same shape from another file: someone's own file
-    in place of their labels in a merged file (#562). Their comments go to every copy, as copies share them (#469), and the
-    deletions in other files that an earlier merge put on them, and records of other kinds, to the copy of the same person,
-    each once. Their edits (outline, label, name, color) do not: they are of an outline that is only in the merged file, and
-    the copy here is that of the person's own file. ``ghosts``: (first input of the file, set name, person, shape). Gives, by
-    first input and set name, the records that went nowhere (the shape is not in the merge, or the copies would be more than a
-    shape can have), and the edits that stay only in the merged file."""
+    in place of their labels in a merged file (#562). Their comments go to every copy, as copies share them (#469), or, when
+    together they would be more than a shape can have, to the copies of the same person. Records of other kinds, such as a
+    deletion in another file that an earlier merge put there, go to the copies of the same person; when there are none (the
+    person's own file under another name), a deletion in another file goes to each copy from another file, as a merge puts
+    it (#451). Edits (outline, label, name, color) stay out: they are of an outline that is only in the merged file, and the
+    person's own file decides about their shape. ``ghosts``: (first input of the file, set name, person, shape); ``files``:
+    first input -> the inputs of its file. Gives, by first input and set name, how many records went nowhere (the shape is
+    not in the merge, or its copies could not hold them), and the edits that stay in the merged file: the shape's id there,
+    who, what and the record."""
     by: dict[tuple, list[Annotation]] = {}
     for new_id in had:
         a = doc.annotations[new_id]
         if (key := shape_key(a, had)) is not None:
             by.setdefault(key, []).append(a)
     lost: dict[str, dict[str, int]] = {}
-    only: dict[str, dict[str, int]] = {}
+    only: dict[str, dict[str, list]] = {}
     for first, name, person, g in ghosts:
-        recs = [r for r in (g.properties.get("records") or []) if is_record(r)]
-        n = len(g.properties.get("records") or []) - len(recs)              # records that break a rule go nowhere
+        raw = g.properties.get("records") or []
+        recs = [r for r in raw if is_record(r)]
         copies = by.get(shape_key(g), [])
+        mine = [c for c in copies if _person_of(c) == person]
         talk = [r for r in recs if r["kind"] in _TALK]
-        edits = [r for r in recs if r["kind"] in _EDITS]
-        hist = [r for r in recs if r["kind"] not in _TALK | _EDITS]
-        got = join_copies([*(c.properties.get("records") for c in copies), recs]) if copies and talk else None
-        if got:
-            for c, lst in zip(copies, got[0]):
-                c.properties = {k: v for k, v in c.properties.items() if k != "records"} | ({"records": lst} if lst else {})
-        elif talk:
-            n += len(talk)
-        placed, mine = False, [c for c in copies if _person_of(c) == person]
-        there = {(r.get("kind"), r.get("id")) for c in mine for r in c.properties.get("records") or []}
-        if (k := sum((r["kind"], r["id"]) not in there for r in edits)):
-            only.setdefault(first, {})
-            only[first][name] = only[first].get(name, 0) + k
-        for c in mine if hist else ():
-            own = c.properties.get("records") or []
-            joined = join_records([r for r in own if is_record(r)], hist) + [r for r in own if not is_record(r)]
-            if sum(r.get("kind") not in _TALK for r in joined) <= COMMENT_LIMITS["others"]:
-                c.properties = {**c.properties, "records": joined}
-                placed = True
-        if hist and not placed:
-            n += len(hist)
-        if n:
+        for group in (copies, mine) if talk else ():
+            got = join_copies([*(c.properties.get("records") for c in group), talk]) if group else None
+            if got:
+                for c, lst in zip(group, got[0]):
+                    c.properties = {k: v for k, v in c.properties.items() if k != "records"} | ({"records": lst} if lst else {})
+                talk = []                                                   # joined: what one replaced is not lost
+                break
+        rest = [r for r in recs if r["kind"] not in _TALK and r["kind"] not in _EDITS]
+        for c in mine:
+            _put(c, rest)
+        if not mine:
+            dels = [r for r in rest if r["kind"] == "shape.delete" and "/" not in str(r.get("of"))]
+            for c in copies if dels else ():
+                if came.get(c.id) not in files[first]:
+                    _put(c, dels)
+        there = {(r.get("kind"), r.get("id")) for c in copies for r in c.properties.get("records") or []}
+        if (n := len(raw) - len(recs) + sum((r["kind"], r["id"]) not in there for r in talk + rest)):
             lost.setdefault(first, {})
             lost[first][name] = lost[first].get(name, 0) + n
+        ours = {(r.get("kind"), r.get("id")) for c in mine for r in c.properties.get("records") or []}
+        if edits := [{"shape": g.id, "by": r["by"], "what": _EDITS[r["kind"]], "record": r["id"]}
+                     for r in recs if r["kind"] in _EDITS and (r["kind"], r["id"]) not in ours]:
+            only.setdefault(first, {}).setdefault(name, []).extend(edits)
     return lost, only
 
 
-def _shapes_taken(src: LabelDocument, sets: Mapping[str, str], tasks: set[str] | None,
-                  first: bool) -> tuple[list[str], dict[str, tuple[str, str]]]:
-    """The shapes of one input that the merge takes (#562): those in the label sets it takes, and those in no set that are
-    no other person's. A merged file names its people in its sets (``<task>__<person>``) and in the ids of its shapes
-    (``<person>/<id>``): a shape in no set of a person goes with that person's set of its task (with any of theirs when it
-    has no task), and one of nobody with the first input of the file (``first``). In a file that is no merge, every input
-    takes the shapes in no set, as before. Gives the ids taken, and for each other one what it is in: ``("sets", name)``,
-    ``("tasks", task)`` (not merged) or ``("people", person)``."""
+def _shapes_taken(src: LabelDocument, sets: Mapping[str, str], tasks: set[str] | None, first: bool,
+                  author: str) -> tuple[list[str], dict[str, tuple[str, str]]]:
+    """The shapes of one input (``author``) that the merge takes (#562): those in the label sets it takes, and those in no
+    set that are no other person's. A shape in no set of a merged file is its person's (:func:`_owner`: the person in its
+    id, else its author): it goes with that person's set of its task (with the person when they have none), and one of
+    nobody with the first input of the file (``first``). In a file that is no merge, every input takes the shapes in no set,
+    as before. Gives the ids taken, and for each other one what it is in: ``("sets", name)``, ``("tasks", task)`` (not
+    merged) or ``("people", person)``."""
     took = set(sets.values())
     people = _people(src)
-    mine = {parse_set_name(n)[1] for n in took}
+    mine = {parse_set_name(n)[1] for n in took} | ({author} & people)
     ids: list[str] = []
     why: dict[str, tuple[str, str]] = {}
     for aid in sorted(src.annotations):
         an = src.annotations[aid]
         t = annotation_task(an, src) or _object_task_of_class(an.cls)
-        p, cut, _ = aid.partition("/")
+        p = _owner(an) if people else None
         own = f"{t}{SEP}{p}" if t is not None and f"{t}{SEP}{p}" in src.label_sets else None
         if tasks is not None and t is not None and t not in tasks:
             why[aid] = ("tasks", t)
@@ -1339,7 +1374,7 @@ def _shapes_taken(src: LabelDocument, sets: Mapping[str, str], tasks: set[str] |
                 ids.append(aid)
             else:
                 why[aid] = ("sets", an.label_set)
-        elif cut and p in people:
+        elif p is not None:
             if (own in took) if own else (p in mine):
                 ids.append(aid)
             else:
@@ -1408,12 +1443,13 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
       the sets it takes, and those in no set that are no other person's (:func:`_shapes_taken`, #562), are copied with
       the id ``<author>/<id>`` (an id that starts with ``<author>/`` stays), their own provenance and label set links, and
       the id they had where they were drawn, ``properties.shape`` (#469). The report names the others of each file
-      (``not_taken``, also in the inputs of the candidate records). A merged file is merged again as one input per person
-      (:func:`inputs_of`): each input copies the provenance records that what it takes points to, and the others come
-      once, with the first input of the file, with the person they had. When a shape comes from someone's own file in
-      place of their labels in a merged file, what was written on it there stays (:func:`_join_not_taken`), but for its
-      edits, which are of an outline that is only in the merged file (counted: ``not_taken.edits``); what goes nowhere is
-      counted too (``not_taken.records``). A shape that several inputs have (the same id, author and time it was
+      (``not_taken``, also in the inputs of the candidate records), and the labeled voxels of the sets that no input of the
+      file takes (``not_taken.voxels``). A merged file is merged again as one input per person (:func:`inputs_of`): each
+      input copies the provenance records that what it takes points to, and the others come once, with the first input of
+      the file, with the person they had. When a shape comes from someone's own file in place of their labels in a merged
+      file, their comments and deletions there stay (:func:`_join_not_taken`), but its edits, which are of an outline that
+      is only in the merged file, do not; the report names them (``not_taken.edits``: shape, who, what, record) and counts
+      what goes nowhere (``not_taken.records``). A shape that several inputs have (the same id, author and time it was
       drawn) gets the comments of all copies in each; each keeps its own outline and history
       (:func:`hwseg.labels.join_same_shapes`). The report says how many (``same_shapes``): ``joined``, ``apart`` (copies
       that together would have more records than a shape can have, and keep their own) and ``left_out`` (records).
@@ -1476,7 +1512,7 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
         sets = _task_sets(a, src, task_filter)
         # only the shapes of what it takes: those of another person of a merged file stay theirs, and the objects and
         # coverage of this input are its own
-        ids, whys[a.author] = _shapes_taken(src, sets, task_filter, files[hashes[a.author]][0] == a.author)
+        ids, whys[a.author] = _shapes_taken(src, sets, task_filter, files[hashes[a.author]][0] == a.author, a.author)
         taken[hashes[a.author]].update(ids)
         whole[a.author] = src.annotations
         src.annotations = {aid: src.annotations[aid] for aid in ids}
@@ -1488,7 +1524,7 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
             spare[who[0]] = set(author_docs[who[0]].provenance) - set().union(*(pre[w][3] for w in who))
     for a in inputs:
         src = author_docs[a.author]
-        sets, ids, people, pointed = pre[a.author]
+        sets, ids, _, pointed = pre[a.author]
         pmap: dict[int, int] = {}
         for old in sorted(src.provenance):
             mine = pointed is None or old in pointed                     # a record of what this input takes is its person's
@@ -1500,7 +1536,7 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
                 prm.update(copy.deepcopy(a.params))
             prm.update(level=a.doc.volume.level, doc_id=a.doc.doc_id)
             ann = r.annotator
-            if r.source == "human" and (mine or ann not in people):    # one that nobody points to keeps its person
+            if r.source == "human" and mine:                            # one that nobody points to keeps its person
                 ident = dict(prm.get(IDENTITY) or {})  # an input that is itself a merge keeps what it recorded
                 if ann not in (None, "", "anonymous", a.author):
                     ident.setdefault("annotator", ann)  # the first name recorded for this record wins
@@ -1582,6 +1618,10 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
             if aid not in taken[ra["doc_hash"]]:
                 left.setdefault(kind, {})
                 left[kind][name] = left[kind].get(name, 0) + 1
+        used = {n for w in who for n in pre[w][0].values()}                  # and the voxels of the sets it does not take
+        for name, ls in sorted(author_docs[who[0]].label_sets.items()):
+            if name not in used and (n := sum(int(np.count_nonzero(ch)) for ch in ls.labels.data.values())):
+                left.setdefault("voxels", {})[name] = n
         if left:
             ra["not_taken"] = left
 
@@ -1589,19 +1629,19 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
     # outline and its history, and all get the comments of all copies
     same = join_same_shapes(doc.annotations.values(), had)
     # what someone wrote on a shape of a merged file stays when their own file comes in place of their labels there (#562)
-    for kind, by_input in zip(("records", "edits"), _join_not_taken(doc, had, ghosts)):
+    for kind, by_input in zip(("records", "edits"), _join_not_taken(doc, had, came, ghosts,
+                                                                  {w[0]: set(w) for w in files.values()})):
         for first, left in by_input.items():
             next(x for x in report_authors if x["author"] == first).setdefault("not_taken", {})[kind] = left
     # the records of shapes that are no longer in an input (#451): those of every input, each once. The shapes themselves
     # keep theirs in their properties, with the id they had (`shape`), under their new id
-    held = {a.author: {r.get("id") for r in author_docs[a.author].records} for a in inputs}
-    doc.records = _keep_deleted_and_kept(doc, had, join_records(*(author_docs[a.author].records for a in inputs)),
-                                         {i: held[w] for i, w in came.items()})
+    held = {a.author: ({r.get("id") for r in author_docs[a.author].records}, pre[a.author][2]) for a in inputs}
+    doc.records = _keep_deleted_and_kept(doc, had, join_records(*(author_docs[a.author].records for a in inputs)), came, held)
     report: dict = {"grid": grid.to_dict(), "merged_by": merged_by, "params": p.to_dict(), "authors": report_authors,
                     "tasks": {}, "same_shapes": {"joined": same["joined"], "apart": same["apart"],
                                                  "left_out": sum(same["left_out"].values())},
                     "not_taken": sum(n for ra in report_authors for k, d in ra.get("not_taken", {}).items()
-                                     if k not in ("records", "edits") for n in d.values())}
+                                     if k in ("sets", "tasks", "people") for n in d.values())}
     result = MergeResult(doc, report, p, names, author_sets)
     inputs_rec = {a["author"]: {k: a[k] for k in ("author", "level", "doc_id", "doc_hash")} | a["params"]
                   | ({"not_taken": a["not_taken"]} if "not_taken" in a else {}) for a in report_authors}
@@ -1634,36 +1674,42 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
     return result
 
 
-def _keep_deleted_and_kept(doc: LabelDocument, had: Mapping[str, str], gone: list[dict],
-                           beside: Mapping[str, set] | None = None) -> list[dict]:
-    """A shape that one input deleted and another still has (#451): the merge keeps it, with the records of both, and a
-    person decides. The deleted copy is the same shape when its ``shape.delete`` names the same shape, author and time it was
-    drawn (``of``, ``author``, ``created``), by the rule of copies (#469, :func:`hwseg.labels.shape_key`): ``of`` is the id the
+def _keep_deleted_and_kept(doc: LabelDocument, had: Mapping[str, str], gone: list[dict], came: Mapping[str, str] | None = None,
+                           inputs: Mapping[str, tuple[set, set]] | None = None) -> list[dict]:
+    """A shape that one input deleted and another still has (#451): the merge keeps it, with the deletion, and a person
+    decides. The deleted copy is the same shape when its ``shape.delete`` names the same shape, author and time it was drawn
+    (``of``, ``author``, ``created``), by the rule of copies (#469, :func:`hwseg.labels.shape_key`): ``of`` is the id the
     shape had in its file or ends with "/" and it, and no author is "". An author "anonymous" (a copy saved without names)
-    matches any. Its records then go to each copy that is kept in another file: a copy in the file that holds the deletion
-    (``beside``: merged id -> the ids of the records of its input) is one that the person kept. Gives back the rest of
-    ``gone``."""
+    matches any. The records of the deleted copy then go to each copy that is kept in another file, but for its edits
+    (outline, label, name, color), which are of the deleted copy and stay in the list. ``came``: merged id -> its input;
+    ``inputs``: input -> (the ids of its records, the people of its file). A copy in the file that holds the deletion is one
+    that the person kept; a deletion in a merged file of one person's copy (``of`` = ``<person>/<id>``) is of that copy, and
+    goes only to that person's copies (#562). Gives back the rest of ``gone``."""
     kept: dict[tuple, list[Annotation]] = {}
     for new_id in had:
         a = doc.annotations[new_id]
         if (key := shape_key(a, had)) is not None:
             kept.setdefault((key[0], key[2]), []).append(a)
+    came, inputs = came or {}, inputs or {}
     moved: dict[str, dict[str, Annotation]] = {}
     for r in gone:
         of, by = r.get("of"), r.get("author") or ""
         if r["kind"] != "shape.delete" or not isinstance(of, str):
             continue
+        holders = {w for w, (ids, _) in inputs.items() if r.get("id") in ids}
+        p, cut, _ = of.partition("/")
+        whose = p if cut and any(p in inputs[w][1] for w in holders) else None
         for sid in {of, *(of.split("/", i)[-1] for i in range(1, of.count("/") + 1))}:   # of, and each end after a "/"
             for a in kept.get((sid, r.get("created")), ()):
-                if r.get("id") in (beside or {}).get(a.id, ()):
-                    continue                                       # deleted beside this copy, which the person kept
+                if came.get(a.id) in holders or whose not in (None, came.get(a.id)):
+                    continue                                       # a copy the person kept, or another person's copy
                 if (a.author or "") == by or ANONYMOUS in (a.author, by):
                     moved.setdefault(r["shape"], {})[a.id] = a
     for sid, copies in moved.items():
-        took = [r for r in gone if r["shape"] == sid]
+        took = [r for r in gone if r["shape"] == sid and r.get("kind") not in _EDITS]
         for a in copies.values():
             a.properties = {**a.properties, "records": join_records(a.properties.get("records"), took)}
-    return [r for r in gone if r["shape"] not in moved]
+    return [r for r in gone if r["shape"] not in moved or r.get("kind") in _EDITS]
 
 
 def _vote_task(result: MergeResult, task: str, from_task: str, inputs_rec: dict, merged_by: str, date: str, chunks,

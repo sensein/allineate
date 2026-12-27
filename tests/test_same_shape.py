@@ -178,7 +178,8 @@ def test_a_merged_file_merged_again_with_one_of_its_files_keeps_one_thread():
 
 def test_a_copy_that_a_person_kept_beside_the_one_they_deleted_does_not_say_it_was_deleted():
     """Dana opens a merged file with three copies of one shape, moves ben's and deletes it, and keeps the others. In the next
-    merge, the copy in another file gets her records, and the copies she kept do not (review of #558)."""
+    merge, the copy in another file gets her deletion, and the copies she kept do not (review of #558). Her move was of the
+    copy she deleted: it stays in the list (review of #573)."""
     files = {"ana": person_file("ana", SQUARE, [ASK]), "ben": person_file("ben", SMALLER, [ASK, MOVED]),
              "cy": person_file("cy", SMALLER, [ASK])}
     m = M.merge_documents(files, merged_by="dave", date="2026-12-26", doc_id="m").doc
@@ -192,7 +193,8 @@ def test_a_copy_that_a_person_kept_beside_the_one_they_deleted_does_not_say_it_w
         again = M.merge_documents(list(order), merged_by="dave", date="2026-12-27", doc_id="m2").doc
         copies = {i: a.properties["records"] for i, a in again.annotations.items() if a.properties["shape"] == "s1"}
         assert sorted(copies) == ["ana/s1", "ben/s1", "cy/s1"]
-        assert copies.pop("ben/s1")[-2:] == dana and again.records == []    # ben's own copy, in another file: deleted there
+        assert copies.pop("ben/s1")[-1:] == dana[1:]                         # ben's own copy, in another file: deleted there,
+        assert again.records == [MOVED | {"shape": "ben/s1"}, dana[0]]       # and the moves were of the copy she deleted
         for i, recs in copies.items():                                     # the ones she kept say nothing of her
             assert [r for r in recs if r["by"] == "Dana" or r["kind"] == "shape.delete"] == [], i
     alone = M.merge_documents(M.inputs_of(m), merged_by="dave", date="2026-12-27", doc_id="m3").doc   # no other file has it: her

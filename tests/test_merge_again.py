@@ -121,7 +121,8 @@ def test_a_merged_file_merged_again_has_each_shape_once_per_person(people):
         assert shapes(res.doc, ["ana"]) == shapes(merge([M.AuthorInput("ana", FILES["ana"])]).doc)
         first = min(w for w in (*people, "eve") if w != "ana")
         named = {a["author"]: a.get("not_taken") for a in res.report["authors"]}
-        assert named.pop(first) == {"sets": {"regions__ana": 2, "cells__ana": 2, "cells__candidate": 1}}   # named, once
+        assert named.pop(first) == {"sets": {"regions__ana": 2, "cells__ana": 2, "cells__candidate": 1},   # named, once
+                                    "voxels": {"regions__ana": 16, "regions__candidate": 16, "tissue__candidate": 16}}
         assert set(named.values()) == {None} and res.report["not_taken"] == 5
 
 
@@ -134,14 +135,14 @@ def test_what_a_merge_does_not_take_is_named_in_the_report_and_the_file():
                      author="ana", created=T0, properties=FILL)
     res = merge([M.AuthorInput("ana", d, sets={"regions": "regions"}), M.AuthorInput("ben", FILES["ben"])])
     assert "ana/old" not in res.doc.annotations and {"ana/s1", "ana/a1", "ana/p1"} <= set(res.doc.annotations)
-    assert [a.get("not_taken") for a in res.report["authors"]] == [{"sets": {"regions_old": 1}}, None]
+    old = {"sets": {"regions_old": 1}, "voxels": {"regions_old": 4}}       # its shape, and its voxels
+    assert [a.get("not_taken") for a in res.report["authors"]] == [old, None]
     assert res.report["not_taken"] == 1
     inputs = res.doc.provenance[res.candidate_prov["regions"]].params["inputs"]
-    assert [i.get("not_taken") for i in inputs] == [{"sets": {"regions_old": 1}}, None]   # in the file, for the page
+    assert [i.get("not_taken") for i in inputs] == [old, None]            # in the file, for the page
     res = M.merge_documents([M.AuthorInput("ana", d, sets={"regions": "regions"}), M.AuthorInput("ben", FILES["ben"])],
                             merged_by="eve", date="2026-12-27", tasks=["regions"])
-    assert [a.get("not_taken") for a in res.report["authors"]] == [{"sets": {"regions_old": 1}, "tasks": {"cells": 2}},
-                                                                  {"tasks": {"cells": 2}}]
+    assert [a.get("not_taken") for a in res.report["authors"]] == [{**old, "tasks": {"cells": 2}}, {"tasks": {"cells": 2}}]
 
 
 def test_a_shape_in_no_set_goes_with_its_person_and_one_of_nobody_comes_once():
@@ -158,9 +159,11 @@ def test_a_shape_in_no_set_goes_with_its_person_and_one_of_nobody_comes_once():
     # a person's sets under another name: their shapes come with them, those in no set too
     renamed = merge([M.AuthorInput("al", doc, sets={"regions": "regions__ana", "cells": "cells__ana"})], 3)
     assert sorted(renamed.doc.annotations) == ["al/ana/a1", "al/ana/p1", "al/ana/s1", "al/ana/seen", "al/roi"]
-    assert renamed.report["authors"][0]["not_taken"] == {"sets": {"cells__ben": 2, "cells__candidate": 1, "regions__ben": 2},
-                                                          "records": {"regions__ben": 1},   # his comment on b1
-                                                          "edits": {"regions__ben": 1}}     # his edit of s1
+    assert renamed.report["authors"][0]["not_taken"] == {
+        "sets": {"cells__ben": 2, "cells__candidate": 1, "regions__ben": 2},
+        "voxels": {"regions__ben": 16, "regions__candidate": 16, "tissue__candidate": 16},
+        "records": {"regions__ben": 1},                                                        # his comment on b1
+        "edits": {"regions__ben": [{"shape": "ben/s1", "by": "ben", "what": "outline", "record": "rec-ben-2"}]}}   # of s1
 
 
 def test_a_merged_file_is_given_as_one_input_per_person():
@@ -219,4 +222,120 @@ def test_what_others_wrote_on_a_shape_of_a_merged_file_stays_when_its_persons_ow
         assert not [r for r in a1 + s1 if r["by"] == "Ben" and r["kind"].startswith("shape.")]     # and so is his edit
         assert [r["by"] for r in b_s1 if r["kind"] == "shape.outline"] == ["ben"]                 # ben's own copy: his own
         named = {r["author"]: r.get("not_taken") for r in res.report["authors"]}   # with the first input of the merged file
-        assert named["ana"] is None and named["ben"]["edits"] == {"regions__ana": 1} and "records" not in named["ben"]
+        assert named["ana"] is None and "records" not in named["ben"]
+        assert named["ben"]["edits"] == {"regions__ana": [{"shape": "ana/a1", "by": "Ben", "what": "outline", "record": "rec-Ben-12"}]}
+
+
+# the cases of the review of #573
+
+
+def test_a_deletion_of_one_persons_copy_in_a_merged_file_goes_to_that_persons_copy_alone():
+    """Dana opens the merged file, keeps Ana's copy of s1, and moves and deletes Ben's. Merged again with Ana's own file, Ana's
+    copy says nothing of Dana. With Ben's own file, his copy says that she deleted it in another file, but not that she moved
+    it: she moved the copy she deleted, so that stays in the file's list."""
+    m = merge([M.AuthorInput(w, FILES[w]) for w in ("ana", "ben")]).doc
+    gone = m.annotations.pop("ben/s1")
+    frm = {"from": {"source": "human", "annotator": "ana"}}
+    dana = [rec(30, "Dana", "shape.outline", T2, "ben/s1", **frm),
+            rec(31, "Dana", "shape.delete", T2, "ben/s1", of="ben/s1", author=gone.author, created=gone.created, **frm)]
+    m.records = dana
+    inputs = {i.author: i for i in M.inputs_of(m)}
+    dana_on = lambda doc, i: [r for r in doc.annotations[i].properties.get("records", []) if r["by"] == "Dana"]
+    for order in (1, -1):
+        res = merge([inputs["ben"], M.AuthorInput("ana", FILES["ana"])][::order], 2).doc
+        assert dana_on(res, "ana/s1") == [] and res.records == dana             # her records stay in the file
+        res = merge([inputs["ana"], M.AuthorInput("ben", FILES["ben"])][::order], 3).doc
+        assert dana_on(res, "ben/s1") == dana[1:] and res.records == dana[:1]
+        assert dana_on(res, "ana/s1") == []                                       # the copy she kept
+
+
+def test_a_shape_in_no_set_of_a_merged_file_goes_with_its_person():
+    """Ben adds a cell point in the merged file, in no set: it is his, and his vote, not that of the first person. Eve, who
+    has no labels there, adds one too: hers. Cy has no label set at all, only an outline and where he looked: they stay his."""
+    m = merge([M.AuthorInput(w, FILES[w]) for w in ("ana", "ben")]).doc
+    for who, i, at in (("ben", "p9", [4.0, 13.0, 13.0]), ("eve", "p10", [4.0, 13.0, 3.0])):
+        p = m.add_provenance("human", annotator=who, date=T2, tool="allineate.trace")
+        m.add_annotation("point", "nucleus_soma", p, {"position_um": at}, ann_id=i, author=who, created=T2)
+    assert [i.author for i in M.inputs_of(m)] == ["ana", "ben", "eve"]
+    res = merge(M.inputs_of(m), 2)
+    assert {"ben/p9", "eve/p10"} <= set(res.doc.annotations) and not {"ana/p9", "ana/p10"} & set(res.doc.annotations)
+    votes = {x.id: x.author for c in res.clusters["cells"] for x in c.members}
+    assert votes["ben/p9"] == "ben" and votes["eve/p10"] == "eve" and votes["ana/p1"] == "ana"
+    assert res.doc.provenance[res.doc.annotations["ben/p9"].prov].annotator == "ben"
+    cy = L.LabelDocument(VOL, doc_id="of-cy-lines")
+    q = cy.add_provenance("human", annotator="cy", date=T1, tool="allineate.trace")
+    cy.add_annotation("polygon", "cortex", q, {"plane": PLANE, "vertices_um": SQUARE}, ann_id="line", author="cy", created=T1,
+                      properties=FILL)
+    cy.add_annotation("box", "background", q, {"min_um": [0, 0, 0], "max_um": [12, 16, 16]}, ann_id="seen", author="cy",
+                      created=T1)
+    m = merge({"ana": FILES["ana"], "cy": cy}, 3).doc
+    assert {"cy/line", "cy/seen"} <= set(m.annotations) and "cy" in [i.author for i in M.inputs_of(m)]
+    again = merge(M.inputs_of(m), 4).doc
+    assert shapes(again) == shapes(m)                                             # cy/line, not ana/cy/line
+
+
+def test_the_voxels_of_a_set_that_a_merge_does_not_take_are_named():
+    """A reviewer accepted a set in the merged file (voxels, no shapes): merged again, it is not taken, and the report says
+    so. Its record keeps the reviewer's name. Only Ana's labels of a merged file: Ben's painted set is named too."""
+    m = merge([M.AuthorInput(w, FILES[w]) for w in ("ana", "ben")]).doc
+    y = copy.deepcopy(m)
+    r = y.add_provenance("human", annotator="rev", date=T2, tool="allineate.trace")
+    y.add_label_set("regions", "regions", (3, 8, 8))
+    y.paint("regions", (slice(0, 3), slice(0, 8), slice(0, 8)), "cortex", r)
+    res = merge(M.inputs_of(y), 2)
+    (named,) = [a["not_taken"] for a in res.report["authors"] if "not_taken" in a]
+    assert "regions" not in res.doc.label_sets and named["voxels"]["regions"] == 192
+    revs = [p for p in res.doc.provenance.values() if p.date == T2 and p.source == "human"]
+    assert [(p.annotator, p.params.get(M.IDENTITY)) for p in revs] == [("rev", None)]   # not the first person's
+    res = merge(M.inputs_of(m)[:1], 3)
+    assert res.report["authors"][0]["not_taken"]["voxels"]["regions__ben"] == 16
+
+
+def test_edits_on_a_shape_that_its_persons_own_file_replaces_are_named_in_the_report():
+    """Ben gives Ana's s1 another label and a name in the merged file, and leaves its outline. Ana's own file comes in place of
+    her labels: her file decides about her shape, and the report says which shape, who and what, so that a person can act."""
+    m = merge([M.AuthorInput(w, FILES[w]) for w in ("ana", "ben")]).doc
+    s = m.annotations["ana/s1"]
+    s.cls = L.CLASS_BY_NAME["white_matter"].id
+    s.properties = {**s.properties, "name": "Checked by Ben"}
+    s.properties["records"] = [*s.properties["records"], rec(20, "Ben", "shape.class", T2, "ana/s1"),
+                               rec(21, "Ben", "shape.name", T2, "ana/s1")]
+    inputs = {i.author: i for i in M.inputs_of(m)}
+    res = merge([inputs["ben"], M.AuthorInput("ana", FILES["ana"])], 2)
+    a = res.doc.annotations["ana/s1"]
+    assert L.CLASS_BY_ID[a.cls].name == "cortex" and "name" not in a.properties and a.geometry == s.geometry
+    want = [{"shape": "ana/s1", "by": "Ben", "what": "label", "record": "rec-Ben-20"},
+            {"shape": "ana/s1", "by": "Ben", "what": "name", "record": "rec-Ben-21"}]
+    (ben,) = [x for x in res.report["authors"] if x["author"] == "ben"]
+    assert ben["not_taken"]["edits"] == {"regions__ana": want} and "records" not in ben["not_taken"]
+    used = res.doc.provenance[res.candidate_prov["regions"]].params["inputs"]
+    assert [i["not_taken"]["edits"] for i in used if "not_taken" in i] == [{"regions__ana": want}]   # in the file too
+
+
+def test_what_the_first_merge_put_on_a_shape_stays_when_its_persons_own_file_comes_under_another_name():
+    """Ben deleted Ana's a1 in his file; the first merge puts that on her copy. Merged again with Ana's own file under another
+    name, her copy still says that Ben deleted it in another file, and nothing is counted as lost."""
+    ben = copy.deepcopy(FILES["ben"])
+    ben.records = [rec(9, "ben", "shape.delete", T2, "a1", of="a1", author="ana", created=T1)]
+    m = merge({"ana": FILES["ana"], "ben": ben}).doc
+    assert m.annotations["ana/a1"].properties["records"][-1] == ben.records[0]
+    inputs = {i.author: i for i in M.inputs_of(m)}
+    res = merge([inputs["ben"], M.AuthorInput("anna", FILES["ana"])], 2)
+    assert res.doc.annotations["anna/a1"].properties["records"][-1] == ben.records[0]
+    assert all("records" not in (x.get("not_taken") or {}) for x in res.report["authors"])
+
+
+def test_a_comment_on_a_shape_with_many_comments_goes_to_its_persons_copy():
+    """Ana's s1 and Ben's copy have 150 comments each, too many to share; Dana adds one to Ana's copy in the merged file. When
+    Ana's own file comes in, Dana's comment is on Ana's copy, and nothing is counted as lost."""
+    files = {w: copy.deepcopy(FILES[w]) for w in ("ana", "ben")}
+    for k, (w, d) in enumerate(files.items()):
+        d.annotations["s1"].properties["records"] = [rec(1000 * k + i, w, "comment.add", T1, "s1", text=f"{w} {i}")
+                                                     for i in range(150)]
+    m = merge(files).doc
+    dana = rec(1, "Dana", "comment.add", T2, "ana/s1", text="Dana")
+    m.annotations["ana/s1"].properties["records"] = [*m.annotations["ana/s1"].properties["records"], dana]
+    inputs = {i.author: i for i in M.inputs_of(m)}
+    res = merge([inputs["ben"], M.AuthorInput("ana", files["ana"])], 2)
+    assert dana in res.doc.annotations["ana/s1"].properties["records"]
+    assert all("records" not in (x.get("not_taken") or {}) for x in res.report["authors"])
