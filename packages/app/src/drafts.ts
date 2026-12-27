@@ -345,6 +345,18 @@ export class Drafts {
     this.held = false;
     this.changed();
   }
+  /** What this page has now could not be shown again (#568): it stays in its entry, as that of another tab, and is asked about. The page goes on
+   *  in a new one. False: the browser did not keep it */
+  async leave(): Promise<boolean> {
+    await this.flush();
+    const had = this.has;
+    this.entry = crypto.randomUUID();
+    this.has = false;
+    this.replaces = null;
+    this.n = 0;
+    this.seen = this.written = '';
+    return had;
+  }
   /** the entries for this image that no open page has, the latest first. None when the browser keeps nothing */
   async find(asset: string): Promise<Draft[]> {
     const mine = (await this.all(asset)).filter((d) => d.id !== this.entry);

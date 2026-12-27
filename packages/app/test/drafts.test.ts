@@ -115,6 +115,24 @@ describe('unsaved work in the browser (#492)', () => {
     b.goes(last);
     expect(await b.page({ now: null }).own('a')).toMatchObject({ draft: { state: 'and more' }, whole: true });
   });
+  it('stays when it could not be shown again, and the page goes on in a new entry (#568)', async () => {
+    const b = browser();
+    const work = { now: 'the shapes' as string | null };
+    const p = b.page(work);
+    const id = p.id;
+    expect(await p.leave()).toBe(true); // written first
+    work.now = null; // the view without them
+    p.changed();
+    await p.flush();
+    expect([...b.kept.values()].map((d) => [d.id, d.state])).toEqual([[id, 'the shapes']]);
+    expect((await p.find('a')).map((d) => d.id)).toEqual([id]);
+    work.now = 'new work';
+    await p.flush();
+    expect(b.kept.size).toBe(2);
+    b.seen.full = true;
+    const q = b.page({ now: 'too much' }, new Map());
+    expect(await q.leave()).toBe(false); // the browser has no room
+  });
   it('is gone at once when it is saved, also after a write that took long', async () => {
     const b = browser();
     const work = { now: '1' as string | null };

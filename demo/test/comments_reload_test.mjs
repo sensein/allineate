@@ -1,6 +1,7 @@
 // Comments on saved shapes after a reload (issue #506): saved, loaded again, saved again, and the two files compared. Also a deleted comment, whose
 // text the tab must not keep, also after a crash; a deletion by somebody else; files that do not have what is missing; a view that was kept before
-// the comments were in it; no room; another image; a project with two label sets; and shapes of a file. Env: SITE, SHOT_DIR, PORT
+// the comments were in it; no room; another image; a project with two label sets; and shapes of a file. Last, the viewer's page
+// alone loaded again (#568). Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { act } from '../comments.js';
@@ -31,6 +32,10 @@ const talk = (a) => p.evaluate(async (a_) => { const t = window.__shell.hook().t
 const state = () => p.evaluate(() => { const t = window.__shell.hook().trace; return { shapes: t.shapes().length, records: t.shapes().map((s) => t.records(s.id)), mine: t.shapes().map((s) => t.records(s.id).map((r) => t.wrote(r.id))), unsaved: window.__shell.unsavedCount, told: document.getElementById('told').textContent }; });
 /** loads the page again; how many shapes are to come back */
 const again = async (n) => { await p.reload(); await ready(); await until((k) => { const t = window.__shell.hook().trace; return t.shapes().length === k && !t.busy; }, n); await sleep(1200); return state(); };
+/** the browser loads the viewer's page alone again, as with "Reload frame" in its menu (#568); `then` at once */
+const alone = async (n, then = () => null) => {
+  await p.evaluate(() => { window.__was = window.__shell.hook(); document.getElementById('ng').contentWindow.location.reload(); }); await until(() => { const h = window.__shell.hook(); return !!(h && h !== window.__was && h.ready && h.trace); }, null, 90000); const got = await then();
+  await until((k) => { const h = window.__shell.hook(); return h.trace.shapes().length === k && !h.trace.busy; }, n); await sleep(2500); return got || state(); };
 /** what the page says about comments that did not come back; it may say for a moment what else happened */
 const says = async (re) => {   // for longer than another message is shown (4 s): what is said in between does not count, and what is read is what the page ends with
   let s, last = 0; for (let i = 0; i < 80; i++) { s = await state(); if (!re.test(s.told)) last = 0; else if (!last) last = Date.now(); else if (Date.now() - last > 4500) break; await sleep(250); } return s; };
@@ -102,11 +107,23 @@ check('no room for them in the tab: the page says how many there were', now.reco
 await p.evaluate(() => sessionStorage.setItem('test-asset', 'another-image')); await again(2); now = await state(); check('what is missing on one image is not asked about on another', now.unsaved === 0 && !SAYS.test(now.told), JSON.stringify(now));
 two = await save(); check('... and Save does not ask there', !!two.bytes && !two.away, two.away);
 
+// ---- the viewer's page alone (#568): what was saved is back, and what was not is still not saved, also after a reload and in the file
+await talk({ op: 'add', text: 'Saved.' }); await save(); was = await state(); now = await alone(2);
+check("the viewer's page alone: the comments are back, and nothing is unsaved or missing", JSON.stringify(now.records) === JSON.stringify(was.records) && now.mine[0].every(Boolean) && now.unsaved === 0 && !SAYS.test(now.told), JSON.stringify(now));
+await talk({ op: 'add', text: 'Not saved yet.' }); await draw(1600); was = await state(); now = await alone(3);
+check('a comment and a shape that were not saved are there, and still not saved', JSON.stringify(now.records) === JSON.stringify(was.records) && now.unsaved === was.unsaved && now.unsaved > 0 && await drafts(/Not saved yet/, true), JSON.stringify([was, now]));
+now = await again(3); check('... and after a reload of the whole page, too', JSON.stringify(now.records) === JSON.stringify(was.records) && now.unsaved === was.unsaved, JSON.stringify(now));
+two = await alone(3, () => save()); check('Save at that moment waits for them: the file has all of it, without a question', !two.away && /Not saved yet/.test(two.shapes) && two.doc.annotations.length === 3 && (await state()).unsaved === 0, JSON.stringify([two.away, two.shapes]));
+
 // ---- shapes of a file are not back after a reload, and their comments neither; nor is a second label set
 await p.evaluate(() => window.__shell.hook().trace.clear()); await p.evaluate((t) => window.__shell.hook().trace.loadJson(t), JSON.stringify(one.doc)); await sleep(1000); now = await state(); check('a file is loaded, with its comment', now.shapes === 2 && now.records.flat().some((r) => r.text === 'A new one.'), JSON.stringify(now));
 await p.reload(); await ready(); now = await says(/has 2 shapes(,| and) 1 comment/); check('after a reload the page says that its comment is not here, nor its shapes (#254)', now.unsaved === 1 && /has 2 shapes(,| and) 1 comment/.test(now.told), JSON.stringify(now));
 { const P = await readProject(two.bytes), text = P.labels[0].text, { bytes } = await writeProject({ ng: resolveView(P, `http://127.0.0.1:${PORT}/`, 'c').ng, ui: P.manifest.view.ui, created: P.manifest.created, labels: [{ name: 'mine', text }, { name: 'second', text: text.replace(/"doc_id":\s*"[^"]*"/, '"doc_id": "second-document"') }] });
   await p.setInputFiles('#proj-load', { name: 'two.allineate.zip', mimeType: 'application/zip', buffer: Buffer.from(bytes) }); await until(() => window.__project.last && /more label document/.test(window.__project.last.msg), null, 120000); await sleep(1000); now = await state(); check('a project with two label sets is open, and nothing is missing', now.unsaved === 0 && !SAYS.test(now.told), JSON.stringify(now)); }
+const sets = () => p.evaluate(() => window.__project.otherSets(window.__shell.hook())); was = await state(); now = await alone(was.shapes);
+check("the viewer's page alone: the shapes of the file are back with their comments, and the page still has the other set", now.shapes > 0 && JSON.stringify(now.records) === JSON.stringify(was.records) && now.unsaved === 0 && (await sets()) === 1 && !SAYS.test(now.told), JSON.stringify([was, now]));
+await talk({ op: 'add', text: 'On a file, not saved.' }); was = await state(); now = await alone(was.shapes); check('... also a comment on them that was not saved', /On a file, not saved/.test(JSON.stringify(now.records)) && now.unsaved === 1 && !SAYS.test(now.told), JSON.stringify(now));
+two = await save(); check('... and the saved file has it, and both sets', !two.away && /On a file, not saved/.test(two.shapes) && (await readProject(two.bytes)).labels.length === 2, JSON.stringify([two.away, two.shapes]));
 await p.reload(); await ready(); now = await says(/label set/); check('after a reload the page says that the other set is not here, nor the shapes of the file (#254)', now.unsaved === 1 && /has \d+ shapes?\b.* 1 other label set that/.test(now.told), JSON.stringify(now)); two = await save('cancel'); check('... and Save asks', /1 other label set/.test(two.away) && !two.bytes, two.away);
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 console.log(fails ? `${fails} failed` : 'all passed'); await browser.close(); srv.kill(); process.exit(fails ? 1 : 0);
