@@ -47,16 +47,21 @@ function textOf(v) {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${textOf(v[k])}`).join()}}`;
 }
 var inTime = (a, b) => cmp(a.at, b.at) || cmp(a.id, b.id) || cmp(a.kind, b.kind);
-function sameRec(a, b) {
-  if (a.at !== b.at) return cmp(a.at, b.at) < 0 ? a : b;
+var NAMED = /* @__PURE__ */ new Set(["by", "author", "annotator"]);
+function joinFields(a, b) {
   const out = { ...a };
   for (const [k, y] of Object.entries(b)) {
     const x = Object.hasOwn(out, k) ? out[k] : void 0;
-    if (x === void 0 || k === "by" && x === NO_NAME) out[k] = y;
-    else if (!(k === "by" && y === NO_NAME) && (typeof x === "string" && typeof y === "string" ? cmp(y, x) : cmp(textOf(y), textOf(x))) > 0)
-      out[k] = y;
+    if (x === void 0) out[k] = y;
+    else if (k === "from" && isPlain(x) && isPlain(y)) out[k] = joinFields(x, y);
+    else if (NAMED.has(k) && x === NO_NAME !== (y === NO_NAME)) out[k] = x === NO_NAME ? y : x;
+    else if ((typeof x === "string" && typeof y === "string" ? cmp(y, x) : cmp(textOf(y), textOf(x))) > 0) out[k] = y;
   }
   return out;
+}
+function sameRec(a, b) {
+  if (a.at !== b.at) return cmp(a.at, b.at) < 0 ? a : b;
+  return joinFields(a, b);
 }
 function joinRecs(list, also = () => "") {
   const all = /* @__PURE__ */ new Map();
@@ -67,6 +72,18 @@ function joinRecs(list, also = () => "") {
   }
   return [...all.values()].sort(inTime);
 }
+
+// packages/annotate/src/history.ts
+var HISTORY_KINDS = [
+  "shape.outline",
+  "shape.class",
+  "shape.name",
+  "shape.color",
+  "shape.join",
+  "shape.split",
+  "shape.delete"
+];
+var HISTORY_SET = new Set(HISTORY_KINDS);
 
 // packages/annotate/src/comments.ts
 var COMMENT_LIMITS = {
@@ -149,6 +166,8 @@ function readRecords(v, lim = COMMENT_LIMITS) {
   const others = Math.max(0, fine.filter((r) => !KINDS.has(r.kind)).length - lim.others);
   return { records, leftOut: v.length - good.length + (list.length - fine.length) + over + others };
 }
+var NO_CUT = { text: Infinity, shape: Infinity, file: Infinity, others: Infinity };
+var UNCUT = { ...NO_CUT, text: COMMENT_LIMITS.text };
 function threadsOf(list) {
   const earlierTexts = /* @__PURE__ */ new Map();
   for (const r of list)
@@ -561,10 +580,17 @@ function namesInLabels(doc) {
     const p = a && typeof a === "object" ? a.properties : null;
     if (p && typeof p === "object") add(p.edited_by, "annotations[].properties.edited_by");
   }
-  for (const a of doc.annotations ?? []) {
-    const list = a?.properties?.records;
-    for (const r of Array.isArray(list) ? list : []) add(r?.by, "annotations[].properties.records[].by");
-  }
+  const inRecords = (list, f) => {
+    for (const r of Array.isArray(list) ? list : []) {
+      const x = r;
+      add(x?.by, `${f}.by`);
+      add(x?.author, `${f}.author`);
+      add(x?.from?.annotator, `${f}.from.annotator`);
+    }
+  };
+  for (const a of doc.annotations ?? [])
+    inRecords(a?.properties?.records, "annotations[].properties.records[]");
+  inRecords(doc.records, "records[]");
   for (const p of prov) add(p.notes, NOTES_FIELD);
   return [...out].map(([name, fields]) => ({ name, fields }));
 }
@@ -1200,6 +1226,7 @@ var SavedShapes = class {
   /** The image is open again. plain: no link, file or project brought its shapes, and no unsaved work; empty: it shows none. Then its saved shapes
    *  come back ('back'), or they are away ('missing'). `still`: the view is on screen yet; `kept`: keeps the view for a reload, before the copy
    *  here goes. null: there was nothing, or the view went.
+   *  An image that the open project file has labels of gets them from there
    *  again: the browser loaded the viewer's page alone again (#568), and its view has the outlines of all shapes. They come back whole, with the
    *  work that was not saved (now). empty: nothing was drawn there since. may: asked once the image has
    *  answered, whether that is still so; else what the person did stays, and these count as away */
@@ -1213,22 +1240,32 @@ var SavedShapes = class {
     failed
   }) {
     const k = this.of.get(asset) ?? (again?.now ? { away: null, state: null, project: null } : null);
-    if (!k) return null;
+    const file = this.project();
     let how = null;
-    const state = again?.now ?? k.state;
+    const has = !again && plain && empty && !(k?.state && k.project && k.project.id === file.idOf()) ? file.openFor(h, asset) : null;
+    if (has) {
+      try {
+        if (await has) how = "back";
+      } catch (e) {
+        failed(e);
+      }
+      if (!still()) return null;
+    }
+    if (!k && !how) return null;
+    const state = again?.now ?? k?.state;
     const mine = again ? !!state : plain;
-    if (mine && empty && state) {
+    if (!how && mine && empty && state) {
       try {
         const came = await h.trace.takeDraft(state, !!again, may);
         if (!still()) return null;
-        if (came && k.project) this.project().follow(h, k.project);
+        if (came && k?.project) file.follow(h, k.project);
         if (came) how = "back";
       } catch (e) {
         failed(e);
       }
     }
     if (!still()) return null;
-    if (mine && !how && k.away) {
+    if (mine && !how && k?.away) {
       h.trace.miss(k.away);
       how = "missing";
     }

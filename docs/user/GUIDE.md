@@ -221,13 +221,23 @@ which. If the content of a file changed, the project does not open.
 
 ## 3. View it well: channels and navigation
 
-![An opened sample: YO and NN of the same acquisition as two channels, with the composite preset.](img/explore-open.jpg)
+![An opened sample: YO and NN of the same acquisition as two channels, in green and magenta.](img/explore-open.jpg)
 
 **Display.** Press **Display** at the lower left of the image, or the key **C**. The panel is the same for every image and in every mode. Drag it by its title to where you want it; the arrow in the title folds it. Tick a stain to show it. Click the name of a channel to set its black
 point, white point and gamma, or press **Auto**. **Only** shows one channel alone, and **Reset** takes a channel back to how it opened. **More** has
-brightness, contrast, opacity, the background and the colors: **Gray**, **Fire**, **Red-green** and **Composite** set the colors of every channel at once,
-and **Original** brings back the stains and colors that were on screen before you changed them. The first channel is the main stain: models and Python read it.
+brightness, contrast, opacity and the background. Press the color of a channel to make it gray, fire or any color. **Distinct colors** gives all that are shown
+colors that can be told apart, and **Original** brings back the colors from before. No color shows or hides a channel ([Colors](CHANNELS.md#colors)). The first channel is the main stain: models and Python read it.
 [CHANNELS.md](CHANNELS.md) describes the panel in full.
+
+**Regions.** Some images have labels: brain regions or layers that somebody drew or a program made. For these, **Display** has a line **Regions**.
+It is off at first. Switch it on to see the outlines over the image. Point at a region, or touch it, to read its name and the
+larger parts of the brain it belongs to. With the mouse, your annotations at that place are named below it
+([section 4](#4-draw-and-label-regions-annotate)). The line below the name of the labels says which template and which atlas they come from.
+**The warning sign** above the image shows how many warnings hold for what is on screen, such as "Made by software, not checked by an
+anatomist." Point at it, or touch it, to read them. **How sure is it?** shows what the file says about its own errors. A picture saved with
+the camera of the viewer has the outlines and that first sentence in it. A broken line marks a region that the file says not to use. When several sets exist, choose one from the list. A link
+keeps the layer on. If something is wrong, mark it in **Annotate** and add a comment. The regions of a slab fit its strips at their
+corrected places, so they need **Even illumination** and the whole slab.
 
 **Even illumination**, at the top of the **Display** panel, removes the strips, the fine lines and the change of brightness with
 depth from the display. It is on at first; the switch or the key **I** shows the stored image. Next to it the page says what
@@ -291,6 +301,10 @@ The page chooses the grid that shows the images largest, and **Layout** changes 
 next. Double-click a view in Explore, press Enter or use its button to make it large; Escape goes back. The views move together and a small cross
 shows the place of the cursor in the others. **Layout** can let each move by itself. Every view has its own scale bar.
 
+**Display** is about the view that you click. Its name stands at the top of the panel, with the names of the other views, which can be
+pressed too. In a view of stains the panel has the stains: tick the ones that this view shows, and set their range. In the view of the MRI,
+the photo or another slab it has the settings of that picture, as for an [opened image](CHANNELS.md#views-side-by-side).
+
 The choice stays when you open the next slab and when you go to Annotate. Links and project files keep it. A shape
 that you draw in one view shows in all of them. You can draw in the views of stains only, not in the MRI or the photo. Models, exports and labels do not depend on the views.
 
@@ -345,7 +359,7 @@ Click **Annotate** in the top bar (or on the sample's panel). The tools are in o
 the label, what the tool can do, undo and redo, and the planes. The line at the upper left of the image says what to do next. The list of
 your annotations is on the right, or under the image in a tall window. **List** hides it.
 
-![Annotate: the tools in one bar over the image, three shapes on one x-y plane, one of them filled and selected, and the annotations by label on the right. The scale bar is 5 mm.](img/annotate.jpg)
+![Annotate: the tools in one bar over the image, three filled shapes on one x-y plane, one of them selected with its tools in the bar, and the annotations by label on the right. The scale bar is 10 mm.](img/annotate.jpg)
 
 **Draw a shape.** Each shape is bound to the plane you draw it on.
 
@@ -365,8 +379,8 @@ A line has no area. It is saved, loaded and exported as a line, and it is never 
 - A shape belongs to the plane it began on. While you draw, the wheel, the keys and the slider do not change the plane. Finish the
   shape (Enter) or cancel it (Esc) first. Ctrl and the wheel still zoom.
 - The planes are at the right end of the bar. The menu chooses the plane to draw on: `xy`, `xz` or `yz`. The buttons ‹ › (or `,` and `.`) move
-  one plane; with Shift, `,` and `.` move ten. The slider jumps. The marks on it are planes with annotations, in the colors of their labels. Click a mark to go there.
-  On a tablet the slider is over the lower part of the image.
+  one plane; with Shift, `,` and `.` move ten. The slider jumps. The marks on it are planes with annotations, in the colors of their labels. Click a mark to go there. With a finger, tap near
+  a mark, and tap again for the next one if two lie close together.
 - **Keys:** `V` select, `D` freehand, `P` polygon, `1` to `9` a label, `H` hides or shows the selected shape, `F` the next stain. Esc goes
   back to Select. **?** in the top bar, or the key `?`, lists them all.
 - **Move the image while you draw:** hold Space and drag, or drag with the middle button. It works with every tool, also between two
@@ -398,15 +412,23 @@ takes a few seconds, because Python is loaded for it.
 
 **Edit a shape.** With **Select**, click a shape on its own plane, or its row in the list. It shows its points. Drag a point to move it, drag the outline to add
 one, and double-click a point (or choose it and press Delete) to remove it. Hold Shift and drag to move the whole shape. A drag without Shift moves the image. Esc ends the selection.
-**Delete** in the bar (or the key Delete when no point is chosen) removes the whole shape. **•••** has what is seldom needed for the selected shape: **Simplify** removes
-points, and **Open / close** turns a polygon into a line and back. Each edit is one undo step.
+The bar shows what else you can do with the selected shape: **Fill** or **Remove fill**, **Open** (it becomes a line) or **Close**, **Simplify** (fewer points), and
+**Delete point** for a point that you clicked. The box of the shape says how many points it has, and how far **Simplify** may move the outline.
+
+**Delete a shape** with the trash at the end of its row in the list. The shape need not be selected. With a mouse, the trash shows when you point at the row, and
+always on the selected shape. The key Delete works too, when no point is chosen. While the row is not on the screen, as with the list closed, the trash is in the bar.
+The page says what it deleted, with **Undo**. Each edit is one undo step. The other shapes keep their names: after Cortex 1 is deleted, Cortex 2 stays
+Cortex 2, and no number is given twice, also after **Undo**, a reload, or when you open the saved file again. When two people have the same number, as after you open somebody's file, the names say whose they are: Cortex 1 · Ana.
 
 **The annotations** are in the right panel, grouped by label. The heading of a label has its color, its name, its number key and an eye.
 Under it, each shape has one row: what kind it is (a wavy line, an outline or a filled area), its name, an orange dot while it is not saved,
-the plane and the stain it was drawn on, and an eye.
+the plane and the stain it was drawn on, an eye, and a trash.
 
 <img src="img/regions.png" width="280" alt="The annotations, grouped by label, and the box of the selected shape with its name, label, color, plane, stain and area.">
 
+- Point at the image to read what lies there: the region, when **Regions** is on, and then each annotation whose area holds that place, the
+  smallest first. A closed outline counts without its fill, a line within a few pixels, and a cut-out says "cut out". There are at most four,
+  and then how many more. Hidden annotations are not named, and nothing is while you draw or drag. On a touch screen, a tap names the region only.
 - Click a heading, or press its number, to draw with that label next. The tool stays as it is. **＋** adds a label.
 - Click a row to go to its shape and select it. A shape that you draw, or select in the image, marks its row.
 - The eye hides a shape or shows it, and the eye of a heading does so for all shapes with that label. With Alt, only that label is shown.
@@ -442,7 +464,7 @@ their class until you give the label another one.
 **Zoom in before the first shape.** The first shape decides from the zoom how fine the labels are, also from plane to plane. Zoomed
 out, each shape fills many planes of the image, and shapes on planes nearby lie on top of each other. The page warns you on the image
 when a shape would fill eight planes or more, and **Zoom in** goes to a zoom at which it fills fewer. If you already drew shapes that
-are too thick, undo them all and zoom in, or save your work and use **Clear**. The box shows the planes that a thick shape fills,
+are too thick, undo them all and zoom in, or save your work and use **Clear all shapes** under **•••**. The box shows the planes that a thick shape fills,
 such as "plane 1129 (fills 1120 to 1151)". After you load a file, a shape is
 called by the middle of the planes that it fills, and its row shows them.
 
@@ -450,9 +472,23 @@ called by the middle of the planes that it fills, and its row shows them.
 stains side by side). At the lower right are the place under the pointer (click to copy it), a scale bar, − and + to zoom, and
 **Fit**, which shows the whole slab.
 
+**Let a model find shapes (experimental).** Press **Run** in the bar (`R`). The column on the right then shows a second tab with the settings.
+
+1. Choose the model, the image it reads, and how many planes. Only what the model can use is offered. Today that is one model: the tissue outline.
+2. Choose the label for what it finds, and leave out small pieces if you like. **Run** works on the part of the slab that you see, on this plane.
+   You can go on drawing meanwhile. **Stop** ends it.
+3. What it finds is shown with dashed lines. It is only a proposal. **Keep** makes an annotation of it, **Remove** drops it. **Keep all** and
+   **Remove all** do so for all of them, and Undo takes a **Keep** back.
+
+A run never changes the shapes that are there. A kept shape is an outline without a fill, and the file says which model found it. Holes are not in
+the outline, and the page says how many there were. Running the same model again replaces its proposals that are still open in that place.
+You can correct a kept shape like one that you drew, also after you saved and opened it. Its history says which model drafted it, who kept it
+and who changed it.
+Proposals are not saved: keep the good ones before you close the page. No result has been checked by people, so look at every shape.
+
 **•••** in the top bar holds what you need less often: **Open data**, the results of software in the view with a box for each (`M` hides and shows them),
-**Hide results of software (blind)** for labeling a gold set, how new outlines are smoothed and simplified, **Fill polylines** (for polylines drawn with
-Neuroglancer's own tool), **Clear**, **Viewer controls (Neuroglancer)** and **About**. Esc or a press elsewhere closes a menu.
+**Hide results of software (blind)** for labeling a gold set, how new shapes are smoothed and simplified, **Clear all shapes**, **Viewer controls (Neuroglancer)** and **About**. Esc or a press elsewhere closes a menu.
+If the view has lines that were drawn with Neuroglancer's own tool, **Fill lines drawn in Neuroglancer** is there, too: it makes filled shapes of them.
 
 **In a small window,** such as a phone, there is no room to draw. Annotate then shows a short message. A larger window, or a turned
 device, brings it back with your shapes and with a shape you had begun. Explore works at every size.
@@ -509,7 +545,11 @@ replaced before you say yes.
 - If the browser has no room, the page says so, also before it brings back other work. Save the project then.
 
 Shapes loaded from a project or a label file can be edited like your own. Each keeps who drew it, and the file records who
-edited it and when. When a shape's outline or fill must stay as it is, its box in the right panel says why: for example a
+edited it, when and how. The box of such a shape in the right panel says it in one line, such as "Drafted by a model, edited
+by two people.", and lists the edits under it, oldest first. When you delete such a shape, its comments go, and the file keeps
+who drew it and who deleted it. In a merged file, a shape that two people had in their files is there with the outline of
+each, and both share one thread; each keeps its own history. Its box says "Also in the labels of Ben", and whether his
+outline is another. When a shape's outline or fill must stay as it is, its box says why: for example a
 shape with holes or more than one piece, or labels where another tool painted over the shapes.
 A reload does not bring back what came from a file: its shapes, its other labels and their comments. Their outlines are not drawn then.
 The page says what the saved file has that is not here, counts it as not saved, and asks before you save. Open the file again to have them.
@@ -607,7 +647,8 @@ a note to check that it is the right one.
 
 ## 9. Models and Python
 
-Both will move to Annotate ([#450](https://github.com/sensein/allineate/issues/450)). Until then they run in Workbench, which has no button anymore: open
+The tissue model runs in Annotate ([section 4](#4-draw-and-label-regions-annotate)). The other models and Python will move there too
+([#450](https://github.com/sensein/allineate/issues/450)). Until then they run in Workbench, which has no button anymore: open
 <https://sensein.github.io/allineate/?app=workbench>. Models are on the left, Python is in a pane beside the viewer.
 
 **Models.** No model has passed every acceptance gate yet, so the model menu offers only *None (image only)*. Tick

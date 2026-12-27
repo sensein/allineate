@@ -110,6 +110,9 @@ export interface ExploreDeps {
   loading(): boolean;
   /** the slab on screen, or null while one is being opened */
   onScreen(): OpenedSample['at'] | null;
+  /** a slab or image is on its way that was opened another way than from this list (a file, the menu); false again once it is on
+   *  screen, or when it could not be opened */
+  openingElsewhere(): boolean;
   /** called when the list or the viewing layout is shown, so the page can relayout */
   onState(state: ExploreState): void;
   /** go on to Annotate */
@@ -1189,7 +1192,8 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
 
   // ------------------------------------------------------------ open
   let openings = 0;
-  /** `choice`: the person chose this stain (a card, a stain's button), not a step along the list. `leavesList`: the full list closes */
+  /** `choice`: the person chose this stain (a card, a stain's button), not a step along the list. `leavesList`: the full list closes.
+   *  Resolves to the number of this opening (see `openings`), 0 when it did not start */
   async function openNow(
     s: Sample,
     primary: CatalogSlab,
@@ -1197,15 +1201,21 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     part?: { session: string; strip?: string },
     leavesList = true,
     say = '',
-  ) {
+  ): Promise<number> {
     if (choice) {
       clearTimeout(timer);
       stepping = 0;
       tell('');
     }
-    if (!d.shell.openSample) return d.log('this page cannot open a sample by name (an older shell)', 'error');
+    if (!d.shell.openSample) {
+      d.log('this page cannot open a sample by name (an older shell)', 'error');
+      return 0;
+    }
     const e = primary.entry;
-    if (e && (!('assets' in e.open) || !d.shell.openEntry)) return d.log('this page cannot open this image yet', 'error');
+    if (e && (!('assets' in e.open) || !d.shell.openEntry)) {
+      d.log('this page cannot open this image yet', 'error');
+      return 0;
+    }
     const chans = e || part?.strip ? [] : channelsWith(s, primary).map((x) => x.stain);
     let n = 0;
     // an image of the same subject in the same dataset: the place stays, when both have the same voxels
@@ -1230,7 +1240,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         await d.shell.openEntry!({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same, say });
         if (n && n === openings) renderOpened(primary);
         else if (!n && said.textContent === `Opening ${nameOf(s)}…`) tell('');
-        return;
+        return n;
       }
       await d.shell.openSample({
         sub: s.sub,
@@ -1253,6 +1263,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     } finally {
       if (n === openings) delete document.body.dataset.hwExploreOpening;
     }
+    return n;
   }
   function stripsText(p: CatalogSlab): string {
     if (!openedPart) return String(p.strips);
@@ -1260,15 +1271,23 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     const a = acquisitionsOf(assets ?? [], p, p.broken).find((x) => x.session === session);
     return strip ? `strip ${a?.strips.find((r) => r.zarr === strip)?.chunk ?? ''} of ${a?.count ?? ''}` : String(a?.count ?? '');
   }
-  /** the page starts on the list of one of the other datasets: its first image opens beside it, and says `say`. False when none was opened */
+  /** the page starts on the list of one of the other datasets: its first image opens beside it, and says `say`. False when nothing is
+   *  on screen or on its way. What the person opens meanwhile wins (#379): from the list, or a slab or image from a file or the menu,
+   *  also when the first image was on its way already. The first image waits while that opens, and opens when it could not be opened */
   async function openFirst(say = ''): Promise<boolean> {
     load();
     await others_;
-    if (openings) return true; // the person was faster
-    const first = cards.find((c) => c.s.dataset === filters.dataset && canOpen(c.primary));
-    if (!first) return false;
-    await openNow(first.s, first.primary, false, undefined, false, say);
-    return openings > 0 && !failedAt && !!d.onScreen();
+    let mine = 0; // the opening of the first image (see `openings`)
+    for (let tried = false; ; tried = true) {
+      let waited = false;
+      for (; d.openingElsewhere(); waited = true) await new Promise((r) => setTimeout(r, 200));
+      if (openings > mine || d.onScreen()) return true; // the person chose in the list, or something is on screen
+      if (tried && !waited) return false; // the first image could not be opened
+      const first = cards.find((c) => c.s.dataset === filters.dataset && canOpen(c.primary));
+      if (!first) return false;
+      const before = openings;
+      mine = (await openNow(first.s, first.primary, false, undefined, false, say)) || before;
+    }
   }
   /** what was asked for of the sample, when not the usual */
   let openedPart: { session: string; strip?: string } | undefined;

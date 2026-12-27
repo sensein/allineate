@@ -61,7 +61,7 @@ const AX = { z: 0, y: 1, x: 2 }, IN = { z: ['y', 'x'], y: ['z', 'x'], x: ['z', '
 const fetchBox = (fr, b, task = 'regions') => fr.evaluate(async ([bb, t]) => {
   const lay = (window.viewer.state.toJSON().layers || []).find((l) => l.name === 'trace: ' + t); if (!lay) return null;
   // asks again as Neuroglancer does while the service worker has too many requests, as in shapes_page.mjs
-  const get = async (url) => { for (let i = 0; ; i++) { const r = await fetch(url); if (r.status !== 503 || !/^too many virtual volume requests/.test(r.headers.get('x-reason') || '') || i >= 10) return r; await new Promise((res) => setTimeout(res, 250 * (i + 1))); } };
+  const get = async (url) => { for (let i = 0; ; i++) { const r = await fetch(url); if (r.status !== 503 || !/^too many virtual volume requests/.test(r.headers.get('x-reason') || '') || i >= 31) return r; await new Promise((res) => setTimeout(res, Math.min(500 * 2 ** i, 5000) * (1 + Math.random()))); } };   // 32 tries, 0.5 to 10 s apart, as Neuroglancer's fetchOk
   const base = (typeof lay.source === 'string' ? lay.source : lay.source.url).replace(/^precomputed:\/\//, ''), info = await (await get(base + '/info')).json(), vo = info.scales[0].voxel_offset;
   const r = await get(`${base}/0/${bb[2] + vo[0]}-${bb[5] + vo[0]}_${bb[1] + vo[1]}-${bb[4] + vo[1]}_${bb[0] + vo[2]}-${bb[3] + vo[2]}`);
   if (!r.ok) return { error: r.status };
@@ -188,7 +188,9 @@ const before = st.counts[5]; rev = st.rev;
 await press(page, '#trace-toggle-closed');
 await stepDone('Open / close: the polygon becomes an open line, its fill goes', rev, (s, L) => { const q = s.shapes.find((x) => x.id === ID); return L.op === 'open' && q.kind === 'line' && !q.closed && !q.fill && s.counts[5] < before; });
 rev = st.rev; await press(page, '#trace-toggle-closed');
-await stepDone('... and back to a closed, filled polygon', rev, (s, L) => { const q = s.shapes.find((x) => x.id === ID); return L.op === 'close' && q.kind === 'polygon' && q.closed && q.fill && s.counts[5] === before; });
+await stepDone('... and back to a closed polygon, without a fill', rev, (s, L) => { const q = s.shapes.find((x) => x.id === ID); return L.op === 'close' && q.kind === 'polygon' && q.closed && !q.fill && s.counts[5] < before; });
+rev = st.rev; await press(page, '#hw-sel-fill');
+await stepDone('Fill fills it as before', rev, (s, L) => { const q = s.shapes.find((x) => x.id === ID); return L.op === 'fill' && q.closed && q.fill && s.counts[5] === before; });
 
 // ---------------------------------------------------------------- the x-z panel: an edited shape stays on its plane
 await tool('polygon');
@@ -250,8 +252,10 @@ if (F.fr) {
     `${g.shapes.length} shapes, ${JSON.stringify(g.counts)}`);
   const m = await F.p.evaluate((id) => window.__shell.hook().trace.edit(id, { op: 'translate', d: [1, 1] }).then(() => 'edited', (e) => e.message), ID), g1 = await T(F.p);
   const s0 = final.shapes.find((q) => q.id === ID), s1 = g1.shapes.find((q) => q.id === ID);
-  check('a shape loaded from a file can be edited (#254): it moves, stays loaded and says who edited it', m === 'edited' && !!s1 && s1.loaded && !!s1.edited_by
-    && Math.abs(s1.vertices[0][0] - (s0.vertices[0][0] + 1)) < 0.06, `${m} | ${JSON.stringify(s1 && { v: s1.vertices[0], was: s0.vertices[0], loaded: s1.loaded, by: s1.edited_by })}`);
+  const how = s1 && (s1.records || []).filter((x) => x.kind === 'shape.outline');   // who edited it is a record of its history (#451)
+  check('a shape loaded from a file can be edited (#254): it moves, stays loaded and says who edited it, when, and what made the outline before', m === 'edited' && !!s1 && s1.loaded
+    && how.length === 1 && how[0].by === 'anonymous' && how[0].shape === ID && Date.parse(how[0].at) >= Date.parse(s0.created) && !!how[0].from && how[0].from.source === 'human' && !s1.edited_by
+    && Math.abs(s1.vertices[0][0] - (s0.vertices[0][0] + 1)) < 0.06, `${m} | ${JSON.stringify(s1 && { v: s1.vertices[0], was: s0.vertices[0], loaded: s1.loaded, how })}`);
 } else check('fresh page ready', false);
 await F.ctx.close();
 const link = await page.evaluate(() => window.__shell.shareUrl());

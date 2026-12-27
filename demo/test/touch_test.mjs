@@ -3,12 +3,14 @@
 // tablet. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+import { recordedLists } from './archive_lists.mjs';   // no list of files is asked of the archive (#414)
 const PORT = +(process.env.PORT || 8466), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 400) : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+recordedLists(browser);
 const ctx = await browser.newContext({ viewport: { width: 1194, height: 834 }, hasTouch: true, isMobile: true }), p = await ctx.newPage();
 p.on('pageerror', (e) => check('page error', false, e.message));
 await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
@@ -25,7 +27,10 @@ const tool = (t) => p.tap(`#hw-rail button[data-tool="${t}"]`), placing = () => 
 
 // ---- one finger draws, and stays on the plane
 const z0 = await plane(); await tool('freehand'); await ring(-150, -120, 60); check('one finger with Freehand draws a shape', await shapes(1), await T('t.status')); check('and does not change the plane', (await plane()) === z0, await plane());
-await tool('polygon'); await tap(80, -160); check('a tap places a point', (await placing()) === 1, await placing()); await tap(180, -160); await tap(180, -80);
+await tool('polygon'); await p.evaluate(() => { const t = document.createElement('textarea'); t.id = 'typing'; t.style.cssText = 'position:fixed;left:0;top:0;width:40px;height:40px'; document.body.append(t); t.focus(); });   // somebody types in the page (#561)
+await tap(80, -160); check('a tap places a point', (await placing()) === 1, await placing());
+{ const has = await p.evaluate(() => document.activeElement.id), a = await where(); await p.keyboard.press('ArrowRight'); await sleep(200); const b = await where(); await p.keyboard.press('ArrowLeft'); await sleep(200); await p.evaluate(() => document.getElementById('typing').remove()); check('and takes the keyboard from a text box of the page: the arrow keys move the image', has === 'ng' && a.at.join() !== b.at.join(), JSON.stringify([has, a.at, b.at])); }
+await tap(180, -160); await tap(180, -80);
 const bar = await p.evaluate(() => [...document.querySelectorAll('#draft button')].map((b) => { const r = b.getBoundingClientRect(); return [b.textContent, Math.round(r.width), Math.round(r.height), b.disabled]; })); check('Finish, Undo point and Cancel are on the image, 44 points or more', bar.length === 3 && bar.every((b) => b[1] >= 44 && b[2] >= 44) && !(await p.isHidden('#draft')), JSON.stringify(bar)); await p.screenshot({ path: path.join(SHOTS, 'touch_polygon.png') });
 await tap(100, -60); await p.tap('#draft-back'); check('Undo point takes back the last point', (await placing()) === 3, await placing());
 
@@ -78,6 +83,18 @@ await tool('edit'); { const id = await T('t.shapes()[1].id'), of = (f) => T(`t.s
   const a = await where(); await drag([0, 150], [60, 170]); const b = await where(); check('after a pen, a finger moves the image', (await T('t.shapes().length')) === n + 1 && b.at.join() !== a.at.join() && (await plane()) === z0, JSON.stringify([a, b])); check('and it is said why', /You use a pen, so a finger moves the image/.test(await p.textContent('#told')), await p.textContent('#told'));
   await pen('pointerdown', -240, 100); await pen('pointermove', -230, 110); await pen('pointermove', -200, 120); const later = (ms) => p.evaluate((m) => { const w = document.getElementById('ng').contentWindow, now = w.performance.now.bind(w.performance); w.performance.now = () => now() + m; }, ms);
   await later(12000); await pen('pointerdown', -60, 200, 62, 'touch'); await pen('pointerup', -60, 200, 62, 'touch'); check('a pen that is held still in a stroke keeps it when the hand comes down', await T('t.info().drawing')); await later(31000); const c = await where(); await drag([60, 170], [0, 150]); const d = await where(); check('a pen that never tells of its lift does not lock the fingers out', d.at.join() !== c.at.join() && !(await T('t.info().drawing')) && (await T('t.shapes().length')) === n + 1, JSON.stringify([c, d])); }
+// ---- the marks on the plane slider: thin, under no finger, and a tap near one goes there
+{ await tool('edit'); const box = async (q) => (await p.$(q)).boundingBox(), t = await box('#hw-track'), num = async () => parseInt(await plane(), 10), [lo, hi] = await p.evaluate(() => { const s = document.getElementById('hw-plane-slider'); return [+s.min, +s.max]; }), span = hi - lo, xOf = (z) => t.x + 1.5 + (t.width - 3) * (z - lo) / span, y = t.y + t.height / 2;
+  const press = async (x) => { await touch('touchStart', [[x, y]]); await sleep(40); await touch('touchEnd', []); await sleep(500); }, slide = async (x0, x1) => { await touch('touchStart', [[x0, y]]); for (let i = 1; i <= 12; i++) { await touch('touchMove', [[x0 + (x1 - x0) * i / 12, y]]); await sleep(16); } await touch('touchEnd', []); await sleep(500); };
+  const a = lo + Math.round(span * 0.15), b = a + Math.max(2, Math.round(span * 10 / t.width)); for (const z of [a, b]) await p.evaluate(async (at_) => { const h = window.__shell.hook(), c = h.core.position(), n = h.core.dimensionNames(), g = (dy, dx) => { const q = [...c]; q[n.indexOf('z')] = at_ + 0.5; q[n.indexOf('y')] += dy; q[n.indexOf('x')] += dx; return q; }; await h.trace.trace([g(0, 0), g(0, 90), g(90, 90)], 'z', { task: 'regions', cls: 5, mode: 'add' }, { kind: 'polygon', fill: false }); }, z);
+  await sleep(1200); const marks = await p.$$eval('#hw-marks button', (l) => l.map((e) => { const r = e.getBoundingClientRect(); return { plane: +/z (\d+)/.exec(e.title)[1], w: r.width, h: r.height, x: r.x + r.width / 2 }; })), near = marks.filter((m) => Math.abs(m.x - xOf(a)) < 20).map((m) => m.plane);
+  check('at tablet size the marks are thin, and lower than the handle', marks.length >= 3 && marks.every((m) => m.w <= 5 && m.h < t.height - 10), JSON.stringify(marks)); check('two marks lie close together', near.length === 2, near.join());
+  check('nothing but the slider is under a finger, on a mark too', await p.evaluate(([l, y_]) => l.every((x) => document.elementFromPoint(x, y_).id === 'hw-plane-slider'), [marks.map((m) => m.x), y]));
+  await press(xOf(near[0]) - 9); const first = await num(); await press(xOf(near[0]) - 9); const second = await num(); check('a tap near them goes to the nearest one, and a second tap to the other', first === near[0] && second === near[1], `${first} ${second}`); check('the handle stands there', +(await p.inputValue('#hw-plane-slider')) === second);
+  await p.screenshot({ path: path.join(SHOTS, 'touch_marks.png') });
+  await slide(xOf(second), xOf(second) + t.width * 0.4); const far = await num(); check('the handle can be dragged away from a mark', Math.abs(far - (second + span * 0.4)) < span * 0.04, `${second} to ${far} of ${span}`);
+  await slide(xOf(far), xOf(second) + 7); const beside = await num(); check('a drag that ends beside a mark stays where the finger was', !near.includes(beside) && Math.abs(beside - second) < span * 0.04, `${beside}`); await press(xOf(lo + span * 0.85)); check('a tap where no mark is goes to that place', Math.abs((await num()) - (lo + span * 0.85)) < span * 0.03, await num()); }
+
 // ---- Review: one finger moves the image, as in Annotate; the planes have their own control
 await p.evaluate(() => window.__modes.setMode('annotate')); await p.tap('#hw-rail button[data-tool="freehand"]'); await p.evaluate(() => window.__modes.setMode('review')); await sleep(300); check('a hint about drawing does not stay in Review', !(await p.isVisible('#told')), await p.textContent('#told'));
 { const q = await ctx.newPage(); await q.goto(`http://127.0.0.1:${PORT}/index.html?review=example`); await q.waitForSelector('#hw-card-start', { timeout: 60000 }); check('the first screen says what a finger does', /One finger\s*moves the image/.test(await q.textContent('.hw-keys')), await q.textContent('.hw-keys')); await q.tap('#hw-card-start');

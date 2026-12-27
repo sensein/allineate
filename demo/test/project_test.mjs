@@ -248,7 +248,7 @@ let [dl] = await Promise.all([A.page.waitForEvent('download', { timeout: 120000 
 const FILE = path.join(OUT, 'project.allineate.zip'); await dl.saveAs(FILE);
 const saved = new Uint8Array(fs.readFileSync(FILE)), lastA = await A.page.evaluate(() => window.__project.last);
 check('A: "Save to project" downloads one .allineate.zip and says what it contains', /\.allineate\.zip$/.test(dl.suggestedFilename()) && lastA && lastA.ok && /Python code/.test(lastA.msg)
-  && /4 traced shapes/.test(lastA.msg),
+  && /4 shapes/.test(lastA.msg),
   `${dl.suggestedFilename()}, ${(saved.length / 1024).toFixed(0)} KB | ${lastA && lastA.msg}`);
 // the file, read in Node with the same reader
 let P = null; try { P = await readProject(saved); } catch (e) { check('the saved file reads back', false, e.message); }
@@ -265,7 +265,7 @@ if (P) {
     `${Object.keys(P.labels[0].doc.label_sets)} | ${P.labels[0].doc.annotations.length} annotations | dates ${dA} -> ${dF}`);
   const ann = P.labels[0].doc.annotations, byId = Object.fromEntries(ann.map((a) => [a.id, a]));
   check('the file: every shape as an annotation on its plane, with kind, fill, label record, author, time and color (label schema 1.2)',
-    P.labels[0].doc.schema_version === '1.4.0' && ann.length === 4 && Object.keys(shapesA).every((id) => byId[id] && byId[id].geometry.plane && byId[id].properties.kind === shapesA[id].kind
+    P.labels[0].doc.schema_version === '1.5.0' && ann.length === 4 && Object.keys(shapesA).every((id) => byId[id] && byId[id].geometry.plane && byId[id].properties.kind === shapesA[id].kind
       && byId[id].author === 'e2e annotator' && byId[id].created && isDeepStrictEqual(byId[id].label, shapesA[id].label))
     && byId[lineId] && byId[lineId].type === 'polyline' && byId[lineId].properties.color === '#ff8800',
     JSON.stringify(ann.map((a) => [a.type, a.properties.kind, a.properties.mode, a.label && a.label.text, a.properties.color])));

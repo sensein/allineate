@@ -16,6 +16,7 @@
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import { ctl, freehand, press, runNamed } from './controls.mjs';
+import * as D from './display.mjs';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -25,6 +26,9 @@ import { stubDandiApi } from './dandi_api_stub.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8472);
 const FIT = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../docs/models/runs/stack/slabs.json'))).slabs;
+// the later place of a slab, laid on the matrix of the fit
+const MOVES = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../docs/models/runs/stack/moves.json'))).slabs;
+const moved = (sample, A) => { const m = MOVES[`${sample} ${FIT[sample].session}`]; return m ? m.map((r) => [0, 1, 2, 3].map((i) => r[0] * A[0][i] + r[1] * A[1][i] + r[2] * A[2][i] + (i === 3 ? r[3] : 0))) : A; };
 const PHOTOS = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../photo-places.json'))), SHOTS = Object.values(PHOTOS.photos).map((q) => q.asset);
 // what the archive says of the photos shown here: asset, content, acquisition, bytes, checksum. The photos themselves come from its store
 const ARCHIVE = {
@@ -87,7 +91,7 @@ const under = (page, layer, edge) => ng(page).evaluate(async ([layer, edge]) => 
 /** numbers of the voxels under the mouse at 40 places of the MRI's view, against those the fit gives for the same places */
 async function points(page, sample, stain, down = 0) {
   const got = await under(page, 'view: mri, no stain', 0.1);
-  const g = await page.evaluate(() => ({ sp: window.__shell.current.sp, off: window.__shell.current.off })), A = FIT[sample].stains[stain].scanner_um_from_file_um, k = [N.x, N.y, N.z];
+  const g = await page.evaluate(() => ({ sp: window.__shell.current.sp, off: window.__shell.current.off })), A = moved(sample, FIT[sample].stains[stain].scanner_um_from_file_um), k = [N.x, N.y, N.z];
   let right = 0, out = 0; const wrong = [];
   for (const [p, q] of got) {
     const value = Array.isArray(q) ? q[0] : q;
@@ -99,7 +103,8 @@ async function points(page, sample, stain, down = 0) {
   return { right, wrong, out };
 }
 
-/** colors under the mouse at 40 places of the photo's view, against those of the upright photo as the browser reads it; `beside`: the same, 60 pixels off */
+/** colors under the mouse at 40 places of the photo's view, against those of the upright photo as the browser reads it: the nearest color within
+ *  3 pixels, since a place on an edge of the tissue changes its color within one pixel; `beside`: the same, 60 pixels off */
 async function colors(page, sample, stain, corrected) { const c = await colorsNow(page, sample, stain, corrected); if (same(c)) return c; await page.waitForTimeout(5000); return colorsNow(page, sample, stain, corrected); }   // on a slow machine a coarser level can still stand there
 async function colorsNow(page, sample, stain, corrected) {
   await page.waitForFunction(() => { const v = window.__shell.hook().core.viewer, p = [...v.display.panels].find((q) => q.sliceView && q.sliceView.layerManager.managedLayers.some((l) => l.name === 'view: photo, no stain' && l.visible && l.layer && l.layer.renderLayers.length)); return !!p && p.sliceView.isReady(); }, null, { timeout: 90000 }); await page.waitForTimeout(800);
@@ -109,12 +114,12 @@ async function colorsNow(page, sample, stain, corrected) {
   return page.evaluate(async ([blob, px]) => {
     const url = [...window.__openImages.values()].flatMap((o) => o.info.files).map((q) => q.url).find((u) => u.endsWith(blob));
     const img = await createImageBitmap(await (await fetch(url)).blob()), c = new OffscreenCanvas(img.width, img.height).getContext('2d'); c.drawImage(img, 0, 0);
-    const off = (dx) => { const d = px.flatMap(([x, y, q]) => { if (x < 5 || y < 5 || x > img.width - 70 || y > img.height - 5 || !Array.isArray(q)) return []; const w = c.getImageData(Math.round(x) + dx, Math.round(y), 1, 1).data; return [Math.abs(w[0] - q[0]) + Math.abs(w[1] - q[1]) + Math.abs(w[2] - q[2])]; }).sort((m, n) => m - n); return { n: d.length, median: d[d.length >> 1] ?? null, most: d[Math.floor(d.length * 0.9)] ?? null }; };
+    const off = (dx) => { const d = px.flatMap(([x, y, q]) => { if (x < 5 || y < 5 || x > img.width - 70 || y > img.height - 5 || !Array.isArray(q)) return []; const w = c.getImageData(Math.round(x) + dx - 3, Math.round(y) - 3, 7, 7).data; let least = Infinity; for (let i = 0; i < w.length; i += 4) least = Math.min(least, Math.abs(w[i] - q[0]) + Math.abs(w[i + 1] - q[1]) + Math.abs(w[i + 2] - q[2])); return [least]; }).sort((m, n) => m - n); return { n: d.length, median: d[d.length >> 1] ?? null, most: d[Math.floor(d.length * 0.9)] ?? null }; };
     return { at: off(0), beside: off(60), size: [img.width, img.height], first: px[0] };
   }, [ARCHIVE[at.photo][1], px]);
 }
-// `most`: nine of ten places differ by less. Two readers of a JPEG differ by a little everywhere
-const same = (c) => c.at.n >= 20 && c.at.median <= 12 && c.beside.most > 2.5 * c.at.most;
+// `most`: nine of ten places differ by less. Two readers of a JPEG differ by a little everywhere (8 at most, in windows from 800 to 1000 pixels high), and 60 pixels off by 29 or more
+const same = (c) => c.at.n >= 20 && c.at.most <= 12 && c.beside.most > 2.5 * c.at.most;
 
 try {
   const page = await start(`${BASE}?app=explore&sub=MITU01&stain=NN&sample=99&even=0`), f = () => page.frameLocator('#ng');
@@ -122,11 +127,11 @@ try {
   check('nothing of the MRI or the photo is read before it is asked for', asked === 0 && !photosRead, `${asked} ${photosRead}`);
   await page.click('#set-mri'); await on(page, 3); check('the MRI and the photo stand beside the stains', await loaded(page) && await names(page) === 'MRI | photo | YO,NN,LEC', await names(page));
   check('it says what it is and how sure its place is', /^MRI, cut in this plane\. Approximate: fitted by software, about [\d.]+ mm off, not checked\. \/\/ Photo of the cut face: one plane, it does not follow the depth\. Fit: good, about [\d.]+ mm off, found by software, not checked\.$/.test(await words(page)), await words(page));
-  { // where stains lie over each other, "Original" brings the page's own colors back (issue #482); the MRI and the photo have none to choose
+  { // where stains lie over each other, "Reset" brings the page's own color of a stain back (issues #482, #547)
     const drawn = () => ng(page).evaluate(() => JSON.stringify(window.__hwNg.core.viewer.layerManager.managedLayers.filter((l) => l.name.startsWith('view: ')).map((l) => { const s = l.layer.toJSON(), { color = '#ffffff', fire = false, contrast = 1, brightness = 0 } = s.shaderControls || {}; return [l.name, s.shader, color, fire, contrast, brightness, s.blend, s.opacity]; }).sort()));   // without the range, which the page measures in its own time (#306)
-    const first = await drawn(), pick = async (p) => { await page.evaluate((q) => document.querySelector(`#ch-presets [data-preset="${q}"]`).click(), p); await page.waitForTimeout(1500); await on(page, 3); await loaded(page); };
-    await pick('composite'); const other = await drawn(); await pick('original'); const last = await drawn();
-    check('Original brings back the colors of all views', /#4be06b/.test(first) && other !== first && last === first, last === first ? '' : `${first.replace(/#uicontrol[^"]*/g, '')} -> ${last.replace(/#uicontrol[^"]*/g, '')}`.slice(0, 1500)); }
+    await D.open(page); await page.locator('#ci-views').getByText('YO + NN + LEC', { exact: true }).click(); await page.waitForTimeout(900); const first = await drawn(), rest = async () => { await page.waitForTimeout(1500); await on(page, 3); await loaded(page); };
+    await D.choose(page, 'NN'); await D.paint(page, 'NN', '#ff8800'); await rest(); const other = await drawn(); await page.click('#ci-reset'); await rest(); const last = await drawn(); await D.open(page, false);
+    check('Reset brings back the colors of all views', /#4be06b/.test(first) && other !== first && last === first, last === first ? '' : `${first.replace(/#uicontrol[^"]*/g, '')} -> ${last.replace(/#uicontrol[^"]*/g, '')}`.slice(0, 1500)); }
   let p = await points(page, '99', 'NN'); check('known points: every number is that of the voxel the fit gives', p.right >= 15 && !p.wrong.length, JSON.stringify(p));
   let c = await colors(page, '99', 'NN'); check('the photo lies where its fit puts it, upright', same(c), JSON.stringify(c));
   await page.evaluate(() => { const c = window.__shell.hook().core; c.moveTo({ z: c.position()[c.dimensionNames().indexOf('z')] + 500 }); c.viewer.navigationState.zoomFactor.value /= 3; }); await page.waitForTimeout(1500); await loaded(page);

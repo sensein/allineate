@@ -5,6 +5,7 @@ import {
   labelName,
   lockedText,
   placeText,
+  markAt,
   planeMarks,
   umPerPixel,
   zoomBy,
@@ -56,6 +57,17 @@ it('labelName writes a list label as words and leaves typed text as it is', () =
   expect(labelName({ text: 'layer_x', source: 'text' })).toBe('Layer_x');
 });
 
+describe('markAt', () => {
+  const marks = [100, 110, 500].map((plane) => ({ plane, at: plane / 10, colors: ['#fff'], n: 1 })); // 40, 44 and 200 px on a track of 400
+  const at = (x: number, from = 0) => markAt(marks, x, 400, from)?.plane ?? null;
+  it('takes the nearest mark that a finger can mean, and none far away', () => {
+    expect([at(41), at(43), at(190), at(66), at(67), at(150)]).toEqual([100, 110, 500, 110, null, null]);
+    expect(markAt([], 10, 400, 0)).toBeNull();
+  });
+  it('goes on to the next one in reach when the plane is already that of a mark there', () => {
+    expect([at(41, 100), at(41, 110), at(200, 500), at(41, 500)]).toEqual([110, 100, 500, 100]);
+  });
+});
 describe('planeMarks', () => {
   it('has one mark for each plane with shapes, in the colors of the labels', () => {
     const m = planeMarks(

@@ -5,6 +5,31 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### A shape keeps its number
+
+When you delete Cortex 1, Cortex 2 stays Cortex 2, and the next shape takes the next number that Cortex has not used. Undo brings
+Cortex 1 back. No number is given twice on an image,
+also after Undo or a reload. The number is saved with the shape, so a comment or a message that names a shape stays true. Shapes of older files
+get their numbers once, in the order they were drawn. When you open the file of somebody else beside your own shapes, a name that is there twice
+says whose it is.
+
+### Labels and brain regions over an image (issue #419)
+
+Images of DANDI 001762 (macaque sections) and the slabs of DANDI 000108 now have a layer **Regions** in the **Display** panel, off at first: outlines, the name
+under the pointer with the parts of the brain above it, and what the file says about its own errors. A sign with a
+number above the image lists the warnings that hold for the view, first of all that software made the labels and that no anatomist has
+checked them. A link opens with the layer on.
+See [the guide](user/GUIDE.md#3-view-it-well-channels-and-navigation).
+
+### The history of a shape (label format 1.5.0, issue #451)
+
+When you change a shape that came from a file, the file keeps what the change replaced: who drew it, or which model, and
+when. The box of such a shape says it in one line, such as "Drafted by a model, edited by two people.", then lists each
+edit, oldest first. A deleted shape leaves its record in the file. A merge with `hwseg.merge` keeps every record, and a save
+without names takes the names out of them, too. The history does not say how much a shape counts. Label files are now
+written as 1.5.0; files of 1.4.0 still open, and their "edited by" is shown as the first edit. See
+[SCHEMA.md](labels/SCHEMA.md#compatibility).
+
 ### Outlines with holes and separate pieces; older label files are not opened (label format 1.4.0, issue #152)
 
 An outline can now have holes and separate pieces, and an outline without its fill marks no voxels. **Label files made

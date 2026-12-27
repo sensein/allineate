@@ -5,7 +5,7 @@
 // once the view settles; moving the view cancels a run in progress.
 import { parseProgram } from './engine.js';
 import { parseHier, isHier } from './hier.js';
-import { loadRegistry } from './registry.js';
+import { loadRegistry, runProblems, runSettings } from './registry.js';
 import { Zarr, Slab, clamp, CHUNK_CACHE, freeChunks, outOfMemory } from './zarr.js';
 import { UNPACK } from './unpack.js';
 import { REF, fovNorm } from './nd/nd-seg.js';
@@ -13,10 +13,11 @@ import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, partialText, is
 import { installTrace } from './trace-ui.js';
 import { installTouch } from './touch-ui.js';
 import { fractionalTransform } from './trace.js';
+import { outlinesOf, largest } from './proposals.js';
 import {
   colorLook, colorSetOf, contrastPerPart, isColorShader, isColorStack, partVolumes, pixelsIn, openedControls, valueWindow, FILE_CHANNELS_MAX,
   applied, inverse, besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
-  memoryLimits, viewLimits, ViewerMemory, MissingParts, segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, PART_OF_VIEW, markPart, CACHE_POLICY, Lru, Behind,
+  assembleLabels, memoryLimits, viewLimits, ViewerMemory, MissingParts, segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, PART_OF_VIEW, markPart, CACHE_POLICY, Lru, Behind,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
   VolumeError, Joins, Wanted, pixelSize, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, openedByShell, withoutHash, registryMap, runWeights,
 } from './core.js';
@@ -61,6 +62,10 @@ const typingAround = () => { try { const e = window.parent.document.activeElemen
 const entered = new Set();
 window.addEventListener('mouseenter', (ev) => { if (typingAround()) { ev.stopImmediatePropagation(); entered.add(ev.target); } }, true);
 window.addEventListener('mousemove', () => { if (!entered.size || typingAround()) return; const all = [...entered]; entered.clear(); for (const e of all) if (e.isConnected && e.matches && e.matches(':hover')) e.dispatchEvent(new MouseEvent('mouseenter')); }, true);
+// It gives the keyboard a moment after the mouse came, from a timer, which is late on a busy computer: a person can be in a text box by then
+// (issue #561). So this looks again when a view takes the keyboard: only a press on the image takes it from a text box; else the view waits, as above.
+const takeKeys = HTMLElement.prototype.focus, pressed = () => /^((pointer|mouse)(down|up)|(dbl)?click|touch\w+)$/.test(window.event ? window.event.type : '');
+if (window.parent !== window) HTMLElement.prototype.focus = function (...how) { if (typingAround() && !pressed()) entered.add(this); else takeKeys.apply(this, how); };
 
 // the site's list of strips (demo/assets.json), read once
 let assetsP = null;
@@ -261,7 +266,7 @@ if ('serviceWorker' in navigator) {
 const el = (t, css, ...kids) => { const e = document.createElement(t); if (css) e.style.cssText = css; e.append(...kids); return e; };   // kids: nodes or text, never markup
 const viewer = await waitForViewer(window);
 core = createViewerCore(viewer); ngMemory = new ViewerMemory(viewer.chunkQueueManager, room, viewLimits(window)); const missingParts = new MissingParts(viewer.chunkQueueManager);   // parts of the images that a server does not give (issue #445)
-setInterval(() => { const n = missingParts.came; if (document.visibilityState === 'visible') missingParts.look().then(() => { if (missingParts.came !== n && Zarr.reads) Zarr.reads.hear(); }); }, 1000);
+setInterval(() => { const n = missingParts.came; if (document.visibilityState === 'visible') missingParts.look().then(() => { if (!Zarr.reads) return; Zarr.reads.outside = missingParts.coming; if (missingParts.came !== n) Zarr.reads.hear(); }); }, 1000);
 setInterval(() => { if (document.visibilityState === 'visible') ngMemory.fit().then(() => { memory.tooMuch = ngMemory.tooMuch; }); }, 1000);   // a view that needs more gets more, up to an end
 // the color around the image, in cross sections and in 3-D: black, unless the view names another (Neuroglancer starts with a gray, exactly 0.5)
 const grounds = [viewer.crossSectionBackgroundColor, viewer.perspectiveViewBackgroundColor];
@@ -284,7 +289,7 @@ box.append(el('b', '', 'allineate'), ' programmed model in the loop', el('br'), 
 document.body.append(box); if (EMBEDDED) box.style.display = 'none';
 // framed by a page of another origin (issue #71), which can overlay and click this one: Python code from a link does not run
 const FRAMED = crossOriginFramed(window);
-window.__hwNg = { status: '', runs: 0, busy: false, events: [], seq: 0, last: null, framed: FRAMED, regens: [], memory, parts: missingParts };   // events: the last 200 status messages, numbered by seq
+window.__hwNg = { status: '', runs: 0, busy: false, events: [], seq: 0, last: null, framed: FRAMED, regens: [], memory, parts: missingParts, reads: Zarr.reads };   // events: the last 200 status messages, numbered by seq; reads: what comes from the archive (shell.js)
 sayImpl = (t) => { document.getElementById('hw-s').textContent = t; window.__hwNg.status = t; window.__hwNg.events.push({ t: Date.now(), msg: t, n: ++window.__hwNg.seq }); if (window.__hwNg.events.length > 200) window.__hwNg.events.shift(); };
 for (const t of early.splice(0)) say(t);
 if (FRAMED) say('this page is inside a page of another site, which can cover and click it: Python code from links will not run here');
@@ -762,6 +767,53 @@ const run = () => {
   }).finally(() => { if (--viewJobs === 0) window.__hwNg.busy = false; });
 };
 $('hw-run').onclick = run;
+// ---- Run in Annotate (#450): a model on one image layer of the view. What it finds comes back as proposed shapes (proposals.js, trace-ui.js), and
+// no layer is added. The run has a lane of its own: it goes on when the view moves, so that the person can draw meanwhile. What is chosen is
+// checked against the model's `run` block (registry.js runProblems); the network, its files and its address come from the registry only.
+const findsShapes = (m) => m.role === 'menu' && m.status !== 'retired' && m.backend === 'onnx' && !!m.run && m.run.result.kind === 'annotation' && m.run.inputs.length === 1 && m.outputs.type === 'semantic';
+window.__hwNg.shapeModels = () => REG.models.filter(findsShapes);
+/** the image layers of the view that a model can read, as the scene names them: { layer, stain, shown } */
+window.__hwNg.shapeInputs = async () => {
+  const out = [];
+  for (const l of core.layers()) {
+    if (l.type !== 'image') continue; let src; try { src = imageSource({ layers: [l] }); } catch (e) { continue; }   // no image of the archive: a photograph, a file
+    if (!isFile(src)) out.push({ layer: l.name, stain: await stainOf(src.ids), shown: l.visible !== false });
+  }
+  return out;
+};
+const thousands = (n) => n.toLocaleString('en-US');
+async function findShapes(ctx, choice, o) {
+  needRegistry(); const { signal } = ctx, entry = REG.models.find((m) => m.id === choice.model && findsShapes(m)); if (!entry) throw new Error('This model is not in the list.');
+  const j = core.state(), wrong = runProblems(entry, choice, { layers: (j.layers || []).filter((x) => x.type === 'image').map((x) => x.name), dims: Object.keys(j.dimensions || {}).length }); if (wrong.length) throw new Error(wrong.join(' '));
+  const pick = choice.inputs[0]; if (pick.position) throw new Error('This model runs at the place on screen only.');
+  const l = (j.layers || []).find((x) => x.type === 'image' && x.name === pick.layer); if (!l) throw new Error('This image is no longer in the view. Choose another one.');
+  const srcSpec = imageSource({ layers: [l] }); notForFiles(srcSpec, 'Models'); const fov = await probeFov(), d = j.dimensions || {}; if (!(d.x && d.y && d.z)) throw new Error('This image has no x, y and z.');
+  const { z: zarr, off } = await openSource(srcSpec), A = axisIdx(d), span = (i) => [fov.tl[i], fov.br[i]].sort((a, b) => a - b), gx = span(A.x), gy = span(A.y), z = fov.c[A.z];
+  if (!(gx[1] - gx[0] > 1 && gy[1] - gy[0] > 1)) throw new Error('A model reads the xy plane. Show that plane, then run again.');
+  throwIfCancelled(signal);
+  const on = traceApi.drawnOnto(), context = 2 * (entry.onnx.z_context ?? 4), { plan, params } = planJob(entry, { levels: zarr.levels, view: { gx, gy }, lz: z - off[0], fovW: fov.w, off, limits: runtime.deviceLimits() || NO_GPU, nz: pick.planes - context, src: srcSpec, ...(onnxOpt.precision ? { precision: onnxOpt.precision } : {}) });
+  if (!params) throw new Error('The view is too wide for this model. Zoom in, then run again.');
+  const settings = runSettings(entry, choice.settings), R = await runtime.run(params, { signal, fresh: true, say, settings, pause: ctx.pause, pauseDuring: ctx.pauseDuring, onProgress: (p) => { if (p.phase === 'tile') o.onProgress({ done: p.done, total: p.total }); } });
+  throwIfCancelled(signal);
+  if (!core.layers().some((x) => { try { return x.type === 'image' && imageSource({ layers: [x] }).ids.join() === srcSpec.ids.join(); } catch (e) { return false; } })) throw new Error('Another image was opened meanwhile.');
+  // the plane of the run that holds the plane on screen, outlined in voxels of the image
+  const f = 2 ** params.level, sp = zarr.levels[params.level].sp, zl = clamp(Math.floor((z - off[0]) / f), params.zA, params.zB - 1), [y0, y1, x0, x1] = params.box, w = x1 - x0, h = y1 - y0, mm2 = sp[1] * sp[2] / 1e6;
+  const found = outlinesOf(assembleLabels(R.blocks, [x0, x1, y0, y1, zl, zl + 1], [0, 0, 0]), w, h, { minArea: Math.max(1, o.leaveOut / mm2) }), taken = largest(found.pieces), v = R.variant || {}, slab = [zl * f + off[0], (zl + 1) * f + off[0]];
+  const run = { model: entry.id, ...(v.weights ? { weights_sha256: v.weights } : {}), ...(v.ep ? { ran_on: v.ep } : {}), ...(v.precision ? { precision: v.precision } : {}), settings, leave_out_mm2: o.leaveOut, input: { stain: await stainOf(srcSpec.ids), assets: srcSpec.ids, ...(srcSpec.joined ? { joined: true } : {}), form: pick.form, planes: pick.planes },
+    plane: Math.floor(z), level: params.level, um_per_voxel: +sp[2].toFixed(4), box: params.box, at: new Date().toISOString() };
+  const n = traceApi.propose({ z, slab, spec: o.spec, run, on, ran: R.complete ? [y0 * f + off[1], y1 * f + off[1], x0 * f + off[2], x1 * f + off[2]] : null, items: taken.map((p) => ({ points: p.points.map(([y, x]) => [(y0 + y) * f + off[1], (x0 + x) * f + off[2]]), area: p.area * mm2, holes: p.holes, cut: p.cut })) });
+  const r = { found: n, more: found.pieces.length - n, small: found.small, holes: taken.reduce((s, p) => s + p.holes, 0), plane: Math.floor(z), partial: R.complete ? null : { used: R.nUsed, tiles: R.nTiles } };
+  say(`run: ${entry.id} found ${n} shapes on plane z ${r.plane} (level ${params.level}, ${thousands(w)} x ${thousands(h)} voxels, ${R.nUsed} of ${R.nTiles} tiles, ${v.ep || ''} ${v.precision || ''}, ${R.seconds.toFixed(0)} s); ${found.small} smaller than ${o.leaveOut} mm2 left out`);
+  return r;
+}
+/** Run a model on what the person chose. choice: { model, inputs, settings } as runProblems reads it; o: { spec: { task, cls, label }, leaveOut (mm2),
+ *  onProgress }. Gives { found, … }, { error } or { stopped } */
+window.__hwNg.runShapes = async (choice, o) => {
+  const leaveOut = Number.isFinite(o.leaveOut) && o.leaveOut >= 0 ? o.leaveOut : 0;
+  try { return await runtime.scheduler.submit((ctx) => findShapes(ctx, choice, { ...o, leaveOut, onProgress: o.onProgress || (() => {}) }), { lane: 'shapes', label: `run ${choice.model}` }).promise; }
+  catch (e) { if (isCancelled(e)) return { stopped: true }; say(`run failed: ${e.message || e}`); return { error: String((e && e.message) || e) }; }
+};
+window.__hwNg.stopShapes = () => runtime.scheduler.cancelLane('shapes', 'stopped');
 // view changes: position, zoom, layout and the layer list; writing our own result layers is not one (painted labels and outlines,
 // `trace...`, are not either). A change cancels the run in progress; in continuous mode a run starts once the view has settled
 // (600 ms without a change). The watcher is on while a run from the view is queued or running, or continuous mode is on, and

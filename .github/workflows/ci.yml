@@ -246,6 +246,10 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/smoke_test.mjs
+      - name: What the page says while a mode loads (over a slow connection, in each mode; also when a part does not come; issue #422; about a minute)
+        if: matrix.shard == 9
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/loading_text_test.mjs
       - name: Pull request preview path (the site at /allineate/ and /allineate/pr-1/ in one profile; each its own worker, a slab and a model run in both)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -342,6 +346,10 @@ jobs:
         if: matrix.shard == 12
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/comments_reload_test.mjs
+      - name: The history of a shape (a draft, edited by a second person, saved, opened again, merged, exported; issue 451)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/shape_history_test.mjs
       - name: Saved shapes after a reload without the image (as without a network; about a minute)
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -354,6 +362,10 @@ jobs:
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/same_image_test.mjs
+      - name: A project with shapes on two and three images has them all in each Save (issue #587; about three minutes)
+        if: matrix.shard == 9
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/project_images_test.mjs
       - name: A project whose labels cannot be opened keeps the shapes on screen, or says that its view came without them (issue #526; under a minute)
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -395,7 +407,7 @@ jobs:
         if: matrix.shard == 10
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/trace_plane_test.mjs
-      - name: Multi-channel views (YO + NN of one acquisition, presets, solo / mute, live edits, link round trip; issue #18)
+      - name: Multi-channel views (YO + NN of one acquisition, colors, solo / mute, live edits, link round trip; issue #18)
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/channels_test.mjs
@@ -491,6 +503,18 @@ jobs:
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/zoom_out_test.mjs
+      - name: A slab on a slow connection (the page does not blame the archive while data come; issue #438; about a minute)
+        if: matrix.shard == 8
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/slow_connection_test.mjs
+      - name: Labels and brain regions over an image (made-up labels over a slide and over a real slab, two slabs and two sets in one store, the warning sign, a saved picture, link; issue #419; about two minutes)
+        if: matrix.shard == 10
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/regions_test.mjs
+      - name: The label at the pointer (a region and the shapes of people, not while drawing, 400 shapes; about a minute)
+        if: matrix.shard == 10
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/at_pointer_test.mjs
       - name: Front page (the bare address only, nothing heavy loaded, keyboard, phone, datasets, project and folder; issue #289)
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -511,6 +535,14 @@ jobs:
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/annotate_layout_test.mjs
+      - name: The tools of a shape (trash in its row, Undo, Fill, Open, Simplify and Delete point in the bar; with a mouse and by touch, list open and closed; about a minute)
+        if: matrix.shard == 12
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/shape_tools_test.mjs
+      - name: A shape keeps its number (delete, Undo, another label, file, link, reload, a file without numbers; about a minute)
+        if: matrix.shard == 12
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/shape_numbers_test.mjs
       - name: Annotate by hand (undo, redo and save by key from anywhere, plane numbers, colors, thick label planes, list, keys, moving the image, messages; about two minutes)
         if: matrix.shard == 9
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -560,6 +592,22 @@ jobs:
         if: matrix.shard == 5
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/same_controls_test.mjs
+      - name: The ranges of several stains in Channels (the same as beside the MRI; one alone, changes by hand, links, projects, the home page; issue #549; about three minutes)
+        if: matrix.shard == 11
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/channel_ranges_test.mjs
+      - name: The settings of the MRI, the photo and the stains side by side (slab 33; each changes its own view, next slab, link, a photo alone; issue #547; about four minutes)
+        if: matrix.shard == 7
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/view_settings_test.mjs
+      - name: The settings in the other sets of views (slab 98; Stains, Flip, Samples, two other slabs at once, low windows; issue #547; about four minutes)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/view_settings_slabs_test.mjs
+      - name: Colors with views side by side (each choice changes the view and shows or hides no stain, a stain alone keeps its color, links; issue #549; about eight minutes)
+        if: matrix.shard == 4
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/view_colors_test.mjs
       - name: Color images (as stored, black and white point, gray, per contrast, dark images, links) and the background
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -580,6 +628,11 @@ jobs:
         if: matrix.shard == 6
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/partial_run_test.mjs
+      # -- run in Annotate (~1.5 min; made-up strip and the tiny network of the unit tests, nothing from the network)
+      - name: Run a model in Annotate (what it finds is proposed, kept or removed by the person, and changes nothing that is there; issue #450)
+        if: matrix.shard == 6
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/run_shapes_test.mjs
       # -- the segmentation runtime test (~6 min, up to 9 on a slow runner, so a hang is stopped after 12)
       - name: Segmentation runtime (registry gate, a pan cancels a run, continuous mode, full-view coverage, output kinds; issue #4)
         if: matrix.shard == 5

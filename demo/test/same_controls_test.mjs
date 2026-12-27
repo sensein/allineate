@@ -3,6 +3,7 @@
 // not there, it could never work for this image. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+import { recordedLists } from './archive_lists.mjs';   // no list of files is asked of the archive (#414)
 import * as D from './display.mjs';
 import { openData } from './controls.mjs';
 import { archive } from './made_images.mjs';
@@ -11,8 +12,10 @@ const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.m
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail === '' ? '' : ' | ' + String(detail).slice(0, 900))); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+recordedLists(browser);
 async function page(at, made, screen = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, ...screen }); if (made) await archive(ctx);
+  if (process.env.SLOW && !made) await ctx.route(/dandiarchive/, async (r) => { await sleep(+process.env.SLOW); await r.continue().catch(() => {}); });
   const p = await ctx.newPage(); p.on('pageerror', (e) => check('no page error', false, e.message)); await p.goto(at); await p.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); return p;
 }
 /** opens images of the made-up archive, together when there are several */
@@ -21,7 +24,9 @@ async function made(names, screen) {
   for (const n of names) await p.click(`#od-rows li:has-text("${n}") input`); await p.click('#od-open');
   await p.waitForFunction(() => !document.getElementById('opendata').open || document.getElementById('od-ok'), null, { timeout: 30000 }); if (await p.isVisible('#od-ok')) await p.click('#od-ok'); return p;
 }
-const IMAGES = { slab: () => page(`${URL0}?sub=MITU01&stain=NN&sample=98&channels=YO,LEC`), 'color stack': () => made(['_BF', '_DF']), MRI: () => made(['_T2w']), 'X-ray': () => made(['_XPCT']) };
+/** the slab is there once each stain has the range that the page measured for it (#549). 9 is the white point before that: it is in the state at first, until
+ * Neuroglancer leaves it out. SLOW: so many ms more for each piece of the slab */
+const IMAGES = { slab: async () => { const p = await page(`${URL0}?sub=MITU01&stain=NN&sample=98&channels=YO,LEC`); await p.waitForFunction(() => { const h = window.__shell.hook(), l = h && h.ready ? h.core.layers().filter((q) => q.type === 'image') : []; return l.length === 3 && l.every((q) => ![undefined, 9].includes(q.shaderControls?.hi)); }, null, { timeout: 400000 }); return p; }, 'color stack': () => made(['_BF', '_DF']), MRI: () => made(['_T2w']), 'X-ray': () => made(['_XPCT']) };
 const MODES = ['explore', 'annotate', 'review'];
 const val = (p, k) => p.inputValue(`#ci-${k}-v`), ready = (p) => p.waitForFunction(() => { const h = window.__shell.hook(), b = document.getElementById('ci-black'); return h && h.ready && !document.getElementById('hw-fl').hidden && b && !b.disabled && !document.getElementById('ci-auto').disabled; }, null, { timeout: 180000 });
 /** where the title of the panel is, and whether a press reaches it and its two buttons */
@@ -74,10 +79,15 @@ for (const [name, open] of Object.entries(IMAGES)) {
 for (const [how, view] of Object.entries({ mouse: { width: 1440, height: 900 }, finger: { width: 1180, height: 820 } })) {
   const touch = how === 'finger', q = await made(['_T2w'], { viewport: view, hasTouch: touch }); await ready(q); await sleep(1500);
   const box = () => q.evaluate(() => { const r = document.getElementById('hw-display-pop').getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }), near = (a, b) => Math.abs(a[0] - b[0]) < 3 && Math.abs(a[1] - b[1]) < 3, press = (id) => (touch ? q.tap(id) : q.click(id));
-  if (touch) for (const m of MODES) {   // with fingers the slider of the planes is a line of the bar, and not over the image; in Annotate it lies low on the image
+  if (touch) for (const m of MODES) {   // with fingers the slider of the planes is wide, in the bar, and not over the image
     await q.evaluate((x) => window.__modes.setMode(x), m); await sleep(1200);
-    const [t, n, f] = await q.evaluate(() => ['hw-track', 'hw-plane-next', 'ng'].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }));
-    check(`${how}, ${m}: the slider of the planes is ${m === 'annotate' ? 'low on the image' : 'above the image'} and wide enough`, t[2] >= 200 && t[3] >= 44 && n[3] >= 44 && (m === 'annotate' ? t[1] > f[1] + f[3] / 2 : t[1] + t[3] <= f[1] + 1), JSON.stringify([t, n, f]));
+    const [t, n, f] = await q.evaluate(() => ['hw-track', 'hw-plane-next', 'ng'].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); })), low = await q.evaluate(([x, y, w, h]) => document.elementFromPoint(x + w / 2, y + h - 84)?.id, f);
+    check(`${how}, ${m}: the slider of the planes is above the image and wide enough, and the image is free where it was`, t[2] >= 200 && t[3] >= 44 && n[3] >= 44 && t[1] + t[3] <= f[1] + 1 && low === 'ng', JSON.stringify([t, n, f, low]));
+  }
+  // in Annotate a tool that brings options moves neither the image nor the buttons for the planes
+  if (touch) for (const s of [{ width: 1024, height: 768 }, { width: 744, height: 1133 }, view]) {
+    await q.setViewportSize(s); await q.evaluate(() => window.__modes.setMode('annotate')); await sleep(1500); const at = () => q.evaluate(() => JSON.stringify(['ng', 'hw-plane-prev', 'hw-plane-next'].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); })));
+    const was = await at(); await q.tap('#hw-rail button[data-tool="polygon"]'); await sleep(800); const now = await at(), wide = await q.evaluate(() => document.getElementById('hw-track').offsetWidth); await q.tap('#hw-rail button[data-tool="edit"]'); await sleep(300); check(`${how}, ${s.width} x ${s.height}: a drawing tool leaves the image and the plane buttons where they are`, now === was && wide >= 120, `${was} ${now} ${wide}`);
   }
   await q.evaluate((x) => window.__modes.setMode(x), MODES[0]); await sleep(800); await press('#hw-display'); await sleep(500); const cdp = touch ? await q.context().newCDPSession(q) : null, first = await box();
   const drag = async (dx, dy) => {
@@ -86,6 +96,16 @@ for (const [how, view] of Object.entries({ mouse: { width: 1440, height: 900 }, 
     else { await q.mouse.move(...at); await q.mouse.down(); await q.mouse.move(...to, { steps: 8 }); await q.mouse.up(); }
     await sleep(500);
   };
+  // before anyone moves it, its button is free: with "More", in every mode, in a low window too
+  const start = await q.evaluate(() => window.__modes.mode), free = () => q.evaluate(() => { const b = document.getElementById('hw-display'), r = b.getBoundingClientRect(); return [0.1, 0.5, 0.9].every((k) => b.contains(document.elementFromPoint(r.left + r.width * k, r.top + r.height / 2))); });
+  await D.more(q);
+  for (const [w, h] of [[view.width, view.height], [700, 600]]) {
+    await q.setViewportSize({ width: w, height: h }); await sleep(1200); const off = [];
+    for (const m of MODES) { await q.evaluate((x) => window.__modes.setMode(x), m); await sleep(1200); if (!(await free()) || !(await reach(q))) off.push([m, await free(), await reach(q), ...await box()]); }
+    check(`${how}, ${w} x ${h}: the panel leaves its button free, and its title is in reach`, !off.length, JSON.stringify(off)); await q.screenshot({ path: path.join(SHOTS, `same_free_${how}_${h}.png`) });
+  }
+  // the window comes last: where the panel opens follows from the window in the mode of that moment
+  await q.evaluate((m) => { document.getElementById('ci-more').open = false; window.__modes.setMode(m); }, start); await sleep(1200); await q.setViewportSize(view); await sleep(1200); check(`${how}: and in the window as before it is where it opened`, near(await box(), first), JSON.stringify([first, await box()]));
   await drag(420, -60); const put = await box(); check(`${how}: the panel is dragged by its title`, near(put, [first[0] + 420, first[1] - 60]), JSON.stringify([first, put]));
   await press('#hw-display-fold'); await sleep(300); const small = await box(); check(`${how}: it folds down to its title, which stays where it is`, near(small, put) && small[3] < 70 && !(await q.isVisible('#ci-black')), JSON.stringify([put, small]));
   await drag(-60, 90); const moved = await box(); check(`${how}: folded, it is dragged too`, near(moved, [small[0] - 60, small[1] + 90]), JSON.stringify([small, moved]));
@@ -102,7 +122,7 @@ for (const [how, view] of Object.entries({ mouse: { width: 1440, height: 900 }, 
 }
 // the lists against each other: what every image has comes in one order, and what is more is about what this image is
 const flat = (n) => [...seen[n].always, '|', ...seen[n].more], all = Object.keys(seen), common = flat('MRI').filter((c) => all.every((n) => flat(n).includes(c)));
-const EXTRA = { slab: ['Only', 'Opacity', 'Preset Red-green', 'Preset Composite', 'Add the channels up', 'Results of models'], 'color stack': ['Saturation', 'Gray', 'Invert'], MRI: [], 'X-ray': [] };
+const EXTRA = { slab: ['Only', 'Distinct colors', 'Opacity', 'Add the channels up', 'Results of models'], 'color stack': ['Saturation', 'Gray', 'Invert'], MRI: [], 'X-ray': [] };
 check('an MRI and an X-ray volume have the same controls', flat('MRI').join() === flat('X-ray').join(), JSON.stringify([flat('MRI'), flat('X-ray')]));
 for (const n of all) check(`${n}: what every image has comes in the same order`, flat(n).filter((c) => common.includes(c)).join() === common.join(), JSON.stringify([common, flat(n)]));
 check('every image has black and white point, gamma, Auto and Reset at hand, and brightness and contrast under More', ['Black point', 'White point', 'Gamma', 'Auto', 'Reset'].every((c) => all.every((n) => seen[n].always.includes(c))) && ['Brightness', 'Contrast'].every((c) => all.every((n) => seen[n].more.includes(c))), common);

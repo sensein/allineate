@@ -9,6 +9,8 @@ export interface ProjectUiHook {
     loadJson: (text: string) => Promise<{ blocks: number; outlines: number }>;
     /** "Load labels": the size is checked before the file is read */
     loadFile: (f: File) => Promise<{ blocks: number; outlines: number }>;
+    unsaved: () => unknown;
+    isOf: (asset: string | null) => Promise<boolean>;
     exportJson: (o?: { anonymous?: boolean }) => Promise<string>;
   };
 }
@@ -33,8 +35,10 @@ export function installProject(opts: {
   modes?: () => { readonly mode: string; setMode: (m: string) => void } | null;
   /** pairs are marked to align two images, and "Done" is not pressed yet */
   marking?: () => boolean;
-  /** says something on the image for a few seconds */
-  tell?: (text: string) => void;
+  /** says something on the image for a few seconds (`ms`) */
+  tell?: (text: string, ms?: number) => void;
+  /** what a person calls the image with these labels; null: not known here */
+  imageName?: (asset: string | null) => string | null;
 }): ProjectUi;
 /** what installProject gives back, also window.__project */
 export interface ProjectUi {
@@ -49,8 +53,12 @@ export interface ProjectUi {
   /** the text of a label file of this view, with the name of the person and (`anonymous`) without it; `written`: the file is out (#556) */
   labelFile: (hook: unknown, anonymous?: boolean) => Promise<{ named: string; omitted: string; written: () => void }>;
   /** the project file whose labels a view shows, or null, and: this view shows them now (packages/app/src/saved-shapes.ts, #539) */
-  shownIn: (hook: unknown) => { sets: number; same: boolean } | null;
-  follow: (hook: unknown, p: { sets: number; same: boolean }) => void;
+  shownIn: (hook: unknown) => { sets: number; same: boolean; id: object } | null;
+  /** shows the labels that the open project file has of this image, which has just opened; null: none (#565) */
+  openFor: (hook: unknown, asset: string) => Promise<boolean> | null;
+  /** the project file that is open: another one is another object */
+  idOf: () => object | null;
+  follow: (hook: unknown, p: { sets: number; same: boolean; id: object }) => void;
   readonly last: { ok: boolean; msg: string } | null;
   readonly busy: boolean;
 }
