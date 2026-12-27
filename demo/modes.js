@@ -465,6 +465,8 @@ function byComment(list2) {
   }
   return all;
 }
+var NO_CUT = { text: Infinity, shape: Infinity, file: Infinity, others: Infinity };
+var UNCUT = { ...NO_CUT, text: COMMENT_LIMITS.text };
 function threadsOf(list2) {
   const earlierTexts = /* @__PURE__ */ new Map();
   for (const r of list2)
@@ -1128,18 +1130,34 @@ function commentsPanel(d, about) {
 }
 
 // packages/app/src/modes/history-panel.ts
+var listText = (n) => n.length === 1 ? n[0] : `${n.slice(0, -1).join(", ")} and ${n.at(-1)}`;
+function alsoText(names = [], other = []) {
+  const n = names.map((x) => shownText(x));
+  const o = other.map((x) => shownText(x));
+  if (!n.length) return "";
+  if (o.length && o.length === n.length) return `Also in the labels of ${listText(n)}, with the same comments and another outline.`;
+  const theirs = o.length ? ` ${listText(o)} ${o.length === 1 ? "has" : "have"} another outline.` : "";
+  return `Also in the labels of ${listText(n)}, with the same comments.${theirs}`;
+}
 function historyTexts(hist, now = /* @__PURE__ */ new Date()) {
   return {
     line: historyLine(hist.records, hist.was, hist.earlier, shownText, hist.author),
     steps: historySteps(hist.records, hist.earlier).map(
       (s) => `${s.at ? timeText(s.at, now) + " · " : ""}${writerText(shownText(s.by))} ${s.what}`
-    )
+    ),
+    ...hist.also?.length ? { also: alsoText(hist.also, hist.otherOutline) } : {}
   };
 }
 function historyBox(hist, now = /* @__PURE__ */ new Date()) {
   if (!hist) return null;
-  const { line, steps } = historyTexts(hist, now);
-  return h("div", { id: "hw-history" }, h("p", {}, line), ...steps.length ? [h("ol", {}, ...steps.map((s) => h("li", {}, s)))] : []);
+  const { line, steps, also } = historyTexts(hist, now);
+  return h(
+    "div",
+    { id: "hw-history" },
+    h("p", {}, line),
+    ...also ? [h("p", { className: "hw-history-also" }, also)] : [],
+    ...steps.length ? [h("ol", {}, ...steps.map((s) => h("li", {}, s)))] : []
+  );
 }
 
 // packages/app/src/modes/annotate-panel.ts

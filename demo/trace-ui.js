@@ -24,7 +24,7 @@ import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, dis
 import { labelKey } from './labels.js';
 import { COMMENT_LIMITS, act, alsoAway, awayKinds, awayText, bothAway, commentsText, countComments, fileHere, joinAll, limitFile, NO_NAME, noneAway, NONE_AWAY, notBackText, readRecords, readTalk, recordsForView, rename, stillAway, takeIn, withRecordsIn } from './comments.js';
 import { contentChange, levelFactor, xPerPixel } from './core.js';
-import { edited as historyEdit, isHistory, joinGone, madeOf } from './comments.js';   // the history of a shape (#451)
+import { edited as historyEdit, isHistory, joinCopies, joinGone, madeOf, sameShapes, shapeKey, withTalk } from './comments.js';   // the history of a shape (#451), and its copies (#469)
 import { PROJECT_LIMITS, checkLabelFile, checkLabelFileSize } from './project.js';   // the caps every label and project file reader shares
 
 // semantic tasks of the label schema and the classes each one allows (hwseg.labels TASKS); instance tasks are not traced here
@@ -122,6 +122,18 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const freshEdits = new Set();
   const recordsOf = (s) => s.records || NO_RECORDS, talkOf = (s) => { const l = recordsOf(s); if (!l.length) return null; if (!talks.has(l)) talks.set(l, countComments(l)); return talks.get(l); };
   const withRecords = (s, records) => { const shape = { ...s }; if (records.length) shape.records = records; else delete shape.records; return shape; };
+  // copies of one shape in a merged file (#469: the same id before the merge, author and time it was drawn): one thread. A comment goes to all
+  // copies at once, and each keeps its own history. Copies that together would have more comments than a shape can have stay apart. The
+  // joined lists are kept until the shapes change
+  let twins = null;
+  const twinsNow = () => {
+    if (twins && twins.store === store && twins.rev === store.rev) return twins;
+    const all = store.shapes.filter((x) => x.same), of = sameShapes(all), shape = new Map(all.map((x) => [x.id, x])), joined = new Map();
+    for (const ids of new Set(of.values())) { const got = joinCopies(ids.map((id) => recordsOf(shape.get(id)))); if (got) ids.forEach((id, i) => joined.set(id, got.lists[i])); }
+    return (twins = { store, rev: store.rev, of, shape, joined });
+  };
+  const copiesOf = (s) => { if (!s.same) return null; const t = twinsNow(); return t.joined.has(s.id) ? t.of.get(s.id).map((id) => t.shape.get(id)) : null; };
+  const allRecordsOf = (s) => (s.same && twinsNow().joined.get(s.id)) || recordsOf(s);
   const className = (c) => CLASS_NAMES[c] || String(c);
   const isClass = (c) => c in CLASS_NAMES;
   const labelFor = (spec) => (opt.label && opt.label.source !== 'list' ? { ...opt.label, class: spec.cls } : listLabel(spec.task, spec.cls, className(spec.cls)));
@@ -693,10 +705,11 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const SAID = { add: ['Comment added.', ''], edit: ['Comment changed.', 'undo'], delete: ['Comment deleted.', 'undo'], resolve: ['Resolved.', 'undo'], open: ['Open again.', ''], forget: ['Earlier text removed.', 'undo'] };
   /** one act on the comments of a shape (a CommentAct of comments.ts): one undo step. Nothing is drawn again */
   function comment(e, a) {
-    const s = e.shape, before = recordsOf(s), had = new Set(before.map((r) => r.id));
+    const s = e.shape, before = allRecordsOf(s), had = new Set(before.map((r) => r.id)), copies = copiesOf(s);   // the thread of all copies (#469)
     if (a.op === 'add' && store.shapes.reduce((n, x) => n + ((talkOf(x) || {}).comments || 0), 0) >= COMMENT_LIMITS.file) throw new Error('These shapes have 20,000 comments, and cannot have more.');
     const records = act(before, s.id, opt.annotator || NO_NAME, a, { wrote: mine.has(a.of) }); for (const r of records) if (!had.has(r.id)) mine.add(r.id); if (a.op === 'delete' || a.op === 'forget') renew++;
-    store.replace(e.id, { ...e, shape: withRecords(s, records) });
+    if (copies) { const ids = new Set(copies.map((x) => x.id)); store.replaceEach((x) => (x.shape && ids.has(x.shape.id) ? { ...x, shape: withRecords(x.shape, x.shape.id === s.id ? records : withTalk(recordsOf(x.shape), records)) } : x)); }   // each its own history
+    else store.replace(e.id, { ...e, shape: withRecords(s, records) });
     last = { op: 'comment', sid: s.id, act: a.op }; note(`trace: comment (${a.op}) on the ${s.kind} on plane ${s.axis} ${planeOf(s)}`, ...SAID[a.op]); return last;
   }
   /** What the comments of label documents do to the shapes that are here already (the same ids): a shape gets the records of both, each once. Nothing is
@@ -979,8 +992,11 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const edits = r.meta.blocks.map((b) => ({ id: store.newId(), task: b.task, box: b.box, data: piece(b), fill: null, prov: b.prov, loaded: bid }));
     const have = new Set(store.shapes.map((q) => q.id)), dup = r.meta.outlines.filter((o) => have.has(o.id)).length;
     if (dup) throw new Error(`${dup} shapes of this file are already in the view (an export of this session?): clear first`);
-    const read = r.meta.outlines.map((o) => readRecords(o.records)), kept = limitFile(read.map((x) => x.records)), leftOut = kept.leftOut + read.reduce((n, x) => n + x.leftOut, 0), talk = { comments: 0, shapes: 0 };
-    r.meta.outlines.forEach((o, i) => { o.records = kept.lists[i]; const n = countComments(o.records).comments; talk.comments += n; if (n) talk.shapes++; });
+    const read = r.meta.outlines.map((o) => readRecords(o.records)), kept = limitFile(read.map((x) => x.records)), talk = { comments: 0, shapes: 0 };
+    const leftOut = kept.leftOut + read.reduce((n, x) => n + x.leftOut, 0) + r.meta.outlines.reduce((n, o) => n + (Number.isSafeInteger(o.left_out) && o.left_out > 0 ? o.left_out : 0), 0);   // and what Python's join of copies left out (#469)
+    const talkOf = new Map(); r.meta.outlines.forEach((o, i) => { o.records = kept.lists[i]; const one = (o.same && shapeKey({ id: o.id, author: o.author, created: o.created, same: o.same })) || o.id, l = talkOf.get(one);
+      if (!l) talkOf.set(one, [...o.records]); else { const ids = new Set(l.map((x) => x.id)); l.push(...o.records.filter((x) => !ids.has(x.id))); } });
+    for (const l of talkOf.values()) { const n = countComments(l).comments; talk.comments += n; if (n) talk.shapes++; }   // copies of a shape are one shape, and a comment counts once; copies that stay apart have their own (#469)
     for (const o of r.meta.outlines) {
       const vox = o.mask ? { box: o.mask.box, data: piece(o.mask), fill: o.mode === 'add' ? o.cls : 0 } : { box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null };
       if (!(TRACE_TASKS[o.task] && o.vertices.length >= minVertices(o.kind) && o.vertices.length <= MAX_VERTICES)) {   // not a shape here; its voxels still show
@@ -990,7 +1006,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       edits.push({ id: store.newId(), task: o.task, ...vox, loaded: bid, ...(o.fixed ? { fixed: plain(o.fixed) } : {}), ...(o.made ? { made: plain(o.made) } : {}), ...(Array.isArray(o.rings) && o.rings.length ? { rings: o.rings.length } : {}), ...(madeOf(o.prov) ? { was: madeOf(o.prov) } : {}),
         shape: { id: o.id, kind: o.kind, closed: isClosedKind(o.kind), fill: !!o.fill && isClosedKind(o.kind), mode: o.mode, cls: o.cls, label: o.label, axis: o.axis, index: o.index, level: grid.level,
           vertices: o.vertices, author: o.author || '', created: o.created || '', ...(o.params ? { params: o.params } : {}), ...(shapeColor(o.color) ? { color: shapeColor(o.color) } : {}), ...(shapeName(o.name) ? { name: shapeName(o.name) } : {}),
-          ...(o.edited_by ? { edited_by: plain(o.edited_by, 200), edited: plain(o.edited || '', 40) } : {}), ...(o.records.length ? { records: o.records } : {}) } });
+          ...(o.edited_by ? { edited_by: plain(o.edited_by, 200), edited: plain(o.edited || '', 40) } : {}), ...(o.records.length ? { records: o.records } : {}), ...(typeof o.same === 'string' && o.same ? { same: o.same.slice(0, 300) } : {}) } });
     }
     for (const e of edits) if (e.shape && e.shape.records) fromFile.set(e.shape.id, e.shape.records);
     if (!edits.length) edits.push({ id: store.newId(), task: Object.keys(TRACE_TASKS)[0], box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid });   // keeps the file for export
@@ -1196,7 +1212,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const pos = core.position(), gi = dimIdx(), historyOf = (e) => {                   // a shape of a file: its history (#451); a drawn one: by its author
         if (!e.loaded) return {};
         const s = e.shape, earlier = s.edited_by ? { by: s.edited_by, at: s.edited || '' } : null;   // an older file's edited_by is in its history
-        return { history: { records: recordsOf(s).filter(isHistory), was: e.was || null, earlier, author: s.author }, edited_by: undefined, edited: undefined };
+        const others = (copiesOf(s) || []).filter((x) => x.id !== s.id), whose = (x) => (x.id.endsWith('/' + x.same) ? x.id.slice(0, -x.same.length - 1) : x.id);   // whose labels have it too (#469)
+        const outline = (x) => JSON.stringify([x.axis, x.index, x.kind, x.vertices]), also = others.map(whose), otherOutline = others.filter((x) => outline(x) !== outline(s)).map(whose);
+        return { history: { records: recordsOf(s).filter(isHistory), was: e.was || null, earlier, author: s.author, ...(also.length ? { also, otherOutline } : {}) }, edited_by: undefined, edited: undefined };
       };
       const list = store.edits.filter((e) => e.shape).map((e) => {
         const s = e.shape, here = !!grid && inSlab(pos[gi[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], factorAt(grid.f, s.axis)));

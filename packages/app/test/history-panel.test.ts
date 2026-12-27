@@ -29,6 +29,20 @@ describe('the history of a shape in the panel (#451)', () => {
       'Drafted by a person.',
     );
   });
+  it('a shape that is in the labels of others too (#469) says whose, that they share the comments, and whose outline is another', () => {
+    const t = historyTexts({ records: [], was: MODEL, earlier: null, also: ['ben'] }, NOW);
+    expect(t.also).toBe('Also in the labels of ben, with the same comments.');
+    expect(historyTexts({ records: [], was: MODEL, earlier: null, also: ['ben', 'cara', 'dan\u202e'] }, NOW).also).toBe(
+      'Also in the labels of ben, cara and dan?, with the same comments.',
+    );
+    expect(historyTexts({ records: [], was: MODEL, earlier: null, also: ['ben'], otherOutline: ['ben'] }, NOW).also).toBe(
+      'Also in the labels of ben, with the same comments and another outline.',
+    );
+    expect(historyTexts({ records: [], was: MODEL, earlier: null, also: ['ben', 'cara'], otherOutline: ['cara'] }, NOW).also).toBe(
+      'Also in the labels of ben and cara, with the same comments. cara has another outline.',
+    );
+    expect(historyTexts({ records: [], was: MODEL, earlier: null, also: [] }, NOW)).not.toHaveProperty('also');
+  });
   it('an edit of an older file (edited_by, #254) is one step of a kind that is not known', () => {
     const t = historyTexts({ records: [rec(1, 'Cy', 'shape.color', at(12))], was: MODEL, earlier: { by: 'Dee', at: at(8) } }, NOW);
     expect(t).toEqual({

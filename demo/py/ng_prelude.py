@@ -468,6 +468,7 @@ class trace:
                 extra["label"] = trace._shape_label(L, task, st)
             doc.add_annotation(typ, int(st["cls"]), prov_for(e), geom, label_set=task,
                                properties=props, ann_id=sid if sid and sid not in doc.annotations else None, **extra)
+        L.join_same_shapes(doc.annotations.values())                     # a comment on one copy of a shape is in all (#469)
         return doc
 
     @staticmethod
@@ -1103,7 +1104,8 @@ class trace:
         """Label JSON (a document or a project file) -> (volume dict, blocks, outlines), for display. Blocks: one per (task,
         chunk, provenance id) with class values of semantic sets; outlines: every shape on a plane (polygon annotations,
         and polylines bound to a plane) as {id, task, cls, mode, kind, fill, label, author, created, axis, index,
-        vertices, prov, params}, in the order they were painted. A polygon without kind, label, author or created (one of
+        vertices, prov, params}, in the order they were painted; copies of one shape (#469) also with `same` (the id it had)
+        and `left_out` (records their join left out). A polygon without kind, label, author or created (one of
         another tool) is a filled freehand region labelled with its class from its label set's list. A document older than
         label schema 1.4.0 is refused (hwseg.labels OLDEST_VERSION), with the reason, before anything is shown. Re-export
         starts from the document itself (`document(..., base=d)`), so nothing here needs to be complete.
@@ -1121,6 +1123,7 @@ class trace:
         if errs:
             raise L.SchemaError(errs)
         doc = L.from_project(d)[0] if d.get("schema") == L.PROJECT_SCHEMA else L.LabelDocument.from_dict(d)
+        same = L.join_same_shapes(doc.annotations.values())              # copies of one shape hold the same comments (#469)
         blocks, outlines, shown, splits, costs = [], [], 0, {}, trace._costs(doc)
         for name, ls in sorted(doc.label_sets.items()):
             if ls.kind != "semantic":
@@ -1169,6 +1172,10 @@ class trace:
                 o["mask"] = {"box": [region[0].start, region[1].start, region[2].start, *m.shape], "data": m.astype(np.uint8)}
             if isinstance(a.properties.get("records"), list):
                 o["records"] = a.properties["records"]                   # checked by the page (packages/annotate/src/comments.ts)
+            if isinstance(a.properties.get("shape"), str) and a.properties["shape"]:
+                o["same"] = a.properties["shape"]                        # the id it had before a merge: its copies have it too (#469)
+            if same["left_out"].get(a.id):
+                o["left_out"] = same["left_out"][a.id]                   # records the join of its copies left out: the page counts them
             outlines.append(o)
         return doc.volume.to_dict(), blocks, outlines
 

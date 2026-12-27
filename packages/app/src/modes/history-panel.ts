@@ -13,20 +13,45 @@ export interface ShapeHistory {
   was: Made | null;
   earlier: Earlier | null;
   author?: string;
+  /** in a merged file (#469): whose labels have copies of this shape, with the same comments */
+  also?: readonly string[];
+  /** of those, whose copy has another outline */
+  otherOutline?: readonly string[];
+}
+
+const listText = (n: readonly string[]): string => (n.length === 1 ? n[0]! : `${n.slice(0, -1).join(', ')} and ${n.at(-1)}`);
+/**
+ * "Also in the labels of Ben, with the same comments.", for the copies of a shape in a merged file (#469), and whose copy has another
+ * outline; '' when there are none
+ */
+export function alsoText(names: readonly string[] = [], other: readonly string[] = []): string {
+  const n = names.map((x) => shownText(x));
+  const o = other.map((x) => shownText(x));
+  if (!n.length) return '';
+  if (o.length && o.length === n.length) return `Also in the labels of ${listText(n)}, with the same comments and another outline.`;
+  const theirs = o.length ? ` ${listText(o)} ${o.length === 1 ? 'has' : 'have'} another outline.` : '';
+  return `Also in the labels of ${listText(n)}, with the same comments.${theirs}`;
 }
 
 /** what the box says of a shape's history: the line, then each step, oldest first */
-export function historyTexts(hist: ShapeHistory, now: Date = new Date()): { line: string; steps: string[] } {
+export function historyTexts(hist: ShapeHistory, now: Date = new Date()): { line: string; steps: string[]; also?: string } {
   return {
     line: historyLine(hist.records, hist.was, hist.earlier, shownText, hist.author),
     steps: historySteps(hist.records, hist.earlier).map(
       (s) => `${s.at ? timeText(s.at, now) + ' · ' : ''}${writerText(shownText(s.by))} ${s.what}`,
     ),
+    ...(hist.also?.length ? { also: alsoText(hist.also, hist.otherOutline) } : {}),
   };
 }
 /** the line above the steps; null for a shape drawn here, whose author the box names */
 export function historyBox(hist: ShapeHistory | undefined, now: Date = new Date()): HTMLElement | null {
   if (!hist) return null;
-  const { line, steps } = historyTexts(hist, now);
-  return h('div', { id: 'hw-history' }, h('p', {}, line), ...(steps.length ? [h('ol', {}, ...steps.map((s) => h('li', {}, s)))] : []));
+  const { line, steps, also } = historyTexts(hist, now);
+  return h(
+    'div',
+    { id: 'hw-history' },
+    h('p', {}, line),
+    ...(also ? [h('p', { className: 'hw-history-also' }, also)] : []),
+    ...(steps.length ? [h('ol', {}, ...steps.map((s) => h('li', {}, s)))] : []),
+  );
 }
