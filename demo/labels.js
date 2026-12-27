@@ -66,10 +66,34 @@ function isRec(v) {
 function inOrder(shapes) {
   return shapes.map((s) => ({ s, t: Date.parse(s.created ?? "") || 0 })).sort((a, b) => a.t - b.t || (a.s.id < b.s.id ? -1 : a.s.id > b.s.id ? 1 : 0)).map((x) => x.s);
 }
+var MOST = 2e3;
+var CODE = /^[0-9a-f]{8}$/;
+function labelCode(label) {
+  let h = 2166136261;
+  for (const b of new TextEncoder().encode(labelKey(label))) h = Math.imul(h ^ b, 16777619) >>> 0;
+  return h.toString(16).padStart(8, "0");
+}
 var ShapeNumbers = class {
   used = /* @__PURE__ */ new Map();
+  /** a number was given since the last clear(): a file that is written now has to say so */
+  given = false;
   clear() {
     this.used.clear();
+    this.given = false;
+  }
+  /** what a file or a view kept (untrusted: only codes and numbers are read) */
+  take(kept) {
+    if (!kept || typeof kept !== "object") return;
+    for (const [k, v] of Object.entries(kept).slice(0, MOST)) if (CODE.test(k)) raise(this.used, k, v);
+  }
+  /** to keep with the shapes: the highest number of each label. `over`: only where the shapes that are there do not show it */
+  most(shapes, over = false) {
+    const there = /* @__PURE__ */ new Map();
+    for (const s of shapes) keep(there, s.label, s.number);
+    const all = new Map(this.used);
+    if (!over) for (const [k, n] of there) raise(all, k, n);
+    const out = [...all].filter(([k, n]) => !over || n > (there.get(k) ?? 0));
+    return Object.fromEntries(out.sort(([a], [b]) => a < b ? -1 : 1).slice(0, MOST));
   }
   /** a shape goes, or gets another label: its number is not given again */
   gone(label, number) {
@@ -83,11 +107,13 @@ var ShapeNumbers = class {
       if (label) this.gone(label, r.number);
     }
   }
-  /** the number of the next shape with this label */
+  /** the number of the next shape with this label. It counts as given from now on, also when the drawing is undone */
   next(label, shapes) {
     const k = labelKey(label);
-    let n = this.used.get(k) ?? 0;
+    let n = this.used.get(labelCode(label)) ?? 0;
     for (const s of shapes) if ((s.number ?? 0) > n && labelKey(s.label) === k) n = s.number;
+    keep(this.used, label, n + 1);
+    this.given = true;
     return n + 1;
   }
   /** numbers for the shapes that have none (older files and links), in the order of drawing, after those in use. Changes them in place */
@@ -96,11 +122,13 @@ var ShapeNumbers = class {
     if (!none.length) return;
     const most = new Map(this.used);
     for (const s of [...shapes, ...others]) keep(most, s.label, s.number);
-    for (const s of none) keep(most, s.label, s.number = (most.get(labelKey(s.label)) ?? 0) + 1);
+    for (const s of none) keep(most, s.label, s.number = (most.get(labelCode(s.label)) ?? 0) + 1);
   }
 };
 function keep(most, label, number) {
-  const k = labelKey(label);
+  raise(most, labelCode(label), number);
+}
+function raise(most, k, number) {
   const n = shapeNumber(number);
   if (n && n > (most.get(k) ?? 0)) most.set(k, n);
 }
@@ -225,6 +253,7 @@ export {
   cleanLabels,
   inOrder,
   itemLabel,
+  labelCode,
   labelKey,
   matchScore,
   olsOntologyUrl,

@@ -233,7 +233,8 @@ var CHOICES = [
   ["annotate", "Annotate", isRecord],
   ["review", "Review", isRecord],
   ["explore", "list of Explore", isRecord],
-  ["regions", "regions", isRecord]
+  ["regions", "regions", isRecord],
+  ["numbers", "numbers of the shapes", isRecord]
 ];
 function readableChoices(ui) {
   const out = { ...ui };
@@ -1196,6 +1197,17 @@ function nameShapes(regions) {
     const k = labelKey2(r.label);
     n.set(k, (n.get(k) ?? 0) + 1);
     out.set(r.id, r.name ?? `${labelName(r.label)} ${r.number ?? n.get(k)}`);
+  }
+  const same = /* @__PURE__ */ new Map();
+  for (const r of regions) if (!r.name) same.set(out.get(r.id), [...same.get(out.get(r.id)) ?? [], r]);
+  const by2 = (r) => r.author && r.author !== "anonymous" ? shownText(r.author) : "";
+  for (const [name, l] of same) {
+    if (l.length < 2) continue;
+    const people = new Set(l.map(by2)).size > 1;
+    for (const r of l) {
+      const whose = people ? by2(r) || "no name" : r.loaded && l.some((q) => !q.loaded) ? "from the file" : "";
+      if (whose) out.set(r.id, `${name} · ${whose}`);
+    }
   }
   return out;
 }

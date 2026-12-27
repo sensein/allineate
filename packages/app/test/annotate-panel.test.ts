@@ -53,6 +53,21 @@ describe('names of shapes', () => {
     ]);
     expect([...n.values()]).toEqual(['Cortex 2', 'Cortex 5', 'My one']);
   });
+  it('says whose a shape is where two people have the same number, and only there', () => {
+    const ana = { author: 'Ana', loaded: true };
+    const names = (...l: PanelRegion[]) => [...nameShapes(l).values()];
+    const [a1, a2, b1] = [
+      shape('a', cortex, { number: 1, ...ana }),
+      shape('b', cortex, { number: 2, ...ana }),
+      shape('c', cortex, { number: 1, author: 'Ben' }),
+    ];
+    expect(names(a1, a2, b1)).toEqual(['Cortex 1 · Ana', 'Cortex 2', 'Cortex 1 · Ben']);
+    expect(names(a1, a2)).toEqual(['Cortex 1', 'Cortex 2']);
+    expect(names(a1, shape('c', white, { number: 1, author: 'Ben' }))).toEqual(['Cortex 1', 'White matter 1']);
+    expect(names(a1, shape('c', cortex, { number: 1, author: 'anonymous' }))).toEqual(['Cortex 1 · Ana', 'Cortex 1 · no name']);
+    // one person, or nobody named: the file tells them apart
+    expect(names(a1, shape('c', cortex, { number: 1, author: 'Ana' }))).toEqual(['Cortex 1 · from the file', 'Cortex 1']);
+  });
 });
 
 describe('the order of shapes', () => {

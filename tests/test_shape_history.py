@@ -302,3 +302,22 @@ def test_a_copy_kept_beside_the_one_deleted_in_a_merged_file_says_nothing_of_the
     assert ra["not_taken"]["edits"] == {"regions__b2": [{"shape": line.id, "by": "Dana", "what": "name", "record": "dana-name-000001"}]}
     assert "records" not in ra["not_taken"]
     assert L.validate(json.loads(text)) == []
+
+
+def test_no_number_of_a_shape_is_given_twice():
+    """The highest number of each label stays with the document, and a merge keeps the higher one (#600)."""
+    def doc(name, numbers):
+        d = L.LabelDocument(VOL, doc_id=name)
+        d.add_label_set("regions", "regions")
+        d = d.to_dict()
+        return {**d, "numbers": numbers} if numbers is not None else d
+
+    a, b = doc("a", {"0000000a": 5, "0000000b": 1}), doc("b", {"0000000a": 3, "0000000c": 2})
+    assert L.LabelDocument.from_dict(a).to_dict() == a
+    assert "numbers" not in L.LabelDocument.from_dict(doc("c", None)).to_dict()
+    res = M.merge_documents([M.AuthorInput(n, L.LabelDocument.from_dict(d)) for n, d in (("a", a), ("b", b), ("c", doc("c", None)))],
+                            merged_by="merger", date="2026-12-27", doc_id="merged")
+    assert res.doc.to_dict()["numbers"] == {"0000000a": 5, "0000000b": 1, "0000000c": 2}
+    for other in ({"0000000a": "5"}, {"Cortex": 5}, [5], {"0000000a": 0}, {"0000000a": True}):      # of another program: kept, not used
+        d = L.LabelDocument.from_dict(doc("x", other))
+        assert d.numbers == {} and d.to_dict()["extra"]["numbers"] == other

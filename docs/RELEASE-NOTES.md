@@ -8,8 +8,10 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 ### A shape keeps its number
 
 When you delete Cortex 1, Cortex 2 stays Cortex 2, and the next shape takes the next number that Cortex has not used. Undo brings
-Cortex 1 back. The number is saved with the shape, so a comment or a message that names a shape stays true. Shapes of older files
-get their numbers once, in the order they were drawn.
+Cortex 1 back. No number is given twice on an image,
+also after Undo or a reload. The number is saved with the shape, so a comment or a message that names a shape stays true. Shapes of older files
+get their numbers once, in the order they were drawn. When you open the file of somebody else beside your own shapes, a name that is there twice
+says whose it is.
 
 ### Labels and brain regions over an image (issue #419)
 
