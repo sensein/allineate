@@ -99,7 +99,12 @@ export interface RunDeps {
   /** another tab is on screen */
   shown(tab: Tab): void;
   /** the person's own code: the one editor of the page, which a project file can hold */
-  code: { get(): string; set(code: string): void; /** whose it was, if it came with a file or link */ from(): string; /** the person wrote or chose it */ own(): boolean };
+  code: {
+    get(): string;
+    set(code: string): void;
+    /** whose it was, if it came with a file or link */ from(): string;
+    /** the person wrote or chose it */ own(): boolean;
+  };
   /** the drawer with the code opened or closed, or changed its size */
   drawer(state: '' | 'open' | 'larger'): void;
 }
