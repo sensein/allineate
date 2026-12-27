@@ -283,18 +283,6 @@
     "mode": "add",
     "records": [
      {
-      "at": "2026-12-27T09:00:00.000Z",
-      "by": "Dana",
-      "from": {
-       "annotator": "Ana",
-       "source": "human",
-       "tool": "allineate.trace"
-      },
-      "id": "dana-move-000001",
-      "kind": "shape.outline",
-      "shape": "b2/sz7hzv87iw7"
-     },
-     {
       "at": "2026-12-27T09:01:00.000Z",
       "author": "Ana",
       "by": "Dana",
@@ -668,7 +656,14 @@
       "level": 6,
       "not_taken": {
        "edits": {
-        "regions__b2": 1
+        "regions__b2": [
+         {
+          "by": "Dana",
+          "record": "dana-name-000001",
+          "shape": "b2/skxt2955kwg",
+          "what": "name"
+         }
+        ]
        },
        "sets": {
         "regions__b2": 2
@@ -706,7 +701,14 @@
       "level": 6,
       "not_taken": {
        "edits": {
-        "regions__b2": 1
+        "regions__b2": [
+         {
+          "by": "Dana",
+          "record": "dana-name-000001",
+          "shape": "b2/skxt2955kwg",
+          "what": "name"
+         }
+        ]
        },
        "sets": {
         "regions__b2": 2
@@ -728,6 +730,20 @@
     "threshold": 0.5
    },
    "source": "consensus"
+  }
+ ],
+ "records": [
+  {
+   "at": "2026-12-27T09:00:00.000Z",
+   "by": "Dana",
+   "from": {
+    "annotator": "Ana",
+    "source": "human",
+    "tool": "allineate.trace"
+   },
+   "id": "dana-move-000001",
+   "kind": "shape.outline",
+   "shape": "b2/sz7hzv87iw7"
   }
  ],
  "schema": "hwseg.labels",
