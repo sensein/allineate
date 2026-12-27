@@ -160,8 +160,9 @@ Neuroglancer does for any stack of image layers.
   and parts its values into three groups: empty, faint tissue and bright tissue. Only the empty group is left out. The part in view is then read
   at the finest resolution level at which it is at most 512 x 512 voxels. In a stitched view it is that of the stitched slab. A new stain
   starts at 4 to 9 (log scale).
-- **Limits on a slab**: faint tissue beside bright tissue stays dark; move **Gamma** down to see it better. With hardly any tissue in view or in the
-  plane, as near the lower end of a slab, stripes of the empty scan show.
+- **Limits on a slab**: faint tissue beside bright tissue stays dark; move **Gamma** down to see it better. Near the lower end of a slab the empty
+  scan can be brighter than the tissue: then tissue turns black and stripes of the empty scan show. Set **Black** by hand there. In a part of
+  the plane with hardly any tissue, stripes show too. Several bright stains together can look nearly white.
 - **An opened gray image or a channel**: zero does not count when it is common, since it often stands for "no data".
 - **A color image**: red, green and blue get the same black and white point, so the hue stays. In bright field the white
   around the scan does not count, and the brightest 2% become white instead of 0.2%, so that the glass is white. In dark field the background becomes black.
