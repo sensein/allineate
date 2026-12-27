@@ -57,7 +57,7 @@ import {
 import { factsIn, listedFacts, siteEntries } from './entries.js';
 import { knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
-import { leftText as leftOfLink, ONLY_IMAGES, readLink, type PastedLink } from './pasted-link.js';
+import { leftText as leftOfLink, ONLY_IMAGES, readPasted, type PastedLink } from './pasted-link.js';
 import { seenIn } from './layer-list.js';
 import { positive, twoWays } from './numbers.js';
 import { outOfMemory } from '@legacy/zarr.js';
@@ -395,7 +395,8 @@ export function installOpenData(o: OpenDataOptions) {
 
   async function look() {
     let t = parseTarget(input.value);
-    const link = t ? null : readLink(input.value);
+    const pasted = t ? null : await readPasted(input.value);
+    const link = pasted?.link;
     if (link?.elsewhere)
       return tell(
         'This link keeps its view on another server, and this page reads only what is in the link itself. Open it, and copy the long link.',
@@ -404,7 +405,8 @@ export function installOpenData(o: OpenDataOptions) {
     if (link && !link.zarrs.length)
       return tell('None of the images in this link is in the DANDI archive, and this page opens images from there.', true);
     if (link) t = { zarr: link.zarrs[0]! };
-    if (!t) return tell('This is not a dandiset number, a link to the DANDI archive or to Neuroglancer, or an asset id.', true);
+    if (!t)
+      return tell(pasted?.say || 'This is not a dandiset number, a link to the DANDI archive or to Neuroglancer, or an asset id.', true);
     if (!(await mayReplace())) return;
     if (link && (await o.slabOf?.(link))) return void dlg.close();
     const mine = begin();

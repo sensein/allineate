@@ -35,6 +35,21 @@ describe('the missing parts', () => {
     expect([p.failed, p.waiting]).toEqual([0, 0]);
     expect([seg, list].map((q) => q.invalidateCache.mock.calls.length)).toEqual([0, 0]);
   });
+  it('and those that have come, of images that Neuroglancer reads itself', async () => {
+    const [mri, slab, run] = [source(ARCHIVE, [DOWNLOADING, VISIBLE, 9]), source(own('slab')), source(own('seg'))];
+    const p = new MissingParts(viewer(mri, slab, run));
+    const look = async () => (await p.look(), p.came);
+    expect(await look()).toBe(0);
+    slab.s[(2 * 3 + VISIBLE) * 3] = run.s[(2 * 3 + VISIBLE) * 3] = 5; // the page's own work
+    expect(await look()).toBe(0);
+    mri.s[(2 * 3 + VISIBLE) * 3] = 3;
+    expect([await look(), await look()]).toEqual([1, 1]);
+    mri.s[(2 * 3 + VISIBLE) * 3] = 0; // they went on to the graphics card
+    mri.s[VISIBLE * 3] = 4;
+    expect(await look()).toBe(2);
+    mri.s[VISIBLE * 3] = 1; // let go
+    expect(await look()).toBe(2);
+  });
   it('are asked for again, level by level, and a count from before that does not bring them back', async () => {
     const [bad, good] = [source(ARCHIVE, [FAILED, VISIBLE, 1]), source(ARCHIVE, [DOWNLOADING, VISIBLE, 1])];
     const p = new MissingParts(viewer(bad, good));

@@ -43,7 +43,7 @@ on. The first script of the page (`packages/app/src/front/secure.ts`) does the s
   loads (`ORT_PAIRS`: the JS files and the WebAssembly they load, each with its pinned size and SHA-256, and the license
   notice next to them), so `e2e` and `deploy` never start on an artifact without them. A second runtime version is one more
   entry in `ORT_PAIRS`.
-- **`e2e_shards`** (`contents: read`): eight parallel jobs, `End-to-end shard <k>/8`. Each downloads that artifact,
+- **`e2e_shards`** (`contents: read`): twelve parallel jobs, `End-to-end shard <k>/12`. Each downloads that artifact,
   prints the same SHA-256, unpacks it and runs its share of the Playwright tests against it (docs/dev/E2E.md, "Shards").
   **`e2e`**, `End-to-end (Playwright, software WebGPU)`, is the one check that sums them up: it passes only when every
   shard passed (or, on `main`, when the suites were skipped for a tree that already passed, below).
@@ -88,7 +88,7 @@ checked out (`git rev-parse HEAD^{tree}`):
 - on a push to `main`, `scripts/ci_vouch.py` looks the marker up. It vouches for the tree only if the run that uploaded it
   is a `pull_request` run of `ci.yml` from a branch of this repository (never a fork), it completed with `success`, the
   pull request head has the same tree, and `Python tests`, `JavaScript checks`, the aggregate `End-to-end` check and all
-  e2e shards passed in its latest attempt (as many as `E2E_SHARDS` in `ci.yml` says, eight today).
+  e2e shards passed in its latest attempt (as many as `E2E_SHARDS` in `ci.yml` says, twelve today).
 
 If it vouches, `python`, `js` and the e2e shards are skipped, the aggregate check passes, and the job summary names the
 pull request run. `build` and `deploy` still run: the production site is always built afresh from `main`, never taken

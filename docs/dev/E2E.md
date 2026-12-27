@@ -109,7 +109,7 @@ runs where headless Chromium cannot reach the Hub.
 
 ## Shards
 
-Issue #182. CI runs the tests in eight parallel jobs, `End-to-end shard <k>/8` (job `e2e_shards`, a matrix). Each shard
+Issue #182. CI runs the tests in twelve parallel jobs, `End-to-end shard <k>/12` (job `e2e_shards`, a matrix). Each shard
 downloads the build job's site artifact, installs Playwright (about 20 s) and runs the test steps whose
 `if: matrix.shard == <k>` names it. `ci.yml` is the only list of them, and this prints it:
 
