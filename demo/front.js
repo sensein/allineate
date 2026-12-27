@@ -381,7 +381,7 @@ function modesCss(slow = CSS_SLOW) {
       () => {
         if (!mine.sheet?.cssRules.length) return failed();
         clearTimeout(late);
-        document.getElementById("hw-css-note")?.remove();
+        document.querySelector("#hw-css-note:not([data-script])")?.remove();
         root.dataset.hwCss = "ok";
         document.dispatchEvent(new Event("hw-css"));
       },
@@ -397,11 +397,21 @@ function modesCss(slow = CSS_SLOW) {
     mine.href = "modes.css";
   }
 }
-function say() {
+async function ownScript(script, there, retry) {
+  try {
+    return await script;
+  } catch (e) {
+    if (!there()) say(retry, true);
+    throw e;
+  }
+}
+function say(retry = () => location.reload(), script = false) {
+  if (script) document.getElementById("hw-css-note")?.remove();
   if (document.getElementById("hw-css-note")) return;
   const note = Object.assign(document.createElement("div"), { id: "hw-css-note", role: "alert" });
+  if (script) note.dataset.script = "";
   const again = Object.assign(document.createElement("button"), { type: "button", textContent: "Try again" });
-  again.addEventListener("click", () => location.reload());
+  again.addEventListener("click", () => retry());
   note.append(Object.assign(document.createElement("p"), { textContent: CSS_NOTE }), again);
   (document.body ?? document.documentElement).append(note);
   again.focus();
@@ -415,6 +425,7 @@ function drawFirst(body, l) {
 
 // packages/app/src/pasted-link.ts
 var MOST = { text: 2e6, sources: 2e3 };
+var handedOn = (text2) => (text2.length > MOST.text ? `${text2.slice(0, MOST.text)}…` : text2).replace(/\p{Surrogate}/gu, "�");
 
 // packages/app/src/front/address.ts
 var TRACKING = /^(utm_\w+|fbclid|gclid|mc_[ce]id|ref)$/;
@@ -618,7 +629,7 @@ function enter(data = "") {
     }
     document.documentElement.dataset.page = "app";
     document.title = APP_TITLE;
-    await import("./shell.js");
+    await ownScript(import("./shell.js"), () => app.__shell, data ? void 0 : () => history.back());
     return app;
   })();
   entered = start;
@@ -635,9 +646,7 @@ function waysIn() {
     {
       onsubmit: (e) => {
         e.preventDefault();
-        let v = id.value.trim();
-        if (v.length > MOST.text) v = `${v.slice(0, MOST.text)}…`;
-        v = v.replace(/\p{Surrogate}/gu, "�");
+        const v = handedOn(id.value.trim());
         if (!v) id.focus();
         else if (v.includes("#") || v.length > 1e3) void enter(v);
         else location.assign(`?data=${encodeURIComponent(v)}`);

@@ -442,7 +442,7 @@
         () => {
           if (!mine.sheet?.cssRules.length) return failed();
           clearTimeout(late);
-          document.getElementById("hw-css-note")?.remove();
+          document.querySelector("#hw-css-note:not([data-script])")?.remove();
           root.dataset.hwCss = "ok";
           document.dispatchEvent(new Event("hw-css"));
         },
@@ -458,11 +458,21 @@
       mine.href = "modes.css";
     }
   }
-  function say() {
+  async function ownScript(script, there, retry) {
+    try {
+      return await script;
+    } catch (e) {
+      if (!there()) say(retry, true);
+      throw e;
+    }
+  }
+  function say(retry = () => location.reload(), script = false) {
+    if (script) document.getElementById("hw-css-note")?.remove();
     if (document.getElementById("hw-css-note")) return;
     const note = Object.assign(document.createElement("div"), { id: "hw-css-note", role: "alert" });
+    if (script) note.dataset.script = "";
     const again = Object.assign(document.createElement("button"), { type: "button", textContent: "Try again" });
-    again.addEventListener("click", () => location.reload());
+    again.addEventListener("click", () => retry());
     note.append(Object.assign(document.createElement("p"), { textContent: CSS_NOTE }), again);
     (document.body ?? document.documentElement).append(note);
     again.focus();
@@ -654,7 +664,9 @@
   var unpacked = Promise.resolve();
   document.addEventListener(
     "DOMContentLoaded",
-    () => void unpacked.then(() => front ? import("./front.js") : import("./shell.js"))
+    () => void unpacked.then(
+      () => front ? ownScript(import("./front.js"), () => document.getElementById("front")) : ownScript(import("./shell.js"), () => "__shell" in window)
+    )
   );
   document.documentElement.dataset.page = front ? "front" : "app";
   if (front) document.title = FRONT_TITLE;

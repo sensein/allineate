@@ -50,6 +50,13 @@ describe('what a person pastes', () => {
       path: 'a/s+b+c_X.ome.zarr',
     });
     expect(parseTarget('dandi:001278/a/b+c.ome.zarr/0')).toEqual({ dandiset: '001278', path: 'a/b+c.ome.zarr' });
+    // a percent sign that stands alone is one
+    expect(parseTarget('https://dandiarchive.org/dandiset/000108/draft/files?location=a%2Fb&x=%#%')).toMatchObject({
+      dandiset: '000108',
+      path: 'a/b',
+    });
+    expect(parseTarget('https://dandiarchive.org/dandiset/000108/100%')).toEqual({ dandiset: '000108' });
+    expect(parseTarget('https://dandiarchive.org/100%')).toBeNull();
     expect(parseTarget('001278/draft/a/x.tif')).toEqual({ dandiset: '001278', version: 'draft', path: 'a/x.tif' });
     for (const t of ['', '108', 'hello', 'https://example.org/dandiset/000108', 'javascript:alert(1)', 'file:///x.tif'])
       expect(parseTarget(t)).toBeNull();

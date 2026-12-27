@@ -5,8 +5,8 @@
 // set order when a window is low. What is dropped is behind "Details" of each dataset.
 import { keepStart, type Start } from '../again.js';
 import { h } from '../modes/dom.js';
-import { drawFirst, modesCss, safeLayout } from '../modes/first.js';
-import { MOST } from '../pasted-link.js';
+import { drawFirst, modesCss, ownScript, safeLayout } from '../modes/first.js';
+import { handedOn } from '../pasted-link.js';
 import { FRONT_TITLE, leaveForFront, wantsFront } from './address.js';
 import { readFeatured, type Dataset, type Featured, type Picture } from './featured.js';
 import { cover, scaleBar } from './scale.js';
@@ -139,11 +139,12 @@ function enter(data = ''): Promise<App> {
     }
     document.documentElement.dataset.page = 'app';
     document.title = APP_TITLE;
-    await import('@legacy/shell.js');
+    // a new start has the text again, from the tab. A file or a folder has to be chosen again: that is done on the front page
+    await ownScript(import('@legacy/shell.js'), () => app.__shell, data ? undefined : () => history.back());
     return app;
   })();
   entered = start;
-  start.catch(() => (entered = null)); // the next click tries again
+  start.catch(() => (entered = null)); // "back" then opens the front page anew
   return start;
 }
 const loadProject = async (f: File | undefined) => {
@@ -157,9 +158,7 @@ function waysIn(): HTMLElement {
     {
       onsubmit: (e: Event) => {
         e.preventDefault();
-        let v = id.value.trim();
-        if (v.length > MOST.text) v = `${v.slice(0, MOST.text)}…`; // the app says that it is too long
-        v = v.replace(/\p{Surrogate}/gu, '\ufffd'); // half a sign, as at such a cut: no address holds one
+        const v = handedOn(id.value.trim());
         if (!v) id.focus();
         else if (v.includes('#') || v.length > 1000) void enter(v);
         else location.assign(`?data=${encodeURIComponent(v)}`);

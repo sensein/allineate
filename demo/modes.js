@@ -4324,7 +4324,7 @@ function modesCss(slow = CSS_SLOW) {
       () => {
         if (!mine.sheet?.cssRules.length) return failed();
         clearTimeout(late);
-        document.getElementById("hw-css-note")?.remove();
+        document.querySelector("#hw-css-note:not([data-script])")?.remove();
         root.dataset.hwCss = "ok";
         document.dispatchEvent(new Event("hw-css"));
       },
@@ -4340,11 +4340,13 @@ function modesCss(slow = CSS_SLOW) {
     mine.href = "modes.css";
   }
 }
-function say() {
+function say(retry = () => location.reload(), script = false) {
+  if (script) document.getElementById("hw-css-note")?.remove();
   if (document.getElementById("hw-css-note")) return;
   const note = Object.assign(document.createElement("div"), { id: "hw-css-note", role: "alert" });
+  if (script) note.dataset.script = "";
   const again = Object.assign(document.createElement("button"), { type: "button", textContent: "Try again" });
-  again.addEventListener("click", () => location.reload());
+  again.addEventListener("click", () => retry());
   note.append(Object.assign(document.createElement("p"), { textContent: CSS_NOTE }), again);
   (document.body ?? document.documentElement).append(note);
   again.focus();
@@ -7730,8 +7732,8 @@ var ALL_PLANES = "4panel";
 var SHAPE_INDEX = { z: 0, y: 1, x: 2 };
 var PLANE_KEYS = { ",": -1, ".": 1, "<": -10, ">": 10 };
 async function installModes(o) {
-  const decoded = decodeModes(o.ui, o.search);
-  let session = decoded.session;
+  const decoded2 = decodeModes(o.ui, o.search);
+  let session = decoded2.session;
   if (!/(^|[#&])s=/.test(o.again ? location.hash : o.hash) && !new URLSearchParams(o.again ? location.search : o.search).has("explore")) {
     try {
       const kept2 = decodeModes({ explore: JSON.parse(localStorage.getItem(ARRANGE_KEY) ?? "null") }, "").session.explore;
@@ -9654,7 +9656,7 @@ async function installModes(o) {
   render();
   renderDataLine();
   new MutationObserver(() => renderDataLine()).observe(document.body, { attributes: true, attributeFilter: ["data-hw-none"] });
-  if (decoded.notice) status.append(h("span", { className: "hw-notice", role: "alert" }, decoded.notice));
+  if (decoded2.notice) status.append(h("span", { className: "hw-notice", role: "alert" }, decoded2.notice));
   const api = {
     get mode() {
       return session.mode;
@@ -9698,7 +9700,7 @@ async function installModes(o) {
     },
     dropReview: dropReview2,
     beside: explore.beside,
-    notice: decoded.notice,
+    notice: decoded2.notice,
     structures
   };
   return api;
