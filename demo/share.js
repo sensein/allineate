@@ -598,6 +598,35 @@ function describeKeptNames(omitted, current) {
   return { intro, lines };
 }
 
+// packages/app/src/clipboard.ts
+function copyInClick(w = window) {
+  let give = () => {
+  };
+  const later2 = new Promise((ok) => give = ok);
+  let taken = Promise.resolve(false);
+  try {
+    const blob = later2.then((text) => new w.Blob([text], { type: "text/plain" }));
+    blob.catch(() => {
+    });
+    taken = w.navigator.clipboard.write([new w.ClipboardItem({ "text/plain": blob })]).then(
+      () => true,
+      () => false
+    );
+  } catch {
+  }
+  return (text) => {
+    give(text);
+    const copied = text.then(async (t) => {
+      if (await taken) return;
+      if (!w.navigator.clipboard) throw new Error("A page can only copy at an https address.");
+      await w.navigator.clipboard.writeText(t);
+    });
+    copied.catch(() => {
+    });
+    return copied;
+  };
+}
+
 // packages/app/src/drafts.ts
 var DRAFT_FORM = 1;
 var TAB_KEY = "hw-draft";
@@ -1134,6 +1163,7 @@ export {
   SavedShapes,
   askChoice,
   commentsLine,
+  copyInClick,
   describeKeptNames,
   describeLabelExport,
   describeLink,

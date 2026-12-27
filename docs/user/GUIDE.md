@@ -111,7 +111,7 @@ JPEG file is loaded as a whole: from 20 MB on, the page says how large it is bef
   **all**: the three planes and 3-D.
 - **Slides**, one file each, open alone or together, also when their pixel sizes differ. Different sections become one stack. You can then [compare them](#compare-stains-and-sections).
 - **Brightness and color.** A gray image opens with the brightness of the data in its middle, a color image as stored. Black and white
-  point, gamma, color, **Auto** and more are in the [Channels panel](CHANNELS.md#opened-images), the same for every image. A very dark
+  point, gamma, color, **Auto** and more are in the [Display panel](CHANNELS.md#opened-images), the same for every image. A very dark
   color image offers **Brighten it**.
 - OME-Zarr 0.4, 0.5 and 0.6 are read, with whole numbers of up to 32 bits and 32-bit floats. Of a time series, the first time point
   is shown. When a file cannot be opened, the page says why.
@@ -218,13 +218,13 @@ which. If the content of a file changed, the project does not open.
 
 ![An opened sample: YO and NN of the same acquisition as two channels, with the composite preset.](img/explore-open.jpg)
 
-**Channels.** Tick a stain under **Channels** to show it. The panel is the same for every image. Click the name of a channel to set its black
+**Display.** Press **Display** at the lower left of the image, or the key **C**. The panel is the same for every image and in every mode. Drag it by its title to where you want it; the arrow in the title folds it. Tick a stain to show it. Click the name of a channel to set its black
 point, white point and gamma, or press **Auto**. **Only** shows one channel alone, and **Reset** takes a channel back to how it opened. **More** has
 brightness, contrast, opacity, the background and the colors: **Gray**, **Fire**, **Red-green** and **Composite** set the colors of every channel at once,
 and **Original** brings back the stains and colors that were on screen before you changed them. The first channel is the main stain: models and Python read it.
 [CHANNELS.md](CHANNELS.md) describes the panel in full.
 
-**Even illumination**, in the top bar of every mode, removes the strips, the fine lines and the change of brightness with
+**Even illumination**, at the top of the **Display** panel, removes the strips, the fine lines and the change of brightness with
 depth from the display. It is on at first; the switch or the key **I** shows the stored image. Next to it the page says what
 you see: **even**, **stored** or **no correction**. Click that for the reason. The correction can also add soft light or dark
 patches that are not in the tissue, so compare a finding with the stored image. It changes what you see only: models and
@@ -253,7 +253,7 @@ A slab with a correction opens on a plane inside the tissue, the same one for al
 
 The row above a slab chooses what stands on the screen, in Explore and in Annotate:
 
-- **Channels**: one view, as you set it under **Channels**.
+- **Channels**: one view, as you set it under **Display**.
 - **Flip**: one stain at a time. `F` goes to the next stain at the same place and zoom, `Shift+F` goes back.
 - **Stains**: a view for each stain, and one with all of them in color. With more than three stains, the first three have a view, and
   the page says which are left out.
@@ -441,7 +441,7 @@ are too thick, undo them all and zoom in, or save your work and use **Clear**. T
 such as "plane 1129 (fills 1120 to 1151)". After you load a file, a shape is
 called by the middle of the planes that it fills, and its row shows them.
 
-**On the image.** At the lower left are the stains, **Brightness** (colors, brightness and even illumination) and **Views** (the
+**On the image.** At the lower left are the stains, **Display** (colors, brightness and even illumination, the same in every mode) and **Views** (the
 stains side by side). At the lower right are the place under the pointer (click to copy it), a scale bar, − and + to zoom, and
 **Fit**, which shows the whole slab.
 
@@ -649,9 +649,18 @@ A link with shapes runs to thousands of characters, and some chat tools cut long
 
 ## 11. Credits (About)
 
-**About** in the top bar lists the credits: the data, the software in the page, the models in the app, the software for
-training and evaluation, the publications, the ontologies, the design references, how AI was used, how the work was
-checked, the people and contributors, and the licenses.
+**About** in the top bar, or **About and credits** on the front page, shows the credits in five categories:
+
+- **About**: what allineate is, how to cite it, its source code and the version of the site, the people and the funding.
+- **Data**: the datasets with their licenses and citations, and the ontologies.
+- **Models and papers**: the models with their cards, and the publications.
+- **Software**: the software in the page and for training and evaluation, the design references, and the license texts.
+- **AI use**: how AI was used, and how the work was checked.
+
+A long entry shows its name, what it is for and its license; click it for the rest. **Search all** looks in every category,
+and each category says how many entries match. The arrow keys go from one category to the next, Tab goes on into the text,
+and Esc empties the search, then closes About. Each category has its own address, so you can link to it, for example
+`?about=data`; the browser's Back button closes About.
 
 <img src="img/about.png" width="480" alt="The About panel.">
 
