@@ -783,6 +783,16 @@ var Drafts = class {
     this.note();
     return this.work = this.work.then(() => this.write());
   }
+  /** The page may go now, and nothing runs after that: the write does not wait for an earlier one to answer. The store does them in this order */
+  leave() {
+    clearTimeout(this.timer);
+    this.timer = void 0;
+    if (!this.settled) return this.work;
+    this.note();
+    const last = this.write();
+    return this.work = Promise.all([this.work, last]).then(() => {
+    });
+  }
   noted = null;
   // null: what the tab has is not of this page
   note() {
@@ -812,23 +822,23 @@ var Drafts = class {
     this.note();
     const now = this.d.take();
     const from = Date.now();
+    const had = this.has;
+    this.written = mark;
+    this.has = !!now;
     try {
       if (now) {
         const old = this.replaces;
         await this.store.put({ ...now, id: this.entry, v: DRAFT_FORM, at: from, n: this.n }, old ? this.done(old) : void 0);
-        this.has = true;
         if (this.replaces === old) this.replaces = null;
         this.d.kept?.();
       } else {
-        if (this.replaces) await this.store.remove(this.done(this.replaces));
-        if (this.has) await this.store.remove({ id: this.entry, n: this.n, at: from });
-        this.replaces = null;
-        this.has = false;
+        const old = this.replaces;
+        await Promise.all([old && this.store.remove(this.done(old)), had && this.store.remove({ id: this.entry, n: this.n, at: from })]);
+        if (this.replaces === old) this.replaces = null;
       }
-      this.written = mark;
       this.wait = Math.max(this.d.wait ?? 400, 5 * (Date.now() - from));
     } catch {
-      this.written = mark;
+      if (had) this.has = true;
       if (now && !this.told) {
         this.told = true;
         this.d.failed();
@@ -963,7 +973,7 @@ var SavedShapes = class {
     const k = h.trace.parked();
     if (!k) return;
     const project = this.project().shownIn(h);
-    const away2 = { ...k.away, sets: k.away.sets + (project ? project.docs.length - 1 : 0) };
+    const away2 = { ...k.away, sets: k.away.sets + (project?.sets ?? 0) };
     this.of.delete(k.asset);
     this.of.set(k.asset, { away: noneAway(away2) ? null : away2, state: k.state, project });
     const full = [...this.of.values()].filter((v) => v.state);

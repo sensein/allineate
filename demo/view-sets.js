@@ -517,7 +517,7 @@ var KEY_LIST = [
     keys: [
       ["Space + drag", "always moves the image; so does the middle button"],
       ["Ctrl + wheel", "zoom (or pinch)"],
-      ["Wheel or , .", "plane before, next plane; with Shift + , . ten planes"],
+      ["Wheel or , .", "plane before, next plane (also Page Up, Page Down); with Shift + , . ten planes"],
       ["F", "next stain"],
       ["M", "hide or show model results"],
       [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
@@ -602,7 +602,7 @@ function installSetBar(o) {
     const now = set2?.set ?? "";
     const no = offered.some((s) => s.set === "mri") ? "" : noPicture(has);
     o.bar.hidden = !offered.length && !text && !no;
-    const wide = o.wide() && (o.bar.parentElement?.clientWidth ?? 0) > ROOM;
+    const wide = o.wide() && (o.bar.closest("main")?.clientWidth ?? 0) > ROOM;
     const key = JSON.stringify([
       offered.map((s) => s.set),
       now,

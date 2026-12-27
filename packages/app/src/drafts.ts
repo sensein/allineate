@@ -243,6 +243,15 @@ export class Drafts {
     this.note();
     return (this.work = this.work.then(() => this.write()));
   }
+  /** The page may go now, and nothing runs after that: the write does not wait for an earlier one to answer. The store does them in this order */
+  leave(): Promise<void> {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    if (!this.settled) return this.work;
+    this.note();
+    const last = this.write();
+    return (this.work = Promise.all([this.work, last]).then(() => {}));
+  }
   private noted: string | null = null; // null: what the tab has is not of this page
   private note(): void {
     const mark = this.d.mark();
@@ -272,24 +281,26 @@ export class Drafts {
     this.note(); // first: when the page goes, nothing runs after the write
     const now = this.d.take();
     const from = Date.now();
+    const had = this.has;
+    // set before the store answers: another write may start in between (leave)
+    this.written = mark; // also when it fails: not again before the next change
+    this.has = !!now;
     try {
       if (now) {
         const old = this.replaces;
         await this.store.put({ ...now, id: this.entry, v: DRAFT_FORM, at: from, n: this.n }, old ? this.done(old) : undefined);
-        this.has = true;
         if (this.replaces === old) this.replaces = null;
         this.d.kept?.();
       } else {
-        if (this.replaces) await this.store.remove(this.done(this.replaces));
-        if (this.has) await this.store.remove({ id: this.entry, n: this.n, at: from });
-        this.replaces = null;
-        this.has = false;
+        const old = this.replaces;
+        // both at once: the page may be gone before the first one answers
+        await Promise.all([old && this.store.remove(this.done(old)), had && this.store.remove({ id: this.entry, n: this.n, at: from })]);
+        if (this.replaces === old) this.replaces = null;
       }
-      this.written = mark;
       // large labels take long to write: then less often
       this.wait = Math.max(this.d.wait ?? 400, 5 * (Date.now() - from));
     } catch {
-      this.written = mark; // not again before the next change
+      if (had) this.has = true; // the entry may still be there
       if (now && !this.told) {
         this.told = true;
         this.d.failed();

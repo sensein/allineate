@@ -2086,7 +2086,7 @@ var KEY_LIST = [
     keys: [
       ["Space + drag", "always moves the image; so does the middle button"],
       ["Ctrl + wheel", "zoom (or pinch)"],
-      ["Wheel or , .", "plane before, next plane; with Shift + , . ten planes"],
+      ["Wheel or , .", "plane before, next plane (also Page Up, Page Down); with Shift + , . ten planes"],
       ["F", "next stain"],
       ["M", "hide or show model results"],
       [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
@@ -3336,9 +3336,9 @@ function installAlign3d(o) {
       let plane = null;
       if (!flat(side)) {
         plane = el("input");
-        Object.assign(plane, { type: "range", min: "1", title: "The plane of this view" });
+        Object.assign(plane, { type: "range", min: "0", title: "The plane of this view" });
         plane.setAttribute("aria-label", `Plane of ${w.names[side]}`);
-        plane.oninput = () => toPlane(side, +plane.value - 1);
+        plane.oninput = () => toPlane(side, +plane.value);
         const step = (by, text, title) => {
           const b = el("button", "al3-step", text);
           Object.assign(b, { type: "button", title });
@@ -3660,7 +3660,7 @@ function installAlign3d(o) {
       Object.assign(h2.head.style, { left: `${q.left}px`, top: `${q.r.top - HEAD2}px`, width: `${q.v.width}px` });
       if (h2.plane) {
         const p = planeOf(side);
-        Object.assign(h2.plane, { max: String(p.n), value: String(p.at + 1) });
+        Object.assign(h2.plane, { max: String(p.n - 1), value: String(p.at) });
       }
       const c = w.cuts[w.joined ? "other" : side];
       h2.head.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.cut === c)));
