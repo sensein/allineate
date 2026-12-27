@@ -39,8 +39,12 @@ for (const [s, v] of [['c1', '0.5'], ['c2', '0.6'], ['c3', '0.6']]) { add(`${IMG
   add(`${ATLAS}${s}_acq-DF_stain-FS_seg-HOMBA_dseg.ome.zarr`, under('regions', flat(v)));
   add(`${ATLAS}${s}_acq-DF_stain-FS_seg-HOMBA_dseg.json`, { Sources: [`bids::${IMG}${s}_stain-FS_DF.ome.zarr`], CheckedByPerson: false, AssignedPercent: 77.5, do_not_use: { regions: { 8: 'x' }, why: 'It is not there' } }); }
 add('derivatives/atlas/seg-HOMBA_dseg.tsv', 'index\tname\thomba_id\tborder_median_mm\tn_tests\ttested_with\n7\tputamen\tn/a\t0.31\t14\toutlines by eye\n');
-const SPIM = `derivatives/labels/sub-MITU01/ses-${SES}/micr/sub-MITU01_ses-${SES}_sample-33_desc-brainchopRegions_SPIM`;
-add(`${SPIM}.ome.zarr`, strips); add(`${SPIM}.json`, { checked_by_person: false, known_problems: ['The temporal lobe is off.'], over_the_strips: { strips_with_missing_images_that_lie_elsewhere_mm: { 2: 0.4 } } });
+// the labels of all slabs in one store: the root lists them, each has a group
+const group = (attributes) => Buffer.from(JSON.stringify({ zarr_format: 3, node_type: 'group', attributes })), G = `sample-33_ses-${SES}`;
+add('derivatives/labels/sub-MITU01/micr/sub-MITU01_sample-hemisphere_desc-labels_SPIM.ome.zarr', new Map([
+  ['zarr.json', group({ allineate: { slabs: [{ path: G, sample: '33', session: SES, labels: ['regions'] }], same_for_all_slabs: { regions: { by_region: [{ id: 2027, verdict: 'partly stable' }] } } } })],
+  [`${G}/zarr.json`, group({ allineate: { checked_by_person: false, known_problems: ['The temporal lobe is off.'], over_the_strips: { strips_with_missing_images_that_lie_elsewhere_mm: { 2: 0.4, 5: 'not known' } } } })],
+  [`${G}/labels/zarr.json`, group({ ome: { version: '0.6', labels: ['regions'] } })], ...[...strips].map(([k, v]) => [`${G}/labels/regions/${k}`, v])]));
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-expose-headers': '*' }, asked = [];
 async function archive(ctx) {
   const json = (r, v, status = 200) => r.fulfill({ status, contentType: 'application/json', headers: cors, body: JSON.stringify(v) });
@@ -109,7 +113,7 @@ try {
   const S = await fresh(`${URL0}?sub=MITU01&sample=33&regions=1`); await up(S); await shown(S);
   const [y, , dy, dx] = KNOTS[SLAB].knots[3], c = await S.evaluate(() => ({ sp: window.__shell.current.sp, off: window.__shell.current.off })), px = (x) => ({ z: 996.5, y: (y - c.off[1]) / c.sp[1], x: (x - dx - c.off[2]) / c.sp[2] });
   const row = Math.round((y + dy - 100) / 200), [i, o] = [await at(S, px(19400 + 30), 4), await at(S, px(19400 - 30), 4)]; check('a slab: the border follows the corrected place of its strip', row > 90 && row < 149 && Math.abs(dx) > 40 && i.text?.[0] === 'rostralmiddlefrontal' && !o.text, JSON.stringify([i, o, dx]));
-  check('its warnings are shown at once', /temporal lobe is off/.test(await S.textContent('#regions-warn')) && /2 \(0.4 mm\)/.test(await S.textContent('#regions-warn'))); await display(S); await shot(S, 'slab');
+  check('its warnings are shown at once', /temporal lobe is off/.test(await S.textContent('#regions-warn')) && /2 \(0.4 mm\), 5 \(distance not known\)/.test(await S.textContent('#regions-warn'))); await display(S); await shot(S, 'slab');
   await S.evaluate(() => { const e = document.getElementById('even'); e.checked = false; e.dispatchEvent(new Event('change', { bubbles: true })); }); check('with the strips at their stored places it says why nothing is drawn', await says(S, 'even illumination') && !(await info(S)).shown, (await info(S)).status);
 } catch (e) { check('the test ran to its end', false, e.stack); for (const c of browser.contexts()) for (const p of c.pages()) await shot(p, 'fail').catch(() => {}); }
 check('no page errors', !errs.length, errs.slice(0, 3).join(' / ')); check('no policy violations', csp.ok(), csp.summary());

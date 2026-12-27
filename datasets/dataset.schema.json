@@ -94,11 +94,12 @@
         "labels": {
           "description": "OME-Zarr label images with regions or layers: shown over the image that they name (packages/app/src/regions)",
           "type": "object",
-          "required": ["dandiset", "version", "files"],
+          "required": ["dandiset", "version"],
           "additionalProperties": false,
           "properties": {
             "dandiset": { "$ref": "#/$defs/dandiset" },
             "version": { "$ref": "#/$defs/version" },
+            "store": { "description": "one OME-Zarr per subject with the labels of all its samples", "$ref": "#/$defs/glob" },
             "files": {
               "description": "the first that an image has is shown first",
               "type": "array",

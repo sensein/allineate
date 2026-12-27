@@ -26,7 +26,7 @@
     "labels": {
       "dandiset": "000108",
       "version": "draft",
-      "files": ["derivatives/labels/*Regions_SPIM.ome.zarr", "derivatives/labels/*Layers_SPIM.ome.zarr"]
+      "store": "derivatives/*_desc-labels_SPIM.ome.zarr"
     }
   },
   "front": {

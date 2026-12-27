@@ -208,7 +208,7 @@ export function installRegions(o: RegionsOptions) {
     // names and certainty add to the regions; the regions show without them
     const [image, certain, rows, words] = await Promise.all([
       readLabels(s, bytes),
-      s.certain ? readLabels({ url: s.certain }, bytes).catch(() => null) : null,
+      s.certain ? readLabels(s.certain, bytes).catch(() => null) : null,
       table().catch(() => []),
       terms().catch(() => []),
     ]);
