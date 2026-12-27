@@ -412,7 +412,7 @@ describe('a small file or a list of files (#438)', () => {
         named.push(n);
         gone.abort();
         await sec(0);
-        READS.looked = 0;
+        Object.assign(READS, { looked: 0 });
       }
       expect(named.filter((n) => n < 60 || n > 62)).toEqual([]);
     });
