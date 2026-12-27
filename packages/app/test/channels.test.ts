@@ -277,6 +277,72 @@ describe('colors never show or hide a stain (#549)', () => {
     const old = { ...serializeChannelState(scene()), preset: 'fire' };
     expect(parseChannelState(old)).toEqual(serializeChannelState(scene()));
   });
+
+  describe('the range of a stain beside others in Channels (#549)', () => {
+    const FIT = { lo: 6, hi: 8.5 };
+    const range = (s: ChannelState) => s.channels.map((c) => [c.lo, c.hi]);
+    const WIDE = [4, 9];
+    const [A, B] = [names[0]!, names[1]!];
+    /** two stains, the first one shown; the page measured both */
+    const open = () => ({ ...four(2), channels: four(2).channels.map((c) => ({ ...c, fit: FIT })) });
+    it('alone it keeps the range of the opening; beside others it has the measured one, and keeps it when it is alone again', () => {
+      const s = open();
+      expect(range(setShown(s, [true, false]))).toEqual([WIDE, WIDE]);
+      const both = setShown(s, [true, true]);
+      expect(range(both)).toEqual([
+        [6, 8.5],
+        [6, 8.5],
+      ]);
+      const alone = setShown(both, [true, false]);
+      expect([range(alone)[0], looks(alone)[0]]).toEqual([[6, 8.5], paletteColor(1)]);
+      expect(range(showOnly(both, A))).toEqual([
+        [6, 8.5],
+        [6, 8.5],
+      ]);
+    });
+    it('without a measured range, as in a link, nothing changes', () => {
+      expect(range(setShown(four(2), [true, true]))).toEqual([WIDE, WIDE]);
+    });
+    it('is no change of a person: nothing to reset, and Original of a stain alone is the opening', () => {
+      const s = open();
+      const both = setShown(s, [true, true]);
+      expect([isOriginal(s, both), rangesKept(s, both), rangeSet(s, both, A), isStainReset(s, both, A)]).toEqual([
+        true,
+        false,
+        false,
+        true,
+      ]);
+      const alone = setShown(both, [true, false]);
+      expect(isOriginal(s, alone)).toBe(false);
+      expect(originalColors(s, alone)).toEqual(s);
+    });
+    it('a range that a person set stays, and Reset gives the measured one', () => {
+      const s = open();
+      const mine = setDisplay(s, A, { lo: 5 });
+      const both = setShown(mine, [true, true]);
+      expect(range(both)).toEqual([
+        [5, 9],
+        [6, 8.5],
+      ]);
+      expect([rangesKept(s, both), rangeSet(s, both, A), rangeSet(s, both, B)]).toEqual([true, true, false]);
+      expect(range(originalColors(s, both))[0]).toEqual([5, 9]);
+      expect(range(resetStain(s, both, A))).toEqual([
+        [6, 8.5],
+        [6, 8.5],
+      ]);
+    });
+    it('goes along in a link, and is read with care', () => {
+      const both = setShown(open(), [true, true]);
+      const json = JSON.parse(JSON.stringify(serializeChannelState(both)));
+      expect(parseChannelState(json)!.channels.map((c) => c.fit)).toEqual([FIT, FIT]);
+      for (const fit of [3, { lo: 8, hi: 6 }, { lo: 'x', hi: null }, []])
+        expect(parseChannelState({ ...json, channels: [{ ...json.channels[0], fit }] })!.channels[0]).not.toHaveProperty('fit');
+      expect(parseChannelState({ ...json, channels: [{ ...json.channels[0], fit: { lo: -4, hi: 99 } }] })!.channels[0]!.fit).toEqual({
+        lo: 0,
+        hi: 12,
+      });
+    });
+  });
 });
 
 const [YO_SLAB, NN_SLAB] = ['YO slab (2 strips, stitched)', 'NN slab (2 strips, stitched)'] as const;
