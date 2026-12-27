@@ -16,6 +16,7 @@ const PATHS: Record<string, readonly string[]> = {
   eyeoff: ['M1 10c4-7 14-7 18 0-4 7-14 7-18 0z', '', 'M10 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z', 'M3 17L17 3'],
   bub: ['M3 4h14v9.5H9.5L5.5 17v-3.5H3z'],
   ok: ['M3.5 10.5l4 4 9-9'],
+  run: ['M6 3.5l10 6.5-10 6.5z'],
   sliders: ['M2 4.5h16M2 10h16M2 15.5h16', 'M13 2.3a2.2 2.2 0 1 0 .01 0zM7 7.8a2.2 2.2 0 1 0 .01 0zM12 13.3a2.2 2.2 0 1 0 .01 0z'],
   trash: ['M3 5.5h14M7.5 5.5V3h5v2.5M5 5.5l.8 11.5h8.4L15 5.5M8.3 8.5v5.5M11.7 8.5v5.5'],
   // fewer points, and one point less

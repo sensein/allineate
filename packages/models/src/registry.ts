@@ -19,6 +19,7 @@ export interface JsonSchema {
   minItems?: number;
   maxItems?: number;
   minLength?: number;
+  maxLength?: number;
   pattern?: string;
   minimum?: number;
   maximum?: number;
@@ -150,6 +151,7 @@ export function validate(schema: JsonSchema, value: unknown, root: JsonSchema = 
   }
   if (typeof value === 'string') {
     if (schema.minLength !== undefined && value.length < schema.minLength) errs.push(`${path}: shorter than ${schema.minLength}`);
+    if (schema.maxLength !== undefined && value.length > schema.maxLength) return [...errs, `${path}: longer than ${schema.maxLength}`];
     if (schema.pattern && !new RegExp(schema.pattern).test(value)) errs.push(`${path}: does not match ${schema.pattern}`);
   }
   if (typeof value === 'number') {
@@ -244,12 +246,40 @@ const wanted = (s: RunSetting): string => {
   return s.choices ? `one of ${s.choices.join(', ')}` : 'on or off';
 };
 
+/** What the view has, to check a choice against: the names of its image layers, and how many dimensions a position has. */
+export interface RunScene {
+  layers: readonly string[];
+  dims: number;
+}
+/** The most that a choice may hold. More than any model takes, and little enough to check at once. */
+export const RUN_LIMITS = { inputs: 16, settings: 64, text: 1000, dims: 16 };
+
+/** Whether a value has the form of a choice, whatever a link or a file holds, and is not larger than one can be. */
+export function isRunChoice(c: unknown): c is RunChoice {
+  const text = (v: unknown) => typeof v === 'string' && v.length <= RUN_LIMITS.text;
+  const input = (q: unknown) =>
+    isObject(q) &&
+    text(q.name) &&
+    text(q.layer) &&
+    text(q.form) &&
+    (q.stain === undefined || text(q.stain)) &&
+    (q.planes === undefined || typeof q.planes === 'number') &&
+    (q.position === undefined || (Array.isArray(q.position) && q.position.length <= RUN_LIMITS.dims));
+  if (!isObject(c) || !Array.isArray(c.inputs) || c.inputs.length > RUN_LIMITS.inputs || !Array.from(c.inputs).every(input)) return false;
+  if (c.settings === undefined) return true;
+  if (!isObject(c.settings)) return false;
+  let n = 0;
+  for (const k in c.settings) if (++n > RUN_LIMITS.settings || k.length > RUN_LIMITS.text) return false;
+  return true;
+}
+
 /**
  * Why a model cannot run on what was chosen, in words for the person; empty: it can. The names of a link or a file may be anything, so
  * what the model does not declare is refused, never passed on.
  */
-export function runProblems(m: ModelEntry, c: RunChoice): string[] {
+export function runProblems(m: ModelEntry, c: unknown, scene: RunScene): string[] {
   if (!m.run) return ['This model does not say what it needs.'];
+  if (!isRunChoice(c)) return ['What was chosen for this run cannot be read.'];
   const { inputs, settings = [] } = m.run;
   const out: string[] = [];
   for (const i of inputs) {
@@ -262,7 +292,9 @@ export function runProblems(m: ModelEntry, c: RunChoice): string[] {
       if (!i.forms.includes(q.form)) out.push(`${i.label}: this model takes ${i.forms.map((f) => FORM[f]).join(' or ')}.`);
       else if (q.form !== 'shown' && i.planes && !(Number.isInteger(q.planes) && q.planes! >= i.planes[0] && q.planes! <= i.planes[1]))
         out.push(`${i.label}: choose ${between(i.planes)} planes.`);
-      if (q.position && !q.position.every(Number.isFinite)) out.push(`${i.label}: the position is not a list of numbers.`);
+      if (!scene.layers.includes(q.layer)) out.push(`${i.label}: this image is not in the view.`);
+      if (q.position && !Array.from(q.position).every(Number.isFinite)) out.push(`${i.label}: the position is not a list of numbers.`);
+      else if (q.position && q.position.length !== scene.dims) out.push(`${i.label}: the position does not fit the view.`);
       if (q.stain !== undefined && !stains.includes(q.stain)) out.push(`${i.label}: this model reads ${stains.join(', ')}.`);
     }
   }

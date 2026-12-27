@@ -65,6 +65,19 @@ for (const [size, width, height, touch] of [['1440x900', 1440, 900, false], ['11
   check(`${size}: the menu has no tool of a shape and no word for a tool that is not there`, !/polyline|vert(ex|ices)|traced|trace:|selected shape|Open \/ close/i.test(card) && /New shapes/.test(card), card.replace(/\s+/g, ' '));
   if (!touch) { await p.keyboard.press('Escape'); await p.evaluate(() => { const v = document.getElementById('ng').contentWindow.viewer, s = v.state.toJSON(), l = s.layers.find((x) => x.name === 'trace outlines'), a = l.annotations[0]; l.annotations.push({ type: 'polyline', id: 'by-hand', points: a.points, props: a.props }); v.state.restoreState(s); }); await sleep(1500); await go('#hw-more');
     check(`${size}: a line of the viewer's own tool brings the button that fills it`, await wait(() => { const e = document.getElementById('trace-polylines'); return e.offsetParent && /Fill lines drawn in Neuroglancer/.test(e.textContent); })); await p.click('#trace-polylines'); check(`${size}: ... and it makes a shape of it`, await wait(() => window.__shell.hook().trace.shapes().length === 4, null, 60000), (await ids()).join()); }
+  // ---- the bar at other widths of a window with a mouse: nothing lies on something else, and the image stays where it is when a shape is selected
+  if (!touch) { await p.keyboard.press('Escape');
+    const over = () => p.evaluate(() => { const l = [...document.querySelectorAll('#hw-rail :is(button, select, input, label)')].filter((e) => e.offsetParent && !e.closest('.hw-pop, #hw-marks') && !e.querySelector('button, select, input')).map((e) => [e.id || e.textContent.trim(), e.getBoundingClientRect()]).filter(([, r]) => r.width && r.height), bad = [];
+      l.forEach(([a, r], i) => { if (r.right > innerWidth + 0.5) bad.push(`${a} leaves the window`); for (const [b, q] of l.slice(i + 1)) if (Math.min(r.right, q.right) - Math.max(r.left, q.left) > 1 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 1) bad.push(`${a} on ${b}`); }); return bad; });
+    for (const w of [901, 960, 1080, 1130, 1280, 1440]) for (const open of [true, false]) {
+      await p.setViewportSize({ width: w, height: 900 }); if ((await p.evaluate(() => !document.body.classList.contains('hw-nolist'))) !== open) await p.click('#hw-list'); await sleep(300);
+      const top = () => p.evaluate(() => document.getElementById('ng').getBoundingClientRect().top); await p.evaluate(() => window.__shell.hook().trace.select(null)); await sleep(300); const t0 = await top();
+      await p.evaluate((id) => window.__shell.hook().trace.select(id), B); await sleep(400); const seen = await p.isVisible(TOOLS[2]), bad = await over(), t1 = await top();
+      check(`a window of ${w} px, the list ${open ? 'open' : 'closed'}: no control in the bar lies on another`, seen && !bad.length, bad.join('; ')); check(`... and the image does not move when a shape is selected`, t0 === t1, `${t0} ${t1}`);
+      if (w === 960) await p.screenshot({ path: path.join(SHOTS, `shape_tools_960_${open ? 'list' : 'nolist'}.png`) }); }
+    await p.click('#hw-list'); }
+  if (size === '820x1180') { await go(`${row(B)} .region-go`); await sleep(500); const box = await p.evaluate(() => { const e = document.getElementById('hw-shape'), o = document.getElementById('hw-one').getBoundingClientRect(), r = e.getBoundingClientRect(); return { h: Math.round(r.height), needs: e.scrollHeight, one: Math.round(o.height), side: Math.round(document.getElementById('hw-side').getBoundingClientRect().height) }; });
+    check(`${size}: the box of the shape is not cut to a strip: it has its height, or that of the panel`, box.h >= 160 && (box.h >= box.needs - 1 || box.one >= box.side - 4), JSON.stringify(box)); }
   await p.context().close();
 }
 await browser.close(); srv.kill(); console.log(fails ? `${fails} FAILED` : 'all passed'); process.exit(fails ? 1 : 0);

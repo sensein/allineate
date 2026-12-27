@@ -151,10 +151,11 @@ var historyEditors = (list, earlier) => [
     ...list.filter((r) => isHistory(r) && r.kind !== "shape.delete").map((r) => r.by)
   ])
 ];
-function historyLine(list, own, earlier = null, name = (s) => s, author) {
+function historyLine(list, own, earlier = null, name = (s) => s, author, kept) {
   const who = historyEditors(list, earlier);
   const one = who.length === 1 ? who[0] === NO_NAME ? "a person without a name" : name(who[0]) : countText(who.length, "person", "people");
-  const edits = who.length ? `edited by ${one}` : "";
+  const keeper = kept && (kept.by && kept.by !== NO_NAME ? name(kept.by) : "a person without a name");
+  const edits = [...keeper ? [`kept by ${keeper}`] : [], ...who.length ? [`edited by ${one}`] : []].join(", ");
   const d = firstDraft(list, own);
   if (!d) return edits ? `It is not known who drafted it; it was ${edits}.` : "It is not known who drafted it.";
   const by = d.source === "human" && author && author !== NO_NAME ? name(author) : madeText(d, name);
@@ -170,9 +171,10 @@ var STEP_WHAT = {
   "shape.delete": "deleted it in another file"
   // a shape that is here: a merge kept it, as the other file had it
 };
-function historySteps(list, earlier = null) {
+function historySteps(list, earlier = null, kept) {
   const steps = list.filter(isHistory).map((r) => ({ at: r.at, by: r.by, what: STEP_WHAT[r.kind] }));
   if (earlier) steps.push({ at: earlier.at, by: earlier.by || NO_NAME, what: "edited it" });
+  if (kept) steps.unshift({ at: kept.at, by: kept.by || NO_NAME, what: "kept what the model found" });
   return steps.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
 }
 

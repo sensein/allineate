@@ -153,6 +153,12 @@ where the strips of the slab lay (issue #295, [STRIPS.md](../models/STRIPS.md)):
 `stated` (as the archive states them; also when it is absent) or `mixed`. `volume.places` says the same for a whole file, and files
 at different places are not merged. `params` is free-form, so no version changes. Absent: not known, as in every shape drawn before.
 
+`properties.params.run` says that a model found the shape and a person kept it (issue #450): `model`, `weights_sha256`, `settings`, `input` (the
+images and how they were read), `level`, `box`, `at`, and `kept` (`one by one` or `all at once`). Its provenance record is `pseudo`, with the
+model as the tool. The shape's `author` is the person who kept it, and `created` is when. Keeping a shape is not a check of its outline.
+Its outline and label can be corrected, also after saving and opening. Each edit is a record in its history, from the first one on, and the
+provenance record stays that of the model, so the shape and its voxels never count as drawn by a person. Every other shape of a model stays as loaded.
+
 The shape's id is the annotation's `id`, and its plane index is `round((plane.position_um - origin_um[axis]) /
 voxel_size_um[axis])` on the document's grid (`properties.level` names the pyramid level it was drawn at). A traced shape
 may also carry these properties (`properties` is free-form, so no version changes; the first two are set by a person in Annotate):
