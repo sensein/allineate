@@ -53,6 +53,7 @@
       "shape": "skxt2955kwg"
      }
     ],
+    "shape": "skxt2955kwg",
     "tool": "trace"
    },
    "prov": 2,
@@ -115,6 +116,7 @@
       "shape": "sz7hzv87iw7"
      }
     ],
+    "shape": "sz7hzv87iw7",
     "tool": "trace"
    },
    "prov": 3,
@@ -183,6 +185,7 @@
       "shape": "s5zm8s209ry"
      }
     ],
+    "shape": "s5zm8s209ry",
     "tool": "trace"
    },
    "prov": 4,
@@ -231,6 +234,7 @@
      "places": "corrected 3.4",
      "simplify_vox": 0.5
     },
+    "shape": "skxt2955kwg",
     "tool": "trace"
    },
    "prov": 5,
@@ -277,6 +281,7 @@
     "kind": "polygon",
     "level": 6,
     "mode": "add",
+    "shape": "sz7hzv87iw7",
     "tool": "trace"
    },
    "prov": 4,

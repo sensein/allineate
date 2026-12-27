@@ -90,7 +90,10 @@ from hwseg.labels import (
     is_accepted_consensus,
     is_outline_only,
     join_records,
+    join_same_shapes,
     polygon_rings,
+    shape_id,
+    shape_key,
     validate,
     validate_deep,
 )
@@ -1259,7 +1262,11 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
       provenance records copied (human records get ``annotator=<author>`` and ``params.identity`` with the display
       name and the record's own annotator when it differs, :data:`IDENTITY`; every record gets ``params`` from
       :class:`AuthorInput` plus the input's ``level`` and ``doc_id``; ``notes`` stay the record's own). Annotations
-      are copied with the id ``<author>/<id>``, their own provenance and label set links.
+      are copied with the id ``<author>/<id>``, their own provenance and label set links, and the id they had where they
+      were drawn, ``properties.shape`` (#469). A shape that several inputs have (the same id, author and time it was
+      drawn) gets the comments of all copies in each; each keeps its own outline and history
+      (:func:`hwseg.labels.join_same_shapes`). The report says how many (``same_shapes``): ``joined``, ``apart`` (copies
+      that together would have more records than a shape can have, and keep their own) and ``left_out`` (records).
     * ``<task>__candidate`` for semantic tasks: :func:`vote` over the authors' sets (weak-source voxels abstain), with a
       ``consensus`` record (``annotator=merged_by``, ``derived_from`` = the authors' records, ``params`` = status,
       rule, threshold, min_votes, ignore_policy, inputs). Coarser tasks that no author labeled are derived (3.3) and
@@ -1302,6 +1309,7 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
     pid_maps: dict[str, dict[int, int]] = {}
     report_authors = []
     had: dict[str, str] = {}  # merged annotation id -> the id it had in its input
+    came: dict[str, str] = {}  # merged annotation id -> the author of its input
 
     # 1. author layers
     for a in inputs:
@@ -1348,8 +1356,12 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
             t = annotation_task(an, src) or _object_task_of_class(an.cls)
             if task_filter is not None and t is not None and t not in task_filter:
                 continue
+            sid = shape_id(an)
+            if an.properties.get("shape") in (None, sid):               # the id it had where it was drawn, on every copy (#469);
+                an.properties = {**an.properties, "shape": sid}          # not over that of another program
             an.id = f"{a.author}/{aid}"
-            had[an.id] = aid
+            had[an.id] = sid
+            came[an.id] = a.author
             an.prov = pmap[an.prov]
             if an.label_set is not None:
                 if an.label_set in renamed:
@@ -1362,11 +1374,17 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
                                "sets": dict(sorted(sets.items())),
                                "params": {k: v for k, v in a.params.items() if k in ("log", "head")}})
 
+    # a shape that several inputs have (the same id, author and time it was drawn, #469) stays one shape: each copy keeps its
+    # outline and its history, and all get the comments of all copies
+    same = join_same_shapes(doc.annotations.values(), had)
     # the records of shapes that are no longer in an input (#451): those of every input, each once. The shapes themselves
     # keep theirs in their properties, with the id they had (`shape`), under their new id
-    doc.records = _keep_deleted_and_kept(doc, had, join_records(*(author_docs[a.author].records for a in inputs)))
+    held = {a.author: {r.get("id") for r in author_docs[a.author].records} for a in inputs}
+    doc.records = _keep_deleted_and_kept(doc, had, join_records(*(author_docs[a.author].records for a in inputs)),
+                                         {i: held[w] for i, w in came.items()})
     report: dict = {"grid": grid.to_dict(), "merged_by": merged_by, "params": p.to_dict(), "authors": report_authors,
-                    "tasks": {}}
+                    "tasks": {}, "same_shapes": {"joined": same["joined"], "apart": same["apart"],
+                                                 "left_out": sum(same["left_out"].values())}}
     result = MergeResult(doc, report, p, names, author_sets)
     inputs_rec = {a["author"]: {k: a[k] for k in ("author", "level", "doc_id", "doc_hash")} | a["params"]
                   for a in report_authors}
@@ -1399,22 +1417,31 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
     return result
 
 
-def _keep_deleted_and_kept(doc: LabelDocument, had: Mapping[str, str], gone: list[dict]) -> list[dict]:
+def _keep_deleted_and_kept(doc: LabelDocument, had: Mapping[str, str], gone: list[dict],
+                           beside: Mapping[str, set] | None = None) -> list[dict]:
     """A shape that one input deleted and another still has (#451): the merge keeps it, with the records of both, and a
-    person decides. The deleted copy is the same shape when its ``shape.delete`` names the same id, author and time it was
-    drawn (``of``, ``author``, ``created``); an author "anonymous" (a copy saved without names) matches any. Its records then
-    go to each copy that is kept. Gives back the rest of ``gone``."""
+    person decides. The deleted copy is the same shape when its ``shape.delete`` names the same shape, author and time it was
+    drawn (``of``, ``author``, ``created``), by the rule of copies (#469, :func:`hwseg.labels.shape_key`): ``of`` is the id the
+    shape had in its file or ends with "/" and it, and no author is "". An author "anonymous" (a copy saved without names)
+    matches any. Its records then go to each copy that is kept in another file: a copy in the file that holds the deletion
+    (``beside``: merged id -> the ids of the records of its input) is one that the person kept. Gives back the rest of
+    ``gone``."""
     kept: dict[tuple, list[Annotation]] = {}
-    for new_id, aid in had.items():
+    for new_id in had:
         a = doc.annotations[new_id]
-        if a.created:
-            kept.setdefault((aid, a.created), []).append(a)
+        if (key := shape_key(a, had)) is not None:
+            kept.setdefault((key[0], key[2]), []).append(a)
     moved: dict[str, dict[str, Annotation]] = {}
     for r in gone:
-        by = r.get("author")
-        for a in kept.get((r.get("of"), r.get("created")), ()) if r["kind"] == "shape.delete" else ():
-            if a.author == by or ANONYMOUS in (a.author, by):
-                moved.setdefault(r["shape"], {})[a.id] = a
+        of, by = r.get("of"), r.get("author") or ""
+        if r["kind"] != "shape.delete" or not isinstance(of, str):
+            continue
+        for sid in {of, *(of.split("/", i)[-1] for i in range(1, of.count("/") + 1))}:   # of, and each end after a "/"
+            for a in kept.get((sid, r.get("created")), ()):
+                if r.get("id") in (beside or {}).get(a.id, ()):
+                    continue                                       # deleted beside this copy, which the person kept
+                if (a.author or "") == by or ANONYMOUS in (a.author, by):
+                    moved.setdefault(r["shape"], {})[a.id] = a
     for sid, copies in moved.items():
         took = [r for r in gone if r["shape"] == sid]
         for a in copies.values():

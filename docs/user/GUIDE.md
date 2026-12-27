@@ -509,7 +509,9 @@ replaced before you say yes.
 Shapes loaded from a project or a label file can be edited like your own. Each keeps who drew it, and the file records who
 edited it, when and how. The box of such a shape in the right panel says it in one line, such as "Drafted by a model, edited
 by two people.", and lists the edits under it, oldest first. When you delete such a shape, its comments go, and the file keeps
-who drew it and who deleted it. When a shape's outline or fill must stay as it is, its box says why: for example a
+who drew it and who deleted it. In a merged file, a shape that two people had in their files is there with the outline of
+each, and both share one thread; each keeps its own history. Its box says "Also in the labels of Ben", and whether his
+outline is another. When a shape's outline or fill must stay as it is, its box says why: for example a
 shape with holes or more than one piece, or labels where another tool painted over the shapes.
 A reload does not bring back what came from a file: its shapes, its other labels and their comments. Their outlines are not drawn then.
 The page says what the saved file has that is not here, counts it as not saved, and asks before you save. Open the file again to have them.

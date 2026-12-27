@@ -283,8 +283,20 @@ lose. `author`, `created` and `prov` stay on the shape, and no record repeats th
   (`records.ts` `sameRec`, `hwseg.labels.join_records`; the cases are in `tests/fixtures/history/join.json`).
 - A merge (`hwseg.merge`) keeps the records of each shape, with the `shape` id they had, and joins the `records` of every
   input, each once (by `kind` and `id`). A shape that one input deleted and another still has stays, with the records of both,
-  and a person decides: its `shape.delete` names the same id, author and time it was drawn (`of`, `author`, `created`). An
-  author "anonymous" (a copy saved without names) matches any.
+  and a person decides: its `shape.delete` names the same id, author and time it was drawn (`of`, `author`, `created`), by the
+  rule of copies below (`of` may end with "/" and the id). An author "anonymous" (a copy saved without names) matches any.
+  A copy in the file that holds the deletion is one that the person kept: it gets none of these records.
+- **One shape in several files (#469).** Two shapes are one when they had the same id in the file they were drawn in, the
+  same `author` (none for a model's shape) and the same `created`. The same id alone is not enough, and a copy saved without
+  names is another shape. Shapes without an author that a program numbers and gives one time are one shape in every file, and
+  share their comments. A merge gives every shape it copies `properties.shape`, the id it had there; `properties.shape` counts
+  only when the shape's id is that id or ends with "/" and it. Of a shape that several files have, the merge keeps the outline
+  of each copy in its person's set, and each copy keeps its own history and gets the comments of all copies, read as one list
+  is read (`comments.ts` `joinCopies`, `hwseg.labels.join_copies`; the cases are in `tests/fixtures/history/same.json`). A text
+  that somebody other than its writer took away or replaced in one copy stays as `comment.was`. Copies that together would
+  have more comments or records than a shape can have keep their own, and the merge's report says so (`same_shapes`), with the
+  records it left out. The order of the files does not matter, and joining again changes nothing. The page opens the copies
+  with one thread: a comment goes to every copy. A shape that one file has stays as it is.
 - A save without names changes `by`, `author` and `from.annotator`, in the shapes and in `records`. "Omit my current name"
   changes `by` where it is the current name.
 - The page shows the history of a shape of a file in its box: one line, such as "Drafted by a model (cellpose 3.0.10),
