@@ -285,7 +285,19 @@ async function begin(from: string): Promise<Page> {
   const q = new Page();
   await q.project.load(new File([bytes as Uint8Array<ArrayBuffer>], 'p.zip'));
   expect(q.project.last?.ok, q.project.last?.msg).toBe(true);
-  return q;
+  if (!from.includes('history')) return q;
+  // the shapes of the file have a history (#451): somebody moved the first and named the second, and that file is opened again
+  const [s1, s2] = q.hook.trace.shapes();
+  await q.hook.trace.edit(s1!.id, { op: 'translate', d: [1, 1] });
+  await q.hook.trace.edit(s2!.id, { op: 'name', name: 'edge' });
+  const edited = [{ name: 'trace', text: await q.hook.trace.exportJson() }];
+  const again = await writeProject({ ng: { layers: [] }, labels: edited, created: '2026-12-19T00:00:00Z' });
+  const r = new Page();
+  await r.project.load(new File([again.bytes as Uint8Array<ArrayBuffer>], 'h.zip'));
+  expect(r.project.last?.ok, r.project.last?.msg).toBe(true);
+  const kinds = r.hook.trace.shapes().flatMap((s) => r.hook.trace.records(s.id).map((x) => x.kind));
+  expect(kinds.filter((k) => k.startsWith('shape.')).sort(), 'the history is in the file').toEqual(['shape.name', 'shape.outline']);
+  return r;
 }
 const CHANGES: Record<string, (p: Page, m: Model) => Promise<void>> = {
   'no change': async () => {},
@@ -365,6 +377,7 @@ describe('the saved file after every order of steps (#539)', () => {
     ['drawn', 1],
     ['a project', 1],
     ['a project with two label sets', 2],
+    ['a project whose shapes have a history', 1],
   ] as const)
     // prettier-ignore
     for (const [trip, steps] of Object.entries(TRIPS))
