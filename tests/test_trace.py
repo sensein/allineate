@@ -645,7 +645,10 @@ def saved_session(ng, talk=None):
             e["shape"]["records"] = talk[e["shape"]["id"]]
     model = {"task": "regions", "box": [6, 0, 0, 1, 4, 4], "data": np.full(16, 6, np.uint8), "fill": None,
              "prov": {"id": 9, "source": "pseudo", "date": "2026-12-01", "tool": "unet3d"}}
-    return L.canonical_json(ng.trace.document(VOLUME, [model, big, hole, over, line, unfilled, other], annotator="tester").to_dict())
+    with pytest.MonkeyPatch.context() as m:                              # saved at one fixed time, so that two such files can be compared
+        m.setattr(L, "_now", lambda: "2026-12-20T12:01:00Z")
+        doc = ng.trace.document(VOLUME, [model, big, hole, over, line, unfilled, other], annotator="tester")
+    return L.canonical_json(doc.to_dict())
 
 
 def page_edit(ng, o, vertices=None, by="editor-b", at="2026-12-22T09:00:00.000Z"):

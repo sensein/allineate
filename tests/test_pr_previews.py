@@ -681,7 +681,7 @@ class Deployments:
     def __init__(self, page=100):
         self.all, self.calls, self.refuse, self.page = [], [], lambda path, body: False, page
 
-    def add(self, pr, sha, state="SUCCESS", url=None, task=None, at="2026-12-20T10:00:00Z"):
+    def add(self, pr, sha, state="SUCCESS", url=None, task=None, at="2099-01-01T00:00:00Z"):
         said = state and {"state": state, "environmentUrl": url or f"{URL}pr-{pr}/", "createdAt": at}
         self.all.append({"databaseId": 1000 + len(self.all), "task": task or f"preview:pr-{pr}", "commitOid": sha, "latestStatus": said or None})
 

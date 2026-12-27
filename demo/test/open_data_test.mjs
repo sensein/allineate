@@ -11,6 +11,7 @@ import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { readProject } from '../project.js';
 import { freehand, openData } from './controls.mjs';
+import { textIn, viewIn, withView } from './link.mjs';
 const PORT = +(process.env.PORT || 8451), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -129,7 +130,7 @@ await A.click('#plane-size'); await A.click('input[name=od-shape][value=sections
 await lookUp(A, '000001'); await pickRow(A, 'SEM'); await A.click('#od-open'); await A.waitForSelector('#od-ok'); await A.click('#od-ok'); await A.waitForSelector('#leave[open]', { timeout: 30000 }); check('another image asks about the unsaved shape first', /1 traced label/.test(await A.textContent('#leave-what')), await A.textContent('#leave-what')); await A.click('#leave-stay'); await sleep(500);
 const was = await A.inputValue('#sample'); await A.evaluate(() => { const s = document.getElementById('sample'); s.value = [...s.options].find((o) => o.value !== s.value).value; s.dispatchEvent(new Event('change')); }); await A.waitForSelector('#leave[open]'); await A.click('#leave-stay'); await sleep(500); check('staying puts the lists back', (await A.inputValue('#sample')) === was, await A.inputValue('#sample'));
 L = await labels(A); check('staying keeps the image and the shape', L.n === 1 && /s1_/.test(await A.evaluate(() => window.__shell.current.image.name)));
-const link = await A.evaluate(() => window.__shell.shareUrl()); { const t = decodeURIComponent(link); check('the link names the dandiset and the files, no addresses and no asset ids', !t.includes('s3.amazonaws') && !t.includes(id(1)) && t.includes('000001') && /s1_/.test(t), String(link.length)); }
+const link = await A.evaluate(() => window.__shell.shareUrl()); { const t = textIn(link); check('the link names the dandiset and the files, no addresses and no asset ids', !t.includes('s3.amazonaws') && !t.includes(id(1)) && t.includes('000001') && /s1_/.test(t), String(link.length)); }
 const [dl] = await Promise.all([A.waitForEvent('download', { timeout: 120000 }), A.click('#hw-save-project')]), FILE = path.join(SHOTS, 'open_data.allineate.zip'); await dl.saveAs(FILE);
 const proj = await readProject(new Uint8Array(fs.readFileSync(FILE))), P = proj.project || proj.manifest || proj; check('the project lists the three files with dandiset, version, asset and checksum', [1, 2, 3].every((n) => JSON.stringify(P).includes(id(n))) && JSON.stringify(P).includes('000001') && JSON.stringify(P).includes('dandi-etag:'), JSON.stringify(P.sources || Object.keys(P)));
 
@@ -161,11 +162,11 @@ const why = await E.evaluate(async () => { const r = await window.__shell.hook()
 
 // ---- links that are not in order. A link names a stack in short form (short-spec.ts); the long form with asset ids is read too
 const long = (s) => { s.files = files.slice(0, 3).map((f) => ({ asset: f.asset_id, dandiset: s.files.dandiset, version: s.files.version, path: f.path })); };
-const bad = async (name, change, want) => { const u = new URL(link), h = new URLSearchParams(u.hash.slice(1)), s = JSON.parse(h.get('s')); change(s.ui.image); h.set('s', JSON.stringify(s)); u.hash = h.toString(); const p = await fresh(u.href); await p.waitForFunction(() => { const e = document.getElementById('openfail'); return e && !e.hidden; }, null, { timeout: 60000 }).catch(() => {}); const t = await p.textContent('#openfail'); check(name, want.test(t) && await p.evaluate(() => !window.__shell.current), t); await p.context().close(); };
+const bad = async (name, change, want) => { const s = viewIn(link); change(s.ui.image); const p = await fresh(withView(link, s)); await p.waitForFunction(() => { const e = document.getElementById('openfail'); return e && !e.hidden; }, null, { timeout: 60000 }).catch(() => {}); const t = await p.textContent('#openfail'); check(name, want.test(t) && await p.evaluate(() => !window.__shell.current), t); await p.context().close(); };
 await bad('a link whose files are others is refused', (s) => { long(s); s.files.pop(); }, /other files than those the view was made with/); await bad('a link with an address in place of an asset is refused', (s) => { long(s); s.files[0].asset = 'https://example.org/x.tif'; }, /an asset id/); await bad('a short link that names a file outside the dandiset is refused', (s) => { s.files.under = '../'; }, /a path/); await bad('a file that the dandiset does not have is named', (s) => { s.files.under = 'sub-B/'; }, /no longer has the file sub-B/);
 // the view of a link next to the image it names (as `named` for slabs, #247): the image that is named shows, under its own name
 const odd = async (name, change, want = /does not fit the image it names/) => {
-  const u = new URL(link), h = new URLSearchParams(u.hash.slice(1)), s = JSON.parse(h.get('s')); change(s); h.set('s', JSON.stringify(s)); u.hash = h.toString(); const p = await fresh(u.href); await up(p, 's1_'); await p.waitForFunction(() => window.__shell.current.drawn, null, { timeout: 60000 }).catch(() => {}); await sleep(1500);
+  const s = viewIn(link); change(s); const p = await fresh(withView(link, s)); await up(p, 's1_'); await p.waitForFunction(() => window.__shell.current.drawn, null, { timeout: 60000 }).catch(() => {}); await sleep(1500);
   const t = (await p.textContent('#imagenote span')) || '', at = await p.evaluate(() => window.__shell.current.image.files[0].dandi.dandiset); check(name, (want ? want.test(t) && await p.isVisible('#imagenote') : !t) && !(await p.isVisible('#openwait')) && !(await p.isVisible('#openfail')), t); check('   its colors, no loading message', ...(await color(p, [300, 200, 1], section(1)(300, 200)))); if (/slab/.test(name)) await p.screenshot({ path: path.join(SHOTS, 'open_data_odd_link.png') }); await p.context().close(); return at;
 };
 const image = (s) => s.ng.layers.find((l) => l.type === 'image');

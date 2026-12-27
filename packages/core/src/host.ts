@@ -3,9 +3,11 @@
 // with a token (issue #73) tells its own worker that token (and no other worker), claims and serves only the volume URLs
 // that carry it, and listens only to its own worker.
 // The service worker container is injected, so this runs in node tests with a fake.
+import { timeLimit } from './answer.js';
 import {
   CLAIM,
   PROTOCOL_VERSION,
+  SERVE_TIMEOUT_MS,
   isClaimRank,
   type ClaimRank,
   type ClaimReply,
@@ -39,10 +41,23 @@ import { parseZarrPath, wholeChunk, zarrArray, zarrAttrs, zarrChunkBox, zarrChun
 /** Files of a Zarr that Neuroglancer asks for and our volumes do not have. */
 const ZARR_PROBE = /(^|\/)(zarr\.json|\.zgroup|\.zattrs|\.zarray|\.zmetadata)$/;
 
-/** An error with the HTTP status the reply should carry (404 unknown volume, 403 needs approval, 421 not here, ...). */
 /** At most one UI notice per this many ms for chunks that failed to read after their retries (an outage fails them all). */
 const TRANSIENT_NOTE_MS = 10_000;
+/**
+ * The longest a request may take, from its start: then it is answered with 503, and Neuroglancer asks again. Whatever holds it up, the page
+ * answers before the service worker gives up on it (SERVE_TIMEOUT_MS). A model run goes on, and the next request gets its result.
+ */
+export const ANSWER_MS = 240_000;
+/**
+ * How long the work for a request goes on after that. Neuroglancer asks again within 10 s and joins the reads that still run (zarr.js), so on a
+ * slow connection what has come is not lost, and the new request has a time limit of its own. A part that nobody asks for again ends then.
+ */
+export const LINGER_MS = 15_000;
+/** requests that the service worker gave up on make one message: those of this many ms, and the next message after a minute at the earliest */
+const UNANSWERED_MS = 2000;
+const UNANSWERED_PAUSE_MS = 60_000;
 
+/** An error with the HTTP status the reply should carry (404 unknown volume, 403 needs approval, 421 not here, ...). */
 export class VolumeError extends Error {
   constructor(
     readonly status: number,
@@ -81,6 +96,10 @@ export interface HostOptions {
   onError?: (message: string) => void;
   /** an image could not be read: true when the device has no more memory, and the page frees some. Then it is asked again (503), without a message each */
   short?: (e: unknown) => boolean;
+  /** whether the page was hidden at any time since `since` (Date.now()). A browser may stop a hidden page: what waited then has not failed */
+  wasHidden?: (since: number) => boolean;
+  /** whether this page shows the volume: only then a request that the service worker gave up on is worth a message */
+  shows?: (which: VolumeKind, id: string) => boolean;
   /** page visibility and focus, used by the worker to break ties between pages */
   visible?: () => boolean;
   focused?: () => boolean;
@@ -89,7 +108,7 @@ export interface HostOptions {
    * requests from the moment Neuroglancer restores a shared link, long before the rest of the page exists)
    */
   ready?: Promise<unknown>;
-  /** how long a request waits for `ready` before it answers 503 (default 120 s) */
+  /** how long a request waits for `ready` before it answers 503 (default 120 s; less than ANSWER_MS, or nobody learns the reason) */
   readyTimeoutMs?: number;
   /** this page's token (virtual/<token>/...): claims and requests for any other token are not this page's (issue #73) */
   token?: string;
@@ -208,7 +227,27 @@ export class VolumeHost {
    * this page made when the worker picked it; when its claim is lower now, it answers 421 (not here any more).
    */
   async serve(req: VolumeRequest, minRank?: ClaimRank, signal?: AbortSignal): Promise<VolumeReply> {
+    const limit = timeLimit(signal, ANSWER_MS);
+    const work = timeLimit(signal, ANSWER_MS + LINGER_MS);
+    const late = new Promise<VolumeReply>((answer) =>
+      limit.signal.addEventListener('abort', () => signal?.aborted || answer(errorReply(503, 'not ready in time: ask again'))),
+    );
+    try {
+      return await Promise.race([late, this.answer(req, minRank, work.signal, limit.signal, signal).finally(work.done)]);
+    } finally {
+      limit.done();
+    }
+  }
+  /** `signal` ends the work. `late`: the request has its answer, so what becomes of the work is not said; `gone`: nobody waits for it */
+  private async answer(
+    req: VolumeRequest,
+    minRank: ClaimRank | undefined,
+    signal: AbortSignal,
+    late: AbortSignal,
+    gone?: AbortSignal,
+  ): Promise<VolumeReply> {
     const st = this.stat(req);
+    const since = Date.now();
     st.requests++;
     let r: VolumeReply;
     let expected: number | null = null;
@@ -248,7 +287,8 @@ export class VolumeHost {
       }
       r = checkReply(r, req, expected);
     } catch (e) {
-      if (signal?.aborted) return errorReply(499, 'nobody waits for this chunk any more'); // not a failure
+      if (gone?.aborted) return errorReply(499, 'nobody waits for this chunk any more'); // not a failure
+      if (late.aborted) return errorReply(503, 'not ready in time: ask again'); // nor is this
       if (e instanceof VolumeError && e.quiet) return errorReply(e.status, e.message);
       if (req.which !== 'seg' && this.options.short?.(e)) return errorReply(503, 'this device has no more memory'); // a model is not run again and again
       // a read that failed after its retries (zarr.js marks it `transient`) is 503, which Neuroglancer retries; never an empty volume
@@ -261,12 +301,31 @@ export class VolumeHost {
       st.lastError = new TextDecoder().decode(r.body);
       // 421 is re-claimed by the worker; 403 waits for the person's approval, which the volume's provider asks for once
       // an outage fails every chunk: tell the UI once per interval, not once per chunk
-      const quiet = transient && Date.now() - this.lastTransientNote < TRANSIENT_NOTE_MS;
+      const quiet = transient && (Date.now() - this.lastTransientNote < TRANSIENT_NOTE_MS || !!this.options.wasHidden?.(since));
       if (transient && !quiet) this.lastTransientNote = Date.now();
       if (r.status !== 421 && r.status !== 403 && !quiet)
         this.options.onError?.(`virtual volume request failed: ${st.lastError.slice(0, 300)}`);
     }
     return r;
+  }
+
+  private unanswered = 0;
+  private nextUnanswered = -Infinity;
+  /**
+   * The service worker gave up on a request (504). A page that stood still while it was hidden has not failed, and many requests make one
+   * message (#442). The service worker does not say when it asked: at most SERVE_TIMEOUT_MS ago.
+   */
+  private gaveUp(n: VolumeErrorNotice): void {
+    const now = Date.now();
+    if (this.options.wasHidden?.(now - SERVE_TIMEOUT_MS) || !this.options.shows?.(n.which, n.id)) return;
+    if (this.unanswered++) return; // the message for the first one will count it
+    const wait = Math.max(UNANSWERED_MS, this.nextUnanswered - now);
+    this.nextUnanswered = now + wait + UNANSWERED_PAUSE_MS;
+    setTimeout(() => {
+      const many = this.unanswered === 1 ? 'one part' : `${this.unanswered} parts`;
+      this.unanswered = 0;
+      this.options.onError?.(`${many} of the view got no answer in time; the viewer asks again`);
+    }, wait);
   }
 
   /**
@@ -316,7 +375,11 @@ export class VolumeHost {
           this.options.short?.(e);
           send(errorReply(503, 'the answer could not be sent'));
         }
-      } else if (m.kind === 'hw-volume-error' && onNotice && (token === null || this.isMine(token))) onNotice(m as VolumeErrorNotice);
+      } else if (m.kind === 'hw-volume-error' && (token === null || this.isMine(token))) {
+        const n = m as VolumeErrorNotice;
+        if (n.status === 504 && this.options.shows) this.gaveUp(n);
+        else onNotice?.(n);
+      }
     };
     container.addEventListener('message', handler);
     container.startMessages?.(); // deliver messages queued before this listener existed

@@ -47,12 +47,11 @@ export class Wanted {
   private readonly looks = new Set<() => void>();
   private timer: ReturnType<typeof setInterval> | undefined;
   /**
-   * `pixel`: the size of a pixel now (um), null when not known, and then nothing is put aside. `holdMs`: how long a chunk waits before it is
-   * answered with 503, which Neuroglancer asks again (the service worker waits no longer than 290 s).
+   * `pixel`: the size of a pixel now (um), null when not known, and then nothing is put aside. How long a chunk may wait is not decided here:
+   * its request has one time limit, however often it is put aside (host.ts, ANSWER_MS).
    */
   constructor(
     private readonly pixel: () => number | null,
-    private readonly holdMs = 240_000,
     private readonly everyMs = 150,
   ) {}
   needs(voxel: number): boolean {
@@ -95,11 +94,9 @@ export class Wanted {
   }
   private back(voxel: number, signal?: AbortSignal): Promise<void> {
     if (!signal?.aborted && this.needs(voxel)) return Promise.resolve();
-    const since = Date.now();
     return new Promise((go, no) => {
       const off = this.watch(() => {
-        const late = Date.now() - since > this.holdMs;
-        if (signal?.aborted || late) {
+        if (signal?.aborted) {
           off();
           no(new VolumeError(503, 'no view needs this level now', true));
         } else if (this.needs(voxel)) {
