@@ -7,6 +7,7 @@
 // The records of a shape that is no longer in a document stay in the document's own `records` (label schema 1.5.0), with its
 // `shape.delete`. The page has no tool that joins or splits shapes yet; their records are read and kept like the others.
 // Nothing here decides how much a shape counts: whoever trains or makes a benchmark chooses from the history (docs/labels/QA.md).
+import type { ShapeLabel } from './trace.js';
 import { inTime, joinRecs, newId, NO_NAME, timeAfter, type Rec } from './records.js';
 
 export const HISTORY_KINDS = [
@@ -60,6 +61,8 @@ export interface HistoryEdit {
   from?: Made | null;
   /** shape.join, shape.split and shape.delete: the old shape */
   of?: { id: string; author?: string; created?: string; from?: Made | null };
+  /** shape.delete and shape.class: the label and number that the shape had, so that the number is not given again (numbers.ts) */
+  had?: { label: ShapeLabel; number?: number };
 }
 /**
  * The records of a shape after an edit. `fresh`: the ids of the records written on this page since the file was opened. One kind of edit
@@ -81,6 +84,7 @@ export function edited(
     if (e.of.created) r.created = e.of.created;
     if (e.of.from) r.from = e.of.from;
   }
+  if (e.had?.number) [r.label, r.number] = [{ ...e.had.label }, e.had.number];
   return { records: [...list, r].sort(inTime), id: r.id };
 }
 

@@ -11,6 +11,14 @@ The **Run** tab lists Python next to the model: an example that outlines tissue,
 marks comes back as proposed shapes, which you keep or remove. A project file holds the code of the shapes you kept.
 While code or a model runs, the tab shows the time and the step. See [the guide](user/GUIDE.md#4-draw-and-label-regions-annotate).
 
+### A shape keeps its number
+
+When you delete Cortex 1, Cortex 2 stays Cortex 2, and the next shape takes the next number that Cortex has not used. Undo brings
+Cortex 1 back. No number is given twice on an image,
+also after Undo or a reload. The number is saved with the shape, so a comment or a message that names a shape stays true. Shapes of older files
+get their numbers once, in the order they were drawn. When you open the file of somebody else beside your own shapes, a name that is there twice
+says whose it is.
+
 ### Labels and brain regions over an image (issue #419)
 
 Images of DANDI 001762 (macaque sections) and the slabs of DANDI 000108 now have a layer **Regions** in the **Display** panel, off at first: outlines, the name

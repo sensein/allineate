@@ -20,8 +20,8 @@
 //              re-import as label-schema JSON (docs/labels/SCHEMA.md; provenance source=human, tool=allineate.trace).
 import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, planeSlab, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds,
   isClosedKind, minVertices, endsAtStart, simplifyClosed, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
-  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, holdsVoxelCentre, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeCentre, factorAt, rescaleLabels } from './trace.js';
-import { labelKey } from './labels.js';
+  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, holdsVoxelCentre, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeNumber, shapeCentre, factorAt, rescaleLabels } from './trace.js';
+import { ShapeNumbers, labelKey } from './labels.js';
 import { runOf, runProvenance } from './proposals.js';
 import { COMMENT_LIMITS, act, alsoAway, awayKinds, awayText, bothAway, commentsText, countComments, fileHere, joinAll, limitFile, NO_NAME, noneAway, NONE_AWAY, notBackText, readRecords, readTalk, recordsForView, rename, stillAway, takeIn, withRecordsIn } from './comments.js';
 import { contentChange, levelFactor, xPerPixel } from './core.js';
@@ -227,6 +227,10 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     return { type: 'polyline', id: 'trace-' + s.id, points: pts, description: JSON.stringify(m), props: [names.indexOf(s.axis), slab.plane, slab.half, outlineColor(s), hidden.has(s.id) ? 1 : 0] };
   }
   const hasLoaded = () => store.edits.some((e) => e.loaded);
+  // The number of a shape within its label ("Cortex 2", packages/annotate/src/numbers.ts): a shape that is made takes the next one and keeps it
+  const numbers = new ShapeNumbers(), numbered = function* () { yield* store.shapes; yield* making; for (const x of coming.values()) yield x.s; };
+  try { const f = window.parent !== window && window.parent.__numbersAgain; if (f) numbers.take(f()); } catch (e) { /* another origin above */ }   // the highest ones of the view that comes up
+  const nextNumber = (label) => numbers.next(label, numbered()), numberAll = () => numbers.fill(store.shapes, [...making, ...[...coming.values()].map((x) => x.s)]);   // all: those of an older file or link
   const heldByNone = (e) => !e.shape && !e.removed && !!e.data && e.data.length > 0;   // voxels of a file that no shape holds
   // the file of a loaded edit, by its doc_id, which stays over a save; read from the file's text, so it comes along wherever that goes. One file is loaded at a time
   let idText = null, idSeen = '';
@@ -261,7 +265,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   }
   const isSaved = (e) => saved.edits.has(e);
   /** all that this module holds, with these shapes */
-  const stateWith = (edits) => ({ level: grid.level, shape: [...grid.shape], vs: [...grid.vs], edits, saved: [...saved.edits], stale: !!saved.stale, bases: [...bases], hidden: [...hidden], drawnOn: [...drawnOn], mine: [...mine], fromFile: [...fromFile], away,
+  const stateWith = (edits) => ({ level: grid.level, shape: [...grid.shape], vs: [...grid.vs], edits, saved: [...saved.edits], stale: !!saved.stale, bases: [...bases], hidden: [...hidden], drawnOn: [...drawnOn], numbers: numbers.most(edits.flatMap((e) => e.shape || []), true), mine: [...mine], fromFile: [...fromFile], away,
     ...(coming.size ? { coming: [...coming.values()].map((x) => ({ a: x.a, m: x.m, records: left.get(idOf(x)) || NO_RECORDS })), axes: Object.keys(outlineDims()) } : {}) });
   const withComing = (a) => (coming.size ? { ...[...coming.values()].reduce((b, x) => alsoAway(b, left.get(idOf(x)) || NO_RECORDS), a || NONE_AWAY), shapes: [...new Set([...((a && a.shapes) || []), ...[...coming.values()].map(idOf)])] } : a);
   /** everything that was last saved, as an Away: what is missing when this image opens again and its shapes do not come back (#539) */
@@ -348,7 +352,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const shape2 = [g.shape[AXIS_INDEX[pa]], g.shape[AXIS_INDEX[pb]]], spacing = [g.vs[AXIS_INDEX[pa]], g.vs[AXIS_INDEX[pb]]];
     lastTry = { axis, index, kind, lo: lo.map((v) => +v.toFixed(1)), hi: hi.map((v) => +v.toFixed(1)), shape: shape2, level: g.level, off: g.off };
     const base = { id: meta.id || shapeId(), kind, closed, fill: filled, mode: filled || redraw ? spec.mode : 'add', cls: spec.cls, label: meta.label || labelFor(spec),
-      axis, index, level: g.level, author: meta.author || opt.annotator || 'anonymous', created: meta.created || drawnAt(), ...(shapeName(meta.name) ? { name: shapeName(meta.name) } : {}), ...(meta.records && meta.records.length ? { records: meta.records } : {}) };
+      axis, index, level: g.level, author: meta.author || opt.annotator || 'anonymous', created: meta.created || drawnAt(), ...(shapeName(meta.name) ? { name: shapeName(meta.name) } : {}), ...(shapeNumber(meta.number) ? { number: shapeNumber(meta.number) } : {}), ...(meta.records && meta.records.length ? { records: meta.records } : {}) };
     const color = redraw ? shapeColor(meta.color) : shapeColor(meta.color) || colorOfLabel(base.label); if (color) base.color = color;
     if (store.shapes.some((q) => q.id === base.id)) return fail(`trace: a shape with id ${base.id} is already in the view`);
     let e, n = 0, changed = 0, r = null;
@@ -375,6 +379,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (g !== grid && (store.edits.length || store.canUndo)) return fail('trace: the labels changed while the shape was filled: draw it again');
     if (g !== grid) { if (store.canRedo) { const rev = store.rev; store = new TraceStore(); store.rev = rev + 1; e = { ...e, id: store.newId() }; } grid = g; }   // its number is the new store's, or the next shape gets the same one and both are deleted together
     if (into) { into.push(e); return e; }                                        // kept together with others: the caller adds them as one step
+    if (!redraw && !e.shape.number) e.shape.number = nextNumber(e.shape.label);
     if (redraw) { store.addBase(e); drew.set(store, (drew.get(store) || 0) + 1); } else store.add(e);   // a link's shapes are there from the start, as a file's: undo does not take them off
     const s = e.shape; if (!redraw) { drawnOn.set(s.id, Math.floor(points[0][(idx || dimIdx())[axis]])); if (!sel) pick(s.id, true); }
     last = { id: e.id, sid: s.id, kind, closed, fill: filled, task: e.task, cls: spec.cls, mode: s.mode, axis, index, voxels: changed, inside: n, vertices: s.vertices, level: g.level,
@@ -447,10 +452,10 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const kindNow = (d, shut = false) => (opt.fill || shut ? d.kind : 'line');
   function finish(shut = false) {
     const d = drawing; drawing = null; d.hover = null; d.fill = opt.fill; d.spec.mode = d.fill ? opt.mode : 'add'; if (!d.fill && !d.clicks) shut = endsAtStart(d.scr.map((q) => q.split(',').map(Number)), reach);
-    d.simplify = d.clicks ? 0 : opt.simplify; d.kind = kindNow(d, shut); paint(d.ov, d.kind); render(d); d.id = shapeId(); d.created = drawnAt(); d.label = labelFor(d.spec); d.author = opt.annotator || 'anonymous';
+    d.simplify = d.clicks ? 0 : opt.simplify; d.kind = kindNow(d, shut); paint(d.ov, d.kind); render(d); d.id = shapeId(); d.created = drawnAt(); d.label = labelFor(d.spec); d.number = nextNumber(d.label); d.author = opt.annotator || 'anonymous';
     making.push(d); if (!sel) pick(d.id, true); else heard(); if (!d.clicks) requestAnimationFrame(() => follow(d));   // its outline stays until the filled shape is there
     const at = cleared; d.slow = setTimeout(() => note('trace: filling the shape (the first one loads Python and takes some seconds)', 'Filling the shape. The first one takes a few seconds.', 'hint'), 700);
-    track(addShape(d.pts, d.axis, d.spec, { kind: d.kind, fill: d.fill, simplify: d.simplify, meta: { id: d.id, label: d.label, author: d.author, created: d.created } }).then((e) => { if (!e && at === cleared) failed('shape', failWhy); }, (e) => { if (at !== cleared) return; failed('shape', pyWhy(e)); note('trace error: ' + (e.message || e), `The shape could not be filled: ${pyWhy(e)}.`, 'error'); })
+    track(addShape(d.pts, d.axis, d.spec, { kind: d.kind, fill: d.fill, simplify: d.simplify, meta: { id: d.id, label: d.label, author: d.author, created: d.created, number: d.number } }).then((e) => { if (!e && at === cleared) failed('shape', failWhy); }, (e) => { if (at !== cleared) return; failed('shape', pyWhy(e)); note('trace error: ' + (e.message || e), `The shape could not be filled: ${pyWhy(e)}.`, 'error'); })
       .finally(() => { if (at !== cleared) return; clearTimeout(d.slow); making.splice(making.indexOf(d), 1); d.ov.svg.remove(); if (chosen === d.id && !store.shapeEdit(d.id)) pick(null); else heard(); }));
   }
   window.addEventListener('click', (ev) => { if (pressed) { pressed = false; stop(ev); } }, true);   // else a point placed on a corner button also changes the layout
@@ -676,15 +681,15 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // when, the `kind` of edit, and for its outline or class what made the voxels it replaces; export rewrites that shape in the file and
   // keeps every other one as it was. What a loaded shape must keep says `held`. `touched`: it only takes the new color of its label,
   // which another shape was given: nobody edited it, so it records nothing
-  function asLoaded(e, edit, touched = false, kind = 'shape.outline', replaces = true) {
+  function asLoaded(e, edit, touched = false, kind = 'shape.outline', replaces = true, had = null) {
     if (!e.loaded) {                                                             // drawn here: its author says it. Found by a model and kept (#450): what the person changed is written down from the start
       const made = touched ? null : madeOf(runProvenance(e.shape.params)); if (!made) return edit;
-      const h = historyEdit(recordsOf(edit.shape), { shape: edit.shape.id, by: opt.annotator || NO_NAME, kind, ...(replaces ? { from: made } : {}) }, freshEdits); if (h.id) { freshEdits.add(h.id); mine.add(h.id); }
+      const h = historyEdit(recordsOf(edit.shape), { shape: edit.shape.id, by: opt.annotator || NO_NAME, kind, ...(replaces ? { from: made } : {}), ...(had ? { had } : {}) }, freshEdits); if (h.id) { freshEdits.add(h.id); mine.add(h.id); }
       return { ...edit, shape: withRecords(edit.shape, h.records) };
     }
     const keep = { loaded: e.loaded, ...(e.fixed ? { fixed: e.fixed } : {}), ...(e.rings ? { rings: e.rings } : {}), ...(e.made ? { made: e.made } : {}), ...(e.was ? { was: e.was } : {}) };
     if (touched) return { ...edit, ...keep, ...(e.edited ? { edited: true } : { touched: true }) };
-    const by = opt.annotator || NO_NAME, h = historyEdit(recordsOf(edit.shape), { shape: edit.shape.id, by, kind, ...(replaces && e.was ? { from: e.was } : {}) }, freshEdits);
+    const by = opt.annotator || NO_NAME, h = historyEdit(recordsOf(edit.shape), { shape: edit.shape.id, by, kind, ...(replaces && e.was ? { from: e.was } : {}), ...(had ? { had } : {}) }, freshEdits);
     if (h.id) { freshEdits.add(h.id); mine.add(h.id); }
     return { ...edit, ...keep, edited: true, shape: withRecords(edit.shape, h.records) };
   }
@@ -775,10 +780,11 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (op.op === 'remove') {
       const h = held(e); if (h && h.keeps.includes('delete')) throw new Error(h.why);
       if (e.loaded) {                                                            // export leaves it out of the file (#254); its history stays in the file's own list (#451)
-        const h = historyEdit(recordsOf(s), { shape: s.id, by: opt.annotator || NO_NAME, kind: 'shape.delete', of: { id: s.id, author: s.author, created: s.created, from: e.was } }, freshEdits); freshEdits.add(h.id); mine.add(h.id);
+        const h = historyEdit(recordsOf(s), { shape: s.id, by: opt.annotator || NO_NAME, kind: 'shape.delete', of: { id: s.id, author: s.author, created: s.created, from: e.was }, had: s }, freshEdits); freshEdits.add(h.id); mine.add(h.id);
         store.replace(e.id, { id: store.newId(), task: e.task, box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: e.loaded, removed: s.id, gone: h.records.filter(isHistory) });   // its comments go, as before
       }
       else store.remove(e.id);
+      numbers.gone(s.label, s.number);                                           // it is not given again; Undo brings the shape back with it
       if (chosen === id) select(null); refreshLayers();
       last = { op: 'remove', sid: id, task: e.task }; note(`trace: deleted the ${s.kind} on plane ${s.axis} ${planeOf(s)} (${store.shapes.length} shapes left)`, `${op.called || s.name ? shownText(op.called || s.name) : sentence(named(s.label)).slice(0, -1)} deleted.`, 'undo'); return last;
     }
@@ -797,9 +803,10 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       if (lab.source === 'list' && (lab.list !== e.task || !TRACE_TASKS[e.task].includes(lab.class))) throw new Error(`a label from list ${lab.list} cannot label a shape of label set ${e.task}`);
       const cls = lab.source === 'list' ? lab.class : s.cls, label = { ...lab, class: cls };
       const h = held(e); if (h && h.keeps.includes('class') && cls !== s.cls) throw new Error(h.why);
+      const other = labelKey(label) !== labelKey(s.label), number = other ? nextNumber(label) : s.number;   // the number is the label's
       const flat = (l) => JSON.stringify(l, Object.keys(l || {}).sort()); if (cls === s.cls && flat(label) === flat(s.label)) return last;   // the same label: nothing changes
-      const edit = asLoaded(e, { ...e, id: store.newId(), shape: colored({ ...s, cls, label }, colorOfLabel(label, s.id)), ...(e.data.length ? { fill: s.mode === 'add' ? cls : 0 } : {}) }, false, 'shape.class', cls !== s.cls);
-      store.replace(e.id, edit); refreshLayers();
+      const edit = asLoaded(e, { ...e, id: store.newId(), shape: colored({ ...s, cls, label, ...(number ? { number } : {}) }, colorOfLabel(label, s.id)), ...(e.data.length ? { fill: s.mode === 'add' ? cls : 0 } : {}) }, false, 'shape.class', cls !== s.cls, other ? s : null);
+      if (other) numbers.gone(s.label, s.number); store.replace(e.id, edit); refreshLayers();
       last = { op: 'label', sid: id, task: e.task, cls, label }; note(`trace: relabeled the ${s.kind} on plane ${s.axis} ${planeOf(s)} (a ${label.source} label, class ${className(cls)})`, `The label is now ${named(label)}.`); return last;
     }
     const h = held(e); if (h && h.keeps.includes('outline')) throw new Error(h.why);
@@ -887,6 +894,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
         const e = await addShape(p.points.map((v) => propGlobal(p, v)), 'z', { task: p.spec.task, cls: p.spec.cls, mode: 'add' }, { kind: 'freehand', fill: false, simplify: 0, smooth: 0, quiet: true, refresh: false, into: edits, meta: { label: p.spec.label, params } });
         if (at !== cleared) return 0; if (e) { drawnOn.set(e.shape.id, Math.floor(p.z)); done.add(p.id); } else why = failWhy;
       }
+      for (const { shape: s } of edits) s.number = numbers.next(s.label, [...numbered(), ...edits.map((e) => e.shape)]);   // one after another: they come in as one step
       if (edits.length) { store.add(...edits); setProps(props.filter((p) => !done.has(p.id))); refreshLayers(); }
       const n = edits.length, left = take.length - n;
       note(`trace: kept ${n} of ${take.length} shapes that a model found`, `${n === 1 ? `${sentence(named(edits[0].shape.label)).slice(0, -1)} added to the list.` : `${n} shapes added to the list.`}${left ? ` ${left} could not be kept: ${why}.` : ''}`, left ? 'error' : 'undo');
@@ -946,7 +954,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
         const x = ok[i], { a, m, s } = x; if (store.shapeEdit(s.id)) { coming.delete(a.id); continue; }   // a file brought it meanwhile
         const pts = s.closed ? a.points.slice(0, -1) : a.points, ax = s.axis || constantAxis(pts, idx, 0.1);
         if (!ax) { skip('not on an x-y, x-z or y-z plane', x); continue; }
-        const meta = { ...(s.id ? { id: s.id } : {}), label: s.label, author: s.author || 'anonymous', ...(s.created ? { created: s.created } : {}), ...(s.params ? { params: s.params } : {}), ...(s.color ? { color: s.color } : {}), ...(s.name ? { name: s.name } : {}), ...(left.has(s.id) ? { records: left.get(s.id) } : {}) };
+        const meta = { ...(s.id ? { id: s.id } : {}), label: s.label, author: s.author || 'anonymous', ...(s.created ? { created: s.created } : {}), ...(s.params ? { params: s.params } : {}), ...(s.color ? { color: s.color } : {}), ...(s.name ? { name: s.name } : {}), ...(s.number ? { number: s.number } : {}), ...(left.has(s.id) ? { records: left.get(s.id) } : {}) };
         const made = await addShape(pts, ax, { task: m.task, cls: s.cls, mode: s.mode }, { kind: s.kind, fill: s.fill, simplify: 0, smooth: 0, idx, meta, redraw: true, refresh: false, budget, quiet: true });
         if (at !== cleared) return;                                              // others are to come now
         if (made) { n++; coming.delete(a.id); saved = { ...saved, edits: new Set([...saved.edits, store.edits.at(-1)]) }; }   // saved, whatever the person drew meanwhile
@@ -959,7 +967,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
         custom ? 'some outlines were filled with a custom ng.trace.fill; the link redraws them with the default fill' : ''].filter(Boolean).join('; ');
       // the outlines are redrawn from the rebuilt shapes (so an older link's outlines get their plane data); outlines that were not
       // rebuilt (loaded from a file, over a limit, ...) stay as the link had them (pinned)
-      awayNow(); if (left.size) {                                                           // comments of shapes that did not come are not here
+      numberAll(); awayNow(); if (left.size) {                                                           // comments of shapes that did not come are not here
         for (const q of store.shapes) left.delete(q.id); away = [...left.values()].reduce(alsoAway, away); left.clear();
         const late = new Set(back ? back.changed : []); if (late.size) saved = { ...saved, edits: new Set([...saved.edits].map((e) => { if (!e.shape || !late.has(e.shape.id)) return e; const o = { ...e }; loose.add(o); return o; })) };
       }
@@ -1006,13 +1014,14 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const said = (sh) => (anonymous ? rename(recordsOf(sh), mine, who, NO_NAME) : recordsOf(sh));
     const shapeOf = (sh) => withRecords(anonymous ? { ...sh, ...(sh.author === who ? { author: 'anonymous' } : {}), ...(sh.edited_by === who ? { edited_by: 'anonymous' } : {}) } : sh, said(sh));
     const records = Object.fromEntries(store.edits.filter((e) => e.loaded && e.shape && recordsOf(e.shape) !== (fromFile.get(e.shape.id) || NO_RECORDS)).map((e) => [e.shape.id, said(e.shape)]));   // comments on shapes of the file
+    const given = own.length || numbers.given || Object.keys(records).length ? Object.fromEntries(store.edits.filter((e) => e.loaded && e.shape && e.shape.number).map((e) => [e.shape.id, e.shape.number])) : {};   // for shapes of an older file, which has no numbers. A file nobody changed stays as it is
     let off = 0; const meta = own.map((e) => { const m = { task: e.task, box: e.box, fill: e.fill, offset: off, length: e.data.length, ...(e.shape ? { shape: shapeOf(e.shape) } : {}), ...((q) => (q ? { prov: q } : {}))(e.prov || (e.shape && runProvenance(e.shape.params))),
       ...(e.loaded ? { base_shape: e.removed || e.shape.id, ...(e.removed ? { removed: true } : {}), ...(e.edited ? { edited: true } : {}) } : {}) }; off += e.data.length; return m; });
     const data = new Uint8Array(off); let o = 0; for (const e of own) { data.set(e.data, o); o += e.data.length; }
     const gone = store.edits.filter((e) => e.gone).reduce((l, e) => joinGone(l, e.gone), []);   // shapes deleted here (#451); document_js adds the file's
     const goneSaid = anonymous ? rename(gone, mine, who, NO_NAME) : gone;
     return pyCall(async (py) => { await withLabels(py); const fn = py.pyimport('ng').trace.document_js;
-      try { return fn(JSON.stringify(volumeDict()), JSON.stringify(meta), data, anonymous ? 'anonymous' : who, doc, baseId ? bases.get(baseId) : null, JSON.stringify(records), anonymous ? who : null, JSON.stringify(goneSaid)); } finally { fn.destroy(); } })
+      try { return fn(JSON.stringify(volumeDict()), JSON.stringify(meta), data, anonymous ? 'anonymous' : who, doc, baseId ? bases.get(baseId) : null, JSON.stringify(records), anonymous ? who : null, JSON.stringify(goneSaid), JSON.stringify(given), numbers.given || own.length ? JSON.stringify(numbers.most(numbered())) : null); } finally { fn.destroy(); } })
       .catch((e) => { throw new Error(pyWhy(e)); });   // what Python refused, in one line (at the cap of records, say)
   }
   // a label file is untrusted input (security review F12, #77): its size is checked before it is read, its structure and caps
@@ -1057,7 +1066,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       try { const meta = JSON.parse(t.get(0)), m = t.get(1), b = m.getBuffer('u8'); const data = b.data.slice(); b.release(); m.destroy(); return { meta, data }; } finally { t.destroy(); fn.destroy(); } })
       .catch((e) => { throw new Error(pyWhy(e)); });
     if (at !== cleared) throw new Error('the labels were cleared meanwhile');
-    if (replace) { api.clear(); grid = g; }                                         // read and checked: now the labels on screen go
+    if (replace) { api.clear(); numbers.clear(); grid = g; }                                         // read and checked: now the labels on screen go
     const bid = nextBase++; bases.set(bid, text);
     // loaded voxels are shown as blocks and loaded shapes drawn, in the order they were painted (#254): in a label set that splits
     // into its shapes (trace.load), the blocks hold what no shape covers and each filled shape brings its own voxels (`mask`), so it
@@ -1081,12 +1090,13 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       }
       edits.push({ id: store.newId(), task: o.task, ...vox, loaded: bid, ...(o.fixed ? { fixed: plain(o.fixed) } : {}), ...(o.made ? { made: plain(o.made) } : {}), ...(Array.isArray(o.rings) && o.rings.length ? { rings: o.rings.length } : {}), ...(madeOf(o.prov) ? { was: madeOf(o.prov) } : {}),
         shape: { id: o.id, kind: o.kind, closed: isClosedKind(o.kind), fill: !!o.fill && isClosedKind(o.kind), mode: o.mode, cls: o.cls, label: o.label, axis: o.axis, index: o.index, level: grid.level,
-          vertices: o.vertices, author: o.author || '', created: o.created || '', ...(o.params ? { params: o.params } : {}), ...(shapeColor(o.color) ? { color: shapeColor(o.color) } : {}), ...(shapeName(o.name) ? { name: shapeName(o.name) } : {}),
+          vertices: o.vertices, author: o.author || '', created: o.created || '', ...(o.params ? { params: o.params } : {}), ...(shapeColor(o.color) ? { color: shapeColor(o.color) } : {}), ...(shapeName(o.name) ? { name: shapeName(o.name) } : {}), ...(shapeNumber(o.number) ? { number: shapeNumber(o.number) } : {}),
           ...(o.edited_by ? { edited_by: plain(o.edited_by, 200), edited: plain(o.edited || '', 40) } : {}), ...(o.records.length ? { records: o.records } : {}), ...(typeof o.same === 'string' && o.same ? { same: o.same.slice(0, 300) } : {}) } });
     }
     for (const e of edits) if (e.shape && e.shape.records) fromFile.set(e.shape.id, e.shape.records);
     if (!edits.length) edits.push({ id: store.newId(), task: Object.keys(TRACE_TASKS)[0], box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid });   // keeps the file for export
-    store.addBase(...edits); saved = { ...saved, edits: new Set([...saved.edits, ...edits]) }; refreshLayers();
+    store.addBase(...edits); numbers.take(lab.numbers); for (const l of [lab.records, ...edits.map((e) => e.shape && e.shape.records)]) numbers.read(l); numberAll();   // the numbers of shapes that are gone, too
+    saved = { ...saved, edits: new Set([...saved.edits, ...edits]) }; refreshLayers();
     const change = grid.z.file ? contentChange(vol.content, grid.z.file.content) : 'same', changed = change === 'changed' ? 'The image has changed on DANDI since these labels were made: check that they still fit. ' : change === 'unknown' ? 'This page cannot tell whether the image has changed since these labels were made: DANDI has, or had, no checksum for it. ' : '';
     const lost = leftOut ? `. ${leftOut} comment record${leftOut === 1 ? ' was' : 's were'} left out: not readable, or over the limit` : '';
     note(`trace: ${changed}loaded ${r.meta.blocks.length} label blocks and ${r.meta.outlines.length} outlines (level ${grid.level})${talk.comments ? `, ${commentsText(talk)}` : ''}${madeBy([...r.meta.blocks, ...r.meta.outlines])}; links cannot carry loaded labels, export instead${elsewhere(vol)}${lost}`, ...(changed || lost ? [`${changed}Loaded: ${r.meta.blocks.length} label blocks and ${r.meta.outlines.length} outlines${elsewhere(vol)}${lost}.`] : []));
@@ -1167,7 +1177,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     /** what just happened on the page is the next step for undo: { undo, redo }, or null when it no longer counts */
     aside(s) { aside = s && { ...s, store, place: place(), undone: false }; },
     thickness,
-    clear() { cleared++; endWork(); if (drawing) endDrawing(); select(null); setProps([]); hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); pinned.clear(); coming.clear(); mine.clear(); fromFile.clear(); left.clear(); away = null; doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next shape picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
+    clear() { cleared++; endWork(); for (const s of numbered()) numbers.gone(s.label, s.number); if (drawing) endDrawing(); select(null); setProps([]); hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); pinned.clear(); coming.clear(); mine.clear(); fromFile.clear(); left.clear(); away = null; doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next shape picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
     counts: (task = opt.task) => store.counts(task),
     info: () => ({ grid: grid && { level: grid.level, shape: grid.shape, vs: grid.vs, off: grid.off }, edits: store.edits.length, doc, last, loaded: hasLoaded(), drawing: !!drawing, placing: drawing && drawing.clicks ? drawing.pts.length : 0, low: !!drawing && drawing.down.y > innerHeight / 2, ready: !!(drawing && drawing.clicks && drawing.pts.length >= minVertices(kindNow(drawing))), byHand: reach > 1, linkNote, lastTry, rebuildLog }),
     bounds: (task = opt.task) => taskBounds(store.edits, task),
@@ -1195,6 +1205,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     /** what people said about a shape (records of comments.ts), whether it was written here, and the comments of other files onto the shapes here (#462) */
     records: (id) => { const e = store.shapeEdit(id); return e ? recordsOf(e.shape) : NO_RECORDS; }, wrote: (id) => mine.has(id), addComments,
     fillPolylines: () => track(fillPolylines()), ngLines, exportJson,
+    /** the highest number of each label that no shape on screen shows, for a link, a project file and a reload (numbers.ts) */
+    numbers: () => numbers.most(numbered(), true),
     /** shapes are still being filled; settled(): until they are not */
     get busy() { return work.size > 0; }, settled, loadJson, loadFile,
     // take mark() before an export starts and give it to saved() once the file is out: what was drawn in between stays unsaved
@@ -1261,7 +1273,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       cleared++; const before = pin ? null : awayNow(); endWork(); if (drawing) endDrawing(); select(null);   // also what goes on, as the redrawing of a link: it must not add to these shapes
       const rev = store.rev, moved = String(g.vs) !== String(d.vs); grid = g; restock(d.edits, d.saved, rev); saved.stale = d.stale || moved;
       bases.clear(); for (const [k, text] of d.bases) { bases.set(k, moved ? rescaleLabels(text, d.vs, g.vs, pixelAxes(g)) : text); nextBase = Math.max(nextBase, k + 1); }
-      hidden.clear(); for (const id of d.hidden) hidden.add(id); hideRev++; drawnOn.clear(); for (const [id, plane] of d.drawnOn) drawnOn.set(id, plane);
+      numbers.take(d.numbers); hidden.clear(); for (const id of d.hidden) hidden.add(id); hideRev++; drawnOn.clear(); for (const [id, plane] of d.drawnOn) drawnOn.set(id, plane);
       mine.clear(); for (const id of d.mine) mine.add(id); fromFile.clear(); for (const [id, l] of d.fromFile) fromFile.set(id, l);
       left.clear(); coming.clear(); tries = 0; comingAsks = false; const axes = Object.keys(outlineDims()), here = (a) => (String(axes) === String(d.axes) ? a : { ...a, points: a.points.map((p) => axes.map((n) => p[d.axes.indexOf(n)])) });
       for (const x of d.coming || []) { coming.set(x.a.id, { a: here(x.a), m: x.m }); if (x.records.length) left.set(idOf(x), x.records); }   // serve goes on with these
@@ -1301,10 +1313,10 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const list = store.edits.filter((e) => e.shape).map((e) => {
         const s = e.shape, here = !!grid && inSlab(pos[gi[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], factorAt(grid.f, s.axis)));
         return { id: s.id, kind: s.kind, axis: s.axis, index: s.index, label: JSON.parse(JSON.stringify(s.label)), author: s.author, created: s.created, task: e.task, cls: s.cls,
-          color: outlineColor(s), hidden: hidden.has(s.id), closed: s.closed, fill: !!s.fill, here, plane: planeOf(s), planes: planesOf(s), drawnHere: drawnOn.has(s.id), ...(runOf(s.params) ? { run: true } : {}), saved: isSaved(e), chosen: s.id === chosen, mode: s.mode, ...(s.name ? { name: s.name } : {}), ...(talkOf(s) || {}), ...sizeOf(s), ...(e.loaded ? { loaded: true } : {}), ...((x) => (x ? { fixed: x.why, keeps: x.keeps } : {}))(held(e)),
+          color: outlineColor(s), hidden: hidden.has(s.id), closed: s.closed, fill: !!s.fill, here, plane: planeOf(s), planes: planesOf(s), drawnHere: drawnOn.has(s.id), ...(runOf(s.params) ? { run: true } : {}), saved: isSaved(e), chosen: s.id === chosen, mode: s.mode, ...(s.name ? { name: s.name } : {}), ...(s.number ? { number: s.number } : {}), ...(talkOf(s) || {}), ...sizeOf(s), ...(e.loaded ? { loaded: true } : {}), ...((x) => (x ? { fixed: x.why, keeps: x.keeps } : {}))(held(e)),
           ...(s.edited_by ? { edited_by: s.edited_by, edited: s.edited } : {}), ...historyOf(e) };
       });
-      return [...list, ...making.map((d) => ({ id: d.id, kind: d.kind, axis: d.axis, index: null, plane: d.plane, planes: [d.plane, d.plane], drawnHere: true, label: d.label, author: d.author, created: d.created, task: d.spec.task, cls: d.spec.cls, color: outlineColor(d.spec), hidden: false, here: planeIn(d.panel, d.axis) === d.plane, saved: false, chosen: d.id === chosen, mode: d.spec.mode, filling: true }))];
+      return [...list, ...making.map((d) => ({ id: d.id, kind: d.kind, axis: d.axis, index: null, plane: d.plane, planes: [d.plane, d.plane], drawnHere: true, label: d.label, number: d.number, author: d.author, created: d.created, task: d.spec.task, cls: d.spec.cls, color: outlineColor(d.spec), hidden: false, here: planeIn(d.panel, d.axis) === d.plane, saved: false, chosen: d.id === chosen, mode: d.spec.mode, filling: true }))];
     },
     /** hide or show several shapes at once; those that went meanwhile are passed over. One rebuild of the layers for all of them
      *  (a project file may hide up to 200,000 shapes, issue #253): the shapes there are looked up once, not searched for each id */
