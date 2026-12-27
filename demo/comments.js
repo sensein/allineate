@@ -308,10 +308,13 @@ function stillAway(a, lists) {
   const rest = { ...a, comments: a.comments.filter((id) => !adds.has(id)), earlier: a.earlier.filter((id) => !was.has(id)) };
   return noneAway(rest) ? null : rest;
 }
+function withMissing(a, ids) {
+  return ids.length ? { ...NONE_AWAY, ...a, shapes: [.../* @__PURE__ */ new Set([...a?.shapes ?? [], ...ids])] } : a;
+}
 function withoutTalk(v, noShapes = false) {
   const k = readTalk(v);
   if (!k) return null;
-  const own = k.own ?? [], talk = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away), away = noShapes && own.length ? { ...NONE_AWAY, ...talk, shapes: [.../* @__PURE__ */ new Set([...talk?.shapes ?? [], ...own])] } : talk;
+  const own = k.own ?? [], talk = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away), away = noShapes ? withMissing(talk, own) : talk;
   return { asset: k.asset, of: [], changed: [], mine: [], ...!noShapes && own.length ? { own } : {}, away: noneAway(away) ? null : away };
 }
 var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length || a.waiting);
@@ -425,5 +428,6 @@ export {
   stillAway,
   takeIn,
   threadsOf,
+  withMissing,
   withoutTalk
 };

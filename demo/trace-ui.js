@@ -22,7 +22,7 @@ import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, dis
   isClosedKind, minVertices, endsAtStart, simplifyClosed, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
   inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeCentre, factorAt, rescaleLabels } from './trace.js';
 import { labelKey } from './labels.js';
-import { COMMENT_LIMITS, act, alsoAway, awayKinds, awayText, commentsText, countComments, fileHere, joinAll, limitFile, NO_NAME, noneAway, NONE_AWAY, notBackText, readRecords, readTalk, recordsForView, rename, stillAway, takeIn } from './comments.js';
+import { COMMENT_LIMITS, act, alsoAway, awayKinds, awayText, commentsText, countComments, fileHere, joinAll, limitFile, NO_NAME, noneAway, NONE_AWAY, notBackText, readRecords, readTalk, recordsForView, rename, stillAway, takeIn, withMissing } from './comments.js';
 import { contentChange, levelFactor, xPerPixel } from './core.js';
 import { PROJECT_LIMITS, checkLabelFile, checkLabelFileSize } from './project.js';   // the caps every label and project file reader shares
 
@@ -111,7 +111,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (!away && !late.length) return null; if (seenAway.of !== away || seenAway.store !== store || seenAway.rev !== store.rev || seenAway.key !== key) {
       const removed = store.edits.filter((e) => e.removed).map((e) => e.removed), lists = [...store.shapes.map(recordsOf), ...removed.map((id) => fromFile.get(id) || NO_RECORDS)];
       const file = away && fileHere(stillAway(away, lists), [...store.shapes.map((q) => q.id), ...removed], store.edits.filter((e) => e.loaded).map(fileOf));
-      seenAway = { of: away, store, rev: store.rev, key, now: !late.length ? file : { ...NONE_AWAY, ...file, ...(waits ? { waiting: late.length } : { shapes: [...new Set([...((file && file.shapes) || []), ...late])] }) } };
+      seenAway = { of: away, store, rev: store.rev, key, now: !late.length ? file : waits ? { ...NONE_AWAY, ...file, waiting: late.length } : withMissing(file, late) };
     }
     return seenAway.now;
   }
@@ -827,7 +827,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
         for (const q of store.shapes) left.delete(q.id); away = [...left.values()].reduce(alsoAway, away); left.clear();
         const late = new Set(back.changed); if (late.size) saved = { ...saved, edits: new Set([...saved.edits].map((e) => { if (!e.shape || !late.has(e.shape.id)) return e; const o = { ...e }; loose.add(o); return o; })) };
       }
-      if (own.size) { const missed = notHere([...own]); own.clear(); if (missed.length) away = { ...NONE_AWAY, ...away, shapes: [...new Set([...((away && away.shapes) || []), ...missed])] }; }   // those the redraw did not bring, over a limit, say (#531)
+      if (own.size) { const missed = notHere([...own]); own.clear(); away = withMissing(away, missed); }   // those the redraw did not bring, over a limit, say (#531)
       refreshLayers();
       note(`trace: redrew ${n} strokes from the link's outlines${sk ? ` (skipped: ${sk})` : ''}${linkNote ? '. Note: ' + linkNote : ''}`, back ? notBackText(skipped, custom) : undefined);   // a reload: no link to speak of, and only what did not come back
     })();
@@ -1054,14 +1054,14 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     /** the comments as they were last saved, for a reload (KeptTalk of comments.ts). Those on the shapes of a file stay in that file, as the shapes do */
     savedTalk() {
       const of = [...left], changed = back ? back.changed.filter((id) => left.has(id)) : [], ids = new Set(); awayNow(); let gone = stillAway(away, [...saved.edits].filter((e) => e.shape && !e.loaded).map((e) => recordsOf(e.shape))) || NONE_AWAY;
-      const shapes = new Set(gone.shapes || []), labels = new Set(gone.labels || []);   // a file, its shapes included, does not come back (#254)
+      const files = [], labels = new Set(gone.labels || []);   // a file, its shapes included, does not come back (#254)
       for (const e of saved.edits) {
-        if (e.loaded) { if (e.shape) shapes.add(e.shape.id); else if (heldByNone(e)) labels.add(fileOf(e)); }
+        if (e.loaded) { if (e.shape) files.push(e.shape.id); else if (heldByNone(e)) labels.add(fileOf(e)); }
         const l = e.shape ? recordsOf(e.shape) : NO_RECORDS; if (!l.length) continue; if (e.loaded) { gone = alsoAway(gone, l); continue; }
         const now = store.lastShape(e.shape.id), v = recordsForView(l, now ? recordsOf(now) : l); of.push([e.shape.id, v.records]); gone = { ...gone, earlier: [...new Set([...gone.earlier, ...v.earlier])] }; if (v.changed || loose.has(e)) changed.push(e.shape.id);
         for (const r of v.records) if (mine.has(r.id)) ids.add(r.id);
       }
-      gone = { ...gone, ...(shapes.size ? { shapes: [...shapes] } : {}), ...(labels.size ? { labels: [...labels] } : {}) };
+      gone = withMissing({ ...gone, ...(labels.size ? { labels: [...labels] } : {}) }, files);
       const drawn = [...new Set([...[...saved.edits].filter((e) => e.shape && !e.loaded).map((e) => e.shape.id), ...own])];   // what the reload brings back from the view (#531)
       return { asset: imageIds(), of, changed, mine: [...ids, ...(back ? back.mine.filter((id) => mine.has(id) && !ids.has(id)) : [])], ...(drawn.length ? { own: drawn } : {}), away: noneAway(gone) ? null : gone };
     },
