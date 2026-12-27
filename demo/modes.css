@@ -1,6 +1,6 @@
 /* UI modes (issue #19, docs/design/UI-MODES.md): loaded by demo/modes.js only behind ?ui=modes. A mode is a CSS grid of
    the same #app container; the Neuroglancer frame (main) never moves, only its grid area changes. */
-html[data-page="app"] body { visibility:visible; }   /* demo/index.html hides the app's page until these styles are there (#426) */
+html[data-page="app"] body { visibility:visible; }   /* an index.html from before #498, kept by the browser after a deploy, hides the page until this shows it (#426) */
 body.hw-modes { font-size:13px; }
 body.hw-modes aside { display:none; }
 #hw-top { flex:none; display:flex; align-items:center; gap:12px; padding:5px 12px; min-height:44px; background:var(--panel); border-bottom:1px solid var(--line); position:relative; z-index:30; }
