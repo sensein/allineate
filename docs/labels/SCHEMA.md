@@ -281,6 +281,10 @@ lose. `author`, `created` and `prov` stay on the shape, and no record repeats th
 - Two copies of a record are joined field by field, whatever their order: a value before none, a name before "anonymous"
   (`by`, `author`, `from.annotator`), and else the larger one; of copies of different times, the earlier one whole
   (`records.ts` `sameRec`, `hwseg.labels.join_records`; the cases are in `tests/fixtures/history/join.json`).
+- A merge (`hwseg.merge`) takes the shapes of the label sets it takes, and of a merged file those of the person whose sets
+  it takes: a shape in no set is the person's in its id (`<person>/<id>`). Merged again (`hwseg.merge.inputs_of`: one input
+  per person), each shape is there once, with the id it had (#562). The merge names what it did not take, in its report and
+  in the inputs of the candidate records (`not_taken`: counts by `sets`, `tasks` and `people`).
 - A merge (`hwseg.merge`) keeps the records of each shape, with the `shape` id they had, and joins the `records` of every
   input, each once (by `kind` and `id`). A shape that one input deleted and another still has stays, with the records of both,
   and a person decides: its `shape.delete` names the same id, author and time it was drawn (`of`, `author`, `created`), by the

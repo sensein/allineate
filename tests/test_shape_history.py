@@ -265,8 +265,8 @@ def test_a_copy_kept_beside_the_one_deleted_in_a_merged_file_says_nothing_of_the
             {"id": "dana-delete-0001", "shape": gone.id, "by": "Dana", "at": "2026-12-27T09:01:00.000Z", "kind": "shape.delete",
              "of": gone.id, "author": gone.author, "created": gone.created, **frm}]
     m.records = dana
-    again = M.merge_documents([M.AuthorInput("q", m, sets={"regions": "regions__candidate"}), M.AuthorInput("b2", draft)],
-                              merged_by="merger", date="2026-12-27", doc_id="merged-again").doc
+    a1 = [i for i in M.inputs_of(m) if i.author == "a1"]                  # Ben's labels of the merged file, and the draft (#562)
+    again = M.merge_documents([*a1, M.AuthorInput("b2", draft)], merged_by="merger", date="2026-12-27", doc_id="merged-again").doc
     text = L.canonical_json(again.to_dict())
     if os.environ.get("UPDATE_HISTORY_FIXTURES"):
         (HISTORY / "merged-again.json").write_text(text)
