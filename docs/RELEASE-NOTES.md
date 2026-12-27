@@ -5,6 +5,13 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### Labels and brain regions over an image (issue #419)
+
+Images of DANDI 001762 (macaque sections) now have a layer **Regions** in the **Display** panel, off at first: outlines, the name
+under the pointer with the parts of the brain above it, and what the file says about its own errors. It says that software made them
+and that no anatomist has checked them. A link opens with the layer on. The slabs of DANDI 000108 get it when their labels are online.
+See [the guide](user/GUIDE.md#3-view-it-well-channels-and-navigation).
+
 ### The history of a shape (label format 1.5.0, issue #451)
 
 When you change a shape that came from a file, the file keeps what the change replaced: who drew it, or which model, and

@@ -1,0 +1,482 @@
+// Labels and brain regions as a layer over an image (issue #419): off until a person or a link switches it on. The files are those of the
+// dataset (find.ts); they are read whole (zarr.ts), drawn over the viewer (layer.ts), and said to be what they are (facts.ts). Its controls
+// stand in the Display panel. A region that is wrong is marked with the tools of Annotate, like anything else on the image.
+import { slabWarp, textUpTo, type JoinTable, type KnotRow } from '@hwseg/core';
+import { getJson } from '../dandi.js';
+import { h } from '../modes/dom.js';
+import type { OverlayViewer } from '../structures/overlay.js';
+import { loadTerms, type TermList } from '../structures/terms.js';
+import { regionsOf, rowsOf, setFacts, UNCHECKED, type Region, type SetFacts } from './facts.js';
+import { addressOf, findLabels, imageOf, labelPlace, type LabeledImage, type LabelPlace, type LabelSet } from './find.js';
+import { createRegionLayer, type DrawnRegion, type RegionLayer } from './layer.js';
+import { outlines, type PlaneRegion } from './outline.js';
+import { LabelError, readLabels, type LabelImage, type ReadBytes } from './zarr.js';
+
+export * from './facts.js';
+export * from './find.js';
+export * from './outline.js';
+export * from './zarr.js';
+
+/** what is on screen, as the shell knows it */
+export interface OnScreen {
+  /** another one: another image or slab, or the same slab with its strips at other places */
+  key: string;
+  /** a file of the archive */
+  file?: { dandiset: string; path: string };
+  /** a slab: um per voxel and um of the first voxel (z, y, x) */
+  slab?: { sub: string; session: string; sample: string; sp: readonly number[]; off: readonly number[] };
+  /** why its regions cannot be drawn as it is shown now */
+  no?: string;
+}
+export interface RegionsChoice {
+  on: boolean;
+  /** which label file, by its key */
+  set?: string;
+  fill?: boolean;
+  /** 0 to 100 */
+  alpha?: number;
+}
+export function readChoice(x: unknown): RegionsChoice | null {
+  const o = (x && typeof x === 'object' && !Array.isArray(x) ? x : {}) as Record<string, unknown>;
+  if (o.on !== true) return null;
+  const alpha = typeof o.alpha === 'number' && o.alpha >= 0 && o.alpha <= 100 ? Math.round(o.alpha) : undefined;
+  return {
+    on: true,
+    ...(typeof o.set === 'string' && /^[A-Za-z0-9]{1,80}$/.test(o.set) ? { set: o.set } : {}),
+    ...(o.fill === true ? { fill: true } : {}),
+    ...(alpha === undefined ? {} : { alpha }),
+  };
+}
+
+export interface RegionsOptions {
+  /** the Display panel */
+  root: HTMLElement;
+  /** the address of the site */
+  base: string;
+  shown(): OnScreen | null;
+  /** the viewer and its page; null while it starts */
+  viewer(): { viewer: OverlayViewer; doc: Document } | null;
+  log(message: string, kind?: string): void;
+}
+
+const bytes: ReadBytes = async (url, most) => {
+  for (let t = 0; ; t++) {
+    let r: Response;
+    try {
+      r = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+    } catch (e) {
+      if (t < 2) continue;
+      throw e;
+    }
+    // the storage of the archive says 404, or 403, for a part that is not there
+    if (r.status === 404 || r.status === 403) return null;
+    if (!r.ok) {
+      if (t < 2 && r.status >= 500) continue;
+      throw new Error(`the archive answered ${r.status}`);
+    }
+    if (+(r.headers.get('content-length') ?? 0) > most) throw new LabelError('a part of it is too large for this page');
+    const from = r.body!.getReader();
+    const parts: Uint8Array[] = [];
+    let n = 0;
+    for (;;) {
+      const { done, value } = await from.read();
+      if (done) break;
+      n += value.length;
+      if (n > most) {
+        await from.cancel().catch(() => {});
+        throw new LabelError('a part of it is too large for this page');
+      }
+      parts.push(value);
+    }
+    const all = new Uint8Array(n);
+    n = 0;
+    for (const p of parts) {
+      all.set(p, n);
+      n += p.length;
+    }
+    return all;
+  }
+};
+
+/** a label file that is open, and how its voxels lie in the viewer */
+interface Open {
+  image: LabelImage;
+  certain: LabelImage | null;
+  regions: Map<number, Region>;
+  facts: SetFacts;
+}
+interface Placed extends Open {
+  /** plane of the labels at a plane of the viewer; -1: none */
+  plane(z: number): number;
+  /** um in the space of the labels at a place of the viewer, and back (x, y) */
+  um(x: number, y: number): [number, number];
+  back(x: number, y: number): [number, number];
+  drawn: Map<number, { regions: DrawnRegion[]; list: PlaneRegion[] }>;
+}
+
+const KEPT = 6;
+const cssColor = (c: string) => (/^#[0-9a-f]{6}$/.test(c) ? c : '#ffffff');
+
+export function installRegions(o: RegionsOptions) {
+  let choice: RegionsChoice = { on: false };
+  let key = '';
+  let sets: LabelSet[] = [];
+  let now: { set: LabelSet; placed: Placed } | null = null;
+  let layer: { of: OverlayViewer; o: RegionLayer } | null = null;
+  let busy: AbortController | null = null;
+  let listed = '';
+  const opened = new Map<string, Promise<Open>>();
+  const once = <T>(f: () => Promise<T>) => {
+    let p: Promise<T> | null = null;
+    return () => (p ??= f().catch((e: unknown) => { p = null; throw e; })); // prettier-ignore
+  };
+  const site = async (path: string): Promise<unknown> => {
+    const r = await fetch(new URL(path, o.base));
+    if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
+    return r.json();
+  };
+  const datasets = once(() => site('collections/index.json'));
+  const joins = once(() => site('joins.json') as Promise<JoinTable>);
+  const terms = once<TermList[]>(() => loadTerms(o.base));
+
+  // ---- the controls
+  const box = h('input', { type: 'checkbox', id: 'regions-on' });
+  const which = h('select', { id: 'regions-set', 'aria-label': 'Which regions', hidden: true });
+  const fill = h('input', { type: 'checkbox', id: 'regions-fill' });
+  const alpha = h('input', {
+    type: 'range',
+    id: 'regions-alpha',
+    min: '10',
+    max: '100',
+    value: '100',
+    'aria-label': 'Opacity of the regions',
+  });
+  const status = h('p', { className: 'note', id: 'regions-status', role: 'status' });
+  const warn = h('div', { id: 'regions-warn' });
+  const said = h('div', {});
+  const names = h('ul', { id: 'regions-list' });
+  const count = h('summary', {});
+  const inPlane = h('details', {}, count, names);
+  const more = h('details', { id: 'regions-more' }, h('summary', {}, 'How sure is it?'), said);
+  const rest = h(
+    'div',
+    { hidden: true },
+    h('div', { className: 'ci-bar' }, h('label', {}, 'Opacity ', alpha), h('label', {}, fill, 'Fill')),
+    warn,
+    more,
+    inPlane,
+    h('p', { className: 'note' }, 'Something wrong? Mark it in Annotate and add a comment.'),
+  );
+  const own = h(
+    'div',
+    { id: 'regions', hidden: true },
+    h('div', { className: 'ci-bar' }, h('label', {}, box, h('b', {}, 'Regions')), which),
+    status,
+    rest,
+  );
+  o.root.append(own);
+  document.head.append(
+    h('style', {
+      textContent: `
+#regions { margin-top:8px; padding-top:6px; border-top:1px solid var(--line, #8884); }
+#regions input[type=range] { width:110px; margin:0; vertical-align:middle; }
+#regions summary { cursor:pointer; font-size:12.5px; margin-top:4px; }
+#regions ul { list-style:none; margin:4px 0 0; padding:0; max-height:180px; overflow:auto; font-size:12.5px; }
+#regions li { display:flex; gap:6px; align-items:baseline; } #regions li i { flex:none; width:10px; height:10px; border:1px solid #8888; }
+#regions li small { color:var(--muted); }
+#regions-warn p { margin:4px 0 0; padding:4px 8px; border-left:3px solid #e0a040; font-size:12.5px; }
+#regions [hidden] { display:none; }
+@media (pointer:coarse) { #regions .ci-bar label, #regions summary { min-height:44px; line-height:44px; } }`,
+    }),
+  );
+  const note = (t: string) => h('p', { className: 'note' }, t);
+  const say = (t: string) => {
+    status.textContent = t;
+  };
+
+  // ---- reading
+  async function open(place: LabelPlace, s: LabelSet, signal: AbortSignal): Promise<Open> {
+    const table = async (): Promise<Record<string, string>[]> => {
+      const url = s.table && (await addressOf(place, s.table, getJson, signal));
+      const r = url ? await fetch(url, { signal }) : null;
+      return r?.ok ? rowsOf((await textUpTo(r, 1e6)) ?? '') : [];
+    };
+    // names and certainty add to the regions; the regions show without them
+    const [image, certain, rows, words] = await Promise.all([
+      readLabels(s, bytes),
+      s.certain ? readLabels({ url: s.certain }, bytes).catch(() => null) : null,
+      table().catch(() => []),
+      terms().catch(() => []),
+    ]);
+    const same =
+      certain?.size.join() === image.size.join() && certain.first.join() === image.first.join() && certain.um.join() === image.um.join();
+    return { image, certain: same ? certain : null, regions: regionsOf(image.named, s.side, rows, words), facts: setFacts(s.side) };
+  }
+  /** where the labels lie in the viewer: over an opened image by its um, over a slab with its strips at the places of joins.json */
+  function put(f: Open, at: OnScreen, knots: readonly KnotRow[] | null, scale: readonly [number, number]): Placed {
+    const { image } = f;
+    const s = at.slab;
+    const [sz, sy, sx] = s ? (s.sp as [number, number, number]) : [1, ...scale];
+    const [oz, oy, ox] = s ? (s.off as [number, number, number]) : [0, 0, 0];
+    const warp = (y: number) => (knots ? slabWarp(knots, y) : [0, 0, 0]);
+    // the labels are thicker than the slab is bent: one plane of them for a plane of the viewer
+    const middle = warp(image.first[1] + (image.size[1] / 2) * image.um[1])[0]!;
+    return {
+      ...f,
+      plane(z) {
+        if (image.flat) return 0;
+        const i = Math.round((oz + z * sz + middle - image.first[0]) / image.um[0]);
+        return i >= 0 && i < image.size[0] ? i : -1;
+      },
+      um(x, y) {
+        const [px, py] = [ox + x * sx, oy + y * sy];
+        const w = warp(py);
+        return [px + w[2]!, py + w[1]!];
+      },
+      back(x, y) {
+        let py = y - warp(y)[1]!;
+        for (let k = 0; k < 8; k++) py = y - warp(py)[1]!;
+        return [(x - warp(py)[2]! - ox) / sx, (py - oy) / sy];
+      },
+      drawn: new Map(),
+    };
+  }
+  function planeOf(p: Placed, z: number) {
+    const i = p.plane(z);
+    if (i < 0) return { regions: [], list: [] };
+    let d = p.drawn.get(i);
+    if (!d) {
+      const { values, size, um, first } = p.image;
+      const list = outlines(values, size[2], size[1], i * size[1] * size[2]);
+      const regions = list.flatMap((r): DrawnRegion[] => {
+        const of = p.regions.get(r.id);
+        if (of?.none) return [];
+        const path = new Path2D();
+        const box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+        for (const ring of r.rings) {
+          for (let k = 0; k < ring.length; k += 2) {
+            const [x, y] = p.back(first[2] + (ring[k]! - 0.5) * um[2], first[1] + (ring[k + 1]! - 0.5) * um[1]);
+            if (k) path.lineTo(x, y);
+            else path.moveTo(x, y);
+            box[0] = Math.min(box[0], x);
+            box[1] = Math.min(box[1], y);
+            box[2] = Math.max(box[2], x);
+            box[3] = Math.max(box[3], y);
+          }
+          path.closePath();
+        }
+        return [{ id: r.id, color: cssColor(of?.color ?? ''), broken: !!of?.unused, path, box }];
+      });
+      p.drawn.set(i, (d = { regions, list }));
+    }
+    return d;
+  }
+  const named = (p: Placed, id: number): Region =>
+    p.regions.get(id) ?? { id, name: `label ${id}, without a name`, color: '#ffffff', above: [], trust: '', unused: '', none: false };
+  function tell(x: number, y: number, z: number) {
+    const p = now?.placed;
+    const i = p ? p.plane(z) : -1;
+    if (!p || i < 0) return null;
+    const { size, um, first, values } = p.image;
+    const [ux, uy] = p.um(x, y);
+    const [c, r] = [Math.round((ux - first[2]) / um[2]), Math.round((uy - first[1]) / um[1])];
+    if (c < 0 || r < 0 || c >= size[2] || r >= size[1]) return null;
+    const at = (i * size[1] + r) * size[2] + c;
+    const id = values[at]!;
+    if (!id) return null;
+    const g = named(p, id);
+    const above = g.above.length > 4 ? [...g.above.slice(0, 3), '…', g.above.at(-1)!] : g.above;
+    return {
+      id,
+      lines: [
+        g.name,
+        above.length ? `in: ${above.join(' › ')}` : '',
+        g.unused ? `Do not use this region: ${g.unused}.` : '',
+        p.certain?.values[at] === 2 ? 'Less certain here.' : '',
+        g.trust,
+      ].filter(Boolean),
+    };
+  }
+
+  // ---- showing
+  function clear() {
+    now = null;
+    listed = '';
+    layer?.o.set(null, { alpha: 1, fill: false });
+    rest.hidden = true;
+  }
+  function draw() {
+    const v = o.viewer();
+    if (!now || !v) return;
+    if (layer?.of !== v.viewer) {
+      layer?.o.dispose();
+      layer = {
+        of: v.viewer,
+        o: createRegionLayer(v.viewer, v.doc, tell, `Regions: ${now.placed.facts.status.replace(/^./, (c) => c.toLowerCase())}`),
+      };
+    }
+    const { placed } = now;
+    layer.o.set((z) => planeOf(placed, z).regions, { alpha: (choice.alpha ?? 100) / 100, fill: !!choice.fill });
+  }
+  /** the regions of the plane on screen, by name */
+  function list() {
+    const v = o.viewer();
+    if (!now || !v) return;
+    const { placed, set } = now;
+    const z = v.viewer.coordinateSpace.value.names.indexOf('z');
+    const at = placed.plane(z < 0 ? 0 : v.viewer.navigationState.position.value[z]!);
+    const k = `${set.path}|${at}`;
+    if (k === listed) return;
+    listed = k;
+    const { list } = planeOf(placed, z < 0 ? 0 : v.viewer.navigationState.position.value[z]!);
+    const all = list.map((r) => named(placed, r.id)).sort((a, b) => a.name.localeCompare(b.name));
+    count.textContent = all.length ? `In this plane (${all.length})` : 'No regions in this plane';
+    names.replaceChildren(
+      ...all.map((g) => {
+        const color = h('i', {});
+        color.style.background = cssColor(g.color);
+        return h(
+          'li',
+          { title: [...g.above, g.trust].filter(Boolean).join(' · ') },
+          color,
+          h('span', {}, g.name, g.unused ? h('small', {}, ' do not use') : null),
+        );
+      }),
+    );
+  }
+  function details(f: SetFacts) {
+    say(f.status);
+    warn.replaceChildren(...f.warn.map((t) => h('p', {}, t)));
+    said.replaceChildren(...[...f.trust, f.source].filter(Boolean).map(note));
+    if (!said.childNodes.length) said.append(note('The file does not say.'));
+    rest.hidden = false;
+  }
+  function render() {
+    box.checked = choice.on;
+    fill.checked = !!choice.fill;
+    alpha.value = String(choice.alpha ?? 100);
+    which.replaceChildren(...sets.map((s) => h('option', { value: s.key }, s.name)));
+    which.hidden = !choice.on || sets.length < 2;
+    if (now) which.value = now.set.key;
+  }
+
+  const imageOn = (at: OnScreen): LabeledImage | null =>
+    at.slab ? { sub: at.slab.sub, session: at.slab.session, sample: at.slab.sample } : at.file ? imageOf(at.file.path) : null;
+  async function show(at: OnScreen) {
+    busy?.abort();
+    const ctl = (busy = new AbortController());
+    const old = () => ctl.signal.aborted;
+    clear();
+    const image = imageOn(at);
+    const place = image && labelPlace(await datasets().catch(() => null), at.file?.dandiset ?? null);
+    if (old()) return;
+    own.hidden = !place;
+    sets = [];
+    say('');
+    render();
+    if (!place || !choice.on) return;
+    if (at.no) return say(at.no);
+    say('Looking for regions…');
+    try {
+      const found = await findLabels(place, image, getJson, ctl.signal);
+      if (old()) return;
+      sets = found;
+      const set = found.find((s) => s.key === choice.set) ?? found[0];
+      if (!set) return say('There are no regions for this image yet.');
+      render();
+      which.value = set.key;
+      say(`Reading ${set.name}…`);
+      let f = opened.get(set.url);
+      if (!f) {
+        // not stopped with the view: a person who comes back finds it read
+        opened.set(set.url, (f = open(place, set, new AbortController().signal)));
+        f.catch(() => opened.delete(set.url));
+        for (const url of [...opened.keys()].slice(0, -KEPT)) opened.delete(url);
+      }
+      const knots = at.slab ? (await joins()).slabs[`${at.slab.sub}/${at.slab.session}/${at.slab.sample}`]?.knots : null;
+      const got = await f;
+      if (at.slab && !knots) throw new LabelError('it is not known where the strips of this slab lie');
+      for (let v = o.viewer(); !v?.viewer.coordinateSpace.value.names.includes('x'); v = o.viewer()) {
+        await new Promise((r) => setTimeout(r, 200));
+        if (old()) return;
+      }
+      if (old()) return;
+      const cs = o.viewer()!.viewer.coordinateSpace.value as {
+        names: readonly string[];
+        scales?: ArrayLike<number>;
+        units?: readonly string[];
+      };
+      const um = (a: string) => (cs.units?.[cs.names.indexOf(a)] === 'm' ? cs.scales![cs.names.indexOf(a)]! * 1e6 : NaN);
+      if (!(um('x') > 0 && um('y') > 0)) throw new LabelError('the size of a pixel of this image is not known');
+      now = { set, placed: put(got, at, knots ?? null, [um('y'), um('x')]) };
+      details(got.facts);
+      render();
+      draw();
+      list();
+    } catch (e) {
+      if (old()) return;
+      const why = (e as Error).message;
+      say(
+        e instanceof LabelError
+          ? `The regions cannot be shown: ${why}.`
+          : `The regions could not be read (${why}). Switch them off and on to try again.`,
+      );
+      o.log(`regions: ${why}`, 'error');
+    }
+  }
+  const again = () => {
+    const at = o.shown();
+    key = at?.key ?? '';
+    if (at) void show(at);
+    else {
+      busy?.abort();
+      clear();
+      own.hidden = true;
+    }
+  };
+  box.onchange = () => {
+    choice = { ...choice, on: box.checked };
+    again();
+  };
+  which.onchange = () => {
+    choice = { ...choice, set: which.value };
+    again();
+  };
+  fill.onchange = () => {
+    choice = { ...choice, fill: fill.checked };
+    draw();
+  };
+  alpha.oninput = () => {
+    choice = { ...choice, alpha: +alpha.value };
+    draw();
+  };
+  setInterval(() => {
+    if ((o.shown()?.key ?? '') !== key) again();
+    else if (now) {
+      if (layer?.of !== o.viewer()?.viewer) draw(); // the viewer was loaded again
+      list();
+    }
+  }, 400);
+  return {
+    /** for links and project files; nothing when it is off */
+    state: (): RegionsChoice | undefined => (choice.on ? { ...choice, ...(now ? { set: now.set.key } : {}) } : undefined),
+    /** of a link or a project file; one without it leaves the regions off */
+    restore(x: unknown) {
+      choice = readChoice(x) ?? { on: false };
+      key = '';
+    },
+    /** for tests */
+    get info() {
+      return {
+        on: choice.on,
+        shown: !!now,
+        set: now?.set.key ?? null,
+        sets: sets.map((s) => s.key),
+        status: status.textContent,
+        names: now ? [...now.placed.regions.values()].map((r) => r.name) : [],
+      };
+    },
+    tell,
+  };
+}
+export { UNCHECKED };
