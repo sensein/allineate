@@ -671,6 +671,7 @@ var away = (drafts, done, d) => {
   return drafts.delete(d.id);
 };
 var browserDrafts = {
+  open,
   all: () => run("readonly", (s) => s.getAll()),
   async done() {
     const all = await run("readonly", (_s, done) => done.getAll());
@@ -736,12 +737,15 @@ var Drafts = class {
     this.tab = d.tab === void 0 ? session() : d.tab;
     this.wait = d.wait ?? 400;
     this.before = readNote(this.tab);
-    this.alive.hold(() => ({ page: this.page, has: this.entry, wants: this.before?.id ?? null }));
+    void this.store.open?.().catch(() => {
+    });
+    this.alive.hold(() => ({ page: this.page, has: this.entry, wants: this.first ? null : this.before?.id ?? null }));
   }
   d;
   page = crypto.randomUUID();
   entry = crypto.randomUUID();
   before;
+  first = false;
   held = false;
   replaces = null;
   n = 0;
@@ -752,6 +756,10 @@ var Drafts = class {
   work = Promise.resolve();
   wait;
   told = false;
+  failed = false;
+  /** The page has gone (`pagehide`), and what the tab noted stays as it is. The browser now stops the shape that is being filled. A note without it
+   *  would say that nothing is missing */
+  gone = false;
   store;
   alive;
   tab;
@@ -763,13 +771,28 @@ var Drafts = class {
   get kept() {
     return this.has;
   }
+  /** the last write failed, as without room: the browser does not have what is unsaved here */
+  get failing() {
+    return this.failed;
+  }
   /** nothing of this tab waits to be brought back: this page may write */
   get settled() {
+    return (this.before === null || this.first) && !this.held;
+  }
+  /** the page has looked at what its tab had before a reload. Also when the person went first: the last change from before may be missing */
+  get looked() {
     return this.before === null && !this.held;
+  }
+  /** A person who changes something before the page has found the work from before the reload goes first: what they do is kept from now on, and the
+   *  older work stays in the browser and is asked about. Else the next reload brought back the older work, in place of what was saved since */
+  personFirst() {
+    if (this.gone) return false;
+    if (this.before && !this.held && this.d.touched?.()) this.first = true;
+    return this.settled;
   }
   /** something happened: it is written a little later, and once for many changes in a row */
   changed() {
-    if (!this.settled) return;
+    if (!this.personFirst()) return;
     this.note();
     if (this.seen === this.written) return;
     if (!this.d.now().unsaved) void this.flush();
@@ -779,7 +802,7 @@ var Drafts = class {
   flush() {
     clearTimeout(this.timer);
     this.timer = void 0;
-    if (!this.settled) return this.work;
+    if (!this.personFirst()) return this.work;
     this.note();
     return this.work = this.work.then(() => this.write());
   }
@@ -787,7 +810,7 @@ var Drafts = class {
   leave() {
     clearTimeout(this.timer);
     this.timer = void 0;
-    if (!this.settled) return this.work;
+    if (!this.personFirst()) return this.work;
     this.note();
     const last = this.write();
     return this.work = Promise.all([this.work, last]).then(() => {
@@ -796,6 +819,7 @@ var Drafts = class {
   noted = null;
   // null: what the tab has is not of this page
   note() {
+    if (this.gone) return;
     const mark = this.d.mark();
     if (mark !== this.seen) this.n++;
     this.seen = mark;
@@ -818,7 +842,7 @@ var Drafts = class {
   }
   async write() {
     const mark = this.d.mark();
-    if (mark === this.written) return;
+    if (mark === this.written && !this.failed) return;
     this.note();
     const now = this.d.take();
     const from = Date.now();
@@ -836,8 +860,10 @@ var Drafts = class {
         await Promise.all([old && this.store.remove(this.done(old)), had && this.store.remove({ id: this.entry, n: this.n, at: from })]);
         if (this.replaces === old) this.replaces = null;
       }
+      this.failed = false;
       this.wait = Math.max(this.d.wait ?? 400, 5 * (Date.now() - from));
     } catch {
+      this.failed = !!now;
       if (had) this.has = true;
       if (now && !this.told) {
         this.told = true;
@@ -888,7 +914,7 @@ var Drafts = class {
   }
   /** nothing is brought back by itself: this page has an entry of its own. An older one stays, and is asked about */
   settle() {
-    if (this.settled) return;
+    if (this.looked) return;
     this.before = null;
     this.held = false;
     this.changed();
@@ -1000,12 +1026,14 @@ var SavedShapes = class {
    *  come back ('back'), or they are away ('missing'). `still`: the view is on screen yet; `kept`: keeps the view for a reload, before the copy
    *  here goes. null: there was nothing, or the view went.
    *  again: the browser loaded the viewer's page alone again (#568), and its view has the outlines of all shapes. They come back whole, with the
-   *  work that was not saved (now). empty: nothing was drawn there since */
+   *  work that was not saved (now). empty: nothing was drawn there since. may: asked once the image has
+   *  answered, whether that is still so; else what the person did stays, and these count as away */
   async back(h, asset, {
     plain,
     empty,
     again,
     still,
+    may,
     kept,
     failed
   }) {
@@ -1016,10 +1044,10 @@ var SavedShapes = class {
     const mine = again ? !!state : plain;
     if (mine && empty && state) {
       try {
-        await h.trace.takeDraft(state, !!again);
+        const came = await h.trace.takeDraft(state, !!again, may);
         if (!still()) return null;
-        if (k.project) this.project().follow(h, k.project);
-        how = "back";
+        if (came && k.project) this.project().follow(h, k.project);
+        if (came) how = "back";
       } catch (e) {
         failed(e);
       }

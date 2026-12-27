@@ -8,6 +8,8 @@ export interface TraceState {
 export interface TraceApi extends SavedTrace<TraceState> {
   readonly rev: number;
   readonly asLoaded: boolean;
+  readonly touched: boolean;
+  readonly did: string;
   info(): { grid: unknown; edits: number; doc: string };
   clear(): void;
   loadJson(text: string, replace?: boolean): Promise<{ blocks: number; outlines: number }>;

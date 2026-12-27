@@ -221,6 +221,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // loaded count as saved (the link and the file have them). Asked before the view goes (shell.js, unsaved).
   const mark = () => ({ store, rev: store.rev, edits: new Set(store.edits) });
   let saved = mark();
+  const drew = new WeakMap();                                                    // store -> how many of its changes are shapes that a link redrew: every other one is by the person (touched)
   // Shapes drawn to the end whose fill is being made (the first one loads Python): on the image and in the list already, and work that would
   // be lost. work: these, edits and a link's outlines, as promises; whoever writes the labels somewhere waits for them (settled).
   const making = [], work = new Set(), waits = new Set(); let refills = 0, redrawing = false;   // redrawing: the shapes of a link are not all there yet
@@ -354,7 +355,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     }
     if (g !== grid && (store.edits.length || store.canUndo)) return fail('trace: the labels changed while the shape was filled: draw it again');
     if (g !== grid) { if (store.canRedo) { const rev = store.rev; store = new TraceStore(); store.rev = rev + 1; e = { ...e, id: store.newId() }; } grid = g; }   // its number is the new store's, or the next shape gets the same one and both are deleted together
-    if (redraw) store.addBase(e); else store.add(e);                              // a link's shapes are there from the start, as a file's: undo does not take them off
+    if (redraw) { store.addBase(e); drew.set(store, (drew.get(store) || 0) + 1); } else store.add(e);   // a link's shapes are there from the start, as a file's: undo does not take them off
     const s = e.shape; if (!redraw) { drawnOn.set(s.id, Math.floor(points[0][(idx || dimIdx())[axis]])); if (!sel) pick(s.id, true); }
     last = { id: e.id, sid: s.id, kind, closed, fill: filled, task: e.task, cls: spec.cls, mode: s.mode, axis, index, voxels: changed, inside: n, vertices: s.vertices, level: g.level,
       ...(r ? { a0: r.a0, b0: r.b0, h: r.h, w: r.w } : {}) };
@@ -1131,14 +1132,19 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     miss(a) { awayNow(); away = bothAway(away, a); missed++; heard(); },
     /** nobody changed anything since the page was loaded: what is not saved came with the view of a reload (#506) */
     get asLoaded() { const now = new Set(store.edits), late = new Set([...saved.edits].filter((e) => loose.has(e)).map((e) => e.shape.id)); return !drawing && !making.length && !saved.stale && store.edits.every((e) => isSaved(e) || (e.shape && late.has(e.shape.id))) && [...saved.edits].every((e) => now.has(e) || loose.has(e)); },
+    /** The person changed something here since the view came up, or loaded a file: also when that is saved by now, and while a link is redrawn. What the
+     *  link redraws does not count */
+    get touched() { return !!drawing || making.length > 0 || refills > 0 || !!saved.stale || cleared > 0 || store.rev !== (drew.get(store) || 0); },
+    /** another text after each thing that the person does here. Outlines that a link redraws leave it as it is */
+    get did() { return `${cleared} ${store.rev - (drew.get(store) || 0)} ${making.length} ${refills} ${!!drawing}`; },
     /** the image on screen, as draft() names it; null while there is none */
     get asset() { try { return imageSource(core.state()).ids.join('+'); } catch (e) { return null; } },
-    /** the shapes of a draft take the place of those here. pin: outlines of a link that were not redrawn stay (after a reload); false: the person chose the draft */
-    async takeDraft(d, pin) {
-      const at = ++cleared, before = pin ? null : awayNow(); endWork(); if (drawing) endDrawing(); select(null);
-      const g = await makeGrid(d.level, imageSource(core.state())); if (at !== cleared) throw new Error('another image was opened meanwhile');
+    /** the shapes of a draft take the place of those here. pin: outlines of a link that were not redrawn stay (after a reload); false: the person chose the draft.
+     *  The image may answer late. What is here stays until then, and may(): are they still wanted? False, and nothing has changed, when they are not */
+    async takeDraft(d, pin, may = () => true) {
+      const at = cleared, g = await makeGrid(d.level, imageSource(core.state())); if (!may()) return false; if (at !== cleared) throw new Error('another image was opened meanwhile');
       if (String(g.shape) !== String(d.shape)) throw new Error('the image has another size now');
-      cleared++;   // also what began meanwhile, as the redrawing of a link: it must not add to these shapes
+      cleared++; const before = pin ? null : awayNow(); endWork(); if (drawing) endDrawing(); select(null);   // also what goes on, as the redrawing of a link: it must not add to these shapes
       const rev = store.rev, moved = String(g.vs) !== String(d.vs); grid = g; restock(d.edits, d.saved, rev); saved.stale = d.stale || moved;
       bases.clear(); for (const [k, text] of d.bases) { bases.set(k, moved ? rescaleLabels(text, d.vs, g.vs, pixelAxes(g)) : text); nextBase = Math.max(nextBase, k + 1); }
       hidden.clear(); for (const id of d.hidden) hidden.add(id); hideRev++; drawnOn.clear(); for (const [id, plane] of d.drawnOn) drawnOn.set(id, plane);
@@ -1151,7 +1157,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const ours = new Set([...store.edits, ...saved.edits].filter((e) => e.shape).map((e) => 'trace-' + e.shape.id)); pinned.clear();
       if (pin) for (const a of (outlineLayer() || {}).annotations || []) if (/^trace-/.test(a.id || '') && !ours.has(a.id) && !coming.has(a.id)) pinned.add(a.id);
       doc = Math.random().toString(36).slice(2, 10); for (const x of coming.values()) { x.m = { ...x.m, doc }; x.a = { ...x.a, description: JSON.stringify(x.m) }; }   // of the same document: a reload finds them
-      refreshLayers();
+      refreshLayers(); return true;
     },
     /** back to the shapes as they were last saved */
     dropUnsaved() { cleared++; endWork(); if (drawing) endDrawing(); select(null); restock([...saved.edits], [...saved.edits], store.rev); refreshLayers(); note('trace: the unsaved work was discarded', 'Discarded. The shapes are as they were last saved.'); },
