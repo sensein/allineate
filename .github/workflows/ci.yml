@@ -576,10 +576,14 @@ jobs:
         if: matrix.shard == 11
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/channel_ranges_test.mjs
-      - name: The settings of the MRI, the photo and the stains side by side (slab 33; each changes its own view, two other slabs, next slab, link; issue #547; about nine minutes)
-        if: matrix.shard == 9
+      - name: The settings of the MRI, the photo and the stains side by side (slab 33; each changes its own view, next slab, link, a photo alone; issue #547; about four minutes)
+        if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/view_settings_test.mjs
+      - name: The settings in the other sets of views (slab 98; Stains, Flip, Samples, two other slabs at once, low windows; issue #547; about four minutes)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/view_settings_slabs_test.mjs
       - name: Colors with views side by side (each choice changes the view and shows or hides no stain, a stain alone keeps its color, links; issue #549; about eight minutes)
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
