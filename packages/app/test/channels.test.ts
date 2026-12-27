@@ -17,6 +17,8 @@ import {
   isReset,
   presetOf,
   resetChannel,
+  resetStain,
+  isStainReset,
   setShown,
   showOnly,
   PRESETS,
@@ -390,6 +392,77 @@ describe('the way back to what was on screen (issue #482)', () => {
     const dark = setDisplay(plain, plain.channels[0]!.layer, { lo: 6 });
     expect(dark.channels[0]!.kind).toBe('channel');
     expect(originalOf(openedAs(dark, openedAs(plain, null)), dark)).toEqual(plain);
+  });
+  describe('Reset of a stain that was hidden when the view opened', () => {
+    const LEC = 'LEC slab';
+    const open = channelState([single(), { ...single(), name: 'NN slab', visible: false }, { ...single(), name: LEC, visible: false }], {
+      stainOf,
+    });
+    const first = open.channels[0]!.layer;
+    const o = openedAs(open, null);
+    const colors = (s: ChannelState) => s.channels.filter((c) => isShown(s, c)).map((c) => c.color);
+    it('after Composite it keeps the color that it has beside the others', () => {
+      const all = applyPreset(open, 'composite');
+      expect(isStainReset(o, all, 'NN slab')).toBe(true);
+      const moved = resetStain(o, setDisplay(all, 'NN slab', { color: '#123456', lo: 6 }), 'NN slab');
+      expect([colors(moved), moved.blend]).toEqual([[0, 1, 2].map(paletteColor), 'additive']);
+      expect(isStainReset(o, moved, 'NN slab')).toBe(true);
+    });
+    it('right after opening it comes up in a color, and both add up', () => {
+      const two = resetStain(o, open, 'NN slab');
+      expect([colors(two), two.blend]).toEqual([[0, 1].map(paletteColor), 'additive']);
+      // beside a stain in a color of its own, or in fire, too
+      const fire = resetStain(o, setBlend(setDisplay(open, first, { lut: 'fire' }), 'default'), 'NN slab');
+      expect([fire.channels[0]!.lut, fire.channels[1]!.color, fire.blend]).toEqual(['fire', paletteColor(1), 'additive']);
+    });
+    it('alone it is gray, as every stain that opened gray', () => {
+      expect(colors(resetStain(o, applyPreset(open, 'fire', 'NN slab'), 'NN slab'))).toEqual(['#ffffff']);
+    });
+    it('no order of all buttons leaves a white stain beside another, and the way back is the opening', () => {
+      let seed = 5;
+      const random = (n: number) => (seed = (seed * 16807) % 2147483647) % n;
+      const own = setShown(setDisplay(open, 'NN slab', { color: '#1a5aff' }), [true, true, false]);
+      for (const from of [open, own])
+        for (let run = 0; run < 150; run++) {
+          let s = from;
+          let w = openedAs(from, null);
+          const show = (shown: boolean[]) => {
+            w = wantShown(w, s, shown);
+            s = showStains(w, s, shown);
+          };
+          const log: string[] = [];
+          for (let k = 0; k < 9; k++) {
+            const i = random(3);
+            const layer = s.channels[i]!.layer;
+            const b = random(8);
+            log.push(`${b}:${i}`);
+            if (b < 2) show(s.channels.map((c, n) => (n === i) !== isShown(s, c)));
+            else if (b === 2) s = showOnly(s, layer);
+            else if (b < 7) s = applyPreset(s, PRESETS[b - 3]!, layer);
+            else {
+              const next = resetStain(w, s, layer);
+              w = wantShown(
+                w,
+                s,
+                next.channels.map((c) => isShown(next, c)),
+              );
+              s = next;
+              expect(isStainReset(w, s, layer), log.join(' ')).toBe(true);
+            }
+            const seen = s.channels.filter((c) => isShown(s, c));
+            if (seen.length > 1)
+              expect([seen.some((c) => c.color === '#ffffff' && c.lut === 'color'), s.blend], log.join(' ')).toEqual([false, 'additive']);
+          }
+          s = backTo(s, originalOf(w, s)); // the stains that were shown by hand are back
+          show(from.channels.map((c) => c.visible));
+          expect(
+            backTo(s, originalOf(w, s)).channels.map((c) => [c.color, c.lut, c.visible]),
+            log.join(' '),
+          ).toEqual(from.channels.map((c) => [c.color, c.lut, c.visible]));
+          for (const c of from.channels) if (c.visible) s = resetStain(w, s, c.layer);
+          expect(colors(s), log.join(' ')).toEqual(colors(from));
+        }
+    });
   });
   it('a second stain gives both a color, and they add up; one of its own stays', () => {
     const plain = channelState([single(), { ...single(), name: 'NN slab', visible: false }], { stainOf });

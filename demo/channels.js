@@ -408,7 +408,8 @@ function openedLook(o, now, shown) {
     return { ...e ?? c, layer: c.layer, visible: !!shown[i] };
   });
   const solo = channels.some((c) => c.layer === o.view.solo) ? o.view.solo : null;
-  return colored({ ...now, channels, blend: o.view.blend, solo, preset: o.view.preset });
+  const look = { ...now, channels, blend: o.view.blend, solo, preset: o.view.preset };
+  return now.channels.every((c, i) => !!shown[i] === !!openedEntry(o, now, c)?.visible) ? look : colored(look);
 }
 var originalOf = (o, now) => openedLook(
   o,
@@ -457,6 +458,19 @@ function resetChannel(s, start, layer) {
   const blend = out.channels.length === 1 ? start.blend : out.blend;
   if (!sameColors({ ...out, blend }, start)) return out;
   return withChannels({ ...out, blend }, (c) => ({ ...c, kind: c.kind === "custom" ? c.kind : entry(start, c.layer)?.kind ?? c.kind }));
+}
+var lookWith = (o, s, layer) => openedLook(
+  o,
+  s,
+  s.channels.map((c) => c.layer === layer || (s.solo === layer ? c.visible : isShown(s, c)))
+);
+var isStainReset = (o, s, layer) => isReset(s, lookWith(o, s, layer), layer);
+function resetStain(o, s, layer) {
+  const look = lookWith(o, s, layer);
+  const c = entry(s, layer);
+  const comesUp = !!c && !isShown(s, c) && look.channels.filter((q) => q.visible).length > 1;
+  const out = colored(resetChannel(s, look, layer));
+  return comesUp ? { ...out, blend: look.blend } : out;
 }
 function colored(s) {
   const bare = (c) => c.kind !== "custom" && c.color === "#ffffff" && c.lut === "color";
@@ -770,6 +784,7 @@ export {
   isOriginal,
   isReset,
   isShown,
+  isStainReset,
   layerPatches,
   memoryOf,
   normColor,
@@ -784,6 +799,7 @@ export {
   presetOf,
   rangesKept,
   resetChannel,
+  resetStain,
   sameColors,
   sameSpacing,
   sampleBox,
