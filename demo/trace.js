@@ -81,6 +81,7 @@ function mergedSets(sets, accepted = /* @__PURE__ */ new Set()) {
   };
 }
 var MERGED = "candidate";
+var NEW = "new";
 function peopleNames(records, whose) {
   const shown = /* @__PURE__ */ new Map();
   const noted = /* @__PURE__ */ new Map();
@@ -96,7 +97,7 @@ function peopleNames(records, whose) {
   }
   const out = /* @__PURE__ */ new Map();
   for (const names of [shown, noted])
-    for (const [id, of] of names) if (of.size === 1) for (const n of of) out.set(n, (out.get(n) ?? id) === id ? id : null);
+    for (const [id, of] of names) if (of.size === 1) for (const n of of) out.set(n, !out.has(n) || out.get(n) === id ? id : null);
   return new Map([...out].filter((x) => x[1] !== null));
 }
 function personSet(task, who, people, names = /* @__PURE__ */ new Map()) {
@@ -108,7 +109,7 @@ function personSet(task, who, people, names = /* @__PURE__ */ new Map()) {
   const as = who.trim().toLowerCase();
   const known = names.get(as) ?? people.find((p) => [as, low].includes(p.toLowerCase()));
   if (known && known.length <= max) return `${task}__${known}`;
-  return `${task}__${!low || low === MERGED || low === "anonymous" ? "new" : plain}`;
+  return `${task}__${!low || low === MERGED || low === "anonymous" ? NEW : plain}`;
 }
 function outlineSkipReason(m, tasks) {
   if (m.loaded) return "loaded from a label file";
@@ -722,6 +723,7 @@ export {
   CURIE_RE,
   IRI_RE,
   MERGED,
+  NEW,
   SHAPE_KINDS,
   SHUT,
   TraceStore,

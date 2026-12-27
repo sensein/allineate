@@ -150,6 +150,8 @@ export function mergedSets(
 }
 /** in place of a person's name: the set that a merge computed (hwseg.merge CANDIDATE) */
 export const MERGED = 'candidate';
+/** in place of a person's name: the set of the shapes that were drawn in a merged file under no name that a set can have (personSet) */
+export const NEW = 'new';
 
 /**
  * Names that the records of a merged file give for its people (`params.identity`, SCHEMA.md "Names in merged documents"): lower-case
@@ -174,7 +176,7 @@ export function peopleNames(
   }
   const out = new Map<string, string | null>();
   for (const names of [shown, noted])
-    for (const [id, of] of names) if (of.size === 1) for (const n of of) out.set(n, (out.get(n) ?? id) === id ? id : null);
+    for (const [id, of] of names) if (of.size === 1) for (const n of of) out.set(n, !out.has(n) || out.get(n) === id ? id : null);
   return new Map([...out].filter((x): x is [string, string] => x[1] !== null));
 }
 
@@ -192,7 +194,7 @@ export function personSet(task: string, who: string, people: readonly string[], 
   const as = who.trim().toLowerCase();
   const known = names.get(as) ?? people.find((p) => [as, low].includes(p.toLowerCase()));
   if (known && known.length <= max) return `${task}__${known}`;
-  return `${task}__${!low || low === MERGED || low === 'anonymous' ? 'new' : plain}`;
+  return `${task}__${!low || low === MERGED || low === 'anonymous' ? NEW : plain}`;
 }
 
 /**

@@ -220,9 +220,16 @@ describe('the set of a merged file that a new shape goes into (#453)', () => {
     expect([...names]).toEqual([['ana m.', 'a1'], ['chris', 'c3'], ['ana', 'a1']]); // prettier-ignore
     expect(personSet('regions', 'ANA M.', ['a1', 'b2'], names)).toBe('regions__a1');
     expect(personSet('regions', 'eve', ['a1', 'b2'], names)).toBe('regions__eve');
-    // a name that two people have is nobody's
-    const two = peopleNames([by('regions__a1', { display_name: 'Sam' }), by('regions__b2', { display_name: 'Sam' })], whose);
-    expect(personSet('regions', 'Sam', ['a1', 'b2'], two)).toBe('regions__Sam');
+    // a name that several people have is nobody's, also when it is the name of three, or of one of them twice
+    const sam = (...ids: string[]) => peopleNames(ids.map((id) => by(`regions__${id}`, { display_name: 'Sam' })), whose); // prettier-ignore
+    for (const ids of [
+      ['a1', 'b2'],
+      ['a1', 'b2', 'c3'],
+      ['a1', 'b2', 'a1'],
+      ['a1', 'b2', 'c3', 'c3'],
+    ])
+      expect(personSet('regions', 'Sam', ['a1', 'b2', 'c3'], sam(...ids)), ids.join()).toBe('regions__Sam');
+    expect(personSet('regions', 'Sam', ['a1', 'b2', 'c3'], sam('a1', 'a1'))).toBe('regions__a1');
   });
 });
 

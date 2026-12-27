@@ -441,6 +441,15 @@ check('G: the labels of a project that cannot be shown leave those on screen as 
 await ctl(G.page, '#trace-annotator', 'Alice');
 const drewA = await drawNew(own[4]), g7 = await seen(G), fileA2 = JSON.parse(await written(G)), wasA = JSON.parse(mergedText[1]), changedA = Object.keys(fileA2.label_sets).filter((k) => JSON.stringify(fileA2.label_sets[k]) !== JSON.stringify(wasA.label_sets[k]));
 check('G: a person who has a set in the file draws into it, and it is painted; the accepted set stays', drewA && changedA.join() === 'regions__alice' && g7.layers.regions__alice === true && g7.layers.regions === true, `${changedA} | ${JSON.stringify(g7.layers)}`);
+// ... also when the file has no set of a person, only the accepted one: a new shape did not pass a review. Without a name it is nobody's
+const onlyA = path.join(OUT, 'accepted-only.json'), isA = (q) => q.label_set === 'regions'; fs.writeFileSync(onlyA, JSON.stringify({ ...wasA, label_sets: { regions: wasA.label_sets.regions }, annotations: wasA.annotations.filter(isA) }));
+await clearG(); const GA = await open(G, onlyA); await ctl(G.page, '#trace-annotator', '');
+const drewB = await G.page.evaluate(() => { const h = window.__shell.hook(), c = h.core.position(), n = h.core.dimensionNames(); return h.trace.trace([[-300, -300], [300, -300], [300, 300], [-300, 300]].map(([x, y]) => c.map((v, i) => v + (n[i] === 'x' ? x : n[i] === 'y' ? y : 0))), 'z', { task: 'regions', cls: 5, mode: 'add' }, { kind: 'polygon', fill: true }).then((r) => !!r); });
+const fileB = JSON.parse(await written(G)), newFile = path.join(OUT, 'after-merge.json'); fs.writeFileSync(newFile, JSON.stringify(fileB));
+check('G: a new shape in a file with only accepted labels goes into a set of its own, and the accepted one stays', GA.ok && drewB && Object.keys(fileB.label_sets).sort().join() === 'regions,regions__new' && JSON.stringify(fileB.label_sets.regions) === JSON.stringify(wasA.label_sets.regions), `${GA.msg} | ${drewB} | ${Object.keys(fileB.label_sets)}`);
+await clearG(); const GN = await open(G, newFile), gn = await seen(G), rowN = await G.page.evaluate(() => { const t = window.__shell.hook().trace, r = t.regions().find((x) => x.of === 'new'); return r && r.id; });
+check('G: ... and the page does not say that it is from the labels of somebody called "new"', GN.ok && !!rowN && /^Some shapes were drawn after the merge\. Filled: the accepted labels\. /.test(gn.told) && !/Merged from the labels of/.test(gn.told), `${GN.msg} | ${gn.told}`);
+await ctl(G.page, '#trace-annotator', 'editor-g');
 await clearG();
 const G8 = await open(G, mergedFiles[2]), g8 = await seen(G), a8 = own.slice(0, 3), b8 = own.slice(3);
 check('G: files of two zoom levels, merged: it opens on the finer one, and the shapes of that one can be edited', G8.ok && Object.keys(g8.shapes).sort().join() === [...own].sort().join() && b8.every((id) => !g8.shapes[id].fixed)

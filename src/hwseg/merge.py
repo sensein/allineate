@@ -319,8 +319,10 @@ def common_grid(volumes: Sequence[VolumeRef]) -> VolumeRef:
     """The grid a merge works on: the finest voxel size among the inputs (ties: the lowest level, then the first
     input), anchored on that input's origin, covering the union of the inputs' extents.
 
-    A coarser level of the same volume often ends a little later, because its size is rounded up to whole voxels. That
-    alone (less than one of its voxels) does not make the grid larger, so the merged grid is a level that the page opens.
+    A coarser level of the same volume often ends a little later, because sizes are rounded up to whole voxels. In a slab
+    that happens twice: each strip is rounded up, and then the slab, as its strips do not begin at whole voxels of the
+    coarser level (demo/zarr.js, ``Slab``). Each time it is less than one voxel. So an end that is less than two coarse
+    voxels later does not make the grid larger, and the merged grid is a level that the page opens.
 
     All inputs must refer to the same asset (a ``None`` asset is accepted as "same"). Equal grids give that grid."""
     vols = list(volumes)
@@ -336,7 +338,7 @@ def common_grid(volumes: Sequence[VolumeRef]) -> VolumeRef:
             o = org
         e = o + s * n
         if np.allclose(o, org, rtol=0, atol=_TOL):               # another level of the same volume: rounded up, not larger
-            e = np.where((e > end) & (e - end < s - 1e-6) & (s > vs + _TOL), end, e)
+            e = np.where((e > end) & (e - end < 2 * s - 1e-6) & (s > vs + _TOL), end, e)
         begins.append(o)
         ends.append(e)
     lo, hi = np.min(begins, axis=0), np.max(ends, axis=0)
