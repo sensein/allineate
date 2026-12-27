@@ -26,9 +26,11 @@ import {
   icon,
   labelName,
   placeText,
+  markAt,
   planeMarks,
   umPerPixel,
   zoomBy,
+  type Mark,
   type Region,
   type ZoomViewer,
 } from './annotate-bars.js';
@@ -948,6 +950,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       const p = planeInfo();
       return p?.axis === 'z' ? Math.floor(p.pos[p.d] ?? 0) : null;
     },
+    at: () => JSON.stringify(shell.current?.at ?? null),
     blind: () => session.annotate.blind,
     shown: (tab) => {
       document.body.dataset.hwSide = tab;
@@ -955,6 +958,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     },
     code: {
       get: () => byId<HTMLTextAreaElement>('pycode')?.value ?? '',
+      from: () => byId('pycode')?.dataset.from ?? '',
       set: (code) => {
         const e = byId<HTMLTextAreaElement>('pycode');
         if (!e) return;
@@ -1232,6 +1236,24 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   // the bar above the image: the views of a slab on the left, the planes on the right. Annotate has them in its own bars
   const viewBar = h('div', { id: 'hw-viewbar', hidden: true });
   setbar?.before(viewBar);
+  /** the sign with the warnings (warnings.ts) stands beside the views of a slab; without that bar it lies on the image, which does not move */
+  const warnSign = byId('hw-warn');
+  function placeWarnings() {
+    const main = document.querySelector('main');
+    if (!warnSign || !main) return;
+    const lane = !viewBar.hidden && !document.body.classList.contains('hw-align3d');
+    // with fingers the slider has a line of its own; in a narrow bar only that one has room
+    const low = lane && coarse.matches && !track.hidden && main.clientWidth < 620;
+    const [host, before] =
+      session.mode === 'annotate' && setbar?.parentElement === look
+        ? [look, setbar]
+        : !lane
+          ? [main, null]
+          : low
+            ? [viewBar, null]
+            : [viewBar, planeNav.parentElement === viewBar ? planeNav : null];
+    if (warnSign.parentElement !== host || (warnSign !== before && warnSign.nextSibling !== before)) host.insertBefore(warnSign, before);
+  }
   /** what the modes share stands in the bar, and in Annotate where it is needed */
   function placeShared() {
     const here = session.mode === 'annotate';
@@ -1287,6 +1309,25 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   };
   placeTrack();
   coarse.addEventListener('change', placeTrack);
+  // with fingers the marks are only drawn (modes.css), so the handle can be dragged where one lies. A tap near a mark, not a drag, goes to its plane
+  let shown: Mark[] = [];
+  let down = { x: 0, from: 0 };
+  planeSlider.addEventListener('pointerdown', (ev) => {
+    const p = planeInfo();
+    down = { x: ev.clientX, from: p ? Math.floor(p.pos[p.d] ?? 0) : -1 };
+  });
+  // not `click`: a slider that a finger taps sends none
+  planeSlider.addEventListener('pointerup', (ev) => {
+    if (!coarse.matches || Math.abs(ev.clientX - down.x) > 8) return;
+    const box = marks.getBoundingClientRect();
+    const m = markAt(shown, down.x - box.left, box.width, down.from);
+    if (!m) return;
+    // after the slider's own handling of the finger, which goes to the plane under it
+    setTimeout(() => {
+      planeSlider.value = String(m.plane);
+      goPlane(m.plane);
+    });
+  });
   panel('annotate', 'right', backToReview, runs.tabs, regions, talk.box, runs.panel).id = 'hw-side';
   const coarseBox = h('div', { id: 'hw-coarse', role: 'status', hidden: true });
   // a model result that covers only part of its view: said here, because the messages of a run are in the menu in Annotate (#421)
@@ -1726,10 +1767,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   );
   document.body.append(small);
   let covered = false;
-  /** measured by the room that is left for the image, which is laid out under the message too */
+  /** measured by the room that is left for the image, which is laid out under the message too; what the drawer with the code takes counts as room */
   function checkRoom() {
     const r = document.querySelector('main')!.getBoundingClientRect();
-    const on = session.mode === 'annotate' && (r.width < IMAGE_MIN.w || r.height < IMAGE_MIN.h);
+    const c = runs.drawer.parentElement!.getBoundingClientRect(); // empty while it is closed
+    const under = c.top >= r.bottom;
+    const [w, height] = [r.width + (under ? 0 : c.width), r.height + (under ? c.height : 0)];
+    const on = session.mode === 'annotate' && (w < IMAGE_MIN.w || height < IMAGE_MIN.h);
     if (on) {
       small.style.top = `${app.getBoundingClientRect().top}px`; // under the question about code that came with the view, if there is one
       const t = shell.hook()?.trace;
@@ -2148,6 +2192,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     planeNav.hidden = track.hidden = !cur || structures.open || (n < 2 && apart);
     viewBar.hidden = session.mode === 'annotate' || !cur || (planeNav.hidden && setbar?.hidden !== false);
     document.body.classList.toggle('hw-bar', !viewBar.hidden);
+    placeWarnings();
     document.body.style.setProperty('--hw-bar', `${viewBar.offsetHeight}px`); // what lies over the image starts below it
     if (!core() || planeNav.hidden) return;
     planeSel.disabled = !!shell.viewSetOn || apart; // the views of a set show the plane of the slab
@@ -2173,7 +2218,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     planeLabel.title = `Plane ${z} along ${p.axis}, of the planes ${p.lo} to ${p.hi}`;
     midBtn.title = (p.axis === 'z' && shell.middleText?.()) || 'Go to the plane in the middle';
     const drawn = session.mode === 'annotate' ? (shell.hook()?.trace?.regions?.() ?? []) : [];
-    drawMarks(marks, planeMarks(drawn, p.axis, p.lo, p.hi), p.axis, goPlane);
+    shown = planeMarks(drawn, p.axis, p.lo, p.hi);
+    drawMarks(marks, shown, p.axis, goPlane);
     planeSlider.min = String(p.lo);
     planeSlider.max = String(p.hi);
     if (document.activeElement !== planeSlider) planeSlider.value = String(z);

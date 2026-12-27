@@ -81,6 +81,7 @@ const n0 = (await shapes()).length; await p.click('#hw-found li:first-child butt
 let kept = (await shapes()).find((x) => x.run); const all = await T('t.shapes()'), params = all.find((x) => x.params && x.params.run)?.params.run;
 check('it is an outline without a fill, with the label Tissue', kept && kept.closed && !kept.fill && kept.label.text === 'tissue' && kept.label.list === 'tissue', JSON.stringify(kept));
 check('it says what made it', params && params.model === MODEL && params.settings.threshold === 0.5 && params.input.stain === 'YO' && params.input.planes === 3 && /^[0-9a-f]{64}$/.test(params.weights_sha256), JSON.stringify(params));
+{ const on = (q) => JSON.stringify([q.params.image, q.params.places]), drawn = all.find((x) => !(x.params && x.params.run)); check('it keeps which image was on screen and where its strips lay, as a drawn shape does', on(all.find((x) => x.params && x.params.run)) === on(drawn) && !!(drawn.params.image || drawn.params.places), on(drawn)); }
 check('the drawn shape is still as it was', JSON.stringify(all.filter((x) => !(x.params && x.params.run))) === before);
 await p.click('#hw-found li:first-child button.hw-found-drop'); check('Remove takes one away, and adds nothing', (await found()).length === list.length - 2 && (await shapes()).length === n0 + 1);
 await p.click('#trace-undo'); check('Undo takes the kept shape back out', await until(p, (n) => window.__shell.hook().trace.regions().length === n, 10000, n0)); await p.click('#trace-redo'); await until(p, (n) => window.__shell.hook().trace.regions().length === n, 10000, n0 + 1);
@@ -88,6 +89,10 @@ await p.click('#trace-undo'); check('Undo takes the kept shape back out', await 
 // ---- its points can be changed like those of any shape, and the file says that a model found it
 kept = (await shapes()).find((x) => x.run); await p.evaluate((id) => window.__shell.hook().trace.edit(id, { op: 'translate', d: [1, 1] }), kept.id);
 check('a kept shape can be changed', JSON.stringify((await T('t.shapes()')).find((x) => x.id === kept.id).vertices) !== JSON.stringify(all.find((x) => x.id === kept.id).vertices));
+
+// ---- another cut: a model reads the xy plane
+await p.click('#hw-sidetabs [data-side="run"]'); await p.selectOption('#hw-plane', 'xz'); check('on another cut it does not run, and says which plane to show', await until(p, () => document.getElementById('hw-run-go').disabled && /Show that plane/.test(document.getElementById('hw-run-problem').textContent), 10000), await text('#hw-run-problem'));
+await p.selectOption('#hw-plane', 'xy'); check('back on xy it can', await until(p, () => !document.getElementById('hw-run-go').disabled, 10000), await text('#hw-run-problem'));
 
 // ---- blind: no result of software is on screen, and none can be made
 await p.click('#hw-sidetabs [data-side="run"]'); await run(); check('the same run again takes the place of its open shapes, not of the kept one', (await found()).length === list.length && (await shapes()).length === n0 + 1, (await found()).length);

@@ -797,19 +797,19 @@ async function findShapes(ctx, choice, o) {
   const { z: zarr, off } = await openSource(srcSpec), A = axisIdx(d), span = (i) => [fov.tl[i], fov.br[i]].sort((a, b) => a - b), gx = span(A.x), gy = span(A.y), z = fov.c[A.z];
   if (!(gx[1] - gx[0] > 1 && gy[1] - gy[0] > 1)) throw new Error('A model reads the xy plane. Show that plane, then run again.');
   throwIfCancelled(signal);
-  const context = 2 * (entry.onnx.z_context ?? 4), { plan, params } = planJob(entry, { levels: zarr.levels, view: { gx, gy }, lz: z - off[0], fovW: fov.w, off, limits: runtime.deviceLimits() || NO_GPU, nz: pick.planes - context, src: srcSpec, ...(onnxOpt.precision ? { precision: onnxOpt.precision } : {}) });
+  const on = traceApi.drawnOnto(), context = 2 * (entry.onnx.z_context ?? 4), { plan, params } = planJob(entry, { levels: zarr.levels, view: { gx, gy }, lz: z - off[0], fovW: fov.w, off, limits: runtime.deviceLimits() || NO_GPU, nz: pick.planes - context, src: srcSpec, ...(onnxOpt.precision ? { precision: onnxOpt.precision } : {}) });
   if (!params) throw new Error('The view is too wide for this model. Zoom in, then run again.');
   const settings = runSettings(entry, choice.settings), R = await runtime.run(params, { signal, fresh: true, say, settings, pause: ctx.pause, pauseDuring: ctx.pauseDuring, onProgress: (p) => { if (p.phase === 'tile') o.onProgress({ done: p.done, total: p.total }); } });
   throwIfCancelled(signal);
   if (!core.layers().some((x) => { try { return x.type === 'image' && imageSource({ layers: [x] }).ids.join() === srcSpec.ids.join(); } catch (e) { return false; } })) throw new Error('Another image was opened meanwhile.');
-  const v = R.variant || {}, { level, box, zA, zB } = params, r = await proposeMarks([{ level, box, zA, zB, labels: (zl) => assembleLabels(R.blocks, [box[2], box[3], box[0], box[1], zl, zl + 1], [0, 0, 0]) }], { zarr, off, z, srcSpec, o, whole: R.complete,
+  const v = R.variant || {}, { level, box, zA, zB } = params, r = await proposeMarks([{ level, box, zA, zB, labels: (zl) => assembleLabels(R.blocks, [box[2], box[3], box[0], box[1], zl, zl + 1], [0, 0, 0]) }], { zarr, off, z, srcSpec, o, on, whole: R.complete,
     run: { model: entry.id, ...(v.weights ? { weights_sha256: v.weights } : {}), ...(v.ep ? { ran_on: v.ep } : {}), ...(v.precision ? { precision: v.precision } : {}), settings }, input: { form: pick.form, planes: pick.planes } });
   say(`run: ${entry.id} found ${r.found} shapes on plane z ${r.plane} (level ${level}, ${thousands(box[3] - box[2])} x ${thousands(box[1] - box[0])} voxels, ${R.nUsed} of ${R.nTiles} tiles, ${v.ep || ''} ${v.precision || ''}, ${R.seconds.toFixed(0)} s); ${r.small} smaller than ${o.leaveOut} mm2 left out`);
   return { ...r, partial: R.complete ? null : { used: R.nUsed, tiles: R.nTiles } };
 }
 /** Propose the outlines of what a run marked. marks: [{ level, box, zA, zB, labels(plane of the level) }]: on the plane that holds the plane on
- *  screen, outlined in voxels of the image. They are taken together, and the largest go in. run, input: what made them */
-async function proposeMarks(marks, { zarr, off, z, srcSpec, o, whole, run, input }) {
+ *  screen, outlined in voxels of the image. They are taken together, and the largest go in. run, input: what made them; on: drawnOnto() when it began */
+async function proposeMarks(marks, { zarr, off, z, srcSpec, o, on, whole, run, input }) {
   const all = []; let small = 0;
   for (const m of marks) {
     const f = 2 ** m.level, sp = zarr.levels[m.level].sp, zl = clamp(Math.floor((z - off[0]) / f), m.zA, m.zB - 1), [y0, y1, x0, x1] = m.box, mm2 = sp[1] * sp[2] / 1e6;
@@ -819,7 +819,7 @@ async function proposeMarks(marks, { zarr, off, z, srcSpec, o, whole, run, input
   all.sort((a, b) => b.area - a.area);
   const taken = largest(all), m = marks[marks.length - 1], f = 2 ** m.level, [y0, y1, x0, x1] = m.box, zl = clamp(Math.floor((z - off[0]) / f), m.zA, m.zB - 1), plane = Math.floor(z);
   const made = { ...run, leave_out_mm2: o.leaveOut, input: { stain: await stainOf(srcSpec.ids), assets: srcSpec.ids, ...(srcSpec.joined ? { joined: true } : {}), ...input }, plane, level: m.level, um_per_voxel: +zarr.levels[m.level].sp[2].toFixed(4), box: m.box, at: new Date().toISOString() };
-  const found = traceApi.propose({ z, slab: [zl * f + off[0], (zl + 1) * f + off[0]], spec: o.spec, run: made, ran: whole ? [y0 * f + off[1], y1 * f + off[1], x0 * f + off[2], x1 * f + off[2]] : null, items: taken });
+  const found = traceApi.propose({ z, slab: [zl * f + off[0], (zl + 1) * f + off[0]], spec: o.spec, run: made, on, ran: whole ? [y0 * f + off[1], y1 * f + off[1], x0 * f + off[2], x1 * f + off[2]] : null, items: taken });
   return { found, more: all.length - found, small, holes: taken.reduce((s, p) => s + p.holes, 0), plane, partial: null };
 }
 /** Run a model on what the person chose. choice: { model, inputs, settings } as runProblems reads it; o: { spec: { task, cls, label }, leaveOut (mm2),
@@ -837,11 +837,11 @@ async function pythonShapes(code, choice, o) {
   const values = pythonValues(code, choice.settings), state = core.state(), l = (state.layers || []).find((x) => x.type === 'image' && x.name === choice.layer); if (!l) throw new Error('This image is no longer in the view. Choose another one.');
   const src = imageSource({ layers: [l] }); notForFiles(src, 'Python'); const fov = await probeFov(), d = state.dimensions || {}; if (!(d.x && d.y && d.z)) throw new Error('This image has no x, y and z.');
   const A = axisIdx(d), z = fov.c[A.z]; if (!(Math.abs(fov.br[A.x] - fov.tl[A.x]) > 1 && Math.abs(fov.br[A.y] - fov.tl[A.y]) > 1)) throw new Error('Python reads the xy plane. Show that plane, then run again.');
-  const shapes = { state, fov, src, marks: [], points: 0 }; await runPyCode(code, { shapes, values });
+  const on = traceApi.drawnOnto(), shapes = { state, fov, src, marks: [], points: 0 }; await runPyCode(code, { shapes, values });
   if (!core.layers().some((x) => { try { return x.type === 'image' && imageSource({ layers: [x] }).ids.join() === src.ids.join(); } catch (e) { return false; } })) throw new Error('Another image was opened meanwhile.');
   if (!shapes.marks.length) return { found: 0, plane: Math.floor(z), unmarked: true, points: shapes.points };
   const { z: zarr, off } = await openSource(src), views = shapes.marks.map((m) => m.view);
-  const r = await proposeMarks(shapes.marks.map(({ view: v, lab }) => { const n = (v.box[1] - v.box[0]) * (v.box[3] - v.box[2]); return { level: v.level, box: v.box, zA: v.zA, zB: v.zB, labels: (zl) => lab.subarray((zl - v.zA) * n, (zl - v.zA + 1) * n) }; }), { zarr, off, z, srcSpec: src, o, whole: true,
+  const r = await proposeMarks(shapes.marks.map(({ view: v, lab }) => { const n = (v.box[1] - v.box[0]) * (v.box[3] - v.box[2]); return { level: v.level, box: v.box, zA: v.zA, zB: v.zB, labels: (zl) => lab.subarray((zl - v.zA) * n, (zl - v.zA + 1) * n) }; }), { zarr, off, z, srcSpec: src, o, on, whole: true,
     run: { model: 'python', code_sha256: await sha256Text(code), settings: values }, input: { form: 'planes', planes: Math.max(...views.map((v) => v.zB - v.zA)) } });
   say(`run: python found ${r.found} shapes on plane z ${r.plane}`); return { ...r, points: shapes.points };
 }
@@ -849,7 +849,7 @@ const sha256Text = async (t) => [...new Uint8Array(await crypto.subtle.digest('S
 window.__hwNg.runShapesPython = async (code, choice, o) => {
   const leaveOut = Number.isFinite(o.leaveOut) && o.leaveOut >= 0 ? o.leaveOut : 0; window.__hwNg.pyOut = '';
   try { const r = await pythonShapes(code, choice, { ...o, leaveOut }); return { ...r, out: window.__hwNg.pyOut || '' }; }
-  catch (e) { const text = String((e && e.message) || e); say(`run failed: ${text}`); return { error: text.trim().split('\n').pop(), out: (window.__hwNg.pyOut || '') + (e && e.name === 'PythonError' ? text : '') }; }
+  catch (e) { const text = String((e && e.message) || e); say(`run failed: ${text}`); return { error: text.trim().split('\n').pop().replace(/^(pyodide\.ffi\.)?JsException: (Error: )?/, ''), out: (window.__hwNg.pyOut || '') + (e && e.name === 'PythonError' ? text : '') }; }
 };
 window.__hwNg.stopShapes = () => runtime.scheduler.cancelLane('shapes', 'stopped');
 // view changes: position, zoom, layout and the layer list; writing our own result layers is not one (painted labels and outlines,
