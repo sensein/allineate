@@ -3,6 +3,7 @@
 // stand in the Display panel. A region that is wrong is marked with the tools of Annotate, like anything else on the image.
 import { slabWarp, textUpTo, type JoinTable, type KnotRow, type LayerSpec } from '@hwseg/core';
 import { getJson } from '../dandi.js';
+import type { PointerAt } from '../modes/at-pointer.js';
 import { h } from '../modes/dom.js';
 import type { OverlayViewer } from '../structures/overlay.js';
 import { loadTerms, type TermList } from '../structures/terms.js';
@@ -343,15 +344,18 @@ export function installRegions(o: RegionsOptions) {
     if (!id) return null;
     const g = named(p, id);
     const above = g.above.length > 4 ? [...g.above.slice(0, 3), '…', g.above.at(-1)!] : g.above;
+    const [unused, unsure] = [g.unused ? `Do not use this region: ${g.unused}.` : '', certainAt(p, at)];
     return {
       id,
+      brief: [g.name, unused, unsure, p.facts.from].filter(Boolean),
       lines: [
         g.name,
         above.length ? `in: ${above.join(' › ')}` : '',
-        g.unused ? `Do not use this region: ${g.unused}.` : '',
-        certainAt(p, at),
+        unused,
+        unsure,
         g.trust,
         g.inFile ? `In the file: ${g.inFile}` : '',
+        p.facts.from,
       ].filter(Boolean),
     };
   }
@@ -587,6 +591,8 @@ export function installRegions(o: RegionsOptions) {
       };
     },
     tell,
+    /** for the label at the pointer (modes/at-pointer.ts) */
+    mark: (e: PointerAt | null) => layer?.o.mark(e) ?? null,
   };
 }
 export { UNCHECKED };
