@@ -99,15 +99,16 @@ const assets = async (place: LabelPlace, q: Record<string, string>, get: Get, si
   });
 };
 
-/** the words of a store that lists its sections: here only, since the form is not settled */
+/** the words of a store that lists its samples with their images: here only, since the form is not settled */
 const KEYS = {
-  sections: ['samples', 'sections'],
+  samples: 'samples',
+  sets: 'label_sets',
+  template: 'template',
   first: 'opens_first',
   orders: 'order_groups',
   order: 'order_group',
   images: 'images',
   space: 'section',
-  atlas: 'atlas',
   certainty: 'certainty-',
 } as const;
 /** a path in the dataset, from a path or from a BIDS address of its raw data */
@@ -160,6 +161,7 @@ async function ofSection(
     .slice(0, 24);
   const sure = (l: string) => l.startsWith(KEYS.certainty);
   const atlases = has.filter((l) => !sure(l)).sort((a, b) => +(b === root[KEYS.first]) - +(a === root[KEYS.first]));
+  const about = obj(root[KEYS.sets]);
   const order = obj(obj(root[KEYS.orders])[String(section[KEYS.order])]);
   const folder = file.path.split('/').slice(0, 2).join('/');
   const sets = await Promise.all(
@@ -167,9 +169,12 @@ async function ofSection(
       const side: Record<string, unknown> = {
         ...obj(own.allineate),
         ...obj((await read(`${group}/labels/${label}/`)).allineate),
+        // the label images name these in a word; the root says the rest
+        atlas: obj(about[label]),
+        template: obj(root[KEYS.template]),
         order_in_question: order,
       };
-      const title = obj(side[KEYS.atlas]).title;
+      const title = obj(about[label]).title;
       const name = typeof title === 'string' ? shownName(title, 60) : label;
       const set = { url: file.url, group, side, ...(toImage ? { toImage } : {}) };
       const less = `${KEYS.certainty}${label}`;
@@ -209,8 +214,8 @@ async function inStore(place: LabelPlace, image: LabeledImage, get: Get, signal?
   if (!file) return null;
   const about = async (path: string) => obj(obj(obj(await get(`${file.url}${path}zarr.json`, signal, JSON_BYTES)).attributes).allineate);
   const root = await about('');
-  const listed = KEYS.sections.map((k) => root[k]).find((l) => Array.isArray(l));
-  if (listed) return ofSection(file, root, listed as unknown[], image, get, signal);
+  const listed = root[KEYS.samples];
+  if (Array.isArray(listed)) return ofSection(file, root, listed, image, get, signal);
   const slabs = Array.isArray(root.slabs) ? root.slabs.map(obj) : [];
   const slab = slabs.find((s) => s.sample === image.sample && (!image.session || s.session === image.session));
   const has = slab && Array.isArray(slab.labels) ? slab.labels : [];

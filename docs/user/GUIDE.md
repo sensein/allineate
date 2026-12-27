@@ -234,7 +234,9 @@ It is off at first. Switch it on to see the outlines over the image. Point at a 
 larger parts of the brain it belongs to. The line below the name of the labels says which template and which atlas they come from.
 **The warning sign** above the image shows how many warnings hold for what is on screen, such as "Made by software, not checked by an
 anatomist." Point at it, or touch it, to read them. **How sure is it?** shows what the file says about its own errors. A picture saved with
-the camera of the viewer has the outlines and that first sentence in it. A broken line marks a region that the file says not to use. When several sets exist, choose one from the list. A link
+the camera of the viewer has the outlines and that first sentence in it. A broken line marks a region that the file says not to use. When several sets exist, choose one from the list.
+Entries that start with **How sure** show, as colored areas, where the regions of a set are tested, not tested, or close to a border. The name
+under the pointer says the same for one place. If the order of some sections is in question, the warning sign names them. A link
 keeps the layer on. If something is wrong, mark it in **Annotate** and add a comment. The regions of a slab fit its strips at their
 corrected places, so they need **Even illumination** and the whole slab.
 
