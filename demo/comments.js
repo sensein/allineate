@@ -285,7 +285,7 @@ function readTalk(v) {
     sets: Number.isSafeInteger(a?.sets) ? Math.max(0, a.sets) : 0,
     ...bad || a?.unknown ? { unknown: true } : {},
     ...ids(a?.shapes).length ? { shapes: [...new Set(ids(a?.shapes))] } : {},
-    ...a?.labels ? { labels: true } : {}
+    ...ids(a?.labels).length ? { labels: [...new Set(ids(a?.labels))] } : {}
   };
   const asset = typeof k.asset === "string" ? k.asset : null;
   return { asset, of, changed: ids(k.changed), mine: ids(k.mine), away: noneAway(away) ? null : away };
@@ -294,10 +294,12 @@ var alsoAway = (a, l) => ({
   ...NONE_AWAY,
   ...a,
   comments: [
-    ...a?.comments ?? [],
-    ...threadsOf(l).flatMap(standingIn).map((c) => c.id)
+    .../* @__PURE__ */ new Set([
+      ...a?.comments ?? [],
+      ...threadsOf(l).flatMap(standingIn).map((c) => c.id)
+    ])
   ],
-  earlier: [...a?.earlier ?? [], ...l.filter(isWas).map(earlierId)]
+  earlier: [.../* @__PURE__ */ new Set([...a?.earlier ?? [], ...l.filter(isWas).map(earlierId)])]
 });
 function stillAway(a, lists) {
   if (!a) return null;
@@ -312,7 +314,7 @@ function withoutTalk(v) {
   const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
   return { asset: k.asset, of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
 }
-var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels);
+var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length);
 var and = (l) => l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}` : l[0] ?? "";
 function awayText(a) {
   const k = a.shapes?.length ?? 0;
@@ -323,7 +325,8 @@ function awayText(a) {
     a.sets ? `${a.sets} other label set${a.sets === 1 ? "" : "s"}` : ""
   ].filter(Boolean);
   const more = a.unknown ? ", and may have more" : "";
-  if (a.labels) return `The saved file has ${and([...some, "labels that no shape holds"])}${more}. The reload could not bring them back`;
+  if (a.labels?.length)
+    return `The saved file has ${and([...some, "labels that no shape holds"])}${more}. The reload could not bring them back`;
   if (!some.length) return "The reload could not bring back all comments. If the saved file has more, they are not here";
   return `The saved file has ${and(some)} that the reload could not bring back${more}`;
 }
@@ -331,18 +334,18 @@ function awayKinds(a) {
   return and(
     [
       a.shapes?.length ? "shapes" : "",
-      a.labels ? "labels" : "",
+      a.labels?.length ? "labels" : "",
       a.comments.length || a.earlier.length || a.unknown ? "comments" : "",
       a.sets ? "other label sets" : ""
     ].filter(Boolean)
   );
 }
-function fileHere(a, shapes, labels) {
-  if (!a || !(a.shapes?.length || a.labels)) return a;
-  const here = new Set(shapes);
+function fileHere(a, shapes, files) {
+  if (!a || !(a.shapes?.length || a.labels?.length)) return a;
+  const [here, opened] = [new Set(shapes), new Set(files)];
   const { shapes: was, labels: had, ...rest } = a;
-  const left = (was ?? []).filter((id) => !here.has(id));
-  const b = { ...rest, ...left.length ? { shapes: left } : {}, ...had && !labels ? { labels: true } : {} };
+  const left = (was ?? []).filter((id) => !here.has(id)), still = (had ?? []).filter((id) => !opened.has(id));
+  const b = { ...rest, ...left.length ? { shapes: left } : {}, ...still.length ? { labels: still } : {} };
   return noneAway(b) ? null : b;
 }
 function rename(list, ids, from, to) {

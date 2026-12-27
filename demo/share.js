@@ -221,7 +221,7 @@ function readTalk(v) {
     sets: Number.isSafeInteger(a?.sets) ? Math.max(0, a.sets) : 0,
     ...bad || a?.unknown ? { unknown: true } : {},
     ...ids(a?.shapes).length ? { shapes: [...new Set(ids(a?.shapes))] } : {},
-    ...a?.labels ? { labels: true } : {}
+    ...ids(a?.labels).length ? { labels: [...new Set(ids(a?.labels))] } : {}
   };
   const asset = typeof k.asset === "string" ? k.asset : null;
   return { asset, of, changed: ids(k.changed), mine: ids(k.mine), away: noneAway(away) ? null : away };
@@ -230,10 +230,12 @@ var alsoAway = (a, l) => ({
   ...NONE_AWAY,
   ...a,
   comments: [
-    ...a?.comments ?? [],
-    ...threadsOf(l).flatMap(standingIn).map((c) => c.id)
+    .../* @__PURE__ */ new Set([
+      ...a?.comments ?? [],
+      ...threadsOf(l).flatMap(standingIn).map((c) => c.id)
+    ])
   ],
-  earlier: [...a?.earlier ?? [], ...l.filter(isWas).map(earlierId)]
+  earlier: [.../* @__PURE__ */ new Set([...a?.earlier ?? [], ...l.filter(isWas).map(earlierId)])]
 });
 function withoutTalk(v) {
   const k = readTalk(v);
@@ -241,7 +243,7 @@ function withoutTalk(v) {
   const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
   return { asset: k.asset, of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
 }
-var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels);
+var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length);
 var NEAR = 24 * 3600 * 1e3;
 
 // packages/core/src/source.ts

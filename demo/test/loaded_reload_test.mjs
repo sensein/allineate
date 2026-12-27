@@ -1,7 +1,7 @@
 // Shapes of a file after a reload (#254, with #506): a reload brings back no shape of a file, so none of its outlines is drawn, and the page says
 // what the saved file has that is not here, with its comments and the labels that no shape holds; Save asks before it writes a file without
-// them, and opening that file again brings them back. Edited and saved, unedited, with and without comments; a link and a project file still
-// have the shapes. Env: SITE, SHOT_DIR, PORT
+// them, and opening that file again brings them back. Edited and saved, unedited, with and without comments, loaded again after each reload;
+// a link and a project file still have the shapes. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import os from 'os'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { readProject } from '../project.js';
@@ -31,7 +31,7 @@ async function page(name) {
     /** the list, the outlines on the image, what the page says, and how much is unsaved */
     state: () => p.evaluate(() => { const h = window.__shell.hook(), t = h.trace, l = (h.viewState().layers || []).find((x) => x.name === 'trace outlines');
       return { shapes: t.shapes().map((s) => s.id), rows: document.querySelectorAll('#regions-list li[data-id]').length, drawn: ((l && l.annotations) || []).map((a) => String(a.id)).filter((i) => /^trace-/.test(i)).map((i) => i.slice(6)),
-        told: document.getElementById('told').textContent, unsaved: window.__shell.unsavedCount, comments: t.shapes().flatMap((s) => t.records(s.id)).filter((r) => r.kind === 'comment.add').length }; }),
+        told: document.getElementById('told').textContent, away: t.away(), unsaved: window.__shell.unsavedCount, comments: t.shapes().flatMap((s) => t.records(s.id)).filter((r) => r.kind === 'comment.add').length }; }),
     /** loads the page again and waits for `n` shapes to come back, and for what it says to match `re`: it may say for a moment what else happened */
     again: async (n, re = /could not bring/) => { await p.reload(); await ready(); await shapes(n); await sleep(1500); await until((r) => new RegExp(r).test(document.getElementById('told').textContent), re.source, 15000); return P.state(); },
     /** Save in the top bar; `answer` to the question about what is away. asked: that question, or '' */
@@ -76,7 +76,7 @@ check('the page says what the saved file has and the reload could not bring back
 let s = await B.save('cancel');
 check('Save asks first, names the shapes, and "Do not save" makes no file', /Save without them\?/.test(s.asked) && /has 2 shapes and 2 comments that/.test(s.asked) && !s.file, s.asked);
 // another file does not bring them back
-const other = await page('Cy'); await other.draw(1600, false); const third = await other.save(); await other.ctx.close();
+const other = await page('Cy'); await other.draw(1600, true); const third = await other.save(); await other.ctx.close();
 now = await B.open(labelFile(third.doc, 'other.json'), true); now = await B.says(/has 2 shapes/);
 check('"Load labels" of another file: the line and the question stay', now.shapes.length === 1 && says(now, /has 2 shapes and 2 comments/), J(now));
 s = await B.save('cancel'); check('... and Save still asks', /has 2 shapes and 2 comments that/.test(s.asked) && !s.file, s.asked);
@@ -93,15 +93,37 @@ check('without comments: after a reload the page says that the 2 shapes are not 
 s = await B.save('save'); check('Save asks, and "Save without them" writes a file without them', /has 2 shapes that/.test(s.asked) && !!s.file && s.ids.length === 0 && (await B.state()).unsaved === 0, J([s.asked, s.ids]));
 await B.ctx.close();
 
-// ---- unedited: the file that was opened is the saved file; a file with labels that no shape holds
+// ---- unedited: the file that was opened is the saved file; a file with labels that no shape holds. Only that file brings them back, by its
+// doc_id, which stays over a save; another file with such labels does not
 B = await page('Ben'); const loose = bare(first.doc); loose.annotations = loose.annotations.filter((x) => x.id !== a);   // the voxels of the filled shape stay in the file
 now = await B.open(labelFile(loose, 'loose.json'), true); check('a file with one shape and labels that no shape holds', now.shapes.length === 1, J(now));
 now = await B.again(0);
 check('opened, nothing edited, reloaded: the page says that the shape and the labels are not here', now.drawn.length === 0 && says(now, /The saved file has 1 shape and labels that no shape holds\. The reload could not bring them back\./) && now.unsaved === 1, J(now));
 s = await B.save('cancel'); check('... and Save asks about both', /has 1 shape and labels that no shape holds/.test(s.asked) && !s.file, s.asked);
-now = await B.open(labelFile(loose, 'loose.json'), true); check('opening it again brings them back', now.shapes.length === 1 && !/could not bring back/.test(now.told) && now.unsaved === 0, J(now));
-now = await B.again(0);
-check('the same file loaded twice, then reloaded: still 1 shape, not 2', now.drawn.length === 0 && says(now, /The saved file has 1 shape and labels that no shape holds\./) && now.unsaved === 1, J(now));
+const painted = bare(third.doc); painted.annotations = [];   // Cy's file with labels that no shape holds, and no shape
+now = await B.open(labelFile(painted, 'painted.json'), true); now = await B.says(/labels that no shape holds/);
+check('"Load labels" of another file with labels that no shape holds: the line stays, and counts as not saved', says(now, /The saved file has 1 shape and labels that no shape holds/) && now.unsaved === 1, J(now));
+s = await B.save('cancel'); check('... and Save still asks', /has 1 shape and labels that no shape holds/.test(s.asked) && !s.file, s.asked);
+await B.ctx.close();
+B = await page('Ben'); now = await B.open(labelFile(loose, 'loose.json'), true); const between = await B.save();
+check('the same file saved again in between keeps its doc_id', !between.asked && !!between.doc.doc_id && between.doc.doc_id === loose.doc_id, J([between.asked, between.doc.doc_id, loose.doc_id]));
+now = await B.again(0); check('... reloaded: the line', says(now, /The saved file has 1 shape and labels that no shape holds/), J(now));
+now = await B.open(labelFile(between.doc, 'between.json'), true);
+check('opening the file saved in between brings them back, and the line goes', now.shapes.length === 1 && !now.away && !/could not bring back/.test(now.told) && now.unsaved === 0, J(now));
+await B.ctx.close();
+
+// ---- a file with comments, loaded again after each reload: its shapes and comments are counted once. A hint of a tool does not cover the line, and a
+// shape of the file deleted after the file was opened again is not said to be missing
+B = await page('Ben'); const talk = labelFile(saved.doc, 'talk.json'); now = await B.open(talk, true); now = await B.again(0);
+check('a file with comments, opened and reloaded: its shapes and comments are said', says(now, /The saved file has 2 shapes and 2 comments that/), J(now));
+await B.p.evaluate(() => window.__shell.hook().trace.afterPen()); await sleep(1500); now = await B.state();
+check('a hint of a tool (here the one for a pen) does not cover the line', says(now, /The saved file has 2 shapes and 2 comments that/), now.told);
+for (const round of [1, 2]) {
+  now = await B.open(talk, true); check(`loaded again (${round}): the line goes`, now.shapes.length === 2 && now.comments === 2 && !now.away, J(now));
+  now = await B.again(0); check(`... and after the next reload each comment is counted once: 2, not ${2 + 2 * round}`, says(now, /The saved file has 2 shapes and 2 comments that/), J(now));
+}
+now = await B.open(talk, true); const gone = await B.edit(a, { op: 'remove' }); now = await B.state();
+check('a shape of the file deleted after the file was opened again is not said to be missing', gone === 'ok' && now.shapes.length === 1 && !now.away, J([gone, now]));
 await B.ctx.close();
 
 check('no Content Security Policy violations', csp.ok(), csp.summary());
