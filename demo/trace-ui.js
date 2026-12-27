@@ -100,13 +100,18 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const back = (() => { try { const f = window.parent !== window && window.parent.__talkAgain; return f ? readTalk(f()) : null; } catch (e) { return null; } })(), left = new Map(back ? back.of : []), loose = new WeakSet();   // another origin above: none
   let away = back ? back.away : null, renew = 0, seenAway = {}, asked = !(back && back.asset);
   const imageIds = () => { try { return imageSource(core.state()).ids.join('+'); } catch (e) { return null; } };   // null: there is none yet
+  // own: the shapes drawn here, as last saved, that the reload is to bring back from the view (#531). Until the redraw has them, they are away while
+  // their layer waits for the person's approval (gated), and once nothing brings them any more: the person drew or loaded first, or the redraw gave up
+  const own = new Set(back ? back.own || [] : []), notHere = (ids) => { const here = new Set(store.shapes.map((q) => q.id)); return ids.filter((id) => !here.has(id)); }; let gated = false;
   /** what is away now. Not of another image that the person chose while the page started, and not what a file brought back; it comes again with Undo.
    *  The shapes of a file are here when they are in the list or were removed here (#254), as are their comments, and its labels when that file is open */
   function awayNow() {
-    if (!asked) { const id = imageIds(); if (id) { asked = true; if (id !== back.asset) { left.clear(); away = null; } } }
-    if (!away) return null; if (seenAway.of !== away || seenAway.store !== store || seenAway.rev !== store.rev) {
+    if (!asked) { const id = imageIds(); if (id) { asked = true; if (id !== back.asset) { left.clear(); away = null; own.clear(); } } }
+    const late = own.size && (gated || gaveUp || (!rebuilding && store.edits.length > 0)) ? notHere([...own]) : [], waits = gated && !store.edits.length, key = `${late.length} ${waits}`;
+    if (!away && !late.length) return null; if (seenAway.of !== away || seenAway.store !== store || seenAway.rev !== store.rev || seenAway.key !== key) {
       const removed = store.edits.filter((e) => e.removed).map((e) => e.removed), lists = [...store.shapes.map(recordsOf), ...removed.map((id) => fromFile.get(id) || NO_RECORDS)];
-      seenAway = { of: away, store, rev: store.rev, now: fileHere(stillAway(away, lists), [...store.shapes.map((q) => q.id), ...removed], store.edits.filter((e) => e.loaded).map(fileOf)) };
+      const file = away && fileHere(stillAway(away, lists), [...store.shapes.map((q) => q.id), ...removed], store.edits.filter((e) => e.loaded).map(fileOf));
+      seenAway = { of: away, store, rev: store.rev, key, now: !late.length ? file : { ...NONE_AWAY, ...file, ...(waits ? { waiting: late.length } : { shapes: [...new Set([...((file && file.shapes) || []), ...late])] }) } };
     }
     return seenAway.now;
   }
@@ -822,6 +827,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
         for (const q of store.shapes) left.delete(q.id); away = [...left.values()].reduce(alsoAway, away); left.clear();
         const late = new Set(back.changed); if (late.size) saved = { ...saved, edits: new Set([...saved.edits].map((e) => { if (!e.shape || !late.has(e.shape.id)) return e; const o = { ...e }; loose.add(o); return o; })) };
       }
+      if (own.size) { const missed = notHere([...own]); own.clear(); if (missed.length) away = { ...NONE_AWAY, ...away, shapes: [...new Set([...((away && away.shapes) || []), ...missed])] }; }   // those the redraw did not bring, over a limit, say (#531)
       refreshLayers();
       note(`trace: redrew ${n} strokes from the link's outlines${sk ? ` (skipped: ${sk})` : ''}${linkNote ? '. Note: ' + linkNote : ''}`, back ? notBackText(skipped, custom) : undefined);   // a reload: no link to speak of, and only what did not come back
     })();
@@ -833,7 +839,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   async function serve(P, x0, x1, y0, y1, z0, z1, vo, id) {
     if (P.doc !== doc && !foreign.has(P.doc) && !store.edits.length && !rebuilding && Date.now() - failedAt > 5000) {
       if (tries >= MAX_REBUILD_TRIES) { if (!gaveUp) { gaveUp = true; note(`trace: could not redraw the link's labels in ${MAX_REBUILD_TRIES} attempts; reload the page to try again`); } }
-      else { const link = linkItems(P); if (link.items.length) linkGate(P, estimate(link, P.level), id); tries++; startRebuild(P); }   // linkGate throws while the person has not agreed
+      else { const link = linkItems(P); if (link.items.length) { try { linkGate(P, estimate(link, P.level), id); } catch (e) { if (!gated) { gated = true; heard(); } throw e; } } gated = false; tries++; startRebuild(P); }   // linkGate throws while the person has not agreed
     }
     if (rebuilding) await rebuilding.started.catch(() => {});
     if (P.doc !== doc) return new Uint32Array((x1 - x0) * (y1 - y0) * (z1 - z0));
@@ -1004,7 +1010,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     /** what just happened on the page is the next step for undo: { undo, redo }, or null when it no longer counts */
     aside(s) { aside = s && { ...s, store, place: place(), undone: false }; },
     thickness,
-    clear() { cleared++; endWork(); if (drawing) endDrawing(); select(null); hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); pinned.clear(); mine.clear(); fromFile.clear(); left.clear(); away = null; doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
+    clear() { cleared++; endWork(); if (drawing) endDrawing(); select(null); hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); pinned.clear(); mine.clear(); fromFile.clear(); left.clear(); away = null; own.clear(); gated = false; doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
     counts: (task = opt.task) => store.counts(task),
     info: () => ({ grid: grid && { level: grid.level, shape: grid.shape, vs: grid.vs, off: grid.off }, edits: store.edits.length, doc, last, loaded: hasLoaded(), drawing: !!drawing, placing: drawing && drawing.clicks ? drawing.pts.length : 0, low: !!drawing && drawing.down.y > innerHeight / 2, ready: !!(drawing && drawing.clicks && drawing.pts.length >= minVertices(kindNow(drawing))), byHand: reach > 1, linkNote, lastTry, rebuildLog }),
     bounds: (task = opt.task) => taskBounds(store.edits, task),
@@ -1034,9 +1040,11 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     /** shapes are still being filled; settled(): until they are not */
     get busy() { return work.size > 0; }, settled, loadJson, loadFile,
     // take mark() before an export starts and give it to saved() once the file is out: what was drawn in between stays unsaved
-    unsaved, mark, saved(m) { saved = m; away = null; heard(); },   // the person was asked about what is away (shell.js)
+    unsaved, mark, saved(m) { saved = m; away = null; own.clear(); heard(); },   // the person was asked about what is away (shell.js)
     /** goes up when the view that the tab keeps for a reload may have a text of a comment that was deleted since */
     get renew() { return renew; },
+    /** how many shapes of the saved file wait for the person's approval of their layer (#531) */
+    get waiting() { const a = awayNow(); return (a && a.waiting) || 0; },
     /** what the last file has and this page does not since a reload, in words, or null. all: also what is still to come */
     away(all = false) {
       const now = awayNow(), a = all ? [...left.values()].reduce(alsoAway, now) : now; return noneAway(a) ? null : awayText(a);
@@ -1054,7 +1062,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
         for (const r of v.records) if (mine.has(r.id)) ids.add(r.id);
       }
       gone = { ...gone, ...(shapes.size ? { shapes: [...shapes] } : {}), ...(labels.size ? { labels: [...labels] } : {}) };
-      return { asset: imageIds(), of, changed, mine: [...ids, ...(back ? back.mine.filter((id) => mine.has(id) && !ids.has(id)) : [])], away: noneAway(gone) ? null : gone };
+      const drawn = [...new Set([...[...saved.edits].filter((e) => e.shape && !e.loaded).map((e) => e.shape.id), ...own])];   // what the reload brings back from the view (#531)
+      return { asset: imageIds(), of, changed, mine: [...ids, ...(back ? back.mine.filter((id) => mine.has(id) && !ids.has(id)) : [])], ...(drawn.length ? { own: drawn } : {}), away: noneAway(gone) ? null : gone };
     },
     /** for a reload (#483): the ids of the outlines in `layers` (of a view state) that belong to shapes of this page, and the outlines of the
      *  shapes as they were last saved; null when a layer that these need is gone */

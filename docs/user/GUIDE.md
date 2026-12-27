@@ -484,6 +484,8 @@ edited it and when. When a shape's outline or fill must stay as it is, its box i
 shape with holes or more than one piece, or labels where another tool painted over the shapes.
 A reload does not bring back what came from a file: its shapes, its other labels and their comments. Their outlines are not drawn then.
 The page says what the saved file has that is not here, counts it as not saved, and asks before you save. Open the file again to have them.
+Your own shapes come back with the reload. With more than 20, the view waits for your approval in the bar above, and until then they
+count as missing in the same way. So do shapes that the reload could not draw again, for example over the limit of 500.
 [PROJECT-FILE.md](PROJECT-FILE.md) gives the details: what is saved, the limits on files from others, and how to read a
 project file in Python.
 
