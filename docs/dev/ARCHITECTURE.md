@@ -315,6 +315,7 @@ browser, plus pan-cancel promptness, continuous mode and main-thread responsiven
 A copied link holds its view packed (issue #466): `#s=` and one word, deflate in base64url (`packages/core/src/pack.ts`).
 `demo/start.js` writes it out before anything else reads the address, so all that follows is the same as for a view that is written
 out, which a link may hold too. Unpacking takes the word in small pieces and stops at `VIEW_BYTES`; Share makes no longer one.
+The limit counts the view as an address, because the viewer's frame gets it there.
 
 A link or a project file may also hold something that is no view at all (issue #356). `readLinkedView` and `readableView`
 (`packages/core/src/shared-view.ts`, pure) read it first: a part of the wrong form, an entry of the layer list that is no

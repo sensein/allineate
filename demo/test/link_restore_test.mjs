@@ -118,10 +118,12 @@ check('the toggle lists models, and none with hand-written weights (#177)', r.ex
     'choices that are a number': [JSON.stringify({ v: 1, ui: 7, ng: { layers: [image] } }), 'The link could not be read in full: the choices of its view cannot be read.'],
     'a very deeply nested view': [`{"v":1,"ui":${JSON.stringify(ui)},"ng":{"layers":[${JSON.stringify(image)}],"title":${deep}}}`, `The link could not be read in full: ${A}.`],
   };
+  const notes = (n) => ({ type: 'annotation', name: 'notes', source: { url: 'local://annotations' }, annotations: Array.from({ length: n }, (_, i) => ({ type: 'point', id: `n${i}`, point: [1000 + (i % 300) * 20, 1000 + Math.floor(i / 300) * 20, 100] })) });
   const whole = packedHash({ v: 1, ui, ng: { layers: [image] } }), hashes = {   // as Share writes it (#466)
     'a packed view that was cut off': [whole.slice(0, -12), bad['text that was cut off'][1]],
     'a packed view with a changed character': [whole.replace(/^(.{40})(.)/, (all, a, c) => a + (c === 'A' ? 'B' : 'A')), bad['text that was cut off'][1]],
     'a word that holds 100 MB': [packedHash({ v: 1, ui: { ...ui, name: 'x'.repeat(1e8) }, ng: { layers: [image] } }), 'The link could not be read: it holds more than a link can (2 MB).'],
+    'a view with 25,000 notes, more than the viewer can get': [packedHash({ v: 1, ui, ng: { layers: [image, notes(25000)] } }), 'The link could not be read: it holds more than a link can (2 MB).'],
     'a packed view with an empty entry': [packedHash({ v: 1, ui, ng: { layers: [null, image] } }), bad['an empty entry among the layers'][1]],
   };
   const countTaken = () => { const Real = window.DecompressionStream; window.__taken = 0; window.DecompressionStream = function (form) { const it = new Real(form), to = it.writable.getWriter(); return { readable: it.readable, writable: { getWriter: () => ({ write: (c) => { window.__taken += c.length; return to.write(c); }, close: () => to.close() }) } }; }; };
@@ -182,9 +184,15 @@ check('the toggle lists models, and none with hand-written weights (#177)', r.ex
   await page.waitForFunction(() => !!(window.__shell && window.__shell.hook() && window.__shell.hook().ready), null, { timeout: 120000 }).catch(() => {});   // the viewer's page reads it too
   const took = Date.now() - t0, names = await layersNow(page);
   check('a link of 700 KB with many addresses in it opens in a short time', names.includes('mine') && took < 15000, `${took} ms; layers ${names.join(', ')}`);
-  const shared = await page.evaluate(async () => { const h = window.__shell.hook(), was = h.viewState, say = (p) => p.then((u) => u.length, (e) => e.message), fits = await say(window.__shell.shareUrl()); h.viewState = () => ({ ...was(), title: 'x'.repeat(2.1e6) }); const large = await say(window.__shell.shareUrl()); h.viewState = was; return [fits, large]; });
-  check('its copied link is short; a view that no link can hold is not copied, and the page says so', shared[0] < 10000 && /^this view is too large for a link/.test(shared[1]), JSON.stringify(shared));
+  const shared = await page.evaluate(async (many) => { const h = window.__shell.hook(), was = h.viewState, say = (p) => p.then((u) => u.length, (e) => e.message), fits = await say(window.__shell.shareUrl()); h.viewState = () => ({ ...was(), layers: [...was().layers, many] }); const large = await say(window.__shell.shareUrl()); h.viewState = was; return [fits, large]; }, notes(25000));
+  check('its copied link is short; a view with 25,000 notes, which the viewer could not open again, is not copied, and the page says so', shared[0] < 10000 && /^this view is too large for a link/.test(shared[1]), JSON.stringify(shared));
   await page.close();
+  // nearly as much as a link can hold: it opens, with all its notes
+  const text = (n) => encodeURIComponent(JSON.stringify({ v: 1, ui, ng: { layers: [image, notes(n)] } })).length; let n = 25000; while (text(n) > 1990000) n -= 100;
+  const last = await browser.newPage(); await last.goto(`http://127.0.0.1:${PORT}/index.html${packedHash({ v: 1, ui, ng: { layers: [image, notes(n)] } })}`);
+  await last.waitForFunction(() => !!(window.__shell && window.__shell.hook() && window.__shell.hook().ready), null, { timeout: 120000 }).catch(() => {});
+  const got = await last.evaluate(() => { try { return (window.__shell.hook().viewState().layers.find((l) => l.name === 'notes') || { annotations: [] }).annotations.length; } catch (e) { return e.message; } }), note = await noteNow(last);
+  check('a link with nearly as much as it can hold opens with all its notes', got === n && !note, `${got} of ${n} notes, ${text(n)} characters in the address of the viewer; ${note}`); await last.close();
 }
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.close();

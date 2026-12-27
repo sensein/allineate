@@ -146,16 +146,14 @@ function hashValue(hash, key) {
 var VIEW_BYTES = 2e6;
 var LARGE = "it holds more than a link can (2 MB)";
 async function packedHash(text2) {
-  try {
-    return `#s=${await packText(text2, VIEW_BYTES, "deflate")}`;
-  } catch (e) {
-    return e instanceof TooLong ? null : `#s=${encodeURIComponent(text2)}`;
-  }
+  const full = encodeURIComponent(text2);
+  if (full.length > VIEW_BYTES) return null;
+  return `#s=${await packText(text2, VIEW_BYTES, "deflate").catch(() => full)}`;
 }
 function readLinkedView(text2) {
-  if (text2.length > VIEW_BYTES) return { view: null, problems: [LARGE] };
   let saved;
   try {
+    if (text2.length > VIEW_BYTES || encodeURIComponent(text2).length > VIEW_BYTES) return { view: null, problems: [LARGE] };
     saved = JSON.parse(text2);
   } catch {
     return { view: null, problems: ["it is not complete, or not a link of this page"] };

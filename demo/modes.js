@@ -279,9 +279,9 @@ function hashValue(hash, key) {
 var VIEW_BYTES = 2e6;
 var LARGE = "it holds more than a link can (2 MB)";
 function readLinkedView(text3) {
-  if (text3.length > VIEW_BYTES) return { view: null, problems: [LARGE] };
   let saved;
   try {
+    if (text3.length > VIEW_BYTES || encodeURIComponent(text3).length > VIEW_BYTES) return { view: null, problems: [LARGE] };
     saved = JSON.parse(text3);
   } catch {
     return { view: null, problems: ["it is not complete, or not a link of this page"] };
