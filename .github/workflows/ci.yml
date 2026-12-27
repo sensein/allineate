@@ -511,6 +511,10 @@ jobs:
         if: matrix.shard == 10
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/regions_test.mjs
+      - name: The label at the pointer (a region and the shapes of people, not while drawing, 400 shapes; about a minute)
+        if: matrix.shard == 10
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/at_pointer_test.mjs
       - name: Front page (the bare address only, nothing heavy loaded, keyboard, phone, datasets, project and folder; issue #289)
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -535,6 +539,14 @@ jobs:
         if: matrix.shard == 12
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/annotation_fill_test.mjs
+      - name: The tools of a shape (trash in its row, Undo, Fill, Open, Simplify and Delete point in the bar; with a mouse and by touch, list open and closed; about a minute)
+        if: matrix.shard == 12
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/shape_tools_test.mjs
+      - name: A shape keeps its number (delete, Undo, another label, file, link, reload, a file without numbers; about a minute)
+        if: matrix.shard == 12
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/shape_numbers_test.mjs
       - name: Annotate by hand (undo, redo and save by key from anywhere, plane numbers, colors, thick label planes, list, keys, moving the image, messages; about two minutes)
         if: matrix.shard == 9
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

@@ -235,7 +235,8 @@ var CHOICES = [
   ["review", "Review", isRecord],
   ["explore", "list of Explore", isRecord],
   ["regions", "regions", isRecord],
-  ["fill", "fill of the annotations", isRecord]
+  ["fill", "fill of the annotations", isRecord],
+  ["numbers", "numbers of the shapes", isRecord]
 ];
 function readableChoices(ui) {
   const out = { ...ui };
@@ -694,6 +695,12 @@ var PATHS = {
   ok: ["M3.5 10.5l4 4 9-9"],
   run: ["M6 3.5l10 6.5-10 6.5z"],
   sliders: ["M2 4.5h16M2 10h16M2 15.5h16", "M13 2.3a2.2 2.2 0 1 0 .01 0zM7 7.8a2.2 2.2 0 1 0 .01 0zM12 13.3a2.2 2.2 0 1 0 .01 0z"],
+  trash: ["M3 5.5h14M7.5 5.5V3h5v2.5M5 5.5l.8 11.5h8.4L15 5.5M8.3 8.5v5.5M11.7 8.5v5.5"],
+  // fewer points, and one point less
+  simplify: ["M3 14.5L9.5 5l7.5 8", "M3 12.5a2 2 0 1 0 .01 0zM9.5 3a2 2 0 1 0 .01 0zM17 11a2 2 0 1 0 .01 0z"],
+  point: ["M2 17l8-7 8 7M7.5 2.5l5 5M12.5 2.5l-5 5", "M10 8a2.2 2.2 0 1 0 .01 0z"],
+  add: ["M10 4v12M4 10h12"],
+  cut: ["M4 10h12"],
   fill: ["M4 13c-3-7 6-11 10-8s6 9 0 11-8-1-10-3z", "M4 13c-1-2-1-4 0-6l13 5c0 2-1 3-3 4-6 2-8-1-10-3z"]
 };
 var NS = "http://www.w3.org/2000/svg";
@@ -801,10 +808,101 @@ function placeText(names, at) {
   return names.map((n, i) => [n, at[i]]).filter(([n, x]) => (n === "x" || n === "y") && x !== void 0 && Number.isFinite(x)).map(([n, x]) => `${n} ${thousands(x)}`).join("  ");
 }
 
+// packages/annotate/src/numbers.ts
+function inOrder(shapes) {
+  return shapes.map((s2) => ({ s: s2, t: Date.parse(s2.created ?? "") || 0 })).sort((a2, b) => a2.t - b.t || (a2.s.id < b.s.id ? -1 : a2.s.id > b.s.id ? 1 : 0)).map((x) => x.s);
+}
+
 // packages/annotate/src/labels.ts
 function labelKey(l) {
   if (l.term) return "term:" + l.term;
   return l.source === "list" ? `list:${l.list ?? ""}:${l.text}` : "text:" + l.text.toLowerCase();
+}
+
+// packages/app/src/modes/at-pointer.ts
+var MOST2 = 4;
+var NAME2 = 60;
+function shapeLines(all, room, nameOf) {
+  const out = all.slice(0, room).map(({ id, color, label, cut: cut2 }) => {
+    const of = shownText(labelName(label), NAME2);
+    const name = shownText(nameOf(id) ?? of, NAME2);
+    const own = name.replace(/ \d+$/, "").toLowerCase() !== of.toLowerCase() && name.toLowerCase() !== of.toLowerCase();
+    return { color, text: `${name}${own && of ? ` (${of})` : ""}${cut2 ? ", cut out" : ""}` };
+  });
+  return all.length > room ? [...out, { text: `and ${all.length - room} more` }] : out;
+}
+function labelAtPointer(doc, of, updated) {
+  const win = doc.defaultView;
+  const tag = doc.createElement("div");
+  tag.className = "hw-region-name";
+  tag.style.cssText = "position:fixed;z-index:10001;display:none;pointer-events:none;max-width:320px;padding:4px 8px;border-radius:5px;background:rgba(0,0,0,.85);color:#fff;font:13px/1.35 system-ui,sans-serif;overflow-wrap:anywhere";
+  doc.body.append(tag);
+  let last = null;
+  let asked = 0;
+  let shown = "";
+  let names = /* @__PURE__ */ new Map();
+  let did = "";
+  const nameOf = (id) => {
+    if (!names.has(id)) names.set(id, of.nameOf(id));
+    return names.get(id);
+  };
+  const lineOf = ({ text: text3, color }, css) => {
+    const line = doc.createElement("div");
+    line.style.cssText = css;
+    if (color) {
+      const dot = doc.createElement("i");
+      dot.style.cssText = "display:inline-block;width:9px;height:9px;margin-right:6px;border-radius:50%;border:1px solid #fff8";
+      dot.style.backgroundColor = color;
+      line.append(dot);
+    }
+    line.append(text3);
+    return line;
+  };
+  function show() {
+    asked = 0;
+    const e = last;
+    const free = !!e && (e.touch || !e.held);
+    let region = null;
+    let shapes = [];
+    try {
+      const found = free ? of.shapes(e.clientX, e.clientY) : null;
+      region = of.region(found ? e : null);
+      if (found && !e?.touch) shapes = found;
+    } catch {
+    }
+    if (!e || !(region || shapes.length)) {
+      tag.style.display = "none";
+      return;
+    }
+    if (shapes.length && did !== of.did()) [did, names] = [of.did(), /* @__PURE__ */ new Map()];
+    const lines = shapeLines(shapes, MOST2 - (region ? 1 : 0), nameOf);
+    const said = region ? lines.length ? region.brief : region.lines : [];
+    const now = JSON.stringify([said, lines]);
+    if (now !== shown) {
+      shown = now;
+      tag.replaceChildren(
+        ...said.map((text3, i) => lineOf({ text: text3 }, i ? "font-size:12px;opacity:.85" : "font-weight:600")),
+        ...lines.map((l, i) => lineOf(l, region && !i ? "margin-top:3px;padding-top:3px;border-top:1px solid #fff5" : ""))
+      );
+    }
+    tag.style.display = "block";
+    tag.style.left = `${Math.max(4, Math.min(e.clientX + 14, win.innerWidth - tag.offsetWidth - 4))}px`;
+    tag.style.top = `${e.clientY + 14 + tag.offsetHeight > win.innerHeight ? e.clientY - 14 - tag.offsetHeight : e.clientY + 14}px`;
+  }
+  const ask = () => {
+    asked ||= win.requestAnimationFrame(show);
+  };
+  const point = (e) => {
+    last = { clientX: e.clientX, clientY: e.clientY, target: e.target, touch: e.pointerType === "touch", held: !!e.buttons };
+    ask();
+  };
+  for (const type of ["pointermove", "pointerdown", "pointerup"]) win.addEventListener(type, point, true);
+  doc.documentElement.addEventListener("pointerleave", () => {
+    if (last?.touch) return;
+    last = null;
+    ask();
+  });
+  updated?.(() => last && !last.touch && ask());
 }
 
 // packages/app/src/modes/comments-panel.ts
@@ -1180,17 +1278,24 @@ function historyBox(hist, now = /* @__PURE__ */ new Date()) {
 
 // packages/app/src/modes/annotate-panel.ts
 var labelKey2 = (l) => labelKey(l);
-function inOrder(regions) {
-  const at = (r) => Date.parse(r.created ?? "") || 0;
-  return regions.map((r) => ({ r, t: at(r) })).sort((a2, b) => a2.t - b.t || (a2.r.id < b.r.id ? -1 : a2.r.id > b.r.id ? 1 : 0)).map((x) => x.r);
-}
 function nameShapes(regions) {
   const n = /* @__PURE__ */ new Map();
   const out = /* @__PURE__ */ new Map();
   for (const r of regions) {
     const k = labelKey2(r.label);
     n.set(k, (n.get(k) ?? 0) + 1);
-    out.set(r.id, r.name ?? `${labelName(r.label)} ${n.get(k)}`);
+    out.set(r.id, r.name ?? `${labelName(r.label)} ${r.number ?? n.get(k)}`);
+  }
+  const same = /* @__PURE__ */ new Map();
+  for (const r of regions) if (!r.name) same.set(out.get(r.id), [...same.get(out.get(r.id)) ?? [], r]);
+  const by2 = (r) => r.author && r.author !== "anonymous" ? shownText(r.author) : "";
+  for (const [name, l] of same) {
+    if (l.length < 2) continue;
+    const people = new Set(l.map(by2)).size > 1;
+    for (const r of l) {
+      const whose = people ? by2(r) || "no name" : r.loaded && l.some((q) => !q.loaded) ? "from the file" : "";
+      if (whose) out.set(r.id, `${name} · ${whose}`);
+    }
   }
   return out;
 }
@@ -1295,7 +1400,8 @@ function annotatePanel(d, addButton) {
   const ul = h("ul", { id: "regions-list", "aria-label": "Annotations by label" });
   const empty = h("p", { id: "regions-count", className: "note", role: "status" });
   const list2 = h("section", { id: "regionspanel" }, h("header", {}, h("h2", {}, "Annotations"), find, addButton), filters, ul, empty);
-  const box = h("section", { id: "hw-shape", "aria-label": "The selected shape", hidden: true });
+  const inBox = h("div", { className: "hw-shape-in" });
+  const box = h("section", { id: "hw-shape", "aria-label": "The selected shape", hidden: true }, inBox, d.more);
   const colorOf = (l) => groups.find((g) => g.key === labelKey2(l))?.color ?? d.classColor(l);
   const eye = (off, what, title, click) => {
     const b = h(
@@ -1312,6 +1418,28 @@ function annotatePanel(d, addButton) {
     );
     return b;
   };
+  const lineOf = (id) => [...ul.children].find((x) => x.dataset.id === id);
+  const nameOf = (id) => nameShapes(inOrder(d.regions() ?? [])).get(id);
+  let removing = false;
+  let removed = 0;
+  async function remove(id) {
+    if (removing || Date.now() - removed < 500) return;
+    removing = true;
+    const li = lineOf(id);
+    const beside = [li?.nextElementSibling, li?.previousElementSibling].map((x) => x?.dataset.id);
+    const next = li?.contains(document.activeElement) ? beside.find((x) => x) : void 0;
+    try {
+      await d.edit(id, { op: "remove", called: nameOf(id) });
+    } catch {
+      return;
+    } finally {
+      removing = false;
+      removed = Date.now();
+    }
+    render(true);
+    if (next && document.activeElement === document.body)
+      lineOf(next)?.querySelector(".region-go")?.focus({ preventScroll: true });
+  }
   let drawn = /* @__PURE__ */ new Map();
   function drawRows(rows) {
     const next = /* @__PURE__ */ new Map();
@@ -1396,8 +1524,16 @@ function annotatePanel(d, addButton) {
     const at = `${r.axis} ${r.plane}`;
     go.append(h("span", { className: "region-meta" }, r.filling ? `${at} · filling …` : `${at}${stain ? ` · ${stain}` : ""}`));
     const shown = eye(r.hidden, name, "Hide or show in this view (H). Files keep it", () => d.hide([r.id], !r.hidden));
+    const kept2 = r.keeps?.includes("delete") ? r.fixed ?? "" : "";
+    const what = `Delete ${shownText(name)}`;
+    const del = h(
+      "button",
+      { type: "button", className: "region-del", title: kept2 || what, "aria-label": what, onclick: () => void remove(r.id) },
+      icon("trash")
+    );
     go.disabled = shown.disabled = !!r.filling;
-    li.append(go, shown);
+    del.disabled = !!r.filling || !!kept2;
+    li.append(go, shown, del);
     return li;
   }
   function commitName() {
@@ -1411,7 +1547,7 @@ function annotatePanel(d, addButton) {
       if (!box.hidden) commitName();
       box.hidden = true;
       boxSig = "";
-      box.replaceChildren();
+      inBox.replaceChildren();
       return;
     }
     const name = names.get(r.id);
@@ -1483,7 +1619,7 @@ function annotatePanel(d, addButton) {
     }
     const [what, who] = factLines(r, stain);
     const hist = historyBox(r.history);
-    box.replaceChildren(
+    inBox.replaceChildren(
       h(
         "div",
         { className: "hw-line" },
@@ -1609,7 +1745,9 @@ function annotatePanel(d, addButton) {
       render(true);
     },
     colorOf,
-    nameOf: (id) => nameShapes(inOrder(d.regions() ?? [])).get(id),
+    remove,
+    removable: (id) => !!lineOf(id)?.offsetParent,
+    nameOf,
     dispose: () => resized.disconnect()
   };
 }
@@ -1997,7 +2135,7 @@ var BLOCK = 1 << 20;
 
 // packages/readers/src/slab-picture.ts
 var WIDEST = 320;
-var MOST2 = 4e6;
+var MOST3 = 4e6;
 function gray(v, width, height) {
   const sample = [];
   const step2 = Math.max(1, Math.floor(v.length / 2e4));
@@ -2018,7 +2156,7 @@ async function slabPixels(strips) {
   const s2 = new Slab2(strips, false);
   await s2.init("top");
   const [nz, ny, nx] = s2.levels[s2.top].shape;
-  if (ny * nx > MOST2) return null;
+  if (ny * nx > MOST3) return null;
   const z = Math.floor(nz / 2);
   return gray(await s2.crop(s2.top, z, z + 1, 0, ny, 0, nx), nx, ny);
 }
@@ -2827,13 +2965,13 @@ var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 var END = "!";
 var PATH2 = 1e3;
-var MOST3 = 2e4;
+var MOST4 = 2e4;
 function unpackNames(text3) {
   const out = [];
   for (const e of text3.split(END)) {
     const [b, pre, suf] = [...e.slice(0, 3)].map((c) => DIGITS.indexOf(c));
     const like = b === 0 ? "" : out[out.length - b];
-    if (e.length < 3 || b < 0 || pre < 0 || suf < 0 || like === void 0 || pre + suf > like.length || out.length >= MOST3)
+    if (e.length < 3 || b < 0 || pre < 0 || suf < 0 || like === void 0 || pre + suf > like.length || out.length >= MOST4)
       return void 0;
     const name = like.slice(0, pre) + e.slice(3) + like.slice(like.length - suf);
     if (name.length > PATH2) return void 0;
@@ -2868,7 +3006,7 @@ function lengthen(x) {
   const p = x.planes;
   let planes = p;
   if (isObj(p)) {
-    const n = Number.isInteger(p.n) && p.n > 0 && p.n <= MOST3 ? p.n : 0;
+    const n = Number.isInteger(p.n) && p.n > 0 && p.n <= MOST4 ? p.n : 0;
     const paths = Array.isArray(files) ? inOrder3(files, n, isObj(x.options) && x.options.reverse === true) : [];
     const cols = COLUMNS.map((k) => [k, unpackColumn(k, p[k], n, paths)]);
     planes = Array.from({ length: n }, (_, i) => Object.fromEntries(cols.map(([k, c]) => [k, c[i] ?? void 0])));
@@ -5210,7 +5348,7 @@ var IN_PLANE = { z: ["y", "x"], y: ["z", "x"], x: ["z", "y"] };
 var COLORS = ["#ffb000", "#4dc3ff", "#ff6a4d", "#7ddc5a", "#e78bff", "#ffe14d", "#5ef0c8", "#ff8fb3", "#9db4ff", "#d6a36a"];
 var ID_TEXT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 var ID2 = { test: (s2) => ID_TEXT.test(s2) && !(s2 in {}) };
-var NAME2 = /^[A-Za-z0-9]{1,40}$/;
+var NAME3 = /^[A-Za-z0-9]{1,40}$/;
 var UUID5 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var isObj3 = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var isNum = (x) => typeof x === "number" && Number.isFinite(x) && Math.abs(x) <= 1e9;
@@ -5300,14 +5438,14 @@ function readReviewSet(text3) {
     if (kind === "slab") {
       const named = (k) => {
         const s2 = str2(o, k, w, 40, true) ?? "";
-        if (s2 && !NAME2.test(s2)) bad(`${w}.${k}`, "letters and digits only");
+        if (s2 && !NAME3.test(s2)) bad(`${w}.${k}`, "letters and digits only");
         return s2;
       };
       const stains = {};
       if (!isObj3(o.stains) || !Object.keys(o.stains).length) bad(`${w}.stains`, "missing");
       else
         for (const [st, ids] of Object.entries(o.stains)) {
-          const ok = NAME2.test(st) && Array.isArray(ids) && ids.length > 0 && ids.length <= 200 && ids.every((q) => typeof q === "string" && UUID5.test(q));
+          const ok = NAME3.test(st) && Array.isArray(ids) && ids.length > 0 && ids.length <= 200 && ids.every((q) => typeof q === "string" && UUID5.test(q));
           if (ok) stains[st] = ids;
           else bad(`${w}.stains.${st.slice(0, 40)}`, "a list of the zarr ids of its strips");
         }
@@ -8804,21 +8942,36 @@ async function installModes(o) {
     icon("fill"),
     "Close and fill"
   );
-  const addBtn = h("button", { type: "button", id: "hw-add", title: "Add (A)", onclick: () => setStroke("add") }, "Add");
+  const addBtn = h("button", { type: "button", id: "hw-add", title: "Add (A)", onclick: () => setStroke("add") }, icon("add"), "Add");
   const subBtn = h(
     "button",
     { type: "button", id: "hw-sub", title: "Cut out of what is there (S)", onclick: () => setStroke("subtract") },
+    icon("cut"),
     "Cut out"
   );
   const strokeGroup = h("div", { id: "hw-stroke", role: "group", "aria-label": "How it draws" }, fillBtn, addBtn, subBtn);
   adopt(strokeGroup, ["trace-fill"]);
   const selFill = h("button", { type: "button", id: "hw-sel-fill", onclick: () => fillSelected() });
   const selGroup = h("div", { id: "hw-sel", role: "group", "aria-label": "The selected shape", hidden: true }, selFill);
-  adopt(selGroup, ["trace-del-shape"]);
-  const delBtn = selGroup.querySelector("#trace-del-shape");
+  adopt(selGroup, ["trace-toggle-closed", "trace-simplify-shape", "trace-del-vertex", "trace-del-shape"]);
+  const say2 = (b, picture, word, title, off = false) => {
+    if (b.dataset.word !== word) {
+      b.dataset.word = word;
+      b.replaceChildren(icon(picture), ...word ? [h("span", {}, word)] : []);
+    }
+    b.title = title;
+    b.disabled = off;
+  };
+  const shapeTool = (id) => selGroup.querySelector(`#${id}`);
+  const openBtn = shapeTool("trace-toggle-closed");
+  const simplifyBtn = shapeTool("trace-simplify-shape");
+  const pointBtn = shapeTool("trace-del-vertex");
+  const delBtn = shapeTool("trace-del-shape");
   if (delBtn) {
-    delBtn.textContent = "Delete";
-    delBtn.title = "Delete the shape (Delete)";
+    delBtn.onclick = () => {
+      const x = chosenShape();
+      if (x) void annots.remove(x.id);
+    };
   }
   const options = h("div", { id: "hw-opt" }, strokeGroup, selGroup);
   const undoGroup = h("div", { className: "hw-undo", role: "group", "aria-label": "Undo and redo" });
@@ -8833,7 +8986,7 @@ async function installModes(o) {
     b.setAttribute("aria-label", word);
     b.title = id === "trace-undo" ? "Undo (Ctrl or Cmd + Z)" : "Redo (Ctrl or Cmd + Shift + Z)";
   }
-  const editSec = h("section", { id: "hw-points" }, h("h3", {}, "The selected shape"));
+  const editSec = h("section", { id: "hw-points" });
   adopt(editSec, ["trace-edit"]);
   editSec.hidden = true;
   const plusBtn = h(
@@ -8874,6 +9027,7 @@ async function installModes(o) {
         shell.goToShape?.(r);
       },
       close: () => shell.hook()?.trace?.select?.(null),
+      more: editSec,
       edit: async (id, op) => shell.hook()?.trace?.edit?.(id, op),
       hide: (ids, on) => shell.hook()?.trace?.setHiddenAll?.(ids, on),
       showOnly: (ids) => shell.hook()?.trace?.showOnly?.(ids),
@@ -8946,8 +9100,9 @@ async function installModes(o) {
       "Hide results of software (blind)"
     )
   );
-  const advSec = h("section", {}, h("h3", {}, "Smooth and simplify new outlines"));
-  adopt(advSec, ["trace-simplify", "trace-smooth", "trace-polylines", "trace-clear", "trace-status"]);
+  const advSec = h("section", {}, h("h3", {}, "New shapes"));
+  adopt(advSec, ["trace-simplify", "trace-smooth", "trace-polylines", "trace-clear"]);
+  const ngLinesBtn = advSec.querySelector("#trace-polylines");
   const annSec = h("section", {});
   adopt(annSec, ["trace-annotator"]);
   const annLabel = annSec.querySelector('label[for="trace-annotator"]');
@@ -8974,12 +9129,12 @@ async function installModes(o) {
   );
   const moreLast = h("section", { className: "hw-items" }, viewerBtn);
   const moreState = h("section", {}, h("h3", {}, "What the page does now"));
+  adopt(moreState, ["trace-status"]);
   const morePop = popButton(
     "hw-more",
     "More",
     "More: open data, results, outlines, the viewer, about",
     "•••",
-    editSec,
     moreFirst,
     resultsSec,
     advSec,
@@ -9004,6 +9159,7 @@ async function installModes(o) {
     listOn = on;
     document.body.classList.toggle("hw-nolist", !on);
     listBtn.setAttribute("aria-pressed", String(on));
+    syncTool();
   }
   let ngOwn = false;
   function setNgOwn(on) {
@@ -9166,6 +9322,26 @@ async function installModes(o) {
     const low = lane && coarse.matches && !track.hidden && main.clientWidth < 620;
     const [host, before] = session.mode === "annotate" && setbar?.parentElement === look2 ? [look2, setbar] : !lane ? [main, null] : low ? [viewBar, null] : [viewBar, planeNav.parentElement === viewBar ? planeNav : null];
     if (warnSign.parentElement !== host || warnSign !== before && warnSign.nextSibling !== before) host.insertBefore(warnSign, before);
+    placeMeasuring();
+  }
+  const measuring = byId("hw-measuring");
+  function placeMeasuring() {
+    const bar = planeNav.parentElement;
+    if (!measuring || !bar) return;
+    if (measuring.parentElement !== bar) bar.append(measuring);
+    if (!measuring.textContent) return void (measuring.style.visibility = "hidden");
+    const [row, all, own2] = [planeNav.getBoundingClientRect(), bar.getBoundingClientRect(), measuring.getBoundingClientRect()];
+    const taken = [...bar.querySelectorAll("button, select, input, span, b, svg, #hw-opt")].filter((e) => !measuring.contains(e)).map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.bottom > row.top && r.top < row.bottom).sort((a2, b) => a2.left - b.left);
+    let [end, gap, at] = [all.left, 0, 0];
+    for (const { left, right } of [...taken, { left: all.right, right: all.right }]) {
+      if (left - end > gap) [gap, at] = [left - end, end];
+      end = Math.max(end, right);
+    }
+    const fits = row.width > 0 && gap >= own2.width + 20;
+    measuring.style.visibility = fits ? "visible" : "hidden";
+    if (!fits) return;
+    measuring.style.left = `${at - all.left - bar.clientLeft + 10}px`;
+    measuring.style.top = `${(row.top + row.bottom - own2.height) / 2 - all.top - bar.clientTop}px`;
   }
   function placeShared() {
     const here = session.mode === "annotate";
@@ -9728,15 +9904,36 @@ async function installModes(o) {
     for (const [k, b] of toolButtons) b.setAttribute("aria-pressed", String(k === currentTool));
     const shape = currentTool === "edit" ? chosenShape() : null;
     editSec.hidden = !shape;
+    if (ngLinesBtn && openPop?.pop.contains(ngLinesBtn)) ngLinesBtn.hidden = !shell.hook()?.trace?.ngLines?.();
     const fill = !!byId("trace-fill")?.checked;
     strokeGroup.hidden = !drawsShape();
     fillBtn.setAttribute("aria-pressed", String(fill));
     addBtn.hidden = subBtn.hidden = !fill;
     selGroup.hidden = !shape;
     if (shape) {
-      selFill.textContent = fillText(shape);
-      selFill.title = lockedText(shape);
-      selFill.disabled = !!selFill.title;
+      say2(selFill, "fill", fillText(shape), lockedText(shape), !!lockedText(shape));
+      const locked = shape.filling ? "It is still being filled." : outlineText(shape);
+      const point = shell.hook()?.trace?.selection?.()?.vertex ?? null;
+      const within2 = byId("trace-edit-tol")?.selectedOptions[0]?.textContent ?? "";
+      if (openBtn)
+        if (shape.closed) say2(openBtn, "open", "Open", locked || "Make it a line, without a fill", !!locked);
+        else say2(openBtn, "shut", "Close", locked || "Join its ends with a straight line", !!locked);
+      if (simplifyBtn) say2(simplifyBtn, "simplify", "Simplify", locked || `Fewer points, at most ${within2} off`, !!locked);
+      if (pointBtn)
+        say2(
+          pointBtn,
+          "point",
+          "Delete point",
+          locked || (point === null ? "Click a point first" : "Delete the point (Delete)"),
+          !!locked || point === null
+        );
+      if (delBtn) {
+        const what = `Delete ${shownText(annots.nameOf(shape.id) ?? labelName(shape.label))}`;
+        const kept2 = shape.keeps?.includes("delete") ? shape.fixed ?? "" : "";
+        delBtn.hidden = annots.removable(shape.id);
+        delBtn.setAttribute("aria-label", what);
+        say2(delBtn, "trash", "", kept2 || `${what} (Delete)`, !!kept2 || !!shape.filling);
+      }
     }
     const cut2 = byId("trace-mode")?.value === "subtract";
     const said = chipText({
@@ -9956,7 +10153,7 @@ async function installModes(o) {
       `At this zoom each shape fills ${depth}. The first shape decides this for all later ones, so shapes on planes nearby would lie on top of each other.`
     ] : [
       `Each of your shapes fills ${depth}.`,
-      "Shapes on planes nearby lie on top of each other. " + (now.shapes ? "To draw plane by plane: save your work, clear the labels, zoom in, and draw again." : "To draw plane by plane, start again from a closer zoom.")
+      "Shapes on planes nearby lie on top of each other. " + (now.shapes ? "To draw plane by plane: save your work, clear all shapes, zoom in, and draw again." : "To draw plane by plane, start again from a closer zoom.")
     ];
     const key = `${head}${text3}`;
     if (coarseBox.dataset.key !== key) {
@@ -9968,7 +10165,7 @@ async function installModes(o) {
       };
       coarseBox.replaceChildren(
         h("p", {}, h("b", {}, head), " ", text3),
-        !now.fixed ? button("hw-coarse-zoom", "Zoom in", zoom) : now.shapes ? button("hw-coarse-clear", "Clear labels…", () => byId("trace-clear")?.click()) : button("hw-coarse-again", "Start again", () => {
+        !now.fixed ? button("hw-coarse-zoom", "Zoom in", zoom) : now.shapes ? button("hw-coarse-clear", "Clear all shapes…", () => byId("trace-clear")?.click()) : button("hw-coarse-again", "Start again", () => {
           if (now.history && !window.confirm("Start again with finer planes? Undo cannot bring back the shapes that you deleted then."))
             return;
           t?.clear?.();
@@ -10475,6 +10672,18 @@ async function installModes(o) {
       seenCore = c;
       byId("ng")?.contentWindow?.addEventListener("keydown", onKey, true);
       byId("ng")?.contentWindow?.addEventListener("pointerdown", () => closePop(), true);
+      const page = byId("ng")?.contentDocument;
+      if (page)
+        labelAtPointer(
+          page,
+          {
+            region: (e) => shell.regions?.mark?.(e) ?? null,
+            shapes: (x, y) => shell.hook()?.trace?.at ? shell.hook().trace.at(x, y) : [],
+            nameOf: (id) => annots.nameOf(id),
+            did: () => shell.hook()?.trace?.did ?? ""
+          },
+          (f) => c.viewer.display.updateFinished?.add(f)
+        );
       blindHidden = [];
       const own2 = shell.current?.layout;
       if (own2 !== void 0 && !shell.ownsLayout) session.layouts[session.mode] = own2;
