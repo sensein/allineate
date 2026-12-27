@@ -806,9 +806,10 @@ const CANDIDATE_SET = 'candidate';
 
 /**
  * Names out of a label document (tree), for a save without names: every provenance `annotator`, every annotation `author`
- * (who drew a shape, label schema 1.1), the version author and the history authors become "anonymous" (but REREAD_AUTHOR,
- * the library), and the NAME_PARAMS keys leave provenance `params` (a `params` left empty goes too, as hwseg.labels writes
- * it). What stays is listed by keptIdentifiers. Names are content, so the document's hash changes: when its version held before
+ * (who drew a shape, label schema 1.1) and `properties.edited_by` (who edited a loaded shape, #254), the version author and
+ * the history authors become "anonymous" (but REREAD_AUTHOR, the library), and the NAME_PARAMS keys leave provenance `params`
+ * (a `params` left empty goes too, as hwseg.labels writes it). What stays is listed by keptIdentifiers. Names are content,
+ * so the document's hash changes: when its version held before
  * (hwseg.labels verify_version), a new version records the change (number + 1, parent = the old hash), so it still holds
  * and the version chain (#10) continues. A version that did not hold before (edits since the last commit) is left as it was.
  */
@@ -837,6 +838,7 @@ async function anonymize(tree: JsonNode, date: string): Promise<void> {
   }
   for (const a of list(member(tree, 'annotations'))) {
     changed = anon(a, 'author') || changed;
+    changed = anon(member(a, 'properties'), 'edited_by') || changed; // who edited a loaded shape (#254)
     for (const r of list(member(member(a, 'properties'), 'records'))) changed = anon(r, 'by') || changed; // who wrote a comment (#462)
   }
   const anonVersion = (v: JsonNode | undefined) => strOf(member(v, 'author')) === REREAD_AUTHOR || anon(v, 'author');
@@ -852,8 +854,8 @@ async function anonymize(tree: JsonNode, date: string): Promise<void> {
 }
 
 /**
- * True when a label document holds a name: an annotator, an annotation author, a version or history author other than
- * "anonymous" and REREAD_AUTHOR, or a NAME_PARAMS key.
+ * True when a label document holds a name: an annotator, an annotation author or editor (`properties.edited_by`), a version
+ * or history author other than "anonymous" and REREAD_AUTHOR, or a NAME_PARAMS key.
  */
 export function hasNames(doc: LabelDocJson): boolean {
   const named = (v: unknown) => typeof v === 'string' && v !== '' && v !== ANON;
@@ -862,7 +864,9 @@ export function hasNames(doc: LabelDocJson): boolean {
     (doc.provenance ?? []).some((p) => named(p.annotator) || NAME_PARAMS.some((k) => isObj(p.params) && k in p.params)) ||
     annotationsList(doc).some(
       (a) =>
-        named(a.author) || (isObj(a.properties) && Array.isArray(a.properties.records) && a.properties.records.some((r) => named(r?.by))),
+        named(a.author) ||
+        (isObj(a.properties) &&
+          (named(a.properties.edited_by) || (Array.isArray(a.properties.records) && a.properties.records.some((r) => named(r?.by))))),
     ) ||
     byPerson(doc.version?.author) ||
     (doc.history ?? []).some((h) => byPerson(h?.author))
