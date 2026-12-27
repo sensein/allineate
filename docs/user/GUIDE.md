@@ -298,6 +298,10 @@ The page chooses the grid that shows the images largest, and **Layout** changes 
 next. Double-click a view in Explore, press Enter or use its button to make it large; Escape goes back. The views move together and a small cross
 shows the place of the cursor in the others. **Layout** can let each move by itself. Every view has its own scale bar.
 
+**Display** is about the view that you click. Its name stands at the top of the panel, with the names of the other views, which can be
+pressed too. In a view of stains the panel has the stains: tick the ones that this view shows, and set their range. In the view of the MRI,
+the photo or another slab it has the settings of that picture, as for an [opened image](CHANNELS.md#views-side-by-side).
+
 The choice stays when you open the next slab and when you go to Annotate. Links and project files keep it. A shape
 that you draw in one view shows in all of them. You can draw in the views of stains only, not in the MRI or the photo. Models, exports and labels do not depend on the views.
 

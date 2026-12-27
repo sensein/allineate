@@ -21,7 +21,7 @@ import { readAnnotateSettings } from './project.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
 import { askChoice, copyInClick, SavedShapes, talkWithSets, withoutTalk, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, Drafts, draftTime, keepStart, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
 import { createStateGuard } from './state-guard.js';
-import { fitTo, installSetBar, mriFor, photoFor, readViewSet, slabBeside, isNear, isResultLayer, resultOver, resultsAgain } from './view-sets.js';
+import { fitTo, installSetBar, mriFor, photoFor, readLooks, readViewSet, slabBeside, isNear, isResultLayer, resultOver, resultsAgain } from './view-sets.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -451,6 +451,8 @@ function modeViews(mode = window.__modes && window.__modes.mode) { syncSets(mode
 // ---- view sets of a slab (issue #306): which stains stand in which view. The description and the control are view-sets.js, the views live in the
 // Neuroglancer page. The set stays when one goes to the next slab, and between Explore and Annotate; the other modes put it aside.
 let viewSet = null;                                                              // what the person picked; null: one view, as set in Channels
+let viewLooks;                                                                   // how the MRI, the photo and other slabs are shown (#547): kept when another set is picked, over "Channels", and to the next slab
+const withLooks = (set) => { if (!set) return set; const { looks: _, ...s } = set; return viewLooks ? { ...s, looks: viewLooks } : s; };
 let answerEnds = 0;
 /** Someone draws a shape or drags one. The views then neither open, close nor start again: the image would move under the outline, and it would go on at other places (#417) */
 const draws = (h) => hook() === h && !!(h && h.trace && h.trace.hold('')), DRAWN_FIRST = 'A shape is being drawn. Finish it first.';
@@ -477,7 +479,7 @@ function fitResults(h) {
 const stainsOf = (c) => c.stains || PRIMARY.concat(assets.map((a) => a.stain)).filter((st, i, l) => l.indexOf(st) === i && assets.some((a) => a.stain === st && a.sub === c.at.sub && a.sample === c.at.sample && a.session === c.at.session && !c.skip.includes(a.zarr)));
 let slabHas = null, layersKey = '';                                                               // the row stays where it is while the next slab opens: the image must not move under the mouse
 const setBar = installSetBar({ bar: $('setbar'), has: () => { if (current) slabHas = has_(current); const m = modeNow(); return !m || SET_MODES.includes(m) ? slabHas : null; }, views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate', shown: () => { const h = hook(); return h && h.ready ? h.core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => channels.stainOf(l)) : []; },
-  pick(set) { const h = hook(); if (draws(h)) return setBar.say(DRAWN_FIRST); setBar.say(''); viewSet = set; forgetPhotos(PHOTO_LATE); if (h && h.sets && h.sets.on) h.sets.stop(); syncSets(); },
+  pick(set) { const h = hook(); if (draws(h)) return setBar.say(DRAWN_FIRST); setBar.say(''); viewSet = withLooks(set); forgetPhotos(PHOTO_LATE); if (h && h.sets && h.sets.on) h.sets.stop(); syncSets(); },
   near: (role) => void showBeside(role) });
 function refreshSets() { setBar.refresh(); document.body.classList.toggle('hw-sets', !$('setbar').hidden); document.body.classList.toggle('hw-views', setsOn()); if (window.__modes) { window.__modes.scaleBar(); window.__modes.updatePlane(); } }
 // The MRI of the same brain and the photo of the section in the space of a slab: slab-places.json and photo-places.json say where they lie, and are read once, when a slab of
@@ -541,7 +543,7 @@ async function nearOf(set, c, h) {
 async function showBeside(role) {
   const c = current, h = hook(); if (!isSlab(c) || !h || !h.ready || !h.sets) return setBar.say('Open a sample first.'); if (draws(h)) return setBar.say(DRAWN_FIRST);
   if (role === `slab:${c.at.sub}/${c.at.sample}/${c.at.stain}`) return setBar.say('This sample is on screen already.');
-  if (!h.sets.on) { viewSet = { set: 'samples', views: [{ show: [`stain:${c.at.stain}`] }, { show: [role] }], active: 0, ...(role === 'next' ? {} : { changed: true }) }; return syncSets(); }
+  if (!h.sets.on) { viewSet = withLooks({ set: 'samples', views: [{ show: [`stain:${c.at.stain}`] }, { show: [role] }], active: 0, ...(role === 'next' ? {} : { changed: true }) }); return syncSets(); }
   setBar.say('Opening the other sample…'); const b = await nearSlab(role, c, h).catch((e) => ({ no: `The other sample cannot be shown: ${e.message}.` })); await undrawn(h); if (current !== c || !h.sets.on) return;
   setBar.say(b.no || (h.sets.info().set.views.length > 3 ? 'Four views at most.' : '')); if (!b.no) { h.sets.bring(b); h.sets.add([role]); }
 }
@@ -567,11 +569,11 @@ async function syncSets(mode = modeNow()) {
     const fit = fitTo(viewSet, { stains: c.stains, ...b.has, ...near.has, ...foundOn(h), missing: { ...b.has.missing, ...near.has.missing } }, isSlab(c) ? c.at.stain : IMAGE); if (!fit.set) return setBar.say(fit.note);
     // what this slab lacks comes back with the next one: the choice stays until the person changes what the views show
     const chosen = viewSet = withoutPlaces(viewSet), shows = (s) => JSON.stringify(s.views.map((v) => v.show)), fitted = shows(fit.set); let starts = true;
-    h.sets.onChange(() => { if (h.sets.on && !starts) { const now = withoutPlaces(h.sets.set()), { layout: _, ...same } = chosen; viewSet = shows(now) !== fitted ? now : shows(chosen) === fitted ? now : { ...same, ...(now.layout ? { layout: now.layout } : {}) }; } refreshSets(); });
+    h.sets.onChange(() => { if (h.sets.on && !starts) { const now = withoutPlaces(h.sets.set()), { layout: _, ...same } = chosen; viewLooks = now.looks; viewSet = withLooks(shows(now) !== fitted ? now : shows(chosen) === fitted ? now : { ...same, ...(now.layout ? { layout: now.layout } : {}) }); } refreshSets(); });
     h.sets.start(c.stains.map((st) => all.find((s) => s.stain === st)), fit.set, { width: c.shape[2] * c.sp[2], height: c.shape[1] * c.sp[1] }, [...b.list, ...near.list]); starts = false; setBar.say(fit.note);
     h.sets.onAnswer((ms) => { document.body.classList.add('hw-answer'); clearTimeout(answerEnds); answerEnds = setTimeout(() => document.body.classList.remove('hw-answer'), ms); });   // "Draw in a view of a stain": the note about thick planes and the line about the tool would cover it
     h.sets.onMatch((stains) => { const l = all.filter((s) => stains.includes(s.stain)); if (l.length === 1) return channels.auto(l[0].layer);   // as "auto" in Channels, which one image follows
-      for (const s of l) channels.rangeOf(s.layer, true).then((r) => { if (r && current === c) h.sets.setRanges({ [s.stain]: r }); }, () => {}); });
+      for (const s of l) channels.rangeOf(s.layer, true).then((r) => { if (!r || current !== c) return; h.sets.setRanges({ [s.stain]: r }); if (channels.panel.looks.ranged().includes(s.layer)) channels.panel.set(s.layer, r); }, () => {}); });   // a range that the person set gives way
     for (const s of all) channels.rangeOf(s.layer).then((r) => { if (r && current === c) h.sets.setRanges({ [s.stain]: r }); }, () => {});   // each stain its own range where they are combined
   } catch (e) { banner.log('the views are not available: ' + e.message, 'error'); } finally { c.setting = false; refreshSets(); if (c.anew) { c.anew = false; if (current === c) syncSets(); } }
 }
@@ -935,7 +937,7 @@ document.addEventListener('pointerdown', (e) => { if (!$('evenctl').contains(e.t
 window.addEventListener('blur', () => { if (document.activeElement === $('ng')) showEven(false); });   // a click in the viewer's frame
 // A link = this page + sidebar choices + the full Neuroglancer state (layers, view, shader, panel). Segmentation layers carry their
 // run parameters in the source URL, so opening the link regenerates them on demand; the (large) cell-centre annotation layer is left out.
-const uiState = () => ({ ...(current ? current.at : pickers()), ...(current && current.image ? { image: specOf(current.image) } : {}), ...(comparing() ? { views: comparing().arrangement() } : {}), ...(viewSet && hasSets(current) ? { views: setsOn() ? hook().sets.set() : viewSet } : {}), even: $('even').checked, ...(placesNow ? { places: placesNow } : {}), ...(regions.state() ? { regions: regions.state() } : {}), alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...(window.__modes ? window.__modes.linkState() : {}) });
+const uiState = () => ({ ...(current ? current.at : pickers()), ...(current && current.image ? { image: specOf(current.image) } : {}), ...(comparing() ? { views: comparing().arrangement() } : {}), ...(viewSet && hasSets(current) ? { views: setsOn() ? hook().sets.set() : viewSet } : viewLooks && isSlab(current) ? { looks: viewLooks } : {}), even: $('even').checked, ...(placesNow ? { places: placesNow } : {}), ...(regions.state() ? { regions: regions.state() } : {}), alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...(window.__modes ? window.__modes.linkState() : {}) });
 // What a link carries is said on copy (issue #76): Python code layers are named with their line counts and Python annotation layers
 // with their points, and all of them can be left out. Layers whose code was not approved on this page (waiting, ignored in the review
 // panel of issue #67, or refused) are left out unless the person ticks the one box that keeps them, in the copy notice: a link never
@@ -1529,7 +1531,7 @@ function applyUi(ui, pick = {}) {
  */
 async function restore(saved, source = 'This view (a link or a project file)') {
   const read = readableView(saved); saved = read.view || { ui: {} };
-  viewSource = source; nameNote = ''; editorOffers.clear(); applyUi(named(saved)); sayUnread(read, 'view'); viewSet = readViewSet(saved.ui && saved.ui.views); if (saved.ui && saved.ui.image) return openSpec(saved.ui.image, saved.ng, 'project file', saved.ui.views, nameNote);
+  viewSource = source; nameNote = ''; editorOffers.clear(); applyUi(named(saved)); sayUnread(read, 'view'); viewSet = readViewSet(saved.ui && saved.ui.views); viewLooks = viewSet ? viewSet.looks : readLooks(saved.ui && saved.ui.looks); if (saved.ui && saved.ui.image) return openSpec(saved.ui.image, saved.ng, 'project file', saved.ui.views, nameNote);
   return open(saved.ng ? rebase(saved.ng) : null, [], [], 'project file');
 }
 /**
@@ -1546,7 +1548,7 @@ function named(saved) {
   if (off.length) { nameNote = `The link or file names ${cut(u.sub ?? at.sub)} ${cut(u.stain ?? at.stain)} sample ${cut(u.sample ?? at.sample)}${strip(named_)}${off.includes('session') ? ` (${cut(u.session)})` : ''}, but its image is ${nameOf(at)}${strip(a)} (${at.session}). The image is shown under its own name.`; banner.log(nameNote, 'error'); }
   return { ...u, ...at };
 }
-const ui = shared && shared.ui || {}; viewSet = readViewSet(ui.views) || (shared ? null : readViewSet({ set: q.get('views'), views: [{ show: ['stains'] }] }));   // ?views=mri: a set by its name, as it is for this slab
+const ui = shared && shared.ui || {}; viewSet = readViewSet(ui.views) || (shared ? null : readViewSet({ set: q.get('views'), views: [{ show: ['stains'] }] })); viewLooks = viewSet ? viewSet.looks : readLooks(ui.looks);   // ?views=mri: a set by its name, as it is for this slab
 if (ui.image) imageEven();                                                        // a link to an image says so from the start: the top bar keeps its rows (#426)
 channels.restore(ui.ch, q.get('channels'));                                     // channel state of a link; ?channels=NN,LEC adds stains as channels
 // Even illumination is on, also for an address that names a sample, unless it says ?even=0 (#273, #306). A full link keeps what it says.
