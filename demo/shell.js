@@ -1408,7 +1408,8 @@ if (window.__modes && window.__modes.structures.pending && !shared) { const n = 
 else if (ui.image) { await openSpec(ui.image, shared.ng, 'link', ui.views, nameNote); if (from.again && current && current.image) { current.corrected = !!from.again.corrected; current.aligned = !!from.again.aligned; } } else if (q.get('data')) {
   // ?data=<dandiset>[/<version>][/<path>], a link or an asset (docs/user/SHARING.md): a dandiset is listed, one image opens. A plus in a name is a plus. Nothing else is loaded for it, also when the person closes the dialog without an image
   let text = q.get('data'); try { text = decodeURIComponent(/[?&]data=([^&]*)/.exec(from.search)[1]); } catch (e) { /* as the browser reads it */ }
-  const empty = clearView('', 'Open data'); unsaid = () => (empty === opens ? startNote : ''); const p = await dataPanel(); p.dialog.addEventListener('close', () => { const n = opens; setTimeout(() => { if (n === opens && !current && $('openwait').hidden) noImage((/(?:^|dandiset\/)(\d{6})(?!\d)/.exec(text) || [])[1] || null), sayOver(startNote); }, 1000); }, { once: true }); p.open(text.slice(0, 1200)); sayOver(startNote);
+  const empty = clearView('', 'Open data'); unsaid = () => (empty === opens ? startNote : ''); const p = await dataPanel(); p.dialog.addEventListener('close', () => { const n = opens; setTimeout(() => { if (n === opens && !current && $('openwait').hidden) noImage((/(?:^|dandiset\/)(\d{6})(?!\d)/.exec(text) || [])[1] || null), sayOver(startNote); }, 1000); }, { once: true }); p.open(text.includes('#') ? text : text.slice(0, 1200));   // a link is read whole, or not at all
+  sayOver(startNote);
 }
 else if (!namesView && window.__modes && window.__modes.listOf) await openList(window.__modes.listOf, startNote);
 else await open(shared && shared.ng ? rebase(shared.ng) : null);

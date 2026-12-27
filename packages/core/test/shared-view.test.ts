@@ -240,7 +240,7 @@ describe('a packed link', () => {
     await vi.advanceTimersByTimeAsync(UNPACK_MS - 1);
     expect(read).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1);
-    expect(read).toEqual({ hash });
+    expect(read).toEqual({ hash, unread: 'unpacking it took more than 10 seconds. Try again' });
     vi.unstubAllGlobals();
     vi.useRealTimers();
   });

@@ -129,6 +129,7 @@ export const VIEW_BYTES = 2_000_000;
 export const UNPACK_MS = 10_000;
 const LARGE = 'it holds more than a link can (2 MB)';
 const OLD = 'this browser is too old. Open it in a newer one';
+const LATE = 'unpacking it took more than 10 seconds. Try again';
 
 /**
  * The part after # of a link to the view with this text (JSON), or null when it is too long for a link. A browser that cannot pack
@@ -155,8 +156,9 @@ export async function unpackedHash(hash: string): Promise<{ hash: string; unread
   if (word === null) return { hash };
   if (typeof DecompressionStream === 'undefined') return { hash, unread: OLD };
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const tooLate = new Error(LATE);
   const late = new Promise<never>((_, no) => {
-    timer = setTimeout(() => no(new Error('it takes too long')), UNPACK_MS);
+    timer = setTimeout(() => no(tooLate), UNPACK_MS);
   });
   try {
     const text = encodeURIComponent(await Promise.race([unpackText(word, VIEW_BYTES, 'deflate'), late]));
@@ -165,6 +167,7 @@ export async function unpackedHash(hash: string): Promise<{ hash: string; unread
     parts[parts.findIndex((p) => p.startsWith('s='))] = `s=${text}`;
     return { hash: `#${parts.join('&')}` };
   } catch (e) {
+    if (e === tooLate) return { hash, unread: LATE };
     return e instanceof TooLong ? { hash, unread: LARGE } : { hash };
   } finally {
     clearTimeout(timer);
