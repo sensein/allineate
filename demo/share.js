@@ -1066,6 +1066,7 @@ export {
   otherAddress,
   otherIdentifiers,
   pythonLines,
+  readTalk,
   runOf,
   shownName,
   typedNames,
