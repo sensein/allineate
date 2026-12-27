@@ -23,6 +23,7 @@ const MODULES = {
   'packages/annotate/src/trace.ts': 'demo/trace.js',
   'packages/annotate/src/labels.ts': 'demo/labels.js',
   'packages/annotate/src/proposals.ts': 'demo/proposals.js',
+  'packages/annotate/src/python-run.ts': 'demo/python-run.js',
   'packages/annotate/src/comments.ts': 'demo/comments.js',
   'packages/annotate/src/project.ts': 'demo/project.js',
   'packages/app/src/review-panel.ts': 'demo/review.js',
