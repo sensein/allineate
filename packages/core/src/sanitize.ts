@@ -556,10 +556,10 @@ function ipv6Words(h: string): number[] | null {
  * NAT64 `64:ff9b::/96` and 6to4 `2002::/16` when it is local), as do names with a trailing dot (`localhost.`).
  */
 export function isLocalNetworkHost(hostname: string): boolean {
-  const h = hostname
-    .toLowerCase()
-    .replace(/^\[|\]$/g, '')
-    .replace(/\.+$/, '');
+  const name = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  let end = name.length;
+  while (name[end - 1] === '.') end--; // no pattern: it would look at the dots inside a long name again and again (#548)
+  const h = name.slice(0, end);
   if (h === 'localhost' || /\.(localhost|local|internal|lan|home\.arpa)$/.test(h)) return true;
   const v4 = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
   if (v4) return isLocalV4(+v4[1]!, +v4[2]!, +v4[3]!);

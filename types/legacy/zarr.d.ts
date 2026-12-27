@@ -44,6 +44,9 @@ export class Zarr implements VolumeLike {
   static retryDelays: number[];
   /** ms for one read of a metadata file that is not behind the others, or of a listing; then it is tried again */
   static metaLimit: number;
+  /** ms without anything from the archive until a read of image data is given up, and tried once more */
+  static quietLimit: number;
+  static reads: typeof READS;
   base: string;
   stat: { inflight: number; chunks: number; bytes: number };
   /** chunks being fetched (shared by every caller of the same chunk) */
@@ -108,6 +111,8 @@ export class Line {
   go<T>(level: number, fn: () => Promise<T>, signal?: AbortSignal): Promise<T>;
 }
 export const LINE: Line;
+/** the reads of image data that run now, each with a time limit for silence; `heard`: when something last came (Date.now()); `hear`: something did */
+export const READS: { on: Set<unknown>; heard: number; n: number; answered: number; all: boolean; hear(): void };
 
 /** Several strips stacked along y (a stitched slab), with the same interface as Zarr. */
 export class Slab implements VolumeLike {

@@ -440,15 +440,6 @@ export function installStructures(o: StructuresOptions): StructuresApi {
 
   // ------------------------------------------------------------ below: moving in the image
   const stains = h('div', { className: 'hw-seg', id: 'hw-set-stains', role: 'group', 'aria-label': 'Stain' });
-  const slider = (id: string, label: string, min: string, max: string, value: string, hint: string, f: (v: number) => void) => {
-    const i = h('input', { type: 'range', id, min, max, step: '0.01', value, title: hint, 'aria-label': label });
-    i.oninput = () => f(+i.value);
-    return h('label', { className: 'hw-slide', title: hint }, label, i);
-  };
-  const look = { brightness: 0, contrast: 1 };
-  const applyLook = () => {
-    for (const c of shell.current?.channels ?? []) o.core()?.patchLayer?.(c.layer, { shaderControls: { ...controlsOf(c.layer), ...look } });
-  };
   const controlsOf = (name: string): Record<string, unknown> => {
     const l = (
       o.core()?.viewer.layerManager?.managedLayers.find((m) => m.name === name) as
@@ -456,13 +447,6 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     )?.layer;
     return (l?.shaderControlState?.toJSON() as Record<string, unknown> | undefined) ?? {};
   };
-  const lookRow = h(
-    'details',
-    { id: 'hw-set-look' },
-    h('summary', {}, 'Brightness'),
-    slider('hw-set-bright', 'Bright', '-0.5', '0.5', '0', 'Brightness of the image', (v) => ((look.brightness = v), applyLook())),
-    slider('hw-set-contrast', 'Contrast', '0.3', '3', '1', 'Contrast of the image', (v) => ((look.contrast = v), applyLook())),
-  );
   const planeText = h('span', { id: 'hw-set-plane', className: 'hw-num' });
   const planeAt = h('input', { type: 'range', id: 'hw-set-plane-at', step: '1', 'aria-label': 'Plane' });
   planeAt.oninput = () => toPlane(+planeAt.value + 0.5);
@@ -528,7 +512,6 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     zooms,
     planes,
     cuts,
-    lookRow,
     loading,
   );
 
@@ -2154,7 +2137,6 @@ export function installStructures(o: StructuresOptions): StructuresApi {
         ),
       ),
     );
-    lookRow.hidden = !slab;
     cuts.hidden = isFlat();
     for (const [k, b] of cutBtns) b.setAttribute('aria-pressed', String(k === lay));
     planes.hidden = n < 2 || !a;
