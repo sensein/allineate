@@ -278,7 +278,7 @@ jobs:
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/loaded_reload_test.mjs
-      - name: Own shapes after a reload (waiting for approval, left out by the redraw, without their layer; issue #531; about a minute)
+      - name: Own shapes after a reload (waiting for approval, left out by the redraw, without their layer; issue #531; about four minutes)
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/reload_missing_test.mjs
