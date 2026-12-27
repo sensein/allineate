@@ -66,6 +66,7 @@ from scipy.optimize import linear_sum_assignment
 
 from hwseg.labels import (
     ACCEPTED,
+    ANONYMOUS,
     BACKGROUND,
     CLASS_BY_ID,
     CLASS_BY_NAME,
@@ -1407,17 +1408,22 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
 def _keep_deleted_and_kept(doc: LabelDocument, had: Mapping[str, str], gone: list[dict]) -> list[dict]:
     """A shape that one input deleted and another still has (#451): the merge keeps it, with the records of both, and a
     person decides. The deleted copy is the same shape when its ``shape.delete`` names the same id, author and time it was
-    drawn (``of``, ``author``, ``created``); its records then go to each copy that is kept. Gives back the rest of ``gone``."""
+    drawn (``of``, ``author``, ``created``); an author "anonymous" (a copy saved without names) matches any. Its records then
+    go to each copy that is kept. Gives back the rest of ``gone``."""
     kept: dict[tuple, list[Annotation]] = {}
     for new_id, aid in had.items():
         a = doc.annotations[new_id]
         if a.created:
-            kept.setdefault((aid, a.author, a.created), []).append(a)
-    moved = {r["shape"]: kept[k] for r in gone if r["kind"] == "shape.delete"
-             and (k := (r.get("of"), r.get("author"), r.get("created"))) in kept}
+            kept.setdefault((aid, a.created), []).append(a)
+    moved: dict[str, dict[str, Annotation]] = {}
+    for r in gone:
+        by = r.get("author")
+        for a in kept.get((r.get("of"), r.get("created")), ()) if r["kind"] == "shape.delete" else ():
+            if a.author == by or ANONYMOUS in (a.author, by):
+                moved.setdefault(r["shape"], {})[a.id] = a
     for sid, copies in moved.items():
         took = [r for r in gone if r["shape"] == sid]
-        for a in copies:
+        for a in copies.values():
             a.properties = {**a.properties, "records": join_records(a.properties.get("records"), took)}
     return [r for r in gone if r["shape"] not in moved]
 

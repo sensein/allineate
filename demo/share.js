@@ -902,6 +902,91 @@ function draftTime(at, now = /* @__PURE__ */ new Date()) {
   return `${d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...year })}, ${time}`;
 }
 
+// packages/app/src/saved-shapes.ts
+var KEY = "hw-saved";
+var MAX = 10;
+var cleaned = (asset, away2) => readTalk({ asset, of: [], away: away2 })?.away ?? null;
+var talkWithSets = (talk, sets) => sets ? { ...talk, away: { ...talk?.away, sets: sets + (talk?.away?.sets ?? 0) } } : talk;
+var SavedShapes = class {
+  constructor(project, tab) {
+    this.project = project;
+    this.tab = tab;
+    try {
+      const was = JSON.parse(tab?.getItem(KEY) ?? "{}");
+      for (const [asset, a] of Object.entries(was)) {
+        const away2 = cleaned(asset, a);
+        if (away2) this.of.set(asset, { away: away2, state: null, project: null });
+      }
+    } catch {
+    }
+  }
+  project;
+  tab;
+  of = /* @__PURE__ */ new Map();
+  note() {
+    try {
+      const all = [...this.of].filter(([, k]) => k.away).map(([asset, k]) => [asset, k.away]);
+      if (all.length) this.tab?.setItem(KEY, JSON.stringify(Object.fromEntries(all)));
+      else this.tab?.removeItem(KEY);
+    } catch {
+    }
+  }
+  /** the page starts from a kept view: these comments and the outlines with these ids are what was saved on its image, until they are back */
+  start(talk, shapes) {
+    if (!talk?.asset) return;
+    const had = withoutTalk(talk)?.away;
+    const away2 = cleaned(talk.asset, { ...had, shapes: [...had?.shapes ?? [], ...shapes] });
+    if (!away2) return;
+    this.of.set(talk.asset, { away: away2, state: null, project: null });
+    this.note();
+  }
+  /** the view goes */
+  park(h) {
+    const k = h.trace.parked();
+    if (!k) return;
+    const project = this.project().shownIn(h);
+    const away2 = { ...k.away, sets: k.away.sets + (project ? project.docs.length - 1 : 0) };
+    this.of.delete(k.asset);
+    this.of.set(k.asset, { away: noneAway(away2) ? null : away2, state: k.state, project });
+    const full = [...this.of.values()].filter((v) => v.state);
+    if (full.length > MAX) full[0].state = null;
+    this.note();
+  }
+  /** The image is open again. plain: no link, file or project brought its shapes, and no unsaved work; empty: it shows none. Then its saved shapes
+   *  come back ('back'), or they are away ('missing'). `still`: the view is on screen yet; `kept`: keeps the view for a reload, before the copy
+   *  here goes. null: there was nothing, or the view went */
+  async back(h, asset, {
+    plain,
+    empty,
+    still,
+    kept,
+    failed
+  }) {
+    const k = this.of.get(asset);
+    if (!k) return null;
+    let how = null;
+    if (plain && empty && k.state) {
+      try {
+        await h.trace.takeDraft(k.state, false);
+        if (!still()) return null;
+        if (k.project) this.project().follow(h, k.project);
+        how = "back";
+      } catch (e) {
+        failed(e);
+      }
+    }
+    if (!still()) return null;
+    if (plain && !how && k.away) {
+      h.trace.miss(k.away);
+      how = "missing";
+    }
+    if (how) kept();
+    this.of.delete(asset);
+    this.note();
+    return how;
+  }
+};
+
 // packages/app/src/again.ts
 var AGAIN_KEY = "hw-again";
 var session2 = () => {
@@ -1070,6 +1155,7 @@ export {
   Drafts,
   NAME_FIELDS,
   NOTES_FIELD,
+  SavedShapes,
   askChoice,
   commentsLine,
   describeKeptNames,
@@ -1092,6 +1178,7 @@ export {
   pythonLines,
   runOf,
   shownName,
+  talkWithSets,
   typedNames,
   withMode,
   withoutTalk

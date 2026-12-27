@@ -3,6 +3,7 @@
 // on screen, what the file says was on screen, that the maker's notes are not in the page before the answers, that a set from somebody
 // else is only ever text, and that nothing is sent anywhere. The lists of terms are small stand-ins (the site's own need the network).
 // Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT
+import { open as openDisplay } from './display.mjs';
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path'; import { createHash } from 'crypto';
 import { archiveCount, archiveOnce } from './archive_once.mjs';
@@ -223,9 +224,9 @@ await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject
 check('"Copy a link" says that it is copied, or not, once; the words stay, beside the note about the answers, and no button moves', [copied, notCopied].every((q) => q.came && q.stays && q.told === 1 && !q.moved && /^Your answers are /.test(q.note)), JSON.stringify([copied, notCopied]));
 const other = await (await newContext()).newPage(); await other.goto(link); await other.waitForSelector('#hw-card-start', { timeout: 60000 }); const got = await other.evaluate(() => { const s = window.__modes.structures.state; return { sha: s.sha256, n: Object.keys(s.answers.by).length }; });
 check('a small set travels as a link, the same to the last byte and without the answers', got.sha === SHA && got.n === 0, `${link.length} characters`);
-const bar = (p) => p.evaluate(() => ['#hw-modeswitch', '#evenctl', '#bn-line', '#hw-dataline', '#hw-whole', '#bn-about'].map((q) => document.querySelector(q)?.checkVisibility({ visibilityProperty: true }) ?? false).join());
+const bar = (p) => p.evaluate(() => ['#hw-modeswitch', '#bn-line', '#hw-dataline', '#hw-whole', '#bn-about'].map((q) => document.querySelector(q)?.checkVisibility({ visibilityProperty: true }) ?? false).join());
 const alone = await bar(other); await other.click('#hw-whole'); await other.waitForTimeout(300); const all = await bar(other), stays = await other.evaluate(() => window.__modes.structures.open);
-check('a review link shows the review alone; the name allineate opens the whole page, and the review stays', alone === 'false,false,false,false,true,true' && all === 'true,true,true,true,false,true' && stays, `${alone} | ${all}`);
+check('a review link shows the review alone; the name allineate opens the whole page, and the review stays', alone === 'false,false,false,true,true' && all === 'true,true,true,false,true' && stays, `${alone} | ${all}`);
 await page.click('#hw-set-close'); check('closing the review brings back the queue', await page.isVisible('#hw-newqueue') && !(await page.isVisible('#hw-set-list')) && /Example: four structures/.test(await text('.hw-set-kept')));
 // a real press and release after a comment: nothing moves in between, so the click goes where the pointer is
 { const far = wideSet('press', 'Press'), place = structuredClone(SET.places[0]), one = structuredClone(SET.structures[0]); place.id = 'far'; place.position = 600; place.center = [place.center[0] - 5000, place.center[1] - 20000]; one.id = 'farone'; one.place = 'far';
@@ -290,7 +291,7 @@ await page.click('#hw-set-close'); check('closing the review brings back the que
 { const c = await newContext(), asks = []; let yes = false; const page = async () => { const q = await c.newPage(); q.on('pageerror', (e) => problems.push(e.message.slice(0, 200))); q.on('dialog', (d) => { asks.push(`${d.type()}: ${d.message()}`); void (yes ? d.accept() : d.dismiss()); }); await q.goto(`http://localhost:${PORT}/?app=review`); await q.waitForFunction(() => window.__modes); return q; };
   const own = wideSet('slip', 'Slip'); const p = await page(), row = (id) => `#hw-set-list button[data-id="${id}"]`, by = (q = p) => q.evaluate(() => window.__modes.structures.state.answers?.by ?? {}), show = (r) => r && [r.name, r.outline, r.comment], label = (id) => own.structures.find((q) => q.id === id).label.text;
   // a button of the page itself keeps the keyboard after a click: Escape closes what it opened
-  const escapes = async () => { await p.click('#evenstate'); await p.waitForTimeout(100); const was = await p.isVisible('#evenpop'); await p.keyboard.press('Escape'); return [was, await p.isVisible('#evenpop')].join(); };
+  const escapes = async () => { await openDisplay(p); await p.click('#evenstate'); await p.waitForTimeout(100); const was = await p.isVisible('#evenpop'); await p.keyboard.press('Escape'); return [was, await p.isVisible('#evenpop')].join(); };
   const down = async (sel, dx = 0) => { const r = await (await p.$(sel)).boundingBox(); await p.mouse.move(r.x + r.width / 2 + dx, r.y + Math.min(14, r.height / 2)); await p.mouse.down(); }, overImage = async () => { const r = await (await p.$('#ng')).boundingBox(); await p.mouse.move(r.x + r.width / 2, r.y + r.height / 2, { steps: 6 }); }, names = async (id) => { const t = await p.textContent('#hw-q-name'); return t.includes(label(id)) || t; };
   await p.setInputFiles('#hw-set-file', { name: 'slip.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(own)) }); await p.waitForSelector('#hw-card-start', { timeout: 60000 }); await p.fill('#hw-set-name', 'Ann'); await p.click('#hw-card-start'); await open(p, 'granule'); const esc = [await escapes()]; await p.evaluate(() => window.addEventListener('pointerup', () => (window.ups = (window.ups ?? 0) + 1), true));
   // the text of the comment is selected with the mouse, and the button let go over the image. The viewer mostly takes the focus then, and the page

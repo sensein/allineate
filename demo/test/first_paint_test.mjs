@@ -133,17 +133,14 @@ for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
     await p.evaluate(([a, b]) => { for (const [k, v] of [['hw-review-set', a], ['pr-1/hw-review-set', b]]) if (v) sessionStorage.setItem(k, v); else sessionStorage.removeItem(k); }, [live, preview]);
     await p.goto(BASE + 'pr-1/index.html?app=explore');
     const up = await settled(p), f = await p.evaluate(() => window.__painted);
-    const room = await p.evaluate(() => {   // the width of what the even state's button says, without its padding
-      const b = document.getElementById('evenstate'), cs = getComputedStyle(b);
-      return b.textContent ? null : Math.round(b.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
-    });
+    const room = await p.evaluate(() => document.querySelectorAll('#hw-top #evenctl').length);   // it is in the panel over the image (#374)
     return { up, frames: f.length, modes: [...new Set(f.map((x) => (x.modes ? x.mode : 'no modes')))].join(), sidebar: f.some((x) => x.sidebar), top: [...new Set(f.map((x) => x.main[1]))].join(), room };
   };
   let r = await kept('a-set-of-the-live-site', null);
   check('a preview, where this tab has a review set open in the live site only: every frame shows Explore', r.up && r.frames > 1 && r.modes === 'explore' && !r.sidebar, JSON.stringify(r));
   r = await kept(null, 'a-set-of-the-preview');
   check('a preview, where this tab has a review set open in the preview: every frame shows Review', r.up && r.frames > 1 && r.modes === 'review' && !r.sidebar, JSON.stringify(r));
-  check('... the empty even state keeps no room, and the viewer does not move', r.room === 0 && r.top === '44', JSON.stringify(r));
+  check('... the switch for even illumination is not in the top bar, and the viewer does not move', r.room === 0 && r.top === '44', JSON.stringify(r));
   await ctx.close();
 }
 // modes.css late or not at all (#426): the page is never drawn without it. A late file: nothing shows until it is there, then the page

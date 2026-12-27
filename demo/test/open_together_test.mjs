@@ -3,6 +3,7 @@
 // layer has to hold, and what the screen has to show, anywhere in the view: also for a fine block that is stored with other axes, and for a
 // slide turned by 90 degrees. Then: on and off, how much is seen, a link, images without a common space, and without a pixel size.
 // Env: SITE, SHOT_DIR, PORT
+import * as D from './display.mjs';
 import { chromium } from 'playwright';
 import jpeg from 'jpeg-js';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
@@ -73,7 +74,7 @@ const held = async (p, layer, pts, scale) => { const out = []; for (const q of p
 async function seen(p, at, scale) {
   await go(p, at, scale); await sleep(1500);
   const r = await frame(p).evaluate(() => { const e = [...window.viewer.display.panels].find((q) => q.sliceView).element.getBoundingClientRect(); return [e.left + e.width / 2, e.top + e.height / 2]; }), o = await (await p.$('#ng')).boundingBox();
-  const s = await p.screenshot({ type: 'jpeg', quality: 100, clip: { x: Math.round(o.x + r[0]) - 1, y: Math.round(o.y + r[1]) - 1, width: 1, height: 1 } }); return [...jpeg.decode(s, { useTArray: true }).data.slice(0, 3)];
+  const s = await p.screenshot({ ...D.BARE, type: 'jpeg', quality: 100, clip: { x: Math.round(o.x + r[0]) - 1, y: Math.round(o.y + r[1]) - 1, width: 1, height: 1 } }); return [...jpeg.decode(s, { useTArray: true }).data.slice(0, 3)];
 }
 const near = (a, b, tol) => !!a && a.every((v, i) => Math.abs(v - b[i]) <= tol), layers = (p) => p.evaluate(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image').map((l) => ({ name: l.name, on: l.visible !== false, opacity: l.opacity, range: l.shaderControls && l.shaderControls.value && l.shaderControls.value.range })));
 
@@ -96,7 +97,7 @@ for (const [plane, i] of [['xy', 0], ['xz', 1], ['yz', 2]]) { await A.selectOpti
 { const out = [70, 10, PTS[0][2]]; const c = await seen(A, out, 0.2); check('and nothing of it where the block ends', near(c, [0, 0, 0], 3) || new Set(c).size === 1 && c[0] !== Math.round(gray(L[1], brain(world(out)))[0]), c.join()); }
 await A.selectOption('#hw-plane', { label: 'all' }); await sleep(3000); check('three planes and 3-D', await frame(A).evaluate(() => [...window.viewer.display.panels].length >= 4)); await A.click('#layerlist li:nth-child(1) label'); await sleep(2500); await shot(A, 'four');
 await A.selectOption('#hw-plane', 'xy');
-{ await A.click('#layerlist li:nth-child(2) button'); const s = await frame(A).evaluate(() => ({ on: window.viewer.selectedLayer.visible, name: window.viewer.selectedLayer.layer && window.viewer.selectedLayer.layer.name })); check('"Adjust" opens the controls of that image', s.on && s.name === 'image 2', JSON.stringify(s)); await A.click('#layerlist li:nth-child(2) button'); check('and closes them', !(await frame(A).evaluate(() => window.viewer.selectedLayer.visible))); }
+{ await A.click('#layerlist li:nth-child(2) button:has-text("Adjust")'); await sleep(600); const name = await A.textContent('#ci .ci-name').catch(() => ''); check('"Adjust" opens the panel for that image, not the one of Neuroglancer', await A.isVisible('#hw-display-pop') && name.trim() !== '' && !(await frame(A).evaluate(() => window.viewer.selectedLayer.visible)), name); await D.open(A, false); }
 await A.click('#layerlist li:nth-child(1) label'); await go(A, PTS[0], 0.4); await sleep(500);
 { const link = await A.evaluate(() => window.__shell.shareUrl()), B = await fresh(link), u = await up(B, 'coarse'), l = await layers(B); check('a link brings both back, one of them off', !u.fail && u.how.join() === 'space' && !l[0].on && l[1].on && l[1].opacity === 1 && (await B.isHidden('#imagenote')), JSON.stringify([u.fail, l, await B.textContent('#imagenote')]));
   const [v] = await held(B, 'image 2', [PTS[0]], 0.3); check('   at the same place', near(v, [brain(world(PTS[0]))], 21), JSON.stringify(v)); await B.context().close();
@@ -126,7 +127,7 @@ await pick(A, 'bright_BF', 'dark_DF'); U = await up(A, 'dark_DF'); check('two sl
 { const of = () => A.textContent('#ci .ci-name'), controls = async () => (await A.evaluate(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image').map((l) => l.shaderControls || {}))), adjust = (n) => A.click(`#layerlist li:nth-child(${n}) button:has-text("Adjust")`); await sleep(600);
   check('the panel names the image it acts on: the first', (await of()) === 'dark_DF', await of()); await adjust(2); check('"Adjust" at the other one: the panel is about that', (await of()) === 'bright_BF', await of());
   await A.evaluate(() => document.getElementById('ci-auto').click()); await A.waitForFunction(() => { const l = window.__shell.hook().core.layers().filter((q) => q.type === 'image')[1]; return l.shaderControls && l.shaderControls.white < 1; }, null, { timeout: 20000 }).catch(() => {}); const c = await controls(); check('   Auto reads and changes that image alone', c[1].white < 1 && c[0].white === undefined, JSON.stringify([c, await A.textContent('#ci-status')]));
-  await A.evaluate(() => document.getElementById('ci-reset').click()); await adjust(1); check('   and back to the first', (await of()) === 'dark_DF', await of()); await adjust(1); }
+  await A.evaluate(() => document.getElementById('ci-reset').click()); await adjust(1); check('   and back to the first', (await of()) === 'dark_DF', await of()); await D.open(A, false); }
 await A.evaluate(() => { const r = document.querySelector('#layerlist li:nth-child(2) input[type=range]'); r.value = '1'; r.dispatchEvent(new Event('input')); });
 for (const [x, y] of [[90, 60], [330, 100], [200, 280]]) { const want = photo([y / 2 - 0.25, x / 2 - 0.25]), c = await seen(A, [x, y, 0.5], 0.3); check(`the turned one on screen at pixel ${x}, ${y} of the other`, near(c, want, 5), JSON.stringify([c, want])); }
 await A.click('#layerlist li:nth-child(2) label'); { const want = photo([50 - 0.25, 100 - 0.25]), c = await seen(A, [200, 100, 0.5], 0.3); check('and the other one under it', near(c, want, 5), JSON.stringify([c, want])); }

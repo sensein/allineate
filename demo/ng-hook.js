@@ -926,8 +926,6 @@ async function startBeside(b, i) {
 }
 if (ownZarr()) (ownZarr().beside || []).forEach((b, i) => startBeside(b, i).finally(() => { if (!openedAs.has(i)) openedAs.set(i, null); }));
 window.__hwNg.layerProblem = (name) => besideBad.get(name) || (name === 'image' && zarrBad.get(0) || {}).why || '';
-/** Neuroglancer's own controls of a layer: opens them, or closes them when they are those of this layer */
-window.__hwNg.adjustLayer = (name) => { const s = viewer.selectedLayer, m = viewer.layerManager.managedLayers.find((q) => q.name === name); if (!m) return; const same = s.visible && s.layer === m; s.layer = m; s.visible = !same; };
 /** the opened image, at the plane of the view, on its way to the screen: 'loading' until its first part is there, then 'shown'; 'none' while no part of it is in the view; or the reason it cannot be read */
 window.__hwNg.imageState = () => {
   const id = fileOnScreen(); if (id && ownZarr()) { if (!zarrReady) return 'loading'; lookAtSlide(planeZ()); }
