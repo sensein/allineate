@@ -1,7 +1,8 @@
 // Explore with more than the built-in dataset (issues #289, #272): datasets and entries from demo/collections (answered here, so the test
 // does not depend on what the site lists or on the archive), a link that filters the list, the dataset's license and citation, subjects of
 // the same name in two datasets, a stain that only Neuroglancer opens yet, an image opened by its asset with the list beside it, next and
-// previous past an image that cannot be opened, and a link to a view that carries the filter. Env: SITE, SHOT_DIR, PORT
+// previous past an image that cannot be opened, a link to a view that carries the filter, and a slab opened from a file while the list
+// is on its way (#379). Env: SITE, SHOT_DIR, PORT
 import * as D from './display.mjs';
 import { chromium } from 'playwright';
 import jpeg from 'jpeg-js';
@@ -10,6 +11,7 @@ import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { openData } from './controls.mjs';
 import { viewIn } from './link.mjs';
+import { writeProject } from '../project.js';
 const PORT = +(process.env.PORT || 8457), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -182,5 +184,32 @@ check('Clear shows every sample of every dataset', (await cards(o)).length > 170
 
 // 10. lists that never answer hold up nothing
 silent = true; const z = await fresh(`${URL0}?app=explore`); check('the built-in list is there when the other lists do not answer', await until(z, () => document.querySelectorAll('#hw-ex-list > li').length > 170, null, 20000), String((await cards(z)).length)); await z.context().close(); silent = false;
+
+// 11. the first image of a list does not take the place of a slab that the person opened meanwhile from a project file (#379); and when
+// that cannot be opened, the first image opens after all
+{ const v = await fresh(`${URL0}?app=explore&sub=MITU01&stain=NN&sample=178`); await until(v, () => { const c = window.__shell.current, h = window.__shell.hook(); return !!c && !c.image && !!h && h.ready; }, null, 120000);
+  const view = await v.evaluate(() => window.__shell.sharedView()), at = await v.evaluate(() => window.__shell.current.at); await v.context().close();
+  const FILE = { name: 'slab.allineate.zip', mimeType: 'application/zip', buffer: Buffer.from((await writeProject({ ng: view.ng, ui: view.ui })).bytes) };
+  const ZARR = /^https:\/\/dandiarchive\.s3\.amazonaws\.com\/zarr\//, slab = (q, timeout = 120000) => until(q, (a) => { const c = window.__shell.current; return !!c && !c.image && ['sub', 'stain', 'sample'].every((k) => c.at[k] === a[k]); }, at, timeout);
+  const opening = (q) => until(q, () => !window.__shell.current && /^Opening /.test(document.getElementById('openwait').textContent) && !document.getElementById('openwait').hidden, null, 30000);
+  const listIn = (q) => until(q, () => !!document.querySelector('#hw-ex-list > li[data-key^="000001:"]'), null, 30000);
+  /** the list of 000001, while `list` holds its answer and `zarr` the strips of the file's slab, until `go` lets them go; `broken`: then they are not there */
+  async function held({ list = false, zarr = false, broken = false } = {}) {
+    const q = await fresh('about:blank'), ctx = q.context(), gates = {}, gate = (k) => new Promise((res) => { gates[k] = res; }); q.on('dialog', (d) => d.accept());
+    if (list) { const g = gate('list'); await ctx.route('**/collections/000001.json', async (r) => { await g; return r.fulfill({ json: sets['000001.json'] }); }); }
+    if (zarr) { const g = gate('zarr'); await ctx.route(ZARR, async (r) => { await g; return broken ? r.fulfill({ status: 404, headers: cors, body: '' }) : r.continue(); }); }
+    await q.goto(listLink({ filter: { dataset: '000001' } })); await until(q, () => !!window.__modes);
+    const first = () => q.asked.some((u) => u.includes('/blobs/') && u.endsWith(id(1)));
+    return { q, go: (k) => gates[k](), first, asked: async () => { for (const end = Date.now() + 30000; Date.now() < end; await q.waitForTimeout(200)) if (first()) return true; return false; }, state: () => q.evaluate(() => JSON.stringify([window.__shell.current && window.__shell.current.at, document.getElementById('openwait').hidden || document.getElementById('openwait').textContent, document.getElementById('openfail').hidden || document.getElementById('openfail').textContent])) };
+  }
+  { const { q, go, first, state } = await held({ list: true }); await q.setInputFiles('#proj-load', FILE); const there = await slab(q); go('list'); const listed = await listIn(q); await q.waitForTimeout(8000);
+    check('a slab opened from a file while the list of a dataset is on its way stays when the list comes, and its first image does not open (#379)', there && listed && await slab(q, 1000) && !first(), `${JSON.stringify(at)} ${there} ${listed} ${first()} ${await state()}`); await q.context().close(); }
+  { const { q, go, first, state } = await held({ list: true, zarr: true }); await q.setInputFiles('#proj-load', FILE); const on = await opening(q); go('list'); const listed = await listIn(q); await q.waitForTimeout(4000); const early = first(); go('zarr'); const there = await slab(q); await q.waitForTimeout(8000);
+    check('... also when the list comes while that slab is still opening', on && listed && !early && there && await slab(q, 1000) && !first(), `${on} ${listed} ${early} ${there} ${first()} ${await state()}`); await q.context().close(); }
+  { slow = 8000; const { q, go, asked, state } = await held({ zarr: true }), early = await asked(); await q.setInputFiles('#proj-load', FILE); const on = await opening(q);
+    await q.waitForTimeout(slow + 3000); go('zarr'); const there = await slab(q); await q.waitForTimeout(8000); slow = 0;
+    check('... and when the first image of the list was on its way already: the slab of the file opens in its place', early && on && there && await slab(q, 1000), `${early} ${on} ${there} ${await state()}`); await q.context().close(); }
+  { const { q, go, first, state } = await held({ list: true, zarr: true, broken: true }); await q.setInputFiles('#proj-load', FILE); const on = await opening(q); go('list'); const listed = await listIn(q); await q.waitForTimeout(4000); const early = first(); go('zarr');
+    check('a slab from a file that cannot be opened: the first image of the list opens after all', on && listed && !early && await shows(q, 1), `${on} ${listed} ${early} ${await state()}`); await q.context().close(); } }
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);
