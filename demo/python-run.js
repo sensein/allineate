@@ -53,10 +53,43 @@ function pythonValues(code, chosen = {}) {
   return out;
 }
 var codeLines = (code) => code.replace(/\s+$/, "").split("\n").length;
+var CODES_KEY = "hw-run-codes";
+var RunCodes = class {
+  constructor(store, most = 50, chars = 1e6) {
+    this.store = store;
+    this.most = most;
+    this.chars = chars;
+    try {
+      const all = JSON.parse(store?.getItem(CODES_KEY) ?? "[]");
+      if (Array.isArray(all)) {
+        for (const e of all) if (Array.isArray(e) && typeof e[0] === "string" && typeof e[1] === "string") this.codes.set(e[0], e[1]);
+      }
+    } catch {
+    }
+  }
+  store;
+  most;
+  chars;
+  codes = /* @__PURE__ */ new Map();
+  get(sha256) {
+    return this.codes.get(sha256) ?? null;
+  }
+  put(sha256, code) {
+    this.codes.delete(sha256);
+    this.codes.set(sha256, code);
+    const size = () => [...this.codes.values()].reduce((n, c) => n + c.length, 0);
+    while (this.codes.size > 1 && (this.codes.size > this.most || size() > this.chars)) this.codes.delete([...this.codes.keys()][0]);
+    try {
+      this.store?.setItem(CODES_KEY, JSON.stringify([...this.codes]));
+    } catch {
+    }
+  }
+};
 export {
   PYTHON_EXAMPLE,
   PYTHON_MAX,
   PYTHON_SETTINGS,
+  RunCodes,
   codeLines,
   pythonSettings,
   pythonValues

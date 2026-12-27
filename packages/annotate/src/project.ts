@@ -93,6 +93,9 @@ export class ProjectError extends Error {
 
 // ---------------------------------------------------------------------------------------------------- types
 
+/** `params.kind` of a run that holds the code which drafted shapes (`properties.params.run.code_sha256`): it backs no layer and is never run by the page */
+export const SHAPE_CODE = 'shape-code';
+export const isShapeCode = (r: ModelRun): boolean => r.layer === null && r.params.kind === SHAPE_CODE && r.code !== null;
 /** Python code stored as its own entry. */
 export interface CodeRef {
   entry: string;
@@ -660,6 +663,8 @@ export interface ProjectInput {
    * wrote it): its numbers are kept exactly, so the document's content hash still holds; `doc` goes through JSON.stringify.
    */
   labels?: ({ name: string; text: string } | { name: string; doc: LabelDocJson })[];
+  /** the code that drafted a shape, by its SHA-256 (python-run.ts), or null: each code that the saved shapes name goes in once, unless includeCode is false */
+  codeOf?: (sha256: string) => string | null;
   /** the Python editor's code, stored only when given and includeCode */
   editorCode?: string | null;
   createdBy?: string | null;
@@ -714,6 +719,8 @@ export interface LabelSummary {
   authors: string[];
   /** what people said about shapes (#462) */
   talk: { comments: number; shapes: number };
+  /** SHA-256 of the Python code that drafted shapes (`properties.params.run`) */
+  codes: string[];
 }
 
 /** A traced vector shape (docs/labels/SCHEMA.md, "Vector shapes"): an annotation the tracing tools wrote with its kind. */
@@ -723,6 +730,16 @@ const annotationsList = (doc: LabelDocJson): Record<string, unknown>[] => (doc.a
 const shapesText = (n: number): string =>
   n ? `${n} traced shape${n === 1 ? '' : 's'} (lines, polygons, freehand regions)` : 'no traced shapes';
 
+/** the code that the shapes of a document name, once each; what is no SHA-256 is left out */
+function codesOf(doc: LabelDocJson): string[] {
+  const out = new Set<string>();
+  for (const a of annotationsList(doc)) {
+    const props = isObj(a.properties) ? a.properties : {};
+    const run = isObj(props.params) && isObj(props.params.run) ? props.params.run : {};
+    if (run.model === 'python' && typeof run.code_sha256 === 'string' && /^[0-9a-f]{64}$/.test(run.code_sha256)) out.add(run.code_sha256);
+  }
+  return [...out];
+}
 export function summarizeLabels(name: string, doc: LabelDocJson): LabelSummary {
   const sets: LabelSummary['sets'] = {};
   for (const [k, s] of Object.entries(doc.label_sets ?? {})) sets[k] = { kind: s.kind, chunks: Object.keys(s.labels?.data ?? {}).length };
@@ -744,6 +761,7 @@ export function summarizeLabels(name: string, doc: LabelDocJson): LabelSummary {
     annotators,
     authors,
     talk: commentsIn(doc.annotations),
+    codes: codesOf(doc),
   };
 }
 
@@ -1070,6 +1088,18 @@ export async function buildProject(
     namedShapes += shapeNames(saved);
     for (const k of keptIdentifiers(saved)) kept.push(`"${name}": ${k}`);
   }
+  // the code that drafted shapes, once each: a run without a layer, so nothing starts it
+  const drafted = [...new Set(summaries.flatMap((x) => x.codes))];
+  const without: string[] = [];
+  let shapeCodes = 0;
+  for (const sha of drafted) {
+    const text = includeCode ? (input.codeOf?.(sha) ?? null) : null;
+    if (text === null || (await sha256Hex(enc.encode(text))) !== sha) without.push(sha);
+    else {
+      runs.push({ layer: null, params: { kind: SHAPE_CODE, code_sha256: sha }, code: await addCode(text) });
+      shapeCodes++;
+    }
+  }
   const editor = includeCode && input.editorCode && input.editorCode.trim() ? await addCode(input.editorCode, 'editor') : null;
   const manifest: ProjectManifest = {
     schema: PROJECT_SCHEMA,
@@ -1088,7 +1118,7 @@ export async function buildProject(
   const errs = validateManifest(manifest);
   if (errs.length) throw new ProjectError(errs);
   entries.unshift({ name: PROJECT_MANIFEST, data: enc.encode(JSON.stringify(manifest, null, 1) + '\n') });
-  const pythonRuns = runs.filter((r) => r.code).length;
+  const pythonRuns = runs.filter((r) => r.code && !isShapeCode(r)).length;
   const names = !!manifest.created_by || namedDocs;
   const own = manifest.sources.filter((s) => s.computer === true).length;
   const talk = { comments: 0, shapes: 0 };
@@ -1098,8 +1128,12 @@ export async function buildProject(
   }
   const contains = [
     'view (position, zoom, layers)',
-    ...(runs.length ? [`${runs.length} model run${runs.length > 1 ? 's' : ''} (parameters)`] : []),
+    ...(runs.length > shapeCodes ? [`${runs.length - shapeCodes} model run${runs.length - shapeCodes > 1 ? 's' : ''} (parameters)`] : []),
     ...(summaries.length ? [`painted labels and ${shapesText(summaries.reduce((n, x) => n + x.shapes, 0))}`] : []),
+    ...(shapeCodes ? [`the Python code that drafted shapes (${shapeCodes})`] : []),
+    ...(without.length
+      ? [`not the Python code that drafted some shapes (${without.length}): ${includeCode ? 'this browser does not have it' : 'left out'}`]
+      : []),
     ...(pythonRuns || editor
       ? [
           `Python code (${[pythonRuns ? `${pythonRuns} layer${pythonRuns > 1 ? 's' : ''}` : '', editor ? 'editor' : ''].filter(Boolean).join(', ')})`,
@@ -1387,10 +1421,10 @@ export function describeProject(p: Project): string[] {
     `view: ${(m.view.neuroglancer.layers ?? []).length} layers, ${m.sources.length - mine} DANDI source${m.sources.length - mine === 1 ? '' : 's'}`,
     ...(mine ? [`${mine} image file${mine === 1 ? '' : 's'} on a computer: the page asks for the folder`] : []),
   ];
-  if (m.model_runs.length)
-    lines.push(
-      `${m.model_runs.length} model run${m.model_runs.length > 1 ? 's' : ''} (segmentations are recomputed from their parameters)`,
-    );
+  const drafted = m.model_runs.filter(isShapeCode).length;
+  const computed = m.model_runs.length - drafted;
+  if (drafted) lines.push(`Python code that drafted shapes (${drafted}): never run on load`);
+  if (computed) lines.push(`${computed} model run${computed > 1 ? 's' : ''} (segmentations are recomputed from their parameters)`);
   for (const { name, doc } of p.labels) {
     const s = summarizeLabels(name, doc);
     const sets = Object.entries(s.sets).map(([k, v]) => `${k} (${v.chunks} chunk${v.chunks === 1 ? '' : 's'})`);

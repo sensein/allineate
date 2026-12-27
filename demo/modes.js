@@ -4954,7 +4954,7 @@ function runPanel(d) {
     h(
       "p",
       { className: "note" },
-      "Closing keeps the code. Python runs in this page. It has to load the first time, and it cannot be stopped."
+      "The code runs in this page: it can read and change what the page can, such as your shapes. It cannot be stopped. Closing keeps the code."
     )
   );
   drawer.addEventListener("keydown", (e) => {
@@ -5006,7 +5006,7 @@ function runPanel(d) {
     copyBtn.hidden = !text3.readOnly;
     const from = text3.readOnly ? "" : shownText(d.code.from(), 120);
     fromText.hidden = !from;
-    fromText.textContent = `From ${from}. Read it before you run it.`;
+    fromText.textContent = `From ${from}. Read it before you run it: it can read and change what this page can, such as your shapes.`;
     codeText.textContent = `${s(codeLines(src), "line")}${text3.readOnly ? ", by this site" : from ? `, from ${from}` : ""}`;
     codeBtn.textContent = wide ? "Close code" : text3.readOnly ? "Read code" : "Open code";
     codeBtn.setAttribute("aria-expanded", String(!!wide));
@@ -5200,8 +5200,17 @@ function runPanel(d) {
     const own = running2;
     const py = python();
     outBox.textContent = "";
-    if (py) await new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 0)));
-    const job = py ? hook.runShapesPython(code(), { layer: imageSel.value, settings: { ...values } }, { spec, leaveOut: typed(leaveOut) }) : hook.runShapes(choice(), {
+    const src = code();
+    if (py) {
+      const safe = await d.keepWork().catch(() => false);
+      if (!safe && !confirm("This browser could not keep what you have not saved. If the code does not end, it is lost. Run anyway?")) {
+        running2 = null;
+        return render();
+      }
+      await new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 0)));
+      if (running2 !== own) return;
+    }
+    const job = py ? hook.runShapesPython(src, { layer: imageSel.value, settings: { ...values } }, { spec, leaveOut: typed(leaveOut) }) : hook.runShapes(choice(), {
       spec,
       leaveOut: typed(leaveOut),
       onProgress: (p) => {
@@ -5210,6 +5219,7 @@ function runPanel(d) {
       }
     });
     const r = await job.catch((e) => ({ error: String(e?.message ?? e) }));
+    if (py && r.code_sha256) d.keepCode(r.code_sha256, src);
     if (running2 !== own) return;
     running2 = null;
     result = r;
@@ -9140,6 +9150,8 @@ async function installModes(o) {
       },
       own: () => !!byId("pycode")?.value.trim() && !byId("pycode")?.dataset.demo
     },
+    keepCode: (sha256, code) => shell.runCodes?.put(sha256, code),
+    keepWork: () => shell.keepNow?.() ?? Promise.resolve(true),
     drawer: (state) => {
       document.body.dataset.hwCode = state;
       ngResize();

@@ -840,10 +840,10 @@ async function pythonShapes(code, choice, o) {
   const on = traceApi.drawnOnto(), shapes = { state, fov, src, marks: [], points: 0 }; await runPyCode(code, { shapes, values });
   if (!core.layers().some((x) => { try { return x.type === 'image' && imageSource({ layers: [x] }).ids.join() === src.ids.join(); } catch (e) { return false; } })) throw new Error('Another image was opened meanwhile.');
   if (!shapes.marks.length) return { found: 0, plane: Math.floor(z), unmarked: true, points: shapes.points };
-  const { z: zarr, off } = await openSource(src), views = shapes.marks.map((m) => m.view);
+  const { z: zarr, off } = await openSource(src), made = await sha256Text(code), views = shapes.marks.map((m) => m.view);
   const r = await proposeMarks(shapes.marks.map(({ view: v, lab }) => { const n = (v.box[1] - v.box[0]) * (v.box[3] - v.box[2]); return { level: v.level, box: v.box, zA: v.zA, zB: v.zB, labels: (zl) => lab.subarray((zl - v.zA) * n, (zl - v.zA + 1) * n) }; }), { zarr, off, z, srcSpec: src, o, on, whole: true,
-    run: { model: 'python', code_sha256: await sha256Text(code), settings: values }, input: { form: 'planes', planes: Math.max(...views.map((v) => v.zB - v.zA)) } });
-  say(`run: python found ${r.found} shapes on plane z ${r.plane}`); return { ...r, points: shapes.points };
+    run: { model: 'python', code_sha256: made, settings: values }, input: { form: 'planes', planes: Math.max(...views.map((v) => v.zB - v.zA)) } });
+  say(`run: python found ${r.found} shapes on plane z ${r.plane}`); return { ...r, points: shapes.points, code_sha256: made };
 }
 const sha256Text = async (t) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map((b) => b.toString(16).padStart(2, '0')).join('');
 window.__hwNg.runShapesPython = async (code, choice, o) => {

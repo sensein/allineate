@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { codeLines, PYTHON_EXAMPLE, pythonSettings, pythonValues } from '../src/python-run.js';
+import { codeLines, PYTHON_EXAMPLE, RunCodes, pythonSettings, pythonValues } from '../src/python-run.js';
 import { runProvenance } from '../src/proposals.js';
 import { madeText } from '../src/history.js';
 
@@ -50,5 +50,32 @@ describe('settings that Python code names in its comments', () => {
     expect(madeText({ source: 'pseudo', tool: 'allineate.run', tool_version: 'python@abababababab' } as never)).toBe(
       'Python code (allineate.run python@abababababab)',
     );
+  });
+});
+
+describe('the code that drafted shapes', () => {
+  const memory = () => {
+    const m = new Map<string, string>();
+    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
+  };
+  it('stays through a reload, and the oldest goes first', () => {
+    const s = memory();
+    const a = new RunCodes(s, 2);
+    for (const k of ['a', 'b', 'a', 'c']) a.put(k, `code ${k}`);
+    const b = new RunCodes(s, 2);
+    expect([b.get('a'), b.get('b'), b.get('c')]).toEqual(['code a', null, 'code c']);
+  });
+  it('works without storage, and with a broken one', () => {
+    const full = {
+      getItem: () => '{"no":1}',
+      setItem: () => {
+        throw new Error('full');
+      },
+    };
+    for (const s of [null, full]) {
+      const a = new RunCodes(s);
+      a.put('a', 'x');
+      expect(a.get('a')).toBe('x');
+    }
   });
 });

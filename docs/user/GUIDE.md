@@ -478,8 +478,8 @@ and who changed it.
 Proposals are not saved: keep the good ones before you close the page. No result has been checked by people, so look at every shape.
 
 **Find shapes with Python.** In the **Run** tab, choose **Python: tissue, an example** or **Python: your code**. **Read code** or **Open code** pulls out a
-drawer beside the image. Python runs in your browser. It loads the first time, and it cannot be stopped while it computes: a loop without an end needs
-a reload of the page, so save first.
+drawer beside the image. Python runs in this page of your browser: it can read and change what the page can, such as your shapes. It loads the first time, and it cannot be
+stopped while it computes. For a loop without an end, close the tab and open the page again: it offers what you had not saved.
 
 ```python
 # setting: smooth 300, 0 to 2000 um
@@ -492,7 +492,8 @@ await ng.segmentation(g > 5, view=v)             # what is True here is outlined
 - Each connected piece becomes one proposed shape with the label that you chose. Points from `ng.annotations` are not shown here.
 - What the code prints, and any error, is under **Output**.
 - **Change this code** copies the example to your code, which this browser keeps. A project file holds it if you tick that box when you save.
-- A kept shape names the code by its fingerprint (SHA-256), its settings and the image. It does not hold the code itself, so keep the code too.
+- A kept shape names the code by its fingerprint (SHA-256), its settings and the image. A project file also holds that code, once, unless you leave
+  Python code out. The file of **Export** and a link do not hold it.
 - Code from a link or a file never runs by itself: you read it first ([PYTHON-REVIEW.md](PYTHON-REVIEW.md)).
 
 **•••** in the top bar holds what you need less often: **Open data**, the results of software in the view with a box for each (`M` hides and shows them),
