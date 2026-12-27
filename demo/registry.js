@@ -55,6 +55,76 @@ function validate(schema, value, root = schema, path = "$") {
   return errs;
 }
 var NEEDS_FILES = ["webgpu-program", "webgpu-hier", "onnx", "onnxruntime-web"];
+function settingFits(s, v) {
+  if (s.type === "boolean") return typeof v === "boolean";
+  if (s.type === "choice") return typeof v === "string" && !!s.choices?.includes(v);
+  return typeOk(s.type, v) && !!s.range && v >= s.range[0] && v <= s.range[1];
+}
+function checkRun(m) {
+  const errs = [];
+  const { inputs, settings = [], result } = m.run;
+  const twice = (names) => names.filter((n, i) => names.indexOf(n) !== i);
+  for (const n of twice(inputs.map((i) => i.name))) errs.push(`run input ${n} twice`);
+  for (const n of twice(settings.map((s) => s.name))) errs.push(`run setting ${n} twice`);
+  for (const i of inputs) {
+    const deep = i.forms.some((f) => f !== "shown");
+    if (twice(i.forms).length) errs.push(`run input ${i.name}: a form twice`);
+    if (deep !== !!i.planes) errs.push(`run input ${i.name}: planes go with the forms mip and planes, and only with them`);
+    if (i.planes && i.planes[0] > i.planes[1]) errs.push(`run input ${i.name}: planes reversed`);
+    if (i.views && i.views[0] > i.views[1]) errs.push(`run input ${i.name}: views reversed`);
+    for (const s of i.stains ?? []) if (!m.input.stains.includes(s)) errs.push(`run input ${i.name}: stain ${s} is not one of the model`);
+  }
+  for (const s of settings) {
+    const number = s.type === "number" || s.type === "integer";
+    if (number !== !!s.range) errs.push(`run setting ${s.name}: a range goes with numbers, and only with them`);
+    if (s.type === "choice" !== !!s.choices) errs.push(`run setting ${s.name}: choices go with type choice, and only with it`);
+    if (!settingFits(s, s.default)) errs.push(`run setting ${s.name}: the default does not fit`);
+  }
+  if (result.kind === "transform" && inputs.reduce((n, i) => n + (i.views?.[0] ?? 1), 0) < 2)
+    errs.push("run result transform needs two views");
+  const onnx = m.onnx;
+  if (onnx) {
+    const least = 1 + 2 * (onnx.z_context ?? 4);
+    for (const i of inputs)
+      if (i.forms.join() !== "planes" || i.planes?.[0] !== least)
+        errs.push(`run input ${i.name}: the network reads planes, ${least} or more`);
+    for (const s of settings) if (onnx.decode[s.name] !== s.default) errs.push(`run setting ${s.name}: not the value of onnx.decode`);
+  }
+  return errs.map((e) => `${m.id}: ${e}`);
+}
+var FORM = { shown: "the view as shown", mip: "a MIP", planes: "planes" };
+var between = ([a, b]) => a === b ? `${a}` : `${a} to ${b}`;
+var wanted = (s) => {
+  if (s.range) return `a ${s.type === "integer" ? "whole " : ""}number from ${s.range[0]} to ${s.range[1]}`;
+  return s.choices ? `one of ${s.choices.join(", ")}` : "on or off";
+};
+function runProblems(m, c) {
+  if (!m.run) return ["This model does not say what it needs."];
+  const { inputs, settings = [] } = m.run;
+  const out = [];
+  for (const i of inputs) {
+    const mine = c.inputs.filter((q) => q.name === i.name);
+    const views = i.views ?? [1, 1];
+    if (mine.length < views[0] || mine.length > views[1])
+      out.push(`${i.label}: choose ${between(views)} ${views[1] === 1 ? "view" : "views"}.`);
+    const stains = i.stains ?? m.input.stains;
+    for (const q of mine) {
+      if (!i.forms.includes(q.form)) out.push(`${i.label}: this model takes ${i.forms.map((f) => FORM[f]).join(" or ")}.`);
+      else if (q.form !== "shown" && i.planes && !(Number.isInteger(q.planes) && q.planes >= i.planes[0] && q.planes <= i.planes[1]))
+        out.push(`${i.label}: choose ${between(i.planes)} planes.`);
+      if (q.position && !q.position.every(Number.isFinite)) out.push(`${i.label}: the position is not a list of numbers.`);
+      if (q.stain !== void 0 && !stains.includes(q.stain)) out.push(`${i.label}: this model reads ${stains.join(", ")}.`);
+    }
+  }
+  if (c.inputs.some((q) => !inputs.some((i) => i.name === q.name))) out.push("An input that this model does not have.");
+  for (const [name, v] of Object.entries(c.settings ?? {})) {
+    const s = settings.find((q) => q.name === name);
+    if (!s) out.push("A setting that this model does not have.");
+    else if (!settingFits(s, v)) out.push(`${s.label}: ${wanted(s)}.`);
+  }
+  return [...new Set(out)];
+}
+var runSettings = (m, chosen = {}) => Object.fromEntries((m.run?.settings ?? []).map((s) => [s.name, Object.hasOwn(chosen, s.name) ? chosen[s.name] : s.default]));
 function checkRegistry(reg, schema = null) {
   const errs = schema ? validate(schema, reg) : [];
   if (errs.length) return errs;
@@ -72,6 +142,8 @@ function checkRegistry(reg, schema = null) {
       if ([f.path, f.url, f.name].filter((x) => !!x).length !== 1) errs.push(`${m.id}: each file needs exactly one of path / url / name`);
     if (m.backend === "onnx" !== !!m.onnx) errs.push(`${m.id}: an onnx block goes with backend onnx, and only with it`);
     if (m.role === "menu" && m.status !== "retired" && !m.menu) errs.push(`${m.id}: listed models need a menu block`);
+    if (m.role === "menu" && m.status !== "retired" && !m.run) errs.push(`${m.id}: listed models need a run block`);
+    if (m.run) errs.push(...checkRun(m));
     if (m.status === "stable" && !(m.gate_report && m.card)) errs.push(`${m.id}: stable models need a card and a gate report`);
     if (m.zoom_um_per_px && m.zoom_um_per_px[0] > m.zoom_um_per_px[1]) errs.push(`${m.id}: zoom range reversed`);
     if (m.input.spacing_um[0] > m.input.spacing_um[1]) errs.push(`${m.id}: spacing range reversed`);
@@ -104,5 +176,8 @@ export {
   checkRegistry,
   loadRegistry,
   menuEntries,
+  runProblems,
+  runSettings,
+  settingFits,
   validate
 };

@@ -407,7 +407,7 @@ jobs:
         if: matrix.shard == 10
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/trace_plane_test.mjs
-      - name: Multi-channel views (YO + NN of one acquisition, presets, solo / mute, live edits, link round trip; issue #18)
+      - name: Multi-channel views (YO + NN of one acquisition, colors, solo / mute, live edits, link round trip; issue #18)
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/channels_test.mjs
@@ -580,6 +580,10 @@ jobs:
         if: matrix.shard == 5
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/same_controls_test.mjs
+      - name: The ranges of several stains in Channels (the same as beside the MRI; one alone, changes by hand, links, projects, the home page; issue #549; about three minutes)
+        if: matrix.shard == 11
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/channel_ranges_test.mjs
       - name: The settings of the MRI, the photo and the stains side by side (slab 33; each changes its own view, next slab, link, a photo alone; issue #547; about four minutes)
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -588,6 +592,10 @@ jobs:
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/view_settings_slabs_test.mjs
+      - name: Colors with views side by side (each choice changes the view and shows or hides no stain, a stain alone keeps its color, links; issue #549; about eight minutes)
+        if: matrix.shard == 4
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/view_colors_test.mjs
       - name: Color images (as stored, black and white point, gray, per contrast, dark images, links) and the background
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
