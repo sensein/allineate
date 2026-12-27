@@ -59,3 +59,15 @@ export function outlines(v: ArrayLike<number>, width: number, height: number, fr
     }
   return [...found].map(([id, r]) => ({ id, ...r })).sort((a, b) => b.area - a.area);
 }
+
+/** a closed ring (x, y, x, y, ...) with more places on its long sides: at most `most` from one to the next */
+export function inSteps(ring: ArrayLike<number>, most: number): number[] {
+  const out: number[] = [];
+  for (let k = 0; k < ring.length; k += 2) {
+    const [x, y] = [ring[k]!, ring[k + 1]!];
+    const [u, v] = [ring[(k + 2) % ring.length]!, ring[(k + 3) % ring.length]!];
+    const n = Math.max(1, Math.ceil(Math.hypot(u - x, v - y) / most));
+    for (let i = 0; i < n; i++) out.push(x + ((u - x) * i) / n, y + ((v - y) * i) / n);
+  }
+  return out;
+}

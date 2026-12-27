@@ -42,6 +42,7 @@ const MODULES = {
   'packages/app/src/open-data.ts': 'demo/open-data.js',
   'packages/readers/src/worker.ts': 'demo/reader-worker.js',
   'packages/app/src/regions/index.ts': 'demo/regions.js',
+  'packages/app/src/warnings.ts': 'demo/warnings.js',
   'packages/app/src/compare/index.ts': 'demo/views.js',
   'packages/app/src/compare/set-bar.ts': 'demo/view-sets.js',
 };

@@ -1,9 +1,12 @@
 // Labels and brain regions over an image (issue #419): reading, outlines, what is said of them, and which file belongs to which image.
 import { describe, expect, it } from 'vitest';
+import { countText, inOrder, MOST } from '../src/warnings.js';
 import {
   findLabels,
   freeSurfer,
   imageOf,
+  inSteps,
+  inWords,
   labelPlace,
   LabelError,
   levelsAbove,
@@ -166,20 +169,89 @@ describe('outlines', () => {
   });
 });
 
+it('a long side of a border gets places on the way, so that it can bend', () => {
+  expect(inSteps([0, 0, 10, 0, 10, 2, 0, 2], 5)).toEqual([0, 0, 5, 0, 10, 0, 10, 2, 5, 2, 0, 2]);
+});
+
+describe('the list of warnings', () => {
+  it("a file adds to it, below the page's own, and cannot take one away", () => {
+    const flood = Array.from({ length: 50 }, (_, i) => ({ text: i ? `${i} ${'x'.repeat(5000)}` : UNCHECKED, file: true }));
+    const all = inOrder([[...flood, { text: UNCHECKED }], [], [{ text: 'dark' }]]);
+    expect(all.slice(0, 2)).toEqual([{ text: UNCHECKED }, { text: 'dark' }]);
+    expect(all.length).toBe(2 + MOST.files + 1);
+    expect(all.at(-1)!.text).toBe('and 42 more');
+    expect(all.every((w) => w.text.length <= MOST.signs + 1)).toBe(true);
+    expect([countText(1), countText(2)]).toEqual(['1 warning', '2 warnings']);
+  });
+});
+
 describe('what is said of them', () => {
   it('unchecked, unless the file says that a person checked it', () => {
     for (const s of [null, {}, [], { checked_by_person: 'yes' }, { CheckedByPerson: 1 }]) expect(setFacts(s).status).toBe(UNCHECKED);
-    expect(setFacts({ checked_by_person: true }).status).not.toBe(UNCHECKED);
+    // a file that says so is quoted, and our own sentence stays
+    expect(setFacts({ checked_by_person: true }).status).toBe(`${UNCHECKED} The file says it was checked by a person.`);
+    expect(setFacts({ CheckedByPerson: true, checked_by: 'A. B.' }).status).toBe(`${UNCHECKED} The file says it was checked by A. B.`);
   });
   it('strips that lie elsewhere, a slab that moved, and known problems are warnings', () => {
-    const { warn } = setFacts({
+    const { warn, beside } = setFacts({
       known_problems: ['The temporal lobe is off.'],
       over_the_strips: { strips_with_missing_images_that_lie_elsewhere_mm: { 3: 0.4, 7: 12, 8: 'not known' } },
       place_in_the_MRI: { state: 'moved', moved_median_mm: 0.38 },
     });
-    expect(warn[0]).toBe('The temporal lobe is off.');
-    expect(warn[1]).toContain('3 (0.4 mm), 7 (12 mm), 8 (distance not known)');
-    expect(warn[2]).toContain('0.4 mm');
+    expect(warn[0]).toMatchObject({ file: false });
+    expect(warn[0]!.text).toContain('3 (0.4 mm), 7 (12 mm), 8 (distance not known)');
+    expect(warn[1]).toEqual({ text: 'The temporal lobe is off.', file: true });
+    expect(beside).toContain('0.4 mm');
+  });
+  it('strips without images of one stain are said for that stain', () => {
+    const strips = { 'YO strip 3': 0.3, 'YO strip 4': 0.7, 'NN strip 2': 1 };
+    const { warn } = setFacts({ over_the_strips: { strips_with_missing_images_that_lie_elsewhere_mm: strips } });
+    expect(warn.map((w) => w.stain)).toEqual(['YO', 'NN']);
+    expect(warn[0]!.text).toContain('YO strip 3 (0.3 mm), YO strip 4 (0.7 mm).');
+  });
+  it('names the template and the atlas, from the fields of the file', () => {
+    const line = (x: object) => setFacts(x).from;
+    const SpatialReference = 'bids:raw:derivatives/EPIC/sub-MITU01/ses-MRI/anat/sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr';
+    const Atlas = 'HOMBA basal ganglia on Mac25Rhesus (Allen Institute, 2025); names and ids from HOMBA for the other regions';
+    expect(line({ Template: 'LINC macaque template (DANDI:001372)', Atlas })).toBe(
+      'Template: LINC macaque template (DANDI:001372) · Atlas: HOMBA basal ganglia on Mac25Rhesus (Allen Institute, 2025)',
+    );
+    const Description = 'Named regions of the MRI of this brain (Desikan-Killiany), made by software.';
+    expect(line({ SpatialReference, Description, made_with: { version: 'brainchop 1.2.3' } })).toBe(
+      'From the MRI of this brain · Desikan-Killiany names by brainchop 1.2.3',
+    );
+    const layers = { source_label: { dandiset: 'DANDI:000026' }, what_the_labels_are: 'tissue and cortical layers' };
+    expect(line({ SpatialReference, ...layers, how_the_source_was_made: 'Not documented. It is only named.' })).toBe(
+      'From the MRI of this brain · layer labels of DANDI:000026 (how they were made is not documented)',
+    );
+    expect(line({})).toBe('Template not stated · atlas not stated');
+  });
+  it('names of FreeSurfer in words', () => {
+    const joined = [
+      'caudalanteriorcingulate',
+      'lateralorbitofrontal',
+      'parsorbitalis',
+      'rostralmiddlefrontal',
+      'frontalpole',
+      'isthmuscingulate',
+    ];
+    const words = [
+      'caudal anterior cingulate',
+      'lateral orbitofrontal',
+      'pars orbitalis',
+      'rostral middle frontal',
+      'frontal pole',
+      'isthmus cingulate',
+    ];
+    expect(joined.map(inWords)).toEqual(words);
+    for (const n of ['precuneus', 'insula', 'parahippocampal', 'paracentral', 'x'.repeat(200)]) expect(inWords(n)).toBe(n);
+  });
+  it('a stain tells nothing about the fit when labels at a wrong place lie hardly further from its border', () => {
+    const q = (median_mm: number, wrong: number) => ({ median_mm, labels_moved_8_mm: { median_mm: wrong } });
+    const fit = { YO: q(1.52, 1.62), NN: q(0.34, 1.72), LEC: q(0.9, 1), X: { median_mm: 3 } };
+    const { blind } = setFacts({ border_fit: { after_the_bend: fit } });
+    expect(blind.map((b) => b.stain)).toEqual(['YO']);
+    expect(blind[0]!.text).toContain('1.52 mm from its border, and 1.62 mm when put at a wrong place');
   });
   it('a region that should not be used stays in the list, with the reason', () => {
     const color = '#ffffff';

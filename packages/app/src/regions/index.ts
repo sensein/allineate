@@ -6,10 +6,11 @@ import { getJson } from '../dandi.js';
 import { h } from '../modes/dom.js';
 import type { OverlayViewer } from '../structures/overlay.js';
 import { loadTerms, type TermList } from '../structures/terms.js';
+import type { Warning, Warnings } from '../warnings.js';
 import { regionsOf, rowsOf, setFacts, UNCHECKED, type Region, type SetFacts } from './facts.js';
 import { addressOf, findLabels, imageOf, labelPlace, type LabeledImage, type LabelPlace, type LabelSet } from './find.js';
 import { createRegionLayer, FILL, type DrawnRegion, type RegionLayer } from './layer.js';
-import { outlines, type PlaneRegion } from './outline.js';
+import { inSteps, outlines, type PlaneRegion } from './outline.js';
 import { LabelError, readLabels, type LabelImage, type ReadBytes } from './zarr.js';
 
 export * from './facts.js';
@@ -58,6 +59,12 @@ export interface RegionsOptions {
   viewer(): { viewer: OverlayViewer; doc: Document } | null;
   /** a layer that the viewer draws itself; null: none */
   layer(spec: LayerSpec | null): void;
+  /** the stain of an image layer, by its name; '' when it is not known */
+  stainOf(layer: string): string;
+  /** the sign with the warnings above the image */
+  warnings: Warnings;
+  /** opens the Display panel */
+  openDisplay(): void;
   log(message: string, kind?: string): void;
 }
 
@@ -118,6 +125,8 @@ interface Placed extends Open {
   um2: readonly [number, number] | null;
 }
 
+/** at most this many voxels between two places of a border over a slab */
+const STEP = 4;
 const KEPT = 6;
 const cssColor = (c: string) => (/^#[0-9a-f]{6}$/.test(c) ? c : '#ffffff');
 
@@ -129,6 +138,9 @@ export function installRegions(o: RegionsOptions) {
   let layer: { of: OverlayViewer; o: RegionLayer } | null = null;
   let busy: AbortController | null = null;
   let listed = '';
+  /** why there is nothing to draw; '' while it is read, and when it is drawn */
+  let none = '';
+  /** the label images that were read, by store, group and name: one store holds those of all slabs */
   const opened = new Map<string, Promise<Open>>();
   const once = <T>(f: () => Promise<T>) => {
     let p: Promise<T> | null = null;
@@ -155,6 +167,7 @@ export function installRegions(o: RegionsOptions) {
     value: '100',
     'aria-label': 'Opacity of the regions',
   });
+  const from = h('p', { className: 'note', id: 'regions-from' });
   const status = h('p', { className: 'note', id: 'regions-status', role: 'status' });
   const warn = h('div', { id: 'regions-warn' });
   const said = h('div', {});
@@ -175,6 +188,7 @@ export function installRegions(o: RegionsOptions) {
     'div',
     { id: 'regions', hidden: true },
     h('div', { className: 'ci-bar' }, h('label', {}, box, h('b', {}, 'Regions')), which),
+    from,
     status,
     rest,
   );
@@ -189,13 +203,18 @@ export function installRegions(o: RegionsOptions) {
 #regions li { display:flex; gap:6px; align-items:baseline; } #regions li i { flex:none; width:10px; height:10px; border:1px solid #8888; }
 #regions li small { color:var(--muted); }
 #regions-warn p { margin:4px 0 0; padding:4px 8px; border-left:3px solid #e0a040; font-size:12.5px; }
-#regions [hidden] { display:none; }
+#regions [hidden], #regions-from:empty { display:none; }
 @media (pointer:coarse) { #regions .ci-bar label, #regions summary { min-height:44px; line-height:44px; } }`,
     }),
   );
   const note = (t: string) => h('p', { className: 'note' }, t);
   const say = (t: string) => {
     status.textContent = t;
+  };
+  const cannot = (t: string) => {
+    none = t;
+    say(t);
+    warnNow();
   };
 
   // ---- reading
@@ -259,8 +278,10 @@ export function installRegions(o: RegionsOptions) {
         const path = new Path2D();
         const box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
         for (const ring of r.rings) {
-          for (let k = 0; k < ring.length; k += 2) {
-            const [x, y] = p.back(first[2] + (ring[k]! - 0.5) * um[2], first[1] + (ring[k + 1]! - 0.5) * um[1]);
+          // the strips of a slab are bent against the labels: a long straight border needs places on the way
+          const all = p.um2 ? ring : inSteps(ring, STEP);
+          for (let k = 0; k < all.length; k += 2) {
+            const [x, y] = p.back(first[2] + (all[k]! - 0.5) * um[2], first[1] + (all[k + 1]! - 0.5) * um[1]);
             if (k) path.lineTo(x, y);
             else path.moveTo(x, y);
             box[0] = Math.min(box[0], x);
@@ -277,9 +298,19 @@ export function installRegions(o: RegionsOptions) {
     return d;
   }
   const named = (p: Placed, id: number): Region =>
-    p.regions.get(id) ?? { id, name: `label ${id}, without a name`, color: '#ffffff', above: [], trust: '', unused: '', none: false };
+    p.regions.get(id) ?? {
+      id,
+      name: `label ${id}, without a name`,
+      inFile: '',
+      color: '#ffffff',
+      above: [],
+      trust: '',
+      unused: '',
+      none: false,
+    };
+  const current = () => (o.shown()?.key ?? '') === key;
   function tell(x: number, y: number, z: number) {
-    const p = now?.placed;
+    const p = current() ? now?.placed : null;
     const i = p ? p.plane(z) : -1;
     if (!p || i < 0) return null;
     const { size, um, first, values } = p.image;
@@ -299,6 +330,7 @@ export function installRegions(o: RegionsOptions) {
         g.unused ? `Do not use this region: ${g.unused}.` : '',
         p.certain?.values[at] === 2 ? 'Less certain here.' : '',
         g.trust,
+        g.inFile ? `In the file: ${g.inFile}` : '',
       ].filter(Boolean),
     };
   }
@@ -306,10 +338,12 @@ export function installRegions(o: RegionsOptions) {
   // ---- showing
   function clear() {
     now = null;
+    none = '';
     listed = '';
     layer?.o.set(null, { alpha: 1, fill: false });
     o.layer(null);
     rest.hidden = true;
+    from.textContent = '';
   }
   function draw() {
     const v = o.viewer();
@@ -318,13 +352,14 @@ export function installRegions(o: RegionsOptions) {
       layer?.o.dispose();
       layer = {
         of: v.viewer,
-        o: createRegionLayer(v.viewer, v.doc, tell, `Regions: ${now.placed.facts.status.replace(/^./, (c) => c.toLowerCase())}`),
+        o: createRegionLayer(v.viewer, v.doc, tell, `Regions: ${UNCHECKED.replace(/^./, (c) => c.toLowerCase())}`),
       };
     }
     const { placed, set } = now;
     const [alpha, fill] = [(choice.alpha ?? 100) / 100, !!choice.fill];
     o.layer(fill && placed.um2 ? segmentationLayer(placed.image, placed.regions, set.key, placed.um2, alpha * FILL) : null);
-    layer.o.set((z) => planeOf(placed, z).regions, { alpha, fill: fill && !placed.um2 });
+    // another slab can be on screen before the clock below sees it
+    layer.o.set((z) => (current() ? planeOf(placed, z).regions : []), { alpha, fill: fill && !placed.um2 });
   }
   /** the regions of the plane on screen, by name */
   function list() {
@@ -345,7 +380,7 @@ export function installRegions(o: RegionsOptions) {
         color.style.background = cssColor(g.color);
         return h(
           'li',
-          { title: [...g.above, g.trust].filter(Boolean).join(' · ') },
+          { title: [...g.above, g.trust, g.inFile && `in the file: ${g.inFile}`].filter(Boolean).join(' · ') },
           color,
           h('span', {}, g.name, g.unused ? h('small', {}, ' do not use') : null),
         );
@@ -354,10 +389,48 @@ export function installRegions(o: RegionsOptions) {
   }
   function details(f: SetFacts) {
     say(f.status);
-    warn.replaceChildren(...f.warn.map((t) => h('p', {}, t)));
+    from.textContent = f.from;
+    const all = [...f.warn, { text: f.beside, file: false }, ...f.blind.map((b) => ({ text: b.text, file: false }))].filter((w) => w.text);
+    warn.replaceChildren(...all.map((w) => h('p', {}, w.file ? 'From the file: ' : '', w.text)));
     said.replaceChildren(...[...f.trust, f.source].filter(Boolean).map(note));
     if (!said.childNodes.length) said.append(note('The file does not say.'));
     rest.hidden = false;
+  }
+  /** the warnings that hold for the regions on screen, in the views that are open now */
+  function warnings(): Warning[] {
+    if (!choice.on) return [];
+    if (none) return [{ text: `No regions here. ${none}` }];
+    const v = o.viewer();
+    if (!now || !v || !layer) return [];
+    const { placed } = now;
+    const { flat, layers } = layer.o.seen();
+    const areas = !!choice.fill && !!placed.um2; // the viewer draws them on every cut
+    if (!flat && !areas) return [{ text: 'No regions here. The outlines show in views of the xy plane only.' }];
+    const z = v.viewer.coordinateSpace.value.names.indexOf('z');
+    const at = z < 0 ? 0 : v.viewer.navigationState.position.value[z]!;
+    if (placed.plane(at) < 0) return [{ text: 'No regions here. The labels do not reach this plane.' }];
+    if (!planeOf(placed, at).regions.length) return [{ text: 'No regions here. The labels have none in this plane.' }];
+    const f = placed.facts;
+    const stains = new Set(layers.map((l) => /^view: ([A-Za-z0-9]+)( in color)?$/.exec(l)?.[1] ?? o.stainOf(l)));
+    return [
+      { text: UNCHECKED },
+      ...(f.beside && layers.some((l) => /^view: (mri|photo)\b/.test(l)) ? [{ text: f.beside }] : []),
+      ...f.blind.filter((b) => stains.has(b.stain)).map((b) => ({ text: b.text })),
+      ...f.warn.filter((w) => !w.stain || stains.has(w.stain)),
+    ];
+  }
+  function warnNow() {
+    const all = warnings();
+    const sure = !!now && all.length > 0;
+    o.warnings.set('regions', all, {
+      text: sure ? 'How sure is it?' : 'Open Display',
+      go() {
+        o.openDisplay();
+        if (sure) more.open = true;
+        (sure ? more : own).scrollIntoView({ block: 'nearest' });
+        (sure ? more.querySelector('summary')! : box).focus({ preventScroll: true });
+      },
+    });
   }
   function render() {
     box.checked = choice.on;
@@ -382,24 +455,26 @@ export function installRegions(o: RegionsOptions) {
     sets = [];
     say('');
     render();
+    warnNow();
     if (!place || !choice.on) return;
-    if (at.no) return say(at.no);
+    if (at.no) return cannot(at.no);
     say('Looking for regions…');
     try {
       const found = await findLabels(place, image, getJson, ctl.signal);
       if (old()) return;
       sets = found;
       const set = found.find((s) => s.key === choice.set) ?? found[0];
-      if (!set) return say('There are no regions for this image yet.');
+      if (!set) return cannot('There are no regions for this image yet.');
       render();
       which.value = set.key;
       say(`Reading ${set.name}…`);
-      let f = opened.get(set.url);
+      const id = JSON.stringify([set.url, set.group, set.label]);
+      let f = opened.get(id);
       if (!f) {
         // not stopped with the view: a person who comes back finds it read
-        opened.set(set.url, (f = open(place, set, new AbortController().signal)));
-        f.catch(() => opened.delete(set.url));
-        for (const url of [...opened.keys()].slice(0, -KEPT)) opened.delete(url);
+        opened.set(id, (f = open(place, set, new AbortController().signal)));
+        f.catch(() => opened.delete(id));
+        for (const k of [...opened.keys()].slice(0, -KEPT)) opened.delete(k);
       }
       const knots = at.slab ? (await joins()).slabs[`${at.slab.sub}/${at.slab.session}/${at.slab.sample}`]?.knots : null;
       const got = await f;
@@ -421,10 +496,11 @@ export function installRegions(o: RegionsOptions) {
       render();
       draw();
       list();
+      warnNow();
     } catch (e) {
       if (old()) return;
       const why = (e as Error).message;
-      say(
+      cannot(
         e instanceof LabelError
           ? `The regions cannot be shown: ${why}.`
           : `The regions could not be read (${why}). Switch them off and on to try again.`,
@@ -440,6 +516,7 @@ export function installRegions(o: RegionsOptions) {
       busy?.abort();
       clear();
       own.hidden = true;
+      warnNow();
     }
   };
   box.onchange = () => {
@@ -453,6 +530,7 @@ export function installRegions(o: RegionsOptions) {
   fill.onchange = () => {
     choice = { ...choice, fill: fill.checked };
     draw();
+    warnNow();
   };
   alpha.oninput = () => {
     choice = { ...choice, alpha: +alpha.value };
@@ -463,6 +541,7 @@ export function installRegions(o: RegionsOptions) {
     else if (now) {
       if (layer?.of !== o.viewer()?.viewer) draw(); // the viewer was loaded again
       list();
+      warnNow();
     }
   }, 400);
   return {

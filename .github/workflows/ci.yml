@@ -507,7 +507,7 @@ jobs:
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/slow_connection_test.mjs
-      - name: Labels and brain regions over an image (made-up labels over a slide and over a real slab, names, warnings, link; issue #419; about a minute)
+      - name: Labels and brain regions over an image (made-up labels over a slide and over a real slab, two slabs and two sets in one store, the warning sign, a saved picture, link; issue #419; about two minutes)
         if: matrix.shard == 10
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/regions_test.mjs

@@ -8611,6 +8611,15 @@ async function installModes(o) {
   const setbar = byId("setbar");
   const viewBar = h("div", { id: "hw-viewbar", hidden: true });
   setbar?.before(viewBar);
+  const warnSign = byId("hw-warn");
+  function placeWarnings() {
+    const main = document.querySelector("main");
+    if (!warnSign || !main) return;
+    const lane = !viewBar.hidden && !document.body.classList.contains("hw-align3d");
+    const low = lane && coarse.matches && !track.hidden && main.clientWidth < 620;
+    const [host, before] = session.mode === "annotate" && setbar?.parentElement === look2 ? [look2, setbar] : !lane ? [main, null] : low ? [viewBar, null] : [viewBar, planeNav.parentElement === viewBar ? planeNav : null];
+    if (warnSign.parentElement !== host || warnSign !== before && warnSign.nextSibling !== before) host.insertBefore(warnSign, before);
+  }
   function placeShared() {
     const here = session.mode === "annotate";
     if (here) {
@@ -9437,6 +9446,7 @@ async function installModes(o) {
     planeNav.hidden = track.hidden = !cur || structures.open || n < 2 && apart;
     viewBar.hidden = session.mode === "annotate" || !cur || planeNav.hidden && setbar?.hidden !== false;
     document.body.classList.toggle("hw-bar", !viewBar.hidden);
+    placeWarnings();
     document.body.style.setProperty("--hw-bar", `${viewBar.offsetHeight}px`);
     if (!core() || planeNav.hidden) return;
     planeSel.disabled = !!shell.viewSetOn || apart;
