@@ -1094,7 +1094,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     /** the shapes as they were last saved, for when this image opens again (#539); null: there are none. away: all of it, for a page that has the
      *  shapes no longer. state: null while a link is still redrawn, and when only something that is away is left */
     parked() {
-      const l = [...saved.edits]; awayNow(); const all = savedAway(), asset = grid ? grid.asset : imageIds(); if (!asset || noneAway(all)) return null;
+      const l = [...saved.edits]; awayNow(); const all = savedAway(), asset = grid ? grid.asset : imageIds(); if (!asset || (noneAway(all) && !(grid && l.length))) return null;
       return { asset, away: all, state: redrawing || !grid || !l.length ? null : stateWith(l) };
     },
     /** what was saved on this image and did not come back (parked().away): it is away like what a reload could not bring back, so the page says it,
