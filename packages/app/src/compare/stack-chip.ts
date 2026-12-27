@@ -20,6 +20,8 @@ export interface StackChipOptions {
   openSlab(o: { sub: string; sample: string; stain: string }): Promise<boolean>;
   /** opens the stack; `at` gives the position to show, from the um per voxel of its first image */
   openStack(at: (voxel: Point) => Point): Promise<unknown>;
+  /** it could not be opened; what was on screen stays */
+  failed(why: string): void;
 }
 const XYZ = ['x', 'y', 'z'];
 const stainOf = (path: string) => /_stain-([A-Za-z0-9]+)/.exec(path)?.[1] ?? '';
@@ -89,6 +91,8 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
     busy = true;
     try {
       await f();
+    } catch (e) {
+      o.failed(e instanceof Error ? e.message : String(e));
     } finally {
       busy = false;
       key = '?';
@@ -113,11 +117,13 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
     if (s.image) {
       if (s.image.paths.length > 1) read();
       if (!list || !s.image.paths.some((p) => list!.images.includes(p) && stainOf(p))) return show('', '', '', null);
+      box.classList.remove('one');
       return overStack(list, s.image, c);
     }
     if (s.slab && list === null && !asked) read();
     if (!s.slab || s.slab.sub !== list?.subject || !list.slabs[`${s.slab.sample} ${s.slab.session}`]) return show('', '', '', null);
     show('slab', '', 'Show in the stack', once(toStack));
+    box.classList.add('one');
   }
   function overStack(l: StackSlabs, image: NonNullable<OnScreen['image']>, c: ViewerCore) {
     hear(c);

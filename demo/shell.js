@@ -559,7 +559,7 @@ async function showBeside(role) {
 const stackChip = installStackChip({ root: document.querySelector('main'), core: () => { const h = hook(); return h && h.ready && h.core || null; }, places: () => readPlaces().then(() => places),
   now() { const c = current; if (!c) return null; if (c.image) { const v = c.image.voxel; return { image: { paths: filesIn(c.image).map((f) => (f.dandi ? f.dandi.path : '')), voxel: [v[2], v[1], v[0]] } }; }
     return isSlab(c) ? { slab: { ...c.at, sp: c.sp, off: c.off, corrected: !!c.joins && $('even').checked } } : {}; },
-  openSlab: async (o) => !!await openSample(o),
+  openSlab: async (o) => !!await openSample(o), failed: (why) => tell(`It could not be opened: ${why}.`, 'error'),
   async openStack(at) { const d = await fetch('collections/index.json').then((r) => r.json()).then((j) => j.datasets, () => []), e = d.find((q) => q.features && q.features.slabs && q.front && q.front.view), v = e && e.front.view; if (!v) return; const m = v.ng.dimensions, p = at(['x', 'y', 'z'].map((k) => m[k][0] * 1e6));
     await openEntry({ assets: [...v.ui.image.files, ...v.ui.image.beside || []], facts: [], view: { ...v, ng: { ...v.ng, position: p } } }); } });
 const withoutPlaces = (set) => set && { ...set, views: set.views.map(({ show, over, color }) => ({ show, ...(over ? { over } : {}), ...(color === undefined ? {} : { color }) })) };   // where views look by themselves is kept for this slab only
