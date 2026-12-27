@@ -92,7 +92,7 @@ await A.ctx.close();
 
 // ---------------------------------------------------------------- B, C: the file comes while the code of the modes is held back
 for (const [tag, how] of [['B', 'dropped on the page'], ['C', 'chosen with "Load project"']]) {
-  const t = await fresh('index.html?app=explore', { hold: true }), t0 = Date.now();
+  const t = await fresh('index.html?app=explore&sub=MITU01', { hold: true }), t0 = Date.now();
   if (!(await until(t.page, () => !!window.__project, null, 60000))) { check(`${tag}: the page starts`, false); continue; }
   if (tag === 'B') await drop(t.page);
   else {
@@ -115,7 +115,7 @@ for (const [tag, how] of [['B', 'dropped on the page'], ['C', 'chosen with "Load
 
 // ---------------------------------------------------------------- D: dropped after the start, as before
 {
-  const t = await fresh('index.html?app=explore'), t0 = Date.now();
+  const t = await fresh('index.html?app=explore&sub=MITU01'), t0 = Date.now();
   if (!(await settled(t.page))) check('D: the page starts', false);
   else {
     await drop(t.page);
@@ -132,7 +132,7 @@ for (const [tag, how] of [['B', 'dropped on the page'], ['C', 'chosen with "Load
 // ---------------------------------------------------------------- E: the start stops with an error while the file waits
 {
   const STOP = 'the start stops here (made by the test)';
-  const t = await fresh('index.html?app=explore', { hold: true, init: [(stop) => {     // the start's first look at the review sets throws
+  const t = await fresh('index.html?app=explore&sub=MITU01', { hold: true, init: [(stop) => {     // the start's first look at the review sets throws
     let m; Object.defineProperty(window, '__modes', { configurable: true, get: () => m, set: (v) => {
       m = v && new Proxy(v, { get: (o, k) => { if (k === 'structures') { m = o; throw new Error(stop); } return Reflect.get(o, k, o); } });
     } });
@@ -151,7 +151,7 @@ for (const [tag, how] of [['B', 'dropped on the page'], ['C', 'chosen with "Load
 
 // ---------------------------------------------------------------- F: the archive does not answer while the page starts
 {
-  const t = await fresh('index.html?app=explore', { archive: true }), t0 = Date.now();
+  const t = await fresh('index.html?app=explore&sub=MITU01', { archive: true }), t0 = Date.now();
   if (!(await until(t.page, () => !!(window.__modes && window.__project), null, 60000))) check('F: the page starts', false);
   else {
     const t1 = Date.now(); await drop(t.page);

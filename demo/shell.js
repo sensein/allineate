@@ -153,6 +153,7 @@ async function shapesDone(h, say, what) {
   try { await Promise.race([t.settled(), gone]); } finally { clearTimeout(slow); clearInterval(look); }
   if (hook() !== h) throw new Error('another image was opened meanwhile');
 }
+let pyBusy = false;                                                             // Python runs now
 let pyAt = '';                                                                  // the slab whose Python output the panel shows
 let seen = null;                                                                 // the slab on screen, or the last one that was
 const sameView = (at) => !!seen && ['sub', 'stain', 'sample', 'session', 'mode', 'imageId'].every((k) => at[k] === seen.at[k]) && (at.mode !== 'strip' || at.strip === seen.at.strip) && JSON.stringify(at.skip || []) === JSON.stringify(seen.skip);
@@ -244,6 +245,7 @@ let opens = 0, cameUp = false, leaveView = () => {}, viewLeft = null;         //
 /** `none`: said in place of the name of a slab, when none is chosen: a link to other data */
 function clearView(waiting, none = '') {
   if (none) document.body.dataset.hwNone = none; else delete document.body.dataset.hwNone;
+  delete document.body.dataset.hwStart;                                          // the ways to open something, in place of the viewer (packages/app/src/modes/start-panel.ts)
   parkSaved(); frameAgain = null; const wasImage = !!(current && current.image); opens++; cameUp ||= !!current; current = null; forgetPhotos(); guard.clear(); lack.stop.abort(); lack.h = null; unclear.clear(); inNote.clear(); if (wasImage) fillModels(); leaveView(); viewLeft = new Promise((res) => { leaveView = res; });
   const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; $('ng').replaceWith(f);   // a new, empty frame: the old viewer is gone now, not when a page has loaded
   if (runTask) { banner.finish(runTask, true, 'stopped: another slab was chosen'); runTask = null; }
@@ -417,7 +419,7 @@ function showImage(im, ng = null, what = 'link', arrangement = null) {
 }
 /** a link to a dataset, and no image chosen from it: Explore's list is that of the dataset; `keep`: it is already, with its filters */
 function noImage(dataset, keep = false) {
-  clearView('No image is open. Choose one in Explore, or with Open data.', 'No image'); if (window.__modes) window.__modes.follow(dataset, { list: true, keep });
+  clearView('No image is open. Choose one in Explore, or with Open data.', 'No image'); document.body.dataset.hwStart = '1'; if (window.__modes) window.__modes.follow(dataset, { list: true, keep });
 }
 /** the list of one other dataset, with the image of its card on the front page beside it, else the first of the list; nothing of 000108 is read; `note` is said over it, and not over what the person opens meanwhile */
 async function openList({ dataset, all }, note) {
@@ -780,7 +782,7 @@ function sayParts(p) {
 $('partsnote').lastChild.onclick = () => { const h = hook(); if (!h || !h.parts) return; $('partsnote').firstChild.textContent = PARTS_AGAIN; h.parts.again(); sayParts(h.parts); };
 // ---- bridge to the hook inside the iframe: status events -> banner, busy flag -> a banner task
 setInterval(() => {
-  const h = hook(); $('run').disabled = !(h && h.ready) || !$('model').value;
+  const h = hook(); $('run').disabled = !(h && h.ready) || !$('model').value; if (!pyBusy) $('pyrun').disabled = $('pyselftest').disabled = !current; $('pyrun').title = current ? '' : 'Open an image first';
   if (!h) return;
   updateEpBadge(h.ep); if (h.memory && h.memory.short) { h.memory.short = 0; sayShort(); freeChunks(false); }
   if (h.memory && h.memory.tooMuch) sayTooMuch();
@@ -1044,11 +1046,11 @@ $('pycode').oninput = () => { try { localStorage.setItem('hw-py-code', $('pycode
 const pyShow = (ok, text) => { $('pyout').style.color = ok ? 'var(--muted)' : '#d33'; $('pyout').textContent = text; };
 async function runPyUi(code, label) {
   const h = hook(); if (!h || !h.runPython) { pyShow(false, 'The Neuroglancer view is not ready yet: wait for the banner to say "ready", then try again.'); return; }
-  const at = current.at; pyAt = ''; $('pyrun').disabled = $('pyselftest').disabled = true; pyShow(true, `${label}: running... (first use loads Python, a few seconds to a minute)`); const t = banner.start('other', label), t0 = Date.now();
+  const at = current.at; pyAt = ''; pyBusy = true; $('pyrun').disabled = $('pyselftest').disabled = true; pyShow(true, `${label}: running... (first use loads Python, a few seconds to a minute)`); const t = banner.start('other', label), t0 = Date.now();
   const tick = setInterval(() => { if (/running/.test($('pyout').textContent)) pyShow(true, `${label}: running... ${((Date.now() - t0) / 1000).toFixed(0)} s`); }, 1000);
   try { const r = await Promise.race([h.runPython(code), viewLeft.then(() => { throw new Error('stopped: another slab was chosen while it ran'); })]); pyShow(r.ok, (r.ok ? '' : 'Error:\n') + (r.out || (r.ok ? 'done (the demo printed nothing)' : 'failed'))); pyAt = nameOf(at); banner.finish(t, r.ok, r.ok ? 'finished' : 'error'); }
   catch (e) { pyShow(false, 'Error: ' + (e.message || e)); banner.finish(t, false, 'error'); }
-  finally { clearInterval(tick); $('pyrun').disabled = $('pyselftest').disabled = false; }
+  finally { clearInterval(tick); pyBusy = false; $('pyrun').disabled = $('pyselftest').disabled = false; }
 }
 $('pyrun').onclick = () => runPyUi($('pycode').value, 'Python on this view');
 $('pyselftest').onclick = async () => { try { runPyUi(await (await fetch('py/selftest.py')).text(), 'Python self-test'); } catch (e) { pyShow(false, 'could not load the self-test: ' + e.message); } };
@@ -1326,7 +1328,7 @@ for (const [id, key] of [['draft-finish', 'Enter'], ['draft-back', 'Backspace'],
 let traceHook = null, renewed = 0;                                               // renewed: up to where the view that this tab keeps is new enough (trace.renew)
 // ---- unsaved work stays in this browser (#492): a page that goes without a question, as on a tablet, loses nothing. After a reload it is back at
 // once. Any other time the person is asked, in Annotate, as the image may be open for something else, or by somebody else
-const draftOf = (t) => { const d = t && current && t.draft(); return d ? { ...d, state: { ...d.state, sets: project.otherSets(hook()) }, name: nameOf(current.at) } : null; };
+const draftOf = (t) => { const d = t && current && t.draft(); return d ? { ...d, state: { ...d.state, sets: project.otherSets(hook()) }, name: nameOf(current.at), ...(isLocal(current.image) ? {} : { open: current.image ? { image: specOf(current.image) } : { at: current.at } }) } : null; };
 const drafts = new Drafts({
   mark: () => { const t = frameAgain || traceApi(); return t ? t.draftMark : ''; }, now: () => { const t = traceApi(), f = frameAgain; return f ? { ...f.draftNow, making: f.draftNow.making || goesOn(t) } : t ? t.draftNow : { asset: null, unsaved: false, making: false }; }, take: () => (frameAgain ? frameAgain.draft : draftOf(traceApi())), kept: keepView,
   failed: () => tell('This browser has no room to keep your unsaved work. Save the project before you leave the page.', 'error', '', 15000),
@@ -1431,6 +1433,13 @@ async function offerDrafts(o) {
     await drafts.flush(); const back = await bringBack(o, d, false); if (back) tell(backText(o, d), '', '', o.part === d.id ? 15000 : undefined);
     else if (back === null) { o.found = [d, ...o.found]; o.asks = false; } return;   // the person did something here meanwhile: it is asked again
   }
+}
+/** the same work while no image is open: what waits, and how its image opens. Annotate then asks about it, as above */
+async function keptWork() {
+  return (await drafts.waiting()).map(({ id, name, at, count, asset, open: how }) => {
+    const slab = how ? how.at : assets.find((a) => a.zarr === asset.split('+')[0]), image = how && how.image;
+    return { id, name, at, count, ...(image || slab ? { open: () => { window.__modes.setMode('annotate'); if (image) return openSpec(image, null, 'link'); setPickers({ mode: 'slab', ...slab }); choose(); } } : {}) };
+  });
 }
 /** a new Neuroglancer frame (another sample, a link): push the controls into it */
 function meet(t) {
@@ -1589,7 +1598,7 @@ function openedSlab() {
   for (const a of assets) if (a.sub === sub && a.sample === sample && a.session === session && !(strips[a.stain] || []).includes(a.zarr)) leftOut.push(a.zarr);
   return { dandiset: '000108', subject: sub, sample, session, strips, leftOut, voxel: c.sp };
 }
-window.__shell = { warnings, regions, middle: slabMiddle, middleText: () => $('slabdepth').textContent, chooseLabel, dropPicked, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, showBeside, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, sharedView: (choice) => JSON.parse(shareView(choice).text), uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
+window.__shell = { keptWork, loadProject: (f) => window.__project.load(f), warnings, regions, middle: slabMiddle, middleText: () => $('slabdepth').textContent, chooseLabel, dropPicked, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, showBeside, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, sharedView: (choice) => JSON.parse(shareView(choice).text), uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
 const project = installProject({ $, imageName: (asset) => { const a = assets.find((q) => q.zarr === String(asset || '').split('+')[0]); return a ? nameOf(a) : null; }, shapesDone, shapesHere, askName, askAway, sayNames, failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null, marking, tell: (t, ms) => tell(t, '', '', ms) });
 window.__shell.takeFile = (f) => project.takes(f);                             // a label or project file dropped in Review (#357)
@@ -1609,6 +1618,7 @@ else if (ui.image) { const shown = openSpec(ui.image, shared.ng, 'link', ui.view
   const empty = clearView('', 'Open data'); unsaid = () => (empty === opens ? startNote : ''); const p = await dataPanel(); p.dialog.addEventListener('close', () => { const n = opens; setTimeout(() => { if (n === opens && !current && $('openwait').hidden) noImage((/(?:^|dandiset\/)(\d{6})(?!\d)/.exec(text) || [])[1] || null), sayOver(startNote); }, 1000); }, { once: true }); p.open(text);
   sayOver(startNote);
 }
+else if (window.__modes && window.__modes.startsEmpty(from.search, from.hash)) { noImage(null, true); sayOver(startNote); }   // the address names nothing to open: no image data is read
 else if (!namesView && window.__modes && window.__modes.listOf) await openList(window.__modes.listOf, startNote);
 else { const shown = open(shared && shared.ng ? rebase(shared.ng) : null); firstView = opens; started(); await shown; }
 } finally { firstView ??= opens; startOver = true; started(); }   // a review set, a list, ?data=: what is open at the end

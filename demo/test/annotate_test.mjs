@@ -16,7 +16,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 recordedLists(browser);
 const p = await (await browser.newContext({ viewport: { width: 1728, height: 1007 }, acceptDownloads: true })).newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); let yes = true, asked = ''; p.on('dialog', (d) => { asked = d.message(); return yes ? d.accept() : d.dismiss(); });
-await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
+await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
 const T = (f) => p.evaluate(`(() => { const t = window.__shell.hook().trace; return ${f}; })()`);
 const plane = () => p.evaluate(() => { const c = window.__shell.hook().core; return Math.floor(c.position()[c.dimensionNames().indexOf('z')]); });   // as on screen, and in Neuroglancer: from 0
 const until = (f, a, timeout = 120000) => p.waitForFunction(f, a, { timeout }).then(() => true, () => false);
@@ -128,7 +128,7 @@ await p.click('#hw-rail button[data-tool="polygon"]'); await p.mouse.move(...at(
   q.on('pageerror', (e) => check('page error', false, e.message)); q.on('dialog', (d) => d.accept());
   await q.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'tester'); } catch { /* a frame */ } });
   const up = () => q.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h !== window.__before && h.ready && h.trace; }, null, { timeout: 120000 }).then(() => sleep(1500));
-  await q.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`); await up();
+  await q.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01`); await up();
   const wait = (f, a, timeout = 10000) => q.waitForFunction(f, a, { timeout }).then(() => true, () => false), row = (id) => `#regions-list li[data-id="${id}"] .region-go`;
   const listed = () => q.$$eval('#regions-list li[data-id]', (l) => Object.fromEntries(l.map((e) => [e.dataset.id, e.querySelector('.region-label').textContent])));
   const typed = () => q.evaluate(() => window.__shell.hook().trace.shapes().map((s) => s.name ?? null).join()), unsaved = () => q.evaluate(() => window.__shell.unsavedCount);

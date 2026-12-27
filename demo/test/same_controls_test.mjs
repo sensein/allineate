@@ -19,7 +19,7 @@ async function page(at, made, screen = {}) {
 }
 /** opens images of the made-up archive, together when there are several */
 async function made(names, screen) {
-  const p = await page(`${URL0}?app=explore`, true, screen); await openData(p); await p.fill('#od-input', '000001'); await p.click('#od-form button[type=submit]'); await p.waitForSelector('#od-rows li', { timeout: 30000 });
+  const p = await page(`${URL0}?app=explore&sub=MITU01`, true, screen); await openData(p); await p.fill('#od-input', '000001'); await p.click('#od-form button[type=submit]'); await p.waitForSelector('#od-rows li', { timeout: 30000 });
   for (const n of names) await p.click(`#od-rows li:has-text("${n}") input`); await p.click('#od-open');
   await p.waitForFunction(() => !document.getElementById('opendata').open || document.getElementById('od-ok'), null, { timeout: 30000 }); if (await p.isVisible('#od-ok')) await p.click('#od-ok'); return p;
 }
