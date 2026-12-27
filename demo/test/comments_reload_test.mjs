@@ -69,7 +69,9 @@ one = await save(); check('once the file is saved, the text is not in this brows
 // ---- a crash: no event at the end of the page, so the next start reads the view as it stood after the save
 await talk({ op: 'add', text: 'Late.' }); await save(); { const view = await p.evaluate(() => sessionStorage.getItem('hw-again')); check('right after a save the tab keeps the view with what was saved', view.includes('Late.') && !view.includes('This one goes.')); await p.evaluate((v) => sessionStorage.setItem('test-crash', v), view); }
 now = await again(2); check('after a crash the saved comments are back, and no deleted text', now.unsaved === 0 && /Late\./.test(JSON.stringify(now.records)) && !/This one goes/.test(JSON.stringify(now.records)), JSON.stringify(now));
-{ const late = now.records[0].find((x) => x.text === 'Late.').id; await talk({ op: 'delete', of: late }); await p.evaluate(async () => { const t = window.__shell.hook().trace; await t.edit(t.shapes()[0].id, { op: 'remove' }); }); await noDraft(); await p.reload(); await ready(); await sleep(4000); now = await state();
+{ const late = now.records[0].find((x) => x.text === 'Late.').id; await talk({ op: 'delete', of: late }); await p.evaluate(async () => { const t = window.__shell.hook().trace; await t.edit(t.shapes()[0].id, { op: 'remove' }); }); await noDraft(); await p.reload(); await ready();
+  // the shapes of the kept view come a moment after the image, later on a slow computer
+  await until(() => { const t = window.__shell.hook().trace; return t.shapes().length > 0 && !t.busy; }, null, 20000); await sleep(4000); now = await state();
   check('a comment and then its shape deleted, neither saved: the text is not kept', !(await tabHas('Late.')) && now.unsaved === 1 && /comment\.delete/.test(JSON.stringify(now.records)) && !/Late\./.test(JSON.stringify(now.records)), JSON.stringify(now)); one = await save(); }
 
 // ---- somebody else deletes a comment in their file: the earlier text stays here, but not over a reload
