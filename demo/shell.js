@@ -12,13 +12,13 @@ import { viewScale, visibleLabels, visibleText, contentFromRun, runMatchesView }
 import { installChannels } from './channels-ui.js';
 import { installColor } from './color-ui.js';
 import { EvenFields, evenState } from './illumination.js';
-import { cutAxis, hashValue, Joins, layByHand, memoryLimits, onThisSite, parseSlabId, problemsText, readableView, readLinkedView, volumeIdOf, withSlabValues, withWholeSlabs } from './core.js';
+import { cutAxis, hashValue, Joins, layByHand, memoryLimits, onThisSite, packedHash, parseSlabId, problemsText, readableView, readLinkedView, volumeIdOf, withSlabValues, withWholeSlabs } from './core.js';
 import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText } from './channels.js';
 import { specOf, shorten, withoutSources, imageLevels, withVoxel, fileNgState, fileVolumeAddress, ownImage, zarrSourceUrl, filesIn, zarrsIn } from './image.js';
 import { installProject, waitForStart } from './project-ui.js';
 import { readAnnotateSettings } from './project.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
-import { askChoice, SavedShapes, talkWithSets, withoutTalk, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, Drafts, draftTime, keepStart, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
+import { askChoice, copyInClick, SavedShapes, talkWithSets, withoutTalk, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, Drafts, draftTime, keepStart, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
 import { createStateGuard } from './state-guard.js';
 import { fitTo, installSetBar, mriFor, photoFor, readViewSet, slabBeside, isNear, isResultLayer, resultOver, resultsAgain } from './view-sets.js';
 
@@ -91,7 +91,7 @@ const channels = installChannels({
     swOk, values: slabValues() }),
   geometry: () => current && { sp: current.sp, origin: current.off, ids: current.ids } });
 const colors = installColor({ root: $('chanpanel'), slab: channels.panel, main: document.querySelector('main'), hook: () => hook(), image: () => current && current.image, plane: () => planeNow(), log: (m, k) => banner.log(m, k) });   // color images, and the background
-$('chanpanel').querySelector('summary').after($('evenrow'));                     // next to the channels; the modes put its switch (#evenctl) in the top bar
+$('chanpanel').querySelector('summary').after($('evenrow'));                     // next to the channels; the modes put them into the one panel over the image
 const joins = new Joins(new URL('./', location.href).href, async () => assets);   // where the strips fit together (#295); the viewer's page reads it itself
 const evenFiles = new EvenFields(new URL('./', location.href).href, async () => assets);
 function setPrimary(st) {                                                        // another stain of this acquisition becomes the first channel (model input)
@@ -188,7 +188,7 @@ function viewNow() {
   if (otherLink()) return null;                                                  // a link typed into this tab: the reload opens it
   const m = window.__modes; if (!m || (from.again && !startOver)) return undefined; if (m.structures.open || isLocal(current && current.image)) return null;
   const again = { explore: document.body.dataset.hwExplore, corrected: !!(current && current.corrected), aligned: !!(current && current.aligned) };
-  const as = (ng) => new URL(linkOf(ng)).hash, search = m.mode === 'workbench' ? '?app=workbench' : '';   // a link never names Workbench (#450)
+  const as = (ng) => '#s=' + encodeURIComponent(linkText(ng)), search = m.mode === 'workbench' ? '?app=workbench' : '';   // a link never names Workbench (#450)
   try {
     const h = hook(), { ng } = linkView();
     again.talk = talkWithSets(h.trace ? h.trace.savedTalk() : talkBack, project.otherSets(h));
@@ -351,7 +351,7 @@ const byHand = {
   async save(i) { const { alignFile } = await import('./open-data.js'), im = current && current.image, f = im && alignFile(im, i); if (!f) return; const short = (n) => n.replace(/\.ome\.zarr$/, '').replace(/[^\w+-]+/g, '-').slice(0, 80), a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(f, null, 2)], { type: 'application/json' })); a.download = `${short(im.beside[i].name)}_to_${short(im.name)}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); },
 };
-const showLayers = (info) => { if (alignBar) alignBar.then((b) => b.refresh()); if (!layerList && !(info && info.beside)) return; (layerList ||= import('./open-data.js').then((m) => m.installLayerList({ root: $('layerlist'), core: () => { const h = hook(); return h && h.ready ? h.core : null; }, adjust: (l) => { colors.choose(l); hook().adjustLayer(l); }, problem: (l) => { const h = hook(); return (h && h.layerProblem && h.layerProblem(l)) || ''; }, go: (at) => { const h = hook(); if (h && h.ready) h.core.viewer.position.restoreState(h.core.dimensionNames().map((k, i) => at['zyx'.indexOf(k)] ?? h.core.position()[i])); }, hand: byHand }))).then((l) => l.show(current && current.image === info ? info : null)); };
+const showLayers = (info) => { if (alignBar) alignBar.then((b) => b.refresh()); if (!layerList && !(info && info.beside)) return; (layerList ||= import('./open-data.js').then((m) => m.installLayerList({ root: $('layerlist'), core: () => { const h = hook(); return h && h.ready ? h.core : null; }, adjust: (l) => { colors.choose(l); window.__modes.openDisplay(); }, problem: (l) => { const h = hook(); return (h && h.layerProblem && h.layerProblem(l)) || ''; }, go: (at) => { const h = hook(); if (h && h.ready) h.core.viewer.position.restoreState(h.core.dimensionNames().map((k, i) => at['zyx'.indexOf(k)] ?? h.core.position()[i])); }, hand: byHand }))).then((l) => l.show(current && current.image === info ? info : null)); };
 let openData = null, dataNow = null;                                             // its promise, and the panel once it is there
 const dataPanel = () => (openData ||= import('./open-data.js').then((m) => (dataNow = m.installOpenData({ doc: document, show: (im) => showImage({ ...im, say: [unsaid(), im.say].filter(Boolean).join(' ') }), turn: () => { const n = opens; return () => n === opens; }, ask, log: (m, k) => banner.log(m, k), slabOf, loading: () => { const h = hook(); return !!current && (!h || !h.ready || h.core.viewer.display.isReady() === false); } }))).catch((e) => { openData = null; throw e; }));
 const isLocal = (info) => !!info && info.files.some((f) => f.local);               // on the person's computer: its names go into a project file only, never into a link or a report
@@ -928,25 +928,29 @@ function linkView() {
   const approved = (l) => !h.pyMayRun || h.pyMayRun(l) !== false;               // the viewer's approval record (review panel, issue #67)
   return { ng, approved };
 }
-function linkOf(ng) {
+/** what a link holds, as text: the choices of the page and Neuroglancer's state */
+function linkText(ng) {
   const ch = channels.linkState();                                              // solo and the channels' own visibility (issue #18)
   const ui = uiState(); if (ui.image) { ui.image = shorten(ui.image); ng = ng && { ...ng, layers: withoutSources(ng.layers) }; }   // an opened image: the page writes the addresses again
-  const u = new URL('index.html', location.href); u.search = ''; u.hash = 's=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { ...ui, ...(ch ? { ch } : {}) }, ng })); return u.href;
+  return JSON.stringify({ v: 1, ui: { ...ui, ...(ch ? { ch } : {}) }, ng });
 }
 /** the link to this view and what it leaves out; `choice` = { python: keep Python layers, code and points (default true), unapproved: keep
  *  layers whose code was not approved on this page (default false) } */
-function shareInfo(choice = {}) { const { ng, approved } = linkView(), r = linkLayers(ng.layers, approved, choice); ng.layers = r.layers; return { url: linkOf(ng), left: r.left }; }
-const shareUrl = (choice = {}) => shareInfo(choice).url;
+function shareView(choice = {}) { const { ng, approved } = linkView(), r = linkLayers(ng.layers, approved, choice); ng.layers = r.layers; return { text: linkText(ng), left: r.left }; }
+async function shareInfo(choice = {}) {
+  const { text, left } = shareView(choice), hash = await packedHash(text);     // packed: less than half as long (#466)
+  if (!hash) throw new Error('this view is too large for a link: use "Export labels" to share the labels instead');
+  const u = new URL('index.html', location.href); u.search = ''; u.hash = hash; return { url: u.href, left };
+}
+const shareUrl = async (choice = {}) => (await shareInfo(choice)).url;
 const LINK_WARN = 32 * 1024;                                                    // bigger links break in some chat tools and browsers
 const FRAGMENT_NOTE = 'Everything after # stays in the browser: it is not sent to the site or to DANDI. Chat logs, browser history and link shorteners keep the whole link.';
 let lastCopied = null;                                                          // for tests
 /** "Link copied" on Share, for a few seconds (#497): the next message takes the message row at once, and in Annotate that row is in a menu */
 let copiedTimer = 0; const sayCopied = (text, ms = 5000) => { clearTimeout(copiedTimer); $('copied').textContent = text; if (text && ms) copiedTimer = setTimeout(() => sayCopied(''), ms); };
-/** the clipboard's answer; a page at an address without https has no clipboard */
-const toClipboard = async (text) => { if (!navigator.clipboard) throw new Error('A page can only copy at an https address.'); return navigator.clipboard.writeText(text); };
 /** whether the link is on the clipboard; `put`: the clipboard's answer. A browser can refuse, also because the click was too long ago: then the person gets the link in a field, and a button for one more try */
 async function linkCopied(url, put) {
-  for (;; put = toClipboard(url)) {
+  for (;; put = copyInClick()(Promise.resolve(url))) {
     let why; try { await put; return true; } catch (e) { why = e.message; banner.log('could not copy: ' + why, 'error'); }
     const r = await askChoice({ doc: document, id: 'share-dialog', title: 'The link is not copied yet', intro: 'The browser did not let the page copy it. Try once more, or copy it from here:', lines: [], field: { label: 'Link to this view', value: url }, buttons: [{ id: 'again', label: 'Copy link', primary: true }, { id: 'close', label: 'Close' }], note: `Reason: ${why}` });
     if (r.button !== 'again') return false;
@@ -957,7 +961,7 @@ $('copy').onclick = async () => {
     const r = await askChoice({ doc: document, id: 'share-dialog', title: 'No link for this image', intro: NO_LINK, lines: [], checks: [], buttons: [{ id: 'save', label: 'Save project', primary: true }, { id: 'close', label: 'Close' }], focus: 'save', note: '' });
     if (r.button === 'save') $('proj-save').click(); return;
   }
-  sayCopied('');
+  let copy = copyInClick(); sayCopied('');                                        // now, in the click, before anything is waited for
   try {
     await shapesDone(hook(), (m) => { banner.log('copy link: ' + m); sayCopied('Wait…', 0); }, 'link').finally(() => sayCopied(''));
     const { ng, approved } = linkView(), c = linkContents(ng, approved); let choice = {};
@@ -967,14 +971,14 @@ $('copy').onclick = async () => {
         checks: unapproved.length ? [{ id: 'unapproved', label: `Also include ${unapproved.length === 1 ? 'the layer' : `the ${unapproved.length} layers`} whose code was not approved on this page (${unapproved.map((k) => k.name).join(', ')}): whoever opens the link is asked again`, checked: false }] : [],
         buttons: [{ id: 'without', label: 'Copy without Python layers', primary: true }, { id: 'with', label: 'Copy with Python layers' }, { id: 'cancel', label: 'Cancel' }],
         focus: 'without', note: FRAGMENT_NOTE });                                // Enter copies without the code
-      if (!r.button || r.button === 'cancel') { banner.log('copy link: canceled'); return; }
+      if (!r.button || r.button === 'cancel') { banner.log('copy link: canceled'); return; } copy = copyInClick();
       choice = { python: r.button === 'with', unapproved: !!r.checks.unapproved };
     } else if (newNames('link', c.names)) {                                      // names that a person typed for shapes
       const r = await askChoice({ doc: document, id: 'share-dialog', title: 'Copy link to this view', intro: 'The link carries:', lines: describeLink(c),
         buttons: [{ id: 'copy', label: 'Copy link', primary: true }, { id: 'cancel', label: 'Cancel' }], note: `Clear a name in the box of its shape to leave it out. ${FRAGMENT_NOTE}` });
-      if (r.button !== 'copy') { banner.log('copy link: canceled'); return; }
+      if (r.button !== 'copy') { banner.log('copy link: canceled'); return; } copy = copyInClick();
     }
-    const { url: u, left } = shareInfo(choice); if (!await linkCopied(u, toClipboard(u))) return; lastCopied = u; sayCopied('Link copied'); nowSaid('link', c.names);
+    const made = shareInfo(choice), put = copy(made.then((i) => i.url)), { url: u, left } = await made; if (!await linkCopied(u, put)) return; lastCopied = u; sayCopied('Link copied'); nowSaid('link', c.names);
     banner.log(`copied a link with the full view (${(u.length / 1024).toFixed(1)} KB), even illumination ${$('even').checked ? 'on' : 'off'}; segmentations are regenerated when it is opened`);
     const why = { code: 'Python code layer', points: 'Python annotation points', 'not approved': 'code not approved on this page' };
     if (left.length) banner.log(`the link leaves out ${left.map((x) => `${x.name} (${why[x.why]})`).join(', ')}`);
@@ -1398,7 +1402,7 @@ function offerEditorCode(code, source) {
 // deep link: #s=<shared view>, ?stain=YO&sample=98  (or #id=<zarr id>); a project file (demo/project-ui.js) is restored the same way
 const from = window.__hwStart || location, otherLink = otherAddress(from.at ?? location.hash);                                        // the address; after a reload, what was on screen (#483, packages/app/src/again.ts)
 const q = new URLSearchParams(from.search), hashS = hashValue(from.hash, 's'), hashId = hashValue(from.hash, 'id');   // each from its own part: a long link is read quickly (#369)
-const linked = hashS !== null ? readLinkedView(hashS) : { view: null, problems: [] }, shared = linked.view;   // what of it can be read (issue #356)
+const linked = from.unread ? { view: null, problems: [from.unread] } : hashS !== null ? readLinkedView(hashS) : { view: null, problems: [] }, shared = linked.view;   // what of it can be read (issue #356)
 // The comments of the shapes, after a reload (#506): an outline has none. A view that was kept before that cannot say whether there were any
 const talkBack = !from.again ? null : from.again.talk !== undefined ? from.again.talk : ((shared && shared.ng && shared.ng.layers) || []).some((l) => l && Array.isArray(l.annotations) && l.annotations.some((a) => /^trace-/.test((a && a.id) || ''))) ? { away: { unknown: true } } : null;
 const savedShapes = new SavedShapes(() => project, (() => { try { return sessionStorage; } catch (e) { return null; } })());
@@ -1494,7 +1498,7 @@ function openedSlab() {
   for (const a of assets) if (a.sub === sub && a.sample === sample && a.session === session && !(strips[a.stain] || []).includes(a.zarr)) leftOut.push(a.zarr);
   return { dandiset: '000108', subject: sub, sample, session, strips, leftOut, voxel: c.sp };
 }
-window.__shell = { chooseLabel, dropPicked, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, showBeside, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
+window.__shell = { chooseLabel, dropPicked, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, showBeside, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, sharedView: (choice) => JSON.parse(shareView(choice).text), uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
 const project = installProject({ $, shapesDone, askName, askAway, sayNames, failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null, marking, tell: (t) => tell(t) });
 window.__shell.takeFile = (f) => project.takes(f);                             // a label or project file dropped in Review (#357)
@@ -1511,7 +1515,8 @@ if (window.__modes && window.__modes.structures.pending && !shared) { const n = 
 else if (ui.image) { const shown = openSpec(ui.image, shared.ng, 'link', ui.views, nameNote); firstView = opens; started(); await shown; if (from.again && current && current.image && firstView === opens) { current.corrected = !!from.again.corrected; current.aligned = !!from.again.aligned; } } else if (q.get('data')) {
   // ?data=<dandiset>[/<version>][/<path>], a link or an asset (docs/user/SHARING.md): a dandiset is listed, one image opens. A plus in a name is a plus. Nothing else is loaded for it, also when the person closes the dialog without an image
   let text = q.get('data'); try { text = decodeURIComponent(/[?&]data=([^&]*)/.exec(from.search)[1]); } catch (e) { /* as the browser reads it */ }
-  const empty = clearView('', 'Open data'); unsaid = () => (empty === opens ? startNote : ''); const p = await dataPanel(); p.dialog.addEventListener('close', () => { const n = opens; setTimeout(() => { if (n === opens && !current && $('openwait').hidden) noImage((/(?:^|dandiset\/)(\d{6})(?!\d)/.exec(text) || [])[1] || null), sayOver(startNote); }, 1000); }, { once: true }); p.open(text.slice(0, 1200)); sayOver(startNote);
+  const empty = clearView('', 'Open data'); unsaid = () => (empty === opens ? startNote : ''); const p = await dataPanel(); p.dialog.addEventListener('close', () => { const n = opens; setTimeout(() => { if (n === opens && !current && $('openwait').hidden) noImage((/(?:^|dandiset\/)(\d{6})(?!\d)/.exec(text) || [])[1] || null), sayOver(startNote); }, 1000); }, { once: true }); p.open(text.includes('#') ? text : text.slice(0, 1200));   // a link is read whole, or not at all
+  sayOver(startNote);
 }
 else if (!namesView && window.__modes && window.__modes.listOf) await openList(window.__modes.listOf, startNote);
 else { const shown = open(shared && shared.ng ? rebase(shared.ng) : null); firstView = opens; started(); await shown; }

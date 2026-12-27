@@ -44,9 +44,6 @@ var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
 var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
 
-// packages/core/src/host.ts
-var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
-
 // packages/core/src/answer.ts
 var STALLED = 6e4;
 function timeLimit(stop, ms = STALLED) {
@@ -68,6 +65,9 @@ function timeLimit(stop, ms = STALLED) {
   };
   return { signal: c.signal, again, done };
 }
+
+// packages/core/src/host.ts
+var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
 
 // packages/core/src/chunkvalues.ts
 var VIEW_PIXELS = 512 * 512;

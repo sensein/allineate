@@ -18,8 +18,9 @@ const ready = (p) => p.waitForFunction(() => { const h = window.__shell && windo
 const waiting = (p) => p.evaluate(async () => { const h = window.__shell.hook(), v = h.core.viewer; if (!v.display.isReady() || (h.sets.on && h.sets.info().loading)) return -1; let n = 0; for (const s of (await v.chunkQueueManager.getStatistics()).values()) for (let i = 2; i < 6; i++) n += s[i * 9]; return n; });
 /** the image area once every part in view is there, before and after a picture that is the same as the one before */
 async function picture(p, name) {
+  await p.mouse.move(2, 2);   // the pointer over the image would show its place and value there
   let last = '', idle = false, left = 0; const end = Date.now() + 180000;
-  for (;;) { await sleep(1000); left = await waiting(p); const now = (await p.locator('#ng').screenshot()).toString('base64'), same = now === last; last = now; if (idle && !left && same) break; idle = !left; if (Date.now() > end) { check(`${name}: the picture is loaded in full`, false, `${left} parts still wait`); break; } }
+  for (;;) { await sleep(1000); left = await waiting(p); const now = (await p.locator('#ng').screenshot(D.BARE)).toString('base64'), same = now === last; last = now; if (idle && !left && same) break; idle = !left; if (Date.now() > end) { check(`${name}: the picture is loaded in full`, false, `${left} parts still wait`); break; } }
   fs.writeFileSync(path.join(OUT, `original_${name}.png`), Buffer.from(last, 'base64')); return last;
 }
 /** the part of the pixels (percent) that differ by more than 4 of 255; `top`: the first row that counts */
@@ -31,8 +32,8 @@ const choose = (p, c) => press(p, `#ch-presets [data-preset="${c}"]`), marked = 
 const PRESETS = ['gray', 'fire', 'red-green', 'composite'];
 /** as a person: a tap where there is touch */
 const press = (p, at) => (p.touch ? p.tap(at) : p.click(at));
-/** the slab is there, and the Channels panel open beside it (the arrow › widens the left panel) */
-async function shown(p) { await ready(p); for (let i = 0; i < 3 && !(await p.isVisible('#chanpanel')); i++) { await press(p, '#hw-list-more'); await sleep(500); } await D.line(p, 0).waitFor(); await D.more(p); }
+/** the slab is there, and the panel with its settings open */
+async function shown(p) { await ready(p); await p.waitForFunction(() => !document.getElementById('hw-fl').hidden); for (let i = 0; i < 3 && !(await p.isVisible('#hw-ex-title')); i++) { await press(p, '#hw-list-more'); await sleep(500); } await D.open(p); await D.line(p, 0).waitFor(); await D.more(p); }
 /** every default color, and back. `first`: the picture to come back to; `least`: how many of the colors have to change the picture */
 async function there(p, name, { first, least = 1 } = {}) {
   const start = first ?? await picture(p, `${name}_start`), off = []; let seen = 0;
@@ -44,7 +45,7 @@ async function there(p, name, { first, least = 1 } = {}) {
 }
 const open = async (at, how = DESK) => { const p = await (await browser.newContext(how)).newPage(); p.touch = how.hasTouch; p.on('pageerror', (e) => check('no page error', false, e.message)); await p.goto(at.startsWith('http') ? at : BASE + at); return p; };
 /** from the home page: the button of the slabs */
-async function home(how) { const p = await open('', how), b = 'a.f-button[href*="000108"] >> nth=0'; await p.waitForSelector(b, { timeout: 60000 }); await press(p, b); await shown(p); return p; }
+async function home(how) { const p = await open('', how), b = '.f-card[data-dataset="000108"] .f-button'; await p.waitForSelector(b, { timeout: 60000 }); await press(p, b); await shown(p); return p; }
 const layers = (p) => p.evaluate(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => `${l.name.split(' ')[0]} ${l.shaderControls?.color ?? 'gray'}`).join()), end = (p) => p.context().close();
 const SLAB = 'index.html?app=explore&sub=MITU01&stain=NN&sample=98';
 const CASES = {

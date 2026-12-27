@@ -37,5 +37,11 @@ off = 'data'; await p.reload(); await until(() => !!(window.__modes && window.__
 // ---- another image is opened after that: a reload opens it, not the first one
 await without(); await p.evaluate(() => { void window.__shell.openSample({ sub: 'MITU01h3', stain: 'NN', sample: '4', session: '20211209h18m42s25' }); }); await until(() => { const c = window.__shell.current, h = c && window.__shell.hook(); return !!(c && c.at.stain === 'NN' && h && h.ready && h.core.layerSourceUrls().length); }); await sleep(1500);
 await p.reload(); await ready(); await sleep(2000); { const now = await state(), at = await p.evaluate(() => window.__shell.current.at.stain); check('another image that was opened after such a start: a reload opens that one', at === 'NN' && now.shapes === 0, JSON.stringify([at, now])); }
+// ---- a page that was opened from a packed link (#466): the same, with what was drawn since, and when the link itself could not be read at first
+await p.goto('about:blank'); await p.goto(URL1); await ready(); await sleep(1000); await draw(0); const link = await p.evaluate(() => window.__shell.shareUrl());
+const shapes = (n) => until((k) => { const t = window.__shell.hook().trace; return t && t.shapes().length === k && !t.busy; }, n);
+off = true; await p.goto('about:blank'); await p.goto(link); await until(() => !!(window.__modes && window.__project && window.__shell)); await sleep(4000); off = false; await p.reload(); await ready(); check('a packed link that was opened without the network: a reload has its shape', !/#s=(%7B|\{)/i.test(link) && await shapes(1), `${link.length} characters`);
+await draw(800); await p.evaluate(() => { const t = window.__shell.hook().trace; t.saved(t.mark()); }); await sleep(500); const drawn = await state(); check('a page from a packed link starts without the image too', await without()); check('... and the next reload has the shape of the link and the one drawn since', drawn.shapes === 2 && (await back(drawn))[0], JSON.stringify(await state()));
+
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 console.log(fails ? `${fails} failed` : 'all passed'); await browser.close(); srv.kill(); process.exit(fails ? 1 : 0);
