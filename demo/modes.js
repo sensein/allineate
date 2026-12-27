@@ -635,7 +635,8 @@ var labelName = (l) => {
   const t = l.source === "list" ? l.text.replace(/^(layer)_([1-6])$/, (_, w, n) => `${w} ${ROMAN[+n]}`).replace(/_/g, " ") : l.text;
   return t.charAt(0).toUpperCase() + t.slice(1);
 };
-var lockedText = (r) => r.loaded ? "Loaded from a file: it cannot be changed yet." : r.filling ? "It is still being filled." : "";
+var lockedText = (r) => r.filling ? "It is still being filled." : r.keeps?.includes("fill") ? r.fixed ?? "" : "";
+var outlineText = (r) => r.keeps?.includes("outline") ? r.fixed ?? "" : "";
 function fillText(r) {
   const cut = r.mode === "subtract";
   if (!r.closed) return cut ? "Close and cut out" : "Close and fill";
@@ -650,7 +651,7 @@ function toolText(s) {
   if (s.tool === "edit")
     return s.selected ? {
       title: `${short(s.name ?? labelName(s.selected.label))} selected`,
-      text: s.selected.loaded ? lockedText(s.selected) : "Drag a point. Double-click a point to remove it. Drag the outline to add one."
+      text: outlineText(s.selected) || "Drag a point. Double-click a point to remove it. Drag the outline to add one."
     } : { title: "Select", text: "Click a shape to select it. Drag to move the image." };
   const how = s.tool === "polygon" ? s.fill ? "Click the corners. Enter closes and fills." : "Click the corners. Enter ends, the first corner closes." : s.fill ? "Drag around a region. It is closed and filled." : "Drag to draw a line. End where you started to close it.";
   const tap = s.touch ? how.replace("Click", "Tap").replace(/Enter (ends|closes and fills), ?/, "Finish $1, ").replace("Enter", "Finish") : how;
@@ -784,7 +785,7 @@ function factLines(r, stain) {
   const who = r.drawnHere ? "by you" : r.author && r.author !== "anonymous" ? `by ${shownText(r.author)}` : "no name given";
   return [
     [kindText(r), planeText(r), stain, sizeText(r)].filter(Boolean).join(" · "),
-    [r.label.term && shownText(r.label.term), who, r.loaded ? "from a file" : ""].filter(Boolean).join(" · ")
+    [r.label.term && shownText(r.label.term), who, r.loaded ? "from a file" : "", r.edited_by ? `edited by ${shownText(r.edited_by)}` : ""].filter(Boolean).join(" · ")
   ];
 }
 var talkText = (r) => `${r.comments} comment${r.comments === 1 ? "" : "s"}, ${r.open ? `${r.open} open` : "all resolved"}`;
@@ -1016,11 +1017,10 @@ function annotatePanel(d, addButton) {
       title: "Color of the label, for all its shapes"
     });
     color.addEventListener("change", () => edit({ op: "color", color: color.value }));
-    if (r.loaded)
-      for (const x of [input, select2, color]) {
-        x.disabled = true;
-        x.title = "Loaded from a file: cannot be edited yet";
-      }
+    if (r.fixed && r.keeps?.includes("class")) {
+      select2.disabled = true;
+      select2.title = r.fixed;
+    }
     const [what, who] = factLines(r, stain);
     box.replaceChildren(
       h(
@@ -1031,6 +1031,7 @@ function annotatePanel(d, addButton) {
       ),
       h("div", { className: "hw-line" }, select2, color),
       h("p", { id: "hw-facts" }, what, h("br"), `${who} · `, r.saved ? "saved" : h("span", { className: "hw-warn" }, "not saved")),
+      h("p", { id: "hw-fixed", hidden: !r.fixed }, r.fixed ?? ""),
       h(
         "div",
         { className: "hw-line" },
@@ -3084,7 +3085,7 @@ var KEY_LIST = [
     ]
   }
 ];
-var isGroupLayout = (l) => !!l && typeof l === "object" && (l.type === "row" || l.type === "column");
+var isGroupLayout = (l) => !!l && typeof l === "object" && ["row", "column", "viewer"].includes(String(l.type));
 function planSwitch(s, to, current) {
   const session = { ...s, layouts: { ...s.layouts }, mode: to };
   if (current !== void 0 && s.mode !== to) session.layouts[s.mode] = current;
@@ -8727,13 +8728,30 @@ async function installModes(o) {
   function applyViewer(plan) {
     const v = viewer();
     if (!v) return;
-    if (plan.layout !== null && !shell.ownsLayout) setLayout(v, plan.layout);
-    setUiVisibility(v, ngUi(plan.ui));
-    const own2 = v;
-    for (const k of ["showScaleBar", "showAxisLines"]) if (own2[k]) own2[k].value = session.mode !== "annotate";
-    plainViewer();
-    shell.modeViews?.(session.mode);
-    showScale();
+    const { layout } = plan;
+    if (layout !== null && !shell.ownsLayout && !inViewer(() => setLayout(v, layout))) {
+      const layouts = { ...session.layouts };
+      delete layouts[session.mode];
+      session = { ...session, layouts };
+      inViewer(() => setLayout(v, "xy"));
+    }
+    inViewer(() => {
+      setUiVisibility(v, ngUi(plan.ui));
+      const own2 = v;
+      for (const k of ["showScaleBar", "showAxisLines"]) if (own2[k]) own2[k].value = session.mode !== "annotate";
+      plainViewer();
+      shell.modeViews?.(session.mode);
+      showScale();
+    });
+  }
+  function inViewer(change) {
+    try {
+      change();
+      return true;
+    } catch (e) {
+      o.log?.(`the view of ${MODE_SPECS[session.mode].label} is not as it was: ${e instanceof Error ? e.message : String(e)}`);
+      return false;
+    }
   }
   const ngButtons = [explore.view, displaySec].map((at) => {
     const b = h("button", { type: "button", className: "hw-ng-panel", onclick: () => toggleNgPanel() }, "Neuroglancer panel");

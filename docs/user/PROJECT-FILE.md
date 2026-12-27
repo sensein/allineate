@@ -131,8 +131,14 @@ Also not done:
   `trace`, or the first, and keeps the others: **Save project** writes all of them under their own names, unchanged,
   with the shown one as it is now. If you cleared the shown labels, or opened another view after loading, the page asks
   before it leaves any of them out. `hwseg.project` reads all of them.
-- Shapes loaded from a file are shown, filled and listed in the right panel, but cannot be edited, recolored, renamed, relabeled
-  or deleted yet: the tracing module marks them "loaded from a file". Their voxels are part of the file's label blocks.
+- Shapes loaded from a file can be moved, reshaped, renamed, recolored, relabeled and deleted like new ones (issue #254).
+  An edited shape keeps its author and created time, and the file records who edited it and when (`properties.edited_by`,
+  `properties.edited`); shapes nobody touched are saved exactly as they were. A new name or color keeps the shape's voxels
+  and its record. A color belongs to a label, so every shape with that label gets it. Changing a shape's voxels needs the
+  file's voxels of a label set to be its shapes painted in order. Where another tool painted over them, or a set has very
+  many or very large shapes, that set's filled shapes keep their outline, label and voxels, and the right panel says why.
+  A shape with holes or more than one piece keeps its outline, and can be relabeled. A shape made by a model, a program or a
+  consensus keeps its outline and class. Both can be renamed, recolored and deleted.
   New shapes drawn after the load can be edited, and saving keeps both.
 - Which shapes the list of annotations hid, and Annotate's tracing settings beyond the label set, class, add or erase
   and blind mode, are saved in project files only. Shared links and label exports (**Export**) do not carry them.

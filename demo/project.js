@@ -1282,6 +1282,7 @@ async function anonymize(tree, date) {
   }
   for (const a of list(member(tree, "annotations"))) {
     changed = anon(a, "author") || changed;
+    changed = anon(member(a, "properties"), "edited_by") || changed;
     for (const r of list(member(member(a, "properties"), "records"))) changed = anon(r, "by") || changed;
   }
   const anonVersion = (v) => strOf(member(v, "author")) === REREAD_AUTHOR || anon(v, "author");
@@ -1299,7 +1300,7 @@ function hasNames(doc) {
   const named = (v) => typeof v === "string" && v !== "" && v !== ANON;
   const byPerson = (v) => named(v) && v !== REREAD_AUTHOR;
   return (doc.provenance ?? []).some((p) => named(p.annotator) || NAME_PARAMS.some((k) => isObj(p.params) && k in p.params)) || annotationsList(doc).some(
-    (a) => named(a.author) || isObj(a.properties) && Array.isArray(a.properties.records) && a.properties.records.some((r) => named(r?.by))
+    (a) => named(a.author) || isObj(a.properties) && (named(a.properties.edited_by) || Array.isArray(a.properties.records) && a.properties.records.some((r) => named(r?.by)))
   ) || byPerson(doc.version?.author) || (doc.history ?? []).some((h) => byPerson(h?.author));
 }
 var shapeNames = (doc) => annotationsList(doc).filter((a) => isObj(a.properties) && typeof a.properties.name === "string").length;
