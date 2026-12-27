@@ -22,6 +22,7 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { textIn } from './link.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8461), OTHER = PORT + 1;
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
@@ -313,7 +314,7 @@ try {
     tL.own && tL.tok !== tA.tok && pL.status === 403 && /approv/.test(pL.text || '') && pA.status === 200 && pA.labeled > 0,
     JSON.stringify({ L: pL, A: pA, token: tL }));
   // an old link (before page tokens): virtual/seg/... is pointed at the tab that opens it
-  const s = new URLSearchParams(new URL(link).hash.slice(1)).get('s');
+  const s = textIn(link);
   const oldLink = `${BASE}index.html#s=` + encodeURIComponent(s.replace(/\/virtual\/[0-9a-f]{32}\//g, '/virtual/'));
   const O = await ctx.newPage(); await O.goto(oldLink);
   const fO = await hookOf(O), t1 = Date.now();

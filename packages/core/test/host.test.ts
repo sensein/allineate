@@ -1,8 +1,11 @@
 // Page side of virtual volumes: the request handler, the worker message wiring, the slab volume, and the segmentation
 // store that regenerates a volume from the parameters in its id (shared links).
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ANSWER_MS,
   CLAIM,
+  LINGER_MS,
+  SERVE_TIMEOUT_MS,
   SegmentationStore,
   VolumeError,
   VolumeHost,
@@ -83,6 +86,91 @@ describe('VolumeHost.serve', () => {
     for (let x = 0; x < 3; x++) rs.push(await h.serve({ which: 'seg', id: 'X', path: '0/10-74_20-84_0-16' }));
     expect(rs.map((r) => r.status)).toEqual([503, 503, 503]);
     expect(onError).toHaveBeenCalledTimes(1);
+  });
+  describe('a request has one time limit (#442)', () => {
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+    const chunk = { which: 'seg', id: 'X', path: '0/10-74_20-84_0-16' } as const;
+    it('is answered with 503 when it is over, without a message, also when the work does not listen', async () => {
+      const onError = vi.fn();
+      let done!: (v: Uint32Array) => void;
+      const work = new Promise<Uint32Array>((ok) => (done = ok));
+      const p: VolumeProvider = { info: async () => segInfo(geom), chunk: vi.fn(() => work) };
+      const h = host(p, onError);
+      const first = h.serve(chunk);
+      await vi.advanceTimersByTimeAsync(ANSWER_MS - 1000);
+      const later = h.serve(chunk); // each has its own
+      await vi.advanceTimersByTimeAsync(1000);
+      expect((await first).status).toBe(503);
+      expect(ANSWER_MS).toBeLessThan(SERVE_TIMEOUT_MS);
+      const stopped = () => vi.mocked(p.chunk).mock.calls.map((c) => c[3]!.aborted);
+      expect(stopped()).toEqual([false, false]); // the next request can join the work
+      await vi.advanceTimersByTimeAsync(LINGER_MS);
+      expect(stopped()).toEqual([true, false]);
+      done(new Uint32Array(64 * 64 * 16)); // the work went on
+      expect((await later).status).toBe(200);
+      expect([onError.mock.calls.length, h.stats.get('seg:X')!.errors, vi.getTimerCount()]).toEqual([0, 0, 0]);
+    });
+    it('work that fails after that is no message and no error: the next request says it', async () => {
+      const onError = vi.fn();
+      let fail!: (e: Error) => void;
+      const work = new Promise<Uint32Array>((_, no) => (fail = no));
+      const h = host({ info: async () => segInfo(geom), chunk: () => work }, onError);
+      const r = h.serve(chunk);
+      await vi.advanceTimersByTimeAsync(ANSWER_MS);
+      expect((await r).status).toBe(503);
+      fail(new Error('broken'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect([onError.mock.calls.length, h.stats.get('seg:X')!.errors, vi.getTimerCount()]).toEqual([0, 0, 0]);
+    });
+    it('a read that failed while the page was hidden is no message', async () => {
+      const onError = vi.fn();
+      const err = Object.assign(new Error('could not read'), { transient: true });
+      const down: VolumeProvider = { info: async () => segInfo(geom), chunk: async () => Promise.reject(err) };
+      let hidden = Date.now() + 5000;
+      const h = new VolumeHost({ provider: () => down, claim: () => 3 }, { onError, wasHidden: (since) => hidden >= since });
+      expect((await h.serve(chunk)).status).toBe(503);
+      expect(onError).not.toHaveBeenCalled();
+      hidden = -1;
+      await h.serve(chunk);
+      expect(onError).toHaveBeenCalledTimes(1);
+    });
+    it('requests that the service worker gave up on: one message for many, none when the page was hidden or shows another volume', async () => {
+      const said: string[] = [];
+      let hidden = false;
+      let handler!: (ev: WorkerMessage) => void;
+      const onNotice = vi.fn();
+      const h = new VolumeHost(
+        { provider: () => null, claim: () => 3 },
+        { onError: (m) => said.push(m), wasHidden: () => hidden, shows: (_, id) => id === 'X' },
+      );
+      h.listen({ addEventListener: (_t, cb) => void (handler = cb), removeEventListener: () => {} }, onNotice);
+      const gaveUp = (n: number, id = 'X') => {
+        for (let i = 0; i < n; i++)
+          handler({
+            data: { kind: 'hw-volume-error', which: 'slab', id, path: `0/${i}`, status: 504, message: 'no answer in 290 s' },
+            ports: [],
+          });
+      };
+      gaveUp(20);
+      gaveUp(5, 'Y');
+      hidden = true;
+      gaveUp(30);
+      await vi.advanceTimersByTimeAsync(10_000);
+      hidden = false;
+      expect(said).toEqual(['20 parts of the view got no answer in time; the viewer asks again']);
+      gaveUp(3); // soon after: they wait for the next message
+      await vi.advanceTimersByTimeAsync(20_000);
+      gaveUp(4);
+      expect(said).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(said.slice(1)).toEqual(['7 parts of the view got no answer in time; the viewer asks again']);
+      await vi.advanceTimersByTimeAsync(100_000);
+      gaveUp(1);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(said.slice(2)).toEqual(['one part of the view got no answer in time; the viewer asks again']);
+      expect(onNotice).not.toHaveBeenCalled();
+    });
   });
   it('answers the worker: claims, requests (body transferred) and error notices', async () => {
     const listeners: ((ev: WorkerMessage) => void)[] = [];
@@ -239,7 +327,7 @@ describe('slab volume', () => {
     const p = slabProvider(async () => ({ levels: [{ sp: [3, 2, 2], shape: [40, 300, 500] }], crop }));
     const h = new VolumeHost({ provider: () => p, claim: () => CLAIM.canCompute });
     const r = await h.serve({ which: 'slab', id: 'a+b', path: '0/384-512_256-384_32-64' });
-    expect(crop).toHaveBeenCalledWith(0, 32, 40, 256, 300, 384, 500, undefined, undefined); // clipped to the level shape
+    expect(crop).toHaveBeenCalledWith(0, 32, 40, 256, 300, 384, 500, undefined, expect.any(AbortSignal)); // clipped to the level shape
     expect(r.body.byteLength).toBe(116 * 44 * 8 * 2);
     expect(new Uint16Array(r.body)[0]).toBe(10);
   });

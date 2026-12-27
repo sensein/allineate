@@ -1,6 +1,7 @@
 // The featured datasets (issue #289), read from demo/collections/index.json, the list that Explore reads too; the build joins it
 // from the files in datasets/ (datasets/dataset.schema.json). What only the front page uses is in `front` of each dataset. The file is
 // checked when it is read: a dataset that is hidden or not complete is left out. Pure.
+import { packedHash } from '../../../core/src/shared-view.js';
 
 export interface Fact {
   name: string;
@@ -65,7 +66,7 @@ export function size(bytes: number): string {
   return `${n < 9.95 && i ? n.toFixed(1) : Math.round(n)} ${units[i]}`;
 }
 
-function dataset(x: unknown): Dataset | null {
+async function dataset(x: unknown): Promise<Dataset | null> {
   const row = obj(x);
   const o = obj(row.front);
   const pic = obj(o.picture);
@@ -73,7 +74,7 @@ function dataset(x: unknown): Dataset | null {
   const license = web({ name: row.license, url: o.license_url });
   const archive = web(o.archive);
   const short = /^\?app=(explore|annotate)(&\w+=[\w.-]+)+$/.test(text(o.open)) ? `index.html${text(o.open)}` : '';
-  const href = short || (view.v === 1 ? `index.html#s=${encodeURIComponent(JSON.stringify(view))}` : '');
+  const href = short || (view.v === 1 ? `index.html${(await packedHash(JSON.stringify(view))) ?? ''}` : '');
   const stains = list(o.stains).map(text).filter(Boolean);
   const d = {
     id: text(row.id),
@@ -106,11 +107,9 @@ function dataset(x: unknown): Dataset | null {
   };
 }
 
-export function readFeatured(x: unknown): Featured {
+export async function readFeatured(x: unknown): Promise<Featured> {
   const o = obj(x);
-  const datasets = list(o.datasets)
-    .map(dataset)
-    .filter((d): d is Dataset => !!d);
+  const datasets = (await Promise.all(list(o.datasets).map(dataset))).filter((d): d is Dataset => !!d);
   const z = obj(obj(o.front).zoom);
   const steps = list(z.steps)
     .map(obj)
