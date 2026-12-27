@@ -234,7 +234,8 @@ var CHOICES = [
   ["annotate", "Annotate", isRecord],
   ["review", "Review", isRecord],
   ["explore", "list of Explore", isRecord],
-  ["regions", "regions", isRecord]
+  ["regions", "regions", isRecord],
+  ["fill", "fill of the annotations", isRecord]
 ];
 function readableChoices(ui) {
   const out = { ...ui };
@@ -3207,7 +3208,8 @@ var KEY_LIST = [
       [RUN_KEY, "Run: a model finds shapes for you to check"],
       [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
       [`Shift + ${DISPLAY.key}`, "Auto: black and white point from the part in view"],
-      ["I", "even illumination on or off"]
+      ["I", "even illumination on or off"],
+      ["Shift + H", "show or hide the fill of all annotations"]
     ]
   }
 ];
@@ -10392,6 +10394,8 @@ async function installModes(o) {
         setFill(true);
         setStroke(k === "a" ? "add" : "subtract");
         syncTool();
+      } else if (k === "h" && e.shiftKey) {
+        if (!e.repeat) shell.toggleFill?.();
       } else if (k === "h" && chosen) t?.setHidden?.(chosen.id, !chosen.hidden);
       else if ((e.key === "Delete" || e.key === "Backspace") && !inFrame(e) && t?.selection?.()) t.deleteKey?.(e);
       else if (stepKey(e.key)) used = true;

@@ -5,6 +5,11 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### Fill and opacity of the annotations
+
+**Display** has a line **Annotations** when shapes are filled: **Fill** (`Shift + H`) shows or hides the fill of all of them, and **Opacity** sets how
+strong it is. The shapes do not change. With the fill off, a cut-out has a red outline. The opacity in Workbench is for results of models only now.
+
 ### Even illumination no longer moves the strips (issue #374)
 
 **Even illumination** changes the brightness only. The strips of a slab stay where they fit together, so the regions and layers stay on when you
