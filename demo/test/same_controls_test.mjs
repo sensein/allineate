@@ -23,7 +23,8 @@ async function made(names, screen) {
   for (const n of names) await p.click(`#od-rows li:has-text("${n}") input`); await p.click('#od-open');
   await p.waitForFunction(() => !document.getElementById('opendata').open || document.getElementById('od-ok'), null, { timeout: 30000 }); if (await p.isVisible('#od-ok')) await p.click('#od-ok'); return p;
 }
-const IMAGES = { slab: () => page(`${URL0}?sub=MITU01&stain=NN&sample=98&channels=YO,LEC`), 'color stack': () => made(['_BF', '_DF']), MRI: () => made(['_T2w']), 'X-ray': () => made(['_XPCT']) };
+/** the slab is there once each stain has the range that the page measured for it (#549) */
+const IMAGES = { slab: async () => { const p = await page(`${URL0}?sub=MITU01&stain=NN&sample=98&channels=YO,LEC`); await p.waitForFunction(() => { const h = window.__shell.hook(), l = h && h.ready ? h.core.layers().filter((q) => q.type === 'image') : []; return l.length === 3 && l.every((q) => q.shaderControls && q.shaderControls.hi !== undefined); }, null, { timeout: 120000 }); return p; }, 'color stack': () => made(['_BF', '_DF']), MRI: () => made(['_T2w']), 'X-ray': () => made(['_XPCT']) };
 const MODES = ['explore', 'annotate', 'review'];
 const val = (p, k) => p.inputValue(`#ci-${k}-v`), ready = (p) => p.waitForFunction(() => { const h = window.__shell.hook(), b = document.getElementById('ci-black'); return h && h.ready && !document.getElementById('hw-fl').hidden && b && !b.disabled && !document.getElementById('ci-auto').disabled; }, null, { timeout: 180000 });
 /** where the title of the panel is, and whether a press reaches it and its two buttons */
@@ -119,7 +120,7 @@ for (const [how, view] of Object.entries({ mouse: { width: 1440, height: 900 }, 
 }
 // the lists against each other: what every image has comes in one order, and what is more is about what this image is
 const flat = (n) => [...seen[n].always, '|', ...seen[n].more], all = Object.keys(seen), common = flat('MRI').filter((c) => all.every((n) => flat(n).includes(c)));
-const EXTRA = { slab: ['Only', 'Opacity', 'Preset Red-green', 'Preset Composite', 'Add the channels up', 'Results of models'], 'color stack': ['Saturation', 'Gray', 'Invert'], MRI: [], 'X-ray': [] };
+const EXTRA = { slab: ['Only', 'Distinct colors', 'Opacity', 'Add the channels up', 'Results of models'], 'color stack': ['Saturation', 'Gray', 'Invert'], MRI: [], 'X-ray': [] };
 check('an MRI and an X-ray volume have the same controls', flat('MRI').join() === flat('X-ray').join(), JSON.stringify([flat('MRI'), flat('X-ray')]));
 for (const n of all) check(`${n}: what every image has comes in the same order`, flat(n).filter((c) => common.includes(c)).join() === common.join(), JSON.stringify([common, flat(n)]));
 check('every image has black and white point, gamma, Auto and Reset at hand, and brightness and contrast under More', ['Black point', 'White point', 'Gamma', 'Auto', 'Reset'].every((c) => all.every((n) => seen[n].always.includes(c))) && ['Brightness', 'Contrast'].every((c) => all.every((n) => seen[n].more.includes(c))), common);
