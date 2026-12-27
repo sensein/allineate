@@ -34,7 +34,7 @@ async function start(url, size = { width: 1440, height: 900 }) {
 const ready = (page, sample = null) => page.waitForFunction((s) => { const x = window.__shell, h = x && x.hook(); return !!(h && h.ready && h.sets && x.current && window.__modes && (!s || x.current.at.sample === s)); }, sample, { timeout: 180000 });
 const on = (page, n = null) => page.waitForFunction((k) => { const i = window.__shell.hook()?.sets?.info(); return i && i.on && !i.loading && (k === null || i.seen.length === k); }, n, { timeout: 120000 });
 const ng = (page) => page.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
-const loaded = (page) => page.waitForFunction(() => [...window.__shell.hook().core.viewer.display.panels].filter((p) => p.sliceView).every((p) => p.sliceView.isReady() && p.sliceView.visibleLayers.size), null, { timeout: 90000 }).then(() => page.waitForTimeout(500)).then(() => true, () => false);
+const loaded = (page) => page.waitForFunction(() => [...window.__shell.hook().core.viewer.display.panels].filter((p) => p.sliceView).every((p) => p.sliceView.isReady() && p.sliceView.visibleLayers.size), null, { timeout: 300000 }).then(() => page.waitForTimeout(500)).then(() => true, () => false);
 const names = async (page) => { await page.waitForTimeout(700); return ng(page).evaluate(() => [...document.querySelectorAll('.hwv-head')].map((h) => h.querySelector('.hwv-pick').textContent.replace(/ ?▾$/, '').trim()).join(' | ')); };
 const words = (page) => ng(page).evaluate(() => [...document.querySelectorAll('.hwv-what')].filter((e) => e.style.display !== 'none').map((e) => e.textContent).join(' // '));
 const list = async (page) => { const b = page.locator('#hw-ex-back'); if (await b.isVisible()) await b.click(); };

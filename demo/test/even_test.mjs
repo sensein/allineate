@@ -24,11 +24,11 @@ const note = async (page, re) => { await page.waitForFunction((s) => new RegExp(
 const urls = (page) => page.evaluate(() => window.__shell.hook().core.layerSourceUrls().filter((u) => /\/slab\//.test(u)));
 const setEven = (page, on) => page.evaluate((v) => { const e = document.getElementById('even'), f = document.getElementById('strips-files'); if (v && f.checked) { f.checked = false; f.dispatchEvent(new Event('change')); } e.checked = v; e.dispatchEvent(new Event('change')); }, on);
 // one 128 x 128 x 32 chunk of the slab on screen at level 5, as Neuroglancer gets it (through the service worker)
-const chunk = (page) => page.evaluate(async () => {
+// 503, or nothing in a minute: ask again, as Neuroglancer does. Each question is a call of its own: one call may take 90 s (guard.mjs)
+const chunk = async (page) => { let r; for (let k = 0; k < 40; k++) { r = await chunkOnce(page); if (r.status !== 503) break; await new Promise((f) => setTimeout(f, 2000)); } return r; };
+const chunkOnce = (page) => page.evaluate(async () => {
   const u = window.__shell.hook().core.layerSourceUrls().find((q) => /\/slab\//.test(q)).replace('precomputed://', '');
-  let r; for (let k = 0; k < 60; k++) { r = await document.getElementById('ng').contentWindow.fetch(`${u}/5/640-768_128-256_0-32`); if (r.status !== 503) break; await new Promise((f) => setTimeout(f, 1000)); }   // 503: ask again, as Neuroglancer does
-  if (r.status !== 200) return { status: r.status, why: (await r.text()).slice(0, 200) };
-  const a = new Uint16Array(await r.arrayBuffer());
+  let r, a; try { r = await document.getElementById('ng').contentWindow.fetch(`${u}/5/640-768_128-256_0-32`, { signal: AbortSignal.timeout(60000) }); if (r.status !== 200) return { status: r.status, why: (await r.text()).slice(0, 200) }; a = new Uint16Array(await r.arrayBuffer()); } catch (e) { return { status: 503, why: e.message }; }
   let s = 0, zeros = 0; for (const v of a) { s += v; if (!v) zeros++; } return { status: r.status, n: a.length, mean: s / a.length, zeros };
 });
 const view = (page) => page.evaluate(() => { const s = window.__shell.hook().viewState(); return JSON.stringify([s.position, s.crossSectionScale]); });
