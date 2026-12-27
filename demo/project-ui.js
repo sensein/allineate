@@ -266,7 +266,12 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   const shownIn = (h) => { const p = shows.get(h); return p ? { ...p, sets: others(p).length, same: h.trace.info().doc === p.doc && h.trace.rev === p.rev } : null; };
   const follow = (h, p) => nowOpen({ ...p, hook: h, doc: p.same ? h.trace.info().doc : null, rev: h.trace.rev });
   /** the same for a label file ("Export labels"): its text takes the place of the shown document */
-  const exportPoint = (h) => { const f = filePoint(h); return (text) => f((p) => withShown(p, { name: p.active, text })); };
-  window.__project = { shownIn, follow, savePoint: exportPoint, save: guarded(save, NOT_SAVED), load: guarded(load, NOT_OPENED), loadLabels: guarded(loadLabels, NOT_OPENED), addComments: guarded(addComments, NOT_ADDED), takes, otherSets: (h) => (!state.project ? 0 : h === state.project.hook ? others(state.project).length : inFile(state.project).length), get busy() { return state.busy; }, get last() { return state.last; } };   // also for tests
+  /** The label file of this view, with the name of the person and without it. `written`: it is out, and from now on a save on another image has the
+   *  labels as they are in it, always with the name: that was left out of this one file only (#556) */
+  async function labelFile(h, anonymous = false) {
+    const f = filePoint(h), named = await h.trace.exportJson(), omitted = anonymous ? await h.trace.exportJson({ anonymous: true }) : named;
+    return { named, omitted, written: () => f((p) => withShown(p, { name: p.active, text: named })) };
+  }
+  window.__project = { shownIn, follow, labelFile, save: guarded(save, NOT_SAVED), load: guarded(load, NOT_OPENED), loadLabels: guarded(loadLabels, NOT_OPENED), addComments: guarded(addComments, NOT_ADDED), takes, otherSets: (h) => (!state.project ? 0 : h === state.project.hook ? others(state.project).length : inFile(state.project).length), get busy() { return state.busy; }, get last() { return state.last; } };   // also for tests
   return window.__project;
 }

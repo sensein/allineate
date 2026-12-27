@@ -12,7 +12,9 @@ export interface TraceApi extends SavedTrace<TraceState> {
   clear(): void;
   loadJson(text: string, replace?: boolean): Promise<{ blocks: number; outlines: number }>;
   loadFile(f: File): Promise<{ blocks: number; outlines: number }>;
-  exportJson(): Promise<string>;
+  /** what is picked in the panel */
+  set(o: { annotator?: string }): unknown;
+  exportJson(o?: { anonymous?: boolean }): Promise<string>;
   trace(points: number[][], axis: string, spec?: object, o?: object): Promise<unknown>;
   edit(id: string, op: object): Promise<unknown>;
   shapes(): { id: string; vertices: number[][] }[];

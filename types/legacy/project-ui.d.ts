@@ -9,7 +9,7 @@ export interface ProjectUiHook {
     loadJson: (text: string) => Promise<{ blocks: number; outlines: number }>;
     /** "Load labels": the size is checked before the file is read */
     loadFile: (f: File) => Promise<{ blocks: number; outlines: number }>;
-    exportJson: () => Promise<string>;
+    exportJson: (o?: { anonymous?: boolean }) => Promise<string>;
   };
 }
 export function installProject(opts: {
@@ -46,8 +46,8 @@ export interface ProjectUi {
   takes: (f: File) => Promise<boolean>;
   /** how many label sets of the opened project file the view does not show */
   otherSets: (hook: unknown) => number;
-  /** call it before the labels of a view go into a label file; what it gives back takes their text once the file is out (#556) */
-  savePoint: (hook: unknown) => (text: string) => void;
+  /** the text of a label file of this view, with the name of the person and (`anonymous`) without it; `written`: the file is out (#556) */
+  labelFile: (hook: unknown, anonymous?: boolean) => Promise<{ named: string; omitted: string; written: () => void }>;
   /** the project file whose labels a view shows, or null, and: this view shows them now (packages/app/src/saved-shapes.ts, #539) */
   shownIn: (hook: unknown) => { sets: number; same: boolean } | null;
   follow: (hook: unknown, p: { sets: number; same: boolean }) => void;
