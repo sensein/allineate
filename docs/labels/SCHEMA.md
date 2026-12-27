@@ -163,12 +163,18 @@ provenance record stays that of the model, so the shape and its voxels never cou
 
 The shape's id is the annotation's `id`, and its plane index is `round((plane.position_um - origin_um[axis]) /
 voxel_size_um[axis])` on the document's grid (`properties.level` names the pyramid level it was drawn at). A traced shape
-may also carry two properties that a person set in Annotate (`properties` is free-form, so no version changes):
+may also carry these properties (`properties` is free-form, so no version changes; the first two are set by a person in Annotate):
 
 - `properties.color` (`#rrggbb`): the color of its label. The page gives it to every shape with that label.
 - `properties.name`: a name for this one shape, free text of at most 256 characters. It is there only when somebody typed one. The names that
-  the page shows for other shapes, such as "Cortex 1", are not stored. A typed name may be the name of a person, and it stays in a
+  the page shows for other shapes, such as "Cortex 1", are made of its label and its `number`. A typed name may be the name of a person, and it stays in a
   file that is saved without the annotator's name.
+- `properties.number`: the 1 of "Cortex 1", a whole number from 1 to 1,000,000 (`packages/annotate/src/numbers.ts`). A shape gets the next number of its label
+  when it is drawn, or when it gets another label, and keeps it. It is for people only: the id says which shape it is, and two files can both have a
+  Cortex 2. After a merge both keep it, and the page adds whose it is. When a file without numbers is opened, its shapes get them in the order of drawing; the file has them after the next change is saved.
+  No number is given twice on an image, also after a deletion, an undo, a reload or a merge: the document's own `numbers` holds the highest one of each label.
+  Its keys are short codes of the labels (FNV-1a, 32 bits, 8 hexadecimal digits, of the text that `labelKey` in `labels.ts` makes), so it never
+  holds the text of a label. A merge keeps the higher of two. A document without `numbers` is read as before.
 
 A polygon without `kind` (of another tool) is a filled freehand region; without a label, its label is its `class` from its
 label set's list.
@@ -274,9 +280,9 @@ lose. `author`, `created` and `prov` stay on the shape, and no record repeats th
 
 | kind | also has |
 |---|---|
-| `shape.outline`, `shape.class` | `from`: the provenance record that the edit replaced, written out (`source`, and `annotator`, `tool`, `tool_version`, `date` where it has them), not as its id, which a merge numbers again. After a merge, `annotator` is the name the person had (`params.identity.annotator`), not the key of the input. `shape.class` is also a new label text of the same class, then without `from` |
+| `shape.outline`, `shape.class` | `from`: the provenance record that the edit replaced, written out (`source`, and `annotator`, `tool`, `tool_version`, `date` where it has them), not as its id, which a merge numbers again. After a merge, `annotator` is the name the person had (`params.identity.annotator`), not the key of the input. `shape.class` is also a new label text of the same class, then without `from`. `shape.class` may have the old `label` and `number` |
 | `shape.name`, `shape.color` | nothing more |
-| `shape.join`, `shape.split`, `shape.delete` | what the old shape had: `of` (its id), `author`, `created`, `from` |
+| `shape.join`, `shape.split`, `shape.delete` | what the old shape had: `of` (its id), `author`, `created`, `from`. `shape.delete` may have its `label` and `number`. So the text of its label stays in the file |
 
 - The edits of one kind by one person on one page are one record: the first, with what it replaced. An edit that changes nothing
   (a move by 0, the same fill, the same label) is none.
@@ -395,6 +401,7 @@ the file first (`PIL.ImageOps.exif_transpose`), or read it with a program that d
                    "label": {"source": "list", "list": "regions", "text": "cortex", "class": 5},
                    "author": "a1", "created": "2026-12-20T15:00:00.000Z"}],
   "records": [{"id": "...", "shape": "s9", "by": "a2", "at": "...", "kind": "shape.delete", "of": "s9", "author": "a1", ...}],
+  "numbers": {"6c60ebdd": 5},
   "version": {"number": 2, "content_hash": "sha256...", "parent": "sha256...", "author": "...", "date": "...", "message": "..."},
   "history": [ {version 1 record} ]
 }
@@ -506,7 +513,7 @@ says it was made by ...", and nothing verifies it.
   shapes, `properties.tool == "trace"`; `properties` stay free-form for every other tool); 1.2.0 (issue #148) the label
   record rules above; 1.3.0 (issue #25) the annotation-merge conventions below, which add no field but change what some
   values mean; 1.4.0 (issue #152) `rings_um`, and an outline without its fill marks nothing; 1.5.0 (issue #451) the
-  top-level `records` and the kinds of the history of a shape. Readers before 1.5.0 refuse the files that this version
+  top-level `records` and the kinds of the history of a shape, and `numbers` (optional). Readers before 1.5.0 refuse the files that this version
   writes, which are all 1.5.0.
 - A point of a plane-bound polyline may be off its plane by at most 1/100 of a voxel along the plane's axis.
 - Different major version: refused with a `SchemaError`. Class ids never change meaning within a major version; new
