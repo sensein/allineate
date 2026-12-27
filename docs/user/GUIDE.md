@@ -649,6 +649,9 @@ To cite allineate, use [`CITATION.cff`](../../CITATION.cff).
 - **The list of samples does not load:** the DANDI API may be down. The app falls back to its stored list and says so.
 - **No image, or bright bands where strips overlap:** the service worker is not running. Allow it, or leave private
   browsing.
+- **"Some parts of the image could not be read":** the server did not send them, also after a few tries. Their place is
+  black, or blurred where a coarser version is there. **Try again** asks for them once more. The image can be blurred for
+  a moment, because all parts at this zoom are read again. The message goes when the parts have come or are out of view.
 - **A stroke does nothing:** check that a drawing tool is chosen (not **Select**) and that you draw on an x-y, x-z or y-z
   panel. The status line says why a shape was refused.
 - **Python does not start:** run **Self-test** (see [Models and Python](#9-models-and-python)).
