@@ -203,7 +203,7 @@ void main() {
   emitRGB(fire ? fireLut(u) : color * u);
 }`;
 var LUTS = ["color", "fire"];
-var PRESETS = ["original", "gray", "fire", "red-green", "composite"];
+var PRESETS = ["gray", "fire", "red-green", "composite"];
 var CHANNEL_PALETTE = ["#00ff00", "#ff00ff", "#00ffff", "#ffff00", "#ff8000", "#4080ff"];
 var paletteColor = (i) => CHANNEL_PALETTE[(i % CHANNEL_PALETTE.length + CHANNEL_PALETTE.length) % CHANNEL_PALETTE.length];
 var NG_IMAGE_OPACITY = 0.5;
@@ -346,8 +346,6 @@ function applyPreset(s, p) {
   const act = activeChannel(s)?.layer;
   const pick = (c, i) => {
     switch (p) {
-      case "original":
-        return { visible: i === 0, d: { color: "#ffffff", lut: "color" } };
       case "gray":
         return c.layer === act ? { visible: true, d: { color: "#ffffff", lut: "color" } } : { visible: false };
       case "fire":
@@ -364,10 +362,42 @@ function applyPreset(s, p) {
     if (r.d) out = setDisplay(out, c.layer, r.d);
     out = setMuted(out, c.layer, !r.visible);
   });
-  if (p !== "original") return out;
-  return { ...withChannels(out, (c) => c.kind === "channel" ? { ...c, kind: "plain" } : c), blend: "default" };
+  return out;
 }
-var isOriginal = (s) => !s.solo && s.blend === "default" && s.channels.every((c, i) => c.visible === (i === 0) && (c.kind !== "channel" || c.color === "#ffffff" && c.lut === "color"));
+var entry = (s, layer) => s.channels.find((c) => c.layer === layer);
+var sameColors = (s, start) => s.blend === start.blend && s.channels.every((c) => {
+  const o = entry(start, c.layer);
+  return !o || c.color === o.color && c.lut === o.lut;
+});
+var isOriginal = (s, start) => sameColors(s, start) && s.solo === start.solo && s.channels.every((c) => c.visible === (entry(start, c.layer)?.visible ?? c.visible));
+function keepColors(now, was) {
+  const changed = !!was && (was.changed ? !isOriginal(now, was.start) : !sameColors(now, was.start));
+  return { start: changed ? was.start : now, changed };
+}
+function backTo(s, start) {
+  const solo = s.channels.some((c) => c.layer === start.solo) ? start.solo : null;
+  return {
+    ...withChannels(s, (c) => {
+      const o = entry(start, c.layer);
+      return o ? { ...c, kind: c.kind === "custom" ? "custom" : o.kind, color: o.color, lut: o.lut, visible: o.visible } : c;
+    }),
+    blend: start.blend,
+    solo,
+    preset: start.preset
+  };
+}
+var rangesKept = (s, start) => s.channels.some((c) => {
+  const o = entry(start, c.layer);
+  return !!o && ["lo", "hi", "gamma", "contrast", "brightness"].some((k) => Math.abs(c[k] - o[k]) > 1e-6);
+});
+function startWith(start, now) {
+  const channels = now.channels.map((c, i) => {
+    const o = entry(start, c.layer) ?? start.channels.find((q) => q.stain && q.stain === c.stain && !entry(now, q.layer));
+    if (!o) return c;
+    return o.kind === "plain" && i === 0 ? { ...o, layer: c.layer, kind: "channel", color: paletteColor(0), visible: true } : { ...o, layer: c.layer };
+  });
+  return { ...start, channels, blend: "additive", solo: channels.find((c) => c.layer === start.solo)?.layer ?? null };
+}
 function channelControls(c) {
   return { color: c.color, fire: c.lut === "fire", lo: c.lo, hi: c.hi, contrast: c.contrast, brightness: c.brightness, gamma: c.gamma };
 }
@@ -433,8 +463,9 @@ function asChannelLayer(l, stain, color) {
 var MAX_CHANNELS = 16;
 var MAX_OVERLAYS = 64;
 var MAX_NAME = 300;
-function serializeChannelState(s) {
+function serializeChannelState(s, start) {
   return {
+    ...start ? { start: serializeChannelState(start) } : {},
     v: 1,
     blend: s.blend,
     solo: s.solo,
@@ -458,7 +489,7 @@ function serializeChannelState(s) {
 }
 var str = (v, max = MAX_NAME) => typeof v === "string" && v.length <= max ? v : null;
 var numIn = (v, k, dflt) => typeof v === "number" && Number.isFinite(v) ? r3(clamp(v, CONTROL_RANGE[k])) : dflt;
-function parseChannelState(x) {
+function parseChannelState(x, inner = false) {
   if (!x || typeof x !== "object") return null;
   const o = x;
   if (o.v !== 1 || !Array.isArray(o.channels)) return null;
@@ -492,7 +523,8 @@ function parseChannelState(x) {
   }
   const solo = typeof o.solo === "string" && channels.some((c) => c.layer === o.solo) ? o.solo : null;
   const preset = PRESETS.find((p) => p === o.preset) ?? null;
-  return { v: 1, blend: o.blend === "additive" ? "additive" : "default", solo, preset, channels, overlays };
+  const start = inner ? null : parseChannelState(o.start, true);
+  return { v: 1, blend: o.blend === "additive" ? "additive" : "default", solo, preset, channels, overlays, ...start ? { start } : {} };
 }
 function autoWindow(v, o = {}) {
   const pLo = o.pLo ?? 5e-3, pHi = o.pHi ?? 0.998, floor = o.floor ?? Math.log(11);
@@ -640,6 +672,7 @@ export {
   applyPreset,
   asChannelLayer,
   autoWindow,
+  backTo,
   channelControls,
   channelFromLayer,
   channelKind,
@@ -652,6 +685,7 @@ export {
   isChannelShader,
   isOriginal,
   isShown,
+  keepColors,
   layerPatches,
   memoryOf,
   normColor,
@@ -659,6 +693,8 @@ export {
   paletteColor,
   parseChannelState,
   parseStainList,
+  rangesKept,
+  sameColors,
   sameSpacing,
   sampleBox,
   serializeChannelState,
@@ -668,6 +704,7 @@ export {
   setOverlay,
   setSolo,
   stainFromName,
+  startWith,
   statedGap,
   tissueWindow,
   zarrIdsOf2 as zarrIdsOf

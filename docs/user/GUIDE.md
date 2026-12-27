@@ -221,7 +221,7 @@ which. If the content of a file changed, the project does not open.
 **Channels.** Tick a stain under **Channels** to add it to the view. Each channel is its own image layer with its own
 color, window (`lo`, `hi`), gamma and opacity. **S** shows one channel alone (solo) and **M** hides it (mute). The
 presets **Gray**, **Fire**, **Red-green** and **Composite** set the colors of every channel at once, and **Original** brings
-back the colors that the slab opened with. **auto** sets a channel's window from the image on screen. The first channel is the main stain: models and Python read it.
+back the stains and colors that were on screen before you changed them. **auto** sets a channel's window from the image on screen. The first channel is the main stain: models and Python read it.
 [CHANNELS.md](CHANNELS.md) describes the panel in full.
 
 **Even illumination**, in the top bar of every mode, removes the strips, the fine lines and the change of brightness with
@@ -258,7 +258,8 @@ The row above a slab chooses what stands on the screen, in Explore and in Annota
 - **Stains**: a view for each stain, and one with all of them in color. With more than three stains, the first three have a view, and
   the page says which are left out.
 - **MRI and photo**: the MRI of the same brain, cut in the plane of the slab, the photo of the cut face, and the stains. For most slabs of
-  MITU01. The button says **MRI** or **Photo** when a slab has only one of them.
+  MITU01. The button says **MRI** or **Photo** when a slab has only one of them. The MRI is coarse at first, and gets sharp when the stains
+  are there.
   An address can ask for it: `?app=explore&sub=MITU01&stain=NN&sample=33&views=mri`.
 
 The places of the MRI and the photo are approximate: software fitted them, and nobody has checked them. Each view says how far off it may

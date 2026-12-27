@@ -7,7 +7,11 @@ import {
   activeChannel,
   applyChannelState,
   applyPreset,
+  backTo,
   isOriginal,
+  keepColors,
+  rangesKept,
+  startWith,
   PRESETS,
   asChannelLayer,
   autoWindow,
@@ -227,18 +231,19 @@ describe('presets', () => {
     expect(c.preset).toBe('composite');
     expect(c.channels[2]!.gamma).toBe(0.7); // windows and gamma are kept
   });
-  it('original (issue #482): after any preset, the layers are again as the slab opened, and the window is kept', () => {
+  it('back to a slab in gray (issue #482): after any preset, the layers are again as it opened, and the window is kept', () => {
     const yo = { ...single(), name: 'YO slab (2 strips, stitched)' };
     const nn = { ...single(), name: 'NN slab (2 strips, stitched)', visible: false };
     const open = channelState([yo, nn], { stainOf });
-    expect(isOriginal(open)).toBe(true);
-    for (const p of PRESETS.filter((q) => q !== 'original')) {
+    expect(isOriginal(open, open)).toBe(true);
+    for (const p of PRESETS) {
       const colored = applyPreset(open, p);
-      expect(isOriginal(colored)).toBe(false);
+      expect(isOriginal(colored, open)).toBe(false);
       const layers = applyChannelState([yo, nn], setDisplay(colored, yo.name, { gamma: 0.6 }));
       // read from the layers alone, as after a reload
-      const back = applyPreset(channelState(layers, { stainOf }), 'original');
-      expect(isOriginal(back)).toBe(true);
+      const back = backTo(channelState(layers, { stainOf }), open);
+      expect(isOriginal(back, open)).toBe(true);
+      expect(rangesKept(back, open)).toBe(true);
       expect(shown(back)).toEqual(['YO']);
       const now = applyChannelState(layers, back);
       expect(now.map((l) => [l.shader, l.visible !== false, l.blend ?? 'default'])).toEqual([
@@ -251,6 +256,66 @@ describe('presets', () => {
       const patch = layerPatches(channelState(layers, { stainOf }), back).find((q) => q.layer === yo.name)!.patch;
       expect(patch).toMatchObject({ shader: NG_SHADER, blend: 'default' });
     }
+  });
+});
+
+describe('the way back to what was on screen (issue #482)', () => {
+  const [YO, NN] = ['YO slab (2 strips, stitched)', 'NN slab (2 strips, stitched)'] as const;
+  /** a scene as the home page has it: every stain in a color and a range of its own */
+  const scene = () => {
+    let s = channelState(two(), { stainOf });
+    s = setDisplay(s, YO, { color: '#1a5aff', lo: 5.7, hi: 7.5 });
+    return setDisplay(s, NN, { color: '#ffbf33', gamma: 1.2 });
+  };
+  it('several stains in colors of their own come back after every preset, solo and mute, also from a link', () => {
+    const open = scene();
+    for (const p of PRESETS) {
+      const other = setMuted(setSolo(applyPreset(open, p), NN), YO, true);
+      expect(isOriginal(other, open)).toBe(false);
+      const { start, ...now } = parseChannelState(JSON.parse(JSON.stringify(serializeChannelState(other, open))))!;
+      const back = backTo(now, start!);
+      expect(back.channels).toEqual(open.channels);
+      expect([back.blend, back.solo, back.preset]).toEqual([open.blend, open.solo, open.preset]);
+      expect(rangesKept(back, open)).toBe(false);
+    }
+  });
+  it('the start follows what is on screen until a color changes, and again once the colors are back', () => {
+    const open = scene();
+    const first = keepColors(open, null);
+    expect(first).toEqual({ start: open, changed: false });
+    const fewer = setMuted(open, NN, true);
+    const shown = keepColors(fewer, first);
+    expect(shown).toEqual({ start: fewer, changed: false });
+    const red = applyPreset(fewer, 'red-green');
+    const kept = keepColors(red, shown);
+    expect(kept).toEqual({ start: fewer, changed: true });
+    expect(keepColors(setMuted(red, YO, true), kept).start).toBe(fewer);
+    expect(keepColors(backTo(red, fewer), kept).changed).toBe(false);
+  });
+  it('a range set by hand after the change stays', () => {
+    const open = scene();
+    const back = backTo(setDisplay(applyPreset(open, 'fire'), YO, { lo: 6 }), open);
+    expect(back.channels[0]).toMatchObject({ color: '#1a5aff', lut: 'color', lo: 6, hi: 7.5 });
+    expect(rangesKept(back, open)).toBe(true);
+  });
+  it('a start in a link is read as carefully as the state, and holds no other one', () => {
+    const s = serializeChannelState(scene());
+    expect(parseChannelState({ ...s, start: { v: 2, channels: [] } })).not.toHaveProperty('start');
+    expect(parseChannelState({ ...s, start: { ...s, start: s } })!.start).toEqual(s);
+  });
+  it('a stain that is added after the change is there after the way back, in the colors that adding gives', () => {
+    const open = channelState([single()], { stainOf });
+    const fire = applyPreset(open, 'fire');
+    const added = {
+      ...channelState(two(), { stainOf }),
+      channels: [{ ...fire.channels[0]!, layer: YO }, channelFromLayer(two()[1]!, stainOf)],
+    };
+    const back = backTo(added, startWith(open, added));
+    expect(back.channels.map((c) => [c.layer, c.kind, c.color, c.lut, c.visible])).toEqual([
+      [YO, 'channel', '#00ff00', 'color', true],
+      [NN, 'channel', '#ff00ff', 'color', true],
+    ]);
+    expect(back.blend).toBe('additive');
   });
 });
 
