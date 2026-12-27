@@ -734,10 +734,28 @@ function tissueParts(v: ArrayLike<number>, floor: number) {
   return { hist, cut, at };
 }
 
-/** Where the tissue starts in a sample of the whole plane (log(I+1)): below it is the empty part of the scan, which has counts of its own */
+/**
+ * Where the tissue starts in a sample of the whole plane (log(I+1)): below it is the empty part of the scan, which has counts of its own.
+ * The values are parted into three groups (Otsu): empty, faint tissue and bright tissue. With two, the faint tissue of a plane that is
+ * bright elsewhere would be in one group with the empty part, and black.
+ */
 export function tissueEdge(v: ArrayLike<number>, floor = Math.log(11)): number {
-  const { hist, cut } = tissueParts(v, floor);
-  return Math.max(floor, (cut * 12) / hist.length);
+  const { hist, at } = tissueParts(v, floor);
+  const BINS = hist.length;
+  const [count, sum] = [new Float64Array(BINS + 1), new Float64Array(BINS + 1)]; // of the bins before b
+  for (let b = 0; b < BINS; b++) {
+    count[b + 1] = count[b]! + hist[b]!;
+    sum[b + 1] = sum[b]! + hist[b]! * at(b);
+  }
+  const part = (a: number, b: number) => (count[b]! > count[a]! ? (sum[b]! - sum[a]!) ** 2 / (count[b]! - count[a]!) : 0);
+  let [best, cut] = [0, 0];
+  for (let a = 1; a < BINS - 1; a++) {
+    for (let b = a + 1; b < BINS; b++) {
+      const apart = part(0, a) + part(a, b) + part(b, BINS);
+      if (apart > best * (1 + 1e-12)) [best, cut] = [apart, a];
+    }
+  }
+  return Math.max(floor, (cut * 12) / BINS);
 }
 
 /**

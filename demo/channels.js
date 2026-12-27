@@ -670,8 +670,22 @@ function tissueParts(v, floor) {
   return { hist, cut, at };
 }
 function tissueEdge(v, floor = Math.log(11)) {
-  const { hist, cut } = tissueParts(v, floor);
-  return Math.max(floor, cut * 12 / hist.length);
+  const { hist, at } = tissueParts(v, floor);
+  const BINS = hist.length;
+  const [count, sum] = [new Float64Array(BINS + 1), new Float64Array(BINS + 1)];
+  for (let b = 0; b < BINS; b++) {
+    count[b + 1] = count[b] + hist[b];
+    sum[b + 1] = sum[b] + hist[b] * at(b);
+  }
+  const part = (a, b) => count[b] > count[a] ? (sum[b] - sum[a]) ** 2 / (count[b] - count[a]) : 0;
+  let [best, cut] = [0, 0];
+  for (let a = 1; a < BINS - 1; a++) {
+    for (let b = a + 1; b < BINS; b++) {
+      const apart = part(0, a) + part(a, b) + part(b, BINS);
+      if (apart > best * (1 + 1e-12)) [best, cut] = [apart, a];
+    }
+  }
+  return Math.max(floor, cut * 12 / BINS);
 }
 function tissueWindow(v, floor = Math.log(11)) {
   const { hist, cut, at } = tissueParts(v, floor);
