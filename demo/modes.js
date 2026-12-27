@@ -348,7 +348,10 @@ function madeText(m, name = (s) => s) {
   return `a record of kind “${name(m.source)}”`;
 }
 var historyEditors = (list2, earlier) => [
-  .../* @__PURE__ */ new Set([...earlier ? [earlier.by || NO_NAME] : [], ...list2.filter(isHistory).map((r) => r.by)])
+  .../* @__PURE__ */ new Set([
+    ...earlier ? [earlier.by || NO_NAME] : [],
+    ...list2.filter((r) => isHistory(r) && r.kind !== "shape.delete").map((r) => r.by)
+  ])
 ];
 function historyLine(list2, own, earlier = null, name = (s) => s, author) {
   const who = historyEditors(list2, earlier);

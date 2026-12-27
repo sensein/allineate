@@ -1238,20 +1238,47 @@ def _a_person(name) -> bool:
     return isinstance(name, str) and bool(_NAME_RE.match(name)) and name not in (CANDIDATE, ANONYMOUS)
 
 
-def _owner(a: Annotation) -> str | None:
-    """Whose a shape in no label set of a merged file is (#562): the person in its id (``<person>/<id>``, as a merge names
-    the shapes it copies), else its author (one drawn in the merged file); None for a shape of nobody."""
-    p, cut, _ = a.id.partition("/")
-    return p if cut and _a_person(p) else a.author if _a_person(a.author) else None
+def _names(doc: LabelDocument, ids: set[str]) -> dict[str, str]:
+    """The names of the people of a merged file, as a merge writes them (#129): the person's id is the annotator of their
+    records, and the names these had are in ``params.identity`` (``annotator``, ``display_name``). Gives name -> person id,
+    for each name that names one person."""
+    seen: dict[str, set[str]] = {}
+    for r in doc.provenance.values():
+        if r.source == "human" and r.annotator in ids:
+            ident = r.params.get(IDENTITY) or {}
+            for k in ("annotator", "display_name"):
+                if isinstance(v := ident.get(k), str) and v:
+                    seen.setdefault(v, set()).add(r.annotator)
+    return {v: next(iter(s)) for v, s in seen.items() if len(s) == 1}
+
+
+def _owners(doc: LabelDocument) -> dict[str, str | None]:
+    """Whose each shape in no label set of a merged file is (#562): the person in its id (``<person>/<id>``, as a merge names
+    the shapes it copies), else its author (one drawn in the merged file): a person of the file by their id or a name of
+    theirs (:func:`_names`), else the author as written, who is a new person when it is an id (:func:`check_author_id`).
+    None for a shape of nobody: no author, or "anonymous". Empty for a file that is no merge."""
+    ids = {p for n in doc.label_sets if (p := parse_set_name(n)[1]) not in (None, CANDIDATE)}
+    names = _names(doc, ids) if ids else {}
+    out: dict[str, str | None] = {}
+    for aid, a in doc.annotations.items() if ids else ():
+        if a.label_set in doc.label_sets:
+            continue
+        p, cut, _ = aid.partition("/")
+        if cut and _a_person(p):
+            out[aid] = p
+        elif not isinstance(a.author, str) or a.author in ("", ANONYMOUS):
+            out[aid] = None
+        else:
+            out[aid] = a.author if a.author in ids else names.get(a.author, a.author)
+    return out
 
 
 def _people(doc: LabelDocument) -> set[str]:
     """The people of a merged file: those its label sets are named after (``<task>__<person>``), and those whose shapes in no
-    set are (:func:`_owner`), such as someone with points but no set; none for other files."""
+    set are (:func:`_owners`), such as someone with points but no set; none for other files. An author whose name is no id
+    and names no person of the file is none: their shapes are not taken, and the report names them."""
     out = {p for n in doc.label_sets if (p := parse_set_name(n)[1]) not in (None, CANDIDATE)}
-    if out:
-        out |= {p for a in doc.annotations.values() if a.label_set not in doc.label_sets and (p := _owner(a)) is not None}
-    return out
+    return out | {p for p in _owners(doc).values() if p is not None and _a_person(p)} if out else out
 
 
 def _records_pointed(src: LabelDocument, sets: Mapping[str, str]) -> set[int]:
@@ -1352,20 +1379,20 @@ def _join_not_taken(doc: LabelDocument, had: Mapping[str, str], came: Mapping[st
 def _shapes_taken(src: LabelDocument, sets: Mapping[str, str], tasks: set[str] | None, first: bool,
                   author: str) -> tuple[list[str], dict[str, tuple[str, str]]]:
     """The shapes of one input (``author``) that the merge takes (#562): those in the label sets it takes, and those in no
-    set that are no other person's. A shape in no set of a merged file is its person's (:func:`_owner`: the person in its
-    id, else its author): it goes with that person's set of its task (with the person when they have none), and one of
-    nobody with the first input of the file (``first``). In a file that is no merge, every input takes the shapes in no set,
+    set that are no other person's. A shape in no set of a merged file is its person's (:func:`_owners`: the person in its
+    id, else its author): it goes with that person's set of its task (with the person when they have none), one of a name
+    that is no person with no input, and one of nobody with the first input of the file (``first``). In a file that is no merge, every input takes the shapes in no set,
     as before. Gives the ids taken, and for each other one what it is in: ``("sets", name)``, ``("tasks", task)`` (not
     merged) or ``("people", person)``."""
     took = set(sets.values())
-    people = _people(src)
+    people, owners = _people(src), _owners(src)
     mine = {parse_set_name(n)[1] for n in took} | ({author} & people)
     ids: list[str] = []
     why: dict[str, tuple[str, str]] = {}
     for aid in sorted(src.annotations):
         an = src.annotations[aid]
         t = annotation_task(an, src) or _object_task_of_class(an.cls)
-        p = _owner(an) if people else None
+        p = owners.get(aid)
         own = f"{t}{SEP}{p}" if t is not None and f"{t}{SEP}{p}" in src.label_sets else None
         if tasks is not None and t is not None and t not in tasks:
             why[aid] = ("tasks", t)
@@ -1598,6 +1625,24 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
             doc.provenance[new].derived_from = [next(m[d] for m in maps if d in m)
                                                 for d in author_docs[a.author].provenance[old].derived_from
                                                 if any(d in m for m in maps)]
+    # the tasks that get a candidate: the semantic ones, the coarser ones they imply, and the object tasks
+    present = [t for t in SEMANTIC_TASKS if t in author_sets]
+    derived: list[tuple[str, str]] = []
+    if p.derive_hierarchy:
+        done = set(present)
+        for fine in reversed(present):
+            for coarse in implied_tasks(fine):
+                if coarse in done or (task_filter is not None and coarse not in task_filter):
+                    continue
+                derived.append((coarse, fine))
+                done.add(coarse)
+    obj_tasks = set()
+    for a in inputs:
+        obj_tasks |= _object_tasks(author_docs[a.author])
+    if task_filter is not None:
+        obj_tasks &= task_filter
+    made = {*present, *(c for c, _ in derived), *obj_tasks}
+
     # what no input of a file takes is named in the report and in the file, with the first input of the file (#562)
     ghosts = []
     for who in files.values():
@@ -1618,9 +1663,11 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
             if aid not in taken[ra["doc_hash"]]:
                 left.setdefault(kind, {})
                 left[kind][name] = left[kind].get(name, 0) + 1
-        used = {n for w in who for n in pre[w][0].values()}                  # and the voxels of the sets it does not take
+        used = {n for w in who for n in pre[w][0].values()}     # and the voxels of the sets it does not take, that are not here
         for name, ls in sorted(author_docs[who[0]].label_sets.items()):
-            if name not in used and (n := sum(int(np.count_nonzero(ch)) for ch in ls.labels.data.values())):
+            if name in used or (parse_set_name(name)[1] == CANDIDATE and ls.task in made):   # a candidate: made again
+                continue
+            if n := _voxels_missing(ls, doc.label_sets.get(name)):
                 left.setdefault("voxels", {})[name] = n
         if left:
             ra["not_taken"] = left
@@ -1647,24 +1694,12 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
                   | ({"not_taken": a["not_taken"]} if "not_taken" in a else {}) for a in report_authors}
 
     # 2. semantic tasks, then the coarser tasks they imply
-    present = [t for t in SEMANTIC_TASKS if t in author_sets]
     for task in present:
         _vote_task(result, task, task, inputs_rec, merged_by, date, chunks, weak_new)
-    if p.derive_hierarchy:
-        done = set(present)
-        for fine in reversed(present):
-            for coarse in implied_tasks(fine):
-                if coarse in done or (task_filter is not None and coarse not in task_filter):
-                    continue
-                _vote_task(result, coarse, fine, inputs_rec, merged_by, date, chunks, weak_new)
-                done.add(coarse)
+    for coarse, fine in derived:
+        _vote_task(result, coarse, fine, inputs_rec, merged_by, date, chunks, weak_new)
 
     # 3. object tasks
-    obj_tasks = set()
-    for a in inputs:
-        obj_tasks |= _object_tasks(author_docs[a.author])
-    if task_filter is not None:
-        obj_tasks &= task_filter
     for task in sorted(obj_tasks):
         _merge_objects(result, task, inputs, author_docs, pid_maps, id_maps, merged_by, date, chunks)
 
@@ -1672,6 +1707,17 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
     if errs:  # a bug here, not bad input: the inputs were valid documents
         raise SchemaError(errs)
     return result
+
+
+def _voxels_missing(ls: LabelSet, now: LabelSet | None) -> int:
+    """How many labeled voxels of a set that a merge does not take are not in its result (#562): all of them when the
+    result has no set of that name, else those where that set holds another label."""
+    n = 0
+    for key, ch in ls.labels.data.items():
+        region = ls.labels.chunk_slices(key)
+        mine = ch[tuple(slice(0, r.stop - r.start) for r in region)]
+        n += int(np.count_nonzero((mine != 0) & (mine != (now.labels.get(region) if now is not None else 0))))
+    return n
 
 
 def _keep_deleted_and_kept(doc: LabelDocument, had: Mapping[str, str], gone: list[dict], came: Mapping[str, str] | None = None,
