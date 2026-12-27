@@ -18,7 +18,7 @@ import { specOf, shorten, withoutSources, imageLevels, withVoxel, fileNgState, f
 import { installProject } from './project-ui.js';
 import { readAnnotateSettings } from './project.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
-import { askChoice, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, keepStart, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
+import { askChoice, copyInClick, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, keepStart, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
 import { createStateGuard } from './state-guard.js';
 import { fitTo, installSetBar, mriFor, photoFor, readViewSet, slabBeside, isNear, isResultLayer, resultOver, resultsAgain } from './view-sets.js';
 
@@ -926,7 +926,7 @@ $('copy').onclick = async () => {
     const r = await askChoice({ doc: document, id: 'share-dialog', title: 'No link for this image', intro: NO_LINK, lines: [], checks: [], buttons: [{ id: 'save', label: 'Save project', primary: true }, { id: 'close', label: 'Close' }], focus: 'save', note: '' });
     if (r.button === 'save') $('proj-save').click(); return;
   }
-  let waited = false;
+  let waited = false, copy = copyInClick();                                       // now, in the click, before anything is waited for
   try {
     waited = !!(traceApi() && traceApi().busy); await shapesDone(hook(), (m) => banner.log('copy link: ' + m), 'link');
     const { ng, approved } = linkView(), c = linkContents(ng, approved); let choice = {};
@@ -936,14 +936,14 @@ $('copy').onclick = async () => {
         checks: unapproved.length ? [{ id: 'unapproved', label: `Also include ${unapproved.length === 1 ? 'the layer' : `the ${unapproved.length} layers`} whose code was not approved on this page (${unapproved.map((k) => k.name).join(', ')}): whoever opens the link is asked again`, checked: false }] : [],
         buttons: [{ id: 'without', label: 'Copy without Python layers', primary: true }, { id: 'with', label: 'Copy with Python layers' }, { id: 'cancel', label: 'Cancel' }],
         focus: 'without', note: FRAGMENT_NOTE });                                // Enter copies without the code
-      if (!r.button || r.button === 'cancel') { banner.log('copy link: canceled'); return; }
+      if (!r.button || r.button === 'cancel') { banner.log('copy link: canceled'); return; } copy = copyInClick();
       choice = { python: r.button === 'with', unapproved: !!r.checks.unapproved };
     } else if (newNames('link', c.names)) {                                      // names that a person typed for shapes
       const r = await askChoice({ doc: document, id: 'share-dialog', title: 'Copy link to this view', intro: 'The link carries:', lines: describeLink(c),
         buttons: [{ id: 'copy', label: 'Copy link', primary: true }, { id: 'cancel', label: 'Cancel' }], note: `Clear a name in the box of its shape to leave it out. ${FRAGMENT_NOTE}` });
-      if (r.button !== 'copy') { banner.log('copy link: canceled'); return; }
+      if (r.button !== 'copy') { banner.log('copy link: canceled'); return; } copy = copyInClick();
     }
-    const { url: u, left } = await shareInfo(choice); await navigator.clipboard.writeText(u).catch((e) => { throw waited ? new Error('the last shape is finished now, but the browser wants a new click. Press Copy link again') : e; }); lastCopied = u; nowSaid('link', c.names);
+    const made = shareInfo(choice), copied = copy(made.then((i) => i.url)), { url: u, left } = await made; await copied.catch((e) => { throw waited ? new Error('the last shape is finished now, but the browser wants a new click. Press Copy link again') : e; }); lastCopied = u; nowSaid('link', c.names);
     banner.log(`copied a link with the full view (${(u.length / 1024).toFixed(1)} KB), even illumination ${$('even').checked ? 'on' : 'off'}; segmentations are regenerated when it is opened`);
     const why = { code: 'Python code layer', points: 'Python annotation points', 'not approved': 'code not approved on this page' };
     if (left.length) banner.log(`the link leaves out ${left.map((x) => `${x.name} (${why[x.why]})`).join(', ')}`);
