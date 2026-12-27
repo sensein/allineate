@@ -74,7 +74,8 @@ for (const mode of ['explore', 'review']) {
 { const a = await person(), all = [await a.draw(-500), await a.draw(-250)], link = await a.link(), view = viewIn(link), lines = view.ng.layers.find((l) => l.name === 'trace outlines'); await a.close();
   lines.annotations.push({ ...lines.annotations[0], id: 'trace-too-short', points: lines.annotations[0].points.slice(0, 1).concat(lines.annotations[0].points.slice(0, 1)) }); const b = await person(withView(link, view)), no = await b.save();
   check('a link with an outline that the page can make no shape of: Save says that one is not in the list, and "Do not save" writes no file', /shows 1 shape that is not in the list/.test(no.asked) && !no.ids, J(no)); await b.p.screenshot({ path: path.join(SHOTS, 'hidden_layer_asks.png') });
-  const yes = await b.save('save'); check('... "Save without them" writes the others', yes.ids === list(all) && !!yes.asked, J([yes, all])); await b.close();
+  const yes = await b.save('save'); check('... "Save without them" writes the others', yes.ids === list(all) && !!yes.asked, J([yes, all]));
+  const more = await b.draw(300), next = await b.save(); check('... and the next Save in this view does not ask again', next.ids === list([...all, more]) && !next.asked, J([next, all, more])); await b.close();
   // more than 20 wait for the person, and the layer is hidden
   const c = await person(), many = []; for (let i = 0; i < 21; i++) many.push(await c.draw(-900 + i * 85, {}, false)); await c.key('explore', '2'); const long = await c.link(); await c.close(); const d = await person(long), waits = await d.save();
   check('21 shapes on a hidden layer wait until the person allows them: Save says how many, and where to allow them', /shows 21 shapes that are not in the list/.test(waits.asked) && /allow them in the bar above/.test(waits.asked) && !waits.ids, J(waits));

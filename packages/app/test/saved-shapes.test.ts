@@ -562,6 +562,11 @@ describe('the saved file after every order of steps (#539)', () => {
     expect(p.hook.trace.notListed.shapes).toBe(1);
     await p.save();
     expect(p.asked).toBe('This view shows 1 more');
+    await p.save();
+    expect(p.asked, 'asked once in this view').toBe('');
+    await p.reload();
+    await p.save();
+    expect(p.asked).toBe('This view shows 1 more');
   });
   it('an image whose shapes are kept no longer, after ten others: Save asks', async () => {
     const p = await begin('drawn');
