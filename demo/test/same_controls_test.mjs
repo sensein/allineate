@@ -33,6 +33,13 @@ for (const [name, open] of Object.entries(IMAGES)) {
     if (await p.evaluate(() => window.__modes.mode) !== m) await p.evaluate((x) => window.__modes.setMode(x), m); await sleep(1200); await D.open(p);
     lists.push(JSON.stringify(await D.controls(p))); places.push(await p.evaluate(() => { const [b, m] = ['hw-display', 'ng'].map((i) => document.getElementById(i).getBoundingClientRect()); return b.width > 0 && b.left - m.left < 260 && m.bottom - b.bottom < 60; }));
   }
+  // the planes: one control, at the right end of the bar above the image, from 1, with the same keys
+  const at = await p.evaluate(() => { const [b, m] = ['hw-planenav', 'ng'].map((i) => document.getElementById(i).getBoundingClientRect()); return [b.width > 0, m.right - b.right < 20, b.bottom <= m.top + 1]; }), said = () => p.textContent('#hw-plane-z');
+  check(`${name}: the planes are at the right end of the bar above the image`, at.every(Boolean), at);
+  const num = async () => { const m = /^([\d,]+) of ([\d,]+)$/.exec(await said()); return m ? m.slice(1).map((x) => +x.replace(/,/g, '')) : [NaN, NaN]; }, near = async (z) => { for (let i = 0; i < 20 && (await num())[0] !== z; i++) await sleep(100); return (await num())[0] === z; };
+  const [z0, n] = await num(), clamp = (z) => Math.max(1, Math.min(n, z)), step = z0 === n ? -1 : 1, keys = []; await p.evaluate(() => document.activeElement.blur());
+  for (const [k, d] of step > 0 ? [['.', 1], [',', -1], ['PageDown', 1], ['PageUp', -1], ['Shift+>', 10], ['Shift+<', -10]] : [[',', -1], ['.', 1], ['PageUp', -1], ['PageDown', 1]]) { const from = (await num())[0]; await p.keyboard.press(k); keys.push(`${k} ${await near(clamp(from + d))}`); }
+  await p.click('#hw-plane-mid'); await sleep(1500); const mid = (await num())[0]; check(`${name}: , . and Page Up, Page Down, with Shift ten planes, and Middle`, keys.every((k) => /true$/.test(k)) && Math.abs(mid - n / 2) < n / 4 + 1, JSON.stringify([z0, n, keys, mid]));
   seen[name] = JSON.parse(lists[0]); console.log('INFO ', name, lists[0]);
   check(`${name}: the same controls in Explore, Annotate and Review, at the lower left of the image`, new Set(lists).size === 1 && places.every(Boolean), JSON.stringify([lists, places]));
   await p.screenshot({ path: path.join(SHOTS, `same_${name.replace(' ', '_')}.png`) });

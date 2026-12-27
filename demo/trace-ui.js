@@ -171,6 +171,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     sizes.set(s, r); return r;
   }
   const planeOf = (s) => drawnOn.get(s.id) ?? Math.floor(slabOf(s).plane + 1e-6);
+  const shownPlane = (s) => planeOf(s) + 1;                                      // on screen planes count from 1; files keep their numbers
   const planesOf = (s) => { const { plane, half } = slabOf(s); return [Math.floor(plane - half + 1e-6), Math.ceil(plane + half - 1e-6) - 1]; };
 
   // ---- Python
@@ -325,10 +326,10 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     last = { id: e.id, sid: s.id, kind, closed, fill: filled, task: e.task, cls: spec.cls, mode: s.mode, axis, index, voxels: changed, inside: n, vertices: s.vertices, level: g.level,
       ...(r ? { a0: r.a0, b0: r.b0, h: r.h, w: r.w } : {}) };
     if (refresh) refreshLayers();
-    if (!quiet) note(filled ? `trace: ${spec.mode === 'add' ? 'filled' : 'erased'} ${changed} voxels of ${className(spec.cls)} on plane ${axis} ${planeOf(s)} `
+    if (!quiet) note(filled ? `trace: ${spec.mode === 'add' ? 'filled' : 'erased'} ${changed} voxels of ${className(spec.cls)} on plane ${axis} ${shownPlane(s)} `
       + `(${changed === n ? '' : `${n} inside the outline; `}level ${g.level}, ${store.edits.length} edits)`
-      : `trace: ${kind} of ${s.vertices.length} vertices (${className(spec.cls)}, no fill) on plane ${axis} ${planeOf(s)} (level ${g.level}, ${store.edits.length} edits)`,
-      `${filled && spec.mode !== 'add' ? `Cut out: ${named(s.label)}, plane ${axis} ${planeOf(s)}.` : `${sentence(named(s.label)).slice(0, -1)} added to the list.`}${filled && !changed ? ' It changes no label here.' : ''}`, 'added', s.id);
+      : `trace: ${kind} of ${s.vertices.length} vertices (${className(spec.cls)}, no fill) on plane ${axis} ${shownPlane(s)} (level ${g.level}, ${store.edits.length} edits)`,
+      `${filled && spec.mode !== 'add' ? `Cut out: ${named(s.label)}, plane ${axis} ${shownPlane(s)}.` : `${sentence(named(s.label)).slice(0, -1)} added to the list.`}${filled && !changed ? ' It changes no label here.' : ''}`, 'added', s.id);
     return e;
   }
 
@@ -567,7 +568,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   function clickAt(panel, p) {
     const hit = pickShape(panel, p); if (!hit) { if (sel) { select(null); note('trace: nothing selected', 'Nothing is selected.'); } return; }
     const s = hit.s; if (sel && sel.id === s.id) return; select(s.id, panel);
-    note(`trace: selected a ${s.kind} of ${s.vertices.length} vertices (${className(s.cls)}) on plane ${s.axis} ${planeOf(s)}`, `${sentence(named(s.label)).slice(0, -1)} is selected. Drag a point, or drag the outline to add one.`);
+    note(`trace: selected a ${s.kind} of ${s.vertices.length} vertices (${className(s.cls)}) on plane ${s.axis} ${shownPlane(s)}`, `${sentence(named(s.label)).slice(0, -1)} is selected. Drag a point, or drag the outline to add one.`);
   }
   function editDown(ev, panel) {
     if (!grid) return;
@@ -654,7 +655,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (a.op === 'add' && store.shapes.reduce((n, x) => n + ((talkOf(x) || {}).comments || 0), 0) >= COMMENT_LIMITS.file) throw new Error('These shapes have 20,000 comments, and cannot have more.');
     const records = act(before, s.id, opt.annotator || NO_NAME, a, { wrote: mine.has(a.of) }); for (const r of records) if (!had.has(r.id)) mine.add(r.id); if (a.op === 'delete' || a.op === 'forget') renew++;
     store.replace(e.id, { ...e, shape: withRecords(s, records) });
-    last = { op: 'comment', sid: s.id, act: a.op }; note(`trace: comment (${a.op}) on the ${s.kind} on plane ${s.axis} ${planeOf(s)}`, ...SAID[a.op]); return last;
+    last = { op: 'comment', sid: s.id, act: a.op }; note(`trace: comment (${a.op}) on the ${s.kind} on plane ${s.axis} ${shownPlane(s)}`, ...SAID[a.op]); return last;
   }
   /** What the comments of label documents do to the shapes that are here already (the same ids): a shape gets the records of both, each once. Nothing is
    *  dropped without a word: when there are too many, none is taken */
@@ -679,7 +680,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       }
       sum += l.filter((r) => r.kind === 'comment.add').length;
     }
-    if (full.length) throw new Error(`With this file ${full.length === 1 ? `${named(full[0].label)} on plane ${full[0].axis} ${planeOf(full[0])}` : `${full.length} shapes`} would have more than ${COMMENT_LIMITS.shape} comments, or too long a history. That is more than a shape can keep, so nothing was added, and your comments are as they were`);
+    if (full.length) throw new Error(`With this file ${full.length === 1 ? `${named(full[0].label)} on plane ${full[0].axis} ${shownPlane(full[0])}` : `${full.length} shapes`} would have more than ${COMMENT_LIMITS.shape} comments, or too long a history. That is more than a shape can keep, so nothing was added, and your comments are as they were`);
     if (sum > COMMENT_LIMITS.file) throw new Error('With this file there would be more than 20,000 comments, so nothing was added, and your comments are as they were');
     return { next, news, shapes, elsewhere, leftOut };
   }
@@ -710,7 +711,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       if (e.loaded) store.replace(e.id, { id: store.newId(), task: e.task, box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: e.loaded, removed: s.id });   // export leaves it out of the file (#254)
       else store.remove(e.id);
       if (chosen === id) select(null); refreshLayers();
-      last = { op: 'remove', sid: id, task: e.task }; note(`trace: deleted the ${s.kind} on plane ${s.axis} ${planeOf(s)} (${store.shapes.length} shapes left)`, `${sentence(named(s.label)).slice(0, -1)} deleted.`, 'undo'); return last;
+      last = { op: 'remove', sid: id, task: e.task }; note(`trace: deleted the ${s.kind} on plane ${s.axis} ${shownPlane(s)} (${store.shapes.length} shapes left)`, `${sentence(named(s.label)).slice(0, -1)} deleted.`, 'undo'); return last;
     }
     if (op.op === 'color') {                                                     // the color of the shape's label: every shape with that label gets it (null: the class color)
       const color = op.color === null ? null : shapeColor(op.color), k = labelKey(s.label); if (op.color !== null && !color) throw new Error('a color is #rrggbb');
@@ -720,7 +721,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (op.op === 'name') {                                                      // a name of its own; null: named after its label again
       const name = shapeName(op.name), shape = { ...s }; if (name === (s.name || null)) return last; if (name) shape.name = name; else delete shape.name;
       store.replace(e.id, asLoaded(e, { ...e, id: store.newId(), shape })); refreshLayers();
-      last = { op: 'name', sid: id, name }; note(`trace: ${name ? 'named' : 'took the name off'} the ${s.kind} on plane ${s.axis} ${planeOf(s)}`, name ? 'New name.' : 'It is named after its label again.'); return last;
+      last = { op: 'name', sid: id, name }; note(`trace: ${name ? 'named' : 'took the name off'} the ${s.kind} on plane ${s.axis} ${shownPlane(s)}`, name ? 'New name.' : 'It is named after its label again.'); return last;
     }
     if (op.op === 'label') {                                                     // relabel (#148, #149): a list item also sets the class, and so the fill value
       const lab = sanitizeLabel(op.label, isClass); if (!lab) throw new Error('not a label the label schema accepts');
@@ -729,7 +730,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const h = held(e); if (h && h.keeps.includes('class') && cls !== s.cls) throw new Error(h.why);
       const edit = asLoaded(e, { ...e, id: store.newId(), shape: colored({ ...s, cls, label }, colorOfLabel(label, s.id)), ...(e.data.length ? { fill: s.mode === 'add' ? cls : 0 } : {}) });
       store.replace(e.id, edit); refreshLayers();
-      last = { op: 'label', sid: id, task: e.task, cls, label }; note(`trace: relabeled the ${s.kind} on plane ${s.axis} ${planeOf(s)} (a ${label.source} label, class ${className(cls)})`, `The label is now ${named(label)}.`); return last;
+      last = { op: 'label', sid: id, task: e.task, cls, label }; note(`trace: relabeled the ${s.kind} on plane ${s.axis} ${shownPlane(s)} (a ${label.source} label, class ${className(cls)})`, `The label is now ${named(label)}.`); return last;
     }
     const h = held(e); if (h && h.keeps.includes('outline')) throw new Error(h.why);
     const r0 = applyShapeOp(s, op.op === 'close' && op.fill === undefined ? { ...op, fill: opt.fill } : op); if (r0.error) throw new Error(r0.error);
@@ -755,7 +756,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     store.replace(e.id, edit); refreshLayers();
     if (sel && sel.id === id && sel.vertex !== null && sel.vertex >= edit.shape.vertices.length) sel.vertex = null;
     last = { op: op.op, sid: id, kind: next.kind, closed: next.closed, fill: next.fill, task: e.task, axis: s.axis, index: s.index, inside: n, voxels: changed, vertices: edit.shape.vertices, level: g.level };
-    note(`trace: ${what}: ${next.kind} of ${edit.shape.vertices.length} vertices on plane ${s.axis} ${planeOf(s)}${next.fill ? ` (${n} voxels inside)` : ''}`, op.op === 'close' ? `Closed with a straight line of ${gapText(s, g)}${next.fill ? (s.mode === 'subtract' ? ', and cut out' : ', and filled') : ''}.` : op.op === 'fill' ? (s.mode === 'subtract' ? (next.fill ? 'Cut out again.' : 'It no longer cuts out.') : next.fill ? 'Filled.' : 'Fill removed.') : sentence(what), op.op === 'close' || op.op === 'fill' ? 'undo' : '');
+    note(`trace: ${what}: ${next.kind} of ${edit.shape.vertices.length} vertices on plane ${s.axis} ${shownPlane(s)}${next.fill ? ` (${n} voxels inside)` : ''}`, op.op === 'close' ? `Closed with a straight line of ${gapText(s, g)}${next.fill ? (s.mode === 'subtract' ? ', and cut out' : ', and filled') : ''}.` : op.op === 'fill' ? (s.mode === 'subtract' ? (next.fill ? 'Cut out again.' : 'It no longer cuts out.') : next.fill ? 'Filled.' : 'Fill removed.') : sentence(what), op.op === 'close' || op.op === 'fill' ? 'undo' : '');
     return last;
   }
 
@@ -960,9 +961,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   /** what an undo or redo did, by name: the shape may be on another plane, and then this line is all that shows it */
   function whatChanged(was, now, what) {
     const by = (list) => new Map(list.map((e) => [e.shape ? e.shape.id : e.id, e])), a = by(was), b = by(now);
-    const tell = (list, does) => { if (!list.length) return []; const s = list[0].shape; return [`${list.length > 1 || !s ? `${list.length} shape${list.length > 1 ? 's' : ''}` : `${named(s.label)} on plane ${s.axis} ${planeOf(s)}`} ${does(list.length > 1)}`]; };
+    const tell = (list, does) => { if (!list.length) return []; const s = list[0].shape; return [`${list.length > 1 || !s ? `${list.length} shape${list.length > 1 ? 's' : ''}` : `${named(s.label)} on plane ${s.axis} ${shownPlane(s)}`} ${does(list.length > 1)}`]; };
     const onlyTalk = (x, y) => x !== y && !!x.shape && !!y.shape && x.data === y.data && x.fill === y.fill && recordsOf(x.shape) !== recordsOf(y.shape) && JSON.stringify({ ...x.shape, records: 0 }) === JSON.stringify({ ...y.shape, records: 0 });
-    const talked = (list) => (list.length ? [`the comments on ${list.length > 1 ? `${list.length} shapes` : `${named(list[0].shape.label)} on plane ${list[0].shape.axis} ${planeOf(list[0].shape)}`} are ${what === 'undo' ? 'as before the last change' : 'changed again'}`] : []);
+    const talked = (list) => (list.length ? [`the comments on ${list.length > 1 ? `${list.length} shapes` : `${named(list[0].shape.label)} on plane ${list[0].shape.axis} ${shownPlane(list[0].shape)}`} are ${what === 'undo' ? 'as before the last change' : 'changed again'}`] : []);
     return [...tell([...a].filter(([k]) => !b.has(k)).map(([, e]) => e), (n) => `${n ? 'are' : 'is'} taken away`), ...tell([...b].filter(([k]) => !a.has(k)).map(([, e]) => e), (n) => `${n ? 'are' : 'is'} back`),
       ...talked([...b].filter(([k, e]) => a.has(k) && onlyTalk(a.get(k), e)).map(([, e]) => e)), ...tell([...b].filter(([k, e]) => a.has(k) && a.get(k) !== e && !onlyTalk(a.get(k), e)).map(([, e]) => e), (n) => (what === 'undo' ? `${n ? 'are' : 'is'} as before the last change` : `${n ? 'are' : 'is'} changed again`))].join('; ');
   }

@@ -116,7 +116,12 @@ JPEG file is loaded as a whole: from 20 MB on, the page says how large it is bef
 - OME-Zarr 0.4, 0.5 and 0.6 are read, with whole numbers of up to 32 bits and 32-bit floats. Of a time series, the first time point
   is shown. When a file cannot be opened, the page says why.
 
-The bar under the image shows the plane, with a slider and the keys **Page Up** and **Page Down**, and the pixel size. Click
+The control for the **planes** is at the right end of the bar above the image, for every image and in every mode: the direction, one plane back
+and forward, a slider, and **Middle**. On a touch screen the slider lies over the lower part of the image. The keys are `,` and `.` or **Page Up**
+and **Page Down**; with Shift, `,` and `.` go ten planes. Planes count from 1 on the screen; links and files count from 0. A slab is bent, so
+**Middle** goes to the middle of the tissue at the place you look at. Sections are separate pictures and have one direction.
+
+The bar under the image says which section it is, and the pixel size. Click
 the pixel size to give or correct it. Shapes stay where they are in the image.
 
 #### Images together
@@ -304,7 +309,7 @@ image is an outline in the others.](img/compare-images.jpg)
   what is known: same section, neighboring section, another section, another subject, or not known. The same number of two subjects
   is not one section. Without a subject in the name, a number read from names in two folders is not taken for one section either: type
   the section under **Sections and contrasts** when it is. The view with the blue frame is the active one.
-  The bar, `F`, the wheel and Page Up and Page Down work on it.
+  The control for the planes, `F`, the wheel and Page Up and Page Down work on it.
 - The views are **linked**: they move and zoom together, by size in micrometers. A blue mark shows the place of the cursor in the
   other views. **Let go** moves a view alone, and **Link again** brings it back.
 - **Images with different pixel sizes** can stand in one stack when their files give the size. Leave the pixel size empty when the page
@@ -438,7 +443,7 @@ their class until you give the label another one.
 out, each shape fills many planes of the image, and shapes on planes nearby lie on top of each other. The page warns you on the image
 when a shape would fill eight planes or more, and **Zoom in** goes to a zoom at which it fills fewer. If you already drew shapes that
 are too thick, undo them all and zoom in, or save your work and use **Clear**. The box shows the planes that a thick shape fills,
-such as "plane 1129 (fills 1120 to 1151)". After you load a file, a shape is
+such as "plane 1130 (fills 1121 to 1152)". After you load a file, a shape is
 called by the middle of the planes that it fills, and its row shows them.
 
 **On the image.** At the lower left are the stains, **Display** (colors, brightness and even illumination, the same in every mode) and **Views** (the

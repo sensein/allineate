@@ -602,6 +602,7 @@ function toolText(s) {
     text: `${tap} ${s.touch ? "Two fingers move the image." : "Hold Space to move the image."}`
   };
 }
+var shownPlane = (plane) => plane + 1;
 function planeMarks(regions, axis, lo, hi) {
   const marks = /* @__PURE__ */ new Map();
   for (const r of regions) {
@@ -623,7 +624,7 @@ function drawMarks(into, marks, axis, go) {
   into.dataset.key = key;
   into.replaceChildren(
     ...marks.map((m) => {
-      const what = `Plane ${axis} ${m.plane}: ${m.n} annotation${m.n === 1 ? "" : "s"}`;
+      const what = `Plane ${axis} ${shownPlane(m.plane)}: ${m.n} annotation${m.n === 1 ? "" : "s"}`;
       const b = h("button", { type: "button", title: what, "aria-label": what, tabIndex: -1, onclick: () => go(m.plane) });
       b.style.left = `${m.at}%`;
       const part = 100 / m.colors.length;
@@ -691,7 +692,7 @@ function groupShapes(o) {
     return g;
   };
   const q = o.query.trim().toLowerCase();
-  const hit = (r) => (o.filter === "all" || (o.filter === "here" ? r.here : o.filter === "open" ? !!r.open : !r.saved)) && (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ""} ${r.plane}`.toLowerCase().includes(q));
+  const hit = (r) => (o.filter === "all" || (o.filter === "here" ? r.here : o.filter === "open" ? !!r.open : !r.saved)) && (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ""} ${shownPlane(r.plane)}`.toLowerCase().includes(q));
   for (const r of o.regions) {
     const g = group(r.label);
     if (!g.ids.length) [g.color, g.hidden] = [r.color, true];
@@ -721,7 +722,7 @@ var iconOf = (r) => fills(r) ? "full" : r.closed ? "shut" : "open";
 function planeText(r) {
   const [a2, b] = r.planes;
   const thick = b - a2 > 6 || !r.drawnHere && b > a2;
-  return `${r.axis === "z" ? "plane" : `plane ${r.axis}`} ${r.plane}${thick ? ` (fills ${a2} to ${b})` : ""}`;
+  return `${r.axis === "z" ? "plane" : `plane ${r.axis}`} ${shownPlane(r.plane)}${thick ? ` (fills ${shownPlane(a2)} to ${shownPlane(b)})` : ""}`;
 }
 function factLines(r, stain) {
   const who = r.drawnHere ? "by you" : r.author && r.author !== "anonymous" ? `by ${shownText(r.author)}` : "no name given";
@@ -875,7 +876,7 @@ function annotatePanel(d, addButton) {
       go.append(said);
     }
     if (!r.saved) go.append(h("i", { className: "region-saved", role: "img", title: "Not saved yet", "aria-label": "Not saved yet" }));
-    const at = `${r.axis} ${r.plane}`;
+    const at = `${r.axis} ${shownPlane(r.plane)}`;
     go.append(h("span", { className: "region-meta" }, r.filling ? `${at} · filling …` : `${at}${stain ? ` · ${stain}` : ""}`));
     const shown = eye(r.hidden, name, "Hide or show in this view (H). Files keep it", () => d.hide([r.id], !r.hidden));
     go.disabled = shown.disabled = !!r.filling;
@@ -3021,7 +3022,7 @@ var KEY_LIST = [
     keys: [
       ["Space + drag", "always moves the image; so does the middle button"],
       ["Ctrl + wheel", "zoom (or pinch)"],
-      ["Wheel or , .", "plane before, next plane; with Shift + , . ten planes"],
+      ["Wheel or , .", "plane before, next plane (also Page Up, Page Down); with Shift + , . ten planes"],
       ["F", "next stain"],
       ["M", "hide or show model results"],
       [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
@@ -7662,7 +7663,7 @@ function readPlace(key) {
     return null;
   }
 }
-var PLANE_KEYS = { ",": -1, ".": 1, "<": -10, ">": 10 };
+var PLANE_KEYS = { ",": -1, ".": 1, "<": -10, ">": 10, PageUp: -1, PageDown: 1 };
 async function installModes(o) {
   const decoded = decodeModes(o.ui, o.search);
   let session = decoded.session;
@@ -7961,7 +7962,6 @@ async function installModes(o) {
   };
   const planeSel = h("select", {
     id: "hw-plane",
-    title: "Panel: the plane to draw on; all: the three planes and 3-D",
     onchange: () => setPlane(planeSel.value)
   });
   for (const p of ["xy", "xz", "yz"]) planeSel.add(new Option(p, p));
@@ -8407,8 +8407,8 @@ async function installModes(o) {
   );
   document.querySelector("main")?.append(chip, look2, place);
   const setbar = byId("setbar");
-  const setbarHome = h("span", { hidden: true });
-  setbar?.before(setbarHome);
+  const viewBar = h("div", { id: "hw-viewbar", hidden: true });
+  setbar?.before(viewBar);
   function placeShared() {
     const here = session.mode === "annotate";
     if (here) {
@@ -8419,12 +8419,12 @@ async function installModes(o) {
     } else {
       if (bannerRow) bannerRow.append(...[openData, about].filter((x) => x !== null));
       dataLine.after(status);
-      if (setbar) setbarHome.after(setbar);
+      if (setbar) viewBar.prepend(setbar);
     }
   }
   rail.append(labelPop, options, undoGroup);
   app.append(rail);
-  const planeLabel = h("b", { id: "hw-plane-z" }, "plane");
+  const planeLabel = h("b", { id: "hw-plane-z" }, "");
   const planeSlider = h("input", {
     type: "range",
     id: "hw-plane-slider",
@@ -8433,20 +8433,23 @@ async function installModes(o) {
     step: "1",
     oninput: () => goPlane(+planeSlider.value)
   });
-  const nav = (txt, d, title) => h("button", { type: "button", title, onclick: () => stepPlane(d) }, txt);
+  const nav = (id, txt, d, title) => h("button", { type: "button", id, title, "aria-label": title, onclick: () => stepPlane(d) }, txt);
+  const midBtn = h("button", { type: "button", id: "hw-plane-mid", onclick: () => void goMiddle() }, "Middle");
   const marks = h("span", { id: "hw-marks", role: "group", "aria-label": "Planes with annotations" });
   const track = h("div", { id: "hw-track" }, planeSlider, marks);
   planeSlider.setAttribute("aria-label", "Plane");
   const planeNav = h(
     "div",
     { id: "hw-planenav", role: "group", "aria-label": "Plane" },
-    nav("‹", -1, "Previous plane (,)"),
     planeSel,
+    nav("hw-plane-prev", "‹", -1, "Previous plane (, or Page Up; Shift + , ten planes)"),
     planeLabel,
-    nav("›", 1, "Next plane (.)"),
+    nav("hw-plane-next", "›", 1, "Next plane (. or Page Down; Shift + . ten planes)"),
+    midBtn,
     track
   );
   rail.append(planeNav);
+  const placePlanes = () => (session.mode === "annotate" ? rail : viewBar).append(planeNav);
   const coarse = matchMedia("(pointer: coarse)");
   const placeTrack = () => {
     if (coarse.matches) document.querySelector("main")?.append(track);
@@ -8822,11 +8825,11 @@ async function installModes(o) {
     if (info) (session.mode === "workbench" ? aboutSec : explore.infoSlot).append(info);
     structures.setActive(session.mode === "review");
     placeShared();
+    placePlanes();
     explore.setActive(session.mode === "explore");
     checkRoom();
     regions.dataset.live = session.mode === "annotate" ? "1" : "0";
     for (const [m, b] of modeButtons) b.setAttribute("aria-pressed", String(m === session.mode));
-    planeSel.value = typeof session.layouts.annotate === "string" && PLANE_AXIS[session.layouts.annotate] ? session.layouts.annotate : planeSel.value;
   }
   function showData() {
     chooseMode("explore", () => {
@@ -9219,22 +9222,50 @@ async function installModes(o) {
     if (d < 0) return null;
     const slab = cur.ids.length > 1;
     const lo = slab ? 0 : Math.round((cur.off[si] ?? 0) / (cur.sp[si] ?? 1));
-    const steps = !document.body.classList.contains("hw-image") || document.body.classList.contains("hw-cut");
-    return { axis, d, lay, steps, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
+    return { axis, d, lay, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
   }
   function updatePlane() {
-    planeSel.disabled = !!shell.viewSetOn;
+    const cur = shell.current;
+    const apart = !!cur?.image && !document.body.classList.contains("hw-cut");
     const p = planeInfo();
-    if (!p) return;
+    const n = p ? p.hi - p.lo + 1 : cur?.shape[0] ?? 0;
+    planeNav.hidden = track.hidden = !cur || structures.open || n < 2 && apart;
+    viewBar.hidden = session.mode === "annotate" || !cur || planeNav.hidden && setbar?.hidden !== false;
+    document.body.classList.toggle("hw-bar", !viewBar.hidden);
+    document.body.style.setProperty("--hw-bar", `${viewBar.offsetHeight}px`);
+    if (!core() || planeNav.hidden) return;
+    planeSel.disabled = !!shell.viewSetOn || apart;
+    planeSel.title = apart ? "Sections are separate pictures: they have one direction" : shell.viewSetOn ? "Views beside each other show this direction only" : "The direction of the planes; all: three directions and 3-D";
+    for (const e of planeNav.querySelectorAll("button, input")) e.disabled = !p;
+    planeSlider.disabled = !p;
+    track.style.visibility = p ? "" : "hidden";
+    if (!p) {
+      planeLabel.textContent = "at an angle";
+      planeLabel.title = "The view is cut at an angle. Choose a direction to go through planes";
+      return;
+    }
     if (document.activeElement !== planeSel && [...planeSel.options].some((q) => q.value === p.lay))
       planeSel.value = PLANE_AXIS[String(p.lay)] ? Object.keys(PLANE_AXIS).find((k) => PLANE_AXIS[k] === p.axis) : String(p.lay);
-    const z = Math.floor(p.pos[p.d] ?? 0);
-    planeLabel.textContent = `${p.axis} ${z}`;
-    planeLabel.title = `Plane ${z} of ${p.lo} to ${p.hi}`;
-    drawMarks(marks, planeMarks(shell.hook()?.trace?.regions?.() ?? [], p.axis, p.lo, p.hi), p.axis, goPlane);
+    const z = Math.max(p.lo, Math.min(p.hi, Math.floor(p.pos[p.d] ?? 0)));
+    planeLabel.textContent = `${shownPlane(z).toLocaleString("en-US")} of ${shownPlane(p.hi).toLocaleString("en-US")}`;
+    planeLabel.title = `Plane ${shownPlane(z)} of ${shownPlane(p.hi)} along ${p.axis}`;
+    midBtn.title = p.axis === "z" && shell.middleText?.() || "Go to the plane in the middle";
+    const drawn = session.mode === "annotate" ? shell.hook()?.trace?.regions?.() ?? [] : [];
+    drawMarks(marks, planeMarks(drawn, p.axis, p.lo, p.hi), p.axis, goPlane);
     planeSlider.min = String(p.lo);
     planeSlider.max = String(p.hi);
     if (document.activeElement !== planeSlider) planeSlider.value = String(z);
+  }
+  async function goMiddle() {
+    const p = planeInfo();
+    if (!p) return;
+    const z = p.axis === "z" ? await shell.middle?.() : null;
+    goPlane(z ?? Math.floor((p.lo + p.hi) / 2));
+  }
+  function stepKey(key) {
+    if (!PLANE_KEYS[key] || planeNav.hidden || !planeInfo()) return false;
+    stepPlane(PLANE_KEYS[key]);
+    return true;
   }
   function goPlane(z) {
     const p = planeInfo();
@@ -9540,7 +9571,9 @@ async function installModes(o) {
     if (e.ctrlKey || e.metaKey || e.altKey || typing || document.querySelector("dialog[open]")) return;
     const k = e.key.toLowerCase();
     let used = false;
-    if (session.mode === "explore" && k === "t" && !e.shiftKey) {
+    if (session.mode !== "annotate" && !structures.open && stepKey(e.key)) {
+      used = true;
+    } else if (session.mode === "explore" && k === "t" && !e.shiftKey) {
       used = true;
       if (!e.repeat) setListWidth(nextListWidth(listWidth));
     } else if (session.mode === "explore" && (k === "j" || k === "k") && !e.shiftKey) {
@@ -9581,7 +9614,7 @@ async function installModes(o) {
         syncTool();
       } else if (k === "h" && chosen) t?.setHidden?.(chosen.id, !chosen.hidden);
       else if ((e.key === "Delete" || e.key === "Backspace") && !inFrame(e) && t?.selection?.()) t.deleteKey?.(e);
-      else if (PLANE_KEYS[e.key] && planeInfo()?.steps) stepPlane(PLANE_KEYS[e.key]);
+      else if (stepKey(e.key)) used = true;
       else if (k === "m") flashReference();
       else used = false;
     } else if (session.mode === "review" && structures.open) {
@@ -9673,8 +9706,8 @@ async function installModes(o) {
     renderStains();
     placeFeet();
     placeDisplay();
+    updatePlane();
     if (session.mode === "annotate") {
-      updatePlane();
       syncTool();
       renderLabel();
       if (tick % 2 === 0) renderRef();
@@ -9702,6 +9735,7 @@ async function installModes(o) {
   new MutationObserver(() => renderDataLine()).observe(document.body, { attributes: true, attributeFilter: ["data-hw-none"] });
   if (decoded.notice) status.append(h("span", { className: "hw-notice", role: "alert" }, decoded.notice));
   const api = {
+    updatePlane,
     get mode() {
       return session.mode;
     },

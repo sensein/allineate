@@ -15,7 +15,7 @@ const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '
 const p = await (await browser.newContext({ viewport: { width: 1728, height: 1007 }, acceptDownloads: true })).newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); let yes = true, asked = ''; p.on('dialog', (d) => { asked = d.message(); return yes ? d.accept() : d.dismiss(); });
 await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
 const T = (f) => p.evaluate(`(() => { const t = window.__shell.hook().trace; return ${f}; })()`);
-const plane = () => p.evaluate(() => { const c = window.__shell.hook().core; return Math.floor(c.position()[c.dimensionNames().indexOf('z')]); });
+const plane = () => p.evaluate(() => { const c = window.__shell.hook().core; return Math.floor(c.position()[c.dimensionNames().indexOf('z')]) + 1; });   // as on screen: from 1
 const until = (f, a, timeout = 120000) => p.waitForFunction(f, a, { timeout }).then(() => true, () => false);
 /** waits until f() holds: the image and its outlines are drawn with the next picture, which can take a second and more without a GPU */
 const soon = async (f, ms = 20000) => { const end = Date.now() + ms; while (!(await f())) { if (Date.now() > end) return false; await sleep(100); } return true; };
@@ -42,7 +42,7 @@ check('the first shape after an undo takes the thin planes of the new zoom', fin
 
 // ---- one number for a plane
 const z0 = await plane(); await step(1); await step(1); await step(1); await step(1); await step(1); const z1 = await plane(); await freehand(150, 60); await shapes(2); await listed(2);
-const rows = await meta(), message = await T('t.status'); check('list, message and navigator name a plane alike', rows[0].startsWith(`z ${z0} `) && rows[1].startsWith(`z ${z1} `) && message.includes(`plane z ${z1}`) && (await p.textContent('#hw-plane-z')) === `z ${z1}`, JSON.stringify([rows, message, z0, z1]));
+const rows = await meta(), message = await T('t.status'); check('list, message and navigator name a plane alike', rows[0].startsWith(`z ${z0} `) && rows[1].startsWith(`z ${z1} `) && message.includes(`plane z ${z1}`) && (await p.textContent('#hw-plane-z')).startsWith(`${z1.toLocaleString('en-US')} of `), JSON.stringify([rows, message, z0, z1]));
 await T("t.edit(t.shapes()[0].id, { op: 'remove' }).then(() => true)"); check('deleting the first shape after an undo leaves the second', (await T('t.shapes().length')) === 1, await T('t.shapes().length')); await T('t.undo()'); await shapes(2);
 await p.click('.region-go >> nth=0'); check('a row goes to the plane that it names', await soon(async () => (await plane()) === z0), await plane());
 const marked = () => p.$$eval('#regions-list li[data-id]', (l) => l.findIndex((e) => e.getAttribute('aria-current') === 'true')), outlined = () => p.evaluate(() => { const o = document.getElementById('ng').contentDocument.querySelector('[data-trace-edit]'); return !!o && o.style.display !== 'none' && o.childNodes.length; });
