@@ -921,7 +921,7 @@ var SavedShapes = class {
     const k = h.trace.parked();
     if (!k) return;
     const project = this.project().shownIn(h);
-    const away2 = { ...k.away, sets: k.away.sets + (project ? project.docs.length - 1 : 0) };
+    const away2 = { ...k.away, sets: k.away.sets + (project?.sets ?? 0) };
     this.of.delete(k.asset);
     this.of.set(k.asset, { away: noneAway(away2) ? null : away2, state: k.state, project });
     const full = [...this.of.values()].filter((v) => v.state);
