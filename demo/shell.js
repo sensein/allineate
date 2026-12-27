@@ -197,6 +197,7 @@ function viewNow() {
   } catch (e) { /* the image is not there yet */ }
   again.talk = firstView === null || opens === firstView ? talkBack : null;
   if (current) return { search, hash: as(shared && shared.ng && (firstView === null || opens === firstView) ? shared.ng : undefined), again };
+  if (from.again && hashS !== null && !cameUp) return undefined;                 // the kept view has not come up, as without a network: it waits for the next reload (#527)
   return hashS === null ? { search: withMode(from.search, m.mode), hash: '', again } : null;
 }
 const keepView = () => { try { const v = viewNow(); if (v !== undefined && !keepStart(v) && v && v.again.talk) keepStart({ ...v, again: { ...v.again, talk: withoutTalk(v.again.talk) } }); }   // no room: then it says how many comments there were
@@ -216,11 +217,11 @@ let nameNote = '';                                                              
 /** says it over the viewer, which every mode shows, until the person closes it or another image opens; before what is said there already */
 function sayOver(text) { const e = $('imagenote'); if (text) { e.firstChild.textContent = `${text} ${e.hidden ? '' : e.firstChild.textContent}`.trim(); e.hidden = false; } }
 let unsaid = () => '';                                                           // said over the next image of the data panel: the page started with that panel (?data=)
-let opens = 0, leaveView = () => {}, viewLeft = null;                          // viewLeft: settles when the slab on screen is taken off
+let opens = 0, cameUp = false, leaveView = () => {}, viewLeft = null;         // cameUp: an image was open before this view. viewLeft: settles when the slab on screen is taken off
 /** `none`: said in place of the name of a slab, when none is chosen: a link to other data */
 function clearView(waiting, none = '') {
   if (none) document.body.dataset.hwNone = none; else delete document.body.dataset.hwNone;
-  const wasImage = !!(current && current.image); opens++; current = null; forgetPhotos(); guard.clear(); lack.stop.abort(); lack.h = null; unclear.clear(); inNote.clear(); if (wasImage) fillModels(); leaveView(); viewLeft = new Promise((res) => { leaveView = res; });
+  const wasImage = !!(current && current.image); opens++; cameUp ||= !!current; current = null; forgetPhotos(); guard.clear(); lack.stop.abort(); lack.h = null; unclear.clear(); inNote.clear(); if (wasImage) fillModels(); leaveView(); viewLeft = new Promise((res) => { leaveView = res; });
   const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; $('ng').replaceWith(f);   // a new, empty frame: the old viewer is gone now, not when a page has loaded
   if (runTask) { banner.finish(runTask, true, 'stopped: another slab was chosen'); runTask = null; }
   channels.reset(); evenKey = depthKey = placeKey = ''; evenView = null; $('evenstate').textContent = waiting && !none ? READING : ''; $('evenstate').dataset.state = 'wait'; nameNote = '';
