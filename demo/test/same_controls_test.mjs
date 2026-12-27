@@ -11,17 +11,17 @@ const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.m
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail === '' ? '' : ' | ' + String(detail).slice(0, 900))); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-async function page(at, made) {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } }); if (made) await archive(ctx);
+async function page(at, made, screen = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, ...screen }); if (made) await archive(ctx);
   const p = await ctx.newPage(); p.on('pageerror', (e) => check('no page error', false, e.message)); await p.goto(at); await p.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); return p;
 }
 /** opens images of the made-up archive, together when there are several */
-async function made(...names) {
-  const p = await page(`${URL0}?app=explore`, true); await openData(p); await p.fill('#od-input', '000001'); await p.click('#od-form button[type=submit]'); await p.waitForSelector('#od-rows li', { timeout: 30000 });
+async function made(names, screen) {
+  const p = await page(`${URL0}?app=explore`, true, screen); await openData(p); await p.fill('#od-input', '000001'); await p.click('#od-form button[type=submit]'); await p.waitForSelector('#od-rows li', { timeout: 30000 });
   for (const n of names) await p.click(`#od-rows li:has-text("${n}") input`); await p.click('#od-open');
   await p.waitForFunction(() => !document.getElementById('opendata').open || document.getElementById('od-ok'), null, { timeout: 30000 }); if (await p.isVisible('#od-ok')) await p.click('#od-ok'); return p;
 }
-const IMAGES = { slab: () => page(`${URL0}?sub=MITU01&stain=NN&sample=98&channels=YO,LEC`), 'color stack': () => made('_BF', '_DF'), MRI: () => made('_T2w'), 'X-ray': () => made('_XPCT') };
+const IMAGES = { slab: () => page(`${URL0}?sub=MITU01&stain=NN&sample=98&channels=YO,LEC`), 'color stack': () => made(['_BF', '_DF']), MRI: () => made(['_T2w']), 'X-ray': () => made(['_XPCT']) };
 const MODES = ['explore', 'annotate', 'review'];
 const val = (p, k) => p.inputValue(`#ci-${k}-v`), ready = (p) => p.waitForFunction(() => { const h = window.__shell.hook(), b = document.getElementById('ci-black'); return h && h.ready && !document.getElementById('hw-fl').hidden && b && !b.disabled && !document.getElementById('ci-auto').disabled; }, null, { timeout: 180000 });
 const seen = {};
@@ -45,6 +45,26 @@ for (const [name, open] of Object.entries(IMAGES)) {
   await p.fill('#ci-white-v', '60'); await p.press('#ci-white-v', 'Enter'); await sleep(900); await p.click('#ci-reset'); await sleep(900); const back = [await val(p, 'black'), await val(p, 'white'), await val(p, 'gamma')]; check(`${name}: Reset is how it opened`, back.join() === start.join(), JSON.stringify([start, back]));
   await p.click('#hw-display-close'); await p.keyboard.press('c'); const on = await p.isVisible('#hw-display-pop'); await p.keyboard.press('c'); check(`${name}: C opens and closes the panel`, on && !(await p.isVisible('#hw-display-pop')));
   await p.context().close();
+}
+// the panel is where the person puts it: dragged by its title, folded down to it and opened again, with the mouse and with a finger
+for (const [how, view] of Object.entries({ mouse: { width: 1440, height: 900 }, finger: { width: 1180, height: 820 } })) {
+  const touch = how === 'finger', q = await made(['_T2w'], { viewport: view, hasTouch: touch }); await ready(q); await sleep(1500);
+  const box = () => q.evaluate(() => { const r = document.getElementById('hw-display-pop').getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }), near = (a, b) => Math.abs(a[0] - b[0]) < 3 && Math.abs(a[1] - b[1]) < 3, press = (id) => (touch ? q.tap(id) : q.click(id));
+  await press('#hw-display'); await sleep(500); const cdp = touch ? await q.context().newCDPSession(q) : null, first = await box();
+  const drag = async (dx, dy) => {
+    const b = await box(), at = [b[0] + 110, b[1] + 20], to = [at[0] + dx, at[1] + dy];
+    if (touch) { const send = (type, xy) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: xy ? [{ x: xy[0], y: xy[1] }] : [] }); await send('touchStart', at); for (let i = 1; i <= 8; i++) await send('touchMove', at.map((v, k) => v + ((to[k] - v) * i) / 8)); await send('touchEnd'); }
+    else { await q.mouse.move(...at); await q.mouse.down(); await q.mouse.move(...to, { steps: 8 }); await q.mouse.up(); }
+    await sleep(500);
+  };
+  await drag(420, -160); const put = await box(); check(`${how}: the panel is dragged by its title`, near(put, [first[0] + 420, Math.max(8, first[1] - 160)]), JSON.stringify([first, put]));
+  await press('#hw-display-fold'); await sleep(300); const small = await box(); check(`${how}: it folds down to its title, which stays where it is`, near(small, put) && small[3] < 70 && !(await q.isVisible('#ci-black')), JSON.stringify([put, small]));
+  await drag(-60, 90); const moved = await box(); check(`${how}: folded, it is dragged too`, near(moved, [small[0] - 60, small[1] + 90]), JSON.stringify([small, moved]));
+  await press('#hw-display-fold'); await sleep(300); const back = await box(); check(`${how}: it opens again at that place`, near(back, moved) && await q.isVisible('#ci-black'), JSON.stringify([moved, back]));
+  await q.evaluate(() => window.__modes.setMode('annotate')); await sleep(1500); check(`${how}: it stays there in another mode`, near(await box(), back), JSON.stringify([back, await box()])); await q.screenshot({ path: path.join(SHOTS, `same_moved_${how}.png`) });
+  await press('#hw-display-fold'); await sleep(200); await press('#hw-display'); await sleep(300); check(`${how}: the button unfolds it`, await q.isVisible('#ci-black')); await press('#hw-display-close'); await press('#hw-display'); await sleep(300); check(`${how}: closed and opened, it is where it was`, near(await box(), back), JSON.stringify(await box()));
+  await drag(3000, 3000); const edge = await box(); check(`${how}: its title does not leave the window`, edge[0] >= 0 && edge[0] + edge[2] <= view.width && edge[1] >= 0 && edge[1] + 60 < view.height, JSON.stringify(edge));
+  await q.context().close();
 }
 // the lists against each other: what every image has comes in one order, and what is more is about what this image is
 const flat = (n) => [...seen[n].always, '|', ...seen[n].more], all = Object.keys(seen), common = flat('MRI').filter((c) => all.every((n) => flat(n).includes(c)));

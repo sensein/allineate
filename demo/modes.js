@@ -7652,6 +7652,16 @@ var CLASS_COLORS = {
 var PLANE_AXIS = { xy: "z", xz: "y", yz: "x" };
 var ALL_PLANES = "4panel";
 var SHAPE_INDEX = { z: 0, y: 1, x: 2 };
+var DISPLAY_AT = "allineate.display.at";
+var DISPLAY_LEAST = 200;
+function readPlace(key) {
+  try {
+    const p = JSON.parse(localStorage.getItem(key) ?? "null");
+    return p && Number.isFinite(p.x) && Number.isFinite(p.y) ? { x: p.x, y: p.y } : null;
+  } catch {
+    return null;
+  }
+}
 var PLANE_KEYS = { ",": -1, ".": 1, "<": -10, ">": 10 };
 async function installModes(o) {
   const decoded = decodeModes(o.ui, o.search);
@@ -8283,6 +8293,11 @@ async function installModes(o) {
     h("kbd", { title: `Key ${DISPLAY.key}: open or close. Shift + ${DISPLAY.key}: Auto` }, DISPLAY.key),
     h(
       "button",
+      { type: "button", id: "hw-display-fold", "aria-controls": "hw-display-pop", onclick: () => foldDisplay(!displayFolded) },
+      h("span", { "aria-hidden": "true" }, "▾")
+    ),
+    h(
+      "button",
       { type: "button", id: "hw-display-close", "aria-label": "Close", title: "Close", onclick: () => showDisplay(false, true) },
       "×"
     )
@@ -8295,25 +8310,76 @@ async function installModes(o) {
     // the one switch for even illumination (#273)
     chan
   );
+  let displayFolded = false;
+  let displayAt = readPlace(DISPLAY_AT);
+  function putDisplay(x, y) {
+    displayAt = { x: Math.round(x), y: Math.round(y) };
+    try {
+      localStorage.setItem(DISPLAY_AT, JSON.stringify(displayAt));
+    } catch {
+    }
+    placeDisplay();
+  }
+  function foldDisplay(on) {
+    const r = displayPop.getBoundingClientRect();
+    displayFolded = on;
+    displayPop.classList.toggle("folded", on);
+    const b = byId("hw-display-fold");
+    if (b) b.title = on ? "Unfold" : "Fold down to the title";
+    b?.setAttribute("aria-label", on ? "Unfold" : "Fold");
+    b?.setAttribute("aria-expanded", String(!on));
+    displayBtn.setAttribute("aria-expanded", String(!on && !displayPop.hidden));
+    if (on && !displayAt && r.height)
+      putDisplay(r.left, r.top);
+    else placeDisplay();
+  }
   function showDisplay(on, back = false) {
     displayPop.hidden = !on;
     document.body.classList.toggle("hw-display-open", on);
-    displayBtn.setAttribute("aria-expanded", String(on));
-    if (on) placeDisplay();
+    foldDisplay(false);
     if (back) displayBtn.focus();
   }
+  const switchDisplay = () => displayFolded && !displayPop.hidden ? foldDisplay(false) : showDisplay(displayPop.hidden === true);
   function placeDisplay() {
     const box = document.querySelector("main")?.getBoundingClientRect();
     const r = displayBtn.getBoundingClientRect();
     if (displayPop.hidden || !box || !r.height) return;
-    const t = coarse.matches ? track.getBoundingClientRect() : null;
-    const foot = Math.min(r.top, t?.height ? t.top : r.top);
-    displayPop.style.left = `${Math.max(8, Math.min(look2.getBoundingClientRect().left, innerWidth - displayPop.offsetWidth - 8))}px`;
-    displayPop.style.bottom = `${innerHeight - foot + 6}px`;
-    displayPop.style.maxHeight = `${Math.max(160, foot - box.top - 14)}px`;
-    document.body.classList.toggle("hw-display-high", displayPop.getBoundingClientRect().top < chip.getBoundingClientRect().bottom + 4);
+    const st = displayPop.style;
+    const inside = (x) => `${Math.max(8, Math.min(x, innerWidth - displayPop.offsetWidth - 8))}px`;
+    if (displayAt) {
+      const top2 = Math.max(8, Math.min(displayAt.y, innerHeight - 8 - (displayFolded ? displayPop.offsetHeight : DISPLAY_LEAST)));
+      Object.assign(st, { left: inside(displayAt.x), top: `${top2}px`, bottom: "auto", maxHeight: `${innerHeight - top2 - 8}px` });
+    } else {
+      const t = coarse.matches ? track.getBoundingClientRect() : null;
+      const foot = Math.min(r.top, t?.height ? t.top : r.top);
+      const maxHeight = `${Math.max(160, foot - box.top - 14)}px`;
+      Object.assign(st, { left: inside(look2.getBoundingClientRect().left), top: "auto", bottom: `${innerHeight - foot + 6}px`, maxHeight });
+    }
+    const [p, c] = [displayPop, chip].map((e) => e.getBoundingClientRect());
+    const over = p.top < c.bottom + 4 && p.bottom > c.top && p.left < c.right && p.right > c.left;
+    document.body.classList.toggle("hw-display-high", over);
   }
-  displayBtn.onclick = () => showDisplay(displayPop.hidden === true);
+  displayHead.addEventListener("touchstart", (e) => !e.target.closest("button") && e.preventDefault(), { passive: false });
+  displayHead.addEventListener("pointerdown", (e) => {
+    if (e.button || e.target.closest("button")) return;
+    const r = displayPop.getBoundingClientRect();
+    const [dx, dy] = [e.clientX - r.left, e.clientY - r.top];
+    const move = (m) => {
+      if (m.pointerId !== e.pointerId) return;
+      if (displayAt || Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) > 3) putDisplay(m.clientX - dx, m.clientY - dy);
+    };
+    const end = (m) => {
+      if (m.pointerId !== e.pointerId) return;
+      displayHead.removeEventListener("pointermove", move);
+      for (const k of ["pointerup", "pointercancel"]) displayHead.removeEventListener(k, end);
+      const at = displayPop.getBoundingClientRect();
+      if (displayAt) putDisplay(at.left, at.top);
+    };
+    displayHead.setPointerCapture(e.pointerId);
+    displayHead.addEventListener("pointermove", move);
+    for (const k of ["pointerup", "pointercancel"]) displayHead.addEventListener(k, end);
+  });
+  displayBtn.onclick = switchDisplay;
   const leaveDisplay = () => {
     const at = document.activeElement;
     if (displayPop.hidden || byId("evenpop")?.hidden === false || !(at === displayBtn || displayPop.contains(at))) return false;
@@ -9487,7 +9553,7 @@ async function installModes(o) {
       used = true;
       if (e.repeat) return;
       if (e.shiftKey) byId("ci-auto")?.click();
-      else showDisplay(displayPop.hidden === true);
+      else switchDisplay();
     } else if (e.key === "Escape" && !inFrame(e) && leaveDisplay()) {
       used = true;
     } else if (session.mode === "annotate") {

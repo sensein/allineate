@@ -302,6 +302,18 @@ export interface InstallOptions {
   css: string;
 }
 
+/** where the person put the Display panel (#374); and the least of it that is in the window */
+const DISPLAY_AT = 'allineate.display.at';
+const DISPLAY_LEAST = 200;
+function readPlace(key: string): { x: number; y: number } | null {
+  try {
+    const p = JSON.parse(localStorage.getItem(key) ?? 'null') as { x?: unknown; y?: unknown } | null;
+    return p && Number.isFinite(p.x) && Number.isFinite(p.y) ? { x: p.x as number, y: p.y as number } : null;
+  } catch {
+    return null; // no storage, or not a place
+  }
+}
+
 /** Build the modes UI around today's controls. Resolves once the style sheet is in, so the frame has its final size. */
 /** planes to go: with Shift ten */
 const PLANE_KEYS: Record<string, number> = { ',': -1, '.': 1, '<': -10, '>': 10 };
@@ -994,6 +1006,11 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     h('kbd', { title: `Key ${DISPLAY.key}: open or close. Shift + ${DISPLAY.key}: Auto` }, DISPLAY.key),
     h(
       'button',
+      { type: 'button', id: 'hw-display-fold', 'aria-controls': 'hw-display-pop', onclick: () => foldDisplay(!displayFolded) },
+      h('span', { 'aria-hidden': 'true' }, '▾'),
+    ),
+    h(
+      'button',
       { type: 'button', id: 'hw-display-close', 'aria-label': 'Close', title: 'Close', onclick: () => showDisplay(false, true) },
       '×',
     ),
@@ -1005,27 +1022,85 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     byId('evenctl'), // the one switch for even illumination (#273)
     chan,
   );
+  /** the panel is folded down to its title */
+  let displayFolded = false;
+  /** where the person put the panel (its upper left corner), kept in the browser; null: over its button. It never moves by itself */
+  let displayAt: { x: number; y: number } | null = readPlace(DISPLAY_AT);
+  function putDisplay(x: number, y: number) {
+    displayAt = { x: Math.round(x), y: Math.round(y) };
+    try {
+      localStorage.setItem(DISPLAY_AT, JSON.stringify(displayAt));
+    } catch {
+      /* no storage: for this page only */
+    }
+    placeDisplay();
+  }
+  function foldDisplay(on: boolean) {
+    const r = displayPop.getBoundingClientRect();
+    displayFolded = on;
+    displayPop.classList.toggle('folded', on);
+    const b = byId('hw-display-fold');
+    if (b) b.title = on ? 'Unfold' : 'Fold down to the title';
+    b?.setAttribute('aria-label', on ? 'Unfold' : 'Fold');
+    b?.setAttribute('aria-expanded', String(!on));
+    displayBtn.setAttribute('aria-expanded', String(!on && !displayPop.hidden));
+    if (on && !displayAt && r.height)
+      putDisplay(r.left, r.top); // the title stays where it is
+    else placeDisplay();
+  }
   function showDisplay(on: boolean, back = false) {
     displayPop.hidden = !on;
     document.body.classList.toggle('hw-display-open', on);
-    displayBtn.setAttribute('aria-expanded', String(on));
-    if (on) placeDisplay();
+    foldDisplay(false);
     if (back) displayBtn.focus();
   }
-  /** over its button, or over the slider of the planes where that is in the way; as high as there is room */
+  /** the button and the key: open it, unfold it, close it */
+  const switchDisplay = () => (displayFolded && !displayPop.hidden ? foldDisplay(false) : showDisplay(displayPop.hidden === true));
+  /** where the person put it; else over its button, or over the slider of the planes where that is in the way; as high as there is room */
   function placeDisplay() {
     const box = document.querySelector('main')?.getBoundingClientRect();
     const r = displayBtn.getBoundingClientRect();
     if (displayPop.hidden || !box || !r.height) return;
-    const t = coarse.matches ? track.getBoundingClientRect() : null;
-    const foot = Math.min(r.top, t?.height ? t.top : r.top);
-    displayPop.style.left = `${Math.max(8, Math.min(look.getBoundingClientRect().left, innerWidth - displayPop.offsetWidth - 8))}px`;
-    displayPop.style.bottom = `${innerHeight - foot + 6}px`;
-    displayPop.style.maxHeight = `${Math.max(160, foot - box.top - 14)}px`;
+    const st = displayPop.style;
+    const inside = (x: number) => `${Math.max(8, Math.min(x, innerWidth - displayPop.offsetWidth - 8))}px`;
+    if (displayAt) {
+      // a smaller window: far enough in to be read
+      const top = Math.max(8, Math.min(displayAt.y, innerHeight - 8 - (displayFolded ? displayPop.offsetHeight : DISPLAY_LEAST)));
+      Object.assign(st, { left: inside(displayAt.x), top: `${top}px`, bottom: 'auto', maxHeight: `${innerHeight - top - 8}px` });
+    } else {
+      const t = coarse.matches ? track.getBoundingClientRect() : null;
+      const foot = Math.min(r.top, t?.height ? t.top : r.top);
+      const maxHeight = `${Math.max(160, foot - box.top - 14)}px`;
+      Object.assign(st, { left: inside(look.getBoundingClientRect().left), top: 'auto', bottom: `${innerHeight - foot + 6}px`, maxHeight });
+    }
     // the hint at the upper left goes away where the panel reaches it
-    document.body.classList.toggle('hw-display-high', displayPop.getBoundingClientRect().top < chip.getBoundingClientRect().bottom + 4);
+    const [p, c] = [displayPop, chip].map((e) => e.getBoundingClientRect()) as [DOMRect, DOMRect];
+    const over = p.top < c.bottom + 4 && p.bottom > c.top && p.left < c.right && p.right > c.left;
+    document.body.classList.toggle('hw-display-high', over);
   }
-  displayBtn.onclick = () => showDisplay(displayPop.hidden === true);
+  // the title is what one drags, with the mouse or a finger. The browser must not take a fast drag for a scroll with momentum: it would
+  // keep the next tap for itself
+  displayHead.addEventListener('touchstart', (e) => !(e.target as Element).closest('button') && e.preventDefault(), { passive: false });
+  displayHead.addEventListener('pointerdown', (e) => {
+    if (e.button || (e.target as Element).closest('button')) return;
+    const r = displayPop.getBoundingClientRect();
+    const [dx, dy] = [e.clientX - r.left, e.clientY - r.top];
+    const move = (m: PointerEvent) => {
+      if (m.pointerId !== e.pointerId) return;
+      if (displayAt || Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) > 3) putDisplay(m.clientX - dx, m.clientY - dy);
+    };
+    const end = (m: PointerEvent) => {
+      if (m.pointerId !== e.pointerId) return;
+      displayHead.removeEventListener('pointermove', move);
+      for (const k of ['pointerup', 'pointercancel'] as const) displayHead.removeEventListener(k, end);
+      const at = displayPop.getBoundingClientRect(); // not outside the window
+      if (displayAt) putDisplay(at.left, at.top);
+    };
+    displayHead.setPointerCapture(e.pointerId);
+    displayHead.addEventListener('pointermove', move);
+    for (const k of ['pointerup', 'pointercancel'] as const) displayHead.addEventListener(k, end);
+  });
+  displayBtn.onclick = switchDisplay;
   /** Esc closes it for a person who is in it; one who draws has Esc for the shape */
   const leaveDisplay = () => {
     const at = document.activeElement;
@@ -2310,7 +2385,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       used = true;
       if (e.repeat) return;
       if (e.shiftKey) byId<HTMLButtonElement>('ci-auto')?.click();
-      else showDisplay(displayPop.hidden === true);
+      else switchDisplay();
     } else if (e.key === 'Escape' && !inFrame(e) && leaveDisplay()) {
       used = true;
     } else if (session.mode === 'annotate') {
