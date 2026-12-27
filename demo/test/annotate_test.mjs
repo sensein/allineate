@@ -7,12 +7,14 @@ import fs from 'fs'; import path from 'path'; import { spawn } from 'child_proce
 import { filled, label } from './controls.mjs';
 import { readProject } from '../project.js';
 import { textIn } from './link.mjs';
+import { recordedLists } from './archive_lists.mjs';   // no list of files is asked of the archive (#414)
 const PORT = +(process.env.PORT || 8463), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 500) : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+recordedLists(browser);
 const p = await (await browser.newContext({ viewport: { width: 1728, height: 1007 }, acceptDownloads: true })).newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); let yes = true, asked = ''; p.on('dialog', (d) => { asked = d.message(); return yes ? d.accept() : d.dismiss(); });
 await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
 const T = (f) => p.evaluate(`(() => { const t = window.__shell.hook().trace; return ${f}; })()`);

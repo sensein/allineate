@@ -26,7 +26,7 @@ The format is described in [docs/project/SCHEMA.md](../project/SCHEMA.md). This 
 3. Click **Save project**. When you typed names for shapes, the page first says that they go into the file, once for each name:
    they are free text, so do not name a shape after a person. The browser downloads `allineate-project-<date>.allineate.zip`. The panel then lists what
    the file contains: the view, the number of model runs, painted labels and traced shapes, Python code (layers, editor),
-   names, and each label document with what happened to it (as loaded, with your changes, left out). When a save fails, the page
+   names, and each label document with what happened to it (as loaded, as last saved, with your changes, left out). When a save fails, the page
    says why on the image, and the number of changes that are not saved stays beside **Save**.
 
 What is saved:
@@ -130,10 +130,12 @@ Also not done:
 - The page shows one label document. A file with several (for example, one written by a script) shows the one named
   `trace`, or the first, and keeps the others: **Save project** writes all of them under their own names, unchanged,
   with the shown one as it is now. If you cleared the shown labels, or opened another view after loading, the page asks
-  before it leaves any of them out. `hwseg.project` reads all of them.
+  before it leaves any of them out. When you save on another image, the labels you keep are as they were last saved or exported.
+  `hwseg.project` reads all of them.
 - Shapes loaded from a file can be moved, reshaped, renamed, recolored, relabeled and deleted like new ones (issue #254).
-  An edited shape keeps its author and created time, and the file records who edited it and when (`properties.edited_by`,
-  `properties.edited`); shapes nobody touched are saved exactly as they were. A new name or color keeps the shape's voxels
+  An edited shape keeps its author and created time, and the file records each edit: who, when, what kind, and what made
+  the outline it replaced (its history, issue #451; docs/labels/SCHEMA.md, "History of a shape"). Shapes nobody touched are
+  saved exactly as they were. A new name or color keeps the shape's voxels
   and its record. A color belongs to a label, so every shape with that label gets it. Changing a shape's voxels needs the
   file's voxels of a label set to be its shapes painted in order. Where another tool painted over them, or a set has very
   many or very large shapes, that set's filled shapes keep their outline, label and voxels, and the right panel says why.

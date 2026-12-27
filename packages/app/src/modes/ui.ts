@@ -539,6 +539,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         ? { ...cur.at, files: cur.image.files.map((f) => ({ asset: f.dandi?.asset ?? '', path: f.dandi?.path ?? '' })) }
         : cur.at;
     },
+    // the page says "Opening …" for a slab or image that is not on screen yet, and takes it away when that cannot be opened. While a
+    // list waits for its first image, the page says that no image is open (demo/shell.js, clearView)
+    openingElsewhere: () =>
+      !shell.current &&
+      !document.body.dataset.hwExploreOpening &&
+      document.body.dataset.hwNone !== 'No image' &&
+      byId('openwait')?.hidden === false,
     onState: () => render(),
     toAnnotate: () => chooseMode('annotate'),
     log: (msg, kind = 'info') => {
@@ -1083,14 +1090,18 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (!displayAt) {
       displayPop.style.maxHeight = '';
       displayHigh ||= Math.max(displayPop.offsetHeight, coarse.matches ? 440 : 380);
-      const beside = foot - highest < DISPLAY_LEAST;
+      // below the row with the views and the planes as well
+      const roof = Math.max(highest, box.top + 8, viewBar.hidden ? 0 : viewBar.getBoundingClientRect().bottom + 8);
+      const beside = foot - roof < DISPLAY_LEAST;
       const x = beside ? r.right + 8 : look.getBoundingClientRect().left;
-      displayAt = { x: Math.round(x), y: Math.round(Math.max(highest, box.top + 8, foot - displayHigh)) };
+      displayAt = { x: Math.round(x), y: Math.round(Math.max(roof, foot - displayHigh)) };
     }
     const lowest = innerHeight - 8 - (displayFolded ? displayPop.offsetHeight : DISPLAY_LEAST);
-    const y = Math.max(highest, Math.min(displayAt.y, lowest));
     const x = Math.max(8, Math.min(displayAt.x, innerWidth - displayPop.offsetWidth - 8));
-    const over = !displayPut && x < r.right && y < r.top;
+    const place = Math.max(highest, Math.min(displayAt.y, lowest));
+    const over = !displayPut && x < r.right && place < r.top;
+    // it leaves its button free: another mode can have the button higher up
+    const y = over ? Math.max(highest, Math.min(place, foot - DISPLAY_LOW)) : place;
     const end = over ? Math.max(foot, y + DISPLAY_LOW) : innerHeight - 8;
     Object.assign(displayPop.style, { left: `${x}px`, top: `${y}px`, maxHeight: `${end - y}px` });
     // the hint at the upper left goes away where the panel reaches it

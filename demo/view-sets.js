@@ -362,12 +362,14 @@ function normColor(c) {
 }
 
 // packages/app/src/compare/picture-look.ts
+var LOOK_ROLE = /^(mri|photo|next|before|slab:[\w-]{1,40}\/[\w-]{1,60}\/[\w-]{1,24})$/;
+var MAX_LOOKS = 64;
 var TONES2 = { ...GRAY_RANGE, saturation: COLOR_RANGE.saturation, gray: COLOR_RANGE.gray, invert: COLOR_RANGE.invert };
 function readLooks(x) {
   const out = {};
   const obj3 = (v) => v && typeof v === "object" && !Array.isArray(v) ? v : {};
-  for (const key of ["mri", "photo", "near"]) {
-    const o = obj3(obj3(x)[key]);
+  for (const [key, value] of Object.entries(obj3(x)).filter(([k]) => LOOK_ROLE.test(k)).slice(0, MAX_LOOKS)) {
+    const o = obj3(value);
     const look = {};
     const num = (v, lo2, hi2) => typeof v === "number" && Number.isFinite(v) ? Math.min(hi2, Math.max(lo2, v)) : null;
     const [lo, hi] = key === "mri" ? [-1e9, 1e9] : key === "photo" ? [0, 1] : CONTROL_RANGE.hi;
@@ -970,6 +972,7 @@ export {
   isTraceLayer,
   mriFor,
   photoFor,
+  readLooks,
   readViewSet,
   resultOver,
   resultsAgain,

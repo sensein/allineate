@@ -43,7 +43,8 @@ from typing import Any
 import numpy as np
 
 SCHEMA = "hwseg.labels"
-SCHEMA_VERSION = "1.4.0"
+# 1.5.0: the records of shapes that are no longer in the document, `records`, and the history of each shape (issue #451)
+SCHEMA_VERSION = "1.5.0"
 # The oldest label format this library opens. 1.4.0 changed what an outline marks (holes and separate pieces, and a
 # polygon without its fill marks nothing), and there is no release before it, so an older document is refused with a
 # message, not read in another way (docs/labels/SCHEMA.md, "Compatibility").
@@ -83,6 +84,7 @@ LIMITS = {
     "label_bytes": 2 ** 31,         # decoded bytes of all stored chunks, from the declared shapes
     "provenance": 65535,            # provenance records (their ids are uint16 voxel values)
     "annotations": 200000,
+    "records": 200000,              # the records of shapes that are no longer in the document (issue #451)
     "outline_points": 10000,        # points of one polygon, all its rings together, or polyline (MAX_VERTICES of the page's tracing)
 }
 _DTYPE_BYTES = {"uint8": 1, "uint16": 2, "uint32": 4}
@@ -131,7 +133,7 @@ def limit_errors(d: Any, limits: dict | None = None) -> list[str]:
         return []
     e = []
     for key, cap, what in (("label_sets", "label_sets", "label sets"), ("provenance", "provenance", "records"),
-                           ("annotations", "annotations", "annotations")):
+                           ("annotations", "annotations", "annotations"), ("records", "records", "records")):
         v = d.get(key)
         if isinstance(v, (list, dict)) and len(v) > lim[cap]:
             e.append(f"{key}: {len(v)} {what} (limit {lim[cap]})")
@@ -606,7 +608,311 @@ _ANNOTATION_KEYS = frozenset({"id", "type", "class", "prov", "geometry", "label_
 LABEL_SOURCES = ("list", "ontology", "text")
 SHAPE_KINDS = ("line", "polygon", "freehand")   # properties.kind of the viewer's traced shapes (issue #145)
 _KNOWN_KEYS = frozenset({"schema", "schema_version", "doc_id", "volume", "classes", "provenance", "label_sets",
-                         "annotations", "version", "history", "extra"})
+                         "annotations", "records", "version", "history", "extra"})
+
+
+_RECORD_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
+_RECORD_KIND = re.compile(r"[a-z]{1,20}\.[a-z_]{1,30}")
+_RECORD_FIELD = re.compile(r"[a-z][a-z0-9_]{0,39}")
+_RECORD_TIME = re.compile(r"(20\d\d)-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z")
+ANONYMOUS = "anonymous"   # the name on what was written without one, or saved without names (records.ts NO_NAME)
+_NAMED_FIELDS = frozenset({"by", "author", "annotator"})   # a name goes before ANONYMOUS in these
+
+
+def _is_text(v, n: int) -> bool:
+    """1 to ``n`` characters, without half a character (records.ts ``isText``)."""
+    return isinstance(v, str) and 0 < len(v) <= n and not any(0xD800 <= ord(c) <= 0xDFFF for c in v)
+
+
+def _size_of(v, deep: int = 0) -> float:
+    """How much a value of a record holds (records.ts ``sizeOf``): characters and values; infinite for one that a record
+    cannot have. Only texts, whole numbers, true, false, null, and lists and objects of them, four levels deep."""
+    if isinstance(v, str):
+        return math.inf if any(0xD800 <= ord(c) <= 0xDFFF for c in v) else len(v)
+    if v is None or isinstance(v, bool) or (isinstance(v, (int, float)) and abs(v) <= 2 ** 53 - 1 and float(v).is_integer()):
+        return 1
+    if not isinstance(v, (dict, list)) or deep >= 4:
+        return math.inf
+    if isinstance(v, list):
+        return sum(1 + _size_of(x, deep + 1) for x in v)
+    return sum(_size_of(k) + _size_of(x, deep + 1) for k, x in v.items())
+
+
+def _is_time(v) -> bool:
+    if not (isinstance(v, str) and _RECORD_TIME.fullmatch(v)):
+        return False
+    try:
+        _dt.datetime.strptime(v, "%Y-%m-%dT%H:%M:%S.%fZ")
+    except ValueError:
+        return False
+    return True
+
+
+def is_record(r) -> bool:
+    """Whether ``r`` looks like a record of a shape (issues #462, #451; packages/annotate/src/records.ts ``isRec``): an object
+    with an ``id``, a ``kind`` (``word.word``), the ``shape``, who (``by``) and when (``at``, UTC with milliseconds, years
+    2000 to 2099), at most 20 fields with plain names, and at most 10,000 characters and values. Only such objects are read
+    as records; anything else is left where it was."""
+    return (isinstance(r, dict) and len(r) <= 20 and all(isinstance(k, str) and _RECORD_FIELD.fullmatch(k) for k in r)
+            and isinstance(r.get("id"), str) and bool(_RECORD_ID.fullmatch(r["id"]))
+            and isinstance(r.get("kind"), str) and bool(_RECORD_KIND.fullmatch(r["kind"]))
+            and _is_text(r.get("shape"), 300) and _is_text(r.get("by"), 200) and _is_time(r.get("at"))
+            and _size_of(r) <= 10_000)
+
+
+def _text_of(v) -> str:
+    """A value as one text whatever the order of its keys, as records.ts ``textOf`` writes it."""
+    if isinstance(v, list):
+        return "[" + ",".join(_text_of(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{" + ",".join(json.dumps(k, ensure_ascii=False) + ":" + _text_of(v[k]) for k in sorted(v)) + "}"
+    return json.dumps(v, ensure_ascii=False)
+
+
+def _join_fields(a: dict, b: dict) -> dict:
+    out = dict(a)
+    for k, y in b.items():
+        if k not in out:
+            out[k] = y
+            continue
+        x = out[k]
+        if k == "from" and isinstance(x, dict) and isinstance(y, dict):
+            out[k] = _join_fields(x, y)
+        elif k in _NAMED_FIELDS and (x == ANONYMOUS) != (y == ANONYMOUS):
+            out[k] = y if x == ANONYMOUS else x
+        elif (y > x if isinstance(x, str) and isinstance(y, str) else _text_of(y) > _text_of(x)):
+            out[k] = y
+    return out
+
+
+def same_record(a: dict, b: dict) -> dict:
+    """One record from two copies of it (records.ts ``sameRec``): the earlier one whole when their times differ; else, field
+    by field, a value before none, a name before "anonymous" (``by``, ``author``, ``from.annotator``), and else the larger
+    one, so that the order of the copies does not matter."""
+    if a.get("at") != b.get("at"):
+        return a if str(a.get("at")) < str(b.get("at")) else b
+    return _join_fields(a, b)
+
+
+def join_records(*lists) -> list[dict]:
+    """Records of shapes (issues #462, #451) from several copies, each once (by ``kind`` and ``id``, :func:`same_record`), in
+    the order of time (``at``, then ``id``, then ``kind``), as the page joins them. Only what :func:`is_record` takes is read;
+    what a record means is for the reader of its kind. tests/fixtures/history/join.json holds the cases for both."""
+    out: dict = {}
+    for lst in lists:
+        for r in lst or ():
+            if is_record(r):
+                key = (r["kind"], r["id"])
+                out[key] = copy.deepcopy(r) if key not in out else same_record(out[key], copy.deepcopy(r))
+    return sorted(out.values(), key=lambda r: (r["at"], r["id"], r["kind"]))
+
+
+# ---- the records of one shape as the page reads them (packages/annotate/src/comments.ts readRecords, issue #462), and copies
+# of one shape (issue #469). The rules of comments are those of docs/labels/SCHEMA.md, "Comments"
+COMMENT_LIMITS = {"text": 4000, "shape": 200, "others": 1000}   # characters of a text, comments of a shape, records of other kinds
+_COMMENT_KINDS = frozenset({"comment.add", "comment.edit", "comment.delete", "thread.resolve", "thread.open"})
+_WAS = "comment.was"
+
+
+def _is_id(v) -> bool:
+    return isinstance(v, str) and bool(_RECORD_ID.fullmatch(v))
+
+
+def _in_time(r: dict) -> tuple:
+    return r["at"], r["id"], r["kind"]
+
+
+def _known(r: dict, n: int) -> bool:
+    """The rules of each kind of comment record (comments.ts ``isKnown``); a text that no longer stands is missing."""
+    k = r["kind"]
+    if k == _WAS:
+        return _is_id(r.get("of")) and _is_text(r.get("text"), n)
+    if k not in _COMMENT_KINDS:
+        return True
+    if k == "comment.add":
+        return ("text" not in r or _is_text(r["text"], n)) and ("to" not in r or _is_id(r["to"]))
+    if k == "comment.delete" and "own" in r and r["own"] is not True:
+        return False
+    return _is_id(r.get("of")) and (k != "comment.edit" or _is_text(r.get("text"), n))
+
+
+def _by_writer(add: dict, r: dict) -> bool:
+    return r.get("own") is True and (r["by"] == add["by"] or ANONYMOUS in (r["by"], add["by"]))
+
+
+def _by_comment(lst: list[dict]) -> dict[str, dict]:
+    """What stands of each comment: its ``add``, the last ``edit``, the deletion that counts (``gone``) and the last ``state``."""
+    said = {r["id"]: {"add": r} for r in lst if r["kind"] == "comment.add"}
+    for r in lst:
+        k = r["kind"]
+        c = said.get(r["of"]) if k in _COMMENT_KINDS and k != "comment.add" else None
+        if c is None:
+            continue
+        if k == "comment.delete":
+            old = c.get("gone")
+            if old is None or _by_writer(c["add"], old) == _by_writer(c["add"], r):
+                c["gone"] = r if old is None or _in_time(r) < _in_time(old) else old
+            elif _by_writer(c["add"], r):
+                c["gone"] = r
+        else:
+            slot = "edit" if k == "comment.edit" else "state"
+            if slot not in c or _in_time(c[slot]) < _in_time(r):
+                c[slot] = r
+    return said
+
+
+def _once(lst: list[dict]) -> list[dict]:
+    """Each record once (comments.ts ``once``): one about a comment is the same only when it is about the same one, and where
+    the last one counts, of the same time. Without the earlier texts of comments that their writers deleted."""
+    def also(r):
+        k = r["kind"]
+        if k == _WAS:
+            return f"{r['of']} {r['text']}"
+        if k not in _COMMENT_KINDS or k == "comment.add":
+            return ""
+        return f"{r['of']} {'' if k == 'comment.delete' else r['at']}"
+    out: dict = {}
+    for r in lst:
+        key = (r["kind"], r["id"], also(r))
+        out[key] = same_record(out[key], r) if key in out else r
+    lst = sorted(out.values(), key=_in_time)
+    said = _by_comment(lst)
+    wiped = {i for i, c in said.items() if "gone" in c and _by_writer(c["add"], c["gone"])}
+    return [r for r in lst if r["kind"] != _WAS or r["of"] not in wiped]
+
+
+def _standing(lst: list[dict], limits: dict) -> list[dict]:
+    """What is kept (comments.ts ``standing``): what stands, the earliest comments up to the limit, in the order of time."""
+    out = []
+    for c in sorted(_by_comment(lst).values(), key=lambda c: _in_time(c["add"]))[: limits["shape"]]:
+        add = {k: v for k, v in c["add"].items() if k != "text"} if "gone" in c or "edit" in c else c["add"]
+        out += [add, *(c[k] for k in ("edit", "gone", "state") if k in c and not (k == "edit" and "gone" in c))]
+    return sorted(out + [r for r in lst if r["kind"] not in _COMMENT_KINDS][: limits["others"]], key=_in_time)
+
+
+def read_records(v, limits: dict = COMMENT_LIMITS) -> tuple[list[dict], int]:
+    """The records of one shape as the page reads them (comments.ts ``readRecords``): what breaks a rule or is over the limit
+    is left out, and of each comment only what still stands is kept. It looks at this list alone, so lists read this way can
+    be joined in any order. Gives the records and how many were left out, beyond those that no longer stand."""
+    if v is None:
+        return [], 0
+    if not isinstance(v, list):
+        return [], 1
+    good = [copy.deepcopy(r) for r in v if is_record(r) and _known(r, limits["text"])]
+    lst = _once(good)
+    said = _by_comment(lst)
+
+    def stands(r):                                                       # a comment without a text that nothing took away is not one
+        k = r["kind"]
+        if k not in _COMMENT_KINDS:
+            return True
+        c = said.get(r["id"] if k == "comment.add" else r["of"])
+        return c is not None and ("text" in c["add"] or "edit" in c or "gone" in c)
+    fine = [r for r in lst if stands(r)]
+    over = max(0, sum(r["kind"] == "comment.add" for r in fine) - limits["shape"])
+    others = max(0, sum(r["kind"] not in _COMMENT_KINDS for r in fine) - limits["others"])
+    return _standing(fine, limits), len(v) - len(good) + len(lst) - len(fine) + over + others
+
+
+_TALK = _COMMENT_KINDS | {_WAS}                    # what copies of a shape share (#469); the history and other kinds are each copy's own
+_NO_CUT = {"text": COMMENT_LIMITS["text"], "shape": 10 ** 9, "others": 10 ** 9}
+
+
+def _text_now(c: dict):
+    return None if "gone" in c else (c.get("edit") or c["add"]).get("text")
+
+
+def _by_another(c: dict) -> bool:
+    """Whether what took the text of a comment away or replaced it is not by its writer."""
+    add, e = c["add"], c.get("gone") or c.get("edit")
+    if e is None:
+        return False
+    if "gone" in c:
+        return not _by_writer(add, e)
+    return e["by"] != add["by"] and ANONYMOUS not in (e["by"], add["by"])
+
+
+def join_copies(lists, limits: dict = COMMENT_LIMITS) -> tuple[list[list], list[int]] | None:
+    """The records of the copies of one shape (issue #469; comments.ts ``joinTalk``): each keeps its own history, and all get the
+    comments of all, read as one list is read. A text that one copy has and somebody other than its writer took away or replaced
+    in another stays as ``comment.was``, as when comments are added from a file. Records that break a rule stay where they were,
+    at the end of their copy. Gives the new list of each copy, and how many records of each were left out (comments without a
+    text); None when together they would be more than a shape can have: then each copy keeps its own. The order of the lists
+    does not matter, and joining the result again changes nothing."""
+    lists = list(lists)
+    read = [read_records(lst, _NO_CUT) for lst in lists]
+    own = [[r for r in got if r["kind"] not in _TALK] for got, _ in read]
+    talk = read_records([r for got, _ in read for r in got if r["kind"] in _TALK], _NO_CUT)[0]
+    said, was = _by_comment(talk), []
+    for got, _ in read:
+        for i, old in _by_comment(got).items():
+            had, c = _text_now(old), said.get(i)
+            if had is not None and c is not None and _text_now(c) != had and _by_another(c):
+                r = old.get("edit") or old["add"]
+                was.append({"id": r["id"], "shape": r["shape"], "by": r["by"], "at": r["at"], "kind": _WAS, "of": i, "text": had})
+    talk = read_records(talk + was, _NO_CUT)[0]
+    others = sum(r["kind"] not in _COMMENT_KINDS for r in talk)
+    if sum(r["kind"] == "comment.add" for r in talk) > limits["shape"] or any(len(o) + others > limits["others"] for o in own):
+        return None
+    aside = [[copy.deepcopy(r) for r in (lst if isinstance(lst, list) else ()) if not (is_record(r) and _known(r, limits["text"]))]
+             for lst in lists]
+    return ([sorted(o + copy.deepcopy(talk), key=_in_time) + x for o, x in zip(own, aside)],
+            [n - len(x) for (_, n), x in zip(read, aside)])
+
+
+def _field(a, k: str):
+    return a.get(k) if isinstance(a, dict) else getattr(a, k, None)
+
+
+def shape_id(a, had: dict | None = None) -> str | None:
+    """The id that an annotation had in the file it was drawn in (issue #469): ``properties.shape`` when its id is that id or ends
+    with "/" and it (a merge writes ``<person>/<id>``), else ``had[id]`` (hwseg.merge), else its id."""
+    aid, props = _field(a, "id"), _field(a, "properties") or {}
+    same = props.get("shape") if isinstance(props, dict) else None
+    if isinstance(same, str) and same and isinstance(aid, str) and (aid == same or aid.endswith("/" + same)):
+        return same
+    return (had or {}).get(aid) or aid
+
+
+def shape_key(a, had: dict | None = None) -> tuple[str, str, str] | None:
+    """The shape that an annotation (an :class:`Annotation` or its dict) is a copy of (issue #469): the id it had in its file
+    (:func:`shape_id`), who drew it (``author``, none for a model's shape) and when (``created``). Two copies with the same key
+    are one shape. None without an id or a time: such a shape is only itself."""
+    sid, author, created = shape_id(a, had), _field(a, "author") or "", _field(a, "created")
+    return (sid, author, created) if all(isinstance(x, str) for x in (sid, author, created)) and sid and created else None
+
+
+def join_same_shapes(annotations: Iterable, had: dict | None = None) -> dict:
+    """Copies of one shape (issue #469; :func:`shape_key`), as a merge makes them when two files have the shape: each keeps its
+    outline and its history, and each gets ``properties.shape`` (the id it had in its file) and the comments of all copies
+    (:func:`join_copies`). A shape with one copy stays as it is. The order of the annotations does not matter, and a second call
+    changes nothing. ``had``: annotation id -> the id it had in its file (hwseg.merge). Changes the annotations in place. Gives
+    ``joined`` (shapes with more than one copy), ``apart`` (those whose copies together would be more than a shape can have:
+    each keeps its own) and ``left_out`` (annotation id -> records left out). packages/annotate/src/same.ts does the same
+    (tests/fixtures/history/same.json)."""
+    by: dict[tuple, list] = {}
+    for a in annotations:
+        if (key := shape_key(a, had)) is not None:
+            by.setdefault(key, []).append(a)
+    done: dict = {"joined": 0, "apart": 0, "left_out": {}}
+    for key, copies in by.items():
+        if len(copies) < 2:
+            continue
+        got = join_copies([(_field(c, "properties") or {}).get("records") for c in copies])
+        done["joined" if got else "apart"] += 1
+        for i, c in enumerate(copies):
+            props = {**(_field(c, "properties") or {}), "shape": key[0]}
+            if got:
+                props.pop("records", None)
+                if got[0][i]:
+                    props["records"] = got[0][i]
+                if got[1][i]:
+                    done["left_out"][_field(c, "id")] = got[1][i]
+            if isinstance(c, dict):
+                c["properties"] = props
+            else:
+                c.properties = props
+    return done
 
 
 class LabelDocument:
@@ -623,6 +929,9 @@ class LabelDocument:
         self.stored_version_held: bool | None = None
         self.version: dict | None = None
         self.history: list[dict] = []
+        # the records of shapes that are no longer in the document (label schema 1.5.0, issue #451): each with its
+        # shape.delete, so that the history of a shape stays when it is deleted, joined or split; kept as they are
+        self.records: list[dict] = []
         self.extra: dict = {}  # unknown keys, preserved on round trip
 
     # -- provenance
@@ -786,6 +1095,8 @@ class LabelDocument:
                 e["instances"] = {str(k): {"class": CLASS_BY_ID[v["class"]].name, "prov": v["prov"]}
                                   for k, v in sorted(ls.instances.items())}
             d["label_sets"][name] = e
+        if self.records:
+            d["records"] = copy.deepcopy(self.records)
         if self.extra:
             d["extra"] = copy.deepcopy(self.extra)
         if include_version:
@@ -819,8 +1130,28 @@ class LabelDocument:
         doc.version = copy.deepcopy(d.get("version"))
         doc.history = copy.deepcopy(d.get("history", []))
         doc.extra = copy.deepcopy(d.get("extra", {}))
-        for k in set(d) - _KNOWN_KEYS:  # keys of another program: keep them
+        ours = (_parse_version(d.get("schema_version")) or (0, 0, 0)) >= (1, 5, 0)   # before 1.5.0, `records` is a key of another program
+        for k in set(d) - (_KNOWN_KEYS if ours else _KNOWN_KEYS - {"records"}):  # keys of another program: keep them
             doc.extra[k] = copy.deepcopy(d[k])
+        # the records of deleted shapes (issue #451); a reader before 1.5.0 kept a document's `records` under `extra`: what looks
+        # like a record comes back from there, and the rest stays as it was
+        older = doc.extra.get("records")
+        if isinstance(older, list) and any(is_record(r) for r in older):
+            rest = [r for r in older if not is_record(r)]
+            doc.extra.pop("records")
+            if rest:
+                doc.extra["records"] = rest
+        else:
+            older = None
+        doc.records = join_records(d.get("records") if ours else None, older)
+        # a record that breaks a rule (of another program, say) is not read: it stays under `extra`, before what is there,
+        # each once, so that opening and saving again does not add it twice
+        refused = [r for r in (d.get("records") or ()) if not is_record(r)] if ours else []
+        if refused:
+            had = doc.extra.get("records", [])
+            had = had if isinstance(had, list) else [had]
+            seen = {_text_of(r) for r in refused}
+            doc.extra["records"] = refused + [r for r in had if _text_of(r) not in seen]
         if deep:
             errs = validate_deep(doc)
             if errs:
@@ -1091,6 +1422,9 @@ def validate(d: Any) -> list[str]:
         return [f"schema_version: {older_error(d['schema_version'])}"]
     if not isinstance(d.get("doc_id"), str) or not d.get("doc_id"):
         e.append("doc_id: non-empty string required")
+    gone = d.get("records", [])            # before 1.5.0 a key of another program, kept under `extra`
+    if v is not None and v >= (1, 5, 0) and (not isinstance(gone, list) or not all(isinstance(r, dict) for r in gone)):
+        e.append("records: a list of objects required (the records of shapes that are no longer in the document)")
     vol = d.get("volume")
     vox = vol.get("voxel_size_um") if isinstance(vol, dict) else None
     shape = None

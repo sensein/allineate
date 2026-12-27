@@ -18,7 +18,7 @@ import {
 import { autoWindow, CHANNEL_SHADER, channelControls, channelFromLayer, isWhite, paletteColor, type ChannelDisplay } from '../channels.js';
 import { isResultLayer, isTraceLayer as isLabel, type LayerLike } from '../modes/state.js';
 import { MAX_VIEWS, scaleBar, type Place } from './arrangement.js';
-import { changedLook, lookKey, pictureKind, pictureLook, pictureTrack, withLook, type Look, type PictureKind } from './picture-look.js';
+import { changedLook, pictureKind, pictureLook, pictureTrack, withLook, type Look, type PictureKind } from './picture-look.js';
 import { closeMenu, openMenu, type MenuRow } from './popup.js';
 import type { Beside } from './slab-mri.js';
 import {
@@ -254,7 +254,7 @@ export function installSetViews(o: SetViewsOptions) {
       if (on.has(other(b.role))) {
         if (b.layer)
           out.push({
-            ...withLook(b.layer, set!.looks?.[lookKey(b.role)]),
+            ...withLook(b.layer, set!.looks?.[b.role]),
             ...(rough && fine(b) ? { crossSectionRenderScale: ROUGH } : {}),
             name: other(b.role),
           });
@@ -1127,16 +1127,15 @@ export function installSetViews(o: SetViewsOptions) {
       const l = asks(show_) ? undefined : b.layer;
       const kind = l ? pictureKind(l) : null;
       if (!l || !kind) return { role: b.role, name, kind: null, look: {}, opened: {}, track: [0, 1] };
-      const now = withLook(l, set!.looks?.[lookKey(b.role)]);
+      const now = withLook(l, set!.looks?.[b.role]);
       return { role: b.role, name, kind, look: pictureLook(now), opened: pictureLook(l), track: pictureTrack(now) };
     },
     /** changes how a picture beside the stains is shown; null: as it opened */
     setLook(role: Role, change: Look | null): void {
       const b = beside.find((q) => q.role === role);
       if (!set || !b?.layer) return;
-      const key = lookKey(role);
-      const looks = { ...set.looks, [key]: changedLook(b.layer, set.looks?.[key], change) };
-      if (!looks[key]) delete looks[key];
+      const looks = { ...set.looks, [role]: changedLook(b.layer, set.looks?.[role], change) };
+      if (!looks[role]) delete looks[role];
       if (Object.keys(looks).length) set.looks = looks;
       else delete set.looks;
       core.refreshViews();
@@ -1152,7 +1151,7 @@ export function installSetViews(o: SetViewsOptions) {
       const n = v[0]?.length ?? 0;
       if (!n) return null;
       if (kind === 'color') {
-        const l = colorLook(v.flat(), n, 255, set!.looks?.[lookKey(role)]?.gray ?? 0);
+        const l = colorLook(v.flat(), n, 255, set!.looks?.[role]?.gray ?? 0);
         return l && { black: l.black, white: l.white, gamma: l.gamma };
       }
       if (kind === 'stain') {

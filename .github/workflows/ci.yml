@@ -246,6 +246,10 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/smoke_test.mjs
+      - name: What the page says while a mode loads (over a slow connection, in each mode; also when a part does not come; issue #422; about a minute)
+        if: matrix.shard == 9
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/loading_text_test.mjs
       - name: Pull request preview path (the site at /allineate/ and /allineate/pr-1/ in one profile; each its own worker, a slab and a model run in both)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -342,10 +346,18 @@ jobs:
         if: matrix.shard == 12
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/comments_reload_test.mjs
+      - name: The history of a shape (a draft, edited by a second person, saved, opened again, merged, exported; issue 451)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/shape_history_test.mjs
       - name: Saved shapes after a reload without the image (as without a network; about a minute)
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/reload_offline_test.mjs
+      - name: Work done right after a reload, before the page has read what the browser kept (it stays, and the page asks about the older work; issue #492; about four minutes)
+        if: matrix.shard == 9
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/early_work_test.mjs
       - name: Saved shapes when their image opens again (issue #539; about three minutes)
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -487,6 +499,10 @@ jobs:
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/zoom_out_test.mjs
+      - name: A slab on a slow connection (the page does not blame the archive while data come; issue #438; about a minute)
+        if: matrix.shard == 8
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/slow_connection_test.mjs
       - name: Front page (the bare address only, nothing heavy loaded, keyboard, phone, datasets, project and folder; issue #289)
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -556,8 +572,12 @@ jobs:
         if: matrix.shard == 5
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/same_controls_test.mjs
-      - name: The settings of the MRI, the photo and the stains side by side (slab 33; each changes its own view, next slab, link; issue #547; about seven minutes)
-        if: matrix.shard == 2
+      - name: The ranges of several stains in Channels (the same as beside the MRI; one alone, changes by hand, links, projects, the home page; issue #549; about three minutes)
+        if: matrix.shard == 11
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/channel_ranges_test.mjs
+      - name: The settings of the MRI, the photo and the stains side by side (slab 33; each changes its own view, two other slabs, next slab, link; issue #547; about nine minutes)
+        if: matrix.shard == 9
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/view_settings_test.mjs
       - name: Colors with views side by side (each choice changes the view and shows or hides no stain, a stain alone keeps its color, links; issue #549; about eight minutes)
