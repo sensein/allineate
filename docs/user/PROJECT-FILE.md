@@ -133,6 +133,7 @@ Also not done:
   `trace`, or the first, and keeps the others: **Save project** writes all of them under their own names, unchanged,
   with the shown one as it is now. If you cleared the shown labels, or opened another view after loading, the page asks
   before it leaves any of them out. When you save on another image, the labels you keep are as they were last saved or exported.
+  The shapes of that image then belong to the project, too: a later save on any of its images has the shapes of all of them.
   `hwseg.project` reads all of them.
 - Shapes loaded from a file can be moved, reshaped, renamed, recolored, relabeled and deleted like new ones (issue #254).
   An edited shape keeps its author and created time, and the file records each edit: who, when, what kind, and what made

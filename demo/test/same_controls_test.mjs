@@ -76,10 +76,15 @@ for (const [name, open] of Object.entries(IMAGES)) {
 for (const [how, view] of Object.entries({ mouse: { width: 1440, height: 900 }, finger: { width: 1180, height: 820 } })) {
   const touch = how === 'finger', q = await made(['_T2w'], { viewport: view, hasTouch: touch }); await ready(q); await sleep(1500);
   const box = () => q.evaluate(() => { const r = document.getElementById('hw-display-pop').getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }), near = (a, b) => Math.abs(a[0] - b[0]) < 3 && Math.abs(a[1] - b[1]) < 3, press = (id) => (touch ? q.tap(id) : q.click(id));
-  if (touch) for (const m of MODES) {   // with fingers the slider of the planes is a line of the bar, and not over the image; in Annotate it lies low on the image
+  if (touch) for (const m of MODES) {   // with fingers the slider of the planes is wide, in the bar, and not over the image
     await q.evaluate((x) => window.__modes.setMode(x), m); await sleep(1200);
-    const [t, n, f] = await q.evaluate(() => ['hw-track', 'hw-plane-next', 'ng'].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }));
-    check(`${how}, ${m}: the slider of the planes is ${m === 'annotate' ? 'low on the image' : 'above the image'} and wide enough`, t[2] >= 200 && t[3] >= 44 && n[3] >= 44 && (m === 'annotate' ? t[1] > f[1] + f[3] / 2 : t[1] + t[3] <= f[1] + 1), JSON.stringify([t, n, f]));
+    const [t, n, f] = await q.evaluate(() => ['hw-track', 'hw-plane-next', 'ng'].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); })), low = await q.evaluate(([x, y, w, h]) => document.elementFromPoint(x + w / 2, y + h - 84)?.id, f);
+    check(`${how}, ${m}: the slider of the planes is above the image and wide enough, and the image is free where it was`, t[2] >= 200 && t[3] >= 44 && n[3] >= 44 && t[1] + t[3] <= f[1] + 1 && low === 'ng', JSON.stringify([t, n, f, low]));
+  }
+  // in Annotate a tool that brings options moves neither the image nor the buttons for the planes
+  if (touch) for (const s of [{ width: 1024, height: 768 }, { width: 744, height: 1133 }, view]) {
+    await q.setViewportSize(s); await q.evaluate(() => window.__modes.setMode('annotate')); await sleep(1500); const at = () => q.evaluate(() => JSON.stringify(['ng', 'hw-plane-prev', 'hw-plane-next'].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); })));
+    const was = await at(); await q.tap('#hw-rail button[data-tool="polygon"]'); await sleep(800); const now = await at(), wide = await q.evaluate(() => document.getElementById('hw-track').offsetWidth); await q.tap('#hw-rail button[data-tool="edit"]'); await sleep(300); check(`${how}, ${s.width} x ${s.height}: a drawing tool leaves the image and the plane buttons where they are`, now === was && wide >= 120, `${was} ${now} ${wide}`);
   }
   await q.evaluate((x) => window.__modes.setMode(x), MODES[0]); await sleep(800); await press('#hw-display'); await sleep(500); const cdp = touch ? await q.context().newCDPSession(q) : null, first = await box();
   const drag = async (dx, dy) => {
