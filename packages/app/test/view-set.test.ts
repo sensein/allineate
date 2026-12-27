@@ -4,6 +4,7 @@ import {
   bestGrid,
   defaultSets,
   fitTo,
+  inColors,
   nextImage,
   readViewSet,
   resultOver,
@@ -98,7 +99,7 @@ describe('two samples side by side', () => {
   it('keeps a sample that was named, also where there is one stain', () => {
     const s = made('samples', ['stain:YO', 'slab:MITU01/91/YO'], { changed: true });
     expect(fitTo(s, { stains: ['YO'], near: ['next', 'slab:MITU01/91/YO'] })).toEqual({ set: s, note: '' });
-    expect(readViewSet(JSON.parse(JSON.stringify(s)))).toEqual(s);
+    expect(readViewSet({ v: 2, ...JSON.parse(JSON.stringify(s)) })).toEqual(s);
     expect(readViewSet(made('samples', ['slab:../x/YO']))).toBeNull();
   });
 });
@@ -130,7 +131,7 @@ describe('results over the same image', () => {
   });
   it('come back from a link, and wait where there is none', () => {
     const s = defaultSets({ stains: ['YO'], results: ['cells (model)'] }).find((q) => q.set === 'results')!;
-    expect(readViewSet(JSON.parse(JSON.stringify(s)))).toEqual(s);
+    expect(readViewSet({ v: 2, ...JSON.parse(JSON.stringify(s)) })).toEqual(s);
     expect(readViewSet({ ...s, views: [{ show: ['stain:YO'], over: ['x', 3, 'labels'] }] })?.views[0]!.over).toEqual(['labels']);
     const r = fitTo(s, { stains: ['YO', 'NN'] });
     expect([r.set, r.note]).toEqual([null, 'There is no model result on this image. Results comes back with the next slab that has one.']);
@@ -151,11 +152,21 @@ describe('a set from a link or a file', () => {
   it('comes back as it was written, and is told from the arrangement of a stack', () => {
     const s = made('stains', ['stain:YO', 'stain:NN+stain:LEC'], { active: 1, layout: 'single', changed: true });
     s.views[0]!.own = { x: 1, y: 2, um: 0.5, z: 3 };
-    expect(readViewSet(JSON.parse(JSON.stringify(s)))).toEqual(s);
+    expect(readViewSet({ v: 2, ...JSON.parse(JSON.stringify(s)) })).toEqual(s);
     expect(readArrangement(s, 5)).toBeNull();
     const stack = { views: [{ plane: 2 }, { plane: 3, own: { x: 1, y: 2, um: 3 } }], active: 1 };
     expect(readViewSet(stack)).toBeNull();
     expect(readArrangement(stack, 5)).toEqual(stack);
+  });
+  it('a stain alone keeps its color; one from a link of before #549 is gray, as it was', () => {
+    const s = made('stains', ['stain:YO', 'stain:NN', 'stains']);
+    expect(readViewSet(s)!.views.map((v) => v.color)).toEqual([false, false, undefined]);
+    const colored = inColors(s);
+    expect(colored.views.map((v) => v.color)).toEqual([true, true, undefined]);
+    expect(readViewSet({ v: 2, ...colored })).toEqual(colored);
+    // on the next sample, with other stains, too
+    expect(fitTo(colored, { stains: ['YO', 'LEC'] }).set!.views.map((v) => v.color)).toEqual([true, true, undefined]);
+    expect(fitTo(s, { stains: ['YO', 'LEC'] }).set!.views.map((v) => v.color)).toEqual([undefined, undefined, undefined]);
   });
   it('drops what is not known', () => {
     for (const x of [null, 1, 'flip', [], {}, { set: 'x', views: [{ show: ['stains'] }] }, { set: 'flip', views: [{ show: ['<img>'] }] }])

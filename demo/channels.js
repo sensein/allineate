@@ -206,8 +206,8 @@ void main() {
   emitRGB(fire ? fireLut(u) : color * u);
 }`;
 var LUTS = ["color", "fire"];
-var PRESETS = ["gray", "fire", "red-green", "composite"];
-var CHANNEL_PALETTE = ["#00ff00", "#ff00ff", "#00ffff", "#ffff00", "#ff8000", "#4080ff"];
+var CHANNEL_PALETTE = ["#ff5be0", "#4be06b", "#4aa8ff", "#ffe14a", "#ff8000", "#7a5cff", "#b8f5ff"];
+var DISTINCT_COLORS = ["#ffe14a", "#7a5cff", "#00b48a", "#56b4e9", "#c04000", "#b8f5ff", "#4be06b"];
 var paletteColor = (i) => CHANNEL_PALETTE[(i % CHANNEL_PALETTE.length + CHANNEL_PALETTE.length) % CHANNEL_PALETTE.length];
 var MOST_LOG = Math.log(65536);
 var NG_IMAGE_OPACITY = 0.5;
@@ -286,9 +286,24 @@ function channelFromLayer(l, stainOf) {
     visible: l.visible !== false
   };
 }
-var memoryOf = (s) => s ? { solo: s.solo, visible: Object.fromEntries(s.channels.map((c) => [c.layer, c.visible])), preset: s.preset } : null;
+var memoryOf = (s) => s ? {
+  solo: s.solo,
+  visible: Object.fromEntries(s.channels.map((c) => [c.layer, c.visible])),
+  gray: s.channels.filter((c) => c.gray).map((c) => c.layer)
+} : null;
+var isWhite = (c) => c.color === "#ffffff" && c.lut === "color";
 function channelState(layers, o = {}) {
-  const channels = layers.filter((l) => l.type === "image").map((l) => channelFromLayer(l, o.stainOf));
+  const channels = layers.filter((l) => l.type === "image").map((l) => {
+    const c = channelFromLayer(l, o.stainOf);
+    const at = c.stain ? o.placeOf?.(c.stain) : void 0;
+    const fit = o.fitOf?.(c);
+    return {
+      ...c,
+      ...fit ? { fit } : {},
+      ...o.memory?.gray?.includes(c.layer) && isWhite(c) ? { gray: true } : {},
+      ...at !== void 0 && at >= 0 ? { at } : {}
+    };
+  });
   const overlays = layers.filter((l) => l.type === "segmentation").map((l) => ({ layer: l.name, visible: l.visible !== false, opacity: clamp(Number(l.selectedAlpha ?? 0.5), CONTROL_RANGE.opacity) }));
   const first = layers.find((l) => l.type === "image" && channelKind(l) !== "plain");
   const blend = first?.blend === "additive" ? "additive" : "default";
@@ -298,7 +313,7 @@ function channelState(layers, o = {}) {
     solo = m.solo;
     for (const c of channels) c.visible = m.visible[c.layer] ?? true;
   }
-  return { v: 1, blend, solo, preset: m?.preset ?? null, channels, overlays };
+  return { v: 1, blend, solo, channels, overlays };
 }
 var isShown = (s, c) => s.solo ? c.layer === s.solo : c.visible;
 var withChannels = (s, f) => ({ ...s, channels: s.channels.map(f) });
@@ -315,6 +330,8 @@ function setDisplay(s, layer, d) {
       const col = d.color === void 0 ? null : normColor(d.color);
       if (col) out.color = col;
       if (d.lut && LUTS.includes(d.lut)) out.lut = d.lut;
+      if (col && isWhite(out)) out.gray = true;
+      else if (!isWhite(out)) delete out.gray;
     }
     return out;
   });
@@ -343,104 +360,76 @@ function setOverlay(s, layer, o) {
     )
   };
 }
-function activeChannel(s) {
-  return s.channels.find((c) => c.layer === s.solo) ?? s.channels.find((c) => isShown(s, c)) ?? s.channels[0];
+var distinct = (k) => DISTINCT_COLORS[k % DISTINCT_COLORS.length];
+function distinctColors(s, layers) {
+  const of = s.channels.filter((c) => c.kind !== "custom" && layers.includes(c.layer));
+  return of.reduce((t, c, k) => setDisplay(t, c.layer, { color: distinct(k), lut: "color" }), of.length > 1 ? setBlend(s, "additive") : s);
 }
-function presetLook(p, i, active) {
-  switch (p) {
-    case "gray":
-      return active ? { visible: true, color: "#ffffff", fire: false } : { visible: false };
-    case "fire":
-      return active ? { visible: true, fire: true } : { visible: false };
-    case "red-green":
-      return i < 2 ? { visible: true, color: i ? "#00ff00" : "#ff0000", fire: false } : { visible: false };
-    case "composite":
-      return { visible: true, color: paletteColor(i), fire: false };
-  }
-}
-var presetOf = (all, active) => PRESETS.find(
-  (p) => all.every((c, i) => {
-    const r = presetLook(p, i, i === active);
-    return r.visible === c.visible && (!c.visible || !!r.fire === c.fire && (r.fire || r.color === c.color));
-  })
-) ?? null;
-function applyPreset(s, p, active = activeChannel(s)?.layer) {
-  let out = { ...s, blend: "additive", solo: null, preset: p };
-  s.channels.forEach((c, i) => {
-    const r = presetLook(p, i, c.layer === active);
-    if (r.visible) out = setDisplay(out, c.layer, { ...r.color ? { color: r.color } : {}, lut: r.fire ? "fire" : "color" });
-    out = setMuted(out, c.layer, !r.visible);
-  });
-  return out;
-}
+var isDistinct = (all) => all.length > 1 && all.every((c, k) => !c.fire && c.color === distinct(k));
 var entry = (s, layer) => s.channels.find((c) => c.layer === layer);
 var sameColors = (s, start) => s.blend === start.blend && s.channels.every((c) => {
   const o = entry(start, c.layer);
   return !o || c.color === o.color && c.lut === o.lut;
 });
-var isOriginal = (s, start) => sameColors(s, start) && s.solo === start.solo && s.channels.every((c) => c.visible === (entry(start, c.layer)?.visible ?? c.visible));
+var inColorOf = (c, o) => {
+  const out = { ...c, color: o.color, lut: o.lut };
+  delete out.gray;
+  return o.gray ? { ...out, gray: true } : out;
+};
 var NUMBERS = ["lo", "hi", "gamma", "contrast", "brightness"];
-var openedEntry = (o, now, c) => entry(o.view, c.layer) ?? o.view.channels.find((q) => q.stain && q.stain === c.stain && !entry(now, q.layer));
+var openedEntry = (o, now, c) => entry(o, c.layer) ?? o.channels.find((q) => q.stain && q.stain === c.stain && !entry(now, q.layer));
 function openedAs(now, was, added = /* @__PURE__ */ new Set()) {
-  if (!was || !was.view.channels.length) return { view: now, wanted: {} };
+  if (!was || !was.channels.length) return now;
   const more = now.channels.filter((c) => !openedEntry(was, now, c));
-  if (!more.length) return was;
   const bare = (c) => added.has(c.layer) ? { ...c, color: "#ffffff", lut: "color" } : c;
-  const wanted = Object.fromEntries(more.map((c) => [c.layer, c.visible]));
-  return {
-    view: { ...was.view, channels: [...was.view.channels, ...more.map((c) => ({ ...bare(c), visible: false }))] },
-    wanted: { ...was.wanted, ...wanted }
-  };
-}
-function wantShown(o, now, shown, gone = false) {
-  const wanted = { ...o.wanted };
-  now.channels.forEach((c, i) => {
-    const e = openedEntry(o, now, c);
-    if (!e || !gone && isShown(now, c) === !!shown[i]) return;
-    if (shown[i] || !e.visible || gone) wanted[e.layer] = !!shown[i];
-    else delete wanted[e.layer];
-  });
-  return { ...o, wanted };
+  return more.length ? { ...was, channels: [...was.channels, ...more.map((c) => ({ ...bare(c), visible: false }))] } : was;
 }
 function openedLook(o, now, shown) {
   const channels = now.channels.map((c, i) => {
     const e = openedEntry(o, now, c);
-    return { ...e ?? c, layer: c.layer, visible: !!shown[i] };
+    return {
+      ...e ?? c,
+      layer: c.layer,
+      visible: !!shown[i],
+      ...c.at === void 0 ? {} : { at: c.at },
+      ...c.fit ? { fit: c.fit } : {}
+    };
   });
-  const solo = channels.some((c) => c.layer === o.view.solo) ? o.view.solo : null;
-  const look = { ...now, channels, blend: o.view.blend, solo, preset: o.view.preset };
-  return now.channels.every((c, i) => !!shown[i] === !!openedEntry(o, now, c)?.visible) ? look : colored(look);
+  const solo = channels.some((c) => c.layer === o.solo) ? o.solo : null;
+  const look = { ...now, channels, blend: o.blend, solo };
+  return now.channels.every((c, i) => !!shown[i] === !!openedEntry(o, now, c)?.visible) ? look : beside(look);
 }
-var originalOf = (o, now) => openedLook(
+var opening = (o, s) => openedLook(
   o,
-  now,
-  now.channels.map((c) => {
-    const e = openedEntry(o, now, c);
-    return !e || (o.wanted[e.layer] ?? e.visible);
-  })
+  s,
+  s.channels.map((c) => isShown(s, c))
 );
-var showStains = (o, s, shown, untouched = colorsUntouched(o, s)) => untouched ? { ...backTo(s, openedLook(o, s, shown)), solo: null } : setShown(s, shown);
-function colorsUntouched(o, s) {
-  const shown = s.channels.map((c) => c.visible);
-  return sameColors(s, openedLook(o, s, shown));
-}
-var numbersOf = (c) => ({ ...Object.fromEntries(NUMBERS.map((k) => [k, c[k]])), opacity: c.opacity });
-function backTo(s, start) {
-  const solo = s.channels.some((c) => c.layer === start.solo) ? start.solo : null;
+var isOriginal = (o, s) => sameColors(s, opening(o, s)) && s.channels.every((c) => !c.gray === !openedEntry(o, s, c)?.gray) && !pageRanges(o, s).length;
+function originalColors(o, s) {
+  const start = opening(o, s);
+  const back = pageRanges(o, s);
   return {
     ...withChannels(s, (c) => {
-      const o = entry(start, c.layer);
-      return o ? { ...c, kind: c.kind === "custom" ? "custom" : o.kind, color: o.color, lut: o.lut, visible: o.visible } : c;
+      const e = entry(start, c.layer);
+      const range = e && back.includes(c.layer) ? { lo: e.lo, hi: e.hi } : {};
+      return e ? { ...inColorOf(c, e), ...range, kind: c.kind === "custom" ? c.kind : e.kind } : c;
     }),
-    blend: start.blend,
-    solo,
-    preset: start.preset
+    blend: start.blend
   };
 }
+var numbersOf = (c) => ({ ...Object.fromEntries(NUMBERS.map((k) => [k, c[k]])), opacity: c.opacity });
 var sameNumbers = (c, o, keys = NUMBERS) => keys.every((k) => Math.abs(c[k] - o[k]) < 1e-6);
-var rangesKept = (s, start) => s.channels.some((c) => {
-  const o = entry(start, c.layer);
-  return !!o && !sameNumbers(c, o);
+var asOpened = (c, e, keys = NUMBERS) => sameNumbers(c, e, keys) || !!c.fit && sameNumbers(c, { ...e, ...c.fit }, keys);
+function pageRanges(o, s) {
+  const start = opening(o, s);
+  return s.channels.filter((c) => {
+    const [e, then] = [openedEntry(o, s, c), entry(start, c.layer)];
+    return !!c.fit && !!e && !!then && asOpened(c, e, ["lo", "hi"]) && !sameNumbers(c, then, ["lo", "hi"]);
+  }).map((c) => c.layer);
+}
+var rangesKept = (o, s) => s.channels.some((c) => {
+  const e = openedEntry(o, s, c);
+  return !!e && !asOpened(c, e);
 });
 function isReset(s, start, layer) {
   const [c, o] = [entry(s, layer), entry(start, layer)];
@@ -453,9 +442,8 @@ function resetChannel(s, start, layer) {
   const seen = (c) => c.layer === layer || (solo ? c.visible : isShown(s, c));
   const out = {
     ...withChannels(s, (c) => ({
-      ...c,
       // a stain that opened hidden has the shader of a stain alone, which knows no color
-      ...c.layer === layer ? { ...numbersOf(o), color: o.color, lut: o.lut, kind: c.kind === "plain" ? o.kind : c.kind } : {},
+      ...c.layer === layer ? { ...inColorOf(c, o), ...numbersOf(o), kind: c.kind === "plain" ? o.kind : c.kind } : c,
       visible: seen(c)
     })),
     solo
@@ -474,40 +462,48 @@ function resetStain(o, s, layer) {
   const look = lookWith(o, s, layer);
   const c = entry(s, layer);
   const comesUp = !!c && !isShown(s, c) && look.channels.filter((q) => q.visible).length > 1;
-  const out = colored(resetChannel(s, look, layer));
+  const out = beside(resetChannel(s, look, layer));
   return comesUp ? { ...out, blend: look.blend } : out;
 }
 function rangeSet(o, s, layer) {
   const c = entry(s, layer);
   const e = c && openedEntry(o, s, c);
-  return !!c && !!e && !sameNumbers(c, e, ["lo", "hi", "gamma"]);
+  return !!c && !!e && !asOpened(c, e, ["lo", "hi", "gamma"]);
 }
 function isLook(o, s, layer) {
   const c = entry(s, layer);
   const e = c && openedEntry(o, s, c);
-  return !c || !e || c.color === e.color && c.lut === e.lut && sameNumbers(c, e);
+  return !c || !e || c.color === e.color && c.lut === e.lut && !c.gray === !e.gray && asOpened(c, e);
 }
 function backToLook(o, s, layer) {
   return withChannels(s, (c) => {
     const e = c.layer === layer && openedEntry(o, s, c);
-    return e ? { ...c, ...numbersOf(e), color: e.color, lut: e.lut, kind: e.kind } : c;
+    return e ? { ...inColorOf(c, e), ...numbersOf(e), kind: e.kind } : c;
   });
 }
 function colored(s) {
-  const bare = (c) => c.kind !== "custom" && c.color === "#ffffff" && c.lut === "color";
-  if (s.channels.filter((c) => c.visible).length < 2 || !s.channels.some((c) => c.visible && bare(c))) return s;
+  const bare = (c) => c.kind !== "custom" && !c.gray && isWhite(c);
+  if (s.solo || s.channels.filter((c) => c.visible).length < 2 || !s.channels.some((c) => c.visible && bare(c))) return s;
   return s.channels.reduce(
-    (t, c, i) => c.visible && bare(c) ? setDisplay(t, c.layer, { color: paletteColor(i) }) : t,
+    (t, c, i) => c.visible && bare(c) ? setDisplay(t, c.layer, { color: paletteColor(c.at ?? i) }) : t,
     setBlend(s, "additive")
   );
 }
-var setShown = (s, shown) => colored({ ...withChannels(s, (c, i) => ({ ...c, visible: !!shown[i] })), solo: null });
+var OPENING = { lo: 4, hi: 9, gamma: 1 };
+var isOpeningRange = (c) => c.kind !== "custom" && c.lo === OPENING.lo && c.hi === OPENING.hi && c.gamma === OPENING.gamma;
+function fitted(s) {
+  const on = s.channels.filter((c) => isShown(s, c));
+  if (on.length < 2) return s;
+  return on.reduce((t, c) => c.fit && isOpeningRange(c) ? setDisplay(t, c.layer, { lo: c.fit.lo, hi: c.fit.hi }) : t, s);
+}
+var beside = (s) => fitted(colored(s));
+var setShown = (s, shown) => beside({ ...withChannels(s, (c, i) => ({ ...c, visible: !!shown[i] })), solo: null });
 function showOnly(s, layer) {
   const alone = !s.solo && s.channels.every((c) => c.visible === (c.layer === layer));
   return alone ? setShown(
     s,
     s.channels.map(() => true)
-  ) : setSolo(s, layer);
+  ) : beside(setSolo(s, layer));
 }
 function channelControls(c) {
   return { color: c.color, fire: c.lut === "fire", lo: c.lo, hi: c.hi, contrast: c.contrast, brightness: c.brightness, gamma: c.gamma };
@@ -585,7 +581,6 @@ function serializeChannelState(s, start) {
     v: 1,
     blend: s.blend,
     solo: s.solo,
-    preset: s.preset,
     channels: s.channels.map((c) => ({
       layer: c.layer,
       stain: c.stain,
@@ -598,13 +593,20 @@ function serializeChannelState(s, start) {
       brightness: r3(c.brightness),
       gamma: r3(c.gamma),
       opacity: r3(c.opacity),
-      visible: c.visible
+      visible: c.visible,
+      ...c.gray ? { gray: true } : {},
+      ...c.fit ? { fit: { lo: r3(c.fit.lo), hi: r3(c.fit.hi) } } : {}
     })),
     overlays: s.overlays.map((o) => ({ layer: o.layer, visible: o.visible, opacity: r3(o.opacity) }))
   };
 }
 var str = (v, max = MAX_NAME) => typeof v === "string" && v.length <= max ? v : null;
 var numIn = (v, k, dflt) => typeof v === "number" && Number.isFinite(v) ? r3(clamp(v, CONTROL_RANGE[k])) : dflt;
+function readFit(x) {
+  const { lo, hi } = x && typeof x === "object" ? x : {};
+  const fit = { lo: numIn(lo, "lo", 0), hi: numIn(hi, "hi", 0) };
+  return fit.lo < fit.hi ? { fit } : {};
+}
 function parseChannelState(x, inner = false) {
   if (!x || typeof x !== "object") return null;
   const o = x;
@@ -615,19 +617,21 @@ function parseChannelState(x, inner = false) {
     const c = e;
     const layer = str(c.layer);
     if (!layer || channels.some((q) => q.layer === layer)) continue;
+    const look = { color: normColor(c.color) ?? "#ffffff", lut: c.lut === "fire" ? "fire" : "color" };
     channels.push({
       layer,
       stain: str(c.stain, 40) ?? "",
       kind: c.kind === "plain" || c.kind === "custom" ? c.kind : "channel",
-      color: normColor(c.color) ?? "#ffffff",
-      lut: c.lut === "fire" ? "fire" : "color",
+      ...look,
       lo: numIn(c.lo, "lo", 4),
       hi: numIn(c.hi, "hi", 9),
       contrast: numIn(c.contrast, "contrast", 1),
       brightness: numIn(c.brightness, "brightness", 0),
       gamma: numIn(c.gamma, "gamma", 1),
       opacity: numIn(c.opacity, "opacity", 1),
-      visible: c.visible !== false
+      visible: c.visible !== false,
+      ...c.gray === true && isWhite(look) ? { gray: true } : {},
+      ...readFit(c.fit)
     });
   }
   const overlays = [];
@@ -638,9 +642,8 @@ function parseChannelState(x, inner = false) {
     overlays.push({ layer, visible: v.visible !== false, opacity: numIn(v.opacity, "opacity", 0.5) });
   }
   const solo = typeof o.solo === "string" && channels.some((c) => c.layer === o.solo) ? o.solo : null;
-  const preset = PRESETS.find((p) => p === o.preset) ?? null;
   const start = inner ? null : parseChannelState(o.start, true);
-  return { v: 1, blend: o.blend === "additive" ? "additive" : "default", solo, preset, channels, overlays, ...start ? { start } : {} };
+  return { v: 1, blend: o.blend === "additive" ? "additive" : "default", solo, channels, overlays, ...start ? { start } : {} };
 }
 function autoWindow(v, o = {}) {
   const pLo = o.pLo ?? 5e-3, pHi = o.pHi ?? 0.998, floor = o.floor ?? Math.log(11);
@@ -778,19 +781,16 @@ export {
   CHANNEL_SHADER,
   CHANNEL_TAG,
   CONTROL_RANGE,
+  DISTINCT_COLORS,
   LUTS,
   MAX_CHANNELS,
   MOST_LOG,
-  PRESETS,
   SP_TOL,
   STAIN_NOTES,
   acquisitionStains,
-  activeChannel,
   applyChannelState,
-  applyPreset,
   asChannelLayer,
   autoWindow,
-  backTo,
   backToLook,
   channelControls,
   channelFromLayer,
@@ -799,27 +799,29 @@ export {
   channelPatch,
   channelState,
   channelVolume,
-  colorsUntouched,
   controlDefaults,
+  distinctColors,
+  fitted,
   gapText,
   isChannelShader,
+  isDistinct,
   isLook,
+  isOpeningRange,
   isOriginal,
   isReset,
   isShown,
   isStainReset,
+  isWhite,
   layerPatches,
   memoryOf,
   normColor,
   offsetTransform,
   openedAs,
   openedLook,
-  originalOf,
+  originalColors,
   paletteColor,
   parseChannelState,
   parseStainList,
-  presetLook,
-  presetOf,
   rangeSet,
   rangesKept,
   resetChannel,
@@ -835,10 +837,8 @@ export {
   setShown,
   setSolo,
   showOnly,
-  showStains,
   stainFromName,
   statedGap,
   tissueWindow,
-  wantShown,
   zarrIdsOf2 as zarrIdsOf
 };
