@@ -21,27 +21,34 @@ export class Line { constructor(n, wait = () => false) { this.n = n; this.wait =
 }
 export const LINE = new Line(8, (level) => UNPACK.full(level));                    // no more is read while many chunks wait to be unpacked
 UNPACK.onroom = () => LINE.next();
-// The reads of image data that run now (issue #442). A connection that stalls gives no error by itself, and a slow one has not stalled: a read ends
+// The reads from the archive that run now (issue #442). A connection that stalls gives no error by itself, and a slow one has not stalled: a read ends
 // when nothing came for Zarr.quietLimit. It may first wait for one of the six connections: what comes for others counts for it too, but only until a
 // read asked for after it is answered, since then it has a connection. A small picture goes behind all others, so it has no limit until it is answered.
 // Counted in four ticks, not by the clock: after the page itself stood still, what came meanwhile is read before the next tick.
 // What takes the connections is not always heard: another tab, and in a hidden tab the MRI. A read that waits behind these can count as silent. That
 // costs little: nothing of it has come yet, and it is asked for again.
+// Small files and lists of files (`small`) count too. The page asks for some of them outside the viewer's frame, with a copy of this file of its own: `n`, the
+// time of asking, is the same clock in both, so shell.js can tell its reads what came in the frame (issue #438).
 export const READS = {
   on: new Set(), n: 0, answered: 0, timer: 0,
   heard: -Infinity,                                                            // when something last came (Date.now())
   all: false,                                                                  // whether this page hears what comes for others (ng-hook.js). If not, a read has no limit until it is answered: it may stand behind them
-  /** `read(signal, came)` is one read; it calls `came` when its answer begins, and for each piece of it */
-  async go(signal, read, behind = false) {
-    const ctl = new AbortController(), stop = () => ctl.abort(), me = { n: ++this.n, ticks: 0, waits: true, behind, stop, silent: false };
-    const came = () => { me.ticks = 0; if (me.waits) { me.waits = false; this.answered = Math.max(this.answered, me.n); } this.hear(); };
+  /** `read(signal, came)` is one read; it calls `came` when its answer begins, and for each piece of it. `last`: when something last came that counts for it */
+  async go(signal, read, { behind = false, small = false } = {}) {
+    this.n = Math.max(this.n + 1e-3, Date.now());                              // no two alike
+    const ctl = new AbortController(), stop = () => ctl.abort(), me = { n: this.n, ticks: 0, waits: true, last: Date.now(), behind, small, stop, silent: false };
+    const came = () => { me.ticks = 0; me.last = Date.now(); if (me.waits) { me.waits = false; this.answered = Math.max(this.answered, me.n); } this.hear(); };
     if (signal.aborted) stop(); signal.addEventListener('abort', stop); this.on.add(me); this.timer ||= setInterval(() => this.tick(), Zarr.quietLimit / 4);
     try { return await read(ctl.signal, came); } catch (e) { throw me.silent ? Object.assign(new Error(`nothing came from the archive for ${Zarr.quietLimit / 1000} s`), { silent: true }) : e; }
     finally { signal.removeEventListener('abort', stop); this.on.delete(me); if (!this.on.size) { clearInterval(this.timer); this.timer = 0; } }
   },
-  /** something came: for one of these reads, or for another one that takes a connection (Neuroglancer reads the MRI itself, ng-hook.js) */
-  hear() { this.heard = Date.now(); for (const r of this.on) if (r.waits && r.n > this.answered) r.ticks = 0; },
-  tick() { for (const r of this.on) if (!(r.waits && (r.behind || !this.all)) && ++r.ticks > 4) { r.silent = true; r.stop(); } },
+  /** something came: for one of these reads, or for another one that takes a connection (Neuroglancer reads the MRI itself, ng-hook.js). `answered`: of another
+   *  copy of this file, when it asked for the latest of its reads that were answered */
+  hear(answered = 0) {
+    this.heard = Date.now(); this.answered = Math.max(this.answered, answered);
+    for (const r of this.on) if (r.waits && r.n > this.answered) { r.ticks = 0; r.last = this.heard; }
+  },
+  tick() { for (const r of this.on) if (!(r.waits && (r.behind || !(this.all || r.small))) && ++r.ticks > 4) { r.silent = true; r.stop(); } },
 };
 /** the bytes of an answer, read piece by piece; `came` is called for each */
 async function bytesOf(r, came) {
@@ -67,33 +74,24 @@ export function agreedSize(sizes) {
   const count = (s) => others.filter((q) => String(q) === String(s)).length;
   return { strip: one[0], used: others.reduce((best, s) => (count(s) > count(best) ? s : best)) };
 }
-// One read with a time limit: a connection that stalls gives no error by itself, and the slab would never open (#268). It also stops with
-// `signal`. Done by hand, since a browser from before 2024 may have no AbortSignal.any.
-async function limited(signal, read) {
-  const ctl = new AbortController(), stop = () => ctl.abort(); let late = false;
-  const timer = setTimeout(() => { late = true; stop(); }, Zarr.metaLimit);
-  signal.addEventListener('abort', stop); if (signal.aborted) stop();
-  try { return await read(ctl.signal); } catch (e) { throw late ? Object.assign(new Error(`no answer within ${Zarr.metaLimit / 1000} s`), { late }) : e; }
-  finally { clearTimeout(timer); signal.removeEventListener('abort', stop); }
-}
 // A JSON file of a zarr. S3 answers 404, or 403, for a file that is not there; anything else that fails is an error of the read.
 // `listing`: a listing of its files instead, as text; the ms before it is asked for again at once. That is only for a broken connection or a 403:
 // an archive that is busy (429, 5xx) or slow must not get more requests, so the caller asks again later (issue #395).
-// `signal`: stops the read, when it does not stay behind. `later`: a signal. Until it fires, the read stays behind the others that wait for a connection, without a limit, since that wait would count.
+// Without a limit for silence, a connection that stalls would keep a slab from opening (#268). `signal`: stops the read, when it does not stay behind. `later`: a signal. Until it fires, the read stays behind the others that wait for a connection, without a limit, since that wait would count.
 // Then it is asked again like any other, which is no failure: the browser cannot move a read that waits (issue #371).
 async function meta(url, later, signal = new AbortController().signal, listing = null) {
   // tried again like a chunk (Zarr._load): a passing 403 or server error must not leave out a strip and move the others
   const d = listing || Zarr.retryDelays;
   for (let t = 0, err; ; t++) {
     const behind = later && !later.aborted;
-    const read = async (how) => {
-      const r = await fetch(url, how); if (r.ok) return await (listing ? r.text() : r.json());
+    const read = async (how, came = () => {}) => {
+      const r = await fetch(url, how); came(); if (r.ok) { const text = new TextDecoder().decode(await bytesOf(r, came)); return listing ? text : JSON.parse(text); }
       if (r.status === 404 || (r.status === 403 && t >= Math.min(2, d.length))) throw Object.assign(new Error('the archive does not hold all files of this strip'), { lacks: 'data' });
       throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status });
     };
-    try { return await (behind ? read({ priority: 'low', signal: later }) : limited(signal, (stop) => read({ signal: stop }))); } catch (e) {
+    try { return await (behind ? read({ priority: 'low', signal: later }) : READS.go(signal, (stop, came) => read({ signal: stop }, came), { small: true })); } catch (e) {
       if (e.lacks || signal.aborted) throw e; if (behind && later.aborted) { t--; continue; }
-      err = e.message; if (listing && (e.late || e.status > 403)) t = d.length;
+      err = e.message; if (listing && (e.silent || e.status > 403)) t = d.length;
     }
     if (t >= d.length) throw new Error(`could not read the strip's ${listing ? 'list of files' : 'metadata'} (${err}); try again`);
     await sleep(d[t], signal);
@@ -138,8 +136,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export class Zarr {
   static reads = READS;                    // for other files of the page: a browser can have an older copy of this one for some minutes, and an import that it lacks would stop them
   static retryDelays = [250, 750, 2000];   // ms before each retry of a failed chunk fetch
-  static quietLimit = 60000;               // ms without anything from the archive until a read of image data is given up, and tried once more (READS)
-  static metaLimit = 60000;                // ms for one read of a metadata file or a listing, the wait for a free connection included; none for a read behind the others
+  static quietLimit = 60000;               // ms without anything from the archive until a read is given up, and tried again (READS)
   static newsLimit = 20000;                // ms without news from the archive until the page names the strips that still wait for a clear answer (shell.js): on a slow connection the listings wait behind the image
   /** `keep` false: the chunks are not kept, neither here nor in the cache that all zarrs share (small pictures, issue #407) */
   constructor(id, keep = true) {
@@ -231,7 +228,7 @@ export class Zarr {
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
           const buf = await bytesOf(r, came); this.net += buf.length;
           return buf;
-        }, !this.keep), signal);
+        }, { behind: !this.keep }), signal);
         if (arr instanceof Uint8Array) { const buf = arr; arr = null; arr = await UNPACK.unpack(buf, n, { level: l, signal, here: t === d.length, part }); }   // its place in the line is free meanwhile; at the last try the page does it, whatever fails in a worker
       } catch (e) { if (signal.aborted) throw abortError(signal); err = e; if (e.silent) silent++; if (outOfMemory(e)) freeChunks(); }
     }

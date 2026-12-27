@@ -37,6 +37,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   asked = [];
   READS.all = true;
+  READS.n = READS.answered = 0; // the clock starts anew in each test
   vi.stubGlobal('fetch', (url: string, o: { signal: AbortSignal; priority?: string }) =>
     new Promise<Response>((ok, no) => {
       let body!: ReadableStreamDefaultController<Uint8Array>;
@@ -276,5 +277,53 @@ describe('a part that takes longer than one request', () => {
     last(8).send(0, 48);
     last(8).end();
     expect(await ninth).toBe(200);
+  });
+});
+
+describe('a small file or a list of files (#438)', () => {
+  const list = () => {
+    let came!: () => void;
+    let end!: (v: string) => void;
+    const read = (signal: AbortSignal, c: () => void) =>
+      new Promise<string>((ok, no) => {
+        [came, end] = [c, ok];
+        signal.addEventListener('abort', () => no(new Error('aborted')));
+      });
+    const got = READS.go(new AbortController().signal, read, { small: true });
+    return { got, came: () => came(), end: (v: string) => end(v), me: [...READS.on].at(-1)! };
+  };
+  it('has the limit in every page, also where nobody says what comes for others', async () => {
+    READS.all = false;
+    const { got } = list();
+    const no = expect(got).rejects.toMatchObject({ silent: true });
+    await min(1.3);
+    await no;
+  });
+  it('waits for a connection while the viewer reads images, and is on its own once the viewer got what it asked for later', async () => {
+    const a = list();
+    const start = Date.now();
+    const no = expect(a.got).rejects.toMatchObject({ silent: true });
+    for (let i = 0; i < 5; i++) {
+      await min(0.8);
+      READS.hear(start - 1000); // the viewer still gets what it asked for before
+      expect(a.me.last).toBe(Date.now());
+    }
+    const quiet = Date.now();
+    await min(0.4);
+    READS.hear(start + 1000); // an answer to a read that came later: this one has a connection too
+    expect(a.me.last).toBe(quiet);
+    await min(0.9);
+    await no;
+  });
+  it('is not silent while its own data come', async () => {
+    const a = list();
+    READS.hear(Date.now() + 1);
+    for (let i = 0; i < 5; i++) {
+      await min(0.8);
+      a.came();
+      expect(a.me.last).toBe(Date.now());
+    }
+    a.end('all');
+    expect(await a.got).toBe('all');
   });
 });

@@ -284,7 +284,7 @@ box.append(el('b', '', 'allineate'), ' programmed model in the loop', el('br'), 
 document.body.append(box); if (EMBEDDED) box.style.display = 'none';
 // framed by a page of another origin (issue #71), which can overlay and click this one: Python code from a link does not run
 const FRAMED = crossOriginFramed(window);
-window.__hwNg = { status: '', runs: 0, busy: false, events: [], seq: 0, last: null, framed: FRAMED, regens: [], memory, parts: missingParts };   // events: the last 200 status messages, numbered by seq
+window.__hwNg = { status: '', runs: 0, busy: false, events: [], seq: 0, last: null, framed: FRAMED, regens: [], memory, parts: missingParts, reads: Zarr.reads };   // events: the last 200 status messages, numbered by seq; reads: what comes from the archive (shell.js)
 sayImpl = (t) => { document.getElementById('hw-s').textContent = t; window.__hwNg.status = t; window.__hwNg.events.push({ t: Date.now(), msg: t, n: ++window.__hwNg.seq }); if (window.__hwNg.events.length > 200) window.__hwNg.events.shift(); };
 for (const t of early.splice(0)) say(t);
 if (FRAMED) say('this page is inside a page of another site, which can cover and click it: Python code from links will not run here');
