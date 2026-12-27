@@ -1,8 +1,9 @@
 // A project file that comes while the page still starts (issue #387). Tab A opens a slab with two stains in Annotate and saves
 // the project. Fresh tabs then get that file before the code of the modes is there (held back by 2.5 s, as on a slow
 // connection): dropped on the page, and chosen with "Load project". Each time the page says that the file waits, and once the
-// page has started the file loads in full: its mode and both stains. A file dropped after the start loads in full too. All of
-// it under the site's Content Security Policy.
+// page has started the file loads in full: its mode and both stains. Save does not wait. A file dropped after the start loads
+// in full too. When the start stops with an error, the file still loads, and Save and Load project work. When the archive does
+// not answer, the file does not wait for the start's own view. All of it under the site's Content Security Policy.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import http from 'http';
@@ -33,12 +34,18 @@ const finish = async () => {
   console.log(`${fails ? `${fails} check(s) failed` : 'all checks passed'} (${secs(T0)})`); process.exit(fails ? 1 : 0);
 };
 const HOLD = 2500;                                                                // ms the code of the modes is held back
-/** a fresh tab; `hold`: the code of the modes comes HOLD ms late. The question before a project file loads is answered yes */
-async function fresh(url, hold = false) {
-  const ctx = await browser.newContext({ viewport: VIEW, acceptDownloads: true }), page = await ctx.newPage(), t = { ctx, page, errs: [] };
+const WAIT_MOST = 15000;                                                          // ms a file may wait while the archive does not answer
+/**
+ * a fresh tab; `hold`: the code of the modes comes HOLD ms late; `init`: [function, argument] run in the page before its own code; `archive`: the
+ * archive's answers wait in `t.held` while `t.holding`. The question before a project file loads is answered yes (`t.asked`: when)
+ */
+async function fresh(url, { hold = false, init = null, archive = false } = {}) {
+  const ctx = await browser.newContext({ viewport: VIEW, acceptDownloads: true }), page = await ctx.newPage(), t = { ctx, page, errs: [], held: [], holding: archive, asked: 0 };
   page.on('pageerror', (e) => t.errs.push(e.message.slice(0, 200)));
-  page.on('dialog', (d) => d.accept());
+  page.on('dialog', (d) => { t.asked ||= Date.now(); d.accept(); });
   if (hold) await ctx.route(/\/modes\.js$/, async (r) => { await sleep(HOLD); await r.continue(); });
+  if (init) await ctx.addInitScript(...init);
+  if (archive) await ctx.route(/dandiarchive\.s3\.amazonaws\.com/, (r) => (t.holding ? t.held.push(r) : r.fallback()));   // its data; the API has its stub
   await page.goto(`http://127.0.0.1:${PORT}/${url}`, { waitUntil: 'commit' });
   return t;
 }
@@ -57,6 +64,11 @@ async function settled(p) {
   if (!(await until(p, ready, null, 180000))) return false;
   await sleep(3000); return until(p, ready, null, 60000);
 }
+const free = (t) => { t.holding = false; for (const r of t.held.splice(0)) r.fallback().catch(() => {}); };
+const drop = async (p) => {
+  const dt = await fileIn(p, bytes, 'early-drop.allineate.zip');
+  await p.dispatchEvent('body', 'dragover', { dataTransfer: dt }); await p.dispatchEvent('body', 'drop', { dataTransfer: dt });
+};
 const fileIn = (p, bytes, name) => p.evaluateHandle(([b64, n]) => {
   const d = new DataTransfer(); d.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], n, { type: 'application/zip' })); return d;
 }, [Buffer.from(bytes).toString('base64'), name]);
@@ -75,13 +87,16 @@ await A.ctx.close();
 
 // ---------------------------------------------------------------- B, C: the file comes while the code of the modes is held back
 for (const [tag, how] of [['B', 'dropped on the page'], ['C', 'chosen with "Load project"']]) {
-  const t = await fresh('index.html?app=explore', true), t0 = Date.now();
+  const t = await fresh('index.html?app=explore', { hold: true }), t0 = Date.now();
   if (!(await until(t.page, () => !!window.__project, null, 60000))) { check(`${tag}: the page starts`, false); continue; }
-  if (tag === 'B') {
-    const dt = await fileIn(t.page, bytes, 'early-drop.allineate.zip');
-    await t.page.dispatchEvent('body', 'dragover', { dataTransfer: dt });
-    await t.page.dispatchEvent('body', 'drop', { dataTransfer: dt });
-  } else await t.page.setInputFiles('#proj-load', FILE);
+  if (tag === 'B') await drop(t.page);
+  else {
+    const said = await t.page.evaluate(async () => {                                // what the page says at once
+      const done = window.__project.save(); await new Promise((r) => setTimeout(r, 0)); const msg = (window.__project.last || {}).msg || ''; await done; return msg;
+    });
+    check('C: Save while the page starts does not wait: it says that the viewer is not ready', !/waits/.test(said) && /not ready/.test(said), said);
+    await t.page.setInputFiles('#proj-load', FILE);
+  }
   const early = await t.page.evaluate(() => ({ modes: !!window.__modes, said: (window.__project.last || {}).msg || '' }));
   check(`${tag}: ${how} before the code of the modes is there, the page says that it waits`, !early.modes && /waits until the page has started/.test(early.said),
     `${JSON.stringify(early)} (${secs(t0)})`);
@@ -98,15 +113,51 @@ for (const [tag, how] of [['B', 'dropped on the page'], ['C', 'chosen with "Load
   const t = await fresh('index.html?app=explore'), t0 = Date.now();
   if (!(await settled(t.page))) check('D: the page starts', false);
   else {
-    const dt = await fileIn(t.page, bytes, 'early-drop.allineate.zip');
-    await t.page.dispatchEvent('body', 'dragover', { dataTransfer: dt });
-    await t.page.dispatchEvent('body', 'drop', { dataTransfer: dt });
+    await drop(t.page);
     const said = await t.page.evaluate(() => (window.__project.last || {}).msg || '');
     await until(t.page, () => window.__project.last && /^loaded|not/.test(window.__project.last.msg) && !window.__project.busy, null, 180000);
     const ok = await settled(t.page), got = await seen(t.page), last = await t.page.evaluate(() => window.__project.last);
     check('D: dropped after the start, it loads in full, without waiting', !/waits/.test(said) && ok && !!last && /^loaded/.test(last.msg) && got.mode === want.mode
       && got.images.join() === want.images.join(), `${JSON.stringify(got)} | ${last && last.msg} (${secs(t0)})`);
     check('D: no page errors', t.errs.length === 0, t.errs.join(' ; '));
+  }
+  await t.ctx.close();
+}
+
+// ---------------------------------------------------------------- E: the start stops with an error while the file waits
+{
+  const STOP = 'the start stops here (made by the test)';
+  const t = await fresh('index.html?app=explore', { hold: true, init: [(stop) => {     // the start's first look at the review sets throws
+    let m; Object.defineProperty(window, '__modes', { configurable: true, get: () => m, set: (v) => {
+      m = v && new Proxy(v, { get: (o, k) => { if (k === 'structures') { m = o; throw new Error(stop); } return Reflect.get(o, k, o); } });
+    } });
+  }, STOP] }), t0 = Date.now();
+  if (!(await until(t.page, () => !!window.__project, null, 60000))) check('E: the page starts', false);
+  else {
+    await drop(t.page);
+    const ok = await settled(t.page), got = await seen(t.page), last = await t.page.evaluate(() => window.__project.last);
+    const free_ = await t.page.evaluate(() => !document.getElementById('proj-save').disabled && !document.getElementById('proj-load').disabled);
+    check('E: the start stops with an error: the file that waited loads in full, and Save and Load project work', ok && free_ && !!last && /^loaded/.test(last.msg)
+      && got.mode === want.mode && got.images.join() === want.images.join(), `${JSON.stringify(got)} | ${last && last.msg} | buttons ${free_ ? 'on' : 'off'} (${secs(t0)})`);
+    check('E: no page errors but the one the test made', t.errs.every((e) => e.includes(STOP)), t.errs.join(' ; '));
+  }
+  await t.ctx.close();
+}
+
+// ---------------------------------------------------------------- F: the archive does not answer while the page starts
+{
+  const t = await fresh('index.html?app=explore', { archive: true }), t0 = Date.now();
+  if (!(await until(t.page, () => !!(window.__modes && window.__project), null, 60000))) check('F: the page starts', false);
+  else {
+    const t1 = Date.now(); await drop(t.page);
+    while (!t.asked && Date.now() - t1 < WAIT_MOST) await sleep(100);                // the question before the file loads: it has stopped waiting
+    check(`F: the archive does not answer: the file does not wait for the start's own view (asks within ${WAIT_MOST / 1000} s)`, !!t.asked,
+      `${t.asked ? `asked after ${((t.asked - t1) / 1000).toFixed(1)} s` : 'not asked'}, ${t.held.length} answers held`);
+    free(t);
+    const ok = await settled(t.page), got = await seen(t.page), last = await t.page.evaluate(() => window.__project.last);
+    check('F: once the archive answers, the file is there in full', ok && !!last && /^loaded/.test(last.msg) && got.mode === want.mode && got.images.join() === want.images.join(),
+      `${JSON.stringify(got)} | ${last && last.msg} (${secs(t0)})`);
+    check('F: no page errors', t.errs.length === 0, t.errs.join(' ; '));
   }
   await t.ctx.close();
 }
