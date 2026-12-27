@@ -158,8 +158,8 @@ describe('the places of the strips', () => {
   it('must be those on screen', () => {
     expect(otherPlaces(im, im.strip_places)).toBeNull();
     expect(otherPlaces(im, null)).toBe('');
-    expect(otherPlaces(made('stated'), 'corrected 3.4')).toContain('illumination off');
-    expect(otherPlaces(im, 'stated')).toContain('illumination on');
+    expect(otherPlaces(made('stated'), 'corrected 3.4')).toContain('put them” on');
+    expect(otherPlaces(im, 'stated')).toContain('put them” off');
     expect(otherPlaces(made('corrected 1'), 'corrected 2')).toContain('corrected 1 places, the page has corrected 2 ones');
   });
 });

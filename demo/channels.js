@@ -17,10 +17,10 @@ var KINDS = VOLUME_KINDS.join("|");
 var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
 var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
 function parseSlabId(id) {
-  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[sj])?$/);
+  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[sjp])?$/);
   if (!m) return null;
-  const joined = m[2] === "~j";
-  return { ids: (m[1] ?? "").split("+"), seams: m[2] === "~s", even: joined, ...joined ? { joined } : {} };
+  const joined = m[2] === "~j" || m[2] === "~p";
+  return { ids: (m[1] ?? "").split("+"), seams: m[2] === "~s", even: m[2] === "~j", ...joined ? { joined } : {} };
 }
 var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 function volumeIdOf(url) {

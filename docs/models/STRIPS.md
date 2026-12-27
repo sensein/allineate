@@ -28,7 +28,7 @@ In ten of these pairs the stains are more than 20 µm further apart than stated 
 
 ## What the page does
 
-With **even illumination** switched on, the page also joins the strips:
+The page joins the strips, with even illumination on or off. **Strips where the files put them**, under **More** in the Display panel, shows them as the archive states them:
 
 - **One set of places for all stains.** The places come from one stain whose stated places are in order. The middle of its strips stays where the archive states it, and the correction is spread between the middles. All other stains follow by their true places. So tissue that belongs together lies together, within a stain and between stains.
 - **The voxel height is part of it.** The places and the voxel height belong together: the page uses the corrected height with the places fitted for it, and never one without the other. It says so for each stain. In depth, voxels are drawn with the size in the file. Stains with a corrected height therefore fit in the middle of the slab, and are up to 0.2 mm apart at its two faces.
@@ -44,7 +44,7 @@ Not repaired, and said on the page:
 - **Turned images.** Their strips cannot meet exactly: about 40 µm remain at each joint.
 - **Images that are not in the table** keep the stated places. The table has 153 acquisitions with 393 images.
 
-Switched off, the page shows the stored values at the stated places, with the average of both strips.
+With **Strips where the files put them** on, the page shows the stored values at the stated places, with the average of both strips. Even illumination is off then, because its field was made for the corrected places.
 
 How far tissue moves on screen against the stated places, in z / y / x:
 
@@ -102,10 +102,11 @@ The places have a version, the one of the list they come from (now 3.4). A shape
 
 | Where | Says |
 |---|---|
-| volume id of a slab | `~j`: page places with even illumination. Nothing: stated |
+| volume id of a slab | `~j`: page places with even illumination. `~p`: page places, stored counts. Nothing: stated |
 | a shape, `properties.params.places` | `corrected 3.4`, `stated`, or `mixed` when the visible channels differ |
 | a label file, `volume.places` | the same. Files at different places are not merged |
 | a link, `ui.places` | the version, when the corrected places were on screen |
+| a link, `ui.strips` | `page` or `files`: where the strips lie. A link without it is older: with even illumination `page`, else `files`, as it was made |
 | in the page, `__hwNg.places()` | version, heights, and what is not known, for each slab on screen |
 
 The note under the switch says when a link, a shape or a result was made with other places. Nothing is moved silently.

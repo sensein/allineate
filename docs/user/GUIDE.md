@@ -239,14 +239,17 @@ the camera of the viewer has the outlines and that first sentence in it. A broke
 Entries that start with **How sure** show, as colored areas, where the regions of a set are tested, not tested, or close to a border. The name
 under the pointer says the same for one place. If the order of some sections is in question, the warning sign names them. A link
 keeps the layer on. If something is wrong, mark it in **Annotate** and add a comment. The regions of a slab fit its strips at their
-corrected places, so they need **Even illumination** and the whole slab.
+corrected places. They go off while **Strips where the files put them** is on, and need the whole slab. Even illumination does not matter to them.
 
 **Even illumination**, at the top of the **Display** panel, removes the strips, the fine lines and the change of brightness with
 depth from the display. It is on at first; the switch or the key **I** shows the stored image. Next to it the page says what
 you see: **even**, **stored** or **no correction**. Click that for the reason. The correction can also add soft light or dark
 patches that are not in the tissue, so compare a finding with the stored image. It changes what you see only: models and
-Python read the stored values. The switch also joins the strips where they fit together and shows the sharper one where two overlap,
-because the archive often states their places wrongly. All stains of a slab move together, so they stay on each other. The note says how far tissue moves
+Python read the stored values.
+
+**Where the strips lie** does not depend on it. The page puts the strips of a slab where they fit together and shows the sharper one where two overlap,
+because the archive often states their places wrongly. All stains of a slab move together, so they stay on each other. To check the original data, open
+**More** in the **Display** panel and check **Strips where the files put them**. Even illumination and the regions are off meanwhile. The note says how far tissue moves
 and what could not be measured; [STRIPS.md](../models/STRIPS.md) has the details. Shapes do not move: the note says when some were
 drawn with the strips at other places. A link opens with the setting it was copied with, and older links open as stored. An address
 that you write yourself, such as `?sub=MITU01&stain=NN&sample=33`, opens with it on; add `&even=0` for the stored image. Slabs are bent, so **Go to the middle of
@@ -292,8 +295,8 @@ some places are off by more than 4 mm. The menu of the MRI view says so too.
 Shapes are drawn and changed in the views of stains only. In the MRI and the photo, dragging with **Select** moves the image, also on a
 point of a shape. With the other tools, hold Space and drag there, or drag with the middle button.
 
-For some slabs the files put strips at wrong places. With **Even illumination** on, the strips stand at corrected places, and the MRI and
-the photo follow them. With it off, the page names each strip that is more than 0.24 mm off (two voxels of the MRI), and says how far.
+For some slabs the files put strips at wrong places. The page shows the strips at corrected places, and the MRI and
+the photo follow them. With **Strips where the files put them** on, the page names each strip that is more than 0.24 mm off (two voxels of the MRI), and says how far.
 
 The name on a view is its menu. A name in it shows only that stain, and a box adds a stain in color. **Match brightness to this
 place** sets the range from the part of the image on screen, which helps at cell level. **×** takes a view away and **+ View** adds one,
