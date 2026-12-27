@@ -47,6 +47,10 @@ export interface Named {
   name: string;
   /** `#rrggbb` */
   color: string;
+  /** what the file says of this region in this image */
+  certainty?: string;
+  testedAs?: string;
+  borderMm?: number;
 }
 export interface LabelImage {
   values: Values;
@@ -259,12 +263,21 @@ function namesOf(x: unknown): Map<number, Named> {
   const o = obj(x);
   const out = new Map<number, Named>();
   const isId = (v: unknown): v is number => Number.isInteger(v) && (v as number) > 0 && (v as number) <= 0xffffffff;
-  for (const p of list(o.properties).slice(0, LIMITS.labels).map(obj))
-    if (isId(p['label-value']))
-      out.set(p['label-value'], { name: typeof p.name === 'string' ? shownName(p.name, LIMITS.name) : '', color: '#ffffff' });
+  const text = (v: unknown) => (typeof v === 'string' && v !== 'n/a' ? shownName(v, LIMITS.name) : '');
+  for (const p of list(o.properties).slice(0, LIMITS.labels).map(obj)) {
+    if (!isId(p['label-value'])) continue;
+    const [certainty, testedAs, mm] = [text(p.certainty), text(p.tested_as), p.border_error_mm];
+    out.set(p['label-value'], {
+      name: typeof p.name === 'string' ? shownName(p.name, LIMITS.name) : '',
+      color: '#ffffff',
+      ...(certainty ? { certainty } : {}),
+      ...(testedAs ? { testedAs } : {}),
+      ...(typeof mm === 'number' && Number.isFinite(mm) ? { borderMm: mm } : {}),
+    });
+  }
   for (const c of list(o.colors).slice(0, LIMITS.labels).map(obj)) {
     const id = c['label-value'];
-    if (isId(id)) out.set(id, { name: out.get(id)?.name ?? '', color: hex(c.rgba) });
+    if (isId(id)) out.set(id, { name: '', ...out.get(id), color: hex(c.rgba) });
   }
   return out;
 }
