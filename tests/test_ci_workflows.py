@@ -411,9 +411,20 @@ def test_only_one_job_of_all_workflows_may_write_deployments():
     may = [(path.name, j) for path in sorted(PREVIEW.parent.glob("*.yml")) for j, job in _load(path)["jobs"].items()
            if (_permissions(_load(path), job) or {}).get("deployments") == "write"]
     assert may == [("pr-preview.yml", "deployments")], may
-    steps = _preview()["jobs"]["deployments"]["steps"]
-    assert len(steps) == 2 and str(steps[0]["uses"]).startswith("actions/checkout@"), steps
-    assert "${{" not in steps[1]["run"] and "pr_previews.py deployments" in steps[1]["run"], steps[1]
+    job = _preview()["jobs"]["deployments"]
+    assert job["continue-on-error"] is True, "the site is online by then"
+    assert job["env"] == {
+        "GH_TOKEN": "${{ github.token }}",
+        "GH_REPO": "${{ github.repository }}",
+        "MANIFEST": "${{ needs.assemble.outputs.manifest }}",
+        "PAGE_URL": "${{ needs.deploy.outputs.page_url || format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name) }}",
+    }, "nothing of a pull request but the manifest"
+    checkout, write = job["steps"]
+    assert str(checkout["uses"]).startswith("actions/checkout@")
+    assert set(write) == {"name", "run"} and write["run"].splitlines() == [
+        """printf '%s' "$MANIFEST" > "$RUNNER_TEMP/manifest.json\"""",
+        'python3 scripts/pr_previews.py deployments --manifest "$RUNNER_TEMP/manifest.json" --url "$PAGE_URL"',
+    ], write
 
 
 def test_preview_deploy_job_runs_no_repository_code():

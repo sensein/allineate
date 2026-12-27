@@ -200,7 +200,9 @@ that is both a file and a directory. A malformed or failed artifact skips only i
     preview is not online for another reason (no space, say). They are marked as transient, so GitHub calls the old ones "destroyed".
   - GitHub ends older deployments of an environment by itself (`auto_inactive`). That is off, because the others belong to
     other pull requests.
+  - Those that ended more than 30 days ago are deleted, the oldest first and at most 50 in a run.
   - If GitHub refuses a call, the run warns and stays green. The next run tries again.
+  - Running this job again on an old run shows that run's older commits as online, until the next run of "PR previews" corrects it.
 - **Concurrency.** The two Pages deployers never deploy at the same moment: CI's `deploy` job and this workflow's
   `deploy` job share the job-level group `pages` (`cancel-in-progress: false`). A group keeps one running and one pending
   job, and a newer pending job replaces the older one. That could cancel a pending production deployment, so each
