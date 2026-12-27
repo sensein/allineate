@@ -74,12 +74,12 @@ check('after a reload no outline of the file is drawn, as its shapes are not in 
 check('the page says what the saved file has and the reload could not bring back, and counts it as not saved',
   says(now, /The saved file has 2 shapes and 2 comments that the reload could not bring back\. Open the file again to have them\./) && now.unsaved === 1, J(now));
 let s = await B.save('cancel');
-check('Save asks first, names the shapes, and "Do not save" makes no file', /Save without these shapes and comments\?/.test(s.asked) && /2 shapes and 2 comments/.test(s.asked) && !s.file, s.asked);
+check('Save asks first, names the shapes, and "Do not save" makes no file', /Save without them\?/.test(s.asked) && /has 2 shapes and 2 comments that/.test(s.asked) && !s.file, s.asked);
 // another file does not bring them back
 const other = await page('Cy'); await other.draw(1600, false); const third = await other.save(); await other.ctx.close();
 now = await B.open(labelFile(third.doc, 'other.json'), true); now = await B.says(/has 2 shapes/);
 check('"Load labels" of another file: the line and the question stay', now.shapes.length === 1 && says(now, /has 2 shapes and 2 comments/), J(now));
-s = await B.save('cancel'); check('... and Save still asks', /Save without these shapes and comments\?/.test(s.asked) && !s.file, s.asked);
+s = await B.save('cancel'); check('... and Save still asks', /has 2 shapes and 2 comments that/.test(s.asked) && !s.file, s.asked);
 now = await B.open(saved.file);
 check('opening the saved file again brings them back, and the line goes', now.shapes.length === 2 && now.rows === 2 && now.comments === 2 && !/could not bring back/.test(now.told) && now.unsaved === 0, J(now));
 s = await B.save(); check('... and Save asks no more, and writes the same shapes', !s.asked && J(s.ids) === J(first.ids) && J(s.doc).includes('By Ben'), J([s.asked, s.ids]));
@@ -90,7 +90,7 @@ B = await page('Ben'); now = await B.open(labelFile(bare(first.doc), 'bare.json'
 const plain = await B.save(); now = await B.again(0);
 check('without comments: after a reload the page says that the 2 shapes are not here, and draws none', !!plain.file && now.drawn.length === 0 && now.rows === 0
   && says(now, /The saved file has 2 shapes that the reload could not bring back\./) && now.unsaved === 1, J(now));
-s = await B.save('save'); check('Save asks "Save without these shapes?", and "Save without them" writes a file without them', /Save without these shapes\?/.test(s.asked) && !!s.file && s.ids.length === 0 && (await B.state()).unsaved === 0, J([s.asked, s.ids]));
+s = await B.save('save'); check('Save asks, and "Save without them" writes a file without them', /has 2 shapes that/.test(s.asked) && !!s.file && s.ids.length === 0 && (await B.state()).unsaved === 0, J([s.asked, s.ids]));
 await B.ctx.close();
 
 // ---- unedited: the file that was opened is the saved file; a file with labels that no shape holds
@@ -98,7 +98,7 @@ B = await page('Ben'); const loose = bare(first.doc); loose.annotations = loose.
 now = await B.open(labelFile(loose, 'loose.json'), true); check('a file with one shape and labels that no shape holds', now.shapes.length === 1, J(now));
 now = await B.again(0);
 check('opened, nothing edited, reloaded: the page says that the shape and the labels are not here', now.drawn.length === 0 && says(now, /The saved file has 1 shape and labels that no shape holds\. The reload could not bring them back\./) && now.unsaved === 1, J(now));
-s = await B.save('cancel'); check('... and Save asks about both', /Save without these shapes and labels\?/.test(s.asked) && !s.file, s.asked);
+s = await B.save('cancel'); check('... and Save asks about both', /has 1 shape and labels that no shape holds/.test(s.asked) && !s.file, s.asked);
 now = await B.open(labelFile(loose, 'loose.json'), true); check('opening it again brings them back', now.shapes.length === 1 && !/could not bring back/.test(now.told) && now.unsaved === 0, J(now));
 await B.ctx.close();
 
