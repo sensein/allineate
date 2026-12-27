@@ -18,7 +18,9 @@ export function installProject(opts: {
   uiState: () => Record<string, unknown>;
   restore: (saved: { ui: Record<string, unknown>; ng: unknown }, source?: string) => Promise<void>;
   /** asks about what the last file has and this page does not since a reload; false: do not save */
-  askAway?: () => Promise<boolean>;
+  askAway?: (also?: string) => Promise<boolean>;
+  /** call it before a file is made; what it gives back is called once the file is out */
+  savePoint?: (h: ProjectUiHook) => () => void;
   /** says that names typed for the shapes of these label documents go into the file; false: do not save */
   sayNames?: (texts: string[]) => Promise<boolean>;
   /** what went wrong, for the image; '': no longer. `close`: the person has read it */
@@ -44,6 +46,9 @@ export interface ProjectUi {
   takes: (f: File) => Promise<boolean>;
   /** how many label sets of the opened project file the view does not show */
   otherSets: (hook: unknown) => number;
+  /** the project file whose labels a view shows, or null, and: this view shows them now (packages/app/src/saved-shapes.ts, #539) */
+  shownIn: (hook: unknown) => { docs: { name: string; text: string }[]; same: boolean } | null;
+  follow: (hook: unknown, p: { docs: { name: string; text: string }[]; same: boolean }) => void;
   readonly last: { ok: boolean; msg: string } | null;
   readonly busy: boolean;
 }

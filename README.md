@@ -23,7 +23,7 @@ The pilot this grew out of is archived in [`pilot/`](pilot/README.md).
 - **Viewing.** You choose subject, stain, sample and acquisition. Adjacent strips of a slab are stitched in the browser
   into one virtual volume, served to Neuroglancer by a service worker. Only the chunks in view are fetched from DANDI's S3
   bucket. You can also paste a dashboard or Neuroglancer link.
-- **Channels** (issue #18). The Channels panel (in Explore and Annotate) shows the
+- **Channels** (issue #18). The Display panel (in every mode) shows the
   other stains of the same acquisition (NN next to YO, or `?channels=NN` in a link) as channel layers, each with its own
   color, black point, white point, gamma and opacity, presets (gray, fire, red-green, composite) and model results as
   overlays. Links keep it. Models run on the first channel. See [`docs/user/CHANNELS.md`](docs/user/CHANNELS.md).
