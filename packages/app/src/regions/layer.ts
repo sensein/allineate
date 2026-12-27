@@ -71,6 +71,7 @@ export function createRegionLayer(viewer: OverlayViewer, doc: Document, tell: Te
   };
 
   function draw(p: Panel) {
+    if (!at) return;
     let c = made.get(p.element);
     if (!c) {
       c = doc.createElement('canvas');
@@ -86,8 +87,8 @@ export function createRegionLayer(viewer: OverlayViewer, doc: Document, tell: Te
     const g = c.getContext('2d')!;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, w, h);
-    const m = at && pixels(v);
-    if (!at || !m) return;
+    const m = pixels(v);
+    if (!m) return;
     g.setTransform(k, 0, 0, k, 0, 0);
     g.lineJoin = 'round';
     const seen = at(v.mid.z).filter(({ box }) => {
@@ -182,7 +183,12 @@ export function createRegionLayer(viewer: OverlayViewer, doc: Document, tell: Te
   return {
     set(f, l) {
       [at, look] = [f, l];
-      if (!f) over = 0;
+      if (!f) {
+        // the canvases go, not only what is on them: a cleared one can stay on screen until something else is drawn
+        over = 0;
+        for (const c of made.values()) c.remove();
+        made.clear();
+      }
       redraw();
     },
     redraw,

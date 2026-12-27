@@ -158,9 +158,9 @@ The correction needs to know where strips overlap. Several problems turned up:
 
 ## In the app
 
-**Even illumination**, in the top bar of every mode, switches the correction on and off without moving the view (issues #236, #273). The key `I` does the same.
+**Even illumination**, in the top bar of every mode, switches the correction on and off without moving the view (issues #236, #273). The key `I` does the same. The strips stay where they fit together in both cases; a switch of its own shows them where the files put them (#374, [STRIPS.md](STRIPS.md)).
 
-- **On at first.** A link and a project file keep the setting. Older ones without it open as stored. An address that names a slab (`?sample=98`) opens with it on, and `?even=0` in it turns it off.
+- **On at first.** A link and a project file keep the setting. Older ones without it open as stored, with the strips where the files put them. An address that names a slab (`?sample=98`) opens with it on, and `?even=0` in it opens it as stored, where the files put the strips.
 - **The state is next to the switch:** "even", "stored", "no correction", or the stains that are even when some are not. Click it for the reason and the limits.
 - **Labels and review decisions record the image they were made on** ([SCHEMA.md](../labels/SCHEMA.md), "Vector shapes").
 

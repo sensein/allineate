@@ -239,16 +239,21 @@ larger parts of the brain it belongs to. With the mouse, your annotations at tha
 ([section 4](#4-draw-and-label-regions-annotate)). The line below the name of the labels says which template and which atlas they come from.
 **The warning sign** above the image shows how many warnings hold for what is on screen, such as "Made by software, not checked by an
 anatomist." Point at it, or touch it, to read them. **How sure is it?** shows what the file says about its own errors. A picture saved with
-the camera of the viewer has the outlines and that first sentence in it. A broken line marks a region that the file says not to use. When several sets exist, choose one from the list. A link
+the camera of the viewer has the outlines and that first sentence in it. A broken line marks a region that the file says not to use. When several sets exist, choose one from the list.
+Entries that start with **How sure** show, as colored areas, where the regions of a set are tested, not tested, or close to a border. The name
+under the pointer says the same for one place. If the order of some sections is in question, the warning sign names them. A link
 keeps the layer on. If something is wrong, mark it in **Annotate** and add a comment. The regions of a slab fit its strips at their
-corrected places, so they need **Even illumination** and the whole slab.
+corrected places. They go off while **Strips where the files put them** is on, and need the whole slab. Even illumination does not matter to them.
 
 **Even illumination**, at the top of the **Display** panel, removes the strips, the fine lines and the change of brightness with
 depth from the display. It is on at first; the switch or the key **I** shows the stored image. Next to it the page says what
 you see: **even**, **stored** or **no correction**. Click that for the reason. The correction can also add soft light or dark
 patches that are not in the tissue, so compare a finding with the stored image. It changes what you see only: models and
-Python read the stored values. The switch also joins the strips where they fit together and shows the sharper one where two overlap,
-because the archive often states their places wrongly. All stains of a slab move together, so they stay on each other. The note says how far tissue moves
+Python read the stored values.
+
+**Where the strips lie** does not depend on it. The page puts the strips of a slab where they fit together and shows the sharper one where two overlap,
+because the archive often states their places wrongly. All stains of a slab move together, so they stay on each other. To check the original data, open
+**More** in the **Display** panel and check **Strips where the files put them**. Even illumination and the regions are off meanwhile. The note says how far tissue moves
 and what could not be measured; [STRIPS.md](../models/STRIPS.md) has the details. Shapes do not move: the note says when some were
 drawn with the strips at other places. A link opens with the setting it was copied with, and older links open as stored. An address
 that you write yourself, such as `?sub=MITU01&stain=NN&sample=33`, opens with it on; add `&even=0` for the stored image. Slabs are bent, so **Go to the middle of
@@ -294,8 +299,8 @@ some places are off by more than 4 mm. The menu of the MRI view says so too.
 Shapes are drawn and changed in the views of stains only. In the MRI and the photo, dragging with **Select** moves the image, also on a
 point of a shape. With the other tools, hold Space and drag there, or drag with the middle button.
 
-For some slabs the files put strips at wrong places. With **Even illumination** on, the strips stand at corrected places, and the MRI and
-the photo follow them. With it off, the page names each strip that is more than 0.24 mm off (two voxels of the MRI), and says how far.
+For some slabs the files put strips at wrong places. The page shows the strips at corrected places, and the MRI and
+the photo follow them. With **Strips where the files put them** on, the page names each strip that is more than 0.24 mm off (two voxels of the MRI), and says how far.
 
 The name on a view is its menu. A name in it shows only that stain, and a box adds a stain in color. **Match brightness to this
 place** sets the range from the part of the image on screen, which helps at cell level. **×** takes a view away and **+ View** adds one,
@@ -537,6 +542,8 @@ replaced before you say yes.
   person can see it.
 - Not kept: a polygon that is not finished, a comment that was not sent, annotations drawn with Neuroglancer's own tools, and corrected image facts.
 - Undo starts new after the work is brought back.
+- The shapes of a layer that you had hidden come back too, also with a link. If the image shows more shapes than the list has, Save says how many
+  and asks first.
 - If the image takes long, the page says after ten seconds that your unsaved work waits for it. **Save project** waits for that work, too, and asks before
   it makes a file without it.
 - **Reload frame** in the browser's menu loads only the image view again. Saved and unsaved shapes and comments stay, also those of a file.
@@ -555,6 +562,8 @@ outline is another. When a shape's outline or fill must stay as it is, its box s
 shape with holes or more than one piece, or labels where another tool painted over the shapes.
 A reload does not bring back what came from a file: its shapes, its other labels and their comments. Their outlines are not drawn then.
 The page says what the saved file has that is not here, counts it as not saved, and asks before you save. Open the file again to have them.
+Your own shapes come back with the reload, and Save waits until they are back. With more than 20, they wait for your approval in the bar
+above, and Save asks first. The page says which ones the reload could not bring back, for example over the limit of 500.
 [PROJECT-FILE.md](PROJECT-FILE.md) gives the details: what is saved, the limits on files from others, and how to read a
 project file in Python.
 

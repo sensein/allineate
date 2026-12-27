@@ -115,7 +115,8 @@ function misplacedBy(moved: readonly [number, number][]) {
     moved.length > 1
       ? ['at wrong places', 'they stand at their corrected places']
       : ['at a wrong place', 'it stands at its corrected place'];
-  return `The files put strip${moved.length > 1 ? 's' : ''} ${names(moved.map((q) => q[0]))} ${where}, ${size} mm off. With even illumination on, ${they}.`;
+  const which = `strip${moved.length > 1 ? 's' : ''} ${names(moved.map((q) => q[0]))}`;
+  return `The files put ${which} ${where}, ${size} mm off. With “Strips where the files put them” off, ${they}.`;
 }
 /** What to say of the strips of a stain at the places of the files: `out` lie elsewhere, and of `moved` it is known how far. */
 export const strayText = (out: readonly number[] = [], moved: readonly [number, number][] = []): string[] => {
@@ -177,13 +178,15 @@ export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | n
     return {
       no:
         `The MRI cannot be shown for this image: ${own.no}.` +
-        (page && !at.corrected ? ' With even illumination on, they stand at their corrected places and fit the MRI much better.' : ''),
+        (page && !at.corrected
+          ? ' With “Strips where the files put them” off, they stand at their corrected places and fit the MRI much better.'
+          : ''),
     };
   if (at.corrected && !page)
     return {
       no: warn
         ? `${warn} Its place in the MRI is not known.`
-        : 'The MRI cannot be shown at the corrected places of the strips. With even illumination off, it is shown at the places in the files.',
+        : 'The MRI cannot be shown at the corrected places of the strips. With “Strips where the files put them” on, it is shown there.',
     };
   const fit = fitted(p, at);
   const by = fit?.by;
