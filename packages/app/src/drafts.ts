@@ -242,7 +242,7 @@ export class Drafts {
     clearTimeout(timer);
     if (ours) this.mine = id;
     if (ours && (this.before?.id === id || this.entry === id)) this.claims.set(id, c);
-    else void c.got.then(() => c.end()); // a copy gets it once the other tab is closed. That work is then asked about, as that of any closed tab
+    else c.end(); // a copy stops asking at once: a tab that is loaded again must not wait behind it. When that tab is closed, its work is asked about, as any
     return ours;
   }
   /** this page goes on in the entry `id`. The one it had stays in the browser as it is */

@@ -619,6 +619,10 @@ describe('work of a tab that is only still loading (#575)', () => {
     first.adopt((await first.own('a'))!.draft!);
     const copy = b.page({ now: null }, new Map(b.tab));
     expect(await copy.own('a')).toMatchObject({ draft: null, elsewhere: true });
+    expect(
+      b.queues.get(a.id),
+      'the copy does not wait for it: it would get it before the first tab when that is loaded again',
+    ).toHaveLength(1);
     copy.settle();
     later(60_000);
     await first.leave();

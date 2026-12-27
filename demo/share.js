@@ -870,7 +870,7 @@ var Drafts = class _Drafts {
     clearTimeout(timer);
     if (ours) this.mine = id;
     if (ours && (this.before?.id === id || this.entry === id)) this.claims.set(id, c);
-    else void c.got.then(() => c.end());
+    else c.end();
     return ours;
   }
   /** this page goes on in the entry `id`. The one it had stays in the browser as it is */
