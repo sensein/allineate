@@ -78,6 +78,12 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   // what went wrong is also said on the image: this panel is closed most of the time, and Save stands in the top bar. It stays until a save or load works
   const NOT_SAVED = 'The file was not saved', NOT_OPENED = 'The file was not opened', NOT_SHOWN = 'Its labels were not opened', NOT_ADDED = 'The comments were not added', wrong = new Map();
   const fail = (what, why) => { say(why, false); wrong.set(what, `${what}: ${shownText(why, 300)}${/[.!?]$/.test(why) ? '' : '.'}`); };
+  /** What the viewer's page `h` promises (labels, a file read). Once that page is loaded again, or another image is open, it never answers: then this
+   *  throws, so that the job ends and Save is free again (#615). gone: that was the reason */
+  const inViewer = async (h, promise) => {
+    let look; const gone = new Promise((_, no) => { look = setInterval(() => { if (hook() !== h) no(Object.assign(new Error('the viewer was loaded again meanwhile. Try again'), { gone: true })); }, 250); });
+    try { return await Promise.race([promise, gone]); } finally { clearInterval(look); }
+  };
   const guarded = (f, what, waits = f !== save) => async (...a) => {
     if (state.busy) { say('busy with the previous file; try again in a moment', false); return; }
     state.busy = true; $('proj-save').disabled = $('proj-load').disabled = true; failed('');
@@ -99,7 +105,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
    */
   async function labelsToSave(h) {
     const t = h.trace, ti = t && t.info(), has = !!(ti && ti.grid && ti.edits), kept = state.project;
-    const current = async (name = 'trace') => ({ name, text: await t.exportJson() });   // painted labels and outlines (docs/labels/SCHEMA.md)
+    const current = async (name = 'trace') => ({ name, text: await inViewer(h, t.exportJson()) });   // painted labels and outlines (docs/labels/SCHEMA.md)
     if (!kept) return has ? { labels: [await current()], said: ['"trace"'] } : { labels: [], said: [] };
     const file = shownText(kept.file), act = kept.active, rest = others(kept), was = kept.saved ? 'as last saved' : 'as loaded';
     const asLoaded = rest.map((d) => `"${d.name}" (${was}, not shown)`), own = h === kept.hook;
@@ -175,8 +181,11 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   }
   /** "Load labels", or a label file dropped: trace-ui checks its size before it reads it (#77); what is wrong is said as for a project file (#357) */
   async function loadLabels(file) {
-    await shapesHere();
-    const r = await (await readyHook()).trace.loadFile(file);
+    let r = null;
+    for (let i = 0; !r; i++) {
+      await shapesHere(); const h = await readyHook(), at = onScreen();
+      try { r = await inViewer(h, h.trace.loadFile(file)); } catch (e) { if (!e.gone || i || onScreen() !== at) throw e; }   // once more, when the viewer's page alone was loaded again
+    }
     state.unopened = null;                                                         // labels are here now: Save no longer asks about those of a project (#526)
     say(`loaded labels from ${file.name}: ${r.blocks} label blocks, ${r.outlines} outlines`); wrong.delete(NOT_OPENED);
   }
@@ -187,8 +196,8 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
     const h = await readyHook(), bytes = new Uint8Array(await file.arrayBuffer());
     let docs;
     if (sniffProject(bytes) === 'labels-json') { checkLabelFileSize(file.size, file.name); docs = [JSON.parse(new TextDecoder().decode(bytes))]; } else docs = (await readProject(bytes)).labels.map((l) => l.doc);
-    const r = await h.trace.addComments(docs, async (news) => (await askChoice({ doc: document, id: 'comments-dialog', title: 'Add the comments of this file?', intro: `${shownText(file.name)} would change the comments here:`, lines: newsLines(news),
-      buttons: [{ id: 'add', label: 'Add', primary: true }, { id: 'cancel', label: 'Cancel' }], note: 'Undo takes it back in one step.' })).button === 'add');
+    const r = await inViewer(h, h.trace.addComments(docs, async (news) => (await askChoice({ doc: document, id: 'comments-dialog', title: 'Add the comments of this file?', intro: `${shownText(file.name)} would change the comments here:`, lines: newsLines(news),
+      buttons: [{ id: 'add', label: 'Add', primary: true }, { id: 'cancel', label: 'Cancel' }], note: 'Undo takes it back in one step.' })).button === 'add'));
     wrong.delete(NOT_ADDED); if (!r) return say(`the comments of ${file.name} were not added`);
     say(`comments of ${file.name}: ${r.comments} new on ${r.shapes} shape(s), ${r.edited} changed, ${r.deleted} deleted, ${r.elsewhere} on shapes that are not here${r.leftOut ? `, ${r.leftOut} left out` : ''}`);
   }
@@ -201,7 +210,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
 
   /** the labels of a project file in place of those on screen, which stay when these cannot be opened (#526) */
   async function loadLabelText(h, text, what) {
-    const r = await h.trace.loadJson(text, true);
+    const r = await inViewer(h, h.trace.loadJson(text, true));
     return `${what}: ${r.blocks} label blocks, ${r.outlines} outlines`;
   }
 
@@ -236,7 +245,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
     if (p.labels.length) {
       // the documents can be of several images (#565): the one of the image that is open is shown, the others when their image opens (openFor)
       const first = p.labels.find((l) => l.name === 'trace') || p.labels[0]; let doc = first;
-      for (const l of [first, ...p.labels]) if (await h.trace.isOf(assetOf(l))) { doc = l; break; }
+      for (const l of [first, ...p.labels]) if (await inViewer(h, h.trace.isOf(assetOf(l)))) { doc = l; break; }
       try { notes.push(await loadLabelText(h, doc.text, `labels "${doc.name}"`)); state.unopened = null; } catch (e) {
         const why = String(e.message || e).replace(/[.!?\s]+$/, '');
         if (!hasView) throw new Error(`${why}. The shapes on screen are as they were`);
@@ -253,7 +262,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
       if (hid) notes.push(`${hid} shape(s) hidden in the list of annotations, as saved`);
       const docs = p.labels.map(({ name, text }) => ({ name, text }));
       nowOpen({ file: file.name, hook: h, doc: h.trace.info().doc, rev: h.trace.rev, active: doc.name, docs, id: new Set(docs.map((d) => d.name)) });
-      const away = []; for (const l of p.labels) if (l !== doc && !(await h.trace.isOf(assetOf(l)))) away.push(l);
+      const away = []; for (const l of p.labels) if (l !== doc && !(await inViewer(h, h.trace.isOf(assetOf(l))))) away.push(l);
       if (away.length) { const more = `The file also has ${away.map(elsewhere).join(', and ')}. Open that image to see them. Saving keeps them.`; notes.push(more); tell(more, 15000); }
       const rest = p.labels.filter((l) => l !== doc && !away.includes(l)).map((l) => `"${l.name}"`);
       if (rest.length) notes.push(`${rest.length} more label document(s) (${rest.join(', ')}) are not shown (this page shows one); saving keeps them`);
@@ -308,7 +317,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   /** The label file of this view, with the name of the person and without it. `written`: it is out, and from now on a save on another image has the
    *  labels as they are in it, always with the name: that was left out of this one file only (#556) */
   async function labelFile(h, anonymous = false) {
-    const f = filePoint(h), named = await h.trace.exportJson(), omitted = anonymous ? await h.trace.exportJson({ anonymous: true }) : named;
+    const f = filePoint(h), named = await inViewer(h, h.trace.exportJson()), omitted = anonymous ? await inViewer(h, h.trace.exportJson({ anonymous: true })) : named;
     return { named, omitted, written: () => {
       const p = shows.get(h), k = state.project;
       if (p) f({ docs: withShown(p, { name: p.active, text: named }), ask: p.ask }); else if (k) f({ docs: inFile(k), mine: { name: freeName(k), text: named }, ask: true });   // the next Save there asks about the others
