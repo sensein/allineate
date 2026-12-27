@@ -88,7 +88,7 @@ const slabValues = () => ($('even').checked ? 'joined' : false);   // what a sti
 let current = null, polled = 0, wasBusy = false, runTask = null, infoHook = null, viewStain = null;
 // ---- channels (issue #18): the other stains of this acquisition as channels of the view, and the channel manager (channels-ui.js)
 const channels = installChannels({
-  root: $('chanpanel'), assets, hook: () => hook(), log: (m, k) => banner.log(m, k), order: PRIMARY,
+  root: $('chanpanel'), measuring: (on) => { $('hw-measuring').textContent = on ? 'Setting brightness…' : ''; }, assets, hook: () => hook(), log: (m, k) => banner.log(m, k), order: PRIMARY,
   at: () => ({ ...(current ? current.at : { sub: $('sub').value, sample: $('sample').value, session: $('session').value, stain: $('stain').value, mode: $('mode').value }),
     swOk, values: slabValues() }),
   geometry: () => current && { sp: current.sp, origin: current.off, ids: current.ids } });
