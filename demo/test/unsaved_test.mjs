@@ -73,7 +73,9 @@ const note = (q) => q.evaluate(() => { const h = window.__shell.hook(), j = h.co
 await note(p); await sleep(800); const link2 = await p.evaluate(() => window.__shell.shareUrl());
 await pick(p, 'LEC'); await sleep(300); s = await state(p); check('an annotation drawn with Neuroglancer\'s tools: it asks', s.asks && /1 annotation /.test(s.text), JSON.stringify(s)); await p.click('#leave-go'); await shown(p, 'LEC');
 for (const [what, url, stain] of [['a traced outline', link, 'LEC'], ['an annotation', link2, 'NN']]) {
-  const q = await newPage(url); await shown(q, stain); await sleep(what === 'an annotation' ? 1500 : 6000); const n = (await state(q)).edits;
+  const q = await newPage(url); await shown(q, stain);
+  if (what === 'an annotation') await sleep(1500); else await q.waitForFunction(() => { const t = window.__shell.hook().trace; return !t.busy && t.info().edits === 1; }, null, { timeout: 60000 }).catch(() => {});   // the outline of the link is filled again, however long that takes here
+  const n = (await state(q)).edits;
   await pick(q, 'YO'); await sleep(300); s = await state(q); check(`${what} that the link carries: no question`, !s.asks && (what === 'an annotation' || n === 1), `${n} ${JSON.stringify(s)}`); await shown(q, 'YO');
   const end = await closes(q); check('... and the tab closes without one', end === 'closed', end); if (!q.isClosed()) await q.close();
 }
