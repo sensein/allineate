@@ -864,6 +864,8 @@ function installStackChip(o) {
     busy = true;
     try {
       await f();
+    } catch (e) {
+      o.failed(e instanceof Error ? e.message : String(e));
     } finally {
       busy = false;
       key = "?";
@@ -886,11 +888,13 @@ function installStackChip(o) {
     if (s.image) {
       if (s.image.paths.length > 1) read();
       if (!list2 || !s.image.paths.some((p) => list2.images.includes(p) && stainOf(p))) return show("", "", "", null);
+      box.classList.remove("one");
       return overStack(list2, s.image, c);
     }
     if (s.slab && list2 === null && !asked) read();
     if (!s.slab || s.slab.sub !== list2?.subject || !list2.slabs[`${s.slab.sample} ${s.slab.session}`]) return show("", "", "", null);
     show("slab", "", "Show in the stack", once(toStack));
+    box.classList.add("one");
   }
   function overStack(l, image, c) {
     hear(c);

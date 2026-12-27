@@ -11,12 +11,13 @@ const ASSETS = {
   'c4ee79ca-4fb9-4fec-823a-bc21c2c9b449': ['93b56b07-2ff7-438d-ad89-3ed46bf29ebc', 'derivatives/allineate/sub-MITU01/micr/sub-MITU01_sample-hemisphere_stain-LEC_space-individual_desc-stacked_SPIM.ome.zarr', 237196096, '30099451ca2f1d57f6a9a59e1a2c84a4-11--237196096'],
 };
 const store = (zarr) => `https://dandiarchive.s3.amazonaws.com/zarr/${zarr}/`;
-/** the API answers for these assets and lists them in their folders, and gives an empty list for all else */
-export const knownAssets = (ctx) => stubDandiApi(ctx, (route) => {
+/** the API answers for these assets and lists them in their folders, and gives an empty list for all else; `lost`: it does not have them now */
+export const knownAssets = (ctx, lost = () => false) => stubDandiApi(ctx, (route) => {
   const url = new URL(route.request().url()), id = /\/assets\/([0-9a-f-]{36})\/info\//.exec(url.pathname)?.[1], [zarr, path, size, sum] = ASSETS[id] || [];
   const folder = /\/dandisets\/000108\/.*\/assets\/paths\/$/.test(url.pathname) && url.searchParams.get('path_prefix');
   const results = !folder ? [] : Object.entries(ASSETS).filter(([, a]) => a[1].slice(0, a[1].lastIndexOf('/') + 1) === folder)
     .map(([asset_id, a]) => ({ path: a[1], aggregate_size: a[2], asset: { asset_id, url: store(a[0]) } }));
   const body = zarr ? { asset_id: id, blob: null, zarr, path, size, modified: '2026-12-22T00:00:00Z', metadata: { digest: { 'dandi:dandi-zarr-checksum': sum } } } : { count: results.length, next: null, previous: null, results };
+  if (id && lost()) return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: '' });
   return route.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) });
 });
