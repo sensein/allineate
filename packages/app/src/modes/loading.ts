@@ -6,6 +6,9 @@ import { MODE_SPECS, type ModeName } from './state.js';
 /** how long after the page's start it says that the connection is slow */
 export const SLOW = 10000;
 export const SLOW_TEXT = 'The connection is slow. The page is still loading.';
+/** how long the page waits before it says that it loads: on a usual connection the content is there by then, and a text would only flash */
+const WAIT = 1000;
+const DEMO = 'py/demos/03_blobs.py'; // the first visit only: after that the browser keeps the Python code (shell.js, hw-py-code)
 /**
  * What the page asks for only once shell.js runs, one file after the other: together they are asked for as soon as the page is drawn, so the
  * top bar comes earlier. In the order in which they are needed; the browser test compares this list with what the page asks for.
@@ -17,9 +20,17 @@ export const NEXT = [
   'models/registry.schema.json',
   'models/index.json',
   'py/demos/index.json',
-  'py/demos/03_blobs.py',
+  DEMO,
   'modes.js',
 ];
+
+const keepsCode = (): boolean => {
+  try {
+    return !!localStorage.getItem('hw-py-code');
+  } catch {
+    return false; // private mode
+  }
+};
 
 /** `failed`: says that a part of the page did not load */
 export function showLoading(at: { mode: ModeName; list: string; review: string }, failed: () => void): void {
@@ -28,8 +39,8 @@ export function showLoading(at: { mode: ModeName; list: string; review: string }
   // a panel as the mode's own, in the column that gets them (modes.css). A set in Review has panels of its own
   Object.assign(text.dataset, { for: at.mode, area: at.mode === 'annotate' ? 'right' : 'left' });
   if (at.mode === 'review' && at.review === 'set') text.classList.add('hw-set');
-  // Explore without its list has no column: over the viewer
-  if (at.mode === 'explore' && at.list === 'closed') Object.assign(text.style, { gridArea: 'main', placeSelf: 'start' });
+  // Explore without its list has no column: over the viewer, and in front of it
+  if (at.mode === 'explore' && at.list === 'closed') Object.assign(text.style, { gridArea: 'main', placeSelf: 'start', zIndex: '1' });
   // a screen reader says each line once, and only what is added to an element that is there already
   text.setAttribute('role', 'status');
   text.setAttribute('aria-atomic', 'false');
@@ -42,9 +53,9 @@ export function showLoading(at: { mode: ModeName; list: string; review: string }
     const app = document.getElementById('app');
     if (text.isConnected || root.dataset.hwCss !== 'ok' || !app?.querySelector(':scope > main')) return;
     app.append(text); // the last one: on a narrow window the viewer keeps its place
-    timers.push(setTimeout(() => add(`Loading ${MODE_SPECS[at.mode].label}`), 100));
-    timers.push(setTimeout(() => add(SLOW_TEXT), Math.max(200, start + SLOW - performance.now())));
-    for (const href of NEXT) {
+    timers.push(setTimeout(() => add(`Loading ${MODE_SPECS[at.mode].label}`), WAIT));
+    timers.push(setTimeout(() => add(SLOW_TEXT), Math.max(WAIT + 100, start + SLOW - performance.now())));
+    for (const href of NEXT.filter((f) => f !== DEMO || !keepsCode())) {
       const l = Object.assign(document.createElement('link'), { href });
       if (href.endsWith('.js')) l.rel = 'modulepreload';
       else Object.assign(l, { rel: 'preload', as: 'fetch', crossOrigin: 'anonymous' });

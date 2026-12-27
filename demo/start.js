@@ -369,6 +369,8 @@
   // packages/app/src/modes/loading.ts
   var SLOW = 1e4;
   var SLOW_TEXT = "The connection is slow. The page is still loading.";
+  var WAIT = 1e3;
+  var DEMO = "py/demos/03_blobs.py";
   var NEXT = [
     "assets.json",
     "models/fov_labels.json",
@@ -376,15 +378,22 @@
     "models/registry.schema.json",
     "models/index.json",
     "py/demos/index.json",
-    "py/demos/03_blobs.py",
+    DEMO,
     "modes.js"
   ];
+  var keepsCode = () => {
+    try {
+      return !!localStorage.getItem("hw-py-code");
+    } catch {
+      return false;
+    }
+  };
   function showLoading(at, failed) {
     const root = document.documentElement;
     const text = Object.assign(document.createElement("div"), { id: "hw-loading", className: "hw-panel" });
     Object.assign(text.dataset, { for: at.mode, area: at.mode === "annotate" ? "right" : "left" });
     if (at.mode === "review" && at.review === "set") text.classList.add("hw-set");
-    if (at.mode === "explore" && at.list === "closed") Object.assign(text.style, { gridArea: "main", placeSelf: "start" });
+    if (at.mode === "explore" && at.list === "closed") Object.assign(text.style, { gridArea: "main", placeSelf: "start", zIndex: "1" });
     text.setAttribute("role", "status");
     text.setAttribute("aria-atomic", "false");
     const add = (line) => text.append(Object.assign(document.createElement("p"), { className: "note", textContent: line }));
@@ -395,9 +404,9 @@
       const app = document.getElementById("app");
       if (text.isConnected || root.dataset.hwCss !== "ok" || !app?.querySelector(":scope > main")) return;
       app.append(text);
-      timers.push(setTimeout(() => add(`Loading ${MODE_SPECS[at.mode].label}`), 100));
-      timers.push(setTimeout(() => add(SLOW_TEXT), Math.max(200, start + SLOW - performance.now())));
-      for (const href of NEXT) {
+      timers.push(setTimeout(() => add(`Loading ${MODE_SPECS[at.mode].label}`), WAIT));
+      timers.push(setTimeout(() => add(SLOW_TEXT), Math.max(WAIT + 100, start + SLOW - performance.now())));
+      for (const href of NEXT.filter((f) => f !== DEMO || !keepsCode())) {
         const l = Object.assign(document.createElement("link"), { href });
         if (href.endsWith(".js")) l.rel = "modulepreload";
         else Object.assign(l, { rel: "preload", as: "fetch", crossOrigin: "anonymous" });
