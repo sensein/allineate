@@ -17,6 +17,10 @@ interface View<S> {
 export interface ProjectOf<H, P> {
   shownIn(h: H): P | null;
   follow(h: H, p: P): void;
+  /** shows what the open project file has of this image; false: nothing */
+  openFor(h: H, asset: string): Promise<boolean>;
+  /** the open project file: another object for each one */
+  idOf(): object | null;
 }
 interface Kept<S, P> {
   away: Away | null;
@@ -32,7 +36,7 @@ const cleaned = (asset: string, away: unknown): Away | null => readTalk({ asset,
 export const talkWithSets = (talk: KeptTalk | null, sets: number): KeptTalk | null =>
   sets ? ({ ...talk, away: { ...talk?.away, sets: sets + (talk?.away?.sets ?? 0) } } as KeptTalk) : talk;
 
-export class SavedShapes<S, P extends { sets: number }, H extends View<S>> {
+export class SavedShapes<S, P extends { sets: number; id: object }, H extends View<S>> {
   private readonly of = new Map<string, Kept<S, P>>();
   constructor(
     private readonly project: () => ProjectOf<H, P>,
@@ -80,7 +84,8 @@ export class SavedShapes<S, P extends { sets: number }, H extends View<S>> {
   }
   /** The image is open again. plain: no link, file or project brought its shapes, and no unsaved work; empty: it shows none. Then its saved shapes
    *  come back ('back'), or they are away ('missing'). `still`: the view is on screen yet; `kept`: keeps the view for a reload, before the copy
-   *  here goes. null: there was nothing, or the view went */
+   *  here goes. null: there was nothing, or the view went.
+   *  An image that the open project file has labels of gets them from there */
   async back(
     h: H,
     asset: string,
@@ -93,20 +98,30 @@ export class SavedShapes<S, P extends { sets: number }, H extends View<S>> {
     }: { plain: boolean; empty: boolean; still: () => boolean; kept: () => void; failed: (e: unknown) => void },
   ): Promise<'back' | 'missing' | null> {
     const k = this.of.get(asset);
-    if (!k) return null;
+    const file = this.project();
     let how: 'back' | 'missing' | null = null;
-    if (plain && empty && k.state) {
+    // the open project file has labels of this image, too, and they were not on screen since it was opened (#565)
+    if (plain && empty && !(k?.state && k.project && k.project.id === file.idOf())) {
+      try {
+        if (await file.openFor(h, asset)) how = 'back';
+      } catch (e) {
+        failed(e);
+      }
+      if (!still()) return null;
+    }
+    if (!k && !how) return null;
+    if (!how && plain && empty && k?.state) {
       try {
         await h.trace.takeDraft(k.state, false);
         if (!still()) return null;
-        if (k.project) this.project().follow(h, k.project);
+        if (k.project) file.follow(h, k.project);
         how = 'back';
       } catch (e) {
         failed(e);
       }
     }
     if (!still()) return null;
-    if (plain && !how && k.away) {
+    if (plain && !how && k?.away) {
       h.trace.miss(k.away);
       how = 'missing';
     }
