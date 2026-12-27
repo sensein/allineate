@@ -497,6 +497,8 @@ replaced before you say yes.
   person can see it.
 - Not kept: a polygon that is not finished, a comment that was not sent, annotations drawn with Neuroglancer's own tools, and corrected image facts.
 - Undo starts new after the work is brought back.
+- If the image takes long, the page says after ten seconds that your unsaved work waits for it. **Save project** waits for that work, too, and asks before
+  it makes a file without it.
 - **Reload frame** in the browser's menu loads only the image view again. Saved and unsaved shapes and comments stay, also those of a file.
 - Each tab brings back its own work first. If another tab left work on the same image, Annotate then asks about that. Bringing it back
   replaces what you see, and your own work stays in the browser for next time.

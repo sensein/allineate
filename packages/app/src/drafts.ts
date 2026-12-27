@@ -209,6 +209,9 @@ export class Drafts {
   private wait: number;
   private told = false;
   private failed = false;
+  /** The page has gone (`pagehide`), and what the tab noted stays as it is. The browser now stops the shape that is being filled. A note without it
+   *  would say that nothing is missing */
+  gone = false;
   private store: DraftStore;
   private alive: Alive;
   private tab: Session | null;
@@ -245,6 +248,7 @@ export class Drafts {
   /** A person who changes something before the page has found the work from before the reload goes first: what they do is kept from now on, and the
    *  older work stays in the browser and is asked about. Else the next reload brought back the older work, in place of what was saved since */
   private personFirst(): boolean {
+    if (this.gone) return false;
     if (this.before && !this.held && this.d.touched?.()) this.first = true;
     return this.settled;
   }
@@ -276,6 +280,7 @@ export class Drafts {
   }
   private noted: string | null = null; // null: what the tab has is not of this page
   private note(): void {
+    if (this.gone) return;
     const mark = this.d.mark();
     if (mark !== this.seen) this.n++;
     this.seen = mark;
