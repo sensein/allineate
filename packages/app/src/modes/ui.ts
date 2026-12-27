@@ -27,7 +27,6 @@ import {
   labelName,
   placeText,
   planeMarks,
-  shownPlane,
   umPerPixel,
   zoomBy,
   type Region,
@@ -1079,7 +1078,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const r = displayBtn.getBoundingClientRect();
     if (displayPop.hidden || !box || !r.height) return;
     const highest = Math.max(0, top.getBoundingClientRect().bottom) + 8;
-    const t = coarse.matches ? track.getBoundingClientRect() : null;
+    const t = coarse.matches && track.parentElement !== viewBar ? track.getBoundingClientRect() : null;
     const foot = Math.min(r.top, t?.height ? t.top : r.top) - 6;
     if (!displayAt) {
       displayPop.style.maxHeight = '';
@@ -1202,11 +1201,14 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     track,
   );
   rail.append(planeNav);
-  const placePlanes = () => (session.mode === 'annotate' ? rail : viewBar).append(planeNav);
-  // with fingers the track lies over the lower part of the image, where there is room to hit it
+  const placePlanes = () => {
+    (session.mode === 'annotate' ? rail : viewBar).append(planeNav);
+    placeTrack();
+  };
+  // with fingers the track needs more room to hit it: a line of the bar, or, in Annotate, the lower part of the image
   const coarse = matchMedia('(pointer: coarse)');
   const placeTrack = () => {
-    if (coarse.matches) document.querySelector('main')?.append(track);
+    if (coarse.matches) (session.mode === 'annotate' ? document.querySelector('main') : viewBar)?.append(track);
     else planeNav.append(track);
   };
   placeTrack();
@@ -2085,8 +2087,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       // a turned view: the plane that it shows
       planeSel.value = PLANE_AXIS[String(p.lay)] ? Object.keys(PLANE_AXIS).find((k) => PLANE_AXIS[k] === p.axis)! : String(p.lay);
     const z = Math.max(p.lo, Math.min(p.hi, Math.floor(p.pos[p.d] ?? 0)));
-    planeLabel.textContent = `${shownPlane(z).toLocaleString('en-US')} of ${shownPlane(p.hi).toLocaleString('en-US')}`;
-    planeLabel.title = `Plane ${shownPlane(z)} of ${shownPlane(p.hi)} along ${p.axis}`;
+    planeLabel.textContent = `${z} (${p.lo}–${p.hi})`; // the numbers of Neuroglancer: from 0
+    planeLabel.title = `Plane ${z} along ${p.axis}, of the planes ${p.lo} to ${p.hi}`;
     midBtn.title = (p.axis === 'z' && shell.middleText?.()) || 'Go to the plane in the middle';
     const drawn = session.mode === 'annotate' ? (shell.hook()?.trace?.regions?.() ?? []) : [];
     drawMarks(marks, planeMarks(drawn, p.axis, p.lo, p.hi), p.axis, goPlane);
