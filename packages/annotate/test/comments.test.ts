@@ -19,9 +19,9 @@ import {
   timeAfter,
   withoutName,
   awayText,
-  noneAway,
   readTalk,
   recordsForView,
+  stillAway,
   withoutTalk,
   type CommentAct,
   type Rec,
@@ -460,51 +460,64 @@ describe('small things', () => {
 });
 
 describe('the comments that a tab keeps for a reload (#506)', () => {
-  const say = (l: readonly Rec[], by: string, a: CommentAct) => act(l, 's1', by, a);
+  const say = (l: readonly Rec[], by: string, a: CommentAct) => act(l, 'shape001', by, a);
   const first = say([], 'Ana', { op: 'add', text: 'Stays.' });
   const both = say(first, 'Ana', { op: 'add', text: 'Goes.' });
   const id = both.find((r) => r.text === 'Goes.')!.id;
+  const text = (v: unknown) => JSON.stringify(v);
+  const taken = takeIn(both, say(both, 'Ben', { op: 'delete', of: id })).records;
   it('are the saved ones', () => {
-    expect(recordsForView(both)).toEqual({ records: both, earlier: 0, changed: false });
+    expect(recordsForView(both)).toEqual({ records: both, earlier: [], changed: false });
     const more = say(both, 'Ana', { op: 'add', text: 'Not saved.' });
-    expect(recordsForView(both, more)).toEqual({ records: both, earlier: 0, changed: false });
+    expect(recordsForView(both, more)).toEqual({ records: both, earlier: [], changed: false });
   });
   it('never have the text of a deleted comment, saved or not, and say who deleted it', () => {
     const now = say(both, 'Ana', { op: 'delete', of: id });
     const v = recordsForView(both, now);
-    expect(JSON.stringify(v.records)).not.toContain('Goes.');
+    expect(text(v)).not.toContain('Goes.');
     expect(threadsOf(v.records)[1]!.head).toMatchObject({ by: 'Ana', text: null, gone: { by: 'Ana' } });
-    expect(v.changed).toBe(true);
-    expect(recordsForView(now)).toEqual({ records: now, earlier: 0, changed: false });
+    expect(v).toMatchObject({ changed: true, earlier: [] });
+    expect(recordsForView(now)).toEqual({ records: now, earlier: [], changed: false });
     const edited = say(both, 'Ana', { op: 'edit', of: id, text: 'Goes, too.' });
-    expect(JSON.stringify(recordsForView(edited, say(edited, 'Ana', { op: 'delete', of: id })).records)).not.toContain('Goes');
+    expect(text(recordsForView(edited, say(edited, 'Ana', { op: 'delete', of: id })))).not.toContain('Goes');
   });
-  it('count the earlier text of a comment that somebody else deleted: it is not kept', () => {
-    const taken = takeIn(both, say(both, 'Ben', { op: 'delete', of: id })).records;
-    expect(JSON.stringify(taken)).toContain('Goes.');
-    const v = recordsForView(taken);
-    expect(JSON.stringify(v.records)).not.toContain('Goes.');
-    expect(v).toMatchObject({ earlier: 1, changed: false });
+  it('name the earlier text of a comment that somebody else deleted, saved or not: it is not kept', () => {
+    expect(text(taken)).toContain('Goes.');
+    for (const saved of [taken, both]) {
+      const v = recordsForView(saved, taken);
+      expect(text(v)).not.toContain('Goes.');
+      expect(v.earlier).toEqual([`${id} ${id}`]);
+      expect(v.changed).toBe(saved === both);
+    }
     const other = takeIn(both, say(both, 'Ben', { op: 'edit', of: id, text: 'New.' })).records;
-    expect(recordsForView(other)).toEqual({ records: other, earlier: 0, changed: false });
+    expect(recordsForView(other)).toEqual({ records: other, earlier: [], changed: false });
   });
-  it('are checked when they are read, and counted when there is no room', () => {
-    const kept = { of: [['s1', both] as [string, Rec[]]], changed: ['s1'], mine: [id], away: null };
-    expect(readTalk(JSON.parse(JSON.stringify(kept)))).toEqual(kept);
+  const kept = { asset: 'x', of: [['s1', both] as [string, Rec[]]], changed: ['s1'], mine: [id], away: null };
+  it('are checked when they are read, and what cannot be read is not passed over', () => {
+    expect(readTalk(JSON.parse(text(kept)))).toEqual(kept);
     for (const v of [null, undefined, 3, 'x']) expect(readTalk(v)).toBeNull();
-    expect(readTalk({ of: [3, ['s1', [{ kind: 'comment.add' }]]], changed: 'x', mine: [4], away: { comments: -1, earlier: 'x' } })).toEqual(
-      {
-        of: [['s1', []]],
-        changed: [],
-        mine: [],
-        away: { comments: 0, earlier: 0 },
-      },
-    );
-    expect(withoutTalk(kept)).toEqual({ of: [], changed: [], mine: [], away: { comments: 2, earlier: 0 } });
+    const none = { asset: null, of: [], changed: [], mine: [], away: null };
+    expect(readTalk({ asset: 1, of: 3, changed: 'x', mine: [4], away: { comments: -1, earlier: 'x', sets: -2 } })).toEqual(none);
+    const odd = readTalk({ ...kept, of: [['s1', [...both, { kind: 'comment.add' }]]] })!;
+    expect(odd.of).toEqual(kept.of);
+    expect(odd.away).toEqual({ comments: [], earlier: [], sets: 0, unknown: true });
+  });
+  it('are missing until a file brings the same ones', () => {
+    const away = withoutTalk({ ...kept, of: [['s1', taken]] })!.away!;
+    expect(away).toEqual({ comments: [first[0]!.id], earlier: [`${id} ${id}`], sets: 0 });
     expect(withoutTalk({ ...kept, of: [] })!.away).toBeNull();
-    expect(noneAway({ comments: 0, earlier: 0 })).toBe(true);
-    expect(awayText({ comments: 2, earlier: 1 })).toBe(
-      'The saved file has 2 comments and 1 earlier text of comments that the reload could not bring back',
-    );
+    expect(stillAway(away, [])).toEqual(away);
+    expect(stillAway(away, [say([], 'Eve', { op: 'add', text: 'Another one.' })])).toEqual(away);
+    expect(stillAway(away, [first])).toEqual({ ...away, comments: [] });
+    expect(stillAway(away, [taken])).toBeNull();
+    expect(stillAway({ ...away, sets: 1 }, [taken])).toEqual({ comments: [], earlier: [], sets: 1 });
+    expect(stillAway({ ...away, unknown: true }, [taken])).not.toBeNull();
+  });
+  it('are said in words', () => {
+    const a = { comments: ['a', 'b'], earlier: ['c'], sets: 0 };
+    expect(awayText(a)).toBe('The saved file has 2 comments and 1 earlier text of comments that the reload could not bring back');
+    expect(awayText({ ...a, sets: 2 })).toContain('has 2 comments, 1 earlier text of comments and 2 other label sets that');
+    expect(awayText({ ...a, unknown: true })).toMatch(/, and may have more$/);
+    expect(awayText({ comments: [], earlier: [], sets: 0, unknown: true })).toMatch(/could not bring back all comments/);
   });
 });

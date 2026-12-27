@@ -257,78 +257,92 @@ var earlierIn = (annotations = []) => annotations.reduce((n, a) => {
 }, 0);
 var earlierText = (n) => `${n} earlier text${n === 1 ? "" : "s"} of comments`;
 var commentsText = ({ comments, shapes }) => `${comments} comment${comments === 1 ? "" : "s"} on ${shapes} shape${shapes === 1 ? "" : "s"}`;
+var NONE_AWAY = { comments: [], earlier: [], sets: 0 };
+var earlierId = (r) => `${r.id} ${r.of}`;
+var isWas = (r) => r.kind === WAS;
 function recordsForView(saved, now = saved) {
   const [was, is] = [byComment(saved), byComment(now)];
   const news = [...is].filter(([id, c]) => c.gone && was.has(id) && was.get(id).gone?.id !== c.gone.id).map(([, c]) => c.gone);
   const all = joinAll(saved, news);
   const gone = new Set([...byComment(all)].filter(([, c]) => c.gone).map(([id]) => id));
-  const records = all.filter((r) => r.kind !== WAS || !gone.has(r.of));
-  return { records, earlier: saved.filter((r) => r.kind === WAS && gone.has(r.of)).length, changed: news.length > 0 };
+  const lost = (r) => isWas(r) && gone.has(r.of);
+  return { records: all.filter((r) => !lost(r)), earlier: joinAll(saved, now).filter(lost).map(earlierId), changed: news.length > 0 };
 }
 function readTalk(v) {
   if (!v || typeof v !== "object") return null;
   const k = v;
   const ids = (l) => Array.isArray(l) ? l.filter((x) => typeof x === "string") : [];
   const a = k.away;
-  const n = (x) => Number.isSafeInteger(x) && x > 0 ? x : 0;
-  return {
-    of: (Array.isArray(k.of) ? k.of : []).filter((e) => Array.isArray(e) && typeof e[0] === "string").map(([id, list]) => [id, readRecords(list).records]),
-    changed: ids(k.changed),
-    mine: ids(k.mine),
-    away: a ? {
-      comments: n(a.comments),
-      earlier: n(a.earlier),
-      ...a.unknown ? { unknown: true } : {},
-      ...ids(a.shapes).length ? { shapes: [...new Set(ids(a.shapes))] } : {},
-      ...a.labels ? { labels: true } : {}
-    } : null
+  let bad = 0;
+  const of = (Array.isArray(k.of) ? k.of : []).filter((e) => Array.isArray(e) && typeof e[0] === "string").map(([id, list]) => {
+    const r = readRecords(list);
+    bad += r.leftOut;
+    return [id, r.records];
+  });
+  const away = {
+    comments: ids(a?.comments),
+    earlier: ids(a?.earlier),
+    sets: Number.isSafeInteger(a?.sets) ? Math.max(0, a.sets) : 0,
+    ...bad || a?.unknown ? { unknown: true } : {},
+    ...ids(a?.shapes).length ? { shapes: [...new Set(ids(a?.shapes))] } : {},
+    ...a?.labels ? { labels: true } : {}
   };
+  const asset = typeof k.asset === "string" ? k.asset : null;
+  return { asset, of, changed: ids(k.changed), mine: ids(k.mine), away: noneAway(away) ? null : away };
 }
 var alsoAway = (a, l) => ({
+  ...NONE_AWAY,
   ...a,
-  comments: (a?.comments ?? 0) + countComments(l).comments,
-  earlier: (a?.earlier ?? 0) + l.filter((r) => r.kind === WAS).length
+  comments: [
+    ...a?.comments ?? [],
+    ...threadsOf(l).flatMap(standingIn).map((c) => c.id)
+  ],
+  earlier: [...a?.earlier ?? [], ...l.filter(isWas).map(earlierId)]
 });
+function stillAway(a, lists) {
+  if (!a) return null;
+  const all = lists.flat();
+  const [adds, was] = [new Set(all.filter((r) => r.kind === "comment.add").map((r) => r.id)), new Set(all.filter(isWas).map(earlierId))];
+  const rest = { ...a, comments: a.comments.filter((id) => !adds.has(id)), earlier: a.earlier.filter((id) => !was.has(id)) };
+  return noneAway(rest) ? null : rest;
+}
 function withoutTalk(v) {
   const k = readTalk(v);
   if (!k) return null;
   const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
-  return { of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
+  return { asset: k.asset, of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
 }
-var noneAway = (a) => !a || !(a.comments || a.earlier || a.unknown || a.shapes?.length || a.labels);
+var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels);
 var and = (l) => l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}` : l[0] ?? "";
 function awayText(a) {
-  if (a.unknown)
-    return "The page was updated, and this reload could not bring back comments. If the saved file has some, they are not here";
   const k = a.shapes?.length ?? 0;
   const some = [
     k ? `${k} shape${k === 1 ? "" : "s"}` : "",
-    a.comments ? `${a.comments} comment${a.comments === 1 ? "" : "s"}` : "",
-    a.earlier ? earlierText(a.earlier) : ""
+    a.comments.length ? `${a.comments.length} comment${a.comments.length === 1 ? "" : "s"}` : "",
+    a.earlier.length ? earlierText(a.earlier.length) : "",
+    a.sets ? `${a.sets} other label set${a.sets === 1 ? "" : "s"}` : ""
   ].filter(Boolean);
-  if (a.labels) return `The saved file has ${and([...some, "labels that no shape holds"])}. The reload could not bring them back`;
-  return `The saved file has ${and(some)} that the reload could not bring back`;
+  const more = a.unknown ? ", and may have more" : "";
+  if (a.labels) return `The saved file has ${and([...some, "labels that no shape holds"])}${more}. The reload could not bring them back`;
+  if (!some.length) return "The reload could not bring back all comments. If the saved file has more, they are not here";
+  return `The saved file has ${and(some)} that the reload could not bring back${more}`;
 }
 function awayKinds(a) {
   return and(
-    [a.shapes?.length ? "shapes" : "", a.labels ? "labels" : "", a.comments || a.earlier || a.unknown ? "comments" : ""].filter(Boolean)
+    [
+      a.shapes?.length ? "shapes" : "",
+      a.labels ? "labels" : "",
+      a.comments.length || a.earlier.length || a.unknown ? "comments" : "",
+      a.sets ? "other label sets" : ""
+    ].filter(Boolean)
   );
 }
-function fileBack(a, shapes, labels) {
-  if (!a) return null;
+function fileHere(a, shapes, labels) {
+  if (!a || !(a.shapes?.length || a.labels)) return a;
   const here = new Set(shapes);
-  const left = (a.shapes ?? []).filter((id) => !here.has(id));
-  const rest = left.length > 0 || !!a.labels && !labels;
-  const b = {
-    ...rest ? { comments: a.comments, earlier: a.earlier, ...a.unknown ? { unknown: true } : {} } : { comments: 0, earlier: 0 },
-    ...left.length ? { shapes: left } : {},
-    ...a.labels && !labels ? { labels: true } : {}
-  };
-  return noneAway(b) ? null : b;
-}
-function commentsBack(a) {
-  if (!a) return null;
-  const b = { comments: 0, earlier: 0, ...a.shapes?.length ? { shapes: a.shapes } : {}, ...a.labels ? { labels: true } : {} };
+  const { shapes: was, labels: had, ...rest } = a;
+  const left = (was ?? []).filter((id) => !here.has(id));
+  const b = { ...rest, ...left.length ? { shapes: left } : {}, ...had && !labels ? { labels: true } : {} };
   return noneAway(b) ? null : b;
 }
 function rename(list, ids, from, to) {
@@ -372,18 +386,18 @@ function act(list, shape, by, a, { now = Date.now(), id = newId(), lim = COMMENT
 }
 export {
   COMMENT_LIMITS,
+  NONE_AWAY,
   NO_NAME,
   act,
   alsoAway,
   awayKinds,
   awayText,
-  commentsBack,
   commentsIn,
   commentsText,
   countComments,
   earlierIn,
   earlierText,
-  fileBack,
+  fileHere,
   joinAll,
   joinRecords,
   limitFile,
@@ -393,6 +407,7 @@ export {
   recordsForView,
   rename,
   standingIn,
+  stillAway,
   takeIn,
   threadsOf,
   withoutTalk
