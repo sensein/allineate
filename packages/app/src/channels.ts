@@ -406,7 +406,9 @@ export function openedLook(o: Opened, now: ChannelState, shown: readonly boolean
     return { ...(e ?? c), layer: c.layer, visible: !!shown[i] };
   });
   const solo = channels.some((c) => c.layer === o.view.solo) ? o.view.solo : null;
-  return colored({ ...now, channels, blend: o.view.blend, solo, preset: o.view.preset });
+  const look = { ...now, channels, blend: o.view.blend, solo, preset: o.view.preset };
+  // exactly what the view opened with is left as it was; of other stains, those without a color of their own get one
+  return now.channels.every((c, i) => !!shown[i] === !!openedEntry(o, now, c)?.visible) ? look : colored(look);
 }
 /** What "Original" gives: the stains of the opening and those that the person showed since, in the colors of the opening. */
 export const originalOf = (o: Opened, now: ChannelState): ChannelState =>
@@ -466,13 +468,35 @@ export function resetChannel(s: ChannelState, start: ChannelState, layer: string
   const solo = s.solo === layer ? layer : null;
   const seen = (c: Channel) => c.layer === layer || (solo ? c.visible : isShown(s, c));
   const out = {
-    ...withChannels(s, (c) => ({ ...c, ...(c.layer === layer ? { ...numbersOf(o), color: o.color, lut: o.lut } : {}), visible: seen(c) })),
+    ...withChannels(s, (c) => ({
+      ...c,
+      // a stain that opened hidden has the shader of a stain alone, which knows no color
+      ...(c.layer === layer ? { ...numbersOf(o), color: o.color, lut: o.lut, kind: c.kind === 'plain' ? o.kind : c.kind } : {}),
+      visible: seen(c),
+    })),
     solo,
   };
   // the only one, or the last one that differed: the view has the shader and the blending of the start again
   const blend = out.channels.length === 1 ? start.blend : out.blend;
   if (!sameColors({ ...out, blend }, start)) return out;
   return withChannels({ ...out, blend }, (c) => ({ ...c, kind: c.kind === 'custom' ? c.kind : (entry(start, c.layer)?.kind ?? c.kind) }));
+}
+/** What "Reset" gives one stain: how it opened, in the color it has beside the stains that are shown with it. A hidden one has none in the start. */
+const lookWith = (o: Opened, s: ChannelState, layer: string): ChannelState =>
+  openedLook(
+    o,
+    s,
+    s.channels.map((c) => c.layer === layer || (s.solo === layer ? c.visible : isShown(s, c))),
+  );
+/** Whether one stain is as "Reset" gives it. */
+export const isStainReset = (o: Opened, s: ChannelState, layer: string): boolean => isReset(s, lookWith(o, s, layer), layer);
+/** "Reset" for one stain: as it opened, shown, and with a color where others are shown too; they add up then. The others keep what they have. */
+export function resetStain(o: Opened, s: ChannelState, layer: string): ChannelState {
+  const look = lookWith(o, s, layer);
+  const c = entry(s, layer);
+  const comesUp = !!c && !isShown(s, c) && look.channels.filter((q) => q.visible).length > 1;
+  const out = colored(resetChannel(s, look, layer));
+  return comesUp ? { ...out, blend: look.blend } : out;
 }
 /** White is for a stain alone: of several, each one without a color of its own gets one of the palette, and they add up. */
 function colored(s: ChannelState): ChannelState {
