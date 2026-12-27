@@ -311,6 +311,8 @@ export interface InstallOptions {
 /** where the person put the Display panel (#374); and the least of it that is in the window */
 const DISPLAY_AT = 'allineate.display.at';
 const DISPLAY_LEAST = 200;
+/** what it keeps above its button where the image is low */
+const DISPLAY_LOW = 120;
 function readPlace(key: string): { x: number; y: number } | null {
   try {
     const p = JSON.parse(localStorage.getItem(key) ?? 'null') as { x?: unknown; y?: unknown } | null;
@@ -1034,7 +1036,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   let displayFolded = false;
   /** the upper left corner of the panel: where the person put it (kept in the browser), before that where it first opened; null: not yet */
   let displayAt: { x: number; y: number } | null = readPlace(DISPLAY_AT);
+  /** the person put it there; before that it leaves its button free */
+  let displayPut = displayAt !== null;
+  /** the height it first opened with: where it opens follows from this, not from what is open in it later */
+  let displayHigh = 0;
   function putDisplay(x: number, y: number) {
+    displayPut = true;
     displayAt = { x: Math.round(x), y: Math.round(y) };
     try {
       localStorage.setItem(DISPLAY_AT, JSON.stringify(displayAt));
@@ -1064,28 +1071,33 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   /**
    * Its title stays where it is, and what is below it grows down and scrolls. It opens over its button (over the slider of the planes where
    * that is in the way), at once as high as most images need, so that what comes later has room. Its title is always in reach: below the top
-   * bar, and in the window. A smaller window moves it in; a larger one gives its place back.
+   * bar, and in the window. A smaller window moves it in; a larger one gives its place back. Until the person moves it, it ends above its
+   * button, or stands beside it in a window that is too low for that.
    */
   function placeDisplay() {
     const box = document.querySelector('main')?.getBoundingClientRect();
     const r = displayBtn.getBoundingClientRect();
     if (displayPop.hidden || !box || !r.height) return;
     const highest = Math.max(0, top.getBoundingClientRect().bottom) + 8;
+    const t = coarse.matches ? track.getBoundingClientRect() : null;
+    const foot = Math.min(r.top, t?.height ? t.top : r.top) - 6;
     if (!displayAt) {
-      const t = coarse.matches ? track.getBoundingClientRect() : null;
-      const foot = Math.min(r.top, t?.height ? t.top : r.top);
       displayPop.style.maxHeight = '';
-      const high = Math.max(displayPop.offsetHeight, coarse.matches ? 440 : 380);
-      displayAt = { x: Math.round(look.getBoundingClientRect().left), y: Math.round(Math.max(highest, box.top + 8, foot - 6 - high)) };
+      displayHigh ||= Math.max(displayPop.offsetHeight, coarse.matches ? 440 : 380);
+      const beside = foot - highest < DISPLAY_LEAST;
+      const x = beside ? r.right + 8 : look.getBoundingClientRect().left;
+      displayAt = { x: Math.round(x), y: Math.round(Math.max(highest, box.top + 8, foot - displayHigh)) };
     }
     const lowest = innerHeight - 8 - (displayFolded ? displayPop.offsetHeight : DISPLAY_LEAST);
     const y = Math.max(highest, Math.min(displayAt.y, lowest));
     const x = Math.max(8, Math.min(displayAt.x, innerWidth - displayPop.offsetWidth - 8));
-    Object.assign(displayPop.style, { left: `${x}px`, top: `${y}px`, maxHeight: `${innerHeight - y - 8}px` });
+    const over = !displayPut && x < r.right && y < r.top;
+    const end = over ? Math.max(foot, y + DISPLAY_LOW) : innerHeight - 8;
+    Object.assign(displayPop.style, { left: `${x}px`, top: `${y}px`, maxHeight: `${end - y}px` });
     // the hint at the upper left goes away where the panel reaches it
     const [p, c] = [displayPop, chip].map((e) => e.getBoundingClientRect()) as [DOMRect, DOMRect];
-    const over = p.top < c.bottom + 4 && p.bottom > c.top && p.left < c.right && p.right > c.left;
-    document.body.classList.toggle('hw-display-high', over);
+    const hidden = p.top < c.bottom + 4 && p.bottom > c.top && p.left < c.right && p.right > c.left;
+    document.body.classList.toggle('hw-display-high', hidden);
   }
   // the title is what one drags, with the mouse or a finger. The browser must not take a fast drag for a scroll with momentum: it would
   // keep the next tap for itself
@@ -1119,7 +1131,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     showDisplay(false, true);
     return true;
   };
-  window.addEventListener('resize', () => placeDisplay());
+  window.addEventListener('resize', () => {
+    if (!displayPut) displayAt = null; // it opens where it would in this window
+    placeDisplay();
+  });
   const look = h('div', { id: 'hw-fl', hidden: true }, stainBtns, h('span', { className: 'hw-popbox' }, displayBtn, displayPop));
   const posBtn = h('button', {
     type: 'button',

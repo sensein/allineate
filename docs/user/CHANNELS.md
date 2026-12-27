@@ -37,7 +37,7 @@ The panel is called **Display**. Its button, with the sliders icon, is at the lo
 for every image. The key **C** opens and closes it too. It opens over the lower left of the image and stays open until you close it.
 The panel never moves by itself. **More** makes it longer below its title, and a long panel scrolls. Drag it by its title to another
 place, with the mouse or a finger. It stays there, in every mode and at your next visit. The small arrow in the title folds the panel down
-to the title and opens it again. The title is always below the top bar and inside the window.
+to the title and opens it again. The title is always below the top bar and inside the window. Until you move it, it leaves the **Display** button free.
 **Shift+C** presses **Auto**.
 
 At the top of the panel is **Even illumination**, for images that have a correction. The key **I** switches it.
