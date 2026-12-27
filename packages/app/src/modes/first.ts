@@ -2,6 +2,7 @@
 // browser keeps, and the modes code starts in the same one: on the way in, the page shows no other mode and not the old sidebar.
 // Pure but for `drawFirst`; light, as start.js is a script in the head.
 import { hashValue, readLinkedView } from '../../../core/src/shared-view.js';
+import { showLoading } from './loading.js';
 import { LIST_KEY, PANE_KEY, parseListWidth, parsePane, type ListWidth } from './pane.js';
 import { decodeModes, type ModeName } from './state.js';
 
@@ -178,10 +179,11 @@ function say(): void {
   again.focus(); // the one thing to do; on the front page, the button would be many Tabs away
 }
 
-/** lay the page out in it: demo/modes.css draws each mode from these, before the modes code is there */
+/** lay the page out in it: demo/modes.css draws each mode from these, before the modes code is there; until then the page says what loads (#422) */
 export function drawFirst(body: HTMLElement, l: FirstLayout): void {
   body.classList.add('hw-modes');
   Object.assign(body.dataset, { hwMode: l.mode, hwExplore: l.explore, hwList: l.list, hwReview: l.review, hwPy: l.py });
   if (l.guest) body.dataset.hwGuest = '1';
   if (l.image === false) body.dataset.hwImage = 'none';
+  showLoading(l, () => void modesCss().then(say)); // once the styles are there: until then the page says something about them
 }
