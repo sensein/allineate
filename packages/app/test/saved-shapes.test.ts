@@ -491,6 +491,28 @@ describe('own shapes after a reload that are not back yet (#531)', () => {
         expect(p.hook.trace.away()).toMatch(new RegExp(`\\b${n} shapes and 1 comment\\b`));
         await check(p, m, 1);
       });
+  it('21 that wait for approval, and "Save without them": then none waits or is missing', async () => {
+    const p = await many(21);
+    await reload(p, { waits: true });
+    expect([p.hook.trace.waiting, p.hook.trace.coming]).toEqual([21, 0]);
+    expect((await p.save()).flatMap((l) => l.shapes)).toHaveLength(0);
+    expect([p.hook.trace.waiting, p.hook.trace.away(), p.hook.trace.away(true)]).toEqual([0, null, null]);
+  });
+  for (const [what, n, waits] of [
+    ['5 not redrawn yet', 5, false],
+    ['21 that wait for approval', 21, true],
+  ] as const)
+    it(`${what}, and the work of another tab is taken: Save names the ${n}`, async () => {
+      const p = await many(n);
+      const q = new Page();
+      await draw(q, 40);
+      const d = structuredClone(q.hook.trace.draft()!.state);
+      await reload(p, waits ? { waits } : { late: true });
+      expect(p.hook.trace.coming).toBe(waits ? 0 : n);
+      await p.hook.trace.takeDraft(d, false);
+      expect([p.hook.trace.coming, p.hook.trace.waiting]).toEqual([0, 0]);
+      expect(p.hook.trace.away(true)).toMatch(new RegExp(`^The saved file has ${n} shapes and 1 comment that`));
+    });
   it('21 that wait for approval, a shape drawn, a reload: Save names the 21', async () => {
     const p = await many(21);
     const m = onScreen(p);

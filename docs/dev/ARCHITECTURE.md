@@ -48,7 +48,7 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 `demo/collections/index.json`, the list that Explore
 reads too, with pictures in `demo/featured/`. To add one, add a line; its `front` holds facts with where each was looked up, a small
 WebP picture made from the data with its width in micrometers (for the scale bar), and `view`, what a link copied from the app holds
-after `#s=`. With `open`, a short address such as `?app=explore&sub=MITU01&stain=NN&sample=33&views=mri`, the card opens that instead;
+after `#s=`, unpacked. With `open`, a short address such as `?app=explore&sub=MITU01&stain=NN&sample=33&views=mri`, the card opens that instead;
 `view` is then what stands beside the list of the dataset. `scripts/build_entries.py` writes the entries of a dataset for Explore. `hidden` keeps it off the page. From 761 px of
 width on the page fits on one screen; `demo/front.css` says what a low window drops, and in which order. `packages/app/test/front.test.ts` checks the file.
 
@@ -159,7 +159,11 @@ Rules the core keeps:
   10 s (60 s while some page does not answer claims). Pages accept the worker's messages only from this site's worker
   (`HostOptions.workerUrl` against the message's `source.scriptURL`): another service worker of the same origin (another
   project on a shared host such as `<user>.github.io` can message every window of the origin) gets no claims and no
-  data. The worker gives up on a page after 290 s (Chrome stops a service worker fetch after 5 min) and keeps at most
+  data. The page answers each request within 240 s of its start (`ANSWER_MS` in `host.ts`, #442), whatever holds it up: then with
+  503, and Neuroglancer asks again. The reads go on for 15 s more (`LINGER_MS`), so that the next request joins them and a slow
+  connection does not start again from zero. A model run goes on meanwhile. The worker gives up on a page after 290 s
+  (`SERVE_TIMEOUT_MS`; Chrome stops a service worker fetch after 5 min), so that is only for a page that stands still. The page
+  says so once for many requests, and not when it was hidden, since a tablet stops a hidden page. The worker keeps at most
   512 requests waiting (503 beyond). Replies carry `x-content-type-options: nosniff`. Tests: `router.test.ts`,
   `volumes.test.ts`, `host.test.ts`; e2e `demo/test/sw_routing_test.mjs` (two tabs, refused URLs, another origin,
   messages from another worker of the origin, a hostile window under another `/ng/` path that answers every claim
@@ -168,7 +172,7 @@ Rules the core keeps:
   no page token, or a slab id that is not a stitched slab of zarrs this site lists; 403: a link carrying Python code, or a
   run beyond the link's automatic budget, waits for approval; 404: unknown volume or chunk, or the page that opened the
   volume cannot serve it; 422: run parameters refused (see "Shared state"); 500: the computation failed; 502: a reply of the wrong size or type; 503: no open
-  page has the URL's token, its page did not finish starting, or too many requests are waiting; 504: the owner stopped
+  page has the URL's token, its page did not finish starting, a request took too long, or too many are waiting; 504: the owner stopped
   answering). Chunk sizes are checked against the volume's `info` in the page and again in the worker. The page shows
   the message in its status line (and the shell banner); a failure the worker saw (504) is sent to the page that owns
   the volume, and to no other. A 403 is not reported per chunk: the page notes the layer for the review panel once
@@ -312,6 +316,11 @@ browser, plus pan-cancel promptness, continuous mode and main-thread responsiven
 [RUNTIME-BENCHMARKS.md](RUNTIME-BENCHMARKS.md); exported networks: [ONNX-BROWSER.md](ONNX-BROWSER.md).
 
 ## Shared state (issue #69)
+
+A copied link holds its view packed (issue #466): `#s=` and one word, deflate in base64url (`packages/core/src/pack.ts`).
+`demo/start.js` writes it out before anything else reads the address, so all that follows is the same as for a view that is written
+out, which a link may hold too. Unpacking takes the word in small pieces and stops at `VIEW_BYTES`; Share makes no longer one.
+The limit counts the view as an address, because the viewer's frame gets it there.
 
 A link or a project file may also hold something that is no view at all (issue #356). `readLinkedView` and `readableView`
 (`packages/core/src/shared-view.ts`, pure) read it first: a part of the wrong form, an entry of the layer list that is no
@@ -469,6 +478,16 @@ service worker (512 at most) is free at once (#279). Browsers do not tell a serv
 `virtual/dropped?<worker>=<numbers>` when it aborts some. The service worker (`dropped.ts`) ends these requests and tells the page
 (`hw-cancel`). By number and not by address, since the same part can be asked for again at once. Without a service worker, or with
 an older one, that address does not exist, and nothing else happens.
+
+**An archive that says nothing** (#442). A connection that stalls gives no error by itself. A read of image data that gets
+nothing for a minute is given up and tried once more; after that Neuroglancer asks again later (`READS` in `demo/zarr.js`). A slow
+connection is not a stalled one: any piece of a read starts its minute again. A read can also wait for one of the six connections.
+So what comes for others counts for it too, until a read asked for after it is answered: from then on it has a connection of its
+own. Neuroglancer reads the MRI itself, and the page does not see these reads. `MissingParts` (`parts.ts`) looks each second
+whether parts of it have come, and they count as well. At 3 Mbit/s the parts of a slab waited more than a minute behind the MRI.
+A small picture goes behind all others, so its minute starts with its answer, and so does that of a read outside the viewer's page
+(a model run, for example), which does not hear what comes for the viewer. The files with the sizes of a strip have a limit of their
+own (`Zarr.metaLimit`).
 
 **Opening a slab** (#329). Chunks are unpacked in up to four workers (`demo/unpack.js`, `demo/unpack-worker.js`), so the page
 answers meanwhile. A worker has two chunks at most. The others wait in the page, the coarsest level first, and one that nobody
