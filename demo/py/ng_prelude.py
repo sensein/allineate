@@ -373,7 +373,7 @@ class trace:
         return json.dumps(meta), m.reshape(-1)
 
     @staticmethod
-    def document(volume, edits, annotator="anonymous", doc_id=None, base=None, records=None, gone=None):
+    def document(volume, edits, annotator="anonymous", doc_id=None, base=None, records=None, gone=None, numbers=None):
         """Painted edits -> a hwseg.labels LabelDocument. volume: dict for VolumeRef; edits: list of dicts with task, box
         [z0, y0, x0, nz, ny, nx], data (uint8, C order), fill (class id, 0 = erase, None = data values), optional shape
         {id, kind, closed, fill, mode, cls, label, axis, index, vertices, author, created, params} (issue #145; an older
@@ -389,7 +389,8 @@ class trace:
         (`_edit_loaded`). Shapes nobody edited are written as they were. records: {annotation id: the comments on it, as
         they are now} (issue #462), for annotations of `base` whose comments changed; with the history of the shape (issue
         #451). gone: the records of shapes that are no longer in the document, joined with those `base` has (`records`,
-        label schema 1.5.0).
+        label schema 1.5.0). numbers: {annotation id: its number within its label}, for shapes of `base` that have none (an older
+        file).
 
         Erase outlines are polygons with properties.mode = "subtract": hwseg.labels.rasterize_annotation erases with
         them instead of painting their class (docs/labels/SCHEMA.md)."""
@@ -407,6 +408,10 @@ class trace:
             a = doc.annotations.get(sid)
             if a is not None:
                 a.properties = {**{k: v for k, v in a.properties.items() if k != "records"}, **({"records": said} if said else {})}
+        for sid, n in (numbers or {}).items():
+            a = doc.annotations.get(sid)
+            if a is not None and trace._number(a.properties) != n:
+                a.properties = {**a.properties, "number": int(n)}
         if gone:
             doc.records = L.join_records(doc.records, gone)
             if len(doc.records) > L.LIMITS["records"]:                   # a reader would refuse the file
@@ -491,6 +496,8 @@ class trace:
             props["color"] = st["color"].lower()                        # the outline color (regions list, #149)
         if isinstance(st.get("name"), str) and st["name"].strip():
             props["name"] = st["name"].strip()[:256]                    # a name that a person typed for this shape
+        if trace._number(st):
+            props["number"] = st["number"]                               # "Cortex 2": its number within its label
         if st.get("records"):
             props["records"] = st["records"]                             # what people said about it (docs/labels/SCHEMA.md, "Comments")
         if closed:
@@ -522,7 +529,13 @@ class trace:
     SPLIT_RINGS = 3000              # their outlines, holes and pieces (rings): each is filled on its own
     SPLIT_VOXELS = 64_000_000       # voxels in the boxes of their rings, or around all rings of a shape when that is more
     SPLIT_CROSSINGS = 2_000_000     # rows that the edges of their rings cross: the work of the fill
-    _SHAPE_PROPS = ("mode", "tool", "level", "kind", "fill", "params", "color", "name", "edited_by", "edited")
+    _SHAPE_PROPS = ("mode", "tool", "level", "kind", "fill", "params", "color", "name", "number", "edited_by", "edited")
+
+    @staticmethod
+    def _number(d):
+        """The number of a shape within its label (packages/annotate/src/numbers.ts), or None."""
+        n = d.get("number")
+        return n if type(n) is int and 1 <= n <= 1_000_000 else None
 
     @staticmethod
     def _is_shape(a):
@@ -918,6 +931,8 @@ class trace:
             v["color"] = c.lower()
         if traced and isinstance(a.properties.get("name"), str):
             v["name"] = a.properties["name"]
+        if trace._number(a.properties):
+            v["number"] = a.properties["number"]
         return v
 
     @staticmethod
@@ -1039,7 +1054,7 @@ class trace:
             st, (typ, geom, props, same, cls) = e["shape"], info[sid]
             view = trace._view(L, a)
             keep = dict(a.properties)                                    # what the page did not change stays as the file has it
-            for k in ("mode", "kind", "fill", "params", "color", "name"):
+            for k in ("mode", "kind", "fill", "params", "color", "name", "number"):
                 if (k in props) == (k in view) and props.get(k) == view.get(k):
                     continue
                 if k in props:
@@ -1062,12 +1077,12 @@ class trace:
 
     @staticmethod
     def document_js(volume_json, edits_json, data, annotator="anonymous", doc_id=None, base_text=None, records_json=None,
-                    omit_name=None, gone_json=None):
+                    omit_name=None, gone_json=None, numbers_json=None):
         """Viewer export: edits as JSON (each with `offset` / `length` into the concatenated `data` bytes) and the text of a
         loaded document (or None) -> label JSON text. `omit_name` ("Omit my current name"): who edited a shape is written
         "anonymous" where it is that name, in shapes edited in an earlier session too (docs/user/SHARING.md): the `by` of the
         records of its history (issue #451), and `edited_by` of an older file. `gone_json`: the records of shapes that are no
-        longer in the document (label schema 1.5.0)."""
+        longer in the document (label schema 1.5.0). `numbers_json`: the numbers of the shapes of an older file."""
         import json
         from hwseg import labels as L
         raw = np.frombuffer(bytes(data.to_py() if hasattr(data, "to_py") else data), np.uint8)
@@ -1079,7 +1094,7 @@ class trace:
             b = json.loads(base_text)
             base = b["labels"] if b.get("schema") == L.PROJECT_SCHEMA else b
         doc = trace.document(json.loads(volume_json), edits, annotator, doc_id, base, json.loads(records_json or "{}"),
-                             json.loads(gone_json or "[]"))
+                             json.loads(gone_json or "[]"), json.loads(numbers_json or "{}"))
         if omit_name:
             def unnamed(records):                                        # who edited a shape (#451), not who said what
                 for r in records if isinstance(records, list) else ():

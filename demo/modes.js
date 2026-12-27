@@ -802,6 +802,11 @@ function placeText(names, at) {
   return names.map((n, i) => [n, at[i]]).filter(([n, x]) => (n === "x" || n === "y") && x !== void 0 && Number.isFinite(x)).map(([n, x]) => `${n} ${thousands(x)}`).join("  ");
 }
 
+// packages/annotate/src/numbers.ts
+function inOrder(shapes) {
+  return shapes.map((s) => ({ s, t: Date.parse(s.created ?? "") || 0 })).sort((a2, b) => a2.t - b.t || (a2.s.id < b.s.id ? -1 : a2.s.id > b.s.id ? 1 : 0)).map((x) => x.s);
+}
+
 // packages/annotate/src/labels.ts
 function labelKey(l) {
   if (l.term) return "term:" + l.term;
@@ -1181,17 +1186,13 @@ function historyBox(hist, now = /* @__PURE__ */ new Date()) {
 
 // packages/app/src/modes/annotate-panel.ts
 var labelKey2 = (l) => labelKey(l);
-function inOrder(regions) {
-  const at = (r) => Date.parse(r.created ?? "") || 0;
-  return regions.map((r) => ({ r, t: at(r) })).sort((a2, b) => a2.t - b.t || (a2.r.id < b.r.id ? -1 : a2.r.id > b.r.id ? 1 : 0)).map((x) => x.r);
-}
 function nameShapes(regions) {
   const n = /* @__PURE__ */ new Map();
   const out = /* @__PURE__ */ new Map();
   for (const r of regions) {
     const k = labelKey2(r.label);
     n.set(k, (n.get(k) ?? 0) + 1);
-    out.set(r.id, r.name ?? `${labelName(r.label)} ${n.get(k)}`);
+    out.set(r.id, r.name ?? `${labelName(r.label)} ${r.number ?? n.get(k)}`);
   }
   return out;
 }
