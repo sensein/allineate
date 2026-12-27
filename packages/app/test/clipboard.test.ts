@@ -36,6 +36,9 @@ describe('a text that is made after the click', () => {
       expect(p.has).toEqual(['writeText a link']);
     }
   });
+  it('says why a page at an address without https cannot copy', async () => {
+    await expect(copyInClick({ navigator: {}, Blob } as unknown as ClipboardWindow)(later('a link'))).rejects.toThrow('https');
+  });
   it('says when the browser refuses, and why there is no text', async () => {
     await expect(copyInClick(page({ write: false, writeText: false }).w)(later('a link'))).rejects.toThrow('refused');
     const p = page();

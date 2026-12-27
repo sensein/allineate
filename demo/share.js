@@ -609,7 +609,9 @@ function copyInClick(w = window) {
   return (text) => {
     give(text);
     const copied = text.then(async (t) => {
-      if (!await taken) await w.navigator.clipboard.writeText(t);
+      if (await taken) return;
+      if (!w.navigator.clipboard) throw new Error("A page can only copy at an https address.");
+      await w.navigator.clipboard.writeText(t);
     });
     copied.catch(() => {
     });
@@ -678,6 +680,7 @@ dialog.sh-dialog h2 { margin:0 0 6px; font-size:16px; } dialog.sh-dialog ul { ma
 dialog.sh-dialog li { word-break:break-word; }
 dialog.sh-dialog label { display:flex; gap:6px; align-items:flex-start; margin:10px 0 0; color:var(--ink,#1c1c1a); font-size:13px; }
 dialog.sh-dialog label input { width:auto; margin-top:3px; }
+dialog.sh-dialog .sh-field { width:100%; box-sizing:border-box; padding:7px 8px; font:13px ui-monospace,monospace; }
 dialog.sh-dialog .sh-actions { display:flex; flex-wrap:wrap; gap:8px; padding:10px 18px; border-top:1px solid var(--line,#d9d9d3); }
 dialog.sh-dialog .sh-actions button { width:auto; margin:0; padding:5px 12px; }
 dialog.sh-dialog .sh-note { flex-basis:100%; margin:0; color:var(--muted,#6b6b66); font-size:12px; }
@@ -712,6 +715,14 @@ function askChoice(o) {
   const ul = el("ul");
   for (const line of o.lines) ul.append(el("li", "", line));
   body.append(h, el("p", "", o.intro), ul);
+  const field = o.field && el("input", "sh-field");
+  if (o.field && field) {
+    field.id = `${o.id}-field`;
+    field.readOnly = true;
+    field.value = o.field.value;
+    field.setAttribute("aria-label", o.field.label);
+    body.append(field);
+  }
   for (const sec of o.sections ?? []) {
     const div = el("div", "sh-section");
     div.id = `${o.id}-${sec.id}`;
@@ -763,12 +774,13 @@ function askChoice(o) {
       act.append(btn);
     }
     if (o.note) act.append(el("p", "sh-note", o.note));
-    if (first) first.autofocus = true;
+    if (first && !field) first.autofocus = true;
     d.replaceChildren(body, act);
     d.addEventListener("close", onClose);
     d.addEventListener("cancel", onCancel);
     d.showModal();
-    first?.focus();
+    if (field) field.select();
+    else first?.focus();
   });
 }
 export {
