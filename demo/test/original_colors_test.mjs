@@ -82,6 +82,12 @@ const CASES = {
     };
     await back('YO, LEC, YO, LEC', ['YO', 'LEC', 'YO', 'LEC']); await back('YO, LEC, LEC, YO', ['YO', 'LEC', 'LEC', 'YO']);
     for (let k = 0; k < 4; k++) { const steps = Array.from({ length: 7 }, () => ['NN', 'YO', 'LEC'][random(3)]); await back(`random ${k + 1} (${steps.join(' ')})`, steps); }
+    // Reset of a stain that was hidden at the start: in a color, and added up
+    const shows = () => p.evaluate(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => `${l.shaderControls?.color ?? 'gray'} ${l.blend}`).join()), YO = await p.evaluate(() => { const h = window.__shell.hook(); return h.core.layers().filter((l) => l.type === 'image').findIndex((l) => l.name.startsWith('YO')); });
+    const reset = async () => { await D.choose(p, YO); await sleep(300); const on = await p.isEnabled('#ci-reset'); if (on) await p.click('#ci-reset'); await sleep(900); return on; };
+    await reset(); const up = await shows(); await choose(p, 'composite'); await D.choose(p, YO); const all = await shows(), acts = await reset(), after = await shows();
+    check('Reset of a hidden stain: both in a color, added up', up.split(',').length === 2 && !/gray|#ffffff|default/.test(up), up); check('after Composite, Reset leaves no stain white over the others', after === all && !acts && !/gray|#ffffff/.test(after), `${all} -> ${after}`);
+    await D.show(p, 'YO').click(); await D.show(p, 'LEC').click(); await choose(p, 'original'); { const d = await differ(first, await picture(p, 'orders_reset')); check('and the way back is the opening picture', d <= 0.02, `${d} %`); }
     await end(p);
   },
   async twice() {   // a stain added, taken away and added again, with the first one switched off: no stain is white over another
