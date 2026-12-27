@@ -419,6 +419,19 @@ export function fileHere(a: Away | null, shapes: Iterable<string>, files: Iterab
   const b: Away = { ...rest, ...(left.length ? { shapes: left } : {}), ...(still.length ? { labels: still } : {}) };
   return noneAway(b) ? null : b;
 }
+/** what a reload says when it did not draw all shapes again, '' when it did: "10 shapes did not come back: over the limit of 500 outlines.".
+ *  skipped: how many, by why, as a link says it; custom: some were filled with ng.trace.fill. What came from a file is said by awayText */
+export function notBackText(skipped: Readonly<Record<string, number>>, custom = false): string {
+  const why = (w: string) => w.replace(/ per link$/, '').replace(/^over the link limit/, 'over the limit');
+  return [
+    ...Object.entries(skipped)
+      .filter(([, n]) => n > 0)
+      .map(([w, n]) => `${n} shape${n === 1 ? '' : 's'} did not come back: ${why(w)}.`),
+    custom ? 'Shapes filled with ng.trace.fill come back with the usual fill.' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
 
 /** the records `ids` get the name `to` in place of `from` */
 export function rename(list: readonly Rec[], ids: ReadonlySet<string>, from: string, to: string): Rec[] {

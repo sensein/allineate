@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { alsoAway, awayKinds, awayText, fileHere, noneAway, readTalk, stillAway, withoutTalk, type Away, type Rec } from '../src/index.js';
+import {
+  alsoAway,
+  awayKinds,
+  awayText,
+  fileHere,
+  noneAway,
+  notBackText,
+  readTalk,
+  stillAway,
+  withoutTalk,
+  type Away,
+  type Rec,
+} from '../src/index.js';
 
 // what a reload could not bring back, with the shapes and labels of a file (#254, with #506)
 const none = { comments: [], earlier: [], sets: 0 };
@@ -37,6 +49,17 @@ describe('a file after a reload', () => {
     expect(fileHere(null, ['s1'], ['d1'])).toBeNull();
     const talk: Away = { ...none, comments: ['c1'] };
     expect(fileHere(talk, ['s1'], ['d1'])).toBe(talk);
+  });
+  it('says which shapes did not come back, in words for a reload, and nothing when all did', () => {
+    expect(notBackText({})).toBe('');
+    expect(notBackText({ 'too few points': 0 })).toBe('');
+    expect(notBackText({ 'over the limit of 500 outlines per link': 10 })).toBe(
+      '10 shapes did not come back: over the limit of 500 outlines.',
+    );
+    expect(notBackText({ 'over the link limit of 64M voxels': 1, 'too few points': 2 })).toBe(
+      '1 shape did not come back: over the limit of 64M voxels. 2 shapes did not come back: too few points.',
+    );
+    expect(notBackText({}, true)).toBe('Shapes filled with ng.trace.fill come back with the usual fill.');
   });
   it('counts each comment once when the same file comes twice', () => {
     const add = { id: 'c1', shape: 's1', by: 'Ana', at: '2026-12-25T21:18:13.123Z', kind: 'comment.add', text: 'x' } as Rec;
