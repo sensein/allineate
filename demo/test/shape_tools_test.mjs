@@ -80,4 +80,14 @@ for (const [size, width, height, touch] of [['1440x900', 1440, 900, false], ['11
     check(`${size}: the box of the shape is not cut to a strip: it has its height, or that of the panel`, box.h >= 160 && (box.h >= box.needs - 1 || box.one >= box.side - 4), JSON.stringify(box)); }
   await p.context().close();
 }
+// ---- the bar has the same height with every tool and with a selected shape, also with letters about 10 % wider: the image does not jump
+for (const [width, height, touch] of [[1194, 834, true], [1180, 820, true], [1024, 768, true], [834, 1194, true], [820, 1180, true], [768, 1024, true], [1180, 820, false], [1024, 768, false]]) {
+  const p = await (await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch })).newPage(); await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`);
+  await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1000);
+  await p.evaluate(async () => { const h = window.__shell.hook(), c = h.core.position(), n = Object.keys(h.core.state().dimensions), ix = n.indexOf('x'), iy = n.indexOf('y'); await h.trace.trace([[0, 0], [700, 0], [700, 700], [0, 700]].map(([x, y]) => { const q = [...c]; q[ix] += x; q[iy] += y; return q; }), 'z', { mode: 'add' }, { kind: 'polygon', fill: false }); });
+  const seen = {}, high = async (k) => { await sleep(300); seen[k] = await p.$eval('#ng', (e) => Math.round(e.getBoundingClientRect().height)); }, tool = (t) => p.click(`#hw-rail button[data-tool="${t}"]`);
+  for (const wide of ['', ' wide']) { if (wide) await p.addStyleTag({ content: '#hw-rail, #hw-rail * { letter-spacing:0.6px !important; }' });
+    await tool('edit'); await p.evaluate(() => window.__shell.hook().trace.select(null)); await high(`none${wide}`); await tool('freehand'); await high(`freehand${wide}`); await p.click('#hw-fill'); check(`${width}x${height}: Close and fill brings Add and Cut out`, await p.isVisible('#hw-sub')); await high(`fill${wide}`); await p.click('#hw-fill');
+    await tool('edit'); await p.evaluate(() => { const t = window.__shell.hook().trace; t.select(t.shapes()[0].id); }); await p.waitForSelector('#trace-simplify-shape', { state: 'visible', timeout: 10000 }); await high(`shape${wide}`); }
+  check(`${width}x${height}, ${touch ? 'fingers' : 'mouse'}: the image keeps its height with every tool`, new Set(Object.values(seen)).size === 1, JSON.stringify(seen)); await p.context().close(); }
 await browser.close(); srv.kill(); console.log(fails ? `${fails} FAILED` : 'all passed'); process.exit(fails ? 1 : 0);
