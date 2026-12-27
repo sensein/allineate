@@ -174,11 +174,11 @@ describe('what is said of them', () => {
   it('strips that lie elsewhere, a slab that moved, and known problems are warnings', () => {
     const { warn } = setFacts({
       known_problems: ['The temporal lobe is off.'],
-      over_the_strips: { strips_with_missing_images_that_lie_elsewhere_mm: { 3: 0.4, 7: 12 } },
+      over_the_strips: { strips_with_missing_images_that_lie_elsewhere_mm: { 3: 0.4, 7: 12, 8: 'not known' } },
       place_in_the_MRI: { state: 'moved', moved_median_mm: 0.38 },
     });
     expect(warn[0]).toBe('The temporal lobe is off.');
-    expect(warn[1]).toContain('3 (0.4 mm), 7 (12 mm)');
+    expect(warn[1]).toContain('3 (0.4 mm), 7 (12 mm), 8 (distance not known)');
     expect(warn[2]).toContain('0.4 mm');
   });
   it('a region that should not be used stays in the list, with the reason', () => {
@@ -229,6 +229,31 @@ describe('which labels belong to an image', () => {
     const sets = await findLabels(place, image, get);
     expect(sets.map((s) => s.key)).toEqual(['HOMBA', 'CHARMSARM']);
     expect(sets[0]!.table).toBe('derivatives/atlas/seg-HOMBA_dseg.tsv');
+  });
+  it('of a store with all samples: by known paths, with the facts that are the same for all and those of the sample', async () => {
+    const path = 'derivatives/labels/sub-M/micr/sub-M_desc-labels_SPIM.ome.zarr';
+    const slabs = [{ sample: '3', session: 's1', path: '../../elsewhere', labels: ['layers', 'regions', 'certainty', 'odd'] }];
+    const files: Record<string, unknown> = {
+      '': { slabs, same_for_all_slabs: { regions: { do_not_use: { regions: { 5: 'x' } } } } },
+      'sample-3_ses-s1/': { over_the_strips: 'odd', known_problems: ['of the slab'] },
+      'sample-3_ses-s1/labels/regions/': { checked_by_person: false },
+      'sample-3_ses-s1/labels/layers/': {},
+    };
+    const seen: string[] = [];
+    const from = async (u: string) => {
+      if (u.includes('/assets/')) return { results: [{ path, zarr: id(9), blob: null }] };
+      seen.push(u.split(`${id(9)}/`)[1]!);
+      return { attributes: { allineate: files[seen.at(-1)!.replace('zarr.json', '')] } };
+    };
+    const at = { dandiset: '000108', version: 'draft', store: 'derivatives/*_desc-labels_SPIM.ome.zarr' };
+    const sets = await findLabels(at, { sub: 'M', session: 's1', sample: '3' }, from);
+    expect(sets.map((s) => [s.label, s.group, s.certain?.label])).toEqual(
+      ['regions', 'layers'].map((l) => [l, 'sample-3_ses-s1', 'certainty']),
+    );
+    expect(sets[0]!.side).toMatchObject({ do_not_use: { regions: { 5: 'x' } }, known_problems: ['of the slab'], checked_by_person: false });
+    expect(seen.length).toBe(4);
+    expect(seen.join()).not.toContain('..');
+    expect(await findLabels(at, { sub: 'M', session: 's2', sample: '3' }, from)).toEqual([]);
   });
   it('a name that is no name of a sample is never asked for', async () => {
     asked.length = 0;

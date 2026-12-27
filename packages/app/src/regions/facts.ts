@@ -60,7 +60,7 @@ export function setFacts(side: unknown): SetFacts {
     .filter(Boolean);
   const away = Object.entries(obj(obj(s.over_the_strips).strips_with_missing_images_that_lie_elsewhere_mm))
     .slice(0, 30)
-    .flatMap(([strip, mm]) => (number(mm) === null ? [] : [`${str(strip, 40)} (${number(mm)} mm)`]));
+    .map(([strip, mm]) => `${str(strip, 40)} (${number(mm) === null ? 'distance not known' : `${number(mm)} mm`})`);
   if (away.length) warn.push(`Images are missing in these strips, so their tissue can lie off the regions by up to: ${away.join(', ')}.`);
   const place = obj(s.place_in_the_MRI);
   const moved = number(place.moved_median_mm);
