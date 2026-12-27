@@ -15,6 +15,7 @@ const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '
 recordedLists(browser);
 async function page(at, made, screen = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, ...screen }); if (made) await archive(ctx);
+  if (process.env.SLOW && !made) await ctx.route(/dandiarchive/, async (r) => { await sleep(+process.env.SLOW); await r.continue().catch(() => {}); });
   const p = await ctx.newPage(); p.on('pageerror', (e) => check('no page error', false, e.message)); await p.goto(at); await p.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); return p;
 }
 /** opens images of the made-up archive, together when there are several */
@@ -23,8 +24,9 @@ async function made(names, screen) {
   for (const n of names) await p.click(`#od-rows li:has-text("${n}") input`); await p.click('#od-open');
   await p.waitForFunction(() => !document.getElementById('opendata').open || document.getElementById('od-ok'), null, { timeout: 30000 }); if (await p.isVisible('#od-ok')) await p.click('#od-ok'); return p;
 }
-/** the slab is there once each stain has the range that the page measured for it (#549) */
-const IMAGES = { slab: async () => { const p = await page(`${URL0}?sub=MITU01&stain=NN&sample=98&channels=YO,LEC`); await p.waitForFunction(() => { const h = window.__shell.hook(), l = h && h.ready ? h.core.layers().filter((q) => q.type === 'image') : []; return l.length === 3 && l.every((q) => q.shaderControls && q.shaderControls.hi !== undefined); }, null, { timeout: 120000 }); return p; }, 'color stack': () => made(['_BF', '_DF']), MRI: () => made(['_T2w']), 'X-ray': () => made(['_XPCT']) };
+/** the slab is there once each stain has the range that the page measured for it (#549). 9 is the white point before that: it is in the state at first, until
+ * Neuroglancer leaves it out. SLOW: so many ms more for each piece of the slab */
+const IMAGES = { slab: async () => { const p = await page(`${URL0}?sub=MITU01&stain=NN&sample=98&channels=YO,LEC`); await p.waitForFunction(() => { const h = window.__shell.hook(), l = h && h.ready ? h.core.layers().filter((q) => q.type === 'image') : []; return l.length === 3 && l.every((q) => ![undefined, 9].includes(q.shaderControls?.hi)); }, null, { timeout: 400000 }); return p; }, 'color stack': () => made(['_BF', '_DF']), MRI: () => made(['_T2w']), 'X-ray': () => made(['_XPCT']) };
 const MODES = ['explore', 'annotate', 'review'];
 const val = (p, k) => p.inputValue(`#ci-${k}-v`), ready = (p) => p.waitForFunction(() => { const h = window.__shell.hook(), b = document.getElementById('ci-black'); return h && h.ready && !document.getElementById('hw-fl').hidden && b && !b.disabled && !document.getElementById('ci-auto').disabled; }, null, { timeout: 180000 });
 /** where the title of the panel is, and whether a press reaches it and its two buttons */
