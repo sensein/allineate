@@ -247,7 +247,7 @@ jobs:
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/smoke_test.mjs
       - name: What the page says while a mode loads (over a slow connection, in each mode; also when a part does not come; issue #422; about a minute)
-        if: matrix.shard == 9
+        if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/loading_text_test.mjs
       - name: Pull request preview path (the site at /allineate/ and /allineate/pr-1/ in one profile; each its own worker, a slab and a model run in both)
@@ -433,11 +433,11 @@ jobs:
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/label_sources_test.mjs
       - name: UI modes, the page's layout (four modes, view and labels kept across switches, Review keys, mode in links; issues #19, #176)
-        if: matrix.shard == 3
+        if: matrix.shard == 6
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/ui_modes_test.mjs
       - name: The first paint is in the mode the page stays in (every frame from a click on the front page until the viewer is ready, wide and narrow; issue #367; about two minutes)
-        if: matrix.shard == 3
+        if: matrix.shard == 5
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/first_paint_test.mjs
       - name: Python pane beside the viewer (collapse / expand by mouse and keyboard, resize by arrows and drag, Neuroglancer follows, stored per browser, opened by a link with code, below the viewer in one column; issue #218)
@@ -457,7 +457,7 @@ jobs:
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/view_beside_test.mjs
       - name: Viewer core (two tabs, mouse hover, layer changes while panning, virtual-volume routing and errors; issue #3)
-        if: matrix.shard == 3
+        if: matrix.shard == 6
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/viewer_core_test.mjs
       - name: Virtual volumes routed by page token (two tabs, refused URLs, other origin, messages from another worker; issue #73)
@@ -512,7 +512,7 @@ jobs:
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/zoom_out_test.mjs
       - name: A slab on a slow connection (the page does not blame the archive while data come; issue #438; about a minute)
-        if: matrix.shard == 8
+        if: matrix.shard == 5
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/slow_connection_test.mjs
       - name: Labels and brain regions over an image (made-up labels over a slide and over a real slab, two slabs and two sets in one store, the warning sign, a saved picture, link; issue #419; about two minutes)
@@ -573,7 +573,7 @@ jobs:
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/shape_edit_test.mjs
       - name: Regions list (one row per shape; filters; go to its plane; hide / show in the view; recolor, relabel, rename, delete, one undo step each; reload keeps labels and colors; issue #149)
-        if: matrix.shard == 12
+        if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/regions_list_test.mjs
       - name: Annotate's settings and hidden regions in a project file (saved, loaded in a fresh profile, a 1.0.0 file still loads, a link applies only its four; issue #253)
@@ -589,7 +589,7 @@ jobs:
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", STAINS: "YO,NN", PS: "150,1.2" }
         run: node demo/test/py_demos_test.mjs
       - name: What links and label files carry (copy notice, copy without code layers, omit my current name; issue #76)
-        if: matrix.shard == 4
+        if: matrix.shard == 10
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/link_contents_test.mjs
       - name: Images of a stack side by side (made-up sections with a known truth - flip, views, alignment, drawing, project; about two minutes)
