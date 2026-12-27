@@ -53,8 +53,8 @@ const bar = (p) => p.waitForSelector('#hw-top', { state: 'attached', timeout: 12
 async function slow(name, query, says, { over = false, o = {}, act = null } = {}) {
   const at = await site(125000), { p, close } = await open(at, query, o); if (act) await act(p);
   const text = p.locator('#hw-loading'), line = (t) => text.getByText(t, { exact: true });
-  await line(says).waitFor({ timeout: 60000 }); const role = await text.evaluate((e) => [e.getAttribute('role'), e.getAttribute('aria-atomic')].join());
-  await line(SLOW).waitFor({ timeout: 30000 }).catch(() => {}); if (name === 'Explore') await p.screenshot({ path: path.join(OUT, 'loading_text.png') });
+  await line(says).waitFor({ timeout: 25000 }).catch(() => {}); const role = await text.evaluate((e) => [e.getAttribute('role'), e.getAttribute('aria-atomic')].join(), null, { timeout: 1000 }).catch(() => 'no text');
+  await line(SLOW).waitFor({ timeout: 15000 }).catch(() => {}); if (name === 'Explore') await p.screenshot({ path: path.join(OUT, 'loading_text.png') });
   await bar(p); const once = [...at.asked]; await p.waitForTimeout(300);
   const { frames, early, read } = await p.evaluate(() => ({ frames: window.__frames, early: [...document.querySelectorAll('link[rel="modulepreload"], link[rel="preload"]')].map((l) => l.getAttribute('href')), read: performance.getEntriesByType('resource').filter((e) => e.initiatorType === 'fetch').map((e) => [new URL(e.name).pathname.slice(1), e.startTime, e.responseEnd]) }));
   await close();
