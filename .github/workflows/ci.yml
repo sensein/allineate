@@ -338,6 +338,10 @@ jobs:
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/reload_offline_test.mjs
+      - name: Saved shapes when their image opens again (issue #539; about three minutes)
+        if: matrix.shard == 8
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/same_image_test.mjs
       - name: Images opened from files (TIFF stack in the worker, served as OME-Zarr with and without a pixel size, traced; about a minute)
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

@@ -479,6 +479,9 @@ exported. Before anything drops unsaved work (opening another sample or stain, *
 the page lists what would be lost and asks. **Stay** (or Esc) keeps the current view, and **Go on without it** drops the
 work. Closing or reloading the tab makes the browser ask too.
 
+**The same image again.** Saved shapes and comments come back when you go to another image and return, or open the same image again. If you
+reloaded the page in between, it may not have them any more. Then it says so, and **Load project** opens your saved file.
+
 **After a reload.** While you draw, this browser keeps your unsaved shapes, edits and comments for each image. If the page reloads, or a
 tablet drops it, they come back and a line says "Your unsaved work from 14:32 is back", with **Discard**. If you open the image
 in another way, for example from a link, Annotate asks: **Bring it back**, **Not now** or **Delete it**. Nothing you have open is

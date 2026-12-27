@@ -207,12 +207,12 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   let saved = mark();
   // Shapes drawn to the end whose fill is being made (the first one loads Python): on the image and in the list already, and work that would
   // be lost. work: these, edits and a link's outlines, as promises; whoever writes the labels somewhere waits for them (settled).
-  const making = [], work = new Set(), waits = new Set(); let refills = 0;
+  const making = [], work = new Set(), waits = new Set(); let refills = 0, redrawing = false;   // redrawing: the shapes of a link are not all there yet
   /** every wait that is going on hears what was not made: a shape, or a change of one */
   const failed = (what, why) => { for (const w of waits) w.push(`the last ${what} was not kept: ${why}`); };
   /** Clear: what is being made is gone at once, from the image and the list too. A save that waits for it hears so, a later one does not wait */
   function endWork() {
-    if (making.length) failed('shape', 'cleared'); if (refills) failed('change', 'cleared'); refills = 0; next = null; work.clear();
+    redrawing = false; if (making.length) failed('shape', 'cleared'); if (refills) failed('change', 'cleared'); refills = 0; next = null; work.clear();
     for (const d of making.splice(0)) { clearTimeout(d.slow); d.ov.svg.remove(); }
   }
   const track = (p) => { work.add(p); const done = () => work.delete(p); p.then(done, done); return p; };
@@ -226,6 +226,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (bad.length) throw new Error(`${bad.join('; ')}. Do it again to go on without it`);
   }
   const isSaved = (e) => saved.edits.has(e);
+  /** all that this module holds, with these shapes */
+  const stateWith = (edits) => ({ level: grid.level, shape: [...grid.shape], vs: [...grid.vs], edits, saved: [...saved.edits], stale: !!saved.stale, bases: [...bases], hidden: [...hidden], drawnOn: [...drawnOn], mine: [...mine], fromFile: [...fromFile], away });
   /** the comments on the shapes of a loaded file, once a newer file has them: the loaded one is kept with these, so that no text that was deleted stays (#492) */
   function fileNow() {
     const by = new Map(); for (const e of saved.edits) if (e.loaded && e.shape && recordsOf(e.shape) !== (fromFile.get(e.shape.id) || NO_RECORDS)) by.set(e.loaded, (by.get(e.loaded) || new Map()).set(e.shape.id, recordsOf(e.shape)));
@@ -785,6 +787,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       refreshLayers();
       note(`trace: redrew ${n} strokes from the link's outlines${sk ? ` (skipped: ${sk})` : ''}${linkNote ? '. Note: ' + linkNote : ''}`);
     })();
+    redrawing = true; const drawn = () => { if (at === cleared) redrawing = false; }; done.then(drawn, drawn);
     rebuilding = { started: Promise.race([startedP, done]), done }; track(done).catch(() => {});
     done.then(() => { if (foreign.has(P.doc)) rebuilding = null; }, () => {});
     done.then(() => { tries = 0; }, () => {});
@@ -1009,7 +1012,12 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     /** the shapes as they are and as they were last saved; null when nothing is unsaved. A shape that is not finished is not in it */
     draft() {
       const n = changes(); if (!grid || !(n || saved.stale)) return null; awayNow();
-      return { asset: grid.asset, count: Math.max(1, n), state: { level: grid.level, shape: [...grid.shape], vs: [...grid.vs], edits: [...store.edits], saved: [...saved.edits], stale: !!saved.stale, bases: [...bases], hidden: [...hidden], drawnOn: [...drawnOn], mine: [...mine], fromFile: [...fromFile], away } };
+      return { asset: grid.asset, count: Math.max(1, n), state: stateWith([...store.edits]) };
+    },
+    /** the shapes as they were last saved, for when this image opens again (#539); null: there are none. state: null while a link is still redrawn */
+    parked() {
+      const l = [...saved.edits]; if (!grid || !l.length) return null; awayNow();
+      return { asset: grid.asset, count: l.filter((e) => e.shape).length, state: redrawing ? null : stateWith(l) };
     },
     /** nobody changed anything since the page was loaded: what is not saved came with the view of a reload (#506) */
     get asLoaded() { const now = new Set(store.edits), late = new Set([...saved.edits].filter((e) => loose.has(e)).map((e) => e.shape.id)); return !drawing && !making.length && !saved.stale && store.edits.every((e) => isSaved(e) || (e.shape && late.has(e.shape.id))) && [...saved.edits].every((e) => now.has(e) || loose.has(e)); },
