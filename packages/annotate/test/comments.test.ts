@@ -23,6 +23,7 @@ import {
   recordsForView,
   stillAway,
   withoutTalk,
+  withRecordsIn,
   type CommentAct,
   type Rec,
 } from '../src/index.js';
@@ -303,7 +304,7 @@ describe('what a document says of its comments', () => {
 
 describe('the comments of a file', () => {
   const text = (l: readonly Rec[]) => threadsOf(l).map((t) => t.head.text);
-  const start = say([], { op: 'add', text: 'this is CA1' }, 'Ana');
+  const start = say([], { op: 'add', text: 'this is CA 1' }, 'Ana');
   const of = start[0]!.id;
 
   it('nobody loses a comment when there would be too many: over, and it is not to be taken', () => {
@@ -321,15 +322,15 @@ describe('the comments of a file', () => {
     expect(takeIn(start, other).over).toBe(true);
   });
   it('a changed text is counted with its writer, and the earlier one stays', () => {
-    const byHand = [{ ...start[0]!, text: 'z: it is NOT CA1' }];
-    const edited = say(start, { op: 'edit', of, text: 'CA3' }, 'Ana', T0 + 5);
+    const byHand = [{ ...start[0]!, text: 'z: it is NOT CA 1' }];
+    const edited = say(start, { op: 'edit', of, text: 'CA 3' }, 'Ana', T0 + 5);
     for (const [file, now] of [
-      [byHand, 'z: it is NOT CA1'],
-      [edited, 'CA3'],
+      [byHand, 'z: it is NOT CA 1'],
+      [edited, 'CA 3'],
     ] as const) {
       const r = takeIn(start, file);
       expect(r.news).toEqual({ added: [], changed: ['Ana'], deleted: [], deletedByOther: [], threads: 0 });
-      expect(threadsOf(r.records)[0]!.head).toMatchObject({ text: now, was: [{ by: 'Ana', at: start[0]!.at, text: 'this is CA1' }] });
+      expect(threadsOf(r.records)[0]!.head).toMatchObject({ text: now, was: [{ by: 'Ana', at: start[0]!.at, text: 'this is CA 1' }] });
       // through a file, and taken again: nothing more happens
       expect(readRecords(JSON.parse(JSON.stringify(r.records)))).toEqual({ records: r.records, leftOut: 0 });
       expect(takeIn(r.records, file)).toEqual({
@@ -340,13 +341,14 @@ describe('the comments of a file', () => {
     }
   });
   it('two people who take the same file have the same records', () => {
-    const file = say(start, { op: 'edit', of, text: 'CA3' }, 'Ana', T0 + 5);
+    const file = say(start, { op: 'edit', of, text: 'CA 3' }, 'Ana', T0 + 5);
     const mine = takeIn(start, file).records;
     expect(joinRecords(mine, takeIn(start, file).records)).toEqual(mine);
   });
-  const noText = (l: readonly Rec[]) => expect(JSON.stringify(l)).not.toMatch(/CA1|CA3/);
+  // these texts have a space, which no record id has: a random id can hold the letters "CA1" (newId), and failed this check by chance
+  const noText = (l: readonly Rec[]) => expect(JSON.stringify(l)).not.toMatch(/CA 1|CA 3/);
   it('the writer deletes a comment: its texts go from the copy of a colleague, too, and never come back', () => {
-    const edited = say(start, { op: 'edit', of, text: 'CA3' }, 'Ana', T0 + 5);
+    const edited = say(start, { op: 'edit', of, text: 'CA 3' }, 'Ana', T0 + 5);
     const ben = takeIn(start, edited).records; // he has both texts
     expect(threadsOf(ben)[0]!.head.was).toHaveLength(1);
     const ana = say(edited, { op: 'delete', of }, 'Ana', T0 + 9);
@@ -368,10 +370,10 @@ describe('the comments of a file', () => {
     noText(takeIn(withoutName(ben), ana).records);
   });
   it('a file changed by hand does not bring back what the writer deleted here', () => {
-    const ana = say(say(start, { op: 'edit', of, text: 'CA3' }, 'Ana', T0 + 5), { op: 'delete', of }, 'Ana', T0 + 9);
+    const ana = say(say(start, { op: 'edit', of, text: 'CA 3' }, 'Ana', T0 + 5), { op: 'delete', of }, 'Ana', T0 + 9);
     const add = { ...start[0]!, by: 'Zed' };
     const gone = ana.find((r) => r.kind === 'comment.delete')!;
-    const was = { ...start[0]!, kind: 'comment.was', of, text: 'CA1' };
+    const was = { ...start[0]!, kind: 'comment.was', of, text: 'CA 1' };
     const early = '2026-01-01T00:00:00.000Z';
     for (const file of [
       [add, was],
@@ -381,9 +383,9 @@ describe('the comments of a file', () => {
       [add, { ...gone, by: 'Ben', at: early }, was],
       [start[0]!, { ...gone, id: newId(), by: 'Zed', at: early }, was],
       [start[0]!, { ...gone, id: newId(), own: undefined, by: 'Ben', at: early }, was],
-      [add, { ...gone, id: newId(), kind: 'comment.edit', text: 'CA1', by: 'Zed' }],
-      [add, { ...gone, id: newId(), kind: 'comment.other', text: 'CA1' }],
-      [add, { ...gone, id: newId(), own: undefined, kind: 'thread.resolve', note: 'CA1' }],
+      [add, { ...gone, id: newId(), kind: 'comment.edit', text: 'CA 1', by: 'Zed' }],
+      [add, { ...gone, id: newId(), kind: 'comment.other', text: 'CA 1' }],
+      [add, { ...gone, id: newId(), own: undefined, kind: 'thread.resolve', note: 'CA 1' }],
     ] as Rec[][]) {
       const read = readRecords(JSON.parse(JSON.stringify(file))).records;
       expect(read.length).toBeGreaterThan(0);
@@ -401,7 +403,7 @@ describe('the comments of a file', () => {
     const byBen = say(start, { op: 'delete', of }, 'Ben', T0 + 9);
     const r = takeIn(start, byBen);
     expect(r.news).toEqual({ added: [], changed: [], deleted: [], deletedByOther: ['Ana'], threads: 0 });
-    expect(threadsOf(r.records)[0]!.head).toMatchObject({ text: null, gone: { by: 'Ben' }, was: [{ text: 'this is CA1' }] });
+    expect(threadsOf(r.records)[0]!.head).toMatchObject({ text: null, gone: { by: 'Ben' }, was: [{ text: 'this is CA 1' }] });
     expect(earlierIn([{ properties: { records: r.records } }])).toBe(1);
     noText(say(r.records, { op: 'forget', of }));
     // then the writer does, too: the text goes, and it is counted
@@ -418,7 +420,7 @@ describe('the comments of a file', () => {
   it('a person with another name now, or with none, deletes the comment as its writer', () => {
     const byId = (list: Rec[], by: string) => act(list, SHAPE, by, { op: 'delete', of: list[0]!.id }, { now: T0 + 9, wrote: true });
     expect(threadsOf(byId(start, 'Ana B.'))[0]!.head.gone).toMatchObject({ by: 'Ana' });
-    const nameless = say([], { op: 'add', text: 'this is CA1' }, NO_NAME);
+    const nameless = say([], { op: 'add', text: 'this is CA 1' }, NO_NAME);
     noText(takeIn(nameless, byId(nameless, NO_NAME)).records);
     noText(takeIn(nameless, byId(nameless, 'Ana')).records);
   });
@@ -460,6 +462,26 @@ describe('small things', () => {
 });
 
 describe('the comments that a tab keeps for a reload (#506)', () => {
+  it('puts the records of a newer file into the text of a loaded one, and changes nothing else', () => {
+    const rec = { id: 'a1', shape: 's', by: 'Ana', at: '2026-12-26T10:00:00.000Z', kind: 'comment.add' } as Rec;
+    const old = { ...rec, text: 'Gone.' };
+    const lab = {
+      annotations: [{ id: 's', properties: { fill: true, records: [old] } }, { id: 't', properties: { records: [old] } }, { id: 'u' }],
+      version: { number: 1 },
+    };
+    const want = {
+      ...lab,
+      annotations: [{ id: 's', properties: { fill: true, records: [rec] } }, { id: 't', properties: {} }, { id: 'u' }],
+    };
+    const of = new Map([
+      ['s', [rec]],
+      ['t', []],
+    ]);
+    expect(JSON.parse(withRecordsIn(JSON.stringify(lab), of))).toEqual(want);
+    const project = { schema: 'hwseg.project', labels: lab };
+    expect(JSON.parse(withRecordsIn(JSON.stringify(project), of))).toEqual({ ...project, labels: want });
+    expect(withRecordsIn('{"annotations":[null,{}]}', of)).toBe('{"annotations":[null,{}]}');
+  });
   const say = (l: readonly Rec[], by: string, a: CommentAct) => act(l, 'shape001', by, a);
   const first = say([], 'Ana', { op: 'add', text: 'Stays.' });
   const both = say(first, 'Ana', { op: 'add', text: 'Goes.' });
@@ -491,6 +513,10 @@ describe('the comments that a tab keeps for a reload (#506)', () => {
     }
     const other = takeIn(both, say(both, 'Ben', { op: 'edit', of: id, text: 'New.' })).records;
     expect(recordsForView(other)).toEqual({ records: other, earlier: [], changed: false });
+    // the person removed that earlier text, and did not save
+    const without = recordsForView(other, say(other, 'Ana', { op: 'forget', of: id }));
+    expect(text(without)).not.toContain('Goes.');
+    expect(without).toMatchObject({ changed: true, earlier: [] });
   });
   const kept = { asset: 'x', of: [['s1', both] as [string, Rec[]]], changed: ['s1'], mine: [id], away: null };
   it('are checked when they are read, and what cannot be read is not passed over', () => {
@@ -505,6 +531,7 @@ describe('the comments that a tab keeps for a reload (#506)', () => {
   it('are missing until a file brings the same ones', () => {
     const away = withoutTalk({ ...kept, of: [['s1', taken]] })!.away!;
     expect(away).toEqual({ comments: [first[0]!.id], earlier: [`${id} ${id}`], sets: 0 });
+    expect(withoutTalk({ ...kept, of: [['s1', taken]], away })!.away).toEqual(away); // each once
     expect(withoutTalk({ ...kept, of: [] })!.away).toBeNull();
     expect(stillAway(away, [])).toEqual(away);
     expect(stillAway(away, [say([], 'Eve', { op: 'add', text: 'Another one.' })])).toEqual(away);

@@ -135,6 +135,62 @@ var LIMITS = {
   float32: [0, 1]
 };
 
+// packages/core/src/pack.ts
+var TooLong = class extends Error {
+};
+var WORD = /^[A-Za-z0-9_-]+$/;
+async function through(bytes2, t, max, piece) {
+  const to = t.writable.getWriter();
+  const out = t.readable.getReader();
+  let over = false;
+  void (async () => {
+    for (let i = 0; i < bytes2.length && !over; i += piece) await to.write(bytes2.slice(i, i + piece));
+    if (!over) await to.close();
+  })().catch(() => {
+  });
+  const parts = [];
+  let n = 0;
+  for (; ; ) {
+    const { done, value } = await out.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) {
+      over = true;
+      void out.cancel().catch(() => {
+      });
+      throw new TooLong(`larger than ${max} bytes`);
+    }
+    parts.push(value);
+  }
+  const all = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) {
+    all.set(p, at);
+    at += p.length;
+  }
+  return all;
+}
+async function packText(text3, max, form) {
+  const bytes2 = new TextEncoder().encode(text3);
+  if (bytes2.length > max) throw new TooLong(`larger than ${max} bytes`);
+  const b = await through(bytes2, new CompressionStream(form), Infinity, bytes2.length);
+  const s = [];
+  for (let i = 0; i < b.length; i += 8192) s.push(String.fromCharCode(...b.subarray(i, i + 8192)));
+  return btoa(s.join("")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+async function unpackText(word, max, form) {
+  try {
+    if (word.length > 1.4 * max) throw new TooLong(`packed, it is larger than ${max} bytes`);
+    if (!WORD.test(word)) throw new Error("not a word");
+    const raw = atob(word.replace(/-/g, "+").replace(/_/g, "/"));
+    const b = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await through(b, new DecompressionStream(form), max, 4096));
+  } catch (e) {
+    if (e instanceof TooLong) throw e;
+    throw new Error("the link is cut or changed", { cause: e });
+  }
+}
+
 // packages/core/src/shared-view.ts
 var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var VIEW_DEPTH = 100;
@@ -220,9 +276,12 @@ function hashValue(hash, key) {
   const part = hash.replace(/^#/, "").split("&").find((x) => x === key || x.startsWith(`${key}=`));
   return part === void 0 ? null : new URLSearchParams(part).get(key);
 }
+var VIEW_BYTES = 2e6;
+var LARGE = "it holds more than a link can (2 MB)";
 function readLinkedView(text3) {
   let saved;
   try {
+    if (text3.length > VIEW_BYTES || encodeURIComponent(text3).length > VIEW_BYTES) return { view: null, problems: [LARGE] };
     saved = JSON.parse(text3);
   } catch {
     return { view: null, problems: ["it is not complete, or not a link of this page"] };
@@ -310,6 +369,74 @@ function cmp(a2, b) {
 }
 var inTime = (a2, b) => cmp(a2.at, b.at) || cmp(a2.id, b.id) || cmp(a2.kind, b.kind);
 
+// packages/annotate/src/history.ts
+var HISTORY_KINDS = [
+  "shape.outline",
+  "shape.class",
+  "shape.name",
+  "shape.color",
+  "shape.join",
+  "shape.split",
+  "shape.delete"
+];
+var HISTORY_SET = new Set(HISTORY_KINDS);
+var isHistory = (r) => HISTORY_SET.has(r.kind);
+var MADE_FIELDS = ["annotator", "tool", "tool_version", "date"];
+var isMadeObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var cut = (s, n) => Array.from(s).slice(0, n).join("").replace(/\p{Cs}/gu, "");
+function madeOf(p) {
+  if (!isMadeObj(p) || typeof p.source !== "string" || !p.source) return null;
+  const out = { source: cut(p.source, 40) };
+  for (const k of MADE_FIELDS) if (typeof p[k] === "string" && p[k]) out[k] = cut(p[k], 200);
+  const was = isMadeObj(p.params) && isMadeObj(p.params.identity) ? p.params.identity.annotator : void 0;
+  if (p.source === "human" && typeof was === "string" && was) out.annotator = cut(was, 200);
+  return out;
+}
+function firstDraft(list2, own) {
+  const first = [...list2].sort(inTime).find((r) => (r.kind === "shape.outline" || r.kind === "shape.class") && isMadeObj(r.from));
+  return first ? madeOf(first.from) : own;
+}
+var NUMBER_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+var countText = (n, one, many) => `${n < NUMBER_WORDS.length ? NUMBER_WORDS[n] : n} ${n === 1 ? one : many}`;
+var madeToolText = (m, name) => m.tool ? ` (${[m.tool, m.tool_version].filter((t) => !!t).map((t) => name(t)).join(" ")})` : "";
+function madeText(m, name = (s) => s) {
+  if (m.source === "pseudo") return "a model" + madeToolText(m, name);
+  if (m.source === "program") return "a program" + madeToolText(m, name);
+  if (m.source === "consensus") return "a consensus";
+  if (m.source === "human") return m.annotator && m.annotator !== NO_NAME ? name(m.annotator) : "a person";
+  return `a record of kind “${name(m.source)}”`;
+}
+var historyEditors = (list2, earlier) => [
+  .../* @__PURE__ */ new Set([
+    ...earlier ? [earlier.by || NO_NAME] : [],
+    ...list2.filter((r) => isHistory(r) && r.kind !== "shape.delete").map((r) => r.by)
+  ])
+];
+function historyLine(list2, own, earlier = null, name = (s) => s, author) {
+  const who = historyEditors(list2, earlier);
+  const one = who.length === 1 ? who[0] === NO_NAME ? "a person without a name" : name(who[0]) : countText(who.length, "person", "people");
+  const edits = who.length ? `edited by ${one}` : "";
+  const d = firstDraft(list2, own);
+  if (!d) return edits ? `It is not known who drafted it; it was ${edits}.` : "It is not known who drafted it.";
+  const by2 = d.source === "human" && author && author !== NO_NAME ? name(author) : madeText(d, name);
+  return `Drafted by ${by2}${edits ? `, ${edits}` : ""}.`;
+}
+var STEP_WHAT = {
+  "shape.outline": "changed the outline or fill",
+  "shape.class": "changed the label",
+  "shape.name": "changed the name",
+  "shape.color": "changed the color",
+  "shape.join": "joined another shape into it",
+  "shape.split": "split it from another shape",
+  "shape.delete": "deleted it in another file"
+  // a shape that is here: a merge kept it, as the other file had it
+};
+function historySteps(list2, earlier = null) {
+  const steps = list2.filter(isHistory).map((r) => ({ at: r.at, by: r.by, what: STEP_WHAT[r.kind] }));
+  if (earlier) steps.push({ at: earlier.at, by: earlier.by || NO_NAME, what: "edited it" });
+  return steps.sort((a2, b) => a2.at < b.at ? -1 : a2.at > b.at ? 1 : 0);
+}
+
 // packages/annotate/src/comments.ts
 var COMMENT_LIMITS = {
   /** characters of one text */
@@ -341,6 +468,8 @@ function byComment(list2) {
   }
   return all;
 }
+var NO_CUT = { text: Infinity, shape: Infinity, file: Infinity, others: Infinity };
+var UNCUT = { ...NO_CUT, text: COMMENT_LIMITS.text };
 function threadsOf(list2) {
   const earlierTexts = /* @__PURE__ */ new Map();
   for (const r of list2)
@@ -435,6 +564,8 @@ var PROJECT_LIMITS = {
   labelBytes: 256 << 20,
   labelDocs: 16,
   annotationsPerDoc: 2e5,
+  /** records of shapes that are no longer in a label document (its `records`, label schema 1.5.0, #451), as hwseg.labels LIMITS.records */
+  goneRecords: 2e5,
   /** per label document: label sets, stored chunks (all arrays), voxels per chunk (declared shape), provenance records */
   labelSets: 64,
   chunks: 5e4,
@@ -555,6 +686,7 @@ var PATHS = {
   eyeoff: ["M1 10c4-7 14-7 18 0-4 7-14 7-18 0z", "", "M10 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z", "M3 17L17 3"],
   bub: ["M3 4h14v9.5H9.5L5.5 17v-3.5H3z"],
   ok: ["M3.5 10.5l4 4 9-9"],
+  sliders: ["M2 4.5h16M2 10h16M2 15.5h16", "M13 2.3a2.2 2.2 0 1 0 .01 0zM7 7.8a2.2 2.2 0 1 0 .01 0zM12 13.3a2.2 2.2 0 1 0 .01 0z"],
   fill: ["M4 13c-3-7 6-11 10-8s6 9 0 11-8-1-10-3z", "M4 13c-1-2-1-4 0-6l13 5c0 2-1 3-3 4-6 2-8-1-10-3z"]
 };
 var NS = "http://www.w3.org/2000/svg";
@@ -576,11 +708,12 @@ var labelName = (l) => {
   const t = l.source === "list" ? l.text.replace(/^(layer)_([1-6])$/, (_, w, n) => `${w} ${ROMAN[+n]}`).replace(/_/g, " ") : l.text;
   return t.charAt(0).toUpperCase() + t.slice(1);
 };
-var lockedText = (r) => r.loaded ? "Loaded from a file: it cannot be changed yet." : r.filling ? "It is still being filled." : "";
+var lockedText = (r) => r.filling ? "It is still being filled." : r.keeps?.includes("fill") ? r.fixed ?? "" : "";
+var outlineText = (r) => r.keeps?.includes("outline") ? r.fixed ?? "" : "";
 function fillText(r) {
-  const cut = r.mode === "subtract";
-  if (!r.closed) return cut ? "Close and cut out" : "Close and fill";
-  return r.fill ? cut ? "Remove cut" : "Remove fill" : cut ? "Cut out" : "Fill";
+  const cut2 = r.mode === "subtract";
+  if (!r.closed) return cut2 ? "Close and cut out" : "Close and fill";
+  return r.fill ? cut2 ? "Remove cut" : "Remove fill" : cut2 ? "Cut out" : "Fill";
 }
 function chipText(s) {
   const said = toolText(s);
@@ -591,7 +724,7 @@ function toolText(s) {
   if (s.tool === "edit")
     return s.selected ? {
       title: `${short(s.name ?? labelName(s.selected.label))} selected`,
-      text: s.selected.loaded ? lockedText(s.selected) : "Drag a point. Double-click a point to remove it. Drag the outline to add one."
+      text: outlineText(s.selected) || "Drag a point. Double-click a point to remove it. Drag the outline to add one."
     } : { title: "Select", text: "Click a shape to select it. Drag to move the image." };
   const how = s.tool === "polygon" ? s.fill ? "Click the corners. Enter closes and fills." : "Click the corners. Enter ends, the first corner closes." : s.fill ? "Drag around a region. It is closed and filled." : "Drag to draw a line. End where you started to close it.";
   const tap = s.touch ? how.replace("Click", "Tap").replace(/Enter (ends|closes and fills), ?/, "Finish $1, ").replace("Enter", "Finish") : how;
@@ -657,439 +790,6 @@ function placeText(names, at) {
 function labelKey(l) {
   if (l.term) return "term:" + l.term;
   return l.source === "list" ? `list:${l.list ?? ""}:${l.text}` : "text:" + l.text.toLowerCase();
-}
-
-// packages/app/src/modes/annotate-panel.ts
-var labelKey2 = (l) => labelKey(l);
-function inOrder(regions) {
-  const at = (r) => Date.parse(r.created ?? "") || 0;
-  return regions.map((r) => ({ r, t: at(r) })).sort((a2, b) => a2.t - b.t || (a2.r.id < b.r.id ? -1 : a2.r.id > b.r.id ? 1 : 0)).map((x) => x.r);
-}
-function nameShapes(regions) {
-  const n = /* @__PURE__ */ new Map();
-  const out = /* @__PURE__ */ new Map();
-  for (const r of regions) {
-    const k = labelKey2(r.label);
-    n.set(k, (n.get(k) ?? 0) + 1);
-    out.set(r.id, r.name ?? `${labelName(r.label)} ${n.get(k)}`);
-  }
-  return out;
-}
-function groupShapes(o) {
-  const names = nameShapes(o.regions);
-  const by2 = /* @__PURE__ */ new Map();
-  const digits = new Map(o.classes.slice(0, 9).map((l, i) => [labelKey2(l), String(i + 1)]));
-  const group = (l) => {
-    const key = labelKey2(l);
-    let g = by2.get(key);
-    if (!g) {
-      g = { key, label: l, color: o.colorOf(l), digit: null, current: key === labelKey2(o.current), hidden: false, ids: [], rows: [] };
-      by2.set(key, g);
-    }
-    return g;
-  };
-  const q = o.query.trim().toLowerCase();
-  const hit = (r) => (o.filter === "all" || (o.filter === "here" ? r.here : o.filter === "open" ? !!r.open : !r.saved)) && (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ""} ${r.plane}`.toLowerCase().includes(q));
-  for (const r of o.regions) {
-    const g = group(r.label);
-    if (!g.ids.length) [g.color, g.hidden] = [r.color, true];
-    g.ids.push(r.id);
-    if (!r.hidden) g.hidden = false;
-    if (hit(r)) g.rows.push(r);
-  }
-  for (const l of [...o.added, o.current]) group(l);
-  const places = new Map(o.classes.map((l, i) => [labelKey2(l), i]));
-  const place = (g) => places.get(g.key) ?? places.size;
-  const all = [...by2.values()].sort((a2, b) => place(a2) - place(b));
-  let next = digits.size;
-  for (const g of all) g.digit = digits.get(g.key) ?? (next < 9 ? String(++next) : null);
-  return q || o.filter !== "all" ? all.filter((g) => g.rows.length) : all;
-}
-var nice = (v) => v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v >= 0.01 ? v.toFixed(2) : v.toPrecision(2);
-function sizeText(r) {
-  const [v, p] = r.area !== void 0 ? [r.area, "²"] : [r.length, ""];
-  if (v === void 0 || !Number.isFinite(v)) return "";
-  if (r.unit === "px") return `${Math.round(v)} px${p}`;
-  const um = p ? v * 1e6 : v * 1e3;
-  return (p ? v < 0.01 : v < 1) ? `${um >= 10 ? Math.round(um) : nice(um)} µm${p}` : `${nice(v)} mm${p}`;
-}
-var fills = (r) => !!(r.fill || r.filling);
-var kindText = (r) => fills(r) ? r.mode === "subtract" ? "cuts out" : "filled" : r.closed ? "closed outline" : "open line";
-var iconOf = (r) => fills(r) ? "full" : r.closed ? "shut" : "open";
-function planeText(r) {
-  const [a2, b] = r.planes;
-  const thick = b - a2 > 6 || !r.drawnHere && b > a2;
-  return `${r.axis === "z" ? "plane" : `plane ${r.axis}`} ${r.plane}${thick ? ` (fills ${a2} to ${b})` : ""}`;
-}
-function factLines(r, stain) {
-  const who = r.drawnHere ? "by you" : r.author && r.author !== "anonymous" ? `by ${shownText(r.author)}` : "no name given";
-  return [
-    [kindText(r), planeText(r), stain, sizeText(r)].filter(Boolean).join(" · "),
-    [r.label.term && shownText(r.label.term), who, r.loaded ? "from a file" : ""].filter(Boolean).join(" · ")
-  ];
-}
-var talkText = (r) => `${r.comments} comment${r.comments === 1 ? "" : "s"}, ${r.open ? `${r.open} open` : "all resolved"}`;
-function annotatePanel(d, addButton) {
-  let filter = "all";
-  let query = "";
-  let sig = "";
-  let boxSig = "";
-  let chosen = "";
-  let groups = [];
-  let known = null;
-  const added = [];
-  const find = h("input", {
-    type: "search",
-    id: "regions-filter",
-    autocomplete: "off",
-    spellcheck: false,
-    placeholder: "Find",
-    "aria-label": "Find an annotation by name, label or plane",
-    oninput: () => {
-      query = find.value;
-      render();
-    }
-  });
-  const filters = h("div", { id: "regions-show", role: "group", "aria-label": "Which annotations" });
-  const FILTERS = [
-    ["all", "All"],
-    ["here", "This plane"],
-    ["new", "Not saved"],
-    ["open", ""]
-  ];
-  const buttons = FILTERS.map(
-    ([k, text3]) => h(
-      "button",
-      {
-        type: "button",
-        dataset: { show: k },
-        onclick: () => {
-          filter = k;
-          render();
-        }
-      },
-      text3
-    )
-  );
-  filters.append(...buttons);
-  const ul = h("ul", { id: "regions-list", "aria-label": "Annotations by label" });
-  const empty = h("p", { id: "regions-count", className: "note", role: "status" });
-  const list2 = h("section", { id: "regionspanel" }, h("header", {}, h("h2", {}, "Annotations"), find, addButton), filters, ul, empty);
-  const box = h("section", { id: "hw-shape", "aria-label": "The selected shape", hidden: true });
-  const colorOf = (l) => groups.find((g) => g.key === labelKey2(l))?.color ?? d.classColor(l);
-  const eye = (off, what, title, click) => {
-    const b = h(
-      "button",
-      {
-        type: "button",
-        className: "region-shown",
-        title,
-        "aria-label": `Show ${what}`,
-        "aria-pressed": String(!off),
-        onclick: (e) => click(e.altKey)
-      },
-      icon(off ? "eyeoff" : "eye")
-    );
-    return b;
-  };
-  let drawn = /* @__PURE__ */ new Map();
-  function drawRows(rows) {
-    const next = /* @__PURE__ */ new Map();
-    for (const r of rows) {
-      const old = drawn.get(r.key);
-      next.set(r.key, old?.from === r.from ? old : { from: r.from, li: r.draw() });
-    }
-    for (const [k, old] of drawn) if (next.get(k) !== old) old.li.remove();
-    drawn = next;
-    let at = ul.firstElementChild;
-    for (const { li } of next.values()) {
-      if (li === at) at = at.nextElementSibling;
-      else ul.insertBefore(li, at);
-    }
-  }
-  function headOf(g) {
-    const name = labelName(g.label);
-    const li = h("li", { className: "region-group", dataset: { label: g.key, hidden: g.hidden ? "1" : "0" } });
-    if (g.current) li.dataset.current = "1";
-    const swatch = h("i", { className: "hw-swatch" });
-    swatch.style.background = g.color;
-    const pick = h(
-      "button",
-      {
-        type: "button",
-        className: "region-head",
-        title: g.current ? "What you draw next gets this label" : `Draw with this label next${g.digit ? ` (${g.digit})` : ""}`,
-        "aria-pressed": String(g.current),
-        onclick: () => {
-          d.choose(g.label);
-          render(true);
-        }
-      },
-      swatch,
-      h("span", { className: "region-label" }, name),
-      g.current ? h("span", { className: "region-next" }, "draws next") : null,
-      g.digit ? h("kbd", {}, g.digit) : null
-    );
-    li.append(pick);
-    if (g.ids.length)
-      li.append(
-        eye(g.hidden, name, "Hide or show. With Alt: only this one", (alt) => {
-          if (alt) d.showOnly(g.ids);
-          else d.hide(g.ids, !g.hidden);
-        })
-      );
-    return li;
-  }
-  function rowOf(r, name, fresh) {
-    const stain = d.stain(r);
-    const li = h("li", { dataset: { id: r.id, hidden: r.hidden ? "1" : "0" } });
-    if (r.chosen) li.setAttribute("aria-current", "true");
-    if (r.filling) li.dataset.filling = "1";
-    if (fresh) {
-      li.classList.add("new");
-      li.addEventListener("animationend", () => li.classList.remove("new"));
-    }
-    const kind = icon(iconOf(r));
-    kind.style.color = r.color;
-    const go = h(
-      "button",
-      {
-        type: "button",
-        className: "region-go",
-        title: `${shownText(name)}: ${kindText(r)}, ${planeText(r)}. Go to it`,
-        onclick: () => d.go(r)
-      },
-      kind,
-      h("span", { className: "region-label" }, name)
-    );
-    if (r.comments) {
-      const said = h("span", {
-        className: `region-talk${r.open ? " open" : ""}`,
-        role: "img",
-        title: talkText(r),
-        "aria-label": talkText(r)
-      });
-      said.append(icon("bub"), String(r.comments));
-      go.append(said);
-    }
-    if (!r.saved) go.append(h("i", { className: "region-saved", role: "img", title: "Not saved yet", "aria-label": "Not saved yet" }));
-    const at = `${r.axis} ${r.plane}`;
-    go.append(h("span", { className: "region-meta" }, r.filling ? `${at} · filling …` : `${at}${stain ? ` · ${stain}` : ""}`));
-    const shown = eye(r.hidden, name, "Hide or show in this view (H). Files keep it", () => d.hide([r.id], !r.hidden));
-    go.disabled = shown.disabled = !!r.filling;
-    li.append(go, shown);
-    return li;
-  }
-  function commitName() {
-    const at = document.activeElement;
-    if (at instanceof HTMLInputElement && at.id === "hw-name" && box.contains(at)) at.blur();
-  }
-  function renderBox(all, names) {
-    const id = d.selected();
-    const r = id && all.find((x) => x.id === id && !x.filling) || null;
-    if (!r) {
-      if (!box.hidden) commitName();
-      box.hidden = true;
-      boxSig = "";
-      box.replaceChildren();
-      return;
-    }
-    const name = names.get(r.id);
-    const stain = d.stain(r);
-    const others = all.some((x) => x.id !== r.id && !x.hidden);
-    const labels = /* @__PURE__ */ new Map();
-    for (const l of [...groups.map((g) => g.label), ...d.classes(), r.label])
-      if (l.source !== "list" || l.list === r.task) labels.set(labelKey2(l), l);
-    const now = JSON.stringify([{ ...r, here: 0, chosen: 0, comments: 0, open: 0 }, name, stain, others, [...labels.keys()]]);
-    if (now === boxSig) return;
-    const at = document.activeElement;
-    const typing = at instanceof HTMLInputElement && at.id === "hw-name" && box.contains(at);
-    if ((typing || document.querySelector("dialog[open]")) && box.dataset.id === r.id) return;
-    if (typing) commitName();
-    const held = box.dataset.id === r.id && at && box.contains(at) ? at.id : "";
-    boxSig = now;
-    box.dataset.id = r.id;
-    const edit = (op) => {
-      const after2 = () => {
-        boxSig = "";
-        render(true);
-      };
-      d.edit(r.id, op).then(after2, after2);
-    };
-    const input = h("input", {
-      type: "text",
-      id: "hw-name",
-      value: name,
-      maxLength: 256,
-      autocomplete: "off",
-      spellcheck: false,
-      "aria-label": "Name",
-      title: "The name of this shape. Leave it empty to name it after its label"
-    });
-    let last = name;
-    const done = () => {
-      const v = input.value.trim();
-      if (v === last) {
-        boxSig = "";
-        return;
-      }
-      last = v;
-      edit({ op: "name", name: v || null });
-    };
-    input.addEventListener("blur", done);
-    input.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter" && e.key !== "Escape") return;
-      if (e.key === "Escape") input.value = last;
-      e.stopPropagation();
-      input.blur();
-      render(true);
-    });
-    const select2 = h("select", { id: "hw-shape-label", "aria-label": "Label", title: "The label of this shape" });
-    const keys = [...labels.keys()];
-    for (const k of keys) select2.append(h("option", { value: k }, labelName(labels.get(k))));
-    select2.value = labelKey2(r.label);
-    select2.addEventListener("change", () => edit({ op: "label", label: labels.get(select2.value) }));
-    const color = h("input", {
-      type: "color",
-      id: "hw-shape-color",
-      value: r.color,
-      "aria-label": `Color of ${labelName(r.label)}`,
-      title: "Color of the label, for all its shapes"
-    });
-    color.addEventListener("change", () => edit({ op: "color", color: color.value }));
-    if (r.loaded)
-      for (const x of [input, select2, color]) {
-        x.disabled = true;
-        x.title = "Loaded from a file: cannot be edited yet";
-      }
-    const [what, who] = factLines(r, stain);
-    box.replaceChildren(
-      h(
-        "div",
-        { className: "hw-line" },
-        input,
-        h("button", { type: "button", id: "hw-shape-close", title: "Close (Esc)", "aria-label": "Close", onclick: () => d.close() }, "✕")
-      ),
-      h("div", { className: "hw-line" }, select2, color),
-      h("p", { id: "hw-facts" }, what, h("br"), `${who} · `, r.saved ? "saved" : h("span", { className: "hw-warn" }, "not saved")),
-      h(
-        "div",
-        { className: "hw-line" },
-        h(
-          "button",
-          { type: "button", id: "hw-shape-hide", title: "In this view (H)", onclick: () => d.hide([r.id], !r.hidden) },
-          r.hidden ? "Show" : "Hide"
-        ),
-        h(
-          "button",
-          {
-            type: "button",
-            id: "hw-shape-only",
-            title: others ? "Hide all others" : "Show all shapes again",
-            onclick: () => d.showOnly(others ? [r.id] : null)
-          },
-          others ? "Only this" : "Show all"
-        )
-      )
-    );
-    box.hidden = false;
-    if (held) document.getElementById(held)?.focus({ preventScroll: true });
-  }
-  function render(force = false) {
-    const found = d.regions();
-    if (!found) known = null;
-    const all = inOrder(found ?? []);
-    const names = nameShapes(all);
-    const shown = groupShapes({
-      regions: all,
-      current: d.current(),
-      added,
-      classes: d.classes(),
-      filter,
-      query,
-      colorOf: d.classColor
-    });
-    const unsaved = all.filter((r) => !r.saved).length;
-    const lines = shown.flatMap((g) => [
-      { key: `label ${g.key}`, from: JSON.stringify([g.label, g.color, g.digit, g.current, g.hidden, g.ids]), draw: () => headOf(g) },
-      ...g.rows.map((r) => {
-        const name = names.get(r.id);
-        return {
-          key: `shape ${r.id}`,
-          from: JSON.stringify([{ ...r, here: 0 }, name, d.stain(r)]),
-          draw: () => rowOf(r, name, r.id === fresh)
-        };
-      })
-    ]);
-    const now = [...lines.map((l) => l.from), all.length, unsaved, filter].join("\n");
-    let fresh = "";
-    if (force || now !== sig) {
-      sig = now;
-      groups = filter === "all" && !query.trim() ? shown : groupShapes({
-        regions: all,
-        current: d.current(),
-        added,
-        classes: d.classes(),
-        filter: "all",
-        query: "",
-        colorOf: d.classColor
-      });
-      buttons.forEach((b, i) => {
-        const [k, text3] = FILTERS[i];
-        b.setAttribute("aria-pressed", String(filter === k));
-        if (k === "open") {
-          const open2 = all.filter((r) => r.open).length;
-          b.hidden = filter !== k && !all.some((r) => r.comments);
-          b.title = "Only shapes with open comments";
-          b.setAttribute("aria-label", `With open comments: ${open2}`);
-          b.replaceChildren(icon("bub"), String(open2));
-          return;
-        }
-        const n = k === "all" ? all.length : k === "new" ? unsaved : 0;
-        b.textContent = n || k === "all" ? `${text3} ${n}` : text3;
-      });
-      const at = document.activeElement;
-      const li = at && ul.contains(at) ? at.closest("li") : null;
-      const held = li ? { id: li.dataset.id, label: li.dataset.label, cls: at.classList[0] } : null;
-      const news = known ? all.filter((r) => !known.has(r.id)) : [];
-      if (news.length === 1) fresh = news[0].id;
-      const top = ul.scrollTop;
-      drawRows(lines);
-      ul.scrollTop = top;
-      if (held && !ul.contains(document.activeElement)) {
-        const same = [...ul.children].find((x) => {
-          const s = x.dataset;
-          return held.id ? s.id === held.id : s.label === held.label;
-        });
-        same?.querySelector(`.${held.cls}`)?.focus({ preventScroll: true });
-      }
-      empty.textContent = !all.length ? "Nothing here yet. Pick Freehand or Polygon and draw on the image." : shown.some((g) => g.rows.length) ? "" : "Nothing here.";
-      if (found) known = new Set(all.map((r) => r.id));
-      const id = all.find((r) => r.chosen)?.id ?? "";
-      if (id !== chosen) {
-        chosen = id;
-        keepSeen();
-      }
-    }
-    renderBox(all, names);
-    d.shown?.(box.hidden ? null : box.dataset.id);
-  }
-  const keepSeen = () => ul.querySelector("li[aria-current]")?.scrollIntoView({ block: "nearest" });
-  const resized = new ResizeObserver(keepSeen);
-  resized.observe(ul);
-  return {
-    list: list2,
-    box,
-    render,
-    labelForKey: (key) => groups.find((g) => g.digit === key)?.label ?? d.classes()[+key - 1] ?? null,
-    add(l) {
-      if (!added.some((x) => labelKey2(x) === labelKey2(l))) added.push(l);
-      render(true);
-    },
-    colorOf,
-    nameOf: (id) => nameShapes(inOrder(d.regions() ?? [])).get(id),
-    dispose: () => resized.disconnect()
-  };
 }
 
 // packages/app/src/modes/comments-panel.ts
@@ -1429,6 +1129,472 @@ function commentsPanel(d, about) {
       fields.clear();
       states.clear();
     }
+  };
+}
+
+// packages/app/src/modes/history-panel.ts
+var listText = (n) => n.length === 1 ? n[0] : `${n.slice(0, -1).join(", ")} and ${n.at(-1)}`;
+function alsoText(names = [], other = []) {
+  const n = names.map((x) => shownText(x));
+  const o = other.map((x) => shownText(x));
+  if (!n.length) return "";
+  if (o.length && o.length === n.length) return `Also in the labels of ${listText(n)}, with the same comments and another outline.`;
+  const theirs = o.length ? ` ${listText(o)} ${o.length === 1 ? "has" : "have"} another outline.` : "";
+  return `Also in the labels of ${listText(n)}, with the same comments.${theirs}`;
+}
+function historyTexts(hist, now = /* @__PURE__ */ new Date()) {
+  return {
+    line: historyLine(hist.records, hist.was, hist.earlier, shownText, hist.author),
+    steps: historySteps(hist.records, hist.earlier).map(
+      (s) => `${s.at ? timeText(s.at, now) + " · " : ""}${writerText(shownText(s.by))} ${s.what}`
+    ),
+    ...hist.also?.length ? { also: alsoText(hist.also, hist.otherOutline) } : {}
+  };
+}
+function historyBox(hist, now = /* @__PURE__ */ new Date()) {
+  if (!hist) return null;
+  const { line, steps, also } = historyTexts(hist, now);
+  return h(
+    "div",
+    { id: "hw-history" },
+    h("p", {}, line),
+    ...also ? [h("p", { className: "hw-history-also" }, also)] : [],
+    ...steps.length ? [h("ol", {}, ...steps.map((s) => h("li", {}, s)))] : []
+  );
+}
+
+// packages/app/src/modes/annotate-panel.ts
+var labelKey2 = (l) => labelKey(l);
+function inOrder(regions) {
+  const at = (r) => Date.parse(r.created ?? "") || 0;
+  return regions.map((r) => ({ r, t: at(r) })).sort((a2, b) => a2.t - b.t || (a2.r.id < b.r.id ? -1 : a2.r.id > b.r.id ? 1 : 0)).map((x) => x.r);
+}
+function nameShapes(regions) {
+  const n = /* @__PURE__ */ new Map();
+  const out = /* @__PURE__ */ new Map();
+  for (const r of regions) {
+    const k = labelKey2(r.label);
+    n.set(k, (n.get(k) ?? 0) + 1);
+    out.set(r.id, r.name ?? `${labelName(r.label)} ${n.get(k)}`);
+  }
+  return out;
+}
+function groupShapes(o) {
+  const names = nameShapes(o.regions);
+  const by2 = /* @__PURE__ */ new Map();
+  const digits = new Map(o.classes.slice(0, 9).map((l, i) => [labelKey2(l), String(i + 1)]));
+  const group = (l) => {
+    const key = labelKey2(l);
+    let g = by2.get(key);
+    if (!g) {
+      g = { key, label: l, color: o.colorOf(l), digit: null, current: key === labelKey2(o.current), hidden: false, ids: [], rows: [] };
+      by2.set(key, g);
+    }
+    return g;
+  };
+  const q = o.query.trim().toLowerCase();
+  const hit = (r) => (o.filter === "all" || (o.filter === "here" ? r.here : o.filter === "open" ? !!r.open : !r.saved)) && (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ""} ${r.plane}`.toLowerCase().includes(q));
+  for (const r of o.regions) {
+    const g = group(r.label);
+    if (!g.ids.length) [g.color, g.hidden] = [r.color, true];
+    g.ids.push(r.id);
+    if (!r.hidden) g.hidden = false;
+    if (hit(r)) g.rows.push(r);
+  }
+  for (const l of [...o.added, o.current]) group(l);
+  const places = new Map(o.classes.map((l, i) => [labelKey2(l), i]));
+  const place = (g) => places.get(g.key) ?? places.size;
+  const all = [...by2.values()].sort((a2, b) => place(a2) - place(b));
+  let next = digits.size;
+  for (const g of all) g.digit = digits.get(g.key) ?? (next < 9 ? String(++next) : null);
+  return q || o.filter !== "all" ? all.filter((g) => g.rows.length) : all;
+}
+var nice = (v) => v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v >= 0.01 ? v.toFixed(2) : v.toPrecision(2);
+function sizeText(r) {
+  const [v, p] = r.area !== void 0 ? [r.area, "²"] : [r.length, ""];
+  if (v === void 0 || !Number.isFinite(v)) return "";
+  if (r.unit === "px") return `${Math.round(v)} px${p}`;
+  const um = p ? v * 1e6 : v * 1e3;
+  return (p ? v < 0.01 : v < 1) ? `${um >= 10 ? Math.round(um) : nice(um)} µm${p}` : `${nice(v)} mm${p}`;
+}
+var fills = (r) => !!(r.fill || r.filling);
+var kindText = (r) => fills(r) ? r.mode === "subtract" ? "cuts out" : "filled" : r.closed ? "closed outline" : "open line";
+var iconOf = (r) => fills(r) ? "full" : r.closed ? "shut" : "open";
+function planeText(r) {
+  const [a2, b] = r.planes;
+  const thick = b - a2 > 6 || !r.drawnHere && b > a2;
+  return `${r.axis === "z" ? "plane" : `plane ${r.axis}`} ${r.plane}${thick ? ` (fills ${a2} to ${b})` : ""}`;
+}
+function factLines(r, stain) {
+  const who = r.drawnHere ? "by you" : r.author && r.author !== "anonymous" ? `by ${shownText(r.author)}` : "no name given";
+  return [
+    [kindText(r), planeText(r), stain, sizeText(r)].filter(Boolean).join(" · "),
+    [r.label.term && shownText(r.label.term), who, r.loaded ? "from a file" : "", r.edited_by ? `edited by ${shownText(r.edited_by)}` : ""].filter(Boolean).join(" · ")
+  ];
+}
+var talkText = (r) => `${r.comments} comment${r.comments === 1 ? "" : "s"}, ${r.open ? `${r.open} open` : "all resolved"}`;
+function annotatePanel(d, addButton) {
+  let filter = "all";
+  let query = "";
+  let sig = "";
+  let boxSig = "";
+  let chosen = "";
+  let groups = [];
+  let known = null;
+  const added = [];
+  const find = h("input", {
+    type: "search",
+    id: "regions-filter",
+    autocomplete: "off",
+    spellcheck: false,
+    placeholder: "Find",
+    "aria-label": "Find an annotation by name, label or plane",
+    oninput: () => {
+      query = find.value;
+      render();
+    }
+  });
+  const filters = h("div", { id: "regions-show", role: "group", "aria-label": "Which annotations" });
+  const FILTERS = [
+    ["all", "All"],
+    ["here", "This plane"],
+    ["new", "Not saved"],
+    ["open", ""]
+  ];
+  const buttons = FILTERS.map(
+    ([k, text3]) => h(
+      "button",
+      {
+        type: "button",
+        dataset: { show: k },
+        onclick: () => {
+          filter = k;
+          render();
+        }
+      },
+      text3
+    )
+  );
+  filters.append(...buttons);
+  const ul = h("ul", { id: "regions-list", "aria-label": "Annotations by label" });
+  const empty = h("p", { id: "regions-count", className: "note", role: "status" });
+  const list2 = h("section", { id: "regionspanel" }, h("header", {}, h("h2", {}, "Annotations"), find, addButton), filters, ul, empty);
+  const box = h("section", { id: "hw-shape", "aria-label": "The selected shape", hidden: true });
+  const colorOf = (l) => groups.find((g) => g.key === labelKey2(l))?.color ?? d.classColor(l);
+  const eye = (off, what, title, click) => {
+    const b = h(
+      "button",
+      {
+        type: "button",
+        className: "region-shown",
+        title,
+        "aria-label": `Show ${what}`,
+        "aria-pressed": String(!off),
+        onclick: (e) => click(e.altKey)
+      },
+      icon(off ? "eyeoff" : "eye")
+    );
+    return b;
+  };
+  let drawn = /* @__PURE__ */ new Map();
+  function drawRows(rows) {
+    const next = /* @__PURE__ */ new Map();
+    for (const r of rows) {
+      const old = drawn.get(r.key);
+      next.set(r.key, old?.from === r.from ? old : { from: r.from, li: r.draw() });
+    }
+    for (const [k, old] of drawn) if (next.get(k) !== old) old.li.remove();
+    drawn = next;
+    let at = ul.firstElementChild;
+    for (const { li } of next.values()) {
+      if (li === at) at = at.nextElementSibling;
+      else ul.insertBefore(li, at);
+    }
+  }
+  function headOf(g) {
+    const name = labelName(g.label);
+    const li = h("li", { className: "region-group", dataset: { label: g.key, hidden: g.hidden ? "1" : "0" } });
+    if (g.current) li.dataset.current = "1";
+    const swatch = h("i", { className: "hw-swatch" });
+    swatch.style.background = g.color;
+    const pick = h(
+      "button",
+      {
+        type: "button",
+        className: "region-head",
+        title: g.current ? "What you draw next gets this label" : `Draw with this label next${g.digit ? ` (${g.digit})` : ""}`,
+        "aria-pressed": String(g.current),
+        onclick: () => {
+          d.choose(g.label);
+          render(true);
+        }
+      },
+      swatch,
+      h("span", { className: "region-label" }, name),
+      g.current ? h("span", { className: "region-next" }, "draws next") : null,
+      g.digit ? h("kbd", {}, g.digit) : null
+    );
+    li.append(pick);
+    if (g.ids.length)
+      li.append(
+        eye(g.hidden, name, "Hide or show. With Alt: only this one", (alt) => {
+          if (alt) d.showOnly(g.ids);
+          else d.hide(g.ids, !g.hidden);
+        })
+      );
+    return li;
+  }
+  function rowOf(r, name, fresh) {
+    const stain = d.stain(r);
+    const li = h("li", { dataset: { id: r.id, hidden: r.hidden ? "1" : "0" } });
+    if (r.chosen) li.setAttribute("aria-current", "true");
+    if (r.filling) li.dataset.filling = "1";
+    if (fresh) {
+      li.classList.add("new");
+      li.addEventListener("animationend", () => li.classList.remove("new"));
+    }
+    const kind = icon(iconOf(r));
+    kind.style.color = r.color;
+    const go = h(
+      "button",
+      {
+        type: "button",
+        className: "region-go",
+        title: `${shownText(name)}: ${kindText(r)}, ${planeText(r)}. Go to it`,
+        onclick: () => d.go(r)
+      },
+      kind,
+      h("span", { className: "region-label" }, name)
+    );
+    if (r.comments) {
+      const said = h("span", {
+        className: `region-talk${r.open ? " open" : ""}`,
+        role: "img",
+        title: talkText(r),
+        "aria-label": talkText(r)
+      });
+      said.append(icon("bub"), String(r.comments));
+      go.append(said);
+    }
+    if (!r.saved) go.append(h("i", { className: "region-saved", role: "img", title: "Not saved yet", "aria-label": "Not saved yet" }));
+    const at = `${r.axis} ${r.plane}`;
+    go.append(h("span", { className: "region-meta" }, r.filling ? `${at} · filling …` : `${at}${stain ? ` · ${stain}` : ""}`));
+    const shown = eye(r.hidden, name, "Hide or show in this view (H). Files keep it", () => d.hide([r.id], !r.hidden));
+    go.disabled = shown.disabled = !!r.filling;
+    li.append(go, shown);
+    return li;
+  }
+  function commitName() {
+    const at = document.activeElement;
+    if (at instanceof HTMLInputElement && at.id === "hw-name" && box.contains(at)) at.blur();
+  }
+  function renderBox(all, names) {
+    const id = d.selected();
+    const r = id && all.find((x) => x.id === id && !x.filling) || null;
+    if (!r) {
+      if (!box.hidden) commitName();
+      box.hidden = true;
+      boxSig = "";
+      box.replaceChildren();
+      return;
+    }
+    const name = names.get(r.id);
+    const stain = d.stain(r);
+    const others = all.some((x) => x.id !== r.id && !x.hidden);
+    const labels = /* @__PURE__ */ new Map();
+    for (const l of [...groups.map((g) => g.label), ...d.classes(), r.label])
+      if (l.source !== "list" || l.list === r.task) labels.set(labelKey2(l), l);
+    const now = JSON.stringify([{ ...r, here: 0, chosen: 0, comments: 0, open: 0 }, name, stain, others, [...labels.keys()]]);
+    if (now === boxSig) return;
+    const at = document.activeElement;
+    const typing = at instanceof HTMLInputElement && at.id === "hw-name" && box.contains(at);
+    if ((typing || document.querySelector("dialog[open]")) && box.dataset.id === r.id) return;
+    if (typing) commitName();
+    const held = box.dataset.id === r.id && at && box.contains(at) ? at.id : "";
+    boxSig = now;
+    box.dataset.id = r.id;
+    const edit = (op) => {
+      const after2 = () => {
+        boxSig = "";
+        render(true);
+      };
+      d.edit(r.id, op).then(after2, after2);
+    };
+    const input = h("input", {
+      type: "text",
+      id: "hw-name",
+      value: name,
+      maxLength: 256,
+      autocomplete: "off",
+      spellcheck: false,
+      "aria-label": "Name",
+      title: "The name of this shape. Leave it empty to name it after its label"
+    });
+    let last = name;
+    const done = () => {
+      const v = input.value.trim();
+      if (v === last) {
+        boxSig = "";
+        return;
+      }
+      last = v;
+      edit({ op: "name", name: v || null });
+    };
+    input.addEventListener("blur", done);
+    input.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== "Escape") return;
+      if (e.key === "Escape") input.value = last;
+      e.stopPropagation();
+      input.blur();
+      render(true);
+    });
+    const select2 = h("select", { id: "hw-shape-label", "aria-label": "Label", title: "The label of this shape" });
+    const keys = [...labels.keys()];
+    for (const k of keys) select2.append(h("option", { value: k }, labelName(labels.get(k))));
+    select2.value = labelKey2(r.label);
+    select2.addEventListener("change", () => edit({ op: "label", label: labels.get(select2.value) }));
+    const color = h("input", {
+      type: "color",
+      id: "hw-shape-color",
+      value: r.color,
+      "aria-label": `Color of ${labelName(r.label)}`,
+      title: "Color of the label, for all its shapes"
+    });
+    color.addEventListener("change", () => edit({ op: "color", color: color.value }));
+    if (r.fixed && r.keeps?.includes("class")) {
+      select2.disabled = true;
+      select2.title = r.fixed;
+    }
+    const [what, who] = factLines(r, stain);
+    const hist = historyBox(r.history);
+    box.replaceChildren(
+      h(
+        "div",
+        { className: "hw-line" },
+        input,
+        h("button", { type: "button", id: "hw-shape-close", title: "Close (Esc)", "aria-label": "Close", onclick: () => d.close() }, "✕")
+      ),
+      h("div", { className: "hw-line" }, select2, color),
+      h("p", { id: "hw-facts" }, what, h("br"), `${who} · `, r.saved ? "saved" : h("span", { className: "hw-warn" }, "not saved")),
+      h("p", { id: "hw-fixed", hidden: !r.fixed }, r.fixed ?? ""),
+      ...hist ? [hist] : [],
+      h(
+        "div",
+        { className: "hw-line" },
+        h(
+          "button",
+          { type: "button", id: "hw-shape-hide", title: "In this view (H)", onclick: () => d.hide([r.id], !r.hidden) },
+          r.hidden ? "Show" : "Hide"
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            id: "hw-shape-only",
+            title: others ? "Hide all others" : "Show all shapes again",
+            onclick: () => d.showOnly(others ? [r.id] : null)
+          },
+          others ? "Only this" : "Show all"
+        )
+      )
+    );
+    box.hidden = false;
+    if (held) document.getElementById(held)?.focus({ preventScroll: true });
+  }
+  function render(force = false) {
+    const found = d.regions();
+    if (!found) known = null;
+    const all = inOrder(found ?? []);
+    const names = nameShapes(all);
+    const shown = groupShapes({
+      regions: all,
+      current: d.current(),
+      added,
+      classes: d.classes(),
+      filter,
+      query,
+      colorOf: d.classColor
+    });
+    const unsaved = all.filter((r) => !r.saved).length;
+    const lines = shown.flatMap((g) => [
+      { key: `label ${g.key}`, from: JSON.stringify([g.label, g.color, g.digit, g.current, g.hidden, g.ids]), draw: () => headOf(g) },
+      ...g.rows.map((r) => {
+        const name = names.get(r.id);
+        return {
+          key: `shape ${r.id}`,
+          from: JSON.stringify([{ ...r, here: 0 }, name, d.stain(r)]),
+          draw: () => rowOf(r, name, r.id === fresh)
+        };
+      })
+    ]);
+    const now = [...lines.map((l) => l.from), all.length, unsaved, filter].join("\n");
+    let fresh = "";
+    if (force || now !== sig) {
+      sig = now;
+      groups = filter === "all" && !query.trim() ? shown : groupShapes({
+        regions: all,
+        current: d.current(),
+        added,
+        classes: d.classes(),
+        filter: "all",
+        query: "",
+        colorOf: d.classColor
+      });
+      buttons.forEach((b, i) => {
+        const [k, text3] = FILTERS[i];
+        b.setAttribute("aria-pressed", String(filter === k));
+        if (k === "open") {
+          const open2 = all.filter((r) => r.open).length;
+          b.hidden = filter !== k && !all.some((r) => r.comments);
+          b.title = "Only shapes with open comments";
+          b.setAttribute("aria-label", `With open comments: ${open2}`);
+          b.replaceChildren(icon("bub"), String(open2));
+          return;
+        }
+        const n = k === "all" ? all.length : k === "new" ? unsaved : 0;
+        b.textContent = n || k === "all" ? `${text3} ${n}` : text3;
+      });
+      const at = document.activeElement;
+      const li = at && ul.contains(at) ? at.closest("li") : null;
+      const held = li ? { id: li.dataset.id, label: li.dataset.label, cls: at.classList[0] } : null;
+      const news = known ? all.filter((r) => !known.has(r.id)) : [];
+      if (news.length === 1) fresh = news[0].id;
+      const top = ul.scrollTop;
+      drawRows(lines);
+      ul.scrollTop = top;
+      if (held && !ul.contains(document.activeElement)) {
+        const same = [...ul.children].find((x) => {
+          const s = x.dataset;
+          return held.id ? s.id === held.id : s.label === held.label;
+        });
+        same?.querySelector(`.${held.cls}`)?.focus({ preventScroll: true });
+      }
+      empty.textContent = !all.length ? "Nothing here yet. Pick Freehand or Polygon and draw on the image." : shown.some((g) => g.rows.length) ? "" : "Nothing here.";
+      if (found) known = new Set(all.map((r) => r.id));
+      const id = all.find((r) => r.chosen)?.id ?? "";
+      if (id !== chosen) {
+        chosen = id;
+        keepSeen();
+      }
+    }
+    renderBox(all, names);
+    d.shown?.(box.hidden ? null : box.dataset.id);
+  }
+  const keepSeen = () => ul.querySelector("li[aria-current]")?.scrollIntoView({ block: "nearest" });
+  const resized = new ResizeObserver(keepSeen);
+  resized.observe(ul);
+  return {
+    list: list2,
+    box,
+    render,
+    labelForKey: (key) => groups.find((g) => g.digit === key)?.label ?? d.classes()[+key - 1] ?? null,
+    add(l) {
+      if (!added.some((x) => labelKey2(x) === labelKey2(l))) added.push(l);
+      render(true);
+    },
+    colorOf,
+    nameOf: (id) => nameShapes(inOrder(d.regions() ?? [])).get(id),
+    dispose: () => resized.disconnect()
   };
 }
 
@@ -2991,6 +3157,7 @@ var TOOLS = [
   { name: "Freehand", id: "freehand", key: "d", how: "drag to draw a line; end where you started to close it" },
   { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter ends, the first corner closes" }
 ];
+var DISPLAY = { name: "Display", key: "C", title: "Black and white point, color and more of the image (key C)" };
 var KEY_LIST = [
   { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
   {
@@ -3018,14 +3185,16 @@ var KEY_LIST = [
     keys: [
       ["Space + drag", "always moves the image; so does the middle button"],
       ["Ctrl + wheel", "zoom (or pinch)"],
-      ["Wheel or , .", "plane before, next plane; with Shift + , . ten planes"],
+      ["Wheel or , .", "plane before, next plane (also Page Up, Page Down); with Shift + , . ten planes"],
       ["F", "next stain"],
       ["M", "hide or show model results"],
+      [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
+      [`Shift + ${DISPLAY.key}`, "Auto: black and white point from the part in view"],
       ["I", "even illumination on or off"]
     ]
   }
 ];
-var isGroupLayout = (l) => !!l && typeof l === "object" && (l.type === "row" || l.type === "column");
+var isGroupLayout = (l) => !!l && typeof l === "object" && ["row", "column", "viewer"].includes(String(l.type));
 function planSwitch(s, to, current) {
   const session = { ...s, layouts: { ...s.layouts }, mode: to };
   if (current !== void 0 && s.mode !== to) session.layouts[s.mode] = current;
@@ -3316,7 +3485,7 @@ function buildExplore(d) {
   );
   const back = h("button", { type: "button", id: "hw-ex-back", onclick: () => show("browse") }, "‹ All samples");
   const vTitle = h("h3", { id: "hw-ex-title" });
-  const chanSlot = h("div", { id: "hw-ex-chanslot", className: "hw-chanslot" });
+  const noteSlot = h("div", { id: "hw-ex-noteslot" });
   const vImages = h("div", { id: "hw-ex-images", className: "hw-ex-stains", role: "group", "aria-label": "images of this sample" });
   const vNote = h("p", { id: "hw-ex-note", className: "note hw-ex-warn" });
   const metaHead = h("h4", {});
@@ -3341,7 +3510,7 @@ function buildExplore(d) {
     vTitle,
     vImages,
     vNote,
-    chanSlot,
+    noteSlot,
     metaHead,
     vMeta,
     infoSlot,
@@ -3918,9 +4087,15 @@ function buildExplore(d) {
       stepping = 0;
       tell("");
     }
-    if (!d.shell.openSample) return d.log("this page cannot open a sample by name (an older shell)", "error");
+    if (!d.shell.openSample) {
+      d.log("this page cannot open a sample by name (an older shell)", "error");
+      return 0;
+    }
     const e = primary.entry;
-    if (e && (!("assets" in e.open) || !d.shell.openEntry)) return d.log("this page cannot open this image yet", "error");
+    if (e && (!("assets" in e.open) || !d.shell.openEntry)) {
+      d.log("this page cannot open this image yet", "error");
+      return 0;
+    }
     const chans = e || part?.strip ? [] : channelsWith(s, primary).map((x) => x.stain);
     let n = 0;
     const at = here();
@@ -3944,7 +4119,7 @@ function buildExplore(d) {
         await d.shell.openEntry({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same, say: say2 });
         if (n && n === openings) renderOpened(primary);
         else if (!n && said.textContent === `Opening ${nameOf(s)}…`) tell("");
-        return;
+        return n;
       }
       await d.shell.openSample({
         sub: s.sub,
@@ -3967,6 +4142,7 @@ function buildExplore(d) {
     } finally {
       if (n === openings) delete document.body.dataset.hwExploreOpening;
     }
+    return n;
   }
   function stripsText(p) {
     if (!openedPart) return String(p.strips);
@@ -3977,11 +4153,17 @@ function buildExplore(d) {
   async function openFirst(say2 = "") {
     load();
     await others_;
-    if (openings) return true;
-    const first = cards.find((c) => c.s.dataset === filters.dataset && canOpen(c.primary));
-    if (!first) return false;
-    await openNow(first.s, first.primary, false, void 0, false, say2);
-    return openings > 0 && !failedAt && !!d.onScreen();
+    let mine = 0;
+    for (let tried = false; ; tried = true) {
+      let waited = false;
+      for (; d.openingElsewhere(); waited = true) await new Promise((r) => setTimeout(r, 200));
+      if (openings > mine || d.onScreen()) return true;
+      if (tried && !waited) return false;
+      const first = cards.find((c) => c.s.dataset === filters.dataset && canOpen(c.primary));
+      if (!first) return false;
+      const before = openings;
+      mine = await openNow(first.s, first.primary, false, void 0, false, say2) || before;
+    }
   }
   let openedPart;
   function renderOpened(primary) {
@@ -4124,7 +4306,7 @@ function buildExplore(d) {
   return {
     browse,
     view,
-    chanSlot,
+    noteSlot,
     infoSlot,
     get state() {
       return state;
@@ -4265,7 +4447,7 @@ function modesCss(slow = CSS_SLOW) {
       () => {
         if (!mine.sheet?.cssRules.length) return failed();
         clearTimeout(late);
-        document.getElementById("hw-css-note")?.remove();
+        document.querySelector("#hw-css-note:not([data-script])")?.remove();
         root.dataset.hwCss = "ok";
         document.dispatchEvent(new Event("hw-css"));
       },
@@ -4281,11 +4463,13 @@ function modesCss(slow = CSS_SLOW) {
     mine.href = "modes.css";
   }
 }
-function say() {
+function say(retry = () => location.reload(), script = false) {
+  if (script) document.getElementById("hw-css-note")?.remove();
   if (document.getElementById("hw-css-note")) return;
   const note = Object.assign(document.createElement("div"), { id: "hw-css-note", role: "alert" });
+  if (script) note.dataset.script = "";
   const again = Object.assign(document.createElement("button"), { type: "button", textContent: "Try again" });
-  again.addEventListener("click", () => location.reload());
+  again.addEventListener("click", () => retry());
   note.append(Object.assign(document.createElement("p"), { textContent: CSS_NOTE }), again);
   (document.body ?? document.documentElement).append(note);
   again.focus();
@@ -4430,6 +4614,35 @@ function reviewCsv(s) {
     r.view.image ?? ""
   ]);
   return [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\n") + "\n";
+}
+
+// packages/app/src/clipboard.ts
+function copyInClick(w = window) {
+  let give = () => {
+  };
+  const later2 = new Promise((ok) => give = ok);
+  let taken = Promise.resolve(false);
+  try {
+    const blob = later2.then((text3) => new w.Blob([text3], { type: "text/plain" }));
+    blob.catch(() => {
+    });
+    taken = w.navigator.clipboard.write([new w.ClipboardItem({ "text/plain": blob })]).then(
+      () => true,
+      () => false
+    );
+  } catch {
+  }
+  return (text3) => {
+    give(text3);
+    const copied = text3.then(async (t) => {
+      if (await taken) return;
+      if (!w.navigator.clipboard) throw new Error("A page can only copy at an https address.");
+      await w.navigator.clipboard.writeText(t);
+    });
+    copied.catch(() => {
+    });
+    return copied;
+  };
 }
 
 // packages/app/src/structures/around.ts
@@ -5079,44 +5292,15 @@ function readAnswers(text3, set, sha256) {
   return { reviewer: reviewer === "anonymous" ? "" : reviewer, started: s(j.started, 60), by: by2, notesSeen };
 }
 var LINK_MAX = 6e4;
-var through = async (bytes2, t, max) => {
-  const out = new Blob([bytes2]).stream().pipeThrough(t).getReader();
-  const parts = [];
-  let n = 0;
-  for (; ; ) {
-    const { done, value } = await out.read();
-    if (done) break;
-    n += value.length;
-    if (n > max) {
-      await out.cancel();
-      throw new Error("too large");
-    }
-    parts.push(value);
-  }
-  const all = new Uint8Array(n);
-  let at = 0;
-  for (const p of parts) {
-    all.set(p, at);
-    at += p.length;
-  }
-  return all;
-};
 async function packSet(text3) {
-  const b = await through(new TextEncoder().encode(text3), new CompressionStream("deflate-raw"), LIMITS2.bytes);
-  if (b.length > LINK_MAX * 3 / 4) return null;
-  let s = "";
-  for (const q of b) s += String.fromCharCode(q);
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const word = await packText(text3, LIMITS2.bytes, "deflate-raw").catch(() => null);
+  return word && word.length <= LINK_MAX ? word : null;
 }
 async function unpackSet(word) {
-  if (word.length > LINK_MAX || !/^[A-Za-z0-9_-]+$/.test(word)) throw new Error("the link is cut or changed");
-  try {
-    const raw = atob(word.replace(/-/g, "+").replace(/_/g, "/"));
-    const b = Uint8Array.from(raw, (c) => c.charCodeAt(0));
-    return new TextDecoder("utf-8", { fatal: true }).decode(await through(b, new DecompressionStream("deflate-raw"), LIMITS2.bytes));
-  } catch {
+  if (word.length > LINK_MAX) throw new Error("the link is cut or changed");
+  return unpackText(word, LIMITS2.bytes, "deflate-raw").catch(() => {
     throw new Error("the link is cut or changed");
-  }
+  });
 }
 async function sha256Of(text3) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text3));
@@ -5154,8 +5338,8 @@ function toPixels(v, axis) {
   const [a2, b, c, d] = [v.down[q] / det, -v.right[q] / det, -v.down[p] / det, v.right[p] / det];
   return [a2, b, c, d, v.width / 2 - a2 * v.mid[p] - c * v.mid[q], v.height / 2 - b * v.mid[p] - d * v.mid[q]];
 }
-function crossings(s, cut, at) {
-  const k = IN_PLANE[s.axis].indexOf(cut);
+function crossings(s, cut2, at) {
+  const k = IN_PLANE[s.axis].indexOf(cut2);
   if (k < 0) return [];
   const ts = [];
   for (const r of s.rings)
@@ -5940,26 +6124,10 @@ function installStructures(o) {
     notes
   );
   const stains = h("div", { className: "hw-seg", id: "hw-set-stains", role: "group", "aria-label": "Stain" });
-  const slider = (id, label, min, max, value, hint, f) => {
-    const i = h("input", { type: "range", id, min, max, step: "0.01", value, title: hint, "aria-label": label });
-    i.oninput = () => f(+i.value);
-    return h("label", { className: "hw-slide", title: hint }, label, i);
-  };
-  const look2 = { brightness: 0, contrast: 1 };
-  const applyLook = () => {
-    for (const c of shell.current?.channels ?? []) o.core()?.patchLayer?.(c.layer, { shaderControls: { ...controlsOf(c.layer), ...look2 } });
-  };
   const controlsOf = (name) => {
     const l = o.core()?.viewer.layerManager?.managedLayers.find((m) => m.name === name)?.layer;
     return l?.shaderControlState?.toJSON() ?? {};
   };
-  const lookRow = h(
-    "details",
-    { id: "hw-set-look" },
-    h("summary", {}, "Brightness"),
-    slider("hw-set-bright", "Bright", "-0.5", "0.5", "0", "Brightness of the image", (v) => (look2.brightness = v, applyLook())),
-    slider("hw-set-contrast", "Contrast", "0.3", "3", "1", "Contrast of the image", (v) => (look2.contrast = v, applyLook()))
-  );
   const planeText2 = h("span", { id: "hw-set-plane", className: "hw-num" });
   const planeAt = h("input", { type: "range", id: "hw-set-plane-at", step: "1", "aria-label": "Plane" });
   planeAt.oninput = () => toPlane(+planeAt.value + 0.5);
@@ -6004,7 +6172,7 @@ function installStructures(o) {
     ["yz", "y-z", "Cut y-z"],
     ["4panel-alt", "All", "The three cuts together"]
   ]) {
-    const b = h("button", { type: "button", title: hint, dataset: { cut: lay }, onclick: () => cut(lay) }, text3);
+    const b = h("button", { type: "button", title: hint, dataset: { cut: lay }, onclick: () => cut2(lay) }, text3);
     cutBtns.set(lay, b);
     cuts.append(b);
   }
@@ -6024,7 +6192,6 @@ function installStructures(o) {
     zooms,
     planes,
     cuts,
-    lookRow,
     loading
   );
   const reviewer = h("input", { type: "text", id: "hw-set-name", placeholder: "Your name", maxLength: 200, autocomplete: "name" });
@@ -6542,12 +6709,16 @@ Cancel, and press "Save my answers" to keep them.`);
   async function copySet() {
     moreSay.textContent = "";
     const of = sha;
-    const word2 = await packSet(setText);
+    const copy = copyInClick();
+    const link = packSet(setText).then(
+      (word2) => word2 ? `${new URL(".", o.base).href}#r=${word2}` : Promise.reject(new Error("too large"))
+    );
+    const copied = copy(link);
+    const url = await link.catch(() => "");
     let said = "This set is too large for a link. Send the file.";
-    if (word2) {
-      const url = `${new URL(".", o.base).href}#r=${word2}`;
+    if (url) {
       try {
-        await navigator.clipboard.writeText(url);
+        await copied;
         said = `The link is copied (without your answers).${url.length > 8e3 ? " It is long: some mail and chat programs cut it." : ""}`;
       } catch {
         said = "The link could not be copied.";
@@ -6957,7 +7128,7 @@ Cancel, and press "Save my answers" to keep them.`);
     const v = o.core()?.viewer.crossSectionScale;
     if (v) v.value *= f;
   }
-  function cut(lay) {
+  function cut2(lay) {
     const c = o.core();
     if (c) setLayout(c.viewer, lay);
     setTimeout(renderBelow, 80);
@@ -7469,14 +7640,13 @@ Cancel, and press "Save my answers" to keep them.`);
         )
       )
     );
-    lookRow.hidden = !slab;
     cuts.hidden = isFlat();
     for (const [k, b] of cutBtns) b.setAttribute("aria-pressed", String(k === lay));
     planes.hidden = n < 2 || !a2;
     [planeAt.max, planeAt.min] = [String(n - 1), "0"];
     if (document.activeElement !== planeAt) planeAt.value = String(z);
     const um = a2 && !isFlat() && imageOf(s).unit === "um";
-    planeText2.textContent = um ? `${mm((z + 0.5) * unitOf(a2))} of ${mm(n * unitOf(a2))}` : `plane ${z + 1} of ${n}`;
+    planeText2.textContent = um ? `${mm((z + 0.5) * unitOf(a2))} of ${mm(n * unitOf(a2))}` : `plane ${z} (0–${n - 1})`;
     const level = a2 === m.axis ? outlinedPlanes(s) : [];
     levels.hidden = level.length < 2;
     const near2 = level.reduce((best, q, k) => Math.abs(q - v.mid[m.axis]) < Math.abs(level[best] - v.mid[m.axis]) ? k : best, 0);
@@ -7665,10 +7835,20 @@ var CLASS_COLORS = {
 var PLANE_AXIS = { xy: "z", xz: "y", yz: "x" };
 var ALL_PLANES = "4panel";
 var SHAPE_INDEX = { z: 0, y: 1, x: 2 };
-var PLANE_KEYS = { ",": -1, ".": 1, "<": -10, ">": 10 };
+var DISPLAY_AT = "allineate.display.at";
+var DISPLAY_LEAST = 200;
+function readPlace(key) {
+  try {
+    const p = JSON.parse(localStorage.getItem(key) ?? "null");
+    return p && Number.isFinite(p.x) && Number.isFinite(p.y) ? { x: p.x, y: p.y } : null;
+  } catch {
+    return null;
+  }
+}
+var PLANE_KEYS = { ",": -1, ".": 1, "<": -10, ">": 10, PageUp: -1, PageDown: 1 };
 async function installModes(o) {
-  const decoded = decodeModes(o.ui, o.search);
-  let session = decoded.session;
+  const decoded2 = decodeModes(o.ui, o.search);
+  let session = decoded2.session;
   if (!/(^|[#&])s=/.test(o.again ? location.hash : o.hash) && !new URLSearchParams(o.again ? location.search : o.search).has("explore")) {
     try {
       const kept2 = decodeModes({ explore: JSON.parse(localStorage.getItem(ARRANGE_KEY) ?? "null") }, "").session.explore;
@@ -7761,8 +7941,6 @@ async function installModes(o) {
     dataLine,
     status
   );
-  const even = byId("evenctl");
-  if (even) top.append(even);
   if (copy) {
     copy.textContent = "Share";
     copy.title = "Copy a link to this view";
@@ -7809,23 +7987,14 @@ async function installModes(o) {
   const chan = byId("chanpanel");
   if (chan) {
     chan.removeAttribute("style");
-    chan.querySelector(":scope > summary")?.removeAttribute("style");
-    chan.classList.add("hw-sec");
+    chan.open = true;
   }
-  const chanSlots = {};
-  const chanOpen = { explore: true, annotate: true, workbench: false };
-  let chanMode = null;
-  chan?.addEventListener("toggle", () => {
-    if (chanMode) chanOpen[chanMode] = chan.open;
-  });
-  const chanSlot = (m) => chanSlots[m] = h("div", { className: "hw-chanslot", dataset: { chanFor: m } });
   const dataSec = section("Data", true);
   adopt(dataSec, ["stain", "sub", "sample", "session", "mode", "strip"]);
   const modelSec = section("Model", true);
   adopt(modelSec, ["model", "modelstain", "showexp", "expwarn", "modelnote", "diam", "depth", "runrow", "modelreads", "auto"]);
   const displaySec = section("Display", true);
   adopt(displaySec, ["segalpha", "fit", "regen"]);
-  const chanSec = chanSlot("workbench");
   const aboutSec = section("Info and about", true);
   adopt(aboutSec, ["legend"]);
   const info = byId("info");
@@ -7845,7 +8014,7 @@ async function installModes(o) {
     )
   );
   panel("workbench", "above", h("span", {}, "Workbench is going away. Models and Python will move to Annotate.")).id = "hw-going";
-  panel("workbench", "left", h("h3", {}, "All controls"), dataSec, chanSec, modelSec, displaySec, aboutSec);
+  panel("workbench", "left", h("h3", {}, "All controls"), dataSec, modelSec, displaySec, aboutSec);
   let notice = null;
   const explore = buildExplore({
     shell,
@@ -7869,6 +8038,9 @@ async function installModes(o) {
       if (!cur?.at) return null;
       return cur.image ? { ...cur.at, files: cur.image.files.map((f) => ({ asset: f.dandi?.asset ?? "", path: f.dandi?.path ?? "" })) } : cur.at;
     },
+    // the page says "Opening …" for a slab or image that is not on screen yet, and takes it away when that cannot be opened. While a
+    // list waits for its first image, the page says that no image is open (demo/shell.js, clearView)
+    openingElsewhere: () => !shell.current && !document.body.dataset.hwExploreOpening && document.body.dataset.hwNone !== "No image" && byId("openwait")?.hidden === false,
     onState: () => render(),
     toAnnotate: () => chooseMode("annotate"),
     log: (msg, kind = "info") => {
@@ -7927,7 +8099,6 @@ async function installModes(o) {
     }
     ngResize();
   }
-  chanSlots.explore = explore.chanSlot;
   const toolButtons = /* @__PURE__ */ new Map();
   const rail = h("div", {
     id: "hw-rail",
@@ -7976,12 +8147,14 @@ async function installModes(o) {
   };
   const planeSel = h("select", {
     id: "hw-plane",
-    title: "Panel: the plane to draw on; all: the three planes and 3-D",
     onchange: () => setPlane(planeSel.value)
   });
   for (const p of ["xy", "xz", "yz"]) planeSel.add(new Option(p, p));
   planeSel.add(new Option("all", ALL_PLANES));
   planeSel.lastElementChild.setAttribute("title", "All three planes, and 3-D");
+  const noPlane = new Option("–", "");
+  noPlane.hidden = noPlane.disabled = true;
+  planeSel.add(noPlane);
   const keysBtn = h(
     "button",
     { type: "button", id: "hw-keys-open", title: "The keys in Annotate (?)", "aria-label": "Keys", onclick: showKeys },
@@ -8294,14 +8467,115 @@ async function installModes(o) {
   const ngUi = (u) => session.mode === "annotate" && ngOwn ? { showTopBar: null, showLayerPanel: null } : u;
   const chip = h("div", { id: "hw-chip", role: "status" });
   const stainBtns = h("span", { id: "hw-stainbtns", role: "group", "aria-label": "Stain" });
-  const brightPop = popButton(
-    "hw-bright",
-    "Brightness and color",
-    "Brightness and color of the image",
-    "☀ Brightness",
-    chanSlot("annotate")
+  const displayBtn = h(
+    "button",
+    { type: "button", id: "hw-display", title: DISPLAY.title, "aria-expanded": "false", "aria-controls": "hw-display-pop" },
+    icon("sliders"),
+    h("span", {}, DISPLAY.name)
   );
-  const look2 = h("div", { id: "hw-fl" }, stainBtns, brightPop);
+  const displayHead = h(
+    "div",
+    { className: "hw-display-head" },
+    icon("sliders"),
+    h("b", {}, DISPLAY.name),
+    h("kbd", { title: `Key ${DISPLAY.key}: open or close. Shift + ${DISPLAY.key}: Auto` }, DISPLAY.key),
+    h(
+      "button",
+      { type: "button", id: "hw-display-fold", "aria-controls": "hw-display-pop", onclick: () => foldDisplay(!displayFolded) },
+      h("span", { "aria-hidden": "true" }, "▾")
+    ),
+    h(
+      "button",
+      { type: "button", id: "hw-display-close", "aria-label": "Close", title: "Close", onclick: () => showDisplay(false, true) },
+      "×"
+    )
+  );
+  const displayPop = h(
+    "div",
+    { id: "hw-display-pop", className: "hw-pop", role: "group", "aria-label": DISPLAY.name, hidden: true },
+    displayHead,
+    byId("evenctl"),
+    // the one switch for even illumination (#273)
+    chan
+  );
+  let displayFolded = false;
+  let displayAt = readPlace(DISPLAY_AT);
+  function putDisplay(x, y) {
+    displayAt = { x: Math.round(x), y: Math.round(y) };
+    try {
+      localStorage.setItem(DISPLAY_AT, JSON.stringify(displayAt));
+    } catch {
+    }
+    placeDisplay();
+  }
+  function foldDisplay(on) {
+    displayFolded = on;
+    displayPop.classList.toggle("folded", on);
+    const b = byId("hw-display-fold");
+    if (b) b.title = on ? "Unfold" : "Fold down to the title";
+    b?.setAttribute("aria-label", on ? "Unfold" : "Fold");
+    b?.setAttribute("aria-expanded", String(!on));
+    displayBtn.setAttribute("aria-expanded", String(!on && !displayPop.hidden));
+    placeDisplay();
+  }
+  function showDisplay(on, back = false) {
+    displayPop.hidden = !on;
+    document.body.classList.toggle("hw-display-open", on);
+    foldDisplay(false);
+    if (back) displayBtn.focus();
+  }
+  const switchDisplay = () => displayFolded && !displayPop.hidden ? foldDisplay(false) : showDisplay(displayPop.hidden === true);
+  function placeDisplay() {
+    const box = document.querySelector("main")?.getBoundingClientRect();
+    const r = displayBtn.getBoundingClientRect();
+    if (displayPop.hidden || !box || !r.height) return;
+    const highest = Math.max(0, top.getBoundingClientRect().bottom) + 8;
+    if (!displayAt) {
+      const t = coarse.matches && track.parentElement !== viewBar ? track.getBoundingClientRect() : null;
+      const foot = Math.min(r.top, t?.height ? t.top : r.top);
+      displayPop.style.maxHeight = "";
+      const high = Math.max(displayPop.offsetHeight, coarse.matches ? 440 : 380);
+      displayAt = { x: Math.round(look2.getBoundingClientRect().left), y: Math.round(Math.max(highest, box.top + 8, foot - 6 - high)) };
+    }
+    const lowest = innerHeight - 8 - (displayFolded ? displayPop.offsetHeight : DISPLAY_LEAST);
+    const y = Math.max(highest, Math.min(displayAt.y, lowest));
+    const x = Math.max(8, Math.min(displayAt.x, innerWidth - displayPop.offsetWidth - 8));
+    Object.assign(displayPop.style, { left: `${x}px`, top: `${y}px`, maxHeight: `${innerHeight - y - 8}px` });
+    const [p, c] = [displayPop, chip].map((e) => e.getBoundingClientRect());
+    const over = p.top < c.bottom + 4 && p.bottom > c.top && p.left < c.right && p.right > c.left;
+    document.body.classList.toggle("hw-display-high", over);
+  }
+  displayHead.addEventListener("touchstart", (e) => !e.target.closest("button") && e.preventDefault(), { passive: false });
+  displayHead.addEventListener("pointerdown", (e) => {
+    if (e.button || e.target.closest("button")) return;
+    const r = displayPop.getBoundingClientRect();
+    const [dx, dy] = [e.clientX - r.left, e.clientY - r.top];
+    let moved = false;
+    const move = (m) => {
+      if (m.pointerId !== e.pointerId) return;
+      moved ||= Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) > 3;
+      if (moved) putDisplay(m.clientX - dx, m.clientY - dy);
+    };
+    const end = (m) => {
+      if (m.pointerId !== e.pointerId) return;
+      displayHead.removeEventListener("pointermove", move);
+      for (const k of ["pointerup", "pointercancel"]) displayHead.removeEventListener(k, end);
+      const at = displayPop.getBoundingClientRect();
+      if (moved) putDisplay(at.left, at.top);
+    };
+    displayHead.setPointerCapture(e.pointerId);
+    displayHead.addEventListener("pointermove", move);
+    for (const k of ["pointerup", "pointercancel"]) displayHead.addEventListener(k, end);
+  });
+  displayBtn.onclick = switchDisplay;
+  const leaveDisplay = () => {
+    const at = document.activeElement;
+    if (displayPop.hidden || byId("evenpop")?.hidden === false || !(at === displayBtn || displayPop.contains(at))) return false;
+    showDisplay(false, true);
+    return true;
+  };
+  window.addEventListener("resize", () => placeDisplay());
+  const look2 = h("div", { id: "hw-fl", hidden: true }, stainBtns, h("span", { className: "hw-popbox" }, displayBtn, displayPop));
   const posBtn = h("button", {
     type: "button",
     id: "hw-pos",
@@ -8321,25 +8595,24 @@ async function installModes(o) {
   );
   document.querySelector("main")?.append(chip, look2, place);
   const setbar = byId("setbar");
-  const setbarHome = h("span", { hidden: true });
-  setbar?.before(setbarHome);
+  const viewBar = h("div", { id: "hw-viewbar", hidden: true });
+  setbar?.before(viewBar);
   function placeShared() {
     const here = session.mode === "annotate";
     if (here) {
       if (openData) moreFirst.append(openData);
       if (about) moreLast.append(about);
       moreState.append(status);
-      if (even) brightPop.querySelector(".hw-pop").append(even);
       if (setbar) look2.append(setbar);
     } else {
       if (bannerRow) bannerRow.append(...[openData, about].filter((x) => x !== null));
-      dataLine.after(status, ...even ? [even] : []);
-      if (setbar) setbarHome.after(setbar);
+      dataLine.after(status);
+      if (setbar) viewBar.prepend(setbar);
     }
   }
   rail.append(labelPop, options, undoGroup);
   app.append(rail);
-  const planeLabel = h("b", { id: "hw-plane-z" }, "plane");
+  const planeLabel = h("b", { id: "hw-plane-z" }, "");
   const planeSlider = h("input", {
     type: "range",
     id: "hw-plane-slider",
@@ -8348,23 +8621,29 @@ async function installModes(o) {
     step: "1",
     oninput: () => goPlane(+planeSlider.value)
   });
-  const nav = (txt, d, title) => h("button", { type: "button", title, onclick: () => stepPlane(d) }, txt);
+  const nav = (id, txt, d, title) => h("button", { type: "button", id, title, "aria-label": title, onclick: () => stepPlane(d) }, txt);
+  const midBtn = h("button", { type: "button", id: "hw-plane-mid", onclick: () => void goMiddle() }, "Middle");
   const marks = h("span", { id: "hw-marks", role: "group", "aria-label": "Planes with annotations" });
   const track = h("div", { id: "hw-track" }, planeSlider, marks);
   planeSlider.setAttribute("aria-label", "Plane");
   const planeNav = h(
     "div",
     { id: "hw-planenav", role: "group", "aria-label": "Plane" },
-    nav("‹", -1, "Previous plane (,)"),
     planeSel,
+    nav("hw-plane-prev", "‹", -1, "Previous plane (, or Page Up; Shift + , ten planes)"),
     planeLabel,
-    nav("›", 1, "Next plane (.)"),
+    nav("hw-plane-next", "›", 1, "Next plane (. or Page Down; Shift + . ten planes)"),
+    midBtn,
     track
   );
   rail.append(planeNav);
+  const placePlanes = () => {
+    (session.mode === "annotate" ? rail : viewBar).append(planeNav);
+    placeTrack();
+  };
   const coarse = matchMedia("(pointer: coarse)");
   const placeTrack = () => {
-    if (coarse.matches) document.querySelector("main")?.append(track);
+    if (coarse.matches) (session.mode === "annotate" ? document.querySelector("main") : viewBar)?.append(track);
     else planeNav.append(track);
   };
   placeTrack();
@@ -8664,13 +8943,30 @@ async function installModes(o) {
   function applyViewer(plan) {
     const v = viewer();
     if (!v) return;
-    if (plan.layout !== null && !shell.ownsLayout) setLayout(v, plan.layout);
-    setUiVisibility(v, ngUi(plan.ui));
-    const own2 = v;
-    for (const k of ["showScaleBar", "showAxisLines"]) if (own2[k]) own2[k].value = session.mode !== "annotate";
-    plainViewer();
-    shell.modeViews?.(session.mode);
-    showScale();
+    const { layout } = plan;
+    if (layout !== null && !shell.ownsLayout && !inViewer(() => setLayout(v, layout))) {
+      const layouts = { ...session.layouts };
+      delete layouts[session.mode];
+      session = { ...session, layouts };
+      inViewer(() => setLayout(v, "xy"));
+    }
+    inViewer(() => {
+      setUiVisibility(v, ngUi(plan.ui));
+      const own2 = v;
+      for (const k of ["showScaleBar", "showAxisLines"]) if (own2[k]) own2[k].value = session.mode !== "annotate";
+      plainViewer();
+      shell.modeViews?.(session.mode);
+      showScale();
+    });
+  }
+  function inViewer(change) {
+    try {
+      change();
+      return true;
+    } catch (e) {
+      o.log?.(`the view of ${MODE_SPECS[session.mode].label} is not as it was: ${e instanceof Error ? e.message : String(e)}`);
+      return false;
+    }
   }
   const ngButtons = [explore.view, displaySec].map((at) => {
     const b = h("button", { type: "button", className: "hw-ng-panel", onclick: () => toggleNgPanel() }, "Neuroglancer panel");
@@ -8707,25 +9003,24 @@ async function installModes(o) {
       else byId("ng")?.focus();
     });
   }
-  function placeChannels() {
-    const slot = chanSlots[session.mode];
-    if (!chan || !slot || chanMode === session.mode) return;
-    chanMode = session.mode;
-    slot.append(chan);
-    chan.open = chanOpen[session.mode] ?? false;
+  const slabNotes = byId("evenrow");
+  function placeNotes() {
+    if (!slabNotes) return;
+    if (session.mode === "explore") explore.noteSlot.append(slabNotes);
+    else displayPop.append(slabNotes);
   }
   function render() {
     document.body.dataset.hwMode = session.mode;
     closePop();
-    placeChannels();
+    placeNotes();
     if (info) (session.mode === "workbench" ? aboutSec : explore.infoSlot).append(info);
     structures.setActive(session.mode === "review");
     placeShared();
+    placePlanes();
     explore.setActive(session.mode === "explore");
     checkRoom();
     regions.dataset.live = session.mode === "annotate" ? "1" : "0";
     for (const [m, b] of modeButtons) b.setAttribute("aria-pressed", String(m === session.mode));
-    planeSel.value = typeof session.layouts.annotate === "string" && PLANE_AXIS[session.layouts.annotate] ? session.layouts.annotate : planeSel.value;
   }
   function showData() {
     chooseMode("explore", () => {
@@ -8857,12 +9152,12 @@ async function installModes(o) {
       selFill.title = lockedText(shape);
       selFill.disabled = !!selFill.title;
     }
-    const cut = byId("trace-mode")?.value === "subtract";
+    const cut2 = byId("trace-mode")?.value === "subtract";
     const said = chipText({
       tool: currentTool,
       label: labelNow(),
       fill,
-      cut,
+      cut: cut2,
       selected: shape,
       name: shape ? annots.nameOf(shape.id) : void 0,
       touch: coarse.matches,
@@ -8941,7 +9236,7 @@ async function installModes(o) {
     stainKey = key;
     const held = stainBtns.contains(document.activeElement) ? document.activeElement?.textContent : null;
     stainBtns.replaceChildren(
-      ...(s?.all ?? []).map((n) => {
+      ...(s && s.all.length > 1 ? s.all : []).map((n) => {
         const b = h("button", { type: "button", title: `Show ${n} (F: next stain)`, onclick: () => shell.showStain?.(n) }, n);
         b.setAttribute("aria-pressed", String(!!s?.on.includes(n)));
         return b;
@@ -9118,22 +9413,51 @@ async function installModes(o) {
     if (d < 0) return null;
     const slab = cur.ids.length > 1;
     const lo = slab ? 0 : Math.round((cur.off[si] ?? 0) / (cur.sp[si] ?? 1));
-    const steps = !document.body.classList.contains("hw-image") || document.body.classList.contains("hw-cut");
-    return { axis, d, lay, steps, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
+    return { axis, d, lay, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
   }
   function updatePlane() {
-    planeSel.disabled = !!shell.viewSetOn;
+    const cur = shell.current;
+    const apart = !!cur?.image && !document.body.classList.contains("hw-cut");
     const p = planeInfo();
-    if (!p) return;
-    if (document.activeElement !== planeSel && [...planeSel.options].some((q) => q.value === p.lay))
+    const n = p ? p.hi - p.lo + 1 : cur?.shape[0] ?? 0;
+    planeNav.hidden = track.hidden = !cur || structures.open || n < 2 && apart;
+    viewBar.hidden = session.mode === "annotate" || !cur || planeNav.hidden && setbar?.hidden !== false;
+    document.body.classList.toggle("hw-bar", !viewBar.hidden);
+    document.body.style.setProperty("--hw-bar", `${viewBar.offsetHeight}px`);
+    if (!core() || planeNav.hidden) return;
+    planeSel.disabled = !!shell.viewSetOn || apart;
+    planeSel.title = apart ? "Sections are separate pictures: they have one direction" : shell.viewSetOn ? "Views beside each other show this direction only" : "The direction of the planes; all: three directions and 3-D";
+    for (const e of planeNav.querySelectorAll("button, input")) e.disabled = !p;
+    planeSlider.disabled = !p;
+    track.style.visibility = p ? "" : "hidden";
+    if (!p) {
+      if (planeSel.value) planeSel.value = "";
+      planeLabel.textContent = "at an angle";
+      planeLabel.title = "The view is cut at an angle. Choose a direction to go through planes";
+      return;
+    }
+    if ((document.activeElement !== planeSel || !planeSel.value) && [...planeSel.options].some((q) => q.value === p.lay))
       planeSel.value = PLANE_AXIS[String(p.lay)] ? Object.keys(PLANE_AXIS).find((k) => PLANE_AXIS[k] === p.axis) : String(p.lay);
-    const z = Math.floor(p.pos[p.d] ?? 0);
-    planeLabel.textContent = `${p.axis} ${z}`;
-    planeLabel.title = `Plane ${z} of ${p.lo} to ${p.hi}`;
-    drawMarks(marks, planeMarks(shell.hook()?.trace?.regions?.() ?? [], p.axis, p.lo, p.hi), p.axis, goPlane);
+    const z = Math.max(p.lo, Math.min(p.hi, Math.floor(p.pos[p.d] ?? 0)));
+    planeLabel.textContent = `${z} (${p.lo}–${p.hi})`;
+    planeLabel.title = `Plane ${z} along ${p.axis}, of the planes ${p.lo} to ${p.hi}`;
+    midBtn.title = p.axis === "z" && shell.middleText?.() || "Go to the plane in the middle";
+    const drawn = session.mode === "annotate" ? shell.hook()?.trace?.regions?.() ?? [] : [];
+    drawMarks(marks, planeMarks(drawn, p.axis, p.lo, p.hi), p.axis, goPlane);
     planeSlider.min = String(p.lo);
     planeSlider.max = String(p.hi);
     if (document.activeElement !== planeSlider) planeSlider.value = String(z);
+  }
+  async function goMiddle() {
+    const p = planeInfo();
+    if (!p) return;
+    const z = p.axis === "z" ? await shell.middle?.() : null;
+    goPlane(z ?? Math.floor((p.lo + p.hi) / 2));
+  }
+  function stepKey(key) {
+    if (!PLANE_KEYS[key] || planeNav.hidden || !planeInfo()) return false;
+    stepPlane(PLANE_KEYS[key]);
+    return true;
   }
   function goPlane(z) {
     const p = planeInfo();
@@ -9439,7 +9763,9 @@ async function installModes(o) {
     if (e.ctrlKey || e.metaKey || e.altKey || typing || document.querySelector("dialog[open]")) return;
     const k = e.key.toLowerCase();
     let used = false;
-    if (session.mode === "explore" && k === "t" && !e.shiftKey) {
+    if (session.mode !== "annotate" && !structures.open && stepKey(e.key)) {
+      used = true;
+    } else if (session.mode === "explore" && k === "t" && !e.shiftKey) {
       used = true;
       if (!e.repeat) setListWidth(nextListWidth(listWidth));
     } else if (session.mode === "explore" && (k === "j" || k === "k") && !e.shiftKey) {
@@ -9448,6 +9774,13 @@ async function installModes(o) {
     } else if (k === "i" && shell.toggleEven) {
       used = true;
       if (!e.repeat) shell.toggleEven();
+    } else if (k === DISPLAY.key.toLowerCase() && !look2.hidden) {
+      used = true;
+      if (e.repeat) return;
+      if (e.shiftKey) byId("ci-auto")?.click();
+      else switchDisplay();
+    } else if (e.key === "Escape" && !inFrame(e) && leaveDisplay()) {
+      used = true;
     } else if (session.mode === "annotate") {
       const label = annots.labelForKey(e.key);
       const tool = TOOLS.find((t2) => t2.key === k && !e.shiftKey);
@@ -9473,7 +9806,7 @@ async function installModes(o) {
         syncTool();
       } else if (k === "h" && chosen) t?.setHidden?.(chosen.id, !chosen.hidden);
       else if ((e.key === "Delete" || e.key === "Backspace") && !inFrame(e) && t?.selection?.()) t.deleteKey?.(e);
-      else if (PLANE_KEYS[e.key] && planeInfo()?.steps) stepPlane(PLANE_KEYS[e.key]);
+      else if (stepKey(e.key)) used = true;
       else if (k === "m") flashReference();
       else used = false;
     } else if (session.mode === "review" && structures.open) {
@@ -9541,6 +9874,7 @@ async function installModes(o) {
     renderDataLine();
     syncReview();
     renderSave();
+    look2.hidden = !shell.current;
     if (!c) return;
     if (c !== seenCore) {
       planeNames = [];
@@ -9561,12 +9895,13 @@ async function installModes(o) {
       showPythonPane();
     }
     sayPart();
+    renderStains();
+    placeFeet();
+    placeDisplay();
+    updatePlane();
     if (session.mode === "annotate") {
-      updatePlane();
       syncTool();
       renderLabel();
-      renderStains();
-      placeFeet();
       if (tick % 2 === 0) renderRef();
       void checkThickness();
       const help = viewer()?.helpPanelState?.location;
@@ -9579,7 +9914,6 @@ async function installModes(o) {
     renderNgPanel();
     if (session.mode === "explore" && tick % 2 === 0) {
       explore.tick();
-      placeFeet();
     }
     if (session.mode === "workbench" && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
@@ -9591,8 +9925,9 @@ async function installModes(o) {
   render();
   renderDataLine();
   new MutationObserver(() => renderDataLine()).observe(document.body, { attributes: true, attributeFilter: ["data-hw-none"] });
-  if (decoded.notice) status.append(h("span", { className: "hw-notice", role: "alert" }, decoded.notice));
+  if (decoded2.notice) status.append(h("span", { className: "hw-notice", role: "alert" }, decoded2.notice));
   const api = {
+    updatePlane,
     get mode() {
       return session.mode;
     },
@@ -9634,8 +9969,9 @@ async function installModes(o) {
       setPlane(to);
     },
     dropReview: dropReview2,
+    openDisplay: () => showDisplay(true),
     beside: explore.beside,
-    notice: decoded.notice,
+    notice: decoded2.notice,
     structures
   };
   return api;
@@ -9645,6 +9981,7 @@ export {
   DECISIONS,
   DECISION_KEYS,
   DEFAULT_ANNOTATE,
+  DISPLAY,
   EXPLORE_FILTERS,
   EXPLORE_GROUPS,
   EXPLORE_ORDERS,

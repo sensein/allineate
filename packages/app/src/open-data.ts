@@ -27,7 +27,17 @@ import {
   type OpenedZarr,
 } from '@hwseg/readers';
 import { ordered } from './bids.js';
-import { DandiCollection, dandisetInfo, filesOfScene, getJson, openTarget, parseTarget, type DandiItem, type Get } from './dandi.js';
+import {
+  cutPath,
+  DandiCollection,
+  dandisetInfo,
+  filesOfScene,
+  getJson,
+  openTarget,
+  parseTarget,
+  type DandiItem,
+  type Get,
+} from './dandi.js';
 import { inStackOrder, withFacts, type Facts } from './facts.js';
 import { factsEditor } from './facts-ui.js';
 import {
@@ -57,7 +67,7 @@ import {
 import { factsIn, listedFacts, siteEntries } from './entries.js';
 import { knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
-import { leftText as leftOfLink, ONLY_IMAGES, readLink, type PastedLink } from './pasted-link.js';
+import { leftText as leftOfLink, ONLY_IMAGES, readPasted, tooLong, type PastedLink } from './pasted-link.js';
 import { seenIn } from './layer-list.js';
 import { positive, twoWays } from './numbers.js';
 import { outOfMemory } from '@legacy/zarr.js';
@@ -394,8 +404,11 @@ export function installOpenData(o: OpenDataOptions) {
   const imagesText = (n: number) => `${n} image${n === 1 ? '' : 's'}`;
 
   async function look() {
+    const long = tooLong(input.value);
+    if (long) return tell(long, true);
     let t = parseTarget(input.value);
-    const link = t ? null : readLink(input.value);
+    const pasted = t ? null : await readPasted(input.value);
+    const link = pasted?.link;
     if (link?.elsewhere)
       return tell(
         'This link keeps its view on another server, and this page reads only what is in the link itself. Open it, and copy the long link.',
@@ -404,7 +417,8 @@ export function installOpenData(o: OpenDataOptions) {
     if (link && !link.zarrs.length)
       return tell('None of the images in this link is in the DANDI archive, and this page opens images from there.', true);
     if (link) t = { zarr: link.zarrs[0]! };
-    if (!t) return tell('This is not a dandiset number, a link to the DANDI archive or to Neuroglancer, or an asset id.', true);
+    if (!t)
+      return tell(pasted?.say || 'This is not a dandiset number, a link to the DANDI archive or to Neuroglancer, or an asset id.', true);
     if (!(await mayReplace())) return;
     if (link && (await o.slabOf?.(link))) return void dlg.close();
     const mine = begin();
@@ -448,9 +462,12 @@ export function installOpenData(o: OpenDataOptions) {
           missing,
       );
       if (!items.length && scenes.length)
-        tell(`No images in ${c.under}, but ${scenes.length === 1 ? 'a scene' : 'scenes'} of dandiset ${info.id}.`);
+        tell(`No images in ${cutPath(c.under)}, but ${scenes.length === 1 ? 'a scene' : 'scenes'} of dandiset ${info.id}.`);
       else if (!items.length)
-        tell(`Dandiset ${info.id} has no TIFF, PNG, JPEG or OME-Zarr images${c.under ? ` in ${c.under}` : ''}. NIfTI comes later.`, true);
+        tell(
+          `Dandiset ${info.id} has no TIFF, PNG, JPEG or OME-Zarr images${c.under ? ` in ${cutPath(c.under)}` : ''}. NIfTI comes later.`,
+          true,
+        );
     } catch (e) {
       if (!mine.signal.aborted) tell(String((e as Error).message ?? e), true);
     }
@@ -1162,7 +1179,7 @@ export function installOpenData(o: OpenDataOptions) {
       const same = new Set(now.map((p) => p.name)).size < now.length;
       const list = now.map((p, z) => {
         const path = planePath(info, z) ?? p.name ?? '';
-        return { key: String(z), name: `${z + 1}. ${(same && path) || p.name || 'plane'}`, path };
+        return { key: String(z), name: `${z}. ${(same && path) || p.name || 'plane'}`, path };
       });
       const editor = factsEditor({
         id: 'od-this',

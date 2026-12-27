@@ -195,16 +195,21 @@ function textOf(v) {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${textOf(v[k])}`).join()}}`;
 }
 var inTime = (a, b) => cmp(a.at, b.at) || cmp(a.id, b.id) || cmp(a.kind, b.kind);
-function sameRec(a, b) {
-  if (a.at !== b.at) return cmp(a.at, b.at) < 0 ? a : b;
+var NAMED = /* @__PURE__ */ new Set(["by", "author", "annotator"]);
+function joinFields(a, b) {
   const out = { ...a };
   for (const [k, y] of Object.entries(b)) {
     const x = Object.hasOwn(out, k) ? out[k] : void 0;
-    if (x === void 0 || k === "by" && x === NO_NAME) out[k] = y;
-    else if (!(k === "by" && y === NO_NAME) && (typeof x === "string" && typeof y === "string" ? cmp(y, x) : cmp(textOf(y), textOf(x))) > 0)
-      out[k] = y;
+    if (x === void 0) out[k] = y;
+    else if (k === "from" && isPlain(x) && isPlain(y)) out[k] = joinFields(x, y);
+    else if (NAMED.has(k) && x === NO_NAME !== (y === NO_NAME)) out[k] = x === NO_NAME ? y : x;
+    else if ((typeof x === "string" && typeof y === "string" ? cmp(y, x) : cmp(textOf(y), textOf(x))) > 0) out[k] = y;
   }
   return out;
+}
+function sameRec(a, b) {
+  if (a.at !== b.at) return cmp(a.at, b.at) < 0 ? a : b;
+  return joinFields(a, b);
 }
 function joinRecs(list, also = () => "") {
   const all = /* @__PURE__ */ new Map();
@@ -215,6 +220,18 @@ function joinRecs(list, also = () => "") {
   }
   return [...all.values()].sort(inTime);
 }
+
+// packages/annotate/src/history.ts
+var HISTORY_KINDS = [
+  "shape.outline",
+  "shape.class",
+  "shape.name",
+  "shape.color",
+  "shape.join",
+  "shape.split",
+  "shape.delete"
+];
+var HISTORY_SET = new Set(HISTORY_KINDS);
 
 // packages/annotate/src/comments.ts
 var COMMENT_LIMITS = {
@@ -297,6 +314,8 @@ function readRecords(v, lim = COMMENT_LIMITS) {
   const others = Math.max(0, fine.filter((r) => !KINDS2.has(r.kind)).length - lim.others);
   return { records, leftOut: v.length - good.length + (list.length - fine.length) + over + others };
 }
+var NO_CUT = { text: Infinity, shape: Infinity, file: Infinity, others: Infinity };
+var UNCUT = { ...NO_CUT, text: COMMENT_LIMITS.text };
 function threadsOf(list) {
   const earlierTexts = /* @__PURE__ */ new Map();
   for (const r of list)
@@ -810,7 +829,7 @@ function sanitizeLabel(lab, isClass = () => true) {
 var PROJECT_SCHEMA = "hwseg.project";
 var PROJECT_VERSION = "1.1.0";
 var LABELS_SCHEMA = "hwseg.labels";
-var LABELS_VERSION = "1.4.0";
+var LABELS_VERSION = "1.5.0";
 var LABELS_OLDEST = "1.4.0";
 var PROJECT_MANIFEST = "project.json";
 var PROJECT_SUFFIX = ".allineate.zip";
@@ -835,6 +854,8 @@ var PROJECT_LIMITS = {
   labelBytes: 256 << 20,
   labelDocs: 16,
   annotationsPerDoc: 2e5,
+  /** records of shapes that are no longer in a label document (its `records`, label schema 1.5.0, #451), as hwseg.labels LIMITS.records */
+  goneRecords: 2e5,
   /** per label document: label sets, stored chunks (all arrays), voxels per chunk (declared shape), provenance records */
   labelSets: 64,
   chunks: 5e4,
@@ -1040,7 +1061,8 @@ function validateLabelDoc(d, docName, form, limits = {}) {
   const caps = [
     ["label_sets", isObj(d.label_sets) ? Object.keys(d.label_sets) : null, L.labelSets, "label sets"],
     ["provenance", d.provenance, L.provenance, "records"],
-    ["annotations", d.annotations, L.annotationsPerDoc, "annotations"]
+    ["annotations", d.annotations, L.annotationsPerDoc, "annotations"],
+    ["records", d.records, L.goneRecords, "records"]
   ];
   const over = caps.filter(([, v2, cap]) => Array.isArray(v2) && v2.length > cap);
   if (over.length) return over.map(([k, v2, cap, what]) => `${where}.${k}: ${v2.length} ${what} (limit ${cap})`);
@@ -1265,6 +1287,11 @@ async function anonymize(tree, date) {
     setMember(o, key, { t: "str", v: ANON });
     return true;
   };
+  const anonRecord = (r) => {
+    let c = anon(r, "by");
+    c = anon(r, "author") || c;
+    return anon(member(r, "from"), "annotator") || c;
+  };
   const ver = member(tree, "version");
   const oldHash = strOf(member(ver, "content_hash"));
   const number = member(ver, "number");
@@ -1282,8 +1309,10 @@ async function anonymize(tree, date) {
   }
   for (const a of list(member(tree, "annotations"))) {
     changed = anon(a, "author") || changed;
-    for (const r of list(member(member(a, "properties"), "records"))) changed = anon(r, "by") || changed;
+    changed = anon(member(a, "properties"), "edited_by") || changed;
+    for (const r of list(member(member(a, "properties"), "records"))) changed = anonRecord(r) || changed;
   }
+  for (const r of list(member(tree, "records"))) changed = anonRecord(r) || changed;
   const anonVersion = (v) => strOf(member(v, "author")) === REREAD_AUTHOR || anon(v, "author");
   anonVersion(ver);
   for (const h of list(member(tree, "history"))) anonVersion(h);
@@ -1298,9 +1327,10 @@ async function anonymize(tree, date) {
 function hasNames(doc) {
   const named = (v) => typeof v === "string" && v !== "" && v !== ANON;
   const byPerson = (v) => named(v) && v !== REREAD_AUTHOR;
+  const namedRecord = (r) => isObj(r) && (named(r.by) || named(r.author) || isObj(r.from) && named(r.from.annotator));
   return (doc.provenance ?? []).some((p) => named(p.annotator) || NAME_PARAMS.some((k) => isObj(p.params) && k in p.params)) || annotationsList(doc).some(
-    (a) => named(a.author) || isObj(a.properties) && Array.isArray(a.properties.records) && a.properties.records.some((r) => named(r?.by))
-  ) || byPerson(doc.version?.author) || (doc.history ?? []).some((h) => byPerson(h?.author));
+    (a) => named(a.author) || isObj(a.properties) && (named(a.properties.edited_by) || Array.isArray(a.properties.records) && a.properties.records.some(namedRecord))
+  ) || Array.isArray(doc.records) && doc.records.some(namedRecord) || byPerson(doc.version?.author) || (doc.history ?? []).some((h) => byPerson(h?.author));
 }
 var shapeNames = (doc) => annotationsList(doc).filter((a) => isObj(a.properties) && typeof a.properties.name === "string").length;
 function keptIdentifiers(doc) {

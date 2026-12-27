@@ -3,12 +3,14 @@
 import { chromium } from 'playwright';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { ctl } from './controls.mjs';
+import { recordedLists } from './archive_lists.mjs';   // no list of files is asked of the archive (#414)
 const PORT = +(process.env.PORT || 8467), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 500) : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+recordedLists(browser);
 const SIZES = [['1728x1000', 1728, 1000, false], ['1440x790', 1440, 790, false], ['1194x834', 1194, 834, true], ['834x1194', 834, 1194, true]];
 /** what does not fit its box, and what lies outside the window or under something else */
 const problems = (p) => p.evaluate(() => {
@@ -52,13 +54,13 @@ for (const [size, width, height, touch] of SIZES) {
     check(`${size}: the bar at the top has room for a wider font`, bar.every((b) => b.width <= b.room && b.height <= b.one && !b.outside.length && (!touch || b.least >= 44)), JSON.stringify(bar)); }
 
   // what opens under a button of the bar
-  for (const id of ['hw-label', 'hw-bright', 'hw-more']) { await p.keyboard.press('Escape'); await p.click(`#${id}`); await sleep(150); const r = await p.$eval(`#${id}-pop`, (e) => { const b = e.getBoundingClientRect(); return { in: b.x >= 0 && b.y >= 0 && b.right <= innerWidth && b.bottom <= innerHeight && b.height > 40, wide: e.scrollWidth <= e.clientWidth + 1, open: [...document.querySelectorAll('.hw-pop')].filter((x) => !x.hidden).length }; }); check(`${size}: ${id} opens in the window, alone`, r.in && r.wide && r.open === 1, JSON.stringify(r)); }
+  for (const id of ['hw-label', 'hw-display', 'hw-more']) { await p.keyboard.press('Escape'); await p.click(`#${id}`); await sleep(150); const r = await p.$eval(`#${id}-pop`, (e) => { const b = e.getBoundingClientRect(); return { in: b.x >= 0 && b.y >= 0 && b.right <= innerWidth && b.bottom <= innerHeight && b.height > 40, wide: e.scrollWidth <= e.clientWidth + 1, open: [...document.querySelectorAll('.hw-pop')].filter((x) => !x.hidden).length }; }); check(`${size}: ${id} opens in the window, alone`, r.in && r.wide && r.open === 1, JSON.stringify(r)); }
   await p.keyboard.press('Escape'); check(`${size}: Esc closes it and the button has the keyboard`, await p.isHidden('#hw-more-pop') && await p.evaluate(() => document.activeElement.id === 'hw-more'));
   await p.click('#hw-more'); await p.mouse.click(cx, cy + 90); await sleep(200); check(`${size}: a press on the image closes it`, await p.isHidden('#hw-more-pop') && await p.getAttribute('#hw-more', 'aria-expanded') === 'false');
   // what is open closes first; the polygon that was begun stays
   const placing = () => p.evaluate(() => window.__shell.hook().trace.info().placing);
   await p.click('#hw-rail button[data-tool="polygon"]'); for (const [dx, dy] of [[-60, 90], [0, 90]]) { await p.mouse.click(cx + dx, cy + dy); await sleep(80); }
-  { const said = []; for (const id of ['hw-label', 'hw-bright', 'hw-more']) { await p.click(`#${id}`); await sleep(100); await p.keyboard.press('Escape'); await sleep(100); said.push(await p.isHidden(`#${id}-pop`), await placing()); }
+  { const said = []; for (const id of ['hw-label', 'hw-display', 'hw-more']) { await p.click(`#${id}`); await sleep(100); await p.keyboard.press('Escape'); await sleep(100); said.push(await p.isHidden(`#${id}-pop`), await placing()); }
     check(`${size}: Esc closes what is open and keeps the polygon`, said.join() === 'true,2,true,2,true,2', said.join()); }
   await p.click('#hw-more'); await p.focus('#hw-blind'); await p.focus('#hw-list'); await sleep(100); check(`${size}: what is open closes when the keyboard goes on`, await p.isHidden('#hw-more-pop') && await placing() === 2);
   await p.click('#hw-more'); await p.check('#hw-blind'); await sleep(300); const blind = await p.textContent('#hw-chip'); await p.uncheck('#hw-blind'); await sleep(300); check(`${size}: the image says that one labels blind`, /blind/i.test(blind) && !/blind/i.test(await p.textContent('#hw-chip')), blind); await p.click('#hw-more');

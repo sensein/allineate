@@ -31,6 +31,7 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 | `project.js` (new: project file: read, write, validate, migrate; issue #22) | `annotate/src/project.ts` (+ `zip.ts`, `jsontext.ts`) | new (generated); its page glue is the pilot module `project-ui.js` |
 | `review.js` (new: review panel for Python code from links and files, issue #67, and for layers that need consent, issue #119) | `app/src/review.ts` (pure: scan, SHA-256, approval record, framing) + `app/src/consent.ts` (pure: consent per layer) + `app/src/review-panel.ts` (DOM) | new (generated); used by `shell.js` and `ng-hook.js` |
 | `share.js` (new: what copied links and label files carry, and the dialog that says so; issue #76) | `app/src/share.ts` (pure) + `app/src/share-dialog.ts` (DOM) | new (generated); used by `shell.js` |
+| (in `share.js`; unsaved work kept in the browser, issue #492) | `app/src/drafts.ts` (IndexedDB `allineate-drafts`; one entry for each tab and its note in sessionStorage, and for 30 days the ids of entries that were saved or deleted; what a tab keeps is replaced only after it was brought back, and what the person does before that goes first) | used by `shell.js`, which also holds what the viewer's frame had while the browser loads that frame alone again (`frameAgain`, issue #568), and shapes of a link that are still to be redrawn count as saved ones (`coming` in `trace-ui.js`); tests give it a map in place of the store |
 | `route.js`, `engine.js`, `hier.js`, `seg.js`, `instances.js`, `nd/` | `runtime`  | pilot, run through the runtime's backends (`runtime/src/backends/local.ts`) |
 | `ng-state.js`                                | `core/src/ng-state.ts`    | moved (generated) |
 | `sw.js`                                      | `core/src/sw.ts` (+ `router.ts`) | moved (generated), rewritten (issue #3) |
@@ -43,11 +44,12 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 | `channels.js` (new: channel state, shader, presets, link form; issue #18) | `app/src/channels.ts` | new (generated); its panel is the pilot module `channels-ui.js`, which the UI modes place beside the view (Explore, Annotate) |
 
 **Front page** (issue #289): `app/src/front/start.ts` -> `demo/start.js` decides in the head: the bare address shows the front page
-(`app/src/front/index.ts` -> `demo/front.js`, `demo/front.css`), any other address imports `demo/shell.js`. The datasets are data,
+(`app/src/front/index.ts` -> `demo/front.js`, `demo/front.css`), any other address imports `demo/shell.js`. A folder, a project file and a
+pasted link open the app on the front page itself; the link is handed over in the page, not in the address (#532). The datasets are data,
 `demo/collections/index.json`, the list that Explore
 reads too, with pictures in `demo/featured/`. To add one, add a line; its `front` holds facts with where each was looked up, a small
 WebP picture made from the data with its width in micrometers (for the scale bar), and `view`, what a link copied from the app holds
-after `#s=`. With `open`, a short address such as `?app=explore&sub=MITU01&stain=NN&sample=33&views=mri`, the card opens that instead;
+after `#s=`, unpacked. With `open`, a short address such as `?app=explore&sub=MITU01&stain=NN&sample=33&views=mri`, the card opens that instead;
 `view` is then what stands beside the list of the dataset. `scripts/build_entries.py` writes the entries of a dataset for Explore. `hidden` keeps it off the page. From 761 px of
 width on the page fits on one screen; `demo/front.css` says what a low window drops, and in which order. `packages/app/test/front.test.ts` checks the file.
 
@@ -93,7 +95,7 @@ tracing module (`trace-ui.js`) gets the same core.
 | `dropped.ts` | in the service worker: ends the requests that Neuroglancer dropped (#279) | unit, e2e |
 | `page-token.ts` | `demo/ng-token.js`: this page's token, and the link in the URL hash pointed at it before Neuroglancer starts | unit (`volumes.ts`), e2e |
 | `nested-site.ts` | the sandbox (`staging/`) and the previews (`pr-<n>/`) under the live site: which one a page belongs to, and storage of its own for it (#377; docs/dev/DEPLOY.md) | unit, e2e |
-| `hash-gate.ts`, `ng-early.ts` | `demo/ng-early.js`: keeps the URL hash from Neuroglancer until the hook has checked it (#69, #120) | unit, e2e |
+| `hash-gate.ts`, `ng-early.ts` | `demo/ng-early.js`: keeps the URL hash from Neuroglancer until the hook has checked it (#69, #120), and the page's address from Neuroglancer's empty start view (#568) | unit, e2e |
 | `url-safe.ts` | Neuroglancer's URL-safe form of JSON as JSON, for `parseNgHash()` (#120) | unit, e2e |
 | `sanitize.ts` | `sanitizeState()`: what of a shared state may load, what needs consent, what is refused; `checkRunParams()`, `checkSlabId()`, `classifySource()`; `sanitizePeerState()` for #24 | unit, e2e |
 | `runschema.ts` | the run-parameter schema shared by the writers (hook, job runtime #4) and `checkRunParams()`: version, fields per kind, tiling rules, registry fields of exported networks, `runWeights()` (#133) | unit, e2e |
@@ -315,6 +317,11 @@ browser, plus pan-cancel promptness, continuous mode and main-thread responsiven
 [RUNTIME-BENCHMARKS.md](RUNTIME-BENCHMARKS.md); exported networks: [ONNX-BROWSER.md](ONNX-BROWSER.md).
 
 ## Shared state (issue #69)
+
+A copied link holds its view packed (issue #466): `#s=` and one word, deflate in base64url (`packages/core/src/pack.ts`).
+`demo/start.js` writes it out before anything else reads the address, so all that follows is the same as for a view that is written
+out, which a link may hold too. Unpacking takes the word in small pieces and stops at `VIEW_BYTES`; Share makes no longer one.
+The limit counts the view as an address, because the viewer's frame gets it there.
 
 A link or a project file may also hold something that is no view at all (issue #356). `readLinkedView` and `readableView`
 (`packages/core/src/shared-view.ts`, pure) read it first: a part of the wrong form, an entry of the layer list that is no

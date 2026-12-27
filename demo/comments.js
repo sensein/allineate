@@ -47,16 +47,21 @@ function textOf(v) {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${textOf(v[k])}`).join()}}`;
 }
 var inTime = (a, b) => cmp(a.at, b.at) || cmp(a.id, b.id) || cmp(a.kind, b.kind);
-function sameRec(a, b) {
-  if (a.at !== b.at) return cmp(a.at, b.at) < 0 ? a : b;
+var NAMED = /* @__PURE__ */ new Set(["by", "author", "annotator"]);
+function joinFields(a, b) {
   const out = { ...a };
   for (const [k, y] of Object.entries(b)) {
     const x = Object.hasOwn(out, k) ? out[k] : void 0;
-    if (x === void 0 || k === "by" && x === NO_NAME) out[k] = y;
-    else if (!(k === "by" && y === NO_NAME) && (typeof x === "string" && typeof y === "string" ? cmp(y, x) : cmp(textOf(y), textOf(x))) > 0)
-      out[k] = y;
+    if (x === void 0) out[k] = y;
+    else if (k === "from" && isPlain(x) && isPlain(y)) out[k] = joinFields(x, y);
+    else if (NAMED.has(k) && x === NO_NAME !== (y === NO_NAME)) out[k] = x === NO_NAME ? y : x;
+    else if ((typeof x === "string" && typeof y === "string" ? cmp(y, x) : cmp(textOf(y), textOf(x))) > 0) out[k] = y;
   }
   return out;
+}
+function sameRec(a, b) {
+  if (a.at !== b.at) return cmp(a.at, b.at) < 0 ? a : b;
+  return joinFields(a, b);
 }
 function joinRecs(list, also = () => "") {
   const all = /* @__PURE__ */ new Map();
@@ -75,6 +80,140 @@ function timeAfter(seen, now = Date.now()) {
 function newId() {
   const b = crypto.getRandomValues(new Uint8Array(16));
   return Array.from(b, (x) => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[x & 63]).join("");
+}
+
+// packages/annotate/src/history.ts
+var HISTORY_KINDS = [
+  "shape.outline",
+  "shape.class",
+  "shape.name",
+  "shape.color",
+  "shape.join",
+  "shape.split",
+  "shape.delete"
+];
+var HISTORY_SET = new Set(HISTORY_KINDS);
+var isHistory = (r) => HISTORY_SET.has(r.kind);
+var MADE_FIELDS = ["annotator", "tool", "tool_version", "date"];
+var isMadeObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var cut = (s, n) => Array.from(s).slice(0, n).join("").replace(/\p{Cs}/gu, "");
+function madeOf(p) {
+  if (!isMadeObj(p) || typeof p.source !== "string" || !p.source) return null;
+  const out = { source: cut(p.source, 40) };
+  for (const k of MADE_FIELDS) if (typeof p[k] === "string" && p[k]) out[k] = cut(p[k], 200);
+  const was = isMadeObj(p.params) && isMadeObj(p.params.identity) ? p.params.identity.annotator : void 0;
+  if (p.source === "human" && typeof was === "string" && was) out.annotator = cut(was, 200);
+  return out;
+}
+function edited(list, e, fresh, now = Date.now()) {
+  if (e.kind !== "shape.delete" && list.some((r2) => fresh.has(r2.id) && r2.kind === e.kind && r2.by === e.by))
+    return { records: [...list], id: null };
+  const r = { id: newId(), shape: e.shape, by: e.by || NO_NAME, at: timeAfter(list, now), kind: e.kind };
+  if (e.from) r.from = e.from;
+  if (e.of) {
+    r.of = e.of.id;
+    if (e.of.author) r.author = e.of.author;
+    if (e.of.created) r.created = e.of.created;
+    if (e.of.from) r.from = e.of.from;
+  }
+  return { records: [...list, r].sort(inTime), id: r.id };
+}
+var joinGone = (a, b) => joinRecs([...a, ...b]);
+function historyWithoutName(list, name) {
+  const off = (v) => typeof v === "string" && v !== NO_NAME && (name === void 0 || v === name);
+  return list.map((r) => {
+    if (!off(r.by) && !off(r.author) && !(isMadeObj(r.from) && off(r.from.annotator))) return r;
+    const out = { ...r };
+    if (off(r.by)) out.by = NO_NAME;
+    if (off(r.author)) out.author = NO_NAME;
+    if (isMadeObj(r.from) && off(r.from.annotator)) out.from = { ...r.from, annotator: NO_NAME };
+    return out;
+  });
+}
+function firstDraft(list, own) {
+  const first = [...list].sort(inTime).find((r) => (r.kind === "shape.outline" || r.kind === "shape.class") && isMadeObj(r.from));
+  return first ? madeOf(first.from) : own;
+}
+var NUMBER_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+var countText = (n, one, many) => `${n < NUMBER_WORDS.length ? NUMBER_WORDS[n] : n} ${n === 1 ? one : many}`;
+var madeToolText = (m, name) => m.tool ? ` (${[m.tool, m.tool_version].filter((t) => !!t).map((t) => name(t)).join(" ")})` : "";
+function madeText(m, name = (s) => s) {
+  if (m.source === "pseudo") return "a model" + madeToolText(m, name);
+  if (m.source === "program") return "a program" + madeToolText(m, name);
+  if (m.source === "consensus") return "a consensus";
+  if (m.source === "human") return m.annotator && m.annotator !== NO_NAME ? name(m.annotator) : "a person";
+  return `a record of kind “${name(m.source)}”`;
+}
+var historyEditors = (list, earlier) => [
+  .../* @__PURE__ */ new Set([
+    ...earlier ? [earlier.by || NO_NAME] : [],
+    ...list.filter((r) => isHistory(r) && r.kind !== "shape.delete").map((r) => r.by)
+  ])
+];
+function historyLine(list, own, earlier = null, name = (s) => s, author) {
+  const who = historyEditors(list, earlier);
+  const one = who.length === 1 ? who[0] === NO_NAME ? "a person without a name" : name(who[0]) : countText(who.length, "person", "people");
+  const edits = who.length ? `edited by ${one}` : "";
+  const d = firstDraft(list, own);
+  if (!d) return edits ? `It is not known who drafted it; it was ${edits}.` : "It is not known who drafted it.";
+  const by = d.source === "human" && author && author !== NO_NAME ? name(author) : madeText(d, name);
+  return `Drafted by ${by}${edits ? `, ${edits}` : ""}.`;
+}
+var STEP_WHAT = {
+  "shape.outline": "changed the outline or fill",
+  "shape.class": "changed the label",
+  "shape.name": "changed the name",
+  "shape.color": "changed the color",
+  "shape.join": "joined another shape into it",
+  "shape.split": "split it from another shape",
+  "shape.delete": "deleted it in another file"
+  // a shape that is here: a merge kept it, as the other file had it
+};
+function historySteps(list, earlier = null) {
+  const steps = list.filter(isHistory).map((r) => ({ at: r.at, by: r.by, what: STEP_WHAT[r.kind] }));
+  if (earlier) steps.push({ at: earlier.at, by: earlier.by || NO_NAME, what: "edited it" });
+  return steps.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+}
+
+// packages/annotate/src/same.ts
+var filled = (v) => typeof v === "string" && v !== "";
+var drawnId = (c) => filled(c.same) && (c.id === c.same || c.id.endsWith(`/${c.same}`)) ? c.same : c.id;
+function shapeKey(c) {
+  const id = drawnId(c);
+  const author = c.author || "";
+  return filled(id) && typeof author === "string" && filled(c.created) ? JSON.stringify([id, author, c.created]) : null;
+}
+function sameShapes(copies) {
+  const by = /* @__PURE__ */ new Map();
+  for (const c of copies) {
+    const key = shapeKey(c);
+    if (key === null) continue;
+    const ids = by.get(key);
+    if (ids) ids.push(c.id);
+    else by.set(key, [c.id]);
+  }
+  const out = /* @__PURE__ */ new Map();
+  for (const ids of by.values()) if (ids.length > 1) for (const id of ids) out.set(id, ids);
+  return out;
+}
+function joinSame(annotations) {
+  const copyOf = (a) => ({ id: a.id, author: a.author, created: a.created, same: a.properties?.shape });
+  const twins = sameShapes(annotations.map(copyOf));
+  const byId = new Map(annotations.map((a) => [a.id, a]));
+  const joined = /* @__PURE__ */ new Map();
+  return annotations.map((a) => {
+    const ids = twins.get(a.id);
+    if (!ids) return a;
+    if (!joined.has(ids)) joined.set(ids, joinCopies(ids.map((id) => byId.get(id)?.properties?.records)));
+    const got = joined.get(ids);
+    const props = { ...a.properties, shape: drawnId(copyOf(a)) };
+    if (got) {
+      const records = got.lists[ids.indexOf(a.id)];
+      delete props.records;
+      if (records.length) props.records = structuredClone(records);
+    }
+    return { ...a, properties: props };
+  });
 }
 
 // packages/annotate/src/comments.ts
@@ -194,6 +333,39 @@ function takeIn(here, file, lim = COMMENT_LIMITS) {
   const over = after.size > lim.shape || list.filter((r) => !KINDS.has(r.kind)).length > lim.others;
   return { records: standing(list, lim), news, over };
 }
+var isTalk = (r) => KINDS.has(r.kind) || r.kind === WAS;
+var withTalk = (own, talk) => [...own.filter((r) => !isTalk(r)), ...talk.filter(isTalk)].sort(inTime);
+var UNCUT = { ...NO_CUT, text: COMMENT_LIMITS.text };
+function byAnother(c) {
+  if (c.gone) return !byWriter(c.add, c.gone);
+  return !!c.edit && c.edit.by !== c.add.by && c.edit.by !== NO_NAME && c.add.by !== NO_NAME;
+}
+function joinCopies(lists, lim = COMMENT_LIMITS) {
+  const read = lists.map((l) => readRecords(l, UNCUT));
+  const own = read.map((x) => x.records.filter((r) => !isTalk(r)));
+  let talk = readRecords(
+    read.flatMap((x) => x.records.filter(isTalk)),
+    UNCUT
+  ).records;
+  const said = byComment(talk);
+  const was = [];
+  for (const x of read)
+    for (const [id, old] of byComment(x.records)) {
+      const had = textNow(old);
+      const c = said.get(id);
+      if (typeof had !== "string" || !c || textNow(c) === had || !byAnother(c)) continue;
+      const r = old.edit ?? old.add;
+      was.push({ id: r.id, shape: r.shape, by: r.by, at: r.at, kind: WAS, of: id, text: had });
+    }
+  talk = readRecords([...talk, ...was], UNCUT).records;
+  const others = talk.filter((r) => !KINDS.has(r.kind)).length;
+  if (talk.filter((r) => r.kind === "comment.add").length > lim.shape || own.some((o) => o.length + others > lim.others)) return null;
+  const aside = lists.map((l) => Array.isArray(l) ? l.filter((r) => !(isRec(r) && isKnown(r, lim.text))) : []);
+  return {
+    lists: own.map((o, i) => [...[...o, ...talk].sort(inTime), ...aside[i]]),
+    leftOut: read.map((x, i) => x.leftOut - aside[i].length)
+  };
+}
 function limitFile(lists, lim = COMMENT_LIMITS) {
   const adds = lists.flatMap((l, i) => l.filter((r) => r.kind === "comment.add").map((r) => ({ r, i })));
   if (adds.length <= lim.file) return { lists: lists.map((l) => [...l]), leftOut: 0 };
@@ -266,7 +438,21 @@ function recordsForView(saved, now = saved) {
   const all = joinAll(saved, news);
   const gone = new Set([...byComment(all)].filter(([, c]) => c.gone).map(([id]) => id));
   const lost = (r) => isWas(r) && gone.has(r.of);
-  return { records: all.filter((r) => !lost(r)), earlier: joinAll(saved, now).filter(lost).map(earlierId), changed: news.length > 0 };
+  const here = new Set(now.filter(isWas).map(earlierId));
+  const records = all.filter((r) => !lost(r) && (!isWas(r) || here.has(earlierId(r))));
+  const removed = saved.some((r) => isWas(r) && !here.has(earlierId(r)));
+  return { records, earlier: joinAll(saved, now).filter(lost).map(earlierId), changed: news.length > 0 || removed };
+}
+function withRecordsIn(text, of) {
+  const doc = JSON.parse(text);
+  const lab = doc.schema === "hwseg.project" ? doc.labels : doc;
+  for (const a of Array.isArray(lab.annotations) ? lab.annotations : []) {
+    const l = typeof a?.id === "string" ? of.get(a.id) : void 0;
+    if (!l) continue;
+    a.properties = { ...a.properties, records: l };
+    if (!l.length) delete a.properties.records;
+  }
+  return JSON.stringify(doc);
 }
 function readTalk(v) {
   if (!v || typeof v !== "object") return null;
@@ -283,7 +469,9 @@ function readTalk(v) {
     comments: ids(a?.comments),
     earlier: ids(a?.earlier),
     sets: Number.isSafeInteger(a?.sets) ? Math.max(0, a.sets) : 0,
-    ...bad || a?.unknown ? { unknown: true } : {}
+    ...bad || a?.unknown ? { unknown: true } : {},
+    ...ids(a?.shapes).length ? { shapes: [...new Set(ids(a?.shapes))] } : {},
+    ...ids(a?.labels).length ? { labels: [...new Set(ids(a?.labels))] } : {}
   };
   const asset = typeof k.asset === "string" ? k.asset : null;
   return { asset, of, changed: ids(k.changed), mine: ids(k.mine), away: noneAway(away) ? null : away };
@@ -292,11 +480,26 @@ var alsoAway = (a, l) => ({
   ...NONE_AWAY,
   ...a,
   comments: [
-    ...a?.comments ?? [],
-    ...threadsOf(l).flatMap(standingIn).map((c) => c.id)
+    .../* @__PURE__ */ new Set([
+      ...a?.comments ?? [],
+      ...threadsOf(l).flatMap(standingIn).map((c) => c.id)
+    ])
   ],
-  earlier: [...a?.earlier ?? [], ...l.filter(isWas).map(earlierId)]
+  earlier: [.../* @__PURE__ */ new Set([...a?.earlier ?? [], ...l.filter(isWas).map(earlierId)])]
 });
+function bothAway(a, b) {
+  if (!a || !b) return a ?? b;
+  const all = (x = [], y = []) => [.../* @__PURE__ */ new Set([...x, ...y])];
+  const [shapes, labels] = [all(a.shapes, b.shapes), all(a.labels, b.labels)];
+  return {
+    comments: all(a.comments, b.comments),
+    earlier: all(a.earlier, b.earlier),
+    sets: Math.max(a.sets, b.sets),
+    ...a.unknown || b.unknown ? { unknown: true } : {},
+    ...shapes.length ? { shapes } : {},
+    ...labels.length ? { labels } : {}
+  };
+}
 function stillAway(a, lists) {
   if (!a) return null;
   const all = lists.flat();
@@ -310,16 +513,46 @@ function withoutTalk(v) {
   const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
   return { asset: k.asset, of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
 }
-var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown);
+var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length);
+var and = (l) => l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}` : l[0] ?? "";
 function awayText(a) {
+  const k = a.shapes?.length ?? 0;
   const some = [
+    k ? `${k} shape${k === 1 ? "" : "s"}` : "",
     a.comments.length ? `${a.comments.length} comment${a.comments.length === 1 ? "" : "s"}` : "",
     a.earlier.length ? earlierText(a.earlier.length) : "",
     a.sets ? `${a.sets} other label set${a.sets === 1 ? "" : "s"}` : ""
   ].filter(Boolean);
+  const more = a.unknown ? ", and may have more" : "";
+  if (a.labels?.length)
+    return `The saved file has ${and([...some, "labels that no shape holds"])}${more}. The reload could not bring them back`;
   if (!some.length) return "The reload could not bring back all comments. If the saved file has more, they are not here";
-  const list = some.length < 3 ? some.join(" and ") : `${some.slice(0, -1).join(", ")} and ${some.at(-1)}`;
-  return `The saved file has ${list} that the reload could not bring back${a.unknown ? ", and may have more" : ""}`;
+  return `The saved file has ${and(some)} that the reload could not bring back${more}`;
+}
+function awayKinds(a) {
+  return and(
+    [
+      a.shapes?.length ? "shapes" : "",
+      a.labels?.length ? "labels" : "",
+      a.comments.length || a.earlier.length || a.unknown ? "comments" : "",
+      a.sets ? "other label sets" : ""
+    ].filter(Boolean)
+  );
+}
+function fileHere(a, shapes, files) {
+  if (!a || !(a.shapes?.length || a.labels?.length)) return a;
+  const [here, opened] = [new Set(shapes), new Set(files)];
+  const { shapes: was, labels: had, ...rest } = a;
+  const left = (was ?? []).filter((id) => !here.has(id)), still = (had ?? []).filter((id) => !opened.has(id));
+  const b = { ...rest, ...left.length ? { shapes: left } : {}, ...still.length ? { labels: still } : {} };
+  return noneAway(b) ? null : b;
+}
+function notBackText(skipped, custom = false) {
+  const why = (w) => w.replace(/ per link$/, "").replace(/^over the link limit/, "over the limit");
+  return [
+    ...Object.entries(skipped).filter(([, n]) => n > 0).map(([w, n]) => `${n} shape${n === 1 ? "" : "s"} did not come back: ${why(w)}.`),
+    custom ? "Shapes filled with ng.trace.fill come back with the usual fill." : ""
+  ].filter(Boolean).join(" ");
 }
 function rename(list, ids, from, to) {
   return list.map((r) => ids.has(r.id) && r.by === from ? { ...r, by: to } : r);
@@ -362,27 +595,49 @@ function act(list, shape, by, a, { now = Date.now(), id = newId(), lim = COMMENT
 }
 export {
   COMMENT_LIMITS,
+  HISTORY_KINDS,
   NONE_AWAY,
   NO_NAME,
   act,
   alsoAway,
+  awayKinds,
   awayText,
+  bothAway,
   commentsIn,
   commentsText,
   countComments,
+  drawnId,
   earlierIn,
   earlierText,
+  edited,
+  fileHere,
+  firstDraft,
+  historyLine,
+  historySteps,
+  historyWithoutName,
+  isHistory,
+  isTalk,
   joinAll,
+  joinCopies,
+  joinGone,
   joinRecords,
+  joinSame,
   limitFile,
+  madeOf,
+  madeText,
   noneAway,
+  notBackText,
   readRecords,
   readTalk,
   recordsForView,
   rename,
+  sameShapes,
+  shapeKey,
   standingIn,
   stillAway,
   takeIn,
   threadsOf,
+  withRecordsIn,
+  withTalk,
   withoutTalk
 };

@@ -9,6 +9,8 @@
 // the records alone, so it does not depend on the order in which copies are joined. Kinds that are not known here stay as they are.
 import { inTime, isId, isRec, isText, joinRecs, newId, NO_NAME, timeAfter, type Rec } from './records.js';
 export { NO_NAME, type Rec } from './records.js';
+export * from './history.js'; // the history of a shape (#451): its records sit beside the comments
+export * from './same.js'; // one shape in several files (#469): its copies hold the same records
 
 export const COMMENT_LIMITS = {
   /** characters of one text */
@@ -185,6 +187,51 @@ export function takeIn(
   return { records: standing(list, lim), news, over };
 }
 
+/** what the copies of a shape share (#469): its comments. The history and kinds that are not known are each copy's own */
+export const isTalk = (r: Rec): boolean => KINDS.has(r.kind) || r.kind === WAS;
+/** the own records of a copy with the comments of all: what the page writes to each copy after a comment */
+export const withTalk = (own: readonly Rec[], talk: readonly Rec[]): Rec[] =>
+  [...own.filter((r) => !isTalk(r)), ...talk.filter(isTalk)].sort(inTime);
+const UNCUT: Limits = { ...NO_CUT, text: COMMENT_LIMITS.text };
+/** what took the text of a comment away or replaced it is not by its writer */
+function byAnother(c: Said): boolean {
+  if (c.gone) return !byWriter(c.add, c.gone);
+  return !!c.edit && c.edit.by !== c.add.by && c.edit.by !== NO_NAME && c.add.by !== NO_NAME;
+}
+/**
+ * The records of the copies of one shape (#469; hwseg.labels `join_copies`): each keeps its own history, and all get the comments of all,
+ * read as one list is read. A text that one copy has and somebody other than its writer took away or replaced in another stays as
+ * `comment.was`, as in `takeIn`. Records that break a rule stay where they were, at the end of their copy. Gives the new list of each copy and
+ * how many records of each were left out (comments without a text); null when together they would be more than a shape can have: then each
+ * copy keeps its own. The order of the lists does not matter, and joining the result again changes nothing
+ */
+export function joinCopies(lists: readonly unknown[], lim: Limits = COMMENT_LIMITS): { lists: unknown[][]; leftOut: number[] } | null {
+  const read = lists.map((l) => readRecords(l, UNCUT));
+  const own = read.map((x) => x.records.filter((r) => !isTalk(r)));
+  let talk = readRecords(
+    read.flatMap((x) => x.records.filter(isTalk)),
+    UNCUT,
+  ).records;
+  const said = byComment(talk);
+  const was: Rec[] = [];
+  for (const x of read)
+    for (const [id, old] of byComment(x.records)) {
+      const had = textNow(old);
+      const c = said.get(id);
+      if (typeof had !== 'string' || !c || textNow(c) === had || !byAnother(c)) continue;
+      const r = old.edit ?? old.add;
+      was.push({ id: r.id, shape: r.shape, by: r.by, at: r.at, kind: WAS, of: id, text: had });
+    }
+  talk = readRecords([...talk, ...was], UNCUT).records;
+  const others = talk.filter((r) => !KINDS.has(r.kind)).length;
+  if (talk.filter((r) => r.kind === 'comment.add').length > lim.shape || own.some((o) => o.length + others > lim.others)) return null;
+  const aside = lists.map((l) => (Array.isArray(l) ? (l as unknown[]).filter((r) => !(isRec(r) && isKnown(r, lim.text))) : []));
+  return {
+    lists: own.map((o, i) => [...[...o, ...talk].sort(inTime), ...aside[i]!]),
+    leftOut: read.map((x, i) => x.leftOut - aside[i]!.length),
+  };
+}
+
 /** the limit for a whole file: the earliest comments of all its shapes stay. Gives back the lists, in the same order, and how many went */
 export function limitFile(lists: readonly (readonly Rec[])[], lim: Limits = COMMENT_LIMITS): { lists: Rec[][]; leftOut: number } {
   const adds = lists.flatMap((l, i) => l.filter((r) => r.kind === 'comment.add').map((r) => ({ r, i })));
@@ -291,6 +338,10 @@ export interface Away {
   sets: number;
   /** there may be more: the view was kept by a page that did not keep comments, or a part of it could not be read */
   unknown?: boolean;
+  /** the shapes of a file, by id: a reload brings back no shape of a file, as a link has none (#254) */
+  shapes?: string[];
+  /** the files (their doc_id) that have labels that no shape holds */
+  labels?: string[];
 }
 /** the comments that a tab keeps beside its view, for a reload */
 export interface KeptTalk {
@@ -307,7 +358,7 @@ export interface KeptTalk {
 export const NONE_AWAY: Away = { comments: [], earlier: [], sets: 0 };
 const earlierId = (r: Rec): string => `${r.id} ${r.of as string}`;
 const isWas = (r: Rec): boolean => r.kind === WAS;
-/** The records of a shape for that view: as they were saved, and with the deletions since then, so that no text of a deleted comment is kept.
+/** The records of a shape for that view: as they were saved, and with the deletions since then, so that no text that was deleted or removed is kept.
  *  `earlier`: the earlier texts that went with that, saved or not; `changed`: a deletion is in it that was not saved */
 export function recordsForView(
   saved: readonly Rec[],
@@ -318,7 +369,22 @@ export function recordsForView(
   const all = joinAll(saved, news);
   const gone = new Set([...byComment(all)].filter(([, c]) => c.gone).map(([id]) => id));
   const lost = (r: Rec) => isWas(r) && gone.has(r.of as string);
-  return { records: all.filter((r) => !lost(r)), earlier: joinAll(saved, now).filter(lost).map(earlierId), changed: news.length > 0 };
+  const here = new Set(now.filter(isWas).map(earlierId));
+  const records = all.filter((r) => !lost(r) && (!isWas(r) || here.has(earlierId(r)))); // an earlier text that the person removed goes, too
+  const removed = saved.some((r) => isWas(r) && !here.has(earlierId(r)));
+  return { records, earlier: joinAll(saved, now).filter(lost).map(earlierId), changed: news.length > 0 || removed };
+}
+/** the text of a label document, with these records on its shapes: a deleted text that a saved file no longer has is then not kept here either */
+export function withRecordsIn(text: string, of: ReadonlyMap<string, readonly Rec[]>): string {
+  const doc = JSON.parse(text) as { schema?: unknown; labels?: unknown; annotations?: unknown };
+  const lab = (doc.schema === 'hwseg.project' ? doc.labels : doc) as { annotations?: unknown };
+  for (const a of (Array.isArray(lab.annotations) ? lab.annotations : []) as { id?: unknown; properties?: Record<string, unknown> }[]) {
+    const l = typeof a?.id === 'string' ? of.get(a.id) : undefined;
+    if (!l) continue;
+    a.properties = { ...a.properties, records: l };
+    if (!l.length) delete a.properties.records;
+  }
+  return JSON.stringify(doc);
 }
 /** what a tab kept, checked as a file is; null: there is nothing */
 export function readTalk(v: unknown): KeptTalk | null {
@@ -339,6 +405,8 @@ export function readTalk(v: unknown): KeptTalk | null {
     earlier: ids(a?.earlier),
     sets: Number.isSafeInteger(a?.sets) ? Math.max(0, a!.sets as number) : 0,
     ...(bad || a?.unknown ? { unknown: true } : {}),
+    ...(ids(a?.shapes).length ? { shapes: [...new Set(ids(a?.shapes))] } : {}),
+    ...(ids(a?.labels).length ? { labels: [...new Set(ids(a?.labels))] } : {}),
   };
   const asset = typeof k.asset === 'string' ? k.asset : null;
   return { asset, of, changed: ids(k.changed), mine: ids(k.mine), away: noneAway(away) ? null : away };
@@ -348,13 +416,29 @@ export const alsoAway = (a: Away | null, l: readonly Rec[]): Away => ({
   ...NONE_AWAY,
   ...a,
   comments: [
-    ...(a?.comments ?? []),
-    ...threadsOf(l)
-      .flatMap(standingIn)
-      .map((c) => c.id),
+    ...new Set([
+      ...(a?.comments ?? []),
+      ...threadsOf(l)
+        .flatMap(standingIn)
+        .map((c) => c.id),
+    ]),
   ],
-  earlier: [...(a?.earlier ?? []), ...l.filter(isWas).map(earlierId)],
+  earlier: [...new Set([...(a?.earlier ?? []), ...l.filter(isWas).map(earlierId)])],
 });
+/** what is away in one of the two, once (#539). Other label sets have no ids: the larger number */
+export function bothAway(a: Away | null, b: Away | null): Away | null {
+  if (!a || !b) return a ?? b;
+  const all = (x: readonly string[] = [], y: readonly string[] = []) => [...new Set([...x, ...y])];
+  const [shapes, labels] = [all(a.shapes, b.shapes), all(a.labels, b.labels)];
+  return {
+    comments: all(a.comments, b.comments),
+    earlier: all(a.earlier, b.earlier),
+    sets: Math.max(a.sets, b.sets),
+    ...(a.unknown || b.unknown ? { unknown: true } : {}),
+    ...(shapes.length ? { shapes } : {}),
+    ...(labels.length ? { labels } : {}),
+  };
+}
 /** what of `a` is still not here, when the shapes have these records. A file that brings something else changes nothing */
 export function stillAway(a: Away | null, lists: readonly (readonly Rec[])[]): Away | null {
   if (!a) return null;
@@ -370,17 +454,59 @@ export function withoutTalk(v: unknown): KeptTalk | null {
   const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
   return { asset: k.asset, of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
 }
-export const noneAway = (a: Away | null): boolean => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown);
-/** "The saved file has 3 comments and 1 earlier text of comments that the reload could not bring back" */
+export const noneAway = (a: Away | null): boolean =>
+  !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length);
+const and = (l: readonly string[]): string => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}` : (l[0] ?? ''));
+/** "The saved file has 2 shapes and 3 comments that the reload could not bring back"; with labels that no shape holds: "The saved file has
+ *  1 shape and labels that no shape holds. The reload could not bring them back" */
 export function awayText(a: Away): string {
+  const k = a.shapes?.length ?? 0;
   const some = [
+    k ? `${k} shape${k === 1 ? '' : 's'}` : '',
     a.comments.length ? `${a.comments.length} comment${a.comments.length === 1 ? '' : 's'}` : '',
     a.earlier.length ? earlierText(a.earlier.length) : '',
     a.sets ? `${a.sets} other label set${a.sets === 1 ? '' : 's'}` : '',
   ].filter(Boolean);
+  const more = a.unknown ? ', and may have more' : '';
+  if (a.labels?.length)
+    return `The saved file has ${and([...some, 'labels that no shape holds'])}${more}. The reload could not bring them back`;
   if (!some.length) return 'The reload could not bring back all comments. If the saved file has more, they are not here';
-  const list = some.length < 3 ? some.join(' and ') : `${some.slice(0, -1).join(', ')} and ${some.at(-1)}`;
-  return `The saved file has ${list} that the reload could not bring back${a.unknown ? ', and may have more' : ''}`;
+  return `The saved file has ${and(some)} that the reload could not bring back${more}`;
+}
+/** what is away, in short: "shapes and comments" */
+export function awayKinds(a: Away): string {
+  return and(
+    [
+      a.shapes?.length ? 'shapes' : '',
+      a.labels?.length ? 'labels' : '',
+      a.comments.length || a.earlier.length || a.unknown ? 'comments' : '',
+      a.sets ? 'other label sets' : '',
+    ].filter(Boolean),
+  );
+}
+/** what of `a` is still not here, when these shapes of a file are here (or were removed here: the file is), and these files (doc_id), with
+ *  their labels. The comments are for stillAway */
+export function fileHere(a: Away | null, shapes: Iterable<string>, files: Iterable<string>): Away | null {
+  if (!a || !(a.shapes?.length || a.labels?.length)) return a;
+  const [here, opened] = [new Set(shapes), new Set(files)];
+  const { shapes: was, labels: had, ...rest } = a;
+  const left = (was ?? []).filter((id) => !here.has(id)),
+    still = (had ?? []).filter((id) => !opened.has(id));
+  const b: Away = { ...rest, ...(left.length ? { shapes: left } : {}), ...(still.length ? { labels: still } : {}) };
+  return noneAway(b) ? null : b;
+}
+/** what a reload says when it did not draw all shapes again, '' when it did: "10 shapes did not come back: over the limit of 500 outlines.".
+ *  skipped: how many, by why, as a link says it; custom: some were filled with ng.trace.fill. What came from a file is said by awayText */
+export function notBackText(skipped: Readonly<Record<string, number>>, custom = false): string {
+  const why = (w: string) => w.replace(/ per link$/, '').replace(/^over the link limit/, 'over the limit');
+  return [
+    ...Object.entries(skipped)
+      .filter(([, n]) => n > 0)
+      .map(([w, n]) => `${n} shape${n === 1 ? '' : 's'} did not come back: ${why(w)}.`),
+    custom ? 'Shapes filled with ng.trace.fill come back with the usual fill.' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 /** the records `ids` get the name `to` in place of `from` */

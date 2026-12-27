@@ -88,6 +88,7 @@ import {
   TOOLS,
   type ModeName,
   type ModeSession,
+  DISPLAY,
 } from './state.js';
 
 interface Thickness {
@@ -189,6 +190,9 @@ export interface ShellLike extends ExploreShell {
   readonly viewSetOn?: boolean;
   /** the stains of the slab, those on screen, and a stain put on screen in the one view (#306) */
   stainButtons?(): { all: string[]; on: string[] } | null;
+  /** the plane in the middle of a slab at this place, and how far it is; null: no slab with a measured depth */
+  middle?(): Promise<number | null>;
+  middleText?(): string;
   showStain?(stain: string): void;
   /** the mode changed: the views follow it */
   modeViews?(mode: ModeName): void;
@@ -233,12 +237,16 @@ export interface ModesApi {
   readonly unsentComments: number;
   /** Annotate shows the panel that looks along this axis: the list goes to a shape on another kind of plane */
   /** the views beside each other came or went: the scale bar of the page follows at once */
+  /** the control for the planes and the bar above the image, for what is open now */
+  updatePlane(): void;
   scaleBar(): void;
   /** draw the list of annotations again, while it is on screen */
   panel(): void;
   lookAlong(axis: string): void;
   /** empty the queue and its decisions (the person left its slab) */
   dropReview(): void;
+  /** open the panel with the settings of the image */
+  openDisplay(): void;
   /** the slab that a view of another sample shows (#306) */
   beside(role: string, stain: string): Promise<OtherSlab>;
   /** a message for the status line from reading the link ('' if none) */
@@ -293,13 +301,27 @@ export interface InstallOptions {
   /** what follows # in the address; after a reload, the view that was on screen (../again.ts) */
   hash: string;
   again?: 'view' | 'browse';
+  /** an error for the page's log */
+  log?(text: string): void;
   /** URL of modes.css (next to modes.js) */
   css: string;
 }
 
+/** where the person put the Display panel (#374); and the least of it that is in the window */
+const DISPLAY_AT = 'allineate.display.at';
+const DISPLAY_LEAST = 200;
+function readPlace(key: string): { x: number; y: number } | null {
+  try {
+    const p = JSON.parse(localStorage.getItem(key) ?? 'null') as { x?: unknown; y?: unknown } | null;
+    return p && Number.isFinite(p.x) && Number.isFinite(p.y) ? { x: p.x as number, y: p.y as number } : null;
+  } catch {
+    return null; // no storage, or not a place
+  }
+}
+
 /** Build the modes UI around today's controls. Resolves once the style sheet is in, so the frame has its final size. */
 /** planes to go: with Shift ten */
-const PLANE_KEYS: Record<string, number> = { ',': -1, '.': 1, '<': -10, '>': 10 };
+const PLANE_KEYS: Record<string, number> = { ',': -1, '.': 1, '<': -10, '>': 10, PageUp: -1, PageDown: 1 };
 
 export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const decoded = decodeModes(o.ui, o.search);
@@ -406,8 +428,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     dataLine,
     status,
   );
-  const even = byId('evenctl'); // the one switch for even illumination (#273), the same in every mode
-  if (even) top.append(even);
   if (copy) {
     copy.textContent = 'Share';
     copy.title = 'Copy a link to this view';
@@ -454,23 +474,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     return p;
   };
 
-  // The channel manager (#18, demo/channels-ui.js: <details id="chanpanel">) leaves the sidebar. It is one panel, and it goes
-  // where the mode views the image (docs/design/UI-MODES.md, "Controls per mode"): beside the view in Explore (open) and
-  // Annotate (folded), in Workbench's controls (folded); Review does not show it. Each mode keeps it open or folded
-  // as the person last left it there.
+  // The settings of the image (demo/color-ui.js, in <details id="chanpanel">) are one panel in one place in every mode: it opens over the
+  // image, from its button at the lower left, and stays open until the person closes it (#374).
   const chan = byId<HTMLDetailsElement>('chanpanel');
   if (chan) {
     chan.removeAttribute('style');
-    chan.querySelector(':scope > summary')?.removeAttribute('style');
-    chan.classList.add('hw-sec');
+    chan.open = true;
   }
-  const chanSlots: Partial<Record<ModeName, HTMLElement>> = {};
-  const chanOpen: Partial<Record<ModeName, boolean>> = { explore: true, annotate: true, workbench: false };
-  let chanMode: ModeName | null = null;
-  chan?.addEventListener('toggle', () => {
-    if (chanMode) chanOpen[chanMode] = chan.open;
-  });
-  const chanSlot = (m: ModeName) => (chanSlots[m] = h('div', { className: 'hw-chanslot', dataset: { chanFor: m } }));
 
   // ------------------------------------------------------------ Workbench (left): today's sidebar, in sections ("all controls")
   const dataSec = section('Data', true);
@@ -479,7 +489,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   adopt(modelSec, ['model', 'modelstain', 'showexp', 'expwarn', 'modelnote', 'diam', 'depth', 'runrow', 'modelreads', 'auto']);
   const displaySec = section('Display', true);
   adopt(displaySec, ['segalpha', 'fit', 'regen']);
-  const chanSec = chanSlot('workbench');
   const aboutSec = section('Info and about', true);
   adopt(aboutSec, ['legend']);
   const info = byId('info'); // about the open image: in Explore's panel, and here while this mode is still there
@@ -499,7 +508,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     ),
   );
   panel('workbench', 'above', h('span', {}, 'Workbench is going away. Models and Python will move to Annotate.')).id = 'hw-going';
-  panel('workbench', 'left', h('h3', {}, 'All controls'), dataSec, chanSec, modelSec, displaySec, aboutSec);
+  panel('workbench', 'left', h('h3', {}, 'All controls'), dataSec, modelSec, displaySec, aboutSec);
 
   // ------------------------------------------------------------ Explore: the DANDI 000108 browser (#150)
   let notice: HTMLElement | null = null;
@@ -528,6 +537,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         ? { ...cur.at, files: cur.image.files.map((f) => ({ asset: f.dandi?.asset ?? '', path: f.dandi?.path ?? '' })) }
         : cur.at;
     },
+    // the page says "Opening …" for a slab or image that is not on screen yet, and takes it away when that cannot be opened. While a
+    // list waits for its first image, the page says that no image is open (demo/shell.js, clearView)
+    openingElsewhere: () =>
+      !shell.current &&
+      !document.body.dataset.hwExploreOpening &&
+      document.body.dataset.hwNone !== 'No image' &&
+      byId('openwait')?.hidden === false,
     onState: () => render(),
     toAnnotate: () => chooseMode('annotate'),
     log: (msg, kind = 'info') => {
@@ -590,7 +606,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     }
     ngResize();
   }
-  chanSlots.explore = explore.chanSlot;
 
   // ------------------------------------------------------------ Annotate
   // every tool stands in one bar over the image, sorted by what one wants to do: draw, edit, look, align
@@ -642,12 +657,14 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   };
   const planeSel = h('select', {
     id: 'hw-plane',
-    title: 'Panel: the plane to draw on; all: the three planes and 3-D',
     onchange: () => setPlane(planeSel.value),
   });
   for (const p of ['xy', 'xz', 'yz']) planeSel.add(new Option(p, p));
   planeSel.add(new Option('all', ALL_PLANES));
   planeSel.lastElementChild!.setAttribute('title', 'All three planes, and 3-D');
+  const noPlane = new Option('–', ''); // what the list shows while the view is turned; not one to choose
+  noPlane.hidden = noPlane.disabled = true;
+  planeSel.add(noPlane);
   const keysBtn = h(
     'button',
     { type: 'button', id: 'hw-keys-open', title: 'The keys in Annotate (?)', 'aria-label': 'Keys', onclick: showKeys },
@@ -989,14 +1006,127 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   // on the image: what the tool does; stains, brightness and views; place, scale and zoom
   const chip = h('div', { id: 'hw-chip', role: 'status' });
   const stainBtns = h('span', { id: 'hw-stainbtns', role: 'group', 'aria-label': 'Stain' });
-  const brightPop = popButton(
-    'hw-bright',
-    'Brightness and color',
-    'Brightness and color of the image',
-    '☀ Brightness',
-    chanSlot('annotate'),
+  const displayBtn = h(
+    'button',
+    { type: 'button', id: 'hw-display', title: DISPLAY.title, 'aria-expanded': 'false', 'aria-controls': 'hw-display-pop' },
+    icon('sliders'),
+    h('span', {}, DISPLAY.name),
   );
-  const look = h('div', { id: 'hw-fl' }, stainBtns, brightPop);
+  const displayHead = h(
+    'div',
+    { className: 'hw-display-head' },
+    icon('sliders'),
+    h('b', {}, DISPLAY.name),
+    h('kbd', { title: `Key ${DISPLAY.key}: open or close. Shift + ${DISPLAY.key}: Auto` }, DISPLAY.key),
+    h(
+      'button',
+      { type: 'button', id: 'hw-display-fold', 'aria-controls': 'hw-display-pop', onclick: () => foldDisplay(!displayFolded) },
+      h('span', { 'aria-hidden': 'true' }, '▾'),
+    ),
+    h(
+      'button',
+      { type: 'button', id: 'hw-display-close', 'aria-label': 'Close', title: 'Close', onclick: () => showDisplay(false, true) },
+      '×',
+    ),
+  );
+  const displayPop = h(
+    'div',
+    { id: 'hw-display-pop', className: 'hw-pop', role: 'group', 'aria-label': DISPLAY.name, hidden: true },
+    displayHead,
+    byId('evenctl'), // the one switch for even illumination (#273)
+    chan,
+  );
+  /** the panel is folded down to its title */
+  let displayFolded = false;
+  /** the upper left corner of the panel: where the person put it (kept in the browser), before that where it first opened; null: not yet */
+  let displayAt: { x: number; y: number } | null = readPlace(DISPLAY_AT);
+  function putDisplay(x: number, y: number) {
+    displayAt = { x: Math.round(x), y: Math.round(y) };
+    try {
+      localStorage.setItem(DISPLAY_AT, JSON.stringify(displayAt));
+    } catch {
+      /* no storage: for this page only */
+    }
+    placeDisplay();
+  }
+  function foldDisplay(on: boolean) {
+    displayFolded = on;
+    displayPop.classList.toggle('folded', on);
+    const b = byId('hw-display-fold');
+    if (b) b.title = on ? 'Unfold' : 'Fold down to the title';
+    b?.setAttribute('aria-label', on ? 'Unfold' : 'Fold');
+    b?.setAttribute('aria-expanded', String(!on));
+    displayBtn.setAttribute('aria-expanded', String(!on && !displayPop.hidden));
+    placeDisplay();
+  }
+  function showDisplay(on: boolean, back = false) {
+    displayPop.hidden = !on;
+    document.body.classList.toggle('hw-display-open', on);
+    foldDisplay(false);
+    if (back) displayBtn.focus();
+  }
+  /** the button and the key: open it, unfold it, close it */
+  const switchDisplay = () => (displayFolded && !displayPop.hidden ? foldDisplay(false) : showDisplay(displayPop.hidden === true));
+  /**
+   * Its title stays where it is, and what is below it grows down and scrolls. It opens over its button (over the slider of the planes where
+   * that is in the way), at once as high as most images need, so that what comes later has room. Its title is always in reach: below the top
+   * bar, and in the window. A smaller window moves it in; a larger one gives its place back.
+   */
+  function placeDisplay() {
+    const box = document.querySelector('main')?.getBoundingClientRect();
+    const r = displayBtn.getBoundingClientRect();
+    if (displayPop.hidden || !box || !r.height) return;
+    const highest = Math.max(0, top.getBoundingClientRect().bottom) + 8;
+    if (!displayAt) {
+      const t = coarse.matches && track.parentElement !== viewBar ? track.getBoundingClientRect() : null;
+      const foot = Math.min(r.top, t?.height ? t.top : r.top);
+      displayPop.style.maxHeight = '';
+      const high = Math.max(displayPop.offsetHeight, coarse.matches ? 440 : 380);
+      displayAt = { x: Math.round(look.getBoundingClientRect().left), y: Math.round(Math.max(highest, box.top + 8, foot - 6 - high)) };
+    }
+    const lowest = innerHeight - 8 - (displayFolded ? displayPop.offsetHeight : DISPLAY_LEAST);
+    const y = Math.max(highest, Math.min(displayAt.y, lowest));
+    const x = Math.max(8, Math.min(displayAt.x, innerWidth - displayPop.offsetWidth - 8));
+    Object.assign(displayPop.style, { left: `${x}px`, top: `${y}px`, maxHeight: `${innerHeight - y - 8}px` });
+    // the hint at the upper left goes away where the panel reaches it
+    const [p, c] = [displayPop, chip].map((e) => e.getBoundingClientRect()) as [DOMRect, DOMRect];
+    const over = p.top < c.bottom + 4 && p.bottom > c.top && p.left < c.right && p.right > c.left;
+    document.body.classList.toggle('hw-display-high', over);
+  }
+  // the title is what one drags, with the mouse or a finger. The browser must not take a fast drag for a scroll with momentum: it would
+  // keep the next tap for itself
+  displayHead.addEventListener('touchstart', (e) => !(e.target as Element).closest('button') && e.preventDefault(), { passive: false });
+  displayHead.addEventListener('pointerdown', (e) => {
+    if (e.button || (e.target as Element).closest('button')) return;
+    const r = displayPop.getBoundingClientRect();
+    const [dx, dy] = [e.clientX - r.left, e.clientY - r.top];
+    let moved = false; // a press on the title is not a drag
+    const move = (m: PointerEvent) => {
+      if (m.pointerId !== e.pointerId) return;
+      moved ||= Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) > 3;
+      if (moved) putDisplay(m.clientX - dx, m.clientY - dy);
+    };
+    const end = (m: PointerEvent) => {
+      if (m.pointerId !== e.pointerId) return;
+      displayHead.removeEventListener('pointermove', move);
+      for (const k of ['pointerup', 'pointercancel'] as const) displayHead.removeEventListener(k, end);
+      const at = displayPop.getBoundingClientRect(); // not outside the window
+      if (moved) putDisplay(at.left, at.top);
+    };
+    displayHead.setPointerCapture(e.pointerId);
+    displayHead.addEventListener('pointermove', move);
+    for (const k of ['pointerup', 'pointercancel'] as const) displayHead.addEventListener(k, end);
+  });
+  displayBtn.onclick = switchDisplay;
+  /** Esc closes it for a person who is in it; one who draws has Esc for the shape */
+  const leaveDisplay = () => {
+    const at = document.activeElement;
+    if (displayPop.hidden || byId('evenpop')?.hidden === false || !(at === displayBtn || displayPop.contains(at))) return false;
+    showDisplay(false, true);
+    return true;
+  };
+  window.addEventListener('resize', () => placeDisplay());
+  const look = h('div', { id: 'hw-fl', hidden: true }, stainBtns, h('span', { className: 'hw-popbox' }, displayBtn, displayPop));
   const posBtn = h('button', {
     type: 'button',
     id: 'hw-pos',
@@ -1017,8 +1147,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   );
   document.querySelector('main')?.append(chip, look, place);
   const setbar = byId('setbar');
-  const setbarHome = h('span', { hidden: true });
-  setbar?.before(setbarHome);
+  // the bar above the image: the views of a slab on the left, the planes on the right. Annotate has them in its own bars
+  const viewBar = h('div', { id: 'hw-viewbar', hidden: true });
+  setbar?.before(viewBar);
   /** what the modes share stands in the bar, and in Annotate where it is needed */
   function placeShared() {
     const here = session.mode === 'annotate';
@@ -1026,18 +1157,17 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       if (openData) moreFirst.append(openData);
       if (about) moreLast.append(about);
       moreState.append(status);
-      if (even) brightPop.querySelector('.hw-pop')!.append(even);
       if (setbar) look.append(setbar);
     } else {
       if (bannerRow) bannerRow.append(...[openData, about].filter((x) => x !== null));
-      dataLine.after(status, ...(even ? [even] : []));
-      if (setbar) setbarHome.after(setbar);
+      dataLine.after(status);
+      if (setbar) viewBar.prepend(setbar);
     }
   }
   rail.append(labelPop, options, undoGroup);
   app.append(rail);
 
-  const planeLabel = h('b', { id: 'hw-plane-z' }, 'plane');
+  const planeLabel = h('b', { id: 'hw-plane-z' }, '');
   const planeSlider = h('input', {
     type: 'range',
     id: 'hw-plane-slider',
@@ -1046,24 +1176,31 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     step: '1',
     oninput: () => goPlane(+planeSlider.value),
   });
-  const nav = (txt: string, d: number, title: string) => h('button', { type: 'button', title, onclick: () => stepPlane(d) }, txt);
+  const nav = (id: string, txt: string, d: number, title: string) =>
+    h('button', { type: 'button', id, title, 'aria-label': title, onclick: () => stepPlane(d) }, txt);
+  const midBtn = h('button', { type: 'button', id: 'hw-plane-mid', onclick: () => void goMiddle() }, 'Middle');
   const marks = h('span', { id: 'hw-marks', role: 'group', 'aria-label': 'Planes with annotations' });
   const track = h('div', { id: 'hw-track' }, planeSlider, marks);
   planeSlider.setAttribute('aria-label', 'Plane');
   const planeNav = h(
     'div',
     { id: 'hw-planenav', role: 'group', 'aria-label': 'Plane' },
-    nav('‹', -1, 'Previous plane (,)'),
     planeSel,
+    nav('hw-plane-prev', '‹', -1, 'Previous plane (, or Page Up; Shift + , ten planes)'),
     planeLabel,
-    nav('›', 1, 'Next plane (.)'),
+    nav('hw-plane-next', '›', 1, 'Next plane (. or Page Down; Shift + . ten planes)'),
+    midBtn,
     track,
   );
   rail.append(planeNav);
-  // with fingers the track lies over the lower part of the image, where there is room to hit it
+  const placePlanes = () => {
+    (session.mode === 'annotate' ? rail : viewBar).append(planeNav);
+    placeTrack();
+  };
+  // with fingers the track needs more room to hit it: a line of the bar, or, in Annotate, the lower part of the image
   const coarse = matchMedia('(pointer: coarse)');
   const placeTrack = () => {
-    if (coarse.matches) document.querySelector('main')?.append(track);
+    if (coarse.matches) (session.mode === 'annotate' ? document.querySelector('main') : viewBar)?.append(track);
     else planeNav.append(track);
   };
   placeTrack();
@@ -1389,14 +1526,32 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   function applyViewer(plan: { layout: Layout | null; ui: Parameters<typeof setUiVisibility>[1] }) {
     const v = viewer();
     if (!v) return;
-    if (plan.layout !== null && !shell.ownsLayout) setLayout(v, plan.layout);
-    setUiVisibility(v, ngUi(plan.ui));
-    // Annotate has a scale bar of its own, beside the zoom; and lines through the middle would lie over what one draws
-    const own = v as { showScaleBar?: { value: boolean }; showAxisLines?: { value: boolean } };
-    for (const k of ['showScaleBar', 'showAxisLines'] as const) if (own[k]) own[k].value = session.mode !== 'annotate';
-    plainViewer();
-    shell.modeViews?.(session.mode);
-    showScale();
+    const { layout } = plan;
+    if (layout !== null && !shell.ownsLayout && !inViewer(() => setLayout(v, layout))) {
+      const layouts = { ...session.layouts };
+      delete layouts[session.mode]; // it would be refused the next time, too
+      session = { ...session, layouts };
+      inViewer(() => setLayout(v, 'xy'));
+    }
+    inViewer(() => {
+      setUiVisibility(v, ngUi(plan.ui));
+      // Annotate has a scale bar of its own, beside the zoom; and lines through the middle would lie over what one draws
+      const own = v as { showScaleBar?: { value: boolean }; showAxisLines?: { value: boolean } };
+      for (const k of ['showScaleBar', 'showAxisLines'] as const) if (own[k]) own[k].value = session.mode !== 'annotate';
+      plainViewer();
+      shell.modeViews?.(session.mode);
+      showScale();
+    });
+  }
+  /** Does something with the viewer. False when that failed: the log says why, and the change of mode goes on (#523). */
+  function inViewer(change: () => unknown): boolean {
+    try {
+      change();
+      return true;
+    } catch (e) {
+      o.log?.(`the view of ${MODE_SPECS[session.mode].label} is not as it was: ${e instanceof Error ? e.message : String(e)}`);
+      return false;
+    }
   }
 
   // Neuroglancer's own panel for a layer (its program and sliders) starts closed; these buttons open it where a mode has room for it
@@ -1440,28 +1595,26 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     });
   }
 
-  /** the channel manager into the mode's place, open or folded as that mode last had it */
-  function placeChannels() {
-    const slot = chanSlots[session.mode];
-    if (!chan || !slot || chanMode === session.mode) return;
-    chanMode = session.mode;
-    slot.append(chan);
-    chan.open = chanOpen[session.mode] ?? false;
+  // strips without data and an unsure place: beside the sample in Explore, elsewhere in the panel with the settings
+  const slabNotes = byId('evenrow');
+  function placeNotes() {
+    if (!slabNotes) return;
+    if (session.mode === 'explore') explore.noteSlot.append(slabNotes);
+    else displayPop.append(slabNotes);
   }
 
   function render() {
     document.body.dataset.hwMode = session.mode;
     closePop();
-    placeChannels();
+    placeNotes();
     if (info) (session.mode === 'workbench' ? aboutSec : explore.infoSlot).append(info);
     structures.setActive(session.mode === 'review');
     placeShared();
+    placePlanes();
     explore.setActive(session.mode === 'explore'); // its catalog and thumbnails load only while its list is on screen
     checkRoom();
     regions.dataset.live = session.mode === 'annotate' ? '1' : '0'; // the list is drawn only while it is on screen
     for (const [m, b] of modeButtons) b.setAttribute('aria-pressed', String(m === session.mode));
-    planeSel.value =
-      typeof session.layouts.annotate === 'string' && PLANE_AXIS[session.layouts.annotate] ? session.layouts.annotate : planeSel.value;
   }
 
   function showData() {
@@ -1692,7 +1845,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     stainKey = key;
     const held = stainBtns.contains(document.activeElement) ? document.activeElement?.textContent : null;
     stainBtns.replaceChildren(
-      ...(s?.all ?? []).map((n) => {
+      ...(s && s.all.length > 1 ? s.all : []).map((n) => {
         const b = h('button', { type: 'button', title: `Show ${n} (F: next stain)`, onclick: () => shell.showStain?.(n) }, n);
         b.setAttribute('aria-pressed', String(!!s?.on.includes(n)));
         return b;
@@ -1894,23 +2047,59 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (d < 0) return null;
     const slab = cur.ids.length > 1;
     const lo = slab ? 0 : Math.round((cur.off[si] ?? 0) / (cur.sp[si] ?? 1));
-    const steps = !document.body.classList.contains('hw-image') || document.body.classList.contains('hw-cut'); // else the bar of the images steps
-    return { axis, d, lay, steps, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
+    return { axis, d, lay, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
   }
+  /** one control for the planes of every image (#374): in the bar above the image, off where the view shows no plane */
   function updatePlane() {
-    planeSel.disabled = !!shell.viewSetOn; // the views of a set show the plane of the slab
+    const cur = shell.current;
+    const apart = !!cur?.image && !document.body.classList.contains('hw-cut'); // sections are separate pictures: no other direction
     const p = planeInfo();
-    if (!p) return;
-    if (document.activeElement !== planeSel && [...planeSel.options].some((q) => q.value === p.lay))
+    const n = p ? p.hi - p.lo + 1 : (cur?.shape[0] ?? 0); // known before the image is there, so that the bar does not move it
+    planeNav.hidden = track.hidden = !cur || structures.open || (n < 2 && apart);
+    viewBar.hidden = session.mode === 'annotate' || !cur || (planeNav.hidden && setbar?.hidden !== false);
+    document.body.classList.toggle('hw-bar', !viewBar.hidden);
+    document.body.style.setProperty('--hw-bar', `${viewBar.offsetHeight}px`); // what lies over the image starts below it
+    if (!core() || planeNav.hidden) return;
+    planeSel.disabled = !!shell.viewSetOn || apart; // the views of a set show the plane of the slab
+    planeSel.title = apart
+      ? 'Sections are separate pictures: they have one direction'
+      : shell.viewSetOn
+        ? 'Views beside each other show this direction only'
+        : 'The direction of the planes; all: three directions and 3-D';
+    for (const e of planeNav.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input')) e.disabled = !p;
+    planeSlider.disabled = !p;
+    track.style.visibility = p ? '' : 'hidden';
+    if (!p) {
+      if (planeSel.value) planeSel.value = ''; // so that every direction can be chosen, the one before too
+      planeLabel.textContent = 'at an angle';
+      planeLabel.title = 'The view is cut at an angle. Choose a direction to go through planes';
+      return;
+    }
+    if ((document.activeElement !== planeSel || !planeSel.value) && [...planeSel.options].some((q) => q.value === p.lay))
       // a turned view: the plane that it shows
       planeSel.value = PLANE_AXIS[String(p.lay)] ? Object.keys(PLANE_AXIS).find((k) => PLANE_AXIS[k] === p.axis)! : String(p.lay);
-    const z = Math.floor(p.pos[p.d] ?? 0);
-    planeLabel.textContent = `${p.axis} ${z}`;
-    planeLabel.title = `Plane ${z} of ${p.lo} to ${p.hi}`;
-    drawMarks(marks, planeMarks(shell.hook()?.trace?.regions?.() ?? [], p.axis, p.lo, p.hi), p.axis, goPlane);
+    const z = Math.max(p.lo, Math.min(p.hi, Math.floor(p.pos[p.d] ?? 0)));
+    planeLabel.textContent = `${z} (${p.lo}–${p.hi})`; // the numbers of Neuroglancer: from 0
+    planeLabel.title = `Plane ${z} along ${p.axis}, of the planes ${p.lo} to ${p.hi}`;
+    midBtn.title = (p.axis === 'z' && shell.middleText?.()) || 'Go to the plane in the middle';
+    const drawn = session.mode === 'annotate' ? (shell.hook()?.trace?.regions?.() ?? []) : [];
+    drawMarks(marks, planeMarks(drawn, p.axis, p.lo, p.hi), p.axis, goPlane);
     planeSlider.min = String(p.lo);
     planeSlider.max = String(p.hi);
     if (document.activeElement !== planeSlider) planeSlider.value = String(z);
+  }
+  /** a slab is bent: its middle is that of the tissue at this place */
+  async function goMiddle() {
+    const p = planeInfo();
+    if (!p) return;
+    const z = p.axis === 'z' ? await shell.middle?.() : null;
+    goPlane(z ?? Math.floor((p.lo + p.hi) / 2));
+  }
+  /** a key for the planes */
+  function stepKey(key: string): boolean {
+    if (!PLANE_KEYS[key] || planeNav.hidden || !planeInfo()) return false;
+    stepPlane(PLANE_KEYS[key]!);
+    return true;
   }
   function goPlane(z: number) {
     const p = planeInfo();
@@ -2243,7 +2432,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (e.ctrlKey || e.metaKey || e.altKey || typing || document.querySelector('dialog[open]')) return;
     const k = e.key.toLowerCase();
     let used = false;
-    if (session.mode === 'explore' && k === 't' && !e.shiftKey) {
+    if (session.mode !== 'annotate' && !structures.open && stepKey(e.key)) {
+      used = true;
+    } else if (session.mode === 'explore' && k === 't' && !e.shiftKey) {
       used = true;
       if (!e.repeat) setListWidth(nextListWidth(listWidth));
     } else if (session.mode === 'explore' && (k === 'j' || k === 'k') && !e.shiftKey) {
@@ -2252,6 +2443,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     } else if (k === 'i' && shell.toggleEven) {
       used = true;
       if (!e.repeat) shell.toggleEven();
+    } else if (k === DISPLAY.key.toLowerCase() && !look.hidden) {
+      used = true;
+      if (e.repeat) return;
+      if (e.shiftKey) byId<HTMLButtonElement>('ci-auto')?.click();
+      else switchDisplay();
+    } else if (e.key === 'Escape' && !inFrame(e) && leaveDisplay()) {
+      used = true;
     } else if (session.mode === 'annotate') {
       const label = annots.labelForKey(e.key);
       const tool = TOOLS.find((t) => t.key === k && !e.shiftKey);
@@ -2279,7 +2477,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         syncTool();
       } else if (k === 'h' && chosen) t?.setHidden?.(chosen.id, !chosen.hidden);
       else if ((e.key === 'Delete' || e.key === 'Backspace') && !inFrame(e) && t?.selection?.()) t.deleteKey?.(e);
-      else if (PLANE_KEYS[e.key] && planeInfo()?.steps) stepPlane(PLANE_KEYS[e.key]!);
+      else if (stepKey(e.key)) used = true;
       else if (k === 'm') flashReference();
       else used = false;
     } else if (session.mode === 'review' && structures.open) {
@@ -2357,6 +2555,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     renderDataLine();
     syncReview();
     renderSave();
+    look.hidden = !shell.current;
     if (!c) return;
     if (c !== seenCore) {
       planeNames = [];
@@ -2382,12 +2581,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       showPythonPane();
     }
     sayPart();
+    renderStains();
+    placeFeet();
+    placeDisplay();
+    updatePlane();
     if (session.mode === 'annotate') {
-      updatePlane();
       syncTool();
       renderLabel();
-      renderStains();
-      placeFeet();
       if (tick % 2 === 0) renderRef();
       void checkThickness();
       const help = viewer()?.helpPanelState?.location;
@@ -2400,7 +2600,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     renderNgPanel();
     if (session.mode === 'explore' && tick % 2 === 0) {
       explore.tick();
-      placeFeet();
     }
     if (session.mode === 'workbench' && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
@@ -2418,6 +2617,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   new MutationObserver(() => renderDataLine()).observe(document.body, { attributes: true, attributeFilter: ['data-hw-none'] });
   if (decoded.notice) status.append(h('span', { className: 'hw-notice', role: 'alert' }, decoded.notice));
   const api: ModesApi = {
+    updatePlane,
     get mode() {
       return session.mode;
     },
@@ -2459,6 +2659,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       setPlane(to);
     },
     dropReview,
+    openDisplay: () => showDisplay(true),
     beside: explore.beside,
     notice: decoded.notice,
     structures,

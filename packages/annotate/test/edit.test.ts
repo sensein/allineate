@@ -4,6 +4,7 @@ import {
   applyShapeOp,
   displayToViewport,
   globalToPlane,
+  holdsVoxelCentre,
   listLabel,
   nearestEdge,
   nearestVertex,
@@ -95,6 +96,38 @@ describe('hit tests', () => {
     expect(pointInPolygon(sq, [5, 5])).toBe(true);
     expect(pointInPolygon(sq, [11, 5])).toBe(false);
     expect(polygonArea(sq)).toBe(100);
+  });
+  it('an outline holds a voxel centre, wherever it lies, unless it is too small or too thin (#365)', () => {
+    const circle = (cx: number, cy: number, r: number): V2[] =>
+      Array.from({ length: 15 }, (_, k): V2 => [cx + r * Math.cos(k * 0.449), cy + r * Math.sin(k * 0.449)]);
+    expect(holdsVoxelCentre(circle(-300, -40, 25))).toBe(true); // beside the image, before its first voxel
+    expect(holdsVoxelCentre(circle(5000, 12, 25))).toBe(true); // and after its last
+    expect(holdsVoxelCentre(circle(3.5, 3.5, 0.3))).toBe(false); // between four centres
+    expect(
+      holdsVoxelCentre([
+        [0, 0.2],
+        [10, 10.2],
+        [10, 10.8],
+        [0, 0.8],
+      ]),
+    ).toBe(false); // a band of area 6 that passes between the centres
+    expect(
+      holdsVoxelCentre([
+        [0, 0.2],
+        [10, 10.2],
+        [10, 11.2],
+        [0, 1.2],
+      ]),
+    ).toBe(true); // a band one voxel wide holds them
+    // the same answer as pointInPolygon at every whole-number point of the box, on random polygons
+    let seed = 7;
+    const rand = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
+    for (let n = 0; n < 300; n++) {
+      const pts: V2[] = Array.from({ length: 3 + Math.floor(rand() * 6) }, (): V2 => [rand() * 4 - 2, rand() * 4 - 2]);
+      let any = false;
+      for (let x = -2; x <= 2; x++) for (let y = -2; y <= 2; y++) any = any || pointInPolygon(pts, [x, y]);
+      expect(holdsVoxelCentre(pts)).toBe(any);
+    }
   });
 });
 

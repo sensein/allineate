@@ -239,6 +239,23 @@ describe('namesInLabels / describeKeptNames ("Omit my current name", review of #
     ]);
     expect(describeKeptNames({ annotations: [{ author: 'Carol' }] }, 'Bob').lines[0]).toBe('"Carol": annotations[].author');
   });
+  it('lists who edited a loaded shape (properties.edited_by, #254) among the names that stay', () => {
+    const doc = {
+      annotations: [
+        { author: 'Carol', properties: { edited_by: 'Dave' } },
+        { author: 'Dave', properties: { edited_by: 'anonymous' } },
+        { properties: 'x' },
+      ],
+    };
+    expect(namesInLabels(doc)).toEqual([
+      { name: 'Carol', fields: ['annotations[].author'] },
+      { name: 'Dave', fields: ['annotations[].author', 'annotations[].properties.edited_by'] },
+    ]);
+    expect(describeKeptNames({ annotations: [{ author: 'Carol', properties: { edited_by: 'Dave' } }] }, 'Bob').lines.slice(0, 2)).toEqual([
+      '"Carol": annotations[].author',
+      '"Dave": annotations[].properties.edited_by',
+    ]);
+  });
   it('lists what else may identify someone: messages, pseudonymous ids in set names, signing records', () => {
     expect(otherIdentifiers(omitted)).toEqual([
       'version messages (2)',
@@ -310,6 +327,19 @@ describe('comments on shapes (#462)', () => {
     expect(describeLabelExport(doc as never, '2026-01-01', '2026-01-02')).toContain('1 comment on 1 shape: free text, as written');
     expect(namesInLabels(doc)).toEqual([{ name: 'Ana', fields: ['annotations[].properties.records[].by'] }]);
     expect(otherIdentifiers(doc)).toEqual(['the texts of comments (1)']);
+  });
+  it('the history of a shape names who edited or deleted it, who drew it, and who made what an edit replaced (#451)', () => {
+    const from = { source: 'human', annotator: 'Ana' };
+    const shape = { id: 's1', properties: { records: [{ ...rec('Ben', ''), kind: 'shape.outline', text: undefined, from }] } };
+    const gone = [
+      { id: 'gone0001', shape: 's2', by: 'Cy', at: '2026-12-26T10:00:00.000Z', kind: 'shape.delete', of: 's2', author: 'Dee', from },
+    ];
+    expect(namesInLabels({ annotations: [shape], records: gone })).toEqual([
+      { name: 'Ben', fields: ['annotations[].properties.records[].by'] },
+      { name: 'Ana', fields: ['annotations[].properties.records[].from.annotator', 'records[].from.annotator'] },
+      { name: 'Cy', fields: ['records[].by'] },
+      { name: 'Dee', fields: ['records[].author'] },
+    ]);
   });
   it('a list that is no list of comments is none', () => {
     const odd = { annotations: [{ properties: { records: 'x' } }, { properties: { records: [null, 7, { by: 3 }] } }] };

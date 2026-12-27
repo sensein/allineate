@@ -1,10 +1,12 @@
 // Even illumination of a whole slab (issues #236, #273): on for a new visit, stored for a link that does not say; the switch changes what Neuroglancer shows, in place, and back; a shared link
 // opens with it on and names the version of the strips' places; a link with the former seam option still opens; a slab without a correction says why and shows its stored
 // values; models and Python read the stored values. Needs the network (DANDI). Env: SITE=<assembled tree>, SHOT_DIR, PORT
+import * as D from './display.mjs';
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 import { toWorkbench } from './controls.mjs';
+import { viewIn } from './link.mjs';
 const PORT = +(process.env.PORT || 8437), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -33,7 +35,7 @@ const view = (page) => page.evaluate(() => { const s = window.__shell.hook().vie
 const page = await open(link({ ...SLAB, mode: 'slab' }));
 let t = await note(page, 'models and Python');
 check('a link that does not say: stored, with the note that models and Python read the stored values', !(await page.isChecked('#even')) && (await urls(page)).every((u) => !u.endsWith('~j')) && /stored values/.test(t) && /soft light or dark patches/.test(t) && (await page.textContent('#evenstate')) === 'stored', t);
-for (const m of ['annotate', 'review', 'workbench', 'explore']) { await (m === 'workbench' ? toWorkbench(page) : page.click(`#hw-modeswitch button[data-mode="${m}"]`)); check(`the switch and its state are in the top bar, in Annotate under Brightness: ${m}`, m === 'annotate' ? (await page.click('#hw-bright'), await page.isVisible('#hw-bright-pop #even') && await page.isVisible('#hw-bright-pop #evenstate')) : await page.isVisible('#hw-top #even') && await page.isVisible('#hw-top #evenstate')); }
+for (const m of ['annotate', 'review', 'workbench', 'explore']) { await (m === 'workbench' ? toWorkbench(page) : page.click(`#hw-modeswitch button[data-mode="${m}"]`)); await D.open(page); check(`the switch and its state are in the panel: ${m}`, await page.isVisible('#hw-display-pop #even') && await page.isVisible('#hw-display-pop #evenstate')); }
 check('where a run starts, the page says what it reads', /stored values/.test(await page.textContent('#modelreads')) && /stored values/.test(await page.textContent('#pyreads')));
 await page.click('#evenstate'); check('the note opens from the switch', await page.isVisible('#evennote')); await page.keyboard.press('Escape'); check('... and Escape closes it', !(await page.isVisible('#evennote')));
 await page.evaluate(() => { const v = document.getElementById('ng').contentWindow.viewer, p = v.position.value; v.position.value = Float32Array.from([p[0] + 900, p[1] - 700, p[2]]); v.crossSectionScale.value = 9; });
@@ -43,8 +45,8 @@ await setEven(page, true); await page.waitForFunction(() => window.__shell.hook(
 const even = await chunk(page); await page.waitForTimeout(2000);
 check('switched on: the chunks change, and no data stays no data (its border moves with the strips)', stored.status === 200 && even.status === 200 && Math.abs(even.mean - stored.mean) > 0.5 && Math.abs(even.zeros - stored.zeros) < 2 * 128 * 32, JSON.stringify({ stored, even }));
 check('the view stays where it is', (await view(page)) === at, `${at} -> ${await view(page)}`);
-await page.click('#slabmid'); await page.waitForFunction(() => /^This plane is \d µm/.test(document.getElementById('slabdepth').textContent), null, { timeout: 30000 }).catch(() => {});
-check('"Go to the middle of the slab here" moves the plane there, and says so', /^This plane is \d µm from the middle/.test(await page.textContent('#slabdepth')), await page.textContent('#slabdepth'));
+await page.click('#hw-plane-mid'); await page.waitForFunction(() => /^This plane is \d µm/.test(document.getElementById('slabdepth').textContent), null, { timeout: 30000 }).catch(() => {});
+check('"Middle" moves the plane there, and says so', /^This plane is \d µm from the middle/.test(await page.textContent('#slabdepth')), await page.textContent('#slabdepth'));
 await page.screenshot({ path: path.join(SHOTS, 'even_on.png') });
 check('models and Python read the stored values, at the places on screen', await page.evaluate(async () => {
   const { imageSource } = await import('./core.js'), s = imageSource(window.__shell.hook().core.layers()); return s.virtual === true && s.seams === false && !('even' in s) && s.joined === true; }));
@@ -70,7 +72,7 @@ check('a shared link opens with it on, and shows the same values', (await p2.isC
 await p2.close();
 
 // the places have a version (#295): it is in links and shapes, and a link made with another one says so
-{ const made = JSON.parse(new URLSearchParams(new URL(shared).hash.slice(1)).get('s')), version = made.ui.places; check('a link carries the version of the places', /^\d+(\.\d+)+$/.test(version || ''), version);
+{ const made = viewIn(shared), version = made.ui.places; check('a link carries the version of the places', /^\d+(\.\d+)+$/.test(version || ''), version);
   made.ui.places = '1.0'; const po = await open(`${BASE}index.html#s=` + encodeURIComponent(JSON.stringify(made))); t = await note(po, 'version 1.0');
   check('a link made with another version of the places says so', t.includes(`made with version 1.0 of the corrected places, the page now has version ${version}`), t); await po.close(); }
 // without a usable table: the stated places, and the note says why
@@ -79,7 +81,7 @@ for (const [name, body] of [['is missing', null], ['holds a number that is none'
   await po.goto(link({ ...SLAB, mode: 'slab', even: true })); t = await note(po, 'could not be used'); await po.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core); }, null, { timeout: 120000 }); const c = await chunk(po);
   check(`the table of the places ${name}: the picture is there, at the stated places, and the note says so`, c.status === 200 && c.mean > 0 && /where the archive states them/.test(t) && await po.evaluate(() => window.__shell.hook().placesOnScreen()) === 'stated', JSON.stringify(c) + ' ' + t); await ctx.close(); }
 // a link made before: ui.seams, and the ~s volume in the Neuroglancer state
-const old = JSON.parse(new URLSearchParams(new URL(shared).hash.slice(1)).get('s')); delete old.ui.even; old.ui.seams = true;
+const old = viewIn(shared); delete old.ui.even; old.ui.seams = true;
 const p3 = await open(`${BASE}index.html#s=` + encodeURIComponent(JSON.stringify(old).replaceAll('~j"', '~s"')));
 t = await note(p3, 'former seam correction');
 const c3 = await chunk(p3); check('... and the note says that models and Python read the seam-corrected values', /read these seam-corrected values/.test(t) && !/read the stored values|Removes the strips/.test(t) && await p3.evaluate(async () => (await import('./core.js')).imageSource(window.__shell.hook().core.layers()).seams), t);

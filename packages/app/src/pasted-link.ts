@@ -1,8 +1,9 @@
 // A pasted link of a dashboard or of Neuroglancer: which images of the archive it names. Only their ids are used. Nothing else of the
 // link gets into the page: not its layers, shaders, colors or position (a view that is shared goes through the state guard instead).
+import { hashValue, problemsText, readLinkedView, unpackedHash } from '../../core/src/shared-view.js';
 
 /** the most text that is looked at, and the most images of one link */
-const MOST = { text: 2_000_000, sources: 2000 };
+export const MOST = { text: 2_000_000, sources: 2000 };
 const IN_ARCHIVE = /dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![0-9a-f-])/g;
 
 export interface PastedLink {
@@ -14,7 +15,8 @@ export interface PastedLink {
   elsewhere?: boolean;
 }
 
-const decoded = (s: string): string => {
+/** `s` without its percent signs; as it is when one of them stands alone */
+export const decoded = (s: string): string => {
   try {
     return decodeURIComponent(s);
   } catch {
@@ -23,12 +25,28 @@ const decoded = (s: string): string => {
 };
 const idsIn = (s: string): string[] => [...s.matchAll(IN_ARCHIVE)].map((m) => m[1]!);
 
-/** the addresses of a layer's `source`: a text, an object with `url`, or a list of these */
+/** the addresses of a layer's `source`: a text, an object with `url` (a text), or a list of these */
 function addresses(source: unknown): string[] {
-  if (typeof source === 'string') return [source];
-  if (Array.isArray(source)) return source.slice(0, MOST.sources).flatMap((x) => (Array.isArray(x) ? [] : addresses(x)));
-  return source && typeof source === 'object' ? addresses((source as { url?: unknown }).url) : [];
+  return (Array.isArray(source) ? source.slice(0, MOST.sources) : [source])
+    .map((x: unknown) => (x && typeof x === 'object' ? (x as { url?: unknown }).url : x))
+    .filter((x) => typeof x === 'string');
 }
+
+/** what to say of a text that is too long to be looked at, else '' */
+export function tooLong(text: string): string {
+  const t = text.trim();
+  if (t.length <= MOST.text) return '';
+  return /^[a-z][a-z0-9+|]*:\/\/|^#/i.test(t)
+    ? 'This link is too long: this page reads up to 2,000,000 characters. Copy it again with fewer layers or notes.'
+    : 'This text is too long: this page reads up to 2,000,000 characters. Type the number of a dandiset, or paste a link.';
+}
+
+/**
+ * A pasted text as the front page hands it to the app. Of one that is too long, a little more than is read, so that the app says so. Half a
+ * sign, as at such a cut, becomes "\ufffd": no address can hold it.
+ */
+export const handedOn = (text: string): string =>
+  (text.length > MOST.text ? `${text.slice(0, MOST.text)}…` : text).replace(/\p{Surrogate}/gu, '\ufffd');
 
 /** Null when the text is not a link with a view of Neuroglancer in it. */
 export function readLink(text: string): PastedLink | null {
@@ -51,6 +69,23 @@ export function readLink(text: string): PastedLink | null {
   const zarrs = [...new Set(all.flatMap(idsIn))].slice(0, MOST.sources);
   // a layer drawn on the page (local://annotations) is no image
   return { zarrs, others: all.filter((u) => !idsIn(u).length && !u.startsWith('local://')).length };
+}
+
+/**
+ * `readLink` of what a person pasted. A link copied from this page holds its view packed (#466): it is written out first. `say`: what to
+ * do with such a link when it names no image of the archive (a whole slab is a source of this page), or why it could not be read.
+ */
+export async function readPasted(text: string): Promise<{ link: PastedLink | null; say: string }> {
+  const t = text.trim();
+  const at = t.indexOf('#');
+  const hash = at < 0 ? '' : t.slice(at);
+  if (hashValue(hash, 's') === null) return { link: readLink(t), say: '' };
+  const r = await unpackedHash(hash);
+  const link = readLink(t.slice(0, at) + r.hash);
+  if (link) return { link, say: '' };
+  const { view, problems } = readLinkedView(hashValue(r.hash, 's')!);
+  if (view) return { link, say: 'Open this link in the address bar.' };
+  return { link, say: problemsText({ view, problems: r.unread ? [r.unread] : problems }, 'link') };
 }
 
 const images = (n: number) => `${n} image${n === 1 ? '' : 's'}`;

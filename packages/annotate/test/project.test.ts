@@ -14,6 +14,7 @@ import {
 import { describe, expect, it } from 'vitest';
 import {
   act,
+  edited as historyEdit,
   PROJECT_LIMITS,
   PROJECT_VERSION,
   readAnnotateSettings,
@@ -260,6 +261,41 @@ describe('project file: build', () => {
     expect(text).not.toContain('Ana');
   });
 
+  it('without names, the history of a shape and the records of shapes that are gone lose their names too (#451)', async () => {
+    const d = JSON.parse(LABELS_TEXT) as LabelDocJson;
+    for (const a of d.annotations as Record<string, unknown>[]) a.author = 'anonymous';
+    const [first] = (d.annotations as { id: string; properties: Record<string, unknown> }[]).filter(isTracedShape as never);
+    const was = { source: 'human', annotator: 'Ana Drew', tool: 'allineate.trace' },
+      at = Date.UTC(2026, 11, 26, 12);
+    first!.properties.records = historyEdit(
+      [],
+      { shape: first!.id, by: 'Ben Edit', kind: 'shape.outline', from: was },
+      new Set(),
+      at,
+    ).records;
+    const of = { id: 'g0gone00001', author: 'Dee Made', from: was };
+    const gone = historyEdit([], { shape: 'g0gone00001', by: 'Cy Took', kind: 'shape.delete', of }, new Set(), at);
+    const bare = { ...d, provenance: [], version: null, history: [] };
+    expect(hasNames(bare)).toBe(true); // who edited the shape, and who drew what the edit replaced
+    expect(hasNames({ ...bare, annotations: [] })).toBe(false);
+    expect(hasNames({ ...bare, annotations: [], records: gone.records })).toBe(true); // who deleted a shape, who drew it
+    d.records = gone.records;
+    const off = await writeProject(input({ labels: [{ name: 'trace', text: JSON.stringify(d) }], includeNames: false }));
+    const back = (await readProject(off.bytes)).labels[0]!.doc;
+    const text = JSON.stringify(back);
+    for (const name of ['Ana Drew', 'Ben Edit', 'Cy Took', 'Dee Made']) expect(text).not.toContain(name);
+    expect(hasNames(back)).toBe(false);
+    const shapes = back.annotations as { id: string; properties: { records: Record<string, unknown>[] } }[];
+    const rec = shapes.find((a) => a.id === first!.id)!.properties.records[0]!;
+    expect(rec).toMatchObject({
+      kind: 'shape.outline',
+      by: 'anonymous',
+      from: { source: 'human', annotator: 'anonymous', tool: 'allineate.trace' },
+    });
+    // the rest as it was
+    expect(back.records).toEqual([{ ...gone.records[0], by: 'anonymous', author: 'anonymous', from: { ...was, annotator: 'anonymous' } }]);
+  });
+
   it('keeps traced vector shapes exactly: kind, plane, vertices, label record, author, time and outline color (#145-#149)', async () => {
     const shapes = (d: LabelDocJson) => (d.annotations as Record<string, unknown>[]).filter(isTracedShape);
     expect(
@@ -299,6 +335,24 @@ describe('project file: build', () => {
     const doc = (await readProject(bytes)).labels[0]!.doc;
     expect(hasNames(doc)).toBe(false);
     expect(summarizeLabels('trace', doc).authors).toEqual(['anonymous']);
+  });
+
+  it('who edited a loaded shape is a name too (properties.edited_by, #254): names off makes it anonymous, the time stays', async () => {
+    const doc = JSON.parse(LABELS_TEXT) as LabelDocJson;
+    doc.provenance = doc.provenance.map((r) => ({ ...r, annotator: 'anonymous' }));
+    doc.version = { ...doc.version, author: 'anonymous' };
+    const anns = doc.annotations as Record<string, unknown>[];
+    for (const a of anns) delete a.author;
+    expect(hasNames(doc)).toBe(false);
+    const shape = anns.find((a) => isTracedShape(a))! as { id: string; properties: Record<string, unknown> };
+    shape.properties = { ...shape.properties, edited_by: 'Seeded Editor', edited: '2026-12-22T10:00:00.000Z' };
+    expect(hasNames(doc)).toBe(true);
+    const { bytes } = await writeProject(input({ labels: [{ name: 'trace', doc }], includeNames: false }));
+    const back = (await readProject(bytes)).labels[0]!;
+    expect(hasNames(back.doc)).toBe(false);
+    expect(back.text).not.toContain('Seeded Editor');
+    const got = (back.doc.annotations as { id: string; properties: Record<string, unknown> }[]).find((a) => a.id === shape.id)!;
+    expect(got.properties).toMatchObject({ edited_by: 'anonymous', edited: '2026-12-22T10:00:00.000Z' });
   });
 
   it('refuses label documents that are not hwseg.labels 1.x or have a bad name', async () => {
@@ -776,6 +830,11 @@ describe('label files: caps before anything is decoded (security review F12, #77
     refused(LABELS, /more than 16 stored chunks/, { chunks: 16 });
     refused(LABELS, /provenance: 2 records \(limit 1\)/, { provenance: 1 });
     refused(LABELS, /annotations: 6 annotations \(limit 5\)/, { annotationsPerDoc: 5 });
+    refused(
+      mut((d) => (d.records = [{}, {}, {}])),
+      /records: 3 records \(limit 2\)/,
+      { goneRecords: 2 },
+    ); // of shapes that are gone (#451)
     refused(LABELS, /annotations\[0\]\.geometry\.vertices_um: 4 points \(limit 3\)/, { outlinePoints: 3 });
     const longOutline = mut((d) => {
       const g = (d.annotations as { geometry: { vertices_um: number[][] } }[])[0]!.geometry;

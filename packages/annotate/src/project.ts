@@ -22,7 +22,7 @@ export const PROJECT_SCHEMA = 'hwseg.project';
 export const PROJECT_VERSION = '1.1.0';
 export const LABELS_SCHEMA = 'hwseg.labels';
 /** the newest label schema that this page reads (hwseg.labels SCHEMA_VERSION; a test compares them) */
-export const LABELS_VERSION = '1.4.0';
+export const LABELS_VERSION = '1.5.0';
 /**
  * the oldest label schema that this page opens (hwseg.labels OLDEST_VERSION): 1.4.0 changed what an outline marks (holes
  * and separate pieces), and there is no release before it, so an older file is refused with a message and left as it is
@@ -59,6 +59,8 @@ export const PROJECT_LIMITS = {
   labelBytes: 256 << 20,
   labelDocs: 16,
   annotationsPerDoc: 200000,
+  /** records of shapes that are no longer in a label document (its `records`, label schema 1.5.0, #451), as hwseg.labels LIMITS.records */
+  goneRecords: 200000,
   /** per label document: label sets, stored chunks (all arrays), voxels per chunk (declared shape), provenance records */
   labelSets: 64,
   chunks: 50000,
@@ -408,6 +410,7 @@ export function validateLabelDoc(d: unknown, docName: string, form: 'inline' | '
     ['label_sets', isObj(d.label_sets) ? Object.keys(d.label_sets) : null, L.labelSets, 'label sets'],
     ['provenance', d.provenance, L.provenance, 'records'],
     ['annotations', d.annotations, L.annotationsPerDoc, 'annotations'],
+    ['records', d.records, L.goneRecords, 'records'],
   ];
   const over = caps.filter(([, v, cap]) => Array.isArray(v) && v.length > cap);
   if (over.length) return over.map(([k, v, cap, what]) => `${where}.${k}: ${(v as unknown[]).length} ${what} (limit ${cap})`);
@@ -806,9 +809,11 @@ const CANDIDATE_SET = 'candidate';
 
 /**
  * Names out of a label document (tree), for a save without names: every provenance `annotator`, every annotation `author`
- * (who drew a shape, label schema 1.1), the version author and the history authors become "anonymous" (but REREAD_AUTHOR,
- * the library), and the NAME_PARAMS keys leave provenance `params` (a `params` left empty goes too, as hwseg.labels writes
- * it). What stays is listed by keptIdentifiers. Names are content, so the document's hash changes: when its version held before
+ * (who drew a shape, label schema 1.1) and `properties.edited_by` (who edited a loaded shape, #254), the names in the records of a shape
+ * (`by`; of its history also `author` and `from.annotator`, #451) and in the document's own `records` (label schema 1.5.0), the version author and
+ * the history authors become "anonymous" (but REREAD_AUTHOR, the library), and the NAME_PARAMS keys leave provenance `params`
+ * (a `params` left empty goes too, as hwseg.labels writes it). What stays is listed by keptIdentifiers. Names are content,
+ * so the document's hash changes: when its version held before
  * (hwseg.labels verify_version), a new version records the change (number + 1, parent = the old hash), so it still holds
  * and the version chain (#10) continues. A version that did not hold before (edits since the last commit) is left as it was.
  */
@@ -819,6 +824,12 @@ async function anonymize(tree: JsonNode, date: string): Promise<void> {
     if (!o || v?.t !== 'str' || v.v === ANON) return false;
     setMember(o, key, { t: 'str', v: ANON });
     return true;
+  };
+  /** a record of a shape: who wrote it, and of an edit, who drew the old shape and who made its voxels */
+  const anonRecord = (r: JsonNode): boolean => {
+    let c = anon(r, 'by');
+    c = anon(r, 'author') || c;
+    return anon(member(r, 'from'), 'annotator') || c;
   };
   const ver = member(tree, 'version');
   const oldHash = strOf(member(ver, 'content_hash'));
@@ -837,8 +848,11 @@ async function anonymize(tree: JsonNode, date: string): Promise<void> {
   }
   for (const a of list(member(tree, 'annotations'))) {
     changed = anon(a, 'author') || changed;
-    for (const r of list(member(member(a, 'properties'), 'records'))) changed = anon(r, 'by') || changed; // who wrote a comment (#462)
+    changed = anon(member(a, 'properties'), 'edited_by') || changed; // who edited a loaded shape (#254)
+    // who wrote a comment (#462), or edited the shape (#451)
+    for (const r of list(member(member(a, 'properties'), 'records'))) changed = anonRecord(r) || changed;
   }
+  for (const r of list(member(tree, 'records'))) changed = anonRecord(r) || changed; // the records of shapes that are gone (#451)
   const anonVersion = (v: JsonNode | undefined) => strOf(member(v, 'author')) === REREAD_AUTHOR || anon(v, 'author');
   anonVersion(ver);
   for (const h of list(member(tree, 'history'))) anonVersion(h);
@@ -852,18 +866,22 @@ async function anonymize(tree: JsonNode, date: string): Promise<void> {
 }
 
 /**
- * True when a label document holds a name: an annotator, an annotation author, a version or history author other than
- * "anonymous" and REREAD_AUTHOR, or a NAME_PARAMS key.
+ * True when a label document holds a name: an annotator, an annotation author or editor (`properties.edited_by`), a version
+ * or history author other than "anonymous" and REREAD_AUTHOR, or a NAME_PARAMS key.
  */
 export function hasNames(doc: LabelDocJson): boolean {
   const named = (v: unknown) => typeof v === 'string' && v !== '' && v !== ANON;
   const byPerson = (v: unknown) => named(v) && v !== REREAD_AUTHOR;
+  const namedRecord = (r: unknown): boolean => isObj(r) && (named(r.by) || named(r.author) || (isObj(r.from) && named(r.from.annotator)));
   return (
     (doc.provenance ?? []).some((p) => named(p.annotator) || NAME_PARAMS.some((k) => isObj(p.params) && k in p.params)) ||
     annotationsList(doc).some(
       (a) =>
-        named(a.author) || (isObj(a.properties) && Array.isArray(a.properties.records) && a.properties.records.some((r) => named(r?.by))),
+        named(a.author) ||
+        (isObj(a.properties) &&
+          (named(a.properties.edited_by) || (Array.isArray(a.properties.records) && a.properties.records.some(namedRecord)))),
     ) ||
+    (Array.isArray(doc.records) && doc.records.some(namedRecord)) ||
     byPerson(doc.version?.author) ||
     (doc.history ?? []).some((h) => byPerson(h?.author))
   );
