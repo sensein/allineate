@@ -102,6 +102,13 @@ if (r1) {
   const anaSaid = await ana.evaluate((l) => l.map((id) => window.__shell.hook().trace.records(id)), [OUT, LINE]);
   check('Ana adds the comments of Ben\'s file: none, and his edits do not come with them', took === 0 && anaSaid.every((l) => !l.length), JSON.stringify([took, anaSaid]));
 }
+// at the cap of the records of deleted shapes (here 0), the file is not saved, and the page says why in one line, without Python's traceback
+{ const fr = ben.frames().find((f) => /\/ng\/index\.html/.test(f.url())), py = (c) => fr.evaluate((x) => window.__hwNg.runPython(x), c);
+  const set = await py('from hwseg import labels as L\nL._was = L.LIMITS["records"]\nL.LIMITS["records"] = 0');
+  const why = await ben.evaluate(() => window.__shell.hook().trace.exportJson().then(() => 'saved', (e) => e.message));
+  const back = await py('from hwseg import labels as L\nL.LIMITS["records"] = L._was');
+  check('more records of deleted shapes than a file can hold: the page says why in one line', set.ok && back.ok
+    && why === 'This file would keep the records of 1 deleted shapes, more than a label file can hold (0), so it was not saved.', JSON.stringify([set, back, why])); }
 
 // ---- opened again by a third person: the same history; an export without edits keeps every record
 const cy = await person('Cy');

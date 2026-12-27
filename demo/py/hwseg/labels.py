@@ -908,6 +908,14 @@ class LabelDocument:
         else:
             older = None
         doc.records = join_records(d.get("records") if ours else None, older)
+        # a record that breaks a rule (of another program, say) is not read: it stays under `extra`, before what is there,
+        # each once, so that opening and saving again does not add it twice
+        refused = [r for r in (d.get("records") or ()) if not is_record(r)] if ours else []
+        if refused:
+            had = doc.extra.get("records", [])
+            had = had if isinstance(had, list) else [had]
+            seen = {_text_of(r) for r in refused}
+            doc.extra["records"] = refused + [r for r in had if _text_of(r) not in seen]
         if deep:
             errs = validate_deep(doc)
             if errs:

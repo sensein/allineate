@@ -87,6 +87,26 @@ def test_records_that_an_older_reader_kept_under_extra_come_back():
     assert back.records == [r0, r1] and back.extra["records"] == ["a text", {"note": "no id"}, {"note": "no id either"}]
 
 
+@pytest.mark.parametrize("bad", [
+    {"at": "2026-12-26T12:00:00Z"}, {"at": "2026-12-26T12:00:00.000+01:00"}, {"id": "short"}, {"by": ""}, {"by": "b" * 201},
+    {"kind": "Shape.delete"}, {"Note": 1}, {"kind": "shape.delete.again"}, {f"f{i}": i for i in range(20)}])
+def test_a_record_that_breaks_a_rule_stays_under_extra(bad):
+    """A record of a deleted shape that this version does not read (written by another program) is not lost when the file is
+    opened and saved: it stays under `extra`, before what is there, and once, also when the file is opened and saved again."""
+    d = drafted().to_dict()
+    r0, r1 = d["records"]
+    wrong = {**r1, **bad}
+    assert not L.is_record(wrong)
+    d["records"], d["extra"] = [r0, wrong], {"records": ["a text", wrong]}
+    assert L.validate(d) == []
+    back = L.LabelDocument.from_dict(d)
+    assert back.records == [r0] and back.extra["records"] == [wrong, "a text"]
+    again = L.LabelDocument.from_dict(json.loads(L.canonical_json(back.to_dict())))
+    assert again.records == [r0] and again.extra == back.extra
+    d.pop("extra")
+    assert L.LabelDocument.from_dict(d).extra == {"records": [wrong]}
+
+
 def test_a_file_before_1_5_0_with_records_of_another_program_opens_and_keeps_them():
     """Before 1.5.0, a top-level `records` is a key of another program: it is not read as the history, nor refused, and it is
     written back as it was (under `extra`, as every unknown key)."""
@@ -155,6 +175,25 @@ def test_a_shape_that_one_input_deleted_and_another_kept_stays_with_the_records_
     cut.records = [took[0], {**took[1], "created": T1}, other]                                 # drawn at another time: another shape
     m = M.merge_documents({"a1": kept, "b2": cut}, merged_by="dave", date="2026-12-26", doc_id="m").doc
     assert m.annotations["a1/s1"].properties["records"] == kept.annotations["s1"].properties["records"] and len(m.records) == 3
+    cut.records = [took[0], {**took[1], "author": "bob"}, other]                               # another author: another shape
+    m = M.merge_documents({"a1": kept, "b2": cut}, merged_by="dave", date="2026-12-26", doc_id="m").doc
+    assert m.annotations["a1/s1"].properties["records"] == kept.annotations["s1"].properties["records"] and len(m.records) == 3
+
+
+@pytest.mark.parametrize("anonymous", ["deleted", "kept"])
+def test_a_deletion_saved_without_names_is_shown_on_the_shape_that_stays(anonymous):
+    """A copy saved without names says "anonymous" for the author: it matches any author, as long as the id and the time it was
+    drawn are the same."""
+    kept, cut = drafted(deleted=False), drafted(deleted=False)
+    del cut.annotations["s1"]
+    took = [rec(9, "s1", "cy", "shape.delete", T3, of="s1", author="ana" if anonymous == "kept" else L.ANONYMOUS, created=T0)]
+    cut.records = took
+    if anonymous == "kept":
+        kept.annotations["s1"].author = L.ANONYMOUS
+    for order in ((("a1", kept), ("b2", cut)), (("b2", cut), ("a1", kept))):
+        m = M.merge_documents(dict(order), merged_by="dave", date="2026-12-26", doc_id="m").doc
+        assert m.annotations["a1/s1"].properties["records"] == L.join_records(kept.annotations["s1"].properties["records"], took)
+        assert m.records == []
 
 
 def test_a_resampled_document_keeps_its_records():
