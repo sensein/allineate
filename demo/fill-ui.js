@@ -31,7 +31,7 @@ export function installFill(o) {
     const text = now.on || !n ? '' : [n.cuts ? 'Cut-outs have a red outline.' : '', n.loose ? 'Labels of a file that have no outline are not shown.' : ''].filter(Boolean).join(' '); if (why.textContent !== text) why.textContent = text;
   }
   function apply() { const t = o.trace(); if (t) { t.setFillShown(now.on, now.alpha / 100); shown = t; } render(); }
-  on.onchange = () => { now = { ...now, on: on.checked }; apply(); };
+  on.onchange = () => { now = { ...now, on: on.checked }; apply(); if (why.textContent) why.scrollIntoView({ block: 'nearest' }); };
   alpha.oninput = () => { now = { ...now, alpha: +alpha.value }; apply(); };
   setInterval(() => { if (o.trace() && o.trace() !== shown) apply(); else render(); }, 400);
   return {
