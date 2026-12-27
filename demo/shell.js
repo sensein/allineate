@@ -215,7 +215,7 @@ function viewNow() {
   try {
     const h = hook(), { ng } = linkView();
     again.talk = talkWithSets(h.trace ? h.trace.savedTalk() : talkBack, project.otherSets(h));
-    if (h.trace) { const o = h.trace.savedOutlines(ng.layers); if (!o) { again.talk = withoutTalk(again.talk); return again.talk && again.talk.away ? { search: location.search, hash: location.hash, again } : null; } ng.layers = drawnAsSaved(ng.layers, o.name, o.ids, o.outlines); }   // null: such a layer was taken away by hand, and the address still has the shapes
+    if (h.trace) { const o = h.trace.savedOutlines(ng.layers); if (!o) { again.talk = withoutTalk(again.talk); return again.talk && again.talk.away ? { search: location.search, hash: location.hash, again: { ...again, ...numbersOf(numbersNow()) } } : null; } ng.layers = drawnAsSaved(ng.layers, o.name, o.ids, o.outlines); }   // null: such a layer was taken away by hand, and the address still has the shapes
     if (savedNotes.hook === h) ng.layers = notesAsSaved(ng.layers, [...savedNotes.has.values()], isNote); return { search, hash: as(ng), again };
   } catch (e) { /* the image is not there yet */ }
   again.talk = firstView === null || opens === firstView ? talkBack : null;
@@ -942,7 +942,13 @@ document.addEventListener('pointerdown', (e) => { if (!$('evenctl').contains(e.t
 window.addEventListener('blur', () => { if (document.activeElement === $('ng')) showEven(false); });   // a click in the viewer's frame
 // A link = this page + sidebar choices + the full Neuroglancer state (layers, view, shader, panel). Segmentation layers carry their
 // run parameters in the source URL, so opening the link regenerates them on demand; the (large) cell-centre annotation layer is left out.
-const uiState = () => ({ ...(current ? current.at : pickers()), ...(current && current.image ? { image: specOf(current.image) } : {}), ...(comparing() ? { views: comparing().arrangement() } : {}), ...(viewSet && hasSets(current) ? { views: { v: 2, ...(setsOn() ? hook().sets.set() : viewSet) } } : viewLooks && isSlab(current) ? { looks: viewLooks } : {}), even: $('even').checked, ...(placesNow ? { places: placesNow } : {}), ...(regions.state() ? { regions: regions.state() } : {}), alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...(window.__modes ? window.__modes.linkState() : {}) });
+const uiState = () => ({ ...(current ? current.at : pickers()), ...(current && current.image ? { image: specOf(current.image) } : {}), ...(comparing() ? { views: comparing().arrangement() } : {}), ...(viewSet && hasSets(current) ? { views: { v: 2, ...(setsOn() ? hook().sets.set() : viewSet) } } : viewLooks && isSlab(current) ? { looks: viewLooks } : {}), even: $('even').checked, ...(placesNow ? { places: placesNow } : {}), ...(regions.state() ? { regions: regions.state() } : {}), alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...numbersOf(numbersNow()), ...(window.__modes ? window.__modes.linkState() : {}) });
+// The highest number that each label ever got ("Cortex 5"), where no shape on screen shows it, so that none is given twice (packages/annotate/src/numbers.ts).
+// numbersBack: those of the view that a link, a project file or a reload brings; they are of its image, the next one that opens. A reload that could not
+// keep the view, as its layer of the shapes was gone, has them beside it (viewNow)
+let numbersBack = null;
+const numbersNow = () => { const t = traceApi(); return t && t.numbers ? t.numbers() : window.__numbersAgain(); }, numbersOf = (n) => (n && Object.keys(n).length ? { numbers: n } : {});
+window.__numbersAgain = () => (frameAgain && frameAgain.numbers ? frameAgain.numbers : from.again && from.again.numbers && (firstView === null || opens === firstView) ? from.again.numbers : numbersBack && opens <= numbersBack.at ? numbersBack.of : null);   // read by the viewer's page (trace-ui.js)
 // What a link carries is said on copy (issue #76): Python code layers are named with their line counts and Python annotation layers
 // with their points, and all of them can be left out. Layers whose code was not approved on this page (waiting, ignored in the review
 // panel of issue #67, or refused) are left out unless the person ticks the one box that keeps them, in the copy notice: a link never
@@ -1420,7 +1426,7 @@ window.__frameGoes = (e, t) => {
   if (frameAgain) { frameAgain.lost = frameAgain.lost || goesOn(t); return; }       // once more, before the shapes were back: what waits is the same
   try {
     const draft = draftOf(t); if (!offer.back && !(draft && drafts.settled)) { offer.lost = offer.lost || goesOn(t); return; }
-    const u = t.unsaved(), had = { t, from: Date.now(), shapes: t.info().edits > 0, talk: JSON.parse(JSON.stringify(t.savedTalk())), draftMark: t.draftMark, draftNow: t.draftNow, draft, unsaved: u && { ...u, away: false }, away: t.awayKinds(), notes: savedNotes.hook === h ? savedNotes.has : null, lost: goesOn(t) };
+    const u = t.unsaved(), had = { t, from: Date.now(), shapes: t.info().edits > 0, talk: JSON.parse(JSON.stringify(t.savedTalk())), draftMark: t.draftMark, draftNow: t.draftNow, draft, unsaved: u && { ...u, away: false }, away: t.awayKinds(), notes: savedNotes.hook === h ? savedNotes.has : null, numbers: t.numbers(), lost: goesOn(t) };
     keepView(); if (offer.back) savedShapes.park(h); frameAgain = had; void drafts.flush();
   } catch (err) { banner.log('saved shapes: ' + (err.message || err), 'error'); }
 };
@@ -1511,6 +1517,7 @@ const rebase = (ng) => onThisSite(ng, new URL('.', location.href).href);        
 const sayUnread = (read, what) => { const t = problemsText(read, what); if (t) { banner.log(t, 'error'); nameNote = [t, nameNote].filter(Boolean).join(' '); } };
 /** set the sidebar from a link's (or project's) `ui`; returns the notice about its model, if any */
 function applyUi(ui, pick = {}) {
+  numbersBack = ui.numbers ? { of: ui.numbers, at: opens + 1 } : null;
   const start = assets.find((a) => a.zarr === pick.id) || assets.find((a) => a.stain === (ui.stain || pick.stain || 'YO') && a.sub === (ui.sub || pick.sub || 'MITU01') && a.sample === (ui.sample || pick.sample || '98')) || assets.find((a) => a.stain === 'YO' && a.sub === 'MITU01') || assets[0];
   // a link may name a model that is now experimental or retired (issue #6): show it, never switch silently
   const linkModel = ui.model && registry ? registry.models.find((m) => m.id === ui.model) : null;

@@ -104,7 +104,9 @@ await p.click('#hw-sidetabs [data-side="list"]'); check('... in the list too', !
 await p.evaluate(() => { const b = document.getElementById('hw-blind'); b.checked = false; b.dispatchEvent(new Event('change')); }); check('they are back after it', await until(p, () => !document.getElementById('hw-found').hidden, 5000));
 await p.click('#hw-found-drop'); check('Remove all leaves none', !(await found()).length && !(await p.isVisible('#hw-found')));
 await p.click('#hw-sidetabs [data-side="run"]'); const told = await run(); const n1 = (await shapes()).length, more = (await found()).length; await p.click('#hw-sidetabs [data-side="list"]'); check('they can be made again', more > 0 && await p.isVisible('#hw-found-keep'), told); await p.click('#hw-found-keep', { timeout: 5000 }).catch(() => {});
-check('Keep all keeps them in one step', (await until(p, (n) => window.__shell.hook().trace.regions().length === n, 20000, n1 + more)) && !(await found()).length); await p.click('#trace-undo'); check('... that one Undo takes back', await until(p, (n) => window.__shell.hook().trace.regions().length === n, 10000, n1));
+check('Keep all keeps them in one step', (await until(p, (n) => window.__shell.hook().trace.regions().length === n, 20000, n1 + more)) && !(await found()).length);
+{ const l = (await p.evaluate(() => window.__shell.hook().trace.regions())).map((r) => `${JSON.stringify(r.label)} ${r.number}`); check('each has its own number', l.every((x) => / [1-9]\d*$/.test(x)) && new Set(l).size === l.length, l.join(', ')); }
+await p.click('#trace-undo'); check('... that one Undo takes back', await until(p, (n) => window.__shell.hook().trace.regions().length === n, 10000, n1));
 
 // ---- a leaving of the plane, and a click on the image
 await p.click('#hw-sidetabs [data-side="run"]'); await run(); const disk = (await found())[0]; await p.evaluate((id) => window.__shell.hook().trace.goToProposal(id), disk.id);

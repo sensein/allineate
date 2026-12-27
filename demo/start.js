@@ -50,7 +50,7 @@
         store?.removeItem(AGAIN_KEY);
         return plain;
       }
-      const { explore, corrected, aligned, talk } = k.again ?? { explore: "view" };
+      const { explore, corrected, aligned, talk, numbers } = k.again ?? { explore: "view" };
       return {
         search: k.search,
         hash: k.hash,
@@ -58,7 +58,8 @@
           explore: explore === "browse" ? "browse" : "view",
           corrected: !!corrected,
           aligned: !!aligned,
-          ...talk === void 0 ? {} : { talk }
+          ...talk === void 0 ? {} : { talk },
+          ...numbers === void 0 ? {} : { numbers }
         }
       };
     } catch {
@@ -156,7 +157,8 @@
     ["annotate", "Annotate", isRecord],
     ["review", "Review", isRecord],
     ["explore", "list of Explore", isRecord],
-    ["regions", "regions", isRecord]
+    ["regions", "regions", isRecord],
+    ["numbers", "numbers of the shapes", isRecord]
   ];
   function readableChoices(ui) {
     const out = { ...ui };
