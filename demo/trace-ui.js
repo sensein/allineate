@@ -99,11 +99,16 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // this page does not (Away of comments.ts); loose: the saved form of a shape whose comment was deleted, and no file has that yet
   const back = (() => { try { const f = window.parent !== window && window.parent.__talkAgain; return f ? readTalk(f()) : null; } catch (e) { return null; } })(), left = new Map(back ? back.of : []), loose = new WeakSet();   // another origin above: none
   let away = back ? back.away : null, missed = 0, renew = 0, seenAway = {}, asked = !(back && back.asset);
+  /** the image layer of the image `want`, and that image; null when no layer on screen has it */
+  const layerOf = (j, want) => {
+    for (const l of j.layers || []) if (l && l.type === 'image') { try { const s = imageSource({ ...j, layers: [l] }); if (s.ids.join('+') === want) return { l, s }; } catch (e) { /* not a volume this page reads */ } }
+    return null;
+  };
   /** The image of the shapes: the image layer that `want` names, else the first one. Moving an image layer in the list does not change it, as
-   *  when a second stain is on top after a reload (#521). want: the image of the labels in use, or of the view a reload kept */
-  const imageOf = (j = core.state(), want = grid ? grid.asset : back && back.asset) => {
-    if (want) for (const l of j.layers || []) if (l && l.type === 'image') { try { const s = imageSource({ ...j, layers: [l] }); if (s.ids.join('+') === want) return s; } catch (e) { /* not a volume this page reads */ } }
-    return imageSource(j);
+   *  when a second stain is on top after a reload (#521). want: the image of the shapes here (or of their undo steps), or of what a reload brings
+   *  back. Without either, a new shape goes to the first image layer */
+  const imageOf = (j = core.state(), want = grid && (store.edits.length || store.canUndo) ? grid.asset : back && (own.size || left.size || away) ? back.asset : null) => {
+    const o = want && layerOf(j, want); return o ? o.s : imageSource(j);
   };
   const imageIds = () => { try { return imageOf().ids.join('+'); } catch (e) { return null; } };   // null: there is none yet
   // own: the shapes drawn here, as last saved, that the reload is to bring back from the view (#531). One that is not here waits while its layer waits
@@ -938,7 +943,10 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   async function loadJson(text, replace = false) {
     const at = cleared, d = JSON.parse(text), lab = d && d.schema === 'hwseg.project' ? d.labels : d, vol = lab && lab.volume; if (!vol) throw new Error('not a label document (docs/labels/SCHEMA.md)');
     checkLabelFile(d);
-    const src = imageOf(core.state(), vol.asset || undefined);
+    // with shapes here (or their undo steps), the file is for their image: the labels of another stain on screen do not mix with them
+    const j = core.state(), inUse = !replace && grid && (store.edits.length || store.canUndo), other = inUse && vol.asset && vol.asset !== grid.asset ? layerOf(j, vol.asset) : null;
+    if (other) { const mine = layerOf(j, grid.asset); throw new Error(`these labels are of the image layer "${other.l.name}", and the shapes here are on ${mine ? `"${mine.l.name}"` : 'another image'}: save and clear them first`); }
+    const src = imageOf(j, inUse ? grid.asset : vol.asset || undefined);
     // a slab was named by some of its strips before, and its grid was smaller (#295)
     const named = vol.asset ? vol.asset.split('+') : [], inIt = (a, b) => a.every((id) => b.includes(id)), OLDER = 'These labels were made with an earlier version of this page and cannot be opened here. The file is unchanged.';
     if (vol.asset && vol.asset !== src.ids.join('+') && src.virtual && named.length > 1 && (inIt(named, src.ids) || inIt(src.ids, named))) throw new Error(OLDER);

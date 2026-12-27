@@ -1,6 +1,7 @@
 // Shapes on a slab with a second stain, after the person moved the image layers (issue #521). The second stain on top does not change the
 // image of the shapes: a new shape goes with the others, and after a reload all of them come back, with their comment, and nothing is said to
-// be missing. The order of the layers stays as the person left it. Env: SITE, SHOT_DIR, PORT
+// be missing. The order of the layers stays as the person left it. Without shapes, a new shape goes to the image on top, and a label file of the
+// other stain does not mix with the shapes. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { readProject } from '../project.js';
@@ -34,7 +35,8 @@ await draw(0); await draw(800); await p.evaluate(async () => { const t = window.
 let now = await state(); const lec = now.asset, f1 = await save(); check('two shapes and a comment, saved', now.shapes === 2 && f1.q === '' && f1.docs.length === 1 && f1.docs[0].annotations.length === 2, J([now, f1.q]));
 
 // ---- the second stain on top
-await p.evaluate(() => window.__shell.hook().core.setLayers((L) => { const k = L.map((l, i) => (l.type === 'image' ? i : -1)).filter((i) => i >= 0), out = L.slice(); [out[k[0]], out[k[1]]] = [L[k[1]], L[k[0]]]; return out; })); await sleep(1500);
+const swap = async () => { await p.evaluate(() => window.__shell.hook().core.setLayers((L) => { const k = L.map((l, i) => (l.type === 'image' ? i : -1)).filter((i) => i >= 0), out = L.slice(); [out[k[0]], out[k[1]]] = [L[k[1]], L[k[0]]]; return out; })); await sleep(1500); };
+await swap();
 const moved = await images(); check('the person moves the second stain on top', moved[0] === first[1] && moved[1] === first[0], J(moved));
 const err = await draw(1600); now = await state(); check('a new shape goes with the others, on the image of the first stain', err === '' && now.shapes === 3 && now.asset === lec, J([err, now]));
 const f2 = await save(); check('... and Save writes the three on that image', f2.q === '' && f2.docs.length === 1 && f2.docs[0].annotations.length === 3 && f2.docs[0].volume.asset === lec, J([f2.q, f2.docs.map((d) => [d.volume.asset === lec, d.annotations.length])]));
@@ -44,6 +46,21 @@ await p.reload(); await ready(); const back = await until(() => { const t = wind
 check('after a reload the three shapes and the comment are back, and nothing is missing or unsaved', back && now.shapes === 3 && J(now.comments) === J(['Look here.']) && now.away === null && now.unsaved === 0 && now.asset === lec && !/another volume|could not/.test(now.told), J(now));
 check('... and the layers are in the order the person left them', J(await images()) === J(moved), J(await images()));
 const f3 = await save(); check('... and Save asks nothing and writes the three', f3.q === '' && f3.docs.length === 1 && f3.docs[0].annotations.length === 3, J([f3.q, f3.docs.map((d) => d.annotations.length)]));
+
+
+// ---- without shapes, a new shape goes to the image on top: after a reload, and after an undo
+const clear = async () => { await p.evaluate(() => window.__shell.hook().trace.clear()); await sleep(500); };
+await clear(); let err2 = await draw(0); now = await state(); const nn = now.asset;
+check('cleared after the reload: a new shape goes to the second stain, which is on top', err2 === '' && now.shapes === 1 && !!nn && nn !== lec, J([err2, now]));
+await draw(800); const f4 = await save(), nnFile = f4.docs[0]; check('... and Save writes it on that image', f4.q === '' && f4.docs.length === 1 && nnFile.annotations.length === 2 && nnFile.volume.asset === nn, J([f4.q, f4.docs.map((d) => [d.volume.asset === nn, d.annotations.length])]));
+await clear(); await swap(); err2 = await draw(0); const onFirst = (await state()).asset; await swap(); await p.evaluate(() => window.__shell.hook().trace.undo()); await sleep(500); err2 += await draw(0); now = await state();
+check('a shape on the first stain, the second on top, and Undo: a new shape goes to the second', err2 === '' && onFirst === lec && now.shapes === 1 && now.asset === nn && nn !== lec, J([err2, onFirst === lec, now]));
+
+// ---- a label file of the second stain does not mix with a shape on the first
+await p.evaluate(() => window.__shell.hook().trace.undo()); await sleep(500); await swap(); err2 = await draw(0); await swap(); const one = await state();
+await p.setInputFiles('#trace-load', { name: 'second-stain.json', mimeType: 'application/json', buffer: Buffer.from(J(nnFile)) }); await sleep(3000); now = await state();
+const names = await images(); check('one shape on the first stain, and "Load labels" with a file of the second: it is refused, and the page says whose labels they are', err2 === '' && one.shapes === 1 && one.asset === lec && now.shapes === 1 && now.asset === lec && now.told.includes(`these labels are of the image layer "${names[0]}", and the shapes here are on "${names[1]}": save and clear them first`), J([err2, one.shapes, one.asset === lec, now.shapes, now.asset === lec, now.told]));
+const f5 = await save(); check('... and Save writes the one shape, on the first stain', f5.docs.length === 1 && f5.docs[0].annotations.length === 1 && f5.docs[0].volume.asset === lec, J([f5.q, f5.docs.map((d) => [d.volume.asset === lec, d.annotations.length])]));
 
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 console.log(fails ? `${fails} failed` : 'all passed'); await browser.close(); srv.kill(); process.exit(fails ? 1 : 0);
