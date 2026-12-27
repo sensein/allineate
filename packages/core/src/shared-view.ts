@@ -27,8 +27,8 @@ const hasViews = (x: unknown) => isRecord(x) && Array.isArray(x.views);
 const hasChannels = (x: unknown) => isRecord(x) && Array.isArray(x.channels);
 /**
  * The choices of a view (`ui`), in words for the person, and the form of each: one value, or what its reader starts from. The
- * readers of the last seven check every value inside: readViewSet and readArrangement (`views`), readLooks (`looks`),
- * parseChannelState (`ch`), decodeModes and readChoice (`regions`). Not here: `image`, because an image that is none is refused
+ * readers of the last eight check every value inside: readViewSet and readArrangement (`views`), readLooks (`looks`),
+ * parseChannelState (`ch`), decodeModes, readChoice (`regions`) and ShapeNumbers (`numbers`). Not here: `image`, because an image that is none is refused
  * by its reader (image-spec.ts) with a message, and no other image opens in its place.
  */
 const CHOICES: readonly (readonly [key: string, words: string, form: (x: unknown) => boolean])[] = [
@@ -58,6 +58,7 @@ const CHOICES: readonly (readonly [key: string, words: string, form: (x: unknown
   ['review', 'Review', isRecord],
   ['explore', 'list of Explore', isRecord],
   ['regions', 'regions', isRecord],
+  ['numbers', 'numbers of the shapes', isRecord],
 ];
 
 /** `ui` with only the choices that have their form, and the names of the others. A choice that is null counts as not made. */

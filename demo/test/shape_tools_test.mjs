@@ -14,7 +14,7 @@ recordedLists(browser);
 const TOOLS = ['#hw-sel-fill', '#trace-toggle-closed', '#trace-simplify-shape', '#trace-del-vertex'];
 for (const [size, width, height, touch] of [['1440x900', 1440, 900, false], ['1180x820', 1180, 820, true], ['820x1180', 820, 1180, true]]) {
   const p = await (await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch })).newPage(); p.on('pageerror', (e) => check(`${size}: page error`, false, e.message));
-  await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
+  await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01&sample=98&stain=YO`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
   const wait = (f, a = null, ms = 15000) => p.waitForFunction(f, a, { timeout: ms }).then(() => true, () => false);
   const ids = () => p.evaluate(() => window.__shell.hook().trace.shapes().map((s) => s.id)), picked = () => p.evaluate(() => (window.__shell.hook().trace.selection() || {}).id || null);
   const count = (n) => wait((k) => window.__shell.hook().trace.shapes().length === k && document.querySelectorAll('#regions-list li[data-id]').length === k, n, 90000);
@@ -82,7 +82,7 @@ for (const [size, width, height, touch] of [['1440x900', 1440, 900, false], ['11
 }
 // ---- the bar has the same height with every tool and with a selected shape, also with letters about 10 % wider: the image does not jump
 for (const [width, height, touch] of [[1194, 834, true], [1180, 820, true], [1024, 768, true], [834, 1194, true], [820, 1180, true], [768, 1024, true], [1180, 820, false], [1024, 768, false]]) {
-  const p = await (await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch })).newPage(); await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`);
+  const p = await (await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch })).newPage(); await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01&sample=98&stain=YO`);
   await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1000);
   await p.evaluate(async () => { const h = window.__shell.hook(), c = h.core.position(), n = Object.keys(h.core.state().dimensions), ix = n.indexOf('x'), iy = n.indexOf('y'); await h.trace.trace([[0, 0], [700, 0], [700, 700], [0, 700]].map(([x, y]) => { const q = [...c]; q[ix] += x; q[iy] += y; return q; }), 'z', { mode: 'add' }, { kind: 'polygon', fill: false }); });
   const seen = {}, next = { as: new Set(), wide: new Set() }, high = async (k) => { await sleep(300); seen[k] = await p.$eval('#ng', (e) => Math.round(e.getBoundingClientRect().height)); const at = await p.$eval('#hw-plane-next', (e) => { const r = e.getBoundingClientRect(); return `${Math.round(r.x)},${Math.round(r.y)}`; }); (k.endsWith(' wide') ? next.wide : next.as).add(at); }, tool = (t) => p.click(`#hw-rail button[data-tool="${t}"]`);
