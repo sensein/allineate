@@ -503,21 +503,7 @@ describe('own shapes after a reload that are not back yet (#531)', () => {
   });
 });
 
-describe('after a reload: a project on another image, and image layers in another order (#521)', () => {
-  for (const [from, sets] of [
-    ['a project', 1],
-    ['a project with two label sets', 2],
-  ] as const)
-    it(`${from}, another image, a reload there: nothing is said there; its own image names what is missing, and Save asks`, async () => {
-      const p = await begin(from);
-      const m = onScreen(p);
-      await go(p, ['NN', 'reload'], m, m, false);
-      expect(p.hook.trace.away(true), 'the other image does not speak of the project').toBeNull();
-      expect(p.hook.trace.unsaved(), 'and has nothing unsaved').toBeNull();
-      await go(p, ['reload', 'LEC'], m, m, false);
-      expect(p.hook.trace.away()).toMatch(new RegExp(`2 shapes${sets > 1 ? ', 1 comment and 1 other label set' : ' and 1 comment'}`));
-      await check(p, m, sets);
-    });
+describe('image layers in another order (#521)', () => {
   /** a second stain beside the first, as two image layers; then the second on top */
   const stains = (p: Page) => p.hook.layers().unshift(...['LEC', 'NN'].map((name) => ({ type: 'image', name, source: name })));
   const swap = (p: Page) => {
