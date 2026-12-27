@@ -31,9 +31,10 @@ async function site(rate, broken = '') {
 const WATCH = () => {
   if (window.top !== window) return;
   const seen = (window.__frames = []), box = (e) => { const r = e && e.getBoundingClientRect(); return r && r.width > 1 && r.height > 1 && getComputedStyle(e).visibility !== 'hidden' ? [r.left, r.top, r.right, r.bottom].map(Math.round) : null; };
+  const front = (e) => { const b = box(e); return !!b && e.contains(document.elementFromPoint((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)); };   // nothing lies over it
   const frame = () => {
     const main = box(document.querySelector('#app > main')), e = document.getElementById('hw-loading');
-    if (main) { const now = { lines: e ? [...e.children].map((p) => p.textContent) : null, box: box(e), bar: !!box(document.getElementById('hw-top')), main }, last = seen.at(-1); if (!last || JSON.stringify({ ...last, t: 0 }) !== JSON.stringify({ ...now, t: 0 })) seen.push({ t: Math.round(performance.now()), ...now }); }
+    if (main) { const now = { lines: e ? [...e.children].map((p) => p.textContent) : null, box: box(e), front: front(e), bar: !!box(document.getElementById('hw-top')), main }, last = seen.at(-1); if (!last || JSON.stringify({ ...last, t: 0 }) !== JSON.stringify({ ...now, t: 0 })) seen.push({ t: Math.round(performance.now()), ...now }); }
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
@@ -51,6 +52,7 @@ async function open(at, query, { width = 1400, height = 860, kept = {} } = {}) {
 const bar = (p) => p.waitForSelector('#hw-top', { state: 'attached', timeout: 120000 });
 
 async function slow(name, query, says, { over = false, o = {}, act = null } = {}) {
+  const later = !!(o.kept && o.kept['hw-py-code']);   // not the first visit
   const at = await site(125000), { p, close } = await open(at, query, o); if (act) await act(p);
   const text = p.locator('#hw-loading'), line = (t) => text.getByText(t, { exact: true });
   await line(says).waitFor({ timeout: 25000 }).catch(() => {}); const role = await text.evaluate((e) => [e.getAttribute('role'), e.getAttribute('aria-atomic')].join(), null, { timeout: 1000 }).catch(() => 'no text');
@@ -61,14 +63,17 @@ async function slow(name, query, says, { over = false, o = {}, act = null } = {}
   const first = frames.find((f) => f.lines && f.lines.length), two = frames.find((f) => f.lines && f.lines.length > 1), top = frames.find((f) => f.bar), [l, t, r, b] = first ? first.box || [] : [], m = frames[0].main;
   console.log(`      ${name}: drawn after ${frames[0].t / 1000} s, "${says}" after ${first && first.t / 1000} s, the second line after ${two && two.t / 1000} s, the top bar after ${top && top.t / 1000} s`);
   check(`${name}: says "${says}" on screen`, first && first.lines.join() === says && l >= 0 && t >= 0 && r <= (o.width || 1400) && b <= (o.height || 860), JSON.stringify(first));
+  check(`${name}: nothing lies over the text`, first && frames.every((f) => !f.lines || !f.lines.length || f.front), JSON.stringify(frames.filter((f) => f.lines && f.lines.length && !f.front)));
+  check(`${name}: the text waits for a second, so that it does not flash on a usual connection`, first && first.t - frames[0].t > 900, first && first.t - frames[0].t);
   check(`${name}: ${over ? 'over the viewer, which has the whole width' : 'beside the viewer, not over it'}`, first && (over ? l >= m[0] && t >= m[1] && b < m[3] : r <= m[0] || l >= m[2] || t >= m[3] || b <= m[1]), JSON.stringify([first && first.box, m]));
-  check(`${name}: after 10 s it adds that the connection is slow, once`, two && two.t - first.t > 7000 && two.t - first.t < 11500 && frames.every((f) => !f.lines || [[], [says], [says, SLOW]].some((x) => x.join() === f.lines.join())), JSON.stringify([two && two.t - first.t, two && two.lines]));
+  check(`${name}: after 10 s it adds that the connection is slow, once`, two && two.t > 10000 && two.t < 12500 && frames.every((f) => !f.lines || [[], [says], [says, SLOW]].some((x) => x.join() === f.lines.join())), JSON.stringify([two && two.t, two && two.lines]));
   check(`${name}: it is a status that a screen reader reads line by line`, role === 'status,false', role);
   check(`${name}: the text goes as the content comes`, top && !top.lines && frames.slice(frames.indexOf(top)).every((f) => !f.lines));
   check(`${name}: the viewer stays where it is while the page loads`, frames.filter((f) => !f.bar).every((f) => f.main.join() === m.join()), JSON.stringify([...new Set(frames.map((f) => f.main.join()))]));
   const missed = read.filter(([f, from, to]) => top && from > frames[0].t && to < top.t && !early.includes(f)).map(([f]) => f);
   const times = (f) => once.filter((a) => a === f).length, twice = early.filter((f) => f !== 'shell.js' && times(f) !== 1 && !(f === 'assets.json' && /Explore/.test(says) && times(f) === 2));   // Explore's list reads this one again, from the browser's cache, which Playwright switches off
   check(`${name}: every file that the top bar waits for is asked for early, and once`, early.length > 1 && !missed.length && !twice.length, `not early: ${missed.join(', ') || 'none'}; not once: ${twice.map((f) => `${f} ${times(f)}`).join(', ') || 'none'}`);
+  check(`${name}: the first example for Python is asked for on ${later ? 'the first visit only' : 'a first visit'}`, once.includes('py/demos/03_blobs.py') === !later);
 }
 
 await Promise.all([
@@ -81,7 +86,7 @@ await Promise.all([
   slow('Explore without its list', '?app=explore', 'Loading Explore', { over: true, o: { kept: { 'hw-explore-panel': 'closed' } } }),
   slow('Review with a set', '?review=example', 'Loading Review'),
   slow('A project file opened on the front page', '', 'Loading Explore', { act: (p) => p.setInputFiles('#f-project', { name: 'none.zip', mimeType: 'application/zip', buffer: Buffer.from('no project') }) }),
-  slow('Annotate on a narrow window', '?app=annotate', 'Loading Annotate', { o: { width: 600, height: 900 } }),
+  slow('Annotate on a narrow window', '?app=annotate', 'Loading Annotate', { o: { width: 600, height: 900, kept: { 'hw-py-code': '1 + 1' } } }),
 ]);
 
 // ---- a part that does not come
