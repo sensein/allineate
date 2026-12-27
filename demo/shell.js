@@ -612,6 +612,16 @@ const looked = new Set();
 // Strips of the slabs on screen without a clear answer so far (#395): zarr id -> since when it waits without news from the archive, or 0 when its answer
 // does not tell. The note names them, those that wait after Zarr.newsLimit: missing data must not pass for empty tissue. `inNote`: those it has named so far.
 const unclear = new Map(), inNote = new Set();
+// On a slow connection their lists of files wait behind the images, which the viewer reads in its own frame (#438). What comes there is news too, while a list
+// still waits for a connection (zarr.js READS); from then on only its own data are.
+let cameAt = 0;
+const hearFrame = () => { const h = hook(), r = h && h.reads; if (r && r.heard > cameAt && Zarr.reads) { cameAt = r.heard; Zarr.reads.hear(r.answered); } };
+setInterval(hearFrame, 1000);
+/** whether a strip that waits since `since` has waited too long: 0 is an answer that does not tell. Asks the frame first, since the timers of a hidden page run late */
+const noNews = (since) => {
+  hearFrame(); const heard = Zarr.reads ? [...Zarr.reads.on].filter((r) => r.small).map((r) => r.last) : [];
+  return !since || Date.now() - Math.max(since, ...heard) >= Zarr.newsLimit;
+};
 let lack = { stop: new AbortController() };                                    // the look at the strips on screen: it stops with their slab
 /** zarr ids of the strips of a slab that are left out because the archive states them on top of others; `p`: its places (ng-hook.js) */
 const notShown = (s, p) => (s.joined && p.known ? p.over.filter((id) => !p.back.includes(id)) : p.over);
@@ -631,7 +641,8 @@ function updateLacking(h, on, show) {
   const write = async () => { const [text, open] = await lackingText(h, slabs); if (signal.aborted) return; for (const id of open) inNote.add(id); show(said = text); };
   const soon = () => { if (due) return; due = true; after(said ? 5000 : 1000, () => { due = false; write(); }); };   // several strips at once: a screen reader reads the whole note at each change
   // a clear answer: those that wait get their time anew, since a slow connection is not a silent archive. A strip that the note names stays named until its own answer
-  const news = () => { const now = Date.now(); for (const [id, since] of unclear) if (since && !inNote.has(id)) unclear.set(id, now); after(Zarr.newsLimit + 50, write); };
+  const news = () => { const now = Date.now(); for (const [id, since] of unclear) if (since && !inNote.has(id)) unclear.set(id, now); };
+  let late = ''; const watch = () => after(1000, () => { const now = [...unclear].filter(([id, since]) => !inNote.has(id) && noNews(since)).map(([id]) => id).join(); if (now !== late) { late = now; if (now) write(); } if (unclear.size) watch(); });
   const look = async (id, again) => {
     const z = strips.get(id);
     try {
@@ -643,7 +654,7 @@ function updateLacking(h, on, show) {
   };
   const line = new Line(2);                                                      // two at once: the others of the browser's six connections stay free for the image
   const ask = (id, wait, again) => line.go(0, () => look(id, again), signal).catch(() => { if (!signal.aborted) after(wait, () => ask(id, Math.min(2 * wait, 300000), true)); });
-  soon(); after(Zarr.newsLimit + 50, write); Promise.all([...strips.keys()].map((id) => ask(id, 5000))).then(write);
+  soon(); watch(); Promise.all([...strips.keys()].map((id) => ask(id, 5000))).then(write);
 }
 /** the note, and the zarr ids of the strips that it names as not known */
 async function lackingText(h, slabs) {
@@ -658,7 +669,7 @@ async function lackingText(h, slabs) {
     const shown = (what) => rows.filter((q) => s.ids.includes(q.zarr) && !off.includes(q.zarr) && lacking.get(q.zarr) === what).map((q) => q.chunk).sort((x, y) => x - y), none = shown('image'), part = shown('part');
     if (none.length) lines.push(`The archive has no image data for ${names(none)} of this slab (${a.stain}): the place stays black where no other strip covers it.`);
     if (part.length) lines.push(`${names(part).replace(/^s/, 'S')} of this slab (${a.stain}) ${part.length > 1 ? 'are' : 'is'} incomplete in the archive: parts are missing, also at some zoom levels. Black areas there are missing data, not empty tissue.`);
-    const unsaid = rows.filter((q) => unclear.has(q.zarr) && (inNote.has(q.zarr) || Date.now() - unclear.get(q.zarr) >= Zarr.newsLimit) && !off.includes(q.zarr)).sort((x, y) => x.chunk - y.chunk); open.push(...unsaid.map((q) => q.zarr));
+    const unsaid = rows.filter((q) => unclear.has(q.zarr) && (inNote.has(q.zarr) || noNews(unclear.get(q.zarr))) && !off.includes(q.zarr)).sort((x, y) => x.chunk - y.chunk); open.push(...unsaid.map((q) => q.zarr));
     if (unsaid.length) lines.push(`The archive has not said whether ${names(unsaid.map((q) => q.chunk))} of this slab (${a.stain}) ${unsaid.length > 1 ? 'are' : 'is'} complete.`);
   }
   return [lines.join(' '), open];

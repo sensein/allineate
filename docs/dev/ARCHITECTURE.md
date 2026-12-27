@@ -480,8 +480,12 @@ So what comes for others counts for it too, until a read asked for after it is a
 own. Neuroglancer reads the MRI itself, and the page does not see these reads. `MissingParts` (`parts.ts`) looks each second
 whether parts of it have come, and they count as well. At 3 Mbit/s the parts of a slab waited more than a minute behind the MRI.
 A small picture goes behind all others, so its minute starts with its answer, and so does that of a read outside the viewer's page
-(a model run, for example), which does not hear what comes for the viewer. The files with the sizes of a strip have a limit of their
-own (`Zarr.metaLimit`).
+(a model run, for example), which does not hear what comes for the viewer.
+
+The small files of a strip and the lists of its files have the same limit. The app page asks for the lists, outside the viewer's frame,
+and each second it takes over from the frame when something last came there (#438). So on a slow connection, where a list waits behind
+the images, the page does not say that the archive has not answered. It says so 20 seconds (`Zarr.newsLimit`) after the last data, or
+after a list has a connection of its own and gets nothing.
 
 **Opening a slab** (#329). Chunks are unpacked in up to four workers (`demo/unpack.js`, `demo/unpack-worker.js`), so the page
 answers meanwhile. A worker has two chunks at most. The others wait in the page, the coarsest level first, and one that nobody
