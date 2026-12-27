@@ -198,3 +198,13 @@ describe('Results, when something comes later', () => {
     expect(fitTo(chosen, { ...has(false, []), near: [], missing }, 'YO')).toEqual({ set: null, note: 'M 9 is not in the list.' });
   });
 });
+
+describe('how the MRI, the photo and other slabs are shown (#547)', () => {
+  const looks = { mri: { black: 5, white: 60 }, photo: { gamma: 1.6 } };
+  it('goes along to the next slab, also to one that has no MRI, and into links', () => {
+    const now = made('mri', ['mri', 'photo', 'stains'], { looks });
+    expect(fitTo(now, { ...three, others: ['photo'] }, 'NN').set?.looks).toEqual(looks);
+    expect(readViewSet(JSON.parse(JSON.stringify(now)))?.looks).toEqual(looks);
+    expect(readViewSet(made('mri', ['mri', 'stains']))).not.toHaveProperty('looks');
+  });
+});

@@ -477,6 +477,22 @@ function resetStain(o, s, layer) {
   const out = colored(resetChannel(s, look, layer));
   return comesUp ? { ...out, blend: look.blend } : out;
 }
+function rangeSet(o, s, layer) {
+  const c = entry(s, layer);
+  const e = c && openedEntry(o, s, c);
+  return !!c && !!e && !sameNumbers(c, e, ["lo", "hi", "gamma"]);
+}
+function isLook(o, s, layer) {
+  const c = entry(s, layer);
+  const e = c && openedEntry(o, s, c);
+  return !c || !e || c.color === e.color && c.lut === e.lut && sameNumbers(c, e);
+}
+function backToLook(o, s, layer) {
+  return withChannels(s, (c) => {
+    const e = c.layer === layer && openedEntry(o, s, c);
+    return e ? { ...c, ...numbersOf(e), color: e.color, lut: e.lut, kind: e.kind } : c;
+  });
+}
 function colored(s) {
   const bare = (c) => c.kind !== "custom" && c.color === "#ffffff" && c.lut === "color";
   if (s.channels.filter((c) => c.visible).length < 2 || !s.channels.some((c) => c.visible && bare(c))) return s;
@@ -775,6 +791,7 @@ export {
   asChannelLayer,
   autoWindow,
   backTo,
+  backToLook,
   channelControls,
   channelFromLayer,
   channelKind,
@@ -786,6 +803,7 @@ export {
   controlDefaults,
   gapText,
   isChannelShader,
+  isLook,
   isOriginal,
   isReset,
   isShown,
@@ -802,6 +820,7 @@ export {
   parseStainList,
   presetLook,
   presetOf,
+  rangeSet,
   rangesKept,
   resetChannel,
   resetStain,

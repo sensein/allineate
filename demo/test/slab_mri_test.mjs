@@ -16,6 +16,7 @@
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import { ctl, freehand, press, runNamed } from './controls.mjs';
+import * as D from './display.mjs';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -123,11 +124,11 @@ try {
   check('nothing of the MRI or the photo is read before it is asked for', asked === 0 && !photosRead, `${asked} ${photosRead}`);
   await page.click('#set-mri'); await on(page, 3); check('the MRI and the photo stand beside the stains', await loaded(page) && await names(page) === 'MRI | photo | YO,NN,LEC', await names(page));
   check('it says what it is and how sure its place is', /^MRI, cut in this plane\. Approximate: fitted by software, about [\d.]+ mm off, not checked\. \/\/ Photo of the cut face: one plane, it does not follow the depth\. Fit: good, about [\d.]+ mm off, found by software, not checked\.$/.test(await words(page)), await words(page));
-  { // where stains lie over each other, "Original" brings the page's own colors back (issue #482); the MRI and the photo have none to choose
+  { // where stains lie over each other, "Reset" brings the page's own color of a stain back (issues #482, #547)
     const drawn = () => ng(page).evaluate(() => JSON.stringify(window.__hwNg.core.viewer.layerManager.managedLayers.filter((l) => l.name.startsWith('view: ')).map((l) => { const s = l.layer.toJSON(), { color = '#ffffff', fire = false, contrast = 1, brightness = 0 } = s.shaderControls || {}; return [l.name, s.shader, color, fire, contrast, brightness, s.blend, s.opacity]; }).sort()));   // without the range, which the page measures in its own time (#306)
-    const first = await drawn(), pick = async (p) => { await page.evaluate((q) => document.querySelector(`#ch-presets [data-preset="${q}"]`).click(), p); await page.waitForTimeout(1500); await on(page, 3); await loaded(page); };
-    await pick('composite'); const other = await drawn(); await pick('original'); const last = await drawn();
-    check('Original brings back the colors of all views', /#4be06b/.test(first) && other !== first && last === first, last === first ? '' : `${first.replace(/#uicontrol[^"]*/g, '')} -> ${last.replace(/#uicontrol[^"]*/g, '')}`.slice(0, 1500)); }
+    await D.open(page); await page.locator('#ci-views').getByText('YO + NN + LEC', { exact: true }).click(); await page.waitForTimeout(900); const first = await drawn(), rest = async () => { await page.waitForTimeout(1500); await on(page, 3); await loaded(page); };
+    await D.choose(page, 'NN'); await D.paint(page, 'NN', '#ff8800'); await rest(); const other = await drawn(); await page.click('#ci-reset'); await rest(); const last = await drawn(); await D.open(page, false);
+    check('Reset brings back the colors of all views', /#4be06b/.test(first) && other !== first && last === first, last === first ? '' : `${first.replace(/#uicontrol[^"]*/g, '')} -> ${last.replace(/#uicontrol[^"]*/g, '')}`.slice(0, 1500)); }
   let p = await points(page, '99', 'NN'); check('known points: every number is that of the voxel the fit gives', p.right >= 15 && !p.wrong.length, JSON.stringify(p));
   let c = await colors(page, '99', 'NN'); check('the photo lies where its fit puts it, upright', same(c), JSON.stringify(c));
   await page.evaluate(() => { const c = window.__shell.hook().core; c.moveTo({ z: c.position()[c.dimensionNames().indexOf('z')] + 500 }); c.viewer.navigationState.zoomFactor.value /= 3; }); await page.waitForTimeout(1500); await loaded(page);
