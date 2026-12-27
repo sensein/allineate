@@ -35,13 +35,13 @@ const press = (p, at) => (p.touch ? p.tap(at) : p.click(at));
 /** the slab is there, and the panel with its settings open */
 async function shown(p) { await ready(p); await p.waitForFunction(() => !document.getElementById('hw-fl').hidden); for (let i = 0; i < 3 && !(await p.isVisible('#hw-ex-title')); i++) { await press(p, '#hw-list-more'); await sleep(500); } await D.open(p); await D.line(p, 0).waitFor(); await D.more(p); }
 /** every default color, and back. `first`: the picture to come back to; `least`: how many of the colors have to change the picture */
-async function there(p, name, { first, least = 1 } = {}) {
+async function there(p, name, { first, least = 1, only = PRESETS } = {}) {   // `only`: these colors alone. All four take 45 to 60 seconds, so two ways to open a slab try them all, and each other way one that changes its picture
   const start = first ?? await picture(p, `${name}_start`), off = []; let seen = 0;
-  await D.more(p); const offers = await p.$$eval('#ch-presets [data-preset]:not([hidden])', (l) => l.map((b) => b.dataset.preset)); for (const c of PRESETS.filter((k) => offers.includes(k))) {
+  await D.more(p); const offers = await p.$$eval('#ch-presets [data-preset]:not([hidden])', (l) => l.map((b) => b.dataset.preset)), tries = PRESETS.filter((k) => offers.includes(k) && only.includes(k)); for (const c of tries) {
     await choose(p, c); if (await differ(start, await picture(p, `${name}_${c}`)) > 0.5) seen++;
     await choose(p, 'original'); const d = await differ(start, await picture(p, `${name}_${c}_original`)), m = await marked(p); if (d > 0.02 || m !== 'Original') off.push(`${c}: ${d} % of the pixels, marked ${m}`);
   }
-  check(`${name}: Original brings the picture back after each default color`, !off.length && seen >= least, off.join('; ') || `${seen} of ${offers.length - 1} colors change the picture`); return start;
+  check(`${name}: Original brings the picture back after ${only === PRESETS ? 'each default color' : only}`, !off.length && seen >= least, off.join('; ') || `${seen} of ${tries.length} colors change the picture`); return start;
 }
 const open = async (at, how = DESK) => { const p = await (await browser.newContext(how)).newPage(); p.touch = how.hasTouch; p.on('pageerror', (e) => check('no page error', false, e.message)); await p.goto(at.startsWith('http') ? at : BASE + at); return p; };
 /** from the home page: the button of the slabs */
@@ -55,17 +55,17 @@ const CASES = {
     await D.only(p, 'YO').click(); await D.show(p, 'LEC').click(); await D.paint(p, 'NN', '#00ffff');
     await choose(p, 'original'); const d = await differ(first, await picture(p, 'home_hand')); check('"Only", a stain switched off and a color picked by hand go back too', d <= 0.02 && !(await p.textContent('#ch-status')), `${d} %`);
     // a link made after the change still knows the start, also after a reload
-    await choose(p, 'composite'); const link = (await p.evaluate(() => window.__shell.shareUrl())).replace(/^https?:\/\/[^/]+\//, BASE); await end(p); const q = await open(link); await shown(q); check('a link with changed colors opens with them', /NN #00ff00,YO #ff00ff/.test(await layers(q)), await layers(q)); await there(q, 'link', { first, least: 4 });
-    await q.reload(); await shown(q); await sleep(1500); await there(q, 'link_reload', { first, least: 4 });
+    await choose(p, 'composite'); const link = (await p.evaluate(() => window.__shell.shareUrl())).replace(/^https?:\/\/[^/]+\//, BASE); await end(p); const q = await open(link); await shown(q); check('a link with changed colors opens with them', /NN #00ff00,YO #ff00ff/.test(await layers(q)), await layers(q)); await there(q, 'link', { first, only: ['fire'] });
+    await q.reload(); await shown(q); await sleep(1500); await there(q, 'link_reload', { first, only: ['fire'] });
     await choose(q, 'fire'); await D.slide(q, 0, 'black', D.place(5.6)); await choose(q, 'original'); const lo = await q.evaluate(() => window.__shell.hook().core.layers()[0].shaderControls.lo);
     check('a range set by hand stays, and the page says so', Math.abs(lo - 5.6) < 0.01 && /range and gamma that you set are kept/.test(await q.textContent('#ch-status')) && await layers(q) === was, `${lo} ${await q.textContent('#ch-status')}`); await end(q);
   },
-  async tablet() { const p = await home(TABLET); await there(p, 'tablet', { least: 4 }); await end(p); },
-  async one() { const p = await open(SLAB); await shown(p); await there(p, 'one'); await p.reload(); await shown(p); await there(p, 'one_reload'); await end(p); },
-  async several() { const p = await open(SLAB + '&channels=YO,LEC'); await shown(p); await there(p, 'several', { least: 3 }); await end(p); },   // it opens as Composite shows it
+  async tablet() { const p = await home(TABLET); await there(p, 'tablet', { only: ['red-green'] }); await end(p); },
+  async one() { const p = await open(SLAB); await shown(p); await there(p, 'one', { only: ['fire'] }); await p.reload(); await shown(p); await there(p, 'one_reload', { only: ['fire'] }); await end(p); },
+  async several() { const p = await open(SLAB + '&channels=YO,LEC'); await shown(p); await there(p, 'several', { only: ['red-green'] }); await end(p); },   // it opens as Composite shows it
   async added() {   // a stain added by hand before the change, and one after it
     const p = await open(SLAB); await shown(p); const tick = async (s, n) => { await D.show(p, s).click(); await p.waitForFunction((k) => window.__shell.hook().core.layers().filter((l) => l.type === 'image').length === k, n, { timeout: 120000 }); await sleep(1500); };
-    await tick('YO', 2); await there(p, 'added', { least: 3 }); await choose(p, 'fire'); await tick('LEC', 3); await choose(p, 'original'); check('a stain added after the change stays', /^NN #00ff00,YO #ff00ff,LEC #00ffff$/.test(await layers(p)), await layers(p)); await end(p);
+    await tick('YO', 2); await there(p, 'added', { only: ['red-green'] }); await choose(p, 'fire'); await tick('LEC', 3); await choose(p, 'original'); check('a stain added after the change stays', /^NN #00ff00,YO #ff00ff,LEC #00ffff$/.test(await layers(p)), await layers(p)); await end(p);
   },
   async removed() {   // a stain added by hand and taken away again, before or after the change: one stain is left, and it started gray (its tab, above row 48, keeps the stain's name)
     const p = await open(SLAB); await shown(p); const start = await picture(p, 'removed_start'), count = (n) => p.waitForFunction((k) => window.__shell.hook().core.layers().filter((l) => l.type === 'image').length === k, n, { timeout: 120000 }), yo = async (n) => { await D.show(p, 'YO').click(); await count(n); await sleep(1500); };
@@ -96,7 +96,7 @@ const CASES = {
     await tick('YO', 2); await tick('YO', 1); await tick('NN', 1); await tick('YO', 2); await choose(p, 'original'); check('added twice: Original gives both a color', /^NN #00ff00,YO #ff00ff$/.test(await layers(p)), await layers(p));
     await tick('YO', 1); const d = await differ(first, await picture(p, 'twice_end'), 48); check('added twice and taken away: gray again', d <= 0.02 && await marked(p) === 'Original', `${d} % of the pixels, ${await layers(p)}`); await end(p);
   },
-  async views() { const p = await open(SLAB); await shown(p); await p.click('#set-stains'); await p.waitForFunction(() => { const h = window.__shell.hook(); return h.sets.on && !h.sets.info().loading; }, null, { timeout: 120000 }); await sleep(15000); await there(p, 'views', { least: 2 }); await end(p); },   // side by side, and over each other; the page measures their ranges first
+  async views() { const p = await open(SLAB); await shown(p); await p.click('#set-stains'); await p.waitForFunction(() => { const h = window.__shell.hook(); return h.sets.on && !h.sets.info().loading; }, null, { timeout: 120000 }); await sleep(15000); await there(p, 'views', { only: ['composite'] }); await end(p); },   // side by side, and over each other; the page measures their ranges first
   async beside() { const p = await open(SLAB.replace('=98', '=99') + '&views=mri'); await shown(p); await p.waitForFunction(() => { const h = window.__shell.hook(); return h.sets.on && !h.sets.info().loading && h.sets.info().seen.length === 3; }, null, { timeout: 120000 }); await sleep(20000); await there(p, 'beside', { least: 2 }); await end(p); },   // the MRI, the photo and the stains over each other
 };
 for (const [name, run] of Object.entries(CASES)) if (!ONLY || ONLY.includes(name)) await run().catch((e) => check(`${name}: ran to the end`, false, e.message));
