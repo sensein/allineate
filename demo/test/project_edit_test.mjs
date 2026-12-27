@@ -353,13 +353,19 @@ m.doc.add_annotation('polygon', a.cls, m.candidate_prov['regions'], a.geometry, 
 js.window.__merged = L.canonical_json(m.doc.to_dict())
 M.accept(m, 'regions', reviewer='carol', date='2026-12-26')
 js.window.__accepted = L.canonical_json(m.doc.to_dict())
-# alice's labels as if she had drawn them one level coarser: half the size, rounded up, and as origin the center of the first voxel
-v = alice.volume
+# alice's shapes as if she had drawn them one level coarser: half the size, rounded up, and as origin the center of the first voxel
+v, trace = alice.volume, sys.modules['ng'].trace
 size = tuple(2 * s for s in v.voxel_size_um)
-low = M.resample_document(alice, L.VolumeRef(tuple(-(-n // 2) for n in v.shape), size, tuple(o + s / 2 for o, s in zip(v.origin_um, v.voxel_size_um)),
-                          dandiset=v.dandiset, asset=v.asset, level=v.level + 1, places=v.places))
-for a in low.annotations.values():
+low = L.LabelDocument(L.VolumeRef(tuple(-(-n // 2) for n in v.shape), size, tuple(o + s / 2 for o, s in zip(v.origin_um, v.voxel_size_um)),
+                                  dandiset=v.dandiset, asset=v.asset, level=v.level + 1, places=v.places))
+low.provenance = alice.provenance
+low.add_label_set('regions', 'regions')
+for a in trace._shapes(alice, 'regions'):
     a.properties['level'] = v.level + 1
+    low.annotations[a.id] = a
+    if trace._filled(a):
+        region, mask = trace._mask(low, a)
+        low.paint('regions', region, a.cls, a.prov, mask=mask) if trace._value(a) else low.erase('regions', region, mask=mask)
 two = M.merge_documents({'alice': low, 'bob': bob}, merged_by='carol', date='2026-12-26').doc
 js.window.__levels = L.canonical_json(two.to_dict())
 sys.path.remove('/opt/merging')
@@ -435,7 +441,8 @@ const G8 = await open(G, mergedFiles[2]), g8 = await seen(G), a8 = own.slice(0, 
 check('G: files of two zoom levels, merged: it opens on the finer one, and the shapes of that one can be edited', G8.ok && Object.keys(g8.shapes).sort().join() === [...own].sort().join() && b8.every((id) => !g8.shapes[id].fixed)
   && (await edit(G.page, b8[0], { op: 'translate', d: [0, 5] })) === 'ok', `${G8.msg} | ${JSON.stringify(Object.values(g8.shapes).map((r) => [r.id, r.fixed]))}`);
 const levelG = JSON.parse(mergedText[2]).volume.level;
-check('G: the shapes of the coarser one say why they stay', a8.filter((id) => g8.shapes[id].fill).every((id) => (g8.shapes[id].fixed || '').startsWith(`Shapes of label set regions__alice were drawn at level ${levelG + 1} of the image, and this file has level ${levelG}, so `)),
-  JSON.stringify(a8.map((id) => g8.shapes[id])));
+const low8 = a8.filter((id) => g8.shapes[id].fill && g8.shapes[id].mode === 'add'), v8 = await G.page.evaluate(() => window.__shell.hook().trace.counts('regions__alice')[5] || 0);
+check('G: the shapes of the coarser one say why they stay', low8.length > 0 && v8 > 1000 && low8.every((id) => (g8.shapes[id].fixed || '').startsWith(`Shapes of label set regions__alice were drawn at level ${levelG + 1} of the image, and this file has level ${levelG}, so `)),
+  `${v8} ${JSON.stringify(a8.map((id) => [id, g8.shapes[id].fill, g8.shapes[id].fixed]))}`);
 check('G: no page errors', !G.errs.length, G.errs.slice(0, 3).join(' | '));
 await finish();
