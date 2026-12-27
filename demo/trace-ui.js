@@ -849,7 +849,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
         if (made) { n++; coming.delete(a.id); saved = { ...saved, edits: new Set([...saved.edits, store.edits.at(-1)]) }; }   // saved, whatever the person drew meanwhile
         else if (!budget.hit) { skip(failWhy.replace(/[;(].*/, '').trim() || 'not drawn', x); rebuildLog.push({ id: a.id, axis: ax, why: failWhy }); }
         if (budget.hit) { skipped[`over the link limit of ${LINK_MAX_VOXELS / 1e6}M voxels`] = ok.length - n; for (const y of ok.slice(i)) { pinned.add(y.a.id); coming.delete(y.a.id); } break; }
-        if (Date.now() - lastRefresh > 1500) { lastRefresh = Date.now(); refreshLayers(new Set(), { segOnly: true }); note(`trace: redrawing the link's labels, ${n} of ${ok.length} outlines...`); }
+        if (Date.now() - lastRefresh > 1500) { lastRefresh = Date.now(); refreshLayers(new Set(), { segOnly: true }); note(`trace: redrawing the link's labels, ${n} of ${ok.length} outlines...`, back || more ? '' : undefined); }
       }
       const custom = ok.some((x) => x.m.custom_fill), sk = Object.entries(skipped).map(([k, v]) => `${v} ${k}`).join(', ');
       linkNote = [P.loaded || skipped['loaded from a label file'] ? 'this link was made after loading labels from a file: those labels are not in links (load the exported JSON instead)' : '',

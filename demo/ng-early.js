@@ -44,7 +44,10 @@
       const { history } = w2;
       const write = history.replaceState;
       history.replaceState = function(state, unused, url) {
-        if (!gate.starts || !String(url).startsWith("#")) write.call(this, state, unused, url);
+        const own = String(url).startsWith("#");
+        if (own && gate.starts) return;
+        const was = history.state;
+        write.call(this, own && url.length > 1 && was?.hwOpened !== void 0 ? { hwOpened: url } : state, unused, url);
       };
       w2.addEventListener(
         "hashchange",

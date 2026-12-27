@@ -101,7 +101,11 @@ export function installHashGate(w: GateWindow, failed: (e: unknown) => void): Ha
     const write = history.replaceState;
     history.replaceState = function (state, unused, url) {
       // Neuroglancer names only the hash, and the scripts of this site the whole address
-      if (!gate.starts || !String(url).startsWith('#')) write.call(this, state, unused, url);
+      const own = String(url).startsWith('#');
+      if (own && gate.starts) return;
+      // a reload that was asked for right before this goes to the address as it was then, still without a view: it finds the view here
+      const was = history.state as { hwOpened?: unknown } | null;
+      write.call(this, own && url.length > 1 && was?.hwOpened !== undefined ? { hwOpened: url } : state, unused, url);
     };
     w.addEventListener(
       'hashchange',
