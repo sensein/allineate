@@ -70,6 +70,11 @@ const link = await p.evaluate(() => window.__shell.shareUrl()); const q = await 
 await q.reload(); await still(q, 3); check('so does reading the page again', JSON.stringify(await looks(q)) === JSON.stringify(kept), JSON.stringify(await looks(q))); await q.context().close();
 const file = await p.evaluate(() => JSON.stringify(window.__shell.uiState().views)); check('and a project file, which holds the views as a link does', JSON.stringify(JSON.parse(file).looks) === JSON.stringify(kept), file);
 const was = await drawn(p); await p.click('#set-channels'); await p.waitForFunction(() => !window.__shell.hook().sets.on); await sleep(800); await p.click('#set-mri'); await still(p, 3); check('over "Channels" and back', JSON.stringify(await looks(p)) === JSON.stringify(kept) && await drawn(p) === was, JSON.stringify([was, await drawn(p)]));
+// a link made in "Channels", where there are no views, holds them too
+await p.click('#set-channels'); await p.waitForFunction(() => !window.__shell.hook().sets.on); await sleep(1500); const plain = await p.evaluate(() => window.__shell.shareUrl()), r = await (await browser.newContext({ viewport: { width: 1900, height: 900 } })).newPage(); r.on('pageerror', (e) => check('no page error', false, e.message));
+await r.goto(plain); await r.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready && window.__shell.current && document.querySelector('#set-mri:not(:disabled)'); }, null, { timeout: 180000 }); await sleep(2500); const none = await r.evaluate(() => window.__shell.hook().sets.on);
+for (const what of ['a link from "Channels"', 'the page read again in "Channels"']) { if (what.startsWith('the')) { await r.goto(plain); await r.reload(); await r.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready && window.__shell.current && document.querySelector('#set-mri:not(:disabled)'); }, null, { timeout: 180000 }); await sleep(2500); } await r.click('#set-mri'); await still(r, 3); check(`${what} keeps the settings of the MRI and the photo`, !none && JSON.stringify(await looks(r)) === JSON.stringify(kept) && await drawn(r) === was, JSON.stringify(await looks(r))); }
+await r.context().close(); await p.click('#set-mri'); await still(p, 3);
 await p.evaluate(() => void window.__shell.openSample({ sub: 'MITU01', stain: 'NN', sample: '34', channels: [] })); await p.waitForFunction(() => window.__shell.current && window.__shell.current.at.sample === '34', null, { timeout: 120000 }); await still(p, 3);
 check('the next slab has the same settings', JSON.stringify(await looks(p)) === JSON.stringify(kept), JSON.stringify(await looks(p))); await D.open(p); await choose(p, 'Photo'); check('and the panel shows them', await val(p, 'gamma') === '1.60', await val(p, 'gamma')); await p.context().close();
 
@@ -86,7 +91,23 @@ for (const [set, n] of [['stains', 4], ['flip', 1], ['samples', 2]]) {
   }
   await s.screenshot({ path: path.join(SHOTS, `view_settings_${set}.png`) });
 }
+// two other slabs at once: each has its own settings, the next one and one that a person picked by its name
+await s.evaluate(() => window.__shell.showBeside('slab:MITU01/97/NN')); await still(s, 3); const three = (await sets(s, 'names')).map((v) => v.name), others = three.slice(1); check('two other slabs beside this one', others.length === 2 && /99/.test(others[0]) && /97/.test(others[1]), three.join(' | '));
+for (const name of others) {
+  const own = await pictures(s); let was = own; await choose(s, name); for (const [k, v] of [['gamma', '2'], ['white', '70']]) { await type(s, k, v); const d = await pictures(s); check(`${name}: ${k} changes it and not the other slab`, changed(was, d) === name, changed(was, d)); was = d; }
+  await s.click('#ci-auto'); await sleep(2500); await s.waitForFunction(() => !document.getElementById('ci-auto').disabled); let d = await pictures(s); check(`${name}: Auto changes it and not the other slab`, changed(was, d) === name, changed(was, d));
+  await choose(s, others.find((o) => o !== name)); check(`${name}: the panel on the other slab does not have its settings`, await s.isDisabled('#ci-reset')); await choose(s, name); await s.click('#ci-reset'); d = await pictures(s); check(`${name}: "Reset" is how it opened`, !changed(own, d), changed(own, d));
+}
+for (const [i, name] of others.entries()) { await choose(s, name); await type(s, 'gamma', i ? '2' : '1.5'); } const each = await looks(s); check('the views keep the settings of each', each && each.next.gamma === 1.5 && each['slab:MITU01/97/NN'].gamma === 2, JSON.stringify(each));
+const both = await start(await s.evaluate(() => window.__shell.shareUrl()), 3); check('and so does a link', JSON.stringify(await looks(both)) === JSON.stringify(each), JSON.stringify(await looks(both))); await both.screenshot({ path: path.join(SHOTS, 'view_settings_two_slabs.png') }); await both.context().close();
 await s.context().close();
+
+// a low window: the panel opens below the row with the views, and leaves its button free
+for (const [width, height] of [[1100, 520], [1024, 600], [1280, 720]]) {
+  const l = await (await browser.newContext({ viewport: { width, height } })).newPage(); await l.goto(`${URL0}?app=explore&sub=MITU01&stain=NN&sample=98&views=stains`); await l.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready && h.sets && h.sets.on && !h.sets.info().loading; }, null, { timeout: 180000 }); await sleep(2000);   // not all views have room here
+  await D.open(l); await sleep(900); const box = (q) => l.locator(q).boundingBox(), [a, bar, b] = [await box('#hw-display-pop'), await box('#hw-viewbar'), await box('#hw-display')];
+  check(`${width} x ${height}: the panel is below the row with the views, and its button is free`, a.y >= bar.y + bar.height && a.height >= 120 && (a.x >= b.x + b.width || a.y + a.height <= b.y), JSON.stringify([a, bar, b])); await l.screenshot({ path: path.join(SHOTS, `view_settings_low_${width}.png`) }); await l.context().close();
+}
 
 // a slab that has only a photo, by touch at iPad size
 const alone = (c) => c.route('**/slab-places.json', async (r) => { const s = await r.fetch(), d = await s.json(); for (const k of Object.keys(d.slabs)) if (/^33 /.test(k)) delete d.slabs[k]; await r.fulfill({ json: d }); });

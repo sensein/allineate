@@ -2,6 +2,7 @@
 // browser keeps, and the modes code starts in the same one: on the way in, the page shows no other mode and not the old sidebar.
 // Pure but for `drawFirst`; light, as start.js is a script in the head.
 import { hashValue, readLinkedView } from '../../../core/src/shared-view.js';
+import { showLoading } from './loading.js';
 import { LIST_KEY, PANE_KEY, parseListWidth, parsePane, type ListWidth } from './pane.js';
 import { decodeModes, type ModeName } from './state.js';
 
@@ -150,7 +151,7 @@ export function modesCss(slow = CSS_SLOW): Promise<void> {
       () => {
         if (!mine.sheet?.cssRules.length) return failed(); // an answer that is not CSS (a page of a proxy, say) holds no rules
         clearTimeout(late);
-        document.getElementById('hw-css-note')?.remove();
+        document.querySelector('#hw-css-note:not([data-script])')?.remove();
         root.dataset.hwCss = 'ok';
         document.dispatchEvent(new Event('hw-css'));
       },
@@ -167,21 +168,37 @@ export function modesCss(slow = CSS_SLOW): Promise<void> {
   }
 }
 
-/** say that a part of the page did not load, with a button that loads it again */
-function say(): void {
+/**
+ * The script of a page, shell.js or front.js. When it does not come, as without a network, the page says so, as it does for its styles.
+ * `there`: has the page begun? What goes wrong after that is said there. `retry`: what "Try again" does.
+ */
+export async function ownScript<T>(script: Promise<T>, there: () => unknown, retry?: () => void): Promise<T> {
+  try {
+    return await script;
+  } catch (e) {
+    if (!there()) say(retry, true);
+    throw e;
+  }
+}
+
+/** say that a part of the page did not load, with a button that loads it again. `script`: not only its styles, so the note stays when these come */
+function say(retry = () => location.reload(), script = false): void {
+  if (script) document.getElementById('hw-css-note')?.remove();
   if (document.getElementById('hw-css-note')) return;
   const note = Object.assign(document.createElement('div'), { id: 'hw-css-note', role: 'alert' });
+  if (script) note.dataset.script = '';
   const again = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Try again' });
-  again.addEventListener('click', () => location.reload());
+  again.addEventListener('click', () => retry());
   note.append(Object.assign(document.createElement('p'), { textContent: CSS_NOTE }), again);
   (document.body ?? document.documentElement).append(note);
   again.focus(); // the one thing to do; on the front page, the button would be many Tabs away
 }
 
-/** lay the page out in it: demo/modes.css draws each mode from these, before the modes code is there */
+/** lay the page out in it: demo/modes.css draws each mode from these, before the modes code is there; until then the page says what loads (#422) */
 export function drawFirst(body: HTMLElement, l: FirstLayout): void {
   body.classList.add('hw-modes');
   Object.assign(body.dataset, { hwMode: l.mode, hwExplore: l.explore, hwList: l.list, hwReview: l.review, hwPy: l.py });
   if (l.guest) body.dataset.hwGuest = '1';
   if (l.image === false) body.dataset.hwImage = 'none';
+  showLoading(l, () => void modesCss().then(() => say())); // once the styles are there: until then the page says something about them
 }
