@@ -26,6 +26,9 @@ import { stubDandiApi } from './dandi_api_stub.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8472);
 const FIT = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../docs/models/runs/stack/slabs.json'))).slabs;
+// the later place of a slab, laid on the matrix of the fit
+const MOVES = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../docs/models/runs/stack/moves.json'))).slabs;
+const moved = (sample, A) => { const m = MOVES[`${sample} ${FIT[sample].session}`]; return m ? m.map((r) => [0, 1, 2, 3].map((i) => r[0] * A[0][i] + r[1] * A[1][i] + r[2] * A[2][i] + (i === 3 ? r[3] : 0))) : A; };
 const PHOTOS = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../photo-places.json'))), SHOTS = Object.values(PHOTOS.photos).map((q) => q.asset);
 // what the archive says of the photos shown here: asset, content, acquisition, bytes, checksum. The photos themselves come from its store
 const ARCHIVE = {
@@ -88,7 +91,7 @@ const under = (page, layer, edge) => ng(page).evaluate(async ([layer, edge]) => 
 /** numbers of the voxels under the mouse at 40 places of the MRI's view, against those the fit gives for the same places */
 async function points(page, sample, stain, down = 0) {
   const got = await under(page, 'view: mri, no stain', 0.1);
-  const g = await page.evaluate(() => ({ sp: window.__shell.current.sp, off: window.__shell.current.off })), A = FIT[sample].stains[stain].scanner_um_from_file_um, k = [N.x, N.y, N.z];
+  const g = await page.evaluate(() => ({ sp: window.__shell.current.sp, off: window.__shell.current.off })), A = moved(sample, FIT[sample].stains[stain].scanner_um_from_file_um), k = [N.x, N.y, N.z];
   let right = 0, out = 0; const wrong = [];
   for (const [p, q] of got) {
     const value = Array.isArray(q) ? q[0] : q;
