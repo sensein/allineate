@@ -21,9 +21,10 @@ const FREE = new Set([
   '=',
 ]);
 /** a key that waits: all but those that move and zoom the image, the panel Display and what a text box needs */
-export function keyWaits(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey'>, typing: boolean): boolean {
+export function keyWaits(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>, typing: boolean): boolean {
   const k = e.key.toLowerCase();
   if (e.ctrlKey || e.metaKey) return ['s', 'z', 'y', 'o'].includes(k);
+  if (e.shiftKey && !typing && k.startsWith('arrow')) return true; // it tilts the view, and code reads the plane
   return !typing && !e.altKey && !FREE.has(e.key) && k !== 'd';
 }
 
@@ -58,6 +59,12 @@ export function busy(d: BusyDeps, win: Window = window): Busy {
     // a part that only groups buttons has no box of its own
     if (held.some((x) => t.contains(x) && [x, ...x.children].some((y) => over(y.getBoundingClientRect())))) d.tell(BUSY);
   };
+  // what the page says over the image can hold a button that changes the shapes: Undo
+  const undo = (e: Event) => {
+    if (!(e.target as HTMLElement).closest?.('#told button')) return;
+    stop(e);
+    d.tell(BUSY);
+  };
   const file = (e: Event) => {
     stop(e);
     if (e.type === 'drop') d.tell(BUSY);
@@ -68,6 +75,7 @@ export function busy(d: BusyDeps, win: Window = window): Busy {
     const listen = on ? win.addEventListener.bind(win) : win.removeEventListener.bind(win);
     listen('keydown', key as EventListener, true);
     listen('pointerdown', press as EventListener, true);
+    listen('click', undo, true);
     listen('dragover', file, true);
     listen('drop', file, true);
     if (on) {

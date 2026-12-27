@@ -4793,6 +4793,7 @@ var FREE = /* @__PURE__ */ new Set([
 function keyWaits(e, typing) {
   const k = e.key.toLowerCase();
   if (e.ctrlKey || e.metaKey) return ["s", "z", "y", "o"].includes(k);
+  if (e.shiftKey && !typing && k.startsWith("arrow")) return true;
   return !typing && !e.altKey && !FREE.has(e.key) && k !== "d";
 }
 function busy(d, win = window) {
@@ -4813,6 +4814,11 @@ function busy(d, win = window) {
     const over = (r) => e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom;
     if (held.some((x) => t.contains(x) && [x, ...x.children].some((y) => over(y.getBoundingClientRect())))) d.tell(BUSY);
   };
+  const undo = (e) => {
+    if (!e.target.closest?.("#told button")) return;
+    stop(e);
+    d.tell(BUSY);
+  };
   const file = (e) => {
     stop(e);
     if (e.type === "drop") d.tell(BUSY);
@@ -4823,6 +4829,7 @@ function busy(d, win = window) {
     const listen = on ? win.addEventListener.bind(win) : win.removeEventListener.bind(win);
     listen("keydown", key, true);
     listen("pointerdown", press, true);
+    listen("click", undo, true);
     listen("dragover", file, true);
     listen("drop", file, true);
     if (on) {
