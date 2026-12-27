@@ -3,6 +3,7 @@
 // stand in the Display panel. A region that is wrong is marked with the tools of Annotate, like anything else on the image.
 import { slabWarp, textUpTo, type JoinTable, type KnotRow, type LayerSpec } from '@hwseg/core';
 import { getJson } from '../dandi.js';
+import type { PointerAt } from '../modes/at-pointer.js';
 import { h } from '../modes/dom.js';
 import type { SlabPlaces } from '../compare/slab-mri.js';
 import type { OverlayViewer } from '../structures/overlay.js';
@@ -319,23 +320,21 @@ export function installRegions(o: RegionsOptions) {
   const current = () => (o.shown()?.key ?? '') === key;
   /** the MRI's own labels, for a view that shows it; null: there are none, and it has those of the slab */
   const mriOf = (is: boolean) => (is && now?.mri && !now.mri.failed ? now.mri : null);
-  const linesOf = (g: Region, less = false) => {
+  const textOf = (g: Region, from: string, less = false) => {
     const above = g.above.length > 4 ? [...g.above.slice(0, 3), '…', g.above.at(-1)!] : g.above;
-    return [
-      g.name,
-      above.length ? `in: ${above.join(' › ')}` : '',
-      g.unused ? `Do not use this region: ${g.unused}.` : '',
-      less ? 'Less certain here.' : '',
-      g.trust,
-      g.inFile ? `In the file: ${g.inFile}` : '',
-    ].filter(Boolean);
+    const said = [g.unused ? `Do not use this region: ${g.unused}.` : '', less ? 'Less certain here.' : ''];
+    const [up, inFile] = [above.length ? `in: ${above.join(' › ')}` : '', g.inFile ? `In the file: ${g.inFile}` : ''];
+    return {
+      brief: [g.name, ...said, from].filter(Boolean),
+      lines: [g.name, up, ...said, g.trust, inFile, from].filter(Boolean),
+    };
   };
   function tell(x: number, y: number, z: number, onMri = false) {
     const p = current() ? now?.placed : null;
     const own = p && mriOf(onMri);
     if (own) {
       const g = own.tell(x, y, z);
-      return g && { id: g.id, lines: linesOf(g) };
+      return g && { id: g.id, ...textOf(g, p.facts.from) };
     }
     const i = p ? p.plane(z) : -1;
     if (!p || i < 0) return null;
@@ -347,7 +346,7 @@ export function installRegions(o: RegionsOptions) {
     const id = values[at]!;
     if (!id) return null;
     const g = named(p, id);
-    return { id, lines: linesOf(g, p.certain?.values[at] === 2) };
+    return { id, ...textOf(g, p.facts.from, p.certain?.values[at] === 2) };
   }
 
   // ---- showing
@@ -607,6 +606,8 @@ export function installRegions(o: RegionsOptions) {
       };
     },
     tell,
+    /** for the label at the pointer (modes/at-pointer.ts) */
+    mark: (e: PointerAt | null) => layer?.o.mark(e) ?? null,
   };
 }
 export { UNCHECKED };

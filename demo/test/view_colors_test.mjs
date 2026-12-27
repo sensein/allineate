@@ -21,8 +21,11 @@ const drawn = (p) => p.evaluate(() => window.__shell.hook().core.viewer.layerMan
 /** the color of each stain where it is named over a view ('' : none), and on its line in the panel */
 const hex = (c) => { const m = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(c); return m ? '#' + m.slice(1).map((x) => (+x).toString(16).padStart(2, '0')).join('') : c; };
 const named = async (p) => (await ng(p).evaluate(() => [...document.querySelectorAll('.hwv-head')].map((h) => [...h.querySelectorAll('.hwv-pick b')].map((b) => [b.textContent, b.style.color])))).map((v) => v.map(([t, c]) => [t, hex(c)]));
-const lines = (p) => p.$$eval('#ci-rows .ci-swatch', (l) => l.map((e) => e.getAttribute('aria-label').replace(/^Color of (\w+).*: /, '$1 '))), PALETTE = ['#ffe14a', '#7a5cff', '#00b48a'];
-const CHOICES = { Fire: (p, s) => D.dye(p, s, 'fire'), Gray: (p, s) => D.dye(p, s, 'gray'), 'any color': (p, s) => D.paint(p, s, '#00ffff'), 'a color of the list': async (p, s) => { await D.colors(p, s); await p.click('#ci-colors [data-tint="#c04000"]'); } };
+/** the label says the name of a color; the layers have its code */
+const CODES = { yellow: '#ffe14a', violet: '#7a5cff', teal: '#00b48a', rust: '#c04000', pink: '#ff5be0', 'light green': '#4be06b', blue: '#4aa8ff' };
+const lines = (p) => p.$$eval('#ci-rows .ci-swatch', (l, codes) => l.map((e) => e.getAttribute('aria-label').replace(/^Color of (\w+).*: /, '$1 ').replace(/ (.*)$/, (_, n) => ` ${codes[n] || n}`)), CODES), PALETTE = ['#ffe14a', '#7a5cff', '#00b48a'];
+const CHOICES = { Fire: (p, s) => D.dye(p, s, 'fire'), Gray: (p, s) => D.dye(p, s, 'gray'), 'any color': (p, s) => D.paint(p, s, '#00ffff'), 'a color of the list': async (p, s) => { await D.colors(p, s); await p.click('#ci-colors [data-tint="#c04000"]'); await sleep(300);
+  const on = await p.$$eval('#ci-colors button', (l) => l.filter((e) => e.querySelector('svg')?.getBoundingClientRect().width).map((e) => e.getAttribute('aria-label'))); check('the color in use has a check mark, and a name', on.join() === 'Rust', on.join()); } };
 const SAYS = { Fire: 'fire', Gray: 'gray', 'any color': '#00ffff', 'a color of the list': '#c04000' };
 /** each choice for one stain changes the pictures of the views that show it, and only those; none changes what is shown */
 async function each(p, what, stain, views, opened) {
@@ -30,7 +33,9 @@ async function each(p, what, stain, views, opened) {
   for (const [c, change] of Object.entries(CHOICES)) {
     await change(p, stain); const now = await pictures(p), l = await lines(p); check(`${what}: ${c} for ${stain} changes what it should, and what is shown stays`, changed(was, now) === views.join() && await shown(p) === seen && l.includes(`${stain} ${SAYS[c]}`), `${changed(was, now)} | ${l}`); was = now;
   }
-  check(`${what}: the sliders stay beside the colors`, await p.isVisible('#ci-colors') && await p.isVisible('#ci-white')); return seen;
+  check(`${what}: the sliders stay beside the colors`, await p.isVisible('#ci-colors') && await p.isVisible('#ci-white'));
+  const at = await p.evaluate(() => { const i = document.getElementById('ci-color'); i.scrollIntoView({ block: 'nearest' }); const b = i.getBoundingClientRect(); return [document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.id, !!i.parentElement.querySelector('svg'), i.title]; });
+  check(`${what}: the free color shows that it is a picker, and its icon takes no click`, at.join() === 'ci-color,true,Pick any color', at.join()); return seen;
 }
 
 // the MRI, the photo, and the stains over each other

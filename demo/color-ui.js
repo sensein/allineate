@@ -8,13 +8,31 @@
 // colors" is for all that are shown. "Reset" takes one channel back to what it was when the image opened, "Original" the colors of all of them.
 // Docs: docs/user/CHANNELS.md.
 import { apartName, besideName, COLOR_DEFAULT, COLOR_GRAYS, COLOR_RANGE, colorDisplay, colorSetName, colorSetOf, contrastsOf, FILE_CHANNELS_MAX, GRAY_RANGE, grayDisplay, grayTrack, isAsStored, isColorShader, isColorStack, isGrayShader, withColorDisplay, withGrayDisplay, withGrayOpened } from './core.js';
-import { CONTROL_RANGE, DISTINCT_COLORS, isShown, MOST_LOG } from './channels.js';
+import { colorName, CONTROL_RANGE, DISTINCT_COLORS, isShown, MOST_LOG } from './channels.js';
 
+const DROPPER = 'M11 6.5 4.5 13v2.5H7L13.5 9M9.5 5l5.5 5.5M12.2 7.8l2.3-2.9a1.5 1.5 0 0 1 2.2 2.1l-2.9 2.4';
+const CHECK = 'M4.5 10.5 8.5 14.5 15.5 6';
+/** a sign on a color, white over black, so that it can be seen on any of them */
+function sign(d) {
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 20 20'); svg.setAttribute('aria-hidden', 'true');
+  for (const name of ['under', 'line']) { const p = document.createElementNS(NS, 'path'); p.setAttribute('class', name); p.setAttribute('d', d); svg.append(p); }
+  return svg;
+}
+/** A color field that shows it is a picker: a dropper on it. */
+function picker(input) {
+  const box = document.createElement('span'); box.className = 'ci-any'; box.append(input, sign(DROPPER)); return box;
+}
 const CSS = `
 #chanpanel :is(.ci-bar, .ci-hd) { display:flex; gap:4px 6px; align-items:center; margin-top:6px; font-size:12.5px; }
 #chanpanel .ci-bar { flex-wrap:wrap; }
 #chanpanel :is(.ci-bar, .ci-hd) :is(button, select, input[type=color]) { width:auto; margin:0; padding:2px 8px; font-size:12px; }
 #chanpanel :is(.ci-bar, .ci-hd) input[type=color] { width:30px; height:24px; padding:0 1px; flex:none; }
+#chanpanel .ci-any { position:relative; display:inline-flex; flex:none; }
+#chanpanel .ci-any svg, #ci-colors [data-tint] svg { position:absolute; inset:0; width:16px; height:16px; margin:auto; pointer-events:none; fill:none; stroke:#fff; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+#chanpanel .ci-any { align-items:center; }
+#chanpanel .ci-any svg { inset:0 7px 0 auto; margin:auto 0; }
+#chanpanel :is(.ci-any, [data-tint]) .under { stroke:#000; stroke-width:4.4; }
 #chanpanel .ci-bar label { display:inline-flex; gap:4px; align-items:center; margin:0; color:var(--ink); font-size:12.5px; }
 #chanpanel :is(.ci-bar, .ci-hd) input[type=checkbox] { width:auto; margin:0; flex:none; }
 #chanpanel .ci-hd .ci-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; color:var(--ink); }
@@ -23,7 +41,9 @@ const CSS = `
 #chanpanel .ci-act button { flex:1; }
 #chanpanel .ci-hd button.ci-swatch { width:30px; height:24px; padding:0; flex:none; border:1px solid var(--line); box-shadow:inset 0 0 0 2px var(--card); }
 #chanpanel #ci-colors { padding:6px; border:1px solid var(--line); border-radius:8px; }
-#chanpanel #ci-colors button[data-tint] { width:24px; height:24px; padding:0; }
+#chanpanel #ci-colors button[data-tint] { position:relative; width:24px; height:24px; padding:0; }
+#chanpanel #ci-colors button[data-tint]:not(.on) svg { display:none; }
+#chanpanel #ci-colors :is(.ci-any, button[data-look]).on::before { content:'✓'; margin-right:4px; font-weight:700; }
 #chanpanel #ci-colors button[data-tint].on { outline:2px solid var(--accent); outline-offset:1px; }
 #chanpanel #ci-of { font-weight:600; font-size:12.5px; margin-top:6px; }
 #chanpanel #ci .ch-grid { display:grid; grid-template-columns:72px minmax(0, 1fr) 52px 46px; gap:1px 6px; align-items:center; margin-top:4px; font-size:11.5px; color:var(--muted); }
@@ -80,17 +100,17 @@ export function installColor(o) {
   const set = el('div', { id: 'ci-set' }, grid(rows.filter((r) => !BEHIND.includes(r.k))), grays, el('div', { class: 'ci-bar ci-act' }, auto, reset), said, slab.parts.said), list = el('div', { id: 'ci-rows' }, set);
   // the colors of one channel, the same choice for each
   const choice = (look, t, title, attrs) => { const b = el('button', { type: 'button', title, 'aria-label': title, ...attrs }, t); b.onclick = () => edit(look); return { b, look }; };
-  const tint = el('input', { type: 'color', id: 'ci-color', title: 'Any color', 'aria-label': 'Any color' }); tint.oninput = () => edit({ color: tint.value, fire: false });
-  const choices = [choice({ color: WHITE, fire: false }, 'Gray', 'Gray', { 'data-look': 'gray' }), choice({ fire: true }, 'Fire', 'Fire: from black over red and yellow to white', { 'data-look': 'fire' }), ...DISTINCT_COLORS.map((c) => { const q = choice({ color: c, fire: false }, '', c, { 'data-tint': c }); q.b.style.background = c; return q; })];
-  const colors = el('div', { class: 'ci-bar', id: 'ci-colors', role: 'group', 'aria-label': 'Color', hidden: '' }, ...choices.map((q) => q.b), tint);
+  const tint = el('input', { type: 'color', id: 'ci-color', title: 'Pick any color', 'aria-label': 'Pick any color' }); tint.oninput = () => edit({ color: tint.value, fire: false });
+  const choices = [choice({ color: WHITE, fire: false }, 'Gray', 'Gray', { 'data-look': 'gray' }), choice({ fire: true }, 'Fire', 'Fire: from black over red and yellow to white', { 'data-look': 'fire' }), ...DISTINCT_COLORS.map((c) => { const q = choice({ color: c, fire: false }, '', colorName(c), { 'data-tint': c }); q.b.style.background = c; q.b.append(sign(CHECK)); return q; })], free = picker(tint);
+  const colors = el('div', { class: 'ci-bar', id: 'ci-colors', role: 'group', 'aria-label': 'Color', hidden: '' }, ...choices.map((q) => q.b), free);
   // and of all of them
   const apart = el('button', { type: 'button', id: 'ci-distinct' }, 'Distinct colors'), first = el('button', { type: 'button', id: 'ci-original', title: 'The colors as the image opened' }, 'Original'), hard = el('p', { class: 'note', id: 'ci-hard' }, 'Fire is hard to read when several are added up.');
   const every = el('div', { id: 'ci-all' }, hard, el('div', { class: 'ci-bar', role: 'group', 'aria-label': 'All colors' }, el('span', {}, 'Colors'), apart, first));
   const adds = el('input', { type: 'checkbox', id: 'ch-additive' }), sums = el('div', { class: 'ci-bar' }, el('label', { title: 'Off: each channel covers the ones before it' }, adds, 'Add the channels up'));
-  const color = el('input', { type: 'color', id: 'bg-color', title: 'Another color', 'aria-label': 'Another background color' });
+  const color = el('input', { type: 'color', id: 'bg-color', title: 'Pick any color', 'aria-label': 'Another background color' });
   const grounds = GROUNDS.map(([c, t]) => { const b = el('button', { type: 'button', 'data-ground': c }, t); b.onclick = () => ground(c); return b; });
   color.oninput = () => ground(color.value);
-  const around = el('div', { class: 'ci-bar', id: 'bgrow', role: 'group', 'aria-label': 'Background' }, el('span', {}, 'Background'), ...grounds, color);
+  const around = el('div', { class: 'ci-bar', id: 'bgrow', role: 'group', 'aria-label': 'Background' }, el('span', {}, 'Background'), ...grounds, picker(color));
   const whose = el('p', { class: 'note' }), behind = el('div', {}, whose, grid(rows.filter((r) => BEHIND.includes(r.k))), sums), more = el('details', { id: 'ci-more' }, el('summary', {}, 'More'), behind, slab.parts.results, around);
   try { more.open = localStorage.getItem(MORE_KEY) === '1'; } catch (e) { /* no storage: closed */ }
   more.ontoggle = () => { try { localStorage.setItem(MORE_KEY, more.open ? '1' : '0'); } catch (e) { /* no storage: for this page only */ } };
@@ -298,7 +318,7 @@ export function installColor(o) {
       const d = displayOf(view), mine = isColor(view), many = view.rows.length > 1, i = view.rows.indexOf(view.row), track = view.row.track || [0, 1], [lo, hi] = track;
       if (im) tell(o.root.querySelector('#ch-sum'), mine && contrastsOf(view.im).length > 1 ? `· ${view.row.name}` : '');
       heads.forEach((q, k) => {
-        q.on.disabled = slab.adding; if (q.offer) { if (!slab.adding) setVal(q.on, false); return; } const r = view.rows[k]; setVal(q.on, r.shown); const { color: c, fire: f } = r.display || {}, open = choosing && k === i; q.swatch.style.background = f ? FIRE : c || ''; q.swatch.setAttribute('aria-expanded', String(open)); q.on.setAttribute('aria-label', `Show ${r.name}`); q.swatch.setAttribute('aria-label', `Color of ${r.name}: ${f ? 'fire' : c === WHITE ? 'gray' : c}`); q.name.title = several ? `${r.name}: "Adjust" in the list "Images" chooses the image` : r.own ? `${r.layer}${k ? '' : ': models run on this one'}` : r.name;
+        q.on.disabled = slab.adding; if (q.offer) { if (!slab.adding) setVal(q.on, false); return; } const r = view.rows[k]; setVal(q.on, r.shown); const { color: c, fire: f } = r.display || {}, open = choosing && k === i; q.swatch.style.background = f ? FIRE : c || ''; q.swatch.setAttribute('aria-expanded', String(open)); q.on.setAttribute('aria-label', `Show ${r.name}`); q.swatch.setAttribute('aria-label', `Color of ${r.name}: ${f ? 'fire' : colorName(c || '').toLowerCase()}`); q.name.title = several ? `${r.name}: "Adjust" in the list "Images" chooses the image` : r.own ? `${r.layer}${k ? '' : ': models run on this one'}` : r.name;
         const t = `${r.name}${r.of ? ` (${r.of})` : ''}`; if (q.name.dataset.is !== t) { q.name.dataset.is = t; q.name.replaceChildren(r.name, ...(r.of ? [el('span', {}, ` for ${r.of}`)] : [])); }
         if (many) { q.name.setAttribute('aria-expanded', String(k === i)); press(q.single, alone(k)); }
       });
@@ -311,6 +331,7 @@ export function installColor(o) {
       }
       grays.hidden = !mine; if (mine) { setVal(gray, d.gray); setVal(invert, d.invert); invert.disabled = !d.gray; needs.hidden = d.gray > 0; }
       const none = mine || d.color === undefined; colors.hidden = none || !choosing; if (!none) setVal(tint, d.color); for (const { b, look: l } of choices) press(b, !none && !!l.fire === !!d.fire && (l.fire || l.color === d.color));
+      if (!none) { const own = !choices.some((q) => q.b.classList.contains('on')); free.classList.toggle('on', own); tint.setAttribute('aria-label', `Pick any color${own ? `, now ${colorName(d.color)}` : ''}`); }
       every.hidden = mine || view.rows.every((r) => !r.display || r.display.color === undefined); if (!every.hidden) {
         const on = onScreen(), seen = view.rows.filter((r) => r.shown); apart.hidden = !many; apart.disabled = on.length < 2; apart.title = on.length < 2 ? 'For two or more that are shown' : 'Colors for all that are shown that can be told apart, also with red-green color blindness';
         press(apart, slab.isDistinct(on.map((r) => r.display))); press(first, isFirst()); hard.hidden = seen.length < 2 || !seen.some((r) => r.display.fire); }

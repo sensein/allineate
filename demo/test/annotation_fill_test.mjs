@@ -44,7 +44,7 @@ await box(a, [400, 0, 100, 100]); await is(a, { labels: '0', lines: RED }, 'a ne
   const p = await open(link); await is(p, { on: false, alpha: 25, labels: '0', lines: RED }, 'a link opens with it'); await p.context().close();
   delete v.ui.fill; v.ui.alpha = '40'; const o = await open(withView(link, v)); await is(o, { on: true, alpha: 40, labels: '40', lines: NONE }, 'a link of before opens filled, with the one opacity that it has'); await o.context().close(); }
 await a.waitForTimeout(1500); await a.reload(); await ready(a); await is(a, { on: false, alpha: 25, labels: '0', lines: RED }, 'and so does the page after a reload');
-await a.keyboard.press('Shift+H'); await is(a, { on: true, alpha: 25, labels: '25', lines: NONE }, 'Shift + H shows the fill again');
+await a.waitForTimeout(3000); await a.keyboard.press('Shift+H'); await is(a, { on: true, alpha: 25, labels: '25', lines: NONE }, 'Shift + H shows the fill again');
 await a.keyboard.press('?'); check('the key is in the list of keys', /Shift \+ H/.test(await a.textContent('#hw-keys'))); await a.context().close();
 
 const t = await open(HOME, { viewport: { width: 1024, height: 768 }, hasTouch: true, isMobile: true }); await box(t, [-300, -300, 600, 600]); await display(t); await is(t, { row: true }, 'a tablet: the line is there');

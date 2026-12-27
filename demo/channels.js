@@ -207,7 +207,23 @@ void main() {
 }`;
 var LUTS = ["color", "fire"];
 var CHANNEL_PALETTE = ["#ff5be0", "#4be06b", "#4aa8ff", "#ffe14a", "#ff8000", "#7a5cff", "#b8f5ff"];
-var DISTINCT_COLORS = ["#ffe14a", "#7a5cff", "#00b48a", "#56b4e9", "#c04000", "#b8f5ff", "#4be06b"];
+var DISTINCT_COLORS = ["#ffe14a", "#7a5cff", "#00b48a", "#56b4e9", "#c04000", "#b8f5ff", "#e29118"];
+var COLOR_NAMES = {
+  "#ffe14a": "Yellow",
+  "#7a5cff": "Violet",
+  "#00b48a": "Teal",
+  "#56b4e9": "Sky blue",
+  "#c04000": "Rust",
+  "#b8f5ff": "Pale cyan",
+  "#e29118": "Orange",
+  // the others that stains open with
+  "#ff5be0": "Pink",
+  "#4be06b": "Light green",
+  "#4aa8ff": "Blue",
+  "#ff8000": "Bright orange",
+  "#ffffff": "Gray"
+};
+var colorName = (color) => COLOR_NAMES[color.toLowerCase()] ?? color;
 var paletteColor = (i) => CHANNEL_PALETTE[(i % CHANNEL_PALETTE.length + CHANNEL_PALETTE.length) % CHANNEL_PALETTE.length];
 var MOST_LOG = Math.log(65536);
 var NG_IMAGE_OPACITY = 0.5;
@@ -799,6 +815,7 @@ export {
   channelPatch,
   channelState,
   channelVolume,
+  colorName,
   controlDefaults,
   distinctColors,
   fitted,

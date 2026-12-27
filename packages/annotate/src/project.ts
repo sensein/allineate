@@ -720,8 +720,7 @@ export interface LabelSummary {
 export const isTracedShape = (a: unknown): boolean =>
   isObj(a) && isObj(a.properties) && a.properties.tool === 'trace' && ['line', 'polygon', 'freehand'].includes(a.properties.kind as string);
 const annotationsList = (doc: LabelDocJson): Record<string, unknown>[] => (doc.annotations ?? []).filter(isObj);
-const shapesText = (n: number): string =>
-  n ? `${n} traced shape${n === 1 ? '' : 's'} (lines, polygons, freehand regions)` : 'no traced shapes';
+const shapesText = (n: number): string => (n ? `${n} shape${n === 1 ? '' : 's'} (lines, polygons, freehand)` : 'no shapes');
 
 export function summarizeLabels(name: string, doc: LabelDocJson): LabelSummary {
   const sets: LabelSummary['sets'] = {};
