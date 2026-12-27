@@ -1698,6 +1698,7 @@ function installRegions(o) {
       { text: UNCHECKED },
       ...over ? [{ text: over }] : [],
       ...mri && own2 ? [{ text: MRI_OFF }] : [],
+      ...mri && own2 && own2.drawn(at) === null ? [{ text: "The regions of the MRI are loading. This can take a minute or more." }] : [],
       ...mri && now.mri?.failed ? [{ text: "The labels of the MRI could not be read, so it shows those of the slab." }] : [],
       ...f.blind.filter((b) => stains.has(b.stain)).map((b) => ({ text: b.text })),
       ...f.warn.filter((w) => !w.stain || stains.has(w.stain))
@@ -1776,7 +1777,7 @@ function installRegions(o) {
         terms,
         bytes,
         part,
-        changed: () => layer?.o.redraw(),
+        changed: () => (layer?.o.redraw(), warnNow()),
         log: o.log
       }) : null;
       now = { set, placed: put2(got, at, knots ?? null, [um("y"), um("x")]), mri };
