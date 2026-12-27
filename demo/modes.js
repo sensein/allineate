@@ -2886,7 +2886,7 @@ function sectionsOf(items, compare = {}) {
       block: blockOf(list3[0]),
       section: valueOf(list3[0], "section")?.toString(),
       position: at && valueOf(at, "position"),
-      order: list2.find((t) => t.facts.order !== void 0)?.facts.order,
+      order: list3.find((t) => t.facts.order !== void 0)?.facts.order,
       from: at?.facts.from,
       items: list3
     };
