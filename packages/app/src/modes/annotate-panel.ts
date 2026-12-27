@@ -4,6 +4,7 @@
 import { labelKey as key } from '../../../annotate/src/labels.js';
 import { shownText } from '../../../annotate/src/project.js';
 import { icon, labelName, type Region } from './annotate-bars.js';
+import { historyBox } from './history-panel.js';
 import { h } from './dom.js';
 
 export interface Label {
@@ -28,6 +29,8 @@ export interface PanelRegion extends Region {
   drawnHere: boolean;
   saved: boolean;
   author?: string;
+  /** a model found it, and a person kept it (#450) */
+  run?: boolean;
   /** when it was drawn (ISO time), as stored; a file may not say it */
   created?: string;
   area?: number;
@@ -145,7 +148,8 @@ export function planeText(r: PanelRegion): string {
  * is long, and its invisible characters are shown, so that it cannot turn around the words after it, such as "from a file"
  */
 export function factLines(r: PanelRegion, stain: string): [string, string] {
-  const who = r.drawnHere ? 'by you' : r.author && r.author !== 'anonymous' ? `by ${shownText(r.author)}` : 'no name given';
+  const by = r.drawnHere ? 'by you' : r.author && r.author !== 'anonymous' ? `by ${shownText(r.author)}` : 'no name given';
+  const who = r.run ? `found by a model, ${by.startsWith('by') ? `kept ${by}` : by}` : by;
   return [
     [kindText(r), planeText(r), stain, sizeText(r)].filter(Boolean).join(' · '),
     [r.label.term && shownText(r.label.term), who, r.loaded ? 'from a file' : '', r.edited_by ? `edited by ${shownText(r.edited_by)}` : '']
@@ -171,6 +175,8 @@ export interface PanelDeps {
   /** make a label the one that is drawn next */
   choose(l: Label): void;
   go(r: PanelRegion): void;
+  /** what else the box of the selected shape holds: its points, and how far Simplify may go */
+  more: HTMLElement;
   close(): void;
   edit(id: string, op: Record<string, unknown>): Promise<unknown>;
   hide(ids: string[], on: boolean): void;
@@ -188,6 +194,10 @@ export interface AnnotatePanel {
   /** a label the person chose or typed: it stays in the list, also without shapes */
   add(l: Label): void;
   colorOf(l: Label): string;
+  /** delete a shape; the page says so, with Undo */
+  remove(id: string): Promise<void>;
+  /** can the person delete it in the list now? Not when the list is closed, filtered or behind something else */
+  removable(id: string): boolean;
   /** the name of a shape, as the list has it */
   nameOf(id: string): string | undefined;
   dispose(): void;
@@ -240,7 +250,9 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
   const ul = h('ul', { id: 'regions-list', 'aria-label': 'Annotations by label' });
   const empty = h('p', { id: 'regions-count', className: 'note', role: 'status' });
   const list = h('section', { id: 'regionspanel' }, h('header', {}, h('h2', {}, 'Annotations'), find, addButton), filters, ul, empty);
-  const box = h('section', { id: 'hw-shape', 'aria-label': 'The selected shape', hidden: true });
+  const inBox = h('div', { className: 'hw-shape-in' });
+  // `more` always stays in the page: the shell writes into it
+  const box = h('section', { id: 'hw-shape', 'aria-label': 'The selected shape', hidden: true }, inBox, d.more);
 
   const colorOf = (l: Label): string => groups.find((g) => g.key === labelKey(l))?.color ?? d.classColor(l);
   const eye = (off: boolean, what: string, title: string, click: (alt: boolean) => void) => {
@@ -258,6 +270,30 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
     );
     return b;
   };
+  const lineOf = (id: string) => [...ul.children].find((x) => (x as HTMLElement).dataset.id === id) as HTMLElement | undefined;
+  const nameOf = (id: string) => nameShapes(inOrder(d.regions() ?? [])).get(id);
+  // the next row moves up under the pointer: a second click of a double click must not delete that one too
+  let removing = false;
+  let removed = 0;
+  async function remove(id: string) {
+    if (removing || Date.now() - removed < 500) return;
+    removing = true;
+    const li = lineOf(id);
+    const beside = [li?.nextElementSibling, li?.previousElementSibling].map((x) => (x as HTMLElement | null | undefined)?.dataset.id);
+    const next = li?.contains(document.activeElement) ? beside.find((x) => x) : undefined;
+    try {
+      await d.edit(id, { op: 'remove', called: nameOf(id) });
+    } catch {
+      return; // the page says what went wrong (demo/trace-ui.js)
+    } finally {
+      removing = false;
+      removed = Date.now();
+    }
+    render(true);
+    // the keyboard goes to the row beside it, not to its trash: Enter once more must not delete that one
+    if (next && document.activeElement === document.body)
+      lineOf(next)?.querySelector<HTMLElement>('.region-go')?.focus({ preventScroll: true });
+  }
   /** the rows on screen and what they were drawn from: with thousands of shapes, a click must not draw them all again */
   let drawn = new Map<string, { from: string; li: HTMLLIElement }>();
   /** `rows`: for each row its key, what it is drawn from, and how to draw it */
@@ -344,8 +380,16 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
     const at = `${r.axis} ${r.plane}`;
     go.append(h('span', { className: 'region-meta' }, r.filling ? `${at} · filling …` : `${at}${stain ? ` · ${stain}` : ''}`));
     const shown = eye(r.hidden, name, 'Hide or show in this view (H). Files keep it', () => d.hide([r.id], !r.hidden));
+    const kept = r.keeps?.includes('delete') ? (r.fixed ?? '') : '';
+    const what = `Delete ${shownText(name)}`;
+    const del = h(
+      'button',
+      { type: 'button', className: 'region-del', title: kept || what, 'aria-label': what, onclick: () => void remove(r.id) },
+      icon('trash'),
+    );
     go.disabled = shown.disabled = !!r.filling;
-    li.append(go, shown);
+    del.disabled = !!r.filling || !!kept;
+    li.append(go, shown, del);
     return li;
   }
   /** what the person has typed into the name and not finished is kept, also when the box is for another shape next */
@@ -360,7 +404,7 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       if (!box.hidden) commitName();
       box.hidden = true;
       boxSig = '';
-      box.replaceChildren();
+      inBox.replaceChildren();
       return;
     }
     const name = names.get(r.id)!;
@@ -436,7 +480,8 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       select.title = r.fixed;
     }
     const [what, who] = factLines(r, stain);
-    box.replaceChildren(
+    const hist = historyBox(r.history);
+    inBox.replaceChildren(
       h(
         'div',
         { className: 'hw-line' },
@@ -446,6 +491,7 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       h('div', { className: 'hw-line' }, select, color),
       h('p', { id: 'hw-facts' }, what, h('br'), `${who} · `, r.saved ? 'saved' : h('span', { className: 'hw-warn' }, 'not saved')),
       h('p', { id: 'hw-fixed', hidden: !r.fixed }, r.fixed ?? ''),
+      ...(hist ? [hist] : []),
       h(
         'div',
         { className: 'hw-line' },
@@ -574,7 +620,9 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       render(true);
     },
     colorOf,
-    nameOf: (id) => nameShapes(inOrder(d.regions() ?? [])).get(id),
+    remove,
+    removable: (id) => !!lineOf(id)?.offsetParent,
+    nameOf,
     dispose: () => resized.disconnect(),
   };
 }

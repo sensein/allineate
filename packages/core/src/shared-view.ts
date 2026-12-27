@@ -27,9 +27,9 @@ const hasViews = (x: unknown) => isRecord(x) && Array.isArray(x.views);
 const hasChannels = (x: unknown) => isRecord(x) && Array.isArray(x.channels);
 /**
  * The choices of a view (`ui`), in words for the person, and the form of each: one value, or what its reader starts from. The
- * readers of the last five check every value inside: readViewSet and readArrangement (`views`), parseChannelState (`ch`) and
- * decodeModes. Not here: `image`, because an image that is none is refused by its reader (image-spec.ts) with a message, and no
- * other image opens in its place.
+ * readers of the last seven check every value inside: readViewSet and readArrangement (`views`), readLooks (`looks`),
+ * parseChannelState (`ch`), decodeModes and readChoice (`regions`). Not here: `image`, because an image that is none is refused
+ * by its reader (image-spec.ts) with a message, and no other image opens in its place.
  */
 const CHOICES: readonly (readonly [key: string, words: string, form: (x: unknown) => boolean])[] = [
   ['sub', 'subject', isSingle],
@@ -52,10 +52,12 @@ const CHOICES: readonly (readonly [key: string, words: string, form: (x: unknown
   ['seams', 'seams', isSingle],
   ['places', 'places of the strips', isSingle],
   ['views', 'views side by side', hasViews],
+  ['looks', 'settings of the MRI, the photo and other slabs', isRecord],
   ['ch', 'channels', hasChannels],
   ['annotate', 'Annotate', isRecord],
   ['review', 'Review', isRecord],
   ['explore', 'list of Explore', isRecord],
+  ['regions', 'regions', isRecord],
 ];
 
 /** `ui` with only the choices that have their form, and the names of the others. A choice that is null counts as not made. */

@@ -3,6 +3,7 @@
 import { shownText } from '../../../annotate/src/project.js';
 import { scaleBar } from '../compare/arrangement.js';
 import { h } from './dom.js';
+import type { ShapeHistory } from './history-panel.js';
 
 const PATHS: Record<string, readonly string[]> = {
   edit: ['M5 3l12 9-6 1-3 6z'],
@@ -15,7 +16,14 @@ const PATHS: Record<string, readonly string[]> = {
   eyeoff: ['M1 10c4-7 14-7 18 0-4 7-14 7-18 0z', '', 'M10 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z', 'M3 17L17 3'],
   bub: ['M3 4h14v9.5H9.5L5.5 17v-3.5H3z'],
   ok: ['M3.5 10.5l4 4 9-9'],
+  run: ['M6 3.5l10 6.5-10 6.5z'],
   sliders: ['M2 4.5h16M2 10h16M2 15.5h16', 'M13 2.3a2.2 2.2 0 1 0 .01 0zM7 7.8a2.2 2.2 0 1 0 .01 0zM12 13.3a2.2 2.2 0 1 0 .01 0z'],
+  trash: ['M3 5.5h14M7.5 5.5V3h5v2.5M5 5.5l.8 11.5h8.4L15 5.5M8.3 8.5v5.5M11.7 8.5v5.5'],
+  // fewer points, and one point less
+  simplify: ['M3 14.5L9.5 5l7.5 8', 'M3 12.5a2 2 0 1 0 .01 0zM9.5 3a2 2 0 1 0 .01 0zM17 11a2 2 0 1 0 .01 0z'],
+  point: ['M2 17l8-7 8 7M7.5 2.5l5 5M12.5 2.5l-5 5', 'M10 8a2.2 2.2 0 1 0 .01 0z'],
+  add: ['M10 4v12M4 10h12'],
+  cut: ['M4 10h12'],
   fill: ['M4 13c-3-7 6-11 10-8s6 9 0 11-8-1-10-3z', 'M4 13c-1-2-1-4 0-6l13 5c0 2-1 3-3 4-6 2-8-1-10-3z'],
 };
 const NS = 'http://www.w3.org/2000/svg';
@@ -48,8 +56,10 @@ export interface Region {
   /** what of a shape loaded from a file cannot change, and why (demo/trace-ui.js `held`); its name and color always can */
   fixed?: string;
   keeps?: ('outline' | 'fill' | 'class' | 'delete')[];
-  /** who changed a shape loaded from a file, as the file says */
+  /** who changed a shape loaded from a file last, as a file older than records says (#254) */
   edited_by?: string;
+  /** a shape of a file: its history (#451) */
+  history?: ShapeHistory;
   /** subtract: it cuts out of the other shapes */
   mode?: string;
   /** what people said about it: how many comments, and how many threads are open */
@@ -159,6 +169,18 @@ export function drawMarks(into: HTMLElement, marks: readonly Mark[], axis: strin
       return b;
     }),
   );
+}
+
+/** how far from a mark a finger may tap, in px: 44 px wide in all, as every button there */
+export const MARK_REACH = 22;
+/** The mark that a tap on the track means: the nearest one in reach. Tapping again goes on to the next one in reach, so that marks which lie
+ *  close together can all be opened. x: px from the left end; width: of the track, px; from: the plane before the tap */
+export function markAt(marks: readonly Mark[], x: number, width: number, from: number, reach = MARK_REACH): Mark | null {
+  const far = (m: Mark) => Math.abs((m.at / 100) * width - x);
+  const near = marks.filter((m) => far(m) <= reach);
+  const k = near.findIndex((m) => m.plane === from);
+  if (k >= 0) return near[(k + 1) % near.length]!;
+  return near.reduce<Mark | null>((best, m) => (!best || far(m) < far(best) ? m : best), null);
 }
 
 /** the parts of the viewer that place, scale and zoom need; all may be missing while it starts */

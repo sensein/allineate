@@ -3,12 +3,14 @@
 import { chromium } from 'playwright';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { ctl } from './controls.mjs';
+import { recordedLists } from './archive_lists.mjs';   // no list of files is asked of the archive (#414)
 const PORT = +(process.env.PORT || 8467), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 500) : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+recordedLists(browser);
 const SIZES = [['1728x1000', 1728, 1000, false], ['1440x790', 1440, 790, false], ['1194x834', 1194, 834, true], ['834x1194', 834, 1194, true]];
 /** what does not fit its box, and what lies outside the window or under something else */
 const problems = (p) => p.evaluate(() => {
@@ -16,7 +18,8 @@ const problems = (p) => p.evaluate(() => {
   if (document.documentElement.scrollHeight > innerHeight || document.documentElement.scrollWidth > innerWidth) out.push('the page scrolls');
   for (const e of document.querySelectorAll('.hw-panel, #hw-labels, #hw-shape, #hw-top')) if (seen(e) && (e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1)) out.push(`${name(e)} is cut: ${e.scrollWidth}x${e.scrollHeight} in ${e.clientWidth}x${e.clientHeight}`);
   for (const e of document.querySelectorAll('#hw-rail button, #hw-planenav :is(button, select, input), #hw-labels :is(button, select, input), #hw-shape :is(button, select)')) {
-    if (!seen(e) || e.closest('.hw-pop')) continue; const r = e.getBoundingClientRect(), top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    if (!seen(e) || e.closest('.hw-pop') || (e.closest('#hw-marks') && matchMedia('(pointer: coarse)').matches)) continue;   // with fingers the slider takes the taps for the marks (touch_test.mjs)
+    const r = e.getBoundingClientRect(), top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
     if (r.x < 0 || r.y < 0 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5 || !(e === top || e.contains(top) || (top && top.contains(e)))) out.push(`${name(e)} is not in reach`); }
   return out; });
 for (const [size, width, height, touch] of SIZES) {
@@ -34,7 +37,7 @@ for (const [size, width, height, touch] of SIZES) {
   { const r = await rows(); check(`${size}: the shape that was just drawn is marked in the list, on screen`, r.length === 3 && r[2].on && r[2].seen && r.filter((x) => x.on).length === 1, JSON.stringify(r)); }
   const high = () => p.$eval('#ng', (e) => e.getBoundingClientRect().height), drawn = await high();
   await p.click('#hw-rail button[data-tool="edit"]'); await p.click('#regions-list li[data-id]:nth-child(1 of [data-id]) .region-go'); await wait(() => document.querySelector('#regions-list li[data-id]').getAttribute('aria-current') === 'true'); await sleep(300);
-  { const r = await rows(), bad = await problems(p); check(`${size}: Edit shows its buttons, and the shape stays in view in the list`, r[0].on && r[0].seen && await p.isVisible('#trace-del-shape') && !(await p.isVisible('#hw-add')) && !bad.length, JSON.stringify([r, bad])); }
+  { const r = await rows(), bad = await problems(p); check(`${size}: Edit shows its buttons, and the shape stays in view in the list`, r[0].on && r[0].seen && await p.isVisible('#trace-simplify-shape') && await p.isVisible('#regions-list li[aria-current] .region-del') && !(await p.isVisible('#hw-add')) && !bad.length, JSON.stringify([r, bad])); }
   await p.click('#hw-rail button[data-tool="freehand"]'); await p.click('#hw-fill'); await sleep(200); check(`${size}: and with "Close and fill" on`, await high() === drawn && await p.isVisible('#hw-sub'), `${drawn} ${await high()}`); { const bad = await problems(p); check(`${size}: every button of a drawing tool is in reach`, !bad.length, bad.join('; ')); } await p.click('#hw-fill'); await p.click('#hw-rail button[data-tool="edit"]');
   check(`${size}: the image keeps its height in Edit`, await high() === drawn, `${drawn} ${await high()}`);
   await p.screenshot({ path: path.join(SHOTS, `annotate_${size}.png`) });

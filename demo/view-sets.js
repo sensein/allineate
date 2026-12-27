@@ -126,6 +126,267 @@ var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nos
 // packages/core/src/layers.ts
 var PART_OF_VIEW = " (part of the view)";
 
+// packages/core/src/host.ts
+var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
+
+// packages/core/src/chunkvalues.ts
+var VIEW_PIXELS = 512 * 512;
+
+// packages/core/src/color.ts
+var COLOR_DEFAULT = {
+  black: 0,
+  white: 1,
+  brightness: 0,
+  contrast: 1,
+  gamma: 1,
+  saturation: 1,
+  gray: 0,
+  invert: 0
+};
+var COLOR_RANGE = {
+  black: [0, 1, 2e-3],
+  white: [0, 1, 2e-3],
+  brightness: [-0.5, 0.5, 0.01],
+  contrast: [0.2, 4, 0.05],
+  gamma: [0.2, 3, 0.05],
+  saturation: [0, 3, 0.05],
+  gray: [0, 4, 1],
+  invert: [0, 1, 1]
+};
+var KEYS = Object.keys(COLOR_DEFAULT);
+var COLOR_SETS = 4;
+var TAG = "// allineate color image v1";
+var name = (k, set2) => set2 ? `${k}_${set2}` : k;
+var LUMINANCE = [0.2126, 0.7152, 0.0722];
+function colorShader(stack) {
+  const sets = Array.from({ length: stack ? COLOR_SETS : 1 }, (_, i) => i);
+  const float = (v) => Number.isInteger(v) ? v.toFixed(1) : String(v);
+  const value = (k) => sets.slice(0, -1).map((i) => `set == ${i} ? ${name(k, i)} : `).join("") + name(k, sets.length - 1);
+  return [
+    TAG,
+    ...stack ? [`#uicontrol int set slider(min=0, max=${COLOR_SETS - 1}, default=0)`] : [],
+    ...sets.flatMap(
+      (s) => KEYS.map((k) => {
+        const [lo, hi, step] = COLOR_RANGE[k];
+        return k === "gray" || k === "invert" ? `#uicontrol int ${name(k, s)} slider(min=${lo}, max=${hi}, default=${COLOR_DEFAULT[k]})` : `#uicontrol float ${name(k, s)} slider(min=${lo}, max=${hi}, step=${step}, default=${COLOR_DEFAULT[k]})`;
+      })
+    ),
+    `const vec3 LUMINANCE = vec3(${LUMINANCE.map(float).join(", ")});`,
+    "vec3 tone(vec3 v, float black, float white, float brightness, float contrast, float gamma, float saturation, int gray, int invert) {",
+    "  if (gray > 0) v = vec3(gray == 1 ? v.r : gray == 2 ? v.g : gray == 3 ? v.b : dot(v, LUMINANCE));",
+    "  // the same for all three colors, so the hue stays; what is at its default is left out, so the stored values stay as they are",
+    "  if (black != 0.0 || white != 1.0) v = (v - black) / max(white - black, 0.002);",
+    "  if (contrast != 1.0 || brightness != 0.0) v = (v - 0.5) * contrast + 0.5 + brightness;",
+    "  v = clamp(v, 0.0, 1.0);",
+    "  float m = max(v.r, max(v.g, v.b));",
+    "  if (gamma != 1.0 && m > 0.0) v *= pow(m, gamma) / m;",
+    "  if (saturation != 1.0) v = clamp(mix(vec3(dot(v, LUMINANCE)), v, saturation), 0.0, 1.0);",
+    "  return gray > 0 && invert > 0 ? 1.0 - v : v;",
+    "}",
+    "void main() {",
+    "  vec3 v = vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2)));",
+    `  emitRGB(tone(v, ${KEYS.map(value).join(", ")}));`,
+    "}"
+  ].join("\n");
+}
+
+// packages/core/src/gray.ts
+var GRAY_RANGE = {
+  brightness: [-0.5, 0.5, 0.01, 0],
+  contrast: [0.2, 4, 0.05, 1],
+  gamma: [0.2, 3, 0.05, 1]
+};
+var TONES = Object.keys(GRAY_RANGE);
+var FILE_CHANNELS_MAX = 8;
+var MOST = 2n ** 64n - 1n;
+var written = (v, dtype) => dtype === "uint64" ? String(v >= 2 ** 64 ? MOST : BigInt(Math.max(0, Math.round(v)))) : v;
+var windowControl = ([black, white, lowest, highest], dtype) => {
+  const both = (a, b) => [written(a, dtype), written(b, dtype)];
+  return {
+    range: both(black, white),
+    ...lowest === void 0 || highest === void 0 ? {} : { window: both(Math.min(black, white, lowest), Math.max(black, white, highest)) }
+  };
+};
+var TAG2 = "// allineate gray image v1";
+function grayShader(channels, hollow = false) {
+  const n = Math.min(channels, FILE_CHANNELS_MAX);
+  const ends = n > 1 ? Array.from({ length: n }, (_, i) => String(i)) : [""];
+  const toned = (s) => `tone(value${s}(), ${TONES.map((k) => k + s).join(", ")})`;
+  return [
+    TAG2,
+    ...ends.flatMap((s) => [
+      `#uicontrol invlerp value${s}${n > 1 ? `(channel=${s})` : ""}`,
+      `#uicontrol vec3 color${s} color(default="#ffffff")`,
+      `#uicontrol bool fire${s} checkbox(default=false)`,
+      ...n > 1 ? [`#uicontrol bool show${s} checkbox(default=true)`] : [],
+      ...TONES.map((k) => {
+        const [lo, hi, step, normal] = GRAY_RANGE[k];
+        return `#uicontrol float ${k}${s} slider(min=${lo}, max=${hi}, step=${step}, default=${normal})`;
+      })
+    ]),
+    // no name of a control here: Neuroglancer puts `false` or `true` in place of the name of a check box
+    "float tone(float u, float light, float steep, float power) {",
+    "  // what is at its default is left out: every step counts where the page is drawn without a graphics card",
+    "  if (steep != 1.0 || light != 0.0) u = clamp((u - 0.5) * steep + 0.5 + light, 0.0, 1.0);",
+    "  return power != 1.0 ? pow(u, power) : u;",
+    "}",
+    "vec3 tint(float u, vec3 rgb, bool lut) {",
+    "  return lut ? clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0) : rgb * u;",
+    "}",
+    "void main() {",
+    ...hollow && n === 1 ? ["  if (float(toRaw(getDataValue())) == 0.0) discard;"] : [],
+    ...n > 1 ? [
+      "  vec3 v = vec3(0.0);",
+      ...ends.map((s) => `  if (show${s}) v += tint(${toned(s)}, color${s}, fire${s});`),
+      "  emitRGB(min(v, vec3(1.0)));"
+    ] : [
+      `  float u = ${toned("")};`,
+      "  // in 3-D, gray lets the dark parts through and a color does not",
+      "  if (!fire && color == vec3(1.0)) emitGrayscale(u);",
+      "  else emitRGB(tint(u, color, fire));"
+    ],
+    "}"
+  ].join("\n");
+}
+var LIMITS = {
+  uint8: [0, 255],
+  int8: [-128, 127],
+  uint16: [0, 65535],
+  int16: [-32768, 32767],
+  uint32: [0, 2 ** 32 - 1],
+  int32: [-(2 ** 31), 2 ** 31 - 1],
+  uint64: [0, 2 ** 64],
+  float32: [0, 1]
+};
+
+// packages/core/src/csp.ts
+var DATA = "https://dandiarchive.s3.amazonaws.com";
+var WEIGHTS = ["https://huggingface.co", "https://*.hf.co"];
+var ONTOLOGY = "https://www.ebi.ac.uk";
+var DANDI_API = "https://api.dandiarchive.org";
+var LOCKED = { "base-uri": ["'none'"], "form-action": ["'none'"], "object-src": ["'none'"] };
+var SHELL = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'"],
+  "style-src": ["'self'", "'unsafe-inline'"],
+  // the page's <style> block and style attributes
+  "img-src": ["'self'", "data:"],
+  "connect-src": ["'self'", DATA, ONTOLOGY, DANDI_API],
+  "frame-src": ["'self'"],
+  "worker-src": ["'self'"],
+  ...LOCKED
+};
+var NG = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'", "'wasm-unsafe-eval'"],
+  "style-src": ["'self'", "'unsafe-inline'"],
+  // Neuroglancer sets inline styles
+  "img-src": ["'self'", "data:", "blob:"],
+  "font-src": ["'self'", "data:"],
+  "connect-src": ["'self'", DATA, ...WEIGHTS],
+  "worker-src": ["'self'", "blob:"],
+  ...LOCKED
+};
+var WORKER = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'", "'wasm-unsafe-eval'"],
+  "connect-src": ["'self'", DATA, ...WEIGHTS],
+  "worker-src": ["'self'", "blob:"],
+  ...LOCKED
+};
+
+// packages/core/src/sanitize.ts
+var TRACE_OUTLINE_SHADER = `void main() {
+  if (prop_trace_hidden() > 0.5) discard;
+  setColor(prop_trace_color()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0);
+  int a = int(prop_trace_axis());
+  if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
+    vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
+    float na = dot(n, uSubspaceMatrix[a]);
+    if (dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && na * na < 0.98 * dot(n, n)) discard;
+    float d = uModelClipBounds[a] - prop_trace_plane();
+    if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
+  }
+}`;
+var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
+var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
+
+// packages/core/src/memory.ts
+var MB = 1e6;
+var MEMORY_LIMITS = {
+  computer: { app: 100 * MB, viewer: 300 * MB, models: 500 * MB, system: 2e3 * MB, graphics: 1e3 * MB },
+  // the last two are Neuroglancer's own
+  tablet: { app: 50 * MB, viewer: 150 * MB, models: 150 * MB, system: 600 * MB, graphics: 400 * MB }
+};
+var VIEW_LIMITS = {
+  computer: { system: 3e3 * MB, graphics: 2e3 * MB },
+  tablet: { system: 1e3 * MB, graphics: 800 * MB }
+};
+var LEAST = 200 * MB;
+var STEP = 50 * MB;
+
+// packages/app/src/channels.ts
+var CHANNEL_TAG = "// hwseg channel v1";
+var CHANNEL_SHADER = `${CHANNEL_TAG}: one stain of a multi-channel view (color or fire LUT, log window, gamma)
+#uicontrol vec3 color color(default="#ffffff")
+#uicontrol bool fire checkbox(default=false)
+#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)
+#uicontrol float hi slider(min=0, max=12, step=0.05, default=9)
+#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)
+#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)
+#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)
+vec3 fireLut(float u) { return clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0); }
+void main() {
+  float l = log(toNormalized(getDataValue()) * 65535.0 + 1.0);   // uint16 counts
+  float u = clamp((l - lo) / max(hi - lo, 0.01), 0.0, 1.0);
+  u = pow(clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0), gamma);
+  emitRGB(fire ? fireLut(u) : color * u);
+}`;
+var MOST_LOG = Math.log(65536);
+var CONTROL_RANGE = {
+  lo: [0, 12],
+  hi: [0, 12],
+  contrast: [0.2, 4],
+  brightness: [-0.5, 0.5],
+  gamma: [0.2, 3],
+  opacity: [0, 1]
+};
+var HEX = /^#[0-9a-f]{6}$/i;
+var NAMED = { white: "#ffffff", black: "#000000", red: "#ff0000", green: "#00ff00", blue: "#0000ff" };
+function normColor(c) {
+  if (typeof c !== "string") return null;
+  const s = c.trim().toLowerCase();
+  if (HEX.test(s)) return s;
+  if (/^#[0-9a-f]{3}$/.test(s)) return "#" + [...s.slice(1)].map((h2) => h2 + h2).join("");
+  return NAMED[s] ?? null;
+}
+
+// packages/app/src/compare/picture-look.ts
+var LOOK_ROLE = /^(mri|photo|next|before|slab:[\w-]{1,40}\/[\w-]{1,60}\/[\w-]{1,24})$/;
+var MAX_LOOKS = 64;
+var TONES2 = { ...GRAY_RANGE, saturation: COLOR_RANGE.saturation, gray: COLOR_RANGE.gray, invert: COLOR_RANGE.invert };
+function readLooks(x) {
+  const out = {};
+  const obj3 = (v) => v && typeof v === "object" && !Array.isArray(v) ? v : {};
+  for (const [key, value] of Object.entries(obj3(x)).filter(([k]) => LOOK_ROLE.test(k)).slice(0, MAX_LOOKS)) {
+    const o = obj3(value);
+    const look = {};
+    const num = (v, lo2, hi2) => typeof v === "number" && Number.isFinite(v) ? Math.min(hi2, Math.max(lo2, v)) : null;
+    const [lo, hi] = key === "mri" ? [-1e9, 1e9] : key === "photo" ? [0, 1] : CONTROL_RANGE.hi;
+    const [black, white] = [num(o.black, lo, hi), num(o.white, lo, hi)];
+    if (black !== null && white !== null && black < white) Object.assign(look, { black, white });
+    for (const [k, [a, b]] of Object.entries(TONES2)) {
+      const v = num(o[k], a, b);
+      if (v !== null) look[k] = k === "gray" || k === "invert" ? Math.round(v) : v;
+    }
+    const color = normColor(o.color);
+    if (color) look.color = color;
+    if (typeof o.fire === "boolean") look.fire = o.fire;
+    if (Object.keys(look).length) out[key] = look;
+  }
+  return Object.keys(out).length ? out : void 0;
+}
+
 // packages/app/src/compare/view-set.ts
 var SET_NAMES = { flip: "Flip", stains: "Stains", mri: "MRI", samples: "Samples", results: "Results" };
 function setName(id, has) {
@@ -144,6 +405,9 @@ var nameOf = (r) => stainIn(r) ?? NAMES[r] ?? (isNear(r) ? r.slice(5).split("/")
 function viewText(show) {
   return show.map((r) => r === ALL ? "All stains combined" : nameOf(r)).join(" + ");
 }
+var isStain = (show) => show.length === 1 && stainIn(show[0]) !== null;
+var inColors = (s) => ({ ...s, views: s.views.map((v) => isStain(v.show) ? { ...v, color: true } : v) });
+var colorsAs = (s, from) => from.views.some((v) => v.color) ? inColors(s) : s;
 var set = (id, shows) => ({ set: id, views: shows.map((show) => ({ show })), active: 0 });
 function defaultSets(has, first) {
   const n = has.stains.length;
@@ -168,11 +432,17 @@ function defaultSets(has, first) {
 var roles = (s) => s.views.map((v) => [v.show.join("+"), ...v.over ?? []].join("|")).join();
 function resultsAgain(now, has, first) {
   if (now.set !== "results" || now.changed) return null;
-  const next = defaultSets(has, first).find((s) => s.set === "results");
-  if (!next || roles(next) === roles(now)) return null;
+  const found = defaultSets(has, first).find((s) => s.set === "results");
+  if (!found || roles(found) === roles(now)) return null;
+  const next = colorsAs(found, now);
   const key = (v) => v?.over?.join();
   const active = next.views.findIndex((v) => key(v) === key(now.views[now.active]));
-  return { ...next, active: Math.max(0, active), ...now.layout ? { layout: now.layout } : {} };
+  return {
+    ...next,
+    active: Math.max(0, active),
+    ...now.layout ? { layout: now.layout } : {},
+    ...now.looks ? { looks: now.looks } : {}
+  };
 }
 function nextImage(has, show, by) {
   const all = [...has.stains.map(stainRole), ...has.others ?? []];
@@ -201,8 +471,8 @@ function fitTo(chosen, has, first) {
       note: `${why2} ${chosen.set === "mri" ? "The set" : SET_NAMES[chosen.set]} comes back with the next slab that has ${what}.`
     };
   }
-  const layout = chosen.layout ? { layout: chosen.layout } : {};
-  const fresh = own && (roles(own) === roles(chosen) ? chosen : { ...own, ...layout });
+  const layout = { ...chosen.layout ? { layout: chosen.layout } : {}, ...chosen.looks ? { looks: chosen.looks } : {} };
+  const fresh = own && (roles(own) === roles(chosen) ? chosen : { ...colorsAs(own, chosen), ...layout });
   if (fresh && !chosen.changed && chosen.set === "stains") {
     const out = has.stains.slice(MAX_VIEWS - 1);
     const note = out.length ? `${list(out, "and")}: only in the combined view, four views at most.` : "";
@@ -218,7 +488,7 @@ function fitTo(chosen, has, first) {
   const views = chosen.views.map((v) => ({ ...v, show: v.show.filter(there) })).filter((v) => v.show.length);
   if (!views.length) {
     const alone = own ?? set("flip", [[stainRole(first && has.stains.includes(first) ? first : has.stains[0])]]);
-    return { set: { ...alone, ...layout }, note: `${no} ${viewText(alone.views[0].show)} is shown.` };
+    return { set: { ...colorsAs(alone, chosen), ...layout }, note: `${no} ${viewText(alone.views[0].show)} is shown.` };
   }
   return {
     set: { ...chosen, views, active: Math.min(chosen.active, views.length - 1) },
@@ -231,7 +501,7 @@ function readViewSet(x) {
   const o = obj2(x);
   const id = Object.keys(SET_NAMES).find((k) => k === o.set);
   const views = (Array.isArray(o.views) ? o.views : []).slice(0, MAX_VIEWS).flatMap((v) => {
-    const { show, own, over } = obj2(v);
+    const { show, own, over, color } = obj2(v);
     const roles2 = (Array.isArray(show) ? show : []).filter((r) => typeof r === "string" && ROLE.test(r));
     const other = roles2.find((r) => !stainIn(r) && r !== ALL);
     const p = readPlace(own);
@@ -241,18 +511,21 @@ function readViewSet(x) {
       {
         show: other ? [other] : [...new Set(roles2)].slice(0, 8),
         ...drawn ? { over: [...new Set(drawn)].slice(0, 16) } : {},
-        ...p ? { own: p } : {}
+        ...p ? { own: p } : {},
+        ...typeof color === "boolean" ? { color } : o.v !== 2 && isStain(roles2) ? { color: false } : {}
       }
     ];
   });
   if (!id || !views.length) return null;
   const active = Number.isInteger(o.active) && o.active >= 0 && o.active < views.length ? o.active : 0;
   const layout = ["row", "column", "single"].find((k) => k === o.layout);
+  const looks = readLooks(o.looks);
   return {
     set: id,
     views,
     active,
     ...layout ? { layout } : {},
+    ...looks ? { looks } : {},
     ...o.changed === true || id === "flip" && views.length > 1 ? { changed: true } : {}
   };
 }
@@ -344,13 +617,15 @@ function mriFor(p, at) {
     ...fixed ? [] : strayText(out, own?.moved_mm),
     ...beside.length ? [`The files put the strips of ${names(beside)} at wrong places: ${beside.length > 1 ? "they do" : "it does"} not fit the MRI.`] : []
   ].join(" ");
+  const [lo, hi] = p.mri.range;
   return {
     role: "mri",
     layer: {
       type: "image",
       source: { url: p.mri.url, transform: sourceTransform(fit.place, p.mri.axes, p.mri.origin_um, at) },
-      shader: `#uicontrol invlerp normalized(range=[${p.mri.range.join(", ")}])
-void main() { emitGrayscale(normalized()); }`,
+      // the brightest tissue lies far above the range it opens with, next to the coil: the sliders reach it
+      shader: grayShader(1),
+      shaderControls: { value: windowControl([lo, hi, Math.min(0, lo), lo + 4 * (hi - lo)]) },
       opacity: 1,
       blend: "default",
       crossSectionRenderScale: MRI_SCALE
@@ -415,7 +690,7 @@ function photoFor(p, at, depth, open, mri) {
       return {
         type: "image",
         source: { url: o.url, transform: sourceTransform(affine, o.rgb ? "xyzc" : "xyz", { x: 0, y: 0, z: 0 }, at) },
-        shader: o.rgb ? "void main() { emitRGB(vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2)))); }" : "void main() { emitGrayscale(toNormalized(getDataValue())); }",
+        ...o.rgb ? { shader: colorShader(false) } : { shader: grayShader(1), shaderControls: { value: windowControl([0, 255, 0, 255]) } },
         opacity: 1,
         blend: "default"
       };
@@ -490,6 +765,7 @@ var TOOLS = [
   { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter ends, the first corner closes" }
 ];
 var DISPLAY = { name: "Display", key: "C", title: "Black and white point, color and more of the image (key C)" };
+var RUN_KEY = "R";
 var KEY_LIST = [
   { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
   {
@@ -517,9 +793,10 @@ var KEY_LIST = [
     keys: [
       ["Space + drag", "always moves the image; so does the middle button"],
       ["Ctrl + wheel", "zoom (or pinch)"],
-      ["Wheel or , .", "plane before, next plane; with Shift + , . ten planes"],
+      ["Wheel or , .", "plane before, next plane (also Page Up, Page Down); with Shift + , . ten planes"],
       ["F", "next stain"],
       ["M", "hide or show model results"],
+      [RUN_KEY, "Run: a model finds shapes for you to check"],
       [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
       [`Shift + ${DISPLAY.key}`, "Auto: black and white point from the part in view"],
       ["I", "even illumination on or off"]
@@ -564,7 +841,7 @@ function installSetBar(o) {
     const v = api();
     if (!v) return [];
     const now = v.info().set?.layout ?? "auto";
-    const row = (id, name, note = "") => ({ text: name, note, on: now === id, onclick: () => v.setLayout(id) });
+    const row = (id, name2, note = "") => ({ text: name2, note, on: now === id, onclick: () => v.setLayout(id) });
     const { linked } = v.info();
     return [
       row("auto", "Automatic", "largest images"),
@@ -602,7 +879,7 @@ function installSetBar(o) {
     const now = set2?.set ?? "";
     const no = offered.some((s) => s.set === "mri") ? "" : noPicture(has);
     o.bar.hidden = !offered.length && !text && !no;
-    const wide = o.wide() && (o.bar.parentElement?.clientWidth ?? 0) > ROOM;
+    const wide = o.wide() && (o.bar.closest("main")?.clientWidth ?? 0) > ROOM;
     const key = JSON.stringify([
       offered.map((s) => s.set),
       now,
@@ -617,26 +894,26 @@ function installSetBar(o) {
     if (key === drawn) return;
     drawn = key;
     const ids = offered.length || no ? ["", ...offered.map((s) => s.set)] : [];
-    const name = (id) => id ? setName(id, has) : CHANNELS;
+    const name2 = (id) => id ? setName(id, has) : CHANNELS;
     const sets = wide ? h(
       "span",
       { className: "vs-seg", role: "group", "aria-label": "Views" },
       ...ids.map((id) => {
-        const b = button(name(id), `set-${id || "channels"}`, TIPS[id], () => choose(id));
+        const b = button(name2(id), `set-${id || "channels"}`, TIPS[id], () => choose(id));
         b.setAttribute("aria-pressed", String(id === now));
         return b;
       }),
       ...no ? [lacks(button(SET_NAMES.mri, "set-no-mri", no, () => say(no)))] : []
     ) : button(
-      `Views: ${name(now)}${set2?.changed ? " *" : ""} ▾`,
+      `Views: ${name2(now)}${set2?.changed ? " *" : ""} ▾`,
       "set-menu",
       "",
       (e) => openMenu(e.currentTarget, "Views", [
-        ...ids.map((id) => ({ text: name(id), on: id === now, onclick: () => choose(id) })),
+        ...ids.map((id) => ({ text: name2(id), on: id === now, onclick: () => choose(id) })),
         ...no ? [{ text: SET_NAMES.mri, note: "not for this slab: why", onclick: () => say(no) }] : [],
         ...set2 && has && set2.views.length < MAX_VIEWS ? headed("Add a view", addRows(has)) : [],
         ...set2 && set2.views.length > 1 ? headed("Layout", layoutRows()) : [],
-        ...set2?.changed ? headed("Changed", [{ text: `Back to ${name(now)}`, onclick: () => choose(now) }]) : []
+        ...set2?.changed ? headed("Changed", [{ text: `Back to ${name2(now)}`, onclick: () => choose(now) }]) : []
       ])
     );
     const add = button(
@@ -649,7 +926,7 @@ function installSetBar(o) {
     if (add.disabled) add.title = "Four views at most";
     o.bar.replaceChildren(
       ...ids.length ? [sets] : [],
-      ...wide && set2?.changed ? [h("span", { className: "vs-changed" }, "changed"), button(`Back to ${name(now)}`, "set-back", "", () => choose(now))] : [],
+      ...wide && set2?.changed ? [h("span", { className: "vs-changed" }, "changed"), button(`Back to ${name2(now)}`, "set-back", "", () => choose(now))] : [],
       ...wide && set2 ? [button("Layout ▾", "set-layout", "", (e) => openMenu(e.currentTarget, "Layout", layoutRows())), add] : [],
       h("span", { id: "set-note", role: "status" }, text),
       ...text ? [button("OK", "set-ok", "Hide this note", () => say(""))] : []
@@ -690,12 +967,14 @@ function installSetBar(o) {
 }
 export {
   fitTo,
+  inColors,
   installSetBar,
   isNear,
   isResultLayer,
   isTraceLayer,
   mriFor,
   photoFor,
+  readLooks,
   readViewSet,
   resultOver,
   resultsAgain,

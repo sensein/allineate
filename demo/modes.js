@@ -6,8 +6,8 @@ function cutAxis(state) {
   const [a2, b, c] = VIEW_NORMAL[typeof state.layout === "string" ? state.layout : "xy"] ?? VIEW_NORMAL.xy;
   const q = state.crossSectionOrientation;
   const [x, y, z, w] = Array.isArray(q) && q.length === 4 && q.every(Number.isFinite) ? q : [0, 0, 0, 1];
-  const [p, r, s] = [y * c - z * b + w * a2, z * a2 - x * c + w * b, x * b - y * a2 + w * c];
-  const n = [a2 + 2 * (y * s - z * r), b + 2 * (z * p - x * s), c + 2 * (x * r - y * p)];
+  const [p, r, s2] = [y * c - z * b + w * a2, z * a2 - x * c + w * b, x * b - y * a2 + w * c];
+  const n = [a2 + 2 * (y * s2 - z * r), b + 2 * (z * p - x * s2), c + 2 * (x * r - y * p)];
   const i = n.findIndex((v) => Math.abs(v) > 0.9995);
   const names = Array.isArray(state.displayDimensions) && state.displayDimensions.length === 3 ? state.displayDimensions : ["x", "y", "z"];
   const name = i < 0 ? void 0 : names[i];
@@ -174,9 +174,9 @@ async function packText(text3, max, form) {
   const bytes2 = new TextEncoder().encode(text3);
   if (bytes2.length > max) throw new TooLong(`larger than ${max} bytes`);
   const b = await through(bytes2, new CompressionStream(form), Infinity, bytes2.length);
-  const s = [];
-  for (let i = 0; i < b.length; i += 8192) s.push(String.fromCharCode(...b.subarray(i, i + 8192)));
-  return btoa(s.join("")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const s2 = [];
+  for (let i = 0; i < b.length; i += 8192) s2.push(String.fromCharCode(...b.subarray(i, i + 8192)));
+  return btoa(s2.join("")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 async function unpackText(word, max, form) {
   try {
@@ -228,10 +228,12 @@ var CHOICES = [
   ["seams", "seams", isSingle],
   ["places", "places of the strips", isSingle],
   ["views", "views side by side", hasViews],
+  ["looks", "settings of the MRI, the photo and other slabs", isRecord],
   ["ch", "channels", hasChannels],
   ["annotate", "Annotate", isRecord],
   ["review", "Review", isRecord],
-  ["explore", "list of Explore", isRecord]
+  ["explore", "list of Explore", isRecord],
+  ["regions", "regions", isRecord]
 ];
 function readableChoices(ui) {
   const out = { ...ui };
@@ -369,6 +371,76 @@ function cmp(a2, b) {
 }
 var inTime = (a2, b) => cmp(a2.at, b.at) || cmp(a2.id, b.id) || cmp(a2.kind, b.kind);
 
+// packages/annotate/src/history.ts
+var HISTORY_KINDS = [
+  "shape.outline",
+  "shape.class",
+  "shape.name",
+  "shape.color",
+  "shape.join",
+  "shape.split",
+  "shape.delete"
+];
+var HISTORY_SET = new Set(HISTORY_KINDS);
+var isHistory = (r) => HISTORY_SET.has(r.kind);
+var MADE_FIELDS = ["annotator", "tool", "tool_version", "date"];
+var isMadeObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var cut = (s2, n) => Array.from(s2).slice(0, n).join("").replace(/\p{Cs}/gu, "");
+function madeOf(p) {
+  if (!isMadeObj(p) || typeof p.source !== "string" || !p.source) return null;
+  const out = { source: cut(p.source, 40) };
+  for (const k of MADE_FIELDS) if (typeof p[k] === "string" && p[k]) out[k] = cut(p[k], 200);
+  const was = isMadeObj(p.params) && isMadeObj(p.params.identity) ? p.params.identity.annotator : void 0;
+  if (p.source === "human" && typeof was === "string" && was) out.annotator = cut(was, 200);
+  return out;
+}
+function firstDraft(list2, own) {
+  const first = [...list2].sort(inTime).find((r) => (r.kind === "shape.outline" || r.kind === "shape.class") && isMadeObj(r.from));
+  return first ? madeOf(first.from) : own;
+}
+var NUMBER_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+var countText = (n, one, many) => `${n < NUMBER_WORDS.length ? NUMBER_WORDS[n] : n} ${n === 1 ? one : many}`;
+var madeToolText = (m, name) => m.tool ? ` (${[m.tool, m.tool_version].filter((t) => !!t).map((t) => name(t)).join(" ")})` : "";
+function madeText(m, name = (s2) => s2) {
+  if (m.source === "pseudo") return "a model" + madeToolText(m, name);
+  if (m.source === "program") return "a program" + madeToolText(m, name);
+  if (m.source === "consensus") return "a consensus";
+  if (m.source === "human") return m.annotator && m.annotator !== NO_NAME ? name(m.annotator) : "a person";
+  return `a record of kind “${name(m.source)}”`;
+}
+var historyEditors = (list2, earlier) => [
+  .../* @__PURE__ */ new Set([
+    ...earlier ? [earlier.by || NO_NAME] : [],
+    ...list2.filter((r) => isHistory(r) && r.kind !== "shape.delete").map((r) => r.by)
+  ])
+];
+function historyLine(list2, own, earlier = null, name = (s2) => s2, author, kept2) {
+  const who = historyEditors(list2, earlier);
+  const one = who.length === 1 ? who[0] === NO_NAME ? "a person without a name" : name(who[0]) : countText(who.length, "person", "people");
+  const keeper = kept2 && (kept2.by && kept2.by !== NO_NAME ? name(kept2.by) : "a person without a name");
+  const edits = [...keeper ? [`kept by ${keeper}`] : [], ...who.length ? [`edited by ${one}`] : []].join(", ");
+  const d = firstDraft(list2, own);
+  if (!d) return edits ? `It is not known who drafted it; it was ${edits}.` : "It is not known who drafted it.";
+  const by2 = d.source === "human" && author && author !== NO_NAME ? name(author) : madeText(d, name);
+  return `Drafted by ${by2}${edits ? `, ${edits}` : ""}.`;
+}
+var STEP_WHAT = {
+  "shape.outline": "changed the outline or fill",
+  "shape.class": "changed the label",
+  "shape.name": "changed the name",
+  "shape.color": "changed the color",
+  "shape.join": "joined another shape into it",
+  "shape.split": "split it from another shape",
+  "shape.delete": "deleted it in another file"
+  // a shape that is here: a merge kept it, as the other file had it
+};
+function historySteps(list2, earlier = null, kept2) {
+  const steps = list2.filter(isHistory).map((r) => ({ at: r.at, by: r.by, what: STEP_WHAT[r.kind] }));
+  if (earlier) steps.push({ at: earlier.at, by: earlier.by || NO_NAME, what: "edited it" });
+  if (kept2) steps.unshift({ at: kept2.at, by: kept2.by || NO_NAME, what: "kept what the model found" });
+  return steps.sort((a2, b) => a2.at < b.at ? -1 : a2.at > b.at ? 1 : 0);
+}
+
 // packages/annotate/src/comments.ts
 var COMMENT_LIMITS = {
   /** characters of one text */
@@ -400,6 +472,8 @@ function byComment(list2) {
   }
   return all;
 }
+var NO_CUT = { text: Infinity, shape: Infinity, file: Infinity, others: Infinity };
+var UNCUT = { ...NO_CUT, text: COMMENT_LIMITS.text };
 function threadsOf(list2) {
   const earlierTexts = /* @__PURE__ */ new Map();
   for (const r of list2)
@@ -494,6 +568,8 @@ var PROJECT_LIMITS = {
   labelBytes: 256 << 20,
   labelDocs: 16,
   annotationsPerDoc: 2e5,
+  /** records of shapes that are no longer in a label document (its `records`, label schema 1.5.0, #451), as hwseg.labels LIMITS.records */
+  goneRecords: 2e5,
   /** per label document: label sets, stored chunks (all arrays), voxels per chunk (declared shape), provenance records */
   labelSets: 64,
   chunks: 5e4,
@@ -511,8 +587,8 @@ var SET_NAME_MAX = 64;
 var NAME = new RegExp(`^[A-Za-z0-9_-]{1,${SET_NAME_MAX}}$`);
 var NAME_RULE = `letters, digits, _ and -, 1 to ${SET_NAME_MAX} characters`;
 var enc = new TextEncoder();
-function shownText(s, max = 80) {
-  const cps = [...s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?")];
+function shownText(s2, max = 80) {
+  const cps = [...s2.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?")];
   return cps.length > max ? cps.slice(0, max).join("") + "..." : cps.join("");
 }
 
@@ -614,7 +690,14 @@ var PATHS = {
   eyeoff: ["M1 10c4-7 14-7 18 0-4 7-14 7-18 0z", "", "M10 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z", "M3 17L17 3"],
   bub: ["M3 4h14v9.5H9.5L5.5 17v-3.5H3z"],
   ok: ["M3.5 10.5l4 4 9-9"],
+  run: ["M6 3.5l10 6.5-10 6.5z"],
   sliders: ["M2 4.5h16M2 10h16M2 15.5h16", "M13 2.3a2.2 2.2 0 1 0 .01 0zM7 7.8a2.2 2.2 0 1 0 .01 0zM12 13.3a2.2 2.2 0 1 0 .01 0z"],
+  trash: ["M3 5.5h14M7.5 5.5V3h5v2.5M5 5.5l.8 11.5h8.4L15 5.5M8.3 8.5v5.5M11.7 8.5v5.5"],
+  // fewer points, and one point less
+  simplify: ["M3 14.5L9.5 5l7.5 8", "M3 12.5a2 2 0 1 0 .01 0zM9.5 3a2 2 0 1 0 .01 0zM17 11a2 2 0 1 0 .01 0z"],
+  point: ["M2 17l8-7 8 7M7.5 2.5l5 5M12.5 2.5l-5 5", "M10 8a2.2 2.2 0 1 0 .01 0z"],
+  add: ["M10 4v12M4 10h12"],
+  cut: ["M4 10h12"],
   fill: ["M4 13c-3-7 6-11 10-8s6 9 0 11-8-1-10-3z", "M4 13c-1-2-1-4 0-6l13 5c0 2-1 3-3 4-6 2-8-1-10-3z"]
 };
 var NS = "http://www.w3.org/2000/svg";
@@ -639,26 +722,26 @@ var labelName = (l) => {
 var lockedText = (r) => r.filling ? "It is still being filled." : r.keeps?.includes("fill") ? r.fixed ?? "" : "";
 var outlineText = (r) => r.keeps?.includes("outline") ? r.fixed ?? "" : "";
 function fillText(r) {
-  const cut = r.mode === "subtract";
-  if (!r.closed) return cut ? "Close and cut out" : "Close and fill";
-  return r.fill ? cut ? "Remove cut" : "Remove fill" : cut ? "Cut out" : "Fill";
+  const cut2 = r.mode === "subtract";
+  if (!r.closed) return cut2 ? "Close and cut out" : "Close and fill";
+  return r.fill ? cut2 ? "Remove cut" : "Remove fill" : cut2 ? "Cut out" : "Fill";
 }
-function chipText(s) {
-  const said = toolText(s);
-  return s.blind ? { ...said, text: `${said.text} Blind: results of software are hidden.` } : said;
+function chipText(s2) {
+  const said = toolText(s2);
+  return s2.blind ? { ...said, text: `${said.text} Blind: results of software are hidden.` } : said;
 }
-function toolText(s) {
+function toolText(s2) {
   const short = (name) => shownText(name, 40);
-  if (s.tool === "edit")
-    return s.selected ? {
-      title: `${short(s.name ?? labelName(s.selected.label))} selected`,
-      text: outlineText(s.selected) || "Drag a point. Double-click a point to remove it. Drag the outline to add one."
+  if (s2.tool === "edit")
+    return s2.selected ? {
+      title: `${short(s2.name ?? labelName(s2.selected.label))} selected`,
+      text: outlineText(s2.selected) || "Drag a point. Double-click a point to remove it. Drag the outline to add one."
     } : { title: "Select", text: "Click a shape to select it. Drag to move the image." };
-  const how = s.tool === "polygon" ? s.fill ? "Click the corners. Enter closes and fills." : "Click the corners. Enter ends, the first corner closes." : s.fill ? "Drag around a region. It is closed and filled." : "Drag to draw a line. End where you started to close it.";
-  const tap = s.touch ? how.replace("Click", "Tap").replace(/Enter (ends|closes and fills), ?/, "Finish $1, ").replace("Enter", "Finish") : how;
+  const how = s2.tool === "polygon" ? s2.fill ? "Click the corners. Enter closes and fills." : "Click the corners. Enter ends, the first corner closes." : s2.fill ? "Drag around a region. It is closed and filled." : "Drag to draw a line. End where you started to close it.";
+  const tap = s2.touch ? how.replace("Click", "Tap").replace(/Enter (ends|closes and fills), ?/, "Finish $1, ").replace("Enter", "Finish") : how;
   return {
-    title: `${s.tool === "polygon" ? "Polygon" : "Freehand"}: ${short(s.label)}${s.fill && s.cut ? ", cut out" : ""}`,
-    text: `${tap} ${s.touch ? "Two fingers move the image." : "Hold Space to move the image."}`
+    title: `${s2.tool === "polygon" ? "Polygon" : "Freehand"}: ${short(s2.label)}${s2.fill && s2.cut ? ", cut out" : ""}`,
+    text: `${tap} ${s2.touch ? "Two fingers move the image." : "Hold Space to move the image."}`
   };
 }
 function planeMarks(regions, axis, lo, hi) {
@@ -691,6 +774,14 @@ function drawMarks(into, marks, axis, go) {
     })
   );
 }
+var MARK_REACH = 22;
+function markAt(marks, x, width, from, reach = MARK_REACH) {
+  const far = (m) => Math.abs(m.at / 100 * width - x);
+  const near2 = marks.filter((m) => far(m) <= reach);
+  const k = near2.findIndex((m) => m.plane === from);
+  if (k >= 0) return near2[(k + 1) % near2.length];
+  return near2.reduce((best, m) => !best || far(m) < far(best) ? m : best, null);
+}
 function umPerPixel(v) {
   const n = v?.navigationState;
   const info = n?.displayDimensionRenderInfo?.value;
@@ -701,9 +792,9 @@ function umPerPixel(v) {
 function drawScale(bar, um) {
   bar.hidden = um === null;
   if (um === null) return;
-  const s = scaleBar(um, 110);
-  bar.style.width = `${s.px}px`;
-  if (bar.textContent !== s.text) bar.textContent = s.text;
+  const s2 = scaleBar(um, 110);
+  bar.style.width = `${s2.px}px`;
+  if (bar.textContent !== s2.text) bar.textContent = s2.text;
 }
 function zoomBy(v, by2) {
   const z = v?.navigationState?.zoomFactor;
@@ -720,444 +811,10 @@ function labelKey(l) {
   return l.source === "list" ? `list:${l.list ?? ""}:${l.text}` : "text:" + l.text.toLowerCase();
 }
 
-// packages/app/src/modes/annotate-panel.ts
-var labelKey2 = (l) => labelKey(l);
-function inOrder(regions) {
-  const at = (r) => Date.parse(r.created ?? "") || 0;
-  return regions.map((r) => ({ r, t: at(r) })).sort((a2, b) => a2.t - b.t || (a2.r.id < b.r.id ? -1 : a2.r.id > b.r.id ? 1 : 0)).map((x) => x.r);
-}
-function nameShapes(regions) {
-  const n = /* @__PURE__ */ new Map();
-  const out = /* @__PURE__ */ new Map();
-  for (const r of regions) {
-    const k = labelKey2(r.label);
-    n.set(k, (n.get(k) ?? 0) + 1);
-    out.set(r.id, r.name ?? `${labelName(r.label)} ${n.get(k)}`);
-  }
-  return out;
-}
-function groupShapes(o) {
-  const names = nameShapes(o.regions);
-  const by2 = /* @__PURE__ */ new Map();
-  const digits = new Map(o.classes.slice(0, 9).map((l, i) => [labelKey2(l), String(i + 1)]));
-  const group = (l) => {
-    const key = labelKey2(l);
-    let g = by2.get(key);
-    if (!g) {
-      g = { key, label: l, color: o.colorOf(l), digit: null, current: key === labelKey2(o.current), hidden: false, ids: [], rows: [] };
-      by2.set(key, g);
-    }
-    return g;
-  };
-  const q = o.query.trim().toLowerCase();
-  const hit = (r) => (o.filter === "all" || (o.filter === "here" ? r.here : o.filter === "open" ? !!r.open : !r.saved)) && (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ""} ${r.plane}`.toLowerCase().includes(q));
-  for (const r of o.regions) {
-    const g = group(r.label);
-    if (!g.ids.length) [g.color, g.hidden] = [r.color, true];
-    g.ids.push(r.id);
-    if (!r.hidden) g.hidden = false;
-    if (hit(r)) g.rows.push(r);
-  }
-  for (const l of [...o.added, o.current]) group(l);
-  const places = new Map(o.classes.map((l, i) => [labelKey2(l), i]));
-  const place = (g) => places.get(g.key) ?? places.size;
-  const all = [...by2.values()].sort((a2, b) => place(a2) - place(b));
-  let next = digits.size;
-  for (const g of all) g.digit = digits.get(g.key) ?? (next < 9 ? String(++next) : null);
-  return q || o.filter !== "all" ? all.filter((g) => g.rows.length) : all;
-}
-var nice = (v) => v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v >= 0.01 ? v.toFixed(2) : v.toPrecision(2);
-function sizeText(r) {
-  const [v, p] = r.area !== void 0 ? [r.area, "²"] : [r.length, ""];
-  if (v === void 0 || !Number.isFinite(v)) return "";
-  if (r.unit === "px") return `${Math.round(v)} px${p}`;
-  const um = p ? v * 1e6 : v * 1e3;
-  return (p ? v < 0.01 : v < 1) ? `${um >= 10 ? Math.round(um) : nice(um)} µm${p}` : `${nice(v)} mm${p}`;
-}
-var fills = (r) => !!(r.fill || r.filling);
-var kindText = (r) => fills(r) ? r.mode === "subtract" ? "cuts out" : "filled" : r.closed ? "closed outline" : "open line";
-var iconOf = (r) => fills(r) ? "full" : r.closed ? "shut" : "open";
-function planeText(r) {
-  const [a2, b] = r.planes;
-  const thick = b - a2 > 6 || !r.drawnHere && b > a2;
-  return `${r.axis === "z" ? "plane" : `plane ${r.axis}`} ${r.plane}${thick ? ` (fills ${a2} to ${b})` : ""}`;
-}
-function factLines(r, stain) {
-  const who = r.drawnHere ? "by you" : r.author && r.author !== "anonymous" ? `by ${shownText(r.author)}` : "no name given";
-  return [
-    [kindText(r), planeText(r), stain, sizeText(r)].filter(Boolean).join(" · "),
-    [r.label.term && shownText(r.label.term), who, r.loaded ? "from a file" : "", r.edited_by ? `edited by ${shownText(r.edited_by)}` : ""].filter(Boolean).join(" · ")
-  ];
-}
-var talkText = (r) => `${r.comments} comment${r.comments === 1 ? "" : "s"}, ${r.open ? `${r.open} open` : "all resolved"}`;
-function annotatePanel(d, addButton) {
-  let filter = "all";
-  let query = "";
-  let sig = "";
-  let boxSig = "";
-  let chosen = "";
-  let groups = [];
-  let known = null;
-  const added = [];
-  const find = h("input", {
-    type: "search",
-    id: "regions-filter",
-    autocomplete: "off",
-    spellcheck: false,
-    placeholder: "Find",
-    "aria-label": "Find an annotation by name, label or plane",
-    oninput: () => {
-      query = find.value;
-      render();
-    }
-  });
-  const filters = h("div", { id: "regions-show", role: "group", "aria-label": "Which annotations" });
-  const FILTERS = [
-    ["all", "All"],
-    ["here", "This plane"],
-    ["new", "Not saved"],
-    ["open", ""]
-  ];
-  const buttons = FILTERS.map(
-    ([k, text3]) => h(
-      "button",
-      {
-        type: "button",
-        dataset: { show: k },
-        onclick: () => {
-          filter = k;
-          render();
-        }
-      },
-      text3
-    )
-  );
-  filters.append(...buttons);
-  const ul = h("ul", { id: "regions-list", "aria-label": "Annotations by label" });
-  const empty = h("p", { id: "regions-count", className: "note", role: "status" });
-  const list2 = h("section", { id: "regionspanel" }, h("header", {}, h("h2", {}, "Annotations"), find, addButton), filters, ul, empty);
-  const box = h("section", { id: "hw-shape", "aria-label": "The selected shape", hidden: true });
-  const colorOf = (l) => groups.find((g) => g.key === labelKey2(l))?.color ?? d.classColor(l);
-  const eye = (off, what, title, click) => {
-    const b = h(
-      "button",
-      {
-        type: "button",
-        className: "region-shown",
-        title,
-        "aria-label": `Show ${what}`,
-        "aria-pressed": String(!off),
-        onclick: (e) => click(e.altKey)
-      },
-      icon(off ? "eyeoff" : "eye")
-    );
-    return b;
-  };
-  let drawn = /* @__PURE__ */ new Map();
-  function drawRows(rows) {
-    const next = /* @__PURE__ */ new Map();
-    for (const r of rows) {
-      const old = drawn.get(r.key);
-      next.set(r.key, old?.from === r.from ? old : { from: r.from, li: r.draw() });
-    }
-    for (const [k, old] of drawn) if (next.get(k) !== old) old.li.remove();
-    drawn = next;
-    let at = ul.firstElementChild;
-    for (const { li } of next.values()) {
-      if (li === at) at = at.nextElementSibling;
-      else ul.insertBefore(li, at);
-    }
-  }
-  function headOf(g) {
-    const name = labelName(g.label);
-    const li = h("li", { className: "region-group", dataset: { label: g.key, hidden: g.hidden ? "1" : "0" } });
-    if (g.current) li.dataset.current = "1";
-    const swatch = h("i", { className: "hw-swatch" });
-    swatch.style.background = g.color;
-    const pick = h(
-      "button",
-      {
-        type: "button",
-        className: "region-head",
-        title: g.current ? "What you draw next gets this label" : `Draw with this label next${g.digit ? ` (${g.digit})` : ""}`,
-        "aria-pressed": String(g.current),
-        onclick: () => {
-          d.choose(g.label);
-          render(true);
-        }
-      },
-      swatch,
-      h("span", { className: "region-label" }, name),
-      g.current ? h("span", { className: "region-next" }, "draws next") : null,
-      g.digit ? h("kbd", {}, g.digit) : null
-    );
-    li.append(pick);
-    if (g.ids.length)
-      li.append(
-        eye(g.hidden, name, "Hide or show. With Alt: only this one", (alt) => {
-          if (alt) d.showOnly(g.ids);
-          else d.hide(g.ids, !g.hidden);
-        })
-      );
-    return li;
-  }
-  function rowOf(r, name, fresh) {
-    const stain = d.stain(r);
-    const li = h("li", { dataset: { id: r.id, hidden: r.hidden ? "1" : "0" } });
-    if (r.chosen) li.setAttribute("aria-current", "true");
-    if (r.filling) li.dataset.filling = "1";
-    if (fresh) {
-      li.classList.add("new");
-      li.addEventListener("animationend", () => li.classList.remove("new"));
-    }
-    const kind = icon(iconOf(r));
-    kind.style.color = r.color;
-    const go = h(
-      "button",
-      {
-        type: "button",
-        className: "region-go",
-        title: `${shownText(name)}: ${kindText(r)}, ${planeText(r)}. Go to it`,
-        onclick: () => d.go(r)
-      },
-      kind,
-      h("span", { className: "region-label" }, name)
-    );
-    if (r.comments) {
-      const said = h("span", {
-        className: `region-talk${r.open ? " open" : ""}`,
-        role: "img",
-        title: talkText(r),
-        "aria-label": talkText(r)
-      });
-      said.append(icon("bub"), String(r.comments));
-      go.append(said);
-    }
-    if (!r.saved) go.append(h("i", { className: "region-saved", role: "img", title: "Not saved yet", "aria-label": "Not saved yet" }));
-    const at = `${r.axis} ${r.plane}`;
-    go.append(h("span", { className: "region-meta" }, r.filling ? `${at} · filling …` : `${at}${stain ? ` · ${stain}` : ""}`));
-    const shown = eye(r.hidden, name, "Hide or show in this view (H). Files keep it", () => d.hide([r.id], !r.hidden));
-    go.disabled = shown.disabled = !!r.filling;
-    li.append(go, shown);
-    return li;
-  }
-  function commitName() {
-    const at = document.activeElement;
-    if (at instanceof HTMLInputElement && at.id === "hw-name" && box.contains(at)) at.blur();
-  }
-  function renderBox(all, names) {
-    const id = d.selected();
-    const r = id && all.find((x) => x.id === id && !x.filling) || null;
-    if (!r) {
-      if (!box.hidden) commitName();
-      box.hidden = true;
-      boxSig = "";
-      box.replaceChildren();
-      return;
-    }
-    const name = names.get(r.id);
-    const stain = d.stain(r);
-    const others = all.some((x) => x.id !== r.id && !x.hidden);
-    const labels = /* @__PURE__ */ new Map();
-    for (const l of [...groups.map((g) => g.label), ...d.classes(), r.label])
-      if (l.source !== "list" || l.list === r.task) labels.set(labelKey2(l), l);
-    const now = JSON.stringify([{ ...r, here: 0, chosen: 0, comments: 0, open: 0 }, name, stain, others, [...labels.keys()]]);
-    if (now === boxSig) return;
-    const at = document.activeElement;
-    const typing = at instanceof HTMLInputElement && at.id === "hw-name" && box.contains(at);
-    if ((typing || document.querySelector("dialog[open]")) && box.dataset.id === r.id) return;
-    if (typing) commitName();
-    const held = box.dataset.id === r.id && at && box.contains(at) ? at.id : "";
-    boxSig = now;
-    box.dataset.id = r.id;
-    const edit = (op) => {
-      const after2 = () => {
-        boxSig = "";
-        render(true);
-      };
-      d.edit(r.id, op).then(after2, after2);
-    };
-    const input = h("input", {
-      type: "text",
-      id: "hw-name",
-      value: name,
-      maxLength: 256,
-      autocomplete: "off",
-      spellcheck: false,
-      "aria-label": "Name",
-      title: "The name of this shape. Leave it empty to name it after its label"
-    });
-    let last = name;
-    const done = () => {
-      const v = input.value.trim();
-      if (v === last) {
-        boxSig = "";
-        return;
-      }
-      last = v;
-      edit({ op: "name", name: v || null });
-    };
-    input.addEventListener("blur", done);
-    input.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter" && e.key !== "Escape") return;
-      if (e.key === "Escape") input.value = last;
-      e.stopPropagation();
-      input.blur();
-      render(true);
-    });
-    const select2 = h("select", { id: "hw-shape-label", "aria-label": "Label", title: "The label of this shape" });
-    const keys = [...labels.keys()];
-    for (const k of keys) select2.append(h("option", { value: k }, labelName(labels.get(k))));
-    select2.value = labelKey2(r.label);
-    select2.addEventListener("change", () => edit({ op: "label", label: labels.get(select2.value) }));
-    const color = h("input", {
-      type: "color",
-      id: "hw-shape-color",
-      value: r.color,
-      "aria-label": `Color of ${labelName(r.label)}`,
-      title: "Color of the label, for all its shapes"
-    });
-    color.addEventListener("change", () => edit({ op: "color", color: color.value }));
-    if (r.fixed && r.keeps?.includes("class")) {
-      select2.disabled = true;
-      select2.title = r.fixed;
-    }
-    const [what, who] = factLines(r, stain);
-    box.replaceChildren(
-      h(
-        "div",
-        { className: "hw-line" },
-        input,
-        h("button", { type: "button", id: "hw-shape-close", title: "Close (Esc)", "aria-label": "Close", onclick: () => d.close() }, "✕")
-      ),
-      h("div", { className: "hw-line" }, select2, color),
-      h("p", { id: "hw-facts" }, what, h("br"), `${who} · `, r.saved ? "saved" : h("span", { className: "hw-warn" }, "not saved")),
-      h("p", { id: "hw-fixed", hidden: !r.fixed }, r.fixed ?? ""),
-      h(
-        "div",
-        { className: "hw-line" },
-        h(
-          "button",
-          { type: "button", id: "hw-shape-hide", title: "In this view (H)", onclick: () => d.hide([r.id], !r.hidden) },
-          r.hidden ? "Show" : "Hide"
-        ),
-        h(
-          "button",
-          {
-            type: "button",
-            id: "hw-shape-only",
-            title: others ? "Hide all others" : "Show all shapes again",
-            onclick: () => d.showOnly(others ? [r.id] : null)
-          },
-          others ? "Only this" : "Show all"
-        )
-      )
-    );
-    box.hidden = false;
-    if (held) document.getElementById(held)?.focus({ preventScroll: true });
-  }
-  function render(force = false) {
-    const found = d.regions();
-    if (!found) known = null;
-    const all = inOrder(found ?? []);
-    const names = nameShapes(all);
-    const shown = groupShapes({
-      regions: all,
-      current: d.current(),
-      added,
-      classes: d.classes(),
-      filter,
-      query,
-      colorOf: d.classColor
-    });
-    const unsaved = all.filter((r) => !r.saved).length;
-    const lines = shown.flatMap((g) => [
-      { key: `label ${g.key}`, from: JSON.stringify([g.label, g.color, g.digit, g.current, g.hidden, g.ids]), draw: () => headOf(g) },
-      ...g.rows.map((r) => {
-        const name = names.get(r.id);
-        return {
-          key: `shape ${r.id}`,
-          from: JSON.stringify([{ ...r, here: 0 }, name, d.stain(r)]),
-          draw: () => rowOf(r, name, r.id === fresh)
-        };
-      })
-    ]);
-    const waits = d.waiting?.() ?? 0;
-    const now = [...lines.map((l) => l.from), all.length, unsaved, filter, waits].join("\n");
-    let fresh = "";
-    if (force || now !== sig) {
-      sig = now;
-      groups = filter === "all" && !query.trim() ? shown : groupShapes({
-        regions: all,
-        current: d.current(),
-        added,
-        classes: d.classes(),
-        filter: "all",
-        query: "",
-        colorOf: d.classColor
-      });
-      buttons.forEach((b, i) => {
-        const [k, text3] = FILTERS[i];
-        b.setAttribute("aria-pressed", String(filter === k));
-        if (k === "open") {
-          const open2 = all.filter((r) => r.open).length;
-          b.hidden = filter !== k && !all.some((r) => r.comments);
-          b.title = "Only shapes with open comments";
-          b.setAttribute("aria-label", `With open comments: ${open2}`);
-          b.replaceChildren(icon("bub"), String(open2));
-          return;
-        }
-        const n = k === "all" ? all.length : k === "new" ? unsaved : 0;
-        b.textContent = n || k === "all" ? `${text3} ${n}` : text3;
-      });
-      const at = document.activeElement;
-      const li = at && ul.contains(at) ? at.closest("li") : null;
-      const held = li ? { id: li.dataset.id, label: li.dataset.label, cls: at.classList[0] } : null;
-      const news = known ? all.filter((r) => !known.has(r.id)) : [];
-      if (news.length === 1) fresh = news[0].id;
-      const top = ul.scrollTop;
-      drawRows(lines);
-      ul.scrollTop = top;
-      if (held && !ul.contains(document.activeElement)) {
-        const same = [...ul.children].find((x) => {
-          const s = x.dataset;
-          return held.id ? s.id === held.id : s.label === held.label;
-        });
-        same?.querySelector(`.${held.cls}`)?.focus({ preventScroll: true });
-      }
-      empty.textContent = !all.length ? waits ? `${waits} shape${waits === 1 ? "" : "s"} wait${waits === 1 ? "s" : ""} for your approval in the bar above.` : "Nothing here yet. Pick Freehand or Polygon and draw on the image." : shown.some((g) => g.rows.length) ? "" : "Nothing here.";
-      if (found) known = new Set(all.map((r) => r.id));
-      const id = all.find((r) => r.chosen)?.id ?? "";
-      if (id !== chosen) {
-        chosen = id;
-        keepSeen();
-      }
-    }
-    renderBox(all, names);
-    d.shown?.(box.hidden ? null : box.dataset.id);
-  }
-  const keepSeen = () => ul.querySelector("li[aria-current]")?.scrollIntoView({ block: "nearest" });
-  const resized = new ResizeObserver(keepSeen);
-  resized.observe(ul);
-  return {
-    list: list2,
-    box,
-    render,
-    labelForKey: (key) => groups.find((g) => g.digit === key)?.label ?? d.classes()[+key - 1] ?? null,
-    add(l) {
-      if (!added.some((x) => labelKey2(x) === labelKey2(l))) added.push(l);
-      render(true);
-    },
-    colorOf,
-    nameOf: (id) => nameShapes(inOrder(d.regions() ?? [])).get(id),
-    dispose: () => resized.disconnect()
-  };
-}
-
 // packages/app/src/modes/comments-panel.ts
 var HIDDEN = /[\p{Cc}\p{Cf}\p{Co}\p{Zl}\p{Zp}]/gu;
-var plainText = (s) => s.replace(HIDDEN, (c) => /[\n\t\u200c\u200d]/.test(c) ? c : "?");
-var oneLine = (s) => plainText(s).replace(/\s+/g, " ");
+var plainText = (s2) => s2.replace(HIDDEN, (c) => /[\n\t\u200c\u200d]/.test(c) ? c : "?");
+var oneLine = (s2) => plainText(s2).replace(/\s+/g, " ");
 function timeText(at, now = /* @__PURE__ */ new Date()) {
   const d = new Date(at);
   const year = d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" };
@@ -1177,9 +834,9 @@ function commentsPanel(d, about) {
   const states = /* @__PURE__ */ new Map();
   const fields = /* @__PURE__ */ new Map();
   const stateOf = (id) => {
-    let s = states.get(id);
-    if (!s) states.set(id, s = { reply: null, edit: null, menu: null, unfolded: /* @__PURE__ */ new Set() });
-    return s;
+    let s2 = states.get(id);
+    if (!s2) states.set(id, s2 = { reply: null, edit: null, menu: null, unfolded: /* @__PURE__ */ new Set() });
+    return s2;
   };
   const tab = (key, text3) => h("button", { type: "button", role: "tab", id: `hw-tab-${key}`, dataset: { tab: key }, onclick: () => setTab(key) }, text3);
   const tabs = [tab("shape", "Shape"), tab("talk", "Comments")];
@@ -1275,16 +932,16 @@ function commentsPanel(d, about) {
   function render(force = false) {
     if (shape === null) return;
     const id = shape;
-    const s = stateOf(id);
+    const s2 = stateOf(id);
     const list2 = d.records(id);
     const me = d.me();
     const all = inPlace(threadsOf(list2));
     const there = new Set(all.flatMap((t) => [t.head.id, ...t.replies.map((c) => c.id)]));
     const heads = new Set(all.filter((t) => !t.resolved && standingIn(t).length).map((t) => t.head.id));
-    if (s.reply && !heads.has(s.reply)) s.reply = null;
-    if (s.edit && !there.has(s.edit)) s.edit = null;
-    if (s.menu && !there.has(s.menu)) s.menu = null;
-    const now = JSON.stringify([id, me, all, s.reply, s.edit, s.menu, [...s.unfolded], [...there].filter(d.wrote)]);
+    if (s2.reply && !heads.has(s2.reply)) s2.reply = null;
+    if (s2.edit && !there.has(s2.edit)) s2.edit = null;
+    if (s2.menu && !there.has(s2.menu)) s2.menu = null;
+    const now = JSON.stringify([id, me, all, s2.reply, s2.edit, s2.menu, [...s2.unfolded], [...there].filter(d.wrote)]);
     if (!force && now === sig) return;
     sig = now;
     const n = all.reduce((k, t) => k + standingIn(t).length, 0);
@@ -1295,7 +952,7 @@ function commentsPanel(d, about) {
       focus?.()?.focus();
     };
     const run2 = (a2, focus) => () => {
-      s.menu = null;
+      s2.menu = null;
       const done = () => {
         render(true);
         if (focus && shape === id)
@@ -1321,7 +978,7 @@ function commentsPanel(d, about) {
         button: "Save",
         start: c.text,
         send: (text3) => ({ op: "edit", of: c.id, text: text3 }),
-        done: again(() => s.edit = null)
+        done: again(() => s2.edit = null)
       });
       return f2.el;
     };
@@ -1347,15 +1004,15 @@ function commentsPanel(d, about) {
         { className: "note", title: `${nameOf(c.edited)}, ${timeText(c.edited.at)}` },
         c.edited.by === c.by ? "edited" : `edited by ${nameOf(c.edited)}`
       );
-      const dots = own && s.edit !== c.id && button(
+      const dots = own && s2.edit !== c.id && button(
         "•••",
         "menu",
         again(
-          () => s.menu = s.menu === c.id ? null : c.id,
+          () => s2.menu = s2.menu === c.id ? null : c.id,
           () => threads.querySelector(`[data-of="${c.id}"]`)
         ),
         {
-          "aria-expanded": String(s.menu === c.id),
+          "aria-expanded": String(s2.menu === c.id),
           "aria-label": "Edit or delete this comment"
         }
       );
@@ -1373,27 +1030,27 @@ function commentsPanel(d, about) {
           edited,
           dots
         ),
-        s.edit === c.id ? editing(c) : text3,
+        s2.edit === c.id ? editing(c) : text3,
         before,
-        s.menu === c.id && s.edit !== c.id && h(
+        s2.menu === c.id && s2.edit !== c.id && h(
           "div",
           { className: "hw-line" },
           button(
             "Edit",
             "edit",
             again(
-              () => Object.assign(s, { edit: c.id, reply: null, menu: null }),
+              () => Object.assign(s2, { edit: c.id, reply: null, menu: null }),
               () => fields.get(`${id} edit ${c.id}`)?.text
             )
           ),
           button("Delete", "delete", run2({ op: "delete", of: c.id }, t.head.id))
         ),
-        s.menu === c.id && s.edit !== c.id && h("p", { className: "hw-copies" }, COPIES)
+        s2.menu === c.id && s2.edit !== c.id && h("p", { className: "hw-copies" }, COPIES)
       );
     };
     const thread = (t) => {
       const of = t.head.id;
-      const open2 = !t.resolved || s.unfolded.has(of);
+      const open2 = !t.resolved || s2.unfolded.has(of);
       const line = t.resolved ? open2 ? `Resolved by ${t.resolved.by === me && me !== NO_NAME ? "you" : nameOf(t.resolved)}` : `Resolved: ${oneLine(standingIn(t)[0]?.text ?? goneText(t.head))}` : "";
       const fold = t.resolved && h(
         "button",
@@ -1403,7 +1060,7 @@ function commentsPanel(d, about) {
           dataset: { talk: "fold" },
           "aria-expanded": String(open2),
           onclick: again(
-            () => open2 ? s.unfolded.delete(of) : s.unfolded.add(of),
+            () => open2 ? s2.unfolded.delete(of) : s2.unfolded.add(of),
             () => threadEl(of)?.querySelector('[data-talk="fold"]')
           )
         },
@@ -1413,14 +1070,14 @@ function commentsPanel(d, about) {
       const el = h("div", { className: "hw-thread", dataset: { thread: of } }, fold);
       if (!open2) return el;
       el.append(one(t.head, t), ...t.replies.map((c) => one(c, t)));
-      if (s.reply === of)
+      if (s2.reply === of)
         el.append(
           field(`${id} reply ${of}`, {
             hint: "Write a reply",
             button: "Reply",
             send: (text3) => ({ op: "add", to: of, text: text3 }),
             done: again(
-              () => s.reply = null,
+              () => s2.reply = null,
               () => threadEl(of)?.querySelector('[data-talk="reply"]')
             )
           }).el
@@ -1435,12 +1092,12 @@ function commentsPanel(d, about) {
                 "Reply",
                 "reply",
                 again(
-                  () => Object.assign(s, { reply: of, edit: null, menu: null }),
+                  () => Object.assign(s2, { reply: of, edit: null, menu: null }),
                   () => fields.get(`${id} reply ${of}`)?.text
                 )
               ),
               button("Resolve", "resolve", () => {
-                s.unfolded.delete(of);
+                s2.unfolded.delete(of);
                 run2({ op: "resolve", of }, of)();
               })
             ]
@@ -1470,7 +1127,7 @@ function commentsPanel(d, about) {
     f.text.placeholder = all.length ? "Write another comment" : "Write a comment";
     f.update();
     if (fresh.firstChild !== f.el) fresh.replaceChildren(f.el);
-    fresh.hidden = !!(s.reply || s.edit);
+    fresh.hidden = !!(s2.reply || s2.edit);
   }
   return {
     box,
@@ -1491,6 +1148,507 @@ function commentsPanel(d, about) {
       fields.clear();
       states.clear();
     }
+  };
+}
+
+// packages/app/src/modes/history-panel.ts
+var listText = (n) => n.length === 1 ? n[0] : `${n.slice(0, -1).join(", ")} and ${n.at(-1)}`;
+function alsoText(names = [], other = []) {
+  const n = names.map((x) => shownText(x));
+  const o = other.map((x) => shownText(x));
+  if (!n.length) return "";
+  if (o.length && o.length === n.length) return `Also in the labels of ${listText(n)}, with the same comments and another outline.`;
+  const theirs = o.length ? ` ${listText(o)} ${o.length === 1 ? "has" : "have"} another outline.` : "";
+  return `Also in the labels of ${listText(n)}, with the same comments.${theirs}`;
+}
+function historyTexts(hist, now = /* @__PURE__ */ new Date()) {
+  return {
+    line: historyLine(hist.records, hist.was, hist.earlier, shownText, hist.author, hist.kept),
+    steps: historySteps(hist.records, hist.earlier, hist.kept).map(
+      (s2) => `${s2.at ? timeText(s2.at, now) + " · " : ""}${writerText(shownText(s2.by))} ${s2.what}`
+    ),
+    ...hist.also?.length ? { also: alsoText(hist.also, hist.otherOutline) } : {}
+  };
+}
+function historyBox(hist, now = /* @__PURE__ */ new Date()) {
+  if (!hist) return null;
+  const { line, steps, also } = historyTexts(hist, now);
+  return h(
+    "div",
+    { id: "hw-history" },
+    h("p", {}, line),
+    ...also ? [h("p", { className: "hw-history-also" }, also)] : [],
+    ...steps.length ? [h("ol", {}, ...steps.map((s2) => h("li", {}, s2)))] : []
+  );
+}
+
+// packages/app/src/modes/annotate-panel.ts
+var labelKey2 = (l) => labelKey(l);
+function inOrder(regions) {
+  const at = (r) => Date.parse(r.created ?? "") || 0;
+  return regions.map((r) => ({ r, t: at(r) })).sort((a2, b) => a2.t - b.t || (a2.r.id < b.r.id ? -1 : a2.r.id > b.r.id ? 1 : 0)).map((x) => x.r);
+}
+function nameShapes(regions) {
+  const n = /* @__PURE__ */ new Map();
+  const out = /* @__PURE__ */ new Map();
+  for (const r of regions) {
+    const k = labelKey2(r.label);
+    n.set(k, (n.get(k) ?? 0) + 1);
+    out.set(r.id, r.name ?? `${labelName(r.label)} ${n.get(k)}`);
+  }
+  return out;
+}
+function groupShapes(o) {
+  const names = nameShapes(o.regions);
+  const by2 = /* @__PURE__ */ new Map();
+  const digits = new Map(o.classes.slice(0, 9).map((l, i) => [labelKey2(l), String(i + 1)]));
+  const group = (l) => {
+    const key = labelKey2(l);
+    let g = by2.get(key);
+    if (!g) {
+      g = { key, label: l, color: o.colorOf(l), digit: null, current: key === labelKey2(o.current), hidden: false, ids: [], rows: [] };
+      by2.set(key, g);
+    }
+    return g;
+  };
+  const q = o.query.trim().toLowerCase();
+  const hit = (r) => (o.filter === "all" || (o.filter === "here" ? r.here : o.filter === "open" ? !!r.open : !r.saved)) && (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ""} ${r.plane}`.toLowerCase().includes(q));
+  for (const r of o.regions) {
+    const g = group(r.label);
+    if (!g.ids.length) [g.color, g.hidden] = [r.color, true];
+    g.ids.push(r.id);
+    if (!r.hidden) g.hidden = false;
+    if (hit(r)) g.rows.push(r);
+  }
+  for (const l of [...o.added, o.current]) group(l);
+  const places = new Map(o.classes.map((l, i) => [labelKey2(l), i]));
+  const place = (g) => places.get(g.key) ?? places.size;
+  const all = [...by2.values()].sort((a2, b) => place(a2) - place(b));
+  let next = digits.size;
+  for (const g of all) g.digit = digits.get(g.key) ?? (next < 9 ? String(++next) : null);
+  return q || o.filter !== "all" ? all.filter((g) => g.rows.length) : all;
+}
+var nice = (v) => v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v >= 0.01 ? v.toFixed(2) : v.toPrecision(2);
+function sizeText(r) {
+  const [v, p] = r.area !== void 0 ? [r.area, "²"] : [r.length, ""];
+  if (v === void 0 || !Number.isFinite(v)) return "";
+  if (r.unit === "px") return `${Math.round(v)} px${p}`;
+  const um = p ? v * 1e6 : v * 1e3;
+  return (p ? v < 0.01 : v < 1) ? `${um >= 10 ? Math.round(um) : nice(um)} µm${p}` : `${nice(v)} mm${p}`;
+}
+var fills = (r) => !!(r.fill || r.filling);
+var kindText = (r) => fills(r) ? r.mode === "subtract" ? "cuts out" : "filled" : r.closed ? "closed outline" : "open line";
+var iconOf = (r) => fills(r) ? "full" : r.closed ? "shut" : "open";
+function planeText(r) {
+  const [a2, b] = r.planes;
+  const thick = b - a2 > 6 || !r.drawnHere && b > a2;
+  return `${r.axis === "z" ? "plane" : `plane ${r.axis}`} ${r.plane}${thick ? ` (fills ${a2} to ${b})` : ""}`;
+}
+function factLines(r, stain) {
+  const by2 = r.drawnHere ? "by you" : r.author && r.author !== "anonymous" ? `by ${shownText(r.author)}` : "no name given";
+  const who = r.run ? `found by a model, ${by2.startsWith("by") ? `kept ${by2}` : by2}` : by2;
+  return [
+    [kindText(r), planeText(r), stain, sizeText(r)].filter(Boolean).join(" · "),
+    [r.label.term && shownText(r.label.term), who, r.loaded ? "from a file" : "", r.edited_by ? `edited by ${shownText(r.edited_by)}` : ""].filter(Boolean).join(" · ")
+  ];
+}
+var talkText = (r) => `${r.comments} comment${r.comments === 1 ? "" : "s"}, ${r.open ? `${r.open} open` : "all resolved"}`;
+function annotatePanel(d, addButton) {
+  let filter = "all";
+  let query = "";
+  let sig = "";
+  let boxSig = "";
+  let chosen = "";
+  let groups = [];
+  let known = null;
+  const added = [];
+  const find = h("input", {
+    type: "search",
+    id: "regions-filter",
+    autocomplete: "off",
+    spellcheck: false,
+    placeholder: "Find",
+    "aria-label": "Find an annotation by name, label or plane",
+    oninput: () => {
+      query = find.value;
+      render();
+    }
+  });
+  const filters = h("div", { id: "regions-show", role: "group", "aria-label": "Which annotations" });
+  const FILTERS = [
+    ["all", "All"],
+    ["here", "This plane"],
+    ["new", "Not saved"],
+    ["open", ""]
+  ];
+  const buttons = FILTERS.map(
+    ([k, text3]) => h(
+      "button",
+      {
+        type: "button",
+        dataset: { show: k },
+        onclick: () => {
+          filter = k;
+          render();
+        }
+      },
+      text3
+    )
+  );
+  filters.append(...buttons);
+  const ul = h("ul", { id: "regions-list", "aria-label": "Annotations by label" });
+  const empty = h("p", { id: "regions-count", className: "note", role: "status" });
+  const list2 = h("section", { id: "regionspanel" }, h("header", {}, h("h2", {}, "Annotations"), find, addButton), filters, ul, empty);
+  const inBox = h("div", { className: "hw-shape-in" });
+  const box = h("section", { id: "hw-shape", "aria-label": "The selected shape", hidden: true }, inBox, d.more);
+  const colorOf = (l) => groups.find((g) => g.key === labelKey2(l))?.color ?? d.classColor(l);
+  const eye = (off, what, title, click) => {
+    const b = h(
+      "button",
+      {
+        type: "button",
+        className: "region-shown",
+        title,
+        "aria-label": `Show ${what}`,
+        "aria-pressed": String(!off),
+        onclick: (e) => click(e.altKey)
+      },
+      icon(off ? "eyeoff" : "eye")
+    );
+    return b;
+  };
+  const lineOf = (id) => [...ul.children].find((x) => x.dataset.id === id);
+  const nameOf = (id) => nameShapes(inOrder(d.regions() ?? [])).get(id);
+  let removing = false;
+  let removed = 0;
+  async function remove(id) {
+    if (removing || Date.now() - removed < 500) return;
+    removing = true;
+    const li = lineOf(id);
+    const beside = [li?.nextElementSibling, li?.previousElementSibling].map((x) => x?.dataset.id);
+    const next = li?.contains(document.activeElement) ? beside.find((x) => x) : void 0;
+    try {
+      await d.edit(id, { op: "remove", called: nameOf(id) });
+    } catch {
+      return;
+    } finally {
+      removing = false;
+      removed = Date.now();
+    }
+    render(true);
+    if (next && document.activeElement === document.body)
+      lineOf(next)?.querySelector(".region-go")?.focus({ preventScroll: true });
+  }
+  let drawn = /* @__PURE__ */ new Map();
+  function drawRows(rows) {
+    const next = /* @__PURE__ */ new Map();
+    for (const r of rows) {
+      const old = drawn.get(r.key);
+      next.set(r.key, old?.from === r.from ? old : { from: r.from, li: r.draw() });
+    }
+    for (const [k, old] of drawn) if (next.get(k) !== old) old.li.remove();
+    drawn = next;
+    let at = ul.firstElementChild;
+    for (const { li } of next.values()) {
+      if (li === at) at = at.nextElementSibling;
+      else ul.insertBefore(li, at);
+    }
+  }
+  function headOf(g) {
+    const name = labelName(g.label);
+    const li = h("li", { className: "region-group", dataset: { label: g.key, hidden: g.hidden ? "1" : "0" } });
+    if (g.current) li.dataset.current = "1";
+    const swatch = h("i", { className: "hw-swatch" });
+    swatch.style.background = g.color;
+    const pick = h(
+      "button",
+      {
+        type: "button",
+        className: "region-head",
+        title: g.current ? "What you draw next gets this label" : `Draw with this label next${g.digit ? ` (${g.digit})` : ""}`,
+        "aria-pressed": String(g.current),
+        onclick: () => {
+          d.choose(g.label);
+          render(true);
+        }
+      },
+      swatch,
+      h("span", { className: "region-label" }, name),
+      g.current ? h("span", { className: "region-next" }, "draws next") : null,
+      g.digit ? h("kbd", {}, g.digit) : null
+    );
+    li.append(pick);
+    if (g.ids.length)
+      li.append(
+        eye(g.hidden, name, "Hide or show. With Alt: only this one", (alt) => {
+          if (alt) d.showOnly(g.ids);
+          else d.hide(g.ids, !g.hidden);
+        })
+      );
+    return li;
+  }
+  function rowOf(r, name, fresh) {
+    const stain = d.stain(r);
+    const li = h("li", { dataset: { id: r.id, hidden: r.hidden ? "1" : "0" } });
+    if (r.chosen) li.setAttribute("aria-current", "true");
+    if (r.filling) li.dataset.filling = "1";
+    if (fresh) {
+      li.classList.add("new");
+      li.addEventListener("animationend", () => li.classList.remove("new"));
+    }
+    const kind = icon(iconOf(r));
+    kind.style.color = r.color;
+    const go = h(
+      "button",
+      {
+        type: "button",
+        className: "region-go",
+        title: `${shownText(name)}: ${kindText(r)}, ${planeText(r)}. Go to it`,
+        onclick: () => d.go(r)
+      },
+      kind,
+      h("span", { className: "region-label" }, name)
+    );
+    if (r.comments) {
+      const said = h("span", {
+        className: `region-talk${r.open ? " open" : ""}`,
+        role: "img",
+        title: talkText(r),
+        "aria-label": talkText(r)
+      });
+      said.append(icon("bub"), String(r.comments));
+      go.append(said);
+    }
+    if (!r.saved) go.append(h("i", { className: "region-saved", role: "img", title: "Not saved yet", "aria-label": "Not saved yet" }));
+    const at = `${r.axis} ${r.plane}`;
+    go.append(h("span", { className: "region-meta" }, r.filling ? `${at} · filling …` : `${at}${stain ? ` · ${stain}` : ""}`));
+    const shown = eye(r.hidden, name, "Hide or show in this view (H). Files keep it", () => d.hide([r.id], !r.hidden));
+    const kept2 = r.keeps?.includes("delete") ? r.fixed ?? "" : "";
+    const what = `Delete ${shownText(name)}`;
+    const del = h(
+      "button",
+      { type: "button", className: "region-del", title: kept2 || what, "aria-label": what, onclick: () => void remove(r.id) },
+      icon("trash")
+    );
+    go.disabled = shown.disabled = !!r.filling;
+    del.disabled = !!r.filling || !!kept2;
+    li.append(go, shown, del);
+    return li;
+  }
+  function commitName() {
+    const at = document.activeElement;
+    if (at instanceof HTMLInputElement && at.id === "hw-name" && box.contains(at)) at.blur();
+  }
+  function renderBox(all, names) {
+    const id = d.selected();
+    const r = id && all.find((x) => x.id === id && !x.filling) || null;
+    if (!r) {
+      if (!box.hidden) commitName();
+      box.hidden = true;
+      boxSig = "";
+      inBox.replaceChildren();
+      return;
+    }
+    const name = names.get(r.id);
+    const stain = d.stain(r);
+    const others = all.some((x) => x.id !== r.id && !x.hidden);
+    const labels = /* @__PURE__ */ new Map();
+    for (const l of [...groups.map((g) => g.label), ...d.classes(), r.label])
+      if (l.source !== "list" || l.list === r.task) labels.set(labelKey2(l), l);
+    const now = JSON.stringify([{ ...r, here: 0, chosen: 0, comments: 0, open: 0 }, name, stain, others, [...labels.keys()]]);
+    if (now === boxSig) return;
+    const at = document.activeElement;
+    const typing = at instanceof HTMLInputElement && at.id === "hw-name" && box.contains(at);
+    if ((typing || document.querySelector("dialog[open]")) && box.dataset.id === r.id) return;
+    if (typing) commitName();
+    const held = box.dataset.id === r.id && at && box.contains(at) ? at.id : "";
+    boxSig = now;
+    box.dataset.id = r.id;
+    const edit = (op) => {
+      const after2 = () => {
+        boxSig = "";
+        render(true);
+      };
+      d.edit(r.id, op).then(after2, after2);
+    };
+    const input = h("input", {
+      type: "text",
+      id: "hw-name",
+      value: name,
+      maxLength: 256,
+      autocomplete: "off",
+      spellcheck: false,
+      "aria-label": "Name",
+      title: "The name of this shape. Leave it empty to name it after its label"
+    });
+    let last = name;
+    const done = () => {
+      const v = input.value.trim();
+      if (v === last) {
+        boxSig = "";
+        return;
+      }
+      last = v;
+      edit({ op: "name", name: v || null });
+    };
+    input.addEventListener("blur", done);
+    input.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== "Escape") return;
+      if (e.key === "Escape") input.value = last;
+      e.stopPropagation();
+      input.blur();
+      render(true);
+    });
+    const select2 = h("select", { id: "hw-shape-label", "aria-label": "Label", title: "The label of this shape" });
+    const keys = [...labels.keys()];
+    for (const k of keys) select2.append(h("option", { value: k }, labelName(labels.get(k))));
+    select2.value = labelKey2(r.label);
+    select2.addEventListener("change", () => edit({ op: "label", label: labels.get(select2.value) }));
+    const color = h("input", {
+      type: "color",
+      id: "hw-shape-color",
+      value: r.color,
+      "aria-label": `Color of ${labelName(r.label)}`,
+      title: "Color of the label, for all its shapes"
+    });
+    color.addEventListener("change", () => edit({ op: "color", color: color.value }));
+    if (r.fixed && r.keeps?.includes("class")) {
+      select2.disabled = true;
+      select2.title = r.fixed;
+    }
+    const [what, who] = factLines(r, stain);
+    const hist = historyBox(r.history);
+    inBox.replaceChildren(
+      h(
+        "div",
+        { className: "hw-line" },
+        input,
+        h("button", { type: "button", id: "hw-shape-close", title: "Close (Esc)", "aria-label": "Close", onclick: () => d.close() }, "✕")
+      ),
+      h("div", { className: "hw-line" }, select2, color),
+      h("p", { id: "hw-facts" }, what, h("br"), `${who} · `, r.saved ? "saved" : h("span", { className: "hw-warn" }, "not saved")),
+      h("p", { id: "hw-fixed", hidden: !r.fixed }, r.fixed ?? ""),
+      ...hist ? [hist] : [],
+      h(
+        "div",
+        { className: "hw-line" },
+        h(
+          "button",
+          { type: "button", id: "hw-shape-hide", title: "In this view (H)", onclick: () => d.hide([r.id], !r.hidden) },
+          r.hidden ? "Show" : "Hide"
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            id: "hw-shape-only",
+            title: others ? "Hide all others" : "Show all shapes again",
+            onclick: () => d.showOnly(others ? [r.id] : null)
+          },
+          others ? "Only this" : "Show all"
+        )
+      )
+    );
+    box.hidden = false;
+    if (held) document.getElementById(held)?.focus({ preventScroll: true });
+  }
+  function render(force = false) {
+    const found = d.regions();
+    if (!found) known = null;
+    const all = inOrder(found ?? []);
+    const names = nameShapes(all);
+    const shown = groupShapes({
+      regions: all,
+      current: d.current(),
+      added,
+      classes: d.classes(),
+      filter,
+      query,
+      colorOf: d.classColor
+    });
+    const unsaved = all.filter((r) => !r.saved).length;
+    const lines = shown.flatMap((g) => [
+      { key: `label ${g.key}`, from: JSON.stringify([g.label, g.color, g.digit, g.current, g.hidden, g.ids]), draw: () => headOf(g) },
+      ...g.rows.map((r) => {
+        const name = names.get(r.id);
+        return {
+          key: `shape ${r.id}`,
+          from: JSON.stringify([{ ...r, here: 0 }, name, d.stain(r)]),
+          draw: () => rowOf(r, name, r.id === fresh)
+        };
+      })
+    ]);
+    const waits = d.waiting?.() ?? 0;
+    const now = [...lines.map((l) => l.from), all.length, unsaved, filter, waits].join("\n");
+    let fresh = "";
+    if (force || now !== sig) {
+      sig = now;
+      groups = filter === "all" && !query.trim() ? shown : groupShapes({
+        regions: all,
+        current: d.current(),
+        added,
+        classes: d.classes(),
+        filter: "all",
+        query: "",
+        colorOf: d.classColor
+      });
+      buttons.forEach((b, i) => {
+        const [k, text3] = FILTERS[i];
+        b.setAttribute("aria-pressed", String(filter === k));
+        if (k === "open") {
+          const open2 = all.filter((r) => r.open).length;
+          b.hidden = filter !== k && !all.some((r) => r.comments);
+          b.title = "Only shapes with open comments";
+          b.setAttribute("aria-label", `With open comments: ${open2}`);
+          b.replaceChildren(icon("bub"), String(open2));
+          return;
+        }
+        const n = k === "all" ? all.length : k === "new" ? unsaved : 0;
+        b.textContent = n || k === "all" ? `${text3} ${n}` : text3;
+      });
+      const at = document.activeElement;
+      const li = at && ul.contains(at) ? at.closest("li") : null;
+      const held = li ? { id: li.dataset.id, label: li.dataset.label, cls: at.classList[0] } : null;
+      const news = known ? all.filter((r) => !known.has(r.id)) : [];
+      if (news.length === 1) fresh = news[0].id;
+      const top = ul.scrollTop;
+      drawRows(lines);
+      ul.scrollTop = top;
+      if (held && !ul.contains(document.activeElement)) {
+        const same = [...ul.children].find((x) => {
+          const s2 = x.dataset;
+          return held.id ? s2.id === held.id : s2.label === held.label;
+        });
+        same?.querySelector(`.${held.cls}`)?.focus({ preventScroll: true });
+      }
+      empty.textContent = !all.length ? waits ? `${waits} shape${waits === 1 ? "" : "s"} wait${waits === 1 ? "s" : ""} for your approval in the bar above.` : "Nothing here yet. Pick Freehand or Polygon and draw on the image." : shown.some((g) => g.rows.length) ? "" : "Nothing here.";
+      if (found) known = new Set(all.map((r) => r.id));
+      const id = all.find((r) => r.chosen)?.id ?? "";
+      if (id !== chosen) {
+        chosen = id;
+        keepSeen();
+      }
+    }
+    renderBox(all, names);
+    d.shown?.(box.hidden ? null : box.dataset.id);
+  }
+  const keepSeen = () => ul.querySelector("li[aria-current]")?.scrollIntoView({ block: "nearest" });
+  const resized = new ResizeObserver(keepSeen);
+  resized.observe(ul);
+  return {
+    list: list2,
+    box,
+    render,
+    labelForKey: (key) => groups.find((g) => g.digit === key)?.label ?? d.classes()[+key - 1] ?? null,
+    add(l) {
+      if (!added.some((x) => labelKey2(x) === labelKey2(l))) added.push(l);
+      render(true);
+    },
+    colorOf,
+    remove,
+    removable: (id) => !!lineOf(id)?.offsetParent,
+    nameOf,
+    dispose: () => resized.disconnect()
   };
 }
 
@@ -1523,7 +1681,7 @@ var NO_REGION = "(not stated)";
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var ID = /^[A-Za-z0-9._-]{1,64}$/;
 var PHOTO = "photo";
-var stainsOf = (s) => s.stains.filter((x) => x.stain !== PHOTO);
+var stainsOf = (s2) => s2.stains.filter((x) => x.stain !== PHOTO);
 var stainOrder = (a2, b) => {
   if (a2 === PHOTO !== (b === PHOTO)) return a2 === PHOTO ? 1 : -1;
   const ia = PRIMARY_STAINS.indexOf(a2);
@@ -1542,7 +1700,7 @@ function parseCatalog(json) {
     const sample = str(r.sample);
     const stain = str(r.stain);
     if (!sub || !sample || !stain) continue;
-    const sessions = Array.isArray(r.sessions) ? r.sessions.map((s) => str(s)).filter((s) => !!s) : [];
+    const sessions = Array.isArray(r.sessions) ? r.sessions.map((s2) => str(s2)).filter((s2) => !!s2) : [];
     const vox = Array.isArray(r.voxel) && r.voxel.length === 3 && r.voxel.every((v) => finite(v) && v > 0) ? r.voxel : null;
     const region = typeof r.region === "string" && r.region.trim() && r.region.length <= 80 ? r.region.trim() : null;
     slabs.push({
@@ -1555,7 +1713,7 @@ function parseCatalog(json) {
       sidecar: str(r.sidecar, UUID),
       voxel: vox ? [vox[0], vox[1], vox[2]] : null,
       region,
-      broken: Array.isArray(r.broken) ? r.broken.map((s) => str(s, UUID)).filter((s) => !!s) : []
+      broken: Array.isArray(r.broken) ? r.broken.map((s2) => str(s2, UUID)).filter((s2) => !!s2) : []
     });
   }
   return {
@@ -1566,7 +1724,7 @@ function parseCatalog(json) {
     dropped: rows.length - slabs.length
   };
 }
-var sessionDate = (s) => /^\d{8}/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : "";
+var sessionDate = (s2) => /^\d{8}/.test(s2) ? `${s2.slice(0, 4)}-${s2.slice(4, 6)}-${s2.slice(6, 8)}` : "";
 function acquisitionsOf(rows, slab, left = []) {
   const by2 = /* @__PURE__ */ new Map();
   for (const r of rows) {
@@ -1585,7 +1743,7 @@ function acquisitionsOf(rows, slab, left = []) {
 }
 var datasetOrder = (a2, b) => Number(b === BUILT_IN.id) - Number(a2 === BUILT_IN.id) || a2.localeCompare(b);
 var subjectOrder = (a2, b) => {
-  const rank = (s) => s === "MITU01" ? "" : s;
+  const rank = (s2) => s2 === "MITU01" ? "" : s2;
   return rank(a2).localeCompare(rank(b));
 };
 function parsePositions(json) {
@@ -1614,46 +1772,46 @@ var slabsOfEntries = (entries) => entries.map((entry) => ({
   broken: [],
   entry
 }));
-var canOpen = (s) => !s.entry || "assets" in s.entry.open;
+var canOpen = (s2) => !s2.entry || "assets" in s2.entry.open;
 var tissueOf = (sample, stain) => stain && sample.length > stain.length + 1 && sample.toLowerCase().endsWith(`_${stain.toLowerCase()}`) ? sample.slice(0, -stain.length - 1) : sample;
 function samplesOf(slabs) {
   const by2 = /* @__PURE__ */ new Map();
-  for (const s of slabs) {
-    const k = `${s.entry && s.entry.dataset !== BUILT_IN.id ? `${s.entry.dataset}:` : ""}${s.sub}/${tissueOf(s.sample, s.stain)}`;
+  for (const s2 of slabs) {
+    const k = `${s2.entry && s2.entry.dataset !== BUILT_IN.id ? `${s2.entry.dataset}:` : ""}${s2.sub}/${tissueOf(s2.sample, s2.stain)}`;
     const list2 = by2.get(k);
-    if (list2) list2.push(s);
-    else by2.set(k, [s]);
+    if (list2) list2.push(s2);
+    else by2.set(k, [s2]);
   }
   const out = [];
   for (const [key, list2] of by2) {
     list2.sort((a2, b) => stainOrder(a2.stain, b.stain));
     const first = list2[0];
-    const dates = list2.flatMap((s) => s.entry ? [s.entry.date] : s.sessions.map(sessionDate)).filter(Boolean).sort();
+    const dates = list2.flatMap((s2) => s2.entry ? [s2.entry.date] : s2.sessions.map(sessionDate)).filter(Boolean).sort();
     out.push({
       key,
       dataset: first.entry?.dataset ?? BUILT_IN.id,
       sub: first.sub,
       sample: tissueOf(first.sample, first.stain),
       stains: list2,
-      region: list2.find((s) => s.region)?.region ?? null,
-      bytes: list2.reduce((a2, s) => a2 + s.bytes, 0),
-      strips: Math.max(...list2.map((s) => s.strips)),
-      voxel: list2.find((s) => s.voxel)?.voxel ?? null,
+      region: list2.find((s2) => s2.region)?.region ?? null,
+      bytes: list2.reduce((a2, s2) => a2 + s2.bytes, 0),
+      strips: Math.max(...list2.map((s2) => s2.strips)),
+      voxel: list2.find((s2) => s2.voxel)?.voxel ?? null,
       date: dates[0] ?? ""
     });
   }
   return out.sort((a2, b) => {
-    const s = datasetOrder(a2.dataset, b.dataset) || subjectOrder(a2.sub, b.sub);
-    if (s) return s;
+    const s2 = datasetOrder(a2.dataset, b.dataset) || subjectOrder(a2.sub, b.sub);
+    if (s2) return s2;
     const na = Number(a2.sample);
     const nb = Number(b.sample);
     return Number.isFinite(na) && Number.isFinite(nb) ? na - nb : a2.sample.localeCompare(b.sample, void 0, { numeric: true });
   });
 }
 function filterOptions(samples) {
-  const subs = [...new Set(samples.map((s) => s.sub))];
-  const stains = [...new Set(samples.flatMap((s) => s.stains.map((x) => x.stain)))].filter(Boolean).sort(stainOrder);
-  const regions = [...new Set(samples.map((s) => s.region ?? NO_REGION))].sort(
+  const subs = [...new Set(samples.map((s2) => s2.sub))];
+  const stains = [...new Set(samples.flatMap((s2) => s2.stains.map((x) => x.stain)))].filter(Boolean).sort(stainOrder);
+  const regions = [...new Set(samples.map((s2) => s2.region ?? NO_REGION))].sort(
     (a2, b) => a2 === NO_REGION ? 1 : b === NO_REGION ? -1 : a2.localeCompare(b)
   );
   return { subs, stains, regions };
@@ -1661,17 +1819,17 @@ function filterOptions(samples) {
 function filterSamples(samples, f) {
   const text3 = (f.text ?? "").trim().toLowerCase();
   return samples.filter(
-    (s) => (!f.dataset || s.dataset === f.dataset) && (!f.sub || s.sub === f.sub) && (!f.stain || s.stains.some((x) => x.stain === f.stain)) && (!f.region || (s.region ?? NO_REGION) === f.region) && (!text3 || [s.sub, s.sample, ...s.stains.map((x) => x.entry?.name ?? x.sample)].join(" ").toLowerCase().includes(text3))
+    (s2) => (!f.dataset || s2.dataset === f.dataset) && (!f.sub || s2.sub === f.sub) && (!f.stain || s2.stains.some((x) => x.stain === f.stain)) && (!f.region || (s2.region ?? NO_REGION) === f.region) && (!text3 || [s2.sub, s2.sample, ...s2.stains.map((x) => x.entry?.name ?? x.sample)].join(" ").toLowerCase().includes(text3))
   );
 }
-function openStain(s, wanted) {
-  const can = s.stains.filter(canOpen);
-  const of = can.length ? can : s.stains;
-  return of.find((x) => x.stain === wanted) ?? of[0];
+function openStain(s2, wanted2) {
+  const can = s2.stains.filter(canOpen);
+  const of = can.length ? can : s2.stains;
+  return of.find((x) => x.stain === wanted2) ?? of[0];
 }
-function channelsWith(s, primary) {
+function channelsWith(s2, primary) {
   const ses = primary.sessions[0];
-  return s.stains.filter((x) => x !== primary && x.sample === primary.sample && ses !== void 0 && x.sessions.includes(ses));
+  return s2.stains.filter((x) => x !== primary && x.sample === primary.sample && ses !== void 0 && x.sessions.includes(ses));
 }
 function formatBytes(n) {
   if (!(n > 0)) return "";
@@ -1755,8 +1913,8 @@ function parseStripPath(path) {
   return m ? { sub: m[1], session: m[2], sample: m[3], stain: m[4], chunk: Number(m[5]) } : null;
 }
 function liveCatalog(zarrs, sidecars2, snapshot, table, built) {
-  const blobs = new Map(sidecars2.filter((s) => s.blob).map((s) => [s.path, s.blob]));
-  const prev = new Map(snapshot.slabs.map((s) => [`${s.sub}/${s.sample}/${s.stain}`, s]));
+  const blobs = new Map(sidecars2.filter((s2) => s2.blob).map((s2) => [s2.path, s2.blob]));
+  const prev = new Map(snapshot.slabs.map((s2) => [`${s2.sub}/${s2.sample}/${s2.stain}`, s2]));
   const byZarr = new Map(table.map((t) => [t.zarr, t]));
   const groups = /* @__PURE__ */ new Map();
   const others = /* @__PURE__ */ new Set();
@@ -1895,12 +2053,12 @@ function gray(v, width, height) {
 }
 async function slabPixels(strips) {
   const { Slab: Slab2 } = await import("./zarr.js");
-  const s = new Slab2(strips, false);
-  await s.init("top");
-  const [nz, ny, nx] = s.levels[s.top].shape;
+  const s2 = new Slab2(strips, false);
+  await s2.init("top");
+  const [nz, ny, nx] = s2.levels[s2.top].shape;
   if (ny * nx > MOST2) return null;
   const z = Math.floor(nz / 2);
-  return gray(await s.crop(s.top, z, z + 1, 0, ny, 0, nx), nx, ny);
+  return gray(await s2.crop(s2.top, z, z + 1, 0, ny, 0, nx), nx, ny);
 }
 function drawSmall(p, make) {
   const pen = (c) => c.getContext("2d");
@@ -2062,7 +2220,7 @@ async function decodePng(b, name, channels) {
     [0, 1, 1, 2]
   ] : [[0, 0, 1, 1]];
   const dims = passes.map(([x0, y0, dx, dy]) => [Math.ceil((width - x0) / dx), Math.ceil((height - y0) / dy)]);
-  const need = dims.reduce((s, [w, h2]) => s + (w > 0 && h2 > 0 ? h2 * (1 + rowBytes(w)) : 0), 0);
+  const need = dims.reduce((s2, [w, h2]) => s2 + (w > 0 && h2 > 0 ? h2 * (1 + rowBytes(w)) : 0), 0);
   const packed = new Uint8Array(total);
   parts.reduce((at2, p) => (packed.set(p, at2), at2 + p.length), 0);
   const raw = await inflateUpTo(packed, need);
@@ -2098,16 +2256,16 @@ async function decodePng(b, name, channels) {
       prev = r;
       let o = (y0 + y * dy) * width + x0;
       for (let x = 0; x < w; x++, o += dx) {
-        const s = x * spp;
+        const s2 = x * spp;
         const sample = (q) => {
           if (depth === 8) return r[q];
           if (depth === 16) return r[2 * q] << 8 | r[2 * q + 1];
           return r[q * depth >> 3] >> 8 - depth - (q * depth & 7) & (1 << depth) - 1;
         };
         if (type === 3) {
-          const e = 3 * sample(s);
+          const e = 3 * sample(s2);
           for (let q = 0; q < 3; q++) out[q * n + o] = palette[e + q] ?? 0;
-        } else for (let q = 0; q < channels; q++) out[q * n + o] = sample(s + q);
+        } else for (let q = 0; q < channels; q++) out[q * n + o] = sample(s2 + q);
       }
     }
   });
@@ -2609,8 +2767,8 @@ function arrange(items, a2, compare = {}) {
   return keys.length ? split(all, keys) : [{ key: "", value: "", items: all, groups: [] }];
 }
 var sectionKey = (t) => {
-  const s = valueOf(t, "section");
-  return s === void 0 ? `?${t.id}` : `${blockOf(t)}/${s}`;
+  const s2 = valueOf(t, "section");
+  return s2 === void 0 ? `?${t.id}` : `${blockOf(t)}/${s2}`;
 };
 function sectionsOf(items, compare = {}) {
   return [...by(inOrder2(items, "position", compare), sectionKey)].map(([key, list2]) => {
@@ -2627,8 +2785,8 @@ function sectionsOf(items, compare = {}) {
 }
 function gapsOf(sections) {
   const out = /* @__PURE__ */ new Map();
-  for (const [, list2] of by(sections, (s) => s.block)) {
-    const pairs = list2.slice(1).map((s, i) => [list2[i], s]);
+  for (const [, list2] of by(sections, (s2) => s2.block)) {
+    const pairs = list2.slice(1).map((s2, i) => [list2[i], s2]);
     const steps = pairs.map(([a2, b]) => a2.position !== void 0 && b.position !== void 0 ? b.position - a2.position : 0).filter((d) => d > 0).sort((a2, b) => a2 - b);
     const usual = steps[steps.length >> 1];
     for (const [a2, b] of pairs) {
@@ -2652,34 +2810,34 @@ var stepIn = (list2, is, by_) => {
 
 // packages/app/src/modes/places.ts
 function rowsOf(samples, positions) {
-  const row = (s, slab) => {
-    const p = slab.entry ? void 0 : positions[s.sub]?.[s.sample];
+  const row = (s2, slab) => {
+    const p = slab.entry ? void 0 : positions[s2.sub]?.[s2.sample];
     const e = slab.entry?.facts;
     return {
-      id: slab.entry ? `${s.dataset}/${slab.entry.id}` : `${s.key}/${slab.stain}`,
-      path: slab.entry?.path || `${s.key}/${slab.stain}`,
+      id: slab.entry ? `${s2.dataset}/${slab.entry.id}` : `${s2.key}/${slab.stain}`,
+      path: slab.entry?.path || `${s2.key}/${slab.stain}`,
       props: {
-        dataset: s.dataset,
-        subject: s.sub,
-        ...s.region ? { region: s.region } : {},
-        ...s.date ? { date: s.date, month: s.date.slice(0, 7) } : {}
+        dataset: s2.dataset,
+        subject: s2.sub,
+        ...s2.region ? { region: s2.region } : {},
+        ...s2.date ? { date: s2.date, month: s2.date.slice(0, 7) } : {}
       },
       facts: {
-        section: e?.section ?? s.sample,
+        section: e?.section ?? s2.sample,
         contrast: slab.stain || void 0,
         ...p ? { position: p[0], from: p[1] } : e?.position !== void 0 ? { position: e.position, from: e.from } : {}
       },
-      s,
+      s: s2,
       slab
     };
   };
-  const slabs = withAssumedPositions(samples.flatMap((s) => (stainsOf(s).length ? stainsOf(s) : s.stains).map((x) => row(s, x))));
+  const slabs = withAssumedPositions(samples.flatMap((s2) => (stainsOf(s2).length ? stainsOf(s2) : s2.stains).map((x) => row(s2, x))));
   const first = /* @__PURE__ */ new Map();
   for (const x of slabs) if (!first.has(x.s)) first.set(x.s, x);
   const photos = [];
-  const photoSections = samples.flatMap((s) => {
-    const own = s.stains.filter((x) => x.stain === PHOTO).map((x) => row(s, x));
-    const at = first.get(s);
+  const photoSections = samples.flatMap((s2) => {
+    const own = s2.stains.filter((x) => x.stain === PHOTO).map((x) => row(s2, x));
+    const at = first.get(s2);
     const placed = own.map(
       (x) => x.facts.position === void 0 && at?.facts.position !== void 0 ? { ...x, facts: { ...x.facts, position: at.facts.position, from: at.facts.from } } : x
     );
@@ -2693,7 +2851,7 @@ function rowsOf(samples, positions) {
 function tellApart(name, names) {
   const parts = (n) => n.replace(/\.[A-Za-z0-9]{1,5}$/, "").split(/[_\s]+/);
   const all = names.map((n) => new Set(parts(n)));
-  return parts(name).filter((t) => !all.every((s) => s.has(t))).join(" ");
+  return parts(name).filter((t) => !all.every((s2) => s2.has(t))).join(" ");
 }
 
 // packages/app/src/dandi.ts
@@ -2737,7 +2895,7 @@ function unpackColumn(key, x, n, paths) {
   if (!isObj(x)) return [];
   if (typeof x.steps === "string") {
     let at = 0;
-    return x.steps.split(END, n).map((s) => at += Number(s));
+    return x.steps.split(END, n).map((s2) => at += Number(s2));
   }
   const of = Array.isArray(x.of) ? x.of : [];
   return Array.from({ length: n }, (_, i) => of[typeof x.at === "string" ? DIGITS.indexOf(x.at[i] ?? "") : 0]);
@@ -2994,7 +3152,7 @@ function newSession(mode = "explore") {
     explore: { group: [], order: EXPLORE_ORDERS[0], filter: {} }
   };
 }
-var strings = (x) => (Array.isArray(x) ? x : typeof x === "string" ? [x] : []).filter((s) => typeof s === "string").slice(0, 64);
+var strings = (x) => (Array.isArray(x) ? x : typeof x === "string" ? [x] : []).filter((s2) => typeof s2 === "string").slice(0, 64);
 var obj2 = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
 var parsed = (x) => {
   try {
@@ -3022,9 +3180,9 @@ function decodeModes(ui, search) {
   const ex = obj2(u.explore ?? parsed(q.get("explore")));
   session.explore.group = [...new Set(strings(ex.group))].filter((k) => EXPLORE_GROUPS.includes(k)).slice(0, 2);
   session.explore.order = EXPLORE_ORDERS.find((k) => k === ex.order) ?? EXPLORE_ORDERS[0];
-  const wanted = obj2(ex.filter);
+  const wanted2 = obj2(ex.filter);
   for (const k of EXPLORE_FILTERS) {
-    const v = wanted[k];
+    const v = wanted2[k];
     if (typeof v === "string" && v.trim() && v.length <= 80) session.explore.filter[k] = v.trim();
   }
   return { session, notice };
@@ -3039,10 +3197,10 @@ function decodeAnnotate(x, base = DEFAULT_ANNOTATE) {
   if (typeof an.blind === "boolean") out.blind = an.blind;
   return out;
 }
-function encodeModes(s) {
-  const out = { ...s.mode === "workbench" ? {} : { app: s.mode }, annotate: { ...s.annotate } };
-  if (s.review) out.review = { ...s.review };
-  const { group, order, filter } = s.explore;
+function encodeModes(s2) {
+  const out = { ...s2.mode === "workbench" ? {} : { app: s2.mode }, annotate: { ...s2.annotate } };
+  if (s2.review) out.review = { ...s2.review };
+  const { group, order, filter } = s2.explore;
   const filtered = Object.keys(filter).length > 0;
   if (group.length || order !== EXPLORE_ORDERS[0] || filtered)
     out.explore = { group: [...group], order, ...filtered ? { filter: { ...filter } } : {} };
@@ -3054,6 +3212,7 @@ var TOOLS = [
   { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter ends, the first corner closes" }
 ];
 var DISPLAY = { name: "Display", key: "C", title: "Black and white point, color and more of the image (key C)" };
+var RUN_KEY = "R";
 var KEY_LIST = [
   { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
   {
@@ -3081,9 +3240,10 @@ var KEY_LIST = [
     keys: [
       ["Space + drag", "always moves the image; so does the middle button"],
       ["Ctrl + wheel", "zoom (or pinch)"],
-      ["Wheel or , .", "plane before, next plane; with Shift + , . ten planes"],
+      ["Wheel or , .", "plane before, next plane (also Page Up, Page Down); with Shift + , . ten planes"],
       ["F", "next stain"],
       ["M", "hide or show model results"],
+      [RUN_KEY, "Run: a model finds shapes for you to check"],
       [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
       [`Shift + ${DISPLAY.key}`, "Auto: black and white point from the part in view"],
       ["I", "even illumination on or off"]
@@ -3091,9 +3251,9 @@ var KEY_LIST = [
   }
 ];
 var isGroupLayout = (l) => !!l && typeof l === "object" && ["row", "column", "viewer"].includes(String(l.type));
-function planSwitch(s, to, current) {
-  const session = { ...s, layouts: { ...s.layouts }, mode: to };
-  if (current !== void 0 && s.mode !== to) session.layouts[s.mode] = current;
+function planSwitch(s2, to, current) {
+  const session = { ...s2, layouts: { ...s2.layouts }, mode: to };
+  if (current !== void 0 && s2.mode !== to) session.layouts[s2.mode] = current;
   const spec = MODE_SPECS[to];
   let layout;
   if (session.layouts[to] !== void 0 && !isGroupLayout(session.layouts[to])) layout = session.layouts[to] ?? null;
@@ -3221,9 +3381,9 @@ var stripsOf = (slab) => (assets ?? []).filter(
   (a2) => a2.sub === slab.sub && a2.sample === slab.sample && a2.stain === slab.stain && a2.session === slab.sessions[0] && !slab.broken.includes(a2.zarr)
 ).sort((a2, b) => a2.chunk - b.chunk).map((a2) => a2.zarr);
 async function gridOf(slab) {
-  const s = new Slab(stripsOf(slab), false);
-  await s.init(true);
-  return s.levels[0].shape;
+  const s2 = new Slab(stripsOf(slab), false);
+  await s2.init(true);
+  return s2.levels[0].shape;
 }
 function thumbnail(slab, card) {
   const key = `${slab.sub}/${slab.sample}/${slab.stain}`;
@@ -3248,8 +3408,8 @@ function thumbnail(slab, card) {
   return p;
 }
 var select = (id, label, onchange) => {
-  const s = h("select", { id, onchange });
-  return { s, wrap: h("label", { className: "hw-ex-filter" }, h("span", {}, label), s) };
+  const s2 = h("select", { id, onchange });
+  return { s: s2, wrap: h("label", { className: "hw-ex-filter" }, h("span", {}, label), s2) };
 };
 var GROUP_TEXT = {
   dataset: "dataset",
@@ -3416,11 +3576,11 @@ function buildExplore(d) {
   );
   let active = false;
   let width = "list";
-  function show(s) {
-    state = s;
-    document.body.dataset.hwExplore = s;
-    d.onState(s);
-    if (s === "view") nameOpened();
+  function show(s2) {
+    state = s2;
+    document.body.dataset.hwExplore = s2;
+    d.onState(s2);
+    if (s2 === "view") nameOpened();
     update();
   }
   function setWidth(w) {
@@ -3477,14 +3637,14 @@ function buildExplore(d) {
     // clipping still counts where it is one, so only the cards on screen load
     { rootMargin: "200px" }
   ) : null;
-  const nameOf = (s) => s.stains[0]?.entry?.name || `${s.sub} · sample ${s.sample}`;
-  const notesOf = (s) => [...new Set(s.stains.flatMap((x) => x.entry?.note || []))].join(" ");
+  const nameOf = (s2) => s2.stains[0]?.entry?.name || `${s2.sub} · sample ${s2.sample}`;
+  const notesOf = (s2) => [...new Set(s2.stains.flatMap((x) => x.entry?.note || []))].join(" ");
   const elsewhere = (e, content) => e && "neuroglancer" in e.open ? h("a", { href: e.open.neuroglancer, target: "_blank", rel: "noopener noreferrer", title: e.open.why }, content) : null;
-  const named = (s, x) => {
-    const twins = s.stains.filter((q) => q.stain === x.stain).map((q) => q.entry?.path.split("/").pop() ?? "");
+  const named = (s2, x) => {
+    const twins = s2.stains.filter((q) => q.stain === x.stain).map((q) => q.entry?.path.split("/").pop() ?? "");
     return twins.length > 1 && x.entry ? `${x.stain} ${tellApart(x.entry.path.split("/").pop(), twins)}`.trim() : x.stain;
   };
-  const chips = (s, primary) => s.stains.filter((x) => x.stain).map(
+  const chips = (s2, primary) => s2.stains.filter((x) => x.stain).map(
     (x) => elsewhere(x.entry, `${x.stain} ↗`) ?? h(
       "button",
       {
@@ -3493,51 +3653,51 @@ function buildExplore(d) {
         title: x.stain === PHOTO ? "Open the photo of the section" : `Open with ${x.stain}${STAIN_NOTES[x.stain] ? " (" + STAIN_NOTES[x.stain] + ")" : ""} as the main channel`,
         dataset: { stain: x.stain },
         "aria-pressed": String(x === primary),
-        onclick: () => void openNow(s, x)
+        onclick: () => void openNow(s2, x)
       },
-      named(s, x)
+      named(s2, x)
     )
   );
-  function card({ s, primary, gap }) {
+  function card({ s: s2, primary, gap }) {
     const entry = primary.entry;
     const out = elsewhere(entry, "loading…");
     if (out) {
       out.className = "hw-ex-thumb";
-      out.setAttribute("aria-label", `${nameOf(s)} ${primary.stain}: opens in Neuroglancer`);
+      out.setAttribute("aria-label", `${nameOf(s2)} ${primary.stain}: opens in Neuroglancer`);
     }
     const img = out ?? h(
       "button",
       {
         type: "button",
         className: "hw-ex-thumb",
-        title: entry ? `Open ${nameOf(s)}${primary.stain ? ` (${primary.stain})` : ""}` : `Open ${s.sub} sample ${s.sample} (${primary.stain}). The picture is the coarsest level, middle plane.`,
-        "aria-label": entry ? `Open ${nameOf(s)} ${primary.stain}`.trim() : `Open ${s.sub} sample ${s.sample}, ${primary.stain}`,
+        title: entry ? `Open ${nameOf(s2)}${primary.stain ? ` (${primary.stain})` : ""}` : `Open ${s2.sub} sample ${s2.sample} (${primary.stain}). The picture is the coarsest level, middle plane.`,
+        "aria-label": entry ? `Open ${nameOf(s2)} ${primary.stain}`.trim() : `Open ${s2.sub} sample ${s2.sample}, ${primary.stain}`,
         onclick: (e) => {
           if (e.detail) e.currentTarget.blur();
-          void openNow(s, primary);
+          void openNow(s2, primary);
         }
       },
       "loading…"
     );
-    const stains = h("div", { className: "hw-ex-stains" }, ...chips(s, primary));
+    const stains = h("div", { className: "hw-ex-stains" }, ...chips(s2, primary));
     const meta = h(
       "p",
       { className: "hw-ex-meta" },
       [
-        entry && nameOf(s),
-        datasets.length > 1 && !filters.dataset && nameOfSet(s.dataset),
-        stainsOf(s).some((x) => x.stain) && `${stainsOf(s).length} stain${stainsOf(s).length > 1 ? "s" : ""}`,
-        stainsOf(s).length < s.stains.length && "photo",
-        !entry && `${s.strips} strips`,
-        formatVoxel(s.voxel) && `voxel ${formatVoxel(s.voxel)}`,
-        formatBytes(s.bytes),
-        (!entry || s.region) && `region: ${s.region ?? NO_REGION}`,
-        s.date && `acquired ${s.date}`,
-        placeText2(s)
+        entry && nameOf(s2),
+        datasets.length > 1 && !filters.dataset && nameOfSet(s2.dataset),
+        stainsOf(s2).some((x) => x.stain) && `${stainsOf(s2).length} stain${stainsOf(s2).length > 1 ? "s" : ""}`,
+        stainsOf(s2).length < s2.stains.length && "photo",
+        !entry && `${s2.strips} strips`,
+        formatVoxel(s2.voxel) && `voxel ${formatVoxel(s2.voxel)}`,
+        formatBytes(s2.bytes),
+        (!entry || s2.region) && `region: ${s2.region ?? NO_REGION}`,
+        s2.date && `acquired ${s2.date}`,
+        placeText2(s2)
       ].filter(Boolean).join(" · ")
     );
     const side = h("p", { className: "hw-ex-side note" });
-    const broken = s.stains.reduce((n, x) => n + x.broken.length, 0);
+    const broken = s2.stains.reduce((n, x) => n + x.broken.length, 0);
     const lost = `${broken} strip${broken > 1 ? "s have" : " has"} no metadata on DANDI (an incomplete upload) and ${broken > 1 ? "are" : "is"} left out.`;
     const parts = h("div", { className: "hw-ex-parts" });
     const sayParts = () => {
@@ -3557,7 +3717,7 @@ function buildExplore(d) {
                 className: "hw-ex-strip",
                 title: `Open strip ${r.chunk} alone`,
                 "aria-label": `Open strip ${r.chunk} alone${many ? `, ${a2.when}` : ""}`,
-                onclick: () => void openNow(s, primary, true, { session: a2.session, strip: r.zarr })
+                onclick: () => void openNow(s2, primary, true, { session: a2.session, strip: r.zarr })
               },
               String(r.chunk)
             )
@@ -3582,7 +3742,7 @@ function buildExplore(d) {
                   className: "hw-ex-acq",
                   title: "Open this acquisition",
                   dataset: { session: a2.session },
-                  onclick: () => void openNow(s, primary, true, { session: a2.session })
+                  onclick: () => void openNow(s2, primary, true, { session: a2.session })
                 },
                 `${a2.when} · ${a2.count} strip${a2.count === 1 ? "" : "s"}`
               )
@@ -3598,7 +3758,7 @@ function buildExplore(d) {
       meta,
       side,
       broken ? h("p", { className: "note hw-ex-warn" }, lost) : null,
-      notesOf(s) ? h("p", { className: "note hw-ex-warn" }, notesOf(s)) : null,
+      notesOf(s2) ? h("p", { className: "note hw-ex-warn" }, notesOf(s2)) : null,
       !entry && d.shell.showBeside ? h(
         "button",
         {
@@ -3637,7 +3797,7 @@ function buildExplore(d) {
         type: "button",
         className: "hw-ex-details",
         title: "Details",
-        "aria-label": `Details of ${nameOf(s)}`,
+        "aria-label": `Details of ${nameOf(s2)}`,
         "aria-expanded": "false",
         onclick: () => {
           more.hidden = !more.hidden;
@@ -3652,10 +3812,10 @@ function buildExplore(d) {
     );
     const li = h(
       "li",
-      { className: "hw-ex-card", dataset: { key: s.key, set: s.dataset, sub: s.sub, sample: s.sample, stain: primary.stain } },
+      { className: "hw-ex-card", dataset: { key: s2.key, set: s2.dataset, sub: s2.sub, sample: s2.sample, stain: primary.stain } },
       gap && h("div", { className: "hw-ex-gap note" }, gapText(gap)),
       img,
-      h("div", { className: "hw-ex-cap", "aria-hidden": "true" }, entry?.name || `${s.sub} · ${s.sample}`),
+      h("div", { className: "hw-ex-cap", "aria-hidden": "true" }, entry?.name || `${s2.sub} · ${s2.sample}`),
       h(
         "div",
         { className: "hw-ex-body" },
@@ -3667,13 +3827,13 @@ function buildExplore(d) {
             {
               type: "button",
               className: "hw-ex-name hw-ex-open",
-              title: `Open ${nameOf(s)}${primary.stain ? ` (${primary.stain})` : ""}`,
-              onclick: () => void openNow(s, primary)
+              title: `Open ${nameOf(s2)}${primary.stain ? ` (${primary.stain})` : ""}`,
+              onclick: () => void openNow(s2, primary)
             },
-            nameOf(s)
-          ) : h("b", { className: "hw-ex-name" }, nameOf(s)),
+            nameOf(s2)
+          ) : h("b", { className: "hw-ex-name" }, nameOf(s2)),
           broken ? h("span", { className: "hw-ex-mark", title: lost }, "incomplete") : null,
-          notesOf(s) ? h("span", { className: "hw-ex-mark", title: notesOf(s) }, "note") : null
+          notesOf(s2) ? h("span", { className: "hw-ex-mark", title: notesOf(s2) }, "note") : null
         ),
         stains
       ),
@@ -3705,27 +3865,27 @@ function buildExplore(d) {
     else li.hwLoad();
     return li;
   }
-  const placed = (s) => s.stains[0]?.entry ? s.stains.find((x) => x.entry?.facts.position !== void 0)?.entry?.facts.from : positions[s.sub]?.[s.sample]?.[1];
-  function placeText2(s) {
-    const how = placed(s);
+  const placed = (s2) => s2.stains[0]?.entry ? s2.stains.find((x) => x.entry?.facts.position !== void 0)?.entry?.facts.from : positions[s2.sub]?.[s2.sample]?.[1];
+  function placeText2(s2) {
+    const how = placed(s2);
     if (how === "measured") return "place along the brain: measured";
     if (how === "assumed") return "place along the brain: from the samples beside it, not measured";
     return `place along the brain: ${how === "stated" ? "as the data state it" : "not known"}`;
   }
   function sayOrder() {
-    const of = samples.filter((s) => !filters.dataset || s.dataset === filters.dataset);
+    const of = samples.filter((s2) => !filters.dataset || s2.dataset === filters.dataset);
     const subs = /* @__PURE__ */ new Map();
-    for (const s of of) subs.set(`${s.dataset}/${s.sub}`, [...subs.get(`${s.dataset}/${s.sub}`) ?? [], s]);
+    for (const s2 of of) subs.set(`${s2.dataset}/${s2.sub}`, [...subs.get(`${s2.dataset}/${s2.sub}`) ?? [], s2]);
     const all = [...subs.values()];
-    const measured = all.filter((l) => l.some((s) => placed(s) === "measured"));
-    const stated = all.filter((l) => !measured.includes(l) && l.some((s) => placed(s) === "stated"));
+    const measured = all.filter((l) => l.some((s2) => placed(s2) === "measured"));
+    const stated = all.filter((l) => !measured.includes(l) && l.some((s2) => placed(s2) === "stated"));
     const counted = (n) => `${NUMBERS[n] ?? n} sample${n === 1 ? "" : "s"}`;
     const names = (l) => l.length > 4 ? `${l.length} subjects` : l.map((x) => x[0].sub).join(", ");
-    const but = [...measured, ...stated].map((l) => [l[0].sub, l.filter((s) => !placed(s)).length]).filter(([, n]) => n).map(([x, n]) => `${counted(n)} of ${x}`).join(" and ");
+    const but = [...measured, ...stated].map((l) => [l[0].sub, l.filter((s2) => !placed(s2)).length]).filter(([, n]) => n).map(([x, n]) => `${counted(n)} of ${x}`).join(" and ");
     const rest = [measured.length + stated.length < all.length ? "other subjects" : "", but].filter(Boolean);
-    const numbered = of.some((s) => /\d/.test(s.stains[0]?.entry ? s.stains[0].entry.facts.section ?? "" : s.sample));
+    const numbered = of.some((s2) => /\d/.test(s2.stains[0]?.entry ? s2.stains[0].entry.facts.section ?? "" : s2.sample));
     const tail = rest.length === 2 ? `${rest[0]}, and ${rest[1]},` : rest[0] ?? "";
-    const beside2 = measured.map((l) => [l[0].sub, l.filter((s) => placed(s) === "assumed").length]).filter(([, n]) => n).map(([x, n]) => `${counted(n)} of ${x} ${n === 1 ? "is" : "are"} placed by the samples beside ${n === 1 ? "it" : "them"}.`).join(" ");
+    const beside2 = measured.map((l) => [l[0].sub, l.filter((s2) => placed(s2) === "assumed").length]).filter(([, n]) => n).map(([x, n]) => `${counted(n)} of ${x} ${n === 1 ? "is" : "are"} placed by the samples beside ${n === 1 ? "it" : "them"}.`).join(" ");
     const known = [
       measured.length ? `Measured for ${names(measured)}.` : "",
       beside2 && `${beside2[0].toUpperCase()}${beside2.slice(1)}`,
@@ -3911,18 +4071,18 @@ function buildExplore(d) {
   async function beside(role, stain) {
     load();
     await listed;
-    const found = (s, p) => ({
-      sub: s.sub,
+    const found = (s2, p) => ({
+      sub: s2.sub,
       sample: p.sample,
       stain: p.stain,
       session: p.sessions[0] ?? "",
-      skip: s.stains.flatMap((x) => x.broken)
+      skip: s2.stains.flatMap((x) => x.broken)
     });
     if (role.startsWith("slab:")) {
       const [sub, sample, st] = role.slice(5).split("/");
-      const s = samples.find((x) => x.sub === sub && stainsOf(x).some((q) => !q.entry && q.sample === sample));
-      const p = s && (stainsOf(s).find((q) => q.stain === st) ?? stainsOf(s)[0]);
-      return s && p ? found(s, p) : { no: `${sub} ${sample} is not in the list.` };
+      const s2 = samples.find((x) => x.sub === sub && stainsOf(x).some((q) => !q.entry && q.sample === sample));
+      const p = s2 && (stainsOf(s2).find((q) => q.stain === st) ?? stainsOf(s2)[0]);
+      return s2 && p ? found(s2, p) : { no: `${sub} ${sample} is not in the list.` };
     }
     const at = here();
     const by2 = role === "next" ? 1 : -1;
@@ -3977,27 +4137,33 @@ function buildExplore(d) {
     sel.replaceChildren(h("option", { value: "" }, all), ...values.map((v) => h("option", { value: v }, v + note(v))));
   }
   let openings = 0;
-  async function openNow(s, primary, choice = true, part, leavesList = true, say2 = "") {
+  async function openNow(s2, primary, choice = true, part, leavesList = true, say2 = "") {
     if (choice) {
       clearTimeout(timer);
       stepping = 0;
       tell("");
     }
-    if (!d.shell.openSample) return d.log("this page cannot open a sample by name (an older shell)", "error");
+    if (!d.shell.openSample) {
+      d.log("this page cannot open a sample by name (an older shell)", "error");
+      return 0;
+    }
     const e = primary.entry;
-    if (e && (!("assets" in e.open) || !d.shell.openEntry)) return d.log("this page cannot open this image yet", "error");
-    const chans = e || part?.strip ? [] : channelsWith(s, primary).map((x) => x.stain);
+    if (e && (!("assets" in e.open) || !d.shell.openEntry)) {
+      d.log("this page cannot open this image yet", "error");
+      return 0;
+    }
+    const chans = e || part?.strip ? [] : channelsWith(s2, primary).map((x) => x.stain);
     let n = 0;
     const at = here();
     const now = samples.find((x) => x.key === at?.key);
-    const same = !!e && now?.sub === s.sub && now.stains[0]?.entry?.dataset === e.dataset;
+    const same = !!e && now?.sub === s2.sub && now.stains[0]?.entry?.dataset === e.dataset;
     const opening = () => {
       n = ++openings;
       failedAt = "";
       if (e && leavesList) tell("");
-      opened = s;
+      opened = s2;
       openedPart = part;
-      asked = { key: s.key, stain: primary.stain };
+      asked = { key: s2.key, stain: primary.stain };
       if (choice) chosen = primary.stain;
       document.body.dataset.hwExploreOpening = "1";
       renderOpened(primary);
@@ -4005,25 +4171,25 @@ function buildExplore(d) {
     };
     try {
       if (e && "assets" in e.open) {
-        if (leavesList) tell(`Opening ${nameOf(s)}…`, true);
+        if (leavesList) tell(`Opening ${nameOf(s2)}…`, true);
         await d.shell.openEntry({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same, say: say2 });
         if (n && n === openings) renderOpened(primary);
-        else if (!n && said.textContent === `Opening ${nameOf(s)}…`) tell("");
-        return;
+        else if (!n && said.textContent === `Opening ${nameOf(s2)}…`) tell("");
+        return n;
       }
       await d.shell.openSample({
-        sub: s.sub,
+        sub: s2.sub,
         sample: primary.sample,
         stain: primary.stain,
         session: part?.session ?? primary.sessions[0],
         ...part?.strip ? { strip: part.strip } : {},
         channels: chans,
-        skip: s.stains.flatMap((x) => x.broken),
+        skip: s2.stains.flatMap((x) => x.broken),
         opening
       });
       if (n === openings) renderOpened(primary);
     } catch (err) {
-      const why = `Could not open ${nameOf(s)}: ${err instanceof Error ? err.message : String(err)}`;
+      const why = `Could not open ${nameOf(s2)}: ${err instanceof Error ? err.message : String(err)}`;
       d.log(why, "error");
       if (e) {
         failedAt = here()?.key ?? "";
@@ -4032,6 +4198,7 @@ function buildExplore(d) {
     } finally {
       if (n === openings) delete document.body.dataset.hwExploreOpening;
     }
+    return n;
   }
   function stripsText(p) {
     if (!openedPart) return String(p.strips);
@@ -4042,29 +4209,35 @@ function buildExplore(d) {
   async function openFirst(say2 = "") {
     load();
     await others_;
-    if (openings) return true;
-    const first = cards.find((c) => c.s.dataset === filters.dataset && canOpen(c.primary));
-    if (!first) return false;
-    await openNow(first.s, first.primary, false, void 0, false, say2);
-    return openings > 0 && !failedAt && !!d.onScreen();
+    let mine = 0;
+    for (let tried = false; ; tried = true) {
+      let waited = false;
+      for (; d.openingElsewhere(); waited = true) await new Promise((r) => setTimeout(r, 200));
+      if (openings > mine || d.onScreen()) return true;
+      if (tried && !waited) return false;
+      const first = cards.find((c) => c.s.dataset === filters.dataset && canOpen(c.primary));
+      if (!first) return false;
+      const before = openings;
+      mine = await openNow(first.s, first.primary, false, void 0, false, say2) || before;
+    }
   }
   let openedPart;
   function renderOpened(primary) {
-    const s = opened;
-    if (!s) return;
-    vTitle.textContent = nameOf(s);
+    const s2 = opened;
+    if (!s2) return;
+    vTitle.textContent = nameOf(s2);
     metaHead.textContent = "Sample";
-    vImages.replaceChildren(...s.stains.length > 1 ? chips(s, primary) : []);
-    vNote.textContent = notesOf(s);
+    vImages.replaceChildren(...s2.stains.length > 1 ? chips(s2, primary) : []);
+    vNote.textContent = notesOf(s2);
     vNote.hidden = !vNote.textContent;
     const rows2 = [
-      ["Dataset", datasets.length > 1 ? nameOfSet(s.dataset) : ""],
-      ["Subject", s.sub],
-      ["Sample", s.sample],
+      ["Dataset", datasets.length > 1 ? nameOfSet(s2.dataset) : ""],
+      ["Subject", s2.sub],
+      ["Sample", s2.sample],
       ["Main stain", primary.stain === PHOTO ? "" : primary.stain + (STAIN_NOTES[primary.stain] ? ` (${STAIN_NOTES[primary.stain]})` : "")],
       [
         "All stains",
-        stainsOf(s).map((x) => x.stain).join(", ")
+        stainsOf(s2).map((x) => x.stain).join(", ")
       ],
       [
         "Acquired",
@@ -4081,7 +4254,7 @@ function buildExplore(d) {
     if (primary.entry) return;
     vSide.replaceChildren(h("dd", { className: "note" }, "Loading…"));
     void sidecar(primary.sidecar).then((j) => {
-      if (opened !== s) return;
+      if (opened !== s2) return;
       const r = sidecarRows(j);
       vSide.replaceChildren(
         ...r.length ? r.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]) : [h("dd", { className: "note" }, "No sidecar.")]
@@ -4232,7 +4405,7 @@ function parsePane(raw) {
     return d;
   }
 }
-var serializePane = (s) => JSON.stringify({ open: s.open, w: size2(s.w, PANE_MIN_W), h: size2(s.h, PANE_MIN_H) });
+var serializePane = (s2) => JSON.stringify({ open: s2.open, w: size2(s2.w, PANE_MIN_W), h: size2(s2.h, PANE_MIN_H) });
 function clampPane(x, avail, min) {
   const max = Math.max(min, avail - VIEWER_MIN);
   return Math.round(Math.min(max, Math.max(min, x)));
@@ -4254,9 +4427,9 @@ var nextListWidth = (w) => LIST_WIDTHS[(LIST_WIDTHS.indexOf(w) + 1) % LIST_WIDTH
 // packages/app/src/modes/first.ts
 var OPEN_KEY = "hw-review-set";
 var GUEST_KEY = "hw-review-guest";
-var read = (s, key) => {
+var read = (s2, key) => {
   try {
-    return s?.getItem(key) ?? null;
+    return s2?.getItem(key) ?? null;
   } catch {
     return null;
   }
@@ -4277,8 +4450,8 @@ function reviewAsked(search, hash, session = storage("sessionStorage")) {
   return { named, word, again, guest, pending: !!(named || word || again && !other) };
 }
 function firstLayout(search, hash, local = storage("localStorage"), session = storage("sessionStorage"), again) {
-  const s = hashValue(hash, "s");
-  const ui = s ? readLinkedView(s).view?.ui : null;
+  const s2 = hashValue(hash, "s");
+  const ui = s2 ? readLinkedView(s2).view?.ui : null;
   const { mode, explore } = decodeModes(ui, search).session;
   const review = reviewAsked(search, hash, session);
   const listed = !review.pending && !(ui && typeof ui === "object" && ui.image) && !!new URLSearchParams(search).get("data");
@@ -4330,7 +4503,7 @@ function modesCss(slow = CSS_SLOW) {
       () => {
         if (!mine.sheet?.cssRules.length) return failed();
         clearTimeout(late);
-        document.getElementById("hw-css-note")?.remove();
+        document.querySelector("#hw-css-note:not([data-script])")?.remove();
         root.dataset.hwCss = "ok";
         document.dispatchEvent(new Event("hw-css"));
       },
@@ -4346,11 +4519,13 @@ function modesCss(slow = CSS_SLOW) {
     mine.href = "modes.css";
   }
 }
-function say() {
+function say(retry = () => location.reload(), script = false) {
+  if (script) document.getElementById("hw-css-note")?.remove();
   if (document.getElementById("hw-css-note")) return;
   const note = Object.assign(document.createElement("div"), { id: "hw-css-note", role: "alert" });
+  if (script) note.dataset.script = "";
   const again = Object.assign(document.createElement("button"), { type: "button", textContent: "Try again" });
-  again.addEventListener("click", () => location.reload());
+  again.addEventListener("click", () => retry());
   note.append(Object.assign(document.createElement("p"), { textContent: CSS_NOTE }), again);
   (document.body ?? document.documentElement).append(note);
   again.focus();
@@ -4364,7 +4539,7 @@ var MAX_ITEMS = 1e3;
 var MAX_QUEUE_BYTES = 1 << 20;
 var emptyReview = () => ({ items: [], records: {}, i: 0, slab: null });
 var sameStrips = (a2, b) => [...a2.strips].sort().join() === [...b.strips].sort().join();
-var slabTitle = (s) => s.mode === "image" ? s.sub : `${s.sub} ${s.stain} sample ${s.sample}${s.mode === "strip" ? ", one strip" : ""}`;
+var slabTitle = (s2) => s2.mode === "image" ? s2.sub : `${s2.sub} ${s2.stain} sample ${s2.sample}${s2.mode === "strip" ? ", one strip" : ""}`;
 function rng(seed) {
   let a2 = seed >>> 0;
   return () => {
@@ -4430,43 +4605,43 @@ function readQueue(text3, dims) {
   });
   return { items, slab };
 }
-var clampIndex = (s, i) => Math.max(0, Math.min(s.items.length - 1, i));
-var step = (s, delta) => ({ ...s, i: clampIndex(s, s.i + delta) });
-function decide(s, rec) {
-  const it = s.items[s.i];
-  if (!it) return s;
-  const records = { ...s.records, [it.id]: { ...rec, item: it.id, reasons: [...rec.reasons] } };
-  let i = s.i;
-  for (let k = s.i + 1; k < s.items.length; k++)
-    if (!records[s.items[k].id]) {
+var clampIndex = (s2, i) => Math.max(0, Math.min(s2.items.length - 1, i));
+var step = (s2, delta) => ({ ...s2, i: clampIndex(s2, s2.i + delta) });
+function decide(s2, rec) {
+  const it = s2.items[s2.i];
+  if (!it) return s2;
+  const records = { ...s2.records, [it.id]: { ...rec, item: it.id, reasons: [...rec.reasons] } };
+  let i = s2.i;
+  for (let k = s2.i + 1; k < s2.items.length; k++)
+    if (!records[s2.items[k].id]) {
       i = k;
       break;
     }
-  if (i === s.i && s.i < s.items.length - 1) i = s.i + 1;
-  return { ...s, records, i };
+  if (i === s2.i && s2.i < s2.items.length - 1) i = s2.i + 1;
+  return { ...s2, records, i };
 }
-function progress(s) {
+function progress(s2) {
   const counts = { accept: 0, reject: 0, unsure: 0 };
   let done = 0;
-  for (const it of s.items) {
-    const r = s.records[it.id];
+  for (const it of s2.items) {
+    const r = s2.records[it.id];
     if (r) {
       done++;
       counts[r.decision]++;
     }
   }
-  return { done, total: s.items.length, counts };
+  return { done, total: s2.items.length, counts };
 }
-function exportReview(s, meta = {}) {
+function exportReview(s2, meta = {}) {
   return JSON.stringify(
     {
       schema: "allineate.review/1",
       note: "Reviewer names are self-asserted (no signatures yet). Kept in the page only: saving in the project file waits for #59.",
       ...meta,
-      slab: s.slab,
-      ...s.unnamed ? { queue_without_slab: true } : {},
-      items: s.items,
-      records: s.items.map((it) => s.records[it.id]).filter(Boolean)
+      slab: s2.slab,
+      ...s2.unnamed ? { queue_without_slab: true } : {},
+      items: s2.items,
+      records: s2.items.map((it) => s2.records[it.id]).filter(Boolean)
     },
     null,
     1
@@ -4477,12 +4652,12 @@ var csvCell = (v) => {
   if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
   return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
 };
-function reviewCsv(s) {
+function reviewCsv(s2) {
   const head = ["item", "decision", "reasons", "note", "reviewer", "time", "position", "crossSectionScale"];
   head.push("subject", "stain", "sample", "session", "strips", "queue_without_slab", "image");
-  const b = s.slab;
-  const slab = [b?.sub, b?.stain, b?.sample, b?.session, b?.strips.join(" "), s.unnamed ? "yes" : ""];
-  const rows = s.items.map((it) => s.records[it.id]).filter((r) => !!r).map((r) => [
+  const b = s2.slab;
+  const slab = [b?.sub, b?.stain, b?.sample, b?.session, b?.strips.join(" "), s2.unnamed ? "yes" : ""];
+  const rows = s2.items.map((it) => s2.records[it.id]).filter((r) => !!r).map((r) => [
     r.item,
     r.decision,
     r.reasons.join("; "),
@@ -4495,6 +4670,488 @@ function reviewCsv(s) {
     r.view.image ?? ""
   ]);
   return [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\n") + "\n";
+}
+
+// packages/models/src/registry.ts
+var isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+function typeOk(t, v) {
+  switch (t) {
+    case "integer":
+      return Number.isInteger(v);
+    case "number":
+      return typeof v === "number" && Number.isFinite(v);
+    case "array":
+      return Array.isArray(v);
+    case "object":
+      return isObject(v);
+    case "null":
+      return v === null;
+    default:
+      return typeof v === t;
+  }
+}
+function settingFits(s2, v) {
+  if (s2.type === "boolean") return typeof v === "boolean";
+  if (s2.type === "choice") return typeof v === "string" && !!s2.choices?.includes(v);
+  return typeOk(s2.type, v) && !!s2.range && v >= s2.range[0] && v <= s2.range[1];
+}
+var FORM = { shown: "the view as shown", mip: "a MIP", planes: "planes" };
+var between = ([a2, b]) => a2 === b ? `${a2}` : `${a2} to ${b}`;
+var wanted = (s2) => {
+  if (s2.range) return `a ${s2.type === "integer" ? "whole " : ""}number from ${s2.range[0]} to ${s2.range[1]}`;
+  return s2.choices ? `one of ${s2.choices.join(", ")}` : "on or off";
+};
+var RUN_LIMITS = { inputs: 16, settings: 64, text: 1e3, dims: 16 };
+function isRunChoice(c) {
+  const text3 = (v) => typeof v === "string" && v.length <= RUN_LIMITS.text;
+  const input = (q) => isObject(q) && text3(q.name) && text3(q.layer) && text3(q.form) && (q.stain === void 0 || text3(q.stain)) && (q.planes === void 0 || typeof q.planes === "number") && (q.position === void 0 || Array.isArray(q.position) && q.position.length <= RUN_LIMITS.dims);
+  if (!isObject(c) || !Array.isArray(c.inputs) || c.inputs.length > RUN_LIMITS.inputs || !Array.from(c.inputs).every(input)) return false;
+  if (c.settings === void 0) return true;
+  if (!isObject(c.settings)) return false;
+  let n = 0;
+  for (const k in c.settings) if (++n > RUN_LIMITS.settings || k.length > RUN_LIMITS.text) return false;
+  return true;
+}
+function runProblems(m, c, scene) {
+  if (!m.run) return ["This model does not say what it needs."];
+  if (!isRunChoice(c)) return ["What was chosen for this run cannot be read."];
+  const { inputs, settings = [] } = m.run;
+  const out = [];
+  for (const i of inputs) {
+    const mine = c.inputs.filter((q) => q.name === i.name);
+    const views = i.views ?? [1, 1];
+    if (mine.length < views[0] || mine.length > views[1])
+      out.push(`${i.label}: choose ${between(views)} ${views[1] === 1 ? "view" : "views"}.`);
+    const stains = i.stains ?? m.input.stains;
+    for (const q of mine) {
+      if (!i.forms.includes(q.form)) out.push(`${i.label}: this model takes ${i.forms.map((f) => FORM[f]).join(" or ")}.`);
+      else if (q.form !== "shown" && i.planes && !(Number.isInteger(q.planes) && q.planes >= i.planes[0] && q.planes <= i.planes[1]))
+        out.push(`${i.label}: choose ${between(i.planes)} planes.`);
+      if (!scene.layers.includes(q.layer)) out.push(`${i.label}: this image is not in the view.`);
+      if (q.position && !Array.from(q.position).every(Number.isFinite)) out.push(`${i.label}: the position is not a list of numbers.`);
+      else if (q.position && q.position.length !== scene.dims) out.push(`${i.label}: the position does not fit the view.`);
+      if (q.stain !== void 0 && !stains.includes(q.stain)) out.push(`${i.label}: this model reads ${stains.join(", ")}.`);
+    }
+  }
+  if (c.inputs.some((q) => !inputs.some((i) => i.name === q.name))) out.push("An input that this model does not have.");
+  for (const [name, v] of Object.entries(c.settings ?? {})) {
+    const s2 = settings.find((q) => q.name === name);
+    if (!s2) out.push("A setting that this model does not have.");
+    else if (!settingFits(s2, v)) out.push(`${s2.label}: ${wanted(s2)}.`);
+  }
+  return [...new Set(out)];
+}
+
+// packages/app/src/modes/run-panel.ts
+var modelName = (m) => m.label.replace(/ \(.*$/, "");
+function warnText(m) {
+  const rules = /no human labels/i.test(m.training_data) ? " It learned from labels made by rules, not by people." : "";
+  return `${m.status === "experimental" ? "Experimental." : ""}${rules} Check every result.`.trim();
+}
+var OWN = {
+  tissue: { task: "tissue", cls: 4, label: { source: "list", list: "tissue", text: "tissue", class: 4 } }
+};
+function runLabels(m, labels) {
+  const name = m.outputs.classes[0] ?? "";
+  const own = Object.hasOwn(OWN, name) ? [OWN[name]] : [];
+  const seen = /* @__PURE__ */ new Set();
+  return [...own, ...labels].filter((l) => {
+    const k = labelKey(l.label);
+    return !seen.has(k) && !!seen.add(k);
+  });
+}
+var inputName = (i) => {
+  const name = shownText(i.layer, 60);
+  return !i.stain || name.split(/\W+/).includes(i.stain) ? name : `${i.stain}, ${name}`;
+};
+var s = (n, what) => `${n} ${what}${n === 1 ? "" : "s"}`;
+function resultLines(r) {
+  if (r.stopped) return ["Stopped. Nothing was added."];
+  if (r.error) return [r.error];
+  const out = [r.found ? `${s(r.found, "shape")} found on plane ${r.plane}.` : `Nothing found on plane ${r.plane}.`];
+  if (r.more) out.push(`${r.more} more were left out. These are the largest.`);
+  if (r.small) out.push(`${s(r.small, "smaller piece")} left out.`);
+  if (r.holes) out.push(`An outline cannot have holes: ${s(r.holes, "hole")} not shown.`);
+  if (r.partial) out.push(`Only part of the view was run: ${r.partial.used} of ${r.partial.tiles} tiles. Zoom in, then run again.`);
+  return out;
+}
+var FORMS = [
+  ["shown", "As shown", "the view as it is on the screen"],
+  ["mip", "MIP", "the brightest value through some planes"],
+  ["planes", "Planes", "the planes around the one on the screen"]
+];
+var NONE = "No image here that a model can read.";
+var BLIND = "Results of software are hidden (blind). Turn that off under ••• to run a model.";
+var typed = (e) => e.value.trim() === "" ? NaN : Number(e.value);
+function runPanel(d) {
+  let tab = "list";
+  let hookIn = null;
+  let models = [];
+  let model = null;
+  let images = [];
+  let asking = false;
+  let running2 = null;
+  let result = null;
+  let ranAt = "";
+  let news = false;
+  let form = "planes";
+  let values = {};
+  let labels = [];
+  let labelSig = "";
+  let imageSig = "";
+  let foundSig = "";
+  const mark = h("span", { className: "hw-runmark", hidden: true });
+  const tabBtn = (t, name, controls2, ...kids) => h("button", { type: "button", role: "tab", dataset: { side: t }, "aria-controls": controls2, onclick: () => show(t) }, name, ...kids);
+  const buttons = [tabBtn("list", "Annotations", "regionspanel"), tabBtn("run", "Run", "hw-run-panel", mark)];
+  const tabs = h("div", { id: "hw-sidetabs", role: "tablist", "aria-label": "Annotations, or run a model" }, ...buttons);
+  tabs.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    show(tab === "list" ? "run" : "list");
+    buttons[tab === "list" ? 0 : 1].focus();
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  const modelSel = h("select", { id: "hw-run-model", "aria-label": "Model", onchange: () => choose(modelSel.value) });
+  const warn = h("p", { className: "hw-warn", id: "hw-run-warn" });
+  const aboutText = h("div", { className: "note" });
+  const about = h("details", { id: "hw-run-about" }, h("summary", {}, "About this model"), aboutText);
+  const imageSel = h("select", { id: "hw-run-image", onchange: () => render() });
+  const formBox = h("div", { className: "hw-run-forms", role: "group", "aria-label": "How the image goes in" });
+  const planes = h("input", { type: "number", id: "hw-run-planes", step: "1", oninput: () => render() });
+  const planesText = h("span", { className: "note" });
+  const planesRow = h("div", { className: "hw-run-row" }, h("label", { htmlFor: "hw-run-planes" }, "Planes"), planes, planesText);
+  const inputHead = h("label", { htmlFor: "hw-run-image", className: "hw-run-head" });
+  const settingsBox = h("div", { id: "hw-run-settings" });
+  const leaveOut = h("input", { type: "number", id: "hw-run-leave", min: "0", step: "any", value: "1", oninput: () => render() });
+  const labelSel = h("select", { id: "hw-run-label" });
+  const problem = h("p", { id: "hw-run-problem", className: "hw-warn", role: "status" });
+  const go = h("button", { type: "button", id: "hw-run-go", className: "primary", onclick: () => void run2() }, "Run on this view");
+  const bar = h("progress", { id: "hw-run-bar", "aria-label": "Progress" });
+  const barText = h("span", {});
+  const stop = h("button", { type: "button", id: "hw-run-stop", onclick: () => d.hook()?.stopShapes?.() }, "Stop");
+  const progress3 = h(
+    "div",
+    { id: "hw-run-progress", hidden: true },
+    bar,
+    h("div", { className: "hw-run-row" }, barText, stop),
+    h("p", { className: "note" }, "You can go on drawing, and move the image.")
+  );
+  const resultText = h("div", { role: "status" });
+  const seeBtn = h("button", { type: "button", id: "hw-run-see", onclick: () => show("list") }, "See them in Annotations");
+  const resultBox = h("div", { id: "hw-run-result", hidden: true }, resultText, seeBtn);
+  const controls = h(
+    "div",
+    {},
+    modelSel,
+    warn,
+    about,
+    h("section", {}, inputHead, imageSel, formBox, planesRow),
+    h(
+      "section",
+      {},
+      h("h3", {}, "Settings"),
+      settingsBox,
+      h(
+        "div",
+        { className: "hw-run-row" },
+        h("label", { htmlFor: "hw-run-leave" }, "Leave out"),
+        leaveOut,
+        h("span", { className: "note" }, "mm² and smaller")
+      )
+    ),
+    h("section", {}, h("label", { htmlFor: "hw-run-label", className: "hw-run-head" }, "Label of the outlines"), labelSel),
+    problem,
+    go
+  );
+  const none = h("p", { className: "note", id: "hw-run-none" });
+  const panel = h("section", { id: "hw-run-panel", role: "tabpanel", "aria-label": "Run a model" }, none, controls, progress3, resultBox);
+  const rows = h("ul", {});
+  const foundHead = h("strong", {});
+  const all = (what, title, id, f) => h("button", { type: "button", id, title, onclick: () => void Promise.resolve(f()).then(() => render()) }, what);
+  const found = h(
+    "section",
+    { id: "hw-found", "aria-label": "Found by a model", hidden: true },
+    h("p", {}, foundHead, h("br"), "Not saved until you keep them."),
+    h(
+      "div",
+      { className: "hw-found-all" },
+      all("Keep all", "They become annotations: outlines without a fill", "hw-found-keep", () => d.hook()?.trace?.keep?.()),
+      all("Remove all", "Run again to get them back", "hw-found-drop", () => d.hook()?.trace?.discard?.())
+    ),
+    rows
+  );
+  function renderFound() {
+    const t = d.hook()?.trace;
+    const list2 = d.blind() ? [] : t?.proposals?.() ?? [];
+    const sig = JSON.stringify(list2);
+    if (sig === foundSig) return;
+    foundSig = sig;
+    found.hidden = !list2.length;
+    foundHead.textContent = `${s(list2.length, "shape")} found by a model`;
+    const at = document.activeElement;
+    const held = at && rows.contains(at) ? [at.closest("li")?.dataset.id, at.className] : null;
+    const top = rows.scrollTop;
+    rows.replaceChildren(
+      ...list2.map((p, i) => {
+        const name = `${labelName(p.label)} ${i + 1}`;
+        const size3 = sizeText({ area: p.area, unit: "mm" });
+        const swatch = h("i", { className: "hw-swatch" });
+        swatch.style.background = p.color;
+        const notes = [p.holes ? `${s(p.holes, "hole")} not shown` : "", p.cut ? "reaches the edge of what was run" : ""].filter(Boolean);
+        const act = (cls, text3, what, f) => h(
+          "button",
+          {
+            type: "button",
+            className: cls,
+            title: what,
+            "aria-label": `${what}: ${name}`,
+            onclick: () => void Promise.resolve(f()).then(render)
+          },
+          text3
+        );
+        const li = h(
+          "li",
+          { dataset: { id: p.id } },
+          h(
+            "button",
+            {
+              type: "button",
+              className: "hw-found-go",
+              title: [`${name}, plane ${p.plane}, ${size3}`, ...notes, "Go to it"].join(". "),
+              onclick: () => {
+                t?.goToProposal?.(p.id);
+                render();
+              }
+            },
+            swatch,
+            h("span", {}, name),
+            h("span", { className: "region-meta" }, `z ${p.plane} · ${size3}`)
+          ),
+          act("hw-found-keep", "Keep", "Keep", () => t?.keep?.([p.id])),
+          act("hw-found-drop", "✕", "Remove", () => t?.discard?.([p.id]))
+        );
+        if (p.chosen) li.setAttribute("aria-current", "true");
+        return li;
+      })
+    );
+    rows.scrollTop = top;
+    if (held)
+      [...rows.children].find((x) => x.dataset.id === held[0])?.querySelector(`.${held[1]}`)?.focus({ preventScroll: true });
+    rows.querySelector("li[aria-current]")?.scrollIntoView({ block: "nearest" });
+  }
+  const input = () => model.run.inputs[0];
+  function settingRow(q) {
+    const id = `hw-run-set-${q.name}`;
+    const label = h("label", { htmlFor: id }, q.label);
+    if (q.type === "boolean") {
+      const e2 = h("input", { type: "checkbox", id, checked: !!q.default, onchange: () => take(e2.checked) });
+      return h("div", { className: "hw-run-row" }, label, e2);
+    }
+    if (q.type === "choice") {
+      const e2 = h("select", { id, onchange: () => take(e2.value) }, ...(q.choices ?? []).map((c) => h("option", { value: c }, c)));
+      e2.value = String(q.default);
+      return h("div", { className: "hw-run-row" }, label, e2);
+    }
+    const [lo, hi] = q.range ?? [0, 1];
+    const step2 = q.type === "integer" ? "1" : "any";
+    const e = h("input", {
+      type: "number",
+      id,
+      min: String(lo),
+      max: String(hi),
+      step: step2,
+      value: String(q.default),
+      oninput: () => take(typed(e))
+    });
+    return h("div", { className: "hw-run-row" }, label, e, h("span", { className: "note" }, `${lo} to ${hi}${q.unit ? ` ${q.unit}` : ""}`));
+    function take(v) {
+      values[q.name] = v;
+      render();
+    }
+  }
+  function choose(id) {
+    model = models.find((m) => m.id === id) ?? models[0] ?? null;
+    values = {};
+    result = null;
+    labelSig = "";
+    if (!model) return render();
+    modelSel.value = model.id;
+    warn.textContent = warnText(model);
+    aboutText.replaceChildren(
+      ...[model.label, `Learned from: ${model.training_data}`, `License: ${model.licence}`, ...model.limits].map((t) => h("p", {}, t))
+    );
+    const i = input();
+    inputHead.textContent = i.label;
+    form = i.forms[0];
+    formBox.replaceChildren(
+      ...FORMS.map(([f, name, what]) => {
+        const can = i.forms.includes(f);
+        const title = can ? what : `${what}: not with this model`;
+        return h("button", { type: "button", title, disabled: !can, dataset: { form: f }, onclick: () => (form = f, render()) }, name);
+      })
+    );
+    if (i.planes) {
+      [planes.min, planes.max] = [String(i.planes[0]), String(i.planes[1])];
+      planes.value = String(i.planes[0]);
+    }
+    settingsBox.replaceChildren(...(model.run.settings ?? []).map(settingRow));
+    render();
+  }
+  const choice = () => {
+    const image = images.find((i2) => i2.layer === imageSel.value);
+    const i = input();
+    const stains = i.stains ?? model.input.stains;
+    return {
+      model: model.id,
+      inputs: image ? [
+        {
+          name: i.name,
+          layer: image.layer,
+          form,
+          ...form !== "shown" ? { planes: typed(planes) } : {},
+          ...image.stain && stains.length ? { stain: image.stain } : {}
+        }
+      ] : [],
+      settings: { ...values }
+    };
+  };
+  const labelNow = () => labels[+labelSel.value];
+  function why() {
+    if (!images.length) return asking ? "Looking at the images …" : NONE;
+    if (d.plane() === null) return "A model reads the xy plane. Show that plane to run it.";
+    const out = runProblems(model, choice(), { layers: images.map((i) => i.layer), dims: 0 });
+    if (!(typed(leaveOut) >= 0)) out.push("Leave out: a number from 0 up.");
+    return out.join(" ");
+  }
+  async function run2() {
+    const hook = d.hook();
+    const spec = labelNow();
+    if (!hook?.runShapes || !model || running2 || !spec || d.blind() || why()) return render();
+    running2 = { done: 0, total: 0 };
+    ranAt = d.at();
+    result = null;
+    news = false;
+    render();
+    const own = running2;
+    const r = await hook.runShapes(choice(), {
+      spec,
+      leaveOut: typed(leaveOut),
+      onProgress: (p) => {
+        Object.assign(own, p);
+        if (running2 === own) render();
+      }
+    }).catch((e) => ({ error: String(e?.message ?? e) }));
+    if (running2 !== own) return;
+    running2 = null;
+    result = r;
+    news = tab !== "run" && !r.stopped;
+    render();
+  }
+  function show(t) {
+    tab = t;
+    if (t === "run") news = false;
+    d.shown(t);
+    render();
+  }
+  function askImages(hook) {
+    if (asking || !hook.shapeInputs) return;
+    asking = true;
+    hook.shapeInputs().catch(() => []).then((list2) => {
+      asking = false;
+      if (hook !== d.hook()) return;
+      const sig = JSON.stringify(list2.map((i) => [i.layer, i.stain]));
+      images = list2;
+      if (sig === imageSig) return;
+      imageSig = sig;
+      const was = imageSel.value;
+      imageSel.replaceChildren(...list2.map((i) => h("option", { value: i.layer }, inputName(i))));
+      imageSel.value = (list2.find((i) => i.layer === was) ?? list2.find((i) => i.shown) ?? list2[0])?.layer ?? "";
+      render();
+    });
+  }
+  function renderLabels() {
+    const next = runLabels(model, d.labels());
+    const sig = JSON.stringify(next);
+    if (sig === labelSig) return;
+    const was = labelSig ? labelNow() : void 0;
+    labelSig = sig;
+    labels = next;
+    labelSel.replaceChildren(...next.map((l, i) => h("option", { value: String(i) }, labelName(l.label))));
+    const same = was ? next.findIndex((l) => JSON.stringify(l) === JSON.stringify(was)) : 0;
+    labelSel.value = String(Math.max(0, same));
+  }
+  function render() {
+    const hook = d.hook() ?? null;
+    if (hook !== hookIn) {
+      hookIn = hook;
+      [running2, result, news, images, imageSig] = [null, null, false, [], ""];
+      imageSel.replaceChildren();
+    }
+    if (result && !running2 && ranAt !== d.at()) [result, news] = [null, false];
+    if (!models.length && hook?.ready) {
+      models = hook.shapeModels?.() ?? [];
+      modelSel.replaceChildren(...models.map((m) => h("option", { value: m.id }, modelName(m))));
+      if (models.length) return choose(models[0].id);
+    }
+    buttons.forEach((b, i) => {
+      const on = i === 0 === (tab === "list");
+      b.setAttribute("aria-selected", String(on));
+      b.tabIndex = on ? 0 : -1;
+    });
+    const part = running2?.total ? Math.round(100 * running2.done / running2.total) : null;
+    mark.hidden = !running2 && !news;
+    mark.textContent = running2 ? part === null ? "…" : `${part} %` : result?.error ? "!" : "done";
+    renderFound();
+    if (tab !== "run") return;
+    if (hook?.ready) askImages(hook);
+    const blind = d.blind();
+    none.textContent = blind ? BLIND : model ? "" : hook?.ready ? "No model for outlines is in the list." : "The image is loading …";
+    none.hidden = !none.textContent;
+    controls.hidden = !model || blind;
+    progress3.hidden = !running2;
+    resultBox.hidden = !result || !!running2 || blind;
+    if (!model) return;
+    renderLabels();
+    for (const b of formBox.children) b.setAttribute("aria-pressed", String(b.dataset.form === form));
+    planesRow.hidden = form === "shown" || !input().planes;
+    const at = d.plane();
+    planesText.textContent = at === null ? "" : `in all, around plane ${at}`;
+    for (const q of model.run.settings ?? []) {
+      const e = settingsBox.querySelector(`#hw-run-set-${CSS.escape(q.name)}`);
+      e?.setAttribute("aria-invalid", String(Object.hasOwn(values, q.name) && !settingFits(q, values[q.name])));
+    }
+    const no = why();
+    problem.textContent = no;
+    problem.hidden = !no;
+    go.disabled = !!running2 || !!no;
+    if (running2) {
+      if (running2.total) {
+        bar.max = running2.total;
+        bar.value = running2.done;
+      } else bar.removeAttribute("value");
+      barText.textContent = running2.total ? `Part ${Math.min(running2.done + 1, running2.total)} of ${running2.total}` : "Loading the model …";
+    }
+    if (result) {
+      const lines = resultLines(result);
+      const sig = lines.join("\n");
+      if (resultText.dataset.text !== sig) {
+        resultText.dataset.text = sig;
+        resultText.replaceChildren(...lines.map((t, i) => h("p", { className: i ? "note" : "" }, t)));
+      }
+      resultText.classList.toggle("hw-warn", !!result.error);
+      seeBtn.hidden = !d.hook()?.trace?.proposals?.().length;
+    }
+  }
+  return {
+    tabs,
+    panel,
+    found,
+    get tab() {
+      return tab;
+    },
+    show,
+    render
+  };
 }
 
 // packages/app/src/clipboard.ts
@@ -4589,7 +5246,7 @@ var AXES = ["z", "y", "x"];
 var IN_PLANE = { z: ["y", "x"], y: ["z", "x"], x: ["z", "y"] };
 var COLORS = ["#ffb000", "#4dc3ff", "#ff6a4d", "#7ddc5a", "#e78bff", "#ffe14d", "#5ef0c8", "#ff8fb3", "#9db4ff", "#d6a36a"];
 var ID_TEXT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
-var ID2 = { test: (s) => ID_TEXT.test(s) && !(s in {}) };
+var ID2 = { test: (s2) => ID_TEXT.test(s2) && !(s2 in {}) };
 var NAME2 = /^[A-Za-z0-9]{1,40}$/;
 var UUID5 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var isObj3 = (x) => !!x && typeof x === "object" && !Array.isArray(x);
@@ -4679,9 +5336,9 @@ function readReviewSet(text3) {
     const kind = oneOf(o, "kind", w, ["slab", "files", "zarr"]);
     if (kind === "slab") {
       const named = (k) => {
-        const s = str2(o, k, w, 40, true) ?? "";
-        if (s && !NAME2.test(s)) bad(`${w}.${k}`, "letters and digits only");
-        return s;
+        const s2 = str2(o, k, w, 40, true) ?? "";
+        if (s2 && !NAME2.test(s2)) bad(`${w}.${k}`, "letters and digits only");
+        return s2;
       };
       const stains = {};
       if (!isObj3(o.stains) || !Object.keys(o.stains).length) bad(`${w}.stains`, "missing");
@@ -4791,9 +5448,9 @@ function readReviewSet(text3) {
       const vw = `${w}.versions[${k}]`;
       const vo = isObj3(q) ? q : (bad(vw, "not an object"), {});
       if (!Number.isInteger(vo.version) || vo.version < 0) bad(`${vw}.version`, "a whole number");
-      const shapes = list2(vo, "shapes", `${vw}.`, LIMITS2.shapes).map((s, n) => {
+      const shapes = list2(vo, "shapes", `${vw}.`, LIMITS2.shapes).map((s2, n) => {
         const sw = `${vw}.shapes[${n}]`;
-        const so = isObj3(s) ? s : (bad(sw, "not an object"), {});
+        const so = isObj3(s2) ? s2 : (bad(sw, "not an object"), {});
         const closed = so.closed !== false;
         const rings = list2(so, "rings", `${sw}.`, 1e4).map((r, m) => {
           const need = closed ? 3 : 2;
@@ -4863,7 +5520,7 @@ function readReviewSet(text3) {
   return { set: problems.length ? null : set, problems };
 }
 var upTurn = (p) => !p.up?.startsWith("+") ? [0, 0, 0, 1] : p.axis === "x" ? [0, 0, 1, 0] : [1, 0, 0, 0];
-var shownVersion = (s) => s.versions[s.versions.length - 1];
+var shownVersion = (s2) => s2.versions[s2.versions.length - 1];
 function wrongSlab(im, o) {
   if (im.dandiset !== o.dandiset) return `it is of dandiset ${im.dandiset}, and this page has slabs of ${o.dandiset}`;
   for (const k of ["subject", "sample", "session"]) if (im[k] !== o[k]) return `there is no ${k} ${im[k]}`;
@@ -4893,16 +5550,16 @@ var ALONE2 = /^[A-Z][A-Za-z]?\d+\w*\b|\b(layers?|areas?|fields?|laminae?|regions
 var MANY = /\b(vessel|capillary|arteriole|venule|cell|neuron|axon|space|artifact|slit)\b/i;
 var a = (name) => `${/^[aeiou]/i.test(name) ? "an" : "a"} ${name}`;
 var withArticle = (name) => /^(the|a|an) /i.test(name) || ALONE2.test(name) ? name : MANY.test(name) && !/ (layer|zone) *$/i.test(name) ? a(name) : `the ${name}`;
-var nameQuestion = (s) => {
-  const { text: text3 } = s.label;
+var nameQuestion = (s2) => {
+  const { text: text3 } = s2.label;
   if (ALONE2.test(text3) && /\b(layers|areas|fields|laminae|regions|zones)\b/i.test(text3)) return `Are these ${text3}?`;
-  if (s.coverage === "whole") return `Is this ${withArticle(text3)}?`;
+  if (s2.coverage === "whole") return `Is this ${withArticle(text3)}?`;
   return ALONE2.test(text3) ? `Is this ${text3}?` : /[^su]s$/i.test(text3) ? `Are these ${text3}?` : `Is each of these ${a(text3)}?`;
 };
-var outlineQuestion = (s) => s.coverage === "sample" ? "Are the outlined ones right?" : shownVersion(s).shapes.every((q) => !q.closed) ? "Is the line in the right place?" : "Is the outline right?";
-var outlineRule = (s) => {
-  const line = shownVersion(s).shapes.every((q) => !q.closed);
-  const what = s.coverage === "sample" ? "each follows its border" : line ? "it runs along the border" : "it follows the border";
+var outlineQuestion = (s2) => s2.coverage === "sample" ? "Are the outlined ones right?" : shownVersion(s2).shapes.every((q) => !q.closed) ? "Is the line in the right place?" : "Is the outline right?";
+var outlineRule = (s2) => {
+  const line = shownVersion(s2).shapes.every((q) => !q.closed);
+  const what = s2.coverage === "sample" ? "each follows its border" : line ? "it runs along the border" : "it follows the border";
   return `Right means: ${what} on this plane, give or take the width of the line. Straight ends at the edge of the drawn area do not count.`;
 };
 var NAME_ANSWERS = ["right", "some", "wrong", "not there", "can't tell"];
@@ -4953,8 +5610,8 @@ var sameComment = (p, q) => commentKey(p) === commentKey(q);
 var ownComment = (q, window2) => q.comment_in === window2 && !q.comment_from;
 var steppedTo = (q, p) => !!q.comment_in && p.comment_in === q.comment_in && p.comment_from === q.comment_from && p.commented > q.commented && // (words of before that stand in it count only when it is finished: while it is typed they can go again)
 (!p.comment_open && p.comment.includes(q.comment) || !!p.comment_since && p.comment_since === q.comment_since);
-function answer(a2, s, patch, at) {
-  const was = a2.by[s.id];
+function answer(a2, s2, patch, at) {
+  const was = a2.by[s2.id];
   const looked = patch.name !== void 0 && patch.name !== null || patch.outline !== void 0 && patch.outline !== null;
   const judges = patch.name !== void 0 || patch.outline !== void 0 || patch.correct_label !== void 0;
   const judged = judges ? after(at.now, was?.judged) : was?.judged ?? "";
@@ -4965,21 +5622,21 @@ function answer(a2, s, patch, at) {
       if (q.comment && q.comment_in === back.comment_in && q.comment_from === back.comment_from && q.commented > back.commented) back = q;
   }
   const next = {
-    structure: s.id,
+    structure: s2.id,
     name: was?.name ?? null,
     outline: was?.outline ?? null,
     correct_label: was?.correct_label ?? null,
     comment: was?.comment ?? "",
     ...patch,
     ...back ? { comment: back.comment } : {},
-    shown: { version: shownVersion(s).version, label: s.label },
+    shown: { version: shownVersion(s2).version, label: s2.label },
     at: looked ? at.now : was?.at ?? "",
     judged,
     commented,
     changed: latest(judged, commented),
     seconds: Math.round((was?.seconds ?? 0) + at.seconds),
     view: looked ? at.view : was?.view ?? null,
-    ...(judges ? s.id in a2.notesSeen : was?.after_notes) ? { after_notes: true } : {},
+    ...(judges ? s2.id in a2.notesSeen : was?.after_notes) ? { after_notes: true } : {},
     ...!judges && was?.from ? { from: was.from } : {},
     ...patch.comment === void 0 ? {
       ...was?.comment_from ? { comment_from: was.comment_from } : {},
@@ -5006,7 +5663,7 @@ function answer(a2, s, patch, at) {
   }
   const others = earlier.filter((q) => said_(q) || !sameComment(q, next));
   if (others.length) next.earlier = lastOf(others);
-  return { ...a2, by: { ...a2.by, [s.id]: next } };
+  return { ...a2, by: { ...a2.by, [s2.id]: next } };
 }
 var judgmentKey = (a2) => said_(a2) ? JSON.stringify([a2.judged, a2.name, a2.outline, a2.correct_label?.text, a2.correct_label?.term]) : commentKey(a2);
 function joinAnswer(a2, b) {
@@ -5076,15 +5733,15 @@ function mergeAnswers(a2, b_) {
 }
 function progress2(set, a2, canShow2) {
   const images = new Map(set.places.map((p) => [p.id, set.images[p.image]]));
-  const open2 = set.structures.filter((s) => canShow2(images.get(s.place)));
-  return { total: open2.length, done: open2.filter((s) => isDone(a2.by[s.id])).length, blocked: set.structures.length - open2.length };
+  const open2 = set.structures.filter((s2) => canShow2(images.get(s2.place)));
+  return { total: open2.length, done: open2.filter((s2) => isDone(a2.by[s2.id])).length, blocked: set.structures.length - open2.length };
 }
 function nextOpen(ids, a2, id) {
   const i = id === null ? -1 : ids.indexOf(id);
   return [...ids.slice(i + 1), ...ids.slice(0, i + 1)].find((q) => q !== id && !isDone(a2.by[q])) ?? (id !== null && !isDone(a2.by[id]) ? id : null);
 }
 function exportAnswers(set, sha256, a2, saved, page = { app: "allineate", images: {} }) {
-  const order = set.structures.map((s) => s.id);
+  const order = set.structures.map((s2) => s2.id);
   return JSON.stringify(
     {
       schema: ANSWERS_SCHEMA,
@@ -5115,7 +5772,7 @@ function readAnswers(text3, set, sha256) {
   const of = isObj3(j.set) ? j.set : {};
   if (of.sha256 !== sha256)
     throw new Error(of.id === set.id ? "these answers are for another version of this set" : "these answers are for another set");
-  const s = (v, n) => typeof v === "string" ? v.slice(0, n) : "";
+  const s2 = (v, n) => typeof v === "string" ? v.slice(0, n) : "";
   const t = (v) => typeof v === "string" && TIME.test(v) && Date.parse(v) <= Date.now() + 864e5 ? v : "";
   const known = new Map(set.structures.map((q) => [q.id, q]));
   const one = (v) => {
@@ -5128,7 +5785,7 @@ function readAnswers(text3, set, sha256) {
       name: NAME_ANSWERS.includes(v.name) ? v.name : null,
       outline: OUTLINE_ANSWERS.includes(v.outline) ? v.outline : null,
       correct_label: sanitizeLabel(v.correct_label),
-      comment: s(v.comment, 4e3),
+      comment: s2(v.comment, 4e3),
       shown: {
         version: Number.isInteger(shown.version) ? shown.version : 0,
         label: sanitizeLabel(shown.label) ?? known.get(v.structure).label
@@ -5139,7 +5796,7 @@ function readAnswers(text3, set, sha256) {
       changed: t(v.changed),
       seconds: isNum(v.seconds) ? v.seconds : 0,
       view: view && c && AXES.includes(view.axis) ? {
-        image: s(view.image, 100),
+        image: s2(view.image, 100),
         axis: view.axis,
         ...isNum(view.plane) ? { plane: view.plane } : { position: isNum(view.position) ? view.position : 0 },
         center: c,
@@ -5152,10 +5809,10 @@ function readAnswers(text3, set, sha256) {
         ...typeof view.outlines === "boolean" ? { outlines: view.outlines } : {}
       } : null,
       ...v.after_notes === true ? { after_notes: true } : {},
-      ...s(v.from, 200) ? { from: s(v.from, 200) } : {},
-      ...s(v.comment_from, 200) ? { comment_from: s(v.comment_from, 200) } : {},
-      ...s(v.comment_in, 20) ? { comment_in: s(v.comment_in, 20) } : {},
-      ...s(v.comment_since, 40) ? { comment_since: s(v.comment_since, 40) } : {},
+      ...s2(v.from, 200) ? { from: s2(v.from, 200) } : {},
+      ...s2(v.comment_from, 200) ? { comment_from: s2(v.comment_from, 200) } : {},
+      ...s2(v.comment_in, 20) ? { comment_in: s2(v.comment_in, 20) } : {},
+      ...s2(v.comment_since, 40) ? { comment_since: s2(v.comment_since, 40) } : {},
       ...v.comment_open === true ? { comment_open: true } : {}
     };
   };
@@ -5167,10 +5824,10 @@ function readAnswers(text3, set, sha256) {
     if (earlier.some((q) => q)) a2.earlier = earlier.filter((q) => !!q);
     by2[a2.structure] = a2;
   }
-  const reviewer = s(j.reviewer, 200);
+  const reviewer = s2(j.reviewer, 200);
   const notesSeen = {};
-  for (const [id, at] of Object.entries(isObj3(j.notes_seen) ? j.notes_seen : {})) if (known.has(id)) notesSeen[id] = s(at, 60);
-  return { reviewer: reviewer === "anonymous" ? "" : reviewer, started: s(j.started, 60), by: by2, notesSeen };
+  for (const [id, at] of Object.entries(isObj3(j.notes_seen) ? j.notes_seen : {})) if (known.has(id)) notesSeen[id] = s2(at, 60);
+  return { reviewer: reviewer === "anonymous" ? "" : reviewer, started: s2(j.started, 60), by: by2, notesSeen };
 }
 var LINK_MAX = 6e4;
 async function packSet(text3) {
@@ -5219,26 +5876,26 @@ function toPixels(v, axis) {
   const [a2, b, c, d] = [v.down[q] / det, -v.right[q] / det, -v.down[p] / det, v.right[p] / det];
   return [a2, b, c, d, v.width / 2 - a2 * v.mid[p] - c * v.mid[q], v.height / 2 - b * v.mid[p] - d * v.mid[q]];
 }
-function crossings(s, cut, at) {
-  const k = IN_PLANE[s.axis].indexOf(cut);
+function crossings(s2, cut2, at) {
+  const k = IN_PLANE[s2.axis].indexOf(cut2);
   if (k < 0) return [];
   const ts = [];
-  for (const r of s.rings)
-    for (let i = 0; i < r.length - (s.closed ? 0 : 1); i++) {
+  for (const r of s2.rings)
+    for (let i = 0; i < r.length - (s2.closed ? 0 : 1); i++) {
       const p = r[i];
       const q = r[(i + 1) % r.length];
       const [u, w] = [p[k] - at, q[k] - at];
       if (u < 0 !== w < 0) ts.push(p[1 - k] + (q[1 - k] - p[1 - k]) * u / (u - w));
     }
   ts.sort((a2, b) => a2 - b);
-  if (!s.closed) return ts.map((t) => [t, t]);
+  if (!s2.closed) return ts.map((t) => [t, t]);
   const out = [];
   for (let i = 0; i + 1 < ts.length; i += 2) out.push([ts[i], ts[i + 1]]);
   return out;
 }
-function onPlane(s, now) {
-  if (Math.floor(now) === Math.floor(s.at) || Math.abs(now - s.at) <= 0.5) return "on";
-  return s.shown && now >= s.shown[0] && now <= s.shown[1] ? "near" : null;
+function onPlane(s2, now) {
+  if (Math.floor(now) === Math.floor(s2.at) || Math.abs(now - s2.at) <= 0.5) return "on";
+  return s2.shown && now >= s2.shown[0] && now <= s2.shown[1] ? "near" : null;
 }
 function boxOf(rings) {
   const min = [Infinity, Infinity];
@@ -5331,25 +5988,25 @@ function createOverlay(viewer, doc) {
     if (!on || !v.normal) return;
     g.lineJoin = "round";
     for (const first of [false, true])
-      for (const { s, path, box } of shapes) {
-        if (s.structure === chosen !== first) continue;
+      for (const { s: s2, path, box } of shapes) {
+        if (s2.structure === chosen !== first) continue;
         const line = new Path2D();
         let how = "on";
-        const m = toPixels(v, s.axis);
+        const m = toPixels(v, s2.axis);
         if (m) {
-          how = onPlane(s, v.mid[s.axis]);
+          how = onPlane(s2, v.mid[s2.axis]);
           if (!how) continue;
           const xs = [box.min, box.max].flatMap(([a2]) => [box.min, box.max].map(([, b]) => m[0] * a2 + m[2] * b + m[4]));
           const ys = [box.min, box.max].flatMap(([a2]) => [box.min, box.max].map(([, b]) => m[1] * a2 + m[3] * b + m[5]));
           if (Math.max(...xs) < -9 || Math.min(...xs) > v.width + 9 || Math.max(...ys) < -9 || Math.min(...ys) > v.height + 9) continue;
           line.addPath(path, new DOMMatrix(m));
         } else {
-          const third = IN_PLANE[s.axis].find((a2) => a2 !== v.normal);
+          const third = IN_PLANE[s2.axis].find((a2) => a2 !== v.normal);
           const back = toPixels(v, v.normal);
           const [pa] = IN_PLANE[v.normal];
-          for (const [t0, t1] of crossings(s, v.normal, v.mid[v.normal])) {
+          for (const [t0, t1] of crossings(s2, v.normal, v.mid[v.normal])) {
             const at = (t) => {
-              const [a2, b] = pa === third ? [t, s.at] : [s.at, t];
+              const [a2, b] = pa === third ? [t, s2.at] : [s2.at, t];
               return [back[0] * a2 + back[2] * b + back[4], back[1] * a2 + back[3] * b + back[5]];
             };
             const [p0, p1] = [at(t0), at(t1)];
@@ -5361,10 +6018,10 @@ function createOverlay(viewer, doc) {
             }
           }
         }
-        const many = s.rings.length > 60;
+        const many = s2.rings.length > 60;
         const px = m ? Math.max(Math.abs(m[0]), Math.abs(m[1]), Math.abs(m[2]), Math.abs(m[3])) * Math.max(box.max[0] - box.min[0], box.max[1] - box.min[1]) : 999;
         const thin = many || px < 120;
-        if (how) drawn.push({ s, line, el: p.element });
+        if (how) drawn.push({ s: s2, line, el: p.element });
         g.setLineDash(how === "near" ? [7, 5] : []);
         if (first) {
           g.globalAlpha = 0.55;
@@ -5373,7 +6030,7 @@ function createOverlay(viewer, doc) {
           g.stroke(line);
         }
         g.globalAlpha = first ? 1 : 0.6;
-        g.strokeStyle = s.color;
+        g.strokeStyle = s2.color;
         g.lineWidth = first ? thin ? 1.5 : 2.5 : 1.3;
         g.stroke(line);
       }
@@ -5430,13 +6087,13 @@ function createOverlay(viewer, doc) {
   return {
     set(list2, who) {
       chosen = who;
-      shapes = list2.map((s) => {
+      shapes = list2.map((s2) => {
         const path = new Path2D();
-        for (const r of s.rings) {
+        for (const r of s2.rings) {
           r.forEach((p, i) => i ? path.lineTo(p[0], p[1]) : path.moveTo(p[0], p[1]));
-          if (s.closed) path.closePath();
+          if (s2.closed) path.closePath();
         }
-        return { s, path, box: boxOf(s.rings) };
+        return { s: s2, path, box: boxOf(s2.rings) };
       });
       redraw();
     },
@@ -5540,11 +6197,11 @@ var keptSet = async (sha256) => (await run("readonly", [SETS], (t) => got(t.obje
 ))?.text;
 var keepSet = (sha256, text3) => run("readwrite", [SETS], (t) => got(t.objectStore(SETS).put({ sha256, text: text3 })));
 var keepReview = (sha256, merge) => run("readwrite", [REVIEWS], (t) => {
-  const s = t.objectStore(REVIEWS);
-  const r = s.get(sha256);
+  const s2 = t.objectStore(REVIEWS);
+  const r = s2.get(sha256);
   r.onsuccess = () => {
     const next = merge(r.result);
-    if (next) s.put(next);
+    if (next) s2.put(next);
   };
   return () => void 0;
 });
@@ -5604,7 +6261,7 @@ async function loadTerms(base) {
   return got2.filter((t) => !!t);
 }
 var ROMAN2 = { i: "1", ii: "2", iii: "3", iv: "4", v: "5", vi: "6" };
-var norm = (s) => s.toLowerCase().replace(/α/g, "a").replace(/β/g, "b").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim().replace(/\b(iii|ii|iv|vi|i|v)([abc][ab]?)?\b/g, (_, r, part = "") => ROMAN2[r] + part);
+var norm = (s2) => s2.toLowerCase().replace(/α/g, "a").replace(/β/g, "b").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim().replace(/\b(iii|ii|iv|vi|i|v)([abc][ab]?)?\b/g, (_, r, part = "") => ROMAN2[r] + part);
 var ALSO = [
   [/^d?lgn$/, "lateral geniculate nucleus"],
   [/^mgn$/, "medial geniculate"],
@@ -5652,24 +6309,24 @@ function fit(name, q) {
   return q.length > 3 && n.includes(q) ? 2 : 0;
 }
 function searchTerms(lists, query, max = 12) {
-  const typed = norm(query);
-  if (typed.length < 2) return [];
-  const asks = [typed, ...ALSO.filter(([r]) => r.test(typed)).map(([, t]) => norm(t))];
-  const layer = /\blayers? \d/.test(typed);
+  const typed2 = norm(query);
+  if (typed2.length < 2) return [];
+  const asks = [typed2, ...ALSO.filter(([r]) => r.test(typed2)).map(([, t]) => norm(t))];
+  const layer = /\blayers? \d/.test(typed2);
   const found = [];
   const pass = (q, bend) => {
     for (const l of lists)
       for (const [id, name, abbr, syn, up] of l.terms) {
         const how = (n) => bend ? near(n, q) ? 1 : 0 : fit(n, q);
-        let s = how(name) * 2;
+        let s2 = how(name) * 2;
         let by2 = "";
-        if (!bend && norm(abbr) === q && s < 9.5) [s, by2] = [9.5, abbr];
+        if (!bend && norm(abbr) === q && s2 < 9.5) [s2, by2] = [9.5, abbr];
         for (const y of syn) {
           const k = how(y) * 2 - 1;
-          if (k > s) [s, by2] = [k, y];
+          if (k > s2) [s2, by2] = [k, y];
         }
-        if (s <= 0) continue;
-        if (layer && CORTEX.test(norm([name, ...syn].join(" | ")))) s += 4;
+        if (s2 <= 0) continue;
+        if (layer && CORTEX.test(norm([name, ...syn].join(" | ")))) s2 += 4;
         const parent = up >= 0 ? l.terms[up]?.[1] ?? "" : "";
         const label = {
           source: "ontology",
@@ -5680,11 +6337,11 @@ function searchTerms(lists, query, max = 12) {
           version: l.version
         };
         if (!found.some((f) => f.hit.label.term === label.term))
-          found.push({ hit: { label, abbreviation: abbr, parent, by: by2 }, s, n: name.length });
+          found.push({ hit: { label, abbreviation: abbr, parent, by: by2 }, s: s2, n: name.length });
       }
   };
   for (const q of asks) pass(q, false);
-  if (!found.length) pass(typed, true);
+  if (!found.length) pass(typed2, true);
   return found.sort((a2, b) => b.s - a2.s || a2.n - b.n).slice(0, max).map((f) => f.hit);
 }
 
@@ -5707,7 +6364,7 @@ function direction(d) {
   return parts[1].v > 0.6 * parts[0].v ? `${parts[0].w}, ${parts[1].w}` : parts[0].w;
 }
 function sidesOf(v, f, voxel) {
-  const to = (step2, sign) => direction([0, 1, 2].map((i) => sign * AXES.reduce((s, a2, k) => s + step2[a2] * (voxel[k] ?? 1) * f.dir[a2][i], 0)));
+  const to = (step2, sign) => direction([0, 1, 2].map((i) => sign * AXES.reduce((s2, a2, k) => s2 + step2[a2] * (voxel[k] ?? 1) * f.dir[a2][i], 0)));
   return [to(v.down, -1), to(v.right, 1), to(v.down, 1), to(v.right, -1)];
 }
 var FIT_NOTE = "Directions and mirror image: from our own fit to the MRI, not yet confirmed by an anatomist.";
@@ -5741,7 +6398,7 @@ async function openImage(im, stain, shell) {
   if (im.kind === "slab") {
     const main = stain && im.stains[stain] ? stain : Object.keys(im.stains)[0];
     const { subject: sub, sample, session } = im;
-    return shell.openSample?.({ sub, sample, session, stain: main, channels: Object.keys(im.stains).filter((s) => s !== main) });
+    return shell.openSample?.({ sub, sample, session, stain: main, channels: Object.keys(im.stains).filter((s2) => s2 !== main) });
   }
   if (im.kind === "files") return shell.openImage?.(im.spec);
   throw new Error("This page can not show this kind of image yet.");
@@ -5782,17 +6439,17 @@ function installStructures(o) {
   const facts = { app: "allineate", images: {} };
   let frames = {};
   const beside = () => {
-    const s = byIdOf(chosen);
-    return s ? otherPlaces(imageOf(s), shell.stripPlaces ?? null) : null;
+    const s2 = byIdOf(chosen);
+    return s2 ? otherPlaces(imageOf(s2), shell.stripPlaces ?? null) : null;
   };
   let placesWere = "";
   let looking = false;
   const moved = () => !!shell.stripPlaces && shell.stripPlaces !== placesWere;
   const canAnswer = () => ready && picture && !moved() && beside() === null;
-  const placeOf = (s) => set.places.find((p) => p.id === s.place);
-  const imageOf = (s) => set.images[placeOf(s).image];
-  const byIdOf = (id) => set?.structures.find((s) => s.id === id) ?? null;
-  const showable = () => set.structures.filter((s) => showing(imageOf(s))).map((s) => s.id);
+  const placeOf = (s2) => set.places.find((p) => p.id === s2.place);
+  const imageOf = (s2) => set.images[placeOf(s2).image];
+  const byIdOf = (id) => set?.structures.find((s2) => s2.id === id) ?? null;
+  const showable = () => set.structures.filter((s2) => showing(imageOf(s2))).map((s2) => s2.id);
   const now = () => (/* @__PURE__ */ new Date()).toISOString();
   const file = h("input", { type: "file", id: "hw-set-file", accept: ".json,application/json", hidden: true });
   file.onchange = () => {
@@ -5868,8 +6525,8 @@ function installStructures(o) {
       if (!answers || how === null || how === "no") return;
       if (how === "theirs" && !await become(theirs)) return;
       const before = Object.keys(answers.by).length;
-      const NONE = "not named";
-      answers = how === "mix" ? { ...mergeAnswers({ ...answers, reviewer: mine || NONE }, { ...a2, reviewer: theirs || NONE }), reviewer: mine } : mergeAnswers(answers, { ...a2, reviewer: answers.reviewer || theirs });
+      const NONE2 = "not named";
+      answers = how === "mix" ? { ...mergeAnswers({ ...answers, reviewer: mine || NONE2 }, { ...a2, reviewer: theirs || NONE2 }), reviewer: mine } : mergeAnswers(answers, { ...a2, reviewer: answers.reviewer || theirs });
       saved = false;
       reviewer.value = answers.reviewer;
       const fresh = Object.keys(answers.by).length - before;
@@ -6053,7 +6710,7 @@ function installStructures(o) {
     ["yz", "y-z", "Cut y-z"],
     ["4panel-alt", "All", "The three cuts together"]
   ]) {
-    const b = h("button", { type: "button", title: hint, dataset: { cut: lay }, onclick: () => cut(lay) }, text3);
+    const b = h("button", { type: "button", title: hint, dataset: { cut: lay }, onclick: () => cut2(lay) }, text3);
     cutBtns.set(lay, b);
     cuts.append(b);
   }
@@ -6199,7 +6856,7 @@ function installStructures(o) {
       return;
     }
     const n = set.structures.length;
-    const makers = [...new Set(set.structures.map((s) => s.maker))].map((m) => set.makers[m]);
+    const makers = [...new Set(set.structures.map((s2) => s2.maker))].map((m) => set.makers[m]);
     const go = h("button", { type: "button", id: "hw-card-start", className: "hw-main", onclick: () => void begin() });
     startText = () => {
       const q = progress2(set, answers, showing);
@@ -6615,17 +7272,17 @@ Cancel, and press "Save my answers" to keep them.`);
   let nothing = false;
   let failed = "";
   function tryAgain() {
-    const s = byIdOf(chosen);
-    if (!s) return;
-    refused.delete(imageOf(s));
+    const s2 = byIdOf(chosen);
+    if (!s2) return;
+    refused.delete(imageOf(s2));
     ready = false;
     failed = "";
-    void choose(s.id, true);
+    void choose(s2.id, true);
   }
   function renderSign() {
-    const s = byIdOf(chosen);
-    const why = s && refused.get(imageOf(s));
-    const text3 = !s || !active || !card.hidden || canAnswer() || !canShow(imageOf(s)) ? "" : why ? `This is not the image of the set: ${why}. Its structures are left out.` : failed || ready && beside() || (nothing ? "There is no picture yet. The connection may be slow." : "Loading the picture...");
+    const s2 = byIdOf(chosen);
+    const why = s2 && refused.get(imageOf(s2));
+    const text3 = !s2 || !active || !card.hidden || canAnswer() || !canShow(imageOf(s2)) ? "" : why ? `This is not the image of the set: ${why}. Its structures are left out.` : failed || ready && beside() || (nothing ? "There is no picture yet. The connection may be slow." : "Loading the picture...");
     sign.hidden = !text3;
     evenBtn.hidden = !ready || !/ Switch /.test(beside() ?? "");
     signBtn.hidden = !why && !failed && !nothing;
@@ -6653,11 +7310,11 @@ Cancel, and press "Save my answers" to keep them.`);
     }
   };
   function aroundIt() {
-    const s = byIdOf(chosen);
+    const s2 = byIdOf(chosen);
     const c = o.core();
-    if (!s || !c) return null;
-    const m = madeShape(s);
-    const b = boxOf(outlinesWith(s, m));
+    if (!s2 || !c) return null;
+    const m = madeShape(s2);
+    const b = boxOf(outlinesWith(s2, m));
     const names = c.dimensionNames();
     const min = [-Infinity, -Infinity, -Infinity];
     const max = [Infinity, Infinity, Infinity];
@@ -6708,8 +7365,8 @@ Cancel, and press "Save my answers" to keep them.`);
     const space = o.core()?.viewer.coordinateSpace.value;
     return space?.scales?.[space.names.indexOf(k)] ?? 0;
   };
-  const voxelFor = (s) => {
-    const m = madeShape(s);
+  const voxelFor = (s2) => {
+    const m = madeShape(s2);
     const [a2, b] = IN_PLANE[m.axis].map(scaleOf);
     const v = overlay?.o.view();
     const pixel = v ? Math.hypot(...AXES.map((k) => v.right[k] * scaleOf(k))) : Infinity;
@@ -6717,8 +7374,8 @@ Cancel, and press "Save my answers" to keep them.`);
     return Math.min(thickness(rings, m.closed) / 4, pixel * 4);
   };
   const frameNow = () => {
-    const s = byIdOf(chosen);
-    const im = s && imageOf(s);
+    const s2 = byIdOf(chosen);
+    const im = s2 && imageOf(s2);
     if (!im || im.kind !== "slab") return null;
     const all = Object.hasOwn(frames, im.subject) ? frames[im.subject] : null;
     const f = all && Object.hasOwn(all.slabs, im.sample) ? all.slabs[im.sample] : null;
@@ -6733,12 +7390,12 @@ Cancel, and press "Save my answers" to keep them.`);
     return im && im.unit === "um" ? shell.current?.sp[AXES.indexOf(a2)] ?? 1 : 1;
   };
   const depthOf = (d, a2) => d.plane !== void 0 ? d.plane + 0.5 : (d.position ?? 0) / unitOf(a2);
-  const shapesOf = (s) => shownVersion(s).shapes.map((q) => {
+  const shapesOf = (s2) => shownVersion(s2).shapes.map((q) => {
     const [u, v] = IN_PLANE[q.axis].map(unitOf);
     return {
-      structure: s.id,
-      name: [s.label.text, twinOf(s)].filter(Boolean).join(", "),
-      color: s.color,
+      structure: s2.id,
+      name: [s2.label.text, twinOf(s2)].filter(Boolean).join(", "),
+      color: s2.color,
       axis: q.axis,
       at: depthOf(q, q.axis),
       shown: q.shown ? [q.shown[0] / unitOf(q.axis), q.shown[1] / unitOf(q.axis)] : null,
@@ -6747,11 +7404,11 @@ Cancel, and press "Save my answers" to keep them.`);
     };
   });
   function drawOutlines() {
-    const s = byIdOf(chosen);
+    const s2 = byIdOf(chosen);
     const c = o.core();
-    if (!overlay || !s || !c || !ready) return;
-    const shown = set.structures.filter((q) => !switchedOff.has(q.id) && (q.id === s.id || others && q.place === s.place));
-    overlay.o.set(beside() ? [] : shown.flatMap(shapesOf), s.id);
+    if (!overlay || !s2 || !c || !ready) return;
+    const shown = set.structures.filter((q) => !switchedOff.has(q.id) && (q.id === s2.id || others && q.place === s2.place));
+    overlay.o.set(beside() ? [] : shown.flatMap(shapesOf), s2.id);
     overlay.o.show(active && outlinesOn);
     applySides();
   }
@@ -6788,8 +7445,8 @@ Cancel, and press "Save my answers" to keep them.`);
   };
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   async function choose(id, again2 = false) {
-    const s = byIdOf(id);
-    if (!s || !set) return;
+    const s2 = byIdOf(id);
+    if (!s2 || !set) return;
     flush();
     answered = null;
     const me = ++goes;
@@ -6801,9 +7458,9 @@ Cancel, and press "Save my answers" to keep them.`);
     }
     late = nothing = false;
     failed = "";
-    chosen = s.id;
-    if (was !== s) comment.value = answers?.by[s.id]?.comment ?? "";
-    const im = imageOf(s);
+    chosen = s2.id;
+    if (was !== s2) comment.value = answers?.by[s2.id]?.comment ?? "";
+    const im = imageOf(s2);
     ready = ready && !again2 && !!was && imageOf(was) === im && isShown(im, shell.current);
     if (!ready) picture = false;
     notes.open = false;
@@ -6817,7 +7474,7 @@ Cancel, and press "Save my answers" to keep them.`);
     };
     if (again2 || !isShown(im, shell.current)) {
       try {
-        const got2 = await openImage(im, placeOf(s).stain, shell);
+        const got2 = await openImage(im, placeOf(s2).stain, shell);
         if (me !== goes) return;
         if (!got2) throw new Error("it was not opened");
       } catch (e) {
@@ -6843,22 +7500,22 @@ Cancel, and press "Save my answers" to keep them.`);
         void keep();
         return;
       }
-      facts.images[placeOf(s).image] = {
+      facts.images[placeOf(s2).image] = {
         strips: Object.fromEntries(Object.entries(got2.strips).filter(([st2]) => Object.hasOwn(im.stains, st2))),
         voxel: got2.voxel
       };
-    } else facts.images[placeOf(s).image] = { voxel: [...im.voxel] };
+    } else facts.images[placeOf(s2).image] = { voxel: [...im.voxel] };
     o.keysInFrame();
     if (overlay?.of !== c.viewer) {
       overlay?.o.dispose();
       overlay = { of: c.viewer, o: createOverlay(c.viewer, byId("ng")?.contentDocument ?? document) };
       windowsOf = "";
     }
-    const st = placeOf(s).stain;
-    if (st && im.kind === "slab" && was !== s) showStain(st);
-    if (windowsOf !== placeOf(s).id + sha) {
-      windowsOf = placeOf(s).id + sha;
-      for (const [stain, [lo, hi]] of Object.entries(placeOf(s).windows)) {
+    const st = placeOf(s2).stain;
+    if (st && im.kind === "slab" && was !== s2) showStain(st);
+    if (windowsOf !== placeOf(s2).id + sha) {
+      windowsOf = placeOf(s2).id + sha;
+      for (const [stain, [lo, hi]] of Object.entries(placeOf(s2).windows)) {
         const l = shell.current?.channels?.find((q) => q.stain === stain)?.layer;
         if (l && im.kind === "slab")
           c.patchLayer?.(l, { shaderControls: { ...controlsOf(l), lo: +Math.log(lo + 1).toFixed(3), hi: +Math.log(hi + 1).toFixed(3) } });
@@ -6871,13 +7528,13 @@ Cancel, and press "Save my answers" to keep them.`);
     placesWere = shell.stripPlaces ?? "";
     drawOutlines();
     render();
-    await waitPicture(s, me);
+    await waitPicture(s2, me);
   }
   let looks = 0;
-  async function waitPicture(s, me) {
+  async function waitPicture(s2, me) {
     const mine = ++looks;
     picture = false;
-    const [before, start, need] = [framesDrawn(), performance.now(), voxelFor(s)];
+    const [before, start, need] = [framesDrawn(), performance.now(), voxelFor(s2)];
     let coarse = 0;
     for (; ; ) {
       await wait(100);
@@ -6928,23 +7585,23 @@ Cancel, and press "Save my answers" to keep them.`);
     const im = byIdOf(chosen) && imageOf(byIdOf(chosen));
     return !!im && im.kind === "files" && im.spec.shape !== "volume";
   };
-  const madeShape = (s) => {
-    const p = placeOf(s);
+  const madeShape = (s2) => {
+    const p = placeOf(s2);
     const at = depthOf(p, p.axis);
-    const all = shapesOf(s);
+    const all = shapesOf(s2);
     const same = all.filter((q) => q.axis === p.axis);
     const points = (q) => q.rings.reduce((n, r) => n + r.length, 0);
     const most = Math.max(...all.map(points));
     const good = (same.length ? same : all).filter((q) => points(q) * 4 >= most || q.axis !== p.axis);
     return (good.length ? good : all).reduce((best, q) => Math.abs(q.at - at) < Math.abs(best.at - at) ? q : best);
   };
-  const outlinesWith = (s, m) => shapesOf(s).flatMap((q) => q.axis === m.axis && Math.abs(q.at - m.at) < 0.5 ? q.rings : []);
+  const outlinesWith = (s2, m) => shapesOf(s2).flatMap((q) => q.axis === m.axis && Math.abs(q.at - m.at) < 0.5 ? q.rings : []);
   async function lookAt(what) {
-    const s = byIdOf(chosen);
+    const s2 = byIdOf(chosen);
     const c = o.core();
-    if (!s || !c || !ready) return;
-    const p = placeOf(s);
-    const m = madeShape(s);
+    if (!s2 || !c || !ready) return;
+    const p = placeOf(s2);
+    const m = madeShape(s2);
     if (what === "all") {
       const axis = viewAxis() ?? p.axis;
       const [a2, b] = IN_PLANE[axis].map((k) => shell.current?.shape[AXES.indexOf(k)] ?? 1);
@@ -6954,12 +7611,12 @@ Cancel, and press "Save my answers" to keep them.`);
       setLayout(c.viewer, LAYOUT_OF[m.axis]);
       await wait(60);
     }
-    if (!byIdOf(chosen) || chosen !== s.id) return;
+    if (!byIdOf(chosen) || chosen !== s2.id) return;
     turn2(p);
     const [u, v] = IN_PLANE[p.axis].map(unitOf);
     const place = { center: [p.center[0] / u, p.center[1] / v], field: [p.field[0] / u, p.field[1] / v] };
     if (what === "place" && m.axis === p.axis) return frame(p.axis, m.at, place.center, [place.field[0] * 1.6, place.field[1] * 1.6]);
-    const box = boxOf(outlinesWith(s, m));
+    const box = boxOf(outlinesWith(s2, m));
     const size3 = [box.max[0] - box.min[0], box.max[1] - box.min[1]];
     const mid = [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2];
     const least = (k) => m.axis === p.axis ? place.field[k] * 0.2 : 0;
@@ -6986,30 +7643,30 @@ Cancel, and press "Save my answers" to keep them.`);
     const n = isFlat() ? 1 : Math.max(1, Math.round(perPx / unitOf(v.normal)));
     toPlane(Math.floor(v.mid[v.normal]) + d * n + 0.5);
   };
-  const outlinedPlanes = (s) => {
-    const axis = madeShape(s).axis;
-    const all = shapesOf(s).filter((q) => q.axis === axis).map((q) => q.at).sort((a2, b) => a2 - b);
+  const outlinedPlanes = (s2) => {
+    const axis = madeShape(s2).axis;
+    const all = shapesOf(s2).filter((q) => q.axis === axis).map((q) => q.at).sort((a2, b) => a2 - b);
     return all.filter((z, i) => !i || z - all[i - 1] > 0.5);
   };
   function stepOutlined(d) {
-    const s = byIdOf(chosen);
+    const s2 = byIdOf(chosen);
     const v = overlay?.o.view();
-    if (!s || !v?.normal || !ready) return;
-    const all = outlinedPlanes(s);
-    if (v.normal !== madeShape(s).axis || all.length < 2) return stepPlane(d);
+    if (!s2 || !v?.normal || !ready) return;
+    const all = outlinedPlanes(s2);
+    if (v.normal !== madeShape(s2).axis || all.length < 2) return stepPlane(d);
     const now2 = v.mid[v.normal];
     const to = d > 0 ? all.find((z) => z > now2 + 0.5) : all.filter((z) => z < now2 - 0.5).pop();
     if (to !== void 0) toPlane(to);
   }
   const goMade = () => {
-    const s = byIdOf(chosen);
-    if (s) toPlane(madeShape(s).at);
+    const s2 = byIdOf(chosen);
+    if (s2) toPlane(madeShape(s2).at);
   };
   function zoom(f) {
     const v = o.core()?.viewer.crossSectionScale;
     if (v) v.value *= f;
   }
-  function cut(lay) {
+  function cut2(lay) {
     const c = o.core();
     if (c) setLayout(c.viewer, lay);
     setTimeout(renderBelow, 80);
@@ -7032,14 +7689,14 @@ Cancel, and press "Save my answers" to keep them.`);
     return (shell.current?.channels ?? []).filter((q) => v.find((l) => l.name === q.layer)?.visible).map((q) => q.stain);
   };
   function toStain(st) {
-    const s = byIdOf(chosen);
-    if (!s || stainsOn().join() === st) return;
+    const s2 = byIdOf(chosen);
+    if (!s2 || stainsOn().join() === st) return;
     showStain(st);
-    if (ready) void waitPicture(s, goes);
+    if (ready) void waitPicture(s2, goes);
   }
   const stainList = () => {
-    const s = byIdOf(chosen);
-    const im = s && imageOf(s);
+    const s2 = byIdOf(chosen);
+    const im = s2 && imageOf(s2);
     const order = im?.kind === "slab" ? Object.keys(im.stains) : [];
     return [...shell.current?.channels ?? []].sort((a2, b) => order.indexOf(a2.stain) - order.indexOf(b.stain));
   };
@@ -7053,20 +7710,20 @@ Cancel, and press "Save my answers" to keep them.`);
     renderBelow();
   }
   function seen() {
-    const s = byIdOf(chosen);
+    const s2 = byIdOf(chosen);
     const v = overlay?.o.view();
     const cur = shell.current;
-    if (!s || !v || !v.normal || !cur || !canAnswer()) return null;
+    if (!s2 || !v || !v.normal || !cur || !canAnswer()) return null;
     const a2 = v.normal;
     const [p, q] = IN_PLANE[a2];
-    const im = imageOf(s);
+    const im = imageOf(s2);
     const r = (x, n = 1) => +x.toFixed(n);
     const perPx = Math.hypot(...AXES.map((k) => v.right[k] * unitOf(k)));
     const at_ = pictureNow().voxel;
     const metre = scaleOf(q);
     const flat = im.voxel[AXES.indexOf(a2)] === null || im.unit === "pixel";
     return {
-      image: placeOf(s).image,
+      image: placeOf(s2).image,
       axis: a2,
       ...flat ? { plane: Math.floor(v.mid[a2]) } : { position: r(v.mid[a2] * unitOf(a2)) },
       center: [r(v.mid[p] * unitOf(p)), r(v.mid[q] * unitOf(q))],
@@ -7076,7 +7733,7 @@ Cancel, and press "Save my answers" to keep them.`);
       ...im.kind === "slab" && shell.stripPlaces ? { strip_places: shell.stripPlaces } : {},
       loaded: sharp(),
       picture_voxel: at_ !== null && metre ? +(at_ / metre * unitOf(q)).toPrecision(4) : null,
-      outlines: outlinesOn && !switchedOff.has(s.id)
+      outlines: outlinesOn && !switchedOff.has(s2.id)
     };
   }
   const tickClock = () => {
@@ -7086,19 +7743,19 @@ Cancel, and press "Save my answers" to keep them.`);
     clockAt = t;
   };
   function put(patch, typing = false) {
-    const s = byIdOf(chosen);
-    if (!s || !answers || !showing(imageOf(s))) return;
-    if (asked !== s) {
+    const s2 = byIdOf(chosen);
+    if (!s2 || !answers || !showing(imageOf(s2))) return;
+    if (asked !== s2) {
       drawNow();
       if (patch.comment === void 0) return;
     }
     tickClock();
     const before = patch.comment === void 0 ? void 0 : commentWas;
     answered = null;
-    answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1e3, window: tab, typing, before });
+    answers = answer(answers, s2, patch, { now: now(), view: seen(), seconds: clock / 1e3, window: tab, typing, before });
     clock = 0;
     saved = false;
-    pendingIds.add(s.id);
+    pendingIds.add(s2.id);
     note();
     void keep();
   }
@@ -7123,9 +7780,9 @@ Cancel, and press "Save my answers" to keep them.`);
     soon();
   }
   function sayUnsure() {
-    const s = byIdOf(chosen);
-    if (!s || !canAnswer()) return;
-    const a2 = answers.by[s.id];
+    const s2 = byIdOf(chosen);
+    if (!s2 || !canAnswer()) return;
+    const a2 = answers.by[s2.id];
     const none = isDone(a2);
     say2({
       ...none || !a2?.name ? { name: "can't tell" } : {},
@@ -7335,7 +7992,7 @@ Cancel, and press "Save my answers" to keep them.`);
   function buildList() {
     const by2 = /* @__PURE__ */ new Map();
     const groups = set.places.map((pl) => {
-      const mine = set.structures.filter((s) => s.place === pl.id);
+      const mine = set.structures.filter((s2) => s2.place === pl.id);
       if (!mine.length) return null;
       const im = set.images[pl.image];
       const ok = showing(im);
@@ -7348,28 +8005,28 @@ Cancel, and press "Save my answers" to keep them.`);
         h(
           "ul",
           {},
-          ...mine.map((s) => {
-            const twin = twinOf(s);
+          ...mine.map((s2) => {
+            const twin = twinOf(s2);
             const on = h("input", {
               type: "checkbox",
               title: "Show its outline",
-              "aria-label": `Show the outline of ${s.label.text}${twin ? `, ${twin}` : ""}`,
+              "aria-label": `Show the outline of ${s2.label.text}${twin ? `, ${twin}` : ""}`,
               disabled: !ok
             });
             on.onchange = () => {
-              if (on.checked) switchedOff.delete(s.id);
-              else switchedOff.add(s.id);
+              if (on.checked) switchedOff.delete(s2.id);
+              else switchedOff.add(s2.id);
               drawOutlines();
             };
             const mark = h("span", { className: "hw-badge" });
             const go = h(
               "button",
-              { type: "button", dataset: { id: s.id }, disabled: !ok, onclick: () => (begun(), void choose(s.id)) },
-              h("i", { className: "hw-swatch", style: `background:${s.color}` }),
-              h("span", {}, s.label.text, twin ? h("small", {}, ` ${twin}`) : null),
+              { type: "button", dataset: { id: s2.id }, disabled: !ok, onclick: () => (begun(), void choose(s2.id)) },
+              h("i", { className: "hw-swatch", style: `background:${s2.color}` }),
+              h("span", {}, s2.label.text, twin ? h("small", {}, ` ${twin}`) : null),
               mark
             );
-            by2.set(s.id, { go, badge: mark, on });
+            by2.set(s2.id, { go, badge: mark, on });
             return h("li", {}, on, go);
           })
         )
@@ -7403,43 +8060,43 @@ Cancel, and press "Save my answers" to keep them.`);
       card.hidden = true;
     }
   };
-  function twinOf(s) {
-    const all = set.structures.filter((q) => q.place === s.place && q.label.text === s.label.text);
-    return all.length > 1 ? `${all.indexOf(s) + 1} of ${all.length}` : "";
+  function twinOf(s2) {
+    const all = set.structures.filter((q) => q.place === s2.place && q.label.text === s2.label.text);
+    return all.length > 1 ? `${all.indexOf(s2) + 1} of ${all.length}` : "";
   }
-  const coverageText = (s) => s.coverage === "sample" ? `Only some are outlined${s.coverage_note ? `: ${s.coverage_note}` : ""}` : s.coverage_note ?? "";
+  const coverageText = (s2) => s2.coverage === "sample" ? `Only some are outlined${s2.coverage_note ? `: ${s2.coverage_note}` : ""}` : s2.coverage_note ?? "";
   function renderRight() {
     if (held()) return;
     renderSign();
     const can = canAnswer();
-    const s = byIdOf(chosen);
+    const s2 = byIdOf(chosen);
     right.classList.toggle("hw-wait", !can);
-    asked = s;
-    if (!s || !set || !answers) {
+    asked = s2;
+    if (!s2 || !set || !answers) {
       right.classList.add("hw-none");
       return;
     }
     right.classList.remove("hw-none");
-    const p = placeOf(s);
+    const p = placeOf(s2);
     const ids = showable();
-    const a2 = answers.by[s.id];
-    const im = imageOf(s);
+    const a2 = answers.by[s2.id];
+    const im = imageOf(s2);
     const w = frameNow();
     const lies = w ? ` · ${w.f.measured ? "" : "about "}${Math.round(w.f.mm)} of ${Math.round(w.all.length)} mm from the front of the brain` + (isMirrored(w.f) ? ", a mirror image" : "") : "";
-    where.textContent = canShow(im) ? `${ids.includes(s.id) ? `${ids.indexOf(s.id) + 1} of ${ids.length} · ` : ""}${p.title}, ${im.title}${lies}` : `${im.title}: this image can not be shown yet.`;
+    where.textContent = canShow(im) ? `${ids.includes(s2.id) ? `${ids.indexOf(s2.id) + 1} of ${ids.length} · ` : ""}${p.title}, ${im.title}${lies}` : `${im.title}: this image can not be shown yet.`;
     where.title = w ? whereText(im.title, w.f, w.all) : "";
     fitNote.hidden = !w || !canShow(im);
-    swatch.style.background = s.color;
-    q1.textContent = nameQuestion(s);
-    const twin = twinOf(s);
-    term.textContent = [s.label.term, twin && `${twin} with this name here`, coverageText(s), p.look_at].filter(Boolean).join(" · ");
-    q2.textContent = outlineQuestion(s);
-    rule.textContent = outlineRule(s);
-    const group = s.coverage === "sample";
+    swatch.style.background = s2.color;
+    q1.textContent = nameQuestion(s2);
+    const twin = twinOf(s2);
+    term.textContent = [s2.label.term, twin && `${twin} with this name here`, coverageText(s2), p.look_at].filter(Boolean).join(" · ");
+    q2.textContent = outlineQuestion(s2);
+    rule.textContent = outlineRule(s2);
+    const group = s2.coverage === "sample";
     for (const b of [nameBtns.get("some"), outlineBtns.get("some")]) b.hidden = !group;
     comment.placeholder = group ? "For example: about a third are not nuclei" : "For example: more likely the putamen, because ...";
-    const m = set.makers[s.maker];
-    maker.textContent = `By ${MAKER_TEXT[m.kind]}: ${m.name}${m.version ? ` ${m.version}` : ""}, ${ORIGIN_TEXT[s.origin]}.`;
+    const m = set.makers[s2.maker];
+    maker.textContent = `By ${MAKER_TEXT[m.kind]}: ${m.name}${m.version ? ` ${m.version}` : ""}, ${ORIGIN_TEXT[s2.origin]}.`;
     for (const [k, b] of nameBtns) b.setAttribute("aria-pressed", String(a2?.name === k));
     for (const [k, b] of outlineBtns) {
       b.setAttribute("aria-pressed", String(a2?.outline === k));
@@ -7470,10 +8127,10 @@ Cancel, and press "Save my answers" to keep them.`);
     search.hidden = !!c;
     termSay.hidden = !!c;
     if (document.activeElement !== comment) comment.value = a2?.comment ?? "";
-    commentLabel.textContent = `Comment on "${s.label.text}"${twin ? `, ${twin}` : ""} (optional; Esc leaves it)`;
+    commentLabel.textContent = `Comment on "${s2.label.text}"${twin ? `, ${twin}` : ""} (optional; Esc leaves it)`;
     comment.disabled = !showing(im) && document.activeElement !== comment;
-    back.disabled = ids.indexOf(s.id) <= 0;
-    const hid = set.hidden[s.id];
+    back.disabled = ids.indexOf(s2.id) <= 0;
+    const hid = set.hidden[s2.id];
     notes.hidden = !hid || !isDone(a2);
     if (hid && isDone(a2))
       notesText.replaceChildren(
@@ -7489,20 +8146,20 @@ Cancel, and press "Save my answers" to keep them.`);
   let belowKey = "";
   function renderBelow() {
     if (held()) return;
-    const s = byIdOf(chosen);
+    const s2 = byIdOf(chosen);
     const v = ready ? overlay?.o.view() : null;
-    if (!s || !v) return;
+    if (!s2 || !v) return;
     const all = stainList();
     const on = stainsOn();
-    const slab = imageOf(s).kind === "slab";
+    const slab = imageOf(s2).kind === "slab";
     const a2 = v.normal;
     const n = a2 ? shell.current?.shape[AXES.indexOf(a2)] ?? 1 : 1;
     const z = a2 ? Math.floor(v.mid[a2]) : 0;
-    const m = madeShape(s);
+    const m = madeShape(s2);
     const place = a2 === m.axis ? onPlane(m, v.mid[a2]) : "on";
     const away = a2 === m.axis ? Math.abs(v.mid[a2] - m.at) * unitOf(a2) : 0;
     const lay = o.core()?.viewer.layout.toJSON();
-    const key2 = JSON.stringify([s.id, shell.current?.at?.sample, all, on, a2, n, z, place, lay, outlinesOn, isFlat()]);
+    const key2 = JSON.stringify([s2.id, shell.current?.at?.sample, all, on, a2, n, z, place, lay, outlinesOn, isFlat()]);
     if (key2 === belowKey) return;
     belowKey = key2;
     stains.hidden = !slab || all.length < 2;
@@ -7526,9 +8183,9 @@ Cancel, and press "Save my answers" to keep them.`);
     planes.hidden = n < 2 || !a2;
     [planeAt.max, planeAt.min] = [String(n - 1), "0"];
     if (document.activeElement !== planeAt) planeAt.value = String(z);
-    const um = a2 && !isFlat() && imageOf(s).unit === "um";
-    planeText2.textContent = um ? `${mm((z + 0.5) * unitOf(a2))} of ${mm(n * unitOf(a2))}` : `plane ${z + 1} of ${n}`;
-    const level = a2 === m.axis ? outlinedPlanes(s) : [];
+    const um = a2 && !isFlat() && imageOf(s2).unit === "um";
+    planeText2.textContent = um ? `${mm((z + 0.5) * unitOf(a2))} of ${mm(n * unitOf(a2))}` : `plane ${z} (0–${n - 1})`;
+    const level = a2 === m.axis ? outlinedPlanes(s2) : [];
     levels.hidden = level.length < 2;
     const near2 = level.reduce((best, q, k) => Math.abs(q - v.mid[m.axis]) < Math.abs(level[best] - v.mid[m.axis]) ? k : best, 0);
     levelText.textContent = `outlined plane ${near2 + 1} of ${level.length}`;
@@ -7550,8 +8207,8 @@ Cancel, and press "Save my answers" to keep them.`);
     const k = e.key.toLowerCase();
     const at = e.target;
     const onButton = !!at && /^(BUTTON|SUMMARY)$/.test(at.tagName) && at.matches(":focus-visible");
-    const s = byIdOf(chosen);
-    const group = s?.coverage === "sample";
+    const s2 = byIdOf(chosen);
+    const group = s2?.coverage === "sample";
     if (e.repeat && !["j", "k"].includes(k))
       return ["r", "u", "y", "m", "w", "n", "t", "g", "h", "o", "l", "f", "z", "b", " ", "enter"].includes(k);
     if (k === "r") sayRight();
@@ -7564,7 +8221,7 @@ Cancel, and press "Save my answers" to keep them.`);
       if (group) say2({ name: "some" });
     } else if (k === "g" || k === "h" || k === "o" || k === "l") {
       const what = { g: "right", h: "some", o: "off", l: "can't tell" }[k];
-      if ((k !== "h" || group) && (!s || answers?.by[s.id]?.name !== "not there")) say2({ outline: what });
+      if ((k !== "h" || group) && (!s2 || answers?.by[s2.id]?.name !== "not there")) say2({ outline: what });
     } else if (k === "f") nextStain(e.shiftKey ? -1 : 1);
     else if (k === "z") void lookAt("all");
     else if (k === "b") void lookAt("structure");
@@ -7649,10 +8306,10 @@ Cancel, and press "Save my answers" to keep them.`);
       active = v;
       overlay?.o.show(active && outlinesOn);
       applySides();
-      const s = byIdOf(chosen);
-      if (active && set && started && s) {
-        if (!isShown(imageOf(s), shell.current)) void choose(chosen);
-        else if (ready) void waitPicture(s, goes);
+      const s2 = byIdOf(chosen);
+      if (active && set && started && s2) {
+        if (!isShown(imageOf(s2), shell.current)) void choose(chosen);
+        else if (ready) void waitPicture(s2, goes);
       }
       if (active) return;
       flush();
@@ -7665,11 +8322,11 @@ Cancel, and press "Save my answers" to keep them.`);
       tickClock();
       if (active) {
         quiet(true);
-        const s = byIdOf(chosen);
-        if (ready && !looking && s && moved()) {
+        const s2 = byIdOf(chosen);
+        if (ready && !looking && s2 && moved()) {
           placesWere = shell.stripPlaces;
           drawOutlines();
-          void waitPicture(s, goes);
+          void waitPicture(s2, goes);
           render();
         }
         renderBelow();
@@ -7718,6 +8375,7 @@ var ALL_PLANES = "4panel";
 var SHAPE_INDEX = { z: 0, y: 1, x: 2 };
 var DISPLAY_AT = "allineate.display.at";
 var DISPLAY_LEAST = 200;
+var DISPLAY_LOW = 120;
 function readPlace(key) {
   try {
     const p = JSON.parse(localStorage.getItem(key) ?? "null");
@@ -7726,10 +8384,10 @@ function readPlace(key) {
     return null;
   }
 }
-var PLANE_KEYS = { ",": -1, ".": 1, "<": -10, ">": 10 };
+var PLANE_KEYS = { ",": -1, ".": 1, "<": -10, ">": 10, PageUp: -1, PageDown: 1 };
 async function installModes(o) {
-  const decoded = decodeModes(o.ui, o.search);
-  let session = decoded.session;
+  const decoded2 = decodeModes(o.ui, o.search);
+  let session = decoded2.session;
   if (!/(^|[#&])s=/.test(o.again ? location.hash : o.hash) && !new URLSearchParams(o.again ? location.search : o.search).has("explore")) {
     try {
       const kept2 = decodeModes({ explore: JSON.parse(localStorage.getItem(ARRANGE_KEY) ?? "null") }, "").session.explore;
@@ -7919,6 +8577,9 @@ async function installModes(o) {
       if (!cur?.at) return null;
       return cur.image ? { ...cur.at, files: cur.image.files.map((f) => ({ asset: f.dandi?.asset ?? "", path: f.dandi?.path ?? "" })) } : cur.at;
     },
+    // the page says "Opening …" for a slab or image that is not on screen yet, and takes it away when that cannot be opened. While a
+    // list waits for its first image, the page says that no image is open (demo/shell.js, clearView)
+    openingElsewhere: () => !shell.current && !document.body.dataset.hwExploreOpening && document.body.dataset.hwNone !== "No image" && byId("openwait")?.hidden === false,
     onState: () => render(),
     toAnnotate: () => chooseMode("annotate"),
     log: (msg, kind = "info") => {
@@ -8003,6 +8664,20 @@ async function installModes(o) {
     toolButtons.set(id, b);
     (id === "edit" ? selectGroup : drawGroup).append(b);
   }
+  const runBtn = h(
+    "button",
+    {
+      type: "button",
+      id: "hw-run-open",
+      title: `Run (${RUN_KEY}): a model finds shapes for you to check`,
+      "aria-pressed": "false",
+      "aria-keyshortcuts": RUN_KEY,
+      onclick: () => switchRun()
+    },
+    icon("run"),
+    h("span", {}, "Run")
+  );
+  toolGroup("Run", runBtn);
   const keyList = h(
     "dialog",
     { id: "hw-keys", "aria-labelledby": "hw-keys-title" },
@@ -8025,12 +8700,14 @@ async function installModes(o) {
   };
   const planeSel = h("select", {
     id: "hw-plane",
-    title: "Panel: the plane to draw on; all: the three planes and 3-D",
     onchange: () => setPlane(planeSel.value)
   });
   for (const p of ["xy", "xz", "yz"]) planeSel.add(new Option(p, p));
   planeSel.add(new Option("all", ALL_PLANES));
   planeSel.lastElementChild.setAttribute("title", "All three planes, and 3-D");
+  const noPlane = new Option("–", "");
+  noPlane.hidden = noPlane.disabled = true;
+  planeSel.add(noPlane);
   const keysBtn = h(
     "button",
     { type: "button", id: "hw-keys-open", title: "The keys in Annotate (?)", "aria-label": "Keys", onclick: showKeys },
@@ -8159,21 +8836,36 @@ async function installModes(o) {
     icon("fill"),
     "Close and fill"
   );
-  const addBtn = h("button", { type: "button", id: "hw-add", title: "Add (A)", onclick: () => setStroke("add") }, "Add");
+  const addBtn = h("button", { type: "button", id: "hw-add", title: "Add (A)", onclick: () => setStroke("add") }, icon("add"), "Add");
   const subBtn = h(
     "button",
     { type: "button", id: "hw-sub", title: "Cut out of what is there (S)", onclick: () => setStroke("subtract") },
+    icon("cut"),
     "Cut out"
   );
   const strokeGroup = h("div", { id: "hw-stroke", role: "group", "aria-label": "How it draws" }, fillBtn, addBtn, subBtn);
   adopt(strokeGroup, ["trace-fill"]);
   const selFill = h("button", { type: "button", id: "hw-sel-fill", onclick: () => fillSelected() });
   const selGroup = h("div", { id: "hw-sel", role: "group", "aria-label": "The selected shape", hidden: true }, selFill);
-  adopt(selGroup, ["trace-del-shape"]);
-  const delBtn = selGroup.querySelector("#trace-del-shape");
+  adopt(selGroup, ["trace-toggle-closed", "trace-simplify-shape", "trace-del-vertex", "trace-del-shape"]);
+  const say2 = (b, picture, word, title, off = false) => {
+    if (b.dataset.word !== word) {
+      b.dataset.word = word;
+      b.replaceChildren(icon(picture), ...word ? [h("span", {}, word)] : []);
+    }
+    b.title = title;
+    b.disabled = off;
+  };
+  const shapeTool = (id) => selGroup.querySelector(`#${id}`);
+  const openBtn = shapeTool("trace-toggle-closed");
+  const simplifyBtn = shapeTool("trace-simplify-shape");
+  const pointBtn = shapeTool("trace-del-vertex");
+  const delBtn = shapeTool("trace-del-shape");
   if (delBtn) {
-    delBtn.textContent = "Delete";
-    delBtn.title = "Delete the shape (Delete)";
+    delBtn.onclick = () => {
+      const x = chosenShape();
+      if (x) void annots.remove(x.id);
+    };
   }
   const options = h("div", { id: "hw-opt" }, strokeGroup, selGroup);
   const undoGroup = h("div", { className: "hw-undo", role: "group", "aria-label": "Undo and redo" });
@@ -8188,7 +8880,7 @@ async function installModes(o) {
     b.setAttribute("aria-label", word);
     b.title = id === "trace-undo" ? "Undo (Ctrl or Cmd + Z)" : "Redo (Ctrl or Cmd + Shift + Z)";
   }
-  const editSec = h("section", { id: "hw-points" }, h("h3", {}, "The selected shape"));
+  const editSec = h("section", { id: "hw-points" });
   adopt(editSec, ["trace-edit"]);
   editSec.hidden = true;
   const plusBtn = h(
@@ -8230,6 +8922,7 @@ async function installModes(o) {
         shell.goToShape?.(r);
       },
       close: () => shell.hook()?.trace?.select?.(null),
+      more: editSec,
       edit: async (id, op) => shell.hook()?.trace?.edit?.(id, op),
       hide: (ids, on) => shell.hook()?.trace?.setHiddenAll?.(ids, on),
       showOnly: (ids) => shell.hook()?.trace?.showOnly?.(ids),
@@ -8256,6 +8949,35 @@ async function installModes(o) {
   );
   const regions = annots.list;
   new MutationObserver(() => regions.dataset.live === "1" && annots.render()).observe(regions, { attributeFilter: ["data-live"] });
+  const runs = runPanel({
+    hook: () => shell.hook(),
+    labels: () => {
+      const task = byId("trace-task")?.value ?? session.annotate.task;
+      const now = currentLabel();
+      return [...now.source !== "list" ? [now] : [], ...classes().map(listLabel)].map((label) => ({
+        task,
+        cls: label.class ?? session.annotate.cls,
+        label
+      }));
+    },
+    plane: () => {
+      const p = planeInfo();
+      return p?.axis === "z" ? Math.floor(p.pos[p.d] ?? 0) : null;
+    },
+    at: () => JSON.stringify(shell.current?.at ?? null),
+    blind: () => session.annotate.blind,
+    shown: (tab) => {
+      document.body.dataset.hwSide = tab;
+      runBtn.setAttribute("aria-pressed", String(tab === "run"));
+    }
+  });
+  document.body.dataset.hwSide = "list";
+  regions.querySelector("#regions-show")?.after(runs.found);
+  function switchRun() {
+    const open2 = listOn && runs.tab === "run";
+    if (!listOn) setList(true);
+    runs.show(open2 ? "list" : "run");
+  }
   const refList = h("div", { id: "hw-ref", role: "group", "aria-label": "Reference overlay" });
   const blind = h("input", { type: "checkbox", id: "hw-blind", onchange: () => setBlind(blind.checked) });
   const resultsSec = h(
@@ -8273,8 +8995,9 @@ async function installModes(o) {
       "Hide results of software (blind)"
     )
   );
-  const advSec = h("section", {}, h("h3", {}, "Smooth and simplify new outlines"));
-  adopt(advSec, ["trace-simplify", "trace-smooth", "trace-polylines", "trace-clear", "trace-status"]);
+  const advSec = h("section", {}, h("h3", {}, "New shapes"));
+  adopt(advSec, ["trace-simplify", "trace-smooth", "trace-polylines", "trace-clear"]);
+  const ngLinesBtn = advSec.querySelector("#trace-polylines");
   const annSec = h("section", {});
   adopt(annSec, ["trace-annotator"]);
   const annLabel = annSec.querySelector('label[for="trace-annotator"]');
@@ -8301,12 +9024,12 @@ async function installModes(o) {
   );
   const moreLast = h("section", { className: "hw-items" }, viewerBtn);
   const moreState = h("section", {}, h("h3", {}, "What the page does now"));
+  adopt(moreState, ["trace-status"]);
   const morePop = popButton(
     "hw-more",
     "More",
     "More: open data, results, outlines, the viewer, about",
     "•••",
-    editSec,
     moreFirst,
     resultsSec,
     advSec,
@@ -8331,6 +9054,7 @@ async function installModes(o) {
     listOn = on;
     document.body.classList.toggle("hw-nolist", !on);
     listBtn.setAttribute("aria-pressed", String(on));
+    syncTool();
   }
   let ngOwn = false;
   function setNgOwn(on) {
@@ -8377,7 +9101,10 @@ async function installModes(o) {
   );
   let displayFolded = false;
   let displayAt = readPlace(DISPLAY_AT);
+  let displayPut = displayAt !== null;
+  let displayHigh = 0;
   function putDisplay(x, y) {
+    displayPut = true;
     displayAt = { x: Math.round(x), y: Math.round(y) };
     try {
       localStorage.setItem(DISPLAY_AT, JSON.stringify(displayAt));
@@ -8407,20 +9134,25 @@ async function installModes(o) {
     const r = displayBtn.getBoundingClientRect();
     if (displayPop.hidden || !box || !r.height) return;
     const highest = Math.max(0, top.getBoundingClientRect().bottom) + 8;
+    const foot = r.top - 6;
     if (!displayAt) {
-      const t = coarse.matches ? track.getBoundingClientRect() : null;
-      const foot = Math.min(r.top, t?.height ? t.top : r.top);
       displayPop.style.maxHeight = "";
-      const high = Math.max(displayPop.offsetHeight, coarse.matches ? 440 : 380);
-      displayAt = { x: Math.round(look2.getBoundingClientRect().left), y: Math.round(Math.max(highest, box.top + 8, foot - 6 - high)) };
+      displayHigh ||= Math.max(displayPop.offsetHeight, coarse.matches ? 440 : 380);
+      const roof = Math.max(highest, box.top + 8, viewBar.hidden ? 0 : viewBar.getBoundingClientRect().bottom + 8);
+      const beside = foot - roof < DISPLAY_LEAST;
+      const x2 = beside ? r.right + 8 : look2.getBoundingClientRect().left;
+      displayAt = { x: Math.round(x2), y: Math.round(Math.max(roof, foot - displayHigh)) };
     }
     const lowest = innerHeight - 8 - (displayFolded ? displayPop.offsetHeight : DISPLAY_LEAST);
-    const y = Math.max(highest, Math.min(displayAt.y, lowest));
     const x = Math.max(8, Math.min(displayAt.x, innerWidth - displayPop.offsetWidth - 8));
-    Object.assign(displayPop.style, { left: `${x}px`, top: `${y}px`, maxHeight: `${innerHeight - y - 8}px` });
+    const place2 = Math.max(highest, Math.min(displayAt.y, lowest));
+    const over = !displayPut && x < r.right && place2 < r.top;
+    const y = over ? Math.max(highest, Math.min(place2, foot - DISPLAY_LOW)) : place2;
+    const end = over ? Math.max(foot, y + DISPLAY_LOW) : innerHeight - 8;
+    Object.assign(displayPop.style, { left: `${x}px`, top: `${y}px`, maxHeight: `${end - y}px` });
     const [p, c] = [displayPop, chip].map((e) => e.getBoundingClientRect());
-    const over = p.top < c.bottom + 4 && p.bottom > c.top && p.left < c.right && p.right > c.left;
-    document.body.classList.toggle("hw-display-high", over);
+    const hidden = p.top < c.bottom + 4 && p.bottom > c.top && p.left < c.right && p.right > c.left;
+    document.body.classList.toggle("hw-display-high", hidden);
   }
   displayHead.addEventListener("touchstart", (e) => !e.target.closest("button") && e.preventDefault(), { passive: false });
   displayHead.addEventListener("pointerdown", (e) => {
@@ -8451,7 +9183,10 @@ async function installModes(o) {
     showDisplay(false, true);
     return true;
   };
-  window.addEventListener("resize", () => placeDisplay());
+  window.addEventListener("resize", () => {
+    if (!displayPut) displayAt = null;
+    placeDisplay();
+  });
   const look2 = h("div", { id: "hw-fl", hidden: true }, stainBtns, h("span", { className: "hw-popbox" }, displayBtn, displayPop));
   const posBtn = h("button", {
     type: "button",
@@ -8472,8 +9207,37 @@ async function installModes(o) {
   );
   document.querySelector("main")?.append(chip, look2, place);
   const setbar = byId("setbar");
-  const setbarHome = h("span", { hidden: true });
-  setbar?.before(setbarHome);
+  const viewBar = h("div", { id: "hw-viewbar", hidden: true });
+  setbar?.before(viewBar);
+  const warnSign = byId("hw-warn");
+  function placeWarnings() {
+    const main = document.querySelector("main");
+    if (!warnSign || !main) return;
+    const lane = !viewBar.hidden && !document.body.classList.contains("hw-align3d");
+    const low = lane && coarse.matches && !track.hidden && main.clientWidth < 620;
+    const [host, before] = session.mode === "annotate" && setbar?.parentElement === look2 ? [look2, setbar] : !lane ? [main, null] : low ? [viewBar, null] : [viewBar, planeNav.parentElement === viewBar ? planeNav : null];
+    if (warnSign.parentElement !== host || warnSign !== before && warnSign.nextSibling !== before) host.insertBefore(warnSign, before);
+    placeMeasuring();
+  }
+  const measuring = byId("hw-measuring");
+  function placeMeasuring() {
+    const bar = planeNav.parentElement;
+    if (!measuring || !bar) return;
+    if (measuring.parentElement !== bar) bar.append(measuring);
+    if (!measuring.textContent) return void (measuring.style.visibility = "hidden");
+    const [row, all, own2] = [planeNav.getBoundingClientRect(), bar.getBoundingClientRect(), measuring.getBoundingClientRect()];
+    const taken = [...bar.querySelectorAll("button, select, input, span, b, svg, #hw-opt")].filter((e) => !measuring.contains(e)).map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.bottom > row.top && r.top < row.bottom).sort((a2, b) => a2.left - b.left);
+    let [end, gap, at] = [all.left, 0, 0];
+    for (const { left, right } of [...taken, { left: all.right, right: all.right }]) {
+      if (left - end > gap) [gap, at] = [left - end, end];
+      end = Math.max(end, right);
+    }
+    const fits = row.width > 0 && gap >= own2.width + 20;
+    measuring.style.visibility = fits ? "visible" : "hidden";
+    if (!fits) return;
+    measuring.style.left = `${at - all.left - bar.clientLeft + 10}px`;
+    measuring.style.top = `${(row.top + row.bottom - own2.height) / 2 - all.top - bar.clientTop}px`;
+  }
   function placeShared() {
     const here = session.mode === "annotate";
     if (here) {
@@ -8484,12 +9248,12 @@ async function installModes(o) {
     } else {
       if (bannerRow) bannerRow.append(...[openData, about].filter((x) => x !== null));
       dataLine.after(status);
-      if (setbar) setbarHome.after(setbar);
+      if (setbar) viewBar.prepend(setbar);
     }
   }
   rail.append(labelPop, options, undoGroup);
   app.append(rail);
-  const planeLabel = h("b", { id: "hw-plane-z" }, "plane");
+  const planeLabel = h("b", { id: "hw-plane-z" }, "");
   const planeSlider = h("input", {
     type: "range",
     id: "hw-plane-slider",
@@ -8498,28 +9262,50 @@ async function installModes(o) {
     step: "1",
     oninput: () => goPlane(+planeSlider.value)
   });
-  const nav = (txt, d, title) => h("button", { type: "button", title, onclick: () => stepPlane(d) }, txt);
+  const nav = (id, txt, d, title) => h("button", { type: "button", id, title, "aria-label": title, onclick: () => stepPlane(d) }, txt);
+  const midBtn = h("button", { type: "button", id: "hw-plane-mid", onclick: () => void goMiddle() }, "Middle");
   const marks = h("span", { id: "hw-marks", role: "group", "aria-label": "Planes with annotations" });
   const track = h("div", { id: "hw-track" }, planeSlider, marks);
   planeSlider.setAttribute("aria-label", "Plane");
   const planeNav = h(
     "div",
     { id: "hw-planenav", role: "group", "aria-label": "Plane" },
-    nav("‹", -1, "Previous plane (,)"),
     planeSel,
+    nav("hw-plane-prev", "‹", -1, "Previous plane (, or Page Up; Shift + , ten planes)"),
     planeLabel,
-    nav("›", 1, "Next plane (.)"),
+    nav("hw-plane-next", "›", 1, "Next plane (. or Page Down; Shift + . ten planes)"),
+    midBtn,
     track
   );
   rail.append(planeNav);
+  const placePlanes = () => {
+    (session.mode === "annotate" ? rail : viewBar).append(planeNav);
+    placeTrack();
+  };
   const coarse = matchMedia("(pointer: coarse)");
   const placeTrack = () => {
-    if (coarse.matches) document.querySelector("main")?.append(track);
+    if (coarse.matches) (session.mode === "annotate" ? rail : viewBar).append(track);
     else planeNav.append(track);
   };
   placeTrack();
   coarse.addEventListener("change", placeTrack);
-  panel("annotate", "right", backToReview, regions, talk.box).id = "hw-side";
+  let shown = [];
+  let down = { x: 0, from: 0 };
+  planeSlider.addEventListener("pointerdown", (ev) => {
+    const p = planeInfo();
+    down = { x: ev.clientX, from: p ? Math.floor(p.pos[p.d] ?? 0) : -1 };
+  });
+  planeSlider.addEventListener("pointerup", (ev) => {
+    if (!coarse.matches || Math.abs(ev.clientX - down.x) > 8) return;
+    const box = marks.getBoundingClientRect();
+    const m = markAt(shown, down.x - box.left, box.width, down.from);
+    if (!m) return;
+    setTimeout(() => {
+      planeSlider.value = String(m.plane);
+      goPlane(m.plane);
+    });
+  });
+  panel("annotate", "right", backToReview, runs.tabs, regions, talk.box, runs.panel).id = "hw-side";
   const coarseBox = h("div", { id: "hw-coarse", role: "status", hidden: true });
   const partBox = h("div", { id: "hw-part", role: "status", hidden: true });
   byId("notes")?.append(partBox, coarseBox);
@@ -8887,11 +9673,11 @@ async function installModes(o) {
     if (info) (session.mode === "workbench" ? aboutSec : explore.infoSlot).append(info);
     structures.setActive(session.mode === "review");
     placeShared();
+    placePlanes();
     explore.setActive(session.mode === "explore");
     checkRoom();
     regions.dataset.live = session.mode === "annotate" ? "1" : "0";
     for (const [m, b] of modeButtons) b.setAttribute("aria-pressed", String(m === session.mode));
-    planeSel.value = typeof session.layouts.annotate === "string" && PLANE_AXIS[session.layouts.annotate] ? session.layouts.annotate : planeSel.value;
   }
   function showData() {
     chooseMode("explore", () => {
@@ -8979,11 +9765,11 @@ async function installModes(o) {
     session.annotate.cls = cls;
     renderPalette();
   }
-  function setStroke(s) {
-    setControl("trace-mode", s);
-    session.annotate.stroke = s;
-    addBtn.setAttribute("aria-pressed", String(s === "add"));
-    subBtn.setAttribute("aria-pressed", String(s === "subtract"));
+  function setStroke(s2) {
+    setControl("trace-mode", s2);
+    session.annotate.stroke = s2;
+    addBtn.setAttribute("aria-pressed", String(s2 === "add"));
+    subBtn.setAttribute("aria-pressed", String(s2 === "subtract"));
   }
   function setFill(on) {
     setControl("trace-fill", on);
@@ -9013,22 +9799,43 @@ async function installModes(o) {
     for (const [k, b] of toolButtons) b.setAttribute("aria-pressed", String(k === currentTool));
     const shape = currentTool === "edit" ? chosenShape() : null;
     editSec.hidden = !shape;
+    if (ngLinesBtn && openPop?.pop.contains(ngLinesBtn)) ngLinesBtn.hidden = !shell.hook()?.trace?.ngLines?.();
     const fill = !!byId("trace-fill")?.checked;
     strokeGroup.hidden = !drawsShape();
     fillBtn.setAttribute("aria-pressed", String(fill));
     addBtn.hidden = subBtn.hidden = !fill;
     selGroup.hidden = !shape;
     if (shape) {
-      selFill.textContent = fillText(shape);
-      selFill.title = lockedText(shape);
-      selFill.disabled = !!selFill.title;
+      say2(selFill, "fill", fillText(shape), lockedText(shape), !!lockedText(shape));
+      const locked = shape.filling ? "It is still being filled." : outlineText(shape);
+      const point = shell.hook()?.trace?.selection?.()?.vertex ?? null;
+      const within2 = byId("trace-edit-tol")?.selectedOptions[0]?.textContent ?? "";
+      if (openBtn)
+        if (shape.closed) say2(openBtn, "open", "Open", locked || "Make it a line, without a fill", !!locked);
+        else say2(openBtn, "shut", "Close", locked || "Join its ends with a straight line", !!locked);
+      if (simplifyBtn) say2(simplifyBtn, "simplify", "Simplify", locked || `Fewer points, at most ${within2} off`, !!locked);
+      if (pointBtn)
+        say2(
+          pointBtn,
+          "point",
+          "Delete point",
+          locked || (point === null ? "Click a point first" : "Delete the point (Delete)"),
+          !!locked || point === null
+        );
+      if (delBtn) {
+        const what = `Delete ${shownText(annots.nameOf(shape.id) ?? labelName(shape.label))}`;
+        const kept2 = shape.keeps?.includes("delete") ? shape.fixed ?? "" : "";
+        delBtn.hidden = annots.removable(shape.id);
+        delBtn.setAttribute("aria-label", what);
+        say2(delBtn, "trash", "", kept2 || `${what} (Delete)`, !!kept2 || !!shape.filling);
+      }
     }
-    const cut = byId("trace-mode")?.value === "subtract";
+    const cut2 = byId("trace-mode")?.value === "subtract";
     const said = chipText({
       tool: currentTool,
       label: labelNow(),
       fill,
-      cut,
+      cut: cut2,
       selected: shape,
       name: shape ? annots.nameOf(shape.id) : void 0,
       touch: coarse.matches,
@@ -9093,23 +9900,23 @@ async function installModes(o) {
       if (i >= 0) pos[i] = lo + (cur.shape[SHAPE_INDEX[n]] ?? 1) / 2;
     }
     const across = axis === "x" ? "z" : "x";
-    const down = flat.find((n) => n !== across);
+    const down2 = flat.find((n) => n !== across);
     setCamera(v, pos);
     const z = v.navigationState?.zoomFactor;
     const now = um ?? z?.value;
-    if (z && now) z.value *= 1.04 * Math.max(side(across) / el.clientWidth, side(down) / el.clientHeight) / now;
+    if (z && now) z.value *= 1.04 * Math.max(side(across) / el.clientWidth, side(down2) / el.clientHeight) / now;
   }
   let stainKey = "";
   function renderStains() {
-    const s = shell.stainButtons?.() ?? null;
-    const key = JSON.stringify(s);
+    const s2 = shell.stainButtons?.() ?? null;
+    const key = JSON.stringify(s2);
     if (key === stainKey) return;
     stainKey = key;
     const held = stainBtns.contains(document.activeElement) ? document.activeElement?.textContent : null;
     stainBtns.replaceChildren(
-      ...(s && s.all.length > 1 ? s.all : []).map((n) => {
+      ...(s2 && s2.all.length > 1 ? s2.all : []).map((n) => {
         const b = h("button", { type: "button", title: `Show ${n} (F: next stain)`, onclick: () => shell.showStain?.(n) }, n);
-        b.setAttribute("aria-pressed", String(!!s?.on.includes(n)));
+        b.setAttribute("aria-pressed", String(!!s2?.on.includes(n)));
         return b;
       })
     );
@@ -9171,6 +9978,8 @@ async function installModes(o) {
   function setBlind(on) {
     session.annotate.blind = on;
     blind.checked = on;
+    shell.hook()?.trace?.hideProposals?.(on);
+    runs.render();
     const v = viewer();
     if (!v) return renderRef();
     if (on) {
@@ -9239,7 +10048,7 @@ async function installModes(o) {
       `At this zoom each shape fills ${depth}. The first shape decides this for all later ones, so shapes on planes nearby would lie on top of each other.`
     ] : [
       `Each of your shapes fills ${depth}.`,
-      "Shapes on planes nearby lie on top of each other. " + (now.shapes ? "To draw plane by plane: save your work, clear the labels, zoom in, and draw again." : "To draw plane by plane, start again from a closer zoom.")
+      "Shapes on planes nearby lie on top of each other. " + (now.shapes ? "To draw plane by plane: save your work, clear all shapes, zoom in, and draw again." : "To draw plane by plane, start again from a closer zoom.")
     ];
     const key = `${head}${text3}`;
     if (coarseBox.dataset.key !== key) {
@@ -9251,7 +10060,7 @@ async function installModes(o) {
       };
       coarseBox.replaceChildren(
         h("p", {}, h("b", {}, head), " ", text3),
-        !now.fixed ? button("hw-coarse-zoom", "Zoom in", zoom) : now.shapes ? button("hw-coarse-clear", "Clear labels…", () => byId("trace-clear")?.click()) : button("hw-coarse-again", "Start again", () => {
+        !now.fixed ? button("hw-coarse-zoom", "Zoom in", zoom) : now.shapes ? button("hw-coarse-clear", "Clear all shapes…", () => byId("trace-clear")?.click()) : button("hw-coarse-again", "Start again", () => {
           if (now.history && !window.confirm("Start again with finer planes? Undo cannot bring back the shapes that you deleted then."))
             return;
           t?.clear?.();
@@ -9284,22 +10093,53 @@ async function installModes(o) {
     if (d < 0) return null;
     const slab = cur.ids.length > 1;
     const lo = slab ? 0 : Math.round((cur.off[si] ?? 0) / (cur.sp[si] ?? 1));
-    const steps = !document.body.classList.contains("hw-image") || document.body.classList.contains("hw-cut");
-    return { axis, d, lay, steps, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
+    return { axis, d, lay, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
   }
   function updatePlane() {
-    planeSel.disabled = !!shell.viewSetOn;
+    const cur = shell.current;
+    const apart = !!cur?.image && !document.body.classList.contains("hw-cut");
     const p = planeInfo();
-    if (!p) return;
-    if (document.activeElement !== planeSel && [...planeSel.options].some((q) => q.value === p.lay))
+    const n = p ? p.hi - p.lo + 1 : cur?.shape[0] ?? 0;
+    planeNav.hidden = track.hidden = !cur || structures.open || n < 2 && apart;
+    viewBar.hidden = session.mode === "annotate" || !cur || planeNav.hidden && setbar?.hidden !== false;
+    document.body.classList.toggle("hw-bar", !viewBar.hidden);
+    placeWarnings();
+    document.body.style.setProperty("--hw-bar", `${viewBar.offsetHeight}px`);
+    if (!core() || planeNav.hidden) return;
+    planeSel.disabled = !!shell.viewSetOn || apart;
+    planeSel.title = apart ? "Sections are separate pictures: they have one direction" : shell.viewSetOn ? "Views beside each other show this direction only" : "The direction of the planes; all: three directions and 3-D";
+    for (const e of planeNav.querySelectorAll("button, input")) e.disabled = !p;
+    planeSlider.disabled = !p;
+    track.style.visibility = p ? "" : "hidden";
+    if (!p) {
+      if (planeSel.value) planeSel.value = "";
+      planeLabel.textContent = "at an angle";
+      planeLabel.title = "The view is cut at an angle. Choose a direction to go through planes";
+      return;
+    }
+    if ((document.activeElement !== planeSel || !planeSel.value) && [...planeSel.options].some((q) => q.value === p.lay))
       planeSel.value = PLANE_AXIS[String(p.lay)] ? Object.keys(PLANE_AXIS).find((k) => PLANE_AXIS[k] === p.axis) : String(p.lay);
-    const z = Math.floor(p.pos[p.d] ?? 0);
-    planeLabel.textContent = `${p.axis} ${z}`;
-    planeLabel.title = `Plane ${z} of ${p.lo} to ${p.hi}`;
-    drawMarks(marks, planeMarks(shell.hook()?.trace?.regions?.() ?? [], p.axis, p.lo, p.hi), p.axis, goPlane);
+    const z = Math.max(p.lo, Math.min(p.hi, Math.floor(p.pos[p.d] ?? 0)));
+    planeLabel.textContent = `${z} (${p.lo}–${p.hi})`;
+    planeLabel.title = `Plane ${z} along ${p.axis}, of the planes ${p.lo} to ${p.hi}`;
+    midBtn.title = p.axis === "z" && shell.middleText?.() || "Go to the plane in the middle";
+    const drawn = session.mode === "annotate" ? shell.hook()?.trace?.regions?.() ?? [] : [];
+    shown = planeMarks(drawn, p.axis, p.lo, p.hi);
+    drawMarks(marks, shown, p.axis, goPlane);
     planeSlider.min = String(p.lo);
     planeSlider.max = String(p.hi);
     if (document.activeElement !== planeSlider) planeSlider.value = String(z);
+  }
+  async function goMiddle() {
+    const p = planeInfo();
+    if (!p) return;
+    const z = p.axis === "z" ? await shell.middle?.() : null;
+    goPlane(z ?? Math.floor((p.lo + p.hi) / 2));
+  }
+  function stepKey(key) {
+    if (!PLANE_KEYS[key] || planeNav.hidden || !planeInfo()) return false;
+    stepPlane(PLANE_KEYS[key]);
+    return true;
   }
   function goPlane(z) {
     const p = planeInfo();
@@ -9355,8 +10195,8 @@ async function installModes(o) {
     const c = core();
     const cur = shell.current;
     if (!c || !cur) return null;
-    const s = c.state();
-    const names = Object.keys(s.dimensions ?? {});
+    const s2 = c.state();
+    const names = Object.keys(s2.dimensions ?? {});
     const slab = cur.ids.length > 1;
     const ranges = {};
     for (const ax of ["x", "y"]) {
@@ -9368,8 +10208,8 @@ async function installModes(o) {
     }
     const panelPx = byId("ng")?.clientWidth || 800;
     const widthVox = cur.shape[SHAPE_INDEX.x] ?? 1;
-    const scale2 = Math.min(s.crossSectionScale ?? Infinity, widthVox / 8 / panelPx);
-    return { seed, n: 20, base: [...s.position ?? c.position()], ranges, crossSectionScale: Number.isFinite(scale2) ? scale2 : void 0 };
+    const scale2 = Math.min(s2.crossSectionScale ?? Infinity, widthVox / 8 / panelPx);
+    return { seed, n: 20, base: [...s2.position ?? c.position()], ranges, crossSectionScale: Number.isFinite(scale2) ? scale2 : void 0 };
   }
   function newQueue(seed = Math.floor(Math.random() * 2 ** 31)) {
     const q = queueSpec(seed);
@@ -9392,11 +10232,11 @@ async function installModes(o) {
     const c = core();
     const slab = slabNow();
     if (!c || !slab) return;
-    const s = c.state();
+    const s2 = c.state();
     const it = {
       id: `view${review.items.length + 1}`,
-      position: [...s.position ?? []],
-      crossSectionScale: s.crossSectionScale,
+      position: [...s2.position ?? []],
+      crossSectionScale: s2.crossSectionScale,
       question: "Added from the view"
     };
     review = { ...review, items: [...review.items, it], i: review.items.length, slab };
@@ -9447,11 +10287,11 @@ async function installModes(o) {
     syncReview();
     const c = core();
     if (!c || !review.items[review.i]) return;
-    const s = c.state();
-    const visible = (s.layers ?? []).filter((l) => l.visible !== false).map((l) => l.name);
+    const s2 = c.state();
+    const visible = (s2.layers ?? []).filter((l) => l.visible !== false).map((l) => l.name);
     const view = {
-      position: [...s.position ?? []],
-      ...s.crossSectionScale !== void 0 ? { crossSectionScale: s.crossSectionScale } : {},
+      position: [...s2.position ?? []],
+      ...s2.crossSectionScale !== void 0 ? { crossSectionScale: s2.crossSectionScale } : {},
       ...shell.imageShown ? { image: shell.imageShown } : {}
     };
     review = decide(review, {
@@ -9605,7 +10445,9 @@ async function installModes(o) {
     if (e.ctrlKey || e.metaKey || e.altKey || typing || document.querySelector("dialog[open]")) return;
     const k = e.key.toLowerCase();
     let used = false;
-    if (session.mode === "explore" && k === "t" && !e.shiftKey) {
+    if (session.mode !== "annotate" && !structures.open && stepKey(e.key)) {
+      used = true;
+    } else if (session.mode === "explore" && k === "t" && !e.shiftKey) {
       used = true;
       if (!e.repeat) setListWidth(nextListWidth(listWidth));
     } else if (session.mode === "explore" && (k === "j" || k === "k") && !e.shiftKey) {
@@ -9646,8 +10488,9 @@ async function installModes(o) {
         syncTool();
       } else if (k === "h" && chosen) t?.setHidden?.(chosen.id, !chosen.hidden);
       else if ((e.key === "Delete" || e.key === "Backspace") && !inFrame(e) && t?.selection?.()) t.deleteKey?.(e);
-      else if (PLANE_KEYS[e.key] && planeInfo()?.steps) stepPlane(PLANE_KEYS[e.key]);
+      else if (stepKey(e.key)) used = true;
       else if (k === "m") flashReference();
+      else if (k === RUN_KEY.toLowerCase() && !e.shiftKey) switchRun();
       else used = false;
     } else if (session.mode === "review" && structures.open) {
       used = structures.key(e);
@@ -9709,6 +10552,7 @@ async function installModes(o) {
     dataLine.textContent = session.mode === "annotate" && !image && !none ? `${at.sub} · ${at.sample}${at.mode === "strip" ? ` · ${where}` : ""}${cur ? "" : " …"}` : image ?? none ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? "" : " …"}`;
   }
   let tick = 0;
+  let pickedBefore = "";
   setInterval(() => {
     const c = core();
     renderDataLine();
@@ -9738,10 +10582,15 @@ async function installModes(o) {
     renderStains();
     placeFeet();
     placeDisplay();
+    updatePlane();
     if (session.mode === "annotate") {
-      updatePlane();
       syncTool();
       renderLabel();
+      const t = shell.hook()?.trace;
+      const picked = t?.selection?.()?.id ?? t?.proposals?.().find((x) => x.chosen)?.id ?? "";
+      if (picked && picked !== pickedBefore && runs.tab === "run") runs.show("list");
+      pickedBefore = picked;
+      runs.render();
       if (tick % 2 === 0) renderRef();
       void checkThickness();
       const help = viewer()?.helpPanelState?.location;
@@ -9765,8 +10614,9 @@ async function installModes(o) {
   render();
   renderDataLine();
   new MutationObserver(() => renderDataLine()).observe(document.body, { attributes: true, attributeFilter: ["data-hw-none"] });
-  if (decoded.notice) status.append(h("span", { className: "hw-notice", role: "alert" }, decoded.notice));
+  if (decoded2.notice) status.append(h("span", { className: "hw-notice", role: "alert" }, decoded2.notice));
   const api = {
+    updatePlane,
     get mode() {
       return session.mode;
     },
@@ -9810,7 +10660,7 @@ async function installModes(o) {
     dropReview: dropReview2,
     openDisplay: () => showDisplay(true),
     beside: explore.beside,
-    notice: decoded.notice,
+    notice: decoded2.notice,
     structures
   };
   return api;
@@ -9830,6 +10680,7 @@ export {
   MODES,
   MODE_SPECS,
   REASONS,
+  RUN_KEY,
   SHOWN_MODES,
   TOOLS,
   blindHides,

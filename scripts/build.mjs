@@ -22,6 +22,7 @@ const MODULES = {
   'packages/runtime/src/worker.ts': 'demo/runtime-worker.js',
   'packages/annotate/src/trace.ts': 'demo/trace.js',
   'packages/annotate/src/labels.ts': 'demo/labels.js',
+  'packages/annotate/src/proposals.ts': 'demo/proposals.js',
   'packages/annotate/src/comments.ts': 'demo/comments.js',
   'packages/annotate/src/project.ts': 'demo/project.js',
   'packages/app/src/review-panel.ts': 'demo/review.js',
@@ -41,6 +42,8 @@ const MODULES = {
   'packages/app/src/image.ts': 'demo/image.js',
   'packages/app/src/open-data.ts': 'demo/open-data.js',
   'packages/readers/src/worker.ts': 'demo/reader-worker.js',
+  'packages/app/src/regions/index.ts': 'demo/regions.js',
+  'packages/app/src/warnings.ts': 'demo/warnings.js',
   'packages/app/src/compare/index.ts': 'demo/views.js',
   'packages/app/src/compare/set-bar.ts': 'demo/view-sets.js',
 };

@@ -50,11 +50,16 @@ const fb = await page.$('#ng').then((e) => e.boundingBox());
 const pr = await frame.evaluate(() => { const p = [...window.viewer.display.panels].find((q) => q.sliceView && q.element.getBoundingClientRect().width > 100), b = p.element.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; });
 const cx = fb.x + pr.x + pr.w * 0.4, cy = fb.y + pr.y + pr.h * 0.5, S = 60;
 
-const settle = () => frame.evaluate(async () => {
-  const frames = (n) => new Promise((res) => { const step = () => (--n <= 0 ? res() : requestAnimationFrame(step)); requestAnimationFrame(step); });
-  for (let i = 0; i < 600 && !window.viewer.isReady(); i++) await frames(2);
-  await frames(3);
-});
+/** the picture is complete. A part of the image that comes between two pictures would count as a difference between them. The page answers after four
+ *  minutes at the latest, and asks again then (#442) */
+const settle = async () => {
+  const whole = await frame.evaluate(async (ms) => {
+    const frames = (n) => new Promise((res) => { const step = () => (--n <= 0 ? res() : requestAnimationFrame(step)); requestAnimationFrame(step); }), from = Date.now();
+    while (!window.viewer.isReady() && Date.now() - from < ms) await frames(2);
+    await frames(3); return window.viewer.isReady();
+  }, 300000);
+  if (!whole) problems.push('the picture was not complete after 5 minutes');
+};
 const show = (name, on) => frame.evaluate(([n, v]) => window.viewer.layerManager.getLayerByName(n).setVisible(v), [name, on]);
 const clip = { x: cx - S - 12, y: cy - S - 12, width: 2 * S + 24, height: 2 * S + 24 };   // the panel region around the square, in page pixels
 async function look(p) {                                                     // p: a level-0 plane index (global z of its centre: p + 0.5)
