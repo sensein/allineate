@@ -1060,7 +1060,7 @@ function tell(text, kind = '', id = '', ms = { hint: 0, error: 9000, added: 6000
   if (kind === 'added' || kind === 'undo') el.append(act('Undo', (t) => t.undo()));
   if (kind === 'back') el.append(act('Discard', (t) => { t.dropUnsaved(); keepView(); }));
   if (stays && stays.act) { const b = act(stays.act[0]); b.onclick = stays.act[1]; el.append(b); }
-  const keep = !!text && ms < 0; el.toggleAttribute('data-keep', keep); if (keep) { el.append(act('OK')); ms = 0; }   // the person has to read it: nothing that comes by itself takes its place
+  const keep = !!text && ms < 0; el.toggleAttribute('data-keep', keep); if (keep) { const ok = act('OK'); ok.onclick = () => tell(''); el.append(ok); ms = 0; }   // the person has to read it: nothing that comes by itself takes its place
   if (stays) { const ok = act('OK'); ok.onclick = () => { stays.close(); failure = null; tell(''); }; el.append(ok); }
   el.dataset.kind = kind; el.toggleAttribute('data-failed', !!stays); el.hidden = !text; clearTimeout(tellTimer);
   if (text && !keep && (ms || (failure && !stays && kind !== 'back'))) tellTimer = setTimeout(() => tell(''), ms || 6000);
