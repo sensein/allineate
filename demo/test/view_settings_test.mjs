@@ -104,7 +104,8 @@ await s.context().close();
 
 // a low window: the panel opens below the row with the views, and leaves its button free
 for (const [width, height] of [[1100, 520], [1024, 600], [1280, 720]]) {
-  const l = await start(`${URL0}?app=explore&sub=MITU01&stain=NN&sample=98&views=stains`, 4, { viewport: { width, height } }), box = (q) => l.locator(q).boundingBox(), [a, bar, b] = [await box('#hw-display-pop'), await box('#hw-viewbar'), await box('#hw-display')];
+  const l = await (await browser.newContext({ viewport: { width, height } })).newPage(); await l.goto(`${URL0}?app=explore&sub=MITU01&stain=NN&sample=98&views=stains`); await l.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready && h.sets && h.sets.on && !h.sets.info().loading; }, null, { timeout: 180000 }); await sleep(2000);   // not all views have room here
+  await D.open(l); await sleep(900); const box = (q) => l.locator(q).boundingBox(), [a, bar, b] = [await box('#hw-display-pop'), await box('#hw-viewbar'), await box('#hw-display')];
   check(`${width} x ${height}: the panel is below the row with the views, and its button is free`, a.y >= bar.y + bar.height && a.height >= 120 && (a.x >= b.x + b.width || a.y + a.height <= b.y), JSON.stringify([a, bar, b])); await l.screenshot({ path: path.join(SHOTS, `view_settings_low_${width}.png`) }); await l.context().close();
 }
 
