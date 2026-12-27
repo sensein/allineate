@@ -679,6 +679,22 @@ describe('work of a tab that is only still loading (#575)', () => {
       expect([b.kept.has(a.id), b.done.has(a.id)]).toEqual([true, false]);
     }
   });
+  it('goes at once when the person asks for that, but not when its own tab has it again', async () => {
+    const { b, a, c } = await two();
+    later(30_000);
+    const [d] = await c.find('a');
+    expect([await c.claim(d!), await c.remove(d!), await c.stillKept(d!), b.kept.has(a.id)]).toEqual(['ours', true, true, true]);
+    const again = b.page({ now: 'of a' });
+    again.adopt((await again.own('a'))!.draft!);
+    await again.flush();
+    expect([await c.removeNow(d!), b.kept.has(a.id)]).toEqual(['open', true]);
+    const e = await two();
+    later(30_000);
+    const [f] = await e.c.find('a');
+    expect([await e.c.claim(f!), await e.c.remove(f!), await e.c.removeNow(f!)]).toEqual(['ours', true, 'gone']);
+    expect([e.b.kept.has(e.a.id), await e.c.stillKept(f!), await e.c.removeNow(f!)]).toEqual([false, false, 'gone']);
+    expect(await e.b.page({ now: null }).own('a')).toMatchObject({ draft: null, deleted: true });
+  });
   it('is not deleted when its tab has written more since, and is gone at once when it is of this tab', async () => {
     const { b, a, c } = await two();
     later(30_000);

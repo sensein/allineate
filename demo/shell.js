@@ -1440,9 +1440,19 @@ async function offerDrafts(o) {
   else if (r.button === 'save') await window.__project.save();                    // then it is asked about again
   else if (!['take', 'delete'].includes(r.button)) no.add(d.id);
   else if ((of = await drafts.claim(d)) !== 'ours') tell(of === 'open' ? 'This work is open in another tab now.' : 'This work is not there any more. It was brought back or deleted in another tab.', 'error');
-  else if (r.button === 'delete') { if (await drafts.remove(d)) { notHere = null; tell('The unsaved work was deleted.'); } else { no.add(d.id); tell('The unsaved work could not be deleted. It is still kept in this browser.', 'error'); } }
+  else if (r.button === 'delete') { if (await drafts.remove(d)) { notHere = null; await sayDeleted(d); } else { no.add(d.id); tell('The unsaved work could not be deleted. It is still kept in this browser.', 'error'); } }
   else { await drafts.flush(); const back = traceApi() === o.t ? await bringBack(o, d, false) : null; if (!back) drafts.release(d.id); if (back) tell(backText(o, d), '', '', o.part === d.id ? 15000 : undefined); if (back !== null) return; }   // null: the person did something here meanwhile, and is asked again
   o.asks = false;
+}
+/** "Delete it" was pressed: the page says what the browser still has, and for how long, and can remove that at once. It goes away by itself */
+async function sayDeleted(d) {
+  if (!(await drafts.stillKept(d))) { tell('The unsaved work was deleted.'); return; }
+  tell(`Deleted. For ${Math.round(Drafts.deletedFor / 60000)} minutes, only the tab that it came from can bring it back.`, '', '', 12000);
+  const b = document.createElement('button'); b.type = 'button'; b.id = 'told-forgood'; b.textContent = 'Delete for good now'; $('told').append(b);
+  b.onclick = async () => {
+    b.disabled = true; const r = await drafts.removeNow(d);
+    tell({ gone: 'The unsaved work is deleted for good.', open: 'It was not deleted: the tab that it came from is open again and has it.', kept: 'The browser refused. The unsaved work is still kept for that time.' }[r], r === 'gone' ? '' : 'error');
+  };
 }
 /** a new Neuroglancer frame (another sample, a link): push the controls into it */
 function meet(t) {
