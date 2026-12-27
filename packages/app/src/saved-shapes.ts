@@ -7,7 +7,7 @@ import { noneAway, readTalk, withoutTalk, type Away, type KeptTalk } from '../..
 /** the part of trace-ui.js that this uses */
 export interface SavedTrace<S> {
   parked(): { asset: string; away: Away; state: S | null } | null;
-  takeDraft(state: S, pin: boolean): Promise<void>;
+  takeDraft(state: S, pin: boolean, may?: () => boolean): Promise<boolean>;
   miss(a: Away): void;
 }
 interface View<S> {
@@ -17,8 +17,8 @@ interface View<S> {
 export interface ProjectOf<H, P> {
   shownIn(h: H): P | null;
   follow(h: H, p: P): void;
-  /** shows what the open project file has of this image; false: nothing */
-  openFor(h: H, asset: string): Promise<boolean>;
+  /** shows what the open project file has of this image; null: nothing */
+  openFor(h: H, asset: string): Promise<boolean> | null;
   /** the open project file: another object for each one */
   idOf(): object | null;
 }
@@ -85,43 +85,59 @@ export class SavedShapes<S, P extends { sets: number; id: object }, H extends Vi
   /** The image is open again. plain: no link, file or project brought its shapes, and no unsaved work; empty: it shows none. Then its saved shapes
    *  come back ('back'), or they are away ('missing'). `still`: the view is on screen yet; `kept`: keeps the view for a reload, before the copy
    *  here goes. null: there was nothing, or the view went.
-   *  An image that the open project file has labels of gets them from there */
+   *  An image that the open project file has labels of gets them from there
+   *  again: the browser loaded the viewer's page alone again (#568), and its view has the outlines of all shapes. They come back whole, with the
+   *  work that was not saved (now). empty: nothing was drawn there since. may: asked once the image has
+   *  answered, whether that is still so; else what the person did stays, and these count as away */
   async back(
     h: H,
     asset: string,
     {
       plain,
       empty,
+      again,
       still,
+      may,
       kept,
       failed,
-    }: { plain: boolean; empty: boolean; still: () => boolean; kept: () => void; failed: (e: unknown) => void },
+    }: {
+      plain: boolean;
+      empty: boolean;
+      again?: { now: S | null } | null;
+      still: () => boolean;
+      may?: () => boolean;
+      kept: () => void;
+      failed: (e: unknown) => void;
+    },
   ): Promise<'back' | 'missing' | null> {
-    const k = this.of.get(asset);
+    const k = this.of.get(asset) ?? (again?.now ? { away: null, state: null, project: null } : null);
     const file = this.project();
     let how: 'back' | 'missing' | null = null;
     // the open project file has labels of this image, too, and they were not on screen since it was opened (#565)
-    if (plain && empty && !(k?.state && k.project && k.project.id === file.idOf())) {
+    const has = !again && plain && empty && !(k?.state && k.project && k.project.id === file.idOf()) ? file.openFor(h, asset) : null;
+    if (has) {
       try {
-        if (await file.openFor(h, asset)) how = 'back';
+        if (await has) how = 'back';
       } catch (e) {
         failed(e);
       }
       if (!still()) return null;
     }
     if (!k && !how) return null;
-    if (!how && plain && empty && k?.state) {
+    const state = again?.now ?? k?.state;
+    const mine = again ? !!state : plain; // again, without a state: the view brings back what it has, as at the start of the page
+    if (!how && mine && empty && state) {
       try {
-        await h.trace.takeDraft(k.state, false);
+        const came = await h.trace.takeDraft(state, !!again, may);
         if (!still()) return null;
-        if (k.project) file.follow(h, k.project);
-        how = 'back';
+        if (came && k?.project) file.follow(h, k.project);
+        if (came) how = 'back';
       } catch (e) {
         failed(e);
       }
     }
     if (!still()) return null;
-    if (plain && !how && k?.away) {
+    if (mine && !how && k?.away) {
       h.trace.miss(k.away);
       how = 'missing';
     }

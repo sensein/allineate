@@ -42,9 +42,7 @@ export class Zarr implements VolumeLike {
   bytes: number;
   /** ms to wait before each retry of a failed chunk fetch (backoff) */
   static retryDelays: number[];
-  /** ms for one read of a metadata file that is not behind the others, or of a listing; then it is tried again */
-  static metaLimit: number;
-  /** ms without anything from the archive until a read of image data is given up, and tried once more */
+  /** ms without anything from the archive until a read is given up, and tried again */
   static quietLimit: number;
   static reads: typeof READS;
   base: string;
@@ -111,8 +109,31 @@ export class Line {
   go<T>(level: number, fn: () => Promise<T>, signal?: AbortSignal): Promise<T>;
 }
 export const LINE: Line;
-/** the reads of image data that run now, each with a time limit for silence; `heard`: when something last came (Date.now()); `hear`: something did */
-export const READS: { on: Set<unknown>; heard: number; n: number; answered: number; all: boolean; hear(): void };
+/**
+ * the reads from the archive that run now, each with a time limit for silence; `heard`: when something last came (Date.now()); `answered`: when the
+ * latest of those that were answered was asked for; `hear`: something came, `answered` for a read of another copy of the file; a read's `last`: when
+ * something last came that counts for it, `small`: it is a small file or a list of files
+ */
+export const READS: {
+  on: Set<{ last: number; small: boolean }>;
+  heard: number;
+  /** when the last read was asked for: ms, no two alike */
+  n: number;
+  answered: number;
+  all: boolean;
+  /** how many parts are on their way that are heard only when they are whole (the MRI) */
+  outside: number;
+  hear(answered?: number): void;
+  /** each second: what came for `other`, the copy of the file in the viewer's frame */
+  follow(other?: Pick<typeof READS, 'heard' | 'answered' | 'outside'> | null): void;
+  /** whether nothing came for too long for what waits since `since` */
+  late(since: number): boolean;
+  go<T>(
+    signal: AbortSignal,
+    read: (signal: AbortSignal, came: () => void) => Promise<T>,
+    how?: { behind?: boolean; small?: boolean },
+  ): Promise<T>;
+};
 
 /** Several strips stacked along y (a stitched slab), with the same interface as Zarr. */
 export class Slab implements VolumeLike {

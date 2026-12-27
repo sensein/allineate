@@ -50,6 +50,15 @@ describe('the missing parts', () => {
     mri.s[VISIBLE * 3] = 1; // let go
     expect(await look()).toBe(2);
   });
+  it('and those on their way, of images that Neuroglancer reads itself, in view or not', async () => {
+    const mri = source(ARCHIVE, [DOWNLOADING, VISIBLE, 2], [DOWNLOADING, PREFETCH, 3], [QUEUED, VISIBLE, 9], [FAILED, VISIBLE, 1]);
+    const p = new MissingParts(viewer(mri, source(own('slab'), [DOWNLOADING, VISIBLE, 5]), source(null, [DOWNLOADING, VISIBLE, 1])));
+    await p.look();
+    expect(p.coming).toBe(5);
+    mri.s.fill(0);
+    await p.look();
+    expect(p.coming).toBe(0);
+  });
   it('are asked for again, level by level, and a count from before that does not bring them back', async () => {
     const [bad, good] = [source(ARCHIVE, [FAILED, VISIBLE, 1]), source(ARCHIVE, [DOWNLOADING, VISIBLE, 1])];
     const p = new MissingParts(viewer(bad, good));
