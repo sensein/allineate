@@ -144,7 +144,10 @@ function unsaved(next) {
   try { t = h && h.trace && h.trace.unsaved(); notes = h && savedNotes.hook === h ? drawnNotes(h).filter((a) => !savedNotes.has.has(a)) : []; } catch (e) { /* starting: nothing drawn yet */ }
   const keep = 'keep with "Export labels" in Annotate, or "Save project"';
   if (t && t.own) out.push(`${some(t.own, 'traced label')} (${keep})`); else if (t && t.changed) out.push(`changes to ${t.loaded ? 'the labels loaded from a file' : 'labels saved before'} (${keep})`);
-  if (t && t.away) out.push(`${h.trace.awayKinds() || 'comments or label sets'} of the saved file that the reload could not bring back (open the file again)`);
+  if (t && t.away) {                                                             // shapes that wait for an approval (#531) come back with it
+    const w = h.trace.waiting || 0, k = h.trace.awayKinds(); if (w) out.push(`${some(w, 'shape')} that wait${w === 1 ? 's' : ''} for your approval in the bar above (approve ${w === 1 ? 'it' : 'them'}, or open the file again)`);
+    if (k || !w) out.push(`${k || 'comments or label sets'} of the saved file that the reload could not bring back (open the file again)`);
+  }
   if (t && t.drawing) out.push('a shape that is not finished');
   const begun = (window.__modes && window.__modes.unsentComments) || 0; if (begun) out.push(`${some(begun, 'comment')} that you began and did not send`);
   if (notes.length) out.push(`${some(notes.length, 'annotation')} drawn with Neuroglancer's tools (keep with "Save project")`);
@@ -1092,7 +1095,8 @@ const nowSaid = (way, names) => { for (const n of names) saidNames[way].add(n); 
 /** before a file is made: what the last one has and this page does not, since a reload (#506). False: do not save */
 async function askAway() {
   const t = traceApi(), text = t && t.away(true); if (!text) return true;
-  const r = await askChoice({ doc: document, id: 'away-dialog', title: 'Save without them?', intro: `${text}.`, lines: ['The new file will not have them.', 'To keep them, open the saved file again before you go on. Do not write over it.'],
+  const waits = t.waiting && !t.awayKinds(true);                                 // they only wait for an approval (#531)
+  const r = await askChoice({ doc: document, id: 'away-dialog', title: 'Save without them?', intro: `${text}.`, lines: ['The new file will not have them.', waits ? 'To keep them, approve them in the bar above before you save.' : 'To keep them, open the saved file again before you go on. Do not write over it.'],
     buttons: [{ id: 'cancel', label: 'Do not save', primary: true }, { id: 'save', label: 'Save without them' }] });
   if (r.button !== 'save') { shutAway = null; return false; }
   return true;

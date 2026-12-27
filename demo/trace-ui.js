@@ -100,20 +100,38 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const back = (() => { try { const f = window.parent !== window && window.parent.__talkAgain; return f ? readTalk(f()) : null; } catch (e) { return null; } })(), left = new Map(back ? back.of : []), loose = new WeakSet();   // another origin above: none
   let away = back ? back.away : null, renew = 0, seenAway = {}, asked = !(back && back.asset);
   const imageIds = () => { try { return imageSource(core.state()).ids.join('+'); } catch (e) { return null; } };   // null: there is none yet
-  // own: the shapes drawn here, as last saved, that the reload is to bring back from the view (#531). Until the redraw has them, they are away while
-  // their layer waits for the person's approval (gated), and once nothing brings them any more: the person drew or loaded first, or the redraw gave up
-  const own = new Set(back ? back.own || [] : []), notHere = (ids) => { const here = new Set(store.shapes.map((q) => q.id)); return ids.filter((id) => !here.has(id)); }; let gated = false;
+  // own: the shapes drawn here, as last saved, that the reload is to bring back from the view (#531). One that is not here waits while its layer waits
+  // for the person's approval (gated) and the view still has its outline, on a layer on screen. It is missing once nothing brings it: no outline, a
+  // layer hidden or gone, the person drew or loaded first, or the redraw gave up. One removed here is not missing. While the redraw runs, its end says
+  const own = new Set(back ? back.own || [] : []), notHere = (ids) => { const here = new Set([...store.shapes.map((q) => q.id), ...store.edits.map((e) => e.removed)]); return ids.filter((id) => !here.has(id)); }; let gated = false;
+  /** the shapes whose outline is in the view, on a layer on screen: a redraw brings them. A layer of one person (#515: `trace: regions__carol`) is of its label set */
+  const inView = () => {
+    const on = new Set((core.state().layers || []).filter((l) => l.visible !== false).map((l) => String(l.name).replace(/__.*$/, ''))), out = new Set();
+    for (const a of (outlineLayer() || {}).annotations || []) { try { if (on.has('trace: ' + JSON.parse(a.description).task)) out.add(String(a.id).replace(/^trace-/, '')); } catch (e) { /* not an outline of a shape */ } }
+    return out;
+  };
+  /** own shapes that are not here (off): those that wait for the approval, and those that nothing brings (late) */
+  function ownNow() {
+    const off = own.size && asked ? notHere([...own]) : [], come = off.length && !rebuilding && !gaveUp && !store.edits.length ? inView() : null;   // serve() redraws only into no shapes
+    return { off, waits: come && gated ? off.filter((id) => come.has(id)) : [], late: rebuilding ? [] : come ? off.filter((id) => !come.has(id)) : off };
+  }
   /** what is away now. Not of another image that the person chose while the page started, and not what a file brought back; it comes again with Undo.
    *  The shapes of a file are here when they are in the list or were removed here (#254), as are their comments, and its labels when that file is open */
   function awayNow() {
     if (!asked) { const id = imageIds(); if (id) { asked = true; if (id !== back.asset) { left.clear(); away = null; own.clear(); } } }
-    const late = own.size && (gated || gaveUp || (!rebuilding && store.edits.length > 0)) ? notHere([...own]) : [], waits = gated && !store.edits.length, key = `${late.length} ${waits}`;
-    if (!away && !late.length) return null; if (seenAway.of !== away || seenAway.store !== store || seenAway.rev !== store.rev || seenAway.key !== key) {
+    const { waits, late } = ownNow(), key = `${late.join(' ')} ${waits.length}`;
+    if (!away && !late.length && !waits.length) return null; if (seenAway.of !== away || seenAway.store !== store || seenAway.rev !== store.rev || seenAway.key !== key) {
       const removed = store.edits.filter((e) => e.removed).map((e) => e.removed), lists = [...store.shapes.map(recordsOf), ...removed.map((id) => fromFile.get(id) || NO_RECORDS)];
       const file = away && fileHere(stillAway(away, lists), [...store.shapes.map((q) => q.id), ...removed], store.edits.filter((e) => e.loaded).map(fileOf));
-      seenAway = { of: away, store, rev: store.rev, key, now: !late.length ? file : waits ? { ...NONE_AWAY, ...file, waiting: late.length } : withMissing(file, late) };
+      seenAway = { of: away, store, rev: store.rev, key, now: waits.length ? { ...NONE_AWAY, ...withMissing(file, late), waiting: waits.length } : withMissing(file, late) };
     }
     return seenAway.now;
+  }
+  /** what a file made now would not have: what is away, the comments of shapes that are not here, and own shapes that are not here. Those
+   *  that wait, and their comments, are said as waiting */
+  function awayAll() {
+    const { off, waits } = ownNow(), w = new Set(waits);
+    return [...left].filter(([id]) => !w.has(id)).reduce((a, [, l]) => alsoAway(a, l), withMissing(awayNow(), off.filter((id) => !w.has(id))));
   }
   const mine = new Set(back ? back.mine : []), fromFile = new Map(), talks = new WeakMap(), NO_RECORDS = [];
   const recordsOf = (s) => s.records || NO_RECORDS, talkOf = (s) => { const l = recordsOf(s); if (!l.length) return null; if (!talks.has(l)) talks.set(l, countComments(l)); return talks.get(l); };
@@ -1043,14 +1061,12 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     unsaved, mark, saved(m) { saved = m; away = null; own.clear(); heard(); },   // the person was asked about what is away (shell.js)
     /** goes up when the view that the tab keeps for a reload may have a text of a comment that was deleted since */
     get renew() { return renew; },
-    /** how many shapes of the saved file wait for the person's approval of their layer (#531) */
+    /** how many shapes, as last saved, wait for the person's approval of their layer (#531) */
     get waiting() { const a = awayNow(); return (a && a.waiting) || 0; },
     /** what the last file has and this page does not since a reload, in words, or null. all: also what is still to come */
-    away(all = false) {
-      const now = awayNow(), a = all ? [...left.values()].reduce(alsoAway, now) : now; return noneAway(a) ? null : awayText(a);
-    },
-    /** the same in short ("shapes and comments"), or null */
-    awayKinds(all = false) { const now = awayNow(), a = all ? [...left.values()].reduce(alsoAway, now) : now; return noneAway(a) ? null : awayKinds(a); },
+    away(all = false) { const a = all ? awayAll() : awayNow(); return noneAway(a) ? null : awayText(a); },
+    /** the same in short ("shapes and comments"), or null. Not the shapes that wait (waiting) */
+    awayKinds(all = false) { const a = all ? awayAll() : awayNow(); return noneAway({ ...NONE_AWAY, ...a, waiting: 0 }) ? null : awayKinds(a); },
     /** the comments as they were last saved, for a reload (KeptTalk of comments.ts). Those on the shapes of a file stay in that file, as the shapes do */
     savedTalk() {
       const of = [...left], changed = back ? back.changed.filter((id) => left.has(id)) : [], ids = new Set(); awayNow(); let gone = stillAway(away, [...saved.edits].filter((e) => e.shape && !e.loaded).map((e) => recordsOf(e.shape))) || NONE_AWAY;
