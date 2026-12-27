@@ -4697,7 +4697,7 @@ function runLabels(m, labels) {
 }
 var inputName = (i) => {
   const name = shownText(i.layer, 60);
-  return !i.stain || name.split(/\W+/).includes(i.stain) ? name : `${i.stain} (${name})`;
+  return !i.stain || name.split(/\W+/).includes(i.stain) ? name : `${i.stain}, ${name}`;
 };
 var s = (n, what) => `${n} ${what}${n === 1 ? "" : "s"}`;
 function resultLines(r) {
