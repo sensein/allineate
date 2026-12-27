@@ -239,6 +239,11 @@ the camera of the viewer has the outlines and that first sentence in it. A broke
 keeps the layer on. If something is wrong, mark it in **Annotate** and add a comment. The regions of a slab fit its strips at their
 corrected places. They go off while **Strips where the files put them** is on, and need the whole slab. Even illumination does not matter to them.
 
+**Regions over the MRI.** The MRI beside a slab of MITU01 shows its own regions, not those of the slab. They have the same names and colors, so a region
+looks the same on both sides. They reach as far as the MRI does. They come coarse first and get sharp when more has loaded. The MRI itself lies about 1 mm
+(median) off the slab, so the pointer does not mark exactly the same place in the two views. The warning sign says so. The photo has
+the regions of the slab.
+
 **Even illumination**, at the top of the **Display** panel, removes the strips, the fine lines and the change of brightness with
 depth from the display. It is on at first; the switch or the key **I** shows the stored image. Next to it the page says what
 you see: **even**, **stored** or **no correction**. Click that for the reason. The correction can also add soft light or dark

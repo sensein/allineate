@@ -440,6 +440,7 @@ export function installRegions(o: RegionsOptions) {
       { text: UNCHECKED },
       ...(over ? [{ text: over }] : []),
       ...(mri && own ? [{ text: MRI_OFF }] : []),
+      ...(mri && own && own.drawn(at) === null ? [{ text: 'The regions of the MRI are loading. This can take a minute or more.' }] : []),
       ...(mri && now.mri?.failed ? [{ text: 'The labels of the MRI could not be read, so it shows those of the slab.' }] : []),
       ...f.blind.filter((b) => stains.has(b.stain)).map((b) => ({ text: b.text })),
       ...f.warn.filter((w) => !w.stain || stains.has(w.stain)),
@@ -527,7 +528,7 @@ export function installRegions(o: RegionsOptions) {
               terms,
               bytes,
               part,
-              changed: () => layer?.o.redraw(),
+              changed: () => (layer?.o.redraw(), warnNow()),
               log: o.log,
             })
           : null;
