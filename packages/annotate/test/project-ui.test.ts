@@ -40,8 +40,11 @@ class FakeTrace {
   async loadFile(f: File) {
     return this.loadJson(await f.text());
   }
-  async loadJson(text: string) {
-    if (this.loaded) throw new Error('labels from a file are already loaded');
+  /** `replace`: in place of the labels on screen (a project file, #526) */
+  async loadJson(text: string, replace = false) {
+    if (refuse) throw new Error('these labels belong to another volume');
+    if (this.loaded && !replace) throw new Error('labels from a file are already loaded');
+    if (replace) this.clear();
     this.loaded = text;
     this.rev++;
     return { blocks: 1, outlines: 0 };
@@ -112,6 +115,8 @@ let marking: boolean;
 let told: string[];
 /** code for the Python editor that a load offered to the review panel (shell.js) */
 let offered: { code: string; source: string }[];
+/** the labels of the next file cannot be opened */
+let refuse: boolean;
 
 beforeEach(() => {
   els = {};
@@ -125,6 +130,7 @@ beforeEach(() => {
   marking = false;
   told = [];
   offered = [];
+  refuse = false;
   shown = [];
   asked = [];
   mayNames = true;
@@ -417,18 +423,28 @@ describe('project file in the modes UI', () => {
     const order: string[] = [];
     const t = trace();
     const loadJson = t.loadJson.bind(t);
-    t.loadJson = async (text: string) => {
-      order.push(`labels in ${modesAsked.at(-1)}`);
-      return loadJson(text);
+    t.loadJson = async (text: string, replace?: boolean) => {
+      order.push(`labels in ${modesAsked.at(-1) ?? 'explore'}`);
+      return loadJson(text, replace);
     };
     await project.load(await file([{ name: 'trace', text: FIRST }]));
     expect(modesAsked).toEqual(['annotate']); // asked once: the mode shown is not asked again
-    expect(order).toEqual(['labels in annotate']); // the mode comes first, then the view and its labels
+    // a file with a view gets its mode first, so the new viewer has that mode's layout. Without a view the page stays as it
+    // is until the labels are there (#526): the mode comes after them. The labels do not depend on the mode, which sets the
+    // layout, the tools and the panels
+    expect(order).toEqual(['labels in explore']);
     withModes = false; // the page without the modes UI: nothing to switch
     trace().clear();
     await project.load(await file([{ name: 'trace', text: FIRST }]));
     expect(project.last?.ok, project.last?.msg).toBe(true);
     expect(modesAsked).toEqual(['annotate']);
+    withModes = true; // labels that cannot be opened leave the mode as it was, as they leave the shapes (#526)
+    modesAsked = ['review'];
+    refuse = true;
+    await project.load(await file([{ name: 'trace', text: FIRST }]));
+    expect(project.last?.ok).toBe(false);
+    expect(project.last?.msg).toMatch(/another volume\. The shapes on screen are as they were/);
+    expect(modesAsked).toEqual(['review']);
   });
   it('code for the Python editor waits in the review panel: no prompt, and the editor is not touched (#67)', async () => {
     const code = 'print("from the file")\n';

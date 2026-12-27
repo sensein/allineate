@@ -2058,6 +2058,7 @@ var TOOLS = [
   { name: "Freehand", id: "freehand", key: "d", how: "drag to draw a line; end where you started to close it" },
   { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter ends, the first corner closes" }
 ];
+var DISPLAY = { name: "Display", key: "C", title: "Black and white point, color and more of the image (key C)" };
 var KEY_LIST = [
   { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
   {
@@ -2088,6 +2089,8 @@ var KEY_LIST = [
       ["Wheel or , .", "plane before, next plane; with Shift + , . ten planes"],
       ["F", "next stain"],
       ["M", "hide or show model results"],
+      [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
+      [`Shift + ${DISPLAY.key}`, "Auto: black and white point from the part in view"],
       ["I", "even illumination on or off"]
     ]
   }

@@ -42,6 +42,18 @@ describe('which Zarr', () => {
     expect(readsImage([at(Y), at(Z)], { zarr: [part(Z), part(Y)] })).toBe(false);
     expect(readsImage(at(Z), null)).toBe(false);
   });
+  it('what follows a | in an address does not count', () => {
+    expect(zarrIdsOf(`${at(Z)}|zarr2:`)).toEqual([Z]);
+    expect(zarrIdsOf([`${at(Z)}|zarr2:|x`, { url: `${at(Y)}|` }])).toEqual([Z, Y]);
+    expect(zarrIdsOf(`${at(Z)}|a\nb`)).toBeNull();
+    expect(zarrIdsOf(`|${at(Z)}`)).toBeNull();
+  });
+  it('a very long address is read in a moment', () => {
+    const t0 = performance.now();
+    expect(zarrIdsOf(`${at(Z)}${'|'.repeat(200_000)}\n`)).toBeNull();
+    expect(zarrIdsOf(`${at(Z)}${'|'.repeat(200_000)}`)).toEqual([Z]);
+    expect(performance.now() - t0).toBeLessThan(2000);
+  });
   it('a shared state may read it only when this page has opened it', () => {
     const ctx = { site: 'https://here/', zarrIds: new Set<string>(), models: new Set<string>(), refKinds: new Set<string>() };
     expect(classifySource(at(Z), ctx).kind).toBe('host');

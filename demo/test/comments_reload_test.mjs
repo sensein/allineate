@@ -6,6 +6,7 @@ import fs from 'fs'; import path from 'path'; import { spawn } from 'child_proce
 import { act } from '../comments.js';
 import { readProject, resolveView, writeProject } from '../project.js';
 import { watchCsp } from './csp_watch.mjs';
+import { textIn } from './link.mjs';
 const PORT = +(process.env.PORT || 8457), HERE = path.dirname(fileURLToPath(import.meta.url)), SHOTS = process.env.SHOT_DIR || '.';
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -13,12 +14,13 @@ const URL1 = `http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01h3&stai
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const csp = watchCsp(browser), ctx = await browser.newContext({ viewport: { width: 1300, height: 850 } });
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 900) : '')); };
-// `test-old`: the tab kept its view with a page from before this change. `test-full`: the tab has no room for the comments
+// `test-nodraft`: the browser kept no unsaved work (#492), so only the view comes back. `test-old`: the tab kept its view with a page from before this change. `test-full`: the tab has no room for the comments
 await ctx.addInitScript(() => { try {
   if (window.top !== window) return; sessionStorage.setItem('hw-annotator', 'Ana');
   if (sessionStorage.getItem('test-old')) { sessionStorage.removeItem('test-old'); const v = JSON.parse(sessionStorage.getItem('hw-again')); delete v.again.talk; sessionStorage.setItem('hw-again', JSON.stringify(v)); }
   const other = sessionStorage.getItem('test-asset'); if (other) { sessionStorage.removeItem('test-asset'); const v = JSON.parse(sessionStorage.getItem('hw-again')); v.again.talk.asset = other; sessionStorage.setItem('hw-again', JSON.stringify(v)); }
   const crash = sessionStorage.getItem('test-crash'); if (crash) { sessionStorage.removeItem('test-crash'); sessionStorage.setItem('hw-again', crash); }
+  if (sessionStorage.getItem('test-nodraft')) { sessionStorage.removeItem('test-nodraft'); indexedDB.deleteDatabase('allineate-drafts'); }
   const put = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'hw-again' && window.__full && /"kind":"comment/.test(v)) throw new DOMException('full', 'QuotaExceededError'); return put.call(this, k, v); };
 } catch { /* a frame without storage */ } });
 const p = await ctx.newPage(); p.on('dialog', (d) => d.accept()); p.on('pageerror', (e) => check('page error', false, e.message));
@@ -42,7 +44,12 @@ const save = async (answer) => {
   const bytes = new Uint8Array(fs.readFileSync(await (await got).path())), doc = (await readProject(bytes)).labels[0].doc; await until(() => !window.__project.busy); return { away, bytes, doc, shapes: JSON.stringify(doc.annotations.map((a) => [a.id, a.properties.records || []])) };
 };
 const brings = (doc) => p.evaluate((d) => window.__shell.hook().trace.addComments([d], async () => true), doc), SAYS = /could not bring back/, notNow = async () => { await sleep(7000); return !SAYS.test((await state()).told); };
+const noDraft = () => p.evaluate(() => sessionStorage.setItem('test-nodraft', '1'));
 const tabHas = (text) => p.evaluate((t) => JSON.stringify(Object.entries(sessionStorage)).includes(t), text);
+
+/** the unsaved work that this browser keeps (#492), as text */
+const draft = () => p.evaluate(() => new Promise((res) => { const q = indexedDB.open('allineate-drafts'); q.onsuccess = () => { const g = q.result.transaction('drafts').objectStore('drafts').getAll(); g.onsuccess = () => { q.result.close(); res(JSON.stringify(g.result)); }; }; }));
+const drafts = async (re, has) => { for (let i = 0; i < 40; i++) { if (re.test(await draft()) === has) return true; await sleep(250); } return false; };
 
 // ---- saved, loaded again, saved again
 await p.goto(URL1); await ready(); await sleep(1000); await draw(0); await draw(800);
@@ -55,12 +62,14 @@ let two = await save(); check('saved again without a question: the comments of t
 await talk({ op: 'delete', of: id }); was = await state(); check('the text of a deleted comment leaves the tab at once', !(await tabHas('This one goes.'))); now = await again(2);
 check('a deletion that was not saved is still there after a reload, and still not saved', JSON.stringify(now.records) === JSON.stringify(was.records) && now.records[0].some((r) => r.kind === 'comment.delete' && r.by === 'Ana') && now.unsaved === 1, JSON.stringify(now));
 check('the tab does not keep the text of the deleted comment', !(await tabHas('This one goes.')) && await tabHas('This one stays.')); now = await again(2); check('... also after a second reload', now.unsaved === 1 && !(await tabHas('This one goes.')), JSON.stringify(now));
-one = await save(); now = await again(2); two = await save(); check('with a deleted comment the two files are the same, too, and say who deleted it', now.unsaved === 0 && !two.away && two.shapes === one.shapes && /comment\.delete/.test(two.shapes) && !/This one goes/.test(two.shapes), JSON.stringify([two.away, two.shapes, one.shapes]));
+check('until the file is saved, the draft in this browser has the text for "Discard"; a link does not', await drafts(/This one goes/, true) && !/This one|comment\.(add|delete)/.test(textIn(await p.evaluate(() => window.__shell.shareUrl()))));
+await p.click('#told button:has-text("Discard")'); await sleep(800); now = await state(); check('"Discard" brings the deleted comment back', now.unsaved === 0 && now.records[0].some((r) => r.text === 'This one goes.') && !now.records[0].some((r) => r.kind === 'comment.delete'), JSON.stringify(now)); await talk({ op: 'delete', of: id });
+one = await save(); check('once the file is saved, the text is not in this browser any more, and not in the file', await drafts(/This one/, false) && !(await tabHas('This one goes.')) && !/This one goes/.test(JSON.stringify(one.doc)), await draft()); now = await again(2); two = await save(); check('with a deleted comment the two files are the same, too, and say who deleted it', now.unsaved === 0 && !two.away && two.shapes === one.shapes && /comment\.delete/.test(two.shapes) && !/This one goes/.test(two.shapes), JSON.stringify([two.away, two.shapes, one.shapes]));
 
 // ---- a crash: no event at the end of the page, so the next start reads the view as it stood after the save
 await talk({ op: 'add', text: 'Late.' }); await save(); { const view = await p.evaluate(() => sessionStorage.getItem('hw-again')); check('right after a save the tab keeps the view with what was saved', view.includes('Late.') && !view.includes('This one goes.')); await p.evaluate((v) => sessionStorage.setItem('test-crash', v), view); }
 now = await again(2); check('after a crash the saved comments are back, and no deleted text', now.unsaved === 0 && /Late\./.test(JSON.stringify(now.records)) && !/This one goes/.test(JSON.stringify(now.records)), JSON.stringify(now));
-{ const late = now.records[0].find((x) => x.text === 'Late.').id; await talk({ op: 'delete', of: late }); await p.evaluate(async () => { const t = window.__shell.hook().trace; await t.edit(t.shapes()[0].id, { op: 'remove' }); }); await p.reload(); await ready(); await sleep(4000); now = await state();
+{ const late = now.records[0].find((x) => x.text === 'Late.').id; await talk({ op: 'delete', of: late }); await p.evaluate(async () => { const t = window.__shell.hook().trace; await t.edit(t.shapes()[0].id, { op: 'remove' }); }); await noDraft(); await p.reload(); await ready(); await sleep(4000); now = await state();
   check('a comment and then its shape deleted, neither saved: the text is not kept', !(await tabHas('Late.')) && now.unsaved === 1 && /comment\.delete/.test(JSON.stringify(now.records)) && !/Late\./.test(JSON.stringify(now.records)), JSON.stringify(now)); one = await save(); }
 
 // ---- somebody else deletes a comment in their file: the earlier text stays here, but not over a reload
@@ -76,11 +85,13 @@ two = await save('cancel'); check('Save asks at once, and "Do not save" makes no
   const s = else_.annotations.find((a) => a.properties.records); s.properties.records = act([], s.id, 'Eve', { op: 'add', text: 'Another one.' }); more.annotations = more.annotations.slice(0, 1); more.annotations[0].id = 'another-shape-1'; delete more.annotations[0].properties.records;
   await brings(none); check('a file without comments does not take the line away', !(await notNow())); await brings(else_); check('nor does a file with other comments on the same shapes', !(await notNow())); await p.evaluate(() => window.__shell.hook().trace.undo());
   await p.evaluate((t) => window.__shell.hook().trace.loadJson(t), JSON.stringify(more)); check('nor "Load labels" of another file', (await state()).shapes === 3 && !(await notNow())); two = await save('cancel'); check('... and Save still asks', /1 earlier text/.test(two.away) && !two.bytes, two.away); await again(2); }
-{ const r = await brings(one.doc), gone = await notNow(); await p.evaluate(() => window.__shell.hook().trace.undo()); now = await says(/1 earlier/); check('the file that has it does, and Undo brings the line back', !!r && gone && /1 earlier/.test(now.told), JSON.stringify([r, gone, now.told])); await p.evaluate(() => window.__shell.hook().trace.redo());
-  two = await save(); check('then Save asks no more, and the two files are the same', !two.away && two.shapes === one.shapes && (await state()).unsaved === 0, JSON.stringify([two.away, two.shapes, one.shapes])); }
+// the other file's shape is not back after the reload (#254): it stays away when the comments are here
+{ const r = await brings(one.doc), left = await says(/has 1 shape that/); await p.evaluate(() => window.__shell.hook().trace.undo()); now = await says(/1 earlier/);
+  check('the file that has it does, and Undo brings the line back; the shape of the other file stays away', !!r && /has 1 shape that/.test(left.told) && !/earlier/.test(left.told) && /1 shape and 1 earlier/.test(now.told), JSON.stringify([r, left.told, now.told])); await p.evaluate(() => window.__shell.hook().trace.redo());
+  two = await save('save'); check('then Save asks only about that shape, and the two files are the same', /has 1 shape that/.test(two.away) && two.shapes === one.shapes && (await state()).unsaved === 0, JSON.stringify([two.away, two.shapes, one.shapes])); }
 
 // ---- the same deletion, taken in and not saved before the reload
-await talk({ op: 'add', text: 'Second.' }); one = await save(); await brings(bens(one.doc, 'Second.')); await again(2); now = await says(/2 earlier/);
+await talk({ op: 'add', text: 'Second.' }); one = await save(); await brings(bens(one.doc, 'Second.')); was = await state(); now = await again(2); check('with the unsaved work that the browser kept, nothing is missing', JSON.stringify(now.records) === JSON.stringify(was.records) && now.unsaved === 1 && !SAYS.test(now.told), JSON.stringify(now)); await noDraft(); await again(2); now = await says(/2 earlier/);
 check("somebody else's deletion that was not saved: its earlier text is missed, too", /has 2 earlier texts of comments/.test(now.told) && now.unsaved === 2 && !(await tabHas('Second.')), JSON.stringify(now)); two = await save('cancel'); check('... and Save asks', /2 earlier texts/.test(two.away) && !two.bytes, two.away); await save('save');
 
 // ---- a view that was kept before this change; no room; another image
@@ -93,9 +104,9 @@ two = await save(); check('... and Save does not ask there', !!two.bytes && !two
 
 // ---- shapes of a file are not back after a reload, and their comments neither; nor is a second label set
 await p.evaluate(() => window.__shell.hook().trace.clear()); await p.evaluate((t) => window.__shell.hook().trace.loadJson(t), JSON.stringify(one.doc)); await sleep(1000); now = await state(); check('a file is loaded, with its comment', now.shapes === 2 && now.records.flat().some((r) => r.text === 'A new one.'), JSON.stringify(now));
-await p.reload(); await ready(); now = await says(/has 1 comment/); check('after a reload the page says that its comment is not here', now.unsaved === 1 && /has 1 comment/.test(now.told), JSON.stringify(now));
+await p.reload(); await ready(); now = await says(/has 2 shapes(,| and) 1 comment/); check('after a reload the page says that its comment is not here, nor its shapes (#254)', now.unsaved === 1 && /has 2 shapes(,| and) 1 comment/.test(now.told), JSON.stringify(now));
 { const P = await readProject(two.bytes), text = P.labels[0].text, { bytes } = await writeProject({ ng: resolveView(P, `http://127.0.0.1:${PORT}/`, 'c').ng, ui: P.manifest.view.ui, created: P.manifest.created, labels: [{ name: 'mine', text }, { name: 'second', text: text.replace(/"doc_id":\s*"[^"]*"/, '"doc_id": "second-document"') }] });
   await p.setInputFiles('#proj-load', { name: 'two.allineate.zip', mimeType: 'application/zip', buffer: Buffer.from(bytes) }); await until(() => window.__project.last && /more label document/.test(window.__project.last.msg), null, 120000); await sleep(1000); now = await state(); check('a project with two label sets is open, and nothing is missing', now.unsaved === 0 && !SAYS.test(now.told), JSON.stringify(now)); }
-await p.reload(); await ready(); now = await says(/label set/); check('after a reload the page says that the other set is not here', now.unsaved === 1 && /has 1 other label set that/.test(now.told), JSON.stringify(now)); two = await save('cancel'); check('... and Save asks', /1 other label set/.test(two.away) && !two.bytes, two.away);
+await p.reload(); await ready(); now = await says(/label set/); check('after a reload the page says that the other set is not here, nor the shapes of the file (#254)', now.unsaved === 1 && /has \d+ shapes?\b.* 1 other label set that/.test(now.told), JSON.stringify(now)); two = await save('cancel'); check('... and Save asks', /1 other label set/.test(two.away) && !two.bytes, two.away);
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 console.log(fails ? `${fails} failed` : 'all passed'); await browser.close(); srv.kill(); process.exit(fails ? 1 : 0);

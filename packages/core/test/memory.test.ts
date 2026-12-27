@@ -279,6 +279,23 @@ describe('a read that fails for lack of memory', () => {
       await vi.advanceTimersByTimeAsync(250_000);
       expect([...got.values()]).toEqual([503, 503, 503, 503]);
     });
+    it('one is answered in time, however often the view goes out and in again', async () => {
+      let px = 1;
+      const { ask, got, said } = served(() => px);
+      let asked = 0;
+      vi.stubGlobal('fetch', (_: string, o: { signal: AbortSignal }) => (asked++, new Promise((_ok, no) =>
+        o.signal.addEventListener('abort', () => no(new Error('stopped')))))); // prettier-ignore
+      pieces(0, 4).forEach(ask);
+      for (let t = 0; t < 285; t += 95) {
+        px = 1;
+        await vi.advanceTimersByTimeAsync(20_000);
+        px = 1000; // put aside
+        await vi.advanceTimersByTimeAsync(75_000);
+      }
+      expect(asked).toBeGreaterThan(8); // read on each time
+      expect([...got.values()]).toEqual([503, 503, 503, 503]); // before the service worker gives up, after 290 s
+      expect([said, LINE.run, LINE.q.length]).toEqual([[], 0, 0]);
+    });
     it('an answer that finds no memory itself is sent as "not now"', async () => {
       const { ask, got } = served(
         () => 1,
