@@ -4323,20 +4323,22 @@ function openFrame(frame, page, text) {
   if (hash === null) frame.hwView = text;
   frame.src = page + (hash ?? "");
 }
-function takeView(frame) {
-  const f = frame;
-  const text = f?.hwView;
-  if (typeof text !== "string") return null;
+function takeView(frame, inAddress) {
+  const f = frame ?? {};
+  const { hwView, hwAgain } = f;
   delete f.hwView;
-  return text;
+  delete f.hwAgain;
+  const given = !inAddress && typeof hwView === "string" ? hwView : null;
+  return { given, again: !inAddress && given === null && typeof hwAgain === "string" ? hwAgain : null };
 }
-function skipLongAddresses(h) {
+function skipLongAddresses(h, page = null) {
   const write = h.replaceState;
   h.replaceState = function(state, unused, url) {
+    const long = String(url ?? "").length > FRAME_HASH;
     try {
-      write.call(this, state, unused, url);
+      write.call(this, state, unused, long && page !== null ? page : url);
     } catch (e) {
-      if (String(url ?? "").length <= FRAME_HASH) throw e;
+      if (!long) throw e;
     }
   };
 }

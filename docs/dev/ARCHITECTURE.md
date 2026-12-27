@@ -323,7 +323,9 @@ The viewer's frame gets its view in its address, up to `FRAME_HASH` characters. 
 frame element, and the hook takes it from there as it starts (issue #366, `packages/core/src/frame-view.ts`): Firefox opens no address over
 1,048,576 characters and Chromium none over 2,097,152, and the frame stays empty without a word. The checks below come first either way.
 Neuroglancer writes its address while the view changes; one that the browser refuses for its length is left out (`skipLongAddresses`, in
-`demo/ng-early.js`), because the error would stop Neuroglancer between two layers.
+`demo/ng-early.js`), because the error would stop Neuroglancer between two layers. The frame's address then holds no view at all. When the
+frame alone is loaded again ("Reload frame" in the browser's menu), its page leaves the view on the element, and the next one checks it like a
+link.
 A reload keeps such a view in the tab's `sessionStorage` (`packages/app/src/again.ts`), which holds about 5 million characters. When there is no
 room, the page says after the reload that the view did not come back.
 

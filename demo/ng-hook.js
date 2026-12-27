@@ -52,8 +52,14 @@ const HELD = !!hashGate && hashGate.opened !== undefined;                 // fal
 const EMBEDDED = openedByShell(window);                                   // in the app page, which drives us through window.__hwNg and shows our messages
 let hashWaiting = hashGate ? hashGate.hash : null, applyHash = null;
 let openedNote = '';                               // what the person should know about the link this page was opened with
-// the view that the app page has checked, when it is too long for this page's address (frame-view.ts, #366)
-const GIVEN = EMBEDDED && !(HELD && hashGate.opened !== null) ? takeView(window.frameElement) : null;
+// a view that is too long for this page's address (frame-view.ts, #366): GIVEN by the app page, which has checked it, or AGAIN, what was here
+// before the frame loaded again, which is checked below like a link. A view in the address counts first
+const { given: GIVEN, again: AGAIN } = takeView(EMBEDDED ? window.frameElement : null, HELD && hashGate.opened !== null);
+let unread = AGAIN !== null || (HELD && hashGate.opened !== null);          // a view that waits for its check, at the end of start-up
+if (EMBEDDED) window.addEventListener('pagehide', () => {                   // the next page of this frame finds the view on the element, unless the address holds it
+  const frame = window.frameElement; if (!frame || location.hash || frame.hwView !== undefined || frame.hwAgain !== undefined) return;
+  if (unread) { if (AGAIN !== null) frame.hwAgain = AGAIN; } else if (core) frame.hwAgain = JSON.stringify(core.state()); else if (GIVEN !== null) frame.hwView = GIVEN;
+});
 if (hashGate) hashGate.onHash = (h) => { hashWaiting = h; if (applyHash) applyHash(); };
 
 // A text box keeps the keyboard while the mouse moves over the image (issue #363). Neuroglancer gives the keyboard to a view that the mouse
@@ -248,16 +254,16 @@ if ('serviceWorker' in navigator) {
   // a shared link opened directly: the first load is not controlled yet, so reload once (registerVolumeWorker)
   registerVolumeWorker(navigator.serviceWorker, SW_URL, {
     // the flag is per site: production and a pull request preview (pr-<n>/) share the tab's sessionStorage (one origin)
-    shouldReload: () => !!reloadAddress(location.href, GIVEN ?? window.__hwOpenedAt) && !sessionStorage.getItem(SW_RELOAD_KEY),
+    shouldReload: () => !!reloadAddress(location.href, GIVEN ?? AGAIN ?? window.__hwOpenedAt) && !sessionStorage.getItem(SW_RELOAD_KEY),
     reload: () => {
       sessionStorage.setItem(SW_RELOAD_KEY, '1');
       // the view as it is now, or the address this page was opened with; not what the address bar says, which another page can change. A
       // link restored in part opens again as it was given, so that the page says again what it left out
-      const page = withoutHash(location.href), at = (view) => `${page}#!${encodeURIComponent(view)}`, opened = GIVEN === null ? window.__hwOpenedAt : at(GIVEN), now = core ? at(JSON.stringify(core.state())) : '';
+      const page = withoutHash(location.href), at = (view) => `${page}#!${encodeURIComponent(view)}`, given = GIVEN ?? AGAIN, opened = given === null ? window.__hwOpenedAt : at(given), now = core ? at(JSON.stringify(core.state())) : '';
       const to = openedNote ? opened : reloadAddress(now, opened) || opened, hash = to.slice(withoutHash(to).length);
       // in the app page, which has checked it: the gate lets this one address through again (hash-gate.ts), and a view that is too long for one is given again
-      const checked = EMBEDDED && HELD && hashGate.opened === null;
-      if (checked && hash.length > FRAME_HASH) { window.frameElement.hwView = decodeURIComponent(hash.slice(2)); history.replaceState(null, '', page); history.replaceState = () => {}; }   // Neuroglancer writes no address any more
+      const checked = EMBEDDED && HELD && hashGate.opened === null && AGAIN === null;
+      if ((checked || AGAIN !== null) && hash.length > FRAME_HASH) { window.frameElement[checked ? 'hwView' : 'hwAgain'] = decodeURIComponent(hash.slice(2)); history.replaceState(null, '', page); history.replaceState = () => {}; }   // Neuroglancer writes no address any more
       else history.replaceState(checked ? { hwChecked: new URL(to).hash } : history.state, '', to);
       location.reload();
     },
@@ -292,7 +298,7 @@ box.append(el('b', '', 'allineate'), ' programmed model in the loop', el('br'), 
 document.body.append(box); if (EMBEDDED) box.style.display = 'none';
 // framed by a page of another origin (issue #71), which can overlay and click this one: Python code from a link does not run
 const FRAMED = crossOriginFramed(window);
-window.__hwNg = { status: '', runs: 0, busy: false, events: [], seq: 0, last: null, framed: FRAMED, regens: [], memory, parts: missingParts };   // events: the last 200 status messages, numbered by seq
+window.__hwNg = { status: '', runs: 0, busy: false, events: [], seq: 0, last: null, framed: FRAMED, regens: [], memory, parts: missingParts, unread: () => unread };   // events: the last 200 status messages, numbered by seq
 sayImpl = (t) => { document.getElementById('hw-s').textContent = t; window.__hwNg.status = t; window.__hwNg.events.push({ t: Date.now(), msg: t, n: ++window.__hwNg.seq }); if (window.__hwNg.events.length > 200) window.__hwNg.events.shift(); };
 for (const t of early.splice(0)) say(t);
 if (FRAMED) say('this page is inside a page of another site, which can cover and click it: Python code from links will not run here');
@@ -1054,6 +1060,8 @@ const onThisPage = (st) => JSON.parse(withPageToken(JSON.stringify(st), SITE, TO
     } catch (e) { return `the link was not loaded completely: ${String((e && e.message) || e).slice(0, 300)}`; }
   };
   if (HELD && hashGate.opened !== null) openedNote = await restoreHash(hashGate.opened, true);
+  else if (AGAIN !== null) openedNote = await restoreHash(`#!${encodeURIComponent(AGAIN)}`, true);
+  unread = false;
   applyHash = async () => { const h = hashWaiting; hashWaiting = null; if (h === null) return; const note = await restoreHash(h, false); if (note) say(note); };
 }
 window.__hwNg.ready = true; say(REG_ERROR || 'ready'); if (openedNote) say(openedNote); started();
