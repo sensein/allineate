@@ -216,6 +216,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // loaded count as saved (the link and the file have them). Asked before the view goes (shell.js, unsaved).
   const mark = () => ({ store, rev: store.rev, edits: new Set(store.edits) });
   let saved = mark();
+  const drew = new WeakMap();                                                    // store -> how many of its changes are shapes that a link redrew: every other one is by the person (touched)
   // Shapes drawn to the end whose fill is being made (the first one loads Python): on the image and in the list already, and work that would
   // be lost. work: these, edits and a link's outlines, as promises; whoever writes the labels somewhere waits for them (settled).
   const making = [], work = new Set(), waits = new Set(); let refills = 0, redrawing = false;   // redrawing: the shapes of a link are not all there yet
@@ -334,7 +335,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     }
     if (g !== grid && (store.edits.length || store.canUndo)) return fail('trace: the labels changed while the shape was filled: draw it again');
     if (g !== grid) { if (store.canRedo) { const rev = store.rev; store = new TraceStore(); store.rev = rev + 1; e = { ...e, id: store.newId() }; } grid = g; }   // its number is the new store's, or the next shape gets the same one and both are deleted together
-    if (redraw) store.addBase(e); else store.add(e);                              // a link's shapes are there from the start, as a file's: undo does not take them off
+    if (redraw) { store.addBase(e); drew.set(store, (drew.get(store) || 0) + 1); } else store.add(e);   // a link's shapes are there from the start, as a file's: undo does not take them off
     const s = e.shape; if (!redraw) { drawnOn.set(s.id, Math.floor(points[0][(idx || dimIdx())[axis]])); if (!sel) pick(s.id, true); }
     last = { id: e.id, sid: s.id, kind, closed, fill: filled, task: e.task, cls: spec.cls, mode: s.mode, axis, index, voxels: changed, inside: n, vertices: s.vertices, level: g.level,
       ...(r ? { a0: r.a0, b0: r.b0, h: r.h, w: r.w } : {}) };
@@ -845,7 +846,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     rebuilding = { started: Promise.race([startedP, done]), done }; track(done).catch(() => {});
     done.then(() => { if (foreign.has(P.doc)) rebuilding = null; }, () => {});
     done.then(() => { tries = 0; }, () => {});
-    done.catch((e) => { if (at !== cleared) return; failedAt = Date.now(); store = prev.store; saved = prev.saved; doc = prev.doc; grid = prev.grid; rebuilding = null; started(); note(`trace: could not redraw the link's labels (${tries < MAX_REBUILD_TRIES ? 'will retry' : 'gave up'}): ` + (e.message || e)); });
+    done.catch((e) => { if (at !== cleared) return; failedAt = Date.now(); rebuilding = null; if (!changes() && !making.length) { store = prev.store; saved = prev.saved; doc = prev.doc; grid = prev.grid; } started(); note(`trace: could not redraw the link's labels (${tries < MAX_REBUILD_TRIES ? 'will retry' : 'gave up'}): ` + (e.message || e)); });
   }
   async function serve(P, x0, x1, y0, y1, z0, z1, vo, id) {
     if (P.doc !== doc && !foreign.has(P.doc) && !store.edits.length && !rebuilding && Date.now() - failedAt > 5000) {
@@ -1102,8 +1103,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     miss(a) { awayNow(); away = bothAway(away, a); missed++; heard(); },
     /** nobody changed anything since the page was loaded: what is not saved came with the view of a reload (#506) */
     get asLoaded() { const now = new Set(store.edits), late = new Set([...saved.edits].filter((e) => loose.has(e)).map((e) => e.shape.id)); return !drawing && !making.length && !saved.stale && store.edits.every((e) => isSaved(e) || (e.shape && late.has(e.shape.id))) && [...saved.edits].every((e) => now.has(e) || loose.has(e)); },
-    /** the person changed something here since the view came up. What a link redraws does not count */
-    get touched() { return !redrawing && !api.asLoaded; },
+    /** The person changed something here since the view came up, or loaded a file: also when that is saved by now, and while a link is redrawn. What the
+     *  link redraws does not count */
+    get touched() { return !!drawing || making.length > 0 || refills > 0 || !!saved.stale || cleared > 0 || store.rev !== (drew.get(store) || 0); },
     /** the image on screen, as draft() names it; null while there is none */
     get asset() { try { return imageSource(core.state()).ids.join('+'); } catch (e) { return null; } },
     /** the shapes of a draft take the place of those here. pin: outlines of a link that were not redrawn stay (after a reload); false: the person chose the draft */

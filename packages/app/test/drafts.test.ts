@@ -274,6 +274,35 @@ describe('unsaved work in the browser (#492)', () => {
     b.goes(p);
     expect(await starts().own('a')).toMatchObject({ draft: { state: 'last' }, whole: true });
   });
+  it('is looked for also when the person went first: a change that was not written before the reload is missing', async () => {
+    const b = browser();
+    const work = { now: 'one' as string | null };
+    const one = b.page(work);
+    await one.flush();
+    b.seen.full = true;
+    work.now = 'two';
+    await one.flush();
+    b.goes(one);
+    b.seen.full = false;
+    work.now = 'newer';
+    b.person.first = true;
+    const p = b.page(work);
+    p.changed();
+    expect([p.settled, p.looked]).toEqual([true, false]);
+    expect(await p.own('a')).toMatchObject({ draft: { state: 'one' }, whole: false });
+    p.settle();
+    expect(p.looked).toBe(true);
+  });
+  it('is known not to be in the browser after a write that failed, and the next try can work', async () => {
+    const b = browser();
+    const p = b.page({ now: 'x' });
+    b.seen.full = true;
+    await p.flush();
+    expect([p.failing, b.kept.size]).toEqual([true, 0]);
+    b.seen.full = false;
+    await p.flush(); // nothing was changed since
+    expect([p.failing, b.kept.size, b.seen.failed]).toEqual([false, 1, 1]);
+  });
   it('is written also when the page goes before it looked: the store is opened with the page', () => {
     let opened = 0;
     const store = {
