@@ -40,6 +40,7 @@ to the title and opens it again. The title is always below the top bar and insid
 **Shift+C** presses **Auto**.
 
 At the top of the panel is **Even illumination**, for images that have a correction. The key **I** switches it.
+For a slab, **More** has **Strips where the files put them**, to check the original data. Even illumination and the regions are off meanwhile.
 
 When Explore opens a sample, its other stains are already in the view, hidden: tick one to show it. Opening the sample again keeps
 one layer per stain. The other screenshots on this page show the settings in an earlier layout.

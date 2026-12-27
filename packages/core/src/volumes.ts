@@ -180,12 +180,15 @@ export const zarrSourceUrl = (which: VolumeKind, id: string, base: string, token
  */
 export type SlabValues = boolean | 'joined' | 'places';
 
-/** The volume id of a stitched slab: its strips' zarr ids in slab order joined by `+`, then `~j` (joined) or `~s` (seams). */
+/**
+ * The volume id of a stitched slab: its strips' zarr ids in slab order joined by `+`, then `~j` (even illumination, at corrected places),
+ * `~p` (stored counts at corrected places) or `~s` (seams).
+ */
 export function slabVolumeId(ids: readonly string[], values: SlabValues = false): string {
   return ids.join('+') + (values === 'joined' ? '~j' : values === 'places' ? '~p' : values ? '~s' : '');
 }
 
-/** The strips and values of a stitched slab's volume id; `joined` (always with `even`) only where it holds */
+/** The strips and values of a stitched slab's volume id; `joined` only where it holds (~j and ~p) */
 export interface SlabId {
   ids: string[];
   seams: boolean;

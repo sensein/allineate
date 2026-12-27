@@ -75,7 +75,7 @@ const siteAssets = () => (assetsP ||= fetch(new URL('assets.json', import.meta.u
 // ---- virtual stitched-slab volume: this page computes the chunks the service worker (sw.js) is asked for
 const slabs = new Lru(CACHE_POLICY.MAX_SLABS);
 // values: false = the stored counts, 'joined' = even illumination (issue #236) with the strips at corrected places (issue #295), true = the former seam correction (links made with it),
-// 'places' = the stored counts at corrected places, each from one strip (what models and Python read where the page shows 'joined')
+// 'places' = the stored counts at corrected places, each from one strip (even illumination off, #374; and what models and Python read)
 const slabKey = (ids, values) => ids.join('+') + (values === true ? 's' : '');  // the even slab is a view of the stored one: same strips, same chunk cache
 function getSlab(ids, values, hidden) {   // hidden: the volume whose hidden layer asks. Its descriptions are read behind everything else until the layer is shown or somebody else asks (issue #371)
   if (values === 'places') return getSlab(ids, false, hidden).then(async (z) => joinSlab(z, z, true));
