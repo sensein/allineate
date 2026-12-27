@@ -1,4 +1,6 @@
 import { UNPACK } from './unpack.js';
+/** who hears how a read goes on, by the signal that the read was given: (files that came, files that are asked for) => void, each time one more */
+export const PARTS = new WeakMap();
 
 export const S3 = 'https://dandiarchive.s3.amazonaws.com/zarr/';
 export const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
@@ -281,12 +283,14 @@ export class Zarr {
   // read the chunks under a box, and hand over each piece of a row as its chunk comes, so that none is held for the others: put(chunk, offset in it, offset in the box, length)
   async _rows(l, z0, z1, y0, y1, x0, x1, signal, put) {
     const L = this.levels[l], [cz, cy, cx] = L.chunks;
-    const jobs = [];
+    const jobs = [], seen = signal && PARTS.get(signal);
     for (let a = Math.floor(z0 / cz); a <= Math.floor((z1 - 1) / cz); a++)
       for (let b = Math.floor(y0 / cy); b <= Math.floor((y1 - 1) / cy); b++)
         for (let c = Math.floor(x0 / cx); c <= Math.floor((x1 - 1) / cx); c++) {
           const zs = Math.max(z0, a * cz), ze = Math.min(z1, (a + 1) * cz), plane = cy * cx, part = this.keep ? undefined : [(zs - a * cz) * plane, (ze - a * cz) * plane];
+          if (seen) seen(0, 1);
           jobs.push(this.chunk(l, a, b, c, signal, part).then((data) => {
+            if (seen) seen(1, 0);
             const ys = Math.max(y0, b * cy), ye = Math.min(y1, (b + 1) * cy),
               xs = Math.max(x0, c * cx), xe = Math.min(x1, (c + 1) * cx);
             for (let z = zs; z < ze; z++) for (let y = ys; y < ye; y++) {

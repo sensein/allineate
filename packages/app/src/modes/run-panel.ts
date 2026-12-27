@@ -17,6 +17,7 @@ import {
 import { labelName } from './annotate-bars.js';
 import { sizeText, type Label } from './annotate-panel.js';
 import { h } from './dom.js';
+import { doneText, partDone, runStatus, type RunStep } from './run-status.js';
 
 /** the fields of a registry entry that this file reads */
 export interface RunModel extends ModelEntry {
@@ -47,6 +48,8 @@ export interface RunResult {
   unmarked?: boolean;
   points?: number;
   code_sha256?: string;
+  /** how long it took */
+  seconds?: number;
 }
 export interface ImageInput {
   layer: string;
@@ -72,15 +75,16 @@ export interface RunHook {
   shapeInputs?(): Promise<ImageInput[]>;
   runShapes?(
     choice: RunChoice & { model: string },
-    o: { spec: RunLabel; leaveOut: number; onProgress(p: { done: number; total: number }): void },
+    o: { spec: RunLabel; leaveOut: number; onProgress(p: RunStep): void },
   ): Promise<RunResult>;
   runShapesPython?(
     code: string,
     choice: { layer: string; settings: Record<string, unknown> },
-    o: { spec: RunLabel; leaveOut: number },
+    o: { spec: RunLabel; leaveOut: number; onProgress(p: RunStep): void },
   ): Promise<RunResult>;
   stopShapes?(): unknown;
   trace?: {
+    info?(): { drawing?: boolean };
     proposals?(): Proposal[];
     keep?(ids?: string[] | null): Promise<number>;
     discard?(ids?: string[] | null): number;
@@ -110,6 +114,8 @@ export interface RunDeps {
   keepCode(sha256: string, code: string): void;
   /** what is not saved goes to the browser now; false: it did not take it */
   keepWork(): Promise<boolean>;
+  /** Python runs: what would change its input or lose work waits */
+  busy(on: boolean): void;
   /** the drawer with the code opened or closed, or changed its size */
   drawer(state: '' | 'open' | 'larger'): void;
 }
@@ -179,8 +185,9 @@ export function resultLines(r: RunResult): string[] {
   if (r.stopped) return ['Stopped. Nothing was added.'];
   if (r.error) return [r.error];
   const points = r.points ? [`${s(r.points, 'point')} not shown: only ng.segmentation gives shapes here.`] : [];
-  if (r.unmarked) return ['Nothing found: the code did not call ng.segmentation.', ...points];
-  const out = [r.found ? `${s(r.found, 'shape')} found on plane ${r.plane}.` : `Nothing found on plane ${r.plane}.`];
+  const took = r.seconds === undefined ? '' : ` ${doneText(r.seconds)}`;
+  if (r.unmarked) return [`Nothing found: the code did not call ng.segmentation.${took}`, ...points];
+  const out = [(r.found ? `${s(r.found, 'shape')} found on plane ${r.plane}.` : `Nothing found on plane ${r.plane}.`) + took];
   if (r.more) out.push(`${r.more} more were left out. These are the largest.`);
   if (r.small) out.push(`${s(r.small, 'smaller piece')} left out.`);
   if (r.holes) out.push(`An outline cannot have holes: ${s(r.holes, 'hole')} not shown.`);
@@ -205,7 +212,7 @@ export function runPanel(d: RunDeps): RunPanel {
   let model: RunModel | null = null;
   let images: ImageInput[] = [];
   let asking = false;
-  let running: { done: number; total: number } | null = null;
+  let running: (RunStep & { py: boolean }) | null = null;
   let result: RunResult | null = null;
   /** the data that it was found on */
   let ranAt = '';
@@ -257,17 +264,7 @@ export function runPanel(d: RunDeps): RunPanel {
   const labelSel = h('select', { id: 'hw-run-label' });
   const problem = h('p', { id: 'hw-run-problem', className: 'hw-warn', role: 'status' });
   const go = h('button', { type: 'button', id: 'hw-run-go', className: 'primary', onclick: () => void run() }, 'Run on this view');
-  const bar = h('progress', { id: 'hw-run-bar', 'aria-label': 'Progress' });
-  const barText = h('span', {});
-  const stop = h('button', { type: 'button', id: 'hw-run-stop', onclick: () => d.hook()?.stopShapes?.() }, 'Stop');
-  const progress = h(
-    'div',
-    { id: 'hw-run-progress', hidden: true },
-    bar,
-    h('div', { className: 'hw-run-row' }, barText, stop),
-    h('p', { className: 'note' }),
-  );
-  const waitText = progress.lastElementChild!;
+  const status = runStatus(() => d.hook()?.stopShapes?.());
   const resultText = h('div', { role: 'status' });
   const seeBtn = h('button', { type: 'button', id: 'hw-run-see', onclick: () => show('list') }, 'See them in Annotations');
   const resultBox = h('div', { id: 'hw-run-result', hidden: true }, resultText, seeBtn);
@@ -297,7 +294,7 @@ export function runPanel(d: RunDeps): RunPanel {
     go,
   );
   const none = h('p', { className: 'note', id: 'hw-run-none' });
-  const panel = h('section', { id: 'hw-run-panel', role: 'tabpanel', 'aria-label': 'Run a model' }, none, controls, progress, resultBox);
+  const panel = h('section', { id: 'hw-run-panel', role: 'tabpanel', 'aria-label': 'Run a model' }, none, controls, status.box, resultBox);
 
   // ---- the drawer with the code
   const text = h('textarea', {
@@ -314,6 +311,17 @@ export function runPanel(d: RunDeps): RunPanel {
   text.setAttribute('autocorrect', 'off');
   const fromText = h('p', { id: 'hw-code-from', className: 'note' });
   const codeGo = h('button', { type: 'button', id: 'hw-code-go', className: 'primary', onclick: () => void run() }, 'Run');
+  const closeBtn = h(
+    'button',
+    {
+      type: 'button',
+      id: 'hw-code-close',
+      title: 'Close (keeps the code)',
+      'aria-label': 'Close the code',
+      onclick: () => openCode(false),
+    },
+    '✕',
+  );
   const larger = h('button', {
     type: 'button',
     id: 'hw-code-larger',
@@ -331,24 +339,7 @@ export function runPanel(d: RunDeps): RunPanel {
   const drawer = h(
     'section',
     { id: 'hw-code', 'aria-label': 'Python code' },
-    h(
-      'div',
-      { className: 'hw-code-bar' },
-      h('strong', {}, 'Python code'),
-      codeGo,
-      larger,
-      h(
-        'button',
-        {
-          type: 'button',
-          id: 'hw-code-close',
-          title: 'Close (keeps the code)',
-          'aria-label': 'Close the code',
-          onclick: () => openCode(false),
-        },
-        '✕',
-      ),
-    ),
+    h('div', { className: 'hw-code-bar' }, h('strong', {}, 'Python code'), codeGo, larger, closeBtn),
     fromText,
     text,
     copyBtn,
@@ -357,7 +348,8 @@ export function runPanel(d: RunDeps): RunPanel {
     h(
       'p',
       { className: 'note' },
-      'The code runs in this page: it can read and change what the page can, such as your shapes. It cannot be stopped. Closing keeps the code.',
+      'The code runs in this page: it can read and change what the page can, such as your shapes. ' +
+        'The page can stand still while it computes, and it cannot be stopped. Closing keeps the code.',
     ),
   );
   drawer.addEventListener('keydown', (e) => {
@@ -368,6 +360,7 @@ export function runPanel(d: RunDeps): RunPanel {
   const python = () => !!model && isPython(model.id);
   const code = () => (model?.id === EXAMPLE ? PYTHON_EXAMPLE : d.code.get());
   function openCode(on: boolean) {
+    if (running?.py) return;
     wide = on ? 'open' : '';
     render();
     if (on) text.focus({ preventScroll: true });
@@ -407,13 +400,15 @@ export function runPanel(d: RunDeps): RunPanel {
         drawSettings();
       }
     }
-    text.readOnly = model!.id === EXAMPLE;
-    copyBtn.hidden = !text.readOnly;
-    const from = text.readOnly ? '' : shownText(d.code.from(), 120);
+    const ours = model!.id === EXAMPLE;
+    text.readOnly = ours || !!running?.py;
+    copyBtn.hidden = !ours;
+    copyBtn.disabled = closeBtn.disabled = !!running?.py;
+    const from = ours ? '' : shownText(d.code.from(), 120);
     fromText.hidden = !from;
     fromText.textContent = `From ${from}. Read it before you run it: it can read and change what this page can, such as your shapes.`;
-    codeText.textContent = `${s(codeLines(src), 'line')}${text.readOnly ? ', by this site' : from ? `, from ${from}` : ''}`;
-    codeBtn.textContent = wide ? 'Close code' : text.readOnly ? 'Read code' : 'Open code';
+    codeText.textContent = `${s(codeLines(src), 'line')}${ours ? ', by this site' : from ? `, from ${from}` : ''}`;
+    codeBtn.textContent = wide ? 'Close code' : ours ? 'Read code' : 'Open code';
     codeBtn.setAttribute('aria-expanded', String(!!wide));
     larger.textContent = wide === 'larger' ? 'Smaller' : 'Larger';
   }
@@ -550,7 +545,6 @@ export function runPanel(d: RunDeps): RunPanel {
     warn.textContent = python() ? 'Check every result.' : warnText(model);
     about.hidden = python();
     codeRow.hidden = !python();
-    waitText.textContent = python() ? 'The page can stand still while the code computes.' : 'You can go on drawing, and move the image.';
     aboutText.replaceChildren(
       ...[model.label, `Learned from: ${model.training_data}`, `License: ${model.licence}`, ...model.limits].map((t) => h('p', {}, t)),
     );
@@ -613,45 +607,66 @@ export function runPanel(d: RunDeps): RunPanel {
     const hook = d.hook();
     const spec = labelNow();
     if (!hook?.runShapes || !hook.runShapesPython || !model || running || !spec || d.blind() || why()) return render();
-    running = { done: 0, total: 0 };
+    if (python() && hook.trace?.info?.().drawing) {
+      result = { error: 'Finish the shape that you draw first (Enter), or cancel it (Esc).' };
+      return render();
+    }
+    running = { py: python() };
     ranAt = d.at();
     result = null;
     news = false;
-    render();
     const own = running;
-    const py = python();
+    const py = own.py;
     outBox.textContent = '';
+    status.start(
+      py
+        ? 'The page can stand still while the code computes. You can move the image. Shapes, tools, planes, other images and Save wait until it ends.'
+        : 'You can go on drawing, and move the image.',
+      !py,
+    );
+    render(); // from here on the page waits, if it is Python
+    status.box.scrollIntoView({ block: 'nearest' });
+    const onProgress = (p: RunStep) => {
+      if (running !== own) return;
+      Object.assign(own, { done: undefined, total: undefined, text: undefined }, p);
+      status.set(own);
+      renderMark();
+    };
+    try {
+      await start(hook, spec, own, py, onProgress);
+    } finally {
+      const seconds = status.end();
+      if (running === own) running = null; // another image was opened: the run went with it
+      const r = result as RunResult | null;
+      if (r?.found !== undefined) r.seconds = seconds;
+      render();
+    }
+  }
+  async function start(hook: RunHook, spec: RunLabel, own: typeof running, py: boolean, onProgress: (p: RunStep) => void) {
     const src = code();
     if (py) {
       // Python can hold the page for good: what is not saved is in the browser first, and what is on screen now is drawn
       const safe = await d.keepWork().catch(() => false);
       if (!safe && !confirm('This browser could not keep what you have not saved. If the code does not end, it is lost. Run anyway?')) {
-        running = null;
-        return render();
+        return;
       }
-      await new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 0)));
+      await new Promise((ok) => {
+        requestAnimationFrame(() => setTimeout(ok, 0));
+        setTimeout(ok, 200); // a page that is not on screen draws nothing
+      });
       if (running !== own) return;
     }
     const job = py
-      ? hook.runShapesPython(src, { layer: imageSel.value, settings: { ...values } }, { spec, leaveOut: typed(leaveOut) })
-      : hook.runShapes(choice(), {
-          spec,
-          leaveOut: typed(leaveOut),
-          onProgress: (p) => {
-            Object.assign(own, p);
-            if (running === own) render();
-          },
-        });
+      ? hook.runShapesPython!(src, { layer: imageSel.value, settings: { ...values } }, { spec, leaveOut: typed(leaveOut), onProgress })
+      : hook.runShapes!(choice(), { spec, leaveOut: typed(leaveOut), onProgress });
     const r = await job.catch((e: unknown): RunResult => ({ error: String((e as Error)?.message ?? e) }));
     if (py && r.code_sha256) d.keepCode(r.code_sha256, src);
     if (running !== own) return; // another image was opened: the run went with it
-    running = null;
     result = r;
     news = tab !== 'run' && !r.stopped;
     if (py) outBox.textContent = r.out?.trim() || (r.error ? r.error : 'The code printed nothing.');
     outBox.classList.toggle('hw-warn', py && !!r.error);
     if (py && r.error && r.out) wide = wide || 'open'; // where the code stopped is in its output
-    render();
   }
 
   // ---- what is on screen
@@ -691,6 +706,11 @@ export function runPanel(d: RunDeps): RunPanel {
     const same = was ? next.findIndex((l) => JSON.stringify(l) === JSON.stringify(was)) : 0;
     labelSel.value = String(Math.max(0, same));
   }
+  function renderMark() {
+    const part = running && partDone(running);
+    mark.hidden = !running && !news;
+    mark.textContent = running ? (part === null ? '…' : `${Math.round(100 * part)} %`) : result?.error ? '!' : 'done';
+  }
   function render(): void {
     const hook = d.hook() ?? null;
     if (hook !== hookIn) {
@@ -710,9 +730,8 @@ export function runPanel(d: RunDeps): RunPanel {
       b.setAttribute('aria-selected', String(on));
       b.tabIndex = on ? 0 : -1;
     });
-    const part = running?.total ? Math.round((100 * running.done) / running.total) : null;
-    mark.hidden = !running && !news;
-    mark.textContent = running ? (part === null ? '…' : `${part} %`) : result?.error ? '!' : 'done';
+    renderMark();
+    d.busy(!!running?.py);
     renderFound();
     renderCode();
     if (tab !== 'run') return;
@@ -721,7 +740,7 @@ export function runPanel(d: RunDeps): RunPanel {
     none.textContent = blind ? BLIND : model ? '' : 'The image is loading …';
     none.hidden = !none.textContent;
     controls.hidden = !model || blind;
-    progress.hidden = !running;
+    controls.inert = !!running?.py;
     resultBox.hidden = !result || !!running || blind;
     if (!model) return;
     renderLabels();
@@ -737,18 +756,6 @@ export function runPanel(d: RunDeps): RunPanel {
     problem.textContent = no;
     problem.hidden = !no;
     go.disabled = codeGo.disabled = !!running || !!no;
-    stop.hidden = python();
-    if (running) {
-      if (running.total) {
-        bar.max = running.total;
-        bar.value = running.done;
-      } else bar.removeAttribute('value');
-      barText.textContent = running.total
-        ? `Part ${Math.min(running.done + 1, running.total)} of ${running.total}`
-        : python()
-          ? 'Python is running …'
-          : 'Loading the model …';
-    }
     if (result) {
       const lines = resultLines(result);
       const sig = lines.join('\n');
