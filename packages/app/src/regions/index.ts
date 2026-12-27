@@ -135,7 +135,7 @@ const STEP = 4;
 const KEPT = 6;
 /** the MRI beside a slab lies so far off it (docs/models/STRIPS.md) */
 const MRI_OFF =
-  'The MRI lies about 1 mm (median) off the slab, so the two views do not point at exactly the same place. Each has its own labels.';
+  'The MRI lies about 1 mm off the slab (median of all slabs), so the two views do not point at exactly the same place. Each has its own labels.';
 const cssColor = (c: string) => (/^#[0-9a-f]{6}$/.test(c) ? c : '#ffffff');
 
 export function installRegions(o: RegionsOptions) {

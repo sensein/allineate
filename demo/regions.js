@@ -1409,7 +1409,7 @@ async function ask(url, most, range) {
 }
 var STEP2 = 4;
 var KEPT = 6;
-var MRI_OFF = "The MRI lies about 1 mm (median) off the slab, so the two views do not point at exactly the same place. Each has its own labels.";
+var MRI_OFF = "The MRI lies about 1 mm off the slab (median of all slabs), so the two views do not point at exactly the same place. Each has its own labels.";
 var cssColor = (c) => /^#[0-9a-f]{6}$/.test(c) ? c : "#ffffff";
 function installRegions(o) {
   let choice = { on: false };
