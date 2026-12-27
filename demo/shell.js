@@ -18,7 +18,7 @@ import { specOf, shorten, withoutSources, imageLevels, withVoxel, fileNgState, f
 import { installProject, waitForStart } from './project-ui.js';
 import { readAnnotateSettings } from './project.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
-import { askChoice, withoutTalk, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, Drafts, draftTime, keepStart, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
+import { askChoice, SavedShapes, talkWithSets, withoutTalk, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, Drafts, draftTime, keepStart, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
 import { createStateGuard } from './state-guard.js';
 import { fitTo, installSetBar, mriFor, photoFor, readViewSet, slabBeside, isNear, isResultLayer, resultOver, resultsAgain } from './view-sets.js';
 
@@ -191,7 +191,7 @@ function viewNow() {
   const as = (ng) => new URL(linkOf(ng)).hash, search = m.mode === 'workbench' ? '?app=workbench' : '';   // a link never names Workbench (#450)
   try {
     const h = hook(), { ng } = linkView();
-    again.talk = h.trace ? h.trace.savedTalk() : talkBack; const sets = project.otherSets(h); if (sets) again.talk = { ...again.talk, away: { ...((again.talk || {}).away || {}), sets: sets + (((again.talk || {}).away || {}).sets || 0) } };
+    again.talk = talkWithSets(h.trace ? h.trace.savedTalk() : talkBack, project.otherSets(h));
     if (h.trace) { const o = h.trace.savedOutlines(ng.layers); if (!o) { again.talk = withoutTalk(again.talk); return again.talk && again.talk.away ? { search: location.search, hash: location.hash, again } : null; } ng.layers = drawnAsSaved(ng.layers, o.name, o.ids, o.outlines); }   // null: such a layer was taken away by hand, and the address still has the shapes
     if (savedNotes.hook === h) ng.layers = notesAsSaved(ng.layers, [...savedNotes.has.values()], isNote); return { search, hash: as(ng), again };
   } catch (e) { /* the image is not there yet */ }
@@ -203,6 +203,8 @@ function viewNow() {
 const keepView = () => { try { const v = viewNow(); if (v !== undefined && !keepStart(v) && v && v.again.talk) keepStart({ ...v, again: { ...v.again, talk: withoutTalk(v.again.talk) } }); }   // no room: then it says how many comments there were
   catch (e) { /* the page is still starting: what it started from stays */ } };
 window.addEventListener('pagehide', keepView); document.addEventListener('visibilitychange', () => { if (document.hidden) keepView(); });   // a tablet may drop a hidden tab without a word
+/** `next` is on screen already, with shapes that are not saved: it stays as it is, instead of a question whether to drop them (#539) */
+const keepsWork = (next) => { try { return !!current && sameView(next) && !!traceApi().unsaved(); } catch (e) { return false; } };
 /** go(): drops the view and opens `next`; stay(): the person keeps it. Without unsaved work, go() runs at once. */
 function leave(next, go, stay = () => null) {
   const what = unsaved(next); if (!what.length) return go();
@@ -217,11 +219,12 @@ let nameNote = '';                                                              
 /** says it over the viewer, which every mode shows, until the person closes it or another image opens; before what is said there already */
 function sayOver(text) { const e = $('imagenote'); if (text) { e.firstChild.textContent = `${text} ${e.hidden ? '' : e.firstChild.textContent}`.trim(); e.hidden = false; } }
 let unsaid = () => '';                                                           // said over the next image of the data panel: the page started with that panel (?data=)
+let plainView = -1;                                                              // `opens` of a view that no link, file or project brought its shapes with
 let opens = 0, cameUp = false, leaveView = () => {}, viewLeft = null;         // cameUp: an image was open before this view. viewLeft: settles when the slab on screen is taken off
 /** `none`: said in place of the name of a slab, when none is chosen: a link to other data */
 function clearView(waiting, none = '') {
   if (none) document.body.dataset.hwNone = none; else delete document.body.dataset.hwNone;
-  const wasImage = !!(current && current.image); opens++; cameUp ||= !!current; current = null; forgetPhotos(); guard.clear(); lack.stop.abort(); lack.h = null; unclear.clear(); inNote.clear(); if (wasImage) fillModels(); leaveView(); viewLeft = new Promise((res) => { leaveView = res; });
+  parkSaved(); const wasImage = !!(current && current.image); opens++; cameUp ||= !!current; current = null; forgetPhotos(); guard.clear(); lack.stop.abort(); lack.h = null; unclear.clear(); inNote.clear(); if (wasImage) fillModels(); leaveView(); viewLeft = new Promise((res) => { leaveView = res; });
   const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; $('ng').replaceWith(f);   // a new, empty frame: the old viewer is gone now, not when a page has loaded
   if (runTask) { banner.finish(runTask, true, 'stopped: another slab was chosen'); runTask = null; }
   channels.reset(); evenKey = depthKey = placeKey = ''; evenView = null; $('evenstate').textContent = waiting && !none ? READING : ''; $('evenstate').dataset.state = 'wait'; nameNote = '';
@@ -235,6 +238,7 @@ function clearView(waiting, none = '') {
 // a choice in the pickers: one choice can change several of them, so the opening starts when they have settled
 const SETTLE = 150;
 function choose(go = () => {}) {
+  if (keepsWork(pickers())) return current;
   leave(pickers(), () => { go(); linkPlaces = ''; const n = clearView(`Opening ${nameOf(pickers())}…`); setTimeout(() => { if (n === opens) open(); }, SETTLE); }, () => setPickers(seen.at.mode === 'image' ? seen.pickers : seen.at));
 }
 
@@ -284,7 +288,7 @@ async function wholeSlabs(ng, ids, rows, skip) {
  */
 async function open(ngOverride = null, stains = [], skip = [], what = 'link') {   // what: 'link' or 'project file' (the state guard's prompts)
   annotateGeneric(false);
-  const at = pickers(), rows = sel().filter((a) => !skip.includes(a.zarr)), note = nameNote, n = clearView(`Opening ${nameOf(at)}…`), latest = () => n === opens;
+  const at = pickers(), rows = sel().filter((a) => !skip.includes(a.zarr)), note = nameNote, n = clearView(`Opening ${nameOf(at)}…`), latest = () => n === opens; if (!ngOverride) plainView = opens;
   const bt = banner.start('open', `Opening ${at.mode === 'slab' ? `the stitched slab (${rows.length} strips)` : 'one strip'} · ${nameOf(at)}`);
   try {
     if (!rows.length) throw new Error('the list of the app has no strips for it');
@@ -372,7 +376,7 @@ function showImage(im, ng = null, what = 'link', arrangement = null) {
     if (own) { listed = null; if (own.opening) own.opening(); }
     if (!swOk) throw new Error('this browser runs no service worker here, which images from other dandisets need');
     const place = own && own.same && !ng ? placeFor(info) : null;
-    clearView(''); imageEven(); const pick = pickers(), bt = banner.start('open', `Opening ${nameOf(at)}`), box = $('ng').getBoundingClientRect(), levels = withVoxel(imageLevels(info), info.voxel);
+    clearView(''); if (!ng) plainView = opens; imageEven(); const pick = pickers(), bt = banner.start('open', `Opening ${nameOf(at)}`), box = $('ng').getBoundingClientRect(), levels = withVoxel(imageLevels(info), info.voxel);
     window.__openImages.set(info.id, { info, files: im.local || im.files.map(({ name, size, url }) => ({ name, size, url })) });
     const state = fileNgState(info, zarrSourceUrl('vol', fileVolumeAddress(info.id, info.voxel), new URL('.', location.href).href), { width: box.width - 330, height: box.height }, im.windows.length ? im.windows : null);
     Object.assign(state, place || (ng ? {} : colors.ground()));
@@ -1050,6 +1054,7 @@ function tell(text, kind = '', id = '', ms = { hint: 0, read: 12000, error: 9000
   if (kind === 'added' && id) el.append(act('Edit it', async (t) => { const r = t.regions().find((x) => x.id === id); if (!r) return; $('trace-tool').value = 'edit'; $('trace-tool').dispatchEvent(new Event('change')); goToShape(r); }));
   if (kind === 'added' || kind === 'undo') el.append(act('Undo', (t) => t.undo()));
   if (kind === 'back') el.append(act('Discard', (t) => { t.dropUnsaved(); keepView(); }));
+  if (stays && stays.act) { const b = act(stays.act[0]); b.onclick = stays.act[1]; el.append(b); }
   if (stays) { const ok = act('OK'); ok.onclick = () => { stays.close(); failure = null; tell(''); }; el.append(ok); }
   el.dataset.kind = kind; el.toggleAttribute('data-failed', !!stays); el.hidden = !text; clearTimeout(tellTimer);
   if (text && (ms || (failure && !stays && kind !== 'back'))) tellTimer = setTimeout(() => tell(''), ms || 6000);
@@ -1103,7 +1108,7 @@ let shutAway = null;
 function sayAway(t) {
   const text = t.away(), said = failure && failure.away;
   if (!text) { if (said) { failure = null; if ($('told').dataset.kind === 'error') tell(''); } return; }
-  const full = `${text}. Open the file again to have them.`; if (t !== shutAway && (!failure || (said && failure.text !== full))) { failure = { text: full, close: () => { shutAway = t; }, away: true }; if ($('told').hidden || $('told').dataset.kind !== 'back') tell(''); }
+  const full = `${text}. Open the file again to have them.`; if (t !== shutAway && (!failure || (said && failure.text !== full))) { failure = { text: full, close: () => { shutAway = t; }, away: true, act: ['Load project', () => $('proj-load').click()] }; if ($('told').hidden || $('told').dataset.kind !== 'back') tell(''); }
 }
 /** before a project file is made of these label documents; false: do not save */
 async function sayNames(texts) {
@@ -1298,9 +1303,31 @@ async function ownDraft(o) {
   if (traceApi() !== o.t) return;                                                // another image: the next view settles it
   let back = false; if (d && o.t.asLoaded && (from.again ? opens === firstView : !hasShapes(o))) back = await bringBack(o, d, true);
   if (d && !k.whole) o.part = d.id;                                              // also when it is asked about later
-  if (back) tell(backText(o, d), 'back');
+  o.own = back; if (back) tell(backText(o, d), 'back');
   else { drafts.settle(); if (k && !d) tell(k.elsewhere ? 'Your unsaved work on this image is open in another tab.' : 'The last change before the reload was not saved, and could not be brought back.', 'error', '', 15000); }
   o.asks = false;
+}
+// ---- saved shapes come back when their image opens again on this page (#539): packages/app/src/saved-shapes.ts
+/** the view goes: keeps the shapes of its image as they were last saved */
+function parkSaved() {
+  try {
+    if (failure && failure.away) { failure = null; tell(''); }                    // of the image that goes
+    const t = current && traceApi(); if (t && offer && offer.t === t && offer.back) savedShapes.park(hook());   // else what waited for this view was not brought back yet: it stays
+  } catch (e) { banner.log('saved shapes: ' + (e.message || e), 'quiet'); }
+}
+/** The view that the tab kept did not come up at the start, as without a network (#527), and now its image is open: it is opened with that view */
+let startUp = false;
+function openKept(o, asset) {
+  if (opens === firstView) startUp = true;
+  if (startUp || !from.again || !shared || !shared.ng || plainView !== opens || hasShapes(o) || !talkBack || talkBack.asset !== asset) return false;
+  startUp = true; offer = null; const shown = ui.image ? openSpec(ui.image, shared.ng, 'link', ui.views) : open(rebase(shared.ng)); firstView = opens;
+  shown.then(() => { if (current && current.image && firstView === opens) { current.corrected = !!from.again.corrected; current.aligned = !!from.again.aligned; } }, () => {}); return true;
+}
+async function backSaved(o) {
+  const asset = readyFor(o); if (o.asks || !asset) return; o.asks = true;
+  const how = await savedShapes.back(hook(), asset, { plain: plainView === opens && !o.own, empty: !hasShapes(o), still: () => traceApi() === o.t, kept: keepView, failed: (e) => banner.log('saved shapes: ' + (e.message || e), 'error') });   // own: the unsaved work of this tab came back, and the saved shapes with it
+  if (traceApi() !== o.t) return; if (how === 'missing') sayAway(o.t);
+  o.back = true; o.asks = false;
 }
 /** what other tabs left: each is asked about, in Annotate, the latest first, until one is brought back */
 async function offerDrafts(o) {
@@ -1322,7 +1349,8 @@ async function offerDrafts(o) {
 setInterval(() => {                                                              // a new Neuroglancer frame (another sample, a link): push the controls into it
   const t = traceApi(); if (t && t !== traceHook) { traceHook = t; syncTrace(); toldN = t.told.n; tell(''); t.fingers = () => !!window.__modes && ['annotate', 'review'].includes(window.__modes.mode); t.listen(() => { hear(t); listNow(); if (t.renew !== renewed && startOver) { renewed = t.renew; keepView(); } draftBar(t); drafts.changed(); }); renewed = t.renew; offer = { t, first: offer === null, asks: false }; }
   if (t) sayAway(t);
-  if (t && offer && offer.t === t) { if (drafts.settled) { drafts.changed(); offerDrafts(offer); } else ownDraft(offer); }
+  if (t && offer && offer.t === t) { const ready = readyFor(offer);
+    if (ready && openKept(offer, ready)) { /* it opens again */ } else if (!drafts.settled) ownDraft(offer); else { drafts.changed(); if (offer.back) offerDrafts(offer); else backSaved(offer); } }
   if (t) { $('trace-status').textContent = t.status; $('trace-undo').disabled = !t.canUndo; $('trace-redo').disabled = !t.canRedo;
     const s = t.selection && t.selection(), sh = s && t.shapes().find((x) => x.id === s.id), at = sh && t.regions().find((r) => r.id === s.id);
     for (const id of ['trace-del-shape', 'trace-simplify-shape', 'trace-toggle-closed']) $(id).disabled = !sh;
@@ -1374,6 +1402,8 @@ const q = new URLSearchParams(from.search), hashS = hashValue(from.hash, 's'), h
 const linked = hashS !== null ? readLinkedView(hashS) : { view: null, problems: [] }, shared = linked.view;   // what of it can be read (issue #356)
 // The comments of the shapes, after a reload (#506): an outline has none. A view that was kept before that cannot say whether there were any
 const talkBack = !from.again ? null : from.again.talk !== undefined ? from.again.talk : ((shared && shared.ng && shared.ng.layers) || []).some((l) => l && Array.isArray(l.annotations) && l.annotations.some((a) => /^trace-/.test((a && a.id) || ''))) ? { away: { unknown: true } } : null;
+const savedShapes = new SavedShapes(() => project, (() => { try { return sessionStorage; } catch (e) { return null; } })());
+savedShapes.start(talkBack, ((shared && shared.ng && shared.ng.layers) || []).flatMap((l) => (l && Array.isArray(l.annotations) ? l.annotations : [])).map((a) => (a && a.id) || '').filter((id) => /^trace-/.test(id)).map((id) => id.slice(6)));
 window.__talkAgain = () => (firstView === null || opens === firstView ? talkBack : null);   // read by the viewer's page (trace-ui.js)
 const rebase = (ng) => onThisSite(ng, new URL('.', location.href).href);         // the link may come from another host: point our virtual volumes at this site
 /** says what of a link or file could not be read: in the log, and over the view that opens in its place */
@@ -1444,6 +1474,7 @@ async function openSample(o) {
   const all = [...new Set(assets.filter((a) => a.stain === o.stain && a.sub === o.sub && a.sample === o.sample).map((a) => a.session))].sort(), skip = (o.skip || []).filter((z) => typeof z === 'string');
   const at = { sub: o.sub, stain: o.stain, sample: o.sample, session: all.includes(o.session) ? o.session : all[0], mode: 'slab' };
   if (o.strip) { const one = assets.find((a) => a.zarr === o.strip && a.sub === o.sub && a.stain === o.stain && a.sample === o.sample); if (!one) throw new Error('no such strip'); Object.assign(at, { session: one.session, mode: 'strip', strip: one.zarr }); }
+  if (keepsWork({ ...at, skip }) && (o.channels || []).every((st) => typeof st !== 'string' || current.channels.some((c) => c.stain === st))) { if (o.opening) o.opening(); return current; }
   return leave({ ...at, skip }, () => {                                          // null when the person stays
     if (o.opening) o.opening();
     setPickers(at); nameNote = ''; fillModels(); legend(); return open(null, (o.channels || []).filter((st) => typeof st === 'string'), skip);
