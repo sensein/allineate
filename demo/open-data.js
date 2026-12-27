@@ -3743,6 +3743,7 @@ function addresses(source2) {
   if (Array.isArray(source2)) return source2.slice(0, MOST3.sources).flatMap((x) => Array.isArray(x) ? [] : addresses(x));
   return source2 && typeof source2 === "object" ? addresses(source2.url) : [];
 }
+var tooLong = (text5) => text5.trim().length > MOST3.text ? "This link is too long: this page reads up to 2,000,000 characters. Copy it again with fewer layers or notes." : "";
 function readLink(text5) {
   const t = text5.trim();
   if (t.length > MOST3.text || !/^[a-z0-9+|]+:\/\//i.test(t)) return null;
@@ -4863,6 +4864,8 @@ function installOpenData(o) {
   }
   const imagesText = (n) => `${n} image${n === 1 ? "" : "s"}`;
   async function look() {
+    const long = tooLong(input.value);
+    if (long) return tell(long, true);
     let t = parseTarget(input.value);
     const pasted = t ? null : await readPasted(input.value);
     const link = pasted?.link;

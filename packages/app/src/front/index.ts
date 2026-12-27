@@ -3,9 +3,11 @@
 // own keys, new tabs and "back" work. A folder or a project file needs the app on this page: it is loaded then (enter).
 // On a computer or a tablet all of it fits on one screen: the pictures take the room that the text leaves, and front.css drops text in a
 // set order when a window is low. What is dropped is behind "Details" of each dataset.
+import { keepStart, type Start } from '../again.js';
 import { h } from '../modes/dom.js';
 import { drawFirst, modesCss, safeLayout } from '../modes/first.js';
-import { FRONT_TITLE, wantsFront } from './address.js';
+import { MOST } from '../pasted-link.js';
+import { FRONT_TITLE, leaveForFront, wantsFront } from './address.js';
 import { readFeatured, type Dataset, type Featured, type Picture } from './featured.js';
 import { cover, scaleBar } from './scale.js';
 
@@ -16,6 +18,7 @@ interface App {
   __shell?: { dataPanel(): Promise<{ open(what?: string): unknown }> };
   __project?: { load(file: File): Promise<unknown> };
   __about?: { open(): unknown };
+  __hwStart?: Start;
 }
 const app = window as unknown as App;
 const APP_TITLE = 'allineate: annotate and segment light-sheet brain images'; // as in index.html
@@ -114,14 +117,21 @@ function zoom(f: Featured): HTMLElement | '' {
 }
 
 // ------------------------------------------------------------ the other ways in
-/** show the app on this page; the address changes, so that "back" leads here */
+/**
+ * Show the app on this page; the address changes, so that "back" leads here. `data`: a text that the app reads as it reads `?data=<text>`,
+ * and keeps for a reload as it keeps that. The address does not have it: a server refuses a long one (#532), and the browser would send it
+ * what stands after the # of the text.
+ */
 let entered: Promise<App> | null = null;
-function enter(): Promise<App> {
+function enter(data = ''): Promise<App> {
   return (entered ??= (async () => {
     await modesCss(); // the front page stays until the app can be drawn in Explore (#367)
     history.pushState(null, '', '?app=explore');
+    const from: Start = { search: location.search + (data && `&data=${encodeURIComponent(data)}`), hash: '' };
+    app.__hwStart = from;
+    keepStart(data ? from : null); // for a reload before the app keeps its view; what an earlier visit kept is forgotten
     try {
-      drawFirst(document.body, safeLayout(location.search, location.hash));
+      drawFirst(document.body, safeLayout(from.search, from.hash));
     } catch {
       /* the modes code lays the page out when it is there */
     }
@@ -143,8 +153,10 @@ function waysIn(): HTMLElement {
       onsubmit: (e: Event) => {
         e.preventDefault();
         const v = id.value.trim();
-        if (v) location.assign(`?data=${encodeURIComponent(v)}`);
-        else id.focus();
+        if (!v) id.focus();
+        // of a text that is too long, one character more than is read: the app says so
+        else if (v.includes('#') || v.length > 1000) void enter(v.slice(0, MOST.text + 1));
+        else location.assign(`?data=${encodeURIComponent(v)}`);
       },
     },
     h('label', { htmlFor: 'f-dandi' }, 'A dandiset: number or link'),
@@ -257,10 +269,8 @@ async function show(): Promise<void> {
   // an address with a view typed or pasted here, and "back" from the app: what it names is opened by a fresh page
   const follow = () => {
     if (wantsFront(location) === (document.documentElement.dataset.page === 'front')) return;
-    if (!entered) return location.reload();
-    // from the app: a person with unsaved work may stay, so the app gets its address back before the page is left
-    history.pushState(null, '', '?app=explore');
-    location.replace('./');
+    if (entered) leaveForFront();
+    else location.reload();
   };
   addEventListener('hashchange', follow);
   addEventListener('popstate', follow);

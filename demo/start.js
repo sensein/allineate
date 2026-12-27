@@ -480,6 +480,10 @@
     if (at.hash.replace(/^#/, "")) return false;
     return [...new URLSearchParams(at.search).keys()].every((k) => TRACKING.test(k));
   }
+  function leaveForFront() {
+    history.pushState(null, "", "?app=explore");
+    location.replace("./");
+  }
   var FRONT_TITLE = "Allineate: See, Annotate, Train";
 
   // packages/core/src/nested-site.ts
@@ -655,6 +659,10 @@
   document.documentElement.dataset.page = front ? "front" : "app";
   if (front) document.title = FRONT_TITLE;
   if (!front) {
+    const { search } = location;
+    addEventListener("popstate", () => {
+      if (location.search !== search && wantsFront(location)) leaveForFront();
+    });
     const l = document.createElement("link");
     l.rel = "modulepreload";
     l.href = "shell.js";
