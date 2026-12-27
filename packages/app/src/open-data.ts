@@ -1162,7 +1162,7 @@ export function installOpenData(o: OpenDataOptions) {
       const same = new Set(now.map((p) => p.name)).size < now.length;
       const list = now.map((p, z) => {
         const path = planePath(info, z) ?? p.name ?? '';
-        return { key: String(z), name: `${z + 1}. ${(same && path) || p.name || 'plane'}`, path };
+        return { key: String(z), name: `${z}. ${(same && path) || p.name || 'plane'}`, path };
       });
       const editor = factsEditor({
         id: 'od-this',

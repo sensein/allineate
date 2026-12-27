@@ -2138,7 +2138,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     [planeAt.max, planeAt.min] = [String(n - 1), '0'];
     if (document.activeElement !== planeAt) planeAt.value = String(z);
     const um = a && !isFlat() && imageOf(s).unit === 'um';
-    planeText.textContent = um ? `${mm((z + 0.5) * unitOf(a))} of ${mm(n * unitOf(a))}` : `plane ${z + 1} of ${n}`;
+    planeText.textContent = um ? `${mm((z + 0.5) * unitOf(a))} of ${mm(n * unitOf(a))}` : `plane ${z} (0–${n - 1})`;
     const level = a === m.axis ? outlinedPlanes(s) : [];
     levels.hidden = level.length < 2;
     const near = level.reduce((best, q, k) => (Math.abs(q - v.mid[m.axis]) < Math.abs(level[best]! - v.mid[m.axis]) ? k : best), 0);
