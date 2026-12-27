@@ -1168,6 +1168,24 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   // the bar above the image: the views of a slab on the left, the planes on the right. Annotate has them in its own bars
   const viewBar = h('div', { id: 'hw-viewbar', hidden: true });
   setbar?.before(viewBar);
+  /** the sign with the warnings (warnings.ts) stands beside the views of a slab; without that bar it lies on the image, which does not move */
+  const warnSign = byId('hw-warn');
+  function placeWarnings() {
+    const main = document.querySelector('main');
+    if (!warnSign || !main) return;
+    const lane = !viewBar.hidden && !document.body.classList.contains('hw-align3d');
+    // with fingers the slider has a line of its own; in a narrow bar only that one has room
+    const low = lane && coarse.matches && !track.hidden && main.clientWidth < 620;
+    const [host, before] =
+      session.mode === 'annotate' && setbar?.parentElement === look
+        ? [look, setbar]
+        : !lane
+          ? [main, null]
+          : low
+            ? [viewBar, null]
+            : [viewBar, planeNav.parentElement === viewBar ? planeNav : null];
+    if (warnSign.parentElement !== host || (warnSign !== before && warnSign.nextSibling !== before)) host.insertBefore(warnSign, before);
+  }
   /** what the modes share stands in the bar, and in Annotate where it is needed */
   function placeShared() {
     const here = session.mode === 'annotate';
@@ -2076,6 +2094,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     planeNav.hidden = track.hidden = !cur || structures.open || (n < 2 && apart);
     viewBar.hidden = session.mode === 'annotate' || !cur || (planeNav.hidden && setbar?.hidden !== false);
     document.body.classList.toggle('hw-bar', !viewBar.hidden);
+    placeWarnings();
     document.body.style.setProperty('--hw-bar', `${viewBar.offsetHeight}px`); // what lies over the image starts below it
     if (!core() || planeNav.hidden) return;
     planeSel.disabled = !!shell.viewSetOn || apart; // the views of a set show the plane of the slab
