@@ -218,7 +218,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
     const view = p.manifest.view.neuroglancer, hasView = (view.layers || []).length > 0;
     const lost = unsaved(hasView ? p.manifest.view.ui || {} : null);
     const ask = `Load the project file ${file.name}?\n\n${describeProject(p).map((l) => '- ' + l).join('\n')}\n\n`
-      + (hasView ? 'It replaces the current view and its traced labels.' : 'It has no view: its labels replace the traced labels of the current view.')
+      + (hasView ? 'It replaces the current view and its shapes.' : 'It has no view: its labels replace the shapes of the current view.')
       + (lost.length ? `\n\nNot saved in the current view, and lost:\n${lost.map((l) => '- ' + l).join('\n')}` : '');
     if (!window.confirm(ask)) { say(`did not load ${file.name}`); return; }
     // the modes UI: the mode the project was saved in, before its view comes (a new viewer gets that mode's layout: Annotate
