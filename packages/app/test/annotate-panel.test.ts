@@ -148,6 +148,7 @@ describe('what the box says', () => {
     expect(factLines({ ...r, drawnHere: false, author: 'anonymous' }, '')[1]).toBe('no name given');
     const merged = { ...r, drawnHere: false, author: 'ab', loaded: true, edited_by: 'cd' }; // #453
     expect(factLines({ ...merged, of: 'alice' }, '')[1]).toBe('by ab · from the labels of alice · edited by cd');
+    expect(factLines({ ...merged, author: '', edited_by: '', of: 'new' }, '')[1]).toBe('no name given · drawn after the merge'); // `new` is nobody
     expect(factLines({ ...merged, author: '', edited_by: '', of: '' }, '')[1]).toBe('no name given · made by the merge');
   });
   it('says that a shape cuts out only while it has its fill (#338)', () => {

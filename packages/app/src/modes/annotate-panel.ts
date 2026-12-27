@@ -3,6 +3,7 @@
 // come from links and files. What a shape is stays in demo/trace-ui.js; this file shows it and passes on what the person does.
 import { labelKey as key } from '../../../annotate/src/labels.js';
 import { shownText } from '../../../annotate/src/project.js';
+import { NEW } from '../../../annotate/src/trace.js';
 import { icon, labelName, type Region } from './annotate-bars.js';
 import { h } from './dom.js';
 
@@ -88,6 +89,8 @@ export interface GroupInput {
   /** the color of a label that no shape gives one */
   colorOf: (l: Label) => string;
 }
+/** in a merged file (#453): whose labels the shape is one of, in words. NEW is nobody's name */
+const whose = (r: PanelRegion): string => (r.of === NEW ? 'after the merge' : r.of ? shownText(r.of) : '');
 /** the list: labels of the label set first, then the others as they came. A label without shapes is there when it is current or was added */
 export function groupShapes(o: GroupInput): Group[] {
   const names = nameShapes(o.regions);
@@ -105,7 +108,7 @@ export function groupShapes(o: GroupInput): Group[] {
   const q = o.query.trim().toLowerCase();
   const hit = (r: PanelRegion) =>
     (o.filter === 'all' || (o.filter === 'here' ? r.here : o.filter === 'open' ? !!r.open : !r.saved)) &&
-    (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ''} ${r.plane} ${r.of ?? ''}`.toLowerCase().includes(q));
+    (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ''} ${r.plane} ${whose(r)}`.toLowerCase().includes(q));
   // one pass over the shapes: a file can have thousands of them, each with a label of its own
   for (const r of o.regions) {
     const g = group(r.label);
@@ -149,7 +152,15 @@ export function planeText(r: PanelRegion): string {
  */
 export function factLines(r: PanelRegion, stain: string): [string, string] {
   const who = r.drawnHere ? 'by you' : r.author && r.author !== 'anonymous' ? `by ${shownText(r.author)}` : 'no name given';
-  const from = !r.loaded ? '' : r.of === undefined ? 'from a file' : r.of ? `from the labels of ${shownText(r.of)}` : 'made by the merge';
+  const from = !r.loaded
+    ? ''
+    : r.of === undefined
+      ? 'from a file'
+      : r.of === NEW
+        ? `drawn ${whose(r)}`
+        : r.of
+          ? `from the labels of ${whose(r)}`
+          : 'made by the merge';
   return [
     [kindText(r), planeText(r), stain, sizeText(r)].filter(Boolean).join(' · '),
     [r.label.term && shownText(r.label.term), who, from, r.edited_by ? `edited by ${shownText(r.edited_by)}` : '']
@@ -343,7 +354,7 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       go.append(said);
     }
     if (!r.saved) go.append(h('i', { className: 'region-saved', role: 'img', title: 'Not saved yet', 'aria-label': 'Not saved yet' }));
-    const facts = [r.of && shownText(r.of), `${r.axis} ${r.plane}`, r.filling ? 'filling …' : stain];
+    const facts = [whose(r), `${r.axis} ${r.plane}`, r.filling ? 'filling …' : stain];
     go.append(h('span', { className: 'region-meta' }, facts.filter(Boolean).join(' · ')));
     const shown = eye(r.hidden, name, 'Hide or show in this view (H). Files keep it', () => d.hide([r.id], !r.hidden));
     go.disabled = shown.disabled = !!r.filling;

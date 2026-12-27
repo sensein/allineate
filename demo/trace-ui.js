@@ -20,7 +20,7 @@
 //              re-import as label-schema JSON (docs/labels/SCHEMA.md; provenance source=human, tool=allineate.trace).
 import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, planeSlab, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds, countLabels,
   isClosedKind, minVertices, endsAtStart, simplifyClosed, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
-  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, holdsVoxelCentre, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeCentre, factorAt, rescaleLabels, mergedSets, MERGED, peopleNames, personSet } from './trace.js';
+  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, holdsVoxelCentre, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeCentre, factorAt, rescaleLabels, mergedSets, MERGED, NEW, peopleNames, personSet } from './trace.js';
 import { labelKey } from './labels.js';
 import { COMMENT_LIMITS, act, alsoAway, awayKinds, awayText, bothAway, commentsText, countComments, fileHere, joinAll, limitFile, NO_NAME, noneAway, NONE_AWAY, notBackText, readRecords, readTalk, recordsForView, rename, stillAway, takeIn, withRecordsIn } from './comments.js';
 import { contentChange, levelFactor, xPerPixel } from './core.js';
@@ -267,13 +267,15 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   let refreshes = 0;                                                             // how often the layers were rebuilt (a test counts them, #253)
   /** a set that is not painted at first: in Explore, a click on its name shows it, and it stays as it is then */
   const unseen = (set, layers) => { const l = layers.find((x) => x.name === 'trace: ' + set); return merged.quiet.has(set) && !store.edits.some((e) => !e.loaded && e.data.length && setOf(e) === set) && (!l || l.visible === false); };
+  /** a file made by a merge: with a set for each person, or only with labels that a reviewer accepted. What is drawn now is neither */
+  const apart = () => merged.whose.size > 0 || merged.accepted.size > 0;
   /** the label set that an edit is painted and saved in: in a merged file a new shape goes into the set of who drew it (#453). `omit`: whether a name stays out */
-  const setOf = (e, omit = () => false) => { if (e.loaded || !merged.whose.size) return e.task; const who = (e.shape && e.shape.author) || opt.annotator || ''; return personSet(e.task, omit(who) ? '' : who, merged.people, known); };
-  const inSets = (edits) => (merged.whose.size ? edits.map((e) => { const task = setOf(e); return task === e.task ? e : { ...e, task }; }) : edits);
+  const setOf = (e, omit = () => false) => { if (e.loaded || !apart()) return e.task; const who = (e.shape && e.shape.author) || opt.annotator || ''; return personSet(e.task, omit(who) ? '' : who, merged.people, known); };
+  const inSets = (edits) => (apart() ? edits.map((e) => { const task = setOf(e); return task === e.task ? e : { ...e, task }; }) : edits);
   function refreshLayers(drop = new Set(), { segOnly = false } = {}) {
     refreshes++;
     if (chosen && !store.shapeEdit(chosen) && !making.some((d) => d.id === chosen)) { sel = drag = null; pick(null); } queueMicrotask(() => heard());
-    const tasks = new Set([...store.edits.filter((e) => e.data.length || e.shape).map((e) => setOf(e)), ...Object.keys(TRACE_TASKS).filter((t) => (!merged.whose.size || sets.has(t)) && (core.state().layers || []).some((l) => l.name === 'trace: ' + t))]);
+    const tasks = new Set([...store.edits.filter((e) => e.data.length || e.shape).map((e) => setOf(e)), ...Object.keys(TRACE_TASKS).filter((t) => (!apart() || sets.has(t)) && (core.state().layers || []).some((l) => l.name === 'trace: ' + t))]);
     setLayerList((cur) => {
       // annotations kept from the layer (drawn with Neuroglancer's own tools, or pinned from a link) get the properties an older
       // layer did not have, with their defaults: Neuroglancer refuses an annotation whose props do not match the layer's
@@ -912,10 +914,10 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const elsewhere = (vol) => { const on = placesOnScreen(), was = vol.places || 'stated'; return !on || on === was ? '' : `. Of note: these labels were made with the strips at ${was === 'mixed' ? 'different' : was} places, the screen shows ${on} ones, so near the edges of the strips they can lie beside the tissue`; };
   /** what a merged file shows, in plain words (#453) */
   function ofPeople(edits) {
-    const n = merged.people.map((p) => plain(p, 40)), rest = n.splice(6).length, on = new Set(edits.filter((e) => e.data.length && !merged.quiet.has(e.task)).map((e) => (merged.accepted.has(e.task) ? '' : merged.whose.get(e.task))));
+    const n = merged.people.filter((p) => p !== NEW).map((p) => plain(p, 40)), rest = n.splice(6).length, on = new Set(edits.filter((e) => e.data.length && !merged.quiet.has(e.task)).map((e) => (merged.accepted.has(e.task) ? '' : merged.whose.get(e.task))));
     const ids = new Map(); for (const { shape, task } of edits) if (shape && merged.whose.has(task)) { const id = shape.id.replace(`${merged.whose.get(task)}/`, ''); ids.set(id, (ids.get(id) || 0) + 1); }   // hwseg.merge puts the person before the id
     const twice = [...ids.values()].filter((k) => k > 1).length, last = rest ? `${rest} more` : n.pop(), fill = [on.has('') ? 'the accepted labels' : '', on.has(MERGED) ? 'the merged labels, which nobody has reviewed yet' : ''].filter(Boolean).join(', and ');
-    return `Merged from the labels of ${n.length ? `${n.join(', ')} and ` : ''}${last}. ${fill ? `Filled: ${fill}. ` : ''}${edits.some((e) => e.shape && merged.whose.has(e.task)) ? 'Outlines: what each person drew. ' : ''}${twice ? `${twice} shape${twice === 1 ? ' is' : 's are'} in the labels of more than one person. ` : ''}Saving keeps everything`;
+    return `${last ? `Merged from the labels of ${n.length ? `${n.join(', ')} and ` : ''}${last}. ` : ''}${merged.people.includes(NEW) ? 'Some shapes were drawn after the merge. ' : ''}${fill ? `Filled: ${fill}. ` : ''}${edits.some((e) => e.shape && merged.whose.has(e.task)) ? 'Outlines: what each person drew. ' : ''}${twice ? `${twice} shape${twice === 1 ? ' is' : 's are'} in the labels of more than one person. ` : ''}Saving keeps everything`;
   }
   /** `replace`: the labels take the place of those on screen (a project file), which go only once these are read and checked (#526) */
   async function loadJson(text, replace = false) {

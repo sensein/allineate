@@ -268,6 +268,30 @@ def test_files_of_different_zoom_levels_of_the_page_go_on_the_finest_of_them(lev
             assert all(b in (-1, f * j + f // 2) for j, b in enumerate(back.tolist()))
 
 
+# (z, y, x) voxels of slabs at levels 0 to 6, as the page has them from the archive's metadata, and the voxel size of level 0
+SLABS = {
+    "MITU01, YO, sample 90": ((2.564, 3.625, 2.564), [(2259, 18542, 49819), (1130, 9271, 24910), (565, 4636, 12455), (283, 2318, 6228),
+                              (142, 1159, 3115), (71, 580, 1558), (36, 290, 779)]),
+    "MITU01, NN, sample 147": ((2.564, 3.625, 2.564), [(2048, 18570, 28017), (1024, 9285, 14009), (512, 4643, 7005), (256, 2322, 3504),
+                               (128, 1161, 1752), (64, 581, 876), (32, 291, 438)]),
+    "MITU01, YO, sample 56": ((2.443761035780708, 3.456, 2.443761035780708), [(2064, 18639, 45453), (1032, 9320, 22727), (516, 4660, 11364),
+                              (258, 2330, 5682), (129, 1165, 2842), (65, 583, 1422), (33, 292, 712)]),
+    "MITU01h3, LEC, sample 4": ((2.444, 3.456, 2.444), [(2096, 7596, 15374), (1048, 3798, 7687), (524, 1899, 3844), (262, 950, 1922),
+                                (131, 475, 962), (66, 238, 482), (33, 119, 242)]),
+}
+
+
+@pytest.mark.parametrize("slab", SLABS)
+def test_the_merged_grid_of_a_real_slab_is_a_level_that_the_page_opens(slab):
+    """Each strip of a slab is rounded up to whole voxels, and then the slab: the coarser level ends up to 1.875 of its voxels
+    later than the finer one (#453)."""
+    size, shapes = SLABS[slab]
+    vols = [L.VolumeRef(n, tuple(s * 2**k for s in size), tuple(s * 2**k / 2 for s in size), asset=ASSET, level=k) for k, n in enumerate(shapes)]
+    for i, fine in enumerate(vols):
+        for coarse in vols[i + 1:]:
+            assert M.common_grid([coarse, fine]).to_dict() == fine.to_dict(), (fine.level, coarse.level)
+
+
 def test_a_coarser_level_that_is_really_larger_still_makes_the_grid_larger():
     fine = L.VolumeRef((4, 8, 8), (1.0, 1.0, 1.0), (0.5, 0.5, 0.5), asset=ASSET, level=2)
     coarse = L.VolumeRef((2, 4, 6), (2.0, 2.0, 2.0), (1.0, 1.0, 1.0), asset=ASSET, level=3)

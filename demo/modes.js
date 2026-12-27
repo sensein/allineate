@@ -385,6 +385,7 @@ var CRC_TABLE = (() => {
 })();
 
 // packages/annotate/src/trace.ts
+var NEW = "new";
 var LABEL_SOURCES = ["list", "ontology", "text"];
 var LABEL_MAX = 256;
 var IRI_MAX = 2048;
@@ -676,6 +677,7 @@ function nameShapes(regions) {
   }
   return out;
 }
+var whose = (r) => r.of === NEW ? "after the merge" : r.of ? shownText(r.of) : "";
 function groupShapes(o) {
   const names = nameShapes(o.regions);
   const by2 = /* @__PURE__ */ new Map();
@@ -690,7 +692,7 @@ function groupShapes(o) {
     return g;
   };
   const q = o.query.trim().toLowerCase();
-  const hit = (r) => (o.filter === "all" || (o.filter === "here" ? r.here : o.filter === "open" ? !!r.open : !r.saved)) && (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ""} ${r.plane} ${r.of ?? ""}`.toLowerCase().includes(q));
+  const hit = (r) => (o.filter === "all" || (o.filter === "here" ? r.here : o.filter === "open" ? !!r.open : !r.saved)) && (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ""} ${r.plane} ${whose(r)}`.toLowerCase().includes(q));
   for (const r of o.regions) {
     const g = group(r.label);
     if (!g.ids.length) [g.color, g.hidden] = [r.color, true];
@@ -724,7 +726,7 @@ function planeText(r) {
 }
 function factLines(r, stain) {
   const who = r.drawnHere ? "by you" : r.author && r.author !== "anonymous" ? `by ${shownText(r.author)}` : "no name given";
-  const from = !r.loaded ? "" : r.of === void 0 ? "from a file" : r.of ? `from the labels of ${shownText(r.of)}` : "made by the merge";
+  const from = !r.loaded ? "" : r.of === void 0 ? "from a file" : r.of === NEW ? `drawn ${whose(r)}` : r.of ? `from the labels of ${whose(r)}` : "made by the merge";
   return [
     [kindText(r), planeText(r), stain, sizeText(r)].filter(Boolean).join(" · "),
     [r.label.term && shownText(r.label.term), who, from, r.edited_by ? `edited by ${shownText(r.edited_by)}` : ""].filter(Boolean).join(" · ")
@@ -875,7 +877,7 @@ function annotatePanel(d, addButton) {
       go.append(said);
     }
     if (!r.saved) go.append(h("i", { className: "region-saved", role: "img", title: "Not saved yet", "aria-label": "Not saved yet" }));
-    const facts = [r.of && shownText(r.of), `${r.axis} ${r.plane}`, r.filling ? "filling …" : stain];
+    const facts = [whose(r), `${r.axis} ${r.plane}`, r.filling ? "filling …" : stain];
     go.append(h("span", { className: "region-meta" }, facts.filter(Boolean).join(" · ")));
     const shown = eye(r.hidden, name, "Hide or show in this view (H). Files keep it", () => d.hide([r.id], !r.hidden));
     go.disabled = shown.disabled = !!r.filling;
@@ -5795,8 +5797,8 @@ function installStructures(o) {
       const has = Object.keys(answers?.by ?? {}).length > 0;
       let how = "mine";
       if (!samePerson(mine, theirs) && (mine || has)) {
-        const whose = theirs ? `of ${theirs}` : "of somebody who gave no name";
-        how = await ask(`This file holds the answers ${whose}. The answers here are ${mine ? `of ${mine}` : "without a name"}.`, [
+        const whose2 = theirs ? `of ${theirs}` : "of somebody who gave no name";
+        how = await ask(`This file holds the answers ${whose2}. The answers here are ${mine ? `of ${mine}` : "without a name"}.`, [
           ...theirs ? [["theirs", `Go on as ${theirs}`]] : [["mine", "They are mine"]],
           ...has ? [["mix", `Add them here, marked as ${theirs ? `those of ${theirs}` : "not named"}`]] : [],
           ["no", "Do not load them"]
