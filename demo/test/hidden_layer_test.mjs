@@ -42,6 +42,8 @@ async function person(url = URL1, before = () => null) {
   await before(ctx); await p.goto(url); await ready(); await sleep(800); return o;
 }
 const list = (l) => [...l].sort().join(), J = JSON.stringify;
+/** deletes a layer, as the trash button in Neuroglancer's own list does; what is left */
+const trash = async (o, name) => { await o.p.evaluate((n) => { const m = document.getElementById('ng').contentWindow.viewer.layerManager; m.removeManagedLayer(m.managedLayers.find((l) => l.name === n)); }, name); await sleep(600); return o.layers(); };
 
 // ---- the key 2 in Explore and in Review: a reload, and a link that was copied then
 for (const mode of ['explore', 'review']) {
@@ -87,7 +89,19 @@ for (const mode of ['explore', 'review']) {
 
 // ---- the layer with the labels is gone from the view, and only the outlines are left
 { const a = await person(), all = [await a.draw(-500), await a.draw(-250)], link = await a.link(), view = viewIn(link); await a.close(); view.ng.layers = view.ng.layers.filter((l) => l.name !== 'trace: regions'); const b = await person(withView(link, view)), at = await b.save();
-  check('a link without the layer of the labels, only with the outlines: the file has the shapes', at.ids === list(all) && !at.asked, J([at, all])); await b.close(); }
+  check('a link without the layer of the labels, only with the outlines: the file has the shapes', at.ids === list(all) && !at.asked, J([at, all])); check('... and the layer is there again, and shown', /regions shown/.test(await b.layers()), await b.layers()); await b.close(); }
+{ const a = await person(), all = [await a.draw(-500), await a.draw(-250), await a.draw(0, {}, false)]; await a.save(); const left = await trash(a, 'trace: regions'); await a.again(); const at = await a.save();
+  check('the layer of the labels deleted, and a reload: the file has the shapes, without a question', !/regions/.test(left) && at.ids === list(all) && !at.asked, J([left, at, all])); check('... and the layer is there again, and shown', /regions shown/.test(await a.layers()), await a.layers());
+  await trash(a, 'trace: regions'); await a.again(); await a.again(); const once = await a.save(); check('... also after two reloads', once.ids === list(all) && !once.asked, J([once, all])); await a.close(); }
+{ const a = await person(), many = []; for (let i = 0; i < 21; i++) many.push(await a.draw(-900 + i * 85, {}, false)); const link = await a.link(), view = viewIn(link); await a.close(); view.ng.layers = view.ng.layers.filter((l) => l.name !== 'trace: regions'); const b = await person(withView(link, view)), waits = await b.save();
+  await b.p.click('#rv-bar-review'); await b.p.check('#rv-dialog .rv-item input[type=checkbox]'); await b.until(() => !document.getElementById('rv-allow').disabled); await b.p.click('#rv-allow'); const then = await b.save();
+  check('21 shapes without the layer of the labels: Save asks until they are allowed, and then the file has all of them', /shows 21 shapes that are not in the list/.test(waits.asked) && !waits.ids && then.ids === list(many) && !then.asked, J([waits.asked, then.asked, then.ids && then.ids.split(',').length]));
+  check('... and the layer is there again, and shown', /regions shown/.test(await b.layers()), await b.layers()); await b.p.screenshot({ path: path.join(SHOTS, 'hidden_layer_back.png') }); await b.close(); }
+
+// ---- outlines of a second document stay outlines: the question does not say that a reload helps
+{ const a = await person(), all = [await a.draw(-500), await a.draw(-250)], link = await a.link(), view = viewIn(link), lines = view.ng.layers.find((l) => l.name === 'trace outlines'); await a.close(); const o = lines.annotations[0];
+  lines.annotations.push({ ...o, id: 'trace-other', description: J({ ...JSON.parse(o.description), doc: 'other' }) }); const b = await person(withView(link, view)), no = await b.save();
+  check('a link with a shape of a second document: Save says that one is not in the list, and not that a reload helps', /shows 1 shape that is not in the list/.test(no.asked) && /can show them only as outlines/.test(no.asked) && !/reload/i.test(no.asked) && !no.ids, J([no, all])); await b.close(); }
 
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 console.log(fails ? `${fails} failed` : 'all passed'); await browser.close(); srv.kill(); process.exit(fails ? 1 : 0);

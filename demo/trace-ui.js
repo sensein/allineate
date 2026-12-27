@@ -97,7 +97,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const coming = new Map(), idOf = (x) => x.a.id.slice('trace-'.length); let comingAsks = false;   // comingAsks: the person has to allow that they are drawn
   /** until all of them are drawn, and those that the redraw did not begin with yet (wake), or have to wait for the person, or failed, or `limit` ms went */
   const redrawn = async (limit = 20000) => { for (const from = Date.now(); (await wake(), coming.size || toDraw().length) && !comingAsks && tries < MAX_REBUILD_TRIES && Date.now() - from < limit;) await new Promise((r) => setTimeout(r, 100)); };
-  const without = new Set();                                                     // shapes still to come, or whose outlines are in the view, that the last Save was made without: that file does not have them
+  const without = new Set();                                                     // the ids of shapes still to come, or whose outlines are in the view, that the last Save was made without: that file does not have them
   const hidden = new Set(); let hideRev = 0;                                     // shapes hidden in this view (list of annotations, #149): outline and fill; not in exports or links, kept in project files (#253)
   // comments on shapes (#462): the records written here, and those of each shape as its file has them (a shape whose list is another one now is
   // written into the file again). A shape's list is never changed in place, so what is counted from it is kept
@@ -1117,7 +1117,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     /** shapes are still being filled; settled(): until they are not */
     get busy() { return work.size > 0; }, settled, loadJson, loadFile,
     // take mark() before an export starts and give it to saved() once the file is out: what was drawn in between stays unsaved
-    unsaved, mark, saved(m) { saved = m; away = null; without.clear(); for (const x of [...coming.values(), ...onlyOutlines()]) without.add(idOf(x)); fileNow(); heard(); },   // the person was asked about what is away (shell.js)
+    unsaved, mark: () => ({ ...mark(), without: [...coming.values(), ...onlyOutlines()].map(idOf) }),
+    saved(m) { saved = m; away = null; without.clear(); for (const id of m.without) without.add(id); fileNow(); heard(); },   // the person was asked about what is away, and about these (shell.js)
     /** goes up when the view that the tab keeps for a reload may have a text of a comment that was deleted since */
     get renew() { return renew; },
     /** what the last file has and this page does not since a reload, in words, or null. all: also what is still to come */
@@ -1125,8 +1126,13 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const a = all ? awayAll() : awayNow(); return noneAway(a) ? null : awayText(a);
     },
     /** how many shapes the view shows as outlines that are not in the list, whatever the cause: a file made now would not have them (#580). Not those that
-     *  away(true) counts, nor those that the person has saved without in this view. how: 'ask': they wait until the person allows the redraw; 'soon': the redraw brings them; 'lost': nothing does */
-    get notListed() { const a = awayAll(), said = new Set((a && a.shapes) || []), ids = new Set([...onlyOutlines(), ...coming.values()].map(idOf).filter((id) => !said.has(id) && !without.has(id))); return { shapes: ids.size, how: comingAsks ? 'ask' : redrawing || (coming.size && tries < MAX_REBUILD_TRIES) || toDraw().length ? 'soon' : 'lost' }; },
+     *  away(true) counts, nor those that the person has saved without in this view. how: 'ask': they wait until the person allows the redraw; 'soon': the redraw brings them; 'lost': it failed;
+     *  'stay': the page leaves them as outlines (of a label file, of a second document, or no shape can be made of them) */
+    get notListed() {
+      const a = awayAll(), said = new Set((a && a.shapes) || []), all = new Map([...onlyOutlines(), ...coming.values()].map((x) => [idOf(x), x]).filter(([id]) => !said.has(id) && !without.has(id)));
+      const stay = [...all.values()].every((x) => !coming.has(x.a.id) && (pinned.has(x.a.id) || foreign.has(x.m.doc)));
+      return { shapes: all.size, how: stay ? 'stay' : comingAsks ? 'ask' : redrawing || (coming.size && tries < MAX_REBUILD_TRIES) || toDraw().length ? 'soon' : 'lost' };
+    },
     /** the same in short ("shapes and comments"), or null */
     awayKinds(all = false) { const now = awayNow(), a = all ? [...left.values()].reduce(alsoAway, now) : now; return noneAway(a) ? null : awayKinds(a); },
     /** the comments as they were last saved, for a reload (KeptTalk of comments.ts). Those on the shapes of a file stay in that file, as the shapes do */
@@ -1191,11 +1197,11 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     /** back to the shapes as they were last saved */
     dropUnsaved() { cleared++; endWork(); if (drawing) endDrawing(); select(null); restock([...saved.edits], [...saved.edits], store.rev); refreshLayers(); note('trace: the unsaved work was discarded', 'Discarded. The shapes are as they were last saved.'); },
     /** for a reload (#483): the ids of the outlines in `layers` (of a view state) that belong to shapes of this page, and the outlines of the
-     *  shapes as they were last saved; null when a layer that these need is gone */
+     *  shapes as they were last saved; null when the layer of the outlines is gone. The one with the labels need not be there: the redraw makes it (#580) */
     savedOutlines(layers) {
       // a file's shapes are left out: they do not come back, and an outline without its shape in the list misleads (#254)
       const kept = [...saved.edits].filter((e) => drawable(e) && !e.loaded), old = layers.find((l) => l.name === OUTLINES), ids = new Set([...store.edits, ...saved.edits].filter((e) => e.shape).map((e) => 'trace-' + e.shape.id));
-      if (kept.length && !(grid && old && kept.every((e) => layers.some((l) => l.name === 'trace: ' + e.task)))) return null;
+      if (kept.length && !(grid && old)) return null;
       const names = kept.length ? Object.keys(outlineDims(old)) : []; return { name: OUTLINES, ids, outlines: kept.map((e) => outlineAnnotation(e, names)) };
     },
     // shape editing (#147): the selection, and one edit of a shape (a ShapeOp of trace.ts: move / insert / delete a vertex,

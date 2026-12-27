@@ -552,21 +552,54 @@ describe('the saved file after every order of steps (#539)', () => {
       expect(hidden(), 'a new shape shows it again').toEqual([]);
       expect((await p.save()).flatMap((l) => l.shapes)).toHaveLength(3);
     });
+  it('the layer of the labels is deleted, then a reload: the file has the shapes and comments, and the layer is back (#580)', async () => {
+    const p = await begin('drawn');
+    const m = onScreen(p);
+    const labels = () => p.hook.layers().filter((l) => l.name === 'trace: regions').map((l) => l.visible !== false); // prettier-ignore
+    p.hook.layers().splice(
+      p.hook.layers().findIndex((l) => l.name === 'trace: regions'),
+      1,
+    );
+    expect(labels()).toEqual([]);
+    await p.reload();
+    expect(onScreen(p)).toEqual(m);
+    expect(labels()).toEqual([true]);
+    await check(p, m, 1);
+    expect(p.asked).toBe('');
+  });
+  /** one more outline in the view, like the first one */
+  const outline = (p: Page, id: string, change: (a: { points: unknown[]; description: string }) => object) => {
+    const all = p.hook.layers().find((l) => l.annotations?.length)!.annotations as { id: string }[];
+    const one = all[0] as { id: string; points: unknown[]; description: string };
+    all.push({ ...one, ...change(one), id });
+  };
+  const short = (a: { points: unknown[] }) => ({ points: a.points.slice(0, 1) });
   it('an outline that the page can make no shape of: it counts as not in the list (#580)', async () => {
     const p = await begin('drawn');
-    const outlines = p.hook.layers().find((l) => l.annotations?.length)!;
-    const one = outlines.annotations![0] as { id: string; points: unknown[] };
-    outlines.annotations!.push({ ...one, id: 'trace-odd', points: one.points.slice(0, 1) } as { id: string });
+    outline(p, 'trace-odd', short);
     expect(p.hook.trace.notListed).toEqual({ shapes: 1, how: 'lost' });
     expect(await p.frame()).toBe('back');
-    expect(p.hook.trace.notListed.shapes).toBe(1);
+    expect(p.hook.trace.notListed, 'a reload does not help').toEqual({ shapes: 1, how: 'stay' });
     await p.save();
     expect(p.asked).toBe('This view shows 1 more');
     await p.save();
     expect(p.asked, 'asked once in this view').toBe('');
+    outline(p, 'trace-odd-2', short);
+    await p.save();
+    expect(p.asked, 'but another one is asked about').toBe('This view shows 1 more');
     await p.reload();
     await p.save();
-    expect(p.asked).toBe('This view shows 1 more');
+    expect(p.asked).toBe('This view shows 2 more');
+  });
+  it('an outline of a second document stays an outline: it counts as not in the list, also after a reload (#580)', async () => {
+    const p = await begin('drawn');
+    const m = onScreen(p);
+    outline(p, 'trace-other', (a) => ({ description: JSON.stringify({ ...(JSON.parse(a.description) as object), doc: 'other' }) }));
+    for (let i = 0; i < 2; i++) {
+      await p.reload();
+      expect(onScreen(p)).toEqual(m);
+      expect(p.hook.trace.notListed).toEqual({ shapes: 1, how: 'stay' });
+    }
   });
   it('an image whose shapes are kept no longer, after ten others: Save asks', async () => {
     const p = await begin('drawn');
