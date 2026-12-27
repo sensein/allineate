@@ -51,10 +51,14 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
     const at = XYZ.map((n) => p[names.indexOf(n)]);
     return at.every((v) => Number.isFinite(v)) ? (at as Point) : null;
   };
+  /** the page that the viewer draws in */
+  const pageOf = (c: ViewerCore) => {
+    const [panel] = c.viewer.display.panels;
+    return (panel?.element as HTMLElement | undefined)?.ownerDocument;
+  };
   /** a click that is no drag marks the point under it */
   function hear(c: ViewerCore) {
-    const [panel] = c.viewer.display.panels;
-    const to = (panel?.element as HTMLElement | undefined)?.ownerDocument;
+    const to = pageOf(c);
     if (!to || heard === to) return;
     heard = to;
     let from: [number, number] | null = null;
@@ -142,7 +146,13 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
           if (!to) return;
           // the viewer sets its own first place late, once it knows the image: ours holds when it stays for a while
           let held = 0;
+          let moved = false; // the person goes on by themselves
+          const theirs = pageOf(its);
+          const stop = () => (moved = true);
+          const how = ['pointerdown', 'wheel', 'keydown'];
+          for (const e of how) theirs?.addEventListener(e, stop, { capture: true, passive: true });
           await until(() => {
+            if (moved) return true;
             const c2 = o.core();
             const now = c2 && xyz(c2, c2.position());
             if (now?.every((v, i) => Math.abs(v - to[i]!) < 1)) return ++held > 10;
@@ -150,6 +160,7 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
             c2?.moveTo({ x: to[0], y: to[1], z: to[2] });
             return false;
           });
+          for (const e of how) theirs?.removeEventListener(e, stop, { capture: true });
         }),
       );
     });

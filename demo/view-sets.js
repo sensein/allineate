@@ -827,9 +827,12 @@ function installStackChip(o) {
     const at = XYZ.map((n) => p[names2.indexOf(n)]);
     return at.every((v) => Number.isFinite(v)) ? at : null;
   };
-  function hear(c) {
+  const pageOf = (c) => {
     const [panel] = c.viewer.display.panels;
-    const to = panel?.element?.ownerDocument;
+    return panel?.element?.ownerDocument;
+  };
+  function hear(c) {
+    const to = pageOf(c);
     if (!to || heard === to) return;
     heard = to;
     let from = null;
@@ -913,7 +916,13 @@ function installStackChip(o) {
           const to = its && here && inSlab(p, here, um);
           if (!to) return;
           let held = 0;
+          let moved = false;
+          const theirs = pageOf(its);
+          const stop = () => moved = true;
+          const how = ["pointerdown", "wheel", "keydown"];
+          for (const e of how) theirs?.addEventListener(e, stop, { capture: true, passive: true });
           await until(() => {
+            if (moved) return true;
             const c2 = o.core();
             const now = c2 && xyz(c2, c2.position());
             if (now?.every((v, i) => Math.abs(v - to[i]) < 1)) return ++held > 10;
@@ -921,6 +930,7 @@ function installStackChip(o) {
             c2?.moveTo({ x: to[0], y: to[1], z: to[2] });
             return false;
           });
+          for (const e of how) theirs?.removeEventListener(e, stop, { capture: true });
         })
       );
     });

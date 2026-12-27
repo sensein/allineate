@@ -487,19 +487,14 @@
     "text": "The 7 T MRI of a hemisphere, with 102 of its light-sheet slabs put at their place in it: an overview at 0.12 mm. Click a slab in it to open that slab in full detail.",
     "picture": {
      "src": "featured/mri.webp",
-     "alt": "The same section of one brain twice: the MRI above, and neurons in a light-sheet slab below",
-     "made": "MITU01 in the plane of slab 98: MRI above, NeuN below, from Neuroglancer",
-     "um": 243200,
+     "alt": "A section through the MRI of a hemisphere, in gray, with the light-sheet slabs that cross it, in yellow",
+     "made": "MITU01, plane x = 318 of the overview at 0.12 mm: MRI in gray, NeuN in yellow",
+     "um": 199680,
      "marks": [
       {
-       "text": "MRI",
+       "text": "MRI and slabs in NN",
        "x": 0,
        "y": 0
-      },
-      {
-       "text": "NN",
-       "x": 0,
-       "y": 0.5
       }
      ]
     },
@@ -614,7 +609,7 @@
        772.1,
        690
       ],
-      "crossSectionScale": 2.6,
+      "crossSectionScale": 3.9,
       "projectionScale": 1900,
       "layers": [
        {
