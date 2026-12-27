@@ -67,7 +67,8 @@ check('"Go on without it": the other slab opens, asked once', !s.asks && !(await
 
 // labels and annotations that a file or the link has
 await to(p, 'LEC'); await sleep(200); await shown(p, 'LEC');
-await p.evaluate((t) => window.__shell.hook().trace.loadJson(t), labels); await to(p, 'NN'); await sleep(200); s = await state(p); check('labels just loaded from a file: no question', !s.asks, JSON.stringify(s)); await shown(p, 'NN');
+await sleep(1500); await p.evaluate((t) => { const tr = window.__shell.hook().trace; tr.clear(); return tr.loadJson(t); }, labels);   // cleared: the saved shape is back with its image (#539), and a file of the same shape is refused then
+ await to(p, 'NN'); await sleep(200); s = await state(p); check('labels just loaded from a file: no question', !s.asks, JSON.stringify(s)); await shown(p, 'NN');
 const note = (q) => q.evaluate(() => { const h = window.__shell.hook(), j = h.core.state(), c = h.core.position(); h.core.setLayers((cur) => [...cur, { type: 'annotation', name: 'mine', source: { url: 'local://annotations', transform: { outputDimensions: j.dimensions } }, annotations: [{ type: 'point', id: 'n1', point: [...c] }] }]); });
 await note(p); await sleep(800); const link2 = await p.evaluate(() => window.__shell.shareUrl());
 await pick(p, 'LEC'); await sleep(300); s = await state(p); check('an annotation drawn with Neuroglancer\'s tools: it asks', s.asks && /1 annotation /.test(s.text), JSON.stringify(s)); await p.click('#leave-go'); await shown(p, 'LEC');
@@ -100,6 +101,7 @@ const again = JSON.parse(await exported(p, () => p.click('#hw-export-json'))); c
 await to(p, 'LEC'); await sleep(200); await shown(p, 'LEC'); l = await load(p, file); check('the queue loads on its own slab', l.n === 20 && /^Queue of MITU01h3 LEC sample 4/.test(l.slab), JSON.stringify(l));
 
 // a shape that is not finished, and another mode
+await p.evaluate(() => window.__shell.hook().trace.clear());   // the saved shape of this slab is back (#539): start without shapes
 await p.click('#hw-modeswitch button[data-mode="annotate"]'); await sleep(800); await p.evaluate(() => { const e = document.getElementById('trace-tool'); e.value = 'polygon'; e.dispatchEvent(new Event('change', { bubbles: true })); const fill = document.getElementById('trace-fill'); fill.checked = true; fill.dispatchEvent(new Event('change', { bubbles: true })); const o = document.getElementById('trace-on'); o.checked = true; o.dispatchEvent(new Event('change', { bubbles: true })); }); await sleep(500);
 const box = await (await p.$('#ng')).boundingBox(), vert = async (dx, dy) => { await p.mouse.click(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy); await sleep(150); }, placing = () => p.evaluate(() => window.__shell.hook().trace.info().placing);
 await vert(-60, -60); await vert(60, -60); const placed = await placing(); await p.click('#hw-modeswitch button[data-mode="review"]'); await sleep(300); s = await state(p); await p.keyboard.press('Escape'); await sleep(300);
