@@ -90,7 +90,22 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "tiles": { "description": "the strips that make up a slab", "$ref": "#/$defs/data" }
+        "tiles": { "description": "the strips that make up a slab", "$ref": "#/$defs/data" },
+        "labels": {
+          "description": "OME-Zarr label images with regions or layers: shown over the image that they name (packages/app/src/regions)",
+          "type": "object",
+          "required": ["dandiset", "version", "files"],
+          "additionalProperties": false,
+          "properties": {
+            "dandiset": { "$ref": "#/$defs/dandiset" },
+            "version": { "$ref": "#/$defs/version" },
+            "files": {
+              "description": "the first that an image has is shown first",
+              "type": "array",
+              "items": { "$ref": "#/$defs/glob" }
+            }
+          }
+        }
       }
     },
     "front": {

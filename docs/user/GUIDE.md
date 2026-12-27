@@ -229,6 +229,13 @@ brightness, contrast, opacity, the background and the colors: **Gray**, **Fire**
 and **Original** brings back the stains and colors that were on screen before you changed them. The first channel is the main stain: models and Python read it.
 [CHANNELS.md](CHANNELS.md) describes the panel in full.
 
+**Regions.** Some images have labels: brain regions or layers that somebody drew or a program made. For these, **Display** has a line **Regions**.
+It is off at first. Switch it on to see the outlines over the image. Point at a region, or touch it, to read its name and the
+larger parts of the brain it belongs to. The page says when no anatomist has checked the labels, and under **How sure is it?** what the file says
+about its own errors. A broken line marks a region that the file says not to use. When several sets exist, choose one from the list. A link
+keeps the layer on. If something is wrong, mark it in **Annotate** and add a comment. The regions of a slab fit its strips at their
+corrected places, so they need **Even illumination** and the whole slab.
+
 **Even illumination**, at the top of the **Display** panel, removes the strips, the fine lines and the change of brightness with
 depth from the display. It is on at first; the switch or the key **I** shows the stored image. Next to it the page says what
 you see: **even**, **stored** or **no correction**. Click that for the reason. The correction can also add soft light or dark

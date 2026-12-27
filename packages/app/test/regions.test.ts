@@ -1,0 +1,240 @@
+// Labels and brain regions over an image (issue #419): reading, outlines, what is said of them, and which file belongs to which image.
+import { describe, expect, it } from 'vitest';
+import {
+  findLabels,
+  freeSurfer,
+  imageOf,
+  labelPlace,
+  LabelError,
+  levelsAbove,
+  matches,
+  outlines,
+  readChoice,
+  readLabels,
+  regionsOf,
+  rowsOf,
+  setFacts,
+  UNCHECKED,
+} from '../src/regions/index.js';
+
+const enc = (x: unknown) => new TextEncoder().encode(JSON.stringify(x));
+const um = (name: string) => ({ name, type: 'space', unit: 'micrometer' });
+/** 300 times 5, then 724 times 2001, as uint16 by Blosc with zstd and bitshuffle (numcodecs) */
+const BITS = 'AgGUAgAIAAAACAAASAAAABQAAAAwAAAAKLUv/WAABzUBAEj//wD/DwDw/wAJgJDaA1jwiv6BqfSBlQoBqoHpPaAGJBykdwpk';
+interface Made {
+  shape?: number[];
+  chunk?: number[];
+  codecs?: unknown[];
+  type?: string;
+  part?: Uint8Array;
+  names?: unknown;
+  steps?: unknown[];
+}
+/** a label image of one level and one part, under `at` */
+function store(at: string, o: Made = {}): Record<string, Uint8Array> {
+  const label = { colors: [{ 'label-value': 5, rgba: [255, 0, 16, 255] }], properties: o.names ?? [{ 'label-value': 5, name: 'five' }] };
+  const steps = o.steps ?? [{ type: 'scale', scale: [20, 10] }, { type: 'translation', translation: [7, 5] }]; // prettier-ignore
+  const datasets = [{ path: '0', coordinateTransformations: [{ type: 'sequence', transformations: steps }] }];
+  const coordinateSystems = [{ name: 'image', axes: [um('y'), um('x')] }];
+  return {
+    [`${at}/zarr.json`]: enc({
+      attributes: { ome: { version: '0.6', multiscales: [{ coordinateSystems, datasets }], 'image-label': label } },
+    }),
+    [`${at}/0/zarr.json`]: enc({
+      zarr_format: 3,
+      node_type: 'array',
+      data_type: o.type ?? 'uint16',
+      shape: o.shape ?? [32, 32],
+      chunk_grid: { name: 'regular', configuration: { chunk_shape: o.chunk ?? [32, 32] } },
+      chunk_key_encoding: { name: 'default', configuration: { separator: '/' } },
+      fill_value: 0,
+      codecs: o.codecs ?? [{ name: 'bytes', configuration: { endian: 'little' } }, { name: 'blosc' }],
+    }),
+    [`${at}/0/c/0/0`]: o.part ?? Uint8Array.from(Buffer.from(BITS, 'base64')),
+  };
+}
+const url = 'https://a/z/';
+const read = (files: Record<string, Uint8Array>) => async (u: string) => files[u.replace(url, '')] ?? null;
+const holds = (...names: string[]) => ({
+  'zarr.json': enc({ attributes: {} }),
+  'labels/zarr.json': enc({ attributes: { ome: { labels: names } } }),
+});
+const one = (o: Made = {}) => readLabels({ url }, read({ ...holds('regions'), ...store('labels/regions', o) }));
+const PLAIN = [{ name: 'bytes', configuration: { endian: 'little' } }];
+
+describe('reading labels', () => {
+  it('unpacks Blosc with bitshuffle, and knows size and place', async () => {
+    const l = await one();
+    expect([...l.values.subarray(298, 302)]).toEqual([5, 5, 2001, 2001]);
+    expect(l.values.filter((v) => v === 5).length).toBe(300);
+    expect(l).toMatchObject({ size: [1, 32, 32], um: [1, 20, 10], first: [0, 7, 5], flat: true });
+    expect(l.named.get(5)).toEqual({ name: 'five', color: '#ff0010' });
+  });
+  it('takes the place from 0.6 (the space that the levels lead to) and from 0.5 and 0.4 in the same way', async () => {
+    const files: Record<string, Uint8Array> = { ...holds('regions'), ...store('labels/regions') };
+    const at = 'labels/regions/zarr.json';
+    const put = async (version: string, image: object) => {
+      files[at] = enc({ attributes: { ome: { version, multiscales: [image] } } });
+      const { um: size, first } = await readLabels({ url }, read(files));
+      return { size, first };
+    };
+    const transformations = [{ type: 'scale', scale: [20, 10] }, { type: 'translation', translation: [7, 5] }]; // prettier-ignore
+    const steps = [{ type: 'sequence', input: { path: '0' }, output: { name: 'mine' }, transformations }];
+    const wrong = { name: 'array', axes: [{ name: 'y' }, { name: 'x' }] };
+    const right = { name: 'mine', axes: [um('y'), um('x')] };
+    const want = { size: [1, 20, 10], first: [0, 7, 5] };
+    expect(await put('0.6', { coordinateSystems: [wrong, right], datasets: [{ path: '0', coordinateTransformations: steps }] })).toEqual(
+      want,
+    );
+    const old = { axes: [um('y'), um('x')], datasets: [{ path: '0', coordinateTransformations: transformations }] };
+    for (const v of ['0.5', '0.4']) expect(await put(v, old)).toEqual(want);
+  });
+  it('takes a label image by its group and name, from a store of many sections', async () => {
+    const other = { codecs: PLAIN, part: new Uint8Array(2048).fill(1) };
+    const labels = enc({ attributes: { ome: { labels: ['regions', 'side'] } } });
+    const at = 'sub-A/s1';
+    const files = read({
+      [`${at}/labels/zarr.json`]: labels,
+      ...store(`${at}/labels/regions`),
+      ...store(`${at}/labels/side`, other),
+      ...store('sub-A/s2', other),
+    });
+    expect((await readLabels({ url, group: at }, files)).values[0]).toBe(5);
+    expect((await readLabels({ url, group: at, label: 'side' }, files)).values[0]).toBe(257);
+    expect((await readLabels({ url, group: 'sub-A/s2' }, files)).values[0]).toBe(257); // the group is the label image itself
+    await expect(readLabels({ url, group: at, label: 'other' }, files)).rejects.toThrow(LabelError);
+    await expect(readLabels({ url, group: '../x' }, files)).rejects.toThrow('not valid');
+  });
+  it('a part that is not stored is background', async () => {
+    const files: Record<string, Uint8Array> = { ...holds('regions'), ...store('labels/regions') };
+    delete files['labels/regions/0/c/0/0'];
+    expect((await readLabels({ url }, read(files))).values.every((v) => v === 0)).toBe(true);
+  });
+  it('refuses what is too large or not what it says, before it makes room', async () => {
+    await expect(one({ shape: [1e6, 1e6], chunk: [1e6, 1e6] })).rejects.toThrow('too large');
+    await expect(one({ chunk: [1e6, 1e6] })).rejects.toThrow('too many or too large');
+    await expect(one({ shape: [5000, 5000], chunk: [1, 1] })).rejects.toThrow('too many or too large');
+    await expect(one({ chunk: [16, 32] })).rejects.toThrow('another size');
+    await expect(one({ part: new Uint8Array(8) })).rejects.toThrow(LabelError);
+    await expect(one({ type: 'float32' })).rejects.toThrow(LabelError);
+    await expect(one({ shape: [-1, 32] })).rejects.toThrow(LabelError);
+    await expect(one({ codecs: [...PLAIN, { name: 'x' }] })).rejects.toThrow(LabelError);
+    await expect(one({ steps: [{ type: 'affine', affine: [] }] })).rejects.toThrow(LabelError);
+    await expect(one({ steps: [{ type: 'scale', scale: [0, 1] }] })).rejects.toThrow(LabelError);
+    const up = read({ ...holds('../../other'), ...store('labels/regions') });
+    await expect(readLabels({ url }, up)).rejects.toThrow(LabelError);
+  });
+  it('names are cut, and odd ones do no harm', async () => {
+    const long = { 'label-value': 5, name: 'x'.repeat(5000) };
+    const l = await one({ names: [long, { 'label-value': -1, name: 'no' }, null, { 'label-value': 7, name: {} }] });
+    expect(l.named.get(5)!.name.length).toBeLessThan(200);
+    expect([...l.named.keys()]).toEqual([5, 7]);
+  });
+});
+
+describe('outlines', () => {
+  it('follow a region with a hole, and give its area', () => {
+    const v = Uint8Array.from([1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 2]);
+    const [a, b] = outlines(v, 4, 3);
+    expect([a!.id, a!.area, a!.rings.length]).toEqual([1, 8, 2]);
+    expect([b!.id, b!.area, b!.rings.length]).toEqual([2, 1, 1]);
+    const xs = [...b!.rings[0]!].filter((_, i) => i % 2 === 0);
+    expect([Math.min(...xs), Math.max(...xs)]).toEqual([3, 4]);
+  });
+  it('take the plane that is asked for', () => {
+    expect(outlines(Uint8Array.from([1, 1, 0, 3]), 2, 1, 2).map((r) => r.id)).toEqual([3]);
+  });
+});
+
+describe('what is said of them', () => {
+  it('unchecked, unless the file says that a person checked it', () => {
+    for (const s of [null, {}, [], { checked_by_person: 'yes' }, { CheckedByPerson: 1 }]) expect(setFacts(s).status).toBe(UNCHECKED);
+    expect(setFacts({ checked_by_person: true }).status).not.toBe(UNCHECKED);
+  });
+  it('strips that lie elsewhere, a slab that moved, and known problems are warnings', () => {
+    const { warn } = setFacts({
+      known_problems: ['The temporal lobe is off.'],
+      over_the_strips: { strips_with_missing_images_that_lie_elsewhere_mm: { 3: 0.4, 7: 12 } },
+      place_in_the_MRI: { state: 'moved', moved_median_mm: 0.38 },
+    });
+    expect(warn[0]).toBe('The temporal lobe is off.');
+    expect(warn[1]).toContain('3 (0.4 mm), 7 (12 mm)');
+    expect(warn[2]).toContain('0.4 mm');
+  });
+  it('a region that should not be used stays in the list, with the reason', () => {
+    const color = '#ffffff';
+    const named = new Map([17, 5].map((k) => [k, { name: k === 17 ? 'Left-Hippocampus' : 'not assigned', color }]));
+    const r = regionsOf(named, { do_not_use: { regions: { 17: 'x' }, why: 'It is not there.' } }, [], []);
+    expect(r.get(17)).toMatchObject({ name: 'Hippocampus', above: ['left hemisphere'], unused: 'It is not there.', none: false });
+    expect(r.get(5)!.none).toBe(true);
+  });
+  it('levels above: from the terms, also when they go in a circle', () => {
+    const rows = [
+      ['1', 'brain', '', [], -1],
+      ['2', 'putamen', '', [], 0],
+      ['3', 'a', '', [], 2],
+    ];
+    const terms = [{ prefix: 'HOMBA', terms: rows }] as never;
+    expect(levelsAbove(terms, 'HOMBA:2')).toEqual(['brain']);
+    expect(levelsAbove(terms, 'HOMBA:3').length).toBeLessThan(20);
+    expect(levelsAbove(terms, 'X:1')).toEqual([]);
+    expect(freeSurfer('ctx-rh-insula')).toEqual({ name: 'insula', above: ['cerebral cortex', 'right hemisphere'] });
+  });
+  it('a table: n/a is nothing', () => {
+    expect(rowsOf('index\tname\tuberon_id\r\n1\tputamen\tn/a\n')).toEqual([{ index: '1', name: 'putamen' }]);
+  });
+});
+
+describe('which labels belong to an image', () => {
+  const place = {
+    dandiset: '001762',
+    version: 'draft',
+    files: ['derivatives/atlas/*_seg-HOMBA_dseg.ome.zarr', 'derivatives/atlas/*_dseg.ome.zarr'],
+  };
+  const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`;
+  const at = (s: string) => `derivatives/atlas/sub-A/micr/sub-A_sample-c1_${s}`;
+  const paths = [at('acq-DF_seg-CHARMSARM_dseg'), at('acq-DF_seg-HOMBA_dseg'), at('acq-BF_seg-HOMBA_dseg')];
+  const results = paths.flatMap((path, i) => [
+    { path: `${path}.ome.zarr`, zarr: id(2 * i), blob: null },
+    { path: `${path}.json`, zarr: null, blob: id(2 * i + 1) },
+  ]);
+  const asked: string[] = [];
+  const get = async (u: string) => {
+    asked.push(u);
+    if (u.includes('/assets/')) return { results };
+    return { Sources: [`bids::rawbids/sub-A/micr/sub-A_sample-c1_${u.includes(id(5)) ? 'BF' : 'DF'}.ome.zarr`] };
+  };
+  it('those that name it, in the order of the dataset', async () => {
+    const image = imageOf('rawbids/sub-A/micr/sub-A_sample-c1_DF.ome.zarr')!;
+    const sets = await findLabels(place, image, get);
+    expect(sets.map((s) => s.key)).toEqual(['HOMBA', 'CHARMSARM']);
+    expect(sets[0]!.table).toBe('derivatives/atlas/seg-HOMBA_dseg.tsv');
+  });
+  it('a name that is no name of a sample is never asked for', async () => {
+    asked.length = 0;
+    expect(await findLabels(place, { sub: 'A*', sample: '../x' }, get)).toEqual([]);
+    expect(asked).toEqual([]);
+    expect(imageOf('a/b.tif')).toBeNull();
+  });
+  it('patterns, and the place of labels in the list of datasets', () => {
+    expect(matches('derivatives/labels/a_Regions_SPIM.ome.zarr', 'derivatives/labels/*Regions_SPIM.ome.zarr')).toBe(true);
+    expect(matches('x/derivatives/labels/a', 'derivatives/*')).toBe(false);
+    expect(matches('ab', 'ab*b')).toBe(false);
+    expect(labelPlace({ datasets: [{ id: '1', features: { labels: place } }] }, '1')).toEqual(place);
+    expect(labelPlace({ datasets: [{ id: '1', features: { tiles: {}, labels: place } }] }, null)).toEqual(place);
+    expect(labelPlace(null, '1')).toBeNull();
+  });
+});
+
+describe('the choice in a link', () => {
+  it('keeps what is known, and drops the rest', () => {
+    expect(readChoice({ on: true, set: 'HOMBA', fill: true, alpha: 40, more: 1 })).toEqual({
+      on: true,
+      set: 'HOMBA',
+      fill: true,
+      alpha: 40,
+    });
+    expect(readChoice({ on: true, set: '<b>', alpha: 1e9 })).toEqual({ on: true });
+    for (const x of [null, 1, [], { on: 'yes' }]) expect(readChoice(x)).toBeNull();
+  });
+});

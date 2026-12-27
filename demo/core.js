@@ -539,6 +539,17 @@ var EVEN_FROM = 0.01;
 var FADE_UM = 800;
 var at = (a, i) => a[i];
 var clip = (t) => Math.min(1, Math.max(0, t));
+function slabWarp(K, y) {
+  let i = 0;
+  while (i + 1 < K.length && K[i + 1][0] <= y) i++;
+  const a = K[i];
+  const b = K[i + 1];
+  if (!b || y <= a[0]) return [a[1], a[2], a[3]];
+  const t = (y - a[0]) / (b[0] - a[0]);
+  const near2 = clip((t - 0.5) / SPREAD + 0.5);
+  const ty = Math.abs(b[2] - a[2]) > EVEN_FROM * (b[0] - a[0]) ? t : near2;
+  return [a[1] + (b[1] - a[1]) * near2, a[2] + (b[2] - a[2]) * ty, a[3] + (b[3] - a[3]) * near2];
+}
 var StripJoin = class {
   constructor(strips, knots, stain, sp, version = "", org) {
     this.knots = knots;
@@ -580,16 +591,7 @@ var StripJoin = class {
   fade;
   /** What to add to a page place at the page y `y` (um) to get the true one (um; z, y, x). The same for all stains. */
   warp(y) {
-    const K = this.knots;
-    let i = 0;
-    while (i + 1 < K.length && K[i + 1][0] <= y) i++;
-    const a = K[i];
-    const b = K[i + 1];
-    if (!b || y <= a[0]) return [a[1], a[2], a[3]];
-    const t = (y - a[0]) / (b[0] - a[0]);
-    const near2 = clip((t - 0.5) / SPREAD + 0.5);
-    const ty = Math.abs(b[2] - a[2]) > EVEN_FROM * (b[0] - a[0]) ? t : near2;
-    return [a[1] + (b[1] - a[1]) * near2, a[2] + (b[2] - a[2]) * ty, a[3] + (b[3] - a[3]) * near2];
+    return slabWarp(this.knots, y);
   }
   /** the page y (um) that shows the true y `t` (um) */
   pageY(t) {
@@ -2465,7 +2467,8 @@ var CHOICES = [
   ["ch", "channels", hasChannels],
   ["annotate", "Annotate", isRecord],
   ["review", "Review", isRecord],
-  ["explore", "list of Explore", isRecord]
+  ["explore", "list of Explore", isRecord],
+  ["regions", "regions", isRecord]
 ];
 function readableChoices(ui) {
   const out = { ...ui };
@@ -4804,6 +4807,7 @@ export {
   slabInfo,
   slabProvider,
   slabVolumeId,
+  slabWarp,
   slicePanels,
   sourceProblem,
   sourceUrls,
