@@ -44,7 +44,8 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 | `channels.js` (new: channel state, shader, presets, link form; issue #18) | `app/src/channels.ts` | new (generated); its panel is the pilot module `channels-ui.js`, which the UI modes place beside the view (Explore, Annotate) |
 
 **Front page** (issue #289): `app/src/front/start.ts` -> `demo/start.js` decides in the head: the bare address shows the front page
-(`app/src/front/index.ts` -> `demo/front.js`, `demo/front.css`), any other address imports `demo/shell.js`. The datasets are data,
+(`app/src/front/index.ts` -> `demo/front.js`, `demo/front.css`), any other address imports `demo/shell.js`. A folder, a project file and a
+pasted link open the app on the front page itself; the link is handed over in the page, not in the address (#532). The datasets are data,
 `demo/collections/index.json`, the list that Explore
 reads too, with pictures in `demo/featured/`. To add one, add a line; its `front` holds facts with where each was looked up, a small
 WebP picture made from the data with its width in micrometers (for the scale bar), and `view`, what a link copied from the app holds

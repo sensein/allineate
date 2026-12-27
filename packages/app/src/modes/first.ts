@@ -150,7 +150,7 @@ export function modesCss(slow = CSS_SLOW): Promise<void> {
       () => {
         if (!mine.sheet?.cssRules.length) return failed(); // an answer that is not CSS (a page of a proxy, say) holds no rules
         clearTimeout(late);
-        document.getElementById('hw-css-note')?.remove();
+        document.querySelector('#hw-css-note:not([data-script])')?.remove();
         root.dataset.hwCss = 'ok';
         document.dispatchEvent(new Event('hw-css'));
       },
@@ -167,12 +167,27 @@ export function modesCss(slow = CSS_SLOW): Promise<void> {
   }
 }
 
-/** say that a part of the page did not load, with a button that loads it again */
-function say(): void {
+/**
+ * The script of a page, shell.js or front.js. When it does not come, as without a network, the page says so, as it does for its styles.
+ * `there`: has the page begun? What goes wrong after that is said there. `retry`: what "Try again" does.
+ */
+export async function ownScript<T>(script: Promise<T>, there: () => unknown, retry?: () => void): Promise<T> {
+  try {
+    return await script;
+  } catch (e) {
+    if (!there()) say(retry, true);
+    throw e;
+  }
+}
+
+/** say that a part of the page did not load, with a button that loads it again. `script`: not only its styles, so the note stays when these come */
+function say(retry = () => location.reload(), script = false): void {
+  if (script) document.getElementById('hw-css-note')?.remove();
   if (document.getElementById('hw-css-note')) return;
   const note = Object.assign(document.createElement('div'), { id: 'hw-css-note', role: 'alert' });
+  if (script) note.dataset.script = '';
   const again = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Try again' });
-  again.addEventListener('click', () => location.reload());
+  again.addEventListener('click', () => retry());
   note.append(Object.assign(document.createElement('p'), { textContent: CSS_NOTE }), again);
   (document.body ?? document.documentElement).append(note);
   again.focus(); // the one thing to do; on the front page, the button would be many Tabs away
