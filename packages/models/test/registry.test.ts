@@ -4,6 +4,7 @@ import {
   checkRegistry,
   loadRegistry,
   menuEntries,
+  RUN_LIMITS,
   runProblems,
   runSettings,
   validate,
@@ -210,34 +211,92 @@ describe('what a model needs and gives (run block, issue #450)', () => {
   const m = plain(pair);
   const stays = { name: 'stays', layer: 'YO slab', stain: 'YO', form: 'planes' as const, planes: 8 };
   const moves = { name: 'moves', layer: 'NN slab', position: [10, 20, 3], stain: 'NN', form: 'shown' as const };
+  const view = { layers: ['YO slab', 'NN slab'], dims: 3 };
+  const problems = (e: ModelEntry, c: unknown) => runProblems(e, c, view);
   it('says nothing about a choice that fits', () => {
-    expect(runProblems(m, { inputs: [stays, moves] })).toEqual([]);
-    expect(runProblems(m, { inputs: [{ ...stays, form: 'mip', planes: 16 }, moves], settings: { size: 5, allow: 'scale' } })).toEqual([]);
-    expect(runProblems(tissue, { inputs: [{ name: 'image', layer: 'YO slab', stain: 'YO', form: 'planes', planes: 9 }] })).toEqual([]);
+    expect(problems(m, { inputs: [stays, moves] })).toEqual([]);
+    expect(problems(m, { inputs: [{ ...stays, form: 'mip', planes: 16 }, moves], settings: { size: 5, allow: 'scale' } })).toEqual([]);
+    expect(problems(tissue, { inputs: [{ name: 'image', layer: 'YO slab', stain: 'YO', form: 'planes', planes: 9 }] })).toEqual([]);
   });
   it('says in words what does not fit', () => {
-    expect(runProblems(m, { inputs: [stays] })).toEqual(['Moves: choose 1 view.']);
-    expect(runProblems(m, { inputs: [stays, stays, moves] })).toEqual(['Stays: choose 1 view.']);
-    expect(runProblems(m, { inputs: [{ ...stays, form: 'shown' }, moves] })).toEqual(['Stays: this model takes planes or a MIP.']);
+    expect(problems(m, { inputs: [stays] })).toEqual(['Moves: choose 1 view.']);
+    expect(problems(m, { inputs: [stays, stays, moves] })).toEqual(['Stays: choose 1 view.']);
+    expect(problems(m, { inputs: [{ ...stays, form: 'shown' }, moves] })).toEqual(['Stays: this model takes planes or a MIP.']);
     for (const planes of [7, 17, 8.5, undefined])
-      expect(runProblems(m, { inputs: [{ ...stays, planes }, moves] })).toEqual(['Stays: choose 8 to 16 planes.']);
-    expect(runProblems(m, { inputs: [stays, { ...moves, stain: 'YO' }] })).toEqual(['Moves: this model reads NN.']);
-    expect(runProblems(m, { inputs: [stays, moves], settings: { size: 9, allow: 'bend' } })).toEqual([
+      expect(problems(m, { inputs: [{ ...stays, planes }, moves] })).toEqual(['Stays: choose 8 to 16 planes.']);
+    expect(problems(m, { inputs: [stays, { ...moves, stain: 'YO' }] })).toEqual(['Moves: this model reads NN.']);
+    expect(problems(m, { inputs: [stays, moves], settings: { size: 9, allow: 'bend' } })).toEqual([
       'Size: a number from 0 to 5.',
       'Allow: one of turn, scale.',
     ]);
-    expect(runProblems(m, { inputs: [{ ...stays, position: [1, Number.NaN] }, moves] })).toEqual([
+    expect(problems(m, { inputs: [{ ...stays, position: [1, Number.NaN, 2] }, moves] })).toEqual([
       'Stays: the position is not a list of numbers.',
     ]);
-    expect(runProblems({ ...m, run: undefined }, { inputs: [] })).toEqual(['This model does not say what it needs.']);
+    expect(problems({ ...m, run: undefined }, { inputs: [] })).toEqual(['This model does not say what it needs.']);
   });
   it('refuses names from a link or a file that the model does not declare, and does not repeat them', () => {
-    expect(runProblems(m, { inputs: [stays, moves, { ...moves, name: '<b>x' }], settings: { __proto__x: 1, constructor: 2 } })).toEqual([
+    expect(problems(m, { inputs: [stays, moves, { ...moves, name: '<b>x' }], settings: { __proto__x: 1, constructor: 2 } })).toEqual([
       'An input that this model does not have.',
       'A setting that this model does not have.',
     ]);
-    expect(runProblems(m, { inputs: [stays, moves], settings: { size: Number.NaN } })).toEqual(['Size: a number from 0 to 5.']);
-    expect(runProblems(m, { inputs: [stays, moves], settings: { size: '1' } })).toEqual(['Size: a number from 0 to 5.']);
+    expect(problems(m, { inputs: [stays, moves], settings: { size: Number.NaN } })).toEqual(['Size: a number from 0 to 5.']);
+    expect(problems(m, { inputs: [stays, moves], settings: { size: '1' } })).toEqual(['Size: a number from 0 to 5.']);
+  });
+  it('reads any value without an error, and refuses what has not the form of a choice', () => {
+    const no = ['What was chosen for this run cannot be read.'];
+    const odd = [
+      undefined,
+      null,
+      'x',
+      7,
+      [],
+      {},
+      { inputs: null },
+      { inputs: 'stays' },
+      { inputs: [null, moves] },
+      { inputs: [[], moves] },
+    ];
+    for (const c of [
+      ...odd,
+      { inputs: new Array(2) },
+      { inputs: [stays, moves], settings: null },
+      { inputs: [stays, moves], settings: [1] },
+    ])
+      expect(problems(m, c)).toEqual(no);
+    const parts = [
+      { name: 1 },
+      { layer: 3 },
+      { layer: undefined },
+      { form: null },
+      { stain: null },
+      { planes: '8' },
+      { position: '1,2,3' },
+      { position: { length: 3 } },
+    ];
+    for (const part of parts) expect(problems(m, { inputs: [{ ...stays, ...part }, moves] })).toEqual(no);
+  });
+  it('refuses what is larger than a choice can be', () => {
+    const no = ['What was chosen for this run cannot be read.'];
+    const long = 'x'.repeat(RUN_LIMITS.text + 1);
+    for (const part of [{ name: long }, { layer: long }, { form: long }, { stain: long }, { position: new Array(1e6).fill(0) }])
+      expect(problems(m, { inputs: [{ ...stays, ...part }, moves] })).toEqual(no);
+    expect(problems(m, { inputs: new Array(RUN_LIMITS.inputs + 1).fill(stays) })).toEqual(no);
+    const many = Object.fromEntries(Array.from({ length: RUN_LIMITS.settings + 1 }, (_, i) => [`s${i}`, 1]));
+    for (const settings of [many, { [long]: 1 }]) expect(problems(m, { inputs: [stays, moves], settings })).toEqual(no);
+  });
+  it('takes only an image layer of the view, and a position in its dimensions', () => {
+    for (const layer of ['', 'yo slab', 'other', '__proto__'])
+      expect(problems(m, { inputs: [{ ...stays, layer }, moves] })).toEqual(['Stays: this image is not in the view.']);
+    for (const position of [[], [1, 2], [1, 2, 3, 4]])
+      expect(problems(m, { inputs: [stays, { ...moves, position }] })).toEqual(['Moves: the position does not fit the view.']);
+    expect(problems(m, { inputs: [stays, { ...moves, position: new Array(3) }] })).toEqual([
+      'Moves: the position is not a list of numbers.',
+    ]);
+  });
+  it('limits the texts and lists of a declaration', () => {
+    const change = (f: (r: RunSpec) => void) => mutated((r) => f(r.models.find((x) => x.id === 'unet3d_tissue')!.run!));
+    expect(change((r) => void (r.inputs[0]!.label = 'x'.repeat(61))).join()).toMatch(/label: longer than 60$/);
+    expect(change((r) => void (r.settings = new Array(33).fill(r.settings![0]))).join()).toMatch(/settings: more than 32 items$/);
   });
   it('fills in the defaults, and takes only settings that are declared', () => {
     expect(runSettings(m)).toEqual({ size: 1, allow: 'turn' });

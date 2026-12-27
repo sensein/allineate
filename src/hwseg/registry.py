@@ -36,7 +36,7 @@ def _type_ok(t, v):
 
 def validate(schema: dict, value, root: dict | None = None, path: str = "$") -> list[str]:
     """Errors of `value` against `schema` (JSON Schema subset: type, enum, required, properties, additionalProperties false,
-    items, minItems, maxItems, minLength, pattern, minimum, maximum, $ref)."""
+    items, minItems, maxItems, minLength, maxLength, pattern, minimum, maximum, $ref)."""
     root = root if root is not None else schema
     if "$ref" in schema:
         s = root
@@ -51,6 +51,8 @@ def validate(schema: dict, value, root: dict | None = None, path: str = "$") -> 
     if isinstance(value, str):
         if "minLength" in schema and len(value) < schema["minLength"]:
             errs.append(f"{path}: shorter than {schema['minLength']}")
+        if "maxLength" in schema and len(value) > schema["maxLength"]:
+            return [*errs, f"{path}: longer than {schema['maxLength']}"]
         if "pattern" in schema and not re.search(schema["pattern"], value):
             errs.append(f"{path}: does not match {schema['pattern']}")
     if isinstance(value, (int, float)) and not isinstance(value, bool):

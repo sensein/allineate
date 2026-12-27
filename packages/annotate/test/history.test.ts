@@ -119,6 +119,20 @@ describe('the history in plain words', () => {
     expect(historyLine([], MODEL, null, (s) => `[${s}]`)).toBe('Drafted by a model ([cellpose] [3.0.10]).');
   });
 
+  it('says who kept what a model found, and who changed it then', () => {
+    const run: Made = { source: 'pseudo', tool: 'allineate.run', tool_version: 'tiny@0b2457b2d74a' };
+    const kept = { by: 'Ana', at: '2026-12-27T10:00:00.000Z' };
+    expect(historyLine([], run, null, undefined, 'Ana', kept)).toBe('Drafted by a model (allineate.run tiny@0b2457b2d74a), kept by Ana.');
+    const l = step([], 'Ben', 'shape.outline', run, Date.parse(kept.at) + 1000);
+    expect(historyLine(l, run, null, undefined, 'Ana', kept)).toBe(
+      'Drafted by a model (allineate.run tiny@0b2457b2d74a), kept by Ana, edited by Ben.',
+    );
+    expect(historySteps(l, null, kept).map((s) => `${s.by} ${s.what}`)).toEqual([
+      'Ana kept what the model found',
+      'Ben changed the outline or fill',
+    ]);
+    expect(historyLine([], run, null, undefined, '', { by: 'anonymous', at: '' })).toMatch(/, kept by a person without a name\.$/);
+  });
   it("a draft by a person is named by the shape's author first: its record can name a later editor, or the key of a merge", () => {
     const ben: Made = { source: 'human', annotator: 'Ben' };
     expect(historyLine([], ben, null, undefined, 'Ana')).toBe('Drafted by Ana.');

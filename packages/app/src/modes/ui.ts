@@ -74,6 +74,7 @@ import {
   type ReviewSlab,
   type ReviewState,
 } from './review.js';
+import { runPanel, type RunHook } from './run-panel.js';
 import { installStructures, type ReviewShell, type StructuresApi } from '../structures/panel.js';
 import {
   MODE_SPECS,
@@ -87,6 +88,7 @@ import {
   paletteKeys,
   planSwitch,
   KEY_LIST,
+  RUN_KEY,
   TOOLS,
   type ModeName,
   type ModeSession,
@@ -106,7 +108,8 @@ interface Thickness {
   /** the zoom at which a first shape gets thin planes */
   scale: number;
 }
-interface TraceLike {
+interface TraceLike extends NonNullable<RunHook['trace']> {
+  hideProposals?(on: boolean): void;
   shapes?(): unknown[];
   set(o: Record<string, unknown>): unknown;
   readonly status: string;
@@ -144,7 +147,7 @@ interface CoreLike {
   layers(): LayerSpec[];
   position(): number[];
 }
-interface HookLike {
+interface HookLike extends Omit<RunHook, 'ready' | 'trace'> {
   ready?: boolean;
   core?: CoreLike;
   trace?: TraceLike;
@@ -639,6 +642,20 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     toolButtons.set(id, b);
     (id === 'edit' ? selectGroup : drawGroup).append(b);
   }
+  const runBtn = h(
+    'button',
+    {
+      type: 'button',
+      id: 'hw-run-open',
+      title: `Run (${RUN_KEY}): a model finds shapes for you to check`,
+      'aria-pressed': 'false',
+      'aria-keyshortcuts': RUN_KEY,
+      onclick: () => switchRun(),
+    },
+    icon('run'),
+    h('span', {}, 'Run'),
+  );
+  toolGroup('Run', runBtn);
   const keyList = h(
     'dialog',
     { id: 'hw-keys', 'aria-labelledby': 'hw-keys-title' },
@@ -915,6 +932,37 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const regions = annots.list;
   // drawn as Annotate opens: on a page that is busy the timer can come many seconds later (#268)
   new MutationObserver(() => regions.dataset.live === '1' && annots.render()).observe(regions, { attributeFilter: ['data-live'] });
+  // the second tab of the column: a model finds shapes (#450)
+  const runs = runPanel({
+    hook: () => shell.hook(),
+    labels: () => {
+      const task = byId<HTMLSelectElement>('trace-task')?.value ?? session.annotate.task;
+      const now = currentLabel();
+      return [...(now.source !== 'list' ? [now] : []), ...classes().map(listLabel)].map((label) => ({
+        task,
+        cls: label.class ?? session.annotate.cls,
+        label,
+      }));
+    },
+    plane: () => {
+      const p = planeInfo();
+      return p?.axis === 'z' ? Math.floor(p.pos[p.d] ?? 0) : null;
+    },
+    at: () => JSON.stringify(shell.current?.at ?? null),
+    blind: () => session.annotate.blind,
+    shown: (tab) => {
+      document.body.dataset.hwSide = tab;
+      runBtn.setAttribute('aria-pressed', String(tab === 'run'));
+    },
+  });
+  document.body.dataset.hwSide = 'list';
+  regions.querySelector('#regions-show')?.after(runs.found);
+  /** the button and the key: open the tab with the models; once more: back to the list */
+  function switchRun() {
+    const open = listOn && runs.tab === 'run';
+    if (!listOn) setList(true);
+    runs.show(open ? 'list' : 'run');
+  }
   const refList = h('div', { id: 'hw-ref', role: 'group', 'aria-label': 'Reference overlay' });
   const blind = h('input', { type: 'checkbox', id: 'hw-blind', onchange: () => setBlind(blind.checked) });
   const resultsSec = h(
@@ -1262,7 +1310,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       goPlane(m.plane);
     });
   });
-  panel('annotate', 'right', backToReview, regions, talk.box).id = 'hw-side';
+  panel('annotate', 'right', backToReview, runs.tabs, regions, talk.box, runs.panel).id = 'hw-side';
   const coarseBox = h('div', { id: 'hw-coarse', role: 'status', hidden: true });
   // a model result that covers only part of its view: said here, because the messages of a run are in the menu in Annotate (#421)
   const partBox = h('div', { id: 'hw-part', role: 'status', hidden: true });
@@ -1970,6 +2018,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   function setBlind(on: boolean) {
     session.annotate.blind = on;
     blind.checked = on;
+    shell.hook()?.trace?.hideProposals?.(on);
+    runs.render();
     const v = viewer();
     if (!v) return renderRef();
     if (on) {
@@ -2538,6 +2588,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       else if ((e.key === 'Delete' || e.key === 'Backspace') && !inFrame(e) && t?.selection?.()) t.deleteKey?.(e);
       else if (stepKey(e.key)) used = true;
       else if (k === 'm') flashReference();
+      else if (k === RUN_KEY.toLowerCase() && !e.shiftKey) switchRun();
       else used = false;
     } else if (session.mode === 'review' && structures.open) {
       used = structures.key(e);
@@ -2609,6 +2660,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         : (image ?? none ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? '' : ' …'}`);
   }
   let tick = 0;
+  let pickedBefore = '';
   setInterval(() => {
     const c = core();
     renderDataLine();
@@ -2647,6 +2699,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (session.mode === 'annotate') {
       syncTool();
       renderLabel();
+      // what was picked on the image is in the first tab
+      const t = shell.hook()?.trace;
+      const picked = t?.selection?.()?.id ?? t?.proposals?.().find((x) => x.chosen)?.id ?? '';
+      if (picked && picked !== pickedBefore && runs.tab === 'run') runs.show('list');
+      pickedBefore = picked;
+      runs.render();
       if (tick % 2 === 0) renderRef();
       void checkThickness();
       const help = viewer()?.helpPanelState?.location;

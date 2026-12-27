@@ -3513,12 +3513,24 @@ function withOnnx(workerUrl, o) {
   if (o.threads) u.searchParams.set("threads", String(o.threads));
   return u.href;
 }
+function withSettings(job, settings) {
+  const names = Object.keys(settings ?? {});
+  if (!names.length) return job;
+  const decode = job.onnx?.decode;
+  for (const n of names)
+    if (!decode || !Object.hasOwn(decode, n) || typeof decode[n] !== "number" || !Number.isFinite(settings[n]))
+      throw new RangeError(`${job.model}: the setting ${n} cannot be changed`);
+  return { ...job, onnx: { ...job.onnx, decode: { ...job.onnx.decode, ...settings } } };
+}
 var DEFAULT_CACHE_BYTES = 512 * 2 ** 20;
 var DEFAULT_MEMORY_BYTES = 2 ** 30;
 var SegRuntime = class {
   constructor(o) {
     this.o = o;
-    this.scheduler = new JobScheduler({ lanes: { view: "latest", link: "queue" }, ...o.onEvent ? { onEvent: o.onEvent } : {} });
+    this.scheduler = new JobScheduler({
+      lanes: { view: "latest", link: "queue", shapes: "queue" },
+      ...o.onEvent ? { onEvent: o.onEvent } : {}
+    });
     this.cache = new ByteLru(o.cacheBytes ?? DEFAULT_CACHE_BYTES, Infinity, o.memoryBytes ?? DEFAULT_MEMORY_BYTES);
     this.limits = { ...DEFAULT_LIMITS, ...o.limits };
   }
@@ -3574,7 +3586,7 @@ var SegRuntime = class {
   /** run a job now (callers that need ordering submit it to the scheduler) */
   async run(P, o = {}) {
     await this.init();
-    const job = this.resolve(P, !!o.fresh);
+    const job = withSettings(this.resolve(P, !!o.fresh), o.settings);
     return runJob(job, this.backend(job.backend), { ...this.limits, cache: this.cache, ...o });
   }
   /** the exposure window of a field of view (in the worker when there is one) */
@@ -3707,5 +3719,6 @@ export {
   webgpuFailure,
   weightsOf,
   withOnnx,
+  withSettings,
   zSlab
 };
