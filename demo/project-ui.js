@@ -43,7 +43,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   const site = () => new URL('.', location.href).href;
   // project: the label documents of the last project loaded ({ file, hook, doc, rev, active, docs: [{ name, text }] }); hook,
   // doc and rev identify the tracing store the shown document `active` went into, so a save can tell whether it changed
-  // unopened: the view of a project file whose labels could not be opened ({ hook, file }): Save asks before it writes it without them (#526)
+  // unopened: the view of a project file whose labels could not be opened ({ view, file }): Save asks before it writes it without them (#526)
   const state = { busy: false, last: null, project: null, unopened: null };
   const shows = new WeakMap();                                                   // the project whose labels a view shows, by its hook: they go with the shapes when their image opens again (#539)
   const nowOpen = (p) => { state.project = p; shows.set(p.hook, p); };
@@ -101,7 +101,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
 
   async function save() {
     const h = hook(); if (!h || !h.ready || !h.viewState) throw new Error('the viewer is not ready yet');
-    const lost = state.unopened && state.unopened.hook === h ? `The labels of ${shownText(state.unopened.file, 80)} could not be opened, so this view does not have them` : '';
+    const lost = state.unopened && state.unopened.view === onScreen() ? `The labels of ${shownText(state.unopened.file, 80)} could not be opened, so this view does not have them` : '';
     if (!(await askAway(lost))) { say('not saved'); return null; }                // at once: the labels need Python, which takes seconds to start
     state.unopened = null;
     await shapesDone(h, say, 'file');                                            // a shape that is still being filled belongs into the file
@@ -210,7 +210,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
         const why = String(e.message || e).replace(/[.!?\s]+$/, '');
         if (!hasView) throw new Error(`${why}. The shapes on screen are as they were`);
         // the view came with a new viewer, so the shapes of the earlier one went with it (the question said so)
-        state.unopened = { hook: h, file: file.name };
+        state.unopened = { view: onScreen(), file: file.name };
         fail(NOT_SHOWN, `${why}. On screen is the view of ${shownText(file.name, 80)} without its labels; the shapes that were on screen went with the earlier view`);
         return;
       }
