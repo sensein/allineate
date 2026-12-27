@@ -1071,7 +1071,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     /** what the last file has and this page does not since a reload, in words, or null. all: also what is still to come */
     away(all = false) { const a = all ? awayAll() : awayNow(); return noneAway(a) ? null : awayText(a); },
     /** the same in short ("shapes and comments"), or null. Not the shapes that wait (waiting) */
-    awayKinds(all = false) { const a = all ? awayAll() : awayNow(); return noneAway({ ...NONE_AWAY, ...a, waiting: 0 }) ? null : awayKinds(a); },
+    awayKinds(all = false) { const a = all ? awayAll() : awayNow(); return (!noneAway(a) && awayKinds(a)) || null; },
     /** the comments as they were last saved, for a reload (KeptTalk of comments.ts). Those on the shapes of a file stay in that file, as the shapes do */
     savedTalk() {
       const of = [...left], changed = back ? back.changed.filter((id) => left.has(id)) : [], ids = new Set(); awayNow(); let gone = stillAway(away, [...saved.edits].filter((e) => e.shape && !e.loaded).map((e) => recordsOf(e.shape))) || NONE_AWAY;
