@@ -51,6 +51,11 @@ for (const [name, open] of Object.entries(IMAGES)) {
   await p.screenshot({ path: path.join(SHOTS, `same_${name.replace(' ', '_')}.png`) });
   if (name === 'slab') { await p.evaluate(() => window.__modes.setMode('explore')); for (const s of ['flip', 'stains', 'channels']) { await p.click(`#set-${s}`); await sleep(2500); titles.push(await title(p)); } }
   check(`${name}: before anyone drags it, the title stays where it opened: with "More", in other views and modes`, new Set(titles.map(String)).size === 1 && await reach(p), JSON.stringify(titles));
+  // a turned view: the list shows no direction, and each can be chosen, the one before too
+  if (!await p.isDisabled('#hw-plane')) {
+    await p.evaluate(() => window.__modes.setMode('explore')); await sleep(800); const way = await p.inputValue('#hw-plane'), was = await said(); await p.evaluate(() => { const o = window.__shell.hook().core.viewer.navigationState.pose.orientation; o.orientation.set([0.1305, 0, 0, 0.9914]); o.changed.dispatch(); });
+    await sleep(1500); const turned = [await said(), await p.inputValue('#hw-plane')]; await p.selectOption('#hw-plane', way); await sleep(1500); check(`${name}: at an angle no direction is shown, and choosing the one before turns the view back`, turned.join() === 'at an angle,' && await p.inputValue('#hw-plane') === way && await said() === was, JSON.stringify([way, was, turned, await said()]));
+  }
   // the same steps
   await p.evaluate(() => window.__modes.setMode('explore')); await sleep(1000); const start = [await val(p, 'black'), await val(p, 'white'), await val(p, 'gamma')];
   await p.fill('#ci-white-v', '70'); await p.press('#ci-white-v', 'Enter'); await p.fill('#ci-gamma-v', '1.5'); await p.press('#ci-gamma-v', 'Enter'); await sleep(900);

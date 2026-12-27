@@ -7967,6 +7967,9 @@ async function installModes(o) {
   for (const p of ["xy", "xz", "yz"]) planeSel.add(new Option(p, p));
   planeSel.add(new Option("all", ALL_PLANES));
   planeSel.lastElementChild.setAttribute("title", "All three planes, and 3-D");
+  const noPlane = new Option("–", "");
+  noPlane.hidden = noPlane.disabled = true;
+  planeSel.add(noPlane);
   const keysBtn = h(
     "button",
     { type: "button", id: "hw-keys-open", title: "The keys in Annotate (?)", "aria-label": "Keys", onclick: showKeys },
@@ -9240,11 +9243,12 @@ async function installModes(o) {
     planeSlider.disabled = !p;
     track.style.visibility = p ? "" : "hidden";
     if (!p) {
+      if (planeSel.value) planeSel.value = "";
       planeLabel.textContent = "at an angle";
       planeLabel.title = "The view is cut at an angle. Choose a direction to go through planes";
       return;
     }
-    if (document.activeElement !== planeSel && [...planeSel.options].some((q) => q.value === p.lay))
+    if ((document.activeElement !== planeSel || !planeSel.value) && [...planeSel.options].some((q) => q.value === p.lay))
       planeSel.value = PLANE_AXIS[String(p.lay)] ? Object.keys(PLANE_AXIS).find((k) => PLANE_AXIS[k] === p.axis) : String(p.lay);
     const z = Math.max(p.lo, Math.min(p.hi, Math.floor(p.pos[p.d] ?? 0)));
     planeLabel.textContent = `${shownPlane(z).toLocaleString("en-US")} of ${shownPlane(p.hi).toLocaleString("en-US")}`;

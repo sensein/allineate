@@ -3,6 +3,7 @@
 // characters, its size and SHA-256, the approval record keyed by that hash, and whether the page is framed by another
 // origin. The panel itself is review-panel.ts; the viewer hook (demo/ng-hook.js) keeps an ApprovalRecord per page load.
 import { shownText } from '../../annotate/src/project.js';
+import { shownPlane } from './modes/annotate-bars.js';
 
 // ---------------------------------------------------------------------------------------------------------- SHA-256
 
@@ -395,7 +396,7 @@ export function scopeCovers(a: DataScope, b: DataScope): boolean {
   );
 }
 
-/** The data scope in words, for the panel: source, level, planes and box (ends included), and the size in voxels. */
+/** The data scope in words, for the panel: source, level, planes (from 1, as on screen) and box (ends included), and the size in voxels. */
 export function describeScope(s: DataScope | null): string {
   if (!s) return 'Reads: a view that cannot be read as a data scope, so an approval covers this layer only';
   const how = s.seams ? ' (seams on)' : s.joined ? ' (strips at corrected places)' : '';
@@ -407,8 +408,8 @@ export function describeScope(s: DataScope | null): string {
   const [y0, y1, x0, x1] = s.box;
   const size = [s.z[1] - s.z[0], y1 - y0, x1 - x0].map((n) => n.toLocaleString('en-US')).join(' × ');
   return (
-    `Reads ${src}, level ${s.level}: planes ${s.z[0]}–${s.z[1] - 1}, y ${y0}–${y1 - 1}, x ${x0}–${x1 - 1} (${size} voxels), ` +
-    `seen at plane ${s.zl}${s.umPerPx === null ? '' : `, ${s.umPerPx} µm per screen pixel`}`
+    `Reads ${src}, level ${s.level}: planes ${shownPlane(s.z[0])}–${shownPlane(s.z[1] - 1)}, y ${y0}–${y1 - 1}, x ${x0}–${x1 - 1} (${size} voxels), ` +
+    `seen at plane ${shownPlane(s.zl)}${s.umPerPx === null ? '' : `, ${s.umPerPx} µm per screen pixel`}`
   );
 }
 
