@@ -40,7 +40,7 @@ export function modeAfterLoad(savedUi, now = '') {
  * `uiState()` is the `ui` a project file stores, and `applyAnnotate(ui.annotate)` puts back Annotate's settings from one (issue #253): a
  * project file's only, never a link's.
  */
-export function installProject({ $, sources = () => [], hook, uiState, applyAnnotate = () => {}, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, shapesDone = async () => {}, shapesHere = async () => {}, askName = async () => true, askAway = async () => true, sayNames = async () => true, failed = () => {}, banner, assets, offerEditorCode, modes = () => null, marking = () => false, tell = () => {} }) {
+export function installProject({ $, sources = () => [], hook, uiState, applyAnnotate = () => {}, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, shapesDone = async () => {}, shapesHere = async () => {}, askName = async () => true, askAway = async () => true, sayNames = async () => true, failed = () => {}, banner, assets, offerEditorCode, modes = () => null, marking = () => false, tell = () => {}, imageName = () => null }) {
   const site = () => new URL('.', location.href).href;
   // project: the label documents of the last project loaded ({ file, hook, doc, rev, active, docs: [{ name, text }] }); hook,
   // doc and rev identify the tracing store the shown document `active` went into, so a save can tell whether it changed. After a save the
@@ -51,6 +51,9 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   const nowOpen = (p) => { state.project = p; shows.set(p.hook, p); };
   const others = (p) => p.docs.filter((d) => d.name !== p.active);               // those that no view shows
   const inFile = (p) => (p.left ? others(p) : p.docs);
+  /** the image of a label document, and in words how many shapes it has and where: for documents of other images */
+  const assetOf = (d) => { const v = (d.doc || JSON.parse(d.text)).volume; return (v && v.asset) || null; };
+  const elsewhere = (d) => { const n = ((d.doc || {}).annotations || []).length; return `${n} shape${n === 1 ? '' : 's'} on ${shownText(imageName(assetOf(d)) || 'an image that this page does not know', 80)}`; };
   const withShown = (p, now) => p.docs.map((d) => (d.name === p.active ? now : d));
   /** call it before a file is made of the labels of view `h`; what it gives back takes, once the file is out, the documents of the project in it */
   const filePoint = (h) => { const p = shows.get(h), { doc, rev } = p ? { doc: h.trace.info().doc, rev: h.trace.rev } : {}; return (docsOf) => { if (!p) return; const docs = docsOf(p), left = !docs.some((d) => d.name === p.active); Object.assign(p, { docs: left ? p.docs : docs, left, doc, rev, saved: true }); }; };
@@ -215,7 +218,9 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
       if (pythonLayers.length) notes.push(`Python layer(s) ${pythonLayers.join(', ')} wait for your review (banner above)`);
     } else if (!h || !h.trace) throw new Error('the viewer is not ready yet');
     if (p.labels.length) {
-      const doc = p.labels.find((l) => l.name === 'trace') || p.labels[0];
+      // the documents can be of several images (#565): the one of the image that is open is shown, the others when their image opens (openFor)
+      const first = p.labels.find((l) => l.name === 'trace') || p.labels[0]; let doc = first;
+      for (const l of [first, ...p.labels]) if (await h.trace.isOf(assetOf(l))) { doc = l; break; }
       try { notes.push(await loadLabelText(h, doc.text, `labels "${doc.name}"`)); state.unopened = null; } catch (e) {
         const why = String(e.message || e).replace(/[.!?\s]+$/, '');
         if (!hasView) throw new Error(`${why}. The shapes on screen are as they were`);
@@ -231,8 +236,10 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
       const hid = hide.length ? h.trace.regions().filter((r) => r.hidden).length : 0;
       if (hid) notes.push(`${hid} shape(s) hidden in the list of annotations, as saved`);
       const docs = p.labels.map(({ name, text }) => ({ name, text }));
-      nowOpen({ file: file.name, hook: h, doc: h.trace.info().doc, rev: h.trace.rev, active: doc.name, docs });
-      const rest = p.labels.filter((l) => l !== doc).map((l) => `"${l.name}"`);
+      nowOpen({ file: file.name, hook: h, doc: h.trace.info().doc, rev: h.trace.rev, active: doc.name, docs, id: {} });
+      const away = []; for (const l of p.labels) if (l !== doc && !(await h.trace.isOf(assetOf(l)))) away.push(l);
+      if (away.length) { const more = `The file also has ${away.map(elsewhere).join(', and ')}. Open that image to see them. Saving keeps them.`; notes.push(more); tell(more, 15000); }
+      const rest = p.labels.filter((l) => l !== doc && !away.includes(l)).map((l) => `"${l.name}"`);
       if (rest.length) notes.push(`${rest.length} more label document(s) (${rest.join(', ')}) are not shown (this page shows one); saving keeps them`);
     }
     if (!hasView) toMode();
@@ -267,14 +274,27 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   reach(); document.addEventListener('load', (e) => { if (e.target === $('ng')) reach(); }, true);
   /** the project whose labels this view shows, for `follow`: another view shows its shapes now. same: they are as they were loaded */
   const shownIn = (h) => { const p = shows.get(h); return p ? { ...p, sets: others(p).length, same: h.trace.info().doc === p.doc && h.trace.rev === p.rev } : null; };
-  const follow = (h, p) => nowOpen({ ...p, hook: h, doc: p.same ? h.trace.info().doc : null, rev: h.trace.rev });
-  /** the same for a label file ("Export labels"): its text takes the place of the shown document */
+  const follow = (h, p) => {
+    // another image of the same file was saved meanwhile: its document is the newer one there. The own one stays also when it was left out of the file
+    const now = state.project && state.project.id === p.id ? inFile(state.project) : p.docs, own = p.docs.find((d) => d.name === p.active);
+    nowOpen({ ...p, docs: now.some((d) => d.name === p.active) ? now : [...now, own], hook: h, doc: p.same ? h.trace.info().doc : null, rev: h.trace.rev });
+  };
+  /** an image opens without shapes: the project file that is open can have some of it (#565). null: it has none */
+  function openFor(h, asset) {
+    const p = state.project, d = p && p.hook !== h && inFile(p).find((x) => assetOf(x) === asset); return d ? openDoc(h, p, d) : null;
+  }
+  async function openDoc(h, p, d) {
+    tell('Opening the shapes of this image.', 60000);                              // the labels need Python, which takes seconds to start
+    try { await h.trace.loadJson(d.text); } catch (e) { tell(`The shapes that ${shownText(p.file, 80)} has on this image could not be opened: ${shownText(e.message || e, 200)}`, 15000); throw e; }   // not in place of what was drawn meanwhile
+    if (state.project !== p) return false;
+    tell(''); nowOpen({ ...p, docs: inFile(p), left: false, hook: h, doc: h.trace.unsaved() ? null : h.trace.info().doc, rev: h.trace.rev, active: d.name }); return true;
+  }
   /** The label file of this view, with the name of the person and without it. `written`: it is out, and from now on a save on another image has the
    *  labels as they are in it, always with the name: that was left out of this one file only (#556) */
   async function labelFile(h, anonymous = false) {
     const f = filePoint(h), named = await h.trace.exportJson(), omitted = anonymous ? await h.trace.exportJson({ anonymous: true }) : named;
     return { named, omitted, written: () => f((p) => withShown(p, { name: p.active, text: named })) };
   }
-  window.__project = { shownIn, follow, labelFile, save: guarded(save, NOT_SAVED), load: guarded(load, NOT_OPENED), loadLabels: guarded(loadLabels, NOT_OPENED), addComments: guarded(addComments, NOT_ADDED), takes, otherSets: (h) => (!state.project ? 0 : h === state.project.hook ? others(state.project).length : inFile(state.project).length), get busy() { return state.busy; }, get last() { return state.last; } };   // also for tests
+  window.__project = { shownIn, follow, openFor, idOf: () => (state.project ? state.project.id : null), labelFile, save: guarded(save, NOT_SAVED), load: guarded(load, NOT_OPENED), loadLabels: guarded(loadLabels, NOT_OPENED), addComments: guarded(addComments, NOT_ADDED), takes, otherSets: (h) => (!state.project ? 0 : h === state.project.hook ? others(state.project).length : inFile(state.project).length), get busy() { return state.busy; }, get last() { return state.last; } };   // also for tests
   return window.__project;
 }
