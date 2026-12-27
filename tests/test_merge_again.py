@@ -3,6 +3,7 @@ as one input per person, gives each shape once, in the set of the person who dre
 history. What it does not take is named in the report and in the file. hwseg.merge `inputs_of` gives these inputs."""
 import collections
 import copy
+from itertools import pairwise
 
 import pytest
 
@@ -157,7 +158,8 @@ def test_a_shape_in_no_set_goes_with_its_person_and_one_of_nobody_comes_once():
     # a person's sets under another name: their shapes come with them, those in no set too
     renamed = merge([M.AuthorInput("al", doc, sets={"regions": "regions__ana", "cells": "cells__ana"})], 3)
     assert sorted(renamed.doc.annotations) == ["al/ana/a1", "al/ana/p1", "al/ana/s1", "al/ana/seen", "al/roi"]
-    assert renamed.report["authors"][0]["not_taken"] == {"sets": {"cells__ben": 2, "cells__candidate": 1, "regions__ben": 2}}
+    assert renamed.report["authors"][0]["not_taken"] == {"sets": {"cells__ben": 2, "cells__candidate": 1, "regions__ben": 2},
+                                                          "records": {"regions__ben": 2}}   # ben's edit of s1, his comment on b1
 
 
 def test_a_merged_file_is_given_as_one_input_per_person():
@@ -175,3 +177,42 @@ def test_a_merged_file_is_given_as_one_input_per_person():
     assert "inputs_of" not in str(e.value)
     with pytest.raises(M.MergeError, match="not a merged file"):
         M.inputs_of(FILES["ana"])
+
+
+def test_the_records_of_a_merged_file_are_copied_once():
+    """Each input of a merged file copies the provenance records that its sets and shapes point to; those that nothing points
+    to (the records of the computed sets, say) come once, with the first input of the file, and keep the person they had."""
+    m = merge([M.AuthorInput(w, FILES[w]) for w in ("ana", "ben", "cy")]).doc
+    human = lambda d: sorted((p.annotator, p.date, p.tool) for p in d.provenance.values() if p.source == "human")
+    docs = [m]
+    for n in (2, 3, 4):
+        docs.append(merge(split(docs[-1]), n).doc)
+    assert all(human(d) == human(m) for d in docs)                              # each person's records once, as they were
+    grown = [len(b.provenance) - len(a.provenance) for a, b in pairwise(docs)]
+    made = len([p for p in m.provenance.values() if p.source == "consensus"])
+    assert grown == [made] * 3                                                 # only the records each merge makes itself
+    # ana's own file in place of her labels: her records of the merged file come once, still hers
+    res = merge([*[i for i in split(m) if i.author != "ana"], M.AuthorInput("ana", FILES["ana"])], 5).doc
+    ana = [p for p in res.provenance.values() if p.source == "human" and p.annotator == "ana"]
+    assert len(ana) == 2 and all((p.params.get(M.IDENTITY) or {}).get("annotator") in (None, "ana") for p in ana)
+    assert L.validate(res.to_dict()) == [] and L.validate_deep(res) == []
+
+
+def test_what_others_wrote_on_a_shape_of_a_merged_file_stays_when_its_persons_own_file_comes_in():
+    """Ben comments on Ana's shapes in the merged file and moves one of them; then the merge takes Ana's own file in place of
+    her labels there. His comment is on every copy of the shape, and his edit in the history of Ana's copy (#562)."""
+    m = merge([M.AuthorInput(w, FILES[w]) for w in ("ana", "ben")]).doc
+    frm = {"from": {"source": "human", "annotator": "ana"}}
+    said = {k: rec(10 + i, "Ben", "comment.add", T2, f"ana/{k}", text=f"Look at {k}.") for i, k in enumerate(("a1", "s1"))}
+    moved = rec(12, "Ben", "shape.outline", T2, "ana/a1", **frm)
+    m.annotations["ana/a1"].properties["records"] += [said["a1"], moved]
+    m.annotations["ana/a1"].geometry = {"plane": PLANE, "vertices_um": [[0.5, 0.5], [0.5, 2.5], [2.5, 2.5], [2.5, 0.5]]}
+    m.annotations["ana/s1"].properties["records"] += [said["s1"]]
+    for order in (1, -1):
+        res = merge([*[i for i in split(m) if i.author != "ana"], M.AuthorInput("ana", FILES["ana"])][::order], 2)
+        a1, s1, b_s1 = (res.doc.annotations[k].properties["records"] for k in ("ana/a1", "ana/s1", "ben/s1"))
+        assert said["a1"] in a1 and moved in a1 and [r["text"] for r in a1 if r["kind"] == "comment.add"] == ["Mine.", "Look at a1."]
+        assert said["s1"] in s1 and said["s1"] in b_s1                         # a comment: on every copy, as copies share them
+        assert moved not in b_s1 and [r["by"] for r in b_s1 if r["kind"] == "shape.outline"] == ["ben"]   # his own
+        assert res.doc.annotations["ana/a1"].geometry["vertices_um"] == SQUARE  # her file's outline: his is in the merged file
+        assert "records" not in res.report["authors"][0].get("not_taken", {})  # nothing went nowhere
