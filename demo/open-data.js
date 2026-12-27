@@ -3773,7 +3773,13 @@ function readKnown(x) {
     examples: list4(j.examples).filter((e) => typeof e?.name === "string" && typeof e.open === "string").map((e) => ({ name: e.name, open: e.open })),
     pixels,
     spaces: list4(j.spaces).flatMap(
-      (s) => typeof s?.name === "string" && typeof s.dandiset === "string" && Array.isArray(s.files) ? [{ name: s.name.slice(0, 80), files: new Set(s.files.map((f) => `${s.dandiset}/${f}`)) }] : []
+      (s) => typeof s?.name === "string" && typeof s.dandiset === "string" && Array.isArray(s.files) ? [
+        {
+          name: s.name.slice(0, 80),
+          ...typeof s.title === "string" ? { title: s.title.slice(0, 80) } : {},
+          files: new Set(s.files.map((f) => `${s.dandiset}/${f}`))
+        }
+      ] : []
     )
   };
 }
@@ -3781,7 +3787,8 @@ function inKnownSpace(k, v) {
   const of = (f) => k.spaces.find((s) => f?.dandi && s.files.has(`${f.dandi.dandiset}/${f.dandi.path}`));
   const mine = v.beside && of(v.files[0]);
   if (!mine) return v;
-  return { ...v, beside: v.beside.map((b) => b.how === "own" && of(b.file) === mine ? { ...b, how: "space", space: mine.name } : b) };
+  const beside = v.beside.map((b) => b.how === "own" && of(b.file) === mine ? { ...b, how: "space", space: mine.name } : b);
+  return { ...v, beside, ...mine.title && v.beside.every((b) => of(b.file) === mine) ? { title: mine.title } : {} };
 }
 function knownPixel(k, assets, planes) {
   const all = assets.map((id, i) => {

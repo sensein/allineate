@@ -373,6 +373,10 @@ describe('facts beside the archive', () => {
       ['own', undefined],
     ]);
     expect(how(v('c', ['b', 'own']))).toEqual([['own', undefined]]);
+    // together they can have a name, but only when no other image is among them
+    const named = readKnown({ spaces: [{ name: 's', title: 'Slabs on MRI', dandiset: '000108', files: ['a', 'b'] }] });
+    expect(inKnownSpace(named, v('a', ['b', 'own'])).title).toBe('Slabs on MRI');
+    expect(inKnownSpace(named, v('a', ['b', 'own'], ['c', 'own'])).title).toBeUndefined();
   });
 });
 

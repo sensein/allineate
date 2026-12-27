@@ -7,7 +7,7 @@ export interface Known {
   /** by asset id: um per pixel of the image as it is stored (across, down), and which text says how that is known */
   pixels: Map<string, { um: [number, number]; how: string }>;
   /** files of a dandiset that lie in one space, where the files beside them say so and they themselves do not */
-  spaces: { name: string; files: Set<string> }[];
+  spaces: { name: string; title?: string; files: Set<string> }[];
 }
 export const NOTHING_KNOWN: Known = { examples: [], pixels: new Map(), spaces: [] };
 
@@ -28,7 +28,13 @@ export function readKnown(x: unknown): Known {
     pixels,
     spaces: list(j.spaces).flatMap((s) =>
       typeof s?.name === 'string' && typeof s.dandiset === 'string' && Array.isArray(s.files)
-        ? [{ name: s.name.slice(0, 80), files: new Set(s.files.map((f) => `${s.dandiset as string}/${f}`)) }]
+        ? [
+            {
+              name: s.name.slice(0, 80),
+              ...(typeof s.title === 'string' ? { title: s.title.slice(0, 80) } : {}),
+              files: new Set(s.files.map((f) => `${s.dandiset as string}/${f}`)),
+            },
+          ]
         : [],
     ),
   };
@@ -38,7 +44,8 @@ export function inKnownSpace<V extends Pick<VolumeInfo, 'files' | 'beside'>>(k: 
   const of = (f?: FileRef) => k.spaces.find((s) => f?.dandi && s.files.has(`${f.dandi.dandiset}/${f.dandi.path}`));
   const mine = v.beside && of(v.files[0]);
   if (!mine) return v;
-  return { ...v, beside: v.beside!.map((b) => (b.how === 'own' && of(b.file) === mine ? { ...b, how: 'space', space: mine.name } : b)) };
+  const beside = v.beside!.map((b) => (b.how === 'own' && of(b.file) === mine ? { ...b, how: 'space' as const, space: mine.name } : b));
+  return { ...v, beside, ...(mine.title && v.beside!.every((b) => of(b.file) === mine) ? { title: mine.title } : {}) };
 }
 
 /** The pixel size known for these images: um (down, across) of the image as shown, or why the known sizes do not give one for all. */
