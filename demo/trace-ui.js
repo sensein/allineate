@@ -842,7 +842,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     propRaf = 0; if (!props.length) return; propRaf = requestAnimationFrame(drawProposals);
     if (!propOv) { propOv = document.createElement('div'); propOv.setAttribute('data-trace-proposals', ''); propOv.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:9999;overflow:hidden'; document.body.append(propOv); propKey = ''; }
     const here = props.filter(proposalShown), panels = here.length ? propPanels() : [], boxes = panels.map((q) => q.element.getBoundingClientRect());
-    const key = JSON.stringify([propRev, here.map((p) => p.id), panels.map((q, i) => [boxes[i].left, boxes[i].top, boxes[i].width, boxes[i].height, ...q.projection().invViewMatrix])]); if (key === propKey) return; propKey = key;
+    const key = JSON.stringify([propRev, here.map((p) => p.id), panels.map((q, i) => [boxes[i].left, boxes[i].top, boxes[i].width, boxes[i].height, q.projection().logicalWidth, q.projection().logicalHeight, ...q.projection().invViewMatrix])]);   // the size too: it follows the box a moment later if (key === propKey) return; propKey = key;
     const NS = 'http://www.w3.org/2000/svg';
     propOv.replaceChildren(...panels.map((panel, i) => {
       const svg = document.createElementNS(NS, 'svg'), r = boxes[i]; svg.style.cssText = `position:absolute;inset:0;width:100%;height:100%;clip-path:inset(${r.top}px ${innerWidth - r.right}px ${innerHeight - r.bottom}px ${r.left}px)`;

@@ -4909,6 +4909,7 @@ function runPanel(d) {
   });
   text3.setAttribute("autocapitalize", "off");
   text3.setAttribute("autocorrect", "off");
+  const fromText = h("p", { id: "hw-code-from", className: "note" });
   const codeGo = h("button", { type: "button", id: "hw-code-go", className: "primary", onclick: () => void run2() }, "Run");
   const larger = h("button", {
     type: "button",
@@ -4945,6 +4946,7 @@ function runPanel(d) {
         "✕"
       )
     ),
+    fromText,
     text3,
     copyBtn,
     h("p", { className: "note" }, "Output"),
@@ -4970,6 +4972,7 @@ function runPanel(d) {
   }
   function copy() {
     if (d.code.own() && !confirm('This takes the place of the code you have in "Python: your code". Go on?')) return;
+    d.code.set("");
     d.code.set(PYTHON_EXAMPLE);
     choose(OWN_CODE);
     text3.focus({ preventScroll: true });
@@ -5001,7 +5004,10 @@ function runPanel(d) {
     }
     text3.readOnly = model.id === EXAMPLE;
     copyBtn.hidden = !text3.readOnly;
-    codeText.textContent = `${s(codeLines(src), "line")}${text3.readOnly ? ", by this site" : ""}`;
+    const from = text3.readOnly ? "" : shownText(d.code.from(), 120);
+    fromText.hidden = !from;
+    fromText.textContent = `From ${from}. Read it before you run it.`;
+    codeText.textContent = `${s(codeLines(src), "line")}${text3.readOnly ? ", by this site" : from ? `, from ${from}` : ""}`;
     codeBtn.textContent = wide ? "Close code" : text3.readOnly ? "Read code" : "Open code";
     codeBtn.setAttribute("aria-expanded", String(!!wide));
     larger.textContent = wide === "larger" ? "Smaller" : "Larger";
@@ -9125,6 +9131,7 @@ async function installModes(o) {
     },
     code: {
       get: () => byId("pycode")?.value ?? "",
+      from: () => byId("pycode")?.dataset.from ?? "",
       set: (code) => {
         const e = byId("pycode");
         if (!e) return;
