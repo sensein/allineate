@@ -9,6 +9,7 @@ import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
 import { toWorkbench } from './controls.mjs';
 import { failedRequests, listProblems } from './failed_requests.mjs';
+import { viewIn } from './link.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8437), DSF = +(process.env.DSF || 1), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const served = [];
@@ -137,7 +138,7 @@ check('back in Explore: the layout before Annotate, the same position and zoom, 
 // the mode in a copied link: a fresh page opens in it
 await page.click('#hw-modeswitch button[data-mode="annotate"]'); await page.waitForTimeout(800);
 const url = await page.evaluate(() => window.__shell.shareUrl());
-const ui = JSON.parse(decodeURIComponent(new URL(url).hash.slice(3))).ui;
+const ui = viewIn(url).ui;
 check('a copied link carries the mode (ui.app), and no ?ui= flag is needed', ui.app === 'annotate' && !new URL(url).search);
 const p2 = await ctx.newPage(); watch(p2, 'link: ');
 await p2.goto(url);
@@ -191,7 +192,7 @@ await page.fill('#trace-label-q', ''); { const b = await page.$('#ng').then((e) 
 // Workbench
 await toWorkbench(page); await page.waitForTimeout(800);
 check('Workbench says that it is going away, and the top bar leads on to the other modes', /going away/.test(await page.innerText('#hw-going')) && (await page.$$eval('#hw-modeswitch button', (b) => b.map((x) => x.getAttribute('aria-pressed')))).join() === 'false,false,false');
-{ const ui = await page.evaluate(() => JSON.parse(decodeURIComponent(new URL(window.__shell.shareUrl()).hash.slice(3))).ui); check('a link copied here does not name Workbench', !('app' in ui) && !!ui.sample, JSON.stringify(ui.app)); }
+{ const ui = await page.evaluate(() => window.__shell.sharedView().ui); check('a link copied here does not name Workbench', !('app' in ui) && !!ui.sample, JSON.stringify(ui.app)); }
 v = await view(frame);
 check('Workbench: all controls (data, model, display) and the Python editor, run and self-test beside Neuroglancer; chrome back', (await mode()) === 'workbench' && await visible('#pycode') && await visible('#pyrun') && await visible('#pyselftest')
   && await visible('#pydemo') && await visible('#model') && await visible('#stain') && await visible('#run') && v.ui.showTopBar === undefined && v.ui.showLayerPanel === undefined && v.marker === 42, JSON.stringify(v.ui));

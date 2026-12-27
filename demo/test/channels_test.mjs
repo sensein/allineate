@@ -25,6 +25,7 @@ import fs from 'fs';
 import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
 import { runNamed, toWorkbench } from './controls.mjs';
+import { viewIn } from './link.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8451), DSF = +(process.env.DSF || 1);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
@@ -323,7 +324,7 @@ await D.only(A.page, 'NN').click();
 await sleep(800);
 const imA = (await images(A)).map(view), psA = await panelState(A);
 const url = await A.page.evaluate(() => window.__shell.shareUrl());
-const hash = JSON.parse(decodeURIComponent(url.split('#s=')[1]));
+const hash = viewIn(url);
 check('the link carries the channel state (ui.ch) next to the Neuroglancer state',
   hash.ui.ch && hash.ui.ch.v === 1 && hash.ui.ch.channels.length === 2 && /^NN/.test(hash.ui.ch.solo),
   JSON.stringify(hash.ui.ch && { solo: hash.ui.ch.solo, n: hash.ui.ch.channels.length }));
@@ -408,7 +409,7 @@ await sleep(2000);
 im = await images(C);
 const urlC = await C.page.evaluate(() => window.__shell.shareUrl());
 check('no channels asked for: one image layer with the single-stain shader, no ui.ch in links',
-  im.length === 1 && !/hwseg channel/.test(im[0].shader) && !JSON.parse(decodeURIComponent(urlC.split('#s=')[1])).ui.ch, im.map((l) => l.name).join(' | '));
+  im.length === 1 && !/hwseg channel/.test(im[0].shader) && !viewIn(urlC).ui.ch, im.map((l) => l.name).join(' | '));
 await openPanel(C); await sleep(1200);
 // the way back to the colors it opened with (issue #482), at once and in a page opened from a link with changed colors
 await settle(C);

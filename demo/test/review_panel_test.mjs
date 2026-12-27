@@ -24,6 +24,7 @@ import { createHash } from 'crypto';
 import { inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 import { watchCsp } from './csp_watch.mjs';
 import { writeProject } from '../project.js';   // the page's own project writer (packages/annotate), as project_test uses it
+import { packedHash, viewIn } from './link.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8491), FRAME_PORT = PORT + 1, T0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
@@ -135,7 +136,7 @@ lab = (v.valid & (v.filled() > np.median(v.data[v.valid]))).astype(np.uint32)
 print("LINK-CODE-RAN long")
 await ng.segmentation(lab, view=v, name="review long")
 `;
-const hashLink = new URL(linkA).hash, state = JSON.parse(decodeURIComponent(hashLink.replace(/^#s=/, '')));
+const state = viewIn(linkA);
 const pyL = state.ng.layers.find((l) => l.name === 'py: review probe');
 const enc = (P) => Buffer.from(JSON.stringify(P), 'utf8').toString('base64url');
 const srcOf = (l) => String((l.source && l.source.url) || l.source), idOf = (l) => srcOf(l).replace(/^.*\/virtual\/(?:[0-9a-f]{32}\/)?seg\//, '').split('.')[0];
@@ -151,7 +152,7 @@ const addInPage = (f, L) => f.evaluate((l) => {
 }, JSON.stringify(L));
 const P2 = { ...P1, name: 'review long', code: LONG }, P3 = { ...P2, encoding: 'another' };
 state.ng.layers.push(withParams(pyL, 'py: review long', P2), withParams(pyL, 'py: review long (copy)', P3));
-const link = linkA.replace(/#.*$/, '#s=' + encodeURIComponent(JSON.stringify(state)));
+const link = linkA.replace(/#.*$/, packedHash(state));   // packed, as Share copies it (#466): its code waits like that of a link written out
 check('a link made in Workbench does not name it (#450)', !('app' in state.ui) && !!state.ui.sample, JSON.stringify(state.ui.app));
 check('the link: three Python layers, two pieces of code (one encoded two ways), the long one over 1200 characters',
   LONG.length > 1200 && enc(P2) !== enc(P3) && state.ng.layers.filter((l) => /^py: /.test(l.name)).length === 3, `${LONG.length} characters`);
@@ -247,7 +248,7 @@ check('B: Ignore closes the panel, marks the three layers "not approved", and th
   && JSON.stringify(namesIgnored) === JSON.stringify(['py: review long (copy) (not approved)', 'py: review long (not approved)', 'py: review probe (not approved)'])
   && decided.every((d) => d === 'declined') && (await fB.evaluate(() => window.__hwNg.pendingPy.length)) === 0, `${JSON.stringify(namesIgnored)} | ${JSON.stringify(bar)}`);
 const share = await B.page.evaluate(() => window.__shell.shareInfo());
-const shared = JSON.parse(decodeURIComponent(new URL(share.url).hash.replace(/^#s=/, '')));
+const shared = viewIn(share.url);
 check('B: a copied link leaves the not-approved layers out', share.left.length === 3 && !shared.ng.layers.some((l) => /virtual\/(?:[0-9a-f]{32}\/)?seg\//.test(srcOf(l)) && /^py: /.test(l.name)),
   `left ${JSON.stringify(share.left)}`);
 check('B: the editor is unchanged after Ignore', (await B.page.inputValue('#pycode')) === OWN);
@@ -269,7 +270,7 @@ await B.page.click('#rv-bar-review');
 await B.page.waitForFunction(() => document.getElementById('rv-dialog').open, null, { timeout: 10000 }).catch(() => null);
 const again = await panelItems(B.page);
 const kept = await B.page.evaluate(() => window.__shell.shareInfo({ unapproved: true }));   // the copy notice's "Also include" box (issue #76)
-const keptState = JSON.parse(decodeURIComponent(new URL(kept.url).hash.replace(/^#s=/, '')));
+const keptState = viewIn(kept.url);
 check('B: "Review again" lists the code as not approved; a link copied with "Also include" keeps the layers (by the person\'s choice)',
   again.length === 2 && again.every((i) => i.decision === 'declined') && kept.left.length === 0 && keptState.ng.layers.filter((l) => /^py: /.test(l.name)).length === 3);
 s0 = await seqOf(fB); t0 = Date.now();
@@ -305,7 +306,7 @@ const review = await fB.evaluate(() => window.__hwNg.pyReview()), hiddenProbe = 
 const hiddenId = await fB.evaluate(() => { const l = (window.__hwNg.viewState().layers || []).find((q) => /^py: review hidden/.test(q.name));
   return l && String(l.source.url || l.source).replace(/^.*\/virtual\/(?:[0-9a-f]{32}\/)?seg\//, '').split('.')[0]; });
 const hiddenApprove = await fB.evaluate((i) => window.__hwNg.approvePy(i).then(() => 'approved', (e) => String(e.message)), hiddenId);
-const hiddenShare = await B.page.evaluate(() => window.__shell.shareInfo().left);
+const hiddenShare = await B.page.evaluate(() => window.__shell.shareInfo().then((s) => s.left));
 bar = await barOf(B.page);
 check('B: a layer whose Python code is not text is refused: not offered for review, marked, left out of links, never approvable',
   hiddenMsgs.some((m) => /^refused the layer "py: review hidden": its Python code is not text \(a list\)/.test(m))
