@@ -5,10 +5,11 @@
 import {
   cameraOf,
   colorLook,
+  grayAuto,
+  type Auto,
   imageReady,
   lookFrom,
   slicePanels,
-  valueWindow,
   type Camera,
   type LayerSpec,
   type NavigationLike,
@@ -1142,7 +1143,7 @@ export function installSetViews(o: SetViewsOptions) {
       told();
     },
     /** black and white point (and gamma) that suit a picture, from its part in the chosen view; null: nothing of it is there */
-    autoLook(role: Role): Look | null {
+    autoLook(role: Role): Auto | null {
       const b = beside.find((q) => q.role === role);
       const k = set ? seen().indexOf(set.active) : -1;
       if (!b?.layer || k < 0) return null;
@@ -1152,14 +1153,13 @@ export function installSetViews(o: SetViewsOptions) {
       if (!n) return null;
       if (kind === 'color') {
         const l = colorLook(v.flat(), n, 255, set!.looks?.[role]?.gray ?? 0);
-        return l && { black: l.black, white: l.white, gamma: l.gamma };
+        return l;
       }
       if (kind === 'stain') {
         const w = autoWindow(v[0]!.map((x) => Math.log(x + 1)));
-        return w && { black: w.lo, white: w.hi, gamma: w.gamma };
+        return w && { black: w.lo, white: w.hi, gamma: w.gamma, of: w.of };
       }
-      const w = valueWindow(v[0]!, 0.005, 0.998);
-      return w && { black: w[0], white: w[1], gamma: 1 };
+      return grayAuto(v[0]!, v[0]!);
     },
     /** the stains as the chosen view shows them; null: it shows another picture */
     stains(): ViewStain[] | null {
