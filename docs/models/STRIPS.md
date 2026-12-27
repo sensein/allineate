@@ -33,7 +33,7 @@ The page joins the strips, with even illumination on or off. **Strips where the 
 - **One set of places for all stains.** The places come from one stain whose stated places are in order. The middle of its strips stays where the archive states it, and the correction is spread between the middles. All other stains follow by their true places. So tissue that belongs together lies together, within a stain and between stains.
 - **The voxel height is part of it.** The places and the voxel height belong together: the page uses the corrected height with the places fitted for it, and never one without the other. It says so for each stain. In depth, voxels are drawn with the size in the file. Stains with a corrected height therefore fit in the middle of the slab, and are up to 0.2 mm apart at its two faces.
 - **The sharper strip.** A cut decides which strip is shown. It lies where the upper strip stops being the sharper one. Within 30 µm of it, the two are mixed.
-- **One brightness.** Both strips are brought to the same mean brightness at the cut. The change fades out over 0.8 mm. This is for the eye only.
+- **One brightness.** Both strips are brought to the same brightness at the cut, measured in the tissue that both show. The change fades out over 0.8 mm. Where a joint has too little tissue to measure, nothing is changed. This is for the eye only.
 - **Whole voxels are moved.** No value is interpolated. Where the places change along y, a row is left out or shown twice.
 - **Strips stated on top of others** come back where they belong: 69 strips in 42 images. At the stated places, the page leaves them out and says so. The volume id, a label file and a link name all strips of the slab in both cases, and the grid has the same size, so labels made with one setting load with the other.
 
@@ -130,15 +130,15 @@ For each acquisition (`subject/session/sample`):
   - `seams`: `[upper strip, lower strip, cut, how, light stored, light even]`
     - `cut`: row of the upper strip where the lower one takes over
     - `how`: 1 measured, 2 the usual step of the image, 0 not known
-    - `light`: log of the mean brightness at the cut, lower against upper strip
+    - `light`: log of the brightness of the lower against the upper strip near the cut, median of the tissue that both show
+  - `unlit`: upper strips of the joints with too little tissue to measure the brightness. `light` is 0 there
 
 To make it again, with the list of corrected places (`strip_corrections.tsv`):
 
 ```
 python3 scripts/seams/measure.py demo/assets.json out 0 1             # one share of one; hours, on a cluster in 32 shares
 python3 scripts/build_joins.py --version 3.4 strip_corrections.tsv out/part*.jsonl demo/joins.json
-node scripts/seams/brightness.mjs out/part*.jsonl out/b0.jsonl        # needs the cuts
-python3 scripts/build_joins.py --version 3.4 strip_corrections.tsv out/part*.jsonl out/b*.jsonl demo/joins.json
+python3 scripts/seams/light.py --work out/level5 --write demo/joins.json   # the brightness; needs the cuts
 ```
 
 ## Limits
