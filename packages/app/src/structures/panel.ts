@@ -3,6 +3,7 @@
 // All text of a set is put in as text. Nothing is sent anywhere; the answers are in this browser until the person saves the file.
 import type { ShapeLabel } from '../../../annotate/src/trace.js';
 import { setCamera, setLayersVisible, setLayout, type NgLayoutViewerLike } from '../../../core/src/layout.js';
+import { copyInClick } from '../clipboard.js';
 import { byId, download, h } from '../modes/dom.js';
 import { GUEST_KEY, OPEN_KEY, reviewAsked } from '../modes/first.js';
 import { blocksAround, type Box3, type SliceViewLike } from './around.js';
@@ -1092,12 +1093,16 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   async function copySet() {
     moreSay.textContent = ''; // the same words again are news too
     const of = sha;
-    const word = await packSet(setText);
+    const copy = copyInClick(); // now, in the click, before the set is packed
+    const link = packSet(setText).then((word) =>
+      word ? `${new URL('.', o.base).href}#r=${word}` : Promise.reject(new Error('too large')),
+    );
+    const copied = copy(link);
+    const url = await link.catch(() => '');
     let said = 'This set is too large for a link. Send the file.';
-    if (word) {
-      const url = `${new URL('.', o.base).href}#r=${word}`;
+    if (url) {
       try {
-        await navigator.clipboard.writeText(url);
+        await copied;
         said = `The link is copied (without your answers).${url.length > 8000 ? ' It is long: some mail and chat programs cut it.' : ''}`;
       } catch {
         said = 'The link could not be copied.';

@@ -19,3 +19,5 @@ export const copyOnlyInClick = () => {
     Clipboard.prototype[how] = function (what) { const n = asked.push(`${how} ${inClick ? 'in the click' : 'late'}`) - 1, end = (e) => { asked[n] += e ? ': refused' : ': copied'; if (e) throw e; };
       return (inClick ? real.call(this, what) : Promise.reject(new DOMException('the click is over', 'NotAllowedError'))).then(() => end(), end); }; }
 };
+/** a browser that refuses to copy from now on, whichever way the page asks */
+export const refuseCopy = () => { for (const how of ['write', 'writeText']) navigator.clipboard[how] = () => Promise.reject(new DOMException('refused', 'NotAllowedError')); };
