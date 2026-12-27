@@ -8535,8 +8535,7 @@ async function installModes(o) {
     const r = displayBtn.getBoundingClientRect();
     if (displayPop.hidden || !box || !r.height) return;
     const highest = Math.max(0, top.getBoundingClientRect().bottom) + 8;
-    const t = coarse.matches && track.parentElement !== viewBar ? track.getBoundingClientRect() : null;
-    const foot = Math.min(r.top, t?.height ? t.top : r.top) - 6;
+    const foot = r.top - 6;
     if (!displayAt) {
       displayPop.style.maxHeight = "";
       displayHigh ||= Math.max(displayPop.offsetHeight, coarse.matches ? 440 : 380);
@@ -8657,7 +8656,7 @@ async function installModes(o) {
   };
   const coarse = matchMedia("(pointer: coarse)");
   const placeTrack = () => {
-    if (coarse.matches) (session.mode === "annotate" ? document.querySelector("main") : viewBar)?.append(track);
+    if (coarse.matches) (session.mode === "annotate" ? rail : viewBar).append(track);
     else planeNav.append(track);
   };
   placeTrack();
