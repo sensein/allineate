@@ -349,13 +349,13 @@ check('B: the editor code is shown in the panel and put in the editor from there
   && modeB0 === 'workbench' && modeB === 'workbench' && !/PROJECT-MARKER/.test(await fB.evaluate(() => window.__hwNg.pyOut || '')), `sha ${editorSha}, mode ${modeB0} -> ${modeB}`);
 await B.page.click('#rv-close');
 check('B: the editor shows the code in Workbench', await B.page.isVisible('#pycode'), `mode ${await modeOf(B.page)}`);
-// the shapes in Annotate's regions list, marked as loaded from a file
+// the shapes in Annotate's regions list, marked as loaded from a file, and editable (#254)
 await press(B.page, '#hw-modeswitch button[data-mode="annotate"]');
 // the page draws the list in the same turn as it opens Annotate, so no time counts here, however busy the page is with the model (#268)
 const listB = await B.page.waitForFunction(() => document.getElementById('regionspanel').dataset.live === '1', null, { timeout: 180000 }).then(() => true, () => false);
 const rowsB = await B.page.$$eval('#regions-list li[data-id]', (ls) => ls.map((l) => l.textContent));
 await B.page.click('#regions-list .region-go'); await B.page.waitForSelector('#hw-facts', { timeout: 10000 }).catch(() => null); const boxB = await B.page.textContent('#hw-facts'), offB = await B.page.isDisabled('#hw-name');
-check('B: the list shows the four shapes from the file, with their labels, and they cannot be edited yet', listB && rowsB.length === 4 && rowsB.some((r) => /E2e free label/.test(r)) && /from a file/.test(boxB) && offB,
+check('B: the list shows the four shapes from the file, with their labels, and they can be renamed (#254)', listB && rowsB.length === 4 && rowsB.some((r) => /E2e free label/.test(r)) && /from a file/.test(boxB) && !offB,
   `${listB ? '' : 'Annotate did not open; '}${JSON.stringify(rowsB)}`);
 t0 = Date.now();
 const hregB = await probeSegPatient(fB, 'hregions');

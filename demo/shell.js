@@ -144,7 +144,7 @@ function unsaved(next) {
   try { t = h && h.trace && h.trace.unsaved(); notes = h && savedNotes.hook === h ? drawnNotes(h).filter((a) => !savedNotes.has.has(a)) : []; } catch (e) { /* starting: nothing drawn yet */ }
   const keep = 'keep with "Export labels" in Annotate, or "Save project"';
   if (t && t.own) out.push(`${some(t.own, 'traced label')} (${keep})`); else if (t && t.changed) out.push(`changes to ${t.loaded ? 'the labels loaded from a file' : 'labels saved before'} (${keep})`);
-  if (t && t.away) out.push('comments or label sets of the saved file that the reload could not bring back (open the file again)');
+  if (t && t.away) out.push(`${h.trace.awayKinds() || 'comments or label sets'} of the saved file that the reload could not bring back (open the file again)`);
   if (t && t.drawing) out.push('a shape that is not finished');
   const begun = (window.__modes && window.__modes.unsentComments) || 0; if (begun) out.push(`${some(begun, 'comment')} that you began and did not send`);
   if (notes.length) out.push(`${some(notes.length, 'annotation')} drawn with Neuroglancer's tools (keep with "Save project")`);
@@ -1048,6 +1048,7 @@ let toldN = 0, tellTimer = 0, failure = null;                                   
 /** a message on the image, '': none. After a shape was made or changed it can be taken back there, and a new one be edited (`id`) */
 function tell(text, kind = '', id = '', ms = { hint: 0, error: 9000, added: 6000, undo: 6000, back: 0 }[kind] ?? 4000) {   // ms 0: until the next one, or the failure
   const el = $('told'), act = (name, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = name; b.onclick = () => { tell(''); traceDo(f); }; return b; };
+  if (kind === 'hint' && failure) text = '';                                       // a hint of a tool does not cover what stays until it is closed
   const stays = !text && failure; if (stays) { text = failure.text; kind = 'error'; ms = 0; }
   el.replaceChildren(text);
   if (kind === 'added' && id) el.append(act('Edit it', async (t) => { const r = t.regions().find((x) => x.id === id); if (!r) return; $('trace-tool').value = 'edit'; $('trace-tool').dispatchEvent(new Event('change')); goToShape(r); }));
@@ -1094,10 +1095,10 @@ const saidNames = { file: new Set(), link: new Set() };
 let saidComments = false;                                                         // the texts of comments (#462): said once, before the first file that holds some
 const newNames = (way, names) => names.some((n) => !saidNames[way].has(n));
 const nowSaid = (way, names) => { for (const n of names) saidNames[way].add(n); };
-/** before a file is made: what the last one has and this page does not, since a reload (#506). False: do not save */
-async function askAway() {
-  const t = traceApi(), text = t && t.away(true); if (!text) return true;
-  const r = await askChoice({ doc: document, id: 'away-dialog', title: 'Save without them?', intro: `${text}.`, lines: ['The new file will not have them.', 'To keep them, open the saved file again before you go on. Do not write over it.'],
+/** before a file is made: what the last one has and this page does not, since a reload (#506), and `also` (#526). False: do not save */
+async function askAway(also = '') {
+  const t = traceApi(), away = t && t.away(true), text = [also, away].filter(Boolean).join('. '); if (!text) return true;
+  const r = await askChoice({ doc: document, id: 'away-dialog', title: 'Save without them?', intro: `${text}.`, lines: ['The new file will not have them.', ...(away ? ['To keep them, open the saved file again before you go on. Do not write over it.'] : [])],
     buttons: [{ id: 'cancel', label: 'Do not save', primary: true }, { id: 'save', label: 'Save without them' }] });
   if (r.button !== 'save') { shutAway = null; return false; }
   return true;
@@ -1121,7 +1122,7 @@ async function sayNames(texts) {
 // loaded labels) and offer to omit the current name (issue #76). "Omit my current name" writes the file exported with the panel's
 // name replaced by "anonymous" (the provenance it adds, and the author of the shapes drawn here under that name); the names still
 // in that file (loaded labels and what was merged into them: provenance annotators, notes, params.exported_annotator, version and
-// history authors, the authors of loaded shapes) are listed, read from that very file. It is not a de-identified
+// history authors, the authors of loaded shapes and who edited them) are listed, read from that very file. It is not a de-identified
 // export (#121, #129): records that came with loaded labels pass through untouched.
 $('trace-export').onclick = () => traceDo(async (t) => {
   await shapesDone(hook(), (m) => banner.log('trace: ' + m), 'file');
@@ -1363,6 +1364,8 @@ setInterval(() => {                                                             
   if (t) { $('trace-status').textContent = t.status; $('trace-undo').disabled = !t.canUndo; $('trace-redo').disabled = !t.canRedo;
     const s = t.selection && t.selection(), sh = s && t.shapes().find((x) => x.id === s.id), at = sh && t.regions().find((r) => r.id === s.id);
     for (const id of ['trace-del-shape', 'trace-simplify-shape', 'trace-toggle-closed']) $(id).disabled = !sh;
+    const del = $('trace-del-shape'), kept = !!at && !!at.keeps && at.keeps.includes('delete');   // a loaded shape its file needs (#254): off, with the reason
+    if (kept) { if (del.dataset.title === undefined) del.dataset.title = del.title; del.disabled = true; del.title = at.fixed; } else if (del.dataset.title !== undefined) { del.title = del.dataset.title; delete del.dataset.title; }
     $('trace-del-vertex').disabled = !sh || s.vertex === null;
     $('trace-selection').textContent = sh ? `${sh.label.text}, ${sh.axis} ${at.plane}: ${sh.vertices.length} points${s.vertex === null ? '' : `, point ${s.vertex + 1} chosen`}` : 'Click a shape in the image or in the list.'; }
 }, 500);
@@ -1512,7 +1515,7 @@ try {                                                                           
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in four modes (Workbench holds
 // them all). A link opens the mode it names (ui.app or ?app=), else Explore; start.js drew the page in it (#367). Should the module
 // fail to load, the controls go back to the sidebar, with the error in the status line.
-{ try { window.__modes = await (await import('./modes.js')).installModes({ shell: window.__shell, ui, search: from.search, hash: from.hash, again: from.again && from.again.explore, css: new URL('modes.css', location.href).href }); } catch (e) { banner.log('UI modes unavailable: ' + (e.message || e), 'error'); document.body.classList.remove('hw-modes'); for (const k of Object.keys(document.body.dataset)) if (/^hw[A-Z]/.test(k)) delete document.body.dataset[k]; } }
+{ try { window.__modes = await (await import('./modes.js')).installModes({ shell: window.__shell, ui, search: from.search, hash: from.hash, again: from.again && from.again.explore, log: (m) => banner.log(m, 'error'), css: new URL('modes.css', location.href).href }); } catch (e) { banner.log('UI modes unavailable: ' + (e.message || e), 'error'); document.body.classList.remove('hw-modes'); for (const k of Object.keys(document.body.dataset)) if (/^hw[A-Z]/.test(k)) delete document.body.dataset[k]; } }
 const startNote = nameNote;                                                       // for what opens no view of the link: clearView forgets it
 if (window.__modes && window.__modes.structures.pending && !shared) { const n = opens, set = window.__modes.structures; await set.start(); if (n === opens || set.open) sayOver(startNote); }   // a review set (#288): it opens its own images. Without a set, what the person opened meanwhile stays as it is
 else if (ui.image) { const shown = openSpec(ui.image, shared.ng, 'link', ui.views, nameNote); firstView = opens; started(); await shown; if (from.again && current && current.image && firstView === opens) { current.corrected = !!from.again.corrected; current.aligned = !!from.again.aligned; } } else if (q.get('data')) {

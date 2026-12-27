@@ -293,6 +293,8 @@ export interface InstallOptions {
   /** what follows # in the address; after a reload, the view that was on screen (../again.ts) */
   hash: string;
   again?: 'view' | 'browse';
+  /** an error for the page's log */
+  log?(text: string): void;
   /** URL of modes.css (next to modes.js) */
   css: string;
 }
@@ -1389,14 +1391,32 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   function applyViewer(plan: { layout: Layout | null; ui: Parameters<typeof setUiVisibility>[1] }) {
     const v = viewer();
     if (!v) return;
-    if (plan.layout !== null && !shell.ownsLayout) setLayout(v, plan.layout);
-    setUiVisibility(v, ngUi(plan.ui));
-    // Annotate has a scale bar of its own, beside the zoom; and lines through the middle would lie over what one draws
-    const own = v as { showScaleBar?: { value: boolean }; showAxisLines?: { value: boolean } };
-    for (const k of ['showScaleBar', 'showAxisLines'] as const) if (own[k]) own[k].value = session.mode !== 'annotate';
-    plainViewer();
-    shell.modeViews?.(session.mode);
-    showScale();
+    const { layout } = plan;
+    if (layout !== null && !shell.ownsLayout && !inViewer(() => setLayout(v, layout))) {
+      const layouts = { ...session.layouts };
+      delete layouts[session.mode]; // it would be refused the next time, too
+      session = { ...session, layouts };
+      inViewer(() => setLayout(v, 'xy'));
+    }
+    inViewer(() => {
+      setUiVisibility(v, ngUi(plan.ui));
+      // Annotate has a scale bar of its own, beside the zoom; and lines through the middle would lie over what one draws
+      const own = v as { showScaleBar?: { value: boolean }; showAxisLines?: { value: boolean } };
+      for (const k of ['showScaleBar', 'showAxisLines'] as const) if (own[k]) own[k].value = session.mode !== 'annotate';
+      plainViewer();
+      shell.modeViews?.(session.mode);
+      showScale();
+    });
+  }
+  /** Does something with the viewer. False when that failed: the log says why, and the change of mode goes on (#523). */
+  function inViewer(change: () => unknown): boolean {
+    try {
+      change();
+      return true;
+    } catch (e) {
+      o.log?.(`the view of ${MODE_SPECS[session.mode].label} is not as it was: ${e instanceof Error ? e.message : String(e)}`);
+      return false;
+    }
   }
 
   // Neuroglancer's own panel for a layer (its program and sliders) starts closed; these buttons open it where a mode has room for it
