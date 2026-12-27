@@ -293,6 +293,8 @@ export interface InstallOptions {
   /** what follows # in the address; after a reload, the view that was on screen (../again.ts) */
   hash: string;
   again?: 'view' | 'browse';
+  /** an error for the page's log */
+  log?(text: string): void;
   /** URL of modes.css (next to modes.js) */
   css: string;
 }
@@ -444,7 +446,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
   renderSave();
   top.append(saved, h('span', { className: 'hw-saves' }, save, project));
-  if (copy) top.append(copy);
+  if (copy) top.append(h('span', { id: 'hw-share' }, copy, byId('copied') ?? '')); // one box: what Share says stands on the button (#497)
   document.body.prepend(top);
   document.body.append(projPop);
 
@@ -476,7 +478,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const dataSec = section('Data', true);
   adopt(dataSec, ['stain', 'sub', 'sample', 'session', 'mode', 'strip']);
   const modelSec = section('Model', true);
-  adopt(modelSec, ['model', 'showexp', 'expwarn', 'modelnote', 'diam', 'depth', 'runrow', 'modelreads', 'auto']);
+  adopt(modelSec, ['model', 'modelstain', 'showexp', 'expwarn', 'modelnote', 'diam', 'depth', 'runrow', 'modelreads', 'auto']);
   const displaySec = section('Display', true);
   adopt(displaySec, ['segalpha', 'fit', 'regen']);
   const chanSec = chanSlot('workbench');
@@ -515,13 +517,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       }
     },
     catalogUrl: new URL('catalog.json', o.css).href,
-    setLayersVisible: (names, on) => {
-      const v = viewer();
-      if (v) setLayersVisible(v, names, on);
-    },
-    layers: () => core()?.layers() ?? [],
-    currentChannels: () => shell.current?.channels ?? [],
-    viewSetOn: () => !!shell.viewSetOn,
     loading: () => {
       if (document.body.dataset.hwExploreOpening) return true;
       if (!shell.current) return false;
@@ -1079,7 +1074,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const coarseBox = h('div', { id: 'hw-coarse', role: 'status', hidden: true });
   // a model result that covers only part of its view: said here, because the messages of a run are in the menu in Annotate (#421)
   const partBox = h('div', { id: 'hw-part', role: 'status', hidden: true });
-  document.querySelector('main')?.append(h('div', { id: 'hw-notes' }, partBox, coarseBox));
+  byId('notes')?.append(partBox, coarseBox);
   function sayPart() {
     const run = session.mode === 'annotate' ? shell.hook()?.partial?.() : null;
     partBox.hidden = !run;
@@ -1396,14 +1391,32 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   function applyViewer(plan: { layout: Layout | null; ui: Parameters<typeof setUiVisibility>[1] }) {
     const v = viewer();
     if (!v) return;
-    if (plan.layout !== null && !shell.ownsLayout) setLayout(v, plan.layout);
-    setUiVisibility(v, ngUi(plan.ui));
-    // Annotate has a scale bar of its own, beside the zoom; and lines through the middle would lie over what one draws
-    const own = v as { showScaleBar?: { value: boolean }; showAxisLines?: { value: boolean } };
-    for (const k of ['showScaleBar', 'showAxisLines'] as const) if (own[k]) own[k].value = session.mode !== 'annotate';
-    plainViewer();
-    shell.modeViews?.(session.mode);
-    showScale();
+    const { layout } = plan;
+    if (layout !== null && !shell.ownsLayout && !inViewer(() => setLayout(v, layout))) {
+      const layouts = { ...session.layouts };
+      delete layouts[session.mode]; // it would be refused the next time, too
+      session = { ...session, layouts };
+      inViewer(() => setLayout(v, 'xy'));
+    }
+    inViewer(() => {
+      setUiVisibility(v, ngUi(plan.ui));
+      // Annotate has a scale bar of its own, beside the zoom; and lines through the middle would lie over what one draws
+      const own = v as { showScaleBar?: { value: boolean }; showAxisLines?: { value: boolean } };
+      for (const k of ['showScaleBar', 'showAxisLines'] as const) if (own[k]) own[k].value = session.mode !== 'annotate';
+      plainViewer();
+      shell.modeViews?.(session.mode);
+      showScale();
+    });
+  }
+  /** Does something with the viewer. False when that failed: the log says why, and the change of mode goes on (#523). */
+  function inViewer(change: () => unknown): boolean {
+    try {
+      change();
+      return true;
+    } catch (e) {
+      o.log?.(`the view of ${MODE_SPECS[session.mode].label} is not as it was: ${e instanceof Error ? e.message : String(e)}`);
+      return false;
+    }
   }
 
   // Neuroglancer's own panel for a layer (its program and sliders) starts closed; these buttons open it where a mode has room for it
@@ -1453,9 +1466,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (!chan || !slot || chanMode === session.mode) return;
     chanMode = session.mode;
     slot.append(chan);
-    // one section "Channels": in Explore the ticks of the stains are its first lines
-    if (slot === explore.chanSlot) chan.querySelector(':scope > summary')?.after(explore.ticks);
-    else explore.chanSlot.append(explore.ticks);
     chan.open = chanOpen[session.mode] ?? false;
   }
 

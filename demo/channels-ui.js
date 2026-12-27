@@ -1,44 +1,24 @@
-// Channel manager (issue #18): a panel next to the Neuroglancer view (the UI modes place it: beside the view in Explore and
-// Annotate, in Workbench's controls). It offers the other stains imaged in the same acquisition as the main stain (the Data
-// section's stain; same voxel grid) as channels, and lists every channel (image layer) and model result
-// (segmentation layer) of the view with its display: color or fire LUT, window, gamma, opacity, solo / mute, presets and
-// blending. Edits go to the live layers through the viewer core (core.patchLayer: the image is not reloaded); adding or
-// removing a channel rebuilds the layer list (core.setLayers). The pure logic (state, presets, shader, link form) is
-// demo/channels.js, built from packages/app/src/channels.ts. Docs: docs/user/CHANNELS.md.
+// The stains of a slab as channels (issue #18), for the panel that shows the settings of every image (demo/color-ui.js, #374): which stains are
+// there, how each is shown, the presets, the way back to the start (#482), and the model results of the view. It offers the other stains
+// imaged in the same acquisition as the main stain (the Data section's stain; same voxel grid). Edits go to the live layers through the viewer
+// core (core.patchLayer: the image is not reloaded); adding or removing a channel rebuilds the layer list (core.setLayers). The pure logic
+// (state, presets, shader, link form) is demo/channels.js, built from packages/app/src/channels.ts. Docs: docs/user/CHANNELS.md.
 import {
-  CHANNEL_SHADER, PRESETS, acquisitionStains, applyPreset, asChannelLayer, autoWindow, channelControls, channelKind, channelState, channelVolume,
-  isOriginal, isShown, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState, SP_TOL,
-  setBlend, setDisplay, setMuted, setOverlay, setSolo, tissueWindow, zarrIdsOf,
+  CHANNEL_SHADER, acquisitionStains, applyPreset, asChannelLayer, autoWindow, backTo, channelControls, channelKind, channelState, channelVolume,
+  isOriginal, isStainReset, isShown, sameColors, showOnly, openedAs, originalOf, rangesKept, resetStain, showStains, colorsUntouched, wantShown, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState, SP_TOL, STAIN_NOTES,
+  presetOf, setBlend, setDisplay, setOverlay, tissueWindow, zarrIdsOf,
 } from './channels.js';
 import { Slab, Zarr } from './zarr.js';
 import { ZARR_URL, virtualUrl } from './ng-state.js';
 
 const CSS = `
-#chanpanel .ch-bar { display:flex; flex-wrap:wrap; gap:4px; margin-top:6px; }
-#chanpanel .ch-bar button { width:auto; margin:0; padding:2px 8px; font-size:12px; }
-#chanpanel .ch-stains label { display:inline-flex; gap:4px; align-items:center; margin:4px 10px 0 0; color:var(--ink); font-size:12.5px; }
-#chanpanel .ch-stains input { width:auto; margin:0; }
-#chanpanel .ch-row { border:1px solid var(--line); border-radius:6px; padding:6px 7px; margin-top:6px; }
-#chanpanel .ch-row.off { opacity:.55; }
-#chanpanel .ch-head { display:flex; align-items:center; gap:6px; }
-#chanpanel .ch-head input[type=color] { width:26px; height:22px; padding:0 1px; border:1px solid var(--line); border-radius:4px; flex:none; }
-#chanpanel .ch-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12.5px; }
-#chanpanel .ch-head button { width:auto; margin:0; padding:1px 7px; font:600 11px/1.6 system-ui; flex:none; }
-#chanpanel button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
-#chanpanel .ch-grid { display:grid; grid-template-columns:52px 1fr 34px; gap:1px 6px; align-items:center; margin-top:4px; font-size:11.5px;
-  color:var(--muted); }
-#chanpanel .ch-grid input[type=range] { width:100%; margin:0; }
-#chanpanel .ch-grid select { padding:1px 4px; font-size:12px; }
-#chanpanel .ch-grid output { font:11px ui-monospace, monospace; text-align:right; }
-#chanpanel .ch-grid button { width:auto; margin:0; padding:0 4px; font-size:11px; }
-#chanpanel .ch-note { font-size:11.5px; color:var(--muted); margin-top:3px; }
 #chanpanel .ch-ov { display:flex; align-items:center; gap:6px; margin-top:5px; font-size:12px; }
 #chanpanel .ch-ov input[type=checkbox] { width:auto; margin:0; }
 #chanpanel .ch-ov span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #chanpanel .ch-ov input[type=range] { width:90px; margin:0; }
+#chanpanel .ch-ov output { font:11px ui-monospace, monospace; text-align:right; }
+#chanpanel #ch-status:empty { display:none; }
 `;
-const PRESET_LABEL = { original: 'Original', gray: 'Gray', fire: 'Fire', 'red-green': 'Red-green', composite: 'Composite' };
-const SLIDERS = [['lo', 'window lo', 0, 12, 0.05], ['hi', 'window hi', 0, 12, 0.05], ['gamma', 'gamma', 0.2, 3, 0.05], ['opacity', 'opacity', 0, 1, 0.01]];
 const fmtSp = (sp) => sp.map((x) => x.toFixed(3)).join(' x ');
 /** an element with attributes (strings) and children (elements or text, never parsed as markup) */
 function el(tag, attrs = {}, ...kids) {
@@ -51,7 +31,7 @@ function el(tag, attrs = {}, ...kids) {
 /**
  * o.root: the <details id="chanpanel"> element; o.assets: demo/assets.json rows; o.hook(): the Neuroglancer page's window.__hwNg
  * (null while it starts); o.at(): the sidebar choice { sub, sample, session, stain, mode, swOk, values }; o.geometry(): level-0 grid
- * of the open view { sp, origin, ids } (null before the first open); o.order: stain order; o.log(msg, kind); o.setPrimary(stain).
+ * of the open view { sp, origin, ids } (null before the first open); o.order: stain order; o.log(msg, kind).
  */
 export function installChannels(o) {
   const style = document.createElement('style'); style.textContent = CSS; document.head.append(style);
@@ -61,28 +41,22 @@ export function installChannels(o) {
   let extras = [];          // stains shown as channels next to the sidebar's stain (kept when the sample changes)
   let memory = null;        // what the viewer does not show: solo, the visibility under it, the last preset (channels.js)
   let state = null;         // the channel state on screen
+  let opened = null;        // how the view opened, and the stains the person showed since
+  let start = null;         // what "Original" gives (#482)
+  let linked = null;        // `start` of the link that is being opened
   let sig = '';             // the layer list `state` was read from
-  let rowsKey = '';         // channels and overlays the rows were built for
-  let stainsKey = '';
-  let dragging = false;
+  let rowsKey = '';         // model results the rows were built for
+  const added = new Set();  // layers of stains that the person added to this view
+  let changedView = () => {}, round = 0;                                      // counts the views, so that the panel knows another one
+  let dragging = false, adding = false;
   const core = () => { const h = o.hook(); return h && h.ready && h.core ? h.core : null; };
   const available = () => { const a = o.at(); return acquisitionStains(o.assets, a, a.stain, o.order); };
 
-  o.root.replaceChildren(
-    el('summary', { style: 'cursor:pointer;font-weight:600' }, 'Channels ', el('span', { id: 'ch-sum', style: 'font-weight:400;color:var(--muted)' })),
-    el('p', { class: 'note ch-intro' }, 'Stains imaged in the same acquisition share one voxel grid: add them as channels, blended additively. '
-      + 'The first channel is the main stain and the model input.'),
-    el('div', { class: 'ch-stains', id: 'ch-stains' }),
-    el('div', { class: 'ch-bar', id: 'ch-presets' }, ...PRESETS.map((p) => el('button', { 'data-preset': p,
-      title: p === 'original' ? 'the colors that a slab opens with' : `preset: ${p}` }, PRESET_LABEL[p]))),
-    el('label', { class: 'check', title: 'Off: each channel covers the ones before it' }, el('input', { type: 'checkbox', id: 'ch-additive', checked: '' }),
-      ' Add the channels up'),
-    el('div', { id: 'ch-rows' }),
-    el('div', { id: 'ch-ovs' }),
-    el('p', { class: 'note', id: 'ch-status' }));
-  const $ = (id) => o.root.querySelector('#' + id);
+  o.root.replaceChildren(el('summary', { style: 'cursor:pointer;font-weight:600' }, 'Channels ', el('span', { id: 'ch-sum', style: 'font-weight:400;color:var(--muted)' })));
+  const said = el('p', { class: 'note', id: 'ch-status', role: 'status' }), none = el('label', {}, el('input', { type: 'checkbox', disabled: '' }), ' Results of models'), results = el('div', { id: 'ch-ovs' });
+  const nothing = el('div', { class: 'ci-bar' }, none, el('span', { class: 'ci-why' }, 'run a model first')); results.append(nothing);
   const status = (t, err = false) => {
-    $('ch-status').textContent = t; $('ch-status').style.color = err ? '#d33' : '';
+    said.textContent = t; said.style.color = err ? '#d33' : '';
     if (t) o.log('channels: ' + t, err ? 'error' : 'info');
   };
 
@@ -93,7 +67,11 @@ export function installChannels(o) {
     const s = JSON.stringify(layers.map((l) => [l.name, l.type, l.visible, l.opacity, l.blend, l.shader && l.shader.slice(0, 40), l.shaderControls,
       l.selectedAlpha, l.source]));
     if (!force && s === sig) return false;
+    const was = state && start && isOriginal(state, start) ? start : null;
     sig = s; state = channelState(layers, { stainOf, memory }); memory = memoryOf(state);
+    if (!opened && linked) opened = openedAs(linked, null);
+    linked = null; follow();
+    if (was && sameColors(state, was)) { opened = wantShown(opened, state, state.channels.map((c) => c.visible), true); follow(); }   // shown or hidden elsewhere, with no color changed: the way back follows
     const first = state.channels[0];
     if (first && first.stain === o.at().stain) {                              // the view is the sidebar's: its channels are the extras
       const av = new Set(available().map((x) => x.stain));                     // (not a stain Explore opened hidden and nobody has shown or edited)
@@ -101,13 +79,22 @@ export function installChannels(o) {
     }
     return true;
   }
+  const follow = () => { opened = openedAs(state, opened, added); start = originalOf(opened, state); };
+  /** back to the stains and colors from before the first change */
+  function original() {
+    read(); if (!state || !start) return;
+    const kept = rangesKept(state, start); commit(backTo(state, start));
+    status(kept ? 'original colors; the range and gamma that you set are kept' : '');
+  }
   function commit(next) {
     const c = core(); if (!c || !state) return;
     for (const { layer, patch } of layerPatches(state, next)) c.patchLayer(layer, patch);
-    state = next; memory = memoryOf(next); sig = '';
+    state = next; memory = memoryOf(next); sig = ''; follow();
     render();
   }
   const edit = (f) => { if (!state && !read(true)) return; commit(f(state)); };
+  /** the person shows these stains and no others */
+  const showThese = (all, untouched, from = state) => { opened = wantShown(opened, from, all); commit(showStains(opened, state, all, untouched)); };
 
   // ---- channel layers: build, add, remove
   /**
@@ -167,12 +154,15 @@ export function installChannels(o) {
     try {
       const n = c.layers().filter((l) => l.type === 'image').length, layer = await channelLayer(stain, { ...o.at(), ...g }, n, true);
       if (core() !== c) return;                                                // another slab was opened meanwhile
+      read(); const untouched = !state || !opened || colorsUntouched(opened, state);
       c.setLayers((cur) => {
         const i = cur.findIndex((l) => l.type === 'image');
-        if (i >= 0 && channelKind(cur[i]) === 'plain') cur[i] = asChannelLayer(cur[i], o.at().stain, paletteColor(0));
+        const sc = i < 0 ? {} : cur[i].shaderControls || {}, kind = i < 0 ? '' : channelKind(cur[i]);
+        if (kind === 'plain' || (kind === 'channel' && !sc.fire && (sc.color || '#ffffff') === '#ffffff')) cur[i] = asChannelLayer(cur[i], o.at().stain, paletteColor(0));
         let last = -1; cur.forEach((l, k) => { if (l.type === 'image') last = k; });
         cur.splice(last + 1, 0, layer); return cur;                            // after the channels, below the model results
       });
+      added.add(layer.name); read(true); showThese(state.channels.map((ch) => ch.layer === layer.name || isShown(state, ch)), untouched, { ...state, channels: state.channels.map((ch) => (ch.layer === layer.name ? { ...ch, visible: false } : ch)) });   // the colors that come with it are the page's
       status(`${stain} added`);
     } catch (e) { if (core() !== c) return; extras = extras.filter((s) => s !== stain); status(`could not add ${stain}: ${e.message}`, true); }
     read(true); render();
@@ -181,7 +171,7 @@ export function installChannels(o) {
     const c = core(); if (!c || !state) return;
     const names = state.channels.slice(1).filter((ch) => ch.stain === stain).map((ch) => ch.layer);
     c.removeLayer((l) => names.includes(l.name)); status(`${stain} removed`); read(true);
-    if (state && state.channels.length === 1 && state.channels[0].kind === 'channel') edit((s) => applyPreset(s, 'gray'));   // one channel left: white again
+    if (state && state.channels.length === 1) commit({ ...backTo(state, start), solo: null });   // one left: as it opened
     render();
   }
 
@@ -231,128 +221,91 @@ export function installChannels(o) {
     } catch (e) { if (core() === c) status('auto window failed: ' + e.message, true); }
   }
 
-  // ---- rendering
-  function renderStains() {
-    const a = o.at(), av = available(), inView = new Set((state ? state.channels : []).map((ch) => ch.stain));
-    const key = JSON.stringify([a.sub, a.sample, a.session, a.stain, av.map((x) => x.stain), [...inView]]);
-    if (key === stainsKey) return; stainsKey = key;
-    const box = $('ch-stains'); box.replaceChildren();
-    if (av.length < 2) { box.replaceChildren(el('span', { class: 'note' }, 'Only one stain was imaged in this acquisition.')); return; }
-    for (const { stain, rows } of av) {
-      const lab = document.createElement('label'), cb = document.createElement('input');
-      cb.type = 'checkbox'; cb.dataset.stain = stain; cb.checked = stain === a.stain || inView.has(stain); cb.disabled = stain === a.stain;
-      lab.title = stain === a.stain ? 'the main stain: first channel and model input' : `${rows.length} strip(s)`;
-      cb.onchange = () => {
-        if (cb.checked) { extras = [...new Set([...extras, stain])]; addStain(stain); } else { extras = extras.filter((s) => s !== stain); removeStain(stain); }
-      };
-      lab.append(cb, document.createTextNode(stain + (stain === a.stain ? ' (model input)' : ''))); box.append(lab);
-    }
-  }
-  function channelRow(ch, i) {
-    const row = el('div', { class: 'ch-row', 'data-layer': ch.layer },
-      el('div', { class: 'ch-head' }, el('input', { type: 'color', class: 'ch-color', title: 'color of this channel' }), el('span', { class: 'ch-name' }),
-        el('button', { class: 'ch-solo', title: 'solo: show only this channel' }, 'S'),
-        el('button', { class: 'ch-mute', title: 'mute: hide this channel' }, 'M')),
-      el('div', { class: 'ch-grid' }, el('span', {}, 'LUT'),
-        el('select', { class: 'ch-lut' }, el('option', { value: 'color' }, 'color'), el('option', { value: 'fire' }, 'fire')),
-        el('button', { class: 'ch-auto', title: 'window and gamma from the image in view (this plane)' }, 'auto'),
-        ...SLIDERS.flatMap(([k, label, lo, hi, step]) => [el('span', {}, label.replace('window ', '')),
-          el('input', { type: 'range', class: `ch-${k}`, min: lo, max: hi, step, title: label }), el('output', { class: `ch-${k}-v` })])),
-      el('div', { class: 'ch-note' }));
-    const q = (c) => row.querySelector('.' + c);
-    q('ch-name').textContent = ch.layer; q('ch-name').title = ch.layer;
-    q('ch-color').oninput = (e) => edit((s) => setDisplay(s, ch.layer, { color: e.target.value }));
-    q('ch-lut').onchange = (e) => edit((s) => setDisplay(s, ch.layer, { lut: e.target.value }));
-    q('ch-solo').onclick = () => edit((s) => setSolo(s, ch.layer));
-    q('ch-mute').onclick = () => edit((s) => { const c = s.channels.find((x) => x.layer === ch.layer); return setMuted(s, ch.layer, !!c && c.visible); });
-    for (const [k] of SLIDERS) q('ch-' + k).oninput = (e) => edit((s) => setDisplay(s, ch.layer, { [k]: +e.target.value }));
-    q('ch-auto').onclick = () => autoChannel(ch.layer);
-    const custom = ch.kind === 'custom';
-    for (const c of ['ch-color', 'ch-lut', 'ch-lo', 'ch-hi', 'ch-gamma', 'ch-auto']) q(c).disabled = custom;
-    q('ch-note').textContent = [i === 0 ? 'model input' : '', custom ? 'own shader: only visibility and opacity are set here' : ''].filter(Boolean).join('; ');
-    if (i > 0 && ch.stain && ch.stain !== o.at().stain) {                     // run models on this stain instead: it becomes the sidebar stain
-      const b = document.createElement('button'); b.textContent = 'make model input'; b.className = 'ch-primary';
-      b.title = `make ${ch.stain} the main stain (the first channel, which models run on)`;
-      b.style.cssText = 'width:auto;margin:3px 0 0;padding:1px 7px;font-size:11px'; b.onclick = () => o.setPrimary(ch.stain); q('ch-note').append(b);
-    }
-    return row;
-  }
+  // ---- the model results of the view, and what else the page shows of the state
   function overlayRow(ov) {
     const row = el('div', { class: 'ch-ov', 'data-layer': ov.layer },
-      el('input', { type: 'checkbox', class: 'ov-vis', title: 'show this result' }), el('span', { title: ov.layer }, ov.layer),
-      el('input', { type: 'range', class: 'ov-op', min: 0, max: 1, step: 0.01, title: 'opacity of the segments' }), el('output', { class: 'ov-op-v' }));
+      el('input', { type: 'checkbox', class: 'ov-vis', title: 'show this result', 'aria-label': `Show ${ov.layer}` }), el('span', { title: ov.layer }, ov.layer),
+      el('input', { type: 'range', class: 'ov-op', min: 0, max: 1, step: 0.01, title: 'opacity of the segments', 'aria-label': `Opacity of ${ov.layer}` }), el('output', { class: 'ov-op-v' }));
     row.querySelector('.ov-vis').onchange = (e) => edit((s) => setOverlay(s, ov.layer, { visible: e.target.checked }));
     row.querySelector('.ov-op').oninput = (e) => edit((s) => setOverlay(s, ov.layer, { opacity: +e.target.value }));
     return row;
   }
   const setVal = (el, v) => {                                                 // leave alone what the person is editing
-    if (!el || document.activeElement === el || (dragging && el.type === 'range')) return;
+    if (document.activeElement === el || (dragging && el.type === 'range')) return;
     if (el.type === 'checkbox') el.checked = !!v; else el.value = String(v);
   };
   function render() {
-    renderStains();
-    const s = state, n = s ? s.channels.length : 0;
-    const more = available().length - 1;
-    if (!document.body.classList.contains('hw-image')) $('ch-sum').textContent = !s ? '' : n > 1 ? '· ' + s.channels.map((c) => c.stain || '?').join(' + ') + (s.solo ? ' (solo)' : '')
+    const s = state, n = s ? s.channels.length : 0, more = available().length - 1;
+    if (!document.body.classList.contains('hw-image')) o.root.querySelector('#ch-sum').textContent = !s ? '' : n > 1 ? '· ' + s.channels.map((c) => c.stain || '?').join(' + ') + (s.solo ? ' (only one)' : '')
       : more > 0 ? `· ${more} more stain(s) here` : '';
-    if (!s) return;
-    const key = JSON.stringify([s.channels.map((c) => [c.layer, c.kind, c.stain]), s.overlays.map((v) => v.layer), o.at().stain]);
-    if (key !== rowsKey) {
-      rowsKey = key;
-      $('ch-rows').replaceChildren(...s.channels.map(channelRow));
-      const title = Object.assign(document.createElement('div'), { className: 'note', textContent: 'Model results' });
-      $('ch-ovs').replaceChildren(...(s.overlays.length ? [title] : []), ...s.overlays.map(overlayRow));
+    if (s) {
+      const key = JSON.stringify(s.overlays.map((v) => v.layer));
+      if (key !== rowsKey) { rowsKey = key; results.replaceChildren(...(s.overlays.length ? [el('div', { class: 'note' }, 'Results of models'), ...s.overlays.map(overlayRow)] : [nothing])); }
+      for (const ov of s.overlays) {
+        const row = [...results.children].find((r) => r.dataset.layer === ov.layer); if (!row) continue;
+        setVal(row.querySelector('.ov-vis'), ov.visible); setVal(row.querySelector('.ov-op'), ov.opacity);
+        row.querySelector('.ov-op-v').textContent = `${Math.round(ov.opacity * 100)}%`;
+      }
     }
-    setVal($('ch-additive'), s.blend === 'additive');
-    const chosen = isOriginal(s) ? 'original' : s.preset === 'original' ? null : s.preset;   // an edit after it: no longer the original
-    for (const p of o.root.querySelectorAll('[data-preset]')) {
-      p.classList.toggle('on', p.dataset.preset === chosen); p.setAttribute('aria-pressed', String(p.dataset.preset === chosen));
-    }
-    for (const ch of s.channels) {
-      const row = [...$('ch-rows').children].find((r) => r.dataset.layer === ch.layer); if (!row) continue;
-      const q = (c) => row.querySelector('.' + c);
-      setVal(q('ch-color'), ch.color); setVal(q('ch-lut'), ch.lut);
-      for (const [k] of SLIDERS) { setVal(q('ch-' + k), ch[k]); q('ch-' + k + '-v').textContent = (+ch[k]).toFixed(2); }
-      q('ch-solo').classList.toggle('on', s.solo === ch.layer); q('ch-solo').setAttribute('aria-pressed', String(s.solo === ch.layer));
-      q('ch-mute').classList.toggle('on', !ch.visible); q('ch-mute').setAttribute('aria-pressed', String(!ch.visible));
-      row.classList.toggle('off', !isShown(s, ch));
-    }
-    for (const ov of s.overlays) {
-      const row = [...$('ch-ovs').children].find((r) => r.dataset.layer === ov.layer); if (!row) continue;
-      setVal(row.querySelector('.ov-vis'), ov.visible); setVal(row.querySelector('.ov-op'), ov.opacity);
-      row.querySelector('.ov-op-v').textContent = ov.opacity.toFixed(2);
-    }
+    changedView();
   }
-
-  for (const b of o.root.querySelectorAll('[data-preset]')) b.onclick = () => edit((s) => applyPreset(s, b.dataset.preset));
-  $('ch-additive').onchange = (e) => edit((s) => setBlend(s, e.target.checked ? 'additive' : 'default'));
   o.root.addEventListener('pointerdown', () => { dragging = true; });
-  window.addEventListener('pointerup', () => { dragging = false; });
+  for (const e of ['pointerup', 'pointercancel']) window.addEventListener(e, () => { dragging = false; });
   o.root.addEventListener('toggle', () => { if (o.root.open) { read(true); render(); } });
   let tick = 0;
   setInterval(() => {                                                          // follow the view (model runs, Neuroglancer's own panel, links)
     tick++;
     if (document.visibilityState !== 'visible' || (!o.root.open && tick % 4)) return;
-    if (read() || !state) render(); else renderStains();
+    if (read() || !state) render();
   }, 700);
 
+  /** what the panel shows of a slab, and what it does with it (demo/color-ui.js) */
+  const panel = {
+    parts: { said, results },
+    onChange(f) { changedView = f; },
+    get state() { return state; },
+    get key() { return `slab ${round}`; },
+    meaning: (stain) => STAIN_NOTES[stain] || '',
+    /** the stains of the acquisition, the main one first */
+    stains: () => available().map((x) => x.stain),
+    /** the other stains of the acquisition that are not in the view: showing one adds it */
+    offers() { const inView = new Set(state ? state.channels.map((c) => c.stain) : []), a = o.at(); return state ? available().filter((x) => x.stain !== a.stain && !inView.has(x.stain)).map((x) => x.stain) : []; },
+    set: (layer, change) => edit((s) => setDisplay(s, layer, change)),
+    /** shows these channels and no others. A stain that was added comes out again; any other one that is switched off comes back with "Original" */
+    show(all) {
+      read(); if (!state) return; const off = state.channels.filter((c, i) => isShown(state, c) && !all[i]);
+      showThese(all);
+      if (off.length === 1 && added.has(off[0].layer)) { extras = extras.filter((s) => s !== off[0].stain); removeStain(off[0].stain); }
+    },
+    only: (layer) => edit((s) => showOnly(s, layer)),
+    async add(stain) { extras = [...new Set([...extras, stain])]; adding = true; changedView(); try { await addStain(stain); } finally { adding = false; changedView(); } },
+    get adding() { return adding; },
+    auto: autoChannel, original,
+    isReset: (layer) => !state || !opened || isStainReset(opened, state, layer),
+    reset(layer) { read(); if (!state || !opened) return; status(''); const next = resetStain(opened, state, layer); opened = wantShown(opened, state, next.channels.map((c) => isShown(next, c))); commit(next); },
+    preset: (p, layer) => edit((s) => applyPreset(s, p, layer)),
+    /** the preset on screen; `active`: the channel that the panel is about */
+    chosen: (active) => (!state || !start ? null : isOriginal(state, start) ? 'original' : presetOf(state.channels.map((c) => ({ visible: isShown(state, c), color: c.color, fire: c.lut === 'fire' })), active)),
+    blend: (on) => edit((s) => setBlend(s, on ? 'additive' : 'default')),
+  };
+
   return {
-    decorate, stainOf,
+    decorate, stainOf, original, panel,
     /** the range of a stain where the views of a set combine several (issue #306), from the whole plane on screen, or `here`: from its part on screen; null: hardly any tissue in it */
     rangeOf: async (layer, here = false) => tissueWindow(await samplePlane(layer, !here)),
     /** a new Neuroglancer frame (open()): forget the previous view's layers, and drop their rows (until the new view is read,
      * their controls would act on layers that are gone: "auto" failed with "not a DANDI image") */
-    reset() { state = null; sig = ''; rowsKey = ''; $('ch-rows').replaceChildren(); $('ch-ovs').replaceChildren(); status(''); },
+    reset() { state = start = opened = null; sig = ''; rowsKey = ''; round++; added.clear(); results.replaceChildren(nothing); status(''); changedView(); },
     /** channel state for a link (`ui.ch`), or null for a plain single-stain view */
     linkState() {
       read();
       if (!state || !(state.channels.length > 1 || state.solo || state.channels.some((c) => c.kind === 'channel'))) return null;
-      return serializeChannelState(state);
+      return serializeChannelState(state, start && (!isOriginal(state, start) || rangesKept(state, start)) ? start : null);
     },
     /** before the first open: a link's channel state (solo, visibility under it) and a deep link's `?channels=` */
     restore(ch, list) {
       const p = parseChannelState(ch);
-      if (p) { memory = memoryOf(p); extras = p.channels.slice(1).map((c) => c.stain).filter(Boolean); }
+      if (p) { memory = memoryOf(p); linked = p.start || null; extras = p.channels.slice(1).map((c) => c.stain).filter(Boolean); }
       const l = parseStainList(list, known); if (l.length) extras = l;
     },
     /** the sidebar stain becomes `stain`: the previous one becomes an extra channel in its place */

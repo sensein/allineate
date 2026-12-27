@@ -136,6 +136,20 @@ describe('switching', () => {
     const row = { type: 'row', children: [] };
     expect(planSwitch(newSession('annotate'), 'explore', row).layout).toBe('xy');
   });
+  it('one view alone is no layout to come back to either: its layers go with the view (#523)', () => {
+    const one = { type: 'viewer', layers: ['view: NN'], layout: 'xy' };
+    // the views stay from Explore to Annotate, and Review takes them away
+    for (const [first, second, back] of [
+      ['explore', 'annotate', null], // Explore keeps what Review shows
+      ['annotate', 'explore', 'xy'],
+    ] as const) {
+      const there = planSwitch(newSession(first), second, one).session;
+      const review = planSwitch(there, 'review', 'xy').session;
+      expect(planSwitch(review, first, 'xy').layout, first).toBe(back);
+      expect(planSwitch(planSwitch(newSession(first), 'review', one).session, first, 'xy').layout, first).toBe(back);
+    }
+    expect(planSwitch(newSession('annotate'), 'workbench', one).layout).toBe('xy');
+  });
   it('is idempotent', () => {
     for (const m of MODES as readonly ModeName[]) {
       const a = planSwitch(newSession(m), m, 'xy');

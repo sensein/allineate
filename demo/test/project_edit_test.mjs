@@ -433,6 +433,11 @@ const G6 = await open(G, mergedFiles[1]), g6 = await seen(G);
 check('G: a merged file with an accepted set opens: that set is painted, and no other', G6.ok && /\. Filled: the accepted labels\. /.test(g6.told) && (await at(G.page, P3.left)) === 5
   && Object.entries(g6.layers).filter(([, on]) => on).map(([k]) => k).join() === 'regions' && Object.keys(g6.layers).length === 5, `${G6.msg} | ${g6.told} | ${JSON.stringify(g6.layers)}`);
 check('G: saved without a change, it is the same too', (await written(G)) === mergedText[1]);
+// ... and as the labels of a project, which take the place of those on screen only when they can be shown (#526): `n`: at which change of the layers it fails
+const place = (n) => G.page.evaluate(async ([text, k]) => { const h = window.__shell.hook(), c = h.core, real = c.setLayers; let i = 0; c.setLayers = (f) => { if (++i === k) { c.setLayers = real; throw new Error('no such layer'); } return real(f); };
+  try { await h.trace.loadJson(text, true); return 'loaded'; } catch (e) { return e.message; } finally { c.setLayers = real; } }, [mergedText[0], n]);
+const kept6 = []; for (const n of [1, 2]) kept6.push(await place(n), (await written(G)) === mergedText[1], await at(G.page, P3.left), JSON.stringify((await seen(G)).layers) === JSON.stringify(g6.layers));
+check('G: the labels of a project that cannot be shown leave those on screen as they were', kept6.join() === 'no such layer,true,5,true,no such layer,true,5,true', kept6.join());
 await ctl(G.page, '#trace-annotator', 'Alice');
 const drewA = await drawNew(own[4]), g7 = await seen(G), fileA2 = JSON.parse(await written(G)), wasA = JSON.parse(mergedText[1]), changedA = Object.keys(fileA2.label_sets).filter((k) => JSON.stringify(fileA2.label_sets[k]) !== JSON.stringify(wasA.label_sets[k]));
 check('G: a person who has a set in the file draws into it, and it is painted; the accepted set stays', drewA && changedA.join() === 'regions__alice' && g7.layers.regions__alice === true && g7.layers.regions === true, `${changedA} | ${JSON.stringify(g7.layers)}`);
@@ -444,5 +449,13 @@ const levelG = JSON.parse(mergedText[2]).volume.level;
 const low8 = a8.filter((id) => g8.shapes[id].fill && g8.shapes[id].mode === 'add'), v8 = await G.page.evaluate(() => window.__shell.hook().trace.counts('regions__alice')[5] || 0);
 check('G: the shapes of the coarser one say why they stay', low8.length > 0 && v8 > 1000 && low8.every((id) => (g8.shapes[id].fixed || '').startsWith(`Shapes of label set regions__alice were drawn at level ${levelG + 1} of the image, and this file has level ${levelG}, so `)),
   `${v8} ${JSON.stringify(a8.map((id) => [id, g8.shapes[id].fill, g8.shapes[id].fixed]))}`);
+// a reload with a merged file open: a file's shapes do not come back (#254), and the page says how many; the person's own shape does
+await clearG(); await ctl(G.page, '#trace-annotator', 'editor-g'); await open(G, mergedFiles[0]); const drew9 = await drawNew(own[4]), id9 = (await T(G.page)).shapes.find((x) => !x.loaded)?.id;
+const asked9 = G.page.waitForSelector('#names-dialog[open]', { timeout: 60000 }).then(() => press(G.page, '#names-dialog-save'), () => {}), save9 = await save(G, 'merged-reload.allineate.zip'); await asked9;
+await G.page.reload(); await hookReady(G.page); await until(G.page, () => { const t = window.__shell.hook().trace; return t && t.shapes().length && !t.busy && /could not bring back/.test(document.getElementById('told').textContent); }, null, 90000);
+const g9 = await G.page.evaluate(() => { const t = window.__shell.hook().trace; return { ids: t.shapes().map((x) => x.id), told: document.getElementById('told').textContent, unsaved: window.__shell.unsavedCount }; });
+check('G: after a reload with a merged file open, the page says how many of its shapes are not here, and the own one is back', drew9 && save9.anns[id9]?.label_set === mineG && g9.ids.join() === id9 && /^The saved file has 8 shapes, 2 comments and labels that no shape holds\. The reload could not bring them back\./.test(g9.told) && g9.unsaved > 0, JSON.stringify([id9, save9.anns[id9]?.label_set, g9]));
+const G9 = await loadFile(G, save9.file); await until(G.page, () => window.__shell.hook().trace.regions().length === 9, null, 60000); const [was9, now9] = [save9.text, await written(G)].map((t) => JSON.parse(t)), diff9 = [...Object.keys(was9), ...Object.keys(now9)].filter((k) => JSON.stringify(was9[k]) !== JSON.stringify(now9[k]));
+check('G: ... and the saved file brings all back, each in its set', G9.ok && !diff9.length && !(await G.page.evaluate(() => window.__shell.hook().trace.away())), `${G9.msg} | ${diff9} ${diff9.map((k) => { const a = JSON.stringify(was9[k]), b = JSON.stringify(now9[k]); let i = 0; while (a[i] === b[i]) i++; return a.slice(Math.max(0, i - 80), i + 200) + ' <> ' + b.slice(Math.max(0, i - 80), i + 200); })}`);
 check('G: no page errors', !G.errs.length, G.errs.slice(0, 3).join(' | '));
 await finish();
