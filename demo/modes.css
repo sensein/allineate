@@ -224,7 +224,7 @@ body[data-hw-mode="annotate"] #regions-list :is(.region-shown, .region-del) { fl
 }
 /* a tablet on its side: one line for the bar in every state, the slider gives way. A small tablet has two, always */
 @media (min-width:1101px) and (pointer:coarse) { #hw-rail { flex-wrap:nowrap; } #hw-rail > #hw-track { flex-basis:60px; min-width:0; } }
-@media (min-width:901px) and (max-width:1100px) and (pointer:coarse) { #hw-rail { row-gap:4px; } #hw-rail::after { content:''; order:1; flex:0 0 100%; } #hw-rail > :not(.hw-tools) { order:2; } #hw-rail > #hw-planenav { order:2; } #hw-rail > .hw-undo { order:0; margin-left:auto; } #hw-opt { min-height:48px; } }
+@media (min-width:901px) and (max-width:1100px) and (pointer:coarse) { #hw-rail { row-gap:4px; } #hw-rail::after { content:''; order:1; flex:0 0 100%; } #hw-rail > :not(.hw-tools) { order:2; } #hw-rail > #hw-track { flex-basis:60px; min-width:0; } #hw-rail > #hw-planenav { order:3; } #hw-rail > .hw-undo { order:0; margin-left:auto; } #hw-opt { min-height:48px; } }
 @media (max-width:900px) {   /* a tablet held upright, and smaller: the image, then the tools and the list in reach of the hand. The bar has three lines in every state: tools, what they do, plane */
   body.hw-modes[data-hw-mode="annotate"] #app { grid-template-columns:minmax(0,1fr) !important; grid-template-rows:minmax(0,1fr) auto clamp(200px, 28vh, 330px) !important; grid-template-areas:"main" "rail" "right" !important; }
   body.hw-modes.hw-nolist[data-hw-mode="annotate"] #app { grid-template-rows:minmax(0,1fr) auto !important; grid-template-areas:"main" "rail" !important; }
