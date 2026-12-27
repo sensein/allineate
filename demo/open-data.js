@@ -3407,7 +3407,7 @@ function planeText(v, z) {
     at !== void 0 && v.size[0] > 1 ? `${+(at / 1e3).toFixed(3)} mm${p?.from === "assumed" ? " (assumed)" : ""}` : "",
     twice ? planePath(v, z) ?? p.name : !p?.section && p?.name ? p.name : ""
   ].filter(Boolean);
-  return `Plane ${z + 1} of ${v.size[0]}${what.length ? `: ${what.join(", ")}` : ""}`;
+  return `Plane ${z} (0–${v.size[0] - 1})${what.length ? `: ${what.join(", ")}` : ""}`;
 }
 
 // packages/app/src/entries.ts
@@ -5369,7 +5369,7 @@ function installOpenData(o) {
       const same = new Set(now.map((p) => p.name)).size < now.length;
       const list5 = now.map((p, z) => {
         const path = planePath(info, z) ?? p.name ?? "";
-        return { key: String(z), name: `${z + 1}. ${same && path || p.name || "plane"}`, path };
+        return { key: String(z), name: `${z}. ${same && path || p.name || "plane"}`, path };
       });
       const editor = factsEditor({
         id: "od-this",

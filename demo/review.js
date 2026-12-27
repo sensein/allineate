@@ -181,9 +181,6 @@ function shownText(s, max = 80) {
   return cps.length > max ? cps.slice(0, max).join("") + "..." : cps.join("");
 }
 
-// packages/app/src/modes/annotate-bars.ts
-var shownPlane = (plane) => plane + 1;
-
 // packages/app/src/review.ts
 var K = Uint32Array.from([
   1116352408,
@@ -271,11 +268,11 @@ function sha256Hex(input) {
       const y = W[i - 2];
       W[i] = W[i - 16] + (ror(x, 7) ^ ror(x, 18) ^ x >>> 3) + W[i - 7] + (ror(y, 17) ^ ror(y, 19) ^ y >>> 10) | 0;
     }
-    let [a, b, c, d, e, f, g, h2] = [H[0], H[1], H[2], H[3], H[4], H[5], H[6], H[7]];
+    let [a, b, c, d, e, f, g, h] = [H[0], H[1], H[2], H[3], H[4], H[5], H[6], H[7]];
     for (let i = 0; i < 64; i++) {
-      const t1 = h2 + (ror(e, 6) ^ ror(e, 11) ^ ror(e, 25)) + (e & f ^ ~e & g) + K[i] + W[i] | 0;
+      const t1 = h + (ror(e, 6) ^ ror(e, 11) ^ ror(e, 25)) + (e & f ^ ~e & g) + K[i] + W[i] | 0;
       const t2 = (ror(a, 2) ^ ror(a, 13) ^ ror(a, 22)) + (a & b ^ a & c ^ b & c) | 0;
-      h2 = g;
+      h = g;
       g = f;
       f = e;
       e = d + t1 | 0;
@@ -291,7 +288,7 @@ function sha256Hex(input) {
     H[4] = H[4] + e;
     H[5] = H[5] + f;
     H[6] = H[6] + g;
-    H[7] = H[7] + h2;
+    H[7] = H[7] + h;
   }
   return Array.from(H, (x) => x.toString(16).padStart(8, "0")).join("");
 }
@@ -515,7 +512,7 @@ function describeScope(s) {
   const src = s.virtual ? `the stitched slab of ${s.ids.length === 1 ? "strip" : "strips"} ${s.ids.join(", ")}${how}` : s.ids.length > 1 ? `the strips ${s.ids.join(", ")}` : `the volume ${s.ids[0]}`;
   const [y0, y1, x0, x1] = s.box;
   const size = [s.z[1] - s.z[0], y1 - y0, x1 - x0].map((n) => n.toLocaleString("en-US")).join(" × ");
-  return `Reads ${src}, level ${s.level}: planes ${shownPlane(s.z[0])}–${shownPlane(s.z[1] - 1)}, y ${y0}–${y1 - 1}, x ${x0}–${x1 - 1} (${size} voxels), seen at plane ${shownPlane(s.zl)}${s.umPerPx === null ? "" : `, ${s.umPerPx} µm per screen pixel`}`;
+  return `Reads ${src}, level ${s.level}: planes ${s.z[0]}–${s.z[1] - 1}, y ${y0}–${y1 - 1}, x ${x0}–${x1 - 1} (${size} voxels), seen at plane ${s.zl}${s.umPerPx === null ? "" : `, ${s.umPerPx} µm per screen pixel`}`;
 }
 var scopeText = (s, id) => s ? JSON.stringify([s.ids, s.virtual, s.seams, s.level, s.box, s.z, s.zl, s.umPerPx, ...s.joined ? ["joined"] : []]) : JSON.stringify(["layer", id]);
 var ApprovalRecord = class {
@@ -525,12 +522,12 @@ var ApprovalRecord = class {
   /** The hash of a layer's code (computed once per layer id). Code that is not text is refused (see pythonCodeOf). */
   hashFor(id, code) {
     if (typeof code !== "string") throw new TypeError("Python code must be text");
-    let h2 = this.hashOfId.get(id);
-    if (!h2) {
-      h2 = sha256Hex(code);
-      this.hashOfId.set(id, h2);
+    let h = this.hashOfId.get(id);
+    if (!h) {
+      h = sha256Hex(code);
+      this.hashOfId.set(id, h);
     }
-    return h2;
+    return h;
   }
   /** Whether a layer id was noted. */
   has(id) {
@@ -1094,8 +1091,8 @@ function installReviewPanel(o) {
       const name = el("span", "", `${cs.length > 1 ? `Layer ${i + 1} of ${cs.length}: ` : "Layer: "}${displayName(c.layer)}`);
       const state = c.decision === "approved" ? "allowed" : c.decision === "declined" ? "not allowed" : "waiting for your review";
       name.append(el("span", "rv-state", state));
-      const h2 = el("h3");
-      if (c.decision === "approved") h2.append(name);
+      const h = el("h3");
+      if (c.decision === "approved") h.append(name);
       else {
         const box = el("input", "rv-tick");
         box.type = "checkbox";
@@ -1103,9 +1100,9 @@ function installReviewPanel(o) {
         boxes.set(c.key, box);
         const label = el("label");
         label.append(box, name);
-        h2.append(label);
+        h.append(label);
       }
-      sec.append(h2);
+      sec.append(h);
       for (const p of c.parts) {
         const s = scanCode(p.text);
         if (p.what === "host") {
@@ -1149,9 +1146,9 @@ function installReviewPanel(o) {
     room = { lines: DRAW_LIMIT, marks: DRAW_LIMIT };
     const framed = o.framedBy();
     const body = el("div", "rv-body");
-    const h2 = el("h2", "", cs.length ? "Review this view" : "Review Python code");
-    h2.id = "rv-title";
-    body.append(h2);
+    const h = el("h2", "", cs.length ? "Review this view" : "Review Python code");
+    h.id = "rv-title";
+    body.append(h);
     const allow = el("button", "primary");
     allow.id = "rv-allow";
     syncAllow = () => {

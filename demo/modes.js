@@ -602,7 +602,6 @@ function toolText(s) {
     text: `${tap} ${s.touch ? "Two fingers move the image." : "Hold Space to move the image."}`
   };
 }
-var shownPlane = (plane) => plane + 1;
 function planeMarks(regions, axis, lo, hi) {
   const marks = /* @__PURE__ */ new Map();
   for (const r of regions) {
@@ -624,7 +623,7 @@ function drawMarks(into, marks, axis, go) {
   into.dataset.key = key;
   into.replaceChildren(
     ...marks.map((m) => {
-      const what = `Plane ${axis} ${shownPlane(m.plane)}: ${m.n} annotation${m.n === 1 ? "" : "s"}`;
+      const what = `Plane ${axis} ${m.plane}: ${m.n} annotation${m.n === 1 ? "" : "s"}`;
       const b = h("button", { type: "button", title: what, "aria-label": what, tabIndex: -1, onclick: () => go(m.plane) });
       b.style.left = `${m.at}%`;
       const part = 100 / m.colors.length;
@@ -692,7 +691,7 @@ function groupShapes(o) {
     return g;
   };
   const q = o.query.trim().toLowerCase();
-  const hit = (r) => (o.filter === "all" || (o.filter === "here" ? r.here : o.filter === "open" ? !!r.open : !r.saved)) && (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ""} ${shownPlane(r.plane)}`.toLowerCase().includes(q));
+  const hit = (r) => (o.filter === "all" || (o.filter === "here" ? r.here : o.filter === "open" ? !!r.open : !r.saved)) && (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ""} ${r.plane}`.toLowerCase().includes(q));
   for (const r of o.regions) {
     const g = group(r.label);
     if (!g.ids.length) [g.color, g.hidden] = [r.color, true];
@@ -722,7 +721,7 @@ var iconOf = (r) => fills(r) ? "full" : r.closed ? "shut" : "open";
 function planeText(r) {
   const [a2, b] = r.planes;
   const thick = b - a2 > 6 || !r.drawnHere && b > a2;
-  return `${r.axis === "z" ? "plane" : `plane ${r.axis}`} ${shownPlane(r.plane)}${thick ? ` (fills ${shownPlane(a2)} to ${shownPlane(b)})` : ""}`;
+  return `${r.axis === "z" ? "plane" : `plane ${r.axis}`} ${r.plane}${thick ? ` (fills ${a2} to ${b})` : ""}`;
 }
 function factLines(r, stain) {
   const who = r.drawnHere ? "by you" : r.author && r.author !== "anonymous" ? `by ${shownText(r.author)}` : "no name given";
@@ -876,7 +875,7 @@ function annotatePanel(d, addButton) {
       go.append(said);
     }
     if (!r.saved) go.append(h("i", { className: "region-saved", role: "img", title: "Not saved yet", "aria-label": "Not saved yet" }));
-    const at = `${r.axis} ${shownPlane(r.plane)}`;
+    const at = `${r.axis} ${r.plane}`;
     go.append(h("span", { className: "region-meta" }, r.filling ? `${at} · filling …` : `${at}${stain ? ` · ${stain}` : ""}`));
     const shown = eye(r.hidden, name, "Hide or show in this view (H). Files keep it", () => d.hide([r.id], !r.hidden));
     go.disabled = shown.disabled = !!r.filling;
@@ -7464,7 +7463,7 @@ Cancel, and press "Save my answers" to keep them.`);
     [planeAt.max, planeAt.min] = [String(n - 1), "0"];
     if (document.activeElement !== planeAt) planeAt.value = String(z);
     const um = a2 && !isFlat() && imageOf(s).unit === "um";
-    planeText2.textContent = um ? `${mm((z + 0.5) * unitOf(a2))} of ${mm(n * unitOf(a2))}` : `plane ${z + 1} of ${n}`;
+    planeText2.textContent = um ? `${mm((z + 0.5) * unitOf(a2))} of ${mm(n * unitOf(a2))}` : `plane ${z} (0–${n - 1})`;
     const level = a2 === m.axis ? outlinedPlanes(s) : [];
     levels.hidden = level.length < 2;
     const near2 = level.reduce((best, q, k) => Math.abs(q - v.mid[m.axis]) < Math.abs(level[best] - v.mid[m.axis]) ? k : best, 0);
@@ -8349,7 +8348,7 @@ async function installModes(o) {
     const r = displayBtn.getBoundingClientRect();
     if (displayPop.hidden || !box || !r.height) return;
     const highest = Math.max(0, top.getBoundingClientRect().bottom) + 8;
-    const t = coarse.matches ? track.getBoundingClientRect() : null;
+    const t = coarse.matches && track.parentElement !== viewBar ? track.getBoundingClientRect() : null;
     const foot = Math.min(r.top, t?.height ? t.top : r.top) - 6;
     if (!displayAt) {
       displayPop.style.maxHeight = "";
@@ -8463,10 +8462,13 @@ async function installModes(o) {
     track
   );
   rail.append(planeNav);
-  const placePlanes = () => (session.mode === "annotate" ? rail : viewBar).append(planeNav);
+  const placePlanes = () => {
+    (session.mode === "annotate" ? rail : viewBar).append(planeNav);
+    placeTrack();
+  };
   const coarse = matchMedia("(pointer: coarse)");
   const placeTrack = () => {
-    if (coarse.matches) document.querySelector("main")?.append(track);
+    if (coarse.matches) (session.mode === "annotate" ? document.querySelector("main") : viewBar)?.append(track);
     else planeNav.append(track);
   };
   placeTrack();
@@ -9262,8 +9264,8 @@ async function installModes(o) {
     if ((document.activeElement !== planeSel || !planeSel.value) && [...planeSel.options].some((q) => q.value === p.lay))
       planeSel.value = PLANE_AXIS[String(p.lay)] ? Object.keys(PLANE_AXIS).find((k) => PLANE_AXIS[k] === p.axis) : String(p.lay);
     const z = Math.max(p.lo, Math.min(p.hi, Math.floor(p.pos[p.d] ?? 0)));
-    planeLabel.textContent = `${shownPlane(z).toLocaleString("en-US")} of ${shownPlane(p.hi).toLocaleString("en-US")}`;
-    planeLabel.title = `Plane ${shownPlane(z)} of ${shownPlane(p.hi)} along ${p.axis}`;
+    planeLabel.textContent = `${z} (${p.lo}–${p.hi})`;
+    planeLabel.title = `Plane ${z} along ${p.axis}, of the planes ${p.lo} to ${p.hi}`;
     midBtn.title = p.axis === "z" && shell.middleText?.() || "Go to the plane in the middle";
     const drawn = session.mode === "annotate" ? shell.hook()?.trace?.regions?.() ?? [] : [];
     drawMarks(marks, planeMarks(drawn, p.axis, p.lo, p.hi), p.axis, goPlane);
