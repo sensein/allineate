@@ -115,6 +115,7 @@
       "shape": "sz7hzv87iw7"
      }
     ],
+    "shape": "sz7hzv87iw7",
     "tool": "trace"
    },
    "prov": 3,
@@ -277,6 +278,23 @@
     "kind": "polygon",
     "level": 6,
     "mode": "add",
+    "records": [
+     {
+      "at": "2026-12-27T04:33:51.862Z",
+      "by": "Ben",
+      "from": {
+       "annotator": "Ana",
+       "date": "2026-12-27T04:33:46Z",
+       "source": "human",
+       "tool": "allineate.trace",
+       "tool_version": "1"
+      },
+      "id": "BCQLWvXGJb9YbzGJ",
+      "kind": "shape.outline",
+      "shape": "sz7hzv87iw7"
+     }
+    ],
+    "shape": "sz7hzv87iw7",
     "tool": "trace"
    },
    "prov": 4,

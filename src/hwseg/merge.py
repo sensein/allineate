@@ -89,6 +89,7 @@ from hwseg.labels import (
     is_accepted_consensus,
     is_outline_only,
     join_records,
+    join_same_shapes,
     polygon_rings,
     validate,
     validate_deep,
@@ -1258,7 +1259,9 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
       provenance records copied (human records get ``annotator=<author>`` and ``params.identity`` with the display
       name and the record's own annotator when it differs, :data:`IDENTITY`; every record gets ``params`` from
       :class:`AuthorInput` plus the input's ``level`` and ``doc_id``; ``notes`` stay the record's own). Annotations
-      are copied with the id ``<author>/<id>``, their own provenance and label set links.
+      are copied with the id ``<author>/<id>``, their own provenance and label set links. A shape that several inputs
+      have (the same id, author and time it was drawn, #469) gets the id it had, ``properties.shape``, in each copy, and
+      the same records, those of all copies (:func:`hwseg.labels.join_same_shapes`).
     * ``<task>__candidate`` for semantic tasks: :func:`vote` over the authors' sets (weak-source voxels abstain), with a
       ``consensus`` record (``annotator=merged_by``, ``derived_from`` = the authors' records, ``params`` = status,
       rule, threshold, min_votes, ignore_policy, inputs). Coarser tasks that no author labeled are derived (3.3) and
@@ -1361,6 +1364,9 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
                                "sets": dict(sorted(sets.items())),
                                "params": {k: v for k, v in a.params.items() if k in ("log", "head")}})
 
+    # a shape that several inputs have (the same id, author and time it was drawn, #469) stays one shape: each copy keeps its
+    # outline, and all get the id they had (`properties.shape`) and the same records, those of all copies joined
+    join_same_shapes(doc.annotations.values(), had)
     # the records of shapes that are no longer in an input (#451): those of every input, each once. The shapes themselves
     # keep theirs in their properties, with the id they had (`shape`), under their new id
     doc.records = _keep_deleted_and_kept(doc, had, join_records(*(author_docs[a.author].records for a in inputs)))
