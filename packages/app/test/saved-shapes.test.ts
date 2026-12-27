@@ -239,14 +239,14 @@ class Page {
     if (kept && this.hook.trace.asLoaded) await this.hook.trace.takeDraft(kept, true);
     await this.back(false);
   }
-  /** "Export labels" */
-  async exportLabels() {
+  /** "Export labels", with "Omit my current name" or not: the text of the file */
+  async exportLabels(omit = false) {
     const t = this.hook.trace;
     const m = t.mark();
-    const kept = this.project.savePoint(this.hook);
-    const text = await t.exportJson();
+    const file = await this.project.labelFile(this.hook, true);
     t.saved(m);
-    kept(text);
+    file.written();
+    return omit ? file.omitted : file.named;
   }
   /** Save: the label documents of the file */
   async save() {
@@ -520,4 +520,28 @@ describe('the saved file after every order of steps (#539)', () => {
     await p.exportLabels();
     await saveElsewhere(p, m, 1, true);
   });
+  it.each(['this image', 'another image'])(
+    '"Omit my current name" is about the label file only: a save on %s has the name',
+    async (where) => {
+      const p = await begin('a project');
+      const m = onScreen(p);
+      p.hook.trace.set({ annotator: 'Ana' });
+      await draw(p, 20);
+      const id = p.hook.trace.shapes().find((s) => !m.has(s.id))!.id;
+      await change(p, 'a comment', m);
+      m.set(id, onScreen(p).get(id)!);
+      const file = await p.exportLabels(true);
+      expect(file).toContain('anonymous');
+      expect(file).not.toContain('Ana');
+      if (where === 'this image') {
+        const all = (await p.save()).flatMap((d) => d.shapes);
+        expect(all.find((s) => s.id === id)!.author).toBe('Ana');
+        expect(JSON.stringify(all.map((s) => s.records))).toContain('"by":"Ana"');
+      } else {
+        await saveElsewhere(p, m, 1, true);
+        expect(JSON.stringify([...m.values()])).toContain('"by":"Ana"');
+        expect(p.hook.trace.shapes().find((s) => s.id === id)).toMatchObject({ author: 'Ana' });
+      }
+    },
+  );
 });
