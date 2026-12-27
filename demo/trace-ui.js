@@ -844,7 +844,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       for (const p of here) {
         const q = document.createElementNS(NS, 'polygon'), on = p.id === chosenProp; q.dataset.id = p.id;
         q.setAttribute('points', p.points.map((v) => clientOf(panel, propGlobal(p, v)).map((c) => c.toFixed(1)).join(',')).join(' '));
-        q.setAttribute('fill', outlineColor(p.spec) + (on ? '40' : '14')); q.setAttribute('stroke', PROPOSED); q.setAttribute('stroke-width', on ? '3' : '1.5'); q.setAttribute('stroke-dasharray', on ? '9 4' : '6 4'); svg.append(q);
+        q.setAttribute('fill', on ? outlineColor(p.spec) + '40' : 'none'); q.setAttribute('stroke', PROPOSED); q.setAttribute('stroke-width', on ? '3' : '1.5'); q.setAttribute('stroke-dasharray', on ? '9 4' : '6 4'); svg.append(q);
       }
       return svg;
     }));
