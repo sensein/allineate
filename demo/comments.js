@@ -348,6 +348,13 @@ function fileHere(a, shapes, files) {
   const b = { ...rest, ...left.length ? { shapes: left } : {}, ...still.length ? { labels: still } : {} };
   return noneAway(b) ? null : b;
 }
+function notBackText(skipped, custom = false) {
+  const why = (w) => w.replace(/ per link$/, "").replace(/^over the link limit/, "over the limit");
+  return [
+    ...Object.entries(skipped).filter(([, n]) => n > 0).map(([w, n]) => `${n} shape${n === 1 ? "" : "s"} did not come back: ${why(w)}.`),
+    custom ? "Shapes filled with ng.trace.fill come back with the usual fill." : ""
+  ].filter(Boolean).join(" ");
+}
 function rename(list, ids, from, to) {
   return list.map((r) => ids.has(r.id) && r.by === from ? { ...r, by: to } : r);
 }
@@ -405,6 +412,7 @@ export {
   joinRecords,
   limitFile,
   noneAway,
+  notBackText,
   readRecords,
   readTalk,
   recordsForView,
