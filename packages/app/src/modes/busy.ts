@@ -55,7 +55,8 @@ export function busy(d: BusyDeps, win: Window = window): Busy {
   const press = (e: MouseEvent) => {
     const t = e.target as Node;
     const over = (r: DOMRect) => e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom;
-    if (held.some((x) => t.contains(x) && over(x.getBoundingClientRect()))) d.tell(BUSY);
+    // a part that only groups buttons has no box of its own
+    if (held.some((x) => t.contains(x) && [x, ...x.children].some((y) => over(y.getBoundingClientRect())))) d.tell(BUSY);
   };
   const file = (e: Event) => {
     stop(e);
