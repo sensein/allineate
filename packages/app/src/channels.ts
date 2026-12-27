@@ -467,7 +467,12 @@ export function resetChannel(s: ChannelState, start: ChannelState, layer: string
   const solo = s.solo === layer ? layer : null;
   const seen = (c: Channel) => c.layer === layer || (solo ? c.visible : isShown(s, c));
   const out = {
-    ...withChannels(s, (c) => ({ ...c, ...(c.layer === layer ? { ...numbersOf(o), color: o.color, lut: o.lut } : {}), visible: seen(c) })),
+    ...withChannels(s, (c) => ({
+      ...c,
+      // a stain that opened hidden has the shader of a stain alone, which knows no color
+      ...(c.layer === layer ? { ...numbersOf(o), color: o.color, lut: o.lut, kind: c.kind === 'plain' ? o.kind : c.kind } : {}),
+      visible: seen(c),
+    })),
     solo,
   };
   // the only one, or the last one that differed: the view has the shader and the blending of the start again
