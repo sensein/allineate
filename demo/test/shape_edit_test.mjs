@@ -188,7 +188,9 @@ const before = st.counts[5]; rev = st.rev;
 await press(page, '#trace-toggle-closed');
 await stepDone('Open / close: the polygon becomes an open line, its fill goes', rev, (s, L) => { const q = s.shapes.find((x) => x.id === ID); return L.op === 'open' && q.kind === 'line' && !q.closed && !q.fill && s.counts[5] < before; });
 rev = st.rev; await press(page, '#trace-toggle-closed');
-await stepDone('... and back to a closed, filled polygon', rev, (s, L) => { const q = s.shapes.find((x) => x.id === ID); return L.op === 'close' && q.kind === 'polygon' && q.closed && q.fill && s.counts[5] === before; });
+await stepDone('... and back to a closed polygon, without a fill', rev, (s, L) => { const q = s.shapes.find((x) => x.id === ID); return L.op === 'close' && q.kind === 'polygon' && q.closed && !q.fill && s.counts[5] < before; });
+rev = st.rev; await press(page, '#hw-sel-fill');
+await stepDone('Fill fills it as before', rev, (s, L) => { const q = s.shapes.find((x) => x.id === ID); return L.op === 'fill' && q.closed && q.fill && s.counts[5] === before; });
 
 // ---------------------------------------------------------------- the x-z panel: an edited shape stays on its plane
 await tool('polygon');
