@@ -1,6 +1,8 @@
 // A read of image data that gets nothing from the archive is given up and tried once more; a slow one goes on (demo/zarr.js READS, issue #442).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freeChunks, LINE, READS, Zarr } from '@legacy/zarr.js';
+import { ANSWER_MS, LINGER_MS, VolumeHost } from '../src/host.js';
+import { slabInfo } from '../src/volumes.js';
 
 /** a memcpy-coded blosc chunk of 1 x 4 x 4 uint16 voxels, all `v` */
 function blosc(v: number): Uint8Array {
@@ -216,5 +218,63 @@ describe('a read of image data', () => {
     await got;
     await min(3);
     expect(asked.map((a) => a.stopped)).toEqual([true]);
+  });
+});
+
+describe('a part that takes longer than one request', () => {
+  const sec = (n: number) => vi.advanceTimersByTimeAsync(n * 1000);
+  /** the page's answers; part `x` is one voxel, made from chunk `x` of the archive */
+  function page() {
+    const z = strip();
+    const provider = {
+      info: async () => slabInfo([{ shape: [1, 1, 64], sp: [1, 1, 1] }]),
+      chunk: async (_s: unknown, box: number[], _i: unknown, signal?: AbortSignal) =>
+        (await z.chunk(0, 0, 0, box[0]!, signal)).slice(0, 1) as Uint16Array,
+    };
+    const host = new VolumeHost({ provider: () => provider, claim: () => 3 }, { onError: (m) => expect.unreachable(m) });
+    return (x: number, gone?: AbortSignal) =>
+      host.serve({ which: 'slab', id: 'x', path: `0/${x}-${x + 1}_0-1_0-1` }, undefined, gone).then((r) => r.status);
+  }
+  it('keeps its read when it is asked for again, for as long as something comes', async () => {
+    const ask = page();
+    const statuses: number[] = [];
+    void (async () => {
+      do {
+        if (statuses.length) await new Promise((r) => setTimeout(r, 10_000)); // Neuroglancer's longest wait
+        statuses.push(await ask(1));
+      } while (statuses.at(-1) === 503);
+    })();
+    await sec(0);
+    last(1).answer();
+    for (let i = 0; i < 48; i++) {
+      await sec(20); // 16 minutes in all
+      last(1).send(i, i + 1);
+    }
+    last(1).end();
+    await sec(0);
+    expect(statuses).toEqual([503, 503, 503, 200]);
+    expect(asked.map((a) => a.stopped)).toEqual([false]);
+  });
+  it('ends when nobody asks for it again, or the viewer gives up the next request, and the next in the line is read', async () => {
+    const ask = page();
+    const first = Array.from({ length: 9 }, (_, x) => ask(x)); // eight are read at once
+    const comes = async (n: number) => {
+      for (const t = Date.now(); Date.now() - t < n * 1000; await sec(1)) for (const a of asked) if (!a.stopped) READS.hear();
+    };
+    await comes(ANSWER_MS / 1000);
+    expect(await Promise.all(first)).toEqual(Array(9).fill(503));
+    const gone = new AbortController();
+    const [moved, ninth] = [ask(0, gone.signal), ask(8)];
+    await comes(5);
+    gone.abort();
+    expect(await moved).toBe(499);
+    await comes(LINGER_MS / 1000 - 6);
+    expect(asked.map((a) => a.stopped)).toEqual(Array(8).fill(false));
+    await sec(1);
+    expect(asked.map((a) => [a.x, a.stopped])).toEqual([...Array.from({ length: 8 }, (_, x) => [x, true]), [8, false]]);
+    last(8).answer();
+    last(8).send(0, 48);
+    last(8).end();
+    expect(await ninth).toBe(200);
   });
 });

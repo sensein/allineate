@@ -48,6 +48,11 @@ const TRANSIENT_NOTE_MS = 10_000;
  * answers before the service worker gives up on it (SERVE_TIMEOUT_MS). A model run goes on, and the next request gets its result.
  */
 export const ANSWER_MS = 240_000;
+/**
+ * How long the work for a request goes on after that. Neuroglancer asks again within 10 s and joins the reads that still run (zarr.js), so on a
+ * slow connection what has come is not lost, and the new request has a time limit of its own. A part that nobody asks for again ends then.
+ */
+export const LINGER_MS = 15_000;
 /** requests that the service worker gave up on make one message: those of this many ms, and the next message after a minute at the earliest */
 const UNANSWERED_MS = 2000;
 const UNANSWERED_PAUSE_MS = 60_000;
@@ -103,10 +108,8 @@ export interface HostOptions {
    * requests from the moment Neuroglancer restores a shared link, long before the rest of the page exists)
    */
   ready?: Promise<unknown>;
-  /** how long a request waits for `ready` before it answers 503 (default 120 s; less than `answerMs`, or nobody learns the reason) */
+  /** how long a request waits for `ready` before it answers 503 (default 120 s; less than ANSWER_MS, or nobody learns the reason) */
   readyTimeoutMs?: number;
-  /** the longest a request may take (default ANSWER_MS) */
-  answerMs?: number;
   /** this page's token (virtual/<token>/...): claims and requests for any other token are not this page's (issue #73) */
   token?: string;
   /** the script URL of this site's service worker: messages from any other source are ignored */
@@ -224,19 +227,25 @@ export class VolumeHost {
    * this page made when the worker picked it; when its claim is lower now, it answers 421 (not here any more).
    */
   async serve(req: VolumeRequest, minRank?: ClaimRank, signal?: AbortSignal): Promise<VolumeReply> {
-    const limit = timeLimit(signal, this.options.answerMs ?? ANSWER_MS);
-    // also for work that does not listen to the signal
+    const limit = timeLimit(signal, ANSWER_MS);
+    const work = timeLimit(signal, ANSWER_MS + LINGER_MS);
     const late = new Promise<VolumeReply>((answer) =>
       limit.signal.addEventListener('abort', () => signal?.aborted || answer(errorReply(503, 'not ready in time: ask again'))),
     );
     try {
-      return await Promise.race([late, this.answer(req, minRank, limit.signal, signal)]);
+      return await Promise.race([late, this.answer(req, minRank, work.signal, limit.signal, signal).finally(work.done)]);
     } finally {
       limit.done();
     }
   }
-  /** `signal` ends the work: the request is late, or `gone`, and nobody waits for it */
-  private async answer(req: VolumeRequest, minRank: ClaimRank | undefined, signal: AbortSignal, gone?: AbortSignal): Promise<VolumeReply> {
+  /** `signal` ends the work. `late`: the request has its answer, so what becomes of the work is not said; `gone`: nobody waits for it */
+  private async answer(
+    req: VolumeRequest,
+    minRank: ClaimRank | undefined,
+    signal: AbortSignal,
+    late: AbortSignal,
+    gone?: AbortSignal,
+  ): Promise<VolumeReply> {
     const st = this.stat(req);
     const since = Date.now();
     st.requests++;
@@ -279,7 +288,7 @@ export class VolumeHost {
       r = checkReply(r, req, expected);
     } catch (e) {
       if (gone?.aborted) return errorReply(499, 'nobody waits for this chunk any more'); // not a failure
-      if (signal.aborted) return errorReply(503, 'not ready in time: ask again'); // nor is this
+      if (late.aborted) return errorReply(503, 'not ready in time: ask again'); // nor is this
       if (e instanceof VolumeError && e.quiet) return errorReply(e.status, e.message);
       if (req.which !== 'seg' && this.options.short?.(e)) return errorReply(503, 'this device has no more memory'); // a model is not run again and again
       // a read that failed after its retries (zarr.js marks it `transient`) is 503, which Neuroglancer retries; never an empty volume

@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LINE, Line, Slab, Zarr } from '@legacy/zarr.js';
 import { Wanted, pixelSize } from '../src/wanted.js';
-import { VolumeHost, slabProvider, type PortLike, type WorkerMessage } from '../src/host.js';
+import { ANSWER_MS, LINGER_MS, VolumeHost, slabProvider, type PortLike, type VolumeProvider, type WorkerMessage } from '../src/host.js';
 import { slabInfo } from '../src/volumes.js';
 
 const slabInfoOf = () => slabInfo([{ shape: [1, 1, 1], sp: [1, 1, 1] }]);
@@ -80,6 +80,7 @@ const archive = (answers: boolean) =>
     );
   });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   urls.length = stopped.length = 0;
 });
@@ -145,7 +146,8 @@ describe('chunks that no view needs', () => {
     px = 5;
     expect(await got).toBe('chunk');
   });
-  it('are asked again later after a long wait, without a message', async () => {
+  it('are asked again later after a long wait, without a message, and given up when nobody asks', async () => {
+    vi.useFakeTimers();
     const said = vi.fn();
     let px = 4;
     const w = new Wanted(() => px, 1);
@@ -154,11 +156,30 @@ describe('chunks that no view needs', () => {
         signal.addEventListener('abort', () => no(new Error('stopped')));
         px = 1000;
       });
-    const provider = { info: async () => slabInfoOf(), chunk: () => w.read(4, run) };
-    const host = new VolumeHost({ provider: () => provider, claim: () => 3 }, { onError: said, answerMs: 20 });
-    const r = await host.serve({ which: 'slab', id: 'x', path: '0/0-1_0-1_0-1' });
-    expect(r.status).toBe(503);
-    expect(said).not.toHaveBeenCalled();
+    const provider: VolumeProvider = { info: async () => slabInfoOf(), chunk: (_s, _b, _i, signal) => w.read(4, run, signal) };
+    const host = new VolumeHost({ provider: () => provider, claim: () => 3 }, { onError: said });
+    const got = host.serve({ which: 'slab', id: 'x', path: '0/0-1_0-1_0-1' });
+    await vi.advanceTimersByTimeAsync(ANSWER_MS);
+    expect((await got).status).toBe(503);
+    expect(vi.getTimerCount()).toBeGreaterThan(0); // it still waits to be put back
+    await vi.advanceTimersByTimeAsync(LINGER_MS + 10);
+    expect([said.mock.calls.length, vi.getTimerCount()]).toEqual([0, 0]);
+  });
+  it('one that is given up while it is put aside ends at once, and is not read when a view needs it later', async () => {
+    let px = 4;
+    const w = new Wanted(() => px, 1);
+    const run = vi.fn((signal: AbortSignal) => new Promise((_, no) => signal.addEventListener('abort', () => no(new Error('stopped')))));
+    const gone = new AbortController();
+    const got = w.read(4, run, gone.signal).catch((e: Error) => e.message);
+    await until(() => run.mock.calls.length === 1);
+    px = 128;
+    await until(() => run.mock.calls[0]![0].aborted);
+    await tick();
+    gone.abort();
+    expect(await got).toBe('no view needs this level now');
+    px = 4;
+    await new Promise((r) => setTimeout(r, 10));
+    expect(run).toHaveBeenCalledTimes(1);
   });
   it('one that no view needed when it was asked for is read: somebody else asked for it', async () => {
     const w = new Wanted(() => 1000, 1);
