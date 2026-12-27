@@ -57,10 +57,17 @@ const file = await p.evaluate(async () => {
   const h = window.__shell.hook(), q = h.core.position(), n = h.core.dimensionNames(), at = (dx, dy) => q.map((v, i) => v + (n[i] === 'x' ? dx : n[i] === 'y' ? dy : 0));
   await h.trace.trace([at(0, 0), at(300, 0), at(300, 300)], 'z', { mode: 'add' }, { kind: 'polygon', fill: true }); const x = await h.trace.exportJson(); h.trace.clear(); return x; }), vol = JSON.parse(file).volume;
 check('a label file names all strips of the slab and the places', vol.asset.split('+').length === 11 && /^corrected /.test(vol.places), `${vol.asset.split('+').length}, ${vol.places}`);
+// a file with nothing but a shape that a model found and a person kept says it too (#450)
+const found = JSON.parse(await p.evaluate(async () => {
+  const h = window.__shell.hook(), t = h.trace, q = h.core.position(), n = h.core.dimensionNames(), y = q[n.indexOf('y')], x = q[n.indexOf('x')], z = Math.floor(q[n.indexOf('z')]);
+  t.propose({ z, slab: [z, z + 1], spec: { task: 'tissue', cls: 4, label: { source: 'list', list: 'tissue', text: 'tissue', class: 4 } }, run: { model: 'made up' }, on: t.drawnOnto(), items: [{ points: [[y, x], [y, x + 300], [y + 300, x + 300]], area: 1, holes: 0, cut: false }] });
+  await t.keep(); const s = await t.exportJson(); t.clear(); return s; }));
+check('a file with only a kept shape of a model names the same places', found.annotations.length === 1 && found.volume.places === vol.places, `${found.annotations.length}, ${found.volume.places}`);
 await setEven(p, false); await settled(p, false);
 const load = (x) => p.evaluate(async (s) => { const h = window.__shell.hook().trace; try { const r = await h.loadJson(s), v = JSON.parse(await h.exportJson()).volume, st = document.getElementById('ng').contentDocument.body.textContent; h.clear(); return { ...r, places: v.places, said: (st.match(/Of note: these labels were made.{0,200}?shows \S+( [\d.]+)? ones/) || [''])[0] }; } catch (e) { return { error: e.message }; } }, x);
 let r = await load(file); check('it loads with the switch off, and the page says that it was made at other places', r.outlines === 1 && /made with the strips at corrected [\d.]+ places, the screen shows stated ones/.test(r.said), JSON.stringify(r));
 await setEven(p, true); await settled(p, true); r = await load(file); check('... and with it on, without that note', r.outlines === 1 && r.said === '', JSON.stringify(r));
+r = await load(JSON.stringify(found)); check('... nor does the file with only the kept shape have it', r.outlines === 1 && r.said === '' && r.places === vol.places, JSON.stringify(r));
 
 // files of an earlier version: named by the strips that were kept then, on a smaller grid. The page says so; another volume stays another volume
 const OLDER = 'These labels were made with an earlier version of this page and cannot be opened here. The file is unchanged.';
