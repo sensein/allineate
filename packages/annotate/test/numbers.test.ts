@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { type Numbered, ShapeNumbers } from '../src/numbers.js';
+import { labelKey } from '../src/labels.js';
+import { labelCode, type Numbered, ShapeNumbers } from '../src/numbers.js';
 import { edited } from '../src/history.js';
 import { listLabel, shapeFromMeta, shapeMeta, shapeNumber, type Shape, type ShapeLabel } from '../src/trace.js';
 
@@ -26,6 +27,27 @@ describe('the number of a shape', () => {
     n.clear();
     expect(n.next(cortex, [])).toBe(1);
   });
+  it('is not given again when the drawing is undone, and a file and a view keep the highest one', () => {
+    const n = new ShapeNumbers();
+    const a = shape('a', cortex, n.next(cortex, []));
+    expect(n.next(cortex, [a])).toBe(2); // undone
+    expect(n.next(cortex, [a])).toBe(3);
+    expect(n.given).toBe(true);
+    const c = labelCode(cortex);
+    expect(n.most([a, shape('w', white, 4)])).toEqual({ [c]: 3, [labelCode(white)]: 4 });
+    expect(n.most([a, shape('w', white, 4)], true)).toEqual({ [c]: 3 }); // the shapes show the 4
+    expect(n.most([shape('b', cortex, 3)], true)).toEqual({});
+    const m = new ShapeNumbers();
+    m.take(JSON.parse(JSON.stringify(n.most([a]))));
+    expect(m.given).toBe(false);
+    for (const x of [null, 'x', [9], { [c]: '9' }, { [c]: 1e9 }, { [c.toUpperCase() + '0']: 9 }, { [labelKey(cortex)]: 9 }]) m.take(x);
+    expect(m.next(cortex, [])).toBe(4);
+  });
+  it('has a code of the label, never its text', () => {
+    expect(labelCode(cortex)).toMatch(/^[0-9a-f]{8}$/);
+    expect(labelCode(cortex)).not.toBe(labelCode(white));
+    expect(labelCode({ ...white, source: 'text', text: 'Mine' })).toBe(labelCode({ ...white, source: 'text', text: 'mine' }));
+  });
   it('comes back from the record of a shape that a file no longer has', () => {
     const { records } = edited(
       [],
@@ -45,7 +67,7 @@ describe('the number of a shape', () => {
       [3, null, { ...r, label: 'Cortex' }, { ...r, kind: 'comment.add' }, { ...r, number: '90' }, { ...r, number: 1e9 }, { ...r, at: '' }],
     ])
       n.read(v);
-    expect(n.next(cortex, [])).toBe(7);
+    expect(n.next(cortex, [])).toBe(8); // the 7 was given above
   });
   it('is given once to the shapes of an older file, in the order of drawing', () => {
     const at = (s: number) => `2026-12-01T10:00:0${s}.000Z`;

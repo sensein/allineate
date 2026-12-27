@@ -373,7 +373,8 @@ class trace:
         return json.dumps(meta), m.reshape(-1)
 
     @staticmethod
-    def document(volume, edits, annotator="anonymous", doc_id=None, base=None, records=None, gone=None, numbers=None):
+    def document(volume, edits, annotator="anonymous", doc_id=None, base=None, records=None, gone=None, numbers=None,
+                 most=None):
         """Painted edits -> a hwseg.labels LabelDocument. volume: dict for VolumeRef; edits: list of dicts with task, box
         [z0, y0, x0, nz, ny, nx], data (uint8, C order), fill (class id, 0 = erase, None = data values), optional shape
         {id, kind, closed, fill, mode, cls, label, axis, index, vertices, author, created, params} (issue #145; an older
@@ -390,7 +391,7 @@ class trace:
         they are now} (issue #462), for annotations of `base` whose comments changed; with the history of the shape (issue
         #451). gone: the records of shapes that are no longer in the document, joined with those `base` has (`records`,
         label schema 1.5.0). numbers: {annotation id: its number within its label}, for shapes of `base` that have none (an older
-        file).
+        file). most: {code of a label: the highest number it ever got} (packages/annotate/src/numbers.ts).
 
         Erase outlines are polygons with properties.mode = "subtract": hwseg.labels.rasterize_annotation erases with
         them instead of painting their class (docs/labels/SCHEMA.md)."""
@@ -412,6 +413,8 @@ class trace:
             a = doc.annotations.get(sid)
             if a is not None and trace._number(a.properties) != n:
                 a.properties = {**a.properties, "number": int(n)}
+        if most:
+            doc.numbers = L.join_numbers(doc.numbers, most)
         if gone:
             doc.records = L.join_records(doc.records, gone)
             if len(doc.records) > L.LIMITS["records"]:                   # a reader would refuse the file
@@ -1085,12 +1088,13 @@ class trace:
 
     @staticmethod
     def document_js(volume_json, edits_json, data, annotator="anonymous", doc_id=None, base_text=None, records_json=None,
-                    omit_name=None, gone_json=None, numbers_json=None):
+                    omit_name=None, gone_json=None, numbers_json=None, most_json=None):
         """Viewer export: edits as JSON (each with `offset` / `length` into the concatenated `data` bytes) and the text of a
         loaded document (or None) -> label JSON text. `omit_name` ("Omit my current name"): who edited a shape is written
         "anonymous" where it is that name, in shapes edited in an earlier session too (docs/user/SHARING.md): the `by` of the
         records of its history (issue #451), and `edited_by` of an older file. `gone_json`: the records of shapes that are no
-        longer in the document (label schema 1.5.0). `numbers_json`: the numbers of the shapes of an older file."""
+        longer in the document (label schema 1.5.0). `numbers_json`: the numbers of the shapes of an older file.
+        `most_json`: the highest number of each label, which the file keeps (None: as the loaded file has it)."""
         import json
         from hwseg import labels as L
         raw = np.frombuffer(bytes(data.to_py() if hasattr(data, "to_py") else data), np.uint8)
@@ -1102,7 +1106,8 @@ class trace:
             b = json.loads(base_text)
             base = b["labels"] if b.get("schema") == L.PROJECT_SCHEMA else b
         doc = trace.document(json.loads(volume_json), edits, annotator, doc_id, base, json.loads(records_json or "{}"),
-                             json.loads(gone_json or "[]"), json.loads(numbers_json or "{}"))
+                             json.loads(gone_json or "[]"), json.loads(numbers_json or "{}"),
+                             json.loads(most_json or "{}"))
         if omit_name:
             def unnamed(records):                                        # who edited a shape (#451), not who said what
                 for r in records if isinstance(records, list) else ():
