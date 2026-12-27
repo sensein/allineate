@@ -8,6 +8,7 @@ import {
   notBackText,
   readTalk,
   stillAway,
+  withMissing,
   withoutTalk,
   type Away,
   type Rec,
@@ -77,6 +78,14 @@ describe('a file after a reload', () => {
     expect(withoutTalk(kept)).toEqual(kept); // too little room: the view still has them
     expect(withoutTalk(kept, true)).toEqual({ asset: null, of: [], changed: [], mine: [], away: { ...none, shapes: ['d1', 'd2'] } });
     expect(withoutTalk({ ...kept, away: { ...none, shapes: ['f1', 'd1'] } }, true)!.away).toEqual({ ...none, shapes: ['f1', 'd1', 'd2'] });
+  });
+  it('adds saved shapes that are not on screen in one place, whatever the cause, and they are here again with fileHere (#531)', () => {
+    expect(withMissing(null, [])).toBeNull();
+    const a = { ...none, comments: ['c1'] };
+    expect(withMissing(a, [])).toBe(a);
+    expect(withMissing(null, ['d1', 'd1'])).toEqual({ ...none, shapes: ['d1'] });
+    expect(withMissing({ ...a, shapes: ['f1'] }, ['d1', 'f1'])).toEqual({ ...a, shapes: ['f1', 'd1'] });
+    expect(fileHere(withMissing(null, ['d1', 'd2']), ['d1'], [])).toEqual({ ...none, shapes: ['d2'] });
   });
   it('counts each comment once when the same file comes twice', () => {
     const add = { id: 'c1', shape: 's1', by: 'Ana', at: '2026-12-25T21:18:13.123Z', kind: 'comment.add', text: 'x' } as Rec;

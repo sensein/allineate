@@ -291,7 +291,8 @@ export interface Away {
   sets: number;
   /** there may be more: the view was kept by a page that did not keep comments, or a part of it could not be read */
   unknown?: boolean;
-  /** the shapes of a file, by id: a reload brings back no shape of a file, as a link has none (#254) */
+  /** saved shapes that are not on screen, by id, whatever the cause: those of a file (a reload brings back none, as a link has none; #254),
+   *  and those drawn here that did not come back (#531). withMissing adds to it, fileHere takes out those that are here again */
   shapes?: string[];
   /** the files (their doc_id) that have labels that no shape holds */
   labels?: string[];
@@ -376,6 +377,10 @@ export function stillAway(a: Away | null, lists: readonly (readonly Rec[])[]): A
   const rest = { ...a, comments: a.comments.filter((id) => !adds.has(id)), earlier: a.earlier.filter((id) => !was.has(id)) };
   return noneAway(rest) ? null : rest;
 }
+/** `a` with the saved shapes `ids` as not on screen: the one place that adds to `shapes` (#531) */
+export function withMissing(a: Away | null, ids: readonly string[]): Away | null {
+  return ids.length ? { ...NONE_AWAY, ...a, shapes: [...new Set([...(a?.shapes ?? []), ...ids])] } : a;
+}
 /** the same for a tab with too little room, or without the shapes: which comments there were. `noShapes`: the view has none of the shapes
  *  drawn here either, so they are away too (#531) */
 export function withoutTalk(v: unknown, noShapes = false): KeptTalk | null {
@@ -383,7 +388,7 @@ export function withoutTalk(v: unknown, noShapes = false): KeptTalk | null {
   if (!k) return null;
   const own = k.own ?? [],
     talk = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away),
-    away = noShapes && own.length ? { ...NONE_AWAY, ...talk, shapes: [...new Set([...(talk?.shapes ?? []), ...own])] } : talk;
+    away = noShapes ? withMissing(talk, own) : talk;
   return { asset: k.asset, of: [], changed: [], mine: [], ...(!noShapes && own.length ? { own } : {}), away: noneAway(away) ? null : away };
 }
 export const noneAway = (a: Away | null): boolean =>
