@@ -361,7 +361,7 @@ Click **Annotate** in the top bar (or on the sample's panel). The tools are in o
 the label, what the tool can do, undo and redo, and the planes. The line at the upper left of the image says what to do next. The list of
 your annotations is on the right, or under the image in a tall window. **List** hides it.
 
-![Annotate: the tools in one bar over the image, three shapes on one x-y plane, one of them filled and selected, and the annotations by label on the right. The scale bar is 5 mm.](img/annotate.jpg)
+![Annotate: the tools in one bar over the image, three filled shapes on one x-y plane, one of them selected with its tools in the bar, and the annotations by label on the right. The scale bar is 10 mm.](img/annotate.jpg)
 
 **Draw a shape.** Each shape is bound to the plane you draw it on.
 
@@ -418,12 +418,16 @@ takes a few seconds, because Python is loaded for it.
 
 **Edit a shape.** With **Select**, click a shape on its own plane, or its row in the list. It shows its points. Drag a point to move it, drag the outline to add
 one, and double-click a point (or choose it and press Delete) to remove it. Hold Shift and drag to move the whole shape. A drag without Shift moves the image. Esc ends the selection.
-**Delete** in the bar (or the key Delete when no point is chosen) removes the whole shape. **•••** has what is seldom needed for the selected shape: **Simplify** removes
-points, and **Open / close** turns a polygon into a line and back. Each edit is one undo step.
+The bar shows what else you can do with the selected shape: **Fill** or **Remove fill**, **Open** (it becomes a line) or **Close**, **Simplify** (fewer points), and
+**Delete point** for a point that you clicked. The box of the shape says how many points it has, and how far **Simplify** may move the outline.
+
+**Delete a shape** with the trash at the end of its row in the list. The shape need not be selected. With a mouse, the trash shows when you point at the row, and
+always on the selected shape. The key Delete works too, when no point is chosen. While the row is not on the screen, as with the list closed, the trash is in the bar.
+The page says what it deleted, with **Undo**. Each edit is one undo step.
 
 **The annotations** are in the right panel, grouped by label. The heading of a label has its color, its name, its number key and an eye.
 Under it, each shape has one row: what kind it is (a wavy line, an outline or a filled area), its name, an orange dot while it is not saved,
-the plane and the stain it was drawn on, and an eye.
+the plane and the stain it was drawn on, an eye, and a trash.
 
 <img src="img/regions.png" width="280" alt="The annotations, grouped by label, and the box of the selected shape with its name, label, color, plane, stain and area.">
 
@@ -462,7 +466,7 @@ their class until you give the label another one.
 **Zoom in before the first shape.** The first shape decides from the zoom how fine the labels are, also from plane to plane. Zoomed
 out, each shape fills many planes of the image, and shapes on planes nearby lie on top of each other. The page warns you on the image
 when a shape would fill eight planes or more, and **Zoom in** goes to a zoom at which it fills fewer. If you already drew shapes that
-are too thick, undo them all and zoom in, or save your work and use **Clear**. The box shows the planes that a thick shape fills,
+are too thick, undo them all and zoom in, or save your work and use **Clear all shapes** under **•••**. The box shows the planes that a thick shape fills,
 such as "plane 1129 (fills 1120 to 1151)". After you load a file, a shape is
 called by the middle of the planes that it fills, and its row shows them.
 
@@ -485,8 +489,8 @@ and who changed it.
 Proposals are not saved: keep the good ones before you close the page. No result has been checked by people, so look at every shape.
 
 **•••** in the top bar holds what you need less often: **Open data**, the results of software in the view with a box for each (`M` hides and shows them),
-**Hide results of software (blind)** for labeling a gold set, how new outlines are smoothed and simplified, **Fill polylines** (for polylines drawn with
-Neuroglancer's own tool), **Clear**, **Viewer controls (Neuroglancer)** and **About**. Esc or a press elsewhere closes a menu.
+**Hide results of software (blind)** for labeling a gold set, how new shapes are smoothed and simplified, **Clear all shapes**, **Viewer controls (Neuroglancer)** and **About**. Esc or a press elsewhere closes a menu.
+If the view has lines that were drawn with Neuroglancer's own tool, **Fill lines drawn in Neuroglancer** is there, too: it makes filled shapes of them.
 
 **In a small window,** such as a phone, there is no room to draw. Annotate then shows a short message. A larger window, or a turned
 device, brings it back with your shapes and with a shape you had begun. Explore works at every size.

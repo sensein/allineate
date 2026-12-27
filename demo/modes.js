@@ -694,6 +694,12 @@ var PATHS = {
   ok: ["M3.5 10.5l4 4 9-9"],
   run: ["M6 3.5l10 6.5-10 6.5z"],
   sliders: ["M2 4.5h16M2 10h16M2 15.5h16", "M13 2.3a2.2 2.2 0 1 0 .01 0zM7 7.8a2.2 2.2 0 1 0 .01 0zM12 13.3a2.2 2.2 0 1 0 .01 0z"],
+  trash: ["M3 5.5h14M7.5 5.5V3h5v2.5M5 5.5l.8 11.5h8.4L15 5.5M8.3 8.5v5.5M11.7 8.5v5.5"],
+  // fewer points, and one point less
+  simplify: ["M3 14.5L9.5 5l7.5 8", "M3 12.5a2 2 0 1 0 .01 0zM9.5 3a2 2 0 1 0 .01 0zM17 11a2 2 0 1 0 .01 0z"],
+  point: ["M2 17l8-7 8 7M7.5 2.5l5 5M12.5 2.5l-5 5", "M10 8a2.2 2.2 0 1 0 .01 0z"],
+  add: ["M10 4v12M4 10h12"],
+  cut: ["M4 10h12"],
   fill: ["M4 13c-3-7 6-11 10-8s6 9 0 11-8-1-10-3z", "M4 13c-1-2-1-4 0-6l13 5c0 2-1 3-3 4-6 2-8-1-10-3z"]
 };
 var NS = "http://www.w3.org/2000/svg";
@@ -1295,7 +1301,8 @@ function annotatePanel(d, addButton) {
   const ul = h("ul", { id: "regions-list", "aria-label": "Annotations by label" });
   const empty = h("p", { id: "regions-count", className: "note", role: "status" });
   const list2 = h("section", { id: "regionspanel" }, h("header", {}, h("h2", {}, "Annotations"), find, addButton), filters, ul, empty);
-  const box = h("section", { id: "hw-shape", "aria-label": "The selected shape", hidden: true });
+  const inBox = h("div", { className: "hw-shape-in" });
+  const box = h("section", { id: "hw-shape", "aria-label": "The selected shape", hidden: true }, inBox, d.more);
   const colorOf = (l) => groups.find((g) => g.key === labelKey2(l))?.color ?? d.classColor(l);
   const eye = (off, what, title, click) => {
     const b = h(
@@ -1312,6 +1319,28 @@ function annotatePanel(d, addButton) {
     );
     return b;
   };
+  const lineOf = (id) => [...ul.children].find((x) => x.dataset.id === id);
+  const nameOf = (id) => nameShapes(inOrder(d.regions() ?? [])).get(id);
+  let removing = false;
+  let removed = 0;
+  async function remove(id) {
+    if (removing || Date.now() - removed < 500) return;
+    removing = true;
+    const li = lineOf(id);
+    const beside = [li?.nextElementSibling, li?.previousElementSibling].map((x) => x?.dataset.id);
+    const next = li?.contains(document.activeElement) ? beside.find((x) => x) : void 0;
+    try {
+      await d.edit(id, { op: "remove", called: nameOf(id) });
+    } catch {
+      return;
+    } finally {
+      removing = false;
+      removed = Date.now();
+    }
+    render(true);
+    if (next && document.activeElement === document.body)
+      lineOf(next)?.querySelector(".region-go")?.focus({ preventScroll: true });
+  }
   let drawn = /* @__PURE__ */ new Map();
   function drawRows(rows) {
     const next = /* @__PURE__ */ new Map();
@@ -1396,8 +1425,16 @@ function annotatePanel(d, addButton) {
     const at = `${r.axis} ${r.plane}`;
     go.append(h("span", { className: "region-meta" }, r.filling ? `${at} · filling …` : `${at}${stain ? ` · ${stain}` : ""}`));
     const shown = eye(r.hidden, name, "Hide or show in this view (H). Files keep it", () => d.hide([r.id], !r.hidden));
+    const kept2 = r.keeps?.includes("delete") ? r.fixed ?? "" : "";
+    const what = `Delete ${shownText(name)}`;
+    const del = h(
+      "button",
+      { type: "button", className: "region-del", title: kept2 || what, "aria-label": what, onclick: () => void remove(r.id) },
+      icon("trash")
+    );
     go.disabled = shown.disabled = !!r.filling;
-    li.append(go, shown);
+    del.disabled = !!r.filling || !!kept2;
+    li.append(go, shown, del);
     return li;
   }
   function commitName() {
@@ -1411,7 +1448,7 @@ function annotatePanel(d, addButton) {
       if (!box.hidden) commitName();
       box.hidden = true;
       boxSig = "";
-      box.replaceChildren();
+      inBox.replaceChildren();
       return;
     }
     const name = names.get(r.id);
@@ -1483,7 +1520,7 @@ function annotatePanel(d, addButton) {
     }
     const [what, who] = factLines(r, stain);
     const hist = historyBox(r.history);
-    box.replaceChildren(
+    inBox.replaceChildren(
       h(
         "div",
         { className: "hw-line" },
@@ -1609,7 +1646,9 @@ function annotatePanel(d, addButton) {
       render(true);
     },
     colorOf,
-    nameOf: (id) => nameShapes(inOrder(d.regions() ?? [])).get(id),
+    remove,
+    removable: (id) => !!lineOf(id)?.offsetParent,
+    nameOf,
     dispose: () => resized.disconnect()
   };
 }
@@ -8804,21 +8843,36 @@ async function installModes(o) {
     icon("fill"),
     "Close and fill"
   );
-  const addBtn = h("button", { type: "button", id: "hw-add", title: "Add (A)", onclick: () => setStroke("add") }, "Add");
+  const addBtn = h("button", { type: "button", id: "hw-add", title: "Add (A)", onclick: () => setStroke("add") }, icon("add"), "Add");
   const subBtn = h(
     "button",
     { type: "button", id: "hw-sub", title: "Cut out of what is there (S)", onclick: () => setStroke("subtract") },
+    icon("cut"),
     "Cut out"
   );
   const strokeGroup = h("div", { id: "hw-stroke", role: "group", "aria-label": "How it draws" }, fillBtn, addBtn, subBtn);
   adopt(strokeGroup, ["trace-fill"]);
   const selFill = h("button", { type: "button", id: "hw-sel-fill", onclick: () => fillSelected() });
   const selGroup = h("div", { id: "hw-sel", role: "group", "aria-label": "The selected shape", hidden: true }, selFill);
-  adopt(selGroup, ["trace-del-shape"]);
-  const delBtn = selGroup.querySelector("#trace-del-shape");
+  adopt(selGroup, ["trace-toggle-closed", "trace-simplify-shape", "trace-del-vertex", "trace-del-shape"]);
+  const say2 = (b, picture, word, title, off = false) => {
+    if (b.dataset.word !== word) {
+      b.dataset.word = word;
+      b.replaceChildren(icon(picture), ...word ? [h("span", {}, word)] : []);
+    }
+    b.title = title;
+    b.disabled = off;
+  };
+  const shapeTool = (id) => selGroup.querySelector(`#${id}`);
+  const openBtn = shapeTool("trace-toggle-closed");
+  const simplifyBtn = shapeTool("trace-simplify-shape");
+  const pointBtn = shapeTool("trace-del-vertex");
+  const delBtn = shapeTool("trace-del-shape");
   if (delBtn) {
-    delBtn.textContent = "Delete";
-    delBtn.title = "Delete the shape (Delete)";
+    delBtn.onclick = () => {
+      const x = chosenShape();
+      if (x) void annots.remove(x.id);
+    };
   }
   const options = h("div", { id: "hw-opt" }, strokeGroup, selGroup);
   const undoGroup = h("div", { className: "hw-undo", role: "group", "aria-label": "Undo and redo" });
@@ -8833,7 +8887,7 @@ async function installModes(o) {
     b.setAttribute("aria-label", word);
     b.title = id === "trace-undo" ? "Undo (Ctrl or Cmd + Z)" : "Redo (Ctrl or Cmd + Shift + Z)";
   }
-  const editSec = h("section", { id: "hw-points" }, h("h3", {}, "The selected shape"));
+  const editSec = h("section", { id: "hw-points" });
   adopt(editSec, ["trace-edit"]);
   editSec.hidden = true;
   const plusBtn = h(
@@ -8874,6 +8928,7 @@ async function installModes(o) {
         shell.goToShape?.(r);
       },
       close: () => shell.hook()?.trace?.select?.(null),
+      more: editSec,
       edit: async (id, op) => shell.hook()?.trace?.edit?.(id, op),
       hide: (ids, on) => shell.hook()?.trace?.setHiddenAll?.(ids, on),
       showOnly: (ids) => shell.hook()?.trace?.showOnly?.(ids),
@@ -8946,8 +9001,9 @@ async function installModes(o) {
       "Hide results of software (blind)"
     )
   );
-  const advSec = h("section", {}, h("h3", {}, "Smooth and simplify new outlines"));
-  adopt(advSec, ["trace-simplify", "trace-smooth", "trace-polylines", "trace-clear", "trace-status"]);
+  const advSec = h("section", {}, h("h3", {}, "New shapes"));
+  adopt(advSec, ["trace-simplify", "trace-smooth", "trace-polylines", "trace-clear"]);
+  const ngLinesBtn = advSec.querySelector("#trace-polylines");
   const annSec = h("section", {});
   adopt(annSec, ["trace-annotator"]);
   const annLabel = annSec.querySelector('label[for="trace-annotator"]');
@@ -8974,12 +9030,12 @@ async function installModes(o) {
   );
   const moreLast = h("section", { className: "hw-items" }, viewerBtn);
   const moreState = h("section", {}, h("h3", {}, "What the page does now"));
+  adopt(moreState, ["trace-status"]);
   const morePop = popButton(
     "hw-more",
     "More",
     "More: open data, results, outlines, the viewer, about",
     "•••",
-    editSec,
     moreFirst,
     resultsSec,
     advSec,
@@ -9004,6 +9060,7 @@ async function installModes(o) {
     listOn = on;
     document.body.classList.toggle("hw-nolist", !on);
     listBtn.setAttribute("aria-pressed", String(on));
+    syncTool();
   }
   let ngOwn = false;
   function setNgOwn(on) {
@@ -9166,6 +9223,26 @@ async function installModes(o) {
     const low = lane && coarse.matches && !track.hidden && main.clientWidth < 620;
     const [host, before] = session.mode === "annotate" && setbar?.parentElement === look2 ? [look2, setbar] : !lane ? [main, null] : low ? [viewBar, null] : [viewBar, planeNav.parentElement === viewBar ? planeNav : null];
     if (warnSign.parentElement !== host || warnSign !== before && warnSign.nextSibling !== before) host.insertBefore(warnSign, before);
+    placeMeasuring();
+  }
+  const measuring = byId("hw-measuring");
+  function placeMeasuring() {
+    const bar = planeNav.parentElement;
+    if (!measuring || !bar) return;
+    if (measuring.parentElement !== bar) bar.append(measuring);
+    if (!measuring.textContent) return void (measuring.style.visibility = "hidden");
+    const [row, all, own2] = [planeNav.getBoundingClientRect(), bar.getBoundingClientRect(), measuring.getBoundingClientRect()];
+    const taken = [...bar.querySelectorAll("button, select, input, span, b, svg, #hw-opt")].filter((e) => !measuring.contains(e)).map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.bottom > row.top && r.top < row.bottom).sort((a2, b) => a2.left - b.left);
+    let [end, gap, at] = [all.left, 0, 0];
+    for (const { left, right } of [...taken, { left: all.right, right: all.right }]) {
+      if (left - end > gap) [gap, at] = [left - end, end];
+      end = Math.max(end, right);
+    }
+    const fits = row.width > 0 && gap >= own2.width + 20;
+    measuring.style.visibility = fits ? "visible" : "hidden";
+    if (!fits) return;
+    measuring.style.left = `${at - all.left - bar.clientLeft + 10}px`;
+    measuring.style.top = `${(row.top + row.bottom - own2.height) / 2 - all.top - bar.clientTop}px`;
   }
   function placeShared() {
     const here = session.mode === "annotate";
@@ -9728,15 +9805,36 @@ async function installModes(o) {
     for (const [k, b] of toolButtons) b.setAttribute("aria-pressed", String(k === currentTool));
     const shape = currentTool === "edit" ? chosenShape() : null;
     editSec.hidden = !shape;
+    if (ngLinesBtn && openPop?.pop.contains(ngLinesBtn)) ngLinesBtn.hidden = !shell.hook()?.trace?.ngLines?.();
     const fill = !!byId("trace-fill")?.checked;
     strokeGroup.hidden = !drawsShape();
     fillBtn.setAttribute("aria-pressed", String(fill));
     addBtn.hidden = subBtn.hidden = !fill;
     selGroup.hidden = !shape;
     if (shape) {
-      selFill.textContent = fillText(shape);
-      selFill.title = lockedText(shape);
-      selFill.disabled = !!selFill.title;
+      say2(selFill, "fill", fillText(shape), lockedText(shape), !!lockedText(shape));
+      const locked = shape.filling ? "It is still being filled." : outlineText(shape);
+      const point = shell.hook()?.trace?.selection?.()?.vertex ?? null;
+      const within2 = byId("trace-edit-tol")?.selectedOptions[0]?.textContent ?? "";
+      if (openBtn)
+        if (shape.closed) say2(openBtn, "open", "Open", locked || "Make it a line, without a fill", !!locked);
+        else say2(openBtn, "shut", "Close", locked || "Join its ends with a straight line", !!locked);
+      if (simplifyBtn) say2(simplifyBtn, "simplify", "Simplify", locked || `Fewer points, at most ${within2} off`, !!locked);
+      if (pointBtn)
+        say2(
+          pointBtn,
+          "point",
+          "Delete point",
+          locked || (point === null ? "Click a point first" : "Delete the point (Delete)"),
+          !!locked || point === null
+        );
+      if (delBtn) {
+        const what = `Delete ${shownText(annots.nameOf(shape.id) ?? labelName(shape.label))}`;
+        const kept2 = shape.keeps?.includes("delete") ? shape.fixed ?? "" : "";
+        delBtn.hidden = annots.removable(shape.id);
+        delBtn.setAttribute("aria-label", what);
+        say2(delBtn, "trash", "", kept2 || `${what} (Delete)`, !!kept2 || !!shape.filling);
+      }
     }
     const cut2 = byId("trace-mode")?.value === "subtract";
     const said = chipText({
@@ -9956,7 +10054,7 @@ async function installModes(o) {
       `At this zoom each shape fills ${depth}. The first shape decides this for all later ones, so shapes on planes nearby would lie on top of each other.`
     ] : [
       `Each of your shapes fills ${depth}.`,
-      "Shapes on planes nearby lie on top of each other. " + (now.shapes ? "To draw plane by plane: save your work, clear the labels, zoom in, and draw again." : "To draw plane by plane, start again from a closer zoom.")
+      "Shapes on planes nearby lie on top of each other. " + (now.shapes ? "To draw plane by plane: save your work, clear all shapes, zoom in, and draw again." : "To draw plane by plane, start again from a closer zoom.")
     ];
     const key = `${head}${text3}`;
     if (coarseBox.dataset.key !== key) {
@@ -9968,7 +10066,7 @@ async function installModes(o) {
       };
       coarseBox.replaceChildren(
         h("p", {}, h("b", {}, head), " ", text3),
-        !now.fixed ? button("hw-coarse-zoom", "Zoom in", zoom) : now.shapes ? button("hw-coarse-clear", "Clear labels…", () => byId("trace-clear")?.click()) : button("hw-coarse-again", "Start again", () => {
+        !now.fixed ? button("hw-coarse-zoom", "Zoom in", zoom) : now.shapes ? button("hw-coarse-clear", "Clear all shapes…", () => byId("trace-clear")?.click()) : button("hw-coarse-again", "Start again", () => {
           if (now.history && !window.confirm("Start again with finer planes? Undo cannot bring back the shapes that you deleted then."))
             return;
           t?.clear?.();
