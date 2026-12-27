@@ -201,31 +201,45 @@ var earlierIn = (annotations = []) => annotations.reduce((n, a) => {
 }, 0);
 var earlierText = (n) => `${n} earlier text${n === 1 ? "" : "s"} of comments`;
 var commentsText = ({ comments, shapes }) => `${comments} comment${comments === 1 ? "" : "s"} on ${shapes} shape${shapes === 1 ? "" : "s"}`;
+var NONE_AWAY = { comments: [], earlier: [], sets: 0 };
+var earlierId = (r) => `${r.id} ${r.of}`;
+var isWas = (r) => r.kind === WAS;
 function readTalk(v) {
   if (!v || typeof v !== "object") return null;
   const k = v;
   const ids = (l) => Array.isArray(l) ? l.filter((x) => typeof x === "string") : [];
   const a = k.away;
-  const n = (x) => Number.isSafeInteger(x) && x > 0 ? x : 0;
-  return {
-    of: (Array.isArray(k.of) ? k.of : []).filter((e) => Array.isArray(e) && typeof e[0] === "string").map(([id, list]) => [id, readRecords(list).records]),
-    changed: ids(k.changed),
-    mine: ids(k.mine),
-    away: a ? { comments: n(a.comments), earlier: n(a.earlier), ...a.unknown ? { unknown: true } : {} } : null
+  let bad = 0;
+  const of = (Array.isArray(k.of) ? k.of : []).filter((e) => Array.isArray(e) && typeof e[0] === "string").map(([id, list]) => {
+    const r = readRecords(list);
+    bad += r.leftOut;
+    return [id, r.records];
+  });
+  const away = {
+    comments: ids(a?.comments),
+    earlier: ids(a?.earlier),
+    sets: Number.isSafeInteger(a?.sets) ? Math.max(0, a.sets) : 0,
+    ...bad || a?.unknown ? { unknown: true } : {}
   };
+  const asset = typeof k.asset === "string" ? k.asset : null;
+  return { asset, of, changed: ids(k.changed), mine: ids(k.mine), away: noneAway(away) ? null : away };
 }
 var alsoAway = (a, l) => ({
+  ...NONE_AWAY,
   ...a,
-  comments: (a?.comments ?? 0) + countComments(l).comments,
-  earlier: (a?.earlier ?? 0) + l.filter((r) => r.kind === WAS).length
+  comments: [
+    ...a?.comments ?? [],
+    ...threadsOf(l).flatMap(standingIn).map((c) => c.id)
+  ],
+  earlier: [...a?.earlier ?? [], ...l.filter(isWas).map(earlierId)]
 });
 function withoutTalk(v) {
   const k = readTalk(v);
   if (!k) return null;
   const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
-  return { of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
+  return { asset: k.asset, of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
 }
-var noneAway = (a) => !a || !(a.comments || a.earlier || a.unknown);
+var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown);
 var NEAR = 24 * 3600 * 1e3;
 
 // packages/core/src/source.ts
