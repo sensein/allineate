@@ -329,6 +329,7 @@
     { name: "Freehand", id: "freehand", key: "d", how: "drag to draw a line; end where you started to close it" },
     { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter ends, the first corner closes" }
   ];
+  var DISPLAY = { name: "Display", key: "C", title: "Black and white point, color and more of the image (key C)" };
   var KEY_LIST = [
     { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
     {
@@ -359,6 +360,8 @@
         ["Wheel or , .", "plane before, next plane; with Shift + , . ten planes"],
         ["F", "next stain"],
         ["M", "hide or show model results"],
+        [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
+        [`Shift + ${DISPLAY.key}`, "Auto: black and white point from the part in view"],
         ["I", "even illumination on or off"]
       ]
     }
@@ -477,9 +480,10 @@
 
   // packages/app/src/front/address.ts
   var TRACKING = /^(utm_\w+|fbclid|gclid|mc_[ce]id|ref)$/;
+  var OVER = "about";
   function wantsFront(at) {
     if (at.hash.replace(/^#/, "")) return false;
-    return [...new URLSearchParams(at.search).keys()].every((k) => TRACKING.test(k));
+    return [...new URLSearchParams(at.search).keys()].every((k) => TRACKING.test(k) || k === OVER);
   }
   var FRONT_TITLE = "Allineate: See, Annotate, Train";
 

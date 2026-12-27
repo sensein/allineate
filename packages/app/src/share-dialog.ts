@@ -5,6 +5,7 @@ export * from './share.js';
 export { copyInClick } from './clipboard.js';
 export { Drafts, draftTime } from './drafts.js';
 export { withoutTalk } from '../../annotate/src/comments.js';
+export { SavedShapes, talkWithSets } from './saved-shapes.js';
 export { drawnAsSaved, keepLost, keepStart, keptHash, notesAsSaved, otherAddress, withMode } from './again.js';
 
 export interface ChoiceOptions {

@@ -14,6 +14,7 @@
 import {
   CLAIM,
   PROTOCOL_VERSION,
+  SERVE_TIMEOUT_MS,
   isClaimReply,
   pickOwner,
   type Candidate,
@@ -86,7 +87,7 @@ export const DEFAULT_ROUTER_OPTIONS: RouterOptions = {
   retryMs: 250,
   waitForOwnerMs: 10_000,
   waitForBusyMs: 60_000,
-  serveTimeoutMs: 290_000,
+  serveTimeoutMs: SERVE_TIMEOUT_MS,
   maxPending: 512,
   scope: '',
 };

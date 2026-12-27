@@ -111,6 +111,7 @@ function joinOf(z) {
 async function joinSlab(z, base, own = false) { const j = await joinOf(z); if (!j) return base; const m = joinViews[+own]; let v = m.get(base); if (!v) m.set(base, v = base.joined(j, own)); return v; }
 const evenSaid = new Set();
 // a slab's chunks; the first one at a depth also brings the whole slab at the coarsest level there, so that zooming out shows a picture at once
+if (Zarr.reads) Zarr.reads.all = true;                                             // this page also hears of the images that Neuroglancer reads itself (missingParts below)
 const wanted = new Wanted(() => pixelSize(window.viewer));                         // chunks far finer than every view are put aside until one needs them
 const previews = new WeakMap();                                                 // the first strip of a slab, shared by its stored and even forms -> the coarse planes read
 const shownAs = (id) => { const l = core.layers().filter((q) => sourceUrlsHave(coreSourceUrls([q]), 'slab', id)); return !l.length ? 'closed' : l.every((q) => q.visible === false) ? 'hidden' : 'shown'; };
@@ -227,11 +228,13 @@ const registered = new Map();
 // The worker sends requests as soon as Neuroglancer restores a shared link, while this module is still starting (WebGPU, model
 // index, tracing, the state its volumes need further down). Requests wait for the end of the module (at most HOOK_WAIT); claims
 // are answered at once. If the module fails to start, requests fail at once with the reason.
-const HOOK_WAIT = 240000;
+const HOOK_WAIT = 230000;                                                       // less than a request may take in all (host.ts, ANSWER_MS), so that the reason is said
 let started = null, startFailed = null; const hookStarted = new Promise((res, rej) => { started = res; startFailed = rej; }); hookStarted.catch(() => {});
 const OWN_SCRIPT = /\/(ng-hook|core|trace(-ui)?)\.js/;                         // errors from this page's own modules (not Neuroglancer's) fail the start
 window.addEventListener('error', (e) => { if (OWN_SCRIPT.test(e.filename || '')) startFailed(new Error(String(e.message || e.error))); });
 window.addEventListener('unhandledrejection', (e) => { if (OWN_SCRIPT.test(String((e.reason && e.reason.stack) || ''))) startFailed(new Error(String((e.reason && e.reason.message) || e.reason))); });
+// when this page was last hidden: a browser may stop a hidden page, and what waited then has not failed (#442)
+let away = -Infinity, hiddenNow = document.hidden; document.addEventListener('visibilitychange', () => { hiddenNow = document.hidden; away = Date.now(); });
 const volumeHost = new VolumeHost({
   provider: (which, id) => registered.get(`${which}:${id.split('.')[0]}`) || (which === 'slab' ? slabVolume(() => { const a = slabArgs(id); return getSlab(a.ids, a.values, shownAs(id) === 'hidden' ? id : undefined); }) : which === 'vol' ? fileVolumes.provider(id) : segStore.provider(id)),
   claim: (which, id) => {                                                       // computed segmentations: held > shown (blocked while waiting for approval); painted: exact URL
@@ -241,16 +244,12 @@ const volumeHost = new VolumeHost({
     if (which === 'vol') return claimRank(which, id, { holds: !!fileVolumes.provider(id), urls: [], canCompute: false });
     const a = slabOf(id); return claimRank(which, id, { holds: !!a && slabs.has(slabKey(a.ids, a.values)), urls, canCompute: true });
   },
-}, { onError: (m) => say(m), short: (e) => { if (outOfMemory(e)) freeChunks(); return outOfMemory(e); }, visible: () => document.visibilityState === 'visible', focused: () => document.hasFocus(),
+}, { onError: (m) => say(m), short: (e) => { if (outOfMemory(e)) freeChunks(); return outOfMemory(e); }, visible: () => document.visibilityState === 'visible', wasHidden: (since) => hiddenNow || document.hidden || away >= since,
+  shows: (which, id) => !!core && sourceUrlsHave(core.layerSourceUrls(), which, id, true), focused: () => document.hasFocus(),
   ready: hookStarted, readyTimeoutMs: HOOK_WAIT, token: TOKEN, workerUrl: SW_URL });   // only this page's volumes, only from our worker
 if ('serviceWorker' in navigator) {
-  // requests for volumes this page owns (its token); a request that failed before it reached this page (it did not answer in time)
-  // is shown when this page displays that exact volume.
-  volumeHost.listen(navigator.serviceWorker, (n) => {
-    if (!core) return; const urls = core.layerSourceUrls();
-    if (n.status === 403) { if (n.which === 'seg' && sourceUrlsHave(urls, n.which, n.id)) segStore.noteRefused(n.id); return; }
-    if (sourceUrlsHave(urls, n.which, n.id, true)) say('virtual volume request failed: ' + String(n.message).slice(0, 300));
-  });
+  // requests for volumes this page owns (its token). Those that it did not answer in time make one message (host.ts, gaveUp)
+  volumeHost.listen(navigator.serviceWorker, (n) => { if (core && n.status === 403 && n.which === 'seg' && sourceUrlsHave(core.layerSourceUrls(), n.which, n.id)) segStore.noteRefused(n.id); });
   // a shared link opened directly: the first load is not controlled yet, so reload once (registerVolumeWorker)
   registerVolumeWorker(navigator.serviceWorker, SW_URL, {
     // the flag is per site: production and a pull request preview (pr-<n>/) share the tab's sessionStorage (one origin)
@@ -275,7 +274,7 @@ if (GIVEN !== null) {                                                           
   try { viewer.state.reset(); viewer.state.restoreState(JSON.parse(withPageToken(GIVEN, SITE, TOKEN))); } catch (e) { openedNote = `the view was not loaded completely: ${String((e && e.message) || e).slice(0, 300)}`; }
 }
 core = createViewerCore(viewer); ngMemory = new ViewerMemory(viewer.chunkQueueManager, room, viewLimits(window)); const missingParts = new MissingParts(viewer.chunkQueueManager);   // parts of the images that a server does not give (issue #445)
-setInterval(() => { if (document.visibilityState === 'visible') missingParts.look(); }, 1000);
+setInterval(() => { const n = missingParts.came; if (document.visibilityState === 'visible') missingParts.look().then(() => { if (missingParts.came !== n && Zarr.reads) Zarr.reads.hear(); }); }, 1000);
 setInterval(() => { if (document.visibilityState === 'visible') ngMemory.fit().then(() => { memory.tooMuch = ngMemory.tooMuch; }); }, 1000);   // a view that needs more gets more, up to an end
 // the color around the image, in cross sections and in 3-D: black, unless the view names another (Neuroglancer starts with a gray, exactly 0.5)
 const grounds = [viewer.crossSectionBackgroundColor, viewer.perspectiveViewBackgroundColor];
@@ -939,8 +938,6 @@ async function startBeside(b, i) {
 }
 if (ownZarr()) (ownZarr().beside || []).forEach((b, i) => startBeside(b, i).finally(() => { if (!openedAs.has(i)) openedAs.set(i, null); }));
 window.__hwNg.layerProblem = (name) => besideBad.get(name) || (name === 'image' && zarrBad.get(0) || {}).why || '';
-/** Neuroglancer's own controls of a layer: opens them, or closes them when they are those of this layer */
-window.__hwNg.adjustLayer = (name) => { const s = viewer.selectedLayer, m = viewer.layerManager.managedLayers.find((q) => q.name === name); if (!m) return; const same = s.visible && s.layer === m; s.layer = m; s.visible = !same; };
 /** the opened image, at the plane of the view, on its way to the screen: 'loading' until its first part is there, then 'shown'; 'none' while no part of it is in the view; or the reason it cannot be read */
 window.__hwNg.imageState = () => {
   const id = fileOnScreen(); if (id && ownZarr()) { if (!zarrReady) return 'loading'; lookAtSlide(planeZ()); }
