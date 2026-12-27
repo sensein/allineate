@@ -2,7 +2,7 @@
 
 Many samples in [DANDI:000108](https://dandiarchive.org/dandiset/000108) were imaged with two or three stains in one
 acquisition: for example nuclei (YO) and neurons (NeuN, `NN`) of the same slab. These stains share one voxel grid, so the
-viewer can show them on top of each other, each in its own color. This page describes the **Channels** panel, which does
+viewer can show them on top of each other, each in its own color. This page describes the **Display** panel, which does
 this (issue #18), and has the viewing settings of every other image too (#374). For the rest of the page, see the [README](../../README.md) and the modes design
 ([`docs/design/UI-MODES.md`](../design/UI-MODES.md)).
 
@@ -11,13 +11,13 @@ Chromium with software WebGPU (SwiftShader), a 1440 x 900 window and a device sc
 views are scaled to half size). The data are subject MITU01, sample 90, stains YO and NN, streamed from DANDI; the view is
 zoomed into cortex, with **auto** pressed on both channels. Pictures of the panel from before 26 December 2026 show an earlier layout of it.
 
-![YO (green) and NN (magenta) of one slab in cortex, blended additively, with the Channels panel](img/channels-composite.jpg)
+![YO (green) and NN (magenta) of one slab in cortex, blended additively, with the panel](img/channels-composite.jpg)
 
 ## Contents
 
 - [Where the panel is](#where-the-panel-is)
 - [Open a multi-channel view](#open-a-multi-channel-view)
-- [The Channels panel](#the-channels-panel)
+- [The Display panel](#the-display-panel)
 - [Presets](#presets)
 - [Show, Only and blending](#show-only-and-blending)
 - [Auto](#auto)
@@ -32,19 +32,21 @@ zoomed into cortex, with **auto** pressed on both channels. Pictures of the pane
 
 ## Where the panel is
 
-The page is laid out in modes. The Channels panel goes where the mode shows the image:
+The panel is called **Display**. Its button, with the sliders icon, is at the lower left of the image in Explore, Annotate and Review,
+for every image. The key **C** opens and closes it too. It opens over the lower left of the image and stays open until you close it.
+The panel never moves by itself. **More** makes it longer below its title, and a long panel scrolls. Drag it by its title to another
+place, with the mouse or a finger. It stays there, in every mode and at your next visit. The small arrow in the title folds the panel down
+to the title and opens it again. The title is always below the top bar and inside the window.
+**Shift+C** presses **Auto**.
 
-- **Explore**: beside the view, open. When Explore opens a sample, its other stains are
-  already in the view, hidden: tick one to show it. Opening the sample again keeps one layer per stain.
-- **Annotate**: under **Stains** in the bar at the top.
-- **Review** does not show it.
+At the top of the panel is **Even illumination**, for images that have a correction. The key **I** switches it.
 
-Each mode keeps the panel open or folded as you last left it there. The screenshots below show it in the controls of an
-earlier sidebar layout; the panel itself is the same.
+When Explore opens a sample, its other stains are already in the view, hidden: tick one to show it. Opening the sample again keeps
+one layer per stain. The other screenshots on this page show the settings in an earlier layout.
 
 ## Open a multi-channel view
 
-Pick a subject, sample and stain as usual (in Explore), then open **Channels**. The panel
+Pick a subject, sample and stain as usual (in Explore), then open **Display**. The panel
 has a line for each stain imaged in the same acquisition (same subject, sample and session). Tick a stain to show it. When a
 second one comes, each gets a color, and they add up. A stain that you added comes out again when you untick it. The first line is the main stain, the one you opened. 165 of
 the 234 acquisitions in the dataset have more than one stain.
@@ -68,7 +70,7 @@ while both are shown; it moves nothing (#251).
 
 In strip mode, each channel is the same strip (chunk) of its stain.
 
-## The Channels panel
+## The Display panel
 
 The panel is the same for a slab, a color slide, an MRI, an X-ray volume and separate channels.
 

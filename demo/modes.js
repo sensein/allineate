@@ -135,6 +135,62 @@ var LIMITS = {
   float32: [0, 1]
 };
 
+// packages/core/src/pack.ts
+var TooLong = class extends Error {
+};
+var WORD = /^[A-Za-z0-9_-]+$/;
+async function through(bytes2, t, max, piece) {
+  const to = t.writable.getWriter();
+  const out = t.readable.getReader();
+  let over = false;
+  void (async () => {
+    for (let i = 0; i < bytes2.length && !over; i += piece) await to.write(bytes2.slice(i, i + piece));
+    if (!over) await to.close();
+  })().catch(() => {
+  });
+  const parts = [];
+  let n = 0;
+  for (; ; ) {
+    const { done, value } = await out.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) {
+      over = true;
+      void out.cancel().catch(() => {
+      });
+      throw new TooLong(`larger than ${max} bytes`);
+    }
+    parts.push(value);
+  }
+  const all = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) {
+    all.set(p, at);
+    at += p.length;
+  }
+  return all;
+}
+async function packText(text3, max, form) {
+  const bytes2 = new TextEncoder().encode(text3);
+  if (bytes2.length > max) throw new TooLong(`larger than ${max} bytes`);
+  const b = await through(bytes2, new CompressionStream(form), Infinity, bytes2.length);
+  const s = [];
+  for (let i = 0; i < b.length; i += 8192) s.push(String.fromCharCode(...b.subarray(i, i + 8192)));
+  return btoa(s.join("")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+async function unpackText(word, max, form) {
+  try {
+    if (word.length > 1.4 * max) throw new TooLong(`packed, it is larger than ${max} bytes`);
+    if (!WORD.test(word)) throw new Error("not a word");
+    const raw = atob(word.replace(/-/g, "+").replace(/_/g, "/"));
+    const b = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await through(b, new DecompressionStream(form), max, 4096));
+  } catch (e) {
+    if (e instanceof TooLong) throw e;
+    throw new Error("the link is cut or changed", { cause: e });
+  }
+}
+
 // packages/core/src/shared-view.ts
 var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var VIEW_DEPTH = 100;
@@ -220,9 +276,12 @@ function hashValue(hash, key) {
   const part = hash.replace(/^#/, "").split("&").find((x) => x === key || x.startsWith(`${key}=`));
   return part === void 0 ? null : new URLSearchParams(part).get(key);
 }
+var VIEW_BYTES = 2e6;
+var LARGE = "it holds more than a link can (2 MB)";
 function readLinkedView(text3) {
   let saved;
   try {
+    if (text3.length > VIEW_BYTES || encodeURIComponent(text3).length > VIEW_BYTES) return { view: null, problems: [LARGE] };
     saved = JSON.parse(text3);
   } catch {
     return { view: null, problems: ["it is not complete, or not a link of this page"] };
@@ -555,6 +614,7 @@ var PATHS = {
   eyeoff: ["M1 10c4-7 14-7 18 0-4 7-14 7-18 0z", "", "M10 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z", "M3 17L17 3"],
   bub: ["M3 4h14v9.5H9.5L5.5 17v-3.5H3z"],
   ok: ["M3.5 10.5l4 4 9-9"],
+  sliders: ["M2 4.5h16M2 10h16M2 15.5h16", "M13 2.3a2.2 2.2 0 1 0 .01 0zM7 7.8a2.2 2.2 0 1 0 .01 0zM12 13.3a2.2 2.2 0 1 0 .01 0z"],
   fill: ["M4 13c-3-7 6-11 10-8s6 9 0 11-8-1-10-3z", "M4 13c-1-2-1-4 0-6l13 5c0 2-1 3-3 4-6 2-8-1-10-3z"]
 };
 var NS = "http://www.w3.org/2000/svg";
@@ -2993,6 +3053,7 @@ var TOOLS = [
   { name: "Freehand", id: "freehand", key: "d", how: "drag to draw a line; end where you started to close it" },
   { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter ends, the first corner closes" }
 ];
+var DISPLAY = { name: "Display", key: "C", title: "Black and white point, color and more of the image (key C)" };
 var KEY_LIST = [
   { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
   {
@@ -3023,6 +3084,8 @@ var KEY_LIST = [
       ["Wheel or , .", "plane before, next plane; with Shift + , . ten planes"],
       ["F", "next stain"],
       ["M", "hide or show model results"],
+      [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
+      [`Shift + ${DISPLAY.key}`, "Auto: black and white point from the part in view"],
       ["I", "even illumination on or off"]
     ]
   }
@@ -3318,7 +3381,7 @@ function buildExplore(d) {
   );
   const back = h("button", { type: "button", id: "hw-ex-back", onclick: () => show("browse") }, "‹ All samples");
   const vTitle = h("h3", { id: "hw-ex-title" });
-  const chanSlot = h("div", { id: "hw-ex-chanslot", className: "hw-chanslot" });
+  const noteSlot = h("div", { id: "hw-ex-noteslot" });
   const vImages = h("div", { id: "hw-ex-images", className: "hw-ex-stains", role: "group", "aria-label": "images of this sample" });
   const vNote = h("p", { id: "hw-ex-note", className: "note hw-ex-warn" });
   const metaHead = h("h4", {});
@@ -3343,7 +3406,7 @@ function buildExplore(d) {
     vTitle,
     vImages,
     vNote,
-    chanSlot,
+    noteSlot,
     metaHead,
     vMeta,
     infoSlot,
@@ -4126,7 +4189,7 @@ function buildExplore(d) {
   return {
     browse,
     view,
-    chanSlot,
+    noteSlot,
     infoSlot,
     get state() {
       return state;
@@ -4432,6 +4495,35 @@ function reviewCsv(s) {
     r.view.image ?? ""
   ]);
   return [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\n") + "\n";
+}
+
+// packages/app/src/clipboard.ts
+function copyInClick(w = window) {
+  let give = () => {
+  };
+  const later2 = new Promise((ok) => give = ok);
+  let taken = Promise.resolve(false);
+  try {
+    const blob = later2.then((text3) => new w.Blob([text3], { type: "text/plain" }));
+    blob.catch(() => {
+    });
+    taken = w.navigator.clipboard.write([new w.ClipboardItem({ "text/plain": blob })]).then(
+      () => true,
+      () => false
+    );
+  } catch {
+  }
+  return (text3) => {
+    give(text3);
+    const copied = text3.then(async (t) => {
+      if (await taken) return;
+      if (!w.navigator.clipboard) throw new Error("A page can only copy at an https address.");
+      await w.navigator.clipboard.writeText(t);
+    });
+    copied.catch(() => {
+    });
+    return copied;
+  };
 }
 
 // packages/app/src/structures/around.ts
@@ -5081,44 +5173,15 @@ function readAnswers(text3, set, sha256) {
   return { reviewer: reviewer === "anonymous" ? "" : reviewer, started: s(j.started, 60), by: by2, notesSeen };
 }
 var LINK_MAX = 6e4;
-var through = async (bytes2, t, max) => {
-  const out = new Blob([bytes2]).stream().pipeThrough(t).getReader();
-  const parts = [];
-  let n = 0;
-  for (; ; ) {
-    const { done, value } = await out.read();
-    if (done) break;
-    n += value.length;
-    if (n > max) {
-      await out.cancel();
-      throw new Error("too large");
-    }
-    parts.push(value);
-  }
-  const all = new Uint8Array(n);
-  let at = 0;
-  for (const p of parts) {
-    all.set(p, at);
-    at += p.length;
-  }
-  return all;
-};
 async function packSet(text3) {
-  const b = await through(new TextEncoder().encode(text3), new CompressionStream("deflate-raw"), LIMITS2.bytes);
-  if (b.length > LINK_MAX * 3 / 4) return null;
-  let s = "";
-  for (const q of b) s += String.fromCharCode(q);
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const word = await packText(text3, LIMITS2.bytes, "deflate-raw").catch(() => null);
+  return word && word.length <= LINK_MAX ? word : null;
 }
 async function unpackSet(word) {
-  if (word.length > LINK_MAX || !/^[A-Za-z0-9_-]+$/.test(word)) throw new Error("the link is cut or changed");
-  try {
-    const raw = atob(word.replace(/-/g, "+").replace(/_/g, "/"));
-    const b = Uint8Array.from(raw, (c) => c.charCodeAt(0));
-    return new TextDecoder("utf-8", { fatal: true }).decode(await through(b, new DecompressionStream("deflate-raw"), LIMITS2.bytes));
-  } catch {
+  if (word.length > LINK_MAX) throw new Error("the link is cut or changed");
+  return unpackText(word, LIMITS2.bytes, "deflate-raw").catch(() => {
     throw new Error("the link is cut or changed");
-  }
+  });
 }
 async function sha256Of(text3) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text3));
@@ -5942,26 +6005,10 @@ function installStructures(o) {
     notes
   );
   const stains = h("div", { className: "hw-seg", id: "hw-set-stains", role: "group", "aria-label": "Stain" });
-  const slider = (id, label, min, max, value, hint, f) => {
-    const i = h("input", { type: "range", id, min, max, step: "0.01", value, title: hint, "aria-label": label });
-    i.oninput = () => f(+i.value);
-    return h("label", { className: "hw-slide", title: hint }, label, i);
-  };
-  const look2 = { brightness: 0, contrast: 1 };
-  const applyLook = () => {
-    for (const c of shell.current?.channels ?? []) o.core()?.patchLayer?.(c.layer, { shaderControls: { ...controlsOf(c.layer), ...look2 } });
-  };
   const controlsOf = (name) => {
     const l = o.core()?.viewer.layerManager?.managedLayers.find((m) => m.name === name)?.layer;
     return l?.shaderControlState?.toJSON() ?? {};
   };
-  const lookRow = h(
-    "details",
-    { id: "hw-set-look" },
-    h("summary", {}, "Brightness"),
-    slider("hw-set-bright", "Bright", "-0.5", "0.5", "0", "Brightness of the image", (v) => (look2.brightness = v, applyLook())),
-    slider("hw-set-contrast", "Contrast", "0.3", "3", "1", "Contrast of the image", (v) => (look2.contrast = v, applyLook()))
-  );
   const planeText2 = h("span", { id: "hw-set-plane", className: "hw-num" });
   const planeAt = h("input", { type: "range", id: "hw-set-plane-at", step: "1", "aria-label": "Plane" });
   planeAt.oninput = () => toPlane(+planeAt.value + 0.5);
@@ -6026,7 +6073,6 @@ function installStructures(o) {
     zooms,
     planes,
     cuts,
-    lookRow,
     loading
   );
   const reviewer = h("input", { type: "text", id: "hw-set-name", placeholder: "Your name", maxLength: 200, autocomplete: "name" });
@@ -6544,12 +6590,16 @@ Cancel, and press "Save my answers" to keep them.`);
   async function copySet() {
     moreSay.textContent = "";
     const of = sha;
-    const word2 = await packSet(setText);
+    const copy = copyInClick();
+    const link = packSet(setText).then(
+      (word2) => word2 ? `${new URL(".", o.base).href}#r=${word2}` : Promise.reject(new Error("too large"))
+    );
+    const copied = copy(link);
+    const url = await link.catch(() => "");
     let said = "This set is too large for a link. Send the file.";
-    if (word2) {
-      const url = `${new URL(".", o.base).href}#r=${word2}`;
+    if (url) {
       try {
-        await navigator.clipboard.writeText(url);
+        await copied;
         said = `The link is copied (without your answers).${url.length > 8e3 ? " It is long: some mail and chat programs cut it." : ""}`;
       } catch {
         said = "The link could not be copied.";
@@ -7471,7 +7521,6 @@ Cancel, and press "Save my answers" to keep them.`);
         )
       )
     );
-    lookRow.hidden = !slab;
     cuts.hidden = isFlat();
     for (const [k, b] of cutBtns) b.setAttribute("aria-pressed", String(k === lay));
     planes.hidden = n < 2 || !a2;
@@ -7667,6 +7716,16 @@ var CLASS_COLORS = {
 var PLANE_AXIS = { xy: "z", xz: "y", yz: "x" };
 var ALL_PLANES = "4panel";
 var SHAPE_INDEX = { z: 0, y: 1, x: 2 };
+var DISPLAY_AT = "allineate.display.at";
+var DISPLAY_LEAST = 200;
+function readPlace(key) {
+  try {
+    const p = JSON.parse(localStorage.getItem(key) ?? "null");
+    return p && Number.isFinite(p.x) && Number.isFinite(p.y) ? { x: p.x, y: p.y } : null;
+  } catch {
+    return null;
+  }
+}
 var PLANE_KEYS = { ",": -1, ".": 1, "<": -10, ">": 10 };
 async function installModes(o) {
   const decoded = decodeModes(o.ui, o.search);
@@ -7763,8 +7822,6 @@ async function installModes(o) {
     dataLine,
     status
   );
-  const even = byId("evenctl");
-  if (even) top.append(even);
   if (copy) {
     copy.textContent = "Share";
     copy.title = "Copy a link to this view";
@@ -7811,23 +7868,14 @@ async function installModes(o) {
   const chan = byId("chanpanel");
   if (chan) {
     chan.removeAttribute("style");
-    chan.querySelector(":scope > summary")?.removeAttribute("style");
-    chan.classList.add("hw-sec");
+    chan.open = true;
   }
-  const chanSlots = {};
-  const chanOpen = { explore: true, annotate: true, workbench: false };
-  let chanMode = null;
-  chan?.addEventListener("toggle", () => {
-    if (chanMode) chanOpen[chanMode] = chan.open;
-  });
-  const chanSlot = (m) => chanSlots[m] = h("div", { className: "hw-chanslot", dataset: { chanFor: m } });
   const dataSec = section("Data", true);
   adopt(dataSec, ["stain", "sub", "sample", "session", "mode", "strip"]);
   const modelSec = section("Model", true);
   adopt(modelSec, ["model", "modelstain", "showexp", "expwarn", "modelnote", "diam", "depth", "runrow", "modelreads", "auto"]);
   const displaySec = section("Display", true);
   adopt(displaySec, ["segalpha", "fit", "regen"]);
-  const chanSec = chanSlot("workbench");
   const aboutSec = section("Info and about", true);
   adopt(aboutSec, ["legend"]);
   const info = byId("info");
@@ -7847,7 +7895,7 @@ async function installModes(o) {
     )
   );
   panel("workbench", "above", h("span", {}, "Workbench is going away. Models and Python will move to Annotate.")).id = "hw-going";
-  panel("workbench", "left", h("h3", {}, "All controls"), dataSec, chanSec, modelSec, displaySec, aboutSec);
+  panel("workbench", "left", h("h3", {}, "All controls"), dataSec, modelSec, displaySec, aboutSec);
   let notice = null;
   const explore = buildExplore({
     shell,
@@ -7929,7 +7977,6 @@ async function installModes(o) {
     }
     ngResize();
   }
-  chanSlots.explore = explore.chanSlot;
   const toolButtons = /* @__PURE__ */ new Map();
   const rail = h("div", {
     id: "hw-rail",
@@ -8297,14 +8344,115 @@ async function installModes(o) {
   const ngUi = (u) => session.mode === "annotate" && ngOwn ? { showTopBar: null, showLayerPanel: null } : u;
   const chip = h("div", { id: "hw-chip", role: "status" });
   const stainBtns = h("span", { id: "hw-stainbtns", role: "group", "aria-label": "Stain" });
-  const brightPop = popButton(
-    "hw-bright",
-    "Brightness and color",
-    "Brightness and color of the image",
-    "☀ Brightness",
-    chanSlot("annotate")
+  const displayBtn = h(
+    "button",
+    { type: "button", id: "hw-display", title: DISPLAY.title, "aria-expanded": "false", "aria-controls": "hw-display-pop" },
+    icon("sliders"),
+    h("span", {}, DISPLAY.name)
   );
-  const look2 = h("div", { id: "hw-fl" }, stainBtns, brightPop);
+  const displayHead = h(
+    "div",
+    { className: "hw-display-head" },
+    icon("sliders"),
+    h("b", {}, DISPLAY.name),
+    h("kbd", { title: `Key ${DISPLAY.key}: open or close. Shift + ${DISPLAY.key}: Auto` }, DISPLAY.key),
+    h(
+      "button",
+      { type: "button", id: "hw-display-fold", "aria-controls": "hw-display-pop", onclick: () => foldDisplay(!displayFolded) },
+      h("span", { "aria-hidden": "true" }, "▾")
+    ),
+    h(
+      "button",
+      { type: "button", id: "hw-display-close", "aria-label": "Close", title: "Close", onclick: () => showDisplay(false, true) },
+      "×"
+    )
+  );
+  const displayPop = h(
+    "div",
+    { id: "hw-display-pop", className: "hw-pop", role: "group", "aria-label": DISPLAY.name, hidden: true },
+    displayHead,
+    byId("evenctl"),
+    // the one switch for even illumination (#273)
+    chan
+  );
+  let displayFolded = false;
+  let displayAt = readPlace(DISPLAY_AT);
+  function putDisplay(x, y) {
+    displayAt = { x: Math.round(x), y: Math.round(y) };
+    try {
+      localStorage.setItem(DISPLAY_AT, JSON.stringify(displayAt));
+    } catch {
+    }
+    placeDisplay();
+  }
+  function foldDisplay(on) {
+    displayFolded = on;
+    displayPop.classList.toggle("folded", on);
+    const b = byId("hw-display-fold");
+    if (b) b.title = on ? "Unfold" : "Fold down to the title";
+    b?.setAttribute("aria-label", on ? "Unfold" : "Fold");
+    b?.setAttribute("aria-expanded", String(!on));
+    displayBtn.setAttribute("aria-expanded", String(!on && !displayPop.hidden));
+    placeDisplay();
+  }
+  function showDisplay(on, back = false) {
+    displayPop.hidden = !on;
+    document.body.classList.toggle("hw-display-open", on);
+    foldDisplay(false);
+    if (back) displayBtn.focus();
+  }
+  const switchDisplay = () => displayFolded && !displayPop.hidden ? foldDisplay(false) : showDisplay(displayPop.hidden === true);
+  function placeDisplay() {
+    const box = document.querySelector("main")?.getBoundingClientRect();
+    const r = displayBtn.getBoundingClientRect();
+    if (displayPop.hidden || !box || !r.height) return;
+    const highest = Math.max(0, top.getBoundingClientRect().bottom) + 8;
+    if (!displayAt) {
+      const t = coarse.matches ? track.getBoundingClientRect() : null;
+      const foot = Math.min(r.top, t?.height ? t.top : r.top);
+      displayPop.style.maxHeight = "";
+      const high = Math.max(displayPop.offsetHeight, coarse.matches ? 440 : 380);
+      displayAt = { x: Math.round(look2.getBoundingClientRect().left), y: Math.round(Math.max(highest, box.top + 8, foot - 6 - high)) };
+    }
+    const lowest = innerHeight - 8 - (displayFolded ? displayPop.offsetHeight : DISPLAY_LEAST);
+    const y = Math.max(highest, Math.min(displayAt.y, lowest));
+    const x = Math.max(8, Math.min(displayAt.x, innerWidth - displayPop.offsetWidth - 8));
+    Object.assign(displayPop.style, { left: `${x}px`, top: `${y}px`, maxHeight: `${innerHeight - y - 8}px` });
+    const [p, c] = [displayPop, chip].map((e) => e.getBoundingClientRect());
+    const over = p.top < c.bottom + 4 && p.bottom > c.top && p.left < c.right && p.right > c.left;
+    document.body.classList.toggle("hw-display-high", over);
+  }
+  displayHead.addEventListener("touchstart", (e) => !e.target.closest("button") && e.preventDefault(), { passive: false });
+  displayHead.addEventListener("pointerdown", (e) => {
+    if (e.button || e.target.closest("button")) return;
+    const r = displayPop.getBoundingClientRect();
+    const [dx, dy] = [e.clientX - r.left, e.clientY - r.top];
+    let moved = false;
+    const move = (m) => {
+      if (m.pointerId !== e.pointerId) return;
+      moved ||= Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) > 3;
+      if (moved) putDisplay(m.clientX - dx, m.clientY - dy);
+    };
+    const end = (m) => {
+      if (m.pointerId !== e.pointerId) return;
+      displayHead.removeEventListener("pointermove", move);
+      for (const k of ["pointerup", "pointercancel"]) displayHead.removeEventListener(k, end);
+      const at = displayPop.getBoundingClientRect();
+      if (moved) putDisplay(at.left, at.top);
+    };
+    displayHead.setPointerCapture(e.pointerId);
+    displayHead.addEventListener("pointermove", move);
+    for (const k of ["pointerup", "pointercancel"]) displayHead.addEventListener(k, end);
+  });
+  displayBtn.onclick = switchDisplay;
+  const leaveDisplay = () => {
+    const at = document.activeElement;
+    if (displayPop.hidden || byId("evenpop")?.hidden === false || !(at === displayBtn || displayPop.contains(at))) return false;
+    showDisplay(false, true);
+    return true;
+  };
+  window.addEventListener("resize", () => placeDisplay());
+  const look2 = h("div", { id: "hw-fl", hidden: true }, stainBtns, h("span", { className: "hw-popbox" }, displayBtn, displayPop));
   const posBtn = h("button", {
     type: "button",
     id: "hw-pos",
@@ -8332,11 +8480,10 @@ async function installModes(o) {
       if (openData) moreFirst.append(openData);
       if (about) moreLast.append(about);
       moreState.append(status);
-      if (even) brightPop.querySelector(".hw-pop").append(even);
       if (setbar) look2.append(setbar);
     } else {
       if (bannerRow) bannerRow.append(...[openData, about].filter((x) => x !== null));
-      dataLine.after(status, ...even ? [even] : []);
+      dataLine.after(status);
       if (setbar) setbarHome.after(setbar);
     }
   }
@@ -8727,17 +8874,16 @@ async function installModes(o) {
       else byId("ng")?.focus();
     });
   }
-  function placeChannels() {
-    const slot = chanSlots[session.mode];
-    if (!chan || !slot || chanMode === session.mode) return;
-    chanMode = session.mode;
-    slot.append(chan);
-    chan.open = chanOpen[session.mode] ?? false;
+  const slabNotes = byId("evenrow");
+  function placeNotes() {
+    if (!slabNotes) return;
+    if (session.mode === "explore") explore.noteSlot.append(slabNotes);
+    else displayPop.append(slabNotes);
   }
   function render() {
     document.body.dataset.hwMode = session.mode;
     closePop();
-    placeChannels();
+    placeNotes();
     if (info) (session.mode === "workbench" ? aboutSec : explore.infoSlot).append(info);
     structures.setActive(session.mode === "review");
     placeShared();
@@ -8961,7 +9107,7 @@ async function installModes(o) {
     stainKey = key;
     const held = stainBtns.contains(document.activeElement) ? document.activeElement?.textContent : null;
     stainBtns.replaceChildren(
-      ...(s?.all ?? []).map((n) => {
+      ...(s && s.all.length > 1 ? s.all : []).map((n) => {
         const b = h("button", { type: "button", title: `Show ${n} (F: next stain)`, onclick: () => shell.showStain?.(n) }, n);
         b.setAttribute("aria-pressed", String(!!s?.on.includes(n)));
         return b;
@@ -9468,6 +9614,13 @@ async function installModes(o) {
     } else if (k === "i" && shell.toggleEven) {
       used = true;
       if (!e.repeat) shell.toggleEven();
+    } else if (k === DISPLAY.key.toLowerCase() && !look2.hidden) {
+      used = true;
+      if (e.repeat) return;
+      if (e.shiftKey) byId("ci-auto")?.click();
+      else switchDisplay();
+    } else if (e.key === "Escape" && !inFrame(e) && leaveDisplay()) {
+      used = true;
     } else if (session.mode === "annotate") {
       const label = annots.labelForKey(e.key);
       const tool = TOOLS.find((t2) => t2.key === k && !e.shiftKey);
@@ -9561,6 +9714,7 @@ async function installModes(o) {
     renderDataLine();
     syncReview();
     renderSave();
+    look2.hidden = !shell.current;
     if (!c) return;
     if (c !== seenCore) {
       planeNames = [];
@@ -9581,12 +9735,13 @@ async function installModes(o) {
       showPythonPane();
     }
     sayPart();
+    renderStains();
+    placeFeet();
+    placeDisplay();
     if (session.mode === "annotate") {
       updatePlane();
       syncTool();
       renderLabel();
-      renderStains();
-      placeFeet();
       if (tick % 2 === 0) renderRef();
       void checkThickness();
       const help = viewer()?.helpPanelState?.location;
@@ -9599,7 +9754,6 @@ async function installModes(o) {
     renderNgPanel();
     if (session.mode === "explore" && tick % 2 === 0) {
       explore.tick();
-      placeFeet();
     }
     if (session.mode === "workbench" && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
@@ -9654,6 +9808,7 @@ async function installModes(o) {
       setPlane(to);
     },
     dropReview: dropReview2,
+    openDisplay: () => showDisplay(true),
     beside: explore.beside,
     notice: decoded.notice,
     structures
@@ -9665,6 +9820,7 @@ export {
   DECISIONS,
   DECISION_KEYS,
   DEFAULT_ANNOTATE,
+  DISPLAY,
   EXPLORE_FILTERS,
   EXPLORE_GROUPS,
   EXPLORE_ORDERS,
