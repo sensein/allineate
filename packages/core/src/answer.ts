@@ -1,6 +1,6 @@
 // Reading an answer of a server that is not trusted to be small. Pure: the answer is given.
 
-/** ms without an answer after which a read from an archive counts as failed: a connection that stalls gives no error by itself (as Zarr.metaLimit, #268) */
+/** ms without an answer after which a read from an archive counts as failed: a connection that stalls gives no error by itself (as Zarr.quietLimit, #268) */
 export const STALLED = 60_000;
 /**
  * The signal of one try of a read. It fires when `ms` have passed since the start or the last `again`, or when the caller's `stop` does;

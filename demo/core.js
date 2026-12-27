@@ -4533,20 +4533,25 @@ var MissingParts = class {
    * not see these reads, but its own can wait for a connection behind them (#442)
    */
   came = 0;
+  /** how many parts of those images are on their way. Neuroglancer takes each one whole, so nothing is heard of them before (#438) */
+  coming = 0;
   held = /* @__PURE__ */ new WeakMap();
   asked = 0;
   async look() {
     const { asked } = this;
     const all = [...await this.queue.getStatistics()].filter(([source]) => isImage(source));
     let more = false;
+    let coming = 0;
     for (const [source, s] of all) {
       if (volumeIdOf(source.parameters?.url ?? "")) continue;
       let n = 0;
+      for (let tier = 0; tier < 3; tier++) coming += partCount(s, DOWNLOADING2, tier);
       for (let i = 0; i < 3 * (HELD2 + 1); i++) n += partCount(s, Math.floor(i / 3), i % 3);
       more ||= n > (this.held.get(source) ?? 0);
       this.held.set(source, n);
     }
     if (more) this.came++;
+    this.coming = coming;
     if (asked !== this.asked) return;
     const inView = (state) => all.reduce((a, [, s]) => a + partCount(s, state, VISIBLE), 0);
     this.failed = inView(FAILED);

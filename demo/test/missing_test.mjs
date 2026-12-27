@@ -137,7 +137,7 @@ const at = [await askedFor(1)]; for (const n of [2, 3]) { await p.waitForTimeout
 for (let i = 0; i < 300 && p.waits.size; i++) await p.waitForTimeout(100); await p.waitForTimeout(1500); t = await p.evaluate(() => window.__said.join(' '));
 check('... nor when they are asked for anew', [2, 3].every((i) => p.asked.get(NN[i].zarr) === 3) && !p.waits.size && t === '', `${at.slice(1).map((v, i) => ((v - at[i]) / 1000).toFixed(1)).join(' and ')} s apart ${t}`); await p.context().close();
 // two strips hang, and the others get their turn when the time limit ends (here 9.5 s, not 60 s): the two stay named meanwhile
-p = await open(link(SLAB), () => undefined, (id) => (id === NN[0].zarr || id === NN[1].zarr ? 'hang' : undefined), { ...SOON, metaLimit: 9500 }); await record(p);
+p = await open(link(SLAB), () => undefined, (id) => (id === NN[0].zarr || id === NN[1].zarr ? 'hang' : undefined), { ...SOON, quietLimit: 9500 }); await record(p);
 await viewer(p); t = await missnote(p, 'whether strips \\d+ and \\d+ of'); await p.waitForTimeout(3000); const kept = await p.evaluate(() => window.__said);
 check('a strip that the note names stays named until its own answer, also when others answer', kept.length > 1 && kept[0].trim() === open_([0, 1, 2, 3]) && kept.at(-1).trim() === open_([0, 1]) && kept.every((v) => new RegExp(`strips ${NN[0].chunk}(,| and) ${NN[1].chunk}\\b`).test(v)), JSON.stringify(kept)); await p.context().close();
 
