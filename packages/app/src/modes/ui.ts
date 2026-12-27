@@ -88,6 +88,7 @@ import {
   TOOLS,
   type ModeName,
   type ModeSession,
+  DISPLAY,
 } from './state.js';
 
 interface Thickness {
@@ -239,6 +240,8 @@ export interface ModesApi {
   lookAlong(axis: string): void;
   /** empty the queue and its decisions (the person left its slab) */
   dropReview(): void;
+  /** open the panel with the settings of the image */
+  openDisplay(): void;
   /** the slab that a view of another sample shows (#306) */
   beside(role: string, stain: string): Promise<OtherSlab>;
   /** a message for the status line from reading the link ('' if none) */
@@ -408,8 +411,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     dataLine,
     status,
   );
-  const even = byId('evenctl'); // the one switch for even illumination (#273), the same in every mode
-  if (even) top.append(even);
   if (copy) {
     copy.textContent = 'Share';
     copy.title = 'Copy a link to this view';
@@ -456,23 +457,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     return p;
   };
 
-  // The channel manager (#18, demo/channels-ui.js: <details id="chanpanel">) leaves the sidebar. It is one panel, and it goes
-  // where the mode views the image (docs/design/UI-MODES.md, "Controls per mode"): beside the view in Explore (open) and
-  // Annotate (folded), in Workbench's controls (folded); Review does not show it. Each mode keeps it open or folded
-  // as the person last left it there.
+  // The settings of the image (demo/color-ui.js, in <details id="chanpanel">) are one panel in one place in every mode: it opens over the
+  // image, from its button at the lower left, and stays open until the person closes it (#374).
   const chan = byId<HTMLDetailsElement>('chanpanel');
   if (chan) {
     chan.removeAttribute('style');
-    chan.querySelector(':scope > summary')?.removeAttribute('style');
-    chan.classList.add('hw-sec');
+    chan.open = true;
   }
-  const chanSlots: Partial<Record<ModeName, HTMLElement>> = {};
-  const chanOpen: Partial<Record<ModeName, boolean>> = { explore: true, annotate: true, workbench: false };
-  let chanMode: ModeName | null = null;
-  chan?.addEventListener('toggle', () => {
-    if (chanMode) chanOpen[chanMode] = chan.open;
-  });
-  const chanSlot = (m: ModeName) => (chanSlots[m] = h('div', { className: 'hw-chanslot', dataset: { chanFor: m } }));
 
   // ------------------------------------------------------------ Workbench (left): today's sidebar, in sections ("all controls")
   const dataSec = section('Data', true);
@@ -481,7 +472,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   adopt(modelSec, ['model', 'modelstain', 'showexp', 'expwarn', 'modelnote', 'diam', 'depth', 'runrow', 'modelreads', 'auto']);
   const displaySec = section('Display', true);
   adopt(displaySec, ['segalpha', 'fit', 'regen']);
-  const chanSec = chanSlot('workbench');
   const aboutSec = section('Info and about', true);
   adopt(aboutSec, ['legend']);
   const info = byId('info'); // about the open image: in Explore's panel, and here while this mode is still there
@@ -501,7 +491,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     ),
   );
   panel('workbench', 'above', h('span', {}, 'Workbench is going away. Models and Python will move to Annotate.')).id = 'hw-going';
-  panel('workbench', 'left', h('h3', {}, 'All controls'), dataSec, chanSec, modelSec, displaySec, aboutSec);
+  panel('workbench', 'left', h('h3', {}, 'All controls'), dataSec, modelSec, displaySec, aboutSec);
 
   // ------------------------------------------------------------ Explore: the DANDI 000108 browser (#150)
   let notice: HTMLElement | null = null;
@@ -592,7 +582,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     }
     ngResize();
   }
-  chanSlots.explore = explore.chanSlot;
 
   // ------------------------------------------------------------ Annotate
   // every tool stands in one bar over the image, sorted by what one wants to do: draw, edit, look, align
@@ -991,14 +980,61 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   // on the image: what the tool does; stains, brightness and views; place, scale and zoom
   const chip = h('div', { id: 'hw-chip', role: 'status' });
   const stainBtns = h('span', { id: 'hw-stainbtns', role: 'group', 'aria-label': 'Stain' });
-  const brightPop = popButton(
-    'hw-bright',
-    'Brightness and color',
-    'Brightness and color of the image',
-    '☀ Brightness',
-    chanSlot('annotate'),
+  const displayBtn = h(
+    'button',
+    { type: 'button', id: 'hw-display', title: DISPLAY.title, 'aria-expanded': 'false', 'aria-controls': 'hw-display-pop' },
+    icon('sliders'),
+    h('span', {}, DISPLAY.name),
   );
-  const look = h('div', { id: 'hw-fl' }, stainBtns, brightPop);
+  const displayHead = h(
+    'div',
+    { className: 'hw-display-head' },
+    icon('sliders'),
+    h('b', {}, DISPLAY.name),
+    h('kbd', { title: `Key ${DISPLAY.key}: open or close. Shift + ${DISPLAY.key}: Auto` }, DISPLAY.key),
+    h(
+      'button',
+      { type: 'button', id: 'hw-display-close', 'aria-label': 'Close', title: 'Close', onclick: () => showDisplay(false, true) },
+      '×',
+    ),
+  );
+  const displayPop = h(
+    'div',
+    { id: 'hw-display-pop', className: 'hw-pop', role: 'group', 'aria-label': DISPLAY.name, hidden: true },
+    displayHead,
+    byId('evenctl'), // the one switch for even illumination (#273)
+    chan,
+  );
+  function showDisplay(on: boolean, back = false) {
+    displayPop.hidden = !on;
+    document.body.classList.toggle('hw-display-open', on);
+    displayBtn.setAttribute('aria-expanded', String(on));
+    if (on) placeDisplay();
+    if (back) displayBtn.focus();
+  }
+  /** over its button, or over the slider of the planes where that is in the way; as high as there is room */
+  function placeDisplay() {
+    const box = document.querySelector('main')?.getBoundingClientRect();
+    const r = displayBtn.getBoundingClientRect();
+    if (displayPop.hidden || !box || !r.height) return;
+    const t = coarse.matches ? track.getBoundingClientRect() : null;
+    const foot = Math.min(r.top, t?.height ? t.top : r.top);
+    displayPop.style.left = `${Math.max(8, Math.min(look.getBoundingClientRect().left, innerWidth - displayPop.offsetWidth - 8))}px`;
+    displayPop.style.bottom = `${innerHeight - foot + 6}px`;
+    displayPop.style.maxHeight = `${Math.max(160, foot - box.top - 14)}px`;
+    // the hint at the upper left goes away where the panel reaches it
+    document.body.classList.toggle('hw-display-high', displayPop.getBoundingClientRect().top < chip.getBoundingClientRect().bottom + 4);
+  }
+  displayBtn.onclick = () => showDisplay(displayPop.hidden === true);
+  /** Esc closes it for a person who is in it; one who draws has Esc for the shape */
+  const leaveDisplay = () => {
+    const at = document.activeElement;
+    if (displayPop.hidden || byId('evenpop')?.hidden === false || !(at === displayBtn || displayPop.contains(at))) return false;
+    showDisplay(false, true);
+    return true;
+  };
+  window.addEventListener('resize', () => placeDisplay());
+  const look = h('div', { id: 'hw-fl', hidden: true }, stainBtns, h('span', { className: 'hw-popbox' }, displayBtn, displayPop));
   const posBtn = h('button', {
     type: 'button',
     id: 'hw-pos',
@@ -1028,11 +1064,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       if (openData) moreFirst.append(openData);
       if (about) moreLast.append(about);
       moreState.append(status);
-      if (even) brightPop.querySelector('.hw-pop')!.append(even);
       if (setbar) look.append(setbar);
     } else {
       if (bannerRow) bannerRow.append(...[openData, about].filter((x) => x !== null));
-      dataLine.after(status, ...(even ? [even] : []));
+      dataLine.after(status);
       if (setbar) setbarHome.after(setbar);
     }
   }
@@ -1460,19 +1495,18 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     });
   }
 
-  /** the channel manager into the mode's place, open or folded as that mode last had it */
-  function placeChannels() {
-    const slot = chanSlots[session.mode];
-    if (!chan || !slot || chanMode === session.mode) return;
-    chanMode = session.mode;
-    slot.append(chan);
-    chan.open = chanOpen[session.mode] ?? false;
+  // strips without data and an unsure place: beside the sample in Explore, elsewhere in the panel with the settings
+  const slabNotes = byId('evenrow');
+  function placeNotes() {
+    if (!slabNotes) return;
+    if (session.mode === 'explore') explore.noteSlot.append(slabNotes);
+    else displayPop.append(slabNotes);
   }
 
   function render() {
     document.body.dataset.hwMode = session.mode;
     closePop();
-    placeChannels();
+    placeNotes();
     if (info) (session.mode === 'workbench' ? aboutSec : explore.infoSlot).append(info);
     structures.setActive(session.mode === 'review');
     placeShared();
@@ -1712,7 +1746,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     stainKey = key;
     const held = stainBtns.contains(document.activeElement) ? document.activeElement?.textContent : null;
     stainBtns.replaceChildren(
-      ...(s?.all ?? []).map((n) => {
+      ...(s && s.all.length > 1 ? s.all : []).map((n) => {
         const b = h('button', { type: 'button', title: `Show ${n} (F: next stain)`, onclick: () => shell.showStain?.(n) }, n);
         b.setAttribute('aria-pressed', String(!!s?.on.includes(n)));
         return b;
@@ -2272,6 +2306,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     } else if (k === 'i' && shell.toggleEven) {
       used = true;
       if (!e.repeat) shell.toggleEven();
+    } else if (k === DISPLAY.key.toLowerCase() && !look.hidden) {
+      used = true;
+      if (e.repeat) return;
+      if (e.shiftKey) byId<HTMLButtonElement>('ci-auto')?.click();
+      else showDisplay(displayPop.hidden === true);
+    } else if (e.key === 'Escape' && !inFrame(e) && leaveDisplay()) {
+      used = true;
     } else if (session.mode === 'annotate') {
       const label = annots.labelForKey(e.key);
       const tool = TOOLS.find((t) => t.key === k && !e.shiftKey);
@@ -2377,6 +2418,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     renderDataLine();
     syncReview();
     renderSave();
+    look.hidden = !shell.current;
     if (!c) return;
     if (c !== seenCore) {
       planeNames = [];
@@ -2402,12 +2444,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       showPythonPane();
     }
     sayPart();
+    renderStains();
+    placeFeet();
+    placeDisplay();
     if (session.mode === 'annotate') {
       updatePlane();
       syncTool();
       renderLabel();
-      renderStains();
-      placeFeet();
       if (tick % 2 === 0) renderRef();
       void checkThickness();
       const help = viewer()?.helpPanelState?.location;
@@ -2420,7 +2463,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     renderNgPanel();
     if (session.mode === 'explore' && tick % 2 === 0) {
       explore.tick();
-      placeFeet();
     }
     if (session.mode === 'workbench' && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
@@ -2479,6 +2521,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       setPlane(to);
     },
     dropReview,
+    openDisplay: () => showDisplay(true),
     beside: explore.beside,
     notice: decoded.notice,
     structures,

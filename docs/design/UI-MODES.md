@@ -125,7 +125,7 @@ project file (#22). The bar replaces today's banner row, so the page loses no he
 
 The layout has changed since. The tools stand in one bar, each an icon with a word: Select, Freehand and Polygon. Beside them are the
 label, the options of the tool in use, undo and redo, and the planes with a mark for each plane that has annotations. On the image are what the tool does, the
-stains, brightness, views, place, scale bar and zoom. What is needed less often is under •••. **Close and fill** is one setting for both
+stains, Display, views, place, scale bar and zoom. What is needed less often is under •••. **Close and fill** is one setting for both
 drawing tools and is off at the start, so a stroke stays a line until someone fills it. There is no Line tool: Freehand and Polygon without a
 fill draw lines. Lines drawn before still load. See section 4 of docs/user/GUIDE.md.
 
@@ -226,7 +226,7 @@ a mode shows what its task needs on every visit, folds what it needs sometimes, 
 | Control | Explore | Annotate | Compare | Review | Workbench |
 | --- | :-: | :-: | :-: | :-: | :-: |
 | Data: stain, subject, sample, acquisition, slab/strip, seams, paste link | show | top-bar line | top-bar line | queue decides | top-bar line |
-| Channels panel (#52) | show | fold | per group | hide | fold |
+| Display panel (#374): one button at the lower left of the image | fold | fold | per group | fold | fold |
 | Model menu, experimental toggle, diameter, depth | show | hide | per group | hide | hide |
 | Run on this view, re-run when settled | show | hide | "run both" | hide | via Python |
 | Segmentation opacity | show | reference overlay | per group | show | fold |

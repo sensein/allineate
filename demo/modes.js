@@ -555,6 +555,7 @@ var PATHS = {
   eyeoff: ["M1 10c4-7 14-7 18 0-4 7-14 7-18 0z", "", "M10 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z", "M3 17L17 3"],
   bub: ["M3 4h14v9.5H9.5L5.5 17v-3.5H3z"],
   ok: ["M3.5 10.5l4 4 9-9"],
+  sliders: ["M2 4.5h16M2 10h16M2 15.5h16", "M13 2.3a2.2 2.2 0 1 0 .01 0zM7 7.8a2.2 2.2 0 1 0 .01 0zM12 13.3a2.2 2.2 0 1 0 .01 0z"],
   fill: ["M4 13c-3-7 6-11 10-8s6 9 0 11-8-1-10-3z", "M4 13c-1-2-1-4 0-6l13 5c0 2-1 3-3 4-6 2-8-1-10-3z"]
 };
 var NS = "http://www.w3.org/2000/svg";
@@ -2992,6 +2993,7 @@ var TOOLS = [
   { name: "Freehand", id: "freehand", key: "d", how: "drag to draw a line; end where you started to close it" },
   { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter ends, the first corner closes" }
 ];
+var DISPLAY = { name: "Display", key: "C", title: "Black and white point, color and more of the image (key C)" };
 var KEY_LIST = [
   { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
   {
@@ -3022,6 +3024,8 @@ var KEY_LIST = [
       ["Wheel or , .", "plane before, next plane; with Shift + , . ten planes"],
       ["F", "next stain"],
       ["M", "hide or show model results"],
+      [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
+      [`Shift + ${DISPLAY.key}`, "Auto: black and white point from the part in view"],
       ["I", "even illumination on or off"]
     ]
   }
@@ -3317,7 +3321,7 @@ function buildExplore(d) {
   );
   const back = h("button", { type: "button", id: "hw-ex-back", onclick: () => show("browse") }, "‹ All samples");
   const vTitle = h("h3", { id: "hw-ex-title" });
-  const chanSlot = h("div", { id: "hw-ex-chanslot", className: "hw-chanslot" });
+  const noteSlot = h("div", { id: "hw-ex-noteslot" });
   const vImages = h("div", { id: "hw-ex-images", className: "hw-ex-stains", role: "group", "aria-label": "images of this sample" });
   const vNote = h("p", { id: "hw-ex-note", className: "note hw-ex-warn" });
   const metaHead = h("h4", {});
@@ -3342,7 +3346,7 @@ function buildExplore(d) {
     vTitle,
     vImages,
     vNote,
-    chanSlot,
+    noteSlot,
     metaHead,
     vMeta,
     infoSlot,
@@ -4125,7 +4129,7 @@ function buildExplore(d) {
   return {
     browse,
     view,
-    chanSlot,
+    noteSlot,
     infoSlot,
     get state() {
       return state;
@@ -5941,26 +5945,10 @@ function installStructures(o) {
     notes
   );
   const stains = h("div", { className: "hw-seg", id: "hw-set-stains", role: "group", "aria-label": "Stain" });
-  const slider = (id, label, min, max, value, hint, f) => {
-    const i = h("input", { type: "range", id, min, max, step: "0.01", value, title: hint, "aria-label": label });
-    i.oninput = () => f(+i.value);
-    return h("label", { className: "hw-slide", title: hint }, label, i);
-  };
-  const look2 = { brightness: 0, contrast: 1 };
-  const applyLook = () => {
-    for (const c of shell.current?.channels ?? []) o.core()?.patchLayer?.(c.layer, { shaderControls: { ...controlsOf(c.layer), ...look2 } });
-  };
   const controlsOf = (name) => {
     const l = o.core()?.viewer.layerManager?.managedLayers.find((m) => m.name === name)?.layer;
     return l?.shaderControlState?.toJSON() ?? {};
   };
-  const lookRow = h(
-    "details",
-    { id: "hw-set-look" },
-    h("summary", {}, "Brightness"),
-    slider("hw-set-bright", "Bright", "-0.5", "0.5", "0", "Brightness of the image", (v) => (look2.brightness = v, applyLook())),
-    slider("hw-set-contrast", "Contrast", "0.3", "3", "1", "Contrast of the image", (v) => (look2.contrast = v, applyLook()))
-  );
   const planeText2 = h("span", { id: "hw-set-plane", className: "hw-num" });
   const planeAt = h("input", { type: "range", id: "hw-set-plane-at", step: "1", "aria-label": "Plane" });
   planeAt.oninput = () => toPlane(+planeAt.value + 0.5);
@@ -6025,7 +6013,6 @@ function installStructures(o) {
     zooms,
     planes,
     cuts,
-    lookRow,
     loading
   );
   const reviewer = h("input", { type: "text", id: "hw-set-name", placeholder: "Your name", maxLength: 200, autocomplete: "name" });
@@ -7470,7 +7457,6 @@ Cancel, and press "Save my answers" to keep them.`);
         )
       )
     );
-    lookRow.hidden = !slab;
     cuts.hidden = isFlat();
     for (const [k, b] of cutBtns) b.setAttribute("aria-pressed", String(k === lay));
     planes.hidden = n < 2 || !a2;
@@ -7762,8 +7748,6 @@ async function installModes(o) {
     dataLine,
     status
   );
-  const even = byId("evenctl");
-  if (even) top.append(even);
   if (copy) {
     copy.textContent = "Share";
     copy.title = "Copy a link to this view";
@@ -7810,23 +7794,14 @@ async function installModes(o) {
   const chan = byId("chanpanel");
   if (chan) {
     chan.removeAttribute("style");
-    chan.querySelector(":scope > summary")?.removeAttribute("style");
-    chan.classList.add("hw-sec");
+    chan.open = true;
   }
-  const chanSlots = {};
-  const chanOpen = { explore: true, annotate: true, workbench: false };
-  let chanMode = null;
-  chan?.addEventListener("toggle", () => {
-    if (chanMode) chanOpen[chanMode] = chan.open;
-  });
-  const chanSlot = (m) => chanSlots[m] = h("div", { className: "hw-chanslot", dataset: { chanFor: m } });
   const dataSec = section("Data", true);
   adopt(dataSec, ["stain", "sub", "sample", "session", "mode", "strip"]);
   const modelSec = section("Model", true);
   adopt(modelSec, ["model", "modelstain", "showexp", "expwarn", "modelnote", "diam", "depth", "runrow", "modelreads", "auto"]);
   const displaySec = section("Display", true);
   adopt(displaySec, ["segalpha", "fit", "regen"]);
-  const chanSec = chanSlot("workbench");
   const aboutSec = section("Info and about", true);
   adopt(aboutSec, ["legend"]);
   const info = byId("info");
@@ -7846,7 +7821,7 @@ async function installModes(o) {
     )
   );
   panel("workbench", "above", h("span", {}, "Workbench is going away. Models and Python will move to Annotate.")).id = "hw-going";
-  panel("workbench", "left", h("h3", {}, "All controls"), dataSec, chanSec, modelSec, displaySec, aboutSec);
+  panel("workbench", "left", h("h3", {}, "All controls"), dataSec, modelSec, displaySec, aboutSec);
   let notice = null;
   const explore = buildExplore({
     shell,
@@ -7928,7 +7903,6 @@ async function installModes(o) {
     }
     ngResize();
   }
-  chanSlots.explore = explore.chanSlot;
   const toolButtons = /* @__PURE__ */ new Map();
   const rail = h("div", {
     id: "hw-rail",
@@ -8295,14 +8269,59 @@ async function installModes(o) {
   const ngUi = (u) => session.mode === "annotate" && ngOwn ? { showTopBar: null, showLayerPanel: null } : u;
   const chip = h("div", { id: "hw-chip", role: "status" });
   const stainBtns = h("span", { id: "hw-stainbtns", role: "group", "aria-label": "Stain" });
-  const brightPop = popButton(
-    "hw-bright",
-    "Brightness and color",
-    "Brightness and color of the image",
-    "☀ Brightness",
-    chanSlot("annotate")
+  const displayBtn = h(
+    "button",
+    { type: "button", id: "hw-display", title: DISPLAY.title, "aria-expanded": "false", "aria-controls": "hw-display-pop" },
+    icon("sliders"),
+    h("span", {}, DISPLAY.name)
   );
-  const look2 = h("div", { id: "hw-fl" }, stainBtns, brightPop);
+  const displayHead = h(
+    "div",
+    { className: "hw-display-head" },
+    icon("sliders"),
+    h("b", {}, DISPLAY.name),
+    h("kbd", { title: `Key ${DISPLAY.key}: open or close. Shift + ${DISPLAY.key}: Auto` }, DISPLAY.key),
+    h(
+      "button",
+      { type: "button", id: "hw-display-close", "aria-label": "Close", title: "Close", onclick: () => showDisplay(false, true) },
+      "×"
+    )
+  );
+  const displayPop = h(
+    "div",
+    { id: "hw-display-pop", className: "hw-pop", role: "group", "aria-label": DISPLAY.name, hidden: true },
+    displayHead,
+    byId("evenctl"),
+    // the one switch for even illumination (#273)
+    chan
+  );
+  function showDisplay(on, back = false) {
+    displayPop.hidden = !on;
+    document.body.classList.toggle("hw-display-open", on);
+    displayBtn.setAttribute("aria-expanded", String(on));
+    if (on) placeDisplay();
+    if (back) displayBtn.focus();
+  }
+  function placeDisplay() {
+    const box = document.querySelector("main")?.getBoundingClientRect();
+    const r = displayBtn.getBoundingClientRect();
+    if (displayPop.hidden || !box || !r.height) return;
+    const t = coarse.matches ? track.getBoundingClientRect() : null;
+    const foot = Math.min(r.top, t?.height ? t.top : r.top);
+    displayPop.style.left = `${Math.max(8, Math.min(look2.getBoundingClientRect().left, innerWidth - displayPop.offsetWidth - 8))}px`;
+    displayPop.style.bottom = `${innerHeight - foot + 6}px`;
+    displayPop.style.maxHeight = `${Math.max(160, foot - box.top - 14)}px`;
+    document.body.classList.toggle("hw-display-high", displayPop.getBoundingClientRect().top < chip.getBoundingClientRect().bottom + 4);
+  }
+  displayBtn.onclick = () => showDisplay(displayPop.hidden === true);
+  const leaveDisplay = () => {
+    const at = document.activeElement;
+    if (displayPop.hidden || byId("evenpop")?.hidden === false || !(at === displayBtn || displayPop.contains(at))) return false;
+    showDisplay(false, true);
+    return true;
+  };
+  window.addEventListener("resize", () => placeDisplay());
+  const look2 = h("div", { id: "hw-fl", hidden: true }, stainBtns, h("span", { className: "hw-popbox" }, displayBtn, displayPop));
   const posBtn = h("button", {
     type: "button",
     id: "hw-pos",
@@ -8330,11 +8349,10 @@ async function installModes(o) {
       if (openData) moreFirst.append(openData);
       if (about) moreLast.append(about);
       moreState.append(status);
-      if (even) brightPop.querySelector(".hw-pop").append(even);
       if (setbar) look2.append(setbar);
     } else {
       if (bannerRow) bannerRow.append(...[openData, about].filter((x) => x !== null));
-      dataLine.after(status, ...even ? [even] : []);
+      dataLine.after(status);
       if (setbar) setbarHome.after(setbar);
     }
   }
@@ -8725,17 +8743,16 @@ async function installModes(o) {
       else byId("ng")?.focus();
     });
   }
-  function placeChannels() {
-    const slot = chanSlots[session.mode];
-    if (!chan || !slot || chanMode === session.mode) return;
-    chanMode = session.mode;
-    slot.append(chan);
-    chan.open = chanOpen[session.mode] ?? false;
+  const slabNotes = byId("evenrow");
+  function placeNotes() {
+    if (!slabNotes) return;
+    if (session.mode === "explore") explore.noteSlot.append(slabNotes);
+    else displayPop.append(slabNotes);
   }
   function render() {
     document.body.dataset.hwMode = session.mode;
     closePop();
-    placeChannels();
+    placeNotes();
     if (info) (session.mode === "workbench" ? aboutSec : explore.infoSlot).append(info);
     structures.setActive(session.mode === "review");
     placeShared();
@@ -8959,7 +8976,7 @@ async function installModes(o) {
     stainKey = key;
     const held = stainBtns.contains(document.activeElement) ? document.activeElement?.textContent : null;
     stainBtns.replaceChildren(
-      ...(s?.all ?? []).map((n) => {
+      ...(s && s.all.length > 1 ? s.all : []).map((n) => {
         const b = h("button", { type: "button", title: `Show ${n} (F: next stain)`, onclick: () => shell.showStain?.(n) }, n);
         b.setAttribute("aria-pressed", String(!!s?.on.includes(n)));
         return b;
@@ -9466,6 +9483,13 @@ async function installModes(o) {
     } else if (k === "i" && shell.toggleEven) {
       used = true;
       if (!e.repeat) shell.toggleEven();
+    } else if (k === DISPLAY.key.toLowerCase() && !look2.hidden) {
+      used = true;
+      if (e.repeat) return;
+      if (e.shiftKey) byId("ci-auto")?.click();
+      else showDisplay(displayPop.hidden === true);
+    } else if (e.key === "Escape" && !inFrame(e) && leaveDisplay()) {
+      used = true;
     } else if (session.mode === "annotate") {
       const label = annots.labelForKey(e.key);
       const tool = TOOLS.find((t2) => t2.key === k && !e.shiftKey);
@@ -9559,6 +9583,7 @@ async function installModes(o) {
     renderDataLine();
     syncReview();
     renderSave();
+    look2.hidden = !shell.current;
     if (!c) return;
     if (c !== seenCore) {
       planeNames = [];
@@ -9579,12 +9604,13 @@ async function installModes(o) {
       showPythonPane();
     }
     sayPart();
+    renderStains();
+    placeFeet();
+    placeDisplay();
     if (session.mode === "annotate") {
       updatePlane();
       syncTool();
       renderLabel();
-      renderStains();
-      placeFeet();
       if (tick % 2 === 0) renderRef();
       void checkThickness();
       const help = viewer()?.helpPanelState?.location;
@@ -9597,7 +9623,6 @@ async function installModes(o) {
     renderNgPanel();
     if (session.mode === "explore" && tick % 2 === 0) {
       explore.tick();
-      placeFeet();
     }
     if (session.mode === "workbench" && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
@@ -9652,6 +9677,7 @@ async function installModes(o) {
       setPlane(to);
     },
     dropReview: dropReview2,
+    openDisplay: () => showDisplay(true),
     beside: explore.beside,
     notice: decoded.notice,
     structures
@@ -9663,6 +9689,7 @@ export {
   DECISIONS,
   DECISION_KEYS,
   DEFAULT_ANNOTATE,
+  DISPLAY,
   EXPLORE_FILTERS,
   EXPLORE_GROUPS,
   EXPLORE_ORDERS,
