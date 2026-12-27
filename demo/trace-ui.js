@@ -1103,6 +1103,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     /** nobody changed anything since the page was loaded: what is not saved came with the view of a reload (#506) */
     get asLoaded() { const now = new Set(store.edits), late = new Set([...saved.edits].filter((e) => loose.has(e)).map((e) => e.shape.id)); return !drawing && !making.length && !saved.stale && store.edits.every((e) => isSaved(e) || (e.shape && late.has(e.shape.id))) && [...saved.edits].every((e) => now.has(e) || loose.has(e)); },
     /** the image on screen, as draft() names it; null while there is none */
+    /** labels of this image can be shown here: it is the one that is open (also under the name that an opened image had before) */
+    async isOf(asset) { const src = imageSource(core.state()); if (!asset || asset === src.ids.join('+')) return true; const f = (await openSource(src)).z.file; return !!(f && f.former && f.former.includes(asset)); },
     get asset() { try { return imageSource(core.state()).ids.join('+'); } catch (e) { return null; } },
     /** the shapes of a draft take the place of those here. pin: outlines of a link that were not redrawn stay (after a reload); false: the person chose the draft */
     async takeDraft(d, pin) {
