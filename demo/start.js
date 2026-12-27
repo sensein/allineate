@@ -293,25 +293,25 @@
     const u = obj(ui);
     const asked = q.get("app");
     const raw = asked === "workbench" ? asked : (u.app === "workbench" ? null : u.app) ?? asked ?? void 0;
-    const session2 = newSession();
+    const session3 = newSession();
     let notice = "";
     if (raw !== void 0) {
-      if (isMode(raw)) session2.mode = raw;
+      if (isMode(raw)) session3.mode = raw;
       else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
     }
-    session2.annotate = decodeAnnotate(u.annotate);
+    session3.annotate = decodeAnnotate(u.annotate);
     const rv = obj(u.review);
     const seed = int(rv.seed, 0, 2 ** 31 - 1);
-    if (seed !== null) session2.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
+    if (seed !== null) session3.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
     const ex = obj(u.explore ?? parsed(q.get("explore")));
-    session2.explore.group = [...new Set(strings(ex.group))].filter((k) => EXPLORE_GROUPS.includes(k)).slice(0, 2);
-    session2.explore.order = EXPLORE_ORDERS.find((k) => k === ex.order) ?? EXPLORE_ORDERS[0];
+    session3.explore.group = [...new Set(strings(ex.group))].filter((k) => EXPLORE_GROUPS.includes(k)).slice(0, 2);
+    session3.explore.order = EXPLORE_ORDERS.find((k) => k === ex.order) ?? EXPLORE_ORDERS[0];
     const wanted = obj(ex.filter);
     for (const k of EXPLORE_FILTERS) {
       const v = wanted[k];
-      if (typeof v === "string" && v.trim() && v.length <= 80) session2.explore.filter[k] = v.trim();
+      if (typeof v === "string" && v.trim() && v.length <= 80) session3.explore.filter[k] = v.trim();
     }
-    return { session: session2, notice };
+    return { session: session3, notice };
   }
   function decodeAnnotate(x, base = DEFAULT_ANNOTATE) {
     const an = obj(x);
@@ -383,19 +383,19 @@
       return null;
     }
   };
-  function reviewAsked(search, hash, session2 = storage("sessionStorage")) {
+  function reviewAsked(search, hash, session3 = storage("sessionStorage")) {
     const named = /^[a-z0-9-]{1,60}$/.exec(new URLSearchParams(search).get("review") ?? "")?.[0] ?? null;
     const word = /(?:^#|&)r=([A-Za-z0-9_-]+)/.exec(hash)?.[1] ?? null;
-    const again = read(session2, OPEN_KEY);
-    const guest = !!(named || word) || !!again && !!read(session2, GUEST_KEY);
+    const again = read(session3, OPEN_KEY);
+    const guest = !!(named || word) || !!again && !!read(session3, GUEST_KEY);
     const other = /(^|[#&])(s|id)=/.test(hash) || /[?&](sample|data)=/.test(search);
     return { named, word, again, guest, pending: !!(named || word || again && !other) };
   }
-  function firstLayout(search, hash, local = storage("localStorage"), session2 = storage("sessionStorage"), again) {
+  function firstLayout(search, hash, local = storage("localStorage"), session3 = storage("sessionStorage"), again) {
     const s = hashValue(hash, "s");
     const ui = s ? readLinkedView(s).view?.ui : null;
     const { mode, explore } = decodeModes(ui, search).session;
-    const review = reviewAsked(search, hash, session2);
+    const review = reviewAsked(search, hash, session3);
     const listed = !review.pending && !(ui && typeof ui === "object" && ui.image) && !!new URLSearchParams(search).get("data");
     const viewLink = /(^|[#&])s=/.test(hash);
     const said = again ? false : viewLink ? Object.keys(explore.filter).length > 0 : new URLSearchParams(search).has("explore");
@@ -646,11 +646,77 @@
     }).catch(() => void 0);
   }
 
+  // packages/app/src/drafts-pages.ts
+  var TAB_KEY = "hw-draft";
+  var DELETED_KEY = "hw-drafts-deleted";
+  var CHANNEL = "allineate-drafts";
+  var ASK = "who is open?";
+  var pageOf = (data) => {
+    const p = data;
+    return p && typeof p === "object" && typeof p.page === "string" && typeof p.has === "string" ? { page: p.page, has: p.has, wants: typeof p.wants === "string" ? p.wants : null } : null;
+  };
+  var openPages = {
+    hold(me, heard) {
+      const c = new BroadcastChannel(CHANNEL);
+      c.onmessage = (e) => {
+        if (e.data === ASK) return c.postMessage(me());
+        const p = pageOf(e.data);
+        if (p) heard?.(p);
+      };
+      c.postMessage(me());
+      return () => c.close();
+    },
+    async others(me) {
+      const c = new BroadcastChannel(CHANNEL);
+      const pages = [];
+      c.onmessage = (e) => {
+        const p = pageOf(e.data);
+        if (p && p.page !== me) pages.push(p);
+      };
+      c.postMessage(ASK);
+      await new Promise((r) => setTimeout(r, 600));
+      c.close();
+      return pages;
+    }
+  };
+  var session2 = () => {
+    try {
+      return sessionStorage;
+    } catch {
+      return null;
+    }
+  };
+  function readNote(tab) {
+    try {
+      const k = JSON.parse(tab?.getItem(TAB_KEY) ?? "null");
+      if (!k || typeof k.id !== "string" || typeof k.n !== "number") return null;
+      return {
+        id: k.id,
+        ...typeof k.was === "string" ? { was: k.was } : {},
+        asset: typeof k.asset === "string" ? k.asset : null,
+        n: k.n,
+        making: k.making === true
+      };
+    } catch {
+      return null;
+    }
+  }
+  function firstWord(w = window, tab = session2(), alive = openPages) {
+    const k = readNote(tab);
+    const page = crypto.randomUUID();
+    if (k) w.__hwOpen = { page, end: alive.hold(() => ({ page, has: "", wants: k.id })) };
+  }
+
   // packages/app/src/front/start.ts
   needSecureAddress(window);
   var site = keepStorageApart(window);
   if (site) document.addEventListener("DOMContentLoaded", () => showSiteLabel(site));
   var front = wantsFront(location);
+  try {
+    if (!front) firstWord();
+    else if (localStorage.getItem(DELETED_KEY)) void import("./share.js").then((m) => m.forgetDeleted());
+  } catch {
+  }
   var unpacked = Promise.resolve();
   document.addEventListener(
     "DOMContentLoaded",

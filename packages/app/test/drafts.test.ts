@@ -1,17 +1,40 @@
-import { describe, expect, it } from 'vitest';
-import { Drafts, draftTime, type Done, type Draft, type Page } from '../src/drafts.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Drafts, draftTime, type Done, type Draft } from '../src/drafts.js';
+import { firstWord, type Alive, type FirstWord, type Page } from '../src/drafts-pages.js';
 
 function browser() {
   const person = { first: false }; // the person changed something before the page looked
   const kept = new Map<string, Draft>();
   const done = new Map<string, Done>();
   const tab = new Map<string, string>();
-  const open = new Map<string, () => Page>();
+  const all = new Map<string, string>(); // for all tabs
+  const open = new Map<string, { me: () => Page; heard?: (p: Page) => void }>();
   const seen = { failed: 0, writes: 0, full: false, slow: 0, late: 0 };
   /** the store has it, and says so later */
   const answer = async () => void (seen.late && (await new Promise((r) => setTimeout(r, seen.late))));
-  const page = (work: { now: string | null }, session = tab) =>
+  const storage = (m: Map<string, string>) => ({
+    getItem: (k: string) => m.get(k) ?? null,
+    setItem: (k: string, v: string) => void m.set(k, v),
+    removeItem: (k: string) => void m.delete(k),
+  });
+  const alive: Alive = {
+    hold: (me, heard) => {
+      const it = { me, heard };
+      for (const o of open.values()) o.heard?.(me());
+      open.set(me().page, it);
+      return () => void (open.get(me().page) === it && open.delete(me().page));
+    },
+    others: async (me) => [...open.values()].map((o) => o.me()).filter((p) => p.page !== me),
+  };
+  /** the first script of a page that is still loading */
+  const starts = (session = tab) => {
+    const w: { __hwOpen?: FirstWord } = {};
+    firstWord(w, storage(session), alive);
+    return w.__hwOpen;
+  };
+  const page = (work: { now: string | null }, session = tab, first?: FirstWord) =>
     new Drafts({
+      first,
       touched: () => person.first,
       take: () => (work.now === null ? null : { asset: 'a', name: 'A', count: 1, state: work.now }),
       mark: () => `${work.now}`,
@@ -20,7 +43,10 @@ function browser() {
       wait: 1,
       store: {
         all: async () => [...kept.values()],
-        done: async () => [...done.values()],
+        done: async () => {
+          for (const [k, d] of done) if (Date.now() - d.at > Drafts.deletedFor) done.set(k, { ...d, work: undefined });
+          return [...done.values()];
+        },
         put: async (d, was) => {
           seen.writes++;
           if (seen.slow) await new Promise((r) => setTimeout(r, seen.slow));
@@ -30,7 +56,13 @@ function browser() {
             done.set(was.id, was);
           }
           kept.set(d.id, d);
+          done.delete(d.id);
           await answer();
+        },
+        del: async (d, gone) => {
+          if (kept.get(d.id)?.at !== d.at) return;
+          kept.delete(d.id);
+          done.set(d.id, { ...gone, work: d });
         },
         remove: async (d) => {
           done.set(d.id, d);
@@ -38,20 +70,19 @@ function browser() {
           await answer();
         },
       },
-      alive: {
-        hold: (me) => void open.set(me().page, me),
-        others: async (me) => [...open.values()].map((f) => f()).filter((p) => p.page !== me),
-      },
-      tab: { getItem: (k) => session.get(k) ?? null, setItem: (k, v) => void session.set(k, v), removeItem: (k) => void session.delete(k) },
+      alive,
+      tab: storage(session),
+      all: storage(all),
     });
   /** the page goes, as with a reload */
   const goes = (d: Drafts) => {
-    for (const [k, f] of open) if (f().has === d.id) open.delete(k);
+    for (const [k, o] of open) if (o.me().has === d.id) open.delete(k);
   };
-  return { person, kept, tab, open, seen, page, goes };
+  return { person, kept, done, tab, open, seen, page, starts, goes };
 }
 
 describe('unsaved work in the browser (#492)', () => {
+  beforeEach(() => void (Drafts.loading = 0));
   it('is written after a change, once for many, and goes when it is saved', async () => {
     const b = browser();
     const work = { now: null as string | null };
@@ -311,6 +342,7 @@ describe('unsaved work in the browser (#492)', () => {
       done: async () => [],
       put: async () => {},
       remove: async () => {},
+      del: async () => {},
     };
     const now = () => ({ asset: null, unsaved: false, making: false });
     new Drafts({
@@ -319,7 +351,7 @@ describe('unsaved work in the browser (#492)', () => {
       now,
       failed: () => {},
       store,
-      alive: { hold: () => {}, others: async () => [] },
+      alive: { hold: () => () => {}, others: async () => [] },
       tab: null,
     });
     expect(opened).toBe(1);
@@ -378,5 +410,109 @@ describe('unsaved work in the browser (#492)', () => {
     expect(draftTime(at, new Date(2026, 11, 26, 20))).toBe('14:32');
     expect(draftTime(at, new Date(2026, 11, 27))).toBe('Dec 26, 14:32');
     expect(draftTime(at, new Date(2027, 0, 1))).toBe('Dec 26, 2026, 14:32');
+  });
+});
+
+describe('work of a tab that is only still loading (#575)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 1e12 });
+    Drafts.loading = 30_000;
+  });
+  afterEach(() => void vi.useRealTimers());
+  const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+  /** two tabs, each with work. The page of the first one went a moment ago */
+  const two = async () => {
+    const b = browser();
+    const mine = new Map<string, string>();
+    const a = b.page({ now: 'of a' });
+    const c = b.page({ now: 'of c' }, mine);
+    await Promise.all([a.leave(), c.flush()]);
+    b.goes(a);
+    return { b, a, c, mine };
+  };
+  it('is offered to nobody for a while, and then it is', async () => {
+    const { a, c } = await two();
+    expect([await c.find('a'), await c.free(a.id)]).toEqual([[], false]);
+    expect(c.waits).toEqual({ more: true, now: false });
+    later(29_000);
+    expect(c.waits.now).toBe(false);
+    later(1000);
+    expect(c.waits.now).toBe(true);
+    expect([(await c.find('a')).map((d) => d.id), await c.free(a.id)]).toEqual([[a.id], true]);
+    expect(c.waits.more).toBe(false);
+  });
+  it('is offered to nobody either when all tabs start again after a long time', async () => {
+    const { b, a, c, mine } = await two();
+    b.goes(c);
+    later(3600_000);
+    const again = b.page({ now: null }, mine);
+    expect(await again.find('a')).toMatchObject([{ id: c.id }]); // its own is there at once
+    expect(again.waits.more).toBe(true);
+    later(30_000);
+    expect((await again.find('a')).map((d) => d.id).sort()).toEqual([a.id, c.id].sort());
+    // a tab that had nothing does not wait
+    expect(await b.page({ now: null }, new Map()).find('a')).toHaveLength(1);
+  });
+  it('is known from the first script on, and a question about it hears of it', async () => {
+    const { b, a, c } = await two();
+    later(30_000);
+    expect(await c.find('a')).toHaveLength(1);
+    let heard = 0;
+    const end = c.watch(a.id, () => heard++);
+    const first = b.starts();
+    expect(heard).toBe(1);
+    expect([await c.find('a'), await c.free(a.id)]).toEqual([[], false]);
+    const again = b.page({ now: null }, b.tab, first); // the app goes on with it
+    expect(b.open.size).toBe(2);
+    expect(await again.own('a')).toMatchObject({ draft: { state: 'of a' }, whole: true, elsewhere: false });
+    end();
+    b.starts();
+    expect(heard).toBe(2);
+    expect(b.starts(new Map())).toBeUndefined(); // nothing to say
+  });
+  it('goes to one of two tabs with the same note, also when one of them is still loading', async () => {
+    for (let i = 0; i < 20; i++) {
+      const b = browser();
+      const a = b.page({ now: 'x' });
+      await a.flush();
+      b.goes(a);
+      const first = b.starts();
+      const got = [await b.page({ now: null }).own('a'), await b.page({ now: null }, b.tab, first).own('a')];
+      expect(got.map((o) => o!.elsewhere).sort()).toEqual([false, true]);
+    }
+  });
+  it('is out of the sight of every other tab once it was deleted, and its own one has it back for 10 minutes', async () => {
+    for (const [ms, back] of [
+      [9 * 60_000, true],
+      [11 * 60_000, false],
+    ] as const) {
+      const { b, a, c } = await two();
+      later(30_000);
+      await c.remove((await c.find('a'))[0]!);
+      expect(await c.find('a')).toEqual([]);
+      expect(await b.page({ now: null }, new Map()).find('a')).toEqual([]);
+      later(ms);
+      const work = { now: null as string | null };
+      const again = b.page(work);
+      const own = await again.own('a');
+      expect(own).toMatchObject({ draft: back ? { id: a.id, state: 'of a' } : null, whole: back, deleted: true });
+      expect(JSON.stringify([...b.done.values()]).includes('of a')).toBe(back);
+      if (!back) continue;
+      work.now = 'of a';
+      again.adopt(own!.draft!);
+      await again.flush();
+      expect([b.kept.has(a.id), b.done.has(a.id)]).toEqual([true, false]);
+    }
+  });
+  it('is not deleted when its tab has written more since, and is gone at once when it is of this tab', async () => {
+    const { b, a, c } = await two();
+    later(30_000);
+    const [old] = await c.find('a');
+    b.kept.set(a.id, { ...old!, at: Date.now(), state: 'more' });
+    await c.remove(old!);
+    expect(b.kept.get(a.id)).toMatchObject({ state: 'more' });
+    const again = b.page({ now: null });
+    await again.remove(b.kept.get(a.id)!);
+    expect([b.kept.has(a.id), b.done.get(a.id)?.work]).toEqual([false, undefined]);
   });
 });

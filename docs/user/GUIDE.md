@@ -499,6 +499,8 @@ replaced before you say yes.
 - Undo starts new after the work is brought back.
 - Each tab brings back its own work first. If another tab left work on the same image, Annotate then asks about that. Bringing it back
   replaces what you see, and your own work stays in the browser for next time.
+- **Delete it** takes the work away from every other tab at once. If its own tab was only still loading, that tab can have it back for 10
+  minutes. After that it is gone from the browser.
 - If the last change before the reload may be missing, the page says so. Check the shapes before you save.
 - If you change something before your work is back, what you do now counts, and Annotate asks about the older work.
 - If the browser has no room, the page says so, also before it brings back other work. Save the project then.
