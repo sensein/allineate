@@ -2,6 +2,7 @@
 // labels, their names say of which sample, and their descriptions of which image. The archive is asked only when a person wants to see the
 // regions. `get` is injected.
 import { API, blobUrl, type Get } from '../dandi.js';
+import { shownName } from '../share.js';
 import type { LabelAt } from './zarr.js';
 
 /** `features.labels` of a dataset: where its labels are */
@@ -10,7 +11,7 @@ export interface LabelPlace {
   version: string;
   /** patterns of their paths, where * stands for any text: one label file for each image */
   files?: string[];
-  /** or the pattern of one OME-Zarr per subject with the labels of all its samples, each in a group `sample-<sample>_ses-<session>` */
+  /** or the pattern of one OME-Zarr per subject with the labels of all its samples, each in a group. With both, the store holds where it is there */
   store?: string;
 }
 /** the image on screen: of an opened image its path in the dandiset, of a slab its subject, acquisition and sample */
@@ -34,11 +35,15 @@ export interface LabelSet {
   side: unknown;
   /** path of the table of its names, when the name of the file says which */
   table: string | null;
-  /** the label image that says where the labels are less certain */
-  certain?: LabelAt;
+  /** the label image that says where the labels are less certain; `words`: what it says stands in its names */
+  certain?: LabelAt & { words?: boolean };
+  /** from um in the space of the labels to um in the image on screen, both (y, x): another picture of the same tissue */
+  toImage?: Affine;
   /** the same labels in the space of the MRI that they came from, for all of it */
   mri?: LabelAt;
 }
+/** rows of 2 x 3 numbers: y and x from y, x and 1 */
+export type Affine = readonly [readonly [number, number, number], readonly [number, number, number]];
 
 const NAMES: Record<string, string> = {
   HOMBA: 'HOMBA names',
@@ -96,14 +101,123 @@ const assets = async (place: LabelPlace, q: Record<string, string>, get: Get, si
   });
 };
 
+/** the words of a store that lists its samples with their images: here only, since the form is not settled */
+const KEYS = {
+  samples: 'samples',
+  sets: 'label_sets',
+  template: 'template',
+  first: 'opens_first',
+  orders: 'order_groups',
+  order: 'order_group',
+  images: 'images',
+  space: 'section',
+  certainty: 'certainty-',
+} as const;
+/** a path in the dataset, from a path or from a BIDS address of its raw data */
+const pathOf = (x: unknown): string => (typeof x === 'string' ? x.replace(/^bids:raw:/, 'rawbids/') : '');
+const numbers = (x: unknown): x is number[] =>
+  Array.isArray(x) && x.length === 3 && x.every((v) => typeof v === 'number' && Number.isFinite(v));
+/** a turn, a shift and a small change of size; null when it is something else */
+export function affineOf(x: unknown): Affine | null {
+  if (!Array.isArray(x) || x.length !== 2 || !numbers(x[0]) || !numbers(x[1])) return null;
+  const [[a, b], [c, d]] = x as unknown as Affine;
+  const size = Math.abs(a * d - b * c);
+  return size > 0.25 && size < 4 ? (x as unknown as Affine) : null;
+}
+/** a name of a group or a label image: one step down */
+const STEP = /^[A-Za-z0-9][A-Za-z0-9-]{0,80}$/;
+
+/**
+ * The labels of a section where the root lists the sections with the images that show each: one set for each atlas, the one that the file
+ * wants first before the others, and after them how sure each is, as label images of their own.
+ */
+async function ofSection(
+  file: { path: string; url: string },
+  root: Record<string, unknown>,
+  sections: readonly unknown[],
+  image: LabeledImage,
+  get: Get,
+  signal?: AbortSignal,
+): Promise<LabelSet[]> {
+  const all = sections.slice(0, 4000).map(obj);
+  const images = (s: Record<string, unknown>) => {
+    const l = s[KEYS.images];
+    return Array.isArray(l) ? l.map(obj) : [];
+  };
+  const section = all.find((s) => images(s).some((q) => pathOf(q.path) === image.path));
+  const group = section?.path;
+  if (!section || typeof group !== 'string' || !STEP.test(group)) return [];
+  const space = images(section).find((q) => pathOf(q.path) === image.path)!.space;
+  const read = async (path: string) => obj(obj(await get(`${file.url}${path}zarr.json`, signal, JSON_BYTES)).attributes);
+  const own = await read(`${group}/`);
+  let toImage: Affine | undefined;
+  if (space !== KEYS.space) {
+    const steps = obj(obj(own.ome).scene).coordinateTransformations;
+    const t = (Array.isArray(steps) ? steps.map(obj) : []).find((q) => q.type === 'affine' && obj(q.output).name === space);
+    const m = affineOf(t?.affine);
+    if (!m) return []; // drawn at a wrong place would be worse
+    toImage = m;
+  }
+  const has = (Array.isArray(section.labels) ? section.labels : [])
+    .filter((l): l is string => typeof l === 'string' && STEP.test(l))
+    .slice(0, 24);
+  const sure = (l: string) => l.startsWith(KEYS.certainty);
+  const atlases = has.filter((l) => !sure(l)).sort((a, b) => +(b === root[KEYS.first]) - +(a === root[KEYS.first]));
+  const about = obj(root[KEYS.sets]);
+  const order = obj(obj(root[KEYS.orders])[String(section[KEYS.order])]);
+  const folder = file.path.split('/').slice(0, 2).join('/');
+  const sets = await Promise.all(
+    atlases.map(async (label): Promise<LabelSet[]> => {
+      const side: Record<string, unknown> = {
+        ...obj(own.allineate),
+        ...obj((await read(`${group}/labels/${label}/`)).allineate),
+        // the label images name these in a word; the root says the rest
+        atlas: obj(about[label]),
+        template: obj(root[KEYS.template]),
+        order_in_question: order,
+      };
+      const title = obj(about[label]).title;
+      const name = typeof title === 'string' ? shownName(title, 60) : label;
+      const set = { url: file.url, group, side, ...(toImage ? { toImage } : {}) };
+      const less = `${KEYS.certainty}${label}`;
+      const certain = has.includes(less) ? { url: file.url, group, label: less, words: true } : undefined;
+      const one: LabelSet = {
+        ...set,
+        key: label.replace(/-/g, ''),
+        name,
+        path: `${file.path}/${group}/${label}`,
+        label,
+        table: `${folder}/seg-${label}_dseg.tsv`,
+        ...(certain ? { certain } : {}),
+      };
+      return certain
+        ? [
+            one,
+            {
+              ...set,
+              key: `certainty${one.key}`,
+              name: `How sure: ${name}`,
+              path: `${file.path}/${group}/${less}`,
+              label: less,
+              table: null,
+            },
+          ]
+        : [one];
+    }),
+  );
+  return sets.flat().sort((a, b) => +sure(a.label!) - +sure(b.label!));
+}
+
 /** The labels of a sample in the store of its subject. Its root lists the samples, and holds what is the same for all of them. */
-async function inStore(place: LabelPlace, image: LabeledImage, get: Get, signal?: AbortSignal): Promise<LabelSet[]> {
+async function inStore(place: LabelPlace, image: LabeledImage, get: Get, signal?: AbortSignal): Promise<LabelSet[] | null> {
   const [before, after] = place.store!.split('*') as [string, string];
-  const rows = await assets(place, { glob: `${before}*/sub-${image.sub}_*${after}`, page_size: '20' }, get, signal);
+  const rows = await assets(place, { glob: `${before}*/sub-${image.sub}*${after}`, page_size: '20' }, get, signal);
   const file = rows.find((r) => matches(r.path, place.store!) && nameOf(r.path).startsWith(`sub-${image.sub}_`));
-  if (!file) return [];
+  if (!file) return null;
   const about = async (path: string) => obj(obj(obj(await get(`${file.url}${path}zarr.json`, signal, JSON_BYTES)).attributes).allineate);
   const root = await about('');
+  const listed = root[KEYS.samples];
+  if (Array.isArray(listed)) return ofSection(file, root, listed, image, get, signal);
   const slabs = Array.isArray(root.slabs) ? root.slabs.map(obj) : [];
   const slab = slabs.find((s) => s.sample === image.sample && (!image.session || s.session === image.session));
   const has = slab && Array.isArray(slab.labels) ? slab.labels : [];
@@ -137,7 +251,10 @@ async function inStore(place: LabelPlace, image: LabeledImage, get: Get, signal?
 /** The label files of an image, in the order of the patterns; none when the dataset has none for it. */
 export async function findLabels(place: LabelPlace, image: LabeledImage, get: Get, signal?: AbortSignal): Promise<LabelSet[]> {
   if (![image.sub, image.sample, image.session ?? 'x'].every((w) => WORD.test(w))) return [];
-  if (place.store) return inStore(place, image, get, signal);
+  if (place.store) {
+    const sets = await inStore(place, image, get, signal);
+    if (sets || !place.files) return sets ?? [];
+  }
   const who = `sub-${image.sub}${image.session ? `_ses-${image.session}` : ''}_sample-${image.sample}_`;
   const listed = await assets(place, { glob: `derivatives/*${who}*`, page_size: '200' }, get, signal);
   const rows = listed.filter((r) => nameOf(r.path).startsWith(who));
