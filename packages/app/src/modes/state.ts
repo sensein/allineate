@@ -187,6 +187,9 @@ export const TOOLS: readonly Tool[] = [
   { name: 'Freehand', id: 'freehand', key: 'd', how: 'drag to draw a line; end where you started to close it' },
   { name: 'Polygon', id: 'polygon', key: 'p', how: 'click the corners; Enter ends, the first corner closes' },
 ];
+/** the one panel with the settings of the image: its name, its key and what the button says (#374) */
+export const DISPLAY = { name: 'Display', key: 'C', title: 'Black and white point, color and more of the image (key C)' } as const;
+
 /** The list of keys in Annotate (the ? key). The tools come from TOOLS, so that the list and the keys are one. */
 export const KEY_LIST: readonly { title: string; keys: readonly (readonly [string, string])[] }[] = [
   { title: 'Tools', keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`] as const) },
@@ -218,6 +221,8 @@ export const KEY_LIST: readonly { title: string; keys: readonly (readonly [strin
       ['Wheel or , .', 'plane before, next plane; with Shift + , . ten planes'],
       ['F', 'next stain'],
       ['M', 'hide or show model results'],
+      [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
+      [`Shift + ${DISPLAY.key}`, 'Auto: black and white point from the part in view'],
       ['I', 'even illumination on or off'],
     ],
   },

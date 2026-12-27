@@ -10,6 +10,7 @@
 // shows) go through the same routes (Playwright's service-worker network events, Chromium); any other off-site request
 // fails the test.
 // Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT
+import * as D from './display.mjs';
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
@@ -202,12 +203,12 @@ const fr = page.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
 check('Neuroglancer shows the image', fr && await fr.waitForFunction(() => [...window.viewer.display.panels].some((p) => p.sliceView && p.element.getBoundingClientRect().width > 100), null, { timeout: 90000 }).then(() => true, () => false));
 check('the viewing panel lists the channels, the sample and the sidecar', await until(() => document.querySelectorAll('#ci-rows input[data-stain]').length === 3
   && /MITU01 · sample 90/.test(document.getElementById('hw-ex-title').textContent) && /PFA \(stubbed sidecar\)/.test(document.getElementById('hw-ex-sidecar').textContent), null, 10000));
-check('one section of channels, and Neuroglancer\'s side panel is closed', await page.evaluate(() => [...document.querySelectorAll('#hw-explore-view :is(h4, summary)')].filter((e) => /^Channels/.test(e.textContent)).length === 1 && !!document.querySelector('#chanpanel #ci-rows') && window.__shell.hook().viewState().selectedLayer?.visible !== true));
+check('the settings of the image are in one panel over the image, and Neuroglancer\'s side panel is closed', !(await page.isVisible('#chanpanel')) && await page.evaluate(() => !document.querySelector('#hw-explore-view #ci-rows') && !!document.querySelector('#hw-display-pop #ci-rows') && window.__shell.hook().viewState().selectedLayer?.visible !== true));
 // what "All controls" had alone (#450): the information about the image on screen, and Fit
 { const text = await page.innerText('#hw-explore-view'), times = (w) => (text.match(new RegExp(`^(${w})$`, 'gm')) || []).length, q = await zoomThenFit(page, await lookOf(page));
   check('the panel says each thing about the slab once, and nothing about models', times('Strips') === 1 && times('Voxel|Voxel \\(level 0\\)') === 1 && times('Subject') === 1 && !/^(Models|Python|Last run|Visible|Window)/m.test(text), text.replace(/\n/g, ' / ').slice(-500));
   check('Fit shows the whole slab again after zooming in', q.ok, q.text); }
-await page.check('#ci-rows input[data-stain="NN"]');
+await D.open(page); await page.check('#ci-rows input[data-stain="NN"]'); await D.open(page, false);
 check('a channel box shows its layer in the viewer', await until(() => { const h = window.__shell.hook(), c = window.__shell.current.channels[1]; return h.core.layers().find((l) => l.name === c.layer)?.visible !== false; }, null, 5000));
 await shot('opened');
 
