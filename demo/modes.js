@@ -817,6 +817,92 @@ function labelKey(l) {
   return l.source === "list" ? `list:${l.list ?? ""}:${l.text}` : "text:" + l.text.toLowerCase();
 }
 
+// packages/app/src/modes/at-pointer.ts
+var MOST2 = 4;
+var NAME2 = 60;
+function shapeLines(all, room, nameOf) {
+  const out = all.slice(0, room).map(({ id, color, label, cut: cut2 }) => {
+    const of = shownText(labelName(label), NAME2);
+    const name = shownText(nameOf(id) ?? of, NAME2);
+    const own = name.replace(/ \d+$/, "").toLowerCase() !== of.toLowerCase() && name.toLowerCase() !== of.toLowerCase();
+    return { color, text: `${name}${own && of ? ` (${of})` : ""}${cut2 ? ", cut out" : ""}` };
+  });
+  return all.length > room ? [...out, { text: `and ${all.length - room} more` }] : out;
+}
+function labelAtPointer(doc, of, updated) {
+  const win = doc.defaultView;
+  const tag = doc.createElement("div");
+  tag.className = "hw-region-name";
+  tag.style.cssText = "position:fixed;z-index:10001;display:none;pointer-events:none;max-width:320px;padding:4px 8px;border-radius:5px;background:rgba(0,0,0,.85);color:#fff;font:13px/1.35 system-ui,sans-serif;overflow-wrap:anywhere";
+  doc.body.append(tag);
+  let last = null;
+  let asked = 0;
+  let shown = "";
+  let names = /* @__PURE__ */ new Map();
+  let did = "";
+  const nameOf = (id) => {
+    if (!names.has(id)) names.set(id, of.nameOf(id));
+    return names.get(id);
+  };
+  const lineOf = ({ text: text3, color }, css) => {
+    const line = doc.createElement("div");
+    line.style.cssText = css;
+    if (color) {
+      const dot = doc.createElement("i");
+      dot.style.cssText = "display:inline-block;width:9px;height:9px;margin-right:6px;border-radius:50%;border:1px solid #fff8";
+      dot.style.backgroundColor = color;
+      line.append(dot);
+    }
+    line.append(text3);
+    return line;
+  };
+  function show() {
+    asked = 0;
+    const e = last;
+    const free = !!e && (e.touch || !e.held);
+    let region = null;
+    let shapes = [];
+    try {
+      const found = free ? of.shapes(e.clientX, e.clientY) : null;
+      region = of.region(found ? e : null);
+      if (found && !e?.touch) shapes = found;
+    } catch {
+    }
+    if (!e || !(region || shapes.length)) {
+      tag.style.display = "none";
+      return;
+    }
+    if (shapes.length && did !== of.did()) [did, names] = [of.did(), /* @__PURE__ */ new Map()];
+    const lines = shapeLines(shapes, MOST2 - (region ? 1 : 0), nameOf);
+    const said = region ? lines.length ? region.brief : region.lines : [];
+    const now = JSON.stringify([said, lines]);
+    if (now !== shown) {
+      shown = now;
+      tag.replaceChildren(
+        ...said.map((text3, i) => lineOf({ text: text3 }, i ? "font-size:12px;opacity:.85" : "font-weight:600")),
+        ...lines.map((l, i) => lineOf(l, region && !i ? "margin-top:3px;padding-top:3px;border-top:1px solid #fff5" : ""))
+      );
+    }
+    tag.style.display = "block";
+    tag.style.left = `${Math.max(4, Math.min(e.clientX + 14, win.innerWidth - tag.offsetWidth - 4))}px`;
+    tag.style.top = `${e.clientY + 14 + tag.offsetHeight > win.innerHeight ? e.clientY - 14 - tag.offsetHeight : e.clientY + 14}px`;
+  }
+  const ask = () => {
+    asked ||= win.requestAnimationFrame(show);
+  };
+  const point = (e) => {
+    last = { clientX: e.clientX, clientY: e.clientY, target: e.target, touch: e.pointerType === "touch", held: !!e.buttons };
+    ask();
+  };
+  for (const type of ["pointermove", "pointerdown", "pointerup"]) win.addEventListener(type, point, true);
+  doc.documentElement.addEventListener("pointerleave", () => {
+    if (last?.touch) return;
+    last = null;
+    ask();
+  });
+  updated?.(() => last && !last.touch && ask());
+}
+
 // packages/app/src/modes/comments-panel.ts
 var HIDDEN = /[\p{Cc}\p{Cf}\p{Co}\p{Zl}\p{Zp}]/gu;
 var plainText = (s2) => s2.replace(HIDDEN, (c) => /[\n\t\u200c\u200d]/.test(c) ? c : "?");
@@ -2047,7 +2133,7 @@ var BLOCK = 1 << 20;
 
 // packages/readers/src/slab-picture.ts
 var WIDEST = 320;
-var MOST2 = 4e6;
+var MOST3 = 4e6;
 function gray(v, width, height) {
   const sample = [];
   const step2 = Math.max(1, Math.floor(v.length / 2e4));
@@ -2068,7 +2154,7 @@ async function slabPixels(strips) {
   const s2 = new Slab2(strips, false);
   await s2.init("top");
   const [nz, ny, nx] = s2.levels[s2.top].shape;
-  if (ny * nx > MOST2) return null;
+  if (ny * nx > MOST3) return null;
   const z = Math.floor(nz / 2);
   return gray(await s2.crop(s2.top, z, z + 1, 0, ny, 0, nx), nx, ny);
 }
@@ -2877,13 +2963,13 @@ var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 var END = "!";
 var PATH2 = 1e3;
-var MOST3 = 2e4;
+var MOST4 = 2e4;
 function unpackNames(text3) {
   const out = [];
   for (const e of text3.split(END)) {
     const [b, pre, suf] = [...e.slice(0, 3)].map((c) => DIGITS.indexOf(c));
     const like = b === 0 ? "" : out[out.length - b];
-    if (e.length < 3 || b < 0 || pre < 0 || suf < 0 || like === void 0 || pre + suf > like.length || out.length >= MOST3)
+    if (e.length < 3 || b < 0 || pre < 0 || suf < 0 || like === void 0 || pre + suf > like.length || out.length >= MOST4)
       return void 0;
     const name = like.slice(0, pre) + e.slice(3) + like.slice(like.length - suf);
     if (name.length > PATH2) return void 0;
@@ -2918,7 +3004,7 @@ function lengthen(x) {
   const p = x.planes;
   let planes = p;
   if (isObj(p)) {
-    const n = Number.isInteger(p.n) && p.n > 0 && p.n <= MOST3 ? p.n : 0;
+    const n = Number.isInteger(p.n) && p.n > 0 && p.n <= MOST4 ? p.n : 0;
     const paths = Array.isArray(files) ? inOrder3(files, n, isObj(x.options) && x.options.reverse === true) : [];
     const cols = COLUMNS.map((k) => [k, unpackColumn(k, p[k], n, paths)]);
     planes = Array.from({ length: n }, (_, i) => Object.fromEntries(cols.map(([k, c]) => [k, c[i] ?? void 0])));
@@ -5259,7 +5345,7 @@ var IN_PLANE = { z: ["y", "x"], y: ["z", "x"], x: ["z", "y"] };
 var COLORS = ["#ffb000", "#4dc3ff", "#ff6a4d", "#7ddc5a", "#e78bff", "#ffe14d", "#5ef0c8", "#ff8fb3", "#9db4ff", "#d6a36a"];
 var ID_TEXT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 var ID2 = { test: (s2) => ID_TEXT.test(s2) && !(s2 in {}) };
-var NAME2 = /^[A-Za-z0-9]{1,40}$/;
+var NAME3 = /^[A-Za-z0-9]{1,40}$/;
 var UUID5 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var isObj3 = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var isNum = (x) => typeof x === "number" && Number.isFinite(x) && Math.abs(x) <= 1e9;
@@ -5349,14 +5435,14 @@ function readReviewSet(text3) {
     if (kind === "slab") {
       const named = (k) => {
         const s2 = str2(o, k, w, 40, true) ?? "";
-        if (s2 && !NAME2.test(s2)) bad(`${w}.${k}`, "letters and digits only");
+        if (s2 && !NAME3.test(s2)) bad(`${w}.${k}`, "letters and digits only");
         return s2;
       };
       const stains = {};
       if (!isObj3(o.stains) || !Object.keys(o.stains).length) bad(`${w}.stains`, "missing");
       else
         for (const [st, ids] of Object.entries(o.stains)) {
-          const ok = NAME2.test(st) && Array.isArray(ids) && ids.length > 0 && ids.length <= 200 && ids.every((q) => typeof q === "string" && UUID5.test(q));
+          const ok = NAME3.test(st) && Array.isArray(ids) && ids.length > 0 && ids.length <= 200 && ids.every((q) => typeof q === "string" && UUID5.test(q));
           if (ok) stains[st] = ids;
           else bad(`${w}.stains.${st.slice(0, 40)}`, "a list of the zarr ids of its strips");
         }
@@ -10576,6 +10662,18 @@ async function installModes(o) {
       seenCore = c;
       byId("ng")?.contentWindow?.addEventListener("keydown", onKey, true);
       byId("ng")?.contentWindow?.addEventListener("pointerdown", () => closePop(), true);
+      const page = byId("ng")?.contentDocument;
+      if (page)
+        labelAtPointer(
+          page,
+          {
+            region: (e) => shell.regions?.mark?.(e) ?? null,
+            shapes: (x, y) => shell.hook()?.trace?.at ? shell.hook().trace.at(x, y) : [],
+            nameOf: (id) => annots.nameOf(id),
+            did: () => shell.hook()?.trace?.did ?? ""
+          },
+          (f) => c.viewer.display.updateFinished?.add(f)
+        );
       blindHidden = [];
       const own2 = shell.current?.layout;
       if (own2 !== void 0 && !shell.ownsLayout) session.layouts[session.mode] = own2;
