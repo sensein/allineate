@@ -81,7 +81,7 @@ const NO_MODELS = 'None of the models applies to this image. All of them were ma
 const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value); $('diam').hidden = $('diamlab').hidden = !(m && m.diam); $('modelnote').textContent = current && current.image ? NO_MODELS : !MODELS.some((x) => x.key) ? 'No model is stable yet. Tick "show experimental models" to try the experimental ones.' : m && m.key ? (m.status === 'experimental' ? 'Experimental (acceptance gates not passed): ' : m.status === 'retired' ? 'Retired: ' : '') + m.note : ''; };
 const hook = () => { if (!current) return null; const f = $('ng'); try { return f && f.contentWindow && f.contentWindow.__hwNg; } catch (e) { return null; } };
 let linkPlaces = '';                                                          // version of the corrected places that the opened view was made with (#295)
-const slabValues = () => ($('even').checked ? 'joined' : false);   // what a stitched slab shows (packages/core/src/volumes.ts, SlabValues)
+const filesPlaces = () => !!(document.getElementById('strips-files') || {}).checked, slabValues = () => (filesPlaces() ? false : $('even').checked ? 'joined' : 'places');   // what a stitched slab shows (packages/core/src/volumes.ts, SlabValues)
 // The slab on screen, and the one place that names it: `at` (subject, stain, sample, acquisition, mode, strip) is set together with
 // the layers. Null while a slab is being opened or when it could not be: there is then no viewer page either, so models, Python,
 // tracing, links and project files have nothing to work on. The pickers say what was chosen last, not what is on screen.
@@ -101,8 +101,8 @@ const regions = installRegions({ warnings, openDisplay: () => { const b = $('hw-
 function regionsOn() {
   const c = current; if (!c) return null;
   if (c.image) { const d = c.image.files.length === 1 && c.image.files[0].dandi; return d ? { key: c.image.id, file: { dandiset: d.dandiset, path: d.path } } : null; }
-  const { sub, session, sample, mode } = c.at, even = $('even').checked, no = mode !== 'slab' ? 'Open the whole slab to see its regions: one strip alone is shown at another place.' : !c.joins ? 'The regions cannot be shown: it is not known where the strips of this slab lie.'
-    : !even ? 'Switch on even illumination to see the regions: they fit the strips at their corrected places.' : '';
+  const { sub, session, sample, mode } = c.at, even = !filesPlaces(), no = mode !== 'slab' ? 'Open the whole slab to see its regions: one strip alone is shown at another place.' : !c.joins ? 'The regions cannot be shown: it is not known where the strips of this slab lie.'
+    : !even ? 'The regions are off: they fit the strips at their corrected places, and the strips are where the files put them.' : '';
   return { key: [sub, session, sample, mode, even, !!c.joins].join('/'), slab: { sub, session, sample, sp: c.sp, off: c.off }, ...(no ? { no } : {}) };
 }
 const joins = new Joins(new URL('./', location.href).href, async () => assets);   // where the strips fit together (#295); the viewer's page reads it itself
@@ -319,9 +319,9 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
       if (r) nameNote = `The file of this strip states a voxel size of ${sizeText(r.said)}, but all other strips of the slab state ${sizeText(r.used)}. Sizes and the scale bar are wrong here. The whole slab shows it at the right size.`;
     }
     const virtual = at.mode === 'slab' && swOk, join = virtual ? await joins.of(src).catch(() => null) : null, whole = join ? src.joined(join) : src; if (!latest()) return replaced(bt);   // a table that cannot be read: the viewer's page says so
-    const L0 = (slabValues() === 'joined' ? whole : src).levels[0], sp = L0.sp, off = src.ids ? L0.origin : L0.tr, ids = virtual ? src.listed : src.ids || [at.strip];
+    const L0 = (slabValues() ? whole : src).levels[0], sp = L0.sp, off = src.ids ? L0.origin : L0.tr, ids = virtual ? src.listed : src.ids || [at.strip];
     const others = hiddenStains(stains, { ...at, session: rows[0].session }, sp, off, { cx: 0, cy: 0, z: 0, p: 1 }, skip); others.catch(() => {});   // read while the opening plane is looked up; their layers do not hold a place
-    const opening = () => openingPlane(src, slabValues() === 'joined' ? join : null), z0 = ngOverride ? L0.shape[0] / 2 : await opening(); if (!latest()) return replaced(bt);
+    const opening = () => openingPlane(src, slabValues() ? join : null), z0 = ngOverride ? L0.shape[0] / 2 : await opening(); if (!latest()) return replaced(bt);
     const frame = $('ng').getBoundingClientRect(), wum = L0.shape[2] * sp[2], hum = L0.shape[1] * sp[1];
     const view = { cx: wum / 2, cy: hum / 2, z: z0, p: Math.max(wum / Math.max(frame.width - 330, 300), hum / Math.max(frame.height, 300)) * 1.05 };   // leave room for Neuroglancer's layer panel
     const state = virtual ? ngStateVirtual(ids, { sp }, view, slabValues()) : ngState(ids, { sp, off }, view, null);   // virtual volume: our blended stitch, not Neuroglancer's native overlap compositing
@@ -515,7 +515,7 @@ function photoAhead(c) {
 /** the pictures that can stand beside the stains of a slab: { list, has } (has: for the view sets) */
 function besideOf(c) {
   if (!hasPlaces(c)) return { list: [], has: {} };
-  const at = { sample: c.at.sample, session: c.at.session, stain: c.at.stain, sp: c.sp, off: c.off, corrected: !!c.joins && $('even').checked };   // even illumination puts the strips at their corrected places (docs/models/STRIPS.md)
+  const at = { sample: c.at.sample, session: c.at.session, stain: c.at.stain, sp: c.sp, off: c.off, corrected: !!c.joins && !filesPlaces() };   // even illumination puts the strips at their corrected places (docs/models/STRIPS.md)
   const all = {
     mri: placesFailed.mri ? { no: placesFailed.mri } : places && (mriFor(places, at) || { no: 'The place of this slab in the MRI is not known.' }),
     photo: placesFailed.photo ? { no: placesFailed.photo } : photoPlaces && photoFor(photoPlaces, at, c.shape[0], openPhoto, places) };
@@ -923,6 +923,7 @@ async function updateDepth(h) {                                                 
   $('slabdepth').textContent = d.z < d.top || d.z > d.bottom ? `This plane is outside the slab here, ${um} µm from its middle.` : `This plane is ${um} µm from the middle of the slab here.`;
 }
 const slabMiddle = async () => { const h = hook(), d = h && h.ready && await firstField(h).catch(() => null); return d ? Math.round(d.middle) : null; };
+window.__places = () => $('even').onchange();
 $('even').onchange = () => {
   askedSeams = false;
   const h = hook(); if (!(h && h.ready)) { evenAsked = true; return; }            // the viewer takes it when it has started
