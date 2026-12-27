@@ -59,6 +59,8 @@ Use **Load project** (▾ beside **Save** in the top bar) or drop the file anywh
    there. Annotate's settings come back as saved, and the shapes the annotation list hid stay hidden. A setting the page
    does not accept is left out with a note, and the default is used for it. Built-in model layers are recomputed when Neuroglancer asks for them, at most 3 without asking (it asks about
    the rest, and before downloading model weights). "Re-run when the view settles" is always off after a load.
+   A file can have the shapes of several images. The page shows those of the image that the file was saved on, and says where
+   the others are. They come when you open that image, and saving keeps all of them.
 5. **Python layers wait for your review.** The page opens the Python pane, and a banner says the file carries Python
    code; the review panel it opens shows the code in full with line numbers, size and SHA-256 (the same hash as in the
    file's manifest), and marks invisible and bidirectional characters ([PYTHON-REVIEW.md](PYTHON-REVIEW.md)), with the
@@ -131,10 +133,12 @@ Also not done:
   `trace`, or the first, and keeps the others: **Save project** writes all of them under their own names, unchanged,
   with the shown one as it is now. If you cleared the shown labels, or opened another view after loading, the page asks
   before it leaves any of them out. When you save on another image, the labels you keep are as they were last saved or exported.
+  The shapes of that image then belong to the project, too: a later save on any of its images has the shapes of all of them.
   `hwseg.project` reads all of them.
 - Shapes loaded from a file can be moved, reshaped, renamed, recolored, relabeled and deleted like new ones (issue #254).
-  An edited shape keeps its author and created time, and the file records who edited it and when (`properties.edited_by`,
-  `properties.edited`); shapes nobody touched are saved exactly as they were. A new name or color keeps the shape's voxels
+  An edited shape keeps its author and created time, and the file records each edit: who, when, what kind, and what made
+  the outline it replaced (its history, issue #451; docs/labels/SCHEMA.md, "History of a shape"). Shapes nobody touched are
+  saved exactly as they were. A new name or color keeps the shape's voxels
   and its record. A color belongs to a label, so every shape with that label gets it. Changing a shape's voxels needs the
   file's voxels of a label set to be its shapes painted in order. Where another tool painted over them, or a set has very
   many or very large shapes, that set's filled shapes keep their outline, label and voxels, and the right panel says why.

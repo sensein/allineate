@@ -1,6 +1,6 @@
 // The MRI of the same brain in the space of a slab (issue #306): demo/slab-places.json says where it lies (scripts/slab_places.py), this
 // makes the layer that Neuroglancer cuts in the plane of the slab, and the words that go with it. Pure.
-import type { LayerSpec } from '@hwseg/core';
+import { grayShader, windowControl, type LayerSpec } from '@hwseg/core';
 import type { Role } from './view-set.js';
 
 type Row = [number, number, number, number];
@@ -195,12 +195,15 @@ export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | n
       ? [`The files put the strips of ${names(beside)} at wrong places: ${beside.length > 1 ? 'they do' : 'it does'} not fit the MRI.`]
       : []),
   ].join(' ');
+  const [lo, hi] = p.mri.range as readonly [number, number];
   return {
     role: 'mri',
     layer: {
       type: 'image',
       source: { url: p.mri.url, transform: sourceTransform(fit.place, p.mri.axes, p.mri.origin_um, at) },
-      shader: `#uicontrol invlerp normalized(range=[${p.mri.range.join(', ')}])\nvoid main() { emitGrayscale(normalized()); }`,
+      // the brightest tissue lies far above the range it opens with, next to the coil: the sliders reach it
+      shader: grayShader(1),
+      shaderControls: { value: windowControl([lo, hi, Math.min(0, lo), lo + 4 * (hi - lo)]) },
       opacity: 1,
       blend: 'default',
       crossSectionRenderScale: MRI_SCALE,

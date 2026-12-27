@@ -9,6 +9,7 @@ import {
   notBackText,
   readTalk,
   stillAway,
+  withMissing,
   withoutTalk,
   type Away,
   type Rec,
@@ -77,6 +78,30 @@ describe('a file after a reload', () => {
       '1 shape did not come back: over the limit of 64M voxels. 2 shapes did not come back: too few points.',
     );
     expect(notBackText({}, true)).toBe('Shapes filled with ng.trace.fill come back with the usual fill.');
+  });
+  it('says which shapes wait for approval, and what else is not here (#531)', () => {
+    expect(awayText({ ...none, waiting: 60 })).toBe('60 shapes wait for your approval in the bar above');
+    expect(awayText({ ...none, waiting: 1, comments: ['c1'] })).toBe(
+      '1 shape waits for your approval in the bar above. The saved file has 1 comment that the reload could not bring back',
+    );
+    expect(noneAway({ ...none, waiting: 2 })).toBe(false);
+    expect(awayKinds({ ...none, waiting: 2 })).toBe(''); // said apart
+    expect(awayKinds({ ...none, waiting: 2, shapes: ['s1'] })).toBe('shapes');
+  });
+  it('keeps the shapes drawn here for the reload, also without the comments (#531)', () => {
+    const kept = { asset: null, of: [], changed: [], mine: [], own: ['d1', 'd2'], away: null };
+    expect(readTalk(JSON.parse(JSON.stringify(kept)))).toEqual(kept);
+    expect(readTalk({ ...kept, own: ['d1', 4, 'd1'] })!.own).toEqual(['d1']);
+    expect(readTalk({ ...kept, own: [] })).toEqual({ asset: null, of: [], changed: [], mine: [], away: null });
+    expect(withoutTalk(kept)).toEqual(kept); // too little room, or a view without the shapes: the next page names those that do not come
+  });
+  it('adds saved shapes that are not on screen in one place, whatever the cause, and they are here again with fileHere (#531)', () => {
+    expect(withMissing(null, [])).toBeNull();
+    const a = { ...none, comments: ['c1'] };
+    expect(withMissing(a, [])).toBe(a);
+    expect(withMissing(null, ['d1', 'd1'])).toEqual({ ...none, shapes: ['d1'] });
+    expect(withMissing({ ...a, shapes: ['f1'] }, ['d1', 'f1'])).toEqual({ ...a, shapes: ['f1', 'd1'] });
+    expect(fileHere(withMissing(null, ['d1', 'd2']), ['d1'], [])).toEqual({ ...none, shapes: ['d2'] });
   });
   it('counts each comment once when the same file comes twice', () => {
     const add = { id: 'c1', shape: 's1', by: 'Ana', at: '2026-12-25T21:18:13.123Z', kind: 'comment.add', text: 'x' } as Rec;

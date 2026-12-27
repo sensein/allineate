@@ -6,9 +6,11 @@ import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
+import { packedHash } from './link.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8471), BASE = `http://localhost:${PORT}/`;
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.webp': 'image/webp' };
-const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0]); if (f.endsWith('/')) f += 'index.html';
+const srv = http.createServer((q, r) => { if (q.url.length > 8000) { r.writeHead(414); return r.end(); }   // as the live site
+  let f = path.join(ROOT, q.url.split('?')[0]); if (f.endsWith('/')) f += 'index.html';
   if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
   r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(PORT);
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
@@ -95,6 +97,36 @@ await p.goBack(); await front(p); check('back leads to the front page', await se
 await p.evaluate(() => { location.hash = 's=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { app: 'annotate', sub: 'MITU01h3', stain: 'NN', sample: '4' } })); });
 check('an address with a view, put in on the front page, opens the view', await shell(p) && (await p.evaluate(() => document.body.dataset.hwMode)) === 'annotate' && !(await sees(p, '#front')));
 await p.context().close();
+
+// 3b. a pasted link with a # in it, or a long text: the app reads it as it reads ?data=, and no server gets it (#532)
+{ const q = await open(BASE), rows = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets.json'), 'utf8')).filter((a) => a.sub === 'MITU01' && a.sample === '90' && a.stain === 'NN'), S3 = 'zarr://https://dandiarchive.s3.amazonaws.com/zarr/';
+  const paste = async (t) => { await front(q); q.asked = []; await q.fill('#f-dandi', t); await q.click('#front form button[type=submit]'); };
+  const slab = () => q.waitForFunction(() => { const c = window.__shell && window.__shell.current; return c && `${c.at.sample} ${c.at.stain} ${c.at.mode}`; }, null, { timeout: 90000 }).then((h) => h.jsonValue(), () => 'nothing');
+  const said = (re) => q.waitForFunction((r) => { const e = document.getElementById('od-say'); return e && e.closest('dialog').open && new RegExp(r).test(e.textContent) && e.textContent; }, re, { timeout: 90000 }).then((h) => h.jsonValue(), () => '');
+  const unsent = () => q.asked.every((u) => !u.startsWith(BASE) || u.length < 400) && q.url() === `${BASE}?app=explore`, opened = () => q.evaluate(() => [!!window.__shell.current, document.body.dataset.hwMode].join());
+  const back = async () => { await q.goBack(); await front(q); return await sees(q, '#front h1') && !(await sees(q, '#app')) && q.url() === BASE; };
+  const notes = { type: 'annotation', name: 'notes', source: { url: 'local://annotations' }, annotations: Array.from({ length: 200 }, (_, i) => ({ type: 'point', id: `n${i}`, point: [i * 977 % 3000, i * 1013 % 3000, i] })) };
+  const long = `https://neuroglancer-demo.appspot.com/#!${encodeURIComponent(JSON.stringify({ layers: [...rows.map((a) => ({ source: `${S3}${a.zarr}/` })), notes] }))}`;
+  await paste(long); check('a link of about 20,000 characters opens its slab, and is not sent to the server', await slab() === '90 NN slab' && long.length > 18000 && unsent(), `${long.length} characters; ${q.url()}`);
+  await q.reload(); check('a reload opens it again', await slab() === '90 NN slab' && unsent(), q.url()); check('and back leads to the front page', await back(), q.url());
+  // a link of this page: its view is not opened, whatever it names, also not by a reload; the mode stays, too
+  const ours = `https://example.org/index.html${packedHash({ v: 1, ui: { app: 'annotate', sub: 'MITU01', stain: 'NN', sample: '90' }, ng: { layers: [{ type: 'image', source: 'precomputed://https://example.org/slab/x' }] } })}`;
+  await paste(ours); let t = await said('address bar'), at = await opened(); check('a link to a view does not open the view, and the page says where it goes', t === 'Open this link in the address bar.' && at === 'false,explore' && unsent(), `${t} ${at}`);
+  await q.reload(); t = await said('address bar'); at = await opened(); check('nor does a reload', !!t && at === 'false,explore' && unsent(), `${t} ${at}`); check('back, once more', await back(), q.url());
+  await paste(`#s=${ours.split('#s=')[1]}`); t = await said('address bar'); at = await opened(); check('the part after # alone opens nothing either', !!t && at === 'false,explore' && unsent(), `${t} ${at}`); await back();
+  // what a person pastes stays a text: no part of it is read as a setting of the page, also after a reload
+  const odd = '000108/no such folder&app=annotate&stain=LEC#x', kept = () => q.evaluate(() => [document.getElementById('od-input').value, document.body.dataset.hwMode, new URLSearchParams(location.search).get('app')].join(' | '));
+  await paste(odd); t = await said('no such folder'); at = await kept(); check('a pasted text with settings in it is only a text', !!t && at === `${odd} | explore | explore`, `${t} ${at}`);
+  await q.reload(); t = await said('no such folder'); at = await kept(); check('also after a reload', !!t && at === `${odd} | explore | explore`, `${t} ${at}`); await back();
+  await paste(`https://example.org/?a=${'x'.repeat(2_000_000 - 24)}\u{1f9e0}xx`); t = await said('too long'); check('a text that is too long: the page says so, and what to do', /^This link is too long: .* Copy it again with fewer layers or notes\.$/.test(t) && unsent(), t); check('and back again', await back(), q.url());
+  // the app's script does not come, as without a network: the page says so, and "Try again" has the text again, or leads to where a file is chosen
+  const gone = async (on) => { if (on) await q.route('**/shell.js', (r) => r.abort()); else await q.unroute('**/shell.js'); }, note = () => q.waitForSelector('#hw-css-note', { state: 'visible', timeout: 30000 }).then(() => q.textContent('#hw-css-note p'), () => ''), again = () => q.click('#hw-css-note button'), had = errs.length;
+  await gone(true); await paste(long); t = await note(); await q.screenshot({ path: path.join(OUT, 'front-no-app.png') }); await gone(false); await again(); check('the app does not load after a pasted link: the page says so, and "Try again" opens the link', /did not load/.test(t) && await slab() === '90 NN slab' && unsent(), `${t} ${q.url()}`); await back();
+  await gone(true); await front(q); await q.click('#f-folder'); t = await note(); await gone(false); await again(); await front(q); check('the same after "Folder…": "Try again" leads to the front page, where it is chosen again', /did not load/.test(t) && await sees(q, '#f-folder') && !(await sees(q, '#app')) && q.url() === BASE, `${t} ${q.url()}`);
+  await q.click('#f-folder'); check('... and that works', await q.waitForSelector('#od-input', { state: 'visible', timeout: 60000 }).then(() => true, () => false));
+  await gone(true); await q.goto(`${BASE}?sub=MITU01&stain=NN&sample=90`); t = await note(); await gone(false); await again(); check('the same for a link to a sample', /did not load/.test(t) && await slab() === '90 NN slab', `${t} ${q.url()}`);
+  const more = errs.splice(had); check('nothing else goes wrong there', more.every((e) => /imported module.*shell\.js/.test(e)), more.join(' ; '));
+  await q.context().close(); }
 
 // 4. links skip the page
 for (const u of ['?sub=MITU01h3&stain=NN&sample=4', '?app=workbench', 'index.html#s=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { sub: 'MITU01h3', stain: 'NN', sample: '4' } }))]) {

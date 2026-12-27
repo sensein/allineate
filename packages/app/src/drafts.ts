@@ -34,6 +34,8 @@ export interface Done {
 
 /** where the entries are: IndexedDB in the page, a map in tests */
 export interface DraftStore {
+  /** opens it. A page that goes can still write to an open one, and has no time to open it */
+  open?(): Promise<unknown>;
   all(): Promise<Draft[]>;
   done(): Promise<Done[]>;
   /** `was`: this entry takes its place, both at once */
@@ -79,6 +81,7 @@ const away = (drafts: IDBObjectStore, done: IDBObjectStore, d: Done) => {
   return drafts.delete(d.id);
 };
 export const browserDrafts: DraftStore = {
+  open,
   all: () => run('readonly', (s) => s.getAll() as IDBRequest<Draft[]>),
   async done() {
     const all = await run('readonly', (_s, done) => done.getAll() as IDBRequest<Done[]>);
@@ -177,6 +180,8 @@ export interface DraftsDeps {
   mark(): string;
   /** the image, and whether something on it is not saved, or is still being made. Quick: it is asked after every change */
   now(): { asset: string | null; unsaved: boolean; making: boolean };
+  /** the person changed something on this page. What the page still draws by itself does not count */
+  touched?(): boolean;
   /** the browser does not keep it (no room, or no storage): said once */
   failed(): void;
   /** it was written */
@@ -187,11 +192,12 @@ export interface DraftsDeps {
   wait?: number;
 }
 /** One rule holds for all that a tab keeps: it is replaced only after it was brought back. So a page writes no entry until it has looked at
- *  the one of its tab (`own`, then `adopt` or `settle`), and goes on in that same entry. */
+ *  the one of its tab (`own`, then `adopt` or `settle`), and goes on in that same entry; or in a new one, when the person was first (`touched`). */
 export class Drafts {
   private readonly page = crypto.randomUUID();
   private entry: string = crypto.randomUUID();
   private before: Note | null;
+  private first = false;
   private held = false;
   private replaces: Draft | null = null;
   private n = 0;
@@ -202,6 +208,10 @@ export class Drafts {
   private work: Promise<void> = Promise.resolve();
   private wait: number;
   private told = false;
+  private failed = false;
+  /** The page has gone (`pagehide`), and what the tab noted stays as it is. The browser now stops the shape that is being filled. A note without it
+   *  would say that nothing is missing */
+  gone = false;
   private store: DraftStore;
   private alive: Alive;
   private tab: Session | null;
@@ -212,7 +222,8 @@ export class Drafts {
     this.tab = d.tab === undefined ? session() : d.tab;
     this.wait = d.wait ?? 400;
     this.before = readNote(this.tab);
-    this.alive.hold(() => ({ page: this.page, has: this.entry, wants: this.before?.id ?? null }));
+    void this.store.open?.().catch(() => {}); // at once: the person may draw and reload before the page looks into it
+    this.alive.hold(() => ({ page: this.page, has: this.entry, wants: this.first ? null : (this.before?.id ?? null) }));
   }
   /** the entry of this page */
   get id(): string {
@@ -222,13 +233,28 @@ export class Drafts {
   get kept(): boolean {
     return this.has;
   }
+  /** the last write failed, as without room: the browser does not have what is unsaved here */
+  get failing(): boolean {
+    return this.failed;
+  }
   /** nothing of this tab waits to be brought back: this page may write */
   get settled(): boolean {
+    return (this.before === null || this.first) && !this.held;
+  }
+  /** the page has looked at what its tab had before a reload. Also when the person went first: the last change from before may be missing */
+  get looked(): boolean {
     return this.before === null && !this.held;
+  }
+  /** A person who changes something before the page has found the work from before the reload goes first: what they do is kept from now on, and the
+   *  older work stays in the browser and is asked about. Else the next reload brought back the older work, in place of what was saved since */
+  private personFirst(): boolean {
+    if (this.gone) return false;
+    if (this.before && !this.held && this.d.touched?.()) this.first = true;
+    return this.settled;
   }
   /** something happened: it is written a little later, and once for many changes in a row */
   changed(): void {
-    if (!this.settled) return;
+    if (!this.personFirst()) return;
     this.note();
     if (this.seen === this.written) return;
     // saved or discarded: the entry goes at once, also when writes take long
@@ -239,7 +265,7 @@ export class Drafts {
   flush(): Promise<void> {
     clearTimeout(this.timer);
     this.timer = undefined;
-    if (!this.settled) return this.work;
+    if (!this.personFirst()) return this.work;
     this.note();
     return (this.work = this.work.then(() => this.write()));
   }
@@ -247,13 +273,14 @@ export class Drafts {
   leave(): Promise<void> {
     clearTimeout(this.timer);
     this.timer = undefined;
-    if (!this.settled) return this.work;
+    if (!this.personFirst()) return this.work;
     this.note();
     const last = this.write();
     return (this.work = Promise.all([this.work, last]).then(() => {}));
   }
   private noted: string | null = null; // null: what the tab has is not of this page
   private note(): void {
+    if (this.gone) return;
     const mark = this.d.mark();
     if (mark !== this.seen) this.n++;
     this.seen = mark;
@@ -277,7 +304,7 @@ export class Drafts {
   }
   private async write(): Promise<void> {
     const mark = this.d.mark();
-    if (mark === this.written) return;
+    if (mark === this.written && !this.failed) return;
     this.note(); // first: when the page goes, nothing runs after the write
     const now = this.d.take();
     const from = Date.now();
@@ -297,9 +324,11 @@ export class Drafts {
         await Promise.all([old && this.store.remove(this.done(old)), had && this.store.remove({ id: this.entry, n: this.n, at: from })]);
         if (this.replaces === old) this.replaces = null;
       }
+      this.failed = false;
       // large labels take long to write: then less often
       this.wait = Math.max(this.d.wait ?? 400, 5 * (Date.now() - from));
     } catch {
+      this.failed = !!now;
       if (had) this.has = true; // the entry may still be there
       if (now && !this.told) {
         this.told = true;
@@ -351,7 +380,7 @@ export class Drafts {
   }
   /** nothing is brought back by itself: this page has an entry of its own. An older one stays, and is asked about */
   settle(): void {
-    if (this.settled) return;
+    if (this.looked) return;
     this.before = null;
     this.held = false;
     this.changed();

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { acquisitionsOf } from '../src/modes/catalog.js';
 import { parseTarget } from '../src/dandi.js';
 import { packedHash } from '../../core/src/shared-view.js';
-import { leftText, readLink, readPasted } from '../src/pasted-link.js';
+import { handedOn, leftText, MOST, readLink, readPasted, tooLong } from '../src/pasted-link.js';
 
 const A = '0bda7c93-58c4-4b4e-b1b8-1de2ff0bbd1f';
 const B = '1bda7c93-58c4-4b4e-b1b8-1de2ff0bbd1f';
@@ -53,6 +53,28 @@ describe('a pasted link of Neuroglancer', () => {
     const say = { link: null, say: 'Open this link in the address bar.' };
     expect(await readPasted(`https://x.org/index.html${await packedHash(view)}`)).toEqual(say);
     expect(await readPasted(`https://x.org/index.html#s=${encodeURIComponent(view)}`)).toEqual(say);
+  });
+  it('says that a text is too long to be looked at', () => {
+    expect(tooLong(` ${'x'.repeat(MOST.text)} `)).toBe('');
+    const long = 'x'.repeat(MOST.text + 1);
+    for (const t of [`https://x.org/#!${long}`, `#s=${long}`])
+      expect(tooLong(t)).toMatch(/^This link is too long: .* 2,000,000 characters\. Copy it again with fewer/);
+    expect(tooLong(long)).toMatch(/^This text is too long: .* 2,000,000 characters\. Type the number of a dandiset, or paste a link\.$/);
+  });
+  it('is handed on whole; of one that is too long, enough to say so, and never half a sign', () => {
+    for (const t of ['000108', 'https://x.org/#\u{1f9e0}', 'x'.repeat(MOST.text)]) expect(handedOn(t)).toBe(t);
+    const cut = handedOn(`${'x'.repeat(MOST.text - 1)}\u{1f9e0} and more`); // the cut is in the middle of the last sign
+    expect(tooLong(cut)).toMatch(/too long/);
+    expect(cut).toHaveLength(MOST.text + 1);
+    expect(encodeURIComponent(cut.slice(-3))).toBe('x%EF%BF%BD%E2%80%A6');
+    expect(handedOn('a\ud83e#b')).toBe('a\ufffd#b');
+  });
+  it('reads the `url` of a source only when it is a text, however deep the object is', async () => {
+    const deep = `{"layers":[{"source":${'{"url":'.repeat(200_000)}"${zarr(A)}"${'}'.repeat(200_000)}}]}`;
+    expect(readLink(`https://x.org/#!${deep}`)).toEqual({ zarrs: [], others: 0 });
+    const view = `{"v":1,"ng":${deep}}`;
+    for (const hash of [`#s=${encodeURIComponent(view)}`, await packedHash(view)])
+      expect((await readPasted(`https://x.org/index.html${hash}`)).link?.zarrs ?? []).toEqual([]);
   });
   it('says how many images stay out', () => {
     expect(leftText(0)).toBe('');
