@@ -185,6 +185,8 @@ export interface ShellLike extends ExploreShell {
   askShape?(): Promise<boolean | null>;
   /** changes that a project file would hold and none does yet */
   readonly unsavedCount?: number;
+  runCodes?: { put(sha256: string, code: string): void };
+  keepNow?(): Promise<boolean>;
   /** switch even illumination on or off (#273) */
   toggleEven?(): void;
   /** images of a stack are side by side (#280): the page places the views itself, in every mode */
@@ -967,6 +969,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       },
       own: () => !!byId<HTMLTextAreaElement>('pycode')?.value.trim() && !byId('pycode')?.dataset.demo,
     },
+    keepCode: (sha256, code) => shell.runCodes?.put(sha256, code),
+    keepWork: () => shell.keepNow?.() ?? Promise.resolve(true),
     drawer: (state) => {
       document.body.dataset.hwCode = state;
       ngResize();

@@ -8,7 +8,7 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 ### Python in Annotate (issue #450)
 
 The **Run** tab lists Python next to the model: an example that outlines tissue, and your own code. The code is in a drawer beside the image. What it
-marks comes back as proposed shapes, which you keep or remove. See [the guide](user/GUIDE.md#4-draw-and-label-regions-annotate).
+marks comes back as proposed shapes, which you keep or remove. A project file holds the code of the shapes you kept. See [the guide](user/GUIDE.md#4-draw-and-label-regions-annotate).
 
 ### Labels and brain regions over an image (issue #419)
 

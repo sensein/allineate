@@ -61,3 +61,36 @@ export function pythonValues(code: string, chosen: Record<string, unknown> = {})
   return out;
 }
 export const codeLines = (code: string): number => code.replace(/\s+$/, '').split('\n').length;
+
+const CODES_KEY = 'hw-run-codes';
+/** The code that drafted shapes, by its SHA-256: kept in this browser until the shapes are saved with it, also through a reload. The oldest go first */
+export class RunCodes {
+  private codes = new Map<string, string>();
+  constructor(
+    private store: Pick<Storage, 'getItem' | 'setItem'> | null,
+    private most = 50,
+    private chars = 1_000_000,
+  ) {
+    try {
+      const all: unknown = JSON.parse(store?.getItem(CODES_KEY) ?? '[]');
+      if (Array.isArray(all))
+        for (const e of all) if (Array.isArray(e) && typeof e[0] === 'string' && typeof e[1] === 'string') this.codes.set(e[0], e[1]);
+    } catch {
+      /* storage that is turned off, or of another form */
+    }
+  }
+  get(sha256: string): string | null {
+    return this.codes.get(sha256) ?? null;
+  }
+  put(sha256: string, code: string): void {
+    this.codes.delete(sha256);
+    this.codes.set(sha256, code);
+    const size = () => [...this.codes.values()].reduce((n, c) => n + c.length, 0);
+    while (this.codes.size > 1 && (this.codes.size > this.most || size() > this.chars)) this.codes.delete([...this.codes.keys()][0]!);
+    try {
+      this.store?.setItem(CODES_KEY, JSON.stringify([...this.codes]));
+    } catch {
+      /* no room: it is here until the page goes */
+    }
+  }
+}

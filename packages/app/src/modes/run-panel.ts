@@ -46,6 +46,7 @@ export interface RunResult {
   out?: string;
   unmarked?: boolean;
   points?: number;
+  code_sha256?: string;
 }
 export interface ImageInput {
   layer: string;
@@ -105,6 +106,10 @@ export interface RunDeps {
     /** whose it was, if it came with a file or link */ from(): string;
     /** the person wrote or chose it */ own(): boolean;
   };
+  /** the code that drafted shapes, for the project file */
+  keepCode(sha256: string, code: string): void;
+  /** what is not saved goes to the browser now; false: it did not take it */
+  keepWork(): Promise<boolean>;
   /** the drawer with the code opened or closed, or changed its size */
   drawer(state: '' | 'open' | 'larger'): void;
 }
@@ -352,7 +357,7 @@ export function runPanel(d: RunDeps): RunPanel {
     h(
       'p',
       { className: 'note' },
-      'Closing keeps the code. Python runs in this page. It has to load the first time, and it cannot be stopped.',
+      'The code runs in this page: it can read and change what the page can, such as your shapes. It cannot be stopped. Closing keeps the code.',
     ),
   );
   drawer.addEventListener('keydown', (e) => {
@@ -406,7 +411,7 @@ export function runPanel(d: RunDeps): RunPanel {
     copyBtn.hidden = !text.readOnly;
     const from = text.readOnly ? '' : shownText(d.code.from(), 120);
     fromText.hidden = !from;
-    fromText.textContent = `From ${from}. Read it before you run it.`;
+    fromText.textContent = `From ${from}. Read it before you run it: it can read and change what this page can, such as your shapes.`;
     codeText.textContent = `${s(codeLines(src), 'line')}${text.readOnly ? ', by this site' : from ? `, from ${from}` : ''}`;
     codeBtn.textContent = wide ? 'Close code' : text.readOnly ? 'Read code' : 'Open code';
     codeBtn.setAttribute('aria-expanded', String(!!wide));
@@ -616,10 +621,19 @@ export function runPanel(d: RunDeps): RunPanel {
     const own = running;
     const py = python();
     outBox.textContent = '';
-    // what is on screen now is drawn first: Python can hold the page
-    if (py) await new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 0)));
+    const src = code();
+    if (py) {
+      // Python can hold the page for good: what is not saved is in the browser first, and what is on screen now is drawn
+      const safe = await d.keepWork().catch(() => false);
+      if (!safe && !confirm('This browser could not keep what you have not saved. If the code does not end, it is lost. Run anyway?')) {
+        running = null;
+        return render();
+      }
+      await new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 0)));
+      if (running !== own) return;
+    }
     const job = py
-      ? hook.runShapesPython(code(), { layer: imageSel.value, settings: { ...values } }, { spec, leaveOut: typed(leaveOut) })
+      ? hook.runShapesPython(src, { layer: imageSel.value, settings: { ...values } }, { spec, leaveOut: typed(leaveOut) })
       : hook.runShapes(choice(), {
           spec,
           leaveOut: typed(leaveOut),
@@ -629,6 +643,7 @@ export function runPanel(d: RunDeps): RunPanel {
           },
         });
     const r = await job.catch((e: unknown): RunResult => ({ error: String((e as Error)?.message ?? e) }));
+    if (py && r.code_sha256) d.keepCode(r.code_sha256, src);
     if (running !== own) return; // another image was opened: the run went with it
     running = null;
     result = r;
