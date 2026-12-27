@@ -1,4 +1,8 @@
 // The panel with the settings of the image (demo/color-ui.js), as a person uses it: the same for a slab, a stack, an MRI or an X-ray volume.
+/** opens the panel over the image, or closes it: the button at the lower left, in every mode */
+export const open = async (p, on = true) => { if (await p.getAttribute('#hw-display', 'aria-expanded') !== String(on)) await p.evaluate(() => document.getElementById('hw-display').click()); };
+/** for a picture of the image alone: the panel lies over it */
+export const BARE = { style: '#hw-fl { visibility:hidden !important; }' };
 /** the line of a stain, or of channel `at` */
 export const line = (p, at) => p.locator('#ci-rows .ci-hd').filter({ has: p.locator(typeof at === 'number' ? `[data-show="${at}"]` : `input[data-stain="${at}"]`) }).first();
 export const more = (p) => p.evaluate(() => { document.getElementById('ci-more').open = true; });
@@ -17,7 +21,8 @@ export const preset = async (p, name, at) => { if (at !== undefined) await choos
 /** the controls that are there for the image, those behind "More" after a bar */
 export const controls = (p) => p.evaluate(() => {
   const own = document.getElementById('ci'), behind = document.getElementById('ci-more'), there = (e) => { for (let q = e; q && q !== own; q = q.parentElement) if (q.hidden) return false; return true; };
-  const name = (e) => e.dataset.show !== undefined ? 'Show' : e.dataset.color !== undefined ? 'Color' : e.dataset.only !== undefined ? 'Only' : e.dataset.preset ? `Preset ${e.textContent}` : e.dataset.ground ? `Background ${e.textContent}` : e.type === 'text' || e.classList.contains('ci-name') ? '' : e.getAttribute('aria-label') || e.closest('label')?.textContent.trim() || e.textContent.trim();
-  const names = (all) => [...new Set(all.filter(there).map(name).filter(Boolean))], all = [...own.querySelectorAll('input, select, button')];
+  const name = (e) => e.dataset.show !== undefined ? 'Show' : e.dataset.color !== undefined ? 'Color' : e.dataset.only !== undefined ? 'Only' : e.dataset.preset ? `Preset ${e.textContent}` : e.dataset.ground ? `Background ${e.textContent}` : e.type === 'text' || e.classList.contains('ci-name') ? '' : e.getAttribute('aria-label') || e.closest('label')?.firstChild.textContent.trim() || e.closest('label')?.textContent.trim() || e.textContent.trim();
+  const short = (e) => { const n = name(e); return /^Show /.test(n) ? 'Show' : n; };   // the box names its channel or stain
+  const names = (all) => [...new Set(all.filter(there).map(short).filter(Boolean))], all = [...own.querySelectorAll('input, select, button')];
   return { always: names(all.filter((e) => !behind.contains(e))), more: names(all.filter((e) => behind.contains(e))) };
 });
