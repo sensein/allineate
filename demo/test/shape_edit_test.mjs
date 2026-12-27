@@ -250,8 +250,10 @@ if (F.fr) {
     `${g.shapes.length} shapes, ${JSON.stringify(g.counts)}`);
   const m = await F.p.evaluate((id) => window.__shell.hook().trace.edit(id, { op: 'translate', d: [1, 1] }).then(() => 'edited', (e) => e.message), ID), g1 = await T(F.p);
   const s0 = final.shapes.find((q) => q.id === ID), s1 = g1.shapes.find((q) => q.id === ID);
-  check('a shape loaded from a file can be edited (#254): it moves, stays loaded and says who edited it', m === 'edited' && !!s1 && s1.loaded && !!s1.edited_by
-    && Math.abs(s1.vertices[0][0] - (s0.vertices[0][0] + 1)) < 0.06, `${m} | ${JSON.stringify(s1 && { v: s1.vertices[0], was: s0.vertices[0], loaded: s1.loaded, by: s1.edited_by })}`);
+  const how = s1 && (s1.records || []).filter((x) => x.kind === 'shape.outline');   // who edited it is a record of its history (#451)
+  check('a shape loaded from a file can be edited (#254): it moves, stays loaded and says who edited it, when, and what made the outline before', m === 'edited' && !!s1 && s1.loaded
+    && how.length === 1 && how[0].by === 'anonymous' && how[0].shape === ID && Date.parse(how[0].at) >= Date.parse(s0.created) && !!how[0].from && how[0].from.source === 'human' && !s1.edited_by
+    && Math.abs(s1.vertices[0][0] - (s0.vertices[0][0] + 1)) < 0.06, `${m} | ${JSON.stringify(s1 && { v: s1.vertices[0], was: s0.vertices[0], loaded: s1.loaded, how })}`);
 } else check('fresh page ready', false);
 await F.ctx.close();
 const link = await page.evaluate(() => window.__shell.shareUrl());

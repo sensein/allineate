@@ -5,6 +5,15 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### The history of a shape (label format 1.5.0, issue #451)
+
+When you change a shape that came from a file, the file keeps what the change replaced: who drew it, or which model, and
+when. The box of such a shape says it in one line, such as "Drafted by a model, edited by two people.", then lists each
+edit, oldest first. A deleted shape leaves its record in the file. A merge with `hwseg.merge` keeps every record, and a save
+without names takes the names out of them, too. The history does not say how much a shape counts. Label files are now
+written as 1.5.0; files of 1.4.0 still open, and their "edited by" is shown as the first edit. See
+[SCHEMA.md](labels/SCHEMA.md#compatibility).
+
 ### Outlines with holes and separate pieces; older label files are not opened (label format 1.4.0, issue #152)
 
 An outline can now have holes and separate pieces, and an outline without its fill marks no voxels. **Label files made
