@@ -100,6 +100,8 @@ now = await B.again(0);
 check('opened, nothing edited, reloaded: the page says that the shape and the labels are not here', now.drawn.length === 0 && says(now, /The saved file has 1 shape and labels that no shape holds\. The reload could not bring them back\./) && now.unsaved === 1, J(now));
 s = await B.save('cancel'); check('... and Save asks about both', /has 1 shape and labels that no shape holds/.test(s.asked) && !s.file, s.asked);
 now = await B.open(labelFile(loose, 'loose.json'), true); check('opening it again brings them back', now.shapes.length === 1 && !/could not bring back/.test(now.told) && now.unsaved === 0, J(now));
+now = await B.again(0);
+check('the same file loaded twice, then reloaded: still 1 shape, not 2', now.drawn.length === 0 && says(now, /The saved file has 1 shape and labels that no shape holds\./) && now.unsaved === 1, J(now));
 await B.ctx.close();
 
 check('no Content Security Policy violations', csp.ok(), csp.summary());
