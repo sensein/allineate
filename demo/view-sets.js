@@ -556,7 +556,8 @@ function misplacedBy(moved) {
   const [least, most] = [Math.min(...mm), Math.max(...mm)];
   const size = least === most ? `${most}` : `${least} to ${most}`;
   const [where, they] = moved.length > 1 ? ["at wrong places", "they stand at their corrected places"] : ["at a wrong place", "it stands at its corrected place"];
-  return `The files put strip${moved.length > 1 ? "s" : ""} ${names(moved.map((q) => q[0]))} ${where}, ${size} mm off. With even illumination on, ${they}.`;
+  const which = `strip${moved.length > 1 ? "s" : ""} ${names(moved.map((q) => q[0]))}`;
+  return `The files put ${which} ${where}, ${size} mm off. With “Strips where the files put them” off, ${they}.`;
 }
 var strayText = (out = [], moved = []) => {
   const away = out.filter((n) => !moved.some((q) => q[0] === n));
@@ -592,11 +593,11 @@ function mriFor(p, at) {
   const misplaced = Object.keys(stains).filter((s) => isMisplaced(stains[s].no));
   if (own?.no && !fixed && misplaced.includes(at.stain))
     return {
-      no: `The MRI cannot be shown for this image: ${own.no}.` + (page && !at.corrected ? " With even illumination on, they stand at their corrected places and fit the MRI much better." : "")
+      no: `The MRI cannot be shown for this image: ${own.no}.` + (page && !at.corrected ? " With “Strips where the files put them” off, they stand at their corrected places and fit the MRI much better." : "")
     };
   if (at.corrected && !page)
     return {
-      no: warn ? `${warn} Its place in the MRI is not known.` : "The MRI cannot be shown at the corrected places of the strips. With even illumination off, it is shown at the places in the files."
+      no: warn ? `${warn} Its place in the MRI is not known.` : "The MRI cannot be shown at the corrected places of the strips. With “Strips where the files put them” on, it is shown there."
     };
   const fit = fitted(p, at);
   const by = fit?.by;
@@ -648,10 +649,10 @@ function photoFor(p, at, depth, open, mri) {
   const { stains: all, page, like } = slab;
   const own = all[at.stain];
   if (isTurned(own?.no)) return { no: `The photo cannot be shown for this image: ${own.no}.` };
-  if (!at.corrected && isMisplaced(own?.no))
-    return {
-      no: `The photo cannot be shown for this image: ${own.no}.${page ? " With even illumination on, they stand at their corrected places." : ""}`
-    };
+  if (!at.corrected && isMisplaced(own?.no)) {
+    const also = page ? " With “Strips where the files put them” off, they stand at their corrected places." : "";
+    return { no: `The photo cannot be shown for this image: ${own.no}.${also}` };
+  }
   if (at.corrected && !page)
     return { no: `The photo cannot be shown for this slab: ${own?.no ?? Object.values(all)[0]?.no ?? "its place is not known"}.` };
   const by = at.corrected ? page.by : own?.slab_from_px_um ? at.stain : Object.keys(all).find((s) => all[s].slab_from_px_um);

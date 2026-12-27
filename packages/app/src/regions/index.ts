@@ -9,7 +9,7 @@ import type { OverlayViewer } from '../structures/overlay.js';
 import { loadTerms, type TermList } from '../structures/terms.js';
 import type { Warning, Warnings } from '../warnings.js';
 import { regionsOf, rowsOf, setFacts, UNCHECKED, type Region, type SetFacts } from './facts.js';
-import { addressOf, findLabels, imageOf, labelPlace, type LabeledImage, type LabelPlace, type LabelSet } from './find.js';
+import { addressOf, findLabels, imageOf, labelPlace, type Affine, type LabeledImage, type LabelPlace, type LabelSet } from './find.js';
 import { createRegionLayer, FILL, type DrawnRegion, type RegionLayer } from './layer.js';
 import { inSteps, outlines, type PlaneRegion } from './outline.js';
 import { LabelError, readLabels, type LabelImage, type ReadBytes } from './zarr.js';
@@ -112,6 +112,7 @@ const bytes: ReadBytes = async (url, most) => {
 interface Open {
   image: LabelImage;
   certain: LabelImage | null;
+  toImage: Affine | null;
   regions: Map<number, Region>;
   facts: SetFacts;
 }
@@ -234,7 +235,13 @@ export function installRegions(o: RegionsOptions) {
     ]);
     const same =
       certain?.size.join() === image.size.join() && certain.first.join() === image.first.join() && certain.um.join() === image.um.join();
-    return { image, certain: same ? certain : null, regions: regionsOf(image.named, s.side, rows, words), facts: setFacts(s.side) };
+    return {
+      image,
+      certain: same ? certain : null,
+      toImage: s.toImage ?? null,
+      regions: regionsOf(image.named, s.side, rows, words),
+      facts: setFacts(s.side),
+    };
   }
   /** where the labels lie in the viewer: over an opened image by its um, over a slab with its strips at the places of joins.json */
   function put(f: Open, at: OnScreen, knots: readonly KnotRow[] | null, scale: readonly [number, number]): Placed {
@@ -242,6 +249,8 @@ export function installRegions(o: RegionsOptions) {
     const s = at.slab;
     const [sz, sy, sx] = s ? (s.sp as [number, number, number]) : [1, ...scale];
     const [oz, oy, ox] = s ? (s.off as [number, number, number]) : [0, 0, 0];
+    const A = f.toImage;
+    const det = A ? A[0][0] * A[1][1] - A[0][1] * A[1][0] : 1;
     const warp = (y: number) => (knots ? slabWarp(knots, y) : [0, 0, 0]);
     // the labels are thicker than the slab is bent: one plane of them for a plane of the viewer
     const middle = warp(image.first[1] + (image.size[1] / 2) * image.um[1])[0]!;
@@ -254,10 +263,15 @@ export function installRegions(o: RegionsOptions) {
       },
       um(x, y) {
         const [px, py] = [ox + x * sx, oy + y * sy];
+        if (A) {
+          const [dy, dx] = [py - A[0][2], px - A[1][2]];
+          return [(A[0][0] * dx - A[1][0] * dy) / det, (A[1][1] * dy - A[0][1] * dx) / det];
+        }
         const w = warp(py);
         return [px + w[2]!, py + w[1]!];
       },
       back(x, y) {
+        if (A) return [(A[1][0] * y + A[1][1] * x + A[1][2]) / sx, (A[0][0] * y + A[0][1] * x + A[0][2]) / sy];
         let py = y - warp(y)[1]!;
         for (let k = 0; k < 8; k++) py = y - warp(py)[1]!;
         return [(x - warp(py)[2]! - ox) / sx, (py - oy) / sy];
@@ -309,6 +323,13 @@ export function installRegions(o: RegionsOptions) {
       unused: '',
       none: false,
     };
+  const certainAt = (p: Placed, at: number): string => {
+    const v = p.certain?.values[at];
+    if (!v) return '';
+    if (!now?.set.certain?.words) return v === 2 ? 'Less certain here.' : '';
+    const t = p.certain!.named.get(v)?.name;
+    return t ? `At this place: ${t}.` : '';
+  };
   const current = () => (o.shown()?.key ?? '') === key;
   function tell(x: number, y: number, z: number) {
     const p = current() ? now?.placed : null;
@@ -323,10 +344,7 @@ export function installRegions(o: RegionsOptions) {
     if (!id) return null;
     const g = named(p, id);
     const above = g.above.length > 4 ? [...g.above.slice(0, 3), '…', g.above.at(-1)!] : g.above;
-    const [unused, unsure] = [
-      g.unused ? `Do not use this region: ${g.unused}.` : '',
-      p.certain?.values[at] === 2 ? 'Less certain here.' : '',
-    ];
+    const [unused, unsure] = [g.unused ? `Do not use this region: ${g.unused}.` : '', certainAt(p, at)];
     return {
       id,
       brief: [g.name, unused, unsure, p.facts.from].filter(Boolean),
@@ -364,7 +382,7 @@ export function installRegions(o: RegionsOptions) {
     }
     const { placed, set } = now;
     const [alpha, fill] = [(choice.alpha ?? 100) / 100, !!choice.fill];
-    o.layer(fill && placed.um2 ? segmentationLayer(placed.image, placed.regions, set.key, placed.um2, alpha * FILL) : null);
+    o.layer(fill && placed.um2 ? segmentationLayer(placed.image, placed.regions, set.key, placed.um2, alpha * FILL, placed.toImage) : null);
     // another slab can be on screen before the clock below sees it
     layer.o.set((z) => (current() ? planeOf(placed, z).regions : []), { alpha, fill: fill && !placed.um2 });
   }
@@ -416,7 +434,8 @@ export function installRegions(o: RegionsOptions) {
     const z = v.viewer.coordinateSpace.value.names.indexOf('z');
     const at = z < 0 ? 0 : v.viewer.navigationState.position.value[z]!;
     if (placed.plane(at) < 0) return [{ text: 'No regions here. The labels do not reach this plane.' }];
-    if (!planeOf(placed, at).regions.length) return [{ text: 'No regions here. The labels have none in this plane.' }];
+    if (!planeOf(placed, at).regions.length)
+      return [{ text: 'No regions here. The labels have none in this plane.' }, ...placed.facts.warn.filter((w) => !w.stain)];
     const f = placed.facts;
     const stains = new Set(layers.map((l) => /^view: ([A-Za-z0-9]+)( in color)?$/.exec(l)?.[1] ?? o.stainOf(l)));
     return [
@@ -531,7 +550,8 @@ export function installRegions(o: RegionsOptions) {
     again();
   };
   which.onchange = () => {
-    choice = { ...choice, set: which.value };
+    // how sure the regions are is a matter of areas, not of lines
+    choice = { ...choice, set: which.value, ...(which.value.startsWith('certainty') ? { fill: true } : {}) };
     again();
   };
   fill.onchange = () => {
@@ -587,11 +607,14 @@ export function segmentationLayer(
   key: string,
   um: readonly [number, number],
   alpha: number,
+  toImage: Affine | null = null,
 ): LayerSpec {
   const drawn = [...regions.values()].filter((r) => !r.none);
   const m = (v: number): [number, string] => [v * 1e-6, 'm'];
   // the viewer counts from the middle of the first voxel; up to 0.5 it has added the place in the file already
-  const at = (k: 1 | 2) => (l.old ? 0 : l.first[k] / um[k - 1]!);
+  const [ay, ax] = toImage ?? [[1, 0, 0], [0, 1, 0]]; // prettier-ignore
+  const place = l.old ? [0, 0] : [l.first[1], l.first[2]];
+  const at = (r: readonly [number, number, number], k: 0 | 1) => (r[0] * place[0]! + r[1] * place[1]! + r[2]) / um[k];
   return {
     type: 'segmentation',
     name: `regions: ${key}`,
@@ -599,8 +622,8 @@ export function segmentationLayer(
       url: `zarr://${l.url}`,
       transform: {
         matrix: [
-          [1, 0, at(1)],
-          [0, 1, at(2)],
+          [ay[0], ay[1], at(ay, 0)],
+          [ax[0], ax[1], at(ax, 1)],
         ],
         inputDimensions: { y: m(l.um[1]), x: m(l.um[2]) },
         outputDimensions: { y: m(um[0]), x: m(um[1]) },

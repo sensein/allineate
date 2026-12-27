@@ -192,11 +192,11 @@ check('an answer says where the strips lay', a1.view.strip_places === SET.images
   const says = async (re) => { await page.waitForFunction((s) => { const e = document.querySelector('#hw-set-wait'); return e && !e.hidden && new RegExp(s).test(e.textContent); }, re, { timeout: 60000 }).catch(() => {}); return text('#hw-set-wait'); };
   const count = () => page.evaluate(() => Object.keys(window.__modes.structures.state.answers.by).length), spot = (j) => drawnAt(j.structures[0].versions[0].shapes[0].rings[0][20], j.structures[0].color);
   const start = async (id, at) => { const j = JSON.parse(EXAMPLE); j.id = id; if (at) j.images.slab105.strip_places = at; else delete j.images.slab105.strip_places; await feed(j); await page.waitForFunction((k) => window.__modes.structures.state.set?.id === k, id); await page.click('#hw-card-start'); return j; };
-  let j = await start('older', null), w = await says('illumination off to answer'); await page.waitForTimeout(1500); await page.keyboard.press('r'); await page.waitForTimeout(200);
+  let j = await start('older', null), w = await says('put them” on to answer'); await page.waitForTimeout(1500); await page.keyboard.press('r'); await page.waitForTimeout(200);
   check('a set made with the stated places: no outline and no answer while the strips are elsewhere', /where the archive states them/.test(w) && await count() === 0 && await spot(j) === 0, w); await shot('places');
-  await page.click('#hw-sign-even'); await ready('granule'); const lies2 = await spot(j); await page.keyboard.press('y'); const o = await by('granule');
-  check('... and with even illumination off both are there', lies2 > 4 && o?.view.strip_places === 'stated' && o.view.picture_voxel > 0, JSON.stringify([lies2, o?.view]));
-  await page.keyboard.press('i'); w = await says('illumination off to answer'); await page.waitForTimeout(800); check('... and gone when it is on again', /illumination off/.test(w) && await spot(j) === 0, w);
+  await page.click('#hw-sign-places'); await ready('granule'); const lies2 = await spot(j); await page.keyboard.press('y'); const o = await by('granule');
+  check('... and with the strips there both are there', lies2 > 4 && o?.view.strip_places === 'stated' && o.view.picture_voxel > 0, JSON.stringify([lies2, o?.view]));
+  await page.evaluate(() => window.__shell.toggleFilesPlaces()); w = await says('put them” on to answer'); await page.waitForTimeout(800); check('... and gone when they are elsewhere again', /put them” on/.test(w) && await spot(j) === 0, w);
   j = await start('newer', 'corrected 9.9'); w = await says('Ask for a new set'); await page.keyboard.press('r'); await page.waitForTimeout(200); check('a set made with another version of the places is not answered', /corrected 9\.9 places, the page has corrected/.test(w) && await count() === 0, w);
 }
 // a first structure on a cut across the slab opens on that cut
