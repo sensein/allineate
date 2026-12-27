@@ -13,7 +13,7 @@ const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '
 const csp = watchCsp(browser);
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 900) : '')); };
 
-async function page(name, { early = 0 } = {}) {
+async function page(name, { early = 0, fill = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1300, height: 850 }, acceptDownloads: true });
   await ctx.addInitScript((n) => { try { if (window.top === window) sessionStorage.setItem('hw-annotator', n); } catch { /* a frame without storage */ } }, name);
   // the test, not the page: once window.__spoil names a shape, the view kept for the reload gets that shape's outline with a class its label set
@@ -29,16 +29,17 @@ async function page(name, { early = 0 } = {}) {
     };
   });
   // what Save would ask (away(true)) at each moment after a load, until `early` shapes are here
-  if (early) await ctx.addInitScript((k) => { if (window.top !== window) return; const seen = (window.__early = []), iv = setInterval(() => { try { const t = window.__shell.hook().trace, n = t.shapes().length; seen.push([n, t.away(true), t.away()]); if (n >= k) clearInterval(iv); } catch (e) { /* not there yet */ } }, 40); }, early);
+  if (early) await ctx.addInitScript((k) => { if (window.top !== window) return; const seen = (window.__early = []), iv = setInterval(() => { try { const t = window.__shell.hook().trace, n = t.shapes().length; seen.push([n, t.away(true), t.away(), !!window.__approved]); if (n >= k) clearInterval(iv); } catch (e) { /* not there yet */ } }, 40); }, early);
   const p = await ctx.newPage(); p.on('dialog', (d) => d.accept()); p.on('pageerror', (e) => check('page error', false, e.message));
   const until = (f, a, timeout = 60000) => p.waitForFunction(f, a, { timeout }).then(() => true, () => false);
   const ready = () => until(() => { const c = window.__shell && window.__modes && window.__shell.current, h = c && window.__shell.hook(); return !!(h && h.ready && h.trace && h.core.layerSourceUrls().length); }, null, 90000);
   const P = {
     ctx, p, until, ready,
-    /** a small square without fill, `dx`, `dy` from the centre. quiet: the outlines in the view are not drawn again (as when many shapes come at once) */
-    draw: (dx, dy, quiet = false) => p.evaluate(async ([x0, y0, q]) => { const h = window.__shell.hook(), c = h.core.position(), n = h.core.dimensionNames();
-      await h.trace.trace([[-50, -50], [50, -50], [50, 50], [-50, 50]].map(([x, y]) => c.map((v, i) => v + (n[i] === 'x' ? x + x0 : n[i] === 'y' ? y + y0 : 0))), 'z', { mode: 'add' }, { kind: 'polygon', fill: false, ...(q ? { refresh: false } : {}) });
-      return h.trace.shapes().at(-1).id; }, [dx, dy, quiet]),
+    /** a small square (filled only when the page says so: then a redraw waits for each fill), `dx`, `dy` from the centre. quiet: the outlines in the
+     *  view are not drawn again (as when many shapes come at once) */
+    draw: (dx, dy, quiet = false) => p.evaluate(async ([x0, y0, q, f]) => { const h = window.__shell.hook(), c = h.core.position(), n = h.core.dimensionNames();
+      await h.trace.trace([[-50, -50], [50, -50], [50, 50], [-50, 50]].map(([x, y]) => c.map((v, i) => v + (n[i] === 'x' ? x + x0 : n[i] === 'y' ? y + y0 : 0))), 'z', { mode: 'add' }, { kind: 'polygon', fill: f, ...(q ? { refresh: false } : {}) });
+      return h.trace.shapes().at(-1).id; }, [dx, dy, quiet, fill]),
     /** the list, what it says when it is empty, what the page says, and how much is unsaved */
     state: () => p.evaluate(() => { const h = window.__shell.hook(), t = h.trace;
       return { shapes: t.shapes().length, rows: document.querySelectorAll('#regions-list li[data-id]').length, list: document.getElementById('regions-count')?.textContent ?? '', told: document.getElementById('told').textContent, away: t.away(), waiting: t.waiting, unsaved: window.__shell.unsavedCount,
@@ -47,7 +48,7 @@ async function page(name, { early = 0 } = {}) {
     again: async (re) => { await p.reload(); await ready(); await until((r) => new RegExp(r).test(document.getElementById('told').textContent), re.source, 60000); await sleep(1000); return P.state(); },
     /** the person approves every layer that waits */
     approve: async () => { await p.click('#rv-bar-review', { timeout: 20000 }); const items = p.locator('#rv-dialog .rv-item[data-kind="consent"] h3 input'); for (let i = 0; i < (await items.count()); i++) await items.nth(i).check();
-      await until(() => !document.getElementById('rv-allow').disabled, null, 5000); await p.click('#rv-allow'); },
+      await until(() => !document.getElementById('rv-allow').disabled, null, 5000); await p.evaluate(() => { window.__approved = true; }); await p.click('#rv-allow'); },
     shapes: (n) => until((k) => { const t = window.__shell.hook().trace; return t.shapes().length === k && !t.busy; }, n, 90000),
     /** Save in the top bar; `answer` to the question about what is away. asked: that question, or '' */
     save: async (answer = 'save') => {
@@ -78,7 +79,7 @@ const many = async (P, n, y = 0) => { const ids = []; for (let i = 0; i < n; i++
 const BACK = /Your unsaved work from \d\d:\d\d is back/, MISSING = (n) => new RegExp(`^The saved file has ${n} shapes? that the reload could not bring back$`);
 
 // ---- case 1: more shapes than a view redraws without asking (20). Until the person approves, they wait, with their comments, and Save asks
-const A = await page('Ana', { early: 21 }), ids = await many(A, 21);
+const A = await page('Ana', { early: 21, fill: true }), ids = await many(A, 21);
 await A.edit(ids[0], { op: 'comment', act: { op: 'add', text: 'Look here.' } });
 const first = await A.save(); check('Ana draws 21 shapes, writes a comment on one, and saves them', !first.asked && first.ids.length === 21, J([first.asked, first.ids.length]));
 let now = await A.again(/wait for your approval/); await A.p.screenshot({ path: path.join(SHOTS, 'reload_missing_wait.png') });
@@ -91,8 +92,8 @@ const what = await A.leave();
 check('the question before another image opens says that they wait', !!what && what.includes('21 shapes that wait for your approval in the bar above (approve them, or open the file again)') && !what.some((t) => /could not bring back/.test(t)), J(what));
 now = await A.again(/wait for your approval/); check('a second reload, nothing approved: they still wait', now.waiting === 21 && now.shapes === 0 && /waits for your approval/.test(now.bar), J(now));
 await A.approve(); await A.shapes(21); await sleep(1500); now = await A.state();
-const during = (await A.p.evaluate(() => window.__early)).filter(([n]) => n > 0 && n < 21);
-check('while the redraw brings them, the page names none as missing', during.length > 0 && during.every(([, , said]) => !said), J([during.length, during.filter(([, , said]) => said).slice(0, 2)]));
+const during = (await A.p.evaluate(() => window.__early)).filter(([n, , , ok]) => ok && n < 21);   // the first fill after a reload waits for Python
+check('while the redraw brings them, the page names none as missing', during.some(([, , said]) => !said) && during.every(([, , said]) => !/could not bring back/.test(said || '')), J([during.length, during.filter(([, , said]) => said).slice(0, 2)]));
 check('once approved, they are back, and nothing is missing', now.shapes === 21 && !now.away && now.waiting === 0 && now.unsaved === 0 && !/wait for your approval/.test(now.list), J(now));
 s = await A.save(); check('... and Save asks no more, and writes all 21, the comment too', !s.asked && s.ids.length === 21 && J(s.doc.annotations.find((a) => a.id === ids[0])).includes('Look here.'), J([s.asked, s.ids.length]));
 
@@ -102,7 +103,7 @@ check('a shape drawn while they wait: the 21 are missing, and wait no more', MIS
 await A.undo(); await sleep(1500); now = await A.state();
 check('... and after Undo too: their outlines left the view, and nothing would bring them', MISSING(21).test(now.away) && now.waiting === 0 && !/wait for your approval/.test(now.list + now.told) && now.shapes === 0, J(now));
 await A.draw(600, 450); await sleep(1500); now = await A.again(BACK);
-check('one drawn, not saved, and a reload: the unsaved one is back (#496), and the 21 are still missing', MISSING(21).test(now.away) && now.waiting === 0 && now.shapes === 1 && BACK.test(now.told), J(now));
+check('one drawn, not saved, and a reload: the unsaved one is back (#496), and the 21 are still missing, with the comment', now.away === 'The saved file has 21 shapes and 1 comment that the reload could not bring back' && now.waiting === 0 && now.shapes === 1 && BACK.test(now.told), J(now));
 s = await A.save('cancel'); check('... and Save asks, with the comment on one of them, and says to open the saved file', /has 21 shapes and 1 comment that the reload could not bring back.*open the saved file again/.test(s.asked) && !s.file, s.asked);
 await A.ctx.close();
 
@@ -150,7 +151,7 @@ s = await E.save(); check('... and Save writes the 21', !s.asked && s.ids.length
 await E.ctx.close();
 
 // ---- case 3: a layer of the shapes taken away by hand: the view kept for the reload has no shape, so the one drawn here is missing too
-const two = { ...first.doc, annotations: first.doc.annotations.filter((a) => a.id !== ids[0]).slice(0, 2) }, f2 = path.join(TMP, 'two.json'); fs.writeFileSync(f2, J(two));
+const two = { ...file.doc, annotations: file.doc.annotations.slice(0, 2) }, f2 = path.join(TMP, 'two.json'); fs.writeFileSync(f2, J(two));
 const B = await page('Ben'); now = await B.open(f2); await B.draw(600, 300); const kept = await B.save();
 check('Ben opens a file with 2 shapes, draws one, and saves', now.shapes === 2 && !kept.asked && kept.ids.length === 3, J([now.shapes, kept.asked, kept.ids]));
 const gone = await B.layer('removed');
