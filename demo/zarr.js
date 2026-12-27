@@ -21,6 +21,36 @@ export class Line { constructor(n, wait = () => false) { this.n = n; this.wait =
 }
 export const LINE = new Line(8, (level) => UNPACK.full(level));                    // no more is read while many chunks wait to be unpacked
 UNPACK.onroom = () => LINE.next();
+// The reads of image data that run now (issue #442). A connection that stalls gives no error by itself, and a slow one has not stalled: a read ends
+// when nothing came for Zarr.quietLimit. It may first wait for one of the six connections: what comes for others counts for it too, but only until a
+// read asked for after it is answered, since then it has a connection. A small picture goes behind all others, so it has no limit until it is answered.
+// Counted in four ticks, not by the clock: after the page itself stood still, what came meanwhile is read before the next tick.
+// What takes the connections is not always heard: another tab, and in a hidden tab the MRI. A read that waits behind these can count as silent. That
+// costs little: nothing of it has come yet, and it is asked for again.
+export const READS = {
+  on: new Set(), n: 0, answered: 0, timer: 0,
+  heard: -Infinity,                                                            // when something last came (Date.now())
+  all: false,                                                                  // whether this page hears what comes for others (ng-hook.js). If not, a read has no limit until it is answered: it may stand behind them
+  /** `read(signal, came)` is one read; it calls `came` when its answer begins, and for each piece of it */
+  async go(signal, read, behind = false) {
+    const ctl = new AbortController(), stop = () => ctl.abort(), me = { n: ++this.n, ticks: 0, waits: true, behind, stop, silent: false };
+    const came = () => { me.ticks = 0; if (me.waits) { me.waits = false; this.answered = Math.max(this.answered, me.n); } this.hear(); };
+    if (signal.aborted) stop(); signal.addEventListener('abort', stop); this.on.add(me); this.timer ||= setInterval(() => this.tick(), Zarr.quietLimit / 4);
+    try { return await read(ctl.signal, came); } catch (e) { throw me.silent ? Object.assign(new Error(`nothing came from the archive for ${Zarr.quietLimit / 1000} s`), { silent: true }) : e; }
+    finally { signal.removeEventListener('abort', stop); this.on.delete(me); if (!this.on.size) { clearInterval(this.timer); this.timer = 0; } }
+  },
+  /** something came: for one of these reads, or for another one that takes a connection (Neuroglancer reads the MRI itself, ng-hook.js) */
+  hear() { this.heard = Date.now(); for (const r of this.on) if (r.waits && r.n > this.answered) r.ticks = 0; },
+  tick() { for (const r of this.on) if (!(r.waits && (r.behind || !this.all)) && ++r.ticks > 4) { r.silent = true; r.stop(); } },
+};
+/** the bytes of an answer, read piece by piece; `came` is called for each */
+async function bytesOf(r, came) {
+  const { body } = r; if (!body) return new Uint8Array(await r.arrayBuffer());
+  const from = body.getReader(), pieces = []; let n = 0;
+  for (;;) { const { done, value } = await from.read(); if (done) break; came(); pieces.push(value); n += value.length; }
+  const all = new Uint8Array(n); n = 0; for (const p of pieces) { all.set(p, n); n += p.length; }
+  return all;
+}
 
 // Strips the archive lists but does not hold completely, found so far on this page: zarr id -> 'data' (metadata or a level is
 // missing) or 'place' (no voxel size and position). A Slab leaves them out; the shell names them, and those with no image data ('image').
@@ -106,7 +136,9 @@ function cacheTouch(z, key, n) {                                                
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export class Zarr {
+  static reads = READS;                    // for other files of the page: a browser can have an older copy of this one for some minutes, and an import that it lacks would stop them
   static retryDelays = [250, 750, 2000];   // ms before each retry of a failed chunk fetch
+  static quietLimit = 60000;               // ms without anything from the archive until a read of image data is given up, and tried once more (READS)
   static metaLimit = 60000;                // ms for one read of a metadata file or a listing, the wait for a free connection included; none for a read behind the others
   static newsLimit = 20000;                // ms without news from the archive until the page names the strips that still wait for a clear answer (shell.js): on a slow connection the listings wait behind the image
   /** `keep` false: the chunks are not kept, neither here nor in the cache that all zarrs share (small pictures, issue #407) */
@@ -187,21 +219,21 @@ export class Zarr {
     // transient error): it is never read as no data, because a transient failure in one viewer would then change what a Python
     // layer computes there (issue #211). The backoff sleeps outside the limiter, so an outage does not hold the read slots.
     const L = this.levels[l], n = L.chunks[0] * L.chunks[1] * L.chunks[2], url = `${this.base}/${L.path}/0/0/${cz}/${cy}/${cx}`, d = Zarr.retryDelays;
-    let arr, err;
-    for (let t = 0; t <= d.length && !arr; t++) {
+    let arr, err, silent = 0;                                                     // a read that gets no answer is tried once more, not three times: each try takes a minute (#442)
+    for (let t = 0; t <= d.length && !arr && silent < 2; t++) {
       if (signal.aborted) throw abortError(signal);
       if (t) await sleep(d[t - 1], signal);
       try {
-        arr = await LINE.go(l, async () => {
-          const r = await fetch(url, this.keep ? { signal } : { signal, priority: 'low' });   // the image on screen goes before a small picture
+        arr = await LINE.go(l, () => READS.go(signal, async (stop, came) => {
+          const r = await fetch(url, this.keep ? { signal: stop } : { signal: stop, priority: 'low' }); came();   // the image on screen goes before a small picture
           if (r.status === 404) return new Uint16Array(n);
           if (r.status === 403) { if (t >= Math.min(2, d.length)) return new Uint16Array(n); throw new Error('HTTP 403'); }   // S3 answers 403 for a missing key; a transient 403 is retried first
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          const buf = new Uint8Array(await r.arrayBuffer()); this.net += buf.length;
+          const buf = await bytesOf(r, came); this.net += buf.length;
           return buf;
-        }, signal);
+        }, !this.keep), signal);
         if (arr instanceof Uint8Array) { const buf = arr; arr = null; arr = await UNPACK.unpack(buf, n, { level: l, signal, here: t === d.length, part }); }   // its place in the line is free meanwhile; at the last try the page does it, whatever fails in a worker
-      } catch (e) { if (signal.aborted) throw abortError(signal); err = e; if (outOfMemory(e)) freeChunks(); }
+      } catch (e) { if (signal.aborted) throw abortError(signal); err = e; if (e.silent) silent++; if (outOfMemory(e)) freeChunks(); }
     }
     if (!arr) { const e = new Error(`zarr: could not read chunk ${key} of ${this.base} (${err && err.message})`); e.transient = true; throw e; }
     const has = this.cache.get(key); if (has) return has;                       // given up at the last moment and read again meanwhile: counted once

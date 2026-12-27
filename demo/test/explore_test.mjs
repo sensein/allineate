@@ -10,9 +10,11 @@
 // shows) go through the same routes (Playwright's service-worker network events, Chromium); any other off-site request
 // fails the test.
 // Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT
+import * as D from './display.mjs';
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { packedHash, viewIn } from './link.mjs';
 import { lookOf, zoomThenFit } from './controls.mjs';
 import { failedRequests, listProblems } from './failed_requests.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';   // also routes the service worker's fetches
@@ -202,12 +204,12 @@ const fr = page.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
 check('Neuroglancer shows the image', fr && await fr.waitForFunction(() => [...window.viewer.display.panels].some((p) => p.sliceView && p.element.getBoundingClientRect().width > 100), null, { timeout: 90000 }).then(() => true, () => false));
 check('the viewing panel lists the channels, the sample and the sidecar', await until(() => document.querySelectorAll('#ci-rows input[data-stain]').length === 3
   && /MITU01 · sample 90/.test(document.getElementById('hw-ex-title').textContent) && /PFA \(stubbed sidecar\)/.test(document.getElementById('hw-ex-sidecar').textContent), null, 10000));
-check('one section of channels, and Neuroglancer\'s side panel is closed', await page.evaluate(() => [...document.querySelectorAll('#hw-explore-view :is(h4, summary)')].filter((e) => /^Channels/.test(e.textContent)).length === 1 && !!document.querySelector('#chanpanel #ci-rows') && window.__shell.hook().viewState().selectedLayer?.visible !== true));
+check('the settings of the image are in one panel over the image, and Neuroglancer\'s side panel is closed', !(await page.isVisible('#chanpanel')) && await page.evaluate(() => !document.querySelector('#hw-explore-view #ci-rows') && !!document.querySelector('#hw-display-pop #ci-rows') && window.__shell.hook().viewState().selectedLayer?.visible !== true));
 // what "All controls" had alone (#450): the information about the image on screen, and Fit
 { const text = await page.innerText('#hw-explore-view'), times = (w) => (text.match(new RegExp(`^(${w})$`, 'gm')) || []).length, q = await zoomThenFit(page, await lookOf(page));
   check('the panel says each thing about the slab once, and nothing about models', times('Strips') === 1 && times('Voxel|Voxel \\(level 0\\)') === 1 && times('Subject') === 1 && !/^(Models|Python|Last run|Visible|Window)/m.test(text), text.replace(/\n/g, ' / ').slice(-500));
   check('Fit shows the whole slab again after zooming in', q.ok, q.text); }
-await page.check('#ci-rows input[data-stain="NN"]');
+await D.open(page); await page.check('#ci-rows input[data-stain="NN"]'); await D.open(page, false);
 check('a channel box shows its layer in the viewer', await until(() => { const h = window.__shell.hook(), c = window.__shell.current.channels[1]; return h.core.layers().find((l) => l.name === c.layer)?.visible !== false; }, null, 5000));
 await shot('opened');
 
@@ -237,7 +239,7 @@ await page.evaluate((x) => window.__shell.openSample({ sub: 'MITU01', sample: x,
 const iNow = order_.indexOf((await now_()).split(' ')[0]); for (const a of assetRows) if (a.sub === 'MITU01' && a.sample === order_[iNow + 1]) gone.add(a.zarr); await page.keyboard.press('j'); const lost = await until(() => !document.getElementById('openfail').hidden, null, 20000);
 await page.keyboard.press('j'); check('after a sample that could not be shown, J goes on', lost && await stepTo(async () => {}, `${order_[iNow + 2]} NN`), `${order_[iNow]} -> ${await now_()}`);
 // (the link without the filters of this page: with them it would show the list)
-{ const lk = await page.evaluate(() => { const u = new URL(window.__shell.shareUrl()), s = JSON.parse(new URLSearchParams(u.hash.slice(1)).get('s')); delete s.ui.explore; u.hash = 's=' + encodeURIComponent(JSON.stringify(s)); return u.href; }), p = await ctx.newPage(); await p.goto(lk); await p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core); }, null, { timeout: 120000 }); const from = await p.evaluate(() => window.__shell.current.at.sample); await p.click('#hw-ex-next');
+{ const lk = await page.evaluate(() => { const u = new URL('index.html', location.href), s = window.__shell.sharedView(); u.search = ''; delete s.ui.explore; u.hash = 's=' + encodeURIComponent(JSON.stringify(s)); return u.href; }), p = await ctx.newPage(); await p.goto(lk); await p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core); }, null, { timeout: 120000 }); const from = await p.evaluate(() => window.__shell.current.at.sample); await p.click('#hw-ex-next');
   const ok = await p.waitForFunction((w) => { const c = window.__shell.current; return !!c && c.at.sample === w; }, order_[order_.indexOf(from) + 1], { timeout: 60000 }).then(() => true, () => false); check('on a page opened from a link, Next loads the list and goes on', ok, `${from} -> ${await p.evaluate(() => window.__shell.current && window.__shell.current.at.sample)}; ${await p.textContent('#hw-ex-said')}`); await p.close(); }
 await page.evaluate(() => window.__shell.openSample({ sub: 'MITU01', sample: '90', stain: 'YO', channels: ['NN', 'LEC'] })); await stepTo(async () => {}, '90 YO'); await page.waitForTimeout(800);
 await until(() => document.querySelectorAll('#ci-rows input[data-stain]').length === 3, null, 10000);
@@ -285,12 +287,20 @@ check('"All samples" returns to the list', await until(() => document.body.datas
   const other = sessions[sessions.length - 1]; await page.click(`${card97} .hw-ex-acq[data-session="${other}"]`); check('a click opens that acquisition', await opens({ sample: '97', session: other, mode: 'slab' }), JSON.stringify(await at()));
   await page.click('#hw-ex-back'); if (!(await visible(`${card97} .hw-ex-parts`))) await page.click(`${card97} .hw-ex-details`); await page.click(`${card97} .hw-ex-parts summary`); await page.click(`${card97} .hw-ex-strip >> nth=1`);
   check('a number under Strips opens that strip alone', await opens({ sample: '97', mode: 'strip' }) && (await page.evaluate(() => window.__shell.current.ids.length)) === 1, JSON.stringify(await at()));
+  const ours = await page.waitForFunction(() => { const h = window.__shell.hook(); return h && h.ready && window.__shell.shareUrl(); }, null, { timeout: 60000 }).then((h) => h.jsonValue());   // the link of that strip, for below
   const zarr = (a) => ({ source: `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${a.zarr}/` }), link = (layers) => `https://neuroglancer-demo.appspot.com/#!${encodeURIComponent(JSON.stringify({ layers }))}`, paste = async (t) => { await page.click('#open-data'); await page.fill('#od-input', t); await page.click('#od-form button[type=submit]'); };
   const nn = assetRows.filter((a) => a.sub === 'MITU01' && a.sample === '90' && a.stain === 'NN'); await paste(link([...nn.map(zarr), { source: 'precomputed://gs://x/y' }]));
   check('a pasted link of Neuroglancer opens its slab, and the page says what it does not show', await opens({ sample: '90', stain: 'NN', mode: 'slab' }) && await until(() => /The link has 1 image more/.test(document.getElementById('imagenote').textContent), null, 10000), await page.textContent('#imagenote'));
+  const whole = await page.waitForFunction(() => { const h = window.__shell.hook(), c = window.__shell.current; return h && h.ready && c.at.sample === '90' && window.__shell.shareUrl(); }, null, { timeout: 60000 }).then((h) => h.jsonValue());
+  await paste(whole); check('a link copied from this page to a whole slab: "Open data" says where it goes', await until(() => document.getElementById('od-say').textContent === 'Open this link in the address bar.', null, 5000), await page.textContent('#od-say')); await page.click('#od-close');
   { const q = await ctx.newPage(); await q.route(/amazonaws\.com\/zarr\/.*\/\.zattrs$/, (r) => setTimeout(() => r.fallback(), 1500)); await q.goto(`http://localhost:${PORT}/index.html?data=${encodeURIComponent(link(nn.map(zarr)))}`); const got = await q.waitForFunction(() => { const c = window.__shell && window.__shell.current; return c && c.at.sample; }, null, { timeout: 60000 }).then((h) => h.jsonValue(), () => q.evaluate(() => document.body.dataset.hwNone || 'nothing'));
     check('a page that starts with such a link (?data=) opens its slab too, also when that takes some seconds', got === '90', got);
     const text = await q.innerText('#hw-explore-view').catch((e) => e.message); check('and the panel has the information about it, though it is not from the list', ['Subject', 'Strips', 'Voxel'].every((w) => new RegExp(`^${w}`, 'm').test(text)) && !/sidecar/i.test(text), text.replace(/\n/g, ' / ').slice(-300)); await q.close(); }
+  { const notes = { type: 'annotation', name: 'notes', source: { url: 'local://annotations' }, annotations: Array.from({ length: 80 }, (_, i) => ({ type: 'point', id: `n${i * 7919 % 1000}`, point: [i * 977 % 3000, i * 1013 % 3000, i] })) };
+    const long = ours.replace(/#.*$/, '') + packedHash({ ...viewIn(ours), ng: { ...viewIn(ours).ng, layers: [...viewIn(ours).ng.layers, notes] } });   // as long as many real ones: the field must not cut it
+    const q = await ctx.newPage(), stripOf = (p) => p.waitForFunction(() => { const c = window.__shell && window.__shell.current; return c && c.at.mode === 'strip' && `${c.at.sample} ${c.ids.length}`; }, null, { timeout: 60000 }).then((h) => h.jsonValue(), () => 'nothing'); await q.goto(`http://localhost:${PORT}/index.html?data=${encodeURIComponent(long)}`); const start = await stripOf(q); await q.close();
+    await paste(ours); const here = await stripOf(page); check('a link copied from this page, which is packed (#466), opens its strip in "Open data" and in the field of the front page (?data=)', /#s=[\w-]+$/.test(ours) && long.length > 1700 && start === '97 1' && here === '97 1', `${start} from ${long.length} characters; ${here} from ${ours.length}`);
+    await paste(ours.slice(0, -9)); check('one that was cut is not opened, and it says why', await until(() => /^The link could not be read: it is not complete/.test(document.getElementById('od-say').textContent), null, 5000)); await page.click('#od-close'); }
   await paste(link([{ source: 'precomputed://gs://x/y' }])); check('a link with nothing of the archive is not opened, and it says why', await until(() => /None of the images in this link/.test(document.getElementById('od-say').textContent), null, 5000)); await page.click('#od-close'); await page.click('#hw-ex-back'); }
 await page.evaluate(() => window.__modes.setMode('workbench'));
 check('Workbench has the old panel, with the data pickers and the models', await until(() => document.body.dataset.hwMode === 'workbench', null, 5000)
