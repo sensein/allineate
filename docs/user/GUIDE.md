@@ -69,7 +69,7 @@ API does not answer, the app uses a stored copy of the list and says so.
 2. In the same panel, **Order** puts the samples along the brain, by number or by date. **Group by** and **Then by** sort them into groups by subject,
    stain, region or month of imaging. Grouped by stain, a sample stands under each of its stains. A dashed line says where
    sections are missing. For MITU01 the order along the brain was measured; for the others it follows the sample numbers.
-3. Each row shows a thumbnail (read once you use the list, or an image is open), the name and the stains of a sample. **incomplete** marks one with strips that DANDI does not
+3. Each row shows a thumbnail, the name and the stains of a sample. **incomplete** marks one with strips that DANDI does not
    have. The arrow at the end of the row opens the details: the number of strips, the voxel size, the size on DANDI, the region,
    the acquisition date and a few fields from the sample's metadata file (pathology, fixation, embedding, microscope).
 4. Click the thumbnail or the name to open the sample. Click a stain to open it with that stain as the main channel.

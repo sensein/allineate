@@ -92,6 +92,11 @@ export function installStart(d: StartDeps): void {
       ),
     );
   }
+  // Save and Share have nothing to work on: off, and they say why
+  const idle = ['hw-save-project', 'copy']
+    .map((id) => document.getElementById(id) as HTMLButtonElement | null)
+    .filter((b) => b && !b.disabled);
+  const says = idle.map((b) => b!.title);
   let shown = false;
   function look(): void {
     const on = body.dataset.hwStart === '1';
@@ -101,6 +106,11 @@ export function installStart(d: StartDeps): void {
     }
     if (on === shown) return;
     shown = on;
+    idle.forEach((b, i) => {
+      b!.disabled = on;
+      if (on) says[i] = b!.title;
+      b!.title = on ? 'Open an image first' : says[i]!;
+    });
     if (on && !panel) d.main.append((panel = make()));
     if (panel) panel.hidden = !on;
     if (on) void lookForWork();
