@@ -27,7 +27,10 @@ const tool = (t) => p.tap(`#hw-rail button[data-tool="${t}"]`), placing = () => 
 
 // ---- one finger draws, and stays on the plane
 const z0 = await plane(); await tool('freehand'); await ring(-150, -120, 60); check('one finger with Freehand draws a shape', await shapes(1), await T('t.status')); check('and does not change the plane', (await plane()) === z0, await plane());
-await tool('polygon'); await tap(80, -160); check('a tap places a point', (await placing()) === 1, await placing()); await tap(180, -160); await tap(180, -80);
+await tool('polygon'); await p.evaluate(() => { const t = document.createElement('textarea'); t.id = 'typing'; t.style.cssText = 'position:fixed;left:0;top:0;width:40px;height:40px'; document.body.append(t); t.focus(); });   // somebody types in the page (#561)
+await tap(80, -160); check('a tap places a point', (await placing()) === 1, await placing());
+{ const has = await p.evaluate(() => document.activeElement.id), a = await where(); await p.keyboard.press('ArrowRight'); await sleep(200); const b = await where(); await p.keyboard.press('ArrowLeft'); await sleep(200); await p.evaluate(() => document.getElementById('typing').remove()); check('and takes the keyboard from a text box of the page: the arrow keys move the image', has === 'ng' && a.at.join() !== b.at.join(), JSON.stringify([has, a.at, b.at])); }
+await tap(180, -160); await tap(180, -80);
 const bar = await p.evaluate(() => [...document.querySelectorAll('#draft button')].map((b) => { const r = b.getBoundingClientRect(); return [b.textContent, Math.round(r.width), Math.round(r.height), b.disabled]; })); check('Finish, Undo point and Cancel are on the image, 44 points or more', bar.length === 3 && bar.every((b) => b[1] >= 44 && b[2] >= 44) && !(await p.isHidden('#draft')), JSON.stringify(bar)); await p.screenshot({ path: path.join(SHOTS, 'touch_polygon.png') });
 await tap(100, -60); await p.tap('#draft-back'); check('Undo point takes back the last point', (await placing()) === 3, await placing());
 
