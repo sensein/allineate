@@ -567,7 +567,7 @@
     Object.assign(body.dataset, { hwMode: l.mode, hwExplore: l.explore, hwList: l.list, hwReview: l.review, hwPy: l.py });
     if (l.guest) body.dataset.hwGuest = "1";
     if (l.image === false) body.dataset.hwImage = "none";
-    showLoading(l, () => void modesCss().then(say));
+    showLoading(l, () => void modesCss().then(() => say()));
   }
 
   // packages/app/src/front/address.ts
