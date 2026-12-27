@@ -5,7 +5,7 @@ import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { writeProject } from '../project.js';
 import { watchCsp } from './csp_watch.mjs';
-import { runNamed, toWorkbench } from './controls.mjs';
+import { ctl, runNamed, toWorkbench } from './controls.mjs';
 const PORT = +(process.env.PORT || 8461), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -88,13 +88,15 @@ const upWith = async (q, n) => { for (let i = 0; i < 240; i++) { if ((await show
   const m = await upWith(l, 11), side = await strips(l, '^11$'), dl = await drawn(l, NN, 'NN'); check('an old link opens with all 11 strips', String(m) === '11' && side === '11' && Object.values(dl).every((v) => v > 0.5), JSON.stringify([m, side, dl])); await l.close();
 }
 
-// a model run on the slab with corrected places, in strip 5, which only they show
-const VIEW = await p.evaluate((e) => { const h = window.__shell.hook(), v = document.getElementById('ng').contentWindow.viewer, n = h.core.dimensionNames(), q = v.position.value, s = e.stains.NN.strips[4], k = e.knots[4]; q[n.indexOf('y')] = (s[2] + 1024 * 3.625 - k[2]) / 3.625; v.position.value = Float32Array.from(q); v.crossSectionScale.value = 40; return [...v.position.value]; }, table[NN]);
-await p.setViewportSize({ width: 821, height: 220 }); await toWorkbench(p); await p.waitForTimeout(3000);
-await p.waitForFunction(() => window.__shell.hook()?.ready, null, { timeout: 60000 }).catch(() => {}); await p.evaluate(() => { window.__since = Date.now(); }); await runNamed(p, 'hier_regions');   // by name: it left the menu (#177)
-let ran = {}; for (let i = 0; i < 300 && !ran.msg; i++) {
-  await p.waitForTimeout(1000); ran = await p.evaluate(() => { const h = window.__shell.hook(), c = (h.last && h.last.counts) || []; return { msg: (h.events || []).filter((e) => e.t >= window.__since && /hierarchical regions|error|zoom in/.test(e.msg)).map((e) => e.msg).pop(), tissue: c.slice(1).reduce((a, b) => a + b, 0), places: h.resultPlaces() }; }); }
-check('a model reads the strips on screen: tissue found in strip 5, and the result knows its places', /hierarchical regions/.test(ran.msg) && ran.tissue > 0 && ran.places.length === 1 && /^corrected /.test(ran.places[0]), JSON.stringify([ran, VIEW]));
+// a model run on the slab with corrected places, in strip 5, which only they show. fable_blobs_v2 finds cells, on one plane and this close in seconds; what is
+// asked for is only that the model gets the strip that is on the screen, so the regions of hier_regions (three minutes here, #414) are not needed
+const MODEL = 'fable_blobs_v2';
+await p.setViewportSize({ width: 821, height: 400 }); await toWorkbench(p); await ctl(p, '#depth', 1);
+const VIEW = await p.evaluate((e) => { const h = window.__shell.hook(), v = document.getElementById('ng').contentWindow.viewer, n = h.core.dimensionNames(), q = v.position.value, s = e.stains.NN.strips[4], k = e.knots[4]; q[n.indexOf('y')] = (s[2] + 1024 * 3.625 - k[2]) / 3.625; v.position.value = Float32Array.from(q); v.crossSectionScale.value = 0.4; return [...v.position.value]; }, table[NN]);
+await p.waitForTimeout(3000); await p.waitForFunction(() => window.__shell.hook()?.ready, null, { timeout: 60000 }).catch(() => {}); await p.evaluate(() => { window.__since = Date.now(); }); await runNamed(p, MODEL);   // by name: it left the menu (#177)
+let ran = {}; for (let i = 0; i < 600 && !ran.msg; i++) {
+  await p.waitForTimeout(500); ran = await p.evaluate(() => { const h = window.__shell.hook(), l = h.last || {}; return { msg: (h.events || []).filter((e) => e.t >= window.__since && /^segmentation: |error|zoom in/.test(e.msg)).map((e) => e.msg).pop(), model: l.model, cells: l.n, places: h.resultPlaces() }; }); }
+check('a model reads the strips on screen: cells found in strip 5, and the result knows its places', /^segmentation: /.test(ran.msg) && ran.model === MODEL && ran.cells > 0 && ran.places.length === 1 && /^corrected /.test(ran.places[0]), JSON.stringify([ran, VIEW]));
 await p.screenshot({ path: path.join(SHOTS, 'strips_model.png') }); await p.close();
 
 // 88: only strip 1 and one other are stated apart; another stain opened beside it comes whole too
