@@ -62,7 +62,7 @@ function cameFrom(s: Obj): string {
   const [template, atlas] = [obj(s.template), obj(s.atlas)];
   if (str(template.name) && str(atlas.title)) {
     const of = (name: string, version: string) => (version && !name.includes(version) ? `${name} (${version})` : name);
-    return `Template: ${of(str(template.name, 80), str(template.version, 80))} · Atlas: ${of(str(atlas.title, 80), str(atlas.atlas_version, 80))}`;
+    return `Template: ${of(str(template.name, 80), str(template.version, 80))} · Atlas: ${of(str(atlas.title, 80), str(atlas.version, 80))}`;
   }
   const mri = /[/_]ses-MRI[/_]/.test(str(s.SpatialReference, 400));
   const where = str(s.Template) ? `Template: ${str(s.Template)}` : mri ? 'From the MRI of this brain' : 'Template not stated';
@@ -167,12 +167,9 @@ export function setFacts(side: unknown): SetFacts {
   if (assigned !== null) trust.push(`${assigned} % of the tissue has a name.`);
   const made = obj(s.made_with);
   const atlas = obj(s.atlas);
-  const cite = list(atlas.cite).slice(0, 4).map((c) => str(c, 160)); // prettier-ignore
   const source = [
     str(s.Atlas) || str(atlas.atlas),
-    str(s.Template) || (str(atlas.atlas_template) && `Drawn on ${str(atlas.atlas_template)}`),
-    str(atlas.to_template),
-    ...cite,
+    str(s.Template) || '',
     str(atlas.terms),
     str(made.version) || str(made.program),
     str(s.how_the_source_was_made),

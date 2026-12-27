@@ -325,7 +325,7 @@ function cameFrom(s) {
   const [template, atlas] = [obj(s.template), obj(s.atlas)];
   if (str(template.name) && str(atlas.title)) {
     const of = (name, version) => version && !name.includes(version) ? `${name} (${version})` : name;
-    return `Template: ${of(str(template.name, 80), str(template.version, 80))} · Atlas: ${of(str(atlas.title, 80), str(atlas.atlas_version, 80))}`;
+    return `Template: ${of(str(template.name, 80), str(template.version, 80))} · Atlas: ${of(str(atlas.title, 80), str(atlas.version, 80))}`;
   }
   const mri = /[/_]ses-MRI[/_]/.test(str(s.SpatialReference, 400));
   const where = str(s.Template) ? `Template: ${str(s.Template)}` : mri ? "From the MRI of this brain" : "Template not stated";
@@ -406,12 +406,9 @@ function setFacts(side) {
   if (assigned !== null) trust.push(`${assigned} % of the tissue has a name.`);
   const made = obj(s.made_with);
   const atlas = obj(s.atlas);
-  const cite = list(atlas.cite).slice(0, 4).map((c) => str(c, 160));
   const source = [
     str(s.Atlas) || str(atlas.atlas),
-    str(s.Template) || str(atlas.atlas_template) && `Drawn on ${str(atlas.atlas_template)}`,
-    str(atlas.to_template),
-    ...cite,
+    str(s.Template) || "",
     str(atlas.terms),
     str(made.version) || str(made.program),
     str(s.how_the_source_was_made)
@@ -533,13 +530,14 @@ var assets = async (place, q, get, signal) => {
   });
 };
 var KEYS2 = {
-  sections: ["samples", "sections"],
+  samples: "samples",
+  sets: "label_sets",
+  template: "template",
   first: "opens_first",
   orders: "order_groups",
   order: "order_group",
   images: "images",
   space: "section",
-  atlas: "atlas",
   certainty: "certainty-"
 };
 var pathOf = (x) => typeof x === "string" ? x.replace(/^bids:raw:/, "rawbids/") : "";
@@ -574,6 +572,7 @@ async function ofSection(file, root, sections, image, get, signal) {
   const has = (Array.isArray(section.labels) ? section.labels : []).filter((l) => typeof l === "string" && STEP2.test(l)).slice(0, 24);
   const sure = (l) => l.startsWith(KEYS2.certainty);
   const atlases = has.filter((l) => !sure(l)).sort((a, b) => +(b === root[KEYS2.first]) - +(a === root[KEYS2.first]));
+  const about = obj2(root[KEYS2.sets]);
   const order = obj2(obj2(root[KEYS2.orders])[String(section[KEYS2.order])]);
   const folder = file.path.split("/").slice(0, 2).join("/");
   const sets = await Promise.all(
@@ -581,9 +580,12 @@ async function ofSection(file, root, sections, image, get, signal) {
       const side = {
         ...obj2(own.allineate),
         ...obj2((await read(`${group}/labels/${label}/`)).allineate),
+        // the label images name these in a word; the root says the rest
+        atlas: obj2(about[label]),
+        template: obj2(root[KEYS2.template]),
         order_in_question: order
       };
-      const title = obj2(side[KEYS2.atlas]).title;
+      const title = obj2(about[label]).title;
       const name = typeof title === "string" ? shownName(title, 60) : label;
       const set = { url: file.url, group, side, ...toImage ? { toImage } : {} };
       const less = `${KEYS2.certainty}${label}`;
@@ -619,8 +621,8 @@ async function inStore(place, image, get, signal) {
   if (!file) return null;
   const about = async (path) => obj2(obj2(obj2(await get(`${file.url}${path}zarr.json`, signal, JSON_BYTES)).attributes).allineate);
   const root = await about("");
-  const listed = KEYS2.sections.map((k) => root[k]).find((l) => Array.isArray(l));
-  if (listed) return ofSection(file, root, listed, image, get, signal);
+  const listed = root[KEYS2.samples];
+  if (Array.isArray(listed)) return ofSection(file, root, listed, image, get, signal);
   const slabs = Array.isArray(root.slabs) ? root.slabs.map(obj2) : [];
   const slab = slabs.find((s) => s.sample === image.sample && (!image.session || s.session === image.session));
   const has = slab && Array.isArray(slab.labels) ? slab.labels : [];
