@@ -9,7 +9,7 @@ const mri = layer(grayShader(1), { value: { range: [0, 100], window: [0, 400] } 
 const photo = layer(colorShader(false));
 const stain = layer(
   CHANNEL_SHADER,
-  channelControls({ color: '#ffffff', lut: 'color', lo: 4, hi: 9, contrast: 1, brightness: 0, gamma: 1 }),
+  channelControls({ color: '#ffffff', lut: 'color', lo: 4, hi: 9, contrast: 1, brightness: 0, gamma: 1, opacity: 1 }),
 );
 
 describe('how a picture beside the stains is shown (#547)', () => {
