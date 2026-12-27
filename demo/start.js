@@ -396,9 +396,10 @@
 
   // packages/app/src/front/address.ts
   var TRACKING = /^(utm_\w+|fbclid|gclid|mc_[ce]id|ref)$/;
+  var OVER = "about";
   function wantsFront(at) {
     if (at.hash.replace(/^#/, "")) return false;
-    return [...new URLSearchParams(at.search).keys()].every((k) => TRACKING.test(k));
+    return [...new URLSearchParams(at.search).keys()].every((k) => TRACKING.test(k) || k === OVER);
   }
   var FRONT_TITLE = "Allineate: See, Annotate, Train";
 

@@ -15,6 +15,10 @@ describe('which addresses show the front page', () => {
   it('the bare address does, also with what other sites add', () => {
     for (const s of ['', 'index.html', '#', '?utm_source=x&utm_medium=y', '?fbclid=1']) expect(at(s), s).toBe(true);
   });
+  it('About opens over the front page: a link to it does not start the app (#444)', () => {
+    for (const s of ['?about=data', '?about', '?utm_source=x&about=models']) expect(at(s), s).toBe(true);
+    for (const s of ['?app=explore&about=data', '?about=data#s=x', '?about=data&data=000108']) expect(at(s), s).toBe(false);
+  });
   it('an address that names something goes to the app', () => {
     const links = ['#s=%7B%22v%22%3A1%7D', '?stain=YO&sample=98', '?channels=NN', '?app=annotate', '?data=000108'];
     for (const s of [...links, '?utm_source=x&app=explore', 'index.html#s=x']) expect(at(s), s).toBe(false);
