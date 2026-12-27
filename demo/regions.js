@@ -705,64 +705,34 @@ function createRegionLayer(viewer, doc, tell, caption) {
     } catch {
     }
   }
-  const tag = doc.createElement("div");
-  tag.className = "hw-region-name";
-  tag.style.cssText = "position:fixed;z-index:20;display:none;pointer-events:none;max-width:320px;padding:4px 8px;border-radius:5px;background:rgba(0,0,0,.85);color:#fff;font:13px/1.35 system-ui,sans-serif;overflow-wrap:anywhere";
-  doc.body.append(tag);
-  let asked = 0;
-  function point(e) {
-    if (asked) return;
-    asked = win.requestAnimationFrame(() => {
-      asked = 0;
-      const busy = e.buttons && e.pointerType !== "touch";
-      const p = at && !busy ? panels().find((q) => q.element.contains(e.target)) : void 0;
-      let hit = null;
-      if (p) {
-        const box = p.element.getBoundingClientRect();
-        const v = viewOf(p);
-        const m = pixels(v);
-        const det = m && m[0] * m[3] - m[1] * m[2];
-        if (m && det) {
-          const [px, py] = [e.clientX - box.left - p.element.clientLeft - m[4], e.clientY - box.top - p.element.clientTop - m[5]];
-          hit = tell((m[3] * px - m[2] * py) / det, (m[0] * py - m[1] * px) / det, v.mid.z);
-        }
+  function mark(e) {
+    const p = at && e ? panels().find((q) => q.element.contains(e.target)) : void 0;
+    let hit = null;
+    if (p && e) {
+      const box = p.element.getBoundingClientRect();
+      const v = viewOf(p);
+      const m = pixels(v);
+      const det = m && m[0] * m[3] - m[1] * m[2];
+      if (m && det) {
+        const [px, py] = [e.clientX - box.left - p.element.clientLeft - m[4], e.clientY - box.top - p.element.clientTop - m[5]];
+        hit = tell((m[3] * px - m[2] * py) / det, (m[0] * py - m[1] * px) / det, v.mid.z);
       }
-      if ((hit?.id ?? 0) !== over) {
-        over = hit?.id ?? 0;
-        redraw();
-      }
-      tag.style.display = hit ? "block" : "none";
-      if (!hit) return;
-      tag.replaceChildren(
-        ...hit.lines.map((t, i) => {
-          const line = doc.createElement("div");
-          line.textContent = t;
-          line.style.cssText = i ? "font-size:12px;opacity:.85" : "font-weight:600";
-          return line;
-        })
-      );
-      tag.style.left = `${Math.max(4, Math.min(e.clientX + 14, win.innerWidth - tag.offsetWidth - 4))}px`;
-      tag.style.top = `${e.clientY + 14 + tag.offsetHeight > win.innerHeight ? e.clientY - 14 - tag.offsetHeight : e.clientY + 14}px`;
-    });
-  }
-  const leave = () => {
-    tag.style.display = "none";
-    if (over) {
-      over = 0;
+    }
+    if ((hit?.id ?? 0) !== over) {
+      over = hit?.id ?? 0;
       redraw();
     }
-  };
-  win.addEventListener("pointermove", point, true);
-  win.addEventListener("pointerdown", point, true);
-  doc.documentElement.addEventListener("pointerleave", leave);
+    return hit;
+  }
   const off = viewer.display.updateFinished?.add(redraw);
   return {
     set(f, l) {
       [at, look] = [f, l];
-      if (!f) leave();
+      if (!f) over = 0;
       redraw();
     },
     redraw,
+    mark,
     seen() {
       try {
         const now = panels();
@@ -778,10 +748,6 @@ function createRegionLayer(viewer, doc, tell, caption) {
     dispose() {
       if (win.createImageBitmap === withRegions) win.createImageBitmap = cut;
       off?.();
-      win.removeEventListener("pointermove", point, true);
-      win.removeEventListener("pointerdown", point, true);
-      doc.documentElement.removeEventListener("pointerleave", leave);
-      tag.remove();
       for (const c of made.values()) c.remove();
       made.clear();
     }
@@ -1308,15 +1274,21 @@ function installRegions(o) {
     if (!id) return null;
     const g = named(p, id);
     const above = g.above.length > 4 ? [...g.above.slice(0, 3), "…", g.above.at(-1)] : g.above;
+    const [unused, unsure] = [
+      g.unused ? `Do not use this region: ${g.unused}.` : "",
+      p.certain?.values[at] === 2 ? "Less certain here." : ""
+    ];
     return {
       id,
+      brief: [g.name, unused, unsure, p.facts.from].filter(Boolean),
       lines: [
         g.name,
         above.length ? `in: ${above.join(" › ")}` : "",
-        g.unused ? `Do not use this region: ${g.unused}.` : "",
-        p.certain?.values[at] === 2 ? "Less certain here." : "",
+        unused,
+        unsure,
         g.trust,
-        g.inFile ? `In the file: ${g.inFile}` : ""
+        g.inFile ? `In the file: ${g.inFile}` : "",
+        p.facts.from
       ].filter(Boolean)
     };
   }
@@ -1535,7 +1507,9 @@ function installRegions(o) {
         names: now ? [...now.placed.regions.values()].map((r) => r.name) : []
       };
     },
-    tell
+    tell,
+    /** for the label at the pointer (modes/at-pointer.ts) */
+    mark: (e) => layer?.o.mark(e) ?? null
   };
 }
 function segmentationLayer(l, regions, key, um, alpha) {
