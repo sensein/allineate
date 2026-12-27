@@ -129,8 +129,6 @@ export interface Mark {
   colors: string[];
   n: number;
 }
-/** the number of a plane on screen: from 1. Links and files count from 0 */
-export const shownPlane = (plane: number): number => plane + 1;
 /** the planes of an axis that have annotations; planes that would lie on each other on the track are one mark */
 export function planeMarks(regions: readonly Region[], axis: string, lo: number, hi: number): Mark[] {
   const marks = new Map<number, Mark>();
@@ -153,7 +151,7 @@ export function drawMarks(into: HTMLElement, marks: readonly Mark[], axis: strin
   into.dataset.key = key;
   into.replaceChildren(
     ...marks.map((m) => {
-      const what = `Plane ${axis} ${shownPlane(m.plane)}: ${m.n} annotation${m.n === 1 ? '' : 's'}`;
+      const what = `Plane ${axis} ${m.plane}: ${m.n} annotation${m.n === 1 ? '' : 's'}`;
       const b = h('button', { type: 'button', title: what, 'aria-label': what, tabIndex: -1, onclick: () => go(m.plane) });
       b.style.left = `${m.at}%`;
       const part = 100 / m.colors.length;

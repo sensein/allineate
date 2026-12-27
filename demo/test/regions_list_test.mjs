@@ -107,7 +107,7 @@ check('one plain row per shape under its label: name, plane and stain', R.map((r
 await choose(A.id); { const f = await facts(); check('the box says the kind, the plane, the size and who', /^filled · plane \d+( \(fills \d+ to \d+\))? · .* (mm|µm)²by you · not saved$/.test(f), f); }
 await choose(C.id); await settle(frame);
 const drawn = [Math.floor(p0.z), Math.floor(p0.z), Math.floor(p0.z + 3 * f)];   // the planes of the image they were drawn on
-check('the rows name the planes of the image, as the navigator does: from 1', R.map((r) => +/z (\d+)/.exec(r.meta)[1]).join() === drawn.map((z) => z + 1).join(), JSON.stringify([R.map((r) => r.meta), drawn]));
+check('the rows name the planes of the image, as the navigator and Neuroglancer do: from 0', R.map((r) => +/z (\d+)/.exec(r.meta)[1]).join() === drawn.join(), JSON.stringify([R.map((r) => r.meta), drawn]));
 check('an outline has the color of its class', (await page.evaluate(() => window.__shell.hook().trace.regions().map((r) => r.color))).every((c) => c === '#ffa028') && !st.shapes.some((s) => s.color));
 
 // ---------------------------------------------------------------- filters

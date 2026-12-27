@@ -346,6 +346,10 @@ jobs:
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/reload_offline_test.mjs
+      - name: Saved shapes when their image opens again (issue #539; about three minutes)
+        if: matrix.shard == 8
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/same_image_test.mjs
       - name: A project whose labels cannot be opened keeps the shapes on screen, or says that its view came without them (issue #526; under a minute)
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

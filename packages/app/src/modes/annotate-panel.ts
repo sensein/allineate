@@ -3,7 +3,7 @@
 // come from links and files. What a shape is stays in demo/trace-ui.js; this file shows it and passes on what the person does.
 import { labelKey as key } from '../../../annotate/src/labels.js';
 import { shownText } from '../../../annotate/src/project.js';
-import { icon, labelName, shownPlane, type Region } from './annotate-bars.js';
+import { icon, labelName, type Region } from './annotate-bars.js';
 import { h } from './dom.js';
 
 export interface Label {
@@ -102,7 +102,7 @@ export function groupShapes(o: GroupInput): Group[] {
   const q = o.query.trim().toLowerCase();
   const hit = (r: PanelRegion) =>
     (o.filter === 'all' || (o.filter === 'here' ? r.here : o.filter === 'open' ? !!r.open : !r.saved)) &&
-    (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ''} ${shownPlane(r.plane)}`.toLowerCase().includes(q));
+    (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ''} ${r.plane}`.toLowerCase().includes(q));
   // one pass over the shapes: a file can have thousands of them, each with a label of its own
   for (const r of o.regions) {
     const g = group(r.label);
@@ -138,7 +138,7 @@ export const iconOf = (r: PanelRegion): string => (fills(r) ? 'full' : r.closed 
 export function planeText(r: PanelRegion): string {
   const [a, b] = r.planes;
   const thick = b - a > 6 || (!r.drawnHere && b > a);
-  return `${r.axis === 'z' ? 'plane' : `plane ${r.axis}`} ${shownPlane(r.plane)}${thick ? ` (fills ${shownPlane(a)} to ${shownPlane(b)})` : ''}`;
+  return `${r.axis === 'z' ? 'plane' : `plane ${r.axis}`} ${r.plane}${thick ? ` (fills ${a} to ${b})` : ''}`;
 }
 /**
  * what is known of a shape, in two short lines. Who drew it is said as it is stored: a name in a file is not checked. It is cut when it
@@ -339,7 +339,7 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       go.append(said);
     }
     if (!r.saved) go.append(h('i', { className: 'region-saved', role: 'img', title: 'Not saved yet', 'aria-label': 'Not saved yet' }));
-    const at = `${r.axis} ${shownPlane(r.plane)}`;
+    const at = `${r.axis} ${r.plane}`;
     go.append(h('span', { className: 'region-meta' }, r.filling ? `${at} · filling …` : `${at}${stain ? ` · ${stain}` : ''}`));
     const shown = eye(r.hidden, name, 'Hide or show in this view (H). Files keep it', () => d.hide([r.id], !r.hidden));
     go.disabled = shown.disabled = !!r.filling;
