@@ -497,11 +497,14 @@ replaced before you say yes.
   person can see it.
 - Not kept: a polygon that is not finished, a comment that was not sent, annotations drawn with Neuroglancer's own tools, and corrected image facts.
 - Undo starts new after the work is brought back.
+- If the image takes long, the page says after ten seconds that your unsaved work waits for it. **Save project** waits for that work, too, and asks before
+  it makes a file without it.
 - **Reload frame** in the browser's menu loads only the image view again. Saved and unsaved shapes and comments stay, also those of a file.
 - Each tab brings back its own work first. If another tab left work on the same image, Annotate then asks about that. Bringing it back
   replaces what you see, and your own work stays in the browser for next time.
 - If the last change before the reload may be missing, the page says so. Check the shapes before you save.
-- If the browser has no room, the page says so. Save the project then.
+- If you change something before your work is back, what you do now counts, and Annotate asks about the older work.
+- If the browser has no room, the page says so, also before it brings back other work. Save the project then.
 
 Shapes loaded from a project or a label file can be edited like your own. Each keeps who drew it, and the file records who
 edited it and when. When a shape's outline or fill must stay as it is, its box in the right panel says why: for example a
