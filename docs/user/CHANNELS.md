@@ -153,10 +153,22 @@ blindness, and adds them up. The ranges stay. It needs two or more that are show
 A stain that no one gave a color is gray alone. Beside others it gets one: pink, green and blue for the first three stains of the
 dataset. It is the same one in **Channels** and in views side by side, and the stain keeps it when it is alone again.
 
+### The range beside others
+
+A stain that opens alone has a wide range, from 54 to 8,102. Several stains in this range would add up to nearly white. So where several
+are shown, in **Channels** as in views side by side, each one gets the range that the page measured for it, from the whole plane that you
+opened. It stays when you go to another plane, and when the stain is alone again. A range that you set stays as you set it. The home page,
+links and project files keep the ranges that they carry.
+
+![Slabs 33, 88 and 30 in Channels with three stains, before and now](../design/mockups/2026-12/display-step7b.jpg)
+
+Slab 88 has hardly any signal on this plane. The measured range is then very narrow and shows the noise of the camera and the edges of the
+strips. For YO there was too little to measure, so it keeps the wide range.
+
 ### Back to the start
 
 **Original** takes back the colors of all channels and **Add the channels up**. What you showed or hid stays, and so does a range, gamma
-or opacity that you set by hand; the panel says so for range and gamma. **Reset** takes those back too, for one channel. It works in the
+or opacity that you set by hand; the panel says so for range and gamma. A range that the page measured goes back with the colors. **Reset** takes those back too, for one channel. It works in the
 same way however the slab was opened: in gray, as a scene of the home page in colors of its own, or with stains that you added. The
 button is marked while the original colors are on screen. A link to a view with changed colors holds the start too, so **Original** also
 works for the person who opens it, and after a reload. For a link made before 27 December 2026, the start is what the link shows.
@@ -179,8 +191,8 @@ view, read at the finest resolution level at which this is at most 512 x 512 vox
 99.8th percentile of log(I + 1) over the voxels inside the data (counts of 10 or more), and gamma brings the mean of the
 windowed intensity to 0.4, the same form as the exposure program of the models. Zoom into the region you care about first,
 then press **Auto**. In a stitched view it reads the stitched slab of that stain at the place in view (the strip under the
-field of view), served by the Neuroglancer page of this tab. A new channel starts with the window 4 to 9; it is not set
-automatically yet.
+field of view), served by the Neuroglancer page of this tab. A stain that opens alone has the window 4 to 9; beside
+others it has [a range of its own](#the-range-beside-others).
 
 ## Opened images
 
