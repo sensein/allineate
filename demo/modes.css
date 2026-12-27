@@ -225,6 +225,7 @@ body[data-hw-mode="annotate"] #regions-list .region-shown { flex:none; justify-c
   body[data-hw-mode="annotate"] #hw-saved:not([data-n="0"]) > :last-child { position:absolute; clip-path:inset(50%); }
 }
 @media (pointer:coarse) and (max-width:900px) { #hw-rail > #hw-track { order:3; flex-basis:100%; } }   /* a line of its own, always: the image keeps its size when a tool brings its options */
+@media (pointer:coarse) and (max-width:900px) and (max-height:699px) { #hw-rail > #hw-track { display:none; } }   /* no room for that line: the buttons go through the planes */
 /* while a comment is written with fingers: the page ends above the keyboard (--hw-kb), and only the image with its scale bar and the comments stay */
 @media (pointer:coarse) {
   #hw-talk textarea { min-height:44px; font-size:16px; } #hw-tabs button, #hw-talk .hw-fold { min-height:44px; } .hw-was summary { padding:12px 0; } #hw-talk-close { min-width:44px; } #hw-talk .hw-said [data-talk="menu"] { min-height:44px; margin:-12px 0 -12px auto; }
