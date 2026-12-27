@@ -6,7 +6,6 @@
 //   painting the same tracing document (a tab that opens a link to an older revision rebuilds it, then paints its own);
 // - a failing volume request shows in the UI and comes back as an error response, never as bytes decoded as labels;
 // - layer changes never reset the view (position, zoom, layout, display dimensions).
-// A control page then bypasses the core (a raw Neuroglancer layer-list restore with the mouse active) to show what it prevents.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT, CONTINUOUS=1 (also run a model in continuous mode while hovering; needs WebGPU).
 import { chromium } from 'playwright';
 import http from 'http';
@@ -33,6 +32,7 @@ const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? '
 const HOVER = /generation|localPositionValid|selectionState/;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** a tab with the slab open: its layers and their dimensions are there, however long that takes */
 async function openShell(tag, url = `http://127.0.0.1:${PORT}/index.html?app=explore`) {
   const page = await ctx.newPage(), errs = [];
   page.on('pageerror', (e) => errs.push(`[${tag}] pageerror: ${e.message}`));
@@ -40,6 +40,7 @@ async function openShell(tag, url = `http://127.0.0.1:${PORT}/index.html?app=exp
   await page.goto(url);
   await page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready && h.core; }, null, { timeout: 180000 });
   const frame = page.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
+  await frame.waitForFunction(() => { const s = window.viewer.state.toJSON(); return !!(s.layers?.length && s.dimensions && s.position); }, null, { timeout: 180000 });
   await frame.evaluate(() => {   // errors Neuroglancer swallows into its status messages are collected too
     window.__errs = [];
     addEventListener('error', (e) => window.__errs.push(String(e.message)));
@@ -277,27 +278,6 @@ await B.page.close();
 r = await fetchIn(A, vb.chunk);
 check("after tab B closed, its volume answers 503 (no page owns it) instead of another tab's data",
   r.status === 503 && /no open page/.test(r.text), JSON.stringify(r));
-
-// ---- control: bypass the core (a raw Neuroglancer layer-list restore with the mouse active), as the pilot's fallback did
-const C = await openShell('C');
-await sleep(4000);
-await unpin(C);
-const raw = (t) => t.frame.evaluate(async () => {
-  const v = window.viewer, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), errs = [];
-  for (let i = 0; i < 12; i++) {
-    const layers = JSON.parse(JSON.stringify(v.state.toJSON().layers)).filter((l) => !/^raw /.test(l.name));
-    v.mouseState.setActive(true);
-    try { v.layerSpecification.restoreState([...layers, { type: 'annotation', name: 'raw ' + i, source: { url: 'local://annotations' }, annotations: [] }]); }
-    catch (e) { errs.push(e.message); }
-    await sleep(80);
-  }
-  return errs;
-});
-const [ctl] = await Promise.all([raw(C), hover(C, 2500)]);
-await sleep(1000);
-const ctlErr = [...ctl, ...(await hoverErrors(C))];
-console.log(`INFO  control without the core: ${ctlErr.filter((e) => HOVER.test(e)).length} hover-state errors`
-  + (ctlErr.length ? ' | ' + ctlErr[0].slice(0, 160) : ''));
 
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.close();
