@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { countText, inOrder, MOST } from '../src/warnings.js';
 import {
+  affineOf,
   findLabels,
   freeSurfer,
   imageOf,
@@ -326,6 +327,79 @@ describe('which labels belong to an image', () => {
     expect(seen.length).toBe(4);
     expect(seen.join()).not.toContain('..');
     expect(await findLabels(at, { sub: 'M', session: 's2', sample: '3' }, from)).toEqual([]);
+  });
+  describe('of a store that lists its samples with their images', () => {
+    const path = 'derivatives/labels/sub-M/micr/sub-M_desc-labels_dseg.ome.zarr';
+    const raw = (stain: string) => `rawbids/sub-M/micr/sub-M_sample-c1_stain-${stain}.ome.zarr`;
+    const images = [
+      { path: `bids:raw:${raw('DF').slice(8)}`, space: 'section' },
+      { path: `bids:raw:${raw('BF').slice(8)}`, space: 'bright field' },
+      { path: `bids:raw:${raw('odd').slice(8)}`, space: 'nowhere' },
+    ];
+    const samples = [
+      { path: '../x', images: [{ path: `bids:raw:${raw('bad').slice(8)}`, space: 'section' }], labels: ['ARM'] },
+      { path: 'sample-c1', images, labels: ['D99', 'certainty-ARM', 'ARM', 'a/b', '..'], order_group: 'N1/2' },
+    ];
+    const step = { type: 'affine', input: { name: 'section' }, output: { name: 'bright field' }, affine: [[1, 0, 50], [0, 1, 100]] }; // prettier-ignore
+    const files: Record<string, unknown> = {
+      '': {
+        allineate: {
+          opens_first: 'ARM',
+          template: { name: 'T', version: '3' },
+          label_sets: { ARM: { title: 'CHARM', version: '2' }, D99: { title: 'D99 v2', version: '2.0' } },
+          order_groups: { 'N1/2': { series: 'Nissl', sections: [1, 2], text: 'Another order.' } },
+          samples,
+        },
+      },
+      'sample-c1/': {
+        allineate: { depth_by_number_mm: 1, depth_by_images_mm: 2.5 },
+        ome: { scene: { coordinateTransformations: [step] } },
+      },
+      'sample-c1/labels/ARM/': { allineate: { template: 'T', atlas: 'CHARM', checked_by_person: false } },
+      'sample-c1/labels/D99/': {},
+    };
+    const seen: string[] = [];
+    const from = async (u: string) => {
+      if (u.includes('/assets/')) return { results: [{ path, zarr: id(9), blob: null }] };
+      seen.push(u.split(`${id(9)}/`)[1]!.replace('zarr.json', ''));
+      return { attributes: files[seen.at(-1)!] };
+    };
+    const store = { ...place, store: 'derivatives/labels/*_desc-labels_dseg.ome.zarr' };
+    const of = (stain: string) => findLabels(store, imageOf(raw(stain))!, from);
+    it('one set for each atlas, the first one that the file wants, and how sure they are at the end', async () => {
+      const sets = await of('DF');
+      expect(sets.map((s) => [s.key, s.name, s.label])).toEqual([
+        ['ARM', 'CHARM', 'ARM'],
+        ['D99', 'D99 v2', 'D99'],
+        ['certaintyARM', 'How sure: CHARM', 'certainty-ARM'],
+      ]);
+      expect(sets[0]).toMatchObject({ table: 'derivatives/labels/seg-ARM_dseg.tsv', certain: { label: 'certainty-ARM', words: true } });
+      expect(sets[0]!.toImage).toBeUndefined();
+      expect(sets[1]!.certain).toBeUndefined();
+      const { from: line, warn } = setFacts(sets[0]!.side);
+      expect(line).toBe('Template: T (3) · Atlas: CHARM (2)');
+      expect(warn[0]!.text).toMatch(/^The order of Nissl sections 1 and 2 is in question\. .* by 1\.5 mm\./);
+    });
+    it('another picture of the section gets its place from the file; without a place nothing is drawn', async () => {
+      expect((await of('BF'))[0]!.toImage).toEqual([[1, 0, 50], [0, 1, 100]]); // prettier-ignore
+      expect(await of('odd')).toEqual([]);
+    });
+    it('an image that is not listed has none, and an odd path is never asked for', async () => {
+      seen.length = 0;
+      expect(await of('other')).toEqual([]);
+      expect(await of('bad')).toEqual([]);
+      expect(seen).toEqual(['', '']);
+    });
+    it('the old files are read only while there is no store', async () => {
+      const both = async (u: string) => (u.includes('desc-labels') ? { results: [] } : get(u));
+      const sets = await findLabels(store, imageOf('rawbids/sub-A/micr/sub-A_sample-c1_DF.ome.zarr')!, both);
+      expect(sets.map((s) => s.key)).toEqual(['HOMBA', 'CHARMSARM']);
+    });
+    it('a place is a turn, a shift and a small change of size', () => {
+      expect(affineOf([[0, -1, 5], [1, 0, 5]])).not.toBeNull(); // prettier-ignore
+      const odd = [null, [[1, 0, 0]], [[9, 0, 0], [0, 9, 0]], [[1, 0, NaN], [0, 1, 0]], [[1, 1, 0], [1, 1, 0]]]; // prettier-ignore
+      for (const x of odd) expect(affineOf(x)).toBeNull();
+    });
   });
   it('a name that is no name of a sample is never asked for', async () => {
     asked.length = 0;

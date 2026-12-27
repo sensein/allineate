@@ -50,7 +50,7 @@
         store?.removeItem(AGAIN_KEY);
         return plain;
       }
-      const { explore, corrected, aligned, talk } = k.again ?? { explore: "view" };
+      const { explore, corrected, aligned, talk, numbers } = k.again ?? { explore: "view" };
       return {
         search: k.search,
         hash: k.hash,
@@ -58,7 +58,8 @@
           explore: explore === "browse" ? "browse" : "view",
           corrected: !!corrected,
           aligned: !!aligned,
-          ...talk === void 0 ? {} : { talk }
+          ...talk === void 0 ? {} : { talk },
+          ...numbers === void 0 ? {} : { numbers }
         }
       };
     } catch {
@@ -149,7 +150,8 @@
     ["alpha", "opacity", isSingle],
     ["even", "even illumination", isSingle],
     ["seams", "seams", isSingle],
-    ["places", "places of the strips", isSingle],
+    ["places", "version of the places of the strips", isSingle],
+    ["strips", "places of the strips", isSingle],
     ["views", "views side by side", hasViews],
     ["looks", "settings of the MRI, the photo and other slabs", isRecord],
     ["ch", "channels", hasChannels],
