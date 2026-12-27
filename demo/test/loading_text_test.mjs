@@ -50,14 +50,13 @@ async function open(at, query, { width = 1400, height = 860, kept = {} } = {}) {
 }
 const bar = (p) => p.waitForSelector('#hw-top', { state: 'attached', timeout: 120000 });
 
-async function slow(name, query, says, { over = false, o = {} } = {}) {
-  const at = await site(125000), { p, close } = await open(at, query, o), fetched = [];
-  p.on('request', (r) => { if (r.resourceType() === 'fetch' && r.frame() === p.mainFrame()) fetched.push(new URL(r.url())); });
+async function slow(name, query, says, { over = false, o = {}, act = null } = {}) {
+  const at = await site(125000), { p, close } = await open(at, query, o); if (act) await act(p);
   const text = p.locator('#hw-loading'), line = (t) => text.getByText(t, { exact: true });
   await line(says).waitFor({ timeout: 60000 }); const role = await text.evaluate((e) => [e.getAttribute('role'), e.getAttribute('aria-atomic')].join());
   await line(SLOW).waitFor({ timeout: 30000 }).catch(() => {}); if (name === 'Explore') await p.screenshot({ path: path.join(OUT, 'loading_text.png') });
-  await bar(p); const once = [...at.asked], waited = fetched.filter((u) => u.origin === new URL(at.url).origin).map((u) => u.pathname.slice(1)); await p.waitForTimeout(300);
-  const { frames, early } = await p.evaluate(() => ({ frames: window.__frames, early: [...document.querySelectorAll('link[rel="modulepreload"], link[rel="preload"]')].map((l) => l.getAttribute('href')) }));
+  await bar(p); const once = [...at.asked]; await p.waitForTimeout(300);
+  const { frames, early, read } = await p.evaluate(() => ({ frames: window.__frames, early: [...document.querySelectorAll('link[rel="modulepreload"], link[rel="preload"]')].map((l) => l.getAttribute('href')), read: performance.getEntriesByType('resource').filter((e) => e.initiatorType === 'fetch').map((e) => [new URL(e.name), e.responseEnd]).map(([u, t]) => [u.pathname.slice(1), t]) }));
   await close();
   const first = frames.find((f) => f.lines && f.lines.length), two = frames.find((f) => f.lines && f.lines.length > 1), top = frames.find((f) => f.bar), [l, t, r, b] = first ? first.box || [] : [], m = frames[0].main;
   console.log(`      ${name}: drawn after ${frames[0].t / 1000} s, "${says}" after ${first && first.t / 1000} s, the second line after ${two && two.t / 1000} s, the top bar after ${top && top.t / 1000} s`);
@@ -67,7 +66,7 @@ async function slow(name, query, says, { over = false, o = {} } = {}) {
   check(`${name}: it is a status that a screen reader reads line by line`, role === 'status,false', role);
   check(`${name}: the text goes as the content comes`, top && !top.lines && frames.slice(frames.indexOf(top)).every((f) => !f.lines));
   check(`${name}: the viewer stays where it is while the page loads`, frames.filter((f) => !f.bar).every((f) => f.main.join() === m.join()), JSON.stringify([...new Set(frames.map((f) => f.main.join()))]));
-  const missed = [...new Set(waited)].filter((f) => !early.includes(f)), twice = early.filter((f) => f !== 'shell.js' && once.filter((a) => a === f).length !== 1);
+  const missed = read.filter(([f, t_]) => top && t_ < top.t && !early.includes(f)).map(([f]) => f), twice = early.filter((f) => f !== 'shell.js' && once.filter((a) => a === f).length !== 1);
   check(`${name}: every file that the top bar waits for is asked for early, and once`, early.length > 1 && !missed.length && !twice.length, `not early: ${missed.join(', ') || 'none'}; not once: ${twice.map((f) => `${f} ${once.filter((a) => a === f).length}`).join(', ') || 'none'}`);
 }
 
@@ -79,6 +78,8 @@ await Promise.all([
 ]);
 await Promise.all([
   slow('Explore without its list', '?app=explore', 'Loading Explore', { over: true, o: { kept: { 'hw-explore-panel': 'closed' } } }),
+  slow('Review with a set', '?review=example', 'Loading Review'),
+  slow('A project file opened on the front page', '', 'Loading Explore', { act: (p) => p.setInputFiles('#f-project', { name: 'none.zip', mimeType: 'application/zip', buffer: Buffer.from('no project') }) }),
   slow('Annotate on a narrow window', '?app=annotate', 'Loading Annotate', { o: { width: 600, height: 900 } }),
 ]);
 
