@@ -50,6 +50,34 @@ def test_validator_rejects(reg, mutate, msg):
     assert any(msg in e for e in check_registry(r, SCHEMA)), check_registry(r, SCHEMA)
 
 
+def _tissue_run(r):
+    return next(m for m in r["models"] if m["id"] == "unet3d_tissue")["run"]
+
+
+@pytest.mark.parametrize("mutate,msg", [   # the same rules as in packages/models/test/registry.test.ts (issue #450)
+    (lambda r: next(m for m in r["models"] if m["id"] == "unet3d_tissue").pop("run"), "listed models need a run block"),
+    (lambda r: _tissue_run(r)["inputs"].append(copy.deepcopy(_tissue_run(r)["inputs"][0])), "run input image twice"),
+    (lambda r: _tissue_run(r)["inputs"][0].update(forms=["planes", "planes"]), "a form twice"),
+    (lambda r: _tissue_run(r)["inputs"][0].update(forms=["shown"]), "planes go with the forms mip and planes"),
+    (lambda r: _tissue_run(r)["inputs"][0].pop("planes"), "planes go with the forms mip and planes"),
+    (lambda r: _tissue_run(r)["inputs"][0].update(planes=[9, 1]), "planes reversed"),
+    (lambda r: _tissue_run(r)["inputs"][0].update(planes=[1, 9]), "the network reads planes, 9 or more"),
+    (lambda r: _tissue_run(r)["inputs"][0].update(views=[3, 2]), "views reversed"),
+    (lambda r: _tissue_run(r)["inputs"][0].update(stains=["XX"]), "stain XX is not one of the model"),
+    (lambda r: _tissue_run(r)["settings"].append(copy.deepcopy(_tissue_run(r)["settings"][0])), "run setting threshold twice"),
+    (lambda r: _tissue_run(r)["settings"][0].pop("range"), "a range goes with numbers"),
+    (lambda r: _tissue_run(r)["settings"][0].update(type="choice"), "choices go with type choice"),
+    (lambda r: _tissue_run(r)["settings"][0].update(default=2), "the default does not fit"),
+    (lambda r: _tissue_run(r)["settings"][0].update(default=0.7), "not the value of onnx.decode"),
+    (lambda r: _tissue_run(r)["result"].update(kind="transform"), "transform needs two views"),
+    (lambda r: _tissue_run(r)["result"].update(kind="html"), "not in"),
+])
+def test_validator_rejects_run_blocks(reg, mutate, msg):
+    r = copy.deepcopy(reg)
+    mutate(r)
+    assert any(msg in e for e in check_registry(r, SCHEMA)), check_registry(r, SCHEMA)
+
+
 def test_sha256_mismatch_is_detected(reg):
     r = copy.deepcopy(reg)
     m = next(m for m in r["models"] if m["files"] and "path" in m["files"][0])

@@ -18,7 +18,7 @@ const store = makeZarr({ v: 2, codecName: 'blosc', dtype: 'uint16', axes: [{ nam
   scale: [1, 1, 5, 2, 2], levels: 3, value: ([, , z, y, x]) => 200 + 10 * z + ((x >> 4) + (y >> 4)) % 2 * 900 });
 const strip = { zarr: ID, sub: 'MADEUP', session: '20260101h00m00s00', sample: '1', stain: 'YO', chunk: 1 }, link = { v: 1, ui: { sub: strip.sub, stain: strip.stain, sample: strip.sample, session: strip.session, mode: 'slab', app: 'annotate' } };
 const registry = JSON.parse(fs.readFileSync(path.join(SITE, 'models/registry.json'), 'utf8')), like = registry.models.find((m) => m.id === 'unet3d_tissue');
-registry.models = [{ ...like, id: MODEL, label: 'Tiny network of the unit tests', files: [{ name: 'tiny3d.onnx', precision: 'fp32', bytes: 903, sha256: '0b2457b2d74a4ba429c9be767325142d290373ec7fa74ede414e35925fb48f3e' }], zoom_um_per_px: [0.01, 1000],
+registry.models = [{ ...like, id: MODEL, label: 'Tiny network of the unit tests', files: [{ name: 'tiny3d.onnx', precision: 'fp32', bytes: 903, sha256: '0b2457b2d74a4ba429c9be767325142d290373ec7fa74ede414e35925fb48f3e' }], zoom_um_per_px: [0.01, 1000], run: { ...like.run, inputs: [{ ...like.run.inputs[0], planes: [3, 27] }] },
   onnx: { input: 'x', outputs: ['tissue_prob'], multiple: [4, 16, 16], decode: { kind: 'threshold', channel: 0, threshold: 0.5 }, tile: { core: 48, halo: 8 }, z_context: 1, norm: 'view', px_per_voxel: 2 } }];
 /** a page in a fresh profile whose runs may use so many tiles (the app's own limit is 400) */
 async function open(maxTiles) {
