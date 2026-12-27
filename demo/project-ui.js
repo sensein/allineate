@@ -31,6 +31,7 @@ export function modeAfterLoad(savedUi, now = '') {
 /**
  * Wire the "Project file" controls. `restore({ ui, ng }, source)` opens a saved view in a new Neuroglancer frame (shell.js); `hook()` is
  * that frame's window.__hwNg, `onScreen()` the slab on screen (restore resolves to the one it opened); `assets` the DANDI zarr rows (assets.json) the sources are described with;
+ * `whileOpen(h, f)` is what f gives, or an error once the viewer `h` is gone (e.again: its page was loaded again alone);
  * `askAway(also)` asks about what the last file has and this page does not since a reload, and about `also`, false: do not save;
  * `shapesHere()` waits until the shapes are in a viewer that was loaded again alone, and throws when they do not come (#568);
  * `sayNames(texts)` says that names typed for the shapes of these label documents go into the file, false: do not save;
@@ -40,7 +41,7 @@ export function modeAfterLoad(savedUi, now = '') {
  * `uiState()` is the `ui` a project file stores, and `applyAnnotate(ui.annotate)` puts back Annotate's settings from one (issue #253): a
  * project file's only, never a link's.
  */
-export function installProject({ $, sources = () => [], hook, uiState, applyAnnotate = () => {}, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, shapesDone = async () => {}, shapesHere = async () => {}, askName = async () => true, askAway = async () => true, sayNames = async () => true, failed = () => {}, banner, assets, offerEditorCode, modes = () => null, marking = () => false, tell = () => {} }) {
+export function installProject({ $, sources = () => [], hook, uiState, applyAnnotate = () => {}, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, whileOpen = async (h, f = () => null) => f(), shapesDone = async () => {}, shapesHere = async () => {}, askName = async () => true, askAway = async () => true, sayNames = async () => true, failed = () => {}, banner, assets, offerEditorCode, modes = () => null, marking = () => false, tell = () => {} }) {
   const site = () => new URL('.', location.href).href;
   // project: the label documents of the last project loaded ({ file, hook, doc, rev, active, docs: [{ name, text }] }); hook,
   // doc and rev identify the tracing store the shown document `active` went into, so a save can tell whether it changed. After a save the
@@ -107,15 +108,21 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
     return { labels: [...docs, ...now], said };
   }
 
+  /** The viewer's page may be loaded again alone while the file is made, which takes seconds when Python starts: then it is made anew (#576) */
   async function save() {
-    const viewer = () => { const v = hook(); if (!v || !v.ready || !v.viewState) throw new Error('the viewer is not ready yet'); return v; }; viewer();
+    let h = hook(); if (!h || !h.ready || !h.viewState) throw new Error('the viewer is not ready yet'); const view = onScreen();
+    for (let times = 1; ; times++) {
+      try { return await makeFile(h); } catch (e) { if (!e.again || times === 3) throw e; say('the image was loaded again, so the file is made anew'); h = await readyHook(120000, view); }
+    }
+  }
+  async function makeFile(h) {
     const lost = state.unopened && state.unopened.view === onScreen() ? `The labels of ${shownText(state.unopened.file, 80)} could not be opened, so this view does not have them` : '';
     if (!(await askAway(lost))) { say('not saved'); return null; }                // at once: the labels need Python, which takes seconds to start
-    state.unopened = null; const h = viewer();                                    // now: it may have been loaded again while that waited (#568)
+    state.unopened = null; await whileOpen(h);                                    // it may have been loaded again while the person was asked (#568)
     await shapesDone(h, say, 'file');                                            // a shape that is still being filled belongs into the file
     if ($('proj-names').checked && !(await askName(h.trace))) { say('not saved'); return null; }
-    const done = savePoint(h), written = filePoint(h), { labels, said } = await labelsToSave(h);
-    if (!(await sayNames(labels.map((l) => l.text)))) { say('not saved'); return null; }
+    const done = savePoint(h), written = filePoint(h), { labels, said } = await whileOpen(h, () => labelsToSave(h));
+    if (!(await sayNames(labels.map((l) => l.text)))) { say('not saved'); return null; } await whileOpen(h);
     const names = $('proj-names').checked, who = $('trace-annotator').value.trim();
     const { bytes, report } = await writeProject({
       ng: h.viewState(), ui: uiState(), labels, editorCode: $('proj-editor').checked ? $('pycode').value : null,
@@ -145,11 +152,13 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
     throw new Error('the viewer did not start with the project\'s view');
   }
 
-  /** the viewer's hook, to take labels. A file picked or dropped on the front page comes while the viewer starts: then it waits for the viewer and its image (#357) */
-  async function readyHook(timeoutMs = 120000) {
+  /** the viewer's hook, to take labels. A file picked or dropped on the front page comes while the viewer starts: then it waits for the viewer and its image (#357). `view`: only with
+   *  this image */
+  async function readyHook(timeoutMs = 120000, view = null) {
     const up = (h) => h && h.ready && h.trace, now = hook();
-    if (up(now)) return now;
+    if (up(now) && !view) return now;
     for (const t0 = Date.now(); Date.now() - t0 < timeoutMs; await sleep(300)) {
+      if (view && onScreen() !== view) throw new Error('another image was opened meanwhile');
       try { const h = hook(); if (up(h) && (h.viewState().layers || []).some((l) => l.type === 'image')) return h; } catch (e) { /* starting */ }
     }
     throw new Error('the viewer is not ready yet');
@@ -157,7 +166,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   /** "Load labels", or a label file dropped: trace-ui checks its size before it reads it (#77); what is wrong is said as for a project file (#357) */
   async function loadLabels(file) {
     await shapesHere();
-    const r = await (await readyHook()).trace.loadFile(file);
+    const h = await readyHook(), r = await whileOpen(h, () => h.trace.loadFile(file));
     state.unopened = null;                                                         // labels are here now: Save no longer asks about those of a project (#526)
     say(`loaded labels from ${file.name}: ${r.blocks} label blocks, ${r.outlines} outlines`); wrong.delete(NOT_OPENED);
   }
@@ -169,7 +178,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
     let docs;
     if (sniffProject(bytes) === 'labels-json') { checkLabelFileSize(file.size, file.name); docs = [JSON.parse(new TextDecoder().decode(bytes))]; } else docs = (await readProject(bytes)).labels.map((l) => l.doc);
     const r = await h.trace.addComments(docs, async (news) => (await askChoice({ doc: document, id: 'comments-dialog', title: 'Add the comments of this file?', intro: `${shownText(file.name)} would change the comments here:`, lines: newsLines(news),
-      buttons: [{ id: 'add', label: 'Add', primary: true }, { id: 'cancel', label: 'Cancel' }], note: 'Undo takes it back in one step.' })).button === 'add');
+      buttons: [{ id: 'add', label: 'Add', primary: true }, { id: 'cancel', label: 'Cancel' }], note: 'Undo takes it back in one step.' })).button === 'add'); await whileOpen(h);
     wrong.delete(NOT_ADDED); if (!r) return say(`the comments of ${file.name} were not added`);
     say(`comments of ${file.name}: ${r.comments} new on ${r.shapes} shape(s), ${r.edited} changed, ${r.deleted} deleted, ${r.elsewhere} on shapes that are not here${r.leftOut ? `, ${r.leftOut} left out` : ''}`);
   }
@@ -182,7 +191,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
 
   /** the labels of a project file in place of those on screen, which stay when these cannot be opened (#526) */
   async function loadLabelText(h, text, what) {
-    const r = await h.trace.loadJson(text, true);
+    const r = await whileOpen(h, () => h.trace.loadJson(text, true));
     return `${what}: ${r.blocks} label blocks, ${r.outlines} outlines`;
   }
 
