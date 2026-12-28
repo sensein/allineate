@@ -7,14 +7,16 @@ import type { PointerAt } from '../modes/at-pointer.js';
 import { h } from '../modes/dom.js';
 import type { SlabPlaces } from '../compare/slab-mri.js';
 import type { OverlayViewer } from '../structures/overlay.js';
+import type { Axis } from '../structures/set.js';
 import { loadTerms, type TermList } from '../structures/terms.js';
 import type { Warning, Warnings } from '../warnings.js';
 import { regionsOf, rowsOf, setFacts, UNCHECKED, type Region, type SetFacts } from './facts.js';
 import { addressOf, findLabels, imageOf, labelPlace, type Affine, type LabeledImage, type LabelPlace, type LabelSet } from './find.js';
-import { createRegionLayer, FILL, type DrawnRegion, type RegionLayer } from './layer.js';
-import { mriLabels, type MriLabels } from './mri.js';
+import { createRegionLayer, FILL, type DrawnRegion, type RegionLayer, type ViewPlane } from './layer.js';
+import { framesOf, labelCuts, type LabelCuts } from './cuts.js';
+import { mriLabels } from './mri.js';
 import { inSteps, outlines, type PlaneRegion } from './outline.js';
-import { LabelError, readLabels, type LabelImage, type ReadBytes, type ReadPart } from './zarr.js';
+import { LabelError, readLabels, type LabelImage, type LabelVolumes, type ReadBytes, type ReadPart } from './zarr.js';
 
 export * from './facts.js';
 export * from './find.js';
@@ -27,6 +29,8 @@ export interface OnScreen {
   key: string;
   /** a file of the archive */
   file?: { dandiset: string; path: string };
+  /** where the voxels of that image lie by its file: z, y, x in um from a place in them (z, y, x), and um per voxel of the viewer */
+  place?: { matrix: readonly (readonly number[])[]; voxel: readonly number[] };
   /** a slab: um per voxel and um of the first voxel (z, y, x) */
   slab?: { sub: string; session: string; sample: string; sp: readonly number[]; off: readonly number[] };
   /** why its regions cannot be drawn as it is shown now */
@@ -131,19 +135,35 @@ interface Placed extends Open {
   um2: readonly [number, number] | null;
 }
 
+/** labels that fill the volume of the image on screen */
+interface Whole {
+  cuts: LabelCuts;
+  matrix: readonly (readonly number[])[];
+  voxel: readonly number[];
+}
+
 /** at most this many voxels between two places of a border over a slab */
 const STEP = 4;
 const KEPT = 6;
 /** the MRI beside a slab lies so far off it (docs/models/STRIPS.md) */
 const MRI_OFF =
   'The MRI lies about 1 mm off the slab (median of all slabs), so the two views do not point at exactly the same place. Each has its own labels.';
+/** the slabs over that MRI, as images beside it */
+const STACK_OFF =
+  'The slabs lie about 1 mm off the MRI (median of all slabs), and the regions are those of the MRI. So over a stain they can be off by that much.';
+/** measured over the MRI beside slab 33 */
+const OUTSIDE = 'The outlines often run outside the brain: by 0.6 mm (median), and up to 1.4 mm at some places, where it was measured.';
+const WHERE =
+  'Outlines and names show in the xy, xz and yz views. Slanted cuts and the sections in the 3-D view show regions with Fill only, without names.';
+/** the page names the images that lie on the first one so */
+const BESIDE = /^image \d+$/;
 const cssColor = (c: string) => (/^#[0-9a-f]{6}$/.test(c) ? c : '#ffffff');
 
 export function installRegions(o: RegionsOptions) {
   let choice: RegionsChoice = { on: false };
   let key = '';
   let sets: LabelSet[] = [];
-  let now: { set: LabelSet; placed: Placed; mri: MriLabels | null } | null = null;
+  let now: { set: LabelSet; facts: SetFacts; placed: Placed | null; mri: LabelCuts | null; whole: Whole | null } | null = null;
   let layer: { of: OverlayViewer; o: RegionLayer } | null = null;
   let busy: AbortController | null = null;
   let listed = '';
@@ -184,11 +204,13 @@ export function installRegions(o: RegionsOptions) {
   const names = h('ul', { id: 'regions-list' });
   const count = h('summary', {});
   const inPlane = h('details', {}, count, names);
+  const where = h('p', { className: 'note', id: 'regions-where', hidden: true }, WHERE);
   const more = h('details', { id: 'regions-more' }, h('summary', {}, 'How sure is it?'), said);
   const rest = h(
     'div',
     { hidden: true },
     h('div', { className: 'ci-bar' }, h('label', {}, 'Opacity ', alpha), h('label', {}, fill, 'Fill')),
+    where,
     warn,
     more,
     inPlane,
@@ -350,13 +372,14 @@ export function installRegions(o: RegionsOptions) {
       lines: [g.name, up, ...said, g.trust, inFile, from].filter(Boolean),
     };
   };
-  function tell(x: number, y: number, z: number, onMri = false) {
-    const p = current() ? now?.placed : null;
-    const own = p && mriOf(onMri);
+  function tell(x: number, y: number, { axis, at: z, mri }: ViewPlane) {
+    if (!now || !current()) return null;
+    const own = now.whole?.cuts ?? mriOf(mri);
     if (own) {
-      const g = own.tell(x, y, z);
-      return g && { id: g.id, ...textOf(g, p.facts.from) };
+      const g = own.tell(x, y, z, axis);
+      return g && { id: g.id, ...textOf(g, now.facts.from) };
     }
+    const p = axis === 'z' ? now.placed : null;
     const i = p ? p.plane(z) : -1;
     if (!p || i < 0) return null;
     const { size, um, first, values } = p.image;
@@ -390,28 +413,52 @@ export function installRegions(o: RegionsOptions) {
         o: createRegionLayer(v.viewer, v.doc, tell, `Regions: ${UNCHECKED.replace(/^./, (c) => c.toLowerCase())}`),
       };
     }
-    const { placed, set } = now;
+    const { placed, set, whole } = now;
     const [alpha, fill] = [(choice.alpha ?? 100) / 100, !!choice.fill];
-    o.layer(fill && placed.um2 ? segmentationLayer(placed.image, placed.regions, set.key, placed.um2, alpha * FILL, placed.toImage) : null);
+    const volumes = whole?.cuts.volumes;
+    if (!fill) o.layer(null);
+    else if (volumes) o.layer(volumeLayer(volumes, volumes.regions, set.key, whole!, alpha * FILL));
+    else o.layer(placed?.um2 ? segmentationLayer(placed.image, placed.regions, set.key, placed.um2, alpha * FILL, placed.toImage) : null);
     // another slab can be on screen before the clock below sees it
-    layer.o.set((z, onMri) => (!current() ? [] : (mriOf(onMri)?.at(z) ?? planeOf(placed, z).regions)), {
-      alpha,
-      fill: fill && !placed.um2,
-    });
+    const at = ({ axis, at: z, zoom, mri }: ViewPlane) => {
+      if (!current()) return [];
+      if (whole) return whole.cuts.at(z, axis, zoom * Math.min(...whole.voxel));
+      return axis !== 'z' ? [] : (mriOf(mri)?.at(z) ?? planeOf(placed!, z).regions);
+    };
+    layer.o.set(at, { alpha, fill: fill && !!placed && !placed.um2 });
   }
   /** the regions of the plane on screen, by name */
   function list() {
     const v = o.viewer();
     if (!now || !v) return;
-    const { placed, set } = now;
+    if (now.whole) return listWhole(now.whole.cuts, now.set);
+    const { set } = now;
+    const placed = now.placed!;
     const z = v.viewer.coordinateSpace.value.names.indexOf('z');
     const at = placed.plane(z < 0 ? 0 : v.viewer.navigationState.position.value[z]!);
     const k = `${set.path}|${at}`;
     if (k === listed) return;
     listed = k;
     const { list } = planeOf(placed, z < 0 ? 0 : v.viewer.navigationState.position.value[z]!);
-    const all = list.map((r) => named(placed, r.id)).sort((a, b) => a.name.localeCompare(b.name));
-    count.textContent = all.length ? `In this plane (${all.length})` : 'No regions in this plane';
+    showNames(
+      list.map((r) => named(placed, r.id)),
+      'this plane',
+    );
+  }
+  /** the same for a volume: of all planes that are on screen */
+  function listWhole(cuts: LabelCuts, set: LabelSet) {
+    const ids = [...new Set((layer?.o.seen().axes ?? []).flatMap((a) => cuts.ids(placeOn(a), a)))];
+    const k = `${set.path}|${ids.join()}`;
+    if (k === listed) return;
+    listed = k;
+    showNames(
+      ids.flatMap((id) => cuts.volumes?.regions.get(id) ?? []),
+      'the planes on screen',
+    );
+  }
+  function showNames(regions: Region[], where: string) {
+    const all = regions.sort((a, b) => a.name.localeCompare(b.name));
+    count.textContent = all.length ? `In ${where} (${all.length})` : `No regions in ${where}`;
     names.replaceChildren(
       ...all.map((g) => {
         const color = h('i', {});
@@ -430,22 +477,30 @@ export function installRegions(o: RegionsOptions) {
     from.textContent = f.from;
     const all = [
       ...f.warn,
-      { text: now?.mri ? f.photo : f.beside, file: false },
+      { text: now?.whole ? outside() : now?.mri ? f.photo : f.beside, file: false },
       ...f.blind.map((b) => ({ text: b.text, file: false })),
     ].filter((w) => w.text);
     warn.replaceChildren(...all.map((w) => h('p', {}, w.file ? 'From the file: ' : '', w.text)));
     said.replaceChildren(...[...f.trust, f.source].filter(Boolean).map(note));
     if (!said.childNodes.length) said.append(note('The file does not say.'));
+    where.hidden = !now?.whole;
     rest.hidden = false;
   }
+  const placeOn = (a: Axis) => {
+    const v = o.viewer()?.viewer;
+    return v?.navigationState.position.value[v.coordinateSpace.value.names.indexOf(a)] ?? 0;
+  };
+  const outside = () => (now?.whole && now.set.key === 'regions' ? OUTSIDE : '');
   /** the warnings that hold for the regions on screen, in the views that are open now */
   function warnings(): Warning[] {
     if (!choice.on) return [];
     if (none) return [{ text: `No regions here. ${none}` }];
     const v = o.viewer();
     if (!now || !v || !layer) return [];
-    const { placed } = now;
-    const { flat, layers } = layer.o.seen();
+    const { axes, slanted, layers } = layer.o.seen();
+    if (now.whole) return ofWhole(now.whole.cuts, now.facts, axes, slanted, layers);
+    const placed = now.placed!;
+    const flat = axes.includes('z');
     const areas = !!choice.fill && !!placed.um2; // the viewer draws them on every cut
     if (!flat && !areas) return [{ text: 'No regions here. The outlines show in views of the xy plane only.' }];
     const z = v.viewer.coordinateSpace.value.names.indexOf('z');
@@ -466,6 +521,28 @@ export function installRegions(o: RegionsOptions) {
       ...(mri && now.mri?.failed ? [{ text: 'The labels of the MRI could not be read, so it shows those of the slab.' }] : []),
       ...f.blind.filter((b) => stains.has(b.stain)).map((b) => ({ text: b.text })),
       ...f.warn.filter((w) => !w.stain || stains.has(w.stain)),
+    ];
+  }
+  /** the same for labels that fill the volume on screen */
+  function ofWhole(cuts: LabelCuts, f: SetFacts, axes: Axis[], slanted: boolean, layers: string[]): Warning[] {
+    const fill = !!choice.fill;
+    if (!axes.length && !fill)
+      return [
+        {
+          text: `No regions here. The outlines do not show ${slanted ? 'on a slanted cut' : 'in the 3-D view'}: switch Fill on in Display.`,
+        },
+      ];
+    const wait = axes.some((a) => cuts.drawn(placeOn(a), a) === null);
+    const out = outside();
+    return [
+      { text: UNCHECKED },
+      ...(wait ? [{ text: 'The regions are loading.' }] : []),
+      ...(out ? [{ text: out }] : []),
+      ...(layers.some((l) => BESIDE.test(l)) ? [{ text: STACK_OFF }] : []),
+      ...(slanted
+        ? [{ text: `A slanted cut shows ${fill ? 'the regions without outlines and names' : 'no regions: switch Fill on in Display'}.` }]
+        : []),
+      ...f.warn,
     ];
   }
   function warnNow() {
@@ -492,6 +569,44 @@ export function installRegions(o: RegionsOptions) {
 
   const imageOn = (at: OnScreen): LabeledImage | null =>
     at.slab ? { sub: at.slab.sub, session: at.slab.session, sample: at.slab.sample } : at.file ? imageOf(at.file.path) : null;
+  /** labels that fill the volume of the image on screen: nothing of them is read whole */
+  async function showWhole(at: OnScreen, set: LabelSet, old: () => boolean) {
+    if (!at.place) throw new LabelError('the file of the image does not say where it lies');
+    const { matrix, voxel } = at.place;
+    while (!o.viewer()?.viewer.coordinateSpace.value.names.includes('x')) {
+      await new Promise((r) => setTimeout(r, 200));
+      if (old()) return;
+    }
+    const cuts = labelCuts({
+      at: set,
+      side: set.side,
+      frames(levels) {
+        const f = framesOf(matrix, voxel, levels[0]!.first);
+        if (!f) throw new LabelError('the place of the image is not known');
+        return f;
+      },
+      terms,
+      bytes,
+      part,
+      changed() {
+        if (now?.whole?.cuts !== cuts) return;
+        if (cuts.failed) {
+          clear();
+          return cannot(`The regions could not be read (${cuts.failed}). Switch them off and on to try again.`);
+        }
+        if (choice.fill) draw(); // the volumes are open now
+        layer?.o.redraw();
+        list();
+        warnNow();
+      },
+      log: o.log,
+    });
+    now = { set, facts: setFacts(set.side), placed: null, mri: null, whole: { cuts, matrix, voxel } };
+    details(now.facts);
+    render();
+    draw();
+    warnNow();
+  }
   async function show(at: OnScreen) {
     busy?.abort();
     const ctl = (busy = new AbortController());
@@ -500,12 +615,12 @@ export function installRegions(o: RegionsOptions) {
     const image = imageOn(at);
     const place = image && labelPlace(await datasets().catch(() => null), at.file?.dandiset ?? null);
     if (old()) return;
-    own.hidden = !place;
+    own.hidden = !place || !(image.sample || place.store);
     sets = [];
     say('');
     render();
     warnNow();
-    if (!place || !choice.on) return;
+    if (own.hidden || !place || !choice.on) return;
     if (at.no) return cannot(at.no);
     say('Looking for regions…');
     try {
@@ -517,6 +632,7 @@ export function installRegions(o: RegionsOptions) {
       render();
       which.value = set.key;
       say(`Reading ${set.name}…`);
+      if (set.volume) return await showWhole(at, set, old);
       const id = JSON.stringify([set.url, set.group, set.label]);
       let f = opened.get(id);
       if (!f) {
@@ -554,7 +670,7 @@ export function installRegions(o: RegionsOptions) {
               log: o.log,
             })
           : null;
-      now = { set, placed: put(got, at, knots ?? null, [um('y'), um('x')]), mri };
+      now = { set, facts: got.facts, placed: put(got, at, knots ?? null, [um('y'), um('x')]), mri, whole: null };
       details(got.facts);
       render();
       draw();
@@ -626,10 +742,13 @@ export function installRegions(o: RegionsOptions) {
         status: status.textContent,
         /** um per voxel of the MRI's own labels that are drawn now; null: none */
         mri: now?.mri?.drawn(o.viewer()?.viewer.navigationState.position.value[2] ?? 0) ?? null,
-        names: now ? [...now.placed.regions.values()].map((r) => r.name) : [],
+        /** of a volume: um per voxel of what is drawn on each plane on screen */
+        planes: Object.fromEntries((now?.whole && layer ? layer.o.seen().axes : []).map((a) => [a, now!.whole!.cuts.drawn(placeOn(a), a)])),
+        names: now ? [...((now.placed ?? now.whole?.cuts.volumes)?.regions.values() ?? [])].map((r) => r.name) : [],
       };
     },
-    tell,
+    /** at a place of a plane: right, down, and through it */
+    tell: (x: number, y: number, at: number, mri = false, axis: Axis = 'z') => tell(x, y, { axis, at, zoom: 1, mri }),
     /** for the label at the pointer (modes/at-pointer.ts) */
     mark: (e: PointerAt | null) => layer?.o.mark(e) ?? null,
   };
@@ -648,25 +767,52 @@ export function segmentationLayer(
   alpha: number,
   toImage: Affine | null = null,
 ): LayerSpec {
-  const drawn = [...regions.values()].filter((r) => !r.none);
   const m = (v: number): [number, string] => [v * 1e-6, 'm'];
   // the viewer counts from the middle of the first voxel; up to 0.5 it has added the place in the file already
   const [ay, ax] = toImage ?? [[1, 0, 0], [0, 1, 0]]; // prettier-ignore
   const place = l.old ? [0, 0] : [l.first[1], l.first[2]];
   const at = (r: readonly [number, number, number], k: 0 | 1) => (r[0] * place[0]! + r[1] * place[1]! + r[2]) / um[k];
+  return areas(l.url, regions, key, alpha, {
+    matrix: [
+      [ay[0], ay[1], at(ay, 0)],
+      [ax[0], ax[1], at(ax, 1)],
+    ],
+    inputDimensions: { y: m(l.um[1]), x: m(l.um[2]) },
+    outputDimensions: { y: m(um[0]), x: m(um[1]) },
+  });
+}
+
+/** The same for labels that fill the volume of the image on screen: `matrix` and `voxel` say where that image lies. */
+export function volumeLayer(
+  l: Pick<LabelVolumes, 'levels' | 'url' | 'old'>,
+  regions: ReadonlyMap<number, Region>,
+  key: string,
+  image: { matrix: readonly (readonly number[])[]; voxel: readonly number[] },
+  alpha: number,
+): LayerSpec {
+  const { um, first } = l.levels[0]!;
+  const axes = ['z', 'y', 'x'] as const;
+  const f = framesOf(image.matrix, image.voxel, first)!;
+  // um in the volume (z, y, x) -> voxels of the viewer
+  const rows = axes.map((a, r) => {
+    const [x, y, z, t] = f[a]!.place[2];
+    const v = image.voxel[r]!;
+    // the place of the first voxel is in the file already up to 0.5, see above
+    const own = l.old ? 0 : x * first[2] + y * first[1] + z * first[0];
+    return [z, y, x, (own + t - f[a]!.off[2]) / v];
+  });
+  const m = (v: number): [number, string] => [v * 1e-6, 'm'];
+  const dims = (v: readonly number[]) => Object.fromEntries(axes.map((a, i) => [a, m(v[i]!)]));
+  return areas(l.url, regions, key, alpha, { matrix: rows, inputDimensions: dims(um), outputDimensions: dims(image.voxel) });
+}
+function areas(url: string, regions: ReadonlyMap<number, Region>, key: string, alpha: number, transform: object): LayerSpec {
+  const drawn = [...regions.values()].filter((r) => !r.none);
   return {
     type: 'segmentation',
     name: `regions: ${key}`,
     source: {
-      url: `zarr://${l.url}`,
-      transform: {
-        matrix: [
-          [ay[0], ay[1], at(ay, 0)],
-          [ax[0], ax[1], at(ax, 1)],
-        ],
-        inputDimensions: { y: m(l.um[1]), x: m(l.um[2]) },
-        outputDimensions: { y: m(um[0]), x: m(um[1]) },
-      },
+      url: `zarr://${url}`,
+      transform,
       enableDefaultSubsources: false,
       subsources: { default: true },
     },

@@ -349,17 +349,18 @@ export interface LabelVolume {
   /** the label at each pixel of a cut; what the cut needs and was not read yet is read now */
   cut(c: Cut): Promise<Uint32Array>;
 }
+/** `url`, `old`: as those of a LabelImage */
+export interface LabelVolumes extends Pick<LabelImage, 'named' | 'url' | 'old'> {
+  /** the finest first */
+  levels: LabelVolume[];
+}
 /** two parts that lie closer in the file come in one answer */
 const GAP = 65536;
 /**
  * Opens a label volume that is stored in shards: each cut reads the inner chunks that it goes through, and keeps them packed. The levels
  * come as in the file, the finest first.
  */
-export async function labelVolumes(
-  at: LabelAt,
-  read: ReadBytes,
-  part: ReadPart,
-): Promise<{ named: Map<number, Named>; levels: LabelVolume[] }> {
+export async function labelVolumes(at: LabelAt, read: ReadBytes, part: ReadPart): Promise<LabelVolumes> {
   const { base, ome } = await find(at, read);
   const { axes, levels } = levelsOf(obj(list(ome.multiscales)[0]));
   if (axes.length !== 3) return no('it has no depth');
@@ -475,5 +476,10 @@ export async function labelVolumes(
       },
     };
   };
-  return { named: namesOf(ome['image-label']), levels: await Promise.all(levels.map(open)) };
+  return {
+    named: namesOf(ome['image-label']),
+    levels: await Promise.all(levels.map(open)),
+    url: `${base}/`,
+    old: !list(obj(list(ome.multiscales)[0]).coordinateSystems).length,
+  };
 }

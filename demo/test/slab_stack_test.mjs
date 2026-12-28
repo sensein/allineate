@@ -1,9 +1,12 @@
 // The slabs of one brain on its MRI (#267): the card and the list open the same four images, the MRI and one stain on; the page names the
-// slab at the cross and where one clicks, opens it at the same point of the brain, and leads back to it. Env: SITE, SHOT_DIR, PORT
+// slab at the cross and where one clicks, opens it at the same point of the brain, and leads back to it. Made-up labels of the MRI (#419) show
+// on its three planes, at the place that their file states, and stay on to a slab and back. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 import { knownAssets } from './dandi_assets.mjs';
+import { stubDandiApi } from './dandi_api_stub.mjs';
+import { makeZarr, serveZarrs } from './zarr_stores.mjs';
 const PORT = +(process.env.PORT || 8474), SHOTS = process.env.SHOT_DIR || '.', SITE = process.env.SITE, HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -18,6 +21,16 @@ const now = () => p.evaluate(() => { const c = window.__shell.current, h = windo
 const chip = () => p.textContent('#hw-stackchip'), said = (re) => p.waitForFunction((s) => new RegExp(s).test(document.getElementById('hw-stackchip')?.textContent || ''), re, { timeout: 30000 }).then(() => true, () => false);
 const xyz = (s) => ['x', 'y', 'z'].map((n) => s.at[s.names.indexOf(n)]), far = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
 
+// labels of the MRI in the form of the archive's store: 7 below x = EDGE um, 8 above it; their first voxel starts where that of the MRI does
+const LABELS = '00000000-0000-4000-8000-000000000419', PLACE = [-93837.143, -71697.534, -32226.392], EDGE = PLACE[2] + 19.5 * 1920, asked = [], group = (attributes) => Buffer.from(JSON.stringify({ zarr_format: 3, node_type: 'group', attributes }));
+const volume = makeZarr({ version: '0.6', dtype: 'uint16', codecName: 'blosc', axes: ['z', 'y', 'x'].map((name) => ({ name, type: 'space', unit: 'micrometer' })), shape: [88, 100, 40], chunk: [16, 16, 16], shard: [6, 7, 3], scale: [1920, 1920, 1920], place: PLACE, value: ([, , x]) => (x < 20 ? 7 : 8) });
+{ const g = JSON.parse(volume.get('zarr.json')); g.attributes.ome['image-label'] = { colors: [{ 'label-value': 7, rgba: [255, 0, 0, 255] }, { 'label-value': 8, rgba: [0, 255, 0, 255] }], properties: [{ 'label-value': 7, name: 'ctx-rh-insula' }, { 'label-value': 8, name: 'Right-Putamen' }] }; g.attributes.allineate = { SpatialReference: `bids:raw:${files[0]}` }; volume.set('zarr.json', group(g.attributes)); }
+const other = new Map(volume); { const g = JSON.parse(volume.get('zarr.json')); g.attributes.allineate = { SpatialReference: 'bids:raw:sub-MITU01/another.ome.zarr' }; other.set('zarr.json', group(g.attributes)); }
+const store = new Map([['zarr.json', group({ allineate: { hemisphere: 'sample-hemisphere', slabs: [] } })], ['sample-hemisphere/labels/zarr.json', group({ ome: { version: '0.6', labels: ['regions', 'layers'] } })], ...[...volume].map(([k, v]) => [`sample-hemisphere/labels/regions/${k}`, v]), ...[...other].map(([k, v]) => [`sample-hemisphere/labels/layers/${k}`, v])]);
+await serveZarrs({ route: (_, f) => p.route(`https://dandiarchive.s3.amazonaws.com/zarr/${LABELS}/**`, f) }, new Map([[LABELS, store]]), asked);
+await stubDandiApi(p.context(), (r) => (/desc-labels/.test(new URL(r.request().url()).searchParams.get('glob') || '') ? r.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify({ next: null, results: [{ path: 'derivatives/labels/sub-MITU01/micr/sub-MITU01_sample-hemisphere_desc-labels_SPIM.ome.zarr', zarr: LABELS }] }) }) : r.fallback()));
+const regions = () => p.evaluate(() => window.__shell.regions.info), drawn = () => p.waitForFunction(() => { const q = Object.values(window.__shell.regions.info.planes); return q.length === 3 && q.every(Boolean); }, null, { timeout: 60000 }).then(() => true, () => false);
+
 await start();
 check('the card says what it is, and that the slabs were placed by software', /0\.12 mm/.test(await p.textContent(`#hw-start .f-card[data-dataset="${card.id}"]`)));
 await p.click(`#hw-start .f-card[data-dataset="${card.id}"] .f-button`); let up = await ready(true), s = await now();
@@ -30,11 +43,23 @@ check('the list is that of the card, with one entry', await cards() === 1, `${aw
 
 check('the page names the slab at the cross', await said('^Slab \\w+ at the cross'), await chip()); const from = xyz(s), sample = /^Slab (\w+)/.exec(await chip())?.[1];
 await p.screenshot({ path: path.join(SHOTS, 'slab-stack.png') });
+{ // the regions of the MRI over the stack
+  await p.waitForSelector('#regions:not([hidden])', { state: 'attached', timeout: 20000 }).catch(() => {}); check('it offers the regions of the MRI, off at first', !(await regions()).on && !asked.length && await p.evaluate(() => !document.getElementById('regions').hidden), String(asked.length));
+  if (!await p.isVisible('#regions-on')) await p.click('#hw-display'); await p.check('#regions-on'); check('switched on, they show in the xy, xz and yz views', await drawn(), JSON.stringify(await regions()));
+  check('only those that say they lie on this image', (await regions()).sets.join() === 'regions', (await regions()).sets.join());
+  const got = await p.evaluate((edge) => { const { matrix } = window.__shell.current.image.system, c = window.__shell.hook().core, q = ['x', 'y', 'z'].map((n) => c.position()[c.dimensionNames().indexOf(n)]), x = (edge - matrix[2][3]) / matrix[2][2], t = window.__shell.regions.tell; return [t(x - 1, q[1], q[2], false, 'z'), t(x + 1, q[1], q[2], false, 'z'), t(x - 1, q[2], q[1], false, 'y'), t(x + 1, q[2], q[1], false, 'y'), t(q[1], q[2], q[0], false, 'x')].map((r) => r && r.id); }, EDGE);
+  check('at the place that their file states, on each plane', got.join() === '7,8,7,8,7', got.join());
+  const lines = await p.evaluate(() => [...document.getElementById('ng').contentDocument.querySelectorAll('canvas.hw-regions')].filter((c) => c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some(Boolean)).length); check('with outlines in three views', lines === 3, String(lines));
+  const text = () => p.evaluate(() => window.__shell.warnings.texts.join(' ') + document.getElementById('regions').textContent); check('the panel says where they show, and that nobody checked them', /Slanted cuts/.test(await text()) && /not checked by an anatomist/.test(await text()));
+  await p.check('#regions-fill'); const areas = await p.waitForFunction(([a, b]) => { const w = document.getElementById('ng').contentWindow.viewer, l = w && w.layerManager.managedLayers.find((m) => m.name === 'regions: regions'), names = w && w.navigationState.coordinateSpace.value.names; if (!l || !l.layer) return false;
+    const { matrix } = window.__shell.current.image.system, at = w.navigationState.position.value, id = (um) => { const q = Float32Array.from(at); q[names.indexOf('x')] = (um - matrix[2][3]) / matrix[2][2]; const r = l.layer.getValueAt(q, { pickedRenderLayer: null }); return r == null ? '' : String(r.key ?? r.value ?? r); }; return id(a) === '7' && id(b) === '8'; }, [EDGE - 200, EDGE + 200], { timeout: 30000 }).then(() => true, () => false); check('Fill is a layer of the viewer, at the same place', areas);
+  await p.screenshot({ path: path.join(SHOTS, 'slab-stack-regions.png') });
+}
 await p.click('#hw-stackchip button'); up = await ready(false); await said('^Show in the stack'); s = await now(); check('its button opens that slab', up && s.sample === sample, `${sample}: ${s.sample}`);
 check('not in the middle, but where the cross was', up && await p.evaluate(() => { const c = window.__shell.current, q = window.__shell.hook().core.position(); return Math.abs(q[0] - c.shape[2] / 2) > 5; }), String(xyz(s))); await p.screenshot({ path: path.join(SHOTS, 'slab-stack-slab.png') });
 { const [a, b] = await p.evaluate(() => ['#hw-stackchip button', '#hw-fit'].map((q) => document.querySelector(q)?.getBoundingClientRect().toJSON())); check('over a slab the way back stands beside Fit', a.width > 0 && (!b || a.right <= b.left || a.bottom <= b.top), JSON.stringify([a, b])); }
 lost = true; await p.click('#hw-stackchip button'); check('when the archive does not answer, it says so and the slab stays', await p.waitForFunction(() => /could not be opened/.test(document.getElementById('told')?.textContent || ''), null, { timeout: 30000 }).then(() => true, () => false) && await p.evaluate(() => !window.__shell.current.image)); lost = false;
-await p.click('#hw-stackchip button'); up = await ready(true); await said('^Slab'); s = await now(); check('and back is the same point of the brain', up && far(xyz(s), from) < 0.6, `${from} ${xyz(s)}`); check('with the same slab at it', /^Slab (\w+)/.exec(await chip())?.[1] === sample, await chip());
+await p.click('#hw-stackchip button'); up = await ready(true); await said('^Slab'); s = await now(); check('and back is the same point of the brain', up && far(xyz(s), from) < 0.6, `${from} ${xyz(s)}`); check('the regions are on again, as they were', await drawn() && (await regions()).on && await p.isChecked('#regions-fill'), JSON.stringify(await regions())); check('with the same slab at it', /^Slab (\w+)/.exec(await chip())?.[1] === sample, await chip());
 
 // a sample with two scans opens the one of the stack, and a slab without a known place says so
 const go = (to) => p.waitForFunction(([x, y, z]) => { const c = window.__shell.hook().core; if (Math.abs(c.position()[0] - x) < 0.01) return true; c.moveTo({ x, y, z }); return false; }, to, { polling: 1000 }).then(() => true, () => false);
