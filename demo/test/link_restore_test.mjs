@@ -3,6 +3,7 @@
 // page with a message, and a long one opens in a short time (#356). A large project opens in full, and comes back after a reload (#366). Checks the controls only (no model is run), so it is quick. Env: SITE=<assembled tree>, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
+import { retired, tinyModels, withTiny } from './tiny_model.mjs';
 import { watchCsp } from './csp_watch.mjs';
 import { WEIGHTS_HOST } from '../../scripts/weights_route.mjs';
 import { packedHash } from './link.mjs';
@@ -16,7 +17,8 @@ const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] }
 const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
 const link = (ui) => `http://127.0.0.1:${PORT}/index.html#s=` + encodeURIComponent(JSON.stringify({ v: 1, ui: { sub: 'MITU01', stain: 'YO', sample: '90', ...ui } }));
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
-const newPage = async () => { const p = await browser.newPage(); await p.route(WEIGHTS_HOST, (r) => r.abort()); return p; };   // no model is run here: no weights either
+const gone = (e) => (e.id === 'tiny' ? retired(e) : e);   // a retired model, made up: what a link that names one does must not depend on which models the site has
+const newPage = async () => { const p = await browser.newPage(); await p.route(WEIGHTS_HOST, (r) => r.abort()); await tinyModels(p, gone); return p; };   // no model is run here: no weights either
 async function load(ui) {
   const page = await newPage(); const errs = []; page.on('pageerror', (e) => errs.push(e.message));
   await page.goto(link(ui)); await page.waitForFunction(() => !!window.__shell, null, { timeout: 60000 });
@@ -25,9 +27,9 @@ async function load(ui) {
     notice: window.__shell.linkNotice, options: [...document.getElementById('model').options].map((o) => o.value).filter(Boolean), note: document.getElementById('modelnote').textContent, label: document.getElementById('model').selectedOptions[0]?.textContent || '' }));
   await page.close(); return { ...s, errs };
 }
-const reg = JSON.parse(fs.readFileSync(path.join(ROOT, 'models/registry.json'), 'utf8')).models;
+const reg = withTiny(JSON.parse(fs.readFileSync(path.join(ROOT, 'models/registry.json'), 'utf8')), gone).models;
 const expId = reg.find((m) => m.role === 'menu' && m.status === 'experimental' && m.input.stains.includes('YO')).id;
-const retId = reg.find((m) => m.role === 'menu' && m.status === 'retired' && m.menu && m.input.stains.includes('YO')).id;
+const retId = 'tiny';
 // what a person can choose in the menu for YO and NN, not for LEC (the reference strips' stains)
 const cells = reg.find((m) => m.role === 'menu' && m.status === 'experimental' && ['YO', 'NN'].every((s) => m.input.stains.includes(s)) && !m.input.stains.includes('LEC'));
 const BY_HAND = ['fable_blobs_v2', 'fable_vessels_v2', 'hier_cells', 'hier_vessels', 'hier_regions'];   // left the menu (#177); links made before name them, with the toggle on

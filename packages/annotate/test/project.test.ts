@@ -295,7 +295,7 @@ describe('project file: build', () => {
     const d = JSON.parse(LABELS_TEXT) as LabelDocJson;
     for (const a of d.annotations as Record<string, unknown>[]) a.author = 'anonymous';
     const [first] = (d.annotations as { id: string; properties: Record<string, unknown> }[]).filter(isTracedShape as never);
-    first!.properties.records = act([], first!.id, 'Ana', { op: 'add', text: 'Does it go on?' });
+    first!.properties.records = act([], first!.id, 'Ana B.', { op: 'add', text: 'Does it go on?' }); // a name with a space: random ids cannot have it
     const labels = [{ name: 'trace', text: JSON.stringify(d) }];
     expect(hasNames({ ...d, provenance: [], version: null, history: [] })).toBe(true); // the writer of a comment is a name too
     const on = await writeProject(input({ labels }));
@@ -306,7 +306,7 @@ describe('project file: build', () => {
     expect(off.report.kept).toContain('"trace": the texts of 1 comment on 1 shape');
     const text = JSON.stringify((await readProject(off.bytes)).labels[0]!.doc.annotations);
     expect(text).toContain('Does it go on?');
-    expect(text).not.toContain('Ana');
+    expect(text).not.toContain('Ana B.');
   });
 
   it('without names, the history of a shape and the records of shapes that are gone lose their names too (#451)', async () => {

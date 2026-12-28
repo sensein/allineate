@@ -1,12 +1,12 @@
 // The project file end to end (issue #22), in the modes UI (#176) where people annotate. Tab A opens in Annotate, changes the
-// view, runs hierarchical regions (WebGPU) and a Python segmentation, and draws with the tool rail, the class palette and Add /
+// view, runs a model (the tiny network of the unit tests) and a Python segmentation, and draws with the tool rail, the class palette and Add /
 // Subtract: a freehand region, an erase inside it, a click-placed polygon with a free-text label and an open line recolored in
 // the regions list (vector shapes, #145-#149). It puts marked code in the Python panel and clicks Annotate's "Save to project".
 // The downloaded file is read in Node with the same reader (demo/project.js). A fresh browser profile (B) then loads it by
 // dropping it on the page, and another (C) through "Load project" under the top bar's Project button. Checks: the view
 // (position, zoom, layout, dimensions, layers and their run parameters) comes back; the traced labels and shapes are identical
 // (counts, served voxels, every shape with its kind, plane, vertices, label, author and color, the regions list, re-export);
-// hierarchical regions are recomputed to the same labels; the Python layer and the editor code wait in the review panel
+// the model's result is recomputed to the same labels, once the person allows it; the Python layer and the editor code wait in the review panel
 // (issue #67: one banner, no native dialog; the page shows Workbench; the volume answers 403, no Python output), the editor
 // code is put in the editor from the panel and never run, and the allow button in the panel regenerates the same
 // segmentation; a second save without code and names leaves them out (also who drew each shape). C loads the file rewritten
@@ -20,6 +20,7 @@ import path from 'path';
 import { isDeepStrictEqual } from 'util';
 import { readProject, resolveView, writeProject } from '../project.js';
 import { ctl, press, VIEW } from './controls.mjs';
+import { tinyModels } from './tiny_model.mjs';
 import { watchCsp } from './csp_watch.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8471), T0 = Date.now();
@@ -47,7 +48,7 @@ const finish = async () => {
 
 /** a fresh profile; dialogs are answered by `answer(message) -> boolean` and logged */
 async function fresh(tag, answer = () => false) {
-  const ctx = await browser.newContext({ viewport: VIEW, acceptDownloads: true }), page = await ctx.newPage();
+  const ctx = await browser.newContext({ viewport: VIEW, acceptDownloads: true }); await tinyModels(ctx); const page = await ctx.newPage();
   // Python runs on the page's main thread (until #66), and a loaded view recomputes its layers: a click then waits until Python
   // yields and the page paints again, which can take minutes with software WebGPU. Waits with their own timeout keep them.
   ctx.setDefaultTimeout(300000);
@@ -175,17 +176,15 @@ const moved = await fA.evaluate(() => {                                         
 });
 console.log('A: view changed through the', moved);
 await sleep(1500);
-// hier_regions on a small window: the model's work is the viewer's pixels, and B recomputes the same box from the file. In the full
-// 2544 x 944 window the run took 279 s on CI with Chromium 131 and 494 s with Chromium 160 (SwiftShader, 4 CPUs), and B's
-// recompute as long again, past the 20 min limit. 821 px keeps the modes layout side by side (it stacks below 820 px).
-await A.page.setViewportSize({ width: 821, height: 300 }); await sleep(3000);
+// the tiny network of the unit tests on a small window: B recomputes the same box from the file
+await A.page.setViewportSize({ width: 821, height: 500 }); await sleep(3000);
 console.log('INFO  viewer panels (px) for the run: ' + JSON.stringify(await fA.evaluate(() => [...window.viewer.display.panels].filter((p) => p.sliceView)
   .map((p) => { const b = p.element.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; }))));
 let t0 = Date.now();
-await fA.evaluate(() => window.__hwNg.runModel('hier_regions'));
+await fA.evaluate(() => window.__hwNg.runModel('tiny'));
 const hlast = await fA.evaluate(() => window.__hwNg.last);
 await A.page.setViewportSize(VIEW); await sleep(3000);
-check('A: hierarchical regions run on the view', !!(hlast && hlast.hregions), `${JSON.stringify(hlast && hlast.counts)} in ${secs(t0)}`);
+check('A: a model runs on the view', !!hlast && hlast.model === 'tiny' && hlast.covers, `${JSON.stringify(hlast && hlast.coverage)} in ${secs(t0)}`);
 const CODE = `import numpy as np
 v = await ng.read(depth=3)
 lab = (v.valid & (v.filled() > np.median(v.data[v.valid]))).astype(np.uint32)
@@ -242,8 +241,8 @@ const MARK = 'print("PROJECT-MARKER: this must not run on load")\n';
 await A.page.evaluate((m) => { document.getElementById('pycode').value = m; }, MARK);
 await projectPanel(A.page, true); await ctl(A.page, '#proj-editor', true); await press(A.page, '#hw-projpop-close');
 const stateA = await fA.evaluate(() => window.__hwNg.viewState()), runsA = runsOf(stateA);
-const hregA = await probeSeg(fA, 'hregions'), pyA = await probeSeg(fA, 'py');
-check('A: the result layers serve labels', hregA.status === 200 && hregA.labeled > 0 && pyA.status === 200 && pyA.labeled > 0, `${JSON.stringify(hregA)} | ${JSON.stringify(pyA)}`);
+const runA = await probeSeg(fA, 'onnx'), pyA = await probeSeg(fA, 'py');
+check('A: the result layers serve labels', runA.status === 200 && runA.labeled > 0 && pyA.status === 200 && pyA.labeled > 0, `${JSON.stringify(runA)} | ${JSON.stringify(pyA)}`);
 let [dl] = await Promise.all([A.page.waitForEvent('download', { timeout: 120000 }), press(A.page, '#hw-save-project')]);   // Annotate's button
 const FILE = path.join(OUT, 'project.allineate.zip'); await dl.saveAs(FILE);
 const saved = new Uint8Array(fs.readFileSync(FILE)), lastA = await A.page.evaluate(() => window.__project.last);
@@ -254,8 +253,8 @@ check('A: "Save to project" downloads one .allineate.zip and says what it contai
 let P = null; try { P = await readProject(saved); } catch (e) { check('the saved file reads back', false, e.message); }
 if (P) {
   const m = P.manifest, kinds = m.model_runs.map((r) => r.params.kind);
-  check('the file: view, runs (hregions; py with its code as an entry), labels, editor code, who and when',
-    kinds.includes('hregions') && m.model_runs.some((r) => r.params.kind === 'py' && r.code && P.code.get(r.code.entry) === CODE) && P.labels.length === 1
+  check('the file: view, runs (the model; py with its code as an entry), labels, editor code, who and when',
+    kinds.includes('onnx') && m.model_runs.some((r) => r.params.kind === 'py' && r.code && P.code.get(r.code.entry) === CODE) && P.labels.length === 1
     && P.code.get(m.editor_code && m.editor_code.entry) === MARK && m.created_by === 'e2e annotator' && Math.abs(Date.parse(m.created) - Date.now()) < 600000
     && !(m.view.neuroglancer.layers || []).some((l) => /^trace/.test(l.name)) && P.warnings.length === 0,
     `runs ${JSON.stringify(kinds)}, labels ${P.labels.map((l) => l.name)}, created ${m.created} by ${m.created_by}, warnings ${JSON.stringify(P.warnings)}`);
@@ -286,8 +285,7 @@ await shot(A.page, 'project_A');
 await A.ctx.close();
 
 // ---------------------------------------------------------------- B: a fresh profile, the file dropped on the page
-// B and C open the file in fresh profiles, where the pages regenerate the model runs (hierarchical regions on software
-// WebGPU). A page computing one can leave a call unanswered for minutes on a CI runner (a poll of the probe, a click: past
+// B and C open the file in fresh profiles, where the pages regenerate the model runs. A page computing one can leave a call unanswered for minutes on a CI runner (a poll of the probe, a click: past
 // the guard's default of 90 s), which is a model run being slow, not a hang. From here on each Playwright call may
 // take 10 minutes (demo/test/guard.mjs reads E2E_CALL_TIMEOUT_S at every call; a value set for the run is kept), and the
 // watchdog still bounds the whole test.
@@ -335,7 +333,7 @@ const msgsB = await events(fB), pyOutB = await fB.evaluate(() => window.__hwNg.p
 await B.page.waitForFunction(() => { const b = document.getElementById('rv-bar'); return b && !b.hidden && /editor/.test(b.textContent); }, null, { timeout: 15000 }).catch(() => null);
 const barB = await B.page.evaluate(() => { const b = document.getElementById('rv-bar'); return b && !b.hidden ? b.querySelector('span').textContent : ''; });
 check('B: the Python layer and the editor code wait for review (one banner, no native dialog, volume answers 403, nothing ran)',
-  pending.length === 1 && /^The project file project\.allineate\.zip carries Python for 1 layer and for the Python editor\. Nothing has run\.$/.test(barB)
+  pending.length === 1 && /^The project file project\.allineate\.zip carries Python for 1 layer and for the Python editor\. Nothing has run\. 1 layer waits for your approval: more to compute\.$/.test(barB)
   && !B.dialogs.some((d) => /Python/.test(d.msg) && !answerB(d.msg)) && before.status === 403 && !msgsB.some((m) => /^python: segmentation/.test(m)) && !/PROJECT-MARKER/.test(pyOutB),
   `pending ${JSON.stringify(pending.map((p) => p.name))}, banner "${barB}", probe ${JSON.stringify(before)}, dialogs ${B.dialogs.filter((d) => !answerB(d.msg)).length}`);
 const pycode0 = await B.page.evaluate(() => document.getElementById('pycode').value), modeB0 = await modeOf(B.page);
@@ -357,9 +355,12 @@ const rowsB = await B.page.$$eval('#regions-list li[data-id]', (ls) => ls.map((l
 await B.page.click('#regions-list .region-go'); await B.page.waitForSelector('#hw-facts', { timeout: 10000 }).catch(() => null); const boxB = await B.page.textContent('#hw-facts'), offB = await B.page.isDisabled('#hw-name');
 check('B: the list shows the four shapes from the file, with their labels, and they can be renamed (#254)', listB && rowsB.length === 4 && rowsB.some((r) => /E2e free label/.test(r)) && /from a file/.test(boxB) && !offB,
   `${listB ? '' : 'Annotate did not open; '}${JSON.stringify(rowsB)}`);
+// the model's weights are downloaded, and its layer computed, only when the person allows it
+await B.page.click('#rv-bar-review'); await B.page.check('#rv-dialog .rv-item input[type=checkbox]', { timeout: 10000 });
+await B.page.waitForFunction(() => !document.getElementById('rv-allow').disabled, null, { timeout: 10000 }); await B.page.click('#rv-allow');
 t0 = Date.now();
-const hregB = await probeSegPatient(fB, 'hregions');
-check('B: hierarchical regions are recomputed to the same labels', hregB.status === 200 && isDeepStrictEqual(hregB.hist, hregA.hist), `A ${JSON.stringify(hregA.hist)} | B ${JSON.stringify(hregB.hist || hregB)} (${secs(t0)}${hregB.retries ? `, asked ${hregB.retries + 1} times` : ''})`);
+const runB = await probeSegPatient(fB, 'onnx');
+check('B: the result of the model is recomputed to the same labels', runB.status === 200 && isDeepStrictEqual(runB.hist, runA.hist), `A ${JSON.stringify(runA.hist)} | B ${JSON.stringify(runB.hist || runB)} (${secs(t0)}${runB.retries ? `, asked ${runB.retries + 1} times` : ''})`);
 if (pending.length) {
   await B.page.click('#rv-bar-review');                                            // "Allow on this data until reload" in the review panel
   await B.page.waitForFunction(() => document.getElementById('rv-dialog').open, null, { timeout: 10000 }).catch(() => null);

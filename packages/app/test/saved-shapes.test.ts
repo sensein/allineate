@@ -824,22 +824,22 @@ describe('the saved file after every order of steps (#539)', () => {
     async (where) => {
       const p = await begin('a project');
       const m = onScreen(p);
-      p.hook.trace.set({ annotator: 'Ana' });
+      p.hook.trace.set({ annotator: 'Ana B.' }); // with a space: a random id in the file can have "Ana" in it
       await draw(p, 20);
       const id = p.hook.trace.shapes().find((s) => !m.has(s.id))!.id;
       await change(p, 'a comment', m);
       m.set(id, onScreen(p).get(id)!);
       const file = await p.exportLabels(true);
       expect(file).toContain('anonymous');
-      expect(file).not.toContain('Ana');
+      expect(file).not.toContain('Ana B.');
       if (where === 'this image') {
         const all = (await p.save()).flatMap((d) => d.shapes);
-        expect(all.find((s) => s.id === id)!.author).toBe('Ana');
-        expect(JSON.stringify(all.map((s) => s.records))).toContain('"by":"Ana"');
+        expect(all.find((s) => s.id === id)!.author).toBe('Ana B.');
+        expect(JSON.stringify(all.map((s) => s.records))).toContain('"by":"Ana B."');
       } else {
         await saveElsewhere(p, m, 1, true);
-        expect(JSON.stringify([...m.values()])).toContain('"by":"Ana"');
-        expect(p.hook.trace.shapes().find((s) => s.id === id)).toMatchObject({ author: 'Ana' });
+        expect(JSON.stringify([...m.values()])).toContain('"by":"Ana B."');
+        expect(p.hook.trace.shapes().find((s) => s.id === id)).toMatchObject({ author: 'Ana B.' });
       }
     },
   );
