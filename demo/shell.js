@@ -387,7 +387,7 @@ const byHand = {
 };
 const showLayers = (info) => { if (alignBar) alignBar.then((b) => b.refresh()); if (!layerList && !(info && info.beside)) return; (layerList ||= import('./open-data.js').then((m) => m.installLayerList({ root: $('layerlist'), core: () => { const h = hook(); return h && h.ready ? h.core : null; }, adjust: (l) => { colors.choose(l); window.__modes.openDisplay(); }, problem: (l) => { const h = hook(); return (h && h.layerProblem && h.layerProblem(l)) || ''; }, go: (at) => { const h = hook(); if (h && h.ready) h.core.viewer.position.restoreState(h.core.dimensionNames().map((k, i) => at['zyx'.indexOf(k)] ?? h.core.position()[i])); }, hand: byHand }))).then((l) => l.show(current && current.image === info ? info : null)); };
 let openData = null, dataNow = null;                                             // its promise, and the panel once it is there
-const dataPanel = () => (openData ||= import('./open-data.js').then((m) => (dataNow = m.installOpenData({ doc: document, show: (im) => showImage({ ...im, say: [unsaid(), im.say].filter(Boolean).join(' ') }), turn: () => { const n = opens; return () => n === opens; }, ask, log: (m, k) => banner.log(m, k), slabOf, loading: () => { const h = hook(); return !!current && (!h || !h.ready || h.core.viewer.display.isReady() === false); } }))).catch((e) => { openData = null; throw e; }));
+const dataPanel = () => (openData ||= import('./open-data.js').then((m) => (dataNow = m.installOpenData({ doc: document, show: (im) => showImage({ ...im, say: [unsaid(), im.say].filter(Boolean).join(' ') }), turn: () => { const n = opens; return () => n === opens; }, ask, log: (m, k) => banner.log(m, k), slabOf, open: { slab: openSample, image: openFound }, loading: () => { const h = hook(); return !!current && (!h || !h.ready || h.core.viewer.display.isReady() === false); } }))).catch((e) => { openData = null; throw e; }));
 const isLocal = (info) => !!info && info.files.some((f) => f.local);               // on the person's computer: its names go into a project file only, never into a link or a report
 const imageAt = (info) => ({ sub: '', stain: '', sample: '', session: '', mode: 'image', imageId: info.id, name: info.title || info.name, ...(isLocal(info) ? { local: true } : {}) });
 // An image that Explore's list asked for (openEntry), known by its files: the list stays as it is beside it.
@@ -431,7 +431,7 @@ function showImage(im, ng = null, what = 'link', arrangement = null) {
 }
 /** a link to a dataset, and no image chosen from it: Explore's list is that of the dataset; `keep`: it is already, with its filters */
 function noImage(dataset, keep = false) {
-  clearView('No image is open. Choose one in Explore, or with Open data.', 'No image'); document.body.dataset.hwStart = '1'; if (window.__modes) window.__modes.follow(dataset, { list: true, keep });
+  clearView('No image is open. Choose one in Explore, or press Open.', 'No image'); document.body.dataset.hwStart = '1'; if (window.__modes) window.__modes.follow(dataset, { list: true, keep });
 }
 /** the list of one other dataset, with the image of its card on the front page beside it, else the first of the list; nothing of 000108 is read; `note` is said over it, and not over what the person opens meanwhile */
 async function openList({ dataset, all }, note) {
@@ -1670,6 +1670,8 @@ async function openEntry({ assets: files, facts, opening, same = false, say = ''
   const mine = listed = { files, opening, same, say }, spec = view && view.ui && view.ui.image;
   try { const p = await dataPanel(); if (!spec) await p.openAssets(files, facts); else { const im = await p.fromSpec(spec, 'link', view.ng); if (im && listed === mine) await showImage(im, view.ng); } } finally { if (listed === mine) listed = null; }
 }
+/** an image that a card of "Open an image" stands for: as Explore opens it, and its list is then that of the dataset */
+async function openFound({ dataset, ...image }) { await openEntry(image); if (window.__modes && current && current.image) window.__modes.follow(dataset); }
 /** the files of the image on screen, as a project lists its sources */
 const imageSources = () => (current && current.image ? filesIn(current.image).slice(0, 5000).map((f) => ({ asset: f.dandi ? f.dandi.path : f.local ? f.local.path : f.name, ...(f.local ? { computer: true, folder: f.local.folder } : {}), ...(f.dandi ? { asset_id: f.dandi.asset, dandiset: f.dandi.dandiset, version: f.dandi.version } : {}), ...(f.url ? { url: f.url } : {}), size: f.size, digest: f.digest, layers: [current.channels[0].layer] })) : []);
 /** the slab on screen as a review set names one (#288, structures/set.ts): the strips of each stain as they were joined, and those of the archive that were left out */

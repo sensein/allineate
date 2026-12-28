@@ -67,6 +67,7 @@ import {
 import { factsIn, listedFacts, siteEntries } from './entries.js';
 import { inKnownSpace, knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
+import { installCards, type Openers } from './open-cards.js';
 import { leftText as leftOfLink, ONLY_IMAGES, readPasted, tooLong, type PastedLink } from './pasted-link.js';
 import { seenIn } from './layer-list.js';
 import { positive, twoWays } from './numbers.js';
@@ -106,6 +107,8 @@ export interface OpenDataOptions {
   ask?(why: string, what: string[]): Promise<boolean | null>;
   /** opens the slab of this page's own list that a pasted link names; false when it names none */
   slabOf?(link: PastedLink): Promise<boolean>;
+  /** opens what a card of the site's own datasets stands for (open-cards.ts); without it there are no cards */
+  open?: Openers;
   /** whether the image on screen is still loading: the small pictures of a list wait for it */
   loading?(): boolean;
   worker?: () => Worker;
@@ -278,9 +281,25 @@ export function installOpenData(o: OpenDataOptions) {
   const about = h('section', { id: 'od-about', hidden: true });
   const close = h('button', { type: 'button', id: 'od-close', 'aria-label': 'Close' }, 'Close');
   const dlg = h('dialog', { id: 'opendata', 'aria-labelledby': 'od-title' });
+  // three ways in, one at a time: `data-way` on the dialog says which (the styles hide the others)
+  const WAYS = { data: 'Datasets', link: 'From a link or number', here: 'From this computer' };
+  type Way = keyof typeof WAYS;
+  const ways = h(
+    'div',
+    { id: 'od-ways', role: 'group', 'aria-label': 'Where the image is' },
+    ...(Object.keys(WAYS) as Way[])
+      .filter((w) => w !== 'data' || o.open)
+      .map((w) => h('button', { type: 'button', id: `od-way-${w}`, onclick: () => (tell(''), go_(w)) }, WAYS[w])),
+  );
+  function go_(way: Way) {
+    dlg.dataset.way = way;
+    for (const b of ways.children) b.setAttribute('aria-pressed', String(b.id === `od-way-${way}`));
+    if (way === 'data') cards?.show();
+    else if (way === 'link') input.focus();
+  }
   dlg.append(
-    h('header', {}, h('h2', { id: 'od-title' }, 'Open data'), close),
-    h('div', { className: 'od-body' }, form, examples, folderBox, say, listBox, about),
+    h('header', {}, h('h2', { id: 'od-title' }, 'Open an image'), close),
+    h('div', { className: 'od-body' }, ways, form, examples, folderBox, say, listBox, about),
   );
   doc.body.append(dlg);
   close.onclick = () => dlg.close();
@@ -348,6 +367,21 @@ export function installOpenData(o: OpenDataOptions) {
     };
   };
   const COLLECTIONS = new URL('collections/', import.meta.url).href;
+  const cards = o.open
+    ? installCards({
+        base: COLLECTIONS,
+        open: o.open,
+        tell,
+        opening: () => dlg.close(),
+        files: (dandiset) => {
+          go_('link');
+          input.value = dandiset;
+          void look();
+        },
+      })
+    : null;
+  if (cards) say.before(cards.root);
+  go_(cards ? 'data' : 'link');
   /** notes what the site's list says about images */
   function lookIn(l: readonly { id: string; path: string }[]): void {
     for (const i of l) {
@@ -387,6 +421,8 @@ export function installOpenData(o: OpenDataOptions) {
   /** the images of the collection as they are found; false when something else was asked for meanwhile */
   async function list(c: Collection, mine: AbortController): Promise<boolean> {
     listBox.hidden = false;
+    listBox.dataset.way = c instanceof FolderCollection ? 'here' : 'link';
+    go_(listBox.dataset.way as Way);
     renderList();
     for await (const part of c.items(mine.signal)) {
       if (mine.signal.aborted) return false;
@@ -1382,9 +1418,10 @@ export function installOpenData(o: OpenDataOptions) {
       if (!about.hidden) leaveAbout();
       if (!dlg.open) dlg.showModal();
       if (text) {
+        go_('link');
         input.value = text;
         void look();
-      } else input.focus();
+      } else go_((dlg.dataset.way as Way | undefined) ?? 'link');
     },
     /** the panel again for the image on screen: resolves to what the person says now, null when nothing changes */
     correct(info: VolumeInfo): Promise<Said | null> {

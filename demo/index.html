@@ -111,6 +111,11 @@
   #od-rows { list-style:none; margin:8px 0; padding:0; max-height:52vh; overflow:auto; display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:6px; }
   #od-rows label { display:flex; gap:8px; align-items:center; margin:0; padding:5px; border:1px solid var(--line); border-radius:6px; color:var(--ink); cursor:pointer; } #od-rows li.on label { border-color:var(--accent); outline:1px solid var(--accent); }
   #od-rows input { width:auto; margin:0; } #od-rows canvas { width:72px; height:72px; flex:none; background:#222; border-radius:4px; } .od-name { overflow-wrap:anywhere; font-size:12px; } .od-name small { display:block; color:var(--muted); }
+  #od-ways { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 10px; } #opendata #od-ways button { padding:8px 16px; } #opendata #od-ways button[aria-pressed="true"] { background:var(--accent); border-color:var(--accent); color:#fff; } #opendata.od-asking #od-ways { display:none; }
+  #opendata:not([data-way="data"]) #od-data, #opendata:not([data-way="link"]) :is(#od-form, #od-examples), #opendata:not([data-way="here"]) #od-folder, #opendata[data-way="data"] #od-list, #opendata[data-way="link"] #od-list[data-way="here"], #opendata[data-way="here"] #od-list[data-way="link"], #opendata.od-asking #od-data { display:none; }
+  .od-cards { list-style:none; margin:8px 0; padding:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(min(150px, 45%), 1fr)); gap:10px; } #od-sets { grid-template-columns:repeat(auto-fill, minmax(min(200px, 100%), 1fr)); } #od-samples { max-height:58vh; overflow:auto; } #od-samples h3 { margin:10px 0 0; font-size:13px; }
+  #opendata .od-card { display:block; width:100%; padding:0 0 6px; overflow:hidden; text-align:left; border-radius:8px; } .od-card > :is(b, small) { display:block; padding:4px 8px 0; overflow-wrap:anywhere; } .od-card small { color:var(--muted); } #opendata .od-card:is(:hover, :focus-visible) { border-color:var(--accent); }
+  .od-pic { display:flex; align-items:center; justify-content:center; aspect-ratio:8/5; overflow:hidden; background:#000; } .od-pic > img { width:100%; height:100%; object-fit:contain; } .od-nopic { color:#bbb; font-size:12px; } .od-apart { display:flex; gap:10px; padding:4px 8px; } #od-set .od-row b { font-size:15px; } #opendata #od-find { flex:1 1 180px; }
   #opendata fieldset { border:1px solid var(--line); border-radius:8px; margin:10px 0; padding:8px 12px; } #opendata fieldset.od-first { border:2px solid var(--accent); } #opendata legend { font-weight:600; } #opendata fieldset input[type=text] { width:9em; display:inline-block; font-size:16px; }
   #opendata fieldset label { display:inline; } #opendata fieldset label.od-check { display:flex; }
   #bn-about { width:auto; margin:0; padding:1px 8px; font-size:12px; flex:none; }
@@ -155,7 +160,7 @@
 </head>
 <body>
 <div id="banner" data-state="idle" role="status" aria-live="polite">
-  <div class="row"><button id="bn-toggle" aria-expanded="false" title="Show details">▸</button><span id="bn-dot"></span><span id="bn-line">Starting…</span><span id="bn-meta"></span><button id="open-data" type="button" aria-haspopup="dialog" title="Open images of any public dandiset or of a folder on this computer">Open data</button><button id="bn-about" type="button" aria-haspopup="dialog" title="About: data, software, models, publications, how AI was used, people and licences">About</button></div>
+  <div class="row"><button id="bn-toggle" aria-expanded="false" title="Show details">▸</button><span id="bn-dot"></span><span id="bn-line">Starting…</span><span id="bn-meta"></span><button id="open-data" type="button" aria-haspopup="dialog" title="Open an image: a dataset, a link or number, or files on this computer">Open</button><button id="bn-about" type="button" aria-haspopup="dialog" title="About: data, software, models, publications, how AI was used, people and licences">About</button></div>
   <div id="bn-bar"><i></i></div>
   <div id="bn-detail" hidden><ul id="bn-tasks"></ul><pre id="bn-log"></pre></div>
 </div>

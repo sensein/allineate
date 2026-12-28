@@ -578,7 +578,7 @@ function cover(w, h2, box) {
 // packages/app/src/front/cards.ts
 var out = (href, ...kids) => h("a", { href, target: "_blank", rel: "noopener" }, ...kids);
 var placed = /* @__PURE__ */ new WeakMap();
-var watch = new ResizeObserver((l) => l.forEach((e) => placed.get(e.target)?.()));
+var watch = null;
 function picture(p, width, height, lazy, name = "") {
   const img = h("img", { src: p.src, alt: p.alt, width, height, decoding: "async", ...lazy ? { loading: "lazy" } : {} });
   const line = h("i");
@@ -604,7 +604,7 @@ function picture(p, width, height, lazy, name = "") {
       m.style.top = `${Math.max(6, y + p.marks[i].y * height * k + 6)}px`;
     });
   });
-  watch.observe(box);
+  (watch ??= new ResizeObserver((l) => l.forEach((e) => placed.get(e.target)?.()))).observe(box);
   return box;
 }
 var facts = (d) => h("p", { className: "f-facts" }, d.what, h("br"), d.amount);

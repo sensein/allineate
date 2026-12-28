@@ -4727,7 +4727,7 @@ function cover(w, h2, box) {
 // packages/app/src/front/cards.ts
 var out = (href, ...kids) => h("a", { href, target: "_blank", rel: "noopener" }, ...kids);
 var placed = /* @__PURE__ */ new WeakMap();
-var watch = new ResizeObserver((l) => l.forEach((e) => placed.get(e.target)?.()));
+var watch = null;
 function picture(p, width, height, lazy, name = "") {
   const img = h("img", { src: p.src, alt: p.alt, width, height, decoding: "async", ...lazy ? { loading: "lazy" } : {} });
   const line = h("i");
@@ -4753,7 +4753,7 @@ function picture(p, width, height, lazy, name = "") {
       m.style.top = `${Math.max(6, y + p.marks[i].y * height * k + 6)}px`;
     });
   });
-  watch.observe(box);
+  (watch ??= new ResizeObserver((l) => l.forEach((e) => placed.get(e.target)?.()))).observe(box);
   return box;
 }
 var facts = (d) => h("p", { className: "f-facts" }, d.what, h("br"), d.amount);
@@ -9351,12 +9351,14 @@ async function installModes(o) {
     },
     "allineate"
   );
+  const openData = byId("open-data");
   const top = h(
     "header",
     { id: "hw-top" },
     h("a", { className: "hw-brand", href: "./", title: "Front page" }, "allineate"),
     whole,
     switcher,
+    openData,
     dataLine,
     status
   );
@@ -9942,9 +9944,8 @@ async function installModes(o) {
   adopt(labelFiles, ["trace-export", "trace-load", "trace-comments"]);
   const projClose = projPop.querySelector("#hw-projpop-close");
   if (projClose) projClose.before(annSec, labelFiles);
-  const openData = byId("open-data");
   const about = byId("bn-about");
-  const bannerRow = openData?.parentElement ?? null;
+  const bannerRow = about?.parentElement ?? null;
   const moreFirst = h("section", { className: "hw-items" });
   const viewerBtn = h(
     "button",
@@ -9962,7 +9963,7 @@ async function installModes(o) {
   const morePop = popButton(
     "hw-more",
     "More",
-    "More: open data, results, outlines, the viewer, about",
+    "More: results, outlines, the viewer, about",
     "•••",
     moreFirst,
     resultsSec,
@@ -10175,12 +10176,11 @@ async function installModes(o) {
   function placeShared() {
     const here = session.mode === "annotate";
     if (here) {
-      if (openData) moreFirst.append(openData);
       if (about) moreLast.append(about);
       moreState.append(status);
       if (setbar) look2.append(setbar);
     } else {
-      if (bannerRow) bannerRow.append(...[openData, about].filter((x) => x !== null));
+      if (bannerRow) bannerRow.append(...[about].filter((x) => x !== null));
       dataLine.after(status);
       if (setbar) viewBar.prepend(setbar);
     }
