@@ -1,7 +1,7 @@
 #!/bin/bash
-# Copy the torch-free hwseg modules into demo/py/hwseg so the browser (Pyodide) can import them.
+# Copy hwseg/labels.py (numpy only) into demo/py/hwseg so the browser (Pyodide) can import it.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$ROOT/demo/py/hwseg" && : > "$ROOT/demo/py/hwseg/__init__.py"
-for f in program wiring programs exposure labels; do cp "$ROOT/src/hwseg/$f.py" "$ROOT/demo/py/hwseg/$f.py"; done
+cp "$ROOT/src/hwseg/labels.py" "$ROOT/demo/py/hwseg/labels.py"
 echo "synced browser python modules"

@@ -49,11 +49,6 @@ function raceCancel(p, signal) {
 }
 
 // packages/runtime/src/backends/local.ts
-import { GPUEngine, parseProgram } from "./engine.js";
-import { isHier as isHier2, parseHier } from "./hier.js";
-import { components3 } from "./instances.js";
-import { FAMILIES as FAMILIES2 } from "./route.js";
-import { adjustLogVol, labelVolume, recommendExposure, segRegion, segVolume } from "./seg.js";
 import { Slab, Zarr } from "./zarr.js";
 
 // packages/core/src/source.ts
@@ -566,9 +561,6 @@ var ByteLru = class {
   }
 };
 
-// packages/runtime/src/geometry.ts
-import { scaledModel as scaledModel2 } from "./route.js";
-
 // packages/runtime/src/onnx.ts
 var MAX_ONNX_READ = 1024;
 var isInt = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
@@ -848,6 +840,9 @@ async function checkBytes(buf, want, what) {
   return u;
 }
 
+// packages/runtime/src/backends/onnx.ts
+import { webGpuCompatNote } from "./webgpu-compat.js";
+
 // packages/runtime/src/raw.ts
 var RawVolume = class {
   constructor(spec, base, fetchFn = (u) => fetch(u)) {
@@ -892,93 +887,23 @@ var RawVolume = class {
   }
 };
 
-// packages/runtime/src/tiler.ts
-function cropToCore(data, read, core, nz) {
-  const rh = read[1] - read[0];
-  const rw = read[3] - read[2];
-  if (data.length !== nz * rh * rw) throw new RangeError(`tile output has ${data.length} values, expected ${nz} x ${rh} x ${rw}`);
-  const ch = core[1] - core[0];
-  const cw = core[3] - core[2];
-  const oy = core[0] - read[0];
-  const ox = core[2] - read[2];
-  if (oy < 0 || ox < 0 || oy + ch > rh || ox + cw > rw) throw new RangeError("tile core is not inside its read box");
-  const out = new data.constructor(nz * ch * cw);
-  for (let z = 0; z < nz; z++) {
-    for (let y = 0; y < ch; y++) {
-      const s = (z * rh + oy + y) * rw + ox;
-      out.set(data.subarray(s, s + cw), (z * ch + y) * cw);
-    }
-  }
-  return out;
-}
-
 // packages/runtime/src/runner.ts
 var DEFAULT_LIMITS = { maxResultBytes: 768 * 2 ** 20, maxTiles: 400 };
 
-// packages/runtime/src/plan.ts
-import { haloFor } from "./engine.js";
-import { haloHier } from "./hier.js";
-import { scaledModel, FAMILIES } from "./route.js";
-var HAL = 32;
-function at2(xs, i) {
-  const x = xs[i];
-  if (x === void 0) throw new RangeError(`index ${i} out of range (length ${xs.length})`);
-  return x;
-}
-var isHierProgram = (prog) => !!prog.hier;
-function haloOf(prog, sp) {
-  if (!isHierProgram(prog)) return haloFor(prog, sp);
-  const h = haloHier(prog, sp);
-  h[0] = Math.min(at2(h, 0), Math.ceil((prog.meta.zhalo_um ?? 40) / at2(sp, 0)));
-  return h;
-}
-var maxTokens = (limits, d) => Math.floor(Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize ?? Infinity) / 4 / d);
-function tileSide(limits, d, zin, hal = HAL) {
-  return Math.max(96 + 2 * hal, Math.min(512, Math.floor(Math.sqrt(maxTokens(limits, d) * 0.8 / zin))));
-}
-
 // packages/runtime/src/geometry.ts
-var PROGRAM_BACKENDS2 = /* @__PURE__ */ new Set(["webgpu-program", "webgpu-hier"]);
-var ONNX_BACKENDS2 = /* @__PURE__ */ new Set(["onnx"]);
-var isHier = (p) => !!p && !!p.hier;
-var TILE_BUFFER_BYTES = 2 ** 30;
 function tilingFor(job, o) {
   const L = o.levels[job.level];
   if (!L) throw new RangeError(`level ${job.level} is not in the pyramid`);
+  if (!o.onnx?.tile) throw new RangeError(`${job.model}: onnx block missing`);
   const bounds = [L.shape[1], L.shape[2]];
-  if (job.onePass) return { core: null, halo: 0, align: "box", bounds };
-  let core;
-  let halo;
-  let tokens;
-  if (ONNX_BACKENDS2.has(o.backend)) {
-    if (!o.onnx?.tile) throw new RangeError(`${job.model}: onnx block missing`);
-    core = o.onnx.tile.core;
-    halo = o.onnx.tile.halo;
-  } else {
-    if (!o.prog) throw new RangeError(`${job.model}: program missing`);
-    if (!o.limits) throw new RangeError(`${job.model}: device limits missing`);
-    const hz = haloOf(o.prog, L.sp)[0];
-    const zin = Math.min(L.shape[0], job.z.zB2 - job.z.zA2 + 2 * hz);
-    const d = isHier(o.prog) ? o.prog.d[0] + 2 : o.prog.d;
-    const cap = o.maxBufferBytes ?? TILE_BUFFER_BYTES;
-    const lim = {
-      maxStorageBufferBindingSize: Math.min(o.limits.maxStorageBufferBindingSize, cap),
-      maxBufferSize: Math.min(o.limits.maxBufferSize ?? o.limits.maxStorageBufferBindingSize, cap)
-    };
-    halo = HAL;
-    core = tileSide(lim, d, zin, halo) - 2 * halo;
-    tokens = (core + 2 * halo) ** 2 * zin;
-  }
+  const { core, halo } = o.onnx.tile;
   const want = job.tile;
-  if (want) {
-    if (want.core <= core && want.halo === halo) return { core: want.core, halo, align: want.align, bounds, ...tokens ? { tokens } : {} };
-    return { core, halo, align: want.align, bounds, replaced: want, ...tokens ? { tokens } : {} };
-  }
-  return { core, halo, align: (o.fresh ?? !!job.fresh) && o.viewIndependent ? "lattice" : "box", bounds, ...tokens ? { tokens } : {} };
+  if (want && want.core <= core && want.halo === halo) return { core: want.core, halo, align: want.align, bounds };
+  if (want) return { core, halo, align: want.align, bounds, replaced: want };
+  return { core, halo, align: job.fresh ? "lattice" : "box", bounds };
 }
 
 // packages/runtime/src/backends/onnx.ts
-import { webGpuCompatNote } from "./webgpu-compat.js";
 var TRANSIENT_GPU = /device\s*(?:was\s+|is\s+|has\s+been\s+)?lost|lost\s+device|out\s*of\s*memory|\bOOM\b|allocation\s+failed|failed\s+to\s+allocate/i;
 var COMPILE_GPU = new RegExp(
   [
@@ -1179,7 +1104,7 @@ var OnnxBackend = class {
     throwIfCancelled(ctx.signal);
     const norm = await this.norm(job, vol, spec);
     const perTile = spec.norm === "view" && !norm;
-    const t = tilingFor(job, { backend: "onnx", levels: vol.levels, onnx: spec, viewIndependent: true, fresh: !!job.fresh });
+    const t = tilingFor(job, { levels: vol.levels, onnx: spec });
     const sp = [...vol.levels[job.level].sp];
     return {
       key: job.key,
@@ -1481,25 +1406,6 @@ var SyntheticVolume = class {
 };
 
 // packages/runtime/src/backends/local.ts
-async function onDevice(ctx, engine, call) {
-  let on = false;
-  try {
-    return await call(
-      (stage) => {
-        if (stage !== "run") return;
-        throwIfCancelled(ctx.signal);
-        if (engine && !on) ctx.gpu?.(on = true);
-      },
-      () => {
-        if (on) ctx.gpu?.(on = false);
-        throwIfCancelled(ctx.signal);
-        if (engine) ctx.gpu?.(on = true);
-      }
-    );
-  } finally {
-    if (on) ctx.gpu?.(false);
-  }
-}
 var Volumes = class {
   constructor(base) {
     this.base = base;
@@ -1548,186 +1454,54 @@ var Volumes = class {
     return p;
   }
 };
-var Programs = class {
-  constructor(base) {
-    this.base = base;
-  }
-  base;
-  index = null;
-  progs = /* @__PURE__ */ new Map();
-  get(key) {
-    let p = this.progs.get(key);
-    if (!p) {
-      p = (async () => {
-        this.index ??= fetch(new URL("index.json", this.base)).then((r2) => {
-          if (!r2.ok) throw new Error(`model index: HTTP ${r2.status}`);
-          return r2.json();
-        });
-        const e = (await this.index)[key];
-        if (!e) throw new Error(`model '${key}' is not in models/index.json`);
-        const r = await fetch(new URL(e.file, this.base));
-        if (!r.ok) throw new Error(`model '${key}': HTTP ${r.status}`);
-        const t = await r.text();
-        return isHier2(t) ? parseHier(t) : parseProgram(t);
-      })();
-      this.progs.set(key, p);
-      p.catch(() => this.progs.delete(key));
-    }
-    return p;
-  }
-};
-var caps = (id, gpu, viewIndependent) => ({
-  id,
-  gpu,
-  worker: true,
-  blend: "crop",
-  viewIndependent
-});
-function keepObjects(objs, tile, job) {
-  const [Y0, , X0] = tile.read;
-  const [cy0, cy1, cx0, cx1] = tile.core;
-  const out = [];
-  for (const c of objs) {
-    const y = Y0 + c.y;
-    const x = X0 + c.x;
-    const z = job.z.zA2 + c.z;
-    if (y >= cy0 && y < cy1 && x >= cx0 && x < cx1 && z >= job.z.zA - 0.5 && z < job.z.zB - 0.5) out.push({ ...c, y, x, z });
-  }
-  return out;
-}
-var u32 = (a) => a instanceof Uint32Array ? a : Uint32Array.from(a);
 var LocalBackends = class {
   constructor(modelsBase, where, onnx = {}) {
     this.modelsBase = modelsBase;
     this.where = where;
     this.onnx = onnx;
-    this.programs = new Programs(modelsBase);
     this.volumes = new Volumes(modelsBase);
   }
   modelsBase;
   where;
   onnx;
-  engine = null;
   volumes;
-  programs;
   info = null;
   backends = /* @__PURE__ */ new Map();
   ortP = null;
-  /** create the WebGPU device (once); the exported networks can run without one */
+  /** whether a WebGPU device can be had here, asked once (ONNX Runtime makes its own); the networks can run without one */
   init() {
     return this.info ??= (async () => {
       const gpu = globalThis.navigator?.gpu;
-      if (!gpu) return { where: this.where, gpu: false, limits: null, adapter: null, error: "WebGPU not available" };
+      if (!gpu) return { where: this.where, gpu: false, adapter: null, error: "WebGPU not available" };
       try {
-        this.engine = await GPUEngine.create();
         const ad = await gpu.requestAdapter();
-        const i = ad?.info ?? {};
+        if (!ad) throw new Error("no WebGPU adapter");
+        (await ad.requestDevice()).destroy();
+        const i = ad.info ?? {};
         return {
           where: this.where,
           gpu: true,
-          limits: { ...this.engine.limits },
           adapter: {
             vendor: String(i.vendor ?? ""),
             architecture: String(i.architecture ?? ""),
             description: String(i.description ?? ""),
-            isFallbackAdapter: !!(i.isFallbackAdapter ?? ad?.isFallbackAdapter),
-            f16: !!ad?.features?.has("shader-f16")
+            isFallbackAdapter: !!(i.isFallbackAdapter ?? ad.isFallbackAdapter),
+            f16: !!ad.features?.has("shader-f16")
           }
         };
       } catch (e) {
-        return { where: this.where, gpu: false, limits: null, adapter: null, error: String(e.message ?? e) };
+        return { where: this.where, gpu: false, adapter: null, error: String(e.message ?? e) };
       }
     })();
-  }
-  needEngine() {
-    if (!this.engine) throw new Error("no WebGPU: segmentation unavailable");
-    return this.engine;
-  }
-  /** the exposure window of a field of view (the `exposure` program over a mosaic of patches), rounded as links store it */
-  async exposure(src, level, zl, box, ctx = {}) {
-    await this.init();
-    const vol = await this.volumes.open(src);
-    const prog = await this.programs.get("exposure");
-    const engine = this.needEngine();
-    const r = await onDevice(ctx, engine, (onStage) => recommendExposure(vol, engine, prog, level, zl, ...box, { onStage }));
-    return { lo: +r.lo.toFixed(4), hi: +r.hi.toFixed(4), gamma: +r.gamma.toFixed(4) };
   }
   backend(id) {
     let b = this.backends.get(id);
     if (!b) {
-      if (PROGRAM_BACKENDS2.has(id) || id === "composite") b = this.programBackend(id);
-      else if (ONNX_BACKENDS2.has(id)) b = this.onnxBackend();
-      else throw new Error(`no backend '${id}' in this context`);
+      if (id !== "onnx") throw new Error(`no backend '${id}' in this context`);
+      b = this.onnxBackend();
       this.backends.set(id, b);
     }
     return b;
-  }
-  programBackend(id) {
-    const capsOf = () => caps(id, true, id === "webgpu-hier");
-    return {
-      id,
-      prepare: async (job, ctx = {}) => {
-        await this.init();
-        const engine = this.needEngine();
-        const vol = await this.volumes.open(job.src);
-        throwIfCancelled(ctx.signal);
-        const prog = job.onePass ? null : await this.programs.get(job.model);
-        const c = capsOf();
-        const t = tilingFor(job, {
-          backend: id,
-          levels: vol.levels,
-          prog,
-          limits: engine.limits,
-          viewIndependent: c.viewIndependent,
-          fresh: !!job.fresh
-        });
-        return {
-          key: job.key,
-          core: t.core,
-          halo: t.halo,
-          align: t.align,
-          bounds: t.bounds,
-          caps: c,
-          info: { ...t.tokens ? { tokens: t.tokens } : {}, ...t.replaced ? { replaced: t.replaced } : {} }
-        };
-      },
-      runTile: async (prep, job, tile, ctx = {}) => {
-        await this.init();
-        const engine = this.needEngine();
-        const vol = await this.volumes.open(job.src);
-        const P = job.params;
-        const rec = P.rec;
-        const adjust = rec ? (v) => adjustLogVol(v, rec.lo, rec.hi, { b: 0, c: 1, g: rec.gamma }) : null;
-        throwIfCancelled(ctx.signal);
-        if (job.onePass) return this.regionsTile(job, tile, vol, engine, adjust, ctx);
-        const prog = await this.programs.get(job.model);
-        const [Y0, Y1, X0, X1] = tile.read;
-        const { zA2, zB2 } = job.z;
-        const t0 = performance.now();
-        const r = await onDevice(
-          ctx,
-          engine,
-          (onStage, between) => segVolume(vol, engine, prog, job.level, zA2, zB2, Y0, Y1, X0, X1, adjust, { halo: false, onStage, between })
-        );
-        const t1 = performance.now();
-        const info = () => ({ ms: { model: Math.round(t1 - t0), labels: Math.round(performance.now() - t1) } });
-        if (job.output === "classes" || job.kind === "vessels") {
-          const fam = FAMILIES2[String(P.family ?? job.model)];
-          if (!fam) throw new Error(`no model family for ${job.model}`);
-          const lab = cropToCore(u32(labelVolume(fam.kind, r)), tile.read, tile.core, r.nz);
-          return { lab, z0: zA2, z1: zA2 + r.nz, n: 0, info: info() };
-        }
-        const t3 = components3(r.out.seg, r.dims, r.ox, r.oy, r.w, r.h, r.nz, 0);
-        return {
-          lab: cropToCore(t3.lab, tile.read, tile.core, r.nz),
-          z0: zA2,
-          z1: zA2 + r.nz,
-          n: t3.n,
-          objs: keepObjects(t3.objs, tile, job),
-          info: info()
-        };
-      }
-    };
   }
   /** exported networks: ONNX Runtime Web (one per context, integrity-checked), weights by URL with a sha256 check */
   onnxBackend() {
@@ -1761,67 +1535,10 @@ var LocalBackends = class {
       weightsBase: o.weightsBase ?? new URL("weights/", this.modelsBase).href
     });
   }
-  /** one-pass region maps: hierarchical regions (labels 1-6 depth bands, 7 white matter, 8 tissue) or the composite model */
-  async regionsTile(job, tile, vol, engine, adjust, ctx) {
-    const [y0, y1, x0, x1] = tile.core;
-    const zl = job.z.zA;
-    if (job.backend !== "composite") {
-      const prog = await this.programs.get(job.model);
-      const r = await onDevice(
-        ctx,
-        engine,
-        (onStage, between) => segRegion(vol, engine, prog, job.level, zl, y0, y1, x0, x1, null, { halo: false, onStage, between })
-      );
-      const { w: w2, h: h2 } = r;
-      const lab2 = new Uint32Array(w2 * h2);
-      const names = ["L1", "L2", "L3", "L4", "L5", "L6", "WM"];
-      for (let y = 0; y < h2; y++) {
-        for (let x = 0; x < w2; x++) {
-          const i = (r.oy + y) * r.dims[2] + r.ox + x;
-          let k = 0;
-          for (let n = 0; n < names.length; n++) {
-            if (r.out[names[n]][i] > 0.5) {
-              k = n + 1;
-              break;
-            }
-          }
-          if (!k && r.out.tissue[i] > 0.5) k = 8;
-          lab2[y * w2 + x] = k;
-        }
-      }
-      return { lab: lab2, z0: zl, z1: zl + 1, n: 0 };
-    }
-    const [kt, kc] = job.components ?? ["fable_tissue", "fable_cortex_wm"];
-    const [pT, pC] = [await this.programs.get(kt), await this.programs.get(kc)];
-    const rT = await onDevice(
-      ctx,
-      engine,
-      (onStage) => segRegion(vol, engine, pT, job.level, zl, y0, y1, x0, x1, adjust, { halo: false, onStage })
-    );
-    const rC = await onDevice(
-      ctx,
-      engine,
-      (onStage) => segRegion(vol, engine, pC, job.level, zl, y0, y1, x0, x1, adjust, { halo: false, onStage })
-    );
-    const { w, h } = rT;
-    const tis = new Uint8Array(w * h);
-    const wm = new Uint8Array(w * h);
-    const lab = new Uint32Array(w * h);
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const q2 = y * w + x;
-        tis[q2] = rT.out.tissue[(rT.oy + y) * rT.dims[2] + rT.ox + x] > 0.5 ? 1 : 0;
-        wm[q2] = rC.out.wm[(rC.oy + y) * rC.dims[2] + rC.ox + x] > 0.5 ? 1 : 0;
-        lab[q2] = tis[q2] ? wm[q2] ? 2 : 1 : 0;
-      }
-    }
-    return { lab, z0: zl, z1: zl + 1, n: 0, extra: { tis, wm } };
-  }
 };
 
 // packages/runtime/src/protocol.ts
 var isObj = (x) => typeof x === "object" && x !== null && !Array.isArray(x);
-var isNum2 = (x) => typeof x === "number" && Number.isFinite(x);
 var isId = (x) => Number.isSafeInteger(x);
 function requestProblem(m) {
   if (!isObj(m)) return "the message is not an object";
@@ -1833,8 +1550,6 @@ function requestProblem(m) {
       return isObj(m["job"]) ? null : "'prepare' needs a job";
     case "tile":
       return isObj(m["prep"]) && isObj(m["job"]) && isObj(m["tile"]) ? null : "'tile' needs prep, job and tile";
-    case "exposure":
-      return isObj(m["src"]) && isNum2(m["level"]) && isNum2(m["zl"]) && Array.isArray(m["box"]) ? null : "'exposure' needs src, level, zl and box";
     case "cancel":
       return isId(m["target"]) ? null : "'cancel' needs a target id";
     default:
@@ -1847,7 +1562,6 @@ function transferables(o) {
     if (a.buffer instanceof ArrayBuffer && a.byteOffset === 0 && a.byteLength === a.buffer.byteLength) out.add(a.buffer);
   };
   add(o.lab);
-  for (const m of Object.values(o.extra ?? {})) add(m);
   for (const f of o.float ?? []) add(f);
   return [...out];
 }
@@ -1892,8 +1606,6 @@ async function handle(m, signal) {
       );
       return { value: out, transfer: transferables(out) };
     }
-    case "exposure":
-      return { value: await exclusive(signal, () => host.exposure(m.src, m.level, m.zl, m.box, { signal, gpu })) };
     default:
       throw new Error(`unknown request type ${JSON.stringify(m.type)}`);
   }

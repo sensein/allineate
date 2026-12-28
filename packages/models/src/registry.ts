@@ -91,7 +91,6 @@ export interface ModelEntry {
   status: Status;
   files: ModelFile[];
   input: { stains: string[]; spacing_um: [number, number]; [k: string]: unknown };
-  components?: string[];
   menu?: { note?: string; hook_label?: string };
   zoom_um_per_px?: [number, number];
   run?: RunSpec;
@@ -172,8 +171,6 @@ export function validate(schema: JsonSchema, value: unknown, root: JsonSchema = 
   }
   return errs;
 }
-
-const NEEDS_FILES = ['webgpu-program', 'webgpu-hier', 'onnx'];
 
 /** Whether a value fits a setting: its type, its range, its choices. */
 export function settingFits(s: RunSetting, v: unknown): boolean {
@@ -319,10 +316,7 @@ export function checkRegistry(reg: Registry, schema: JsonSchema | null = null): 
     ids.add(m.id);
   }
   for (const m of reg.models) {
-    const components = m.components ?? [];
-    for (const c of components) if (!ids.has(c)) errs.push(`${m.id}: unknown component ${c}`);
-    if (m.backend === 'composite' && !components.length) errs.push(`${m.id}: composite without components`);
-    if (NEEDS_FILES.includes(m.backend) && !m.files.length) errs.push(`${m.id}: ${m.backend} needs files`);
+    if (m.backend === 'onnx' && !m.files.length) errs.push(`${m.id}: ${m.backend} needs files`);
     for (const f of m.files)
       if ([f.path, f.url, f.name].filter((x) => !!x).length !== 1) errs.push(`${m.id}: each file needs exactly one of path / url / name`);
     if ((m.backend === 'onnx') !== !!m.onnx) errs.push(`${m.id}: an onnx block goes with backend onnx, and only with it`);

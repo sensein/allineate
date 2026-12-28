@@ -14,7 +14,6 @@ import {
   sourceUrls,
   upsertLayer,
   viewKey,
-  withExposure,
   type LayerSpec,
   type ViewState,
 } from '../src/index.js';
@@ -84,15 +83,6 @@ describe('layer list edits', () => {
     expect(out[2]!.annotationColor).toBe('#fff');
     expect(removeLayers(out, 'my notes').map((l) => l.name)).toEqual(['strip', 'allineate detections']);
     expect(removeLayers(out, (l) => l.type === 'annotation').map((l) => l.name)).toEqual(['strip']);
-  });
-  it('exposure goes on the first image layer, only when its shader has our sliders', () => {
-    const rec = { lo: 4.12345, hi: 8.98765, gamma: 0.7777 };
-    const out = withExposure([image, { ...image, name: 'second' }], rec);
-    expect(out[0]!.shaderControls).toEqual({ lo: 4.12, hi: 8.99, gamma: 0.78 });
-    expect(out[1]!.shaderControls).toBeUndefined();
-    expect(withExposure([{ ...image, shader: 'void main(){}' }], rec)[0]!.shaderControls).toBeUndefined();
-    expect(withExposure([image], null)).toEqual([image]);
-    expect(image.shaderControls).toBeUndefined();
   });
   it('segmentation layer defaults', () => {
     expect(segLayer('allineate x', 'precomputed://u', 0.4, { segmentColors: { 1: '#fff' } })).toEqual({

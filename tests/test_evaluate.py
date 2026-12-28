@@ -610,14 +610,12 @@ def test_onnx_adapter_matches_torch(tmp_path):
     assert np.allclose(a.proba, b.proba, atol=1e-5)
 
 
-def test_program_reference_model_on_the_public_sample():
-    pytest.importorskip("torch")
+def test_reference_model_on_the_public_sample():
     vs = [v for v in V.load_public_sample() if v.level in (0, 1) and v.meta["stain"] == "LEC"][:4]
-    ref = M.resolve("program:hier_vessels")
-    assert ref.classes == ["background", "vessel_segment"] and ref.object_classes == ["vessel_segment"]
-    assert ref.gate_quantity == "fg_fraction" and M.log_blobs().gate_quantity == "density"
+    ref = M.resolve("builtin:voxel-blobs")
+    assert M.otsu_tissue().gate_quantity == "fg_fraction" and ref.gate_quantity == M.log_blobs().gate_quantity == "density"
     r = K.reference_agreement(K.Runner(M.otsu_tissue()), [K.Runner(ref)], vs, n_boot=20)
-    agg = r["references"]["hier_vessels"]
+    agg = r["references"][ref.name]
     assert agg["n"] == 4 and agg["fg_dice"]["est"] is not None and agg["class_pairs"] == []
 
 
@@ -684,11 +682,9 @@ def test_gate_content_feeds_scripts_model_gates_report(tmp_path):
     spec = importlib.util.spec_from_file_location("gate_report", f"{root}/scripts/model_gates/report.py")
     gr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gr)
-    reg = json.loads(pathlib.Path(f"{root}/demo/models/registry.json").read_text())
-    m = dict(id="otsu_test", files=[])
-    rep = gr.gate_report(m, reg, {}, data, {})
+    rep = gr.gate_report(dict(id="otsu_test", files=[]), data)
     assert rep["gates"]["levels"]["status"] == "pass" and rep["gates"]["coverage"]["status"] == "not run"
-    assert rep["decided_status"] == "experimental"                       # coverage / time not measured by the harness
+    assert rep["decided_status"] == "experimental"                       # coverage and time are not measured by the harness
 
 
 def test_cli_accuracy_from_label_document_directories(tmp_path):

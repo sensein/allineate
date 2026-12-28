@@ -1,5 +1,5 @@
 // Runtime benchmark records name hardware, never hosts (security review, issue #44): the record the benchmark writes
-// (scripts/bench_record.mjs) and the committed results and report (docs/dev/bench/, docs/dev/RUNTIME-BENCHMARKS.md).
+// (scripts/bench_record.mjs) and the committed results and report (docs/dev/bench/, docs/dev/ONNX-BROWSER.md).
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -42,7 +42,7 @@ describe('benchmark record', () => {
     expect(publicPartition(undefined)).toBeNull();
   });
   it('has no host or node field, whatever the environment or the page reported', () => {
-    const page = { device, cases: [{ name: 'hier_vessels', tile_ms: [1] }], node: FAKE_NODE, host: FAKE_NODE };
+    const page = { device, cases: [{ name: 'unet3d_tissue', tile_ms: [1] }], node: FAKE_NODE, host: FAKE_NODE };
     const r = benchRecord(page, {
       mode: 'hw',
       options: { tiles: 2 },
@@ -64,6 +64,6 @@ describe('benchmark record', () => {
       expect(text, f).not.toMatch(HOSTISH);
       expect(JSON.parse(text).hardware, f).toBeTruthy();
     }
-    expect(fs.readFileSync(path.join(ROOT, 'docs/dev/RUNTIME-BENCHMARKS.md'), 'utf8')).not.toMatch(HOSTISH);
+    expect(fs.readFileSync(path.join(ROOT, 'docs/dev/ONNX-BROWSER.md'), 'utf8')).not.toMatch(HOSTISH);
   });
 });

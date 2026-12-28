@@ -94,7 +94,7 @@ without a format change.
  "created_by": "annotator name or null",
  "app": {"name": "allineate", "url": "https://sensein.group/allineate/"},
  "view": {
-  "ui": {"stain": "YO", "sub": "MITU01", "sample": "98", "mode": "slab", "model": "hier_regions", "...": "..."},
+  "ui": {"stain": "YO", "sub": "MITU01", "sample": "98", "mode": "slab", "model": "unet3d_tissue", "...": "..."},
   "neuroglancer": {"position": [], "layers": [{"name": "hwseg regions (hierarchical)", "type": "segmentation", "source": "run:0"}]}
  },
  "sources": [{"zarr": "<uuid>", "dandiset": "000108", "sub": "MITU01", "stain": "YO", "sample": "98", "layers": ["..."]}],

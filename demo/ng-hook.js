@@ -3,12 +3,10 @@
 // exactly that field of view, runs it through the segmentation runtime (runtime.js, packages/runtime: backends in a Web Worker,
 // tiling, cancellation, tile cache) and writes the results back as layers. Triggered by a button, or automatically (debounced)
 // once the view settles; moving the view cancels a run in progress.
-import { parseProgram } from './engine.js';
-import { parseHier, isHier } from './hier.js';
 import { loadRegistry, runProblems, runSettings } from './registry.js';
 import { Zarr, Slab, clamp, CHUNK_CACHE, freeChunks, outOfMemory, PARTS } from './zarr.js';
 import { UNPACK } from './unpack.js';
-import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, partialText, isCancelled, throwIfCancelled, PROGRAM_BACKENDS } from './runtime.js';
+import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, partialText, isCancelled, throwIfCancelled } from './runtime.js';
 import { installTrace } from './trace-ui.js';
 import { installTouch } from './touch-ui.js';
 import { fractionalTransform } from './trace.js';
@@ -17,7 +15,7 @@ import { PYTHON_MAX, pythonValues } from './python-run.js';
 import {
   colorLook, colorSetOf, contrastPerPart, grayAuto, isColorShader, isColorStack, isDark, partVolumes, pixelsIn, openedControls, valueWindow, FILE_CHANNELS_MAX,
   applied, inverse, besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
-  assembleLabels, memoryLimits, viewLimits, ViewerMemory, MissingParts, segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, PART_OF_VIEW, markPart, CACHE_POLICY, Lru, Behind,
+  assembleLabels, memoryLimits, viewLimits, ViewerMemory, MissingParts, segLayer as coreSegLayer, replaceLayers, viewKey, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, PART_OF_VIEW, markPart, CACHE_POLICY, Lru, Behind,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
   VolumeError, Joins, Wanted, pixelSize, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, openedByShell, withoutHash, takeView, FRAME_HASH, registryMap, runWeights,
 } from './core.js';
@@ -308,8 +306,7 @@ for (const t of early.splice(0)) say(t);
 if (FRAMED) say('this page is inside a page of another site, which can cover and click it: Python code from links will not run here');
 
 const HERE = (p) => new URL(p, import.meta.url).href;                     // the page is /ng/index.html; models live next to this module
-const index = await (await fetch(HERE('models/index.json'))).json(), programs = {};
-// The registry decides how every model runs (backend, task, components): the menu, runs and regenerations all come from the
+// The registry decides how every model runs (backend, task): the menu, runs and regenerations all come from the
 // checked registry only (loadRegistry: schema and acceptance-gate checks). If it cannot be loaded or fails its checks, no
 // registry model can run and the panel says why; the raw registry.json is never used instead, as it skips those checks.
 let REG = { models: [] }, REG_ERROR = null;
@@ -333,17 +330,15 @@ runtime = new SegRuntime({ registry: REG, workerUrl: HERE('runtime-worker.js' + 
   pageBackends: { pyodide: pyBackend() }, onnx: onnxOpt });
 let device = null;
 try { device = await runtime.init(); } catch (e) { say('segmentation runtime unavailable: ' + e.message); }
-if (!device || !device.gpu) say('no WebGPU: detection unavailable' + (device && device.error ? ` (${device.error})` : ''));
+if (!device || !device.gpu) say('no WebGPU: models run on the processor, which is slower' + (device && device.error ? ` (${device.error})` : ''));
 // the compute backend, for the shell's badge: known at start when WebGPU is missing or pinned off, then from each run's progress.
-// Choosing another model drops what the last one reported (a stale fallback must not follow it); program backends (cells,
-// hierarchical regions) compute on WebGPU directly and report no provider of their own, so they show GPU.
+// Choosing another model drops what the last one reported (a stale fallback must not follow it).
 const baseEp = !device || !device.gpu ? { ep: 'wasm', epReason: 'WebGPU is not available in this browser' + (device && device.error ? ` (${device.error})` : '') }
   : onnxOpt.ep === 'wasm' ? { ep: 'wasm', epReason: 'WebGPU skipped: the WASM provider is pinned (?ortep=wasm)' } : null;
 let epModel = null;
 function epForModel(key) {
   if (key === epModel) return; epModel = key;
-  const entry = REG && REG.models.find((m) => m.id === key), prog = !!entry && PROGRAM_BACKENDS.has(entry.backend);
-  window.__hwNg.ep = { reset: true, ...(prog && device && device.gpu ? { ep: 'webgpu', epReason: 'WebGPU compute' } : baseEp || {}) };
+  window.__hwNg.ep = { reset: true, ...(baseEp || {}) };
 }
 window.__hwNg.ep = baseEp; window.__hwNg.epForModel = epForModel;
 // model menu from the registry (issue #6): stable models listed (none yet: the select shows a disabled placeholder); experimental ones only behind the "experimental" toggle, with a warning;
@@ -367,16 +362,15 @@ function syncRun() { const s_ = document.getElementById('hw-m'), b_ = document.g
 // a registry key that is not in the select (retired, or named by a script) gets a hidden option of its own
 document.getElementById('hw-m').addEventListener('change', () => epForModel(document.getElementById('hw-m').value));
 function ensureOption(key) { const s_ = document.getElementById('hw-m'); if (key && ![...s_.options].some((o) => o.value === key)) { const o = new Option(key, key); o.hidden = true; s_.add(o); } return key; }
-// the run context (issue #69): zarr ids this site lists, program and registry model ids, and the checked registry's
+// the run context (issue #69): zarr ids this site lists, and the checked registry's
 // entries run parameters are checked against (backend, precision, tiling: runschema.ts, #133). Without assets.json no run is accepted.
 { let zarrIds = new Set(), stains = new Set(); try { const list = await siteAssets(); zarrIds = new Set(list.map((a) => a.zarr)); stains = new Set(list.map((a) => a.stain)); } catch (e) { say('could not load assets.json: segmentations from links are refused'); }
   // where exported networks' weights come from, as the runtime works it out (#58): registry paths against the site, file names against
   // models/weights/ or the page's ?weights= base; the consent prompt names the file's URL
   let weightsBase = HERE('models/weights/');
   try { if (onnxOpt.weightsBase) weightsBase = new URL(onnxOpt.weightsBase, location.href).href; } catch { /* keep the site's */ }
-  runCtx = { origin: 'link', zarrIds, stains, fileIds: fileVolumes, openZarrs: { has: (id) => { const z = ownZarr(); return !!z && zarrsIn(z).includes(id); } }, models: new Set([...Object.keys(index), ...REG.models.map((m) => m.id)]),
+  runCtx = { origin: 'link', zarrIds, stains, fileIds: fileVolumes, openZarrs: { has: (id) => { const z = ownZarr(); return !!z && zarrsIn(z).includes(id); } },
     registry: registryMap(REG.models), siteBase: HERE('./'), weightsBase }; }
-const getProgram = async (k) => programs[k] ||= (async () => { const t = await (await fetch(HERE(`models/${index[k].file}`))).text(); return isHier(t) ? parseHier(t) : parseProgram(t); })();
 const sources = {};
 
 // ---- read the view: the field of view comes from the view state (position, zoom, panel size) through the viewer core
@@ -396,18 +390,6 @@ async function openSource({ ids, virtual, seams, joined }) {
   return Object.assign(Object.create(null), { z, off });
 }
 
-// Marching squares on a binary mask -> line segments (in mask pixel coordinates). Neuroglancer annotations have no region type,
-// so class boundaries (tissue vs background, gray vs white) are drawn as contour lines.
-function contourSegments(mask, w, h) {
-  const segs = [], at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : mask[y * w + x]);
-  for (let y = -1; y < h; y++) for (let x = -1; x < w; x++) {
-    const c = at(x, y) | (at(x + 1, y) << 1) | (at(x + 1, y + 1) << 2) | (at(x, y + 1) << 3); if (c === 0 || c === 15) continue;
-    const T = [x + 1, y + 0.5], R = [x + 1.5, y + 1], B = [x + 1, y + 1.5], L = [x + 0.5, y + 1];   // midpoints of the cell edges (cell centre at x+1,y+1)
-    const tbl = { 1: [[L, T]], 2: [[T, R]], 3: [[L, R]], 4: [[R, B]], 5: [[L, T], [R, B]], 6: [[T, B]], 7: [[L, B]], 8: [[L, B]], 9: [[T, B]], 10: [[T, R], [L, B]], 11: [[R, B]], 12: [[L, R]], 13: [[T, R]], 14: [[L, T]] };
-    for (const [a, b] of tbl[c]) segs.push([a, b]);
-  }
-  return segs;
-}
 // The run covers the visible field of view plus a 15% margin on every side (padRange, core): the viewport can change once the layer
 // panel opens or the window is resized, and the view is read at the moment of the click.
 const ofTrace = (name) => /^trace: /.test(name);
@@ -415,9 +397,9 @@ function setSegAlpha(a) {                                                      /
   segAlpha = Math.max(0, Math.min(1, +a)); return core.setSelectedAlpha(segAlpha, (name) => !ofTrace(name));
 }
 function setFillAlpha(a) { fillAlpha = Math.max(0, Math.min(1, +a)); return core.setSelectedAlpha(fillAlpha, ofTrace); }   // the fill of the annotations
-// Replace the app's result layers (`allineate ...`, or `hwseg ...` from older links) and set the exposure window on the image layer. The viewer core restores only the
+// Replace the app's result layers (`allineate ...`, or `hwseg ...` from older links). The viewer core restores only the
 // layer list: view, layout and display dimensions are never reset, and the mouse hover state cannot break on the new layers.
-function applyHwLayers(specs, rec) { core.setLayers((cur) => withExposure(replaceLayers(cur, (l) => isHwLayer(l.name), specs), rec)); }
+function applyHwLayers(specs) { core.setLayers((cur) => replaceLayers(cur, (l) => isHwLayer(l.name), specs)); }
 // ---- Python bridge: Pyodide runs inside this page; `ng` (demo/py/ng_prelude.py) reads the current view and writes back layers
 // Pyodide is served by this site (issue #70): <site>/vendor/pyodide/<version>/ holds the files pinned in demo/vendor/runtime.js. The
 // script tag carries the pinned digest, and the lock file comes from that module, so each wheel is fetched with `integrity`.
@@ -687,39 +669,29 @@ function pyBackend() {
 }
 
 // ---- a run from the view: plan the chosen registry model on the field of view (runtime planJob: level, box and z slab as the
-// acceptance gates checked them), add what the plan needs from the data (exposure window), run it
+// acceptance gates checked them), run it
 // (a new run: the backend picks the tiling, stored in the link), then show it by the model's output kind
-const NO_GPU = { maxStorageBufferBindingSize: 0, maxBufferSize: 0 };
-const REGION_COLORS = { 1: '#fde725', 2: '#aadc32', 3: '#5ec962', 4: '#21918c', 5: '#3b528b', 6: '#6e2896', 7: '#d7d7eb', 8: '#5ac878' };
-const LINE_SHADER = 'void main() { setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0); }';   // thin lines, no endpoint markers
-function applyResult(specs, rec) { rebaseView(); applyHwLayers(specs, rec); }   // our own layer write is not a view change
+function applyResult(specs) { rebaseView(); applyHwLayers(specs); }   // our own layer write is not a view change
 async function detect(ctx) {
   needRegistry();
   const { signal } = ctx, key = $('hw-m').value, entry = REG.models.find((m) => m.id === key);
   epForModel(key);
   if (!entry) throw new Error(`model '${key}' is not in the model registry`);
-  const gpu = !!(device && device.gpu), onnx = entry.backend === 'onnx';
-  if (!gpu && !onnx) { say('no WebGPU: only the ONNX models (WASM) can run here'); return; }
   window.__hwNg.runs++;
   const j = core.state(), fov = await probeFov(), d = j.dimensions || {};
   if (!(d.x && d.y && d.z)) throw new Error('state has no x/y/z dimensions');
   const srcSpec = imageSource(j); notForFiles(srcSpec, 'models'); const src = await openSource(srcSpec), zarr = src.z, off = src.off, A = axisIdx(d);
   const gx0 = [fov.tl[A.x], fov.br[A.x]].sort((a, b) => a - b), gy0 = [fov.tl[A.y], fov.br[A.y]].sort((a, b) => a - b), gx = padRange(gx0), gy = padRange(gy0);
   if (!(gx[1] - gx[0] > 1 && gy[1] - gy[0] > 1)) throw new Error(`show the x-y plane (displayDimensions x, y, z and layout xy) [dims ${Object.keys(d)} x ${gx} y ${gy} tl ${fov.tl} br ${fov.br}]`);
-  // the programs the planner sizes levels and tiles with (the worker parses its own copy)
-  const parts = (entry.components || []).filter((c) => c !== 'exposure'), progs = parts.length ? await Promise.all(parts.map(getProgram)) : null;
-  const prog = PROGRAM_BACKENDS.has(entry.backend) ? await getProgram(key) : null;
   throwIfCancelled(signal);                                                      // a cancel ends the job at once; stop here too (no stale messages)
   const onnxRun = onnxOpt.precision ? { precision: onnxOpt.precision } : {};        // exported networks: the weights' precision is a run parameter (links keep it)
-  const { plan, params, needs } = planJob(entry, { prog, progs, levels: zarr.levels, view: { gx: gx0, gy: gy0 }, lz: fov.c[A.z] - off[0], fovW: fov.w, off,
-    limits: runtime.deviceLimits() || NO_GPU, nz: Math.max(1, +$('hw-nz').value || 1), ...(onnx ? onnxRun : {}), src: srcSpec });
+  const { plan, params } = planJob(entry, { levels: zarr.levels, view: { gx: gx0, gy: gy0 }, lz: fov.c[A.z] - off[0], fovW: fov.w, off,
+    nz: Math.max(1, +$('hw-nz').value || 1), ...onnxRun, src: srcSpec });
   if (!params) {
     say(`zoom in first: ${entry.label} ${entry.zoom_um_per_px ? `is declared for ${entry.zoom_um_per_px[0]}-${entry.zoom_um_per_px[1]} um/px` : 'needs a field of view of a few mm'} (this view is ${(plan.viewUmPerPx ?? plan.umPerPx).toFixed(0)} um/px)`);
     return;
   }
-  const P = { ...params }, label = P.model || key, zl = P.zl ?? plan.zl, [y0, y1, x0, x1] = P.box;
-  let rec = null;
-  if (needs.exposure && gpu) { say(`${label}: streaming exposure window over ${x1 - x0}x${y1 - y0} voxels at level ${P.level}...`); rec = P.rec = await runtime.exposure(srcSpec, P.level, zl, P.box, signal); }
+  const P = { ...params }, label = P.model, zl = plan.zl, [y0, y1, x0, x1] = P.box;
   const R = await runtime.run(P, { signal, fresh: true, say, onProgress: (p) => {
     ctx.progress(p);
     if (p.ep) window.__hwNg.ep = p.ep;                                           // 'prepared' and each tile: the provider as soon as it is known
@@ -737,38 +709,16 @@ async function detect(ctx) {
   // what the tiles ran on (R.variant: weights, provider and precision of the last computed tile, else prepare's; issue #111), which
   // differs from prepare's when WebGPU failed at run time (epFallback; the precision can change with it, fp32 on WebGPU -> fp16 on WASM)
   const v = R.variant || {};
-  const onnxInfo = onnx ? { ...(R.prep.info || {}), ...(v.ep ? { ep: v.ep } : {}), ...(v.precision ? { precision: v.precision } : {}),
-    ...(R.info && R.info.epFallback ? { epFallback: R.info.epFallback } : {}) } : null;
+  info.onnx = { ...(R.prep.info || {}), ...(v.ep ? { ep: v.ep } : {}), ...(v.precision ? { precision: v.precision } : {}),
+    ...(R.info && R.info.epFallback ? { epFallback: R.info.epFallback } : {}) };                     // execution provider, precision, weights, normalization
   info.variant = R.variant || null;                                   // provenance: the weights, provider and precision the result was made with
-  if (onnx) info.onnx = onnxInfo;                                    // execution provider, precision, weights, normalization
-  const c = { P, R, rec, j, d, off, zarr, umPerPx: plan.umPerPx, info, key, entry };
-  if (P.kind === 'regions') showRegions(c); else if (P.kind === 'hregions') showHRegions(c); else showObjects(c);
+  showObjects({ P, R, j, d, off, zarr, umPerPx: plan.umPerPx, info, key, entry });
   if (!R.complete) say(partialText(R));                                          // the last word: what was found is only a part (issue #421)
 }
-// composite regions model: gray / white matter labels plus outlines (Neuroglancer annotations have no region type: contour lines)
-function showRegions({ P, R, rec, j, d, off, zarr, umPerPx, info }) {
-  const keys = Object.keys(d), pos = j.position || [], [y0, y1, x0, x1] = P.box, w = x1 - x0, h = y1 - y0, f = 2 ** P.level, { tis, wm } = R.extra;
-  const toG = (p) => { const g = { z: P.zl * f + off[0], y: (y0 + p[1]) * f + off[1], x: (x0 + p[0]) * f + off[2] }; return keys.map((kk, q) => (g[kk] !== undefined ? g[kk] : pos[q] || 0)); };
-  const mk = (segs, tag) => segs.map((s2, i) => ({ type: 'line', id: tag + i, pointA: toG(s2[0]), pointB: toG(s2[1]) }));
-  const layers = [['allineate tissue outline', '#ffd23c', mk(contourSegments(tis, w, h), 't')], ['allineate cortex/white-matter boundary', '#3cd2ff', mk(contourSegments(wm, w, h), 'w')]];
-  const specs = [segLayer('allineate tissue / white-matter segmentation', segSource(putSeg(P, R.blocks), off, P.level, zarr), { segmentColors: { 1: '#ffa028', 2: '#3c8cff' } })];
-  for (const [name, col, ann] of layers) specs.push({ type: 'annotation', name, annotationColor: col, shader: LINE_SHADER, source: { url: 'local://annotations', transform: { outputDimensions: Object.fromEntries(keys.map((kk) => [kk, d[kk]])) } }, annotations: ann });
-  applyResult(specs, rec);
-  const tp = 100 * tis.reduce((a, b) => a + b, 0) / (w * h), wp = 100 * wm.reduce((a, b) => a + b, 0) / (w * h);
-  say(`${layers[0][2].length} outline + ${layers[1][2].length} cortex/WM segments (tissue ${tp.toFixed(0)}%, white matter ${wp.toFixed(0)}%, level ${P.level}, ${umPerPx.toFixed(0)} um/px, FOV ${w}x${h} voxels)`);
-  window.__hwNg.last = { ...info, regions: true, outline: layers[0][2].length, boundary: layers[1][2].length, tissuePct: tp, wmPct: wp, fov: [w, h] };
-}
-// hierarchical regions: labels 1-6 depth bands, 7 white matter, 8 other tissue
-function showHRegions({ P, R, off, zarr, umPerPx, info }) {
-  applyResult([segLayer('allineate regions (hierarchical): depth bands / white matter', segSource(putSeg(P, R.blocks), off, P.level, zarr), { segmentColors: REGION_COLORS })], null);
-  const lab = R.blocks[0].lab, n = lab.length, cnt = new Array(9).fill(0); for (let i = 0; i < n; i++) cnt[lab[i]]++;
-  say(`hierarchical regions at level ${P.level} (${umPerPx.toFixed(0)} um/px): tissue ${(100 * (n - cnt[0]) / n).toFixed(0)}%, white matter ${(100 * cnt[7] / n).toFixed(0)}%, bands I-VI ${(100 * cnt.slice(1, 7).reduce((a, b) => a + b, 0) / n).toFixed(0)}%`);
-  window.__hwNg.last = { ...info, hregions: true, fov: [P.box[3] - P.box[2], P.box[1] - P.box[0]], counts: cnt };
-}
-// cells (one id per linked object, plus a hidden layer of object centres / extents) and vessels (class labels)
-function showObjects({ P, R, rec, j, d, off, zarr, umPerPx, info, key, entry }) {
-  const onnx = !!entry && entry.backend === 'onnx', semantic = onnx && entry.outputs.type === 'semantic';   // ONNX networks: a class mask or instances
-  const isVessel = P.kind === 'vessels' || semantic, f = 2 ** P.level, sL = zarr.levels[P.level].sp, L0 = zarr.levels[0], comps = R.comps;
+// objects (one id each, plus a hidden layer of object centres / extents) or a class mask
+function showObjects({ P, R, j, d, off, zarr, umPerPx, info, key, entry }) {
+  const semantic = entry.outputs.type === 'semantic',   // a class mask or instances
+    f = 2 ** P.level, sL = zarr.levels[P.level].sp, L0 = zarr.levels[0], comps = R.comps;
   // voxel (run level, local) -> Neuroglancer global voxel (level 0 + translation); the radii are the measured 3-D extents.
   // Annotation space = the viewer's own dimensions in the same order (t, z, y, x): any other space reorders the global
   // dimensions and resets the view. Dimensions we do not segment (t) take the current position and radius 1.
@@ -777,13 +727,13 @@ function showObjects({ P, R, rec, j, d, off, zarr, umPerPx, info, key, entry }) 
     const rad = { z: Math.max(1, c.rz * sL[0] / L0.sp[0]), y: Math.max(1, c.ry * sL[1] / L0.sp[1]), x: Math.max(1, c.rx * sL[2] / L0.sp[2]) };
     return { type: 'ellipsoid', id: 'd' + i, center: keys.map((kk, q) => (g[kk] !== undefined ? g[kk] : pos[q] || 0)), radii: keys.map((kk) => rad[kk] || 1) }; });
   // the segmentation (voxel labels) is the result; the object centres / extents are an optional, hidden annotation layer
-  const name = onnx ? `allineate ${entry.outputs.classes[0]} segmentation (${key})` : isVessel ? 'allineate vessel segmentation' : 'allineate cell segmentation';
+  const name = `allineate ${entry.outputs.classes[0]} segmentation (${key})`;
   const specs = [segLayer(name + (R.complete ? '' : PART_OF_VIEW), segSource(putSeg(P, R.blocks), off, P.level, zarr))]; notePart(P, R, off);
-  if (!isVessel) specs.push({ type: 'annotation', name: LAYER, visible: false, annotationColor: '#ff3cc8', source: { url: 'local://annotations', transform: { outputDimensions: dimJSON } }, annotations: ann });
-  applyResult(specs, rec);
+  if (!semantic) specs.push({ type: 'annotation', name: LAYER, visible: false, annotationColor: '#ff3cc8', source: { url: 'local://annotations', transform: { outputDimensions: dimJSON } }, annotations: ann });
+  applyResult(specs);
   const nz = P.zB - P.zA, tiles = `${R.nUsed} tile${R.nUsed === 1 ? '' : 's'}${R.cached ? `, ${R.cached} from cache` : ''}`;
-  const oi = info.onnx || {}, how = onnx ? `ONNX Runtime ${oi.ep} ${oi.precision}${oi.epFallback ? ` (${oi.epFallback})` : ''}, ${R.seconds.toFixed(0)} s` : (rec ? `exposure gamma ${rec.gamma.toFixed(2)}` : 'in-model contrast normalisation');
-  say(`segmentation: ${semantic ? entry.outputs.classes[0] + ' mask' : isVessel ? 'vessel mask' : ann.length + (onnx ? ' nuclei' : ' cells')} over ${onnx ? P.zB2 - P.zA2 : nz} planes (${P.model}, level ${P.level}, ${umPerPx.toFixed(1)} um/px, ${how}, ${tiles})`);
+  const oi = info.onnx, how = `ONNX Runtime ${oi.ep} ${oi.precision}${oi.epFallback ? ` (${oi.epFallback})` : ''}, ${R.seconds.toFixed(0)} s`;
+  say(`segmentation: ${semantic ? entry.outputs.classes[0] + ' mask' : ann.length + ' nuclei'} over ${P.zB2 - P.zA2} planes (${P.model}, level ${P.level}, ${umPerPx.toFixed(1)} um/px, ${how}, ${tiles})`);
   window.__hwNg.last = { ...info, n: ann.length, model: P.model, planes: nz, fov: [P.box[3] - P.box[2], P.box[1] - P.box[0]],
     zspan: ann.length ? [Math.min(...comps.map((c) => c.z)), Math.max(...comps.map((c) => c.z))] : null, meanRz: comps.length ? comps.reduce((a_, c) => a_ + c.rz, 0) / comps.length : 0,
     edgeZ: comps.filter((c) => c.edgeZ).length };
@@ -829,7 +779,7 @@ async function findShapes(ctx, choice, o) {
   const { z: zarr, off } = await openSource(srcSpec), A = axisIdx(d), span = (i) => [fov.tl[i], fov.br[i]].sort((a, b) => a - b), gx = span(A.x), gy = span(A.y), z = fov.c[A.z];
   if (!(gx[1] - gx[0] > 1 && gy[1] - gy[0] > 1)) throw new Error('A model reads the xy plane. Show that plane, then run again.');
   throwIfCancelled(signal);
-  const on = traceApi.drawnOnto(), context = 2 * (entry.onnx.z_context ?? 4), { plan, params } = planJob(entry, { levels: zarr.levels, view: { gx, gy }, lz: z - off[0], fovW: fov.w, off, limits: runtime.deviceLimits() || NO_GPU, nz: pick.planes - context, src: srcSpec, ...(onnxOpt.precision ? { precision: onnxOpt.precision } : {}) });
+  const on = traceApi.drawnOnto(), context = 2 * (entry.onnx.z_context ?? 4), { plan, params } = planJob(entry, { levels: zarr.levels, view: { gx, gy }, lz: z - off[0], fovW: fov.w, off, nz: pick.planes - context, src: srcSpec, ...(onnxOpt.precision ? { precision: onnxOpt.precision } : {}) });
   if (!params) throw new Error('The view is too wide for this model. Zoom in, then run again.');
   const settings = runSettings(entry, choice.settings), R = await runtime.run(params, { signal, fresh: true, say, settings, pause: ctx.pause, pauseDuring: ctx.pauseDuring, onProgress: (p) => { if (p.phase === 'prepare') o.onProgress({ step: 'model' }); else if (p.phase === 'tile' || p.phase === 'prepared') o.onProgress({ step: 'tile', done: p.done, total: p.total }); } });
   throwIfCancelled(signal);

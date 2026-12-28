@@ -6,7 +6,7 @@
 // no network. The runtime imports it from @hwseg/core.
 //
 // Versions (`RUN_SCHEMA_VERSION`; a writer may record it as `v`, a reader refuses a newer one):
-//   1: the pilot's kinds (cells, vessels, regions, hregions, py, trace), no tiling.
+//   1: py and trace, and the kinds of the pilot's own models (cells, vessels, regions, hregions), which this page no longer has (#646).
 //   2: `tile: {core, halo, align}` on tiled runs (the job runtime, #4), and `kind: 'onnx'` with `model`, an optional
 //      `precision` and `tile` (exported networks, #15).
 
@@ -14,10 +14,6 @@ export const RUN_SCHEMA_VERSION = 2;
 
 /** Fields of each kind. */
 export const RUN_FIELDS = {
-  cells: ['family', 'model', 'level', 'box', 'zA', 'zB', 'zA2', 'zB2', 'rec', 'src', 'tile'],
-  vessels: ['family', 'model', 'level', 'box', 'zA', 'zB', 'zA2', 'zB2', 'rec', 'src', 'tile'],
-  regions: ['level', 'zl', 'box', 'rec', 'src'],
-  hregions: ['level', 'zl', 'box', 'src'],
   onnx: ['model', 'level', 'box', 'zA', 'zB', 'zA2', 'zB2', 'src', 'precision', 'tile'],
   py: ['name', 'code', 'view'],
   trace: ['task', 'doc', 'level', 'src', 'loaded'],
@@ -25,46 +21,27 @@ export const RUN_FIELDS = {
 export type RunFieldKind = keyof typeof RUN_FIELDS;
 
 /** Fields a kind may leave out (`kind:field`). */
-export const RUN_OPTIONAL: ReadonlySet<string> = new Set([
-  'rec:cells',
-  'rec:vessels',
-  'loaded:trace',
-  'tile:cells',
-  'tile:vessels',
-  'tile:onnx',
-  'precision:onnx',
-]);
+export const RUN_OPTIONAL: ReadonlySet<string> = new Set(['loaded:trace', 'tile:onnx', 'precision:onnx']);
 
 /** Fields that appeared in a schema version (absent: version 1). A run that declares an older `v` may not carry them. */
 export const RUN_FIELD_SINCE: Readonly<Record<string, number>> = { tile: 2, precision: 2 };
 /** Kinds that appeared in a schema version (absent: version 1). */
 export const RUN_KIND_SINCE: Readonly<Record<string, number>> = { onnx: 2 };
 
-/** Registry backends by how they tile (runtime geometry.ts: PROGRAM_BACKENDS, ONNX_BACKENDS). */
-export const PROGRAM_BACKENDS: ReadonlySet<string> = new Set(['webgpu-program', 'webgpu-hier']);
+/** Registry backends that run an exported network. */
 export const ONNX_BACKENDS: ReadonlySet<string> = new Set(['onnx']);
 
-/** How a tiled run's tiles line up: on the run box (the pilot, regenerations) or on a lattice of the level (new runs of view-independent backends). */
+/** How a tiled run's tiles line up: on the run box (regenerations) or on a lattice of the level (new runs of view-independent backends). */
 export const TILE_ALIGNS = ['box', 'lattice'] as const;
 
-/** A tiling a run may store: core side (voxels at the run level) from `core[0]` to `core[1]`, and exactly this halo. */
+/**
+ * The tiling a run may store: exactly this core side (voxels at the run level) and halo, those of the registry entry's `onnx.tile`. The
+ * runtime's planner writes nothing else (tilingFor, #58), so a link cannot ask for more tiles, or other halos.
+ */
 export interface TileRule {
-  core: readonly [number, number];
+  core: number;
   halo: number;
 }
-
-/**
- * The tilings the runtime writes (packages/runtime plan.ts and geometry.ts), and so the ones a link may carry:
- * - WGSL programs (kinds cells and vessels): the planner's tile side, 160 to 512 voxels (tileSide), minus a 32-voxel halo
- *   (HAL) on each side;
- * - exported networks: exactly the registry entry's `onnx.tile` core and halo (96 and 16 for the 3-D U-Nets): the runtime's
- *   planner writes nothing else (tilingFor, #58).
- * The runtime uses a stored tiling only when it fits the device (otherwise it derives its own and says so); these bounds keep
- * a link from asking for more tiles, or other halos, than any writer makes.
- */
-export const TILE_RULES = {
-  program: { core: [96, 448], halo: 32 },
-} as const;
 
 /** The fields of a registry entry (demo/models/registry.json, @hwseg/models ModelEntry) that run parameters are checked against. */
 export interface RunModelEntry {
@@ -93,7 +70,7 @@ export function onnxTileRule(e: RunModelEntry): TileRule | null {
   const core = t?.core;
   const halo = t?.halo;
   if (!Number.isInteger(core) || !Number.isInteger(halo) || (core as number) < 1 || (halo as number) < 0) return null;
-  return { core: [core as number, core as number], halo: halo as number };
+  return { core: core as number, halo: halo as number };
 }
 
 /** What a run downloads before it can start: model weights, named so a page can tell runs of the same weights apart. */
