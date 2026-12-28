@@ -5,6 +5,11 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### Open an image, with pictures (issue #654)
+
+**Open** is in the top bar in every mode. It shows the datasets as pictures first, then a card for each slab or section. One press opens a slab
+with its stains. A link or a dandiset number, and a folder on your computer, are one press away. The button was called "Open data".
+
 ### The programs with hand-written weights are gone (issue #646)
 
 `fable_*`, `hier_*`, and the other programs with hand-written weights are no longer part of the page. An old link or project file that names

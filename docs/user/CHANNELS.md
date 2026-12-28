@@ -205,7 +205,7 @@ In a stitched view it reads the stitched slab of that stain at the place in view
 
 ## Opened images
 
-An image from **Open data** has the same controls whatever it is. Nothing changes until you move a slider.
+An image from another dataset or from your computer has the same controls whatever it is. Nothing changes until you move a slider.
 
 - **How an image opens**: a color image as stored; a gray one with nearly all of its values between black and white.
 - [**Auto**](#auto) works on them as on the stains. In a color image the controls act the same on red, green and blue (but saturation), so the hue

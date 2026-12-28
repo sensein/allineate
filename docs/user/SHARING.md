@@ -12,7 +12,7 @@ the link less than half as long. It is not secret: anybody who has the link can 
 - the view: position, zoom, layout, panel orientation, layer settings (opacity, shader controls), the data and model choices
   (subject, stain, sample, model, depth) and the mode the page shows;
 - the image layers (from the DANDI archive);
-- for an image from **Open data**: the dandiset and the files, in their order, with the pixel size and what is known about each plane.
+- for an image opened by a link, a number, or from a list of files: the dandiset and the files, in their order, with the pixel size and what is known about each plane.
   One image is named by its path and asset id; a stack by the paths of its files, written short, so that a link to hundreds
   of slides stays a few thousand characters long. The page that opens the link asks the archive for the files again and checks that they are the same. When an
   OME-Zarr was changed on DANDI in the meantime, it still opens, and the page says so: check your outlines then. An image

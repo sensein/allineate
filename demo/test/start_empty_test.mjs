@@ -3,6 +3,8 @@
 // work of another tab is named, and its image opens. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+import jpeg from 'jpeg-js';
+import { stubDandiApi } from './guard.mjs';
 import { watchCsp } from './csp_watch.mjs';
 const PORT = +(process.env.PORT || 8473), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
@@ -24,6 +26,13 @@ const state = (p) => p.evaluate(() => {
 const opened = (p) => p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && window.__shell.current && h.ready; }, null, { timeout: 90000 }).then(() => true, () => false);
 const cardsOf = await (await fetch(`http://127.0.0.1:${PORT}/collections/index.json`)).json().then((j) => j.datasets.filter((d) => d.front && !d.front.hidden).map((d) => d.name));
 
+/** the archive answers for the photo of a slab with a small made-up one */
+async function photoOf(ctx, sample) {
+  const e = (await (await fetch(`http://127.0.0.1:${PORT}/collections/000108.json`)).json()).entries.find((q) => q.props.sample === sample), id = e.open.assets[0].asset, body = jpeg.encode({ width: 300, height: 200, data: Buffer.alloc(240000, 180) }, 90).data;
+  const json = (r, v) => r.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(v) });
+  await stubDandiApi(ctx, (r) => { const u = r.request().url(); return json(r, u.includes('/info/') ? { asset_id: id, blob: id, zarr: null, path: e.path, size: body.length, modified: '2026-01-02T00:00:00Z', metadata: { digest: { 'dandi:dandi-etag': `${'1'.repeat(32)}-1` } } } : /versions\/[^/]+\/$/.test(u) ? { name: 'Made-up', license: ['spdx:CC-BY-4.0'] } : /dandisets\/\d+\/$/.test(u) ? { embargo_status: 'OPEN' } : { count: 0, next: null, results: [] }); });
+  await ctx.route(`https://dandiarchive.s3.amazonaws.com/blobs/**/${id}*`, (r) => r.fulfill({ contentType: 'image/jpeg', headers: { 'access-control-allow-origin': '*', 'access-control-expose-headers': '*' }, body }));
+}
 for (const [mode, title] of [['explore', 'Choose what to open'], ['annotate', 'Nothing to annotate yet'], ['review', 'Nothing to review yet'], ['workbench', 'Nothing is open yet']]) {
   const p = await fresh(`?app=${mode}`); await p.waitForSelector('#hw-start .f-card', { timeout: 30000 }).catch(() => {}); await sleep(5000);
   const s = await state(p); check(`${mode}: no image is open, and nothing is read from the archive`, !s.current && !p.read.length, p.read.slice(0, 3).join(' '));
@@ -56,7 +65,7 @@ check('the list shows its small pictures', await p.waitForFunction(() => documen
   await p.fill('#od-find', 'no such thing'); check('a search without a result says so', /Nothing here/.test(await p.textContent('#od-samples'))); await p.click('#od-sets-back');
   await p.click('#od-sets [data-dataset="000108"]'); await p.waitForSelector('#od-samples .od-card'); await p.fill('#od-find', '33'); const found = await names('#od-samples .od-card'); check('a slab is found by its number, the exact one first', found[0] === 'Slab 33', found.join(', ')); check('and nothing was read from the archive so far', !p.read.length, p.read.slice(0, 3).join(' '));
   await p.click('#od-samples .od-card >> nth=0'); check('one press opens it, in the same mode, with its stains', await opened(p) && !(await dialog()) && await p.evaluate(() => { const c = window.__shell.current; return window.__modes.mode === 'annotate' && c.at.sample === '33' && c.at.mode === 'slab'; }) && await p.isVisible('button:text-is("LEC")'));
-  await p.click('#open-data'); check('"Open" is there again, where the person left it', await p.inputValue('#od-find') === '33'); await p.click('#od-samples .od-apart button >> nth=0'); check('the photo of the slab opens by itself', await p.waitForFunction(() => !document.getElementById('opendata').open && window.__shell.current?.image, null, { timeout: 90000 }).then(() => true, () => false));
+  await p.click('#open-data'); check('"Open" is there again, where the person left it', await p.inputValue('#od-find') === '33'); await photoOf(p.context(), '33'); await p.click('#od-samples .od-apart button >> nth=0'); check('the photo of the slab opens by itself', await p.waitForFunction(() => !document.getElementById('opendata').open && window.__shell.current?.image, null, { timeout: 90000 }).then(() => true, () => false));
   await p.click('#open-data'); await p.click('#od-way-here'); check('the other two ways are one press away', await p.isVisible('#od-pick') && !(await p.isVisible('#od-samples')) && (await p.click('#od-way-link'), await p.isVisible('#od-input')) && !(await p.isVisible('#od-pick'))); await p.keyboard.press('Escape'); check('no error', !p.errors.length, p.errors.join(' ; ')); await p.context().close(); }
 for (const a of ['?app=explore&sub=MITU01', '?app=annotate&sub=MITU01&sample=33&stain=YO']) {
   const p = await fresh(a); check(`${a} opens its slab as before`, await opened(p) && !(await state(p)).start, JSON.stringify(await state(p))); await p.context().close();
