@@ -5,6 +5,11 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### The MRI beside a slab shows its own regions
+
+With **Regions** on, the MRI beside a slab has the outlines that were made on it. Until now it had those of the slab, which lie a little off it.
+Names and colors are the same in both. Regions that the file says not to use are now named in the list of warnings, for the slab too.
+
 ### Fill and opacity of the annotations
 
 **Display** has a line **Annotations** when shapes are filled: **Fill** (`Shift + H`) shows or hides the fill of all of them, and **Opacity** sets how
