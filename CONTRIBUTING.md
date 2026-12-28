@@ -1,6 +1,6 @@
 # Contributing to allineate
 
-**Before you change the page, read [design/DECISIONS.md](docs/design/DECISIONS.md).** It says what is decided, what is built, and which mockups to follow.
+**Before you change the page, read [design/DECISIONS.md](docs/design/DECISIONS.md).** It says what is decided and what is built.
 
 This guide is for people, and for AI agents working for people. Work is tracked as GitHub issues under the meta issue
 [#1](https://github.com/sensein/allineate/issues/1). The plan behind the issues is
