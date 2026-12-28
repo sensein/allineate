@@ -97,13 +97,17 @@ from hwseg.labels import (
     is_accepted_consensus,
     is_outline_only,
     is_record,
+    is_tilted,
     join_copies,
     join_numbers,
     join_records,
     join_same_shapes,
+    on_tilted,
+    polygon_points,
     polygon_rings,
     shape_id,
     shape_key,
+    tilted_reach,
     validate,
     validate_deep,
 )
@@ -678,6 +682,8 @@ def _in_region_um(p: np.ndarray, a: Annotation, vol: VolumeRef) -> np.ndarray:
     if a.type == "box":
         lo, hi = np.asarray(g["min_um"], float), np.asarray(g["max_um"], float)
         return np.all((p >= lo - _TOL) & (p <= hi + _TOL), axis=1)
+    if is_tilted(g["plane"]):
+        return on_tilted(p, g, tilted_reach(g["plane"], vol.voxel_size_um) + _TOL)
     ax = "zyx".index(g["plane"]["axis"])
     others = [i for i in range(3) if i != ax]
     near = np.abs(p[:, ax] - g["plane"]["position_um"]) <= vol.voxel_size_um[ax] / 2.0 + _TOL
@@ -2403,12 +2409,7 @@ def crop_to_view(doc: LabelDocument, view: VolumeRef, *, doc_id: str | None = No
         elif a.type == "box":
             pts = np.array([g["min_um"], g["max_um"]], float)
         else:
-            ax = "zyx".index(g["plane"]["axis"])
-            others = [i for i in range(3) if i != ax]
-            v = np.concatenate(polygon_rings(g))
-            pts = np.zeros((len(v), 3))
-            pts[:, others] = v
-            pts[:, ax] = g["plane"]["position_um"]
+            pts = polygon_points(g)
         a_lo, a_hi = pts.min(0), pts.max(0)
         if np.all(a_lo < hi) and np.all(a_hi >= lo):
             keep[aid] = a

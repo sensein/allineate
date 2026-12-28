@@ -273,6 +273,7 @@ export function installSetViews(o: SetViewsOptions) {
             name: other(b.role),
           });
         else bringIn(b);
+        opens(b);
         const drawn = shapesOn(b) ?? [];
         shapes.set(
           b.role,
@@ -297,6 +298,13 @@ export function installSetViews(o: SetViewsOptions) {
       if (target && fine(b)) target.value = fine(b)!;
     }
   }
+  const open = new WeakSet<Beside>();
+  /** says once that a view shows the picture, and that a person can draw on it; not while the layers are being made */
+  function opens(b: Beside): void {
+    if (!b.layer || !b.drawOn || open.has(b)) return;
+    open.add(b);
+    setTimeout(() => o.opened?.(b), 0);
+  }
   /** makes the layer of a picture that is opened when a view first shows it */
   function bringIn(b: Beside): void {
     const { load } = b;
@@ -306,7 +314,6 @@ export function installSetViews(o: SetViewsOptions) {
     load().then(
       (l) => {
         b.layer = l;
-        if (b.drawOn) o.opened?.(b);
         now();
       },
       (e: unknown) => {

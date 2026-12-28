@@ -542,7 +542,7 @@ async function otherFile({ url, bytes, called }) {
 /** reads the places for the image on screen; what went wrong is said in place of the picture */
 async function readRef(c) {
   await readDatasets(); const r = refOf(c); if (!r || r.list) return; const { file } = r.places;
-  if (!refAsked.has(file)) refAsked.set(file, fetch(file, { signal: AbortSignal.timeout(20000) }).then((q) => (q.ok ? q.json() : Promise.reject(new Error(String(q.status))))).then(async (list) => { const no = await otherFile(list.mri); refFiles.set(file, no ? { list, failed: no } : { list }); }, (e) => { refAsked.delete(file); refFiles.set(file, { failed: `The page could not read where the ${r.name.toLowerCase()} lies. Choose this view again to try again.` }); banner.log(`the places in the ${r.name.toLowerCase()} are not available: ${e.message}`, 'error'); }));
+  if (!refAsked.has(file)) refAsked.set(file, fetch(file, { signal: AbortSignal.timeout(20000) }).then((q) => (q.ok ? q.json() : Promise.reject(new Error(String(q.status))))).then(async (list) => { const no = await otherFile(list.mri); refFiles.set(file, no ? { list, failed: no } : { list }); }, (e) => { refAsked.delete(file); refFiles.set(file, { failed: `The page could not read where the ${r.name.toLowerCase()} lies. Reload the page to try again.` }); banner.log(`the places in the ${r.name.toLowerCase()} are not available: ${e.message}`, 'error'); }));
   await refAsked.get(file);
 }
 /** the image on screen as the list of places has it, and as a slab is described (slab-mri.ts) */
@@ -563,7 +563,8 @@ function showMap() {
 }
 /** opens another piece of the map: the same kind of image as on screen if it has one; `at`: at this point of the reference */
 async function openPiece(m, key, at) {
-  const r = refOf(current); if (!r || !r.list) return; const all = r.list.slabs[key].stains, mine = pieceNow(current, r), { image } = mine && all[mine.stain] && !all[mine.stain].no ? all[mine.stain] : Object.values(all)[0];
+  const r = refOf(current); if (!r || !r.list) return; const all = r.list.slabs[key].stains, mine = pieceNow(current, r); if (mine && mine.sample === key) { const h = hook(), to = at && h && h.ready && m.inSlab(r.list, mine, at); if (to) await m.goTo(h.core, () => { const q = hook(); return q && q.ready && q.core || null; }, to); return; }
+  const { image } = mine && all[mine.stain] && !all[mine.stain].no ? all[mine.stain] : Object.values(all)[0];
   const d = await fetch(`collections/${r.entries}`).then((q) => (q.ok ? q.json() : Promise.reject(new Error('the list of images did not come')))), e = d.entries.find((q) => q.path.endsWith(`/${image}`)); if (!e) throw new Error('it is not in the list of images');
   await openEntry({ assets: [{ dandiset: r.at.dandiset, version: r.at.version, path: e.path, ...e.open.assets[0] }], facts: [e.facts] });
   const c = current, n = c && refOf(c), to = at && n && n.at.path === e.path && m.inSlab(n.list, pieceNow(c, n), at); if (!to) return;
@@ -615,6 +616,8 @@ const stackChip = installStackChip({ root: document.querySelector('main'), core:
   async openStack(at) { const d = await fetch('collections/index.json').then((r) => r.json()).then((j) => j.datasets, () => []), e = d.find((q) => q.features && q.features.slabs && q.front && q.front.view), v = e && e.front.view; if (!v) return; const m = v.ng.dimensions, p = at(['x', 'y', 'z'].map((k) => m[k][0] * 1e6));
     await openEntry({ assets: [...v.ui.image.files, ...v.ui.image.beside || []], facts: [], view: { ...v, ng: { ...v.ng, position: p } } }); } });
 const withoutPlaces = (set) => set && { ...set, views: set.views.map(({ show, over, color }) => ({ show, ...(over ? { over } : {}), ...(color === undefined ? {} : { color }) })) };   // where views look by themselves is kept for this slab only
+/** the gray values of the reference (MRI, template) are kept from image to image, but not for another reference: there they mean something else */
+const graysOf = (file) => { if (seenRef !== null && seenRef !== file && viewLooks && viewLooks.mri) { const { mri: _, ...l } = viewLooks; viewLooks = l; if (viewSet) viewSet = withLooks(viewSet); } seenRef = file; };
 /** the views of the slab on screen are as the person and the mode want them; another stain that a view needs is added as a hidden channel, as Explore does */
 async function syncSets(mode = modeNow()) {
   const h = hook(), c = current; refreshSets(); if (c && c.image && !datasetsHere) readDatasets().then(() => { if (datasetsHere && current === c) refreshSets(); });
@@ -625,7 +628,7 @@ async function syncSets(mode = modeNow()) {
   if (c.setting) return; c.setting = true; photoAhead(c);
   try {
     if (c.at.sub === 'MITU01' && (viewSet.set === 'mri' || viewSet.views.some((v) => v.show.some((r) => r === 'mri' || r === 'photo')))) await readPlaces();   // the stains do not wait for them
-    if (c.image && wantsMri(viewSet)) { await readRef(c); const f = (refOf(c) || { places: { file: '' } }).places.file; if (seenRef !== null && seenRef !== f && viewLooks) { const { mri: _, ...l } = viewLooks; viewLooks = l; viewSet = withLooks(viewSet); } seenRef = f; refreshSets(); }   // the gray values of another reference mean something else
+    if (c.image && wantsMri(viewSet)) { await readRef(c); graysOf((refOf(c) || { places: { file: '' } }).places.file); refreshSets(); } else if (isSlab(c) && hasPlaces(c)) graysOf('slab-places.json');
     const found = () => h.core.layers().filter((l) => l.type === 'image').slice(0, isSlab(c) ? 16 : 1).map((l) => ({ stain: isSlab(c) ? channels.stainOf(l) : IMAGE, layer: l.name })), have = new Set(found().map((s) => s.stain));
     const more = !isSlab(c) ? [] : await hiddenStains(stainsOf(c).filter((st) => !have.has(st)), c.at, c.sp, c.off, { cx: 0, cy: 0, z: 0, p: 1 }, c.skip, h);
     const near = isSlab(c) ? await nearOf(viewSet, c, h) : { list: [], has: {} };
@@ -1674,7 +1677,7 @@ function applyUi(ui, pick = {}) {
  */
 async function restore(saved, source = 'This view (a link or a project file)') {
   const read = readableView(saved); saved = read.view || { ui: {} };
-  viewSource = source; nameNote = ''; editorOffers.clear(); applyUi(named(saved)); sayUnread(read, 'view'); viewSet = readViewSet(saved.ui && saved.ui.views); viewLooks = viewSet ? viewSet.looks : readLooks(saved.ui && saved.ui.looks); if (saved.ui && saved.ui.image) return openSpec(saved.ui.image, saved.ng, 'project file', saved.ui.views, nameNote);
+  viewSource = source; nameNote = ''; editorOffers.clear(); applyUi(named(saved)); sayUnread(read, 'view'); viewSet = readViewSet(saved.ui && saved.ui.views); viewLooks = viewSet ? viewSet.looks : readLooks(saved.ui && saved.ui.looks); seenRef = null; if (saved.ui && saved.ui.image) return openSpec(saved.ui.image, saved.ng, 'project file', saved.ui.views, nameNote);
   return open(saved.ng ? rebase(saved.ng) : null, [], [], 'project file');
 }
 /**

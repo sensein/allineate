@@ -74,6 +74,7 @@ describe('a section beside its template', () => {
     const b = mriFor(sections, grid(image)) as Beside;
     expect(b.role).toBe('mri');
     expect(b.called).toBe('template');
+    expect(b.drawOn).toBeUndefined(); // no shape can be drawn on the template
     expect(b.text).toMatch(
       /^Template, cut in this plane\. Approximate: one flat plane .* about [\d.]+ mm off it\. .* Nobody has checked it\./,
     );

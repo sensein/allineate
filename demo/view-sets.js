@@ -604,6 +604,23 @@ function placeOf(p, at) {
   const fit = fitted(p, at);
   return fit && !otherSize(at, rowOf(p, at).stains[fit.by].voxel_height_um) ? fit.place : null;
 }
+function drawOnMri(p, place, by, at) {
+  const { url, origin_um: o, shape, voxel_um: size, dandiset } = p.mri;
+  const id = /\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\//.exec(url)?.[1];
+  if (!id || !shape || !size) return null;
+  const { outputDimensions: dims, matrix } = sourceTransform(place, "xyz", { x: 0, y: 0, z: 0 }, at);
+  const rows = matrix.map((r, i) => [...r.slice(0, 3).map((v) => v / at.sp[2 - i]), r[3]]);
+  const volume = {
+    shape,
+    voxel_size_um: size,
+    origin_um: [o.z, o.y, o.x],
+    level: 0,
+    ...dandiset ? { dandiset } : {},
+    asset: id
+  };
+  const from = `slab-places.json, ${by}${at.corrected ? ", corrected places" : ""}`;
+  return { src: { ids: [id], virtual: false, seams: false }, from, cut: { rows, dims, volume } };
+}
 var isPlaced = (p, at) => !!fitted(p, at);
 function withoutDepth(t) {
   const um = t.outputDimensions.z[0];
@@ -660,6 +677,7 @@ function mriFor(p, at) {
   ].join(" ");
   const [lo, hi] = p.mri.range;
   const transform = sourceTransform(fit.place, p.mri.axes, p.mri.origin_um, at);
+  const drawOn = drawOnMri(p, fit.place, by, at);
   return {
     role: "mri",
     ...p.mri.called ? { called } : {},
@@ -673,6 +691,7 @@ function mriFor(p, at) {
       blend: "default",
       crossSectionRenderScale: MRI_SCALE
     },
+    ...drawOn ? { drawOn } : {},
     text,
     trust: says ? text : trust(of, off),
     ...warn ? { ask: `${warn} The MRI is cut where the tissue fits. The lab has not confirmed this.` } : {}

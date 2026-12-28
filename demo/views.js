@@ -2639,6 +2639,7 @@ function installSetViews(o) {
             name: other(b.role)
           });
         else bringIn(b);
+        opens(b);
         const drawn2 = shapesOn(b) ?? [];
         shapes.set(
           b.role,
@@ -2660,6 +2661,12 @@ function installSetViews(o) {
       if (target && fine(b)) target.value = fine(b);
     }
   }
+  const open = /* @__PURE__ */ new WeakSet();
+  function opens(b) {
+    if (!b.layer || !b.drawOn || open.has(b)) return;
+    open.add(b);
+    setTimeout(() => o.opened?.(b), 0);
+  }
   function bringIn(b) {
     const { load } = b;
     if (!load) return;
@@ -2668,7 +2675,6 @@ function installSetViews(o) {
     load().then(
       (l) => {
         b.layer = l;
-        if (b.drawOn) o.opened?.(b);
         now();
       },
       (e) => {

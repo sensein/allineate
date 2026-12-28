@@ -44,7 +44,10 @@ import numpy as np
 
 SCHEMA = "hwseg.labels"
 # 1.5.0: the records of shapes that are no longer in the document, `records`, and the history of each shape (issue #451)
-SCHEMA_VERSION = "1.5.0"
+# 1.6.0: a shape may lie on a tilted plane (issue #461)
+SCHEMA_VERSION = "1.6.0"
+# What a document without a shape on a tilted plane is written as: it is the same as before 1.6.0, so older readers open it
+PLAIN_VERSION = "1.5.0"
 # The oldest label format this library opens. 1.4.0 changed what an outline marks (holes and separate pieces, and a
 # polygon without its fill marks nothing), and there is no release before it, so an older document is refused with a
 # message, not read in another way (docs/labels/SCHEMA.md, "Compatibility").
@@ -560,6 +563,7 @@ class Annotation:
 
     type = point (``position_um``), polyline (``points_um``, optional ``radius_um``; vessel centrelines),
     polygon (``plane`` = {"axis": "z"|"y"|"x", "position_um": v}, ``vertices_um`` 2-D in the other two axes, in order),
+    since 1.6.0 also ``plane`` = {"point_um", "a", "b"}, a tilted plane (:func:`is_tilted`),
     since 1.4.0 with ``rings_um``, more rings for holes and further pieces (:func:`polygon_rings`),
     box (``min_um``, ``max_um``). ``label_set`` + ``instance`` optionally link it to a voxel instance.
 
@@ -1089,10 +1093,15 @@ class LabelDocument:
         return int(mask.sum())
 
     # -- (de)serialisation
+    @property
+    def schema_version(self) -> str:
+        """The label schema this document is written in: the newest one only when it has a shape on a tilted plane."""
+        return SCHEMA_VERSION if any(is_tilted(a.geometry.get("plane")) for a in self.annotations.values()) else PLAIN_VERSION
+
     def to_dict(self, *, include_version: bool = True) -> dict:
         d = {
             "schema": SCHEMA,
-            "schema_version": SCHEMA_VERSION,
+            "schema_version": self.schema_version,
             "doc_id": self.doc_id,
             "volume": self.volume.to_dict(),
             "classes": {str(c.id): c.name for c in CLASSES},
@@ -1184,7 +1193,7 @@ class LabelDocument:
         return out
 
     def content_hash(self) -> str:
-        """The hash of this document in the form this library writes (its ``SCHEMA_VERSION``): what :func:`commit` records
+        """The hash of this document in the form this library writes (its ``schema_version``): what :func:`commit` records
         and :func:`verify_version` checks. :func:`stored_hash` gives a stored document's own."""
         return stored_hash(self.to_dict(include_version=False))
 
@@ -1243,6 +1252,33 @@ def _is_num_list(x, n, positive=False) -> bool:
             and (not positive or all(v > 0 for v in x)))
 
 
+def is_tilted(plane: Any) -> bool:
+    """A plane given by a point and two directions (label schema 1.6.0, issue #461), not one across z, y or x."""
+    return isinstance(plane, dict) and "axis" not in plane and any(k in plane for k in ("point_um", "a", "b"))
+
+
+def _tilted_errors(plane: dict, where: str) -> list[str]:
+    p, a, b = (plane.get(k) for k in ("point_um", "a", "b"))
+    if not all(_is_num_list(x, 3) for x in (p, a, b)):
+        return [f"{where}: {{point_um, a, b}}, each [z, y, x], required for a tilted plane"]
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    if max(abs(a @ a - 1), abs(b @ b - 1), abs(a @ b)) > 1e-6:
+        return [f"{where}: a and b must have length 1 and be at right angles"]
+    return []
+
+
+def plane_frame(plane: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """A tilted plane as (its point, its directions a and b, the direction across it), each ``[z, y, x]``."""
+    p, a, b = (np.asarray(plane[k], float) for k in ("point_um", "a", "b"))
+    return p, a, b, np.cross(a, b)
+
+
+def tilted_reach(plane: dict, voxel_size_um) -> float:
+    """How far (um) the center of a voxel can be from a tilted plane that still passes through the voxel. For a plane
+    across z, y or x that is half a voxel."""
+    return float(np.abs(plane_frame(plane)[3]) @ np.asarray(voxel_size_um, float)) / 2
+
+
 def _plane_tol(axis: str, pos: float, voxel_size_um) -> float:
     """How far a point may sit from its plane: a hundredth of a voxel along the axis (rounding to 4 decimals in the browser
     stays well inside it), or, without a voxel size, 1e-3 relative to the coordinate."""
@@ -1274,8 +1310,17 @@ def _shape_errors(a: dict, where: str, voxel_size_um=None) -> list[str]:
     g = a.get("geometry")
     if a.get("type") == "polyline" and isinstance(g, dict) and "plane" in g:
         pl, pts = g["plane"], g.get("points_um")
-        if not (isinstance(pl, dict) and pl.get("axis") in ("z", "y", "x")
-                and _is_num_list([pl.get("position_um")], 1)):
+        if is_tilted(pl):
+            te = _tilted_errors(pl, f"{where}.geometry.plane")
+            e += te
+            if not te and isinstance(pts, list) and pts and all(_is_num_list(p, 3) for p in pts):
+                known = voxel_size_um is not None and _is_num_list(list(voxel_size_um), 3, positive=True)
+                p0, _, _, n = plane_frame(pl)
+                tol = 0.02 * tilted_reach(pl, voxel_size_um) if known else 1e-3 * max(1.0, float(np.abs(p0).max()))
+                if np.any(np.abs((np.asarray(pts, float) - p0) @ n) > tol):
+                    e.append(f"{where}.geometry.points_um: every point must lie on the plane")
+        elif not (isinstance(pl, dict) and pl.get("axis") in ("z", "y", "x")
+                  and _is_num_list([pl.get("position_um")], 1)):
             e.append(f"{where}.geometry.plane: {{axis: z|y|x, position_um: number}} required")
         elif isinstance(pts, list) and all(_is_num_list(p, 3) for p in pts):
             i, v = "zyx".index(pl["axis"]), pl["position_um"]
@@ -1318,8 +1363,10 @@ def _validate_annotation(a: Any, where: str, voxel_size_um=None) -> list[str]:
             e.append(f"{where}.geometry.radius_um: positive number required")
     elif t == "polygon":
         pl = g.get("plane")
-        if not (isinstance(pl, dict) and pl.get("axis") in ("z", "y", "x")
-                and _is_num_list([pl.get("position_um")], 1)):
+        if is_tilted(pl):
+            e += _tilted_errors(pl, f"{where}.geometry.plane")
+        elif not (isinstance(pl, dict) and pl.get("axis") in ("z", "y", "x")
+                  and _is_num_list([pl.get("position_um")], 1)):
             e.append(f"{where}.geometry.plane: {{axis: z|y|x, position_um: number}} required")
         vs = g.get("vertices_um")
         if not (isinstance(vs, list) and len(vs) >= 3 and all(_is_num_list(v, 2) for v in vs)):
@@ -1539,6 +1586,9 @@ def validate(d: Any) -> list[str]:
         ids = set()
         for i, a in enumerate(anns):
             e += _validate_annotation(a, f"annotations[{i}]", vox)
+            g = a.get("geometry") if isinstance(a, dict) else None
+            if v is not None and v < (1, 6, 0) and isinstance(g, dict) and is_tilted(g.get("plane")):
+                e.append(f"annotations[{i}].geometry.plane: a tilted plane requires schema_version 1.6.0")
             if isinstance(a, dict):
                 if a.get("id") in ids:
                     e.append(f"annotations[{i}].id: duplicate {a.get('id')!r}")
@@ -1659,7 +1709,7 @@ def _record_reread(doc: LabelDocument, d: dict) -> bool | None:
     whether it held (:func:`verify_stored`), or None for a document without a version.
 
     A version's hash covers the document as it was written, with its own ``schema_version``. This library holds and writes
-    a document in its own form: ``schema_version`` is its ``SCHEMA_VERSION`` (a newer patch version is written as this one),
+    a document in its own form: ``schema_version`` is ``LabelDocument.schema_version`` (a newer patch version is written as this one),
     unknown top-level keys go to ``extra``, chunks are re-encoded. When that form differs from the stored one, and the stored
     version held, the change becomes a new version, as a save without names records one (docs/project/SCHEMA.md, "Names"):
     ``number`` + 1, ``parent`` the stored hash, ``content_hash`` the hash of this form, author ``REREAD_AUTHOR``, the stored
@@ -1676,7 +1726,7 @@ def _record_reread(doc: LabelDocument, d: dict) -> bool | None:
         doc.history.append(copy.deepcopy(old))
         doc.version = {"number": old["number"] + 1, "content_hash": h, "parent": old["content_hash"],
                        "author": REREAD_AUTHOR, "date": copy.deepcopy(old.get("date")),
-                       "message": f"read as label schema {SCHEMA_VERSION} (written as {d.get('schema_version')}); "
+                       "message": f"read as label schema {doc.schema_version} (written as {d.get('schema_version')}); "
                                   "the version held as written"}
     return True
 
@@ -1883,6 +1933,82 @@ def polygon_rings(geometry: dict) -> list[np.ndarray]:
     return [np.asarray(r, float) for r in [geometry["vertices_um"], *geometry.get("rings_um", [])]]
 
 
+def in_rings(p: np.ndarray, rings: list[np.ndarray]) -> np.ndarray:
+    """Which points (rows of ``p``, in the plane) an odd number of ``rings`` go around; ties fall as in :func:`polygon_mask`."""
+    order = np.argsort(p[:, 0], kind="stable")                     # so that an edge meets only the points between its two ends
+    x, y = p[order, 0], p[order, 1]
+    inside = np.zeros(len(p), bool)
+    for r in rings:
+        q = np.roll(r, -1, axis=0)
+        first, last = (np.searchsorted(x, f(r[:, 0], q[:, 0])) for f in (np.minimum, np.maximum))
+        for (a0, b0), (a1, b1), i, j in zip(r, q, first, last):
+            if i < j:
+                inside[i:j] ^= y[i:j] < b0 + (x[i:j] - a0) * (b1 - b0) / (a1 - a0)
+    out = np.zeros(len(p), bool)
+    out[order] = inside
+    return out
+
+
+def on_tilted(p: np.ndarray, geometry: dict, reach_um: float) -> np.ndarray:
+    """Which places (rows of ``p``, um) are inside a polygon on a tilted plane and at most ``reach_um`` from the plane."""
+    p0, a, b, n = plane_frame(geometry["plane"])
+    d = p - p0
+    out = np.abs(d @ n) <= reach_um
+    out[out] = in_rings(np.stack([d[out] @ a, d[out] @ b], 1), polygon_rings(geometry))
+    return out
+
+
+def polygon_points(geometry: dict) -> np.ndarray:
+    """The corners of a polygon annotation, all rings together, as rows of ``[z, y, x]`` in um."""
+    v, pl = np.concatenate(polygon_rings(geometry)), geometry["plane"]
+    if is_tilted(pl):
+        p0, a, b, _ = plane_frame(pl)
+        return p0 + v[:, :1] * a + v[:, 1:] * b
+    ax = "zyx".index(pl["axis"])
+    return np.insert(v, ax, pl["position_um"], axis=1)
+
+
+# Voxels in the box around one filled shape on a tilted plane. The box is mostly empty, so such shapes have a limit of their own
+TILTED_BOX_VOXELS = 2 ** 29
+
+
+def _tilted_mask(a: Annotation, vol: VolumeRef) -> tuple[np.ndarray | None, Region | None]:
+    """The voxels of a polygon on a tilted plane: those that the plane passes through, with their center inside the outline
+    as seen from across the plane. So the fill has no holes, and on a plane across z, y or x it is that plane's (issue #461)."""
+    vs, org = np.asarray(vol.voxel_size_um, float), np.asarray(vol.origin_um, float)
+    p0, _, _, n = plane_frame(a.geometry["plane"])
+    reach = tilted_reach(a.geometry["plane"], vs)
+    pts = (polygon_points(a.geometry) - org) / vs
+    more = reach * np.abs(n) / vs
+    lo = np.clip(np.floor(pts.min(0) - more), 0, vol.shape).astype(int)
+    hi = np.clip(np.ceil(pts.max(0) + more) + 1, 0, vol.shape).astype(int)
+    if np.any(hi <= lo):
+        return None, None
+    size = [int(x) for x in hi - lo]
+    if math.prod(size) > TILTED_BOX_VOXELS:
+        raise SchemaError(f"annotation {a.id}: the box around this shape on a tilted plane has {math.prod(size)} voxels "
+                          f"(limit {TILTED_BOX_VOXELS}): use a coarser level")
+    # along the axis that the plane is most across, it passes through at most three voxels of each column
+    ax = int(np.argmax(np.abs(n) * vs))
+    rest = [i for i in range(3) if i != ax]
+    mask = np.zeros(size, bool)
+    block = max(1, 2 ** 18 // size[rest[1]])                       # rows at a time
+    for row in range(0, size[rest[0]], block):
+        rows, cols = np.meshgrid(np.arange(row, min(row + block, size[rest[0]])), np.arange(size[rest[1]]), indexing="ij")
+        idx = np.zeros((rows.size, 3))
+        idx[:, rest[0]], idx[:, rest[1]] = rows.ravel(), cols.ravel()
+        at = org + (idx + lo) * vs                                 # the first voxel of each column
+        step = n[ax] * vs[ax]
+        mid, half = -((at - p0) @ n) / step, reach / abs(step)
+        first = np.ceil(mid - half - 1e-9)
+        for k in range(3):
+            ok = (first + k < mid + half - 1e-9) & (first + k >= 0) & (first + k < size[ax])
+            idx[:, ax] = first + k
+            i = idx[ok].astype(int)
+            mask[tuple(i.T)] = on_tilted(org + (i + lo) * vs, a.geometry, math.inf)
+    return mask, tuple(slice(int(l), int(h)) for l, h in zip(lo, hi))
+
+
 def annotation_mask(a: Annotation, vol: VolumeRef) -> tuple[np.ndarray | None, Region | None]:
     """Voxel mask (and its bounding region) of a polygon or box annotation on the volume grid."""
     vs = np.asarray(vol.voxel_size_um, float)
@@ -1896,6 +2022,8 @@ def annotation_mask(a: Annotation, vol: VolumeRef) -> tuple[np.ndarray | None, R
             return None, None
         region = tuple(slice(int(l), int(h)) for l, h in zip(lo, hi))
         return np.ones([h - l for l, h in zip(lo, hi)], bool), region
+    if a.type == "polygon" and is_tilted(a.geometry["plane"]):
+        return _tilted_mask(a, vol)
     if a.type == "polygon":
         ax = "zyx".index(a.geometry["plane"]["axis"])
         idx = int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax]))

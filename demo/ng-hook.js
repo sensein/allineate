@@ -374,7 +374,9 @@ const probeFov = () => core.getFov();
 // DANDI zarr ids (or the virtual slab) of the view's image layer. Without a usable table of places the strips on screen are where the archive states them, so a run reads them there
 const imageSource = (j) => { const { joined, ...s } = imageSourceOf(j.layers, zarrOpened); return joined && !joinFailed.has(slabKey(s.ids)) ? { ...s, joined } : s; };
 const openedOnce = new Set();
+const cutGrids = new Map();   // pictures beside the stains that are only drawn on, not read here (#461): id -> the grid of the shapes on them
 async function openSource({ ids, virtual, seams, joined }) {
+  if (cutGrids.has(ids.join('+'))) return cutGrids.get(ids.join('+'));
   if (FILE_VOLUME_ID.test(ids[0])) return fileSource(ids[0]);
   const okey = ids.join('+') + (virtual ? 'v' : ''); if (!openedOnce.has(okey)) { openedOnce.add(okey); say(`opening ${ids.length > 1 || virtual ? `stitched slab (${ids.length} strips)` : 'strip'}...`); }   // not on every chunk request
   const z = virtual ? await getSlab(ids, joined ? 'places' : seams) : (ids.length > 1 ? await getSlab(ids, false) : (sources[ids[0]] ||= await (async () => { const q = new Zarr(ids[0]); await q.init(); return q; })()));
@@ -546,6 +548,8 @@ const views = installViews({ core, drawing: () => !!traceApi && traceApi.hold('i
 window.__hwNg.views = views;
 /** a picture beside the stains is open: shapes can be on it, and those that the open project has come in (#461) */
 async function standsBeside(b) {
+  await hookStarted; const { cut, src } = b.drawOn;
+  if (cut) { const id = src.ids.join('+'), { shape, voxel_size_um: sp } = cut.volume; cutGrids.set(id, { z: { levels: [{ shape, sp, tr: [0, 0, 0] }], top: 0 }, off: [0, 0, 0] }); runCtx.zarrIds.add(id); }   // its fill is served as that of any image
   try { await traceApi.standBeside({ role: b.role, transform: b.layer.source.transform, ...b.drawOn }); } catch (e) { say(`it is not possible to draw on the ${b.role}: ${e.message || e}`); return; }
   try { const p = window.parent !== window && window.parent.__project; if (p) await p.openBeside(window.__hwNg); } catch (e) { /* another origin above */ }
 }
