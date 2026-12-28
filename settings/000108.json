@@ -39,6 +39,19 @@
     "compare_up_to_um": 2600,
     "neighbors_width_um": 6000
   },
+  "slab_pieces": {
+    "archive": {
+      "assets": "https://api.dandiarchive.org/api/dandisets/000108/versions/draft/assets/",
+      "zarr": "https://dandiarchive.s3.amazonaws.com/zarr/",
+      "folders": ["sub-MITU01/"]
+    },
+    "level": 5,
+    "joins": "demo/joins.json",
+    "measured_on": "docs/models/runs/stack/measured_on.json",
+    "moves": "docs/models/runs/stack/moves.json",
+    "needs": ["runs", "decisions"],
+    "section_spacing_um": 953
+  },
   "stack": {
     "out": "$STACK_OUT",
     "pieces": "$STACK_PIECES",
