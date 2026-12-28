@@ -832,11 +832,11 @@ function labelKey(l) {
 var MOST2 = 4;
 var NAME2 = 60;
 function shapeLines(all, room, nameOf) {
-  const out2 = all.slice(0, room).map(({ id, color, label, cut: cut2 }) => {
+  const out2 = all.slice(0, room).map(({ id, color, label, cut: cut2, from }) => {
     const of = shownText(labelName(label), NAME2);
     const name = shownText(nameOf(id) ?? of, NAME2);
     const own = name.replace(/ \d+$/, "").toLowerCase() !== of.toLowerCase() && name.toLowerCase() !== of.toLowerCase();
-    return { color, text: `${name}${own && of ? ` (${of})` : ""}${cut2 ? ", cut out" : ""}` };
+    return { color, text: `${name}${own && of ? ` (${of})` : ""}${cut2 ? ", cut out" : ""}${from ? ` · ${from}` : ""}` };
   });
   return all.length > room ? [...out2, { text: `and ${all.length - room} more` }] : out2;
 }
@@ -1434,7 +1434,8 @@ function annotatePanel(d, addButton) {
     return b;
   };
   const lineOf = (id) => [...ul.children].find((x) => x.dataset.id === id);
-  const nameOf = (id) => nameShapes(inOrder(d.regions() ?? [])).get(id);
+  const allNames = () => nameShapes(inOrder(d.regions() ?? []));
+  const nameOf = (id) => allNames().get(id);
   let removing = false;
   let removed = 0;
   async function remove(id) {
@@ -1514,12 +1515,13 @@ function annotatePanel(d, addButton) {
     }
     const kind = icon(iconOf(r));
     kind.style.color = r.color;
+    const full = [whose(r), kindText(r), r.on ? `drawn on the ${r.on}` : planeText(r), r.on ? "" : stain];
     const go = h(
       "button",
       {
         type: "button",
         className: "region-go",
-        title: `${shownText(name)}: ${kindText(r)}, ${planeText(r)}. Go to it`,
+        title: `${shownText(name)}: ${full.filter(Boolean).join(", ")}. Go to it`,
         onclick: () => d.go(r)
       },
       kind,
@@ -1536,8 +1538,8 @@ function annotatePanel(d, addButton) {
       go.append(said);
     }
     if (!r.saved) go.append(h("i", { className: "region-saved", role: "img", title: "Not saved yet", "aria-label": "Not saved yet" }));
-    const facts2 = [whose(r), r.on ? `drawn on the ${r.on}` : planeShort(r), r.filling ? "filling …" : r.on ? "" : stain];
-    go.append(h("span", { className: "region-meta" }, facts2.filter(Boolean).join(" · ")));
+    const facts2 = [whose(r), r.on || planeShort(r), r.filling ? "filling …" : r.on ? "" : stain].filter(Boolean).join(" · ");
+    go.append(h("span", { className: "region-meta" }, facts2));
     const shown = eye(r.hidden, name, "Hide or show in this view (H). Files keep it", () => d.hide([r.id], !r.hidden));
     const kept2 = r.keeps?.includes("delete") ? r.fixed ?? "" : "";
     const what = `Delete ${shownText(name)}`;
@@ -1764,6 +1766,7 @@ function annotatePanel(d, addButton) {
     remove,
     removable: (id) => !!lineOf(id)?.offsetParent,
     nameOf,
+    names: allNames,
     dispose: () => resized.disconnect()
   };
 }
@@ -11507,6 +11510,8 @@ async function installModes(o) {
       byId("ng")?.contentWindow?.addEventListener("keydown", onKey, true);
       byId("ng")?.contentWindow?.addEventListener("pointerdown", () => closePop(), true);
       const page = byId("ng")?.contentDocument;
+      const trace = shell.hook()?.trace;
+      if (trace) trace.naming = { names: () => annots.names(), stain: () => shell.current?.at?.stain ?? "" };
       if (page)
         labelAtPointer(
           page,

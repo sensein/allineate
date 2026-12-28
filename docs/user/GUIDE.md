@@ -240,7 +240,7 @@ larger parts of the brain it belongs to. With the mouse, your annotations at tha
 ([section 4](#4-draw-and-label-regions-annotate)). The line below the name of the labels says which template and which atlas they come from.
 **The warning sign** above the image shows how many warnings hold for what is on screen, such as "Made by software, not checked by an
 anatomist." Point at it, or touch it, to read them. **How sure is it?** shows what the file says about its own errors. A picture saved with
-the camera of the viewer has the outlines and that first sentence in it. A broken line marks a region that the file says not to use. When several sets exist, choose one from the list.
+the camera of the viewer has the outlines and that first sentence in it. A dotted line marks a region that the file says not to use. When several sets exist, choose one from the list.
 Entries that start with **How sure** show, as colored areas, where the regions of a set are tested, not tested, or close to a border. The name
 under the pointer says the same for one place. If the order of some sections is in question, the warning sign names them. A link
 keeps the layer on. If something is wrong, mark it in **Annotate** and add a comment. The regions of a slab fit its strips at their
@@ -309,13 +309,19 @@ The MRI was placed automatically. The number that each view gives for its own sl
 some places are off by more than 4 mm. The menu of the MRI view says so too.
 
 **Draw on the photo:** the tools work there as in the views of stains, once the photo is there. Such a shape belongs to the photo: its points are
-pixels of the upright photo, and it stays on it at every depth. The list says **on the photo**. The size is in pixels. It is not in the
-views of the stains, and it says nothing about their voxels.
+pixels of the upright photo, and it stays on it at every depth. The list says **on the photo**. The size is in pixels. It says
+nothing about the voxels of the stains.
 
 **Draw on the MRI:** this works in the same way. The shape lies on the plane of the slab that you see, and its points are places in the MRI, so it stays
 right when the MRI is placed better later. It fills the MRI voxels that the plane passes through. These are about 0.16 mm thick, so you see the shape on
-the planes of the slab close to it, and a click on it in the list goes there. The list says **drawn on the MRI**, and the size is in mm². An outline whose
+the planes of the slab close to it, and a click on it in the list goes there. The list says **MRI**, and the size is in mm². An outline whose
 box holds more than 32 million MRI voxels cannot be filled: turn **Close and fill** off, or draw it in parts.
+
+**Dashed outlines:** a shape shows in the views of the other images as a dashed line, about where it lies, and never filled. A shape on the photo is dashed on
+every plane, as its depth is not known. One on the MRI or on a stain is dashed only where the plane that you see passes through it. A small
+name says which shape it is and on which image it was drawn: "Cortex 2 · photo". Names without room are left out. The label at the pointer has them, too: it lists
+every shape there, filled or dashed, the smallest first. A click on the line or inside chooses the shape, unless a shape of this image lies there. You change it in the view of its own image. Links and
+project files hold the shape once, on its own image. Labels of a file that have no outline show on the stains only, and the view says so.
 
 For some slabs the files put strips at wrong places. The page shows the strips at corrected places, and the MRI and
 the photo follow them. With **Strips where the files put them** on, the page names each strip that is more than 0.24 mm off (two voxels of the MRI), and says how far.
@@ -333,7 +339,7 @@ pressed too. In a view of stains the panel has the stains: tick the ones that th
 the photo or another slab it has the settings of that picture, as for an [opened image](CHANNELS.md#views-side-by-side).
 
 The choice stays when you open the next slab and when you go to Annotate. Links and project files keep it. A shape
-that you draw in a view of stains shows in all of them. One that you draw on the photo or the MRI shows there only. Models, exports and labels do not depend on the views.
+that you draw in a view of stains shows in all of them. One that you draw on the photo or the MRI is dashed there. Models, exports and labels do not depend on the views.
 
 ### Compare stains and sections
 
