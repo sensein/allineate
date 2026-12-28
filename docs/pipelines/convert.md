@@ -110,7 +110,7 @@ This test shows that the steps fit together. It says nothing about the quality f
 |---|---|
 | `pixel_um`, `pixel_size_assumed` | must be the scanner's value, and `false` |
 | `ssimulacra2_min` | the worst of the test regions: 100 is no visible difference. MR243: 91.8 to 93.1, depending on the series |
-| `shift` | pixels that the image moved: must be near 0 |
+| `shift` | largest change of the mean color in a region, of 255: must be near 0 |
 | `sharpness` | 1 is unchanged |
 | `ratio` | new size over old size |
 

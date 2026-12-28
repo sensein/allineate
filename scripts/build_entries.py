@@ -4,8 +4,9 @@ Lists the OME-Zarr volumes of a public dandiset that match a pattern and writes 
 asset. Only metadata and the coarsest level are read. A volume that holds nothing in its middle plane is left out: it would open
 black. The form of the files: packages/app/src/entries.ts. Needs Python >= 3.11, zarr >= 3, numpy, Pillow, aiohttp.
 
-  python scripts/build_entries.py 001278 --contrast HiP-CT --glob 'sourcedata/raw/*_XPCT.ome.zarr' \
-      --glob 'derivatives/*Hemi_acq-overview_desc-masked_XPCT.ome.zarr'
+  python scripts/build_entries.py 001278 --contrast HiP-CT --glob 'derivatives/sub-Hb2/*_XPCT.ome.zarr'
+
+Every image that matches is opened. Name the subjects in the pattern, so that it cannot match a held-out one.
 """
 
 import argparse
