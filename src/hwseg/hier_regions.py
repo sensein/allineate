@@ -1,5 +1,5 @@
 """Hand-programmed hierarchical region transformer (hier1): tissue / background, cortex / white matter, cortical depth
-bands. numpy only. Reasoning in docs/hierarchical/SPEC.md, iterations in docs/hierarchical/LOG.md."""
+bands. numpy only. Reasoning in docs/hierarchical/SPEC.md."""
 from __future__ import annotations
 
 from .hier import G_LSP, G_ONE, S0_LOGI, HB

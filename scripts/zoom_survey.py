@@ -2,7 +2,7 @@
 """Zoom and content survey of the snapshot bank (issue #9).
 
   python scripts/zoom_survey.py stats     --bank $HWSEG_WORK/snapshot-bank/v1 --out $OUT [--workers 8]
-  python scripts/zoom_survey.py summarize --out $OUT [--figs docs/survey/figs]
+  python scripts/zoom_survey.py summarize --out $OUT [--figs DIR]
 
 `stats` computes per-view statistics (hwseg.zoomstats.view_stats) for every view in the bank and writes
 per_view.csv.gz. `summarize` keeps model-facing choices on the train split only (assert_train_only), summarises per
