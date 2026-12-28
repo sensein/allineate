@@ -20,7 +20,7 @@
 //              re-import as label-schema JSON (docs/labels/SCHEMA.md; provenance source=human, tool=allineate.trace).
 import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, planeSlab, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds, countLabels,
   isClosedKind, minVertices, endsAtStart, simplifyClosed, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
-  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, holdsVoxelCentre, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeNumber, shapeCentre, factorAt, rescaleLabels, mergedSets, MERGED, NEW, peopleNames, personSet } from './trace.js';
+  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, holdsVoxelCentre, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeNumber, shapeCentre, factorAt, rescaleLabels, countTilted, mergedSets, MERGED, NEW, peopleNames, personSet } from './trace.js';
 import { ShapeNumbers, labelKey } from './labels.js';
 import { runOf, runProvenance } from './proposals.js';
 import { COMMENT_LIMITS, act, alsoAway, awayKinds, awayText, bothAway, commentsText, countComments, fileHere, joinAll, limitFile, NO_NAME, noneAway, NONE_AWAY, notBackText, readRecords, readTalk, recordsForView, rename, stillAway, takeIn, withMissing, withRecordsIn } from './comments.js';
@@ -1237,7 +1237,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     try { refreshLayers(); } catch (e) { store.takeBase(...edits); undo(e); }
     const drawn = edits.filter((e) => e.shape).length, others = r.meta.outlines.length - drawn;
     const change = grid.z.file ? contentChange(vol.content, grid.z.file.content) : 'same', changed = change === 'changed' ? 'The image has changed on DANDI since these labels were made: check that they still fit. ' : change === 'unknown' ? 'This page cannot tell whether the image has changed since these labels were made: DANDI has, or had, no checksum for it. ' : '';
-    const lost = leftOut ? `. ${leftOut} comment record${leftOut === 1 ? ' was' : 's were'} left out: not readable, or over the limit` : '';
+    const tilted = countTilted(lab), lost = `${tilted ? `. ${tilted} shape${tilted === 1 ? ' lies on a tilted plane and is' : 's lie on a tilted plane and are'} not shown here. Saving keeps ${tilted === 1 ? 'it' : 'them'}` : ''}${leftOut ? `. ${leftOut} comment record${leftOut === 1 ? ' was' : 's were'} left out: not readable, or over the limit` : ''}`;
     note(`trace: ${changed}loaded ${r.meta.blocks.length} label blocks and ${drawn} outlines (level ${grid.level})${others ? `, and keeps ${others} that belong to no labels shown here` : ''}${talk.comments ? `, ${commentsText(talk)}` : ''}${madeBy([...r.meta.blocks, ...r.meta.outlines])}; links cannot carry loaded labels, export instead${elsewhere(vol)}${lost}`, ...(merged.people.length ? [`${changed}${ofPeople(edits)}${elsewhere(vol)}${lost}.`, 'read'] : changed || lost ? [`${changed}Loaded: ${r.meta.blocks.length} label blocks and ${drawn} outlines${elsewhere(vol)}${lost}.`] : []));
     return { blocks: r.meta.blocks.length, outlines: drawn, changed: change === 'changed', merged: merged.people.length ? `. ${ofPeople(edits)}` : '' };
   }

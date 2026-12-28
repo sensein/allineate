@@ -1101,6 +1101,33 @@ export class TraceStore {
 const isRing = (r: unknown): r is [number, number][] =>
   Array.isArray(r) && r.every((p) => Array.isArray(p) && p.length === 2 && p.every((v) => typeof v === 'number'));
 
+/** A plane given by a point and two directions, not one across z, y or x (label schema 1.6.0, #461) */
+export const isTilted = (p: unknown): p is { point_um: Vec3; a: Vec3; b: Vec3 } => {
+  const q = p as Record<string, unknown> | null;
+  return !!q && typeof q === 'object' && !('axis' in q) && ['point_um', 'a', 'b'].every((n) => Array.isArray(q[n]) && q[n].length === 3);
+};
+/** how many shapes of a label document lie on a tilted plane: the page keeps them, and cannot show them yet */
+export const countTilted = (doc: { annotations?: unknown }): number =>
+  (Array.isArray(doc.annotations) ? doc.annotations : []).filter((a) => isTilted(a?.geometry?.plane)).length;
+
+/** the outline on a tilted plane when each axis (z, y, x) is `k` times as long: the directions stay of length 1 and at right angles */
+function rescaleTilted(g: Record<string, unknown>, k: Vec3): void {
+  const p = g.plane as { point_um: Vec3; a: Vec3; b: Vec3 };
+  const by = (v: Vec3) => v.map((x, i) => x * k[i]!) as Vec3;
+  const dot = (u: Vec3, v: Vec3) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+  const a = by(p.a);
+  const b = by(p.b);
+  const la = Math.hypot(...a);
+  const ua = a.map((x) => x / la) as Vec3;
+  const lean = dot(b, ua);
+  const rest = b.map((x, i) => x - lean * ua[i]!) as Vec3;
+  const lb = Math.hypot(...rest);
+  g.plane = { ...p, point_um: by(p.point_um), a: ua, b: rest.map((x) => x / lb) };
+  const ring = (r: [number, number][]) => r.map(([s, t]) => [s * la + t * lean, t * lb]);
+  if (isRing(g.vertices_um)) g.vertices_um = ring(g.vertices_um);
+  if (Array.isArray(g.rings_um) && g.rings_um.every(isRing)) g.rings_um = g.rings_um.map(ring);
+}
+
 /**
  * A label document (its text) for the same image with another voxel size: shapes are at places in the image, so every coordinate in um
  * is worked out again from the pixel it names. `from` and `to`: um per voxel of the label grid (z, y, x). `pixelAxes`: axes whose size is
@@ -1129,6 +1156,7 @@ export function rescaleLabels(text: string, from: Vec3, to: Vec3, pixelAxes: rea
       if (isRing(g.vertices_um)) g.vertices_um = ring(g.vertices_um);
       if (Array.isArray(g.rings_um) && g.rings_um.every(isRing)) g.rings_um = g.rings_um.map(ring);
     }
+    if (isTilted(plane)) rescaleTilted(g, k);
     if (Array.isArray(g.points_um)) g.points_um = g.points_um.map(zyx);
     for (const q of ['position_um', 'min_um', 'max_um', 'radii_um']) if (q in g) g[q] = zyx(g[q]);
     if (typeof g.radius_um === 'number') g.radius_um *= k[2];

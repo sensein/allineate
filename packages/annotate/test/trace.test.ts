@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   endsAtStart,
   rescaleLabels,
+  countTilted,
   TraceStore,
   changedVoxels,
   constantAxis,
@@ -478,6 +479,36 @@ describe('another pixel size for the same image (#269)', () => {
     const um = JSON.parse(rescaleLabels(JSON.stringify(px), [1, 2, 2], [1, 50, 50], ['z']));
     expect(um).toEqual({ ...doc(25), volume: { ...doc(25).volume, pixel_axes: ['z'] } }); // the old checksum is gone
     expect(JSON.parse(rescaleLabels(JSON.stringify(um), [1, 50, 50], [1, 2, 2], []))).toEqual(doc(1));
+  });
+  it('moves an outline on a tilted plane with its pixels, and keeps its directions at right angles (#461)', () => {
+    const [c, s] = [Math.cos(0.3), Math.sin(0.3)];
+    const plane = { point_um: [5, 6, 7], a: [s, c * 0.8, c * 0.6], b: [0, -0.6, 0.8] };
+    const geometry = {
+      plane,
+      vertices_um: [
+        [1, 2],
+        [3, -4],
+        [5, 6],
+      ],
+      rings_um: [
+        [
+          [1, 1],
+          [2, 1],
+          [1, 2],
+        ],
+      ],
+    };
+    const text = JSON.stringify({ ...doc(1), annotations: [{ type: 'polygon', geometry }] });
+    type G = typeof geometry;
+    const at = (g: G) =>
+      [...g.vertices_um, ...g.rings_um[0]!].map(([u, v]) => g.plane.point_um.map((p, i) => p + u! * g.plane.a[i]! + v! * g.plane.b[i]!));
+    const got = (JSON.parse(rescaleLabels(text, [1, 2, 2], [3, 2, 5])) as { annotations: { geometry: G }[] }).annotations[0]!.geometry;
+    at(geometry).forEach((p, n) => p.forEach((x, i) => expect(at(got)[n]![i]).toBeCloseTo(x * [3, 1, 2.5][i]!, 9)));
+    const dot = (u: number[], v: number[]) => u.reduce((t, x, i) => t + x * v[i]!, 0);
+    expect(
+      [dot(got.plane.a, got.plane.a), dot(got.plane.b, got.plane.b), dot(got.plane.a, got.plane.b)].map((x) => Math.abs(+x.toFixed(9))),
+    ).toEqual([1, 1, 0]);
+    expect([countTilted(JSON.parse(text)), countTilted(doc(1)), countTilted({})]).toEqual([1, 0, 0]);
   });
   it('leaves outlines that are not rings as they are, for hwseg.labels to refuse, and does not throw on them', () => {
     const plane = { axis: 'z', position_um: 1.5 };
