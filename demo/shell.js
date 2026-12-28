@@ -8,7 +8,6 @@ import { loadRegistry, menuEntries } from './registry.js';
 import { crossOriginFramed } from './csp.js';
 import { paletteLists, suggestLabels, parseOlsSearch, olsSearchUrl, olsOntologyUrl, olsVersion, pushRecent, sourceBadge, itemLabel, cleanLabels } from './labels.js';
 import { TRACE_TASKS, CLASS_NAMES } from './trace-ui.js';
-import { viewScale, visibleLabels, visibleText, contentFromRun, runMatchesView } from './visible.js';
 import { installChannels } from './channels-ui.js';
 import { installColor } from './color-ui.js';
 import { installFill } from './fill-ui.js';
@@ -28,8 +27,6 @@ import { fitTo, inColors, installSetBar, installStackChip, mriFor, photoFor, pie
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
-let fovRules = null;                                                           // field-of-view visibility labels (issue #158)
-try { fovRules = await (await fetch('models/fov_labels.json')).json(); } catch (e) { /* the info panel then has no Visible line */ }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 banner.init(); banner.setStream(() => null);
 // framed by a page of another origin (issue #71): that page can overlay and click this one, so warn, and run no code from a link
@@ -800,37 +797,10 @@ function updateInfo() {
     const im = current.image, u = (v, i) => (v === null ? 'not known' : `${+v.toPrecision(4)} µm`); rows.push(['Image', im.name], ['Size', `${im.size[2]} x ${im.size[1]} pixels${im.size[0] > 1 ? `, ${im.size[0]} planes` : ''}`], ['Pixel', u(im.voxel[2])]);
     if (im.size[0] > 1) rows.push(['Plane to plane', u(im.voxel[0])]); const d = im.files[0] && im.files[0].dandi; if (d && d.dandiset) rows.push(['Dandiset', `${d.dandiset} (${d.version})`]); if (isLocal(im)) rows.push(['From', `the folder "${im.files[0].local.folder}" on this computer`]); rows.push(['Format', im.format]); for (const t of im.notes) rows.push(['Note', t]); rows.push(['Models', 'none applies: they were made for the light-sheet slabs of DANDI 000108'], ['Python', 'cannot read this image yet']);
   } else if (current) { rows.push(['Subject', current.at.sub]); rows.push(['Strips', `${current.shown && current.shown < current.ids.length ? `${current.shown} of ${current.ids.length} shown` : current.ids.length}${current.lacks.length ? ` (+${current.lacks.length} not complete in the archive)` : ''}`]); rows.push(['Voxel (level 0)', current.sp.map((x) => x.toFixed(2)).join(' x ') + ' um']); }
-  try { const j = h && h.viewState && h.viewState(), im = j && j.layers.find((l) => l.type === 'image'), sc = im && im.shaderControls;
-    if (sc && sc.lo !== undefined) rows.push(['Window (model)', `log ${sc.lo}..${sc.hi}, gamma ${sc.gamma ?? 1}`]); } catch (e) { /* not ready */ }
-  const vis = visibleRow(h);
-  if (vis) rows.push(['Visible', vis]);
   if (h && h.last) rows.push(['Last run', `${h.last.n} detections (${h.last.model}, level ${h.last.level}${h.last.read ? `, read the ${h.last.read === 'seams' ? 'seam-corrected' : 'stored'} values` : ''})`]);
-  const of = { Subject: 'same', 'Voxel (level 0)': 'same', Models: 'run', Python: 'run', 'Window (model)': 'run', Visible: 'run', 'Last run': 'run' };   // Explore's panel leaves these out: said there already, or about runs (modes.css)
+  const of = { Subject: 'same', 'Voxel (level 0)': 'same', Models: 'run', Python: 'run', 'Last run': 'run' };   // Explore's panel leaves these out: said there already, or about runs (modes.css)
   $('info').replaceChildren(...rows.flatMap(([k, v]) => { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k; dd.textContent = String(v); dt.className = dd.className = of[k] || (k === 'Strips' && !/shown/.test(v) ? 'same' : ''); return [dt, dd]; }));   // text only: view-state values come from links
 }
-
-// Field-of-view visibility (issue #158): label names by the scale rules, checked against the last model run when there is one.
-// The 400 ms poll reads only the zoom, the coordinate space and the position from the live viewer: serializing the whole
-// state (every layer, the trace layers being edited too) on each tick is main-thread work the page does not need.
-function viewProbe(h) {
-  const v = h && h.core && h.core.viewer, cs = v && v.coordinateSpace && v.coordinateSpace.value, z = v && v.crossSectionScale && v.crossSectionScale.value;
-  if (!cs || !cs.names || !cs.scales || !(z > 0)) return null;
-  const dimensions = {}; Array.from(cs.names).forEach((n, i) => { dimensions[n] = [cs.scales[i], cs.units ? cs.units[i] : 'm']; });
-  return { dimensions, crossSectionScale: z, position: h.core.position() };
-}
-function viewScaleNow(h) {
-  try {   // a narrow layout can leave the viewer panel without a size: the window's size stands in
-    const j = viewProbe(h) || (h && h.viewState && h.viewState()), r = $('ng').getBoundingClientRect();
-    return j ? viewScale(j, { width: r.width || window.innerWidth, height: r.height || window.innerHeight }) : null;
-  } catch (e) { return null; }
-}
-function visibleRow(h) {
-  const sc = fovRules && viewScaleNow(h);
-  if (!sc) return null;
-  const last = h && h.last, here = runMatchesView(last, sc);   // a run on another level or place does not check this view
-  return visibleText(visibleLabels(fovRules, { umPerPx: sc.umPerPx, fovUm: sc.fovUm, content: here ? contentFromRun(last) : null, stale: !!last && !here }));
-}
-let lastScaleKey = '';
 
 // ---- compute-backend badge next to Run (issue #186): GPU, CPU, or amber CPU after a WebGPU -> WASM fallback (sticky for the page)
 let epFell = '';
@@ -869,7 +839,6 @@ setInterval(() => {
   if (h.memory && h.memory.tooMuch) sayTooMuch();
   sayParts(h.parts);
   if (h.ready && h !== infoHook) { infoHook = h; $('ng').contentWindow.addEventListener('keydown', setBar.onKey, true); syncSets(); startViews(h).catch((e) => banner.log('images side by side are not available: ' + e.message, 'error')); if (current && current.image) if (current && current.image) $('ng').contentWindow.addEventListener('wheel', planeWheel, { capture: true, passive: false }); savedNotes = { hook: h, has: notesNow(h) }; updateInfo(); if (h.setAuto && $('auto').checked && $('model').value) h.setAuto(true, $('model').value, false); }                // a new viewer is ready: its window (from a link, say) joins the info rows
-  if (h.ready && fovRules) { const sc = viewScaleNow(h), c = sc && sc.center, key = sc ? `${sc.umPerPx.toPrecision(3)}|${sc.fovUm.toPrecision(3)}|${c ? [c.x, c.y, c.z].map(Math.round).join(',') : ''}` : ''; if (key !== lastScaleKey) { lastScaleKey = key; updateInfo(); } }   // zoom or pan changed: refresh the Visible line
   for (const e of h.events) if (e.n > polled) { polled = e.n; banner.log((/^trace/.test(e.msg) ? '' : 'model: ') + e.msg, /^error|request failed:/.test(e.msg) ? 'error' : /^trace: /.test(e.msg) ? 'quiet' : 'info'); }   // numbered: the hook keeps only the last 200
   if (h.ready && hasSets(current)) { const key = h.core.viewer.layerManager.managedLayers.map((l) => l.name).join('|'); if (key !== layersKey) { layersKey = key; refreshSets(); } fitResults(h); }   // a result or a label came: they can stand side by side
   if (h.ready) { updateEven(h); updateDepth(h); updatePlaces(h); if (current && current.image) { showPlanes(); onePlane(h); awaitImage(h); if (current.image.beside && layerList) layerList.then((l) => l.refresh()); } } if (alignBar) alignBar.then((b) => b.refresh()); stackChip.refresh();

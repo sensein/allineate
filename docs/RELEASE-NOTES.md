@@ -5,12 +5,10 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
-### Macaque sections beside their template, and a map for slabs and sections
+### The line "Visible" is gone (issue #646)
 
-A section of DANDI:001762 has a new view, **Template**: the MRI template of a macaque brain, cut in the plane of the section, as the MRI stands
-beside a slab. **Map** shows all slabs of MITU01, or all sections, as lines on the MRI or the template, and one click opens another one. Nissl and
-tracer sections are on one map, each in its color, and the arrows go through both by sample number. The places are approximate, and nobody has
-checked them.
+The information about the open image no longer has the line **Visible**, which guessed from the zoom which structures can be seen. The line
+**Window (model)** is gone too: it belonged to models that are no longer in the page.
 
 ### The programs with hand-written weights are gone (issue #646)
 
@@ -22,6 +20,13 @@ one opens the image and says that this page does not have the model; its results
 After aligning by hand, or "Back to the file's place", the view could jump: x, y, and z of the place changed places, so it often showed another plane, and
 the numbers under the image had the wrong letters. Shapes were always kept where they were drawn on the image. A link or project saved after such a jump
 opens at the place that was on screen.
+
+### Macaque sections beside their template, and a map for slabs and sections
+
+A section of DANDI:001762 has a new view, **Template**: the MRI template of a macaque brain, cut in the plane of the section, as the MRI stands
+beside a slab. **Map** shows all slabs of MITU01, or all sections, as lines on the MRI or the template, and one click opens another one. Nissl and
+tracer sections are on one map, each in its color, and the arrows go through both by sample number. The places are approximate, and nobody has
+checked them.
 
 ### Brain regions over all slabs on the MRI
 

@@ -317,15 +317,7 @@ var SLOW = 1e4;
 var SLOW_TEXT = "The connection is slow. The page is still loading.";
 var WAIT = 1e3;
 var DEMO = "py/demos/03_blobs.py";
-var NEXT = [
-  "assets.json",
-  "models/fov_labels.json",
-  "models/registry.json",
-  "models/registry.schema.json",
-  "py/demos/index.json",
-  DEMO,
-  "modes.js"
-];
+var NEXT = ["assets.json", "models/registry.json", "models/registry.schema.json", "py/demos/index.json", DEMO, "modes.js"];
 var keepsCode = () => {
   try {
     return !!localStorage.getItem("hw-py-code");
