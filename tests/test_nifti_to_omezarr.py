@@ -15,20 +15,22 @@ SCRIPT = os.path.join(os.path.dirname(__file__), "..", "scripts", "nifti_to_omez
 
 
 SETTINGS = {"v": 1, "dataset": "made up", "subject": "01", "nifti": {
-    "channel": "T2w", "license": "CC0-1.0", "source": {"dandiset": "DANDI:999999/draft", "original_subject": "sub-X", "license": "CC0-1.0"},
+    "channel": "T2w", "license": "CC0-1.0", "source": {"dandiset": "DANDI:999999/draft", "path": "sub-X/a.nii.gz",
+                                                              "original_subject": "sub-X", "license": "CC0-1.0"},
     "sidecar": {"Manufacturer": "Maker", "ManufacturersModelName": None, "MagneticFieldStrength": 3, "Description": "made up"}}}
 
 
-def run(tmp_path, affine, shape=(70, 131, 66), settings=SETTINGS):
+def run(tmp_path, affine, shape=(70, 131, 66), settings=SETTINGS, no_field=None, side="side.json"):
     v = np.random.default_rng(0).normal(20, 5, shape).astype(np.float32)
     f = tmp_path / "a.nii.gz"
     nib.save(nib.Nifti1Image(v, affine), f)
     src = dict(identifier="test", path="sub-X/a.nii.gz", dateModified="2026", contentSize=f.stat().st_size,
                digest={"dandi:sha2-256": hashlib.sha256(f.read_bytes()).hexdigest()})
+    src.pop(no_field, None)
     (tmp_path / "s.json").write_text(json.dumps(src))
     out = tmp_path / "a.ome.zarr"
     (tmp_path / "settings.json").write_text(json.dumps(settings))
-    p = subprocess.run([sys.executable, SCRIPT, str(f), str(out), "--settings", str(tmp_path / "settings.json"), "--sidecar", str(tmp_path / "side.json"), "--source-json",
+    p = subprocess.run([sys.executable, SCRIPT, str(f), str(out), "--settings", str(tmp_path / "settings.json"), "--sidecar", str(tmp_path / side), "--source-json",
                         str(tmp_path / "s.json"), "--levels", "3"], capture_output=True, text=True)
     return v, out, p
 
@@ -64,11 +66,17 @@ def test_a_missing_value_stops_before_anything_is_written(tmp_path, gone):
     assert p.returncode != 0 and gone in p.stderr and not out.exists() and not (tmp_path / "side.json").exists()
 
 
-def test_settings_of_another_subject_stop(tmp_path):
+def test_settings_of_another_file_stop(tmp_path):
     s = copy.deepcopy(SETTINGS)
-    s["nifti"]["source"]["original_subject"] = "sub-Y"
+    s["nifti"]["source"]["path"] = "sub-X/T1map.nii.gz"
     _, out, p = run(tmp_path, np.diag([1, 1, 1, 1.0]), (8, 8, 8), s)
-    assert p.returncode != 0 and "sub-Y" in p.stderr and not out.exists()
+    assert p.returncode != 0 and "T1map" in p.stderr and not out.exists()
+
+
+@pytest.mark.parametrize("wrong", [{"no_field": "dateModified"}, {"side": "no_folder/side.json"}])
+def test_a_text_that_cannot_be_written_stops_first(tmp_path, wrong):
+    _, out, p = run(tmp_path, np.diag([1, 1, 1, 1.0]), (8, 8, 8), **wrong)
+    assert p.returncode != 0 and "Nothing was written" in p.stderr and not out.exists()
 
 
 def test_no_settings_file_stops():
