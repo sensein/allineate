@@ -121,6 +121,7 @@ var CHOICES = [
   ["review", "Review", isRecord],
   ["explore", "list of Explore", isRecord],
   ["regions", "regions", isRecord],
+  ["fill", "fill of the annotations", isRecord],
   ["numbers", "numbers of the shapes", isRecord]
 ];
 function readableChoices(ui) {
@@ -306,7 +307,8 @@ var KEY_LIST = [
       [RUN_KEY, "Run: a model finds shapes for you to check"],
       [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
       [`Shift + ${DISPLAY.key}`, "Auto: black and white point from the part in view"],
-      ["I", "even illumination on or off"]
+      ["I", "even illumination on or off"],
+      ["Shift + H", "show or hide the fill of all annotations"]
     ]
   }
 ];

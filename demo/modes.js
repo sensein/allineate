@@ -238,6 +238,7 @@ var CHOICES = [
   ["review", "Review", isRecord],
   ["explore", "list of Explore", isRecord],
   ["regions", "regions", isRecord],
+  ["fill", "fill of the annotations", isRecord],
   ["numbers", "numbers of the shapes", isRecord]
 ];
 function readableChoices(ui) {
@@ -3366,7 +3367,8 @@ var KEY_LIST = [
       [RUN_KEY, "Run: a model finds shapes for you to check"],
       [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
       [`Shift + ${DISPLAY.key}`, "Auto: black and white point from the part in view"],
-      ["I", "even illumination on or off"]
+      ["I", "even illumination on or off"],
+      ["Shift + H", "show or hide the fill of all annotations"]
     ]
   }
 ];
@@ -11365,6 +11367,9 @@ async function installModes(o) {
     } else if (k === "i" && shell.toggleEven) {
       used = true;
       if (!e.repeat) shell.toggleEven();
+    } else if (k === "h" && e.shiftKey && shell.toggleFill && !structures.open) {
+      used = true;
+      if (!e.repeat) shell.toggleFill();
     } else if (k === DISPLAY.key.toLowerCase() && !look2.hidden) {
       used = true;
       if (e.repeat) return;

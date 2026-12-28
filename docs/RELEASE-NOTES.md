@@ -5,6 +5,11 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### Fill and opacity of the annotations
+
+**Display** has a line **Annotations** when shapes are filled: **Fill** (`Shift + H`) shows or hides the fill of all of them, and **Opacity** sets how
+strong it is. The shapes do not change. With the fill off, a cut-out has a red outline. The opacity in Workbench is for results of models only now.
+
 ### Python in Annotate (issue #450)
 
 The **Run** tab lists Python next to the model: an example that outlines tissue, and your own code. The code is in a drawer beside the image. What it
