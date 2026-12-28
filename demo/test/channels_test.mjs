@@ -230,13 +230,13 @@ check('... as live edits: the same layer objects, the layer list was not rebuilt
 
 // ---- 3b. automatic window from the image (the plane in view of the NN slab, at most 512 x 512 voxels, through the service worker)
 await D.auto(A.page, 'NN');
-const autoDone = () => { const s = document.getElementById('ch-status').textContent; return /auto window/.test(s) && !/reading/.test(s); };
+const autoDone = () => { const s = document.getElementById('ch-status').textContent; return /^(Set|Nothing|The image)/.test(s); };
 await A.page.waitForFunction(autoDone, null, { timeout: 120000 }).catch(() => {});
 const autoMsg = await A.page.textContent('#ch-status');
 im = await images(A);
 const nc = { ...DFLT, ...im[1].shaderControls };
-check('auto window: NN gets a window and gamma from its own image',
-  /auto window: [\d.]+\.\.[\d.]+, gamma/.test(autoMsg) && nc.lo < nc.hi && (nc.lo !== 4 || nc.hi !== 9),
+check('Auto with two stains shown: NN gets the range measured for it beside others, and the line says so',
+  /^Set for the stains together/.test(autoMsg) && nc.lo < nc.hi && nc.gamma === 1 && (nc.lo !== 4 || nc.hi !== 9),
   `${autoMsg} | ${JSON.stringify(nc)}`);
 // ---- 4. colors and blending: a color never shows or hides a stain (#549)
 await D.dye(A.page, 'YO', 'fire'); await D.only(A.page, 'YO').click();
@@ -391,12 +391,12 @@ check('strip mode: the same strip (chunk) of NN and YO',
   im.length === 2 && chunkOf(im[0])?.[1] === chunkOf(im[1])?.[1] && chunkOf(im[0])?.[0] === 'NN' && chunkOf(im[1])?.[0] === 'YO',
   JSON.stringify(im.map(chunkOf)));
 await A.page.evaluate(() => { document.getElementById('ch-status').textContent = ''; });
-await D.auto(A.page, 'YO');
+await D.only(A.page, 'YO').click(); await D.auto(A.page, 'YO');
 await A.page.waitForFunction(autoDone, null, { timeout: 120000 }).catch(() => {});
 const stripMsg = await A.page.textContent('#ch-status');
-const yc = { ...DFLT, ...(await images(A))[1].shaderControls }, sm = stripMsg.match(/auto window: ([\d.]+)\.\.([\d.]+), gamma ([\d.]+)/);
-check('strip mode: auto window reads the YO strip (zarr) in view and sets what it reports',
-  !!sm && yc.lo < yc.hi && [yc.lo, yc.hi, yc.gamma].map((v) => v.toFixed(2)).join() === sm.slice(1).join(), `${stripMsg} | ${JSON.stringify(yc)}`);
+const yc = { ...DFLT, ...(await images(A))[1].shaderControls };
+check('strip mode: Auto of YO alone reads its strip (zarr) in view',
+  /^Set from /.test(stripMsg) && yc.lo < yc.hi && (yc.lo !== 4 || yc.hi !== 9), `${stripMsg} | ${JSON.stringify(yc)}`);
 await A.page.close(); await ctxA.close();
 
 // ---- 9. a single-stain view is as before
@@ -538,10 +538,11 @@ await C.page.click('#ci-reset'); await sleep(800); { const { lo, hi } = { ...DFL
   const autoNN = async (t) => {
     await D.slide(t.page, 'NN', 'black', D.place(4)); await D.slide(t.page, 'NN', 'white', D.place(9)); await sleep(500);
     await t.page.evaluate(() => { document.getElementById('ch-status').textContent = ''; });
-    await D.auto(t.page, 'NN');
+    await D.only(t.page, 'NN').click(); await D.auto(t.page, 'NN');
     await t.page.waitForFunction(autoDone, null, { timeout: 120000 }).catch(() => {});
     const c = { ...DFLT, ...(await images(t)).find((l) => /^NN /.test(l.name)).shaderControls };
-    return { lo: c.lo, hi: c.hi, msg: await t.page.textContent('#ch-status') };
+    const msg = await t.page.textContent('#ch-status'); await D.only(t.page, 'NN').click(); await sleep(500);
+    return { lo: c.lo, hi: c.hi, msg };
   };
   const res = {};
   for (const [tag, t] of [['P', P], ['Q', Q]]) {
@@ -646,7 +647,7 @@ const M = await openShell(ctxM, BASE + 'index.html?sub=MITU01&stain=YO&sample=90
   await M.page.click('#hw-display-close'); const shut = await where(); await M.page.keyboard.press('c'); const again = await where(); await M.page.keyboard.press('c');
   check('× closes it, C opens and closes it', !shut.open && again.open && !(await where()).open, JSON.stringify([shut, again]));
   await M.page.evaluate(() => { document.getElementById('ch-status').textContent = ''; }); await M.page.keyboard.press('Shift+C'); await M.page.waitForFunction(autoDone, null, { timeout: 120000 }).catch(() => {});
-  check('Shift + C is Auto, with the panel closed too', /auto window: [\d.]+/.test(await M.page.textContent('#ch-status')), await M.page.textContent('#ch-status'));
+  check('Shift + C is Auto, with the panel closed too', /^Set /.test(await M.page.textContent('#ch-status')), await M.page.textContent('#ch-status'));
 }
 await ctxM.close();
 
