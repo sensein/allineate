@@ -30,7 +30,9 @@ const middle = async (p) => { await p.waitForTimeout(1500); const o = await p.lo
 const RED = /#ff3c3c/, NONE = /^(?!.*#ff3c3c)/;
 
 const a = await open(); await is(a, { row: false }, 'no line for annotations while there are none');
-await a.keyboard.press('Shift+H'); check('... and the key says so', await a.waitForFunction(() => /no annotations/.test(document.getElementById('told')?.textContent || ''), null, { timeout: 5000 }).then(() => true, () => false));
+// the message can go again within hundredths of a second, when the page is still opening and has something else to say: so what is said is written down
+await a.evaluate(() => { const at = document.getElementById('told'), said = (window.__said = []); new MutationObserver(() => said.push(at.textContent)).observe(at, { childList: true }); });
+await a.keyboard.press('Shift+H'); const said = await a.waitForFunction(() => window.__said.some((t) => /no annotations/.test(t)), null, { timeout: 5000 }).then(() => true, () => false); check('... and the key says so', said, await a.evaluate(() => JSON.stringify(window.__said)));
 await box(a, [-300, -300, 600, 600]); await box(a, [-100, -250, 150, 150], { mode: 'subtract' });
 await a.evaluate(() => { const c = window.__shell.hook().core, l = c.layers().find((q) => /^trace: /.test(q.name)); c.setLayers((cur) => [...cur, { ...l, name: 'allineate check', selectedAlpha: 0.55 }]); });
 await display(a); await is(a, { row: true, on: true, labels: '55', result: '55', lines: NONE }, 'filled shapes: the line is there, and it starts filled');

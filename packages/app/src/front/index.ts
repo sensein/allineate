@@ -20,7 +20,7 @@ interface App {
   __hwStart?: Start;
 }
 const app = window as unknown as App;
-const APP_TITLE = 'allineate: annotate and segment light-sheet brain images'; // as in index.html
+const APP_TITLE = 'Allineate: See, Annotate, Share'; // as in index.html
 
 const out = (href: string, ...kids: (string | Node)[]) => h('a', { href, target: '_blank', rel: 'noopener' }, ...kids);
 

@@ -11,6 +11,7 @@ import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
+import { tinyModels } from './tiny_model.mjs';
 import { watchCsp } from './csp_watch.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8441);
@@ -26,7 +27,7 @@ const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '
   '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
   '--ignore-gpu-blocklist', '--headless=new'] });
 const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
-const ctx = await browser.newContext({ viewport: { width: 1400, height: 850 } });
+const ctx = await browser.newContext({ viewport: { width: 1400, height: 850 } }); await tinyModels(ctx);
 let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const HOVER = /generation|localPositionValid|selectionState/;
@@ -199,7 +200,7 @@ await A.frame.evaluate(() => { Date.now = window.__now; });
 // ---- continuous mode with mouse hover (a real model run per settled view)
 if (process.env.CONTINUOUS) {
   const runs0 = await A.frame.evaluate(() => window.__hwNg.runs);
-  await A.frame.evaluate(() => window.__hwNg.setAuto(true, 'hier_regions'));
+  await A.frame.evaluate(() => window.__hwNg.setAuto(true, 'tiny'));
   const t0 = Date.now();
   for (let k = 0; k < 3 && Date.now() - t0 < 900000; k++) {
     await hover(A, 3000, 6);                                                     // pan: the view changes, a run is scheduled after it settles

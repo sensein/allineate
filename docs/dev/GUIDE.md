@@ -10,6 +10,7 @@ repeat them.
 | End-to-end tests: `scripts/e2e.sh`, the CI shards, Slurm, the watchdog and the call guard | [E2E.md](E2E.md) |
 | CI jobs, deployment, skipping a tree that already passed, PR previews | [DEPLOY.md](DEPLOY.md) |
 | Pinned build inputs (actions, Python, Neuroglancer, npm) and how to bump them | [PINS.md](PINS.md) |
+| Old and new commit ids (the history was made smaller on December 28, 2026) | [old-commit-ids.txt](old-commit-ids.txt) |
 | Sections or slabs of a brain as one volume | [STACK-VOLUME.md](STACK-VOLUME.md) |
 | Exported networks in the browser (ONNX Runtime Web) | [ONNX-BROWSER.md](ONNX-BROWSER.md) |
 | The modes UI (Explore, Annotate, Review; Workbench is going away, #450) | [docs/design/UI-MODES.md](../design/UI-MODES.md) |
