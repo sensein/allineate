@@ -7,8 +7,8 @@ toggle (with a warning); **retired** ones never. Do not edit by hand.
 | model | status | coverage | detects something | empty | intensity | levels | time | reason |
 |---|---|---|---|---|---|---|---|---|
 | [`unet3d_tissue`](cards/unet3d_tissue.md) | experimental | not run | not run | not run | not run | not run | not run | draft, agrees with rule-made labels: trained only on rule-made weak labels (issue #12), so outputs are drafts to correct in Annotate mode, not results; gates not run |
-| [`unet3d_nuclei`](cards/unet3d_nuclei.md) | experimental | not run | not run | not run | not run | not run | not run | draft, agrees with rule-made labels: trained only on rule-made weak labels (issue #12), so outputs are drafts to correct in Annotate mode, not results; gates not run |
-| [`synth_det3d`](cards/synth_det3d.md) | experimental | not run | not run | not run | not run | not run | not run | synthetic-data detector: finds nuclei on public labeled data but its masks are small; no gate run, no human labels of 000108 |
+| [`unet3d_nuclei`](cards/unet3d_nuclei.md) | retired | not run | not run | not run | not run | not run | not run | tried by eye in the cortex of slab 99 (NN, level 0, voxels of 2.6 x 3.6 um): it marks only the middle of some cells and misses many |
+| [`synth_det3d`](cards/synth_det3d.md) | retired | not run | not run | not run | not run | not run | not run | nobody has looked at its results on a slab; the 2-D detector is the one model for nuclei that is offered, until a better one is ready |
 | [`synth_det2d`](cards/synth_det2d.md) | experimental | not run | not run | not run | not run | not run | not run | synthetic-data detector for single planes and sparse stacks: finds nuclei on public labeled data but its masks are small; no gate run, no human labels of 000108 |
 
 ## Taken out

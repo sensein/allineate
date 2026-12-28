@@ -740,7 +740,8 @@ run, and the page says so. Zoom in, or move, and run again. [docs/models/STATUS.
 results and its card.
 
 - The tissue model proposes **shapes**, which you keep or remove.
-- The models for nuclei find thousands of small objects. Their result is a **layer over the image**. A new run takes the place of the one before.
+- **Nuclei: synthetic-data 2-D detector** finds many small objects, plane by plane. Its result is a **layer over the image**. Zoom in until you see
+  single cells. In the cortex it marks most of the bright cells, with marks smaller than the cells. Where there are few cells, it marks noise. A new run takes the place of the one before.
 - **Results over the image**, at the end of the **Run** tab, lists the layers of models and of Python, also those that came with a link or a file.
   **Run again** computes one again, with the settings that it was made with. **Remove** takes it off the image. Show, hide, and opacity are in **Display**.
 
@@ -775,8 +776,7 @@ a few seconds. When the browser refuses to copy, the page shows the link, so tha
 - **Code in a link never runs without approval.** A banner says that the view carries Python, and **Review** shows the code
   in full with the data it reads. Approved code can read the page and reach the network, so approve only code you trust.
   [PYTHON-REVIEW.md](PYTHON-REVIEW.md) explains the panel.
-- A link that names a model that has since left the menu (a retired one) still opens, and says so. You can still run that
-  model in this view; it does not run by itself.
+- A link that names a model that has since left the menu (a retired one) still opens, and says so. The model does not run by itself.
 
 A link with shapes runs to thousands of characters, and some chat tools cut long links. Send a project file instead.
 
