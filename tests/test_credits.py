@@ -43,9 +43,16 @@ def bundled():
     return out
 
 
+def built_licences():
+    """The licence files that `npm run build` copies from the packages it vendors, as site paths. They are not in the repository (#646);
+    the build stops when a package has none, and demo/test/about_test.mjs checks that the site serves them."""
+    return {f"vendor/LICENSE-{name}" for name in re.findall(r"\bpkg:\s*'([^']+)'", (ROOT / "scripts/build.mjs").read_text())}
+
+
 def licence_files():
     """The licence and notice files the site serves next to vendored code, as site paths (vendor/LICENSE-fzstd, ...)."""
-    return sorted(str(p.relative_to(DEMO)) for p in (DEMO / "vendor").iterdir() if re.match(r"(LICENSE|NOTICE)-", p.name))
+    kept = {str(p.relative_to(DEMO)) for p in (DEMO / "vendor").iterdir() if re.match(r"(LICENSE|NOTICE)-", p.name)}
+    return sorted(kept | built_licences())
 
 
 def registry_ids():
@@ -84,7 +91,7 @@ def problems(c):
         if f not in served:
             out.append(f"{f} is served but not listed under licences")
     for f in sorted(linked | served):
-        if not (DEMO / f).is_file():
+        if f not in built_licences() and not (DEMO / f).is_file():
             out.append(f"the credits link {f}, which does not exist under demo/")
     for l in c.get("licences", []):
         if not (l.get("file") or l.get("url")):
