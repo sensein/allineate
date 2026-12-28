@@ -320,7 +320,7 @@ box holds more than 32 million MRI voxels cannot be filled: turn **Close and fil
 **Dashed outlines:** a shape shows in the views of the other images as a dashed line, about where it lies, and never filled. A shape on the photo is dashed on
 every plane, as its depth is not known. One on the MRI or on a stain is dashed only where the plane that you see passes through it. The pointer says
 on which image it was drawn. A click on the line chooses the shape, and you change it in the view of its own image. Links and
-project files hold the shape once, on its own image.
+project files hold the shape once, on its own image. Labels of a file that have no outline show on the stains only, and the view says so.
 
 For some slabs the files put strips at wrong places. The page shows the strips at corrected places, and the MRI and
 the photo follow them. With **Strips where the files put them** on, the page names each strip that is more than 0.24 mm off (two voxels of the MRI), and says how far.

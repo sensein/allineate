@@ -738,10 +738,16 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const mineHere = (s) => (side ? s.on === side.asset : !s.on && stained(panel)), b = (s) => besides.get(s.on);
     return store.edits.filter(({ shape: s }) => s && !hidden.has(s.id) && !mineHere(s) && (s.on ? !!b(s).place && near(b(s), s, z) : s.axis === 'z' && inSlab(z, planeSlab(s.index, grid.off[0], factorAt(grid.f, 'z')))));
   }
+  const FILL_ONLY = 'Labels of the file without an outline show on the stains only.';
+  /** labels of a file that have no outline are not on the photo and the MRI: a line in that view says so */
+  function sayFill(panel) {
+    const el = panel.element, was = el.querySelector(':scope > [data-trace-fillonly]'), want = !!sideOf(panel) && shapesIn(el) && store.edits.some((e) => !e.shape && !e.removed && !onOf(e) && e.data.length); if (want === !!was) return; if (was) { was.remove(); return; }
+    const d = document.createElement('div'); d.setAttribute('data-trace-fillonly', ''); d.textContent = FILL_ONLY; d.style.cssText = 'position:absolute;right:10px;bottom:48px;max-width:60%;padding:2px 8px;border-radius:4px;color:#eee;background:rgba(20,21,26,.86);font:12px/1.5 system-ui,sans-serif;pointer-events:none'; el.append(d);
+  }
   function drawDashed() {
     dashRaf = 0; const d = dimIdx(); if (d.x < 0) return;
     for (const p of core.viewer.display.panels) {
-      const panel = p.sliceView && p.element && slicePanelAt(p.element); if (!panel) continue; const el = panel.element, edits = dashedOn(panel); let o = dashes.get(el);
+      const panel = p.sliceView && p.element && slicePanelAt(p.element); if (!panel) continue; const el = panel.element, edits = dashedOn(panel); let o = dashes.get(el); sayFill(panel);
       if (!edits.length) { if (o) { o.svg.remove(); dashes.delete(el); } continue; }
       if (!o) { const svg = document.createElementNS(SVG, 'svg'), g = document.createElementNS(SVG, 'g'); svg.setAttribute('data-trace-dashed', ''); svg.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:hidden'; g.setAttribute('fill', 'none'); svg.append(g); el.append(svg); dashes.set(el, (o = { svg, g, key: '', of: [] })); }
       const key = JSON.stringify([doc, store.rev, edits.map((e) => e.shape.id), [...besides.values()].map((b) => b.place && (b.place.cut || b.place.m))]);
