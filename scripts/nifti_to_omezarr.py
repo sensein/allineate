@@ -28,7 +28,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dataset_settings import load
 
-NEEDED = ["channel", "license", "source.dandiset", "source.original_subject", "source.license",
+NEEDED = ["channel", "license", "source.dandiset", "source.path", "source.original_subject", "source.license",
           *(f"sidecar.{k}" for k in ("Manufacturer", "ManufacturersModelName", "MagneticFieldStrength", "Description"))]
 CHUNK = 64
 MAX_SHARD = 5e9              # the released DANDI client refuses larger files
@@ -81,15 +81,21 @@ def main():
         if not (a.settings and a.sidecar):
             p.error("--settings and --sidecar are needed: scanner, subject and license are not guessed")
         say = load(a.settings, "nifti", NEEDED)
-        if not (say["channel"] and say["license"] and all(say["source"][k] for k in ("dandiset", "original_subject", "license"))):
+        if not (say["channel"] and say["license"] and all(say["source"][k] for k in ("dandiset", "path", "original_subject", "license"))):
             p.error("channel, license and source cannot be null")
     import nibabel as nib
     import zarr
     import zarr.codecs
 
     src = json.load(open(a.source_json))
-    if not a.check_only and say["source"]["original_subject"] not in src["path"]:
-        raise SystemExit(f"the settings are for {say['source']['original_subject']}, but the source is {src['path']}. Nothing was written.")
+    if not a.check_only:                                              # all that can go wrong with the texts, before anything is written
+        gone = [k for k in ("digest", "identifier", "path", "dateModified", "contentSize") if k not in src]
+        if gone:
+            raise SystemExit(f"{a.source_json} does not say: {', '.join(gone)}. Nothing was written.")
+        if src["path"] != say["source"]["path"]:
+            raise SystemExit(f"the settings are for {say['source']['path']}, but the source is {src['path']}. Nothing was written.")
+        if not Path(a.sidecar).resolve().parent.is_dir():
+            raise SystemExit(f"the folder of {a.sidecar} does not exist. Nothing was written.")
     digest = sha256(a.nifti)
     want = src["digest"]["dandi:sha2-256"]
     if digest != want:

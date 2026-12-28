@@ -7,6 +7,7 @@
     "license": "CC-BY-4.0",
     "source": {
       "dandiset": "DANDI:000026/draft",
+      "path": "derivatives/EPIC/sub-KC001/ses-MRI/anat/sub-KC001_ses-MRI_flip-2_VFA.nii.gz",
       "original_subject": "sub-KC001",
       "license": "CC-BY-4.0"
     },
