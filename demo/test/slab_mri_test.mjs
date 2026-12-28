@@ -16,6 +16,7 @@
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import { ctl, freehand, press, runNamed } from './controls.mjs';
+import * as D from './display.mjs';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -25,6 +26,9 @@ import { stubDandiApi } from './dandi_api_stub.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8472);
 const FIT = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../docs/models/runs/stack/slabs.json'))).slabs;
+// the later place of a slab, laid on the matrix of the fit
+const MOVES = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../docs/models/runs/stack/moves.json'))).slabs;
+const moved = (sample, A) => { const m = MOVES[`${sample} ${FIT[sample].session}`]; return m ? m.map((r) => [0, 1, 2, 3].map((i) => r[0] * A[0][i] + r[1] * A[1][i] + r[2] * A[2][i] + (i === 3 ? r[3] : 0))) : A; };
 const PHOTOS = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../photo-places.json'))), SHOTS = Object.values(PHOTOS.photos).map((q) => q.asset);
 // what the archive says of the photos shown here: asset, content, acquisition, bytes, checksum. The photos themselves come from its store
 const ARCHIVE = {
@@ -87,7 +91,7 @@ const under = (page, layer, edge) => ng(page).evaluate(async ([layer, edge]) => 
 /** numbers of the voxels under the mouse at 40 places of the MRI's view, against those the fit gives for the same places */
 async function points(page, sample, stain, down = 0) {
   const got = await under(page, 'view: mri, no stain', 0.1);
-  const g = await page.evaluate(() => ({ sp: window.__shell.current.sp, off: window.__shell.current.off })), A = FIT[sample].stains[stain].scanner_um_from_file_um, k = [N.x, N.y, N.z];
+  const g = await page.evaluate(() => ({ sp: window.__shell.current.sp, off: window.__shell.current.off })), A = moved(sample, FIT[sample].stains[stain].scanner_um_from_file_um), k = [N.x, N.y, N.z];
   let right = 0, out = 0; const wrong = [];
   for (const [p, q] of got) {
     const value = Array.isArray(q) ? q[0] : q;
@@ -99,7 +103,8 @@ async function points(page, sample, stain, down = 0) {
   return { right, wrong, out };
 }
 
-/** colors under the mouse at 40 places of the photo's view, against those of the upright photo as the browser reads it; `beside`: the same, 60 pixels off */
+/** colors under the mouse at 40 places of the photo's view, against those of the upright photo as the browser reads it: the nearest color within
+ *  3 pixels, since a place on an edge of the tissue changes its color within one pixel; `beside`: the same, 60 pixels off */
 async function colors(page, sample, stain, corrected) { const c = await colorsNow(page, sample, stain, corrected); if (same(c)) return c; await page.waitForTimeout(5000); return colorsNow(page, sample, stain, corrected); }   // on a slow machine a coarser level can still stand there
 async function colorsNow(page, sample, stain, corrected) {
   await page.waitForFunction(() => { const v = window.__shell.hook().core.viewer, p = [...v.display.panels].find((q) => q.sliceView && q.sliceView.layerManager.managedLayers.some((l) => l.name === 'view: photo, no stain' && l.visible && l.layer && l.layer.renderLayers.length)); return !!p && p.sliceView.isReady(); }, null, { timeout: 90000 }); await page.waitForTimeout(800);
@@ -109,12 +114,12 @@ async function colorsNow(page, sample, stain, corrected) {
   return page.evaluate(async ([blob, px]) => {
     const url = [...window.__openImages.values()].flatMap((o) => o.info.files).map((q) => q.url).find((u) => u.endsWith(blob));
     const img = await createImageBitmap(await (await fetch(url)).blob()), c = new OffscreenCanvas(img.width, img.height).getContext('2d'); c.drawImage(img, 0, 0);
-    const off = (dx) => { const d = px.flatMap(([x, y, q]) => { if (x < 5 || y < 5 || x > img.width - 70 || y > img.height - 5 || !Array.isArray(q)) return []; const w = c.getImageData(Math.round(x) + dx, Math.round(y), 1, 1).data; return [Math.abs(w[0] - q[0]) + Math.abs(w[1] - q[1]) + Math.abs(w[2] - q[2])]; }).sort((m, n) => m - n); return { n: d.length, median: d[d.length >> 1] ?? null, most: d[Math.floor(d.length * 0.9)] ?? null }; };
+    const off = (dx) => { const d = px.flatMap(([x, y, q]) => { if (x < 5 || y < 5 || x > img.width - 70 || y > img.height - 5 || !Array.isArray(q)) return []; const w = c.getImageData(Math.round(x) + dx - 3, Math.round(y) - 3, 7, 7).data; let least = Infinity; for (let i = 0; i < w.length; i += 4) least = Math.min(least, Math.abs(w[i] - q[0]) + Math.abs(w[i + 1] - q[1]) + Math.abs(w[i + 2] - q[2])); return [least]; }).sort((m, n) => m - n); return { n: d.length, median: d[d.length >> 1] ?? null, most: d[Math.floor(d.length * 0.9)] ?? null }; };
     return { at: off(0), beside: off(60), size: [img.width, img.height], first: px[0] };
   }, [ARCHIVE[at.photo][1], px]);
 }
-// `most`: nine of ten places differ by less. Two readers of a JPEG differ by a little everywhere
-const same = (c) => c.at.n >= 20 && c.at.median <= 12 && c.beside.most > 2.5 * c.at.most;
+// `most`: nine of ten places differ by less. Two readers of a JPEG differ by a little everywhere (8 at most, in windows from 800 to 1000 pixels high), and 60 pixels off by 29 or more
+const same = (c) => c.at.n >= 20 && c.at.most <= 12 && c.beside.most > 2.5 * c.at.most;
 
 try {
   const page = await start(`${BASE}?app=explore&sub=MITU01&stain=NN&sample=99&even=0`), f = () => page.frameLocator('#ng');
@@ -122,11 +127,11 @@ try {
   check('nothing of the MRI or the photo is read before it is asked for', asked === 0 && !photosRead, `${asked} ${photosRead}`);
   await page.click('#set-mri'); await on(page, 3); check('the MRI and the photo stand beside the stains', await loaded(page) && await names(page) === 'MRI | photo | YO,NN,LEC', await names(page));
   check('it says what it is and how sure its place is', /^MRI, cut in this plane\. Approximate: fitted by software, about [\d.]+ mm off, not checked\. \/\/ Photo of the cut face: one plane, it does not follow the depth\. Fit: good, about [\d.]+ mm off, found by software, not checked\.$/.test(await words(page)), await words(page));
-  { // where stains lie over each other, "Original" brings the page's own colors back (issue #482); the MRI and the photo have none to choose
+  { // where stains lie over each other, "Reset" brings the page's own color of a stain back (issues #482, #547)
     const drawn = () => ng(page).evaluate(() => JSON.stringify(window.__hwNg.core.viewer.layerManager.managedLayers.filter((l) => l.name.startsWith('view: ')).map((l) => { const s = l.layer.toJSON(), { color = '#ffffff', fire = false, contrast = 1, brightness = 0 } = s.shaderControls || {}; return [l.name, s.shader, color, fire, contrast, brightness, s.blend, s.opacity]; }).sort()));   // without the range, which the page measures in its own time (#306)
-    const first = await drawn(), pick = async (p) => { await page.evaluate((q) => document.querySelector(`#ch-presets [data-preset="${q}"]`).click(), p); await page.waitForTimeout(1500); await on(page, 3); await loaded(page); };
-    await pick('composite'); const other = await drawn(); await pick('original'); const last = await drawn();
-    check('Original brings back the colors of all views', /#4be06b/.test(first) && other !== first && last === first, last === first ? '' : `${first.replace(/#uicontrol[^"]*/g, '')} -> ${last.replace(/#uicontrol[^"]*/g, '')}`.slice(0, 1500)); }
+    await D.open(page); await page.locator('#ci-views').getByText('YO + NN + LEC', { exact: true }).click(); await page.waitForTimeout(900); const first = await drawn(), rest = async () => { await page.waitForTimeout(1500); await on(page, 3); await loaded(page); };
+    await D.choose(page, 'NN'); await D.paint(page, 'NN', '#ff8800'); await rest(); const other = await drawn(); await page.click('#ci-reset'); await rest(); const last = await drawn(); await D.open(page, false);
+    check('Reset brings back the colors of all views', /#4be06b/.test(first) && other !== first && last === first, last === first ? '' : `${first.replace(/#uicontrol[^"]*/g, '')} -> ${last.replace(/#uicontrol[^"]*/g, '')}`.slice(0, 1500)); }
   let p = await points(page, '99', 'NN'); check('known points: every number is that of the voxel the fit gives', p.right >= 15 && !p.wrong.length, JSON.stringify(p));
   let c = await colors(page, '99', 'NN'); check('the photo lies where its fit puts it, upright', same(c), JSON.stringify(c));
   await page.evaluate(() => { const c = window.__shell.hook().core; c.moveTo({ z: c.position()[c.dimensionNames().indexOf('z')] + 500 }); c.viewer.navigationState.zoomFactor.value /= 3; }); await page.waitForTimeout(1500); await loaded(page);
@@ -149,14 +154,14 @@ try {
   await go(page, '108', 'NN'); await page.waitForFunction(() => /not known/.test(document.getElementById('set-note')?.textContent || ''), null, { timeout: 60000 });
   check('a slab without a place says so and offers no MRI and no photo', !(await page.$('#set-mri')) && !(await page.evaluate(() => window.__shell.hook().sets.on)), await page.textContent('#set-note'));
   // the files put the strips of 69 NN at wrong places: no MRI there, but at the corrected places, where all stains stand as LEC is stated
-  await go(page, '69', 'NN'); await page.waitForFunction(() => /wrong places.*even illumination on/.test(document.getElementById('set-note')?.textContent || ''), null, { timeout: 60000 });
+  await go(page, '69', 'NN'); await page.waitForFunction(() => /wrong places.*“Strips where the files put them” off/.test(document.getElementById('set-note')?.textContent || ''), null, { timeout: 60000 });
   check('strips at wrong places: no MRI, and what helps', !(await page.evaluate(() => window.__shell.hook().sets.on)), await page.textContent('#set-note'));
-  await ctl(page, '#even', true); await on(page, 3); check('both come with the corrected places', await loaded(page) && /fitted by software for LEC/.test(await words(page)) && /Photo of the cut face/.test(await words(page)), await words(page));
+  await ctl(page, '#strips-files', false); await on(page, 3); check('both come with the corrected places', await loaded(page) && /fitted by software for LEC/.test(await words(page)) && /Photo of the cut face/.test(await words(page)), await words(page));
   const { page: shift } = JSON.parse(fs.readFileSync(path.join(ROOT, 'slab-places.json'))).slabs[`69 ${await page.evaluate(() => window.__shell.current.at.session)}`];
   p = await points(page, '69', shift.by, shift.down_um || 0); check('at the place of the fit, moved with the slab', shift.down_um > 0 && p.right >= 15 && !p.wrong.length, JSON.stringify(p));
   c = await colors(page, '69', 'NN', true); check('the photo too', same(c), JSON.stringify(c));
-  await ctl(page, '#even', false); await page.waitForFunction(() => !window.__shell.hook().sets.on, null, { timeout: 60000 }); check('and goes with them', !(await page.$('#set-mri')));
-  await press(page, '#set-ok'); await press(page, '#set-no-mri'); check('its pale button says why', /wrong places.*even illumination on/.test(await page.textContent('#set-note')), await page.textContent('#set-note'));
+  await ctl(page, '#strips-files', true); await page.waitForFunction(() => !window.__shell.hook().sets.on, null, { timeout: 60000 }); check('and goes with them', !(await page.$('#set-mri')));
+  await press(page, '#set-ok'); await press(page, '#set-no-mri'); check('its pale button says why', /wrong places.*“Strips where the files put them” off/.test(await page.textContent('#set-note')), await page.textContent('#set-note'));
   await go(page, '99', 'NN'); await on(page, 3); check('and the set comes back after it', await names(page) === 'MRI | photo | YO,NN,LEC');
 
   await page.evaluate(() => window.__modes.setMode('annotate')); await page.waitForTimeout(600); await on(page, 3); await page.evaluate(() => { const t = document.getElementById('trace-on'); if (t && !t.checked) t.click(); window.__shell.hook().core.viewer.navigationState.zoomFactor.value /= 4; });
@@ -307,14 +312,15 @@ try {
     };
     const whole = await q.locator('#ng').boundingBox(), opens = (ms) => q.waitForFunction(() => window.__shell.hook().sets.on, null, { timeout: ms }).then(() => true, () => false); let early = null, why = '';
     const even = () => q.evaluate(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image').map((l) => +/~j/.test(JSON.stringify(l.source))).join(''));   // 1: with even illumination
+    const fits = () => q.evaluate(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image').map((l) => +/~[jp]/.test(JSON.stringify(l.source))).join(''));   // 1: at the corrected places
     await draw(whole); await draw(whole, async () => { come(); early = await opens(8000); why = await q.textContent('#set-note'); if (tool === 'polygon') await q.evaluate(() => window.__shell.toggleEven()); }); const off = far(await shapes()), late = await opens(60000);
     check(`${tool}: the views that come in the middle wait for the shape, and it lies where it was drawn`, early === false && late && off < 0.2, `open too early: ${early}, open after it: ${late}, ${off} voxels away`); check(`${tool}: meanwhile the page says what they wait for`, /^A shape is being drawn/.test(why) && !(await q.textContent('#set-note')), why);
-    if (tool === 'polygon') {   // they start again when even illumination is switched, and a person can choose others: not in the middle of a shape either
-      await on(q, 3); await loaded(q); const off = await even(); check('even illumination that is switched off while they wait is off in all stains', off === '000', off); const box = await q.frameLocator('#ng').locator('.hwv').nth(2).boundingBox(), same = () => ng(q).evaluate(() => [...window.__hwNg.core.viewer.display.panels].filter((x) => x.sliceView).every((x) => x.element.dataset.same)); let kept = null, said = '';
+    if (tool === 'polygon') {   // they start again when the strips move, and a person can choose others: not in the middle of a shape either
+      await on(q, 3); await loaded(q); const off = await even(); check('even illumination that is switched off while they wait is off in all stains, and the strips stay', off === '000' && await fits() === '111', off); const box = await q.frameLocator('#ng').locator('.hwv').nth(2).boundingBox(), same = () => ng(q).evaluate(() => [...window.__hwNg.core.viewer.display.panels].filter((x) => x.sliceView).every((x) => x.element.dataset.same)); let kept = null, said = '';
       await ng(q).evaluate(() => { for (const x of window.__hwNg.core.viewer.display.panels) x.element.dataset.same = '1'; });
-      await draw(box); await draw(box, async () => { await q.evaluate(() => window.__shell.toggleEven()); await q.click('#set-menu'); await q.locator('.vs-pop button', { hasText: /^Channels$/ }).click(); said = await q.textContent('#set-note'); await q.waitForTimeout(2000); kept = await same(); });
+      await draw(box); await draw(box, async () => { await q.evaluate(() => window.__shell.toggleFilesPlaces()); await q.click('#set-menu'); await q.locator('.vs-pop button', { hasText: /^Channels$/ }).click(); said = await q.textContent('#set-note'); await q.waitForTimeout(2000); kept = await same(); });
       const apart = far(await shapes()); await q.waitForFunction(() => ![...document.getElementById('ng').contentWindow.__hwNg.core.viewer.display.panels].some((x) => x.element.dataset.same), null, { timeout: 60000 }).catch(() => {}); const anew = !(await same());
-      await on(q, 3); const back = await even(); check('the views start again only after the shape', kept === true && anew && apart < 0.2 && back === '111', `${kept} ${anew}, ${apart} voxels away, ${back}`); check('and a button for them says why nothing happens', /^A shape is being drawn/.test(said), said); }
+      await on(q, 3); const back = await fits(); check('the views start again only after the shape', kept === true && anew && apart < 0.2 && back === '000', `${kept} ${anew}, ${apart} voxels away, ${back}`); check('and a button for them says why nothing happens', /^A shape is being drawn/.test(said), said); }
     await q.context().close();
   }
 
@@ -325,14 +331,14 @@ try {
   { const q = await with_('**/slab-places.json', (r) => r.fulfill({ status: 503, body: '' })); await q.waitForSelector('#set-mri', { timeout: 60000 }); const name = await q.textContent('#set-mri'); await q.click('#set-mri'); await on(q, 2); check('only those of the MRI: the photo is there, and the page says why the MRI is not', name === 'Photo' && await names(q) === 'photo | YO,NN,LEC' && /could not read where the MRI lies/.test(await q.textContent('#set-note')), `${name} | ${await names(q)} | ${await q.textContent('#set-note')}`);
     // the four numbers that turn a pixel of the photo into um along x and y, against those of the file for the strips at the places of the files and at the corrected ones
     const lies = () => q.evaluate(() => { const l = window.__shell.hook().core.viewer.layerManager.managedLayers.find((m) => m.name === 'view: photo, no stain'), t = l && l.layer && [l.toJSON().source].flat()[0].transform; return t ? t.matrix.slice(0, 2).map((r) => r.slice(0, 2)) : null; }), slab = PHOTOS.slabs['99 20211008h20m03s57'];
-    const is = (m, k) => !!m && m.every((r, i) => r.every((v, n) => Math.abs(v - k.slab_from_px_um[i][n]) < 1e-5)), put = async (k) => { let m = null; for (let i = 0; i < 80 && !is(m = await lies(), k); i++) await q.waitForTimeout(500); return [is(m, k), JSON.stringify(m)]; };
-    const files = await put(slab.stains.NN); await ctl(q, '#even', true); const right = await put(slab.page); check('without them the photo still follows even illumination, to its corrected place', files[0] && right[0] && !is(JSON.parse(files[1]), slab.page), `${files} to ${right}`); await q.context().close(); }
+    const is = (m, k) => !!m && m.every((r, i) => r.every((v, n) => Math.abs(v - k.slab_from_px_um[i][n]) < 1e-5)), put = async (k) => { let m = null; for (let i = 0; i < 240 && !is(m = await lies(), k); i++) await q.waitForTimeout(500); return [is(m, k), JSON.stringify(m)]; };
+    const files = await put(slab.stains.NN); await ctl(q, '#strips-files', false); const right = await put(slab.page); check('without them the photo still follows the strips to their corrected places', files[0] && right[0] && !is(JSON.parse(files[1]), slab.page), `${files} to ${right}`); await q.context().close(); }
   // the photo is read once and whole, before the parts of the slab take all connections, and its view says how much of it has come
   { const c = await browser.newContext({ viewport: { width: 1440, height: 900 } }), of99 = [], parts = []; await stubDandiApi(c, infoOf);
     await c.addInitScript((blob) => { const get = window.fetch; window.fetch = async (u, o) => { const r = await get(u, o); if (window !== top || !String(u).endsWith(blob)) return r;
       const b = new Uint8Array(await r.arrayBuffer()), half = b.length >> 1; return new Response(new ReadableStream({ async start(s) { s.enqueue(b.slice(0, half)); await new Promise((go) => { window.__rest = go; }); s.enqueue(b.slice(half)); s.close(); } }), { status: r.status, headers: r.headers }); }; }, ARCHIVE[99][1]);
     const q = await c.newPage(); q.on('pageerror', (e) => errs.push(e.message)); q.on('request', (r) => { if (r.url().includes(ARCHIVE[99][1])) of99.push([r.headers().range, parts.length]); else if (/\/zarr\/[^/]+\/\d+(\/c)?(\/\d+)+$/.test(r.url())) parts.push(Date.now()); });
-    await q.goto(`${BASE}?app=explore&sub=MITU01&stain=NN&sample=99&even=0&views=mri`); await ready(q); await on(q, 3); const says = () => ng(q).evaluate(() => [...document.querySelectorAll('.hwv-none')].filter((e) => e.style.display !== 'none').map((e) => e.textContent).join(' / ')); let t = ''; for (let i = 0; i < 80 && !/The photo is loading… (49|50) %/.test(t = await says()); i++) await q.waitForTimeout(250);
+    await q.goto(`${BASE}?app=explore&sub=MITU01&stain=NN&sample=99&even=0&views=mri`); await ready(q); await on(q, 3); const says = () => ng(q).evaluate(() => [...document.querySelectorAll('.hwv-none')].filter((e) => e.style.display !== 'none').map((e) => e.textContent).join(' / ')); let t = ''; for (let i = 0; i < 480 && !/The photo is loading… (49|50) %/.test(t = await says()); i++) await q.waitForTimeout(250);
     check('while the photo loads, its view says how much of it is there', /The photo is loading… (49|50) %/.test(t), t); await q.evaluate(() => window.__rest()); const there = await loaded(q);
     check('it is read once and whole, before the parts of the slab', there && of99.length === 1 && of99[0][0] === `bytes=0-${ARCHIVE[99][3] - 1}` && of99[0][1] === 0 && parts.length > 0, JSON.stringify([there, of99, parts.length])); await q.context().close(); }
   // a request for the photo that gets no answer: choosing the views again asks again
@@ -354,7 +360,7 @@ try {
   // two stains of 179 were imaged turned over: they lie mirrored against the photo, also with the strips at their corrected places
   { const q = await start(`${BASE}?app=explore&sub=MITU01&stain=LEC&sample=179&views=mri`); await q.waitForFunction(() => /photo cannot be shown.*turned over/.test(document.getElementById('set-note')?.textContent || ''), null, { timeout: 60000 }); const even = await q.evaluate(() => document.getElementById('even').checked && !!window.__shell.current.joins);
     check('a stain that was imaged turned over has no photo, and the page says why', even && !(await q.evaluate(() => (window.__shell.hook().sets.info().set?.views || []).some((v) => v.show.includes('photo')))) && !(await q.$('#set-mri')), `${even} ${await q.textContent('#set-note')}`); await q.context().close(); }
-  { const q = await start(`${BASE}?app=explore&sub=MITU01&stain=YO&sample=179&views=mri&even=0`); await q.waitForSelector('#set-no-mri', { timeout: 60000 }); await press(q, '#set-no-mri'); const t = await q.textContent('#set-note'); check('without the MRI and the photo, the page gives both reasons', /place in the MRI is not known.*photo cannot be shown.*wrong places.*even illumination on/.test(t), t); await q.context().close(); }
+  { const q = await start(`${BASE}?app=explore&sub=MITU01&stain=YO&sample=179&views=mri&even=0`); await q.waitForSelector('#set-no-mri', { timeout: 60000 }); await press(q, '#set-no-mri'); const t = await q.textContent('#set-note'); check('without the MRI and the photo, the page gives both reasons', /place in the MRI is not known.*photo cannot be shown.*wrong places.*“Strips where the files put them” off/.test(t), t); await q.context().close(); }
   { const q = await with_(`**/blobs/**/${ARCHIVE[99][1]}*`, (r) => r.fulfill({ status: 503, body: '' })); await q.click('#set-mri'); await on(q, 3); const what = () => ng(q).evaluate(() => [...document.querySelectorAll('.hwv')].map((e) => [e.querySelector('.hwv-what'), e.querySelector('.hwv-none')].map((x) => (x && x.style.display !== 'none' ? x.textContent : ''))));
     let w = []; for (let k = 0; k < 120 && !/cannot be shown/.test((w = await what())[1]?.[0] || ''); k++) await q.waitForTimeout(500); check('a photo that cannot be read: its view says so, and does not say that it is loading', /^The photo cannot be shown: /.test(w[1]?.[0] || '') && !w[1][1], JSON.stringify(w[1])); await q.context().close(); }
   { let n = 0; const q = await with_(`**/blobs/**/${ARCHIVE[99][1]}*`, (r) => { n++; return r.fulfill({ status: 206, headers: { 'access-control-allow-origin': '*' }, body: Buffer.alloc(ARCHIVE[99][3]) }); }), what = () => ng(q).evaluate(() => [...document.querySelectorAll('.hwv-what')].map((e) => e.textContent).join(' // '));

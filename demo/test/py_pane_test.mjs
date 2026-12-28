@@ -47,7 +47,7 @@ const stored = (g) => { try { return JSON.parse(g.stored); } catch (e) { return 
 const ngFollows = () => ngFrame().waitForFunction(() => { const w = window.innerWidth; return [...window.viewer.display.panels].some((p) => p.sliceView && Math.abs(p.element.getBoundingClientRect().width - w) < w * 0.5 && p.element.getBoundingClientRect().width > 0); }, null, { timeout: 10000 }).then(() => true, () => false);
 
 // ---------------------------------------------------------------- 1. Workbench opens with the pane beside the viewer
-await page.goto(`http://localhost:${PORT}/?app=workbench`);
+await page.goto(`http://localhost:${PORT}/?app=workbench&sub=MITU01`);
 if (!(await ready())) { check('hook ready', false); await done(); }
 check('Neuroglancer shows the image', await imageUp());
 await page.waitForTimeout(1000);

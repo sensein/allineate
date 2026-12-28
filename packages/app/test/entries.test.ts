@@ -1,7 +1,7 @@
 // The files of demo/collections: the form of a dataset and of an entry (entries.ts), and the files that the site ships.
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { differsFromName, factsIn, isOpen, parseEntries, parseIndex } from '../src/entries.js';
+import { dandisetOf, differsFromName, factsIn, isOpen, parseEntries, parseIndex } from '../src/entries.js';
 import { gapsOf, sectionsOf } from '../src/arrange.js';
 import { rowsOf, type Row } from '../src/modes/places.js';
 import {
@@ -55,6 +55,46 @@ describe('citations', () => {
   it('names every dataset the images come from, also as the front page writes it, each once', () => {
     const d = { id: '000026', entries: '000026.json', citation: 'MRI', cite_also: ['Slabs', 7], front: { cite_also: ['Slabs', 'More'] } };
     expect(parseIndex({ v: 1, datasets: [d] })[0]!.citations).toEqual(['MRI', 'Slabs', '7', 'More']);
+  });
+});
+
+describe('two datasets of the site in one dandiset', () => {
+  const two = { id: '000108-mri', name: 'Slabs on MRI', entries: '000108-mri.json', front: { view: { v: 1 } } };
+  it('are told apart by a word behind the number', () => {
+    const l = parseIndex({
+      v: 1,
+      datasets: [{ ...two, id: '000108', front: undefined }, two, { ...two, id: '000108-' }, { ...two, id: '0108-mri' }],
+    });
+    expect(l.map((x) => [x.id, dandisetOf(x.id), x.view])).toEqual([
+      ['000108', '000108', undefined],
+      ['000108-mri', '000108', { v: 1 }],
+    ]);
+  });
+  it('an image is looked for in the dandiset, not in the id; it can open as the card shows it', () => {
+    const asset = '00000000-0000-4000-8000-000000000001';
+    const e = { id: 'a', path: 'a/b.ome.zarr', props: { subject: 'M1', sample: 's' }, open: { assets: [{ asset }], asCard: true } };
+    const [one] = parseEntries({ v: 1, dataset: '000108-mri', entries: [e] }, '000108-mri').entries;
+    expect(one!.open).toEqual({ assets: [{ asset, dandiset: '000108', version: 'draft', path: 'a/b.ome.zarr' }], asCard: true });
+  });
+  it('an entry that opens as the card has the images of the card', () => {
+    const list = JSON.parse(readFileSync(new URL('../../../demo/collections/index.json', import.meta.url), 'utf8')) as {
+      datasets: {
+        id: string;
+        entries?: string;
+        front: { view?: { ui: { image: { files: { path: string }[]; beside?: { path: string }[] } } } };
+      }[];
+    };
+    let n = 0;
+    for (const d of list.datasets.filter((x) => x.entries)) {
+      const file = JSON.parse(readFileSync(new URL(`../../../demo/collections/${d.entries!}`, import.meta.url), 'utf8')) as unknown;
+      for (const e of parseEntries(file, d.id).entries) {
+        if (!('assets' in e.open) || !e.open.asCard) continue;
+        n++;
+        const { files, beside = [] } = d.front.view!.ui.image;
+        expect(e.open.assets.map((a) => a.path)).toEqual([...files, ...beside].map((a) => a.path));
+      }
+    }
+    expect(n).toBe(1);
   });
 });
 
@@ -263,5 +303,32 @@ describe('the files of the site', () => {
       expect(other.map((e) => e.path)).toEqual([]);
       for (const e of entries) if (e.thumb) expect([e.thumb, existsSync(new URL(e.thumb, dir))]).toEqual([e.thumb, true]);
     }
+  });
+});
+
+describe('the macaque sections of 001762', () => {
+  const { entries } = parseEntries(
+    JSON.parse(readFileSync(new URL('../../../demo/collections/001762.json', import.meta.url), 'utf8')),
+    '001762',
+  );
+  const all = sectionsOf(entries.map((e) => ({ id: e.id, path: e.path, props: { subject: e.subject }, facts: e.facts })));
+  it('stand in the order of their numbers, tracer and Nissl sections each, also those that show the hindbrain only or have no regions', () => {
+    const of = (series: string) =>
+      all.filter((s) => s.order !== undefined && s.section!.startsWith(series)).map((s) => Number(s.section!.slice(4)));
+    const up = (l: number[]) => [...l].sort((a, b) => a - b);
+    const [nissl, tracer] = [of('c09s'), of('c19s')];
+    expect([nissl.length, tracer.length]).toEqual([75, 74]);
+    expect(nissl).toEqual(up(nissl));
+    expect(tracer).toEqual(up(tracer));
+    expect(all.slice(0, 4).map((s) => s.section)).toEqual(['c09s01', 'c19s01', 'c09s02', 'c19s02']);
+    expect(gapsOf(all).size).toBe(0);
+  });
+  it('and 26 of them say that their order is in question', () => {
+    const noted = new Set(entries.filter((e) => /in question/.test(e.note)).map((e) => e.facts.section));
+    expect(noted.size).toBe(26);
+    const note = (s: string) => entries.find((e) => e.facts.section === s)!.note;
+    expect(note('c09s46')).toContain('Nissl sections 45, 46, and 47');
+    expect(note('c19s40')).toContain('hindbrain only');
+    expect(note('c19s73')).toContain('No regions: this section shows loose pieces');
   });
 });

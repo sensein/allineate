@@ -190,6 +190,9 @@ export const TOOLS: readonly Tool[] = [
 /** the one panel with the settings of the image: its name, its key and what the button says (#374) */
 export const DISPLAY = { name: 'Display', key: 'C', title: 'Black and white point, color and more of the image (key C)' } as const;
 
+/** opens the tab with the models (#450) */
+export const RUN_KEY = 'R';
+
 /** The list of keys in Annotate (the ? key). The tools come from TOOLS, so that the list and the keys are one. */
 export const KEY_LIST: readonly { title: string; keys: readonly (readonly [string, string])[] }[] = [
   { title: 'Tools', keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`] as const) },
@@ -218,12 +221,14 @@ export const KEY_LIST: readonly { title: string; keys: readonly (readonly [strin
     keys: [
       ['Space + drag', 'always moves the image; so does the middle button'],
       ['Ctrl + wheel', 'zoom (or pinch)'],
-      ['Wheel or , .', 'plane before, next plane; with Shift + , . ten planes'],
+      ['Wheel or , .', 'plane before, next plane (also Page Up, Page Down); with Shift + , . ten planes'],
       ['F', 'next stain'],
       ['M', 'hide or show model results'],
+      [RUN_KEY, 'Run: a model finds shapes for you to check'],
       [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
       [`Shift + ${DISPLAY.key}`, 'Auto: black and white point from the part in view'],
       ['I', 'even illumination on or off'],
+      ['Shift + H', 'show or hide the fill of all annotations'],
     ],
   },
 ];

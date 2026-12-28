@@ -164,7 +164,8 @@ job. In short:
 - **deploy** publishes the site from `main`. Each open pull request from a branch of this repository also gets a preview
   at `https://sensein.github.io/allineate/pr-<n>/` once its CI passes (DEPLOY.md, "PR previews").
 
-A nightly workflow, `live-check.yml`, runs the smoke test against the deployed site.
+A nightly workflow, `live-check.yml`, runs the smoke test against the deployed site, and compares the lists of files
+that the browser tests take from a record with the data archive.
 
 ## End-to-end tests
 
@@ -196,7 +197,11 @@ runtime has backends for WGSL programs (`webgpu-program`, `webgpu-hier`, `compos
 1. **Weights.** Networks are not committed. The registry gives each file a revision-pinned URL and its SHA-256, and the
    page checks both. Weights with a restrictive or missing license are not redistributed.
 2. **Registry entry**, valid against `demo/models/registry.schema.json`. Start at `"status": "experimental"`, and state
-   the license, the training data and the limits plainly: the model card is generated from them.
+   the license, the training data and the limits plainly: the model card is generated from them. The `run` block says what
+   a person chooses and what comes out (#450): `inputs` (how many views, and whether a view goes in as shown, as a MIP or as
+   planes), `settings` (type, default, range) and the kind of `result`. A result is a form that Neuroglancer reads: an annotation
+   layer, an OME-Zarr label image or image, or the transform of a layer source. The Run panel will be drawn from this block. For
+   an exported network it must agree with the `onnx` block, which is what runs.
 3. **Credits.** Add the model and its publications to `demo/credits.json`.
 4. **Gates.** Run the acceptance gates in `scripts/model_gates/` (each script's header says how and where), then
    `python scripts/model_gates/report.py --apply`, which writes the gate report, the card, STATUS.md and the status.
@@ -210,11 +215,11 @@ are developed in [anyzoom](https://github.com/sensein/anyzoom), not here (#206).
 
 ## Adding a dataset
 
-A dataset is one file, `datasets/<number of the dandiset>.json`, and no code. The build joins the files into
+A dataset is one file, `datasets/<number of the dandiset>.json`, and no code. Where a dandiset has a second entry, a word stands behind the number (`000108-mri`). The build joins the files into
 `demo/collections/index.json`, the list that the front page and Explore read. Only public data with a clear license.
 
 1. **Images.** `entries` names a list of images in `demo/collections/`. `scripts/build_entries.py` and
-   `scripts/build_stack_entries.py` write such lists with small pictures, from the archive. `packages/app/src/entries.ts` says what
+   `scripts/build_stack_entries.py` write such lists with small pictures, from the archive. `scripts/build_slab_pictures.mjs` makes those of the slabs of 000108. `packages/app/src/entries.ts` says what
    a list holds.
 2. **The file.** Copy one of the others and change it. Give it `"front": { "hidden": "No card yet" }` for now: Explore lists the
    dataset then, and the front page does not.

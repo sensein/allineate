@@ -1,6 +1,6 @@
 // The photo of a section in the space of its slab (issue #306): demo/photo-places.json says where it lies (scripts/photo_places.py), this
 // makes the layer and the words that go with it. The photo shows the cut face: one plane, drawn through the whole depth of the slab. Pure.
-import type { LayerSpec } from '@hwseg/core';
+import { colorShader, grayShader, windowControl, type LayerSpec } from '@hwseg/core';
 import { isMisplaced, names, offText, sourceTransform, strayText, type Beside, type SlabGrid, type SlabPlaces } from './slab-mri.js';
 
 type Row = readonly [number, number, number];
@@ -56,10 +56,10 @@ export function photoFor(
   const own = all[at.stain];
   // it lies mirrored against the other stains: their fit does not hold for it, at the corrected places either
   if (isTurned(own?.no)) return { no: `The photo cannot be shown for this image: ${own!.no}.` };
-  if (!at.corrected && isMisplaced(own?.no))
-    return {
-      no: `The photo cannot be shown for this image: ${own!.no}.${page ? ' With even illumination on, they stand at their corrected places.' : ''}`,
-    };
+  if (!at.corrected && isMisplaced(own?.no)) {
+    const also = page ? ' With “Strips where the files put them” off, they stand at their corrected places.' : '';
+    return { no: `The photo cannot be shown for this image: ${own!.no}.${also}` };
+  }
   if (at.corrected && !page)
     return { no: `The photo cannot be shown for this slab: ${own?.no ?? Object.values(all)[0]?.no ?? 'its place is not known'}.` };
   // the stains of an acquisition share a space: without a fit of its own, that of another stain holds
@@ -114,9 +114,7 @@ export function photoFor(
       return {
         type: 'image',
         source: { url: o.url, transform: sourceTransform(affine, o.rgb ? 'xyzc' : 'xyz', { x: 0, y: 0, z: 0 }, at) },
-        shader: o.rgb
-          ? 'void main() { emitRGB(vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2)))); }'
-          : 'void main() { emitGrayscale(toNormalized(getDataValue())); }',
+        ...(o.rgb ? { shader: colorShader(false) } : { shader: grayShader(1), shaderControls: { value: windowControl([0, 255, 0, 255]) } }),
         opacity: 1,
         blend: 'default',
       } as unknown as LayerSpec;
