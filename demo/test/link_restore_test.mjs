@@ -59,8 +59,13 @@ check(`retired link (${retId}) keeps its model, labelled, with a notice that say
       && /hand-written weights/.test(g.note), JSON.stringify(g));
   check('... and the menu offers none of the others, also with the toggle on', got.every((g) => g.offered.filter((k) => BY_HAND.includes(k)).join() === g.id && g.offered.some((k) => !BY_HAND.includes(k))), JSON.stringify(got.map((g) => g.offered)));
 }
-r = await load({ model: 'no_such_model' });
-check('unknown model: visible notice', /unknown model/.test(r.notice) && !r.auto, JSON.stringify(r));
+for (const gone of ['nd_cellpose', 'no_such_model']) {   // taken out in December 2026 (#646), and never there
+  r = await load({ model: gone });
+  check(`a model that the page does not have (${gone}): the notice names it, and none is chosen`, r.notice.includes(`"${gone}", which this page does not have`) && !r.model && !r.auto, JSON.stringify(r));
+}
+{ const p = await newPage(); await p.goto(link({ model: 'nd_cellpose' }));
+  const open = await p.waitForFunction(() => window.__shell?.hook()?.core?.layers().some((l) => l.type === 'image'), null, { timeout: 120000 }).then(() => true, () => false);
+  check('... and the image of such a link opens', open); await p.close(); }
 r = await load({});
 check('no model is stable: the registry has none', !reg.some((m) => m.role === 'menu' && m.status === 'stable'));
 check('no model in the link: no model selected, toggle off, the menu is just None, with a note pointing to the toggle', r.model === '' && !r.exp && r.options.join() === '' && /show experimental models/.test(r.note), JSON.stringify(r));
