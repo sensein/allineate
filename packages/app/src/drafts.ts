@@ -14,6 +14,8 @@ export interface Draft<S = unknown> {
   count: number;
   /** up to which change of the page it goes (Note) */
   n?: number;
+  /** how to open the image again (demo/shell.js); not there for files of the person's computer, and in entries from before this was kept */
+  open?: unknown;
   state: S;
 }
 export const DRAFT_FORM = 1;
@@ -420,6 +422,13 @@ export class Drafts {
     if (!mine.length) return [];
     const open = await this.alive.others(this.page);
     return mine.filter((d) => !open.some((p) => p.has === d.id || p.wants === d.id));
+  }
+  /** the entries for any image that no open page has, the latest first: while no image is open, the page says what waits (start-panel.ts) */
+  async waiting(): Promise<Draft[]> {
+    const all = (await this.store.all().catch(() => [])).filter((d) => d.v === DRAFT_FORM && d.id !== this.entry);
+    if (!all.length) return [];
+    const open = await this.alive.others(this.page);
+    return all.filter((d) => !open.some((p) => p.has === d.id || p.wants === d.id)).sort((a, b) => b.at - a.at);
   }
   /** no other page has taken it since */
   async free(id: string): Promise<boolean> {

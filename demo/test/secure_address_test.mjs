@@ -33,7 +33,7 @@ const about = (f) => f.evaluate(async () => ({ secure: isSecureContext, digest: 
 const code = (urls) => urls.map((u) => new URL(u).pathname.split('/').pop()).filter((n) => /\.m?js$/.test(n) && n !== 'about.js');
 
 // ---- 1. an address with a port: the page stays and says what it needs
-for (const [what, rest, view] of [['an address of the app', '?app=explore'], ['the bare address', ''], ['a path of two slashes', '/'], ['a link, on a phone', '?app=annotate#!%7B%7D', { width: 360, height: 640 }]]) {
+for (const [what, rest, view] of [['an address of the app', '?app=explore&sub=MITU01'], ['the bare address', ''], ['a path of two slashes', '/'], ['a link, on a phone', '?app=annotate#!%7B%7D', { width: 360, height: 640 }]]) {
   const p = await tab(view), url = `http://allineate.test:${PORT}/${rest}`; await p.goto(url); const says = await text(p), is = await about(p);
   check(`${what}: the browser has no crypto.subtle and no service worker there`, !is.secure && !is.digest && !is.worker, JSON.stringify(is));
   check(`${what}: the page says in plain words that it needs https`, says.startsWith(TITLE) && /must start with https, not with http/.test(says) && says.includes(` http://localhost:${PORT}/${rest === '/' ? '/' : ''} works too`), says);
@@ -72,10 +72,10 @@ for (const at of ['/', '/pr-1/', '/staging/']) {
   await p.screenshot({ path: path.join(OUT, 'secure-address-frame.png') }); await p.context().close(); }
 
 // ---- 4. an old browser at a good address, and a message that cannot be made: the page is never left blank
-{ const p = await tab(); await p.addInitScript(() => Object.defineProperty(Crypto.prototype, 'subtle', { get: () => undefined })); await p.goto(`http://localhost:${PORT}/?app=explore`);
+{ const p = await tab(); await p.addInitScript(() => Object.defineProperty(Crypto.prototype, 'subtle', { get: () => undefined })); await p.goto(`http://localhost:${PORT}/?app=explore&sub=MITU01`);
   await p.waitForSelector('#needs-https', { timeout: 15000 }).catch(() => {}); const says = await p.evaluate(() => document.body.innerText);
   check('an old browser is told that it is too old, not that https is missing', /^allineate needs a newer browser/.test(says) && !/https/.test(says) && await p.title() === 'allineate needs a newer browser', says); await p.context().close(); }
-{ const p = await tab(); await p.addInitScript(() => { Document.prototype.createElement = () => { throw new Error('not in this test'); }; }); await p.goto(`http://allineate.test:${PORT}/?app=explore`);
+{ const p = await tab(); await p.addInitScript(() => { Document.prototype.createElement = () => { throw new Error('not in this test'); }; }); await p.goto(`http://allineate.test:${PORT}/?app=explore&sub=MITU01`);
   await p.waitForFunction(() => document.body.children.length === 0, null, { timeout: 15000 }).catch(() => {}); const says = await p.evaluate(() => document.body.innerText);
   check('when the message cannot be made, a plain text is on screen', /^allineate cannot work here\. It needs an address with https/.test(says), says); await p.context().close(); }
 

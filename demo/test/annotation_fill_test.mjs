@@ -12,7 +12,7 @@ await new Promise((res) => srv.stdout.once('data', res));
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 600) : '')); };
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 recordedLists(browser);
-const HOME = `http://127.0.0.1:${PORT}/index.html?app=annotate`;
+const HOME = `http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01&sample=98&stain=YO`;
 const ready = (p) => p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 });
 async function open(url = HOME, more = {}) {
   const p = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, ...more })).newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); p.on('dialog', (d) => d.accept());

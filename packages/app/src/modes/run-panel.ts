@@ -498,7 +498,8 @@ export function runPanel(d: RunDeps): RunPanel {
     if (tab !== 'run') return;
     if (hook?.ready) askImages(hook);
     const blind = d.blind();
-    none.textContent = blind ? BLIND : model ? '' : hook?.ready ? 'No model for outlines is in the list.' : 'The image is loading …';
+    const closed = document.body.dataset.hwStart ? 'No image is open.' : 'The image is loading …';
+    none.textContent = blind ? BLIND : model ? '' : hook?.ready ? 'No model for outlines is in the list.' : closed;
     none.hidden = !none.textContent;
     controls.hidden = !model || blind;
     progress.hidden = !running;

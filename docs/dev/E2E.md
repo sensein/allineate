@@ -93,7 +93,8 @@ without editing the script. Each test gets these variables, and the rest of the 
    `--all` or `--only`.
 3. `tests/test_e2e_coverage.py` (in the Python CI job) fails until the test is in exactly one of the two places, and checks
    that `scripts/e2e.sh --list` agrees.
-4. The bare address shows the front page (issue #289), which does not start the app: open `?app=explore` for Explore.
+4. The bare address shows the front page (issue #289), which does not start the app: open `?app=explore` for Explore. That loads no image: name one, as in
+   `?app=explore&sub=MITU01` (its first slab, as before) or `&sample=33`.
 5. To have the nightly check run it against the deployed site too, read `LIVE` (load pages only; never write to the site)
    and write `RESULT_JSON`, so a failure issue can name the failing checks.
 

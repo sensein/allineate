@@ -24,7 +24,7 @@ const problems = (p) => p.evaluate(() => {
   return out; });
 for (const [size, width, height, touch] of SIZES) {
   const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch }), p = await ctx.newPage(); p.on('pageerror', (e) => check(`${size}: page error`, false, e.message));
-  await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
+  await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
   const wait = (f, a = null, ms = 15000) => p.waitForFunction(f, a, { timeout: ms }).then(() => true, () => false);
   for (const set of ['regions', 'layers']) { await p.click('#hw-label'); await p.selectOption('#trace-task', set); await sleep(300); await p.keyboard.press('Escape'); const bad = await problems(p); check(`${size}: everything is on screen with the label set ${set}`, !bad.length, bad.join('; ')); }
   await ctl(p, '#trace-task', 'regions');
@@ -89,7 +89,7 @@ for (const [size, width, height, touch] of SIZES) {
   await ctx.close();
 }
 { // Esc with the keyboard in the image: the shape first, then the tool. A click on an outline adds no point.
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 790 } }), p = await ctx.newPage(); await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`);
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 790 } }), p = await ctx.newPage(); await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01`);
   await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
   const T = (f) => p.evaluate(`(() => { const t = window.__shell.hook().trace; return ${f}; })()`), b = await p.locator('#ng').boundingBox(), at = (x, y) => [b.x + b.width / 2 + x, b.y + b.height / 2 + y];
   const focused = () => p.evaluate(() => document.activeElement.id === 'ng'), go = async (x, y) => { await p.mouse.move(...at(x, y), { steps: 4 }); };
@@ -105,7 +105,7 @@ for (const [size, width, height, touch] of SIZES) {
   await p.keyboard.press('Control+z'); await sleep(500); check('undo takes it away, and no point is chosen', (await T('t.shapes()[0].vertices.length')) === n && (await T('t.selection().vertex')) === null, await T('JSON.stringify(t.selection())')); await ctx.close();
 }
 { // a tool that is picked in the first moment, before the page has noticed the new viewer, stays
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 790 } }), p = await ctx.newPage(); await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`);
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 790 } }), p = await ctx.newPage(); await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01`);
   await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); if (!(h && h.ready && h.trace)) return false; const t = document.getElementById('trace-tool'); t.value = 'polygon'; t.dispatchEvent(new Event('change')); return true; }, null, { timeout: 120000, polling: 'raf' });
   await sleep(1500); const tool = await p.evaluate(() => { const o = window.__shell.hook().trace.options(); return [o.on, o.tool].join(' '); }); check('a tool picked as soon as the viewer is there stays', tool === 'true polygon', tool); await ctx.close();
 }

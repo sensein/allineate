@@ -102,7 +102,7 @@ const c3 = await chunk(p3); check('... and the note says that models and Python 
 check('a link with the former seam option opens and shows it, with a note', (await urls(p3)).some((u) => u.endsWith('~s')) && c3.status === 200 && c3.mean > 0 && /former seam correction/.test(t), JSON.stringify(c3) + ' ' + t);
 await p3.close();
 
-const pv = await open(`${BASE}index.html?app=explore`); await note(pv, 'models and Python');
+const pv = await open(`${BASE}index.html?app=explore&sub=MITU01`); await note(pv, 'models and Python');
 check('a new visit: on', await pv.isChecked('#even') && (await urls(pv)).every((u) => u.endsWith('~j')) && (await pv.textContent('#evenstate')) === 'even', (await urls(pv)).join(' ').slice(-60));
 await pv.close();
 for (const [add, on, says] of [['', true, 'an address that names a slab: on, as a new visit'], ['&even=0', false, 'the same with even=0: stored, where the files put the strips']]) {
