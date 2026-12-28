@@ -125,7 +125,13 @@ def test_strips_with_missing_images_are_named_only_when_asked(S, tmp_path, monke
     f = tmp_path / "labels" / (S.slab_name(key, "wholehemi") + ".json")
     for d in (json.loads(f.read_text()), dict(zarr.open_group(f.with_suffix(".ome.zarr"), mode="r").attrs["allineate"])):
         assert ("77" in json.dumps(d["missing"]["images_by_stain"])) is listed and "do not train" in d["held_out"]
-    slab.M, a.force = M + 1, True                                                   # the slab moved after its bend was made
-    f.unlink()
+    a.force, facts = True, tmp_path / "warps/1_s1_facts.json"
+    for N, made in ((M + 2e-6, True), (M + [0, 0, 0, 50.], False)):                  # last digits of another processor; the slab moved by 50 um after its bend was made
+        f.unlink(missing_ok=True)
+        slab.M = N
+        S.slabs(a, src, {}, [key])
+        assert f.exists() is made
+    slab.M = M
+    facts.write_text(json.dumps(dict(mm2={}, regions=[])))                          # a bend that does not say for which place
     S.slabs(a, src, {}, [key])
     assert not f.exists()

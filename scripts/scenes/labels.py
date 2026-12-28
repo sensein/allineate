@@ -347,6 +347,12 @@ def save_bend(a, S, B, facts):
     return name
 
 
+def same_place(M, N):
+    """do two matrices put a slab of 10 cm in the same place, within 1 um? The last digits differ from one processor to another"""
+    c = np.array([[x, y, z, 1] for x in (0, 1e5) for y in (0, 1e5) for z in (0, 1e4)])
+    return bool(np.abs(c @ (np.asarray(M) - np.asarray(N)).T).max() < 1)
+
+
 def slabs(a, src, inputs, keys):
     made = program(a)
     for key in keys:
@@ -361,8 +367,8 @@ def slabs(a, src, inputs, keys):
             continue
         S = Slab(inputs, key, a.work / "cache")
         facts = lib.read(f)
-        if facts.get("matrix") != S.M.tolist():
-            print(*key, "left out: its place changed after the bend was made. Run the step bends with --force")
+        if "matrix" not in facts or not same_place(facts["matrix"], S.M):
+            print(*key, "left out: its bend was made for another place, or does not say for which. Run the step bends with --force")
             continue
         first, X, Y, z, r, inside = grid(S)
         B = Bend(a, S)
