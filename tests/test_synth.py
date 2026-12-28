@@ -396,7 +396,7 @@ def test_view_stats_match_the_browser_golden():
     """The Python view normalization gives the browser's recorded p01 / p99 (parity golden, also checked in TS)."""
     import json
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    with open(os.path.join(root, "packages/runtime/test/golden/parity.json")) as f:
+    with open(os.path.join(root, "packages/runtime/test/golden/view-stats.json")) as f:
         cases = json.load(f)["viewStats"]
     assert len(cases) >= 5
     for name, c in cases.items():

@@ -17,7 +17,7 @@ the link less than half as long. It is not secret: anybody who has the link can 
   of slides stays a few thousand characters long. The page that opens the link asks the archive for the files again and checks that they are the same. When an
   OME-Zarr was changed on DANDI in the meantime, it still opens, and the page says so: check your outlines then. An image
   from your computer cannot be in a link: the page says so and offers a project file, which names the files and their folder;
-- every model layer with its run parameters (model, pyramid level, box, z planes, exposure window, image ids), so that whoever
+- every model layer with its run parameters (model, pyramid level, box, z planes, image ids), so that whoever
   opens the link recomputes it in their own browser;
 - **Python segmentation layers with their full code** (and the view the code ran on);
 - Python annotation layers with every point;

@@ -1,11 +1,6 @@
-"""Every repository path that a file names exists, and scripts/export_models.py takes the hand-written weight files from
-their shipped copies in demo/models."""
-import json
+"""Every repository path that a file names exists."""
 import os
 import re
-import shutil
-import subprocess
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,14 +11,15 @@ PATH = re.compile(r"(?<![\w./$~-])((?:scripts|weights|docs|demo|src|tests|train|
                   r"\.(?:json|mjs|js|py|sh|md|ts|yaml|yml|html|npz|csv\.gz))(?![\w/])")
 # named on purpose although absent: outputs a script writes, and files of planned work that docs announce
 NOT_FILES = {
-    "docs/models/gates/gpu_time_swiftshader.json",   # written by scripts/model_gates/run_gpu_time.sh
     "demo/channels-ui.js",                           # in PR #52 (issue #18), cited by docs/design/UI-MODES.md
     "packages/app/src/modes.ts",                     # step 1 of docs/design/UI-MODES.md
     "scripts/deploy_pages.sh",                       # the retired branch deploy (#72), named by REVIEW, DEPLOY and its absence test
-    "docs/dev/bench/runtime_hw.json",                # written by scripts/run_bench_runtime.sh
-    "docs/dev/bench/runtime_swiftshader.json",       # written by scripts/run_bench_runtime.sh
     "packages/runtime/src/backends/ort.ts",          # in PR #58 (issue #15), named by scripts/check_site_artifact.mjs
     "demo/nd/nd-seg.js",                             # taken out in December 2026 (#646), named by the dated docs/security/REVIEW.md
+    # taken out with the programs with hand-written weights (#646), named by the dated docs/security/REVIEW.md and docs/hierarchical/SPEC.md
+    "demo/hier.js", "demo/test/golden_hier.json", "docs/models/gates/coverage.json", "docs/models/gates/gpu_time.json",
+    "scripts/model_gates/gpu_time.mjs", "tests/test_hier.py",
+    "docs/models/gates/content.json",                # written by the evaluation harness (hwseg.evaluate --gate-content), none yet
     # planned files named by the design proposals in docs/design/ (merged as proposals, not built yet)
     "docs/project/SCHEMA.md",                        # docs/design/SANDBOX.md (#66)
     "demo/sandbox/py.html",                          # docs/design/SANDBOX.md (#66)
@@ -56,8 +52,6 @@ def external(ref):
     so a root-relative src/...ts or src/...js names Neuroglancer's source tree (cited in reviews and designs) or a package-relative file
     (packages/<name>/src/index.ts written as src/index.ts). test_the_exemptions_stay_narrow keeps this rule sound."""
     return ref.startswith("src/") and ref.endswith((".ts", ".js"))
-FABLE = ("fable_blobs", "fable_vessels", "fable_exposure", "fable_blobs_v2", "fable_vessels_v2", "fable_tissue",
-         "fable_cortex_wm", "fable_layers")
 
 
 def live_files():
@@ -99,36 +93,7 @@ def test_the_exemptions_stay_narrow():
 
 def test_the_path_scan_sees_the_references_it_checks():
     """Guards the scan itself: a known reference is found, and a stale one would be reported."""
-    assert "docs/hierarchical/SPEC.md" in PATH.findall((ROOT / "demo/route.js").read_text())
+    assert "src/hwseg/labels.py" in PATH.findall((ROOT / "scripts/ci_browser_tests.py").read_text())
     assert PATH.findall("see scripts/regions_levels.py, weights/fable/make_blobs.py and docs/neurodesk/COMPARE.md.") == [
         "scripts/regions_levels.py", "weights/fable/make_blobs.py", "docs/neurodesk/COMPARE.md"]
     assert not (ROOT / "scripts/regions_levels.py").exists() and not (ROOT / "weights/fable").exists()
-
-
-def test_export_models_indexes_the_shipped_hand_written_weights(tmp_path):
-    out = tmp_path / "models"
-    r = subprocess.run([sys.executable, str(ROOT / "scripts/export_models.py"), str(out)], check=False, cwd=ROOT, capture_output=True,
-                       text=True, timeout=600)
-    assert r.returncode == 0, r.stderr[-2000:]
-    for name in FABLE:
-        assert (out / f"{name}.json").read_bytes() == (ROOT / "demo/models" / f"{name}.json").read_bytes(), name
-    got, want = json.loads((out / "index.json").read_text()), json.loads((ROOT / "demo/models/index.json").read_text())
-    assert {k for k in got if k.startswith("fable_")} == set(FABLE)
-    assert all(got[k]["author"] == "fable (hand-written weights)" for k in FABLE)
-    assert got == want, "scripts/export_models.py no longer reproduces demo/models/index.json"
-
-
-def test_export_models_into_demo_models_leaves_the_shipped_files_in_place(tmp_path):
-    """OUT = demo/models (the default): the hand-written files are read, never copied onto themselves."""
-    (tmp_path / "scripts").mkdir()
-    shutil.copy(ROOT / "scripts/export_models.py", tmp_path / "scripts")
-    models = tmp_path / "demo" / "models"
-    models.mkdir(parents=True)
-    for name in FABLE:
-        shutil.copy(ROOT / "demo/models" / f"{name}.json", models)
-    before = {n: (models / f"{n}.json").stat().st_mtime_ns for n in FABLE}
-    r = subprocess.run([sys.executable, str(tmp_path / "scripts/export_models.py"), "demo/models"], check=False, cwd=tmp_path,
-                       capture_output=True, text=True, timeout=600)
-    assert r.returncode == 0, r.stderr[-2000:]
-    assert {n: (models / f"{n}.json").stat().st_mtime_ns for n in FABLE} == before
-    assert set(FABLE) <= set(json.loads((models / "index.json").read_text()))

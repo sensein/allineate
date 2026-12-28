@@ -56,11 +56,7 @@
         ],
         "tab": "rendering",
         "shader": "#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)\n#uicontrol float hi slider(min=0, max=12, step=0.05, default=9)\n#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)\n#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)\n#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)\nvoid main() {\n  float l = log(toNormalized(getDataValue()) * 65535.0 + 1.0);   // uint16 counts\n  float u = clamp((l - lo) / max(hi - lo, 0.01), 0.0, 1.0);\n  u = clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0);\n  emitGrayscale(pow(u, gamma));\n}",
-        "shaderControls": {
-          "lo": 4.12,
-          "hi": 9.88,
-          "gamma": 1.23
-        }
+        "shaderControls": {}
       }
     ]
   },

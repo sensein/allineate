@@ -10,8 +10,8 @@ Definitions (dense models; view classifiers get the analogous per-view quantity,
   share labeled with any foreground class.
 - *objects*: 3-D connected components of an object class, counted when their centroid lies in the region; *density*:
   objects per mm^3 of data voxels in the region (per mm^2 for single-plane views).
-- *IoU* of two masks: |A and B| / |A or B|, 1.0 when both are empty (as in scripts/model_gates/content.py; such cases
-  are counted in ``both_empty``).
+- *IoU* of two masks: |A and B| / |A or B|, 1.0 when both are empty (such cases are
+  counted in ``both_empty``).
 """
 from __future__ import annotations
 
@@ -152,7 +152,7 @@ def _in(r, lo, hi):
 
 def gate_quantity(model):
     """What the registry's levels / intensity gates compare (``EvalModel.gate_quantity``): the density of the first
-    object class (cells), or the foreground fraction (vessels, regions), as in scripts/model_gates/content.py."""
+    object class (cells), or the foreground fraction (vessels, regions)."""
     q = getattr(model, "gate_quantity", None) or ("density" if model.object_classes else "fg_fraction")
     return ("density", model.object_classes[0]) if q == "density" else ("fg_fraction", None)
 

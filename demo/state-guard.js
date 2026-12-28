@@ -13,18 +13,15 @@ const named = (list) => list.map((n) => `"${displayName(n)}"`).join(', ');
 const layersOf = (state) => (Array.isArray(state && state.layers) ? state.layers : []);
 
 /**
- * The validator with this site's context: the DANDI zarrs of assets.json, the model ids of models/index.json and the
- * registry, and the registry entries run parameters are checked against. `admit(ng, { what, levelsOf })` returns
+ * The validator with this site's context: the DANDI zarrs of assets.json, and the registry
+ * entries run parameters are checked against. `admit(ng, { what, levelsOf })` returns
  * the state that may load now; `entries()` and `decide(allow, leave)` serve the review panel; `clear()` forgets the view when another
  * one opens. `hook()`: the viewer's hook (demo/ng-hook.js), or null while there is none.
  */
 export async function createStateGuard({ assets, registry, banner, hook = () => null, site = new URL('.', location.href).href }) {
-  let index = {};
-  try { index = await (await fetch(new URL('models/index.json', site))).json(); } catch (e) { /* the registry's ids only */ }
   const models = registry ? registry.models : [];
   const ctx = {
     site, zarrIds: new Set(assets.map((a) => a.zarr)), stains: new Set(assets.map((a) => a.stain)),
-    models: new Set([...Object.keys(index), ...models.map((m) => m.id)]),
     registry: registryMap(models),                                                // backend, precision and tiling of each model (runschema.ts, #133)
   };
   let view = null, views = 0;                                                    // the view on screen that came from outside: { what, ng, base, record }; how many there were

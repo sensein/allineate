@@ -1,5 +1,21 @@
 // Types for the parts of demo/zarr.js (not yet migrated) that packages/* import as '@legacy/zarr.js'.
-import type { VolumeLike } from './seg.js';
+
+/** A pyramid that crops are read from (Zarr or Slab): log(I + 1), z y x. */
+interface VolumeLike {
+  levels: { sp: number[]; shape: number[]; [k: string]: unknown }[];
+  top: number;
+  crop(
+    level: number,
+    z0: number,
+    z1: number,
+    y0: number,
+    y1: number,
+    x0: number,
+    x1: number,
+    valid?: Uint8Array,
+    signal?: AbortSignal,
+  ): Promise<Float32Array>;
+}
 
 export interface ZarrLevel {
   path: string;

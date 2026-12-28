@@ -25,7 +25,7 @@ import {
 } from '../src/browser.js';
 
 const job = (box = [0, 300, 0, 500], extra = {}) =>
-  describeJob({ kind: 'vessels', model: 'hier_vessels', level: 1, box, zA: 4, zB: 6, zA2: 3, zB2: 7, src: { ids: ['x'] }, ...extra });
+  describeJob({ kind: 'onnx', model: 'unet3d_tissue', level: 1, box, zA: 4, zB: 6, zA2: 3, zB2: 7, src: { ids: ['x'] }, ...extra });
 const PLANES = 4;
 /** bytes of labels of a 100 x 100 core over the 4 planes of `job` */
 const TILE = 4 * PLANES * 100 * 100;
@@ -76,7 +76,7 @@ describe('the first tile is capped too (#112)', () => {
     await expect(runJob(job(), b, { maxResultBytes: TILE - 1 })).rejects.toThrow(/run refused: its first tile alone/);
     expect(b.calls).toHaveLength(0);
     const one = backend({ core: null });
-    const hr = describeJob({ kind: 'hregions', level: 5, zl: 3, box: [0, 400, 0, 500] });
+    const hr = describeJob({ kind: 'py', view: { level: 5, zA: 3, zB: 4, box: [0, 400, 0, 500] } });
     await expect(runJob(hr, one, { maxResultBytes: 4 * 400 * 500 - 1 })).rejects.toThrow(/run refused/);
     expect((await runJob(hr, one, { maxResultBytes: 4 * 400 * 500 })).nUsed).toBe(1);
   });
@@ -117,7 +117,7 @@ describe('run boxes are clipped to the level (#112)', () => {
     await expect(runJob(job([300, 400, 0, 100]), backend({ bounds: [250, 420] }))).rejects.toThrow(/does not overlap level 1 \(250 x 420/);
     // a one-pass job's single tile is the clipped box
     const one = await runJob(
-      describeJob({ kind: 'hregions', level: 5, zl: 3, box: [-10, 90, 50, 400] }),
+      describeJob({ kind: 'py', view: { level: 5, zA: 3, zB: 4, box: [-10, 90, 50, 400] } }),
       backend({ core: null, bounds: [80, 300] }),
     );
     expect(one.blocks[0]).toMatchObject({ y0: 0, y1: 80, x0: 50, x1: 300 });

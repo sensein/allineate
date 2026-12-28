@@ -1,5 +1,5 @@
-// The backend interface (pure types and helpers). A backend runs one kind of model (a registry `backend`: WGSL programs,
-// hierarchical programs, ONNX Runtime Web, classical JS, Pyodide) on tiles of a job; the runner (runner.ts) does everything
+// The backend interface (pure types and helpers). A backend runs one kind of model (a registry `backend`: ONNX Runtime Web,
+// or Pyodide) on tiles of a job; the runner (runner.ts) does everything
 // else: tiling, order, cache, cancellation, progress, assembly. Backends run in a Web Worker (worker.ts) unless they need the
 // page (Pyodide reads the view through the page's Python bridge).
 import type { LabelBlock } from '@hwseg/core';
@@ -8,7 +8,7 @@ import type { OnnxDecode } from './onnx.js';
 import type { Tile } from './tiler.js';
 
 export interface BackendCapabilities {
-  /** registry backend name ('webgpu-program', 'webgpu-hier', 'composite', 'onnx', 'pyodide') */
+  /** registry backend name ('onnx', 'pyodide') */
   id: string;
   /** needs WebGPU */
   gpu: boolean;
@@ -60,8 +60,6 @@ export interface TileOutput {
   n: number;
   /** objects whose centre lies in this tile's core and in the job's slab [zA, zB) */
   objs?: Detection[];
-  /** extra per-voxel masks over the core (one-pass region maps: tissue / white matter for outlines) */
-  extra?: Record<string, Uint8Array>;
   /** finished label blocks (level voxels) instead of `lab` over the core: page backends whose output has its own extent (Python) */
   blocks?: LabelBlock[];
   /** what the backend reports about how it ran (structured-cloneable; e.g. the ONNX Runtime execution provider) */
@@ -89,7 +87,7 @@ export interface PreparedJob {
   /** level shape (y, x): read boxes are clamped to it */
   bounds: [number, number];
   caps: BackendCapabilities;
-  /** extra facts for the status line and benchmarks (device, program, tokens per tile) */
+  /** extra facts for the status line and benchmarks (device, provider) */
   info?: Record<string, unknown>;
   /** feather backends: how blended float outputs become labels (`sp`: voxel size of the run level, um, for instance sizes) */
   decode?: OnnxDecode & { sp?: number[] };
@@ -112,7 +110,7 @@ export interface TileContext {
 
 export interface Backend {
   readonly id: string;
-  /** load the model (weights, programs) and decide the tiling of a job */
+  /** load the model (weights) and decide the tiling of a job */
   prepare(job: JobDescription, ctx?: TileContext): Promise<PreparedJob>;
   /** run one tile; ids in the output start at 1 for every tile (the runner offsets them) */
   runTile(prep: PreparedJob, job: JobDescription, tile: Tile, ctx?: TileContext): Promise<TileOutput>;
@@ -125,6 +123,5 @@ export function outputBytes(o: TileOutput): number {
   let b = o.lab.byteLength + 64 * (o.objs?.length ?? 0);
   for (const f of o.float ?? []) b += f.byteLength;
   for (const k of o.blocks ?? []) b += k.lab.byteLength;
-  for (const m of Object.values(o.extra ?? {})) b += m.byteLength;
   return b;
 }

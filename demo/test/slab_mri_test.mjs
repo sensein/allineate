@@ -23,6 +23,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
+import { tinyModels } from './tiny_model.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8472);
 const FIT = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../docs/models/runs/stack/slabs.json'))).slabs;
@@ -65,7 +66,7 @@ const csp = watchCsp(browser), errs = [];
 let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const BASE = `http://127.0.0.1:${PORT}/index.html`;
-async function start(url) { const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } }); await stubDandiApi(ctx, infoOf); const page = await ctx.newPage(); page.on('pageerror', (e) => errs.push(e.message)); page.on('request', (q) => { if (SHOTS.some((a) => q.url().includes(a))) photosRead++; }); await page.goto(url); await ready(page); return page; }
+async function start(url) { const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } }); await stubDandiApi(ctx, infoOf); await tinyModels(ctx); const page = await ctx.newPage(); page.on('pageerror', (e) => errs.push(e.message)); page.on('request', (q) => { if (SHOTS.some((a) => q.url().includes(a))) photosRead++; }); await page.goto(url); await ready(page); return page; }
 const ready = (page, sample = null) => page.waitForFunction((s) => { const x = window.__shell, h = x && x.hook(); return !!(h && h.ready && h.sets && x.current && window.__modes && (!s || x.current.at.sample === s)); }, sample, { timeout: 180000 });
 const on = (page, n = null) => page.waitForFunction((k) => { const i = window.__shell.hook()?.sets?.info(); return i && i.on && !i.loading && (k === null || i.seen.length === k); }, n, { timeout: 120000 });
 const ng = (page) => page.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
@@ -248,14 +249,16 @@ try {
   // the model's work is the image in the viewer (one pass, in software here), so the viewer has one small size whatever the bars leave: about 320 x 10 px under the
   // bar of the view, some 9,000 voxels. A window of 640 x 480 left 640 x 4 px at first and 640 x 56 px with other bars, eleven times the work (as in smoke_test.mjs)
   await page.evaluate(() => { document.getElementById('ng').style.cssText += ';flex:none;width:320px;height:40px'; }); await page.waitForTimeout(3000);
-  const since = await page.evaluate(() => Date.now()); await runNamed(page, 'hier_regions'); let ran = null;   // by name: it left the menu (#177)
-  for (let i = 0; i < 300 && !ran; i++) { await page.waitForTimeout(1000); ran = await page.evaluate((t) => (window.__shell.hook()?.events || []).filter((e) => e.t >= t && /hierarchical regions|error|zoom in/.test(e.msg)).map((e) => e.msg).pop(), since); }
-  const run = await page.evaluate(() => { const l = window.__shell.hook().last; return l && { counts: l.counts, regions: !!l.hregions }; });
+  const since = await page.evaluate(() => Date.now()); await runNamed(page, 'tiny'); let ran = null;   // a small network of the tests, by name
+  for (let i = 0; i < 300 && !ran; i++) { await page.waitForTimeout(1000); ran = await page.evaluate((t) => (window.__shell.hook()?.events || []).filter((e) => e.t >= t && /^segmentation: |error|zoom in/.test(e.msg)).map((e) => e.msg).pop(), since); }
+  // the images that the result was made from, by the parameters in the address of its layer
+  const run = await page.evaluate(() => { const h = window.__shell.hook(), l = h.last, seg = h.viewState().layers.find((q) => q.type === 'segmentation' && /^allineate /.test(q.name));
+    if (!l || !seg) return null; const P = h.volumes.store.constructor.paramsOf(String(seg.source.url || seg.source).replace(/^.*\/virtual\/(?:[0-9a-f]{32}\/)?seg\//, '').split('.')[0]); return { model: l.model, covers: l.covers, ids: P.src.ids.join(), slab: window.__shell.current.ids.join() }; });
   // no result: was it started, how much image does it work on, and can one press Run
-  if (!/hierarchical regions/.test(ran || '')) console.log('INFO ', JSON.stringify(await page.evaluate((t) => { const h = window.__shell.hook(), e = document.getElementById('run'), b = e.getBoundingClientRect(), top = b.width ? document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2) : null;
+  if (!/^segmentation: /.test(ran || '')) console.log('INFO ', JSON.stringify(await page.evaluate((t) => { const h = window.__shell.hook(), e = document.getElementById('run'), b = e.getBoundingClientRect(), top = b.width ? document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2) : null;
     return { runs: h.runs, busy: h.busy, events: (h.events || []).filter((v) => v.t >= t).slice(-8).map((v) => v.msg), panels: [...h.core.viewer.display.panels].map((q) => { const r = q.element.getBoundingClientRect(); return [r.width, r.height].map(Math.round).join('x'); }),
       run: { disabled: e.disabled, inert: !!e.closest('[inert]'), box: [b.x, b.y, b.width, b.height].map(Math.round), top: top && (top.id || top.tagName) } }; }, since)));
-  check('a model runs on the stain, not on the MRI', /hierarchical regions/.test(ran || '') && !!run?.regions && run.counts.slice(1).some((v) => v > 0) && (await active()) === 0, `${ran} ${JSON.stringify(run?.counts)}`);
+  check('a model runs on the stain, not on the MRI', /^segmentation: tissue mask/.test(ran || '') && run?.model === 'tiny' && run.covers && !!run.ids && run.ids === run.slab && (await active()) === 0, `${ran} ${JSON.stringify(run)}`);
   await page.context().close();
 
   // four stains, and during a drag the bars get so high that only one view fits (or so low that all four do), and a view gets another image: the grid

@@ -385,7 +385,6 @@
     "models/fov_labels.json",
     "models/registry.json",
     "models/registry.schema.json",
-    "models/index.json",
     "py/demos/index.json",
     DEMO,
     "modes.js"

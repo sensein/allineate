@@ -5,10 +5,8 @@
 import type { Backend, TileOutput } from './backend.js';
 import { LocalBackends, type DeviceInfo, type OnnxOptions } from './backends/local.js';
 import { ByteLru } from './cache.js';
-import { raceCancel } from './cancel.js';
 import { DEFAULT_GRACE_MS, DEFAULT_START_TIMEOUT_MS, WorkerClient, type GraceMs, type WorkerLike } from './client.js';
-import { resolveJob, type JobDescription, type JobSource, type RegistryLike, type SegParams } from './job.js';
-import type { Box, DeviceLimits } from './plan.js';
+import { resolveJob, type JobDescription, type RegistryLike, type SegParams } from './job.js';
 import { DEFAULT_LIMITS, runJob, type JobResult, type RunLimits, type RunProgress } from './runner.js';
 import { JobScheduler, type SchedulerEvent } from './scheduler.js';
 
@@ -138,11 +136,6 @@ export class SegRuntime {
     return (this.device = await this.local.init());
   }
 
-  /** the device limits the planner uses (null without WebGPU) */
-  deviceLimits(): DeviceLimits | null {
-    return this.device?.limits ?? null;
-  }
-
   backend(id: string): Backend {
     const page = this.o.pageBackends?.[id];
     if (page) return page;
@@ -161,19 +154,6 @@ export class SegRuntime {
     await this.init();
     const job = withSettings(this.resolve(P, !!o.fresh), o.settings);
     return runJob(job, this.backend(job.backend!), { ...this.limits, cache: this.cache, ...o });
-  }
-
-  /** the exposure window of a field of view (in the worker when there is one) */
-  async exposure(
-    src: JobSource,
-    level: number,
-    zl: number,
-    box: Box,
-    signal?: AbortSignal,
-  ): Promise<{ lo: number; hi: number; gamma: number }> {
-    await this.init();
-    if (this.client) return this.client.exposure(src, level, zl, box, signal);
-    return raceCancel(this.local!.exposure(src, level, zl, box), signal);
   }
 
   /** counters for the status panel and the tests */
