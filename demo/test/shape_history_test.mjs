@@ -20,7 +20,7 @@ async function person(name) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true }), p = await ctx.newPage();
   p.on('pageerror', (e) => check(`${name}: page error`, false, e.message)); p.on('dialog', (d) => d.accept());
   await ctx.addInitScript((n) => { try { sessionStorage.setItem('hw-annotator', n); } catch { /* a frame without storage */ } }, name);
-  await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`);
+  await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01`);
   await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 });
   // the shell gives the frame the name a moment after the frame is ready: a shape drawn before that is "anonymous"'s
   await p.waitForFunction((n) => window.__shell.hook().trace.options().annotator === n, name, { timeout: 30000 });

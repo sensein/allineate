@@ -29,6 +29,8 @@ export interface Draft<S = unknown> {
   count: number;
   /** up to which change of the page it goes (Note) */
   n?: number;
+  /** how to open the image again (demo/shell.js); not there for files of the person's computer, and in entries from before this was kept */
+  open?: unknown;
   state: S;
 }
 export const DRAFT_FORM = 1;
@@ -499,6 +501,14 @@ export class Drafts {
   get waits(): { more: boolean; now: boolean } {
     return { more: this.later > 0, now: Date.now() - this.lookedAt >= Math.min(this.later, Drafts.loading) };
   }
+  /** The entries for any image that no open page has, the latest first: while no image is open, the page says what waits (start-panel.ts). One whose
+   *  page may still be loading is named too: nothing is taken here, and `find` decides when its image is open */
+  async waiting(): Promise<Draft[]> {
+    const [all, done] = await Promise.all([this.store.all().catch(() => []), this.doneNow()]);
+    const kept = all.filter((d) => d.v === DRAFT_FORM && d.id !== this.entry && !done.some((x) => x.id === d.id && x.deleted));
+    const open = kept.length ? await this.locks.others() : [];
+    return open ? kept.filter((d) => !open.includes(d.id)).sort((a, b) => b.at - a.at) : [];
+  }
   /** ms: so long the page of this entry may still be loading. It went a moment ago; or this tab started again a moment ago, and all others with it,
    *  as after a restart of the browser */
   private loading(id: string): number {
@@ -561,13 +571,4 @@ export class Drafts {
       c.end();
     }
   }
-}
-
-/** "14:32", with the day when it was another one */
-export function draftTime(at: number, now: Date = new Date()): string {
-  const d = new Date(at);
-  const time = d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-  if (d.toDateString() === now.toDateString()) return time;
-  const year = d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' as const };
-  return `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...year })}, ${time}`;
 }

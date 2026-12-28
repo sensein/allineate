@@ -6,7 +6,7 @@
 import {
   CHANNEL_SHADER, acquisitionStains, asChannelLayer, autoWindow, channelControls, channelFromLayer, channelState, channelVolume,
   distinctColors, isDistinct, isOriginal, isStainReset, isOpeningRange, isShown, isWhite, fitted, showOnly, openedAs, originalColors, rangesKept, resetStain, setShown, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState, SP_TOL, STAIN_NOTES,
-  backToLook, isLook, rangeSet, setBlend, setDisplay, setOverlay, tissueWindow, zarrIdsOf,
+  backToLook, backToRange, isLook, rangeSet, setBlend, setDisplay, setOverlay, tissueWindow, zarrIdsOf,
 } from './channels.js';
 import { Slab, Zarr } from './zarr.js';
 import { ZARR_URL, virtualUrl } from './ng-state.js';
@@ -28,6 +28,11 @@ function el(tag, attrs = {}, ...kids) {
   return e;
 }
 
+/** what a person reads after Auto */
+export const AUTO_SAYS = {
+  tissue: 'Set from the tissue in view.', view: 'Set from all that is in view: here tissue and background are not clearly apart.', none: 'Nothing was changed: there is no tissue in view, or all of it is equally bright.',
+  together: 'Set for the stains together. For one stain: “Only”, then Auto.',
+};
 /**
  * o.root: the <details id="chanpanel"> element; o.assets: demo/assets.json rows; o.hook(): the Neuroglancer page's window.__hwNg
  * (null while it starts); o.at(): the sidebar choice { sub, sample, session, stain, mode, swOk, values }; o.geometry(): level-0 grid
@@ -216,7 +221,7 @@ export function installChannels(o) {
 
   // ---- automatic window: the displayed plane of the channel over the field of view, at the finest level where that is at most
   // 512 x 512 voxels (the virtual slab through the service worker, which asks the Neuroglancer page that already holds it; a zarr
-  // strip directly), then percentiles (channels.js autoWindow)
+  // strip directly), and the whole plane, coarser; then channels.js autoWindow
   async function samplePlane(layer, whole = false) {
     const c = core(), l = c && c.layers().find((x) => x.name === layer), vol = l && channelVolume(l);
     if (!vol) throw new Error('not a DANDI image');
@@ -250,14 +255,22 @@ export function installChannels(o) {
     return Float32Array.from((await Promise.all(parts)).flat());
   }
   async function autoChannel(layer) {
-    status('auto window: reading the image...');
+    status('Reading the image…');
     const c = core();
     try {
-      const w = autoWindow(await samplePlane(layer));
+      const w = autoWindow(...(await Promise.all([samplePlane(layer), samplePlane(layer, true)])));
       if (core() !== c) return;                                                // another slab was opened meanwhile: this window is not for it
-      if (!w) { status('auto window: no image data in view', true); return; }
-      edit((s) => setDisplay(s, layer, w)); status(`auto window: ${w.lo.toFixed(2)}..${w.hi.toFixed(2)}, gamma ${w.gamma.toFixed(2)}`);
-    } catch (e) { if (core() === c) status('auto window failed: ' + e.message, true); }
+      if (!w) { status(AUTO_SAYS.none, true); return; }
+      edit((s) => setDisplay(s, layer, { brightness: 0, contrast: 1, lo: w.lo, hi: w.hi, gamma: w.gamma })); status(AUTO_SAYS[w.of]);
+    } catch (e) { if (core() === c) status(`The image could not be read: ${e.message}`, true); }
+  }
+  /** Auto for stains that are shown together: each one gets the range that was measured for it beside others. With the range that suits it alone the sum would be white (#545) */
+  async function autoTogether(layers) {
+    status('Reading the image…'); const n = round;
+    try {
+      const got = await Promise.all(state.channels.filter((ch) => ch.stain && layers.includes(ch.layer)).map(async (ch) => [ch.layer, await measure(ch.layer, ch.stain)])); if (n !== round) return;
+      edit((s) => got.reduce((t, [layer, r]) => (r ? setDisplay(t, layer, { brightness: 0, contrast: 1, lo: r.lo, hi: r.hi, gamma: 1 }) : t), s)); status(AUTO_SAYS.together);
+    } catch (e) { if (n === round) status(`The image could not be read: ${e.message}`, true); }
   }
 
   // ---- the model results of the view, and what else the page shows of the state
@@ -320,11 +333,11 @@ export function installChannels(o) {
     only: (layer) => edit((s) => showOnly(s, layer)),
     async add(stain) { extras = [...new Set([...extras, stain])]; adding = true; changedView(); try { await addStain(stain); } finally { adding = false; changedView(); } },
     get adding() { return adding; },
-    auto: autoChannel, original,
+    auto: autoChannel, autoTogether, original, say: status,
     isReset: (layer) => !state || !opened || isStainReset(opened, state, layer),
     reset(layer) { read(); if (!state || !opened) return; status(''); commit(resetStain(opened, state, layer)); },
     /** of views side by side, which say themselves what they show: the settings of a stain alone */
-    looks: { isReset: (layer) => !state || !opened || isLook(opened, state, layer), reset(layer) { read(); if (state && opened) commit(backToLook(opened, state, layer)); },
+    looks: { isReset: (layer) => !state || !opened || isLook(opened, state, layer), reset(layer) { read(); if (state && opened) commit(backToLook(opened, state, layer)); }, range(layer) { read(); if (state && opened) commit(backToRange(opened, state, layer)); },
       /** the layers whose range the person set */
       ranged: () => (state && opened ? state.channels.filter((c) => rangeSet(opened, state, c.layer)).map((c) => c.layer) : []),
       /** the layers that the person made gray */

@@ -5,6 +5,30 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### Python in Annotate (issue #450)
+
+The **Run** tab lists Python next to the model: an example that outlines tissue, and your own code. The code is in a drawer beside the image. What it
+marks comes back as proposed shapes, which you keep or remove. A project file holds the code of the shapes you kept.
+While code or a model runs, the tab shows the time and the step. See [the guide](user/GUIDE.md#4-draw-and-label-regions-annotate).
+
+### Auto uses all the grays for the tissue in view (issue #545)
+
+**Auto** in the **Display** panel now sets black point, white point and gamma so that the tissue in view fills the range from black to white as evenly as
+possible, with one rule for every image. It says in words what it did. With several stains together it sets the ranges that were measured for them
+beside each other. Nothing changes until you press it. See [CHANNELS.md](user/CHANNELS.md#auto).
+
+### Fewer edges between the strips of a slab
+
+The page brings neighboring strips to the same brightness. The numbers for it were partly wrong and made edges that the images do not have, such as the
+one at the bottom of slab 33. All joints were measured again, in the tissue that both strips show. This changes the display only: no data, no shape and
+no result of a model. See [Joining the strips of a slab](models/STRIPS.md#brightness-at-the-joints).
+
+### Even illumination no longer moves the strips (issue #374)
+
+**Even illumination** changes the brightness only. The strips of a slab stay where they fit together, so the regions and layers stay on when you
+switch it off. To check the original data, open **More** in the **Display** panel and check **Strips where the files put them**: even illumination and
+the regions are off meanwhile, and shapes stay where they were drawn. Older links open as they were made.
+
 ### A shape keeps its number
 
 When you delete Cortex 1, Cortex 2 stays Cortex 2, and the next shape takes the next number that Cortex has not used. Undo brings

@@ -73,7 +73,7 @@ let gone = false; for (let i = 0; i < 40 && !gone; i++) { await A.p.waitForTimeo
 await A.ctx.close();
 
 // 2. a device without memory: every chunk that the first worker reads fails for it
-const B = await open('', "{ const get = self.fetch; self.fetch = (u, ...o) => (/\\/2\\/0\\/0\\//.test(u) ? Promise.reject(new RangeError('Array buffer allocation failed')) : get(u, ...o)); }\n");
+const B = await open('&sub=MITU01', "{ const get = self.fetch; self.fetch = (u, ...o) => (/\\/2\\/0\\/0\\//.test(u) ? Promise.reject(new RangeError('Array buffer allocation failed')) : get(u, ...o)); }\n");
 const states = () => B.p.evaluate((s) => [...document.querySelectorAll(s)].slice(0, 6).map((l) => l.dataset.thumb ?? l.querySelector('.hw-ex-thumb').textContent), card);
 let now = []; for (let i = 0; i < 300 && now.filter((t) => t === 'yes').length < 4; i++) { await B.p.waitForTimeout(200); now = await states(); }
 const shown = await B.p.evaluate(() => { const { at } = window.__shell.current || { at: {} }; return `${at.sub}/${at.sample}`; }), listed = () => B.seen.filter((q) => q.slab !== shown);   // the page opens a slab of its own
@@ -86,7 +86,7 @@ const b = await pictures(B.p); await B.ctx.close();
 
 // 2b. half of the slabs never get memory: the others are there before one of those is tried again, and in the end those say that they have no picture
 {
-  const lost = rows.filter((a) => +a.sample % 2 === 0).map((a) => a.zarr), D = await open('', `{ const get = self.fetch, lost = new Set(${JSON.stringify(lost)}); self.fetch = (u, ...o) => (/\\/2\\/0\\/0\\//.test(u) && lost.has(String(u).split('/zarr/')[1].slice(0, 36)) ? Promise.reject(new RangeError('Array buffer allocation failed')) : get(u, ...o)); }\n`, true);
+  const lost = rows.filter((a) => +a.sample % 2 === 0).map((a) => a.zarr), D = await open('&sub=MITU01', `{ const get = self.fetch, lost = new Set(${JSON.stringify(lost)}); self.fetch = (u, ...o) => (/\\/2\\/0\\/0\\//.test(u) && lost.has(String(u).split('/zarr/')[1].slice(0, 36)) ? Promise.reject(new RangeError('Array buffer allocation failed')) : get(u, ...o)); }\n`, true);
   const cards = () => D.p.evaluate((s) => [...document.querySelectorAll(s)].slice(0, 6).map((l) => [+l.dataset.sample % 2 ? 'good' : 'lost', l.dataset.thumb ?? l.querySelector('.hw-ex-thumb').textContent]), card), of = (c, k) => c.filter((x) => x[0] === k).map((x) => x[1]);
   const first = await until(D.p, (s) => { const l = [...document.querySelectorAll(s)].slice(0, 6).filter((e) => +e.dataset.sample % 2); return l.length && l.every((e) => e.dataset.thumb === 'yes'); }, card, 60000), then = await cards();
   check('slabs that never get memory hold up no other', first && of(then, 'good').length > 0 && of(then, 'lost').length > 0 && of(then, 'lost').every((t) => t === 'loading…'), then.join(' '));
@@ -96,7 +96,7 @@ const b = await pictures(B.p); await B.ctx.close();
 // 3. browsers that lack something: the same pictures
 const same = (x) => { const k = Object.keys(x).filter((s) => b[s] && x[s] !== 'none'); return k.length >= 6 && k.every((s) => x[s] === b[s]); };
 for (const [what, script] of [['no canvas in workers: the page packs the pixels', 'self.OffscreenCanvas = undefined;\n'], ['no worker: the page makes them', null]]) {
-  const C = await open('', script); const ok = await until(C.p, (s) => [...document.querySelectorAll(s)].slice(0, 6).every((l) => l.dataset.thumb === 'yes'), card, 60000), c = await pictures(C.p);
+  const C = await open('&sub=MITU01', script); const ok = await until(C.p, (s) => [...document.querySelectorAll(s)].slice(0, 6).every((l) => l.dataset.thumb === 'yes'), card, 60000), c = await pictures(C.p);
   check(`${what}, and they are the same`, ok && same(c), `${Object.keys(c).length} pictures`); check('... and nothing of them stays in its cache', JSON.parse(await held(C.p))[0].length === 0); await C.ctx.close();
 }
 check('no page errors, no requests off the machine', !problems.length, problems.slice(0, 4).join(' ; '));

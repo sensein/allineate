@@ -242,8 +242,8 @@ function readTalk(v) {
     ...ids(a?.shapes).length ? { shapes: [...new Set(ids(a?.shapes))] } : {},
     ...ids(a?.labels).length ? { labels: [...new Set(ids(a?.labels))] } : {}
   };
-  const asset = typeof k.asset === "string" ? k.asset : null;
-  return { asset, of, changed: ids(k.changed), mine: ids(k.mine), away: noneAway(away2) ? null : away2 };
+  const asset = typeof k.asset === "string" ? k.asset : null, own2 = [...new Set(ids(k.own))];
+  return { asset, of, changed: ids(k.changed), mine: ids(k.mine), ...own2.length ? { own: own2 } : {}, away: noneAway(away2) ? null : away2 };
 }
 var alsoAway = (a, l) => ({
   ...NONE_AWAY,
@@ -260,9 +260,9 @@ function withoutTalk(v) {
   const k = readTalk(v);
   if (!k) return null;
   const away2 = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
-  return { asset: k.asset, of: [], changed: [], mine: [], away: noneAway(away2) ? null : away2 };
+  return { asset: k.asset, of: [], changed: [], mine: [], ...k.own ? { own: k.own } : {}, away: noneAway(away2) ? null : away2 };
 }
-var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length);
+var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length || a.waiting);
 var NEAR = 24 * 3600 * 1e3;
 
 // packages/core/src/source.ts
@@ -295,6 +295,9 @@ var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nos
 
 // packages/core/src/host.ts
 var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS2})`, "i");
+
+// packages/core/src/autolook.ts
+var GAMMAS = Array.from({ length: 21 }, (_, i) => Math.round(0.4 * 7.5 ** (i / 20) * 100) / 100);
 
 // packages/core/src/chunkvalues.ts
 var VIEW_PIXELS = 512 * 512;
@@ -651,6 +654,15 @@ function copyInClick(w = window) {
     });
     return copied;
   };
+}
+
+// packages/app/src/draft-time.ts
+function draftTime(at, now = /* @__PURE__ */ new Date()) {
+  const d = new Date(at);
+  const time = d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  if (d.toDateString() === now.toDateString()) return time;
+  const year = d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" };
+  return `${d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...year })}, ${time}`;
 }
 
 // packages/app/src/drafts-pages.ts
@@ -1122,6 +1134,14 @@ var Drafts = class _Drafts {
   get waits() {
     return { more: this.later > 0, now: Date.now() - this.lookedAt >= Math.min(this.later, _Drafts.loading) };
   }
+  /** The entries for any image that no open page has, the latest first: while no image is open, the page says what waits (start-panel.ts). One whose
+   *  page may still be loading is named too: nothing is taken here, and `find` decides when its image is open */
+  async waiting() {
+    const [all, done] = await Promise.all([this.store.all().catch(() => []), this.doneNow()]);
+    const kept = all.filter((d) => d.v === DRAFT_FORM && d.id !== this.entry && !done.some((x) => x.id === d.id && x.deleted));
+    const open2 = kept.length ? await this.locks.others() : [];
+    return open2 ? kept.filter((d) => !open2.includes(d.id)).sort((a, b) => b.at - a.at) : [];
+  }
   /** ms: so long the page of this entry may still be loading. It went a moment ago; or this tab started again a moment ago, and all others with it,
    *  as after a restart of the browser */
   loading(id) {
@@ -1184,13 +1204,6 @@ var Drafts = class _Drafts {
     }
   }
 };
-function draftTime(at, now = /* @__PURE__ */ new Date()) {
-  const d = new Date(at);
-  const time = d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  if (d.toDateString() === now.toDateString()) return time;
-  const year = d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" };
-  return `${d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...year })}, ${time}`;
-}
 
 // packages/app/src/saved-shapes.ts
 var KEY = "hw-saved";

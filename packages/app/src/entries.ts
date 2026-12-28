@@ -13,7 +13,8 @@
 //     "path": "path in the dandiset",
 //     "props": { "subject": "M1", "sample": "...", "region": "...", "date": "YYYY-MM-DD" },        all but the subject optional
 //     "facts": { "section": "12", "contrast": "Nissl", "position": 4800, "from": "measured" },     Facts (facts.ts): only what is
-//                                              known; position in um along the cut; from: measured, stated or assumed
+//                                              known; position in um along the cut; from: measured, stated or assumed;
+//                                              "order": 12, its place in the stack where the data state it (then not by position)
 //     "thumb": "001278/12.jpg",                                      a small picture next to the file; optional
 //     "note": "one or two sentences to show with the image, when a person must know them; optional",
 //     "open": { "assets": [ { "asset": "<asset id>", "dandiset": "001278", "version": "draft" } ] } }
@@ -134,6 +135,7 @@ export function parseEntries(json: unknown, dataset: string): { entries: Entry[]
       ...(section ? { section } : {}),
       ...(contrast ? { contrast } : {}),
       ...(typeof f.position === 'number' && Number.isFinite(f.position) ? { position: f.position } : {}),
+      ...(Number.isSafeInteger(f.order) ? { order: f.order as number } : {}),
       ...(from ? { from } : {}),
     };
     return [

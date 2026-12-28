@@ -143,6 +143,16 @@ for (const u of ['?sub=MITU01h3&stain=NN&sample=4', '?app=workbench', 'index.htm
   await q.waitForTimeout(+(process.env.VIEW_MS || 8000)); await q.screenshot({ path: path.join(OUT, 'front-opened.png') });
   await q.click('a.hw-brand'); await front(q); check('the name in the top bar leads to the page', await sees(q, '#front h1')); await q.context().close(); }
 
+// 5'. each picture of the zoom row opens the place that it shows, at its size, with the stains and colors of the first view
+{ const view = f.datasets.find((d) => d.id === f.front.zoom.dataset).front.view, um = view.ng.dimensions.x[0] * 1e6;
+  for (const [n, step] of f.front.zoom.steps.entries()) { const q = await open(BASE); await front(q); await q.click(`.f-zoom a:nth-child(${n + 1})`); await shell(q);
+    const up = await q.waitForFunction(() => { const h = window.__shell.hook(); return h && h.ready && h.core && h.core.layers().filter((l) => l.type === 'image').length === 3; }, null, { timeout: 120000 }).then(() => true, () => false);
+    await q.waitForTimeout(+(process.env.VIEW_MS || 8000));
+    const s = await q.evaluate(() => ({ at: window.__shell.current?.at, mode: document.body.dataset.hwMode, asks: document.querySelectorAll('dialog[open]').length, state: window.__shell.hook().core.state() }));
+    const colors = (l) => l.filter((x) => x.type === 'image').map((x) => [x.name.split(' ')[0], x.shaderControls?.color, x.shaderControls?.lo, x.shaderControls?.hi].join()).sort().join(' '), wide = s.state.crossSectionScale * um * 1000;
+    check(`the picture "${step.text}" opens its own place and size`, up && s.mode === 'explore' && !s.asks && s.at.sample === view.ui.sample && step.position.every((v, i) => Math.abs(v - s.state.position[i]) < 1) && Math.abs(wide / step.um - 1) < 0.02 && colors(s.state.layers) === colors(view.ng.layers), JSON.stringify([s.state.position, wide, colors(s.state.layers)]));
+    await q.screenshot({ path: path.join(OUT, `front-zoom-${n + 1}.png`) }); await q.context().close(); } }
+
 // what the archive says of the images of the first views: tests do not ask the live API
 const INFO = { '7a273a05-e99b-46b2-9871-b4743c805d7c': ['0f17a7c9-2024-4eca-8fcd-c15db7ca23be', 'rawbids/sub-MR243/micr/sub-MR243_sample-c19s21_stain-FS_DF.ome.zarr', 846128024, '495429354b612f5204044a789d9be43c-19--846128024'], '521153a6-7b11-4ce3-96ff-813cc77e6ed4': ['53e4e1bf-d6a7-4346-9fc8-e500aad10b33', 'derivatives/sub-Hb2/micr/sub-Hb2_sample-leftHemi_acq-overview_desc-masked_XPCT.ome.zarr', 225002504509, 'e105d763ffc07fb421f85f6d1a4c88e6-761--225002504509'], 'ead846ff-77d2-4984-be40-6259148527ed': ['cbaf26b7-01c0-49dc-9674-7bfe9a4b0759', 'derivatives/EPIC/sub-MITU01/ses-MRI/anat/sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr', 4368212520, 'e584f22d6fb48762a4a14a8d688a19a4-11--4368212520'] };
 const SLABS = new Set(JSON.parse(fs.readFileSync(path.join(ROOT, 'assets.json'), 'utf8')).map((a) => a.zarr));
