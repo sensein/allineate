@@ -12,7 +12,9 @@
 | `check` | the volume and the store | `*_check.json` |
 | `pictures` | the same | some sections beside the template, with a scale bar |
 
-For 000108 another program makes the pieces, so only `volume` is run.
+For 000108 another program makes the pieces, so only `volume` is run. `pieces` stops there, and in every folder with files that it did not make.
+
+An old result is replaced only when the new one is complete. While both exist, they need room for two.
 
 ## Run
 

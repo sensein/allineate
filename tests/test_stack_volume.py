@@ -91,6 +91,59 @@ def test_the_volume_follows_that_rule(made):
     assert v[0, 0, 0] == 0 and v[2, 2, 2] == 200 and np.count_nonzero(v) == 1
 
 
+def test_pieces_of_another_program_are_never_deleted(made):
+    s = S.settings(made / "settings.json", "a")
+    (made / "pieces").mkdir()
+    theirs = made / "pieces" / "one.npz"
+    theirs.write_bytes(b"theirs")
+    with pytest.raises(SystemExit, match="did not make"):
+        S.pieces(s)
+    with pytest.raises(SystemExit, match="another program"):
+        S.pieces({k: v for k, v in s.items() if k != "sections"})
+    assert [f.name for f in (made / "pieces").iterdir()] == ["one.npz"]
+    theirs.rename(made / "one.npz")
+    S.pieces(s)
+    (made / "one.npz").rename(theirs)  # also when they lie among its own
+    with pytest.raises(SystemExit, match="did not make"):
+        S.pieces(s)
+    assert theirs.read_bytes() == b"theirs"
+
+
+def test_old_pieces_stay_when_the_new_ones_cannot_be_made(made):
+    s = S.settings(made / "settings.json", "a")
+    S.pieces(s)
+    S.pieces(s)  # its own pieces are replaced
+    names = ["0001_s1.npz", "0002_s3.npz", "sections.json"]
+    assert sorted(f.name for f in (made / "pieces").iterdir()) == names
+    s["grid"] = {**s["grid"], "shape_zyx": [20, 10, 20]}
+    with pytest.raises(SystemExit, match="does not fit"):
+        S.pieces(s)
+    assert sorted(f.name for f in (made / "pieces").iterdir()) == names
+
+
+def test_an_old_volume_stays_when_there_is_nothing_to_put_together(made, monkeypatch):
+    s = S.settings(made / "settings.json", "a")
+    S.pieces(s)
+    S.volume(s)
+    S.volume(s)
+    before = zarr.open_group(made / "out" / "a.ome.zarr", mode="r")["0"][:]
+    (made / "nothing").mkdir()
+    other = {k: v for k, v in s.items() if k != "sections"} | {"pieces": str(made / "nothing")}
+    with pytest.raises(SystemExit, match="no pieces"):
+        S.volume(other)
+    np.savez(made / "nothing" / "empty.npz", i=np.zeros(0, int), v=np.zeros(0, np.uint16), rim=np.zeros(0, bool))
+    with pytest.raises(SystemExit, match="no data"):
+        S.volume(other)
+    assert [f.name for f in (made / "out").iterdir()] == ["a.ome.zarr"]
+
+    def stopped(*_):
+        raise RuntimeError("stopped halfway")
+    monkeypatch.setattr(S, "mean_of_data", stopped)
+    with pytest.raises(RuntimeError, match="halfway"):
+        S.volume(s)
+    assert (zarr.open_group(made / "out" / "a.ome.zarr", mode="r")["0"][:] == before).all() and before.any()
+
+
 def test_the_settings_of_both_datasets_can_be_read(monkeypatch):
     for k in ("STACK_DATA", "STACK_WORK", "STACK_OUT", "STACK_PIECES"):
         monkeypatch.setenv(k, "/x")
