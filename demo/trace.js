@@ -633,6 +633,10 @@ var TraceStore = class {
     this.commit(this.edits.filter((e) => e.id !== id));
     return true;
   }
+  /** Whether an edit of this kind is there, or was up to this step or is after it: undo and redo then need what it is drawn on. */
+  holds(f) {
+    return this.history.some((h) => h.some(f));
+  }
   /** The edit holding the shape with id `sid`, if any. */
   shapeEdit(sid) {
     return this.edits.find((e) => e.shape?.id === sid);
