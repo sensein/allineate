@@ -20,7 +20,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const { still, sets, changed } = D, pictures = (p) => D.pictures(p, process.env.EACH && SHOTS);
 async function start(url, n, screen = {}, route = null) {
-  const c = await browser.newContext({ viewport: { width: 1900, height: 900 }, ...screen }); if (route) await route(c); const p = await c.newPage(); p.on('pageerror', (e) => check('no page error', false, e.message));
+  const c = await browser.newContext({ viewport: { width: 1900, height: 900 }, ...screen }); await c.addInitScript(() => { try { localStorage.setItem('allineate.display.auto', '0'); } catch { /* a frame without storage */ } }); if (route) await route(c);   // how a view opens is checked here without Auto; with it: auto_open_test
+  const p = await c.newPage(); p.on('pageerror', (e) => check('no page error', false, e.message));
   await p.goto(url); await still(p, n); await D.open(p); await sleep(900); return p;
 }
 const val = (p, k) => p.inputValue(`#ci-${k}-v`), type = async (p, k, v) => { await p.fill(`#ci-${k}-v`, v); await p.press(`#ci-${k}-v`, 'Enter'); await sleep(600); };
@@ -68,7 +69,7 @@ await q.reload(); await still(q, 3); check('so does reading the page again', JSO
 const file = await p.evaluate(() => JSON.stringify(window.__shell.uiState().views)); check('and a project file, which holds the views as a link does', JSON.stringify(JSON.parse(file).looks) === JSON.stringify(kept), file);
 const was = await drawn(p); await p.click('#set-channels'); await p.waitForFunction(() => !window.__shell.hook().sets.on); await sleep(800); await p.click('#set-mri'); await still(p, 3); check('over "Channels" and back', JSON.stringify(await looks(p)) === JSON.stringify(kept) && await drawn(p) === was, JSON.stringify([was, await drawn(p)]));
 // a link made in "Channels", where there are no views, holds them too
-await p.click('#set-channels'); await p.waitForFunction(() => !window.__shell.hook().sets.on); await sleep(1500); const plain = await p.evaluate(() => window.__shell.shareUrl()), r = await (await browser.newContext({ viewport: { width: 1900, height: 900 } })).newPage(); r.on('pageerror', (e) => check('no page error', false, e.message));
+await p.click('#set-channels'); await p.waitForFunction(() => !window.__shell.hook().sets.on); await sleep(1500); const plain = await p.evaluate(() => window.__shell.shareUrl()), rc = await browser.newContext({ viewport: { width: 1900, height: 900 } }); await rc.addInitScript(() => { try { localStorage.setItem('allineate.display.auto', '0'); } catch { /* a frame without storage */ } }); const r = await rc.newPage(); r.on('pageerror', (e) => check('no page error', false, e.message));
 await r.goto(plain); await r.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready && window.__shell.current && document.querySelector('#set-mri:not(:disabled)'); }, null, { timeout: 180000 }); await sleep(2500); const none = await r.evaluate(() => window.__shell.hook().sets.on);
 for (const what of ['a link from "Channels"', 'the page read again in "Channels"']) { if (what.startsWith('the')) { await r.goto(plain); await r.reload(); await r.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready && window.__shell.current && document.querySelector('#set-mri:not(:disabled)'); }, null, { timeout: 180000 }); await sleep(2500); } await r.click('#set-mri'); await still(r, 3); check(`${what} keeps the settings of the MRI and the photo`, !none && JSON.stringify(await looks(r)) === JSON.stringify(kept) && await drawn(r) === was, JSON.stringify(await looks(r))); }
 await r.context().close(); await p.click('#set-mri'); await still(p, 3);
@@ -78,7 +79,7 @@ check('the next slab has the same settings', JSON.stringify(await looks(p)) === 
 }
 if (SLABS) {
 // the other sets of views, on slab 98: each control changes the view that is chosen, or is not there
-const s = await start(`${URL0}?app=explore&sub=MITU01&stain=NN&sample=98&views=stains`, 4), OFFERED = ['View', 'Show', 'Color', 'Only', 'Distinct colors', 'Original', 'Black point', 'White point', 'Gamma', 'Auto', 'Reset', 'Strips where the files put them', 'Brightness', 'Contrast', 'Results of models', 'Background Black', 'Background Gray', 'Background White', 'Another background color'];
+const s = await start(`${URL0}?app=explore&sub=MITU01&stain=NN&sample=98&views=stains`, 4), OFFERED = ['View', 'Show', 'Color', 'Only', 'Distinct colors', 'Original', 'Black point', 'White point', 'Gamma', 'Auto', 'Reset', 'Auto when an image opens', 'Strips where the files put them', 'Brightness', 'Contrast', 'Results of models', 'Background Black', 'Background Gray', 'Background White', 'Another background color'];
 for (const [set, n] of [['stains', 4], ['flip', 1], ['samples', 2]]) {
   if (set !== 'stains') { await s.click(`#set-${set}`); await still(s, n); } await D.more(s); const l = (await sets(s, 'names')).map((v) => v.name);
   for (const name of set === 'samples' ? l : [l[0], ...(n > 2 ? [l.at(-1)] : [])]) {
@@ -106,7 +107,7 @@ await s.context().close();
 
 // a low window: the panel opens below the row with the views, and leaves its button free
 for (const [width, height] of [[1100, 520], [1024, 600], [1280, 720]]) {
-  const l = await (await browser.newContext({ viewport: { width, height } })).newPage(); await l.goto(`${URL0}?app=explore&sub=MITU01&stain=NN&sample=98&views=stains`); await l.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready && h.sets && h.sets.on && !h.sets.info().loading; }, null, { timeout: 180000 }); await sleep(2000);   // not all views have room here
+  const lc = await browser.newContext({ viewport: { width, height } }); await lc.addInitScript(() => { try { localStorage.setItem('allineate.display.auto', '0'); } catch { /* a frame without storage */ } }); const l = await lc.newPage(); await l.goto(`${URL0}?app=explore&sub=MITU01&stain=NN&sample=98&views=stains`); await l.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready && h.sets && h.sets.on && !h.sets.info().loading; }, null, { timeout: 180000 }); await sleep(2000);   // not all views have room here
   await D.open(l); await sleep(900); const box = (q) => l.locator(q).boundingBox(), [a, bar, b] = [await box('#hw-display-pop'), await box('#hw-viewbar'), await box('#hw-display')];
   check(`${width} x ${height}: the panel is below the row with the views, and its button is free`, a.y >= bar.y + bar.height && a.height >= 120 && (a.x >= b.x + b.width || a.y + a.height <= b.y), JSON.stringify([a, bar, b])); await l.screenshot({ path: path.join(SHOTS, `view_settings_low_${width}.png`) }); await titleOnTop(l, `${width} x ${height}`); await l.context().close();
 }

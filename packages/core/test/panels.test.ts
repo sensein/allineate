@@ -68,6 +68,7 @@ describe('panels', () => {
       { done: false, visibleSources: [1] },
     ];
     const slice = {
+      projectionParameters: { value: { logicalWidth: 100, pixelSize: 1 } },
       visibleLayers: new Map<unknown, typeof image>([
         ['image', image],
         ['labels', labels],
@@ -82,6 +83,26 @@ describe('panels', () => {
     expect(ready()).toBe(false);
     [image.done, image.visibleSources] = [true, []]; // not taken up yet: it asks for nothing
     expect(ready()).toBe(false);
+  });
+  it('can wait for a coarse level only: the finer ones may still be on their way', () => {
+    const level = (um: number, done: boolean) => ({ effectiveVoxelSize: [um, um, um], done });
+    const asks = (levels: ReturnType<typeof level>[], coarse: boolean) => {
+      const slice = {
+        projectionParameters: { value: { logicalWidth: 1280, pixelSize: 1 } },
+        visibleLayers: new Map([['image', { visibleSources: levels }]]),
+        isReady() {
+          return [...this.visibleLayers.values()].every((l) => l.visibleSources.every((q) => q.done));
+        },
+      };
+      const got = imageReady(slice as unknown as Parameters<typeof imageReady>[0], () => true, coarse);
+      expect(slice.visibleLayers.get('image')!.visibleSources).toBe(levels);
+      return got;
+    };
+    const levels = [level(1, false), level(8, true), level(64, true)]; // 1280, 160 and 20 voxels over the view
+    expect([asks(levels, false), asks(levels, true)]).toEqual([false, true]);
+    levels[1]!.done = false; // 20 voxels are too few
+    expect(asks(levels, true)).toBe(false);
+    expect([asks([level(64, true)], true), asks([level(64, false)], true)]).toEqual([true, false]); // there is no other
   });
   it('lays out one to four views in ways the build restores', () => {
     expect(viewsLayout(1, ['image'])).toBe('xy');

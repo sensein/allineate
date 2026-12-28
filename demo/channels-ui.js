@@ -58,6 +58,7 @@ export function installChannels(o) {
   let linkedFits = new Map(), linkedOurs = new Set(), linkedAutos = [], failed = 0;               // the ranges that a link holds: measured, and set by Auto
   const autos = new Map();  // the range that Auto gave a stain when the image opened. No person set it: beside others the stain gets the range for that
   const isAuto = (ch) => { const a = autos.get(ch.stain); return !!a && ['lo', 'hi', 'gamma'].every((k) => ch[k] === a[k]) && atRest(ch); }, atRest = (ch) => ch.brightness === 0 && ch.contrast === 1;
+  const forget = (layer) => { const ch = state.channels.find((q) => q.layer === layer); if (ch) autos.delete(ch.stain); };   // Reset: the stored range is what the person wants
   const added = new Set();  // layers of stains that the person added to this view
   const waiting = new Set(), tell = () => o.measuring(waiting.size > 0);        // the layers whose range is being measured: the page says so, until a person sets one
   let changedView = () => {}, round = 0;                                      // counts the views, so that the panel knows another one
@@ -110,7 +111,10 @@ export function installChannels(o) {
   /** several stains are shown: each one whose range the page chose gets the one that was measured for it, as beside the MRI (#549) */
   function fitRanges() {
     const h = o.hook(); if (!state || !h || (h.sets && h.sets.on)) return;     // views side by side have their own
-    const on = state.channels.filter((ch) => isShown(state, ch)), n = round; if (on.length < 2) return;
+    const on = state.channels.filter((ch) => isShown(state, ch)), n = round;
+    if (on.length < 2) {                                                        // alone again, and nobody has set its range: what Auto found for it when it was alone
+      const [ch] = on, a = ch && autos.get(ch.stain); if (a && opened && !isAuto(ch) && atRest(ch) && !rangeSet(opened, state, ch.layer)) commit(setDisplay(state, ch.layer, a)); return;
+    }
     const lone = opened ? on.filter(isAuto) : []; if (lone.length) { for (const ch of lone) linkedOurs.add(ch.stain); return commit(lone.reduce((s, ch) => backToRange(opened, s, ch.layer), state)); }
     for (const { layer, stain } of on.filter((ch) => ch.stain && isOpeningRange(ch) && !asked.has(ch.layer) && (ours(ch.layer) || linkedOurs.has(ch.stain)))) {
       asked.add(layer); waiting.add(layer); tell();
@@ -271,8 +275,8 @@ export function installChannels(o) {
   /** nobody has set this stain: it is as it is when it opens alone */
   const isOpening = (layer) => { const ch = state && state.channels.find((q) => q.layer === layer); return !!ch && isOpeningRange(ch) && atRest(ch); };
   /** Auto when the image opens (color-ui.js), from the whole plane: what it found; null: no tissue, or something else has set the range meanwhile */
-  async function autoOpening(layer) {
-    const n = round, plane = await samplePlane(layer, true); if (n !== round) return null; read(); if (!isOpening(layer)) return null;
+  async function autoOpening(layer, free) {
+    const n = round, plane = await samplePlane(layer, true); if (n !== round) return null; read(); if (!isOpening(layer) || !free()) return null;
     const w = autoWindow(plane, plane, rangeNow(layer)); status(AUTO_SAYS[w ? w.of : 'none']); if (!w || w.of === 'same') return w;
     const d = { lo: w.lo, hi: w.hi, gamma: w.gamma }; autos.set(state.channels.find((q) => q.layer === layer).stain, d); edit((s) => setDisplay(s, layer, d)); return w;
   }
@@ -347,9 +351,9 @@ export function installChannels(o) {
     get adding() { return adding; },
     auto: autoChannel, autoTogether, autoOpening, isOpening, original, say: status,
     isReset: (layer) => !state || !opened || isStainReset(opened, state, layer),
-    reset(layer) { read(); if (!state || !opened) return; status(''); commit(resetStain(opened, state, layer)); },
+    reset(layer) { read(); if (!state || !opened) return; forget(layer); status(''); commit(resetStain(opened, state, layer)); },
     /** of views side by side, which say themselves what they show: the settings of a stain alone */
-    looks: { isReset: (layer) => !state || !opened || isLook(opened, state, layer), reset(layer) { read(); if (state && opened) commit(backToLook(opened, state, layer)); }, range(layer) { read(); if (state && opened) commit(backToRange(opened, state, layer)); },
+    looks: { isReset: (layer) => !state || !opened || isLook(opened, state, layer), reset(layer) { read(); if (state && opened) forget(layer), commit(backToLook(opened, state, layer)); }, range(layer) { read(); if (state && opened) commit(backToRange(opened, state, layer)); },
       /** the layers whose range the person set: not Auto as the image opened */
       ranged: () => (state && opened ? state.channels.filter((c) => rangeSet(opened, state, c.layer) && !isAuto(c)).map((c) => c.layer) : []),
       /** the layers that the person made gray */

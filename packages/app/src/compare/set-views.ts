@@ -591,7 +591,7 @@ export function installSetViews(o: SetViewsOptions) {
     going = null;
     if (set) changed();
   }
-  function ready(i: number): boolean {
+  function ready(i: number, coarse = false): boolean {
     const p = panels[seen().indexOf(i)];
     if (!p || !set?.views[i]) return false;
     const names = new Set(namesOf(set.views[i]!));
@@ -600,7 +600,7 @@ export function installSetViews(o: SetViewsOptions) {
       managedLayers: { name: string; layer: { renderLayers: readonly unknown[] } | null }[];
     };
     const drawn = new Set(managedLayers.filter((m) => names.has(m.name)).flatMap((m) => m.layer?.renderLayers ?? []));
-    return drawn.size > 0 && imageReady(p.panel.sliceView, (l) => drawn.has(l));
+    return drawn.size > 0 && imageReady(p.panel.sliceView, (l) => drawn.has(l), coarse);
   }
   /** the person looks at stains in the colors that they have beside others */
   function colored(): boolean {
@@ -1196,7 +1196,7 @@ export function installSetViews(o: SetViewsOptions) {
       told();
       return looks[role];
     },
-    /** For Auto as an image opens: what stands alone in a view on screen, and is drawn.
+    /** For Auto as an image opens: what stands alone in a view on screen, and is there at a coarse level.
      * Stains by their layers, pictures by their roles with what was changed in them. */
     lone(): { stains: string[]; pictures: { role: Role; look: Look | undefined }[] } {
       const out: { stains: string[]; pictures: { role: Role; look: Look | undefined }[] } = { stains: [], pictures: [] };
@@ -1204,7 +1204,7 @@ export function installSetViews(o: SetViewsOptions) {
         const v = set!.views[i]!;
         const b = besideIn(v.show);
         const of = b ? [] : stainsIn(v.show, has());
-        if (!(b ? b.layer && !asks(v.show) : of.length === 1 && !v.color) || !ready(i)) continue;
+        if (!(b ? b.layer && !asks(v.show) : of.length === 1 && !v.color) || !ready(i, true)) continue;
         if (b) out.pictures.push({ role: b.role, look: set!.looks?.[b.role] });
         else out.stains.push(...stains.filter((s) => s.stain === of[0]).map((s) => s.layer));
       }

@@ -493,6 +493,7 @@ function withGrayDisplay(controls2, change, at, dtype) {
 }
 
 // packages/core/src/panels.ts
+var COARSE_PIXELS = 128;
 var near = (a, b, tol, part = 0) => a.length === b.length && Array.from(a).every((v, i) => Math.abs(v - b[i]) <= Math.max(tol, part * Math.abs(v)));
 var sameTurn = (a, b) => near(a, b, 1e-6) || near(
   a,
@@ -533,10 +534,14 @@ function viewsLayout(n, layers, tall = false) {
   const line = (k, type = "row") => ({ type, children: Array.from({ length: k }, view) });
   return n === 4 ? { type: "column", children: [line(2), line(2)] } : line(n, tall ? "column" : "row");
 }
-function imageReady(slice, isImage) {
+function imageReady(slice, isImage, coarse = false) {
   slice.isReady();
   const all = slice.visibleLayers;
-  const images = new Map([...all].filter(([layer, l]) => isImage(layer) && l.visibleSources.length > 0));
+  const { logicalWidth: w, pixelSize } = slice.projectionParameters.value;
+  const level = (sources) => [...sources].reverse().find((s) => !(Math.max(s.effectiveVoxelSize[0], s.effectiveVoxelSize[1]) > w * pixelSize / COARSE_PIXELS)) ?? sources[0];
+  const images = new Map(
+    [...all].filter(([layer, l]) => isImage(layer) && l.visibleSources.length > 0).map(([layer, l]) => [layer, coarse ? { ...l, visibleSources: [level(l.visibleSources)] } : l])
+  );
   if (!images.size) return false;
   slice.visibleLayers = images;
   try {
@@ -2940,14 +2945,14 @@ function installSetViews(o) {
     going = null;
     if (set) changed();
   }
-  function ready(i) {
+  function ready(i, coarse = false) {
     const p = panels[seen().indexOf(i)];
     if (!p || !set?.views[i]) return false;
     const names = new Set(namesOf(set.views[i]));
     if (!names.size || besideIn(set.views[i].show)?.lost) return true;
     const { managedLayers } = core.viewer.layerManager;
     const drawn2 = new Set(managedLayers.filter((m) => names.has(m.name)).flatMap((m) => m.layer?.renderLayers ?? []));
-    return drawn2.size > 0 && imageReady(p.panel.sliceView, (l) => drawn2.has(l));
+    return drawn2.size > 0 && imageReady(p.panel.sliceView, (l) => drawn2.has(l), coarse);
   }
   function colored() {
     const of = (v2) => stainsIn(v2.show, has()).length;
@@ -3475,7 +3480,7 @@ function installSetViews(o) {
       told();
       return looks[role];
     },
-    /** For Auto as an image opens: what stands alone in a view on screen, and is drawn.
+    /** For Auto as an image opens: what stands alone in a view on screen, and is there at a coarse level.
      * Stains by their layers, pictures by their roles with what was changed in them. */
     lone() {
       const out = { stains: [], pictures: [] };
@@ -3483,7 +3488,7 @@ function installSetViews(o) {
         const v = set.views[i];
         const b = besideIn(v.show);
         const of = b ? [] : stainsIn(v.show, has());
-        if (!(b ? b.layer && !asks(v.show) : of.length === 1 && !v.color) || !ready(i)) continue;
+        if (!(b ? b.layer && !asks(v.show) : of.length === 1 && !v.color) || !ready(i, true)) continue;
         if (b) out.pictures.push({ role: b.role, look: set.looks?.[b.role] });
         else out.stains.push(...stains.filter((s) => s.stain === of[0]).map((s) => s.layer));
       }

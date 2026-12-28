@@ -2832,6 +2832,7 @@ function withWholeSlabs(state, whole) {
 }
 
 // packages/core/src/panels.ts
+var COARSE_PIXELS = 128;
 var near = (a, b, tol, part = 0) => a.length === b.length && Array.from(a).every((v, i) => Math.abs(v - b[i]) <= Math.max(tol, part * Math.abs(v)));
 var sameTurn = (a, b) => near(a, b, 1e-6) || near(
   a,
@@ -2872,10 +2873,14 @@ function viewsLayout(n, layers, tall = false) {
   const line = (k, type = "row") => ({ type, children: Array.from({ length: k }, view) });
   return n === 4 ? { type: "column", children: [line(2), line(2)] } : line(n, tall ? "column" : "row");
 }
-function imageReady(slice, isImage2) {
+function imageReady(slice, isImage2, coarse2 = false) {
   slice.isReady();
   const all = slice.visibleLayers;
-  const images2 = new Map([...all].filter(([layer, l]) => isImage2(layer) && l.visibleSources.length > 0));
+  const { logicalWidth: w, pixelSize: pixelSize2 } = slice.projectionParameters.value;
+  const level = (sources2) => [...sources2].reverse().find((s) => !(Math.max(s.effectiveVoxelSize[0], s.effectiveVoxelSize[1]) > w * pixelSize2 / COARSE_PIXELS)) ?? sources2[0];
+  const images2 = new Map(
+    [...all].filter(([layer, l]) => isImage2(layer) && l.visibleSources.length > 0).map(([layer, l]) => [layer, coarse2 ? { ...l, visibleSources: [level(l.visibleSources)] } : l])
+  );
   if (!images2.size) return false;
   slice.visibleLayers = images2;
   try {

@@ -172,7 +172,7 @@ export function installColor(o) {
     else patch(view.row.layer, { shaderControls: isColor(view) ? withColorDisplay(view.row.controls, change, slot) : withGrayDisplay(view.row.controls, change, view.row.at, view.im.dtype) });
     look(); render();
   };
-  const edit = (change) => { look(); if (!view) return; said.textContent = ''; put(change); };
+  const edit = (change) => { look(); if (!view) return; touch(); said.textContent = ''; put(change); };
   /** a slider was moved; black and white point are parts of the way from the lowest to the highest value */
   function slide(k, v) {
     look(); if (!view) return; if (!POINTS.includes(k)) return edit({ [k]: v });
@@ -214,12 +214,12 @@ export function installColor(o) {
   /** the rows that are on screen; with views side by side, in any of them */
   const onScreen = () => view.rows.filter((r) => (view.sets ? view.sets.shows(r.layer) : r.shown));
   apart.onclick = () => {
-    look(); if (!view) return; said.textContent = ''; const rs = onScreen();
+    look(); if (!view) return; touch(); said.textContent = ''; const rs = onScreen();
     if (view.slab) { if (view.sets) view.sets.recolored(); slab.distinct(rs.map((r) => r.layer)); look(); return render(); }
     paint(rs, rs.map((_, k) => ({ color: DISTINCT_COLORS[k % DISTINCT_COLORS.length], fire: false })));
   };
   first.onclick = () => {
-    look(); if (!view) return; said.textContent = ''; if (view.picture) return put({ color: view.picture.opened.color, fire: view.picture.opened.fire });
+    look(); if (!view) return; touch(); said.textContent = ''; if (view.picture) return put({ color: view.picture.opened.color, fire: view.picture.opened.fire });
     if (view.slab) { slab.original(); look(); return render(); } opening((was) => paint(view.rows, firstLooks(was)));
   };
   /** every channel has the color that it opened with */
@@ -242,13 +242,13 @@ export function installColor(o) {
     return isColor(v) ? v.h.colorLook({ plane: z, gray: d.gray, beside: v.beside, now }) : v.h.grayLook({ plane: z, beside: v.beside, channel: v.row.channel, alone: v.rows.filter((r) => r.shown).length < 2, now }); },
     ({ black, white, gamma, of }) => { if (of !== 'same') put({ ...NEUTRAL, black, white, gamma }); said.textContent = AUTO_SAYS[of]; }, AUTO_SAYS.none);
   auto.onclick = async () => {
-    look(); if (!view) return; said.textContent = '';
+    look(); if (!view) return; touch(); said.textContent = '';
     if (view.picture) { const w = view.h.sets.autoLook(view.picture.role); if (w) { const { of, ...set } = w; if (of !== 'same') put({ ...NEUTRAL, ...set }); said.textContent = AUTO_SAYS[of]; } else said.textContent = AUTO_SAYS.none; return; }
     if (!view.slab) return fit(view.z); const on = view.rows.filter((r) => r.shown).map((r) => r.layer), together = on.length > 1 && on.includes(view.row.layer);
     busy = true; render(); try { if (!together) await slab.auto(view.row.layer); else if (view.sets) { on.forEach(slab.looks.range); slab.say(AUTO_SAYS.together); } else await slab.autoTogether(on); } finally { busy = false; tick(); }
   };
   const back = (all) => { const { row: r, im } = view; if (r.shown === false) patch(r.layer, { visible: true }); patch(r.layer, { shaderControls: withGrayOpened(r.controls, all[im.apart ? r.channel : 0], r.at) }); look(); render(); };
-  reset.onclick = () => { look(); if (!view) return; said.textContent = ''; if (view.picture) return put(null); if (view.sets) { slab.looks.reset(view.row.layer); look(); return render(); }
+  reset.onclick = () => { look(); if (!view) return; touch(); said.textContent = ''; if (view.picture) return put(null); if (view.sets) { slab.looks.reset(view.row.layer); look(); return render(); }
     if (view.slab) { slab.reset(view.row.layer); look(); return render(); } if (isColor(view)) { if (!view.row.shown) patch(view.row.layer, { visible: true }); put(null); return; } opening(back); };
   adds.onchange = () => slab.blend(adds.checked);
   gray.onchange = () => edit({ gray: +gray.value, ...(+gray.value ? {} : { invert: 0 }) });
@@ -275,23 +275,26 @@ export function installColor(o) {
     const range = (d) => ({ black: d.black, white: d.white, gamma: d.gamma });
     if (isColor(view)) {                                                        // a stack has settings for each contrast: each one once, when it is first on screen
       const v = h.views && h.views.on ? h.views.info() : null, planes = v && v.on ? [z, ...v.views.map((q) => q.plane)] : [z];
-      return planes.map((p) => { const slot = colorSetOf(im, p), open = () => isAsStored(colorDisplay(view.row.controls, slot)); return { key: `contrast ${slot}`, open: open(), async run() { const w = await h.colorLook({ plane: p, whole: true, now: range(COLOR_DEFAULT) }); look(); if (!w || w.of === 'same' || !view || view.im !== im || !open()) return w; put({ ...NEUTRAL, ...range(w) }, slot); return w; } }; });
+      return planes.map((p) => { const slot = colorSetOf(im, p), open = () => isAsStored(colorDisplay(view.row.controls, slot)); return { key: `contrast ${slot}`, open: open(), async run() { const w = await h.colorLook({ plane: p, whole: true, now: range(COLOR_DEFAULT) }); look(); if (!w || w.of === 'same' || !view || view.im !== im || !open() || start.done.has(`contrast ${slot}`)) return w; put({ ...NEUTRAL, ...range(w) }, slot); return w; } }; });
     }
     const on = rs.filter((r) => r.shown), was = h.openedAs(-1); if (on.length !== 1 || !was) return [];
     const { channel: c, at, layer } = on[0], first = grayDisplay(was[im.apart ? c : 0], at, im.dtype), open = (d) => ['black', 'white', 'gamma', 'brightness', 'contrast'].every((k) => d[k] === first[k]);
     return [{ key: `channel ${c}`, open: open(on[0].display), async run() {
-      const w = await h.grayLook({ plane: z, channel: c, whole: true, now: range(first) }); look(); const r = view && view.im === im && view.rows.find((q) => q.channel === c); if (!w || w.of === 'same' || !r || !open(r.display)) return w;
+      const w = await h.grayLook({ plane: z, channel: c, whole: true, now: range(first) }); look(); const r = view && view.im === im && view.rows.find((q) => q.channel === c); if (!w || w.of === 'same' || !r || !open(r.display) || start.done.has(`channel ${c}`)) return w;
       patch(layer, { shaderControls: withGrayDisplay(r.controls, { ...NEUTRAL, ...range(w) }, at, im.dtype) }); return w; } }];
   }
-  const stainAt = (layer) => ({ key: `stain ${layer}`, open: slab.isOpening(layer), run: () => slab.autoOpening(layer) });
+  const stainAt = (layer) => ({ key: `stain ${layer}`, open: slab.isOpening(layer), run: () => slab.autoOpening(layer, () => !start.done.has(`stain ${layer}`)) });
+  function begin() { const id = o.fresh(); if (id !== start.view) Object.assign(start, { view: id, on: opens.checked, done: new Set(), empty: {}, tries: 0 }); return id; }
+  /** a person sets something of what the panel is about: from now on it is theirs, also when Auto is being worked out for it */
+  function touch() { if (begin() !== null && view) start.done.add(view.picture ? `picture ${view.picture.role}` : view.slab ? `stain ${view.row.layer}` : isColor(view) ? `contrast ${view.set}` : `channel ${view.row.channel}`); }
   async function atOpening() {
-    const id = o.fresh(), h = hook(); if (id !== start.view) Object.assign(start, { view: id, on: opens.checked, done: new Set(), empty: {}, tries: 0 });
+    const id = begin(), h = hook();
     if (id === null || start.busy || busy || dragging || !h) return; start.busy = true;
     try {
       for (const q of lone(h)) {
         if (start.done.has(q.key)) continue; if (!q.open) { start.done.add(q.key); continue; }
         if (!start.on) { if (q.key.startsWith('picture') && given.size) { const role = q.key.slice(8); if (given.delete(role)) h.sets.setLook(role, null); } start.done.add(q.key); continue; }
-        const w = await q.run(); if (o.fresh() !== id) return; if (!w && (start.empty[q.key] = (start.empty[q.key] || 0) + 1) < 8) continue;   // nothing of it is there yet, or no tissue: look again for some seconds
+        const w = await q.run(); if (o.fresh() !== id) return; if (start.done.has(q.key)) continue; if (!w && (start.empty[q.key] = (start.empty[q.key] || 0) + 1) < 8) continue;   // nothing of it is there yet, or no tissue: look again for some seconds
         start.done.add(q.key); start.tries = 0; if (!view || !view.slab) said.textContent = AUTO_SAYS[w ? w.of : 'none'];
       }
     } catch (e) { if (o.fresh() === id && ++start.tries > 3) { start.on = false; o.log(`Auto when the image opened: ${e.message}`, 'info'); } } finally { start.busy = false; render(); }

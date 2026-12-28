@@ -21,14 +21,19 @@ interface VisibilityLike {
   value: number;
   changed: Signal;
 }
+/** A level of an image as a view draws it: how large its voxels are along the axes of the view, in the unit of `pixelSize`. */
+interface LevelLike {
+  effectiveVoxelSize: ArrayLike<number>;
+}
+const COARSE_PIXELS = 128;
 interface SliceViewLike {
   chunkManager: unknown;
   layerManager: unknown;
   wireFrame: unknown;
   navigationState: NavigationLike;
   visibility: VisibilityLike & { add(v: VisibilityLike): () => void };
-  projectionParameters: { value: SliceProjectionLike; setViewport(v: unknown): void };
-  visibleLayers: Map<unknown, { visibleSources: readonly unknown[] }>;
+  projectionParameters: { value: SliceProjectionLike & { pixelSize: number }; setViewport(v: unknown): void };
+  visibleLayers: Map<unknown, { visibleSources: readonly LevelLike[] }>;
   isReady(): boolean;
   flushBackendProjectionParameters(): void;
   dispose(): void;
@@ -106,12 +111,22 @@ export function viewsLayout(n: number, layers: readonly string[], tall = false):
 
 /**
  * Whether every part of the image that a view shows has come. Labels do not count: they are drawn over the image when they come. Neuroglancer
- * asks this of all layers at once, so the others are put aside for the question.
+ * asks this of all layers at once, so the others are put aside for the question. `coarse`: only the coarsest level that still has
+ * COARSE_PIXELS over the width of the view, or the finest one that it draws, has to be there; what is finer may still be on its way.
  */
-export function imageReady(slice: SliceViewLike, isImage: (renderLayer: unknown) => boolean): boolean {
+export function imageReady(slice: SliceViewLike, isImage: (renderLayer: unknown) => boolean, coarse = false): boolean {
   slice.isReady(); // takes up new layers and places
   const all = slice.visibleLayers;
-  const images = new Map([...all].filter(([layer, l]) => isImage(layer) && l.visibleSources.length > 0));
+  const { logicalWidth: w, pixelSize } = slice.projectionParameters.value;
+  /** Neuroglancer lists the levels from the finest on */
+  const level = (sources: readonly LevelLike[]) =>
+    [...sources].reverse().find((s) => !(Math.max(s.effectiveVoxelSize[0]!, s.effectiveVoxelSize[1]!) > (w * pixelSize) / COARSE_PIXELS)) ??
+    sources[0]!;
+  const images = new Map(
+    [...all]
+      .filter(([layer, l]) => isImage(layer) && l.visibleSources.length > 0)
+      .map(([layer, l]) => [layer, coarse ? { ...l, visibleSources: [level(l.visibleSources)] } : l]),
+  );
   if (!images.size) return false;
   slice.visibleLayers = images;
   try {
