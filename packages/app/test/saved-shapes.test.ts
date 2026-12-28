@@ -119,7 +119,7 @@ function viewer(asset: string, layers: Layer[] = []): Hook {
     imageSource: () => ({ ids: [asset] }),
     segUrl: (P: unknown) => JSON.stringify(P),
     segSource: (url: string) => ({ url }),
-    segAlpha: () => 0.4,
+    fillAlpha: () => 0.4,
     imageOnScreen: () => null,
     pyCall: async (f: (py: unknown) => unknown) => f(PY),
     here: 'http://127.0.0.1/',

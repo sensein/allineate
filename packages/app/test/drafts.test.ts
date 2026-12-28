@@ -1,17 +1,67 @@
-import { describe, expect, it } from 'vitest';
-import { Drafts, draftTime, type Done, type Draft, type Page } from '../src/drafts.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { draftTime } from '../src/draft-time.js';
+import { Drafts, type Done, type Draft } from '../src/drafts.js';
+import { firstClaim, type FirstClaim, type Locks } from '../src/drafts-pages.js';
 
 function browser() {
   const person = { first: false }; // the person changed something before the page looked
   const kept = new Map<string, Draft>();
   const done = new Map<string, Done>();
   const tab = new Map<string, string>();
-  const open = new Map<string, () => Page>();
-  const seen = { failed: 0, writes: 0, full: false, slow: 0, late: 0 };
+  const all = new Map<string, string>(); // for all tabs
+  // full: no room for work. locked: nothing can be written. refused: the browser says nothing about other pages
+  const seen = { failed: 0, writes: 0, full: false, slow: 0, late: 0, locked: false, refused: false, unsure: 0 };
   /** the store has it, and says so later */
   const answer = async () => void (seen.late && (await new Promise((r) => setTimeout(r, seen.late))));
-  const page = (work: { now: string | null; mark?: string; making?: boolean }, session = tab) =>
-    new Drafts({
+  const storage = (m: Map<string, string>) => ({
+    getItem: (k: string) => m.get(k) ?? null,
+    setItem: (k: string, v: string) => void m.set(k, v),
+    removeItem: (k: string) => void m.delete(k),
+    key: (i: number) => [...m.keys()][i] ?? null,
+    get length() {
+      return m.size;
+    },
+  });
+  /** the locks as a browser gives them: each to one page, and to the next that waits when that page goes */
+  const queues = new Map<string, { of: object; res: (ok: boolean) => void }[]>();
+  const leave = (which: (x: { of: object }, id: string) => boolean) => {
+    for (const [id, q] of queues) {
+      const [first] = q;
+      const rest = q.filter((x) => !which(x, id));
+      if (rest.length) queues.set(id, rest);
+      else queues.delete(id);
+      if (rest[0] !== first) rest[0]?.res(true);
+    }
+  };
+  const locksOf = (of: object): Locks => ({
+    claim: (id, now) => {
+      let me: { of: object; res: (ok: boolean) => void } | null = null;
+      const got = new Promise<boolean>((res) => {
+        const q = queues.get(id) ?? [];
+        if (seen.refused || (now && q.length)) return res(false);
+        queues.set(id, [...q, (me = { of, res })]);
+        if (!q.length) res(true);
+      });
+      return { got, at: Date.now(), end: () => leave((x) => x === me) };
+    },
+    others: async (has) => {
+      const theirs = (q: { of: object }[]) => (has ? q.slice(0, 1) : q).some((x) => x.of !== of);
+      return seen.refused ? null : [...queues].filter(([, q]) => theirs(q)).map(([id]) => id);
+    },
+  });
+  const pages = new WeakMap<object, object>(); // the page of a Drafts, or of what its first script asked
+  /** the first script of a page that is still loading */
+  const starts = (session = tab) => {
+    const w: { __hwClaim?: FirstClaim } = {};
+    const of = {};
+    firstClaim(w, storage(session), locksOf(of));
+    if (w.__hwClaim) pages.set(w.__hwClaim, of);
+    return w.__hwClaim;
+  };
+  const page = (work: { now: string | null; mark?: string; making?: boolean }, session = tab, first?: FirstClaim) => {
+    const of = (first && pages.get(first)) ?? {};
+    const p = new Drafts({
+      first,
       touched: () => person.first,
       take: () => (work.now === null ? null : { asset: 'a', name: 'A', count: 1, state: work.now }),
       mark: () => work.mark ?? `${work.now}`,
@@ -20,7 +70,14 @@ function browser() {
       wait: 1,
       store: {
         all: async () => [...kept.values()],
-        done: async () => [...done.values()],
+        done: async () => {
+          for (const [k, d] of done)
+            if (d.kept && Date.now() - d.at > Drafts.deletedFor) {
+              kept.delete(k);
+              done.set(k, { ...d, kept: false });
+            }
+          return [...done.values()];
+        },
         put: async (d, was) => {
           seen.writes++;
           if (seen.slow) await new Promise((r) => setTimeout(r, seen.slow));
@@ -30,28 +87,38 @@ function browser() {
             done.set(was.id, was);
           }
           kept.set(d.id, d);
+          done.delete(d.id);
           await answer();
         },
         remove: async (d) => {
+          if (seen.locked) throw new DOMException('no', 'UnknownError');
           done.set(d.id, d);
           kept.delete(d.id);
           await answer();
         },
+        del: async (d) => {
+          if (seen.full || seen.locked) throw new DOMException('full', 'QuotaExceededError');
+          done.set(d.id, d);
+        },
       },
-      alive: {
-        hold: (me) => void open.set(me().page, me),
-        others: async (me) => [...open.values()].map((f) => f()).filter((p) => p.page !== me),
-      },
-      tab: { getItem: (k) => session.get(k) ?? null, setItem: (k, v) => void session.set(k, v), removeItem: (k) => void session.delete(k) },
+      locks: locksOf(of),
+      unsure: () => seen.unsure++,
+      tab: storage(session),
+      all: storage(all),
     });
-  /** the page goes, as with a reload */
-  const goes = (d: Drafts) => {
-    for (const [k, f] of open) if (f().has === d.id) open.delete(k);
+    pages.set(p, of);
+    return p;
   };
-  return { person, kept, tab, open, seen, page, goes };
+  /** the page goes, as with a reload */
+  const goes = (d: object) => leave((x) => x.of === pages.get(d));
+  return { person, kept, done, tab, all, queues, seen, page, starts, goes };
 }
 
 describe('unsaved work in the browser (#492)', () => {
+  beforeEach(() => {
+    Drafts.loading = 0;
+    Drafts.handover = 20;
+  });
   it('is written after a change, once for many, and goes when it is saved', async () => {
     const b = browser();
     const work = { now: null as string | null };
@@ -76,8 +143,9 @@ describe('unsaved work in the browser (#492)', () => {
     const one = b.page({ now: 'x' });
     await one.flush();
     const other = b.page({ now: null }, new Map());
-    expect(await other.find('a')).toEqual([]); // the first page is open
+    expect([await other.find('a'), await other.waiting()]).toEqual([[], []]); // the first page is open
     b.goes(one);
+    expect((await other.waiting()).map((d) => d.id)).toEqual([one.id]); // any image, and also while its page may still be loading
     const again = b.page({ now: null });
     expect(await again.own('a')).toMatchObject({ draft: { id: one.id }, whole: true, elsewhere: false });
     expect((await again.find('a')).map((d) => d.id)).toEqual([one.id]);
@@ -282,6 +350,7 @@ describe('unsaved work in the browser (#492)', () => {
     expect([...b.kept.keys()]).toEqual([other.id]);
     p = b.page({ now: null });
     expect(await p.own('a')).toBe(null);
+    b.goes(p);
     // the same, but the last change of this tab was in no entry
     const k = JSON.parse(b.tab.get('hw-draft')!) as { n: number };
     b.tab.set('hw-draft', JSON.stringify({ ...k, n: k.n + 1 }));
@@ -394,6 +463,7 @@ describe('unsaved work in the browser (#492)', () => {
       done: async () => [],
       put: async () => {},
       remove: async () => {},
+      del: async () => {},
     };
     const now = () => ({ asset: null, unsaved: false, making: false });
     new Drafts({
@@ -402,7 +472,7 @@ describe('unsaved work in the browser (#492)', () => {
       now,
       failed: () => {},
       store,
-      alive: { hold: () => {}, others: async () => [] },
+      locks: { claim: () => ({ got: Promise.resolve(true), at: 0, end: () => {} }), others: async () => [] },
       tab: null,
     });
     expect(opened).toBe(1);
@@ -437,9 +507,11 @@ describe('unsaved work in the browser (#492)', () => {
     const twin = b.page({ now: null }, new Map(b.tab));
     expect(await twin.own('a')).toMatchObject({ draft: null, elsewhere: true });
     b.goes(one);
+    b.goes(twin);
     const again = b.page({ now: null });
-    const got = [await twin.own('a'), await again.own('a')];
-    expect(got.map((o) => o!.elsewhere).sort()).toEqual([false, true]);
+    const copy = b.page({ now: null }, new Map(b.tab));
+    const got = [await copy.own('a'), await again.own('a')];
+    expect(got.map((o) => o!.elsewhere)).toEqual([true, false]);
     expect(await b.page({ now: null }, new Map()).find('a')).toEqual([]);
   });
   it('says once that there is no room, and does not stop trying', async () => {
@@ -461,5 +533,216 @@ describe('unsaved work in the browser (#492)', () => {
     expect(draftTime(at, new Date(2026, 11, 26, 20))).toBe('14:32');
     expect(draftTime(at, new Date(2026, 11, 27))).toBe('Dec 26, 14:32');
     expect(draftTime(at, new Date(2027, 0, 1))).toBe('Dec 26, 2026, 14:32');
+  });
+});
+
+describe('work of a tab that is only still loading (#575)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 1e12 });
+    Drafts.loading = 30_000;
+    Drafts.handover = 20;
+  });
+  afterEach(() => void vi.useRealTimers());
+  const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+  /** two tabs, each with work. The page of the first one went a moment ago */
+  const two = async () => {
+    const b = browser();
+    const mine = new Map<string, string>();
+    const a = b.page({ now: 'of a' });
+    const c = b.page({ now: 'of c' }, mine);
+    await Promise.all([a.leave(), c.flush()]);
+    b.goes(a);
+    return { b, a, c, mine };
+  };
+  it('is offered to nobody for a while, and then it is', async () => {
+    const { b, a, c } = await two();
+    expect([await c.find('a'), await c.claim(b.kept.get(a.id)!)]).toEqual([[], 'open']);
+    expect(c.waits).toEqual({ more: true, now: false });
+    later(29_000);
+    expect(c.waits.now).toBe(false);
+    later(1000);
+    expect(c.waits.now).toBe(true);
+    const [d] = await c.find('a');
+    expect([d!.id, await c.claim(d!)]).toEqual([a.id, 'ours']);
+    expect(c.waits.more).toBe(false);
+  });
+  it('is offered to nobody either when all tabs start again after a long time', async () => {
+    const { b, a, c, mine } = await two();
+    b.goes(c);
+    later(3600_000);
+    const again = b.page({ now: null }, mine);
+    await again.own('a');
+    again.settle();
+    expect(await again.find('a')).toMatchObject([{ id: c.id }]); // its own is there at once
+    expect(again.waits.more).toBe(true);
+    later(30_000);
+    expect((await again.find('a')).map((d) => d.id).sort()).toEqual([a.id, c.id].sort());
+    // a tab that had nothing does not wait
+    expect(await b.page({ now: null }, new Map()).find('a')).toHaveLength(2);
+  });
+  it('is known from the first script on, and a question about it hears of it', async () => {
+    const { b, a, c } = await two();
+    later(30_000);
+    const [d] = await c.find('a');
+    let heard = 0;
+    const end = c.watch(a.id, () => heard++);
+    await new Promise((r) => setTimeout(r, 600));
+    expect(heard).toBe(0);
+    const first = b.starts();
+    await new Promise((r) => setTimeout(r, 600));
+    expect(heard).toBe(1);
+    end();
+    expect([await c.find('a'), await c.claim(d!)]).toEqual([[], 'open']);
+    const again = b.page({ now: null }, b.tab, first); // the app goes on with it
+    expect(await again.own('a')).toMatchObject({ draft: { state: 'of a' }, whole: true, elsewhere: false });
+    expect(b.starts(new Map())).toBeUndefined(); // nothing to ask for
+  });
+  it('goes to one of two tabs with the same note, also when one of them is still loading', async () => {
+    const b = browser();
+    const a = b.page({ now: 'x' });
+    await a.flush();
+    b.goes(a);
+    const first = b.starts();
+    const got = [await b.page({ now: null }).own('a'), await b.page({ now: null }, b.tab, first).own('a')];
+    expect(got.map((o) => o!.elsewhere)).toEqual([true, false]);
+  });
+  it('is of this tab also when the browser says so late, and a copy of the tab waits for it', async () => {
+    const { b, a } = await two();
+    const first = b.starts()!;
+    const slow = first.claim.got.then((ok) => new Promise<boolean>((r) => setTimeout(() => r(ok), 100)));
+    b.starts(new Map(b.tab)); // the copy
+    const again = b.page({ now: null }, b.tab, Object.assign(first, { claim: { ...first.claim, got: slow } }));
+    expect(await again.own('a')).toMatchObject({ draft: { id: a.id }, elsewhere: false });
+  });
+  it('of a tab that was duplicated is not of the copy: not while the first one loads again, and not once that is closed', async () => {
+    const { b, a, c } = await two();
+    b.goes(b.starts()!);
+    const first = b.page({ now: 'of a' }); // the first tab, started again
+    first.adopt((await first.own('a'))!.draft!);
+    const copy = b.page({ now: null }, new Map(b.tab));
+    expect(await copy.own('a')).toMatchObject({ draft: null, elsewhere: true });
+    expect(
+      b.queues.get(a.id),
+      'the copy does not wait for it: it would get it before the first tab when that is loaded again',
+    ).toHaveLength(1);
+    copy.settle();
+    later(60_000);
+    await first.leave();
+    b.goes(first);
+    await new Promise((r) => setTimeout(r, 0));
+    expect([...b.queues.keys()], 'the copy gave it back').toEqual([c.id, copy.id]);
+    expect(await copy.find('a')).toEqual([]);
+    expect(copy.waits.more).toBe(true);
+    later(30_000);
+    expect(await copy.find('a')).toMatchObject([{ id: a.id }]);
+  });
+  it('is asked about in two tabs: it goes to the first that takes it, and the other one hears that', async () => {
+    for (const how of ['taken', 'deleted']) {
+      const { b, a, c } = await two();
+      later(30_000);
+      const e = b.page({ now: null }, new Map());
+      const [d] = await c.find('a');
+      expect(await e.find('a')).toHaveLength(1);
+      expect(await c.claim(d!)).toBe('ours');
+      expect(await e.claim(d!)).toBe('open');
+      if (how === 'deleted') expect(await c.remove(d!)).toBe(true);
+      else {
+        c.adopt(d!, true);
+        await c.flush();
+        c.release(d!.id);
+      }
+      expect(await e.claim(d!)).toBe('gone');
+      expect(b.queues.has(a.id)).toBe(false);
+    }
+  });
+  it('is out of the sight of every other tab once it was deleted, and its own one has it back for 10 minutes', async () => {
+    for (const [ms, back] of [
+      [9 * 60_000, true],
+      [11 * 60_000, false],
+    ] as const) {
+      const { b, a, c } = await two();
+      later(30_000);
+      const [d] = await c.find('a');
+      expect([await c.claim(d!), await c.remove(d!)]).toEqual(['ours', true]);
+      expect(b.all.has('hw-drafts-deleted')).toBe(true);
+      expect(await c.find('a')).toEqual([]);
+      expect(await b.page({ now: null }, new Map()).find('a')).toEqual([]);
+      later(ms);
+      const work = { now: null as string | null };
+      const again = b.page(work);
+      await b.page({ now: null }, new Map()).find('a'); // any page removes what is over the time
+      expect(b.kept.has(a.id)).toBe(back);
+      const own = await again.own('a');
+      expect(own).toMatchObject({ draft: back ? { id: a.id, state: 'of a' } : null, whole: back, deleted: true });
+      if (!back) continue;
+      work.now = 'of a';
+      again.adopt(own!.draft!);
+      await again.flush();
+      expect([b.kept.has(a.id), b.done.has(a.id)]).toEqual([true, false]);
+    }
+  });
+  it('goes at once when the person asks for that, but not when its own tab has it again', async () => {
+    const { b, a, c } = await two();
+    later(30_000);
+    const [d] = await c.find('a');
+    expect([await c.claim(d!), await c.remove(d!), await c.stillKept(d!), b.kept.has(a.id)]).toEqual(['ours', true, true, true]);
+    expect(await c.waiting()).toEqual([]); // the start view does not name it
+    const again = b.page({ now: 'of a' });
+    again.adopt((await again.own('a'))!.draft!);
+    await again.flush();
+    expect([await c.removeNow(d!), b.kept.has(a.id)]).toEqual(['open', true]);
+    const e = await two();
+    later(30_000);
+    const [f] = await e.c.find('a');
+    expect([await e.c.claim(f!), await e.c.remove(f!), await e.c.removeNow(f!)]).toEqual(['ours', true, 'gone']);
+    expect([e.b.kept.has(e.a.id), await e.c.stillKept(f!), await e.c.removeNow(f!)]).toEqual([false, false, 'gone']);
+    expect(await e.b.page({ now: null }).own('a')).toMatchObject({ draft: null, deleted: true });
+  });
+  it('is not deleted when its tab has written more since, and is gone at once when it is of this tab', async () => {
+    const { b, a, c } = await two();
+    later(30_000);
+    const [old] = await c.find('a');
+    b.kept.set(a.id, { ...old!, at: Date.now(), state: 'more' });
+    expect(await c.claim(old!)).toBe('gone');
+    const again = b.page({ now: null });
+    await again.own('a');
+    again.settle();
+    const d = b.kept.get(a.id)!;
+    expect([await again.claim(d), await again.remove(d)]).toEqual(['ours', true]);
+    expect([b.kept.has(a.id), b.done.get(a.id)?.kept]).toEqual([false, undefined]);
+  });
+  it('is deleted at once when there is no room to note more, and the page knows when it could not be deleted', async () => {
+    const { b, a, c } = await two();
+    later(30_000);
+    const [d] = await c.find('a');
+    b.seen.locked = true;
+    expect([await c.claim(d!), await c.remove(d!), b.kept.has(a.id)]).toEqual(['ours', false, true]);
+    b.seen.locked = false;
+    b.seen.full = true;
+    expect([await c.claim(d!), await c.remove(d!), b.kept.has(a.id)]).toEqual(['ours', true, false]);
+    expect(await b.page({ now: null }).own('a')).toMatchObject({ draft: null, deleted: true });
+  });
+  it('is not offered when the browser does not say which pages are open, and that of the own tab comes back as a copy', async () => {
+    const { b, a, c } = await two();
+    later(30_000);
+    b.seen.refused = true;
+    expect([await c.find('a'), b.seen.unsure]).toEqual([[], 1]);
+    const again = b.page({ now: 'of a' });
+    const own = await again.own('a');
+    expect(own).toMatchObject({ draft: { id: a.id }, elsewhere: false });
+    again.adopt(own!.draft!);
+    await again.flush();
+    expect([b.kept.has(a.id), b.kept.has(again.id), again.id === a.id]).toEqual([true, true, false]);
+  });
+  it('is asked about also when the clock was set back, and the times of two tabs that go at once are both kept', async () => {
+    const { b, a, c } = await two();
+    await c.leave();
+    b.goes(c);
+    const e = b.page({ now: null }, new Map());
+    expect([await e.find('a'), e.waits.more]).toEqual([[], true]);
+    later(-3600_000);
+    expect((await e.find('a')).map((d) => d.id).sort()).toEqual([a.id, c.id].sort());
+    b.page({ now: null }, new Map());
+    expect([...b.all.keys()], 'old times go').toEqual([]);
   });
 });

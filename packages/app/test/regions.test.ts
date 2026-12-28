@@ -194,7 +194,7 @@ describe('what is said of them', () => {
     expect(setFacts({ CheckedByPerson: true, checked_by: 'A. B.' }).status).toBe(`${UNCHECKED} The file says it was checked by A. B.`);
   });
   it('strips that lie elsewhere, a slab that moved, and known problems are warnings', () => {
-    const { warn, beside } = setFacts({
+    const { warn, beside, photo } = setFacts({
       known_problems: ['The temporal lobe is off.'],
       over_the_strips: { strips_with_missing_images_that_lie_elsewhere_mm: { 3: 0.4, 7: 12, 8: 'not known' } },
       place_in_the_MRI: { state: 'moved', moved_median_mm: 0.38 },
@@ -203,6 +203,13 @@ describe('what is said of them', () => {
     expect(warn[0]!.text).toContain('3 (0.4 mm), 7 (12 mm), 8 (distance not known)');
     expect(warn[1]).toEqual({ text: 'The temporal lobe is off.', file: true });
     expect(beside).toContain('0.4 mm');
+    expect(photo).toMatch(/^Over the photo beside the slab, .*0\.4 mm/);
+  });
+  it('regions that the file says not to use are a warning, by name', () => {
+    const regions = { 2005: 'ctx-rh-cuneus', 254: 'CC_Mid_Anterior' };
+    expect(setFacts({ do_not_use: { regions, why: 'four variants differ' } }).warn).toEqual([
+      { text: 'Do not use these regions: CC Mid Anterior, cuneus. Four variants differ.', file: true },
+    ]);
   });
   it('strips without images of one stain are said for that stain', () => {
     const strips = { 'YO strip 3': 0.3, 'YO strip 4': 0.7, 'NN strip 2': 1 };
@@ -307,7 +314,7 @@ describe('which labels belong to an image', () => {
     const path = 'derivatives/labels/sub-M/micr/sub-M_desc-labels_SPIM.ome.zarr';
     const slabs = [{ sample: '3', session: 's1', path: '../../elsewhere', labels: ['layers', 'regions', 'certainty', 'odd'] }];
     const files: Record<string, unknown> = {
-      '': { slabs, same_for_all_slabs: { regions: { do_not_use: { regions: { 5: 'x' } } } } },
+      '': { hemisphere: 'sample-hemisphere', slabs, same_for_all_slabs: { regions: { do_not_use: { regions: { 5: 'x' } } } } },
       'sample-3_ses-s1/': { over_the_strips: 'odd', known_problems: ['of the slab'] },
       'sample-3_ses-s1/labels/regions/': { checked_by_person: false },
       'sample-3_ses-s1/labels/layers/': {},
@@ -323,6 +330,7 @@ describe('which labels belong to an image', () => {
     expect(sets.map((s) => [s.label, s.group, s.certain?.label])).toEqual(
       ['regions', 'layers'].map((l) => [l, 'sample-3_ses-s1', 'certainty']),
     );
+    expect(sets.map((s) => s.mri?.group + '/' + s.mri?.label)).toEqual(['sample-hemisphere/regions', 'sample-hemisphere/layers']);
     expect(sets[0]!.side).toMatchObject({ do_not_use: { regions: { 5: 'x' } }, known_problems: ['of the slab'], checked_by_person: false });
     expect(seen.length).toBe(4);
     expect(seen.join()).not.toContain('..');

@@ -212,7 +212,7 @@ export interface ViewerCore {
   /** remove layers by name or predicate; returns how many were removed */
   removeLayer(which: string | ((l: LayerSpec) => boolean)): number;
   /** selected-segment opacity of every segmentation layer; returns how many layers took it */
-  setSelectedAlpha(alpha: number): number;
+  setSelectedAlpha(alpha: number, which?: (layer: string) => boolean): number;
   /**
    * Change display properties of one layer (visibility, opacity, blending, shader and its controls, segment opacity). Applied
    * to the live layer when it has every property the patch names, so its data is not reloaded; otherwise the layer list is
@@ -608,12 +608,12 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
       });
       return n;
     },
-    setSelectedAlpha(alpha) {
+    setSelectedAlpha(alpha, which = () => true) {
       const a = Math.max(0, Math.min(1, +alpha));
       let n = 0;
       for (const ml of viewer.layerManager.managedLayers) {
         const sa = ml.layer?.displayState?.selectedAlpha;
-        if (sa) {
+        if (sa && which(ml.name)) {
           sa.value = a;
           n++;
         }

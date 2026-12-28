@@ -11,6 +11,7 @@ import { TRACE_TASKS, CLASS_NAMES } from './trace-ui.js';
 import { viewScale, visibleLabels, visibleText, contentFromRun, runMatchesView } from './visible.js';
 import { installChannels } from './channels-ui.js';
 import { installColor } from './color-ui.js';
+import { installFill } from './fill-ui.js';
 import { installRegions } from './regions.js';
 import { installWarnings } from './warnings.js';
 import { EvenFields, evenState } from './illumination.js';
@@ -21,7 +22,7 @@ import { installProject, waitForStart } from './project-ui.js';
 import { readAnnotateSettings } from './project.js';
 import { RunCodes } from './python-run.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
-import { askChoice, copyInClick, SavedShapes, talkWithSets, withoutTalk, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, Drafts, draftTime, keepStart, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
+import { askChoice, copyInClick, SavedShapes, talkWithSets, withoutTalk, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, Drafts, draftTime, forgetDeleted, keepStart, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
 import { createStateGuard } from './state-guard.js';
 import { fitTo, inColors, installSetBar, installStackChip, mriFor, photoFor, readLooks, readViewSet, slabBeside, isNear, isResultLayer, resultOver, resultsAgain } from './view-sets.js';
 
@@ -100,6 +101,7 @@ $('ci-more').querySelector('summary').after($('filesrow'));                     
 const warnings = installWarnings({ root: $('hw-warn'), frame: () => $('ng').contentDocument });   // the sign with what one must know of the picture; other parts of the page can add to it (#589)
 const regions = installRegions({ warnings, openDisplay: () => { const b = $('hw-display'); if (b && b.getAttribute('aria-expanded') !== 'true') b.click(); }, stainOf: (name) => { const h = hook(), l = h && h.ready && h.core.layers().find((q) => q.name === name && q.type === 'image'); return (l && channels.stainOf(l)) || ''; }, root: $('chanpanel'), base: new URL('./', location.href).href, log: (m, k) => banner.log(m, k), shown: () => regionsOn(), layer: (l) => { const h = hook(); if (h && h.ready && h.core) h.core.setPageLayer(l); },
   viewer: () => { const h = hook(); return h && h.ready && h.core ? { viewer: h.core.viewer, doc: $('ng').contentDocument } : null; } });
+const fill = installFill({ root: $('chanpanel'), trace: () => { const h = hook(); return (h && h.ready && h.trace && h.trace.filled && h.trace) || null; }, tell: (t) => tell(t) });   // below the regions: how the annotations are filled on screen
 function regionsOn() {
   const c = current; if (!c) return null;
   if (c.image) { const d = c.image.files.length === 1 && c.image.files[0].dandi; return d ? { key: c.image.id, file: { dandiset: d.dandiset, path: d.path } } : null; }
@@ -976,7 +978,7 @@ document.addEventListener('pointerdown', (e) => { if (!$('evenctl').contains(e.t
 window.addEventListener('blur', () => { if (document.activeElement === $('ng')) showEven(false); });   // a click in the viewer's frame
 // A link = this page + sidebar choices + the full Neuroglancer state (layers, view, shader, panel). Segmentation layers carry their
 // run parameters in the source URL, so opening the link regenerates them on demand; the (large) cell-centre annotation layer is left out.
-const uiState = () => ({ ...(current ? current.at : pickers()), ...(current && current.image ? { image: specOf(current.image) } : {}), ...(comparing() ? { views: comparing().arrangement() } : {}), ...(viewSet && hasSets(current) ? { views: { v: 2, ...(setsOn() ? hook().sets.set() : viewSet) } } : viewLooks && isSlab(current) ? { looks: viewLooks } : {}), even: $('even').checked, strips: filesPlaces() ? 'files' : 'page', ...(placesNow ? { places: placesNow } : {}), ...(regions.state() ? { regions: regions.state() } : {}), alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...numbersOf(numbersNow()), ...(window.__modes ? window.__modes.linkState() : {}) });
+const uiState = () => ({ ...(current ? current.at : pickers()), ...(current && current.image ? { image: specOf(current.image) } : {}), ...(comparing() ? { views: comparing().arrangement() } : {}), ...(viewSet && hasSets(current) ? { views: { v: 2, ...(setsOn() ? hook().sets.set() : viewSet) } } : viewLooks && isSlab(current) ? { looks: viewLooks } : {}), even: $('even').checked, strips: filesPlaces() ? 'files' : 'page', ...(placesNow ? { places: placesNow } : {}), ...(regions.state() ? { regions: regions.state() } : {}), alpha: $('segalpha').value, fill: fill.state(), model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...numbersOf(numbersNow()), ...(window.__modes ? window.__modes.linkState() : {}) });
 // The highest number that each label ever got ("Cortex 5"), where no shape on screen shows it, so that none is given twice (packages/annotate/src/numbers.ts).
 // numbersBack: those of the view that a link, a project file or a reload brings; they are of its image, the next one that opens. A reload that could not
 // keep the view, as its layer of the shapes was gone, has them beside it (viewNow)
@@ -1388,7 +1390,10 @@ const drafts = new Drafts({
   mark: () => { const t = frameAgain || traceApi(); return t ? t.draftMark : ''; }, now: () => { const t = traceApi(), f = frameAgain; return f ? { ...f.draftNow, making: f.draftNow.making || goesOn(t) } : t ? t.draftNow : { asset: null, unsaved: false, making: false }; }, take: () => (frameAgain ? frameAgain.draft : draftOf(traceApi())), kept: keepView,
   failed: () => tell('This browser has no room to keep your unsaved work. Save the project before you leave the page.', 'error', '', 15000),
   touched: () => { const t = traceApi(); return !!t && t.touched; },
+  unsure: () => { if (!unsure) tell('This browser keeps more unsaved work on this image, and does not say whether it is open in another tab. So the page does not offer it.', 'error', '', 15000); unsure = true; },
 });
+let unsure = false;
+forgetDeleted();                                                                 // in every open page: deleted work goes after its 10 minutes
 for (const e of ['beforeunload', 'pagehide']) window.addEventListener(e, () => void drafts.leave());   // while the browser asks there is time to write
 for (const e of ['pagehide', 'pageshow']) window.addEventListener(e, () => { drafts.gone = e === 'pagehide'; });   // after the last leave()
 document.addEventListener('visibilitychange', () => { if (document.hidden) void drafts.leave(); });
@@ -1427,7 +1432,7 @@ async function ownDraft(o) {
   if (traceApi() !== o.t) return;
   if (d && (!k.whole || (back && o.lost))) o.part = d.id;                         // also when it is asked about later
   o.own = back; o.older = back ? null : d; if (back) tell(backText(o, d), 'back');
-  else { drafts.settle(); if (k && !d) tell(k.elsewhere ? 'Your unsaved work on this image is open in another tab.' : LOST, 'error', '', k.elsewhere ? 15000 : -1); }
+  else { drafts.settle(); if (k && k.deleted) tell('Your unsaved work on this image was deleted in another tab.', 'error', '', -1); else if (k && !d) tell(k.elsewhere ? 'Your unsaved work on this image is open in another tab.' : LOST, 'error', '', k.elsewhere ? 15000 : -1); }
   o.asks = false;
 }
 // ---- saved shapes come back when their image opens again on this page (#539): packages/app/src/saved-shapes.ts
@@ -1469,25 +1474,36 @@ window.__frameGoes = (e, t) => {
     keepView(); if (offer.back) savedShapes.park(h); frameAgain = had; void drafts.flush();
   } catch (err) { banner.log('saved shapes: ' + (err.message || err), 'error'); }
 };
-/** what other tabs left: each is asked about, in Annotate, the latest first, until one is brought back */
+/** What other tabs left: each is asked about, in Annotate, the latest first, until one is brought back. Not while a shape is drawn, and not about work
+ *  whose page may only be loading (#575): the page looks again later, and when that tab is back while the question is open, it closes */
 async function offerDrafts(o) {
-  const asset = readyFor(o); if (o.asks || !asset || o.t.info().drawing || document.querySelector('dialog[open]')) return; o.asks = true;
-  const all = o.found || (o.found = await drafts.find(asset)); if (!all.length || traceApi() !== o.t) return;
-  if (window.__modes.mode !== 'annotate' || document.querySelector('dialog[open]')) { o.asks = false; return; }   // asked once the person annotates
-  for (const d of all) {
-    await drafts.flush(); if (traceApi() !== o.t) return;                          // so the page knows whether the work here is kept
-    const here = hasShapes(o), when = draftTime(d.at), { unsaved: mine, making } = o.t.draftNow, full = mine && drafts.failing; if (o.older && o.older.id === d.id) o.older = null;
-    const r = await askChoice({ doc: document, id: 'draft-dialog', title: 'Unsaved work on this image', intro: `This browser kept ${mine ? 'other ' : ''}work that was not saved to a file, from ${when}:`, lines: [`${d.count} changed shape${d.count === 1 ? '' : 's'} on ${d.name}`, ...(o.part === d.id ? ['The last change before the reload may be missing in it.'] : []), ...(here ? [`If you bring it back, it takes the place of the shapes that are here now.${mine && !full ? ' Your unsaved work here stays in this browser, and the page asks about it next time.' : ''}`] : []), ...(making ? ['A shape here is still being filled. It is lost if you bring this back now.'] : []), ...(full ? ['This browser has no room for your unsaved work here. It is lost if you bring this back before you save the project.'] : [])],
-      buttons: [...(full ? [{ id: 'save', label: 'Save the project first', primary: true }] : []), { id: 'take', label: 'Bring it back', primary: !full }, { id: 'later', label: 'Not now' }, { id: 'delete', label: 'Delete it' }], focus: full ? 'save' : here || making ? 'later' : 'take', note: '"Not now" keeps it, and the page asks again next time.' });
-    if (traceApi() !== o.t) return;
-    if (r.button === 'save') { await window.__project.save(); o.asks = false; return; }   // then it is asked about again
-    o.found = o.found.filter((x) => x !== d); if (r.button === 'later' || !['take', 'delete'].includes(r.button)) continue;
-    if (!(await drafts.free(d.id))) { tell('This work is open in another tab now.', 'error'); continue; }
-    if (r.button === 'delete') { notHere = null; await drafts.remove(d); tell('The unsaved work was deleted.'); continue; }
-    if (traceApi() !== o.t) return;
-    await drafts.flush(); const back = await bringBack(o, d, false); if (back) tell(backText(o, d), '', '', o.part === d.id ? 15000 : undefined);
-    else if (back === null) { o.found = [d, ...o.found]; o.asks = false; } return;   // the person did something here meanwhile: it is asked again
-  }
+  const asset = readyFor(o), busy = () => window.__modes.mode !== 'annotate' || !!document.querySelector('dialog[open]') || o.t.info().drawing;
+  if (o.asks || !asset || busy() || (o.more && !drafts.waits.now)) return; o.asks = true;
+  const no = (o.no ||= new Set()), d = (await drafts.find(asset)).find((x) => !no.has(x.id)); if (traceApi() !== o.t) return;   // no: "Not now"
+  if (!d) { o.more = drafts.waits.more; o.asks = !o.more; return; }
+  await drafts.flush(); if (traceApi() !== o.t) return; if (busy()) { o.asks = false; return; }   // so the page knows whether the work here is kept
+  const here = hasShapes(o), when = draftTime(d.at), { unsaved: mine, making } = o.t.draftNow, full = mine && drafts.failing; if (o.older && o.older.id === d.id) o.older = null;
+  let open = false, of = ''; const unwatch = drafts.watch(d.id, () => { open = true; document.getElementById('draft-dialog')?.close(); });
+  const r = await askChoice({ doc: document, id: 'draft-dialog', title: 'Unsaved work on this image', intro: `This browser kept ${mine ? 'other ' : ''}work that was not saved to a file, from ${when}:`, lines: [`${d.count} changed shape${d.count === 1 ? '' : 's'} on ${d.name}`, ...(o.part === d.id ? ['The last change before the reload may be missing in it.'] : []), ...(here ? [`If you bring it back, it takes the place of the shapes that are here now.${mine && !full ? ' Your unsaved work here stays in this browser, and the page asks about it next time.' : ''}`] : []), ...(making ? ['A shape here is still being filled. It is lost if you bring this back now.'] : []), ...(full ? ['This browser has no room for your unsaved work here. It is lost if you bring this back before you save the project.'] : [])],
+    buttons: [...(full ? [{ id: 'save', label: 'Save the project first', primary: true }] : []), { id: 'take', label: 'Bring it back', primary: !full }, { id: 'later', label: 'Not now' }, { id: 'delete', label: 'Delete it' }], focus: full ? 'save' : here || making ? 'later' : 'take', note: '"Not now" keeps it, and the page asks again next time.' });
+  unwatch(); if (traceApi() !== o.t) return;
+  if (open) tell('That unsaved work is open in its own tab again.');
+  else if (r.button === 'save') await window.__project.save();                    // then it is asked about again
+  else if (!['take', 'delete'].includes(r.button)) no.add(d.id);
+  else if ((of = await drafts.claim(d)) !== 'ours') tell(of === 'open' ? 'This work is open in another tab now.' : 'This work is not there any more. It was brought back or deleted in another tab.', 'error');
+  else if (r.button === 'delete') { if (await drafts.remove(d)) { notHere = null; await sayDeleted(d); } else { no.add(d.id); tell('The unsaved work could not be deleted. It is still kept in this browser.', 'error'); } }
+  else { await drafts.flush(); const back = traceApi() === o.t ? await bringBack(o, d, false) : null; if (!back) drafts.release(d.id); if (back) tell(backText(o, d), '', '', o.part === d.id ? 15000 : undefined); if (back !== null) return; }   // null: the person did something here meanwhile, and is asked again
+  o.asks = false;
+}
+/** "Delete it" was pressed: the page says what the browser still has, and for how long, and can remove that at once. It goes away by itself */
+async function sayDeleted(d) {
+  if (!(await drafts.stillKept(d))) { tell('The unsaved work was deleted.'); return; }
+  tell(`Deleted. For ${Math.round(Drafts.deletedFor / 60000)} minutes, only the tab that it came from can bring it back.`, '', '', 12000);
+  const b = document.createElement('button'); b.type = 'button'; b.id = 'told-forgood'; b.textContent = 'Delete for good now'; $('told').append(b);
+  b.onclick = async () => {
+    b.disabled = true; const r = await drafts.removeNow(d);
+    tell({ gone: 'The unsaved work is deleted for good.', open: 'It was not deleted: the tab that it came from is open again and has it.', kept: 'The browser refused. The unsaved work is still kept for that time.' }[r], r === 'gone' ? '' : 'error');
+  };
 }
 /** the same work while no image is open: what waits, and how its image opens. Annotate then asks about it, as above */
 async function keptWork() {
@@ -1583,7 +1599,7 @@ function applyUi(ui, pick = {}) {
   if (ui.model !== undefined && [...$('model').options].some((o) => o.value === ui.model && !o.disabled)) $('model').value = ui.model;
   else if (ui.model) notice ||= `The link's model "${ui.model}" is ${linkModel ? 'not available for this stain' : 'an unknown model'}; showing "${$('model').selectedOptions[0]?.textContent || 'none'}" instead.`;
   if (notice) banner.log(notice, 'error');
-  regions.restore(ui.regions);
+  regions.restore(ui.regions); fill.restore(ui.fill, ui.alpha);
   if (ui.alpha) { $('segalpha').value = ui.alpha; $('segalpha-v').textContent = ui.alpha + '%'; } if (ui.depth) $('depth').value = ui.depth; if (ui.diam) $('diam').value = ui.diam;
   $('auto').checked = !!ui.auto && !notice; legend(); showDiam();
   return notice;
@@ -1655,7 +1671,7 @@ function openedSlab() {
 // page for good. False: the browser did not keep all of it
 const runCodes = new RunCodes((() => { try { return localStorage; } catch (e) { return null; } })());
 async function keepNow() { const t = traceApi(), n = t && t.draftNow, ok = !n || !(n.unsaved || n.making) || (await drafts.whole()); keepView(); return ok; }
-window.__shell = { keptWork, loadProject: (f) => window.__project.load(f), warnings, runCodes, keepNow, regions, middle: slabMiddle, middleText: () => $('slabdepth').textContent, chooseLabel, dropPicked, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, toggleFilesPlaces, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, showBeside, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, sharedView: (choice) => JSON.parse(shareView(choice).text), uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
+window.__shell = { keptWork, loadProject: (f) => window.__project.load(f), warnings, runCodes, keepNow, regions, toggleFill: () => fill.toggle(), middle: slabMiddle, middleText: () => $('slabdepth').textContent, chooseLabel, dropPicked, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, toggleFilesPlaces, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, showBeside, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, sharedView: (choice) => JSON.parse(shareView(choice).text), uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
 const project = installProject({ $, codes: runCodes, imageName: (asset) => { const a = assets.find((q) => q.zarr === String(asset || '').split('+')[0]); return a ? nameOf(a) : null; }, shapesDone, shapesHere, askName, askAway, sayNames, failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null, marking, tell: (t, ms) => tell(t, '', '', ms) });
 window.__shell.takeFile = (f) => project.takes(f);                             // a label or project file dropped in Review (#357)

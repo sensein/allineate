@@ -238,6 +238,7 @@ var CHOICES = [
   ["review", "Review", isRecord],
   ["explore", "list of Explore", isRecord],
   ["regions", "regions", isRecord],
+  ["fill", "fill of the annotations", isRecord],
   ["numbers", "numbers of the shapes", isRecord]
 ];
 function readableChoices(ui) {
@@ -3369,7 +3370,8 @@ var KEY_LIST = [
       [RUN_KEY, "Run: a model finds shapes for you to check"],
       [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
       [`Shift + ${DISPLAY.key}`, "Auto: black and white point from the part in view"],
-      ["I", "even illumination on or off"]
+      ["I", "even illumination on or off"],
+      ["Shift + H", "show or hide the fill of all annotations"]
     ]
   }
 ];
@@ -4920,8 +4922,7 @@ async function readFeatured(x) {
   return { datasets, zoom: of && steps.length ? { dataset: of.id, caption: text3(z.caption), steps } : null };
 }
 
-// packages/app/src/drafts.ts
-var DONE_FOR = 30 * 24 * 3600 * 1e3;
+// packages/app/src/draft-time.ts
 function draftTime(at, now = /* @__PURE__ */ new Date()) {
   const d = new Date(at);
   const time = d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -11382,6 +11383,9 @@ async function installModes(o) {
     } else if (k === "i" && shell.toggleEven) {
       used = true;
       if (!e.repeat) shell.toggleEven();
+    } else if (k === "h" && e.shiftKey && shell.toggleFill && !structures.open) {
+      used = true;
+      if (!e.repeat) shell.toggleFill();
     } else if (k === DISPLAY.key.toLowerCase() && !look2.hidden) {
       used = true;
       if (e.repeat) return;
