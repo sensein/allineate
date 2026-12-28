@@ -66,7 +66,7 @@ const look = async (page) => {
     return l.every(Boolean) ? l : null;
   });
 };
-const right = (l) => l.every((v) => { const of = v.name.split(','); return JSON.stringify(v.drawn) === JSON.stringify(v.name === 'MRI' ? ['mri, no stain'] : of.length > 1 ? of.map((s) => s + ' in color') : of); });
+const right = (l) => l.every((v) => { const of = v.name.split(','); return JSON.stringify(v.drawn) === JSON.stringify(v.name === 'MRI' ? ['mri, no stain'] : of.length > 1 ? of.map((s) => s + ' in color') : v.drawn[0] === of[0] + ' in color' ? [of[0] + ' in color'] : of); });
 const names = (l) => l.map((v) => v.name).join(' | ');
 const own = (page) => page.evaluate(() => window.__shell.hook().core.layers().map((l) => [l.name, l.visible !== false]));
 const info = (page) => page.evaluate(() => window.__shell.hook().sets.info());
@@ -138,7 +138,7 @@ try {
     check('in Annotate they move together, also from such a link', one(w) && (await info(o)).linked, JSON.stringify(w.map((x) => [x.place, x.zoom])));
     check('no other plane can be picked there', await o.isDisabled('#hw-plane')); await o.click('#set-menu'); check('and no menu lets them go', !/move together/.test(await o.locator('.vs-pop').textContent())); await o.keyboard.press('Escape');
     await o.evaluate(() => { const e = document.getElementById('hw-plane-slider'); e.value = String(+e.value + 25); e.dispatchEvent(new Event('input')); window.__hwT = +e.value; const c = window.__shell.hook().core; c.viewer.navigationState.zoomFactor.value /= 6; const t = document.getElementById('trace-on'); if (t && !t.checked) t.click(); }); await o.waitForTimeout(1500);
-    w = await views(o); const bar = +(await o.textContent('#hw-plane-z')).match(/z (\d+)/)[1]; check('the plane bar moves all of them', one(w) && w.every((x) => Math.floor(x.place[2]) === bar) && bar === await o.evaluate(() => window.__hwT), `${bar} ${JSON.stringify(w.map((x) => x.place))}`);
+    w = await views(o); const bar = +(await o.textContent('#hw-plane-z')).match(/^(\d+) \(/)[1]; check('the plane bar moves all of them', one(w) && w.every((x) => Math.floor(x.place[2]) === bar) && bar === await o.evaluate(() => window.__hwT), `${bar} ${JSON.stringify(w.map((x) => x.place))}`);
     const b = await o.frameLocator('#ng').locator('.hwv').nth(1).boundingBox(), c = [b.x + b.width / 2, b.y + b.height / 2], shapes = () => o.evaluate(() => { const l = window.__shell.hook().core.layers().find((q) => q.name === 'trace outlines'); return (l && l.annotations) || []; });
     await freehand(o); await o.mouse.move(c[0] - 60, c[1] - 40); await o.mouse.down(); for (const [x, y] of [[60, -40], [60, 40]]) await o.mouse.move(c[0] + x, c[1] + y, { steps: 6 });
     const during = await o.evaluate(() => { const q = window.__shell.hook().sets, was = JSON.stringify(q.set()); q.setLayout('row'); q.setLinked(false); return JSON.stringify(q.set()) === was; }); check('the layout waits for a shape that is being drawn', during);

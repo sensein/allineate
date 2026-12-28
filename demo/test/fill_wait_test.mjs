@@ -6,17 +6,19 @@ import fs from 'fs'; import path from 'path'; import { spawn } from 'child_proce
 import { readProject } from '../project.js';
 import { freehand, filled } from './controls.mjs';
 import { copyOnlyInClick, viewIn } from './link.mjs';
+import { recordedLists } from './archive_lists.mjs';   // no list of files is asked of the archive (#414)
 const PORT = +(process.env.PORT || 8465), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 500) : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), HOLD = 8;
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+recordedLists(browser);
 const ctx = await browser.newContext({ viewport: { width: 1500, height: 900 }, acceptDownloads: true, permissions: ['clipboard-read', 'clipboard-write'] });
 await ctx.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'tester'); } catch { /* a frame without storage */ } });   // else the first save asks for a name
 await ctx.addInitScript(copyOnlyInClick); const p = await ctx.newPage(); let leaving = 0;
 p.on('pageerror', (e) => check('page error', false, e.message)); p.on('dialog', (d) => { if (d.type() === 'beforeunload') { leaving++; d.dismiss(); } else d.accept(); });
-await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
+await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
 const py = (code) => p.evaluate((c) => window.__shell.hook().runPython(c), code), slow = () => p.evaluate((s) => { window.__slow = window.__shell.hook().runPython(`import asyncio\nawait asyncio.sleep(${s})`); }, HOLD);
 const o = await (await p.$('#ng')).boundingBox(), at = (dx, dy) => [o.x + o.width / 2 + dx, o.y + o.height / 2 + dy], edits = () => p.evaluate(() => window.__shell.hook().trace.info().edits);
 async function draw(dx, dy, r = 60) { await freehand(p); await p.mouse.move(...at(dx + r, dy)); await p.mouse.down(); for (let k = 1; k <= 12; k++) await p.mouse.move(...at(dx + r * Math.cos(k * 0.52), dy + r * Math.sin(k * 0.52)), { steps: 2 }); await p.mouse.up(); }
@@ -56,5 +58,7 @@ await slow(); { const id = await p.evaluate(() => window.__shell.hook().trace.sh
 await slow(); await draw(-250, 120); await p.evaluate(() => document.getElementById('proj-save').click()); await sleep(300); check('the save waits', await p.isDisabled('#proj-save'));
 { const was = await p.evaluate(() => { const s = document.getElementById('sample'), was = s.value; window.__old = window.__shell.hook(); s.value = [...s.options].map((o) => o.value).find((v) => v !== was && ['89', '91', '92', '88'].includes(v)); s.dispatchEvent(new Event('change')); return `${was} to ${s.value}`; }); await p.click('#leave-go');
   await p.waitForFunction(() => !document.getElementById('proj-save').disabled, null, { timeout: 15000 }).catch(() => {}); const said = await p.textContent('#proj-status'); check('the save ends, says why, and its buttons work again', !(await p.isDisabled('#proj-save')) && !(await p.isDisabled('#proj-load')) && /another image was opened meanwhile/.test(said) && files === 1, `${was}: ${said}`);
-  await p.waitForFunction(() => { const h = window.__shell.hook(); return h && h !== window.__old && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500); await draw(0, 0); await p.evaluate(() => document.getElementById('proj-save').click()); await p.waitForFunction(() => /saved allineate-project/.test(document.getElementById('proj-status').textContent), null, { timeout: 90000 }).catch(() => {}); await sleep(500); check('a shape drawn there is saved', files === 2 && (await edits()) === 1, `${files} ${await p.textContent('#proj-status')}`); }
+  await p.waitForFunction(() => { const h = window.__shell.hook(); return h && h !== window.__old && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500); await draw(0, 0); await p.evaluate(() => document.getElementById('proj-save').click());
+  await p.waitForSelector('#away-dialog[open]', { timeout: 60000 }).catch(() => {}); const asks = await p.evaluate(() => document.querySelector('#away-dialog[open]')?.innerText ?? ''); check('Save names the shapes that were saved on the other sample (#566)', /The new file will not have the 3 shapes on /.test(asks), asks); await p.click('#away-dialog-save');
+  await p.waitForFunction(() => /saved allineate-project/.test(document.getElementById('proj-status').textContent), null, { timeout: 90000 }).catch(() => {}); await sleep(500); check('a shape drawn there is saved', files === 2 && (await edits()) === 1, `${files} ${await p.textContent('#proj-status')}`); }
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);

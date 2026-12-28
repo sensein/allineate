@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { deflateSync, inflateSync } from 'node:zlib';
 import {
@@ -14,6 +15,7 @@ import {
 import { describe, expect, it } from 'vitest';
 import {
   act,
+  edited as historyEdit,
   PROJECT_LIMITS,
   PROJECT_VERSION,
   readAnnotateSettings,
@@ -22,6 +24,8 @@ import {
   checkLabelFileSize,
   labelDocBytes,
   describeProject,
+  shapeCodes,
+  isShapeCode,
   readProject,
   readZip,
   resolveView,
@@ -148,6 +152,51 @@ describe('project file: build', () => {
     expect(report.contains.join('; ')).toMatch(/Python code \(1 layer, editor\).*names/);
   });
 
+  it('holds the Python code that drafted shapes once, by its SHA-256, as a run that nothing starts (#450)', async () => {
+    const code = 'print("drafted")\n';
+    const sha = createHash('sha256').update(code).digest('hex');
+    const other = 'f'.repeat(64);
+    const doc = JSON.parse(LABELS_TEXT) as LabelDocJson;
+    const shape = (id: string, run: unknown) => ({ ...structuredClone(doc.annotations![0]!), id, properties: { params: { run } } });
+    const run = { model: 'python', code_sha256: sha };
+    doc.annotations = [
+      shape('a', run),
+      shape('b', run),
+      shape('c', { model: 'python', code_sha256: other }),
+      shape('d', { model: 'x', code_sha256: 'no' }),
+    ];
+    const save = (over: Partial<ProjectInput> = {}) =>
+      writeProject(
+        input({ labels: [{ name: 'trace', doc }], codeOf: (s) => (s === sha ? code : s === other ? 'not that code' : null), ...over }),
+      );
+    const { bytes, manifest: m, report } = await save({ editorCode: null });
+    expect(validateManifest(m)).toEqual([]);
+    expect(schemaErrors(SCHEMA, m)).toEqual([]);
+    const own = m.model_runs.filter(isShapeCode);
+    expect(own.map((r) => [r.layer, r.params.code_sha256, r.code!.sha256])).toEqual([[null, sha, sha]]);
+    expect(report.contains.join('; ')).toMatch(
+      /the Python code that drafted shapes \(1\); not the Python code that drafted some shapes \(1\): this browser does not have it/,
+    );
+    const p = await readProject(bytes);
+    expect(p.code.get(own[0]!.code!.entry)).toBe(code);
+    expect(describeProject(p).join('\n')).toMatch(/drafted shapes \(1\): never run on load[^]*2 model runs/);
+    expect(shapeCodes(p)).toEqual({ codes: [[sha, code]], others: 0 });
+    // other code under the name of the first, and code that no shape names, are not taken for it
+    const runs = p.manifest.model_runs;
+    const mine = runs.find(isShapeCode)!;
+    const text = 'print("other")\n';
+    const sha2 = createHash('sha256').update(text).digest('hex');
+    const swapped = { ...mine, code: { ...mine.code!, entry: 'code/b.py', sha256: sha2 } };
+    const extra = { ...swapped, params: { ...mine.params, code_sha256: sha2 } };
+    const code2 = new Map([...p.code, ['code/b.py', text]]);
+    const changed = { ...p, code: code2, manifest: { ...p.manifest, model_runs: [...runs.filter((r) => r !== mine), swapped, extra] } };
+    expect(shapeCodes(changed)).toEqual({ codes: [], others: 2 });
+    expect(describeProject(changed).join('\n')).toMatch(/other Python code that no shape of the file names \(2\): not used/);
+    const without = await save({ includeCode: false });
+    expect(without.manifest.model_runs.filter(isShapeCode)).toEqual([]);
+    expect(without.report.contains.join('; ')).toMatch(/not the Python code that drafted some shapes \(2\): left out/);
+  });
+
   it('leaves code and names out when asked: Python layers dropped, their runs marked, annotators anonymous', async () => {
     const { bytes, manifest: m, report } = await writeProject(input({ includeCode: false, includeNames: false }));
     expect(validateManifest(m)).toEqual([]);
@@ -260,6 +309,41 @@ describe('project file: build', () => {
     expect(text).not.toContain('Ana');
   });
 
+  it('without names, the history of a shape and the records of shapes that are gone lose their names too (#451)', async () => {
+    const d = JSON.parse(LABELS_TEXT) as LabelDocJson;
+    for (const a of d.annotations as Record<string, unknown>[]) a.author = 'anonymous';
+    const [first] = (d.annotations as { id: string; properties: Record<string, unknown> }[]).filter(isTracedShape as never);
+    const was = { source: 'human', annotator: 'Ana Drew', tool: 'allineate.trace' },
+      at = Date.UTC(2026, 11, 26, 12);
+    first!.properties.records = historyEdit(
+      [],
+      { shape: first!.id, by: 'Ben Edit', kind: 'shape.outline', from: was },
+      new Set(),
+      at,
+    ).records;
+    const of = { id: 'g0gone00001', author: 'Dee Made', from: was };
+    const gone = historyEdit([], { shape: 'g0gone00001', by: 'Cy Took', kind: 'shape.delete', of }, new Set(), at);
+    const bare = { ...d, provenance: [], version: null, history: [] };
+    expect(hasNames(bare)).toBe(true); // who edited the shape, and who drew what the edit replaced
+    expect(hasNames({ ...bare, annotations: [] })).toBe(false);
+    expect(hasNames({ ...bare, annotations: [], records: gone.records })).toBe(true); // who deleted a shape, who drew it
+    d.records = gone.records;
+    const off = await writeProject(input({ labels: [{ name: 'trace', text: JSON.stringify(d) }], includeNames: false }));
+    const back = (await readProject(off.bytes)).labels[0]!.doc;
+    const text = JSON.stringify(back);
+    for (const name of ['Ana Drew', 'Ben Edit', 'Cy Took', 'Dee Made']) expect(text).not.toContain(name);
+    expect(hasNames(back)).toBe(false);
+    const shapes = back.annotations as { id: string; properties: { records: Record<string, unknown>[] } }[];
+    const rec = shapes.find((a) => a.id === first!.id)!.properties.records[0]!;
+    expect(rec).toMatchObject({
+      kind: 'shape.outline',
+      by: 'anonymous',
+      from: { source: 'human', annotator: 'anonymous', tool: 'allineate.trace' },
+    });
+    // the rest as it was
+    expect(back.records).toEqual([{ ...gone.records[0], by: 'anonymous', author: 'anonymous', from: { ...was, annotator: 'anonymous' } }]);
+  });
+
   it('keeps traced vector shapes exactly: kind, plane, vertices, label record, author, time and outline color (#145-#149)', async () => {
     const shapes = (d: LabelDocJson) => (d.annotations as Record<string, unknown>[]).filter(isTracedShape);
     expect(
@@ -279,10 +363,8 @@ describe('project file: build', () => {
       annotators: ['annotator-a'],
       authors: ['annotator-b', 'annotator-a'],
     });
-    expect(report.contains.join('; ')).toContain('painted labels and 3 traced shapes (lines, polygons, freehand regions)');
-    expect(describeProject(p).join('\n')).toMatch(
-      /labels "trace": .*3 traced shapes \(lines, polygons, freehand regions\) and 3 other annotations/,
-    );
+    expect(report.contains.join('; ')).toContain('painted labels and 3 shapes (lines, polygons, freehand)');
+    expect(describeProject(p).join('\n')).toMatch(/labels "trace": .*3 shapes \(lines, polygons, freehand\) and 3 other annotations/);
   });
 
   it('a shape author is a name: names off makes it anonymous, and free-text labels are reported as kept', async () => {
@@ -385,7 +467,7 @@ describe('project file: names left out of a merged document (#129)', () => {
     expect(report.kept).toEqual([
       '"merged": free-text notes (2 provenance records)',
       '"merged": version messages (2)',
-      '"merged": pseudonymous author ids (2 authors, in label set names)',
+      '"merged": pseudonymous author ids (2 authors, in label set names and shape ids)',
       '"merged": signing keys and signatures (1 provenance record)',
     ]);
     expect(report.contains).toContain('no names (file author, annotators, display names)');
@@ -431,7 +513,7 @@ describe('project file: names left out of a merged document (#129)', () => {
   it('a save without names of a merged document removes params.identity and lists the <task>__<id> names as kept (#25)', async () => {
     const d = JSON.parse(MERGED_TEXT) as LabelDocJson;
     expect(d.schema_version).toBe(LABELS_VERSION); // the merge conventions of label schema 1.3.0 apply (docs/labels/SCHEMA.md, "Names")
-    expect(keptIdentifiers(d)).toContain('pseudonymous author ids (2 authors, in label set names)');
+    expect(keptIdentifiers(d)).toContain('pseudonymous author ids (2 authors, in label set names and shape ids)');
     const { bytes, report } = await writeProject(input({ labels: [{ name: 'merged', doc: d }], includeNames: false }));
     expect(report.names).toBe(false);
     expect([...(await decodedEntries(bytes)).values()].join('\n')).not.toContain('Seeded');
@@ -632,6 +714,10 @@ describe("project file: Annotate's settings and hidden regions (1.1.0, #253)", (
       dropped: [`view.ui.annotate.hidden: a list of at most ${PROJECT_LIMITS.annotationsPerDoc} shape ids required`],
     });
     expect(readAnnotateSettings('regions').dropped).toEqual(['view.ui.annotate: an object required']);
+    expect(readAnnotateSettings({ hidden: ['alice/s0freehand1', 'x'.repeat(129)] })).toEqual({
+      settings: { hidden: ['alice/s0freehand1'] },
+      dropped: ['view.ui.annotate.hidden: 1 entries that are not shape ids'],
+    }); // an id after a merge (#453)
     expect(readAnnotateSettings({ hidden: ['s0freehand1\n', 's0freehand1'] })).toEqual({
       settings: { hidden: ['s0freehand1'] },
       dropped: ['view.ui.annotate.hidden: 1 entries that are not shape ids'],
@@ -682,7 +768,9 @@ describe('project file: refusals', () => {
     await expect(readProject(readBytes('labels-small.json'))).rejects.toThrow(/label file/);
     await expect(readProject(new Uint8Array([1, 2, 3, 4, 5]))).rejects.toThrow(/not a project file/);
     await expect(readProject(await good(), { limits: { fileBytes: 100 } })).rejects.toThrow(/limit 100/);
-    await expect(readProject(await good(), { limits: { labelBytes: 1000 } })).rejects.toThrow(/label chunks decode to more than 1000/);
+    await expect(readProject(await good(), { limits: { labelBytes: 1000 } })).rejects.toThrow(
+      /the labels in this file take \d+ MB of memory/,
+    );
     const deep = (n: number) => `{"schema": "hwseg.project", "schema_version": "0.1.0", "x": ${'['.repeat(n)}${']'.repeat(n)}}`;
     for (const n of [300, 100000])
       await expect(readProject(new TextEncoder().encode(deep(n)))).rejects.toThrow(/the JSON project: nested more than 256 levels deep/);
@@ -794,6 +882,11 @@ describe('label files: caps before anything is decoded (security review F12, #77
     refused(LABELS, /more than 16 stored chunks/, { chunks: 16 });
     refused(LABELS, /provenance: 2 records \(limit 1\)/, { provenance: 1 });
     refused(LABELS, /annotations: 6 annotations \(limit 5\)/, { annotationsPerDoc: 5 });
+    refused(
+      mut((d) => (d.records = [{}, {}, {}])),
+      /records: 3 records \(limit 2\)/,
+      { goneRecords: 2 },
+    ); // of shapes that are gone (#451)
     refused(LABELS, /annotations\[0\]\.geometry\.vertices_um: 4 points \(limit 3\)/, { outlinePoints: 3 });
     const longOutline = mut((d) => {
       const g = (d.annotations as { geometry: { vertices_um: number[][] } }[])[0]!.geometry;
@@ -824,7 +917,7 @@ describe('label files: caps before anything is decoded (security review F12, #77
     );
   });
   it('refuses a file whose chunks would decode to more than the cap, from the declared shapes', () => {
-    refused(LABELS, new RegExp(`label chunks decode to ${labelDocBytes(LABELS)} bytes \\(limit 1000\\)`), { labelBytes: 1000 });
+    refused(LABELS, /the labels in this file take 1 MB of memory, and this page opens up to 0 MB$/, { labelBytes: 1000 });
     // a large volume with a full grid of large chunks: refused by size, nothing decompressed (the data are not even zlib)
     const big = mut((d) => {
       (d.volume as Record<string, unknown>).shape = [256, 2048, 2048];
@@ -838,7 +931,7 @@ describe('label files: caps before anything is decoded (security review F12, #77
         for (const k of ['labels', 'prov'] as const)
           if (s[k] && (n !== 'regions' || k === 'prov')) Object.assign(s[k]!, { shape: [256, 2048, 2048], data: {} });
     });
-    refused(big, /label chunks decode to 1073741824 bytes/, { labelBytes: 1 << 29 });
+    refused(big, /take 1024 MB of memory, and this page opens up to 512 MB$/, { labelBytes: 1 << 29 });
   });
   it('caps decoded label bytes at 256 MiB in the page by default (review of #89: 2 GiB could exhaust WebAssembly memory)', () => {
     // n chunks of 256^3 uint8 labels, 16 MiB each, declared only: nothing is decompressed (the data are not even zlib)
@@ -855,7 +948,13 @@ describe('label files: caps before anything is decoded (security review F12, #77
       });
     expect(PROJECT_LIMITS.labelBytes).toBe(256 * 2 ** 20);
     expect(labelDocBytes(checkLabelFile(declared(16)))).toBe(256 * 2 ** 20); // at the cap: still loads
-    refused(declared(17), /label chunks decode to 285212672 bytes \(limit 268435456\)/);
+    refused(declared(17), /the labels in this file take 272 MB of memory, and this page opens up to 256 MB$/);
+    // a file merged from several people gets there first, and the message says what helps (#453)
+    const { regions, ...rest } = declared(17).label_sets;
+    refused(
+      mut((d) => Object.assign(d, { ...declared(17), label_sets: { ...rest, regions__alice: regions } })),
+      /opens up to 256 MB\. The labels of each person add to it, so a file merged from fewer people can be opened$/,
+    );
   });
   it('applies the same caps to label documents inside project files', async () => {
     const good = (await writeProject(input())).bytes;
@@ -1158,7 +1257,10 @@ describe('label versions across label schema versions (#261)', () => {
     for (const h of (at(t, 'history') as Extract<JsonNode, { t: 'arr' }>).e) setMember(h, 'author', str('anonymous'));
     const nameless = JSON.parse(stringifyJsonText(t)) as LabelDocJson;
     expect(hasNames(nameless)).toBe(false);
-    expect(keptIdentifiers(nameless)).toEqual(['version messages (2)', 'pseudonymous author ids (1 author, in label set names)']);
+    expect(keptIdentifiers(nameless)).toEqual([
+      'version messages (2)',
+      'pseudonymous author ids (1 author, in label set names and shape ids)',
+    ]);
     const typed = { ...nameless, version: { ...nameless.version, message: 'free text under the library name' } };
     expect(keptIdentifiers(typed)).toContain('version messages (3)'); // only the library's own words are skipped
   });

@@ -13,6 +13,14 @@
   ],
   "contrasts": [{ "id": "BF", "meaning": "bright field" }, { "id": "DF", "meaning": "dark field" }, { "id": "Nissl" }],
   "first": { "path": "rawbids/sub-MR243/micr/sub-MR243_sample-c19s21_stain-FS_DF.ome.zarr" },
+  "features": {
+    "labels": {
+      "dandiset": "001762",
+      "version": "draft",
+      "store": "derivatives/labels/*_desc-labels_dseg.ome.zarr",
+      "files": ["derivatives/atlas/*_seg-HOMBA_dseg.ome.zarr", "derivatives/atlas/*_dseg.ome.zarr"]
+    }
+  },
   "front": {
     "text": "One area of a macaque brain: tracer section in bright field (A), its Nissl neighbor (B), and the tracer section in dark field (C). Contrast is enhanced.",
     "picture": {

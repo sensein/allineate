@@ -259,7 +259,7 @@ describe('namesInLabels / describeKeptNames ("Omit my current name", review of #
   it('lists what else may identify someone: messages, pseudonymous ids in set names, signing records', () => {
     expect(otherIdentifiers(omitted)).toEqual([
       'version messages (2)',
-      'pseudonymous author ids in label set names (a7)',
+      'pseudonymous author ids in the names of label sets and in shape ids (a7)',
       'signing keys and signatures (1 provenance record)',
     ]);
     expect(otherIdentifiers({ label_sets: { regions: {} }, provenance: [{ params: { level: 3 } }] })).toEqual([]);
@@ -282,7 +282,8 @@ describe('namesInLabels / describeKeptNames ("Omit my current name", review of #
       '"alice.old": provenance[].params.exported_annotator',
       '"Alice A.": history[].author',
       '"Alice Liddell": provenance[].notes (free text)',
-      'also kept as written: version messages (2); pseudonymous author ids in label set names (a7); signing keys and signatures (1 provenance record)',
+      'also kept as written: version messages (2); pseudonymous author ids in the names of label sets and in shape ids (a7); ' +
+        'signing keys and signatures (1 provenance record)',
       'A de-identified export, which would remove every name, is not built yet (issues #121 and #129).',
     ]);
     expect(k.lines.some((l) => l.includes('Bob'))).toBe(false);
@@ -327,6 +328,19 @@ describe('comments on shapes (#462)', () => {
     expect(describeLabelExport(doc as never, '2026-01-01', '2026-01-02')).toContain('1 comment on 1 shape: free text, as written');
     expect(namesInLabels(doc)).toEqual([{ name: 'Ana', fields: ['annotations[].properties.records[].by'] }]);
     expect(otherIdentifiers(doc)).toEqual(['the texts of comments (1)']);
+  });
+  it('the history of a shape names who edited or deleted it, who drew it, and who made what an edit replaced (#451)', () => {
+    const from = { source: 'human', annotator: 'Ana' };
+    const shape = { id: 's1', properties: { records: [{ ...rec('Ben', ''), kind: 'shape.outline', text: undefined, from }] } };
+    const gone = [
+      { id: 'gone0001', shape: 's2', by: 'Cy', at: '2026-12-26T10:00:00.000Z', kind: 'shape.delete', of: 's2', author: 'Dee', from },
+    ];
+    expect(namesInLabels({ annotations: [shape], records: gone })).toEqual([
+      { name: 'Ben', fields: ['annotations[].properties.records[].by'] },
+      { name: 'Ana', fields: ['annotations[].properties.records[].from.annotator', 'records[].from.annotator'] },
+      { name: 'Cy', fields: ['records[].by'] },
+      { name: 'Dee', fields: ['records[].author'] },
+    ]);
   });
   it('a list that is no list of comments is none', () => {
     const odd = { annotations: [{ properties: { records: 'x' } }, { properties: { records: [null, 7, { by: 3 }] } }] };

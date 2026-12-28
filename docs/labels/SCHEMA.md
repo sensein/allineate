@@ -1,10 +1,11 @@
-# Label schema (v1.4.0)
+# Label schema (v1.5.0)
 
 Status: proposed in PR for issue #10, 2026-12-15; 1.1.0 (vector shapes and label records, issue #145), 2026-12-20;
 1.2.0 (labels from an ontology, a list or free text, issue #148), 2026-12-20; 1.3.0 (annotation-merge conventions, issue
-#25), 2026-12-22; 1.4.0 (polygons with holes and several pieces, issue #152), 2026-12-24. Label files older than 1.4.0
-are not opened (Compatibility).
-Library: `src/hwseg/labels.py`; tests: `tests/test_labels.py`, `tests/test_trace.py`, `tests/test_merge_versions.py`.
+#25), 2026-12-22; 1.4.0 (polygons with holes and several pieces, issue #152), 2026-12-24; 1.5.0 (the history of a shape,
+issue #451), 2026-12-27. Label files older than 1.4.0 are not opened (Compatibility).
+Library: `src/hwseg/labels.py`; tests: `tests/test_labels.py`, `tests/test_trace.py`, `tests/test_merge_versions.py`,
+`tests/test_shape_history.py`.
 QA protocol: [QA.md](QA.md). Pseudo-label decision: [DECISION-pseudo-labels.md](DECISION-pseudo-labels.md).
 
 ## Why the schema looks like this
@@ -152,25 +153,42 @@ where the strips of the slab lay (issue #295, [STRIPS.md](../models/STRIPS.md)):
 `stated` (as the archive states them; also when it is absent) or `mixed`. `volume.places` says the same for a whole file, and files
 at different places are not merged. `params` is free-form, so no version changes. Absent: not known, as in every shape drawn before.
 
+`properties.params.beside` is there when the shape was drawn on a picture beside another image, such as the photo beside the stains (issue #461).
+It records how the picture was shown: `asset`, the image it stood beside; `x_y_from_pixel`, the 2 x 3 matrix that gave the place in voxels of that
+image for a column and a row; and `from`, the table with the places and its date. It is a record only: the shape is in places of its own image, the one in `volume`.
+
+`properties.params.run` says that a model found the shape and a person kept it (issue #450): `model`, `weights_sha256`, `settings`, `input` (the
+images and how they were read), `level`, `box`, `at`, and `kept` (`one by one` or `all at once`). Its provenance record is `pseudo`, with the
+model as the tool. The shape's `author` is the person who kept it, and `created` is when. Keeping a shape is not a check of its outline.
+Its outline and label can be corrected, also after saving and opening. Each edit is a record in its history, from the first one on, and the
+provenance record stays that of the model, so the shape and its voxels never count as drawn by a person. For Python code that a person ran, `model` is
+`python` and `code_sha256` is the SHA-256 of the code; the code itself is not in this document. A project file holds it (docs/project/SCHEMA.md,
+`shape-code`). Every other shape of a model stays as loaded.
+
 The shape's id is the annotation's `id`, and its plane index is `round((plane.position_um - origin_um[axis]) /
 voxel_size_um[axis])` on the document's grid (`properties.level` names the pyramid level it was drawn at). A traced shape
-may also carry two properties that a person set in Annotate (`properties` is free-form, so no version changes):
+may also carry these properties (`properties` is free-form, so no version changes; the first two are set by a person in Annotate):
 
 - `properties.color` (`#rrggbb`): the color of its label. The page gives it to every shape with that label.
 - `properties.name`: a name for this one shape, free text of at most 256 characters. It is there only when somebody typed one. The names that
-  the page shows for other shapes, such as "Cortex 1", are not stored. A typed name may be the name of a person, and it stays in a
+  the page shows for other shapes, such as "Cortex 1", are made of its label and its `number`. A typed name may be the name of a person, and it stays in a
   file that is saved without the annotator's name.
+- `properties.number`: the 1 of "Cortex 1", a whole number from 1 to 1,000,000 (`packages/annotate/src/numbers.ts`). A shape gets the next number of its label
+  when it is drawn, or when it gets another label, and keeps it. It is for people only: the id says which shape it is, and two files can both have a
+  Cortex 2. After a merge both keep it, and the page adds whose it is. When a file without numbers is opened, its shapes get them in the order of drawing; the file has them after the next change is saved.
+  No number is given twice on an image, also after a deletion, an undo, a reload or a merge: the document's own `numbers` holds the highest one of each label.
+  Its keys are short codes of the labels (FNV-1a, 32 bits, 8 hexadecimal digits, of the text that `labelKey` in `labels.ts` makes), so it never
+  holds the text of a label. A merge keeps the higher of two. A document without `numbers` is read as before.
 
 A polygon without `kind` (of another tool) is a filled freehand region; without a label, its label is its `class` from its
 label set's list.
 
 **Edited shapes (issue #254).** A shape loaded from a document and edited in the viewer keeps its `id`, `author`,
-`created`, `label_set` and keys it does not change, and records the edit beside them:
-
-| property | notes |
-|---|---|
-| `properties.edited_by` | who edited it last (the viewer's annotator name); a save without names makes it `anonymous`, and so does an export with "Omit my current name" when it is the current name |
-| `properties.edited` | when, ISO 8601 date-time |
+`created`, `label_set` and keys it does not change. Who edited it, when and how is a record of its history (see "History
+of a shape", issue #451). Files written before have `properties.edited_by` and `properties.edited` instead: who edited it
+last, and when. Readers keep them as they are and show them as one edit of a kind that is not known; the viewer no longer
+writes them. A save without names makes `edited_by` `anonymous`, and so does an export with "Omit my current name" when
+it is the current name.
 
 Its `prov` becomes the provenance record of the session that saved the edit (who wrote the change) only when its outline,
 class or voxels change, and those voxels are painted with that record. A new name or color, or a new label of the same
@@ -179,10 +197,8 @@ one) is written as its `author`, so it stays theirs; after a merge, that is the 
 the merge keeps it. A shape whose record is not a person's (`pseudo`, `program` or
 `consensus`) keeps its outline and class, because an edit must not turn such voxels into a person's (see "Merging"); it can
 be renamed, recolored and deleted. A color is the color of a label: the viewer gives it to every shape with that label, and
-a shape that only took its label's new color records no editor. Annotations nobody edited are written unchanged, in the
-order of the file. The two properties are optional and need no schema version of their own: like `properties.color` they
-sit in the free-form `properties`, which every 1.x reader keeps and writes back, so a document of any 1.x version may carry
-them.
+a shape that only took its label's new color records nothing. Annotations nobody edited are written unchanged, in the
+order of the file.
 
 To change a loaded shape's voxels, the viewer splits its label set (`ng.trace.load`, demo/py/ng_prelude.py): it fills every
 filled shape of the set again from its rings (the default fill, as a shared link does; a polygon with `fill: false` marks
@@ -262,6 +278,67 @@ points), a shape 200 comments, a file 20,000; the earliest stay, by `at`, then `
 in one case only: somebody changed the time of a comment in a file by hand, and the shape has more than 200 comments. An edit or a
 deletion of that comment can then be lost. The code is `packages/annotate/src/records.ts` and `comments.ts`.
 
+**History of a shape (1.5.0, issue #451).** Each edit of a shape loaded from a file adds a record of this form to its
+`properties.records`: who (`by`), when (`at`) and of what kind. A record writes down only what the edit would otherwise
+lose. `author`, `created` and `prov` stay on the shape, and no record repeats them.
+
+| kind | also has |
+|---|---|
+| `shape.outline`, `shape.class` | `from`: the provenance record that the edit replaced, written out (`source`, and `annotator`, `tool`, `tool_version`, `date` where it has them), not as its id, which a merge numbers again. After a merge, `annotator` is the name the person had (`params.identity.annotator`), not the key of the input. `shape.class` is also a new label text of the same class, then without `from`. `shape.class` may have the old `label` and `number` |
+| `shape.name`, `shape.color` | nothing more |
+| `shape.join`, `shape.split`, `shape.delete` | what the old shape had: `of` (its id), `author`, `created`, `from`. `shape.delete` may have its `label` and `number`. So the text of its label stays in the file |
+
+- The edits of one kind by one person on one page are one record: the first, with what it replaced. An edit that changes nothing
+  (a move by 0, the same fill, the same label) is none.
+- The first draft is the `from` of the earliest `shape.outline` or `shape.class` record. Without one, it is the shape's own `prov`.
+- The history of a shape that is no longer in the document stays in the document's own list `records` (at the top level), with
+  its `shape.delete`; its comments go with the shape. At most 200,000: the page does not save more. Before 1.5.0, `records` is
+  a key of another program and is kept as it is. A reader before 1.5.0 put an unknown key under `extra`; `hwseg.labels` takes back
+  from there what looks like a record, and leaves the rest. A record that breaks a rule of the table above (written by
+  another program, say) is not read: it goes under `extra.records`, before what is there, each once.
+- Two copies of a record are joined field by field, whatever their order: a value before none, a name before "anonymous"
+  (`by`, `author`, `from.annotator`), and else the larger one; of copies of different times, the earlier one whole
+  (`records.ts` `sameRec`, `hwseg.labels.join_records`; the cases are in `tests/fixtures/history/join.json`).
+- A merge (`hwseg.merge`) takes the shapes of the label sets it takes, and of a merged file those of the person whose sets
+  it takes: a shape in no set is the person's in its id (`<person>/<id>`), else its author's; only a shape of nobody goes
+  with the first input of the file. Merged again (`hwseg.merge.inputs_of`: one input per person, also for someone with
+  shapes but no set), each shape is there once, with the id it had, and each provenance record once (#562). When someone's
+  own file comes in place of their labels in a merged file, their file decides about their shapes: the comments others
+  wrote on them there go to every copy, and a deletion in another file to their copy, but edits there (outline, label,
+  name, color) stay in the merged file. A merged file given as one input that would take the sets of several people is
+  refused. The merge names what it did not take, in its report and in the inputs of the candidate records (`not_taken`):
+  shapes by `sets`, `tasks` and `people`; the labeled `voxels` of each set (of a candidate set that the merge makes again,
+  those a person painted); `records` that went nowhere; and the `edits` that stay in the merged file, each with the
+  shape's id there, who (`by`), what (`outline`, `label`, `name`, `color`, `join` or `split`) and the `record`. When some
+  of a person's work is not in the result, the merge says so in a warning, with counts and names.
+- A merge (`hwseg.merge`) keeps the records of each shape, with the `shape` id they had, and joins the `records` of every
+  input, each once (by `kind` and `id`). A shape that one input deleted and another still has stays, with the deletion, and
+  a person decides: its `shape.delete` names the same id, author and time it was drawn (`of`, `author`, `created`), by the
+  rule of copies below (`of` may end with "/" and the id). An author "anonymous" (a copy saved without names) matches any.
+  A copy in the file that holds the deletion is one that the person kept: it gets none of these records. A deletion in a
+  merged file of one person's copy (`of` is `<person>/<id>`) is of that copy: only that person's copies get it. The edits
+  of the deleted copy (outline, label, name, color) stay in the list: they are of that copy, not of the one that stays.
+- **One shape in several files (#469).** Two shapes are one when they had the same id in the file they were drawn in, the
+  same `author` (none for a model's shape) and the same `created`. The same id alone is not enough, and a copy saved without
+  names is another shape. Shapes without an author that a program numbers and gives one time are one shape in every file, and
+  share their comments. A merge gives every shape it copies `properties.shape`, the id it had there; `properties.shape` counts
+  only when the shape's id is that id or ends with "/" and it. Of a shape that several files have, the merge keeps the outline
+  of each copy in its person's set, and each copy keeps its own history and gets the comments of all copies, read as one list
+  is read (`comments.ts` `joinCopies`, `hwseg.labels.join_copies`; the cases are in `tests/fixtures/history/same.json`). A text
+  that somebody other than its writer took away or replaced in one copy stays as `comment.was`. Copies that together would
+  have more comments or records than a shape can have keep their own, and the merge's report says so (`same_shapes`), with the
+  records it left out. The order of the files does not matter, and joining again changes nothing. The page opens the copies
+  with one thread: a comment goes to every copy. A shape that one file has stays as it is.
+- A save without names changes `by`, `author` and `from.annotator`, in the shapes and in `records`. "Omit my current name"
+  changes `by` where it is the current name.
+- The page shows the history of a shape of a file in its box: one line, such as "Drafted by a model (cellpose 3.0.10),
+  edited by two people." or "Drafted by Ana, edited by Ben.", then each edit, oldest first. A draft by a person is named by the
+  shape's `author`. It has no tool yet that joins or splits shapes; such records are read and kept.
+- Nothing in the history says how much a shape counts. Training and benchmarks read the voxels and their provenance as before
+  (`training_targets`, `evaluation_labels`). A group decides which shapes go into a benchmark set ([QA.md](QA.md)).
+- The limits of comments hold for each shape: at most 1,000 records of other kinds, and the earliest stay, so a cut never
+  takes the first draft away. `records` has at most 200,000.
+
 ## Provenance
 
 Every label points to a provenance record:
@@ -313,7 +390,7 @@ the file first (`PIL.ImageOps.exif_transpose`), or read it with a program that d
 
 ```json
 {
-  "schema": "hwseg.labels", "schema_version": "1.4.0", "doc_id": "...",
+  "schema": "hwseg.labels", "schema_version": "1.5.0", "doc_id": "...",
   "volume": {"shape": [z, y, x], "voxel_size_um": [...], "origin_um": [...], "level": 3, "dandiset": "000108", "asset": "..."},
   "classes": {"1": "background", "2": "nucleus_soma", ...},
   "provenance": [{"id": 1, "source": "human", "annotator": "a1", "date": "2026-12-15", "confidence": 0.9}, ...],
@@ -327,6 +404,8 @@ the file first (`PIL.ImageOps.exif_transpose`), or read it with a program that d
                    "properties": {"tool": "trace", "kind": "line", "fill": false, "mode": "add", "level": 3},
                    "label": {"source": "list", "list": "regions", "text": "cortex", "class": 5},
                    "author": "a1", "created": "2026-12-20T15:00:00.000Z"}],
+  "records": [{"id": "...", "shape": "s9", "by": "a2", "at": "...", "kind": "shape.delete", "of": "s9", "author": "a1", ...}],
+  "numbers": {"6c60ebdd": 5},
   "version": {"number": 2, "content_hash": "sha256...", "parent": "sha256...", "author": "...", "date": "...", "message": "..."},
   "history": [ {version 1 record} ]
 }
@@ -372,6 +451,7 @@ in `packages/annotate/src/project.ts` for the page; security review finding F12,
 | Decoded bytes of all stored chunks, from the declared shapes | 256 MiB in the page, 2 GiB in `hwseg` |
 | Provenance records | 65,535 |
 | Annotations | 200,000 |
+| Records of shapes that are no longer in the document (`records`) | 200,000 |
 | Points of one polygon or polyline | 10,000 |
 
 The page's cap on decoded bytes is lower because Python in the page runs in WebAssembly: a file of a few MB whose chunks
@@ -436,7 +516,9 @@ says it was made by ...", and nothing verifies it.
   traced shapes, and the annotation fields `label`, `author`, `created` (`kind` / `fill` are checked only on traced
   shapes, `properties.tool == "trace"`; `properties` stay free-form for every other tool); 1.2.0 (issue #148) the label
   record rules above; 1.3.0 (issue #25) the annotation-merge conventions below, which add no field but change what some
-  values mean; 1.4.0 (issue #152) `rings_um`, and an outline without its fill marks nothing.
+  values mean; 1.4.0 (issue #152) `rings_um`, and an outline without its fill marks nothing; 1.5.0 (issue #451) the
+  top-level `records` and the kinds of the history of a shape, and `numbers` (optional). Readers before 1.5.0 refuse the files that this version
+  writes, which are all 1.5.0.
 - A point of a plane-bound polyline may be off its plane by at most 1/100 of a voxel along the plane's axis.
 - Different major version: refused with a `SchemaError`. Class ids never change meaning within a major version; new
   classes take new ids.
@@ -485,6 +567,20 @@ contain no double underscore, so the first `__` splits the name. The set's `task
 than 64 characters before it builds anything. Provenance: author sets keep the author's `human` records (`annotator` =
 the user id); candidate and accepted sets use `consensus` records whose `params.status` is `"candidate"` or
 `"accepted"`, with the rule and its parameters.
+
+The page opens a merged document with all its sets (issue #453). Of each task it paints the accepted set, else the candidate; the
+sets of the persons, and a candidate derived for a task that nobody labeled, are layers that start switched off. The shapes
+of every person are there as outlines, and keep their author, editors and comments. A person's shape can be edited as in any
+other file ("Edited shapes" above): the edit changes that person's set only, and the candidate and the accepted set stay as they
+were. Saving writes every set.
+
+A new shape goes into the set of who drew it, never into `<task>`, which means that a reviewer accepted it. When the person has a set
+in the file (by the id, or by the one name that the merge recorded for it), that is the one. Otherwise the page makes `<task>__<id>`
+from the name that the person gave: without accents, other characters than letters, digits and `_` as `-`, cut to the length above.
+Without a usable name, or when names are left out of the file, it is `<task>__new`.
+
+Files of different levels are merged on the finest level among them, as that file has it. The shapes of a coarser file keep their
+outline, class and voxels when the page opens the result: their voxels are blocks there, larger than what the outline fills.
 
 ### Names in merged documents
 

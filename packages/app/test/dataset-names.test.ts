@@ -27,14 +27,13 @@ const KNOWN: Record<string, Record<string, number>> = {
   // names and colors of stains (step 4)
   'packages/app/src/stains.ts': { YO: 1, NN: 1, LEC: 1 },
   'packages/app/src/structures/panel.ts': { YO: 1, NN: 1, LEC: 1, NPY: 2, SST: 2, CR: 1, calretinin: 1 },
-  'packages/app/src/compare/set-views.ts': { YO: 1, NN: 1, LEC: 1 },
   // labels, projects and links that do not ask the image for its dataset (step 5)
   'demo/trace-ui.js': { '000108': 1 },
   'demo/project-ui.js': { '000108': 1 },
   // the start, the texts and the pickers (steps 5 and 6); MITU01 also: only its slabs have places in the MRI (#376)
   'demo/shell.js': { '000108': 4, MITU01: 8, YO: 5, NN: 3, LEC: 2 },
   'demo/index.html': { '000108': 1 },
-  'packages/app/src/front/index.ts': { '000108': 1 },
+  'packages/app/src/front/cards.ts': { '000108': 1 },
   // what only some datasets have (#376)
   'packages/app/src/compare/slab-near.ts': { MITU01: 2 },
   'demo/route.js': { LEC: 3, CD31: 3 },

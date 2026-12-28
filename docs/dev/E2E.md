@@ -7,7 +7,7 @@ through Playwright, with software WebGPU (SwiftShader), and exits nonzero on a f
 | ----- | --------- | ------- |
 | CI, every PR and push to `main` | the tests named in the `e2e_shards` jobs of `.github/workflows/ci.yml`, in parallel shards (plus the node-only ones in the `js` job) | automatic |
 | Slurm or a workstation | every test, CI and Slurm-only, in a fixed order with a summary | `scripts/e2e.sh`, `sbatch scripts/slurm/e2e.sbatch` |
-| Nightly, against the deployed site | the tests that support a live URL (today `smoke`) | `.github/workflows/live-check.yml` |
+| Nightly, against the deployed site | the tests that support a live URL (today `smoke` and `archive_lists`) | `.github/workflows/live-check.yml` |
 | An ORCD GPU node | timings with hardware WebGPU | `sbatch scripts/slurm/gpu_bench.sbatch` |
 
 ## Set up once
@@ -93,7 +93,8 @@ without editing the script. Each test gets these variables, and the rest of the 
    `--all` or `--only`.
 3. `tests/test_e2e_coverage.py` (in the Python CI job) fails until the test is in exactly one of the two places, and checks
    that `scripts/e2e.sh --list` agrees.
-4. The bare address shows the front page (issue #289), which does not start the app: open `?app=explore` for Explore.
+4. The bare address shows the front page (issue #289), which does not start the app: open `?app=explore` for Explore. That loads no image: name one, as in
+   `?app=explore&sub=MITU01` (its first slab, as before) or `&sample=33`.
 5. To have the nightly check run it against the deployed site too, read `LIVE` (load pages only; never write to the site)
    and write `RESULT_JSON`, so a failure issue can name the failing checks.
 
@@ -106,6 +107,17 @@ small committed reference (`demo/test/onnx_csp/`); it gets the U-Net's weights f
 registry's files; CI restores it from its cache, keyed by the file's SHA-256), and without it downloads them once into
 `build/weights-cache` (`WEIGHTS_CACHE`) with Node, checked by size and SHA-256 (`scripts/fetch_weights.mjs`), so it also
 runs where headless Chromium cannot reach the Hub.
+
+## Lists of the archive
+
+Issue #414. For the note on missing parts, the page asks the data archive for one list of files for each strip. In the browser tests these lists
+come from a record, `demo/test/archive_lists.json`: `watchCsp` sees to it, and a test without it calls `recordedLists(browser)`
+(`demo/test/archive_lists.mjs`). Image data and what describes them still come from the archive.
+
+- **A test opens a strip that is not in the record:** the archive is asked, and the last lines of the test (`LISTS ...`) name the strip and
+  the command that records it.
+- **Every night** `archive_lists_test.mjs` compares the record with the archive. If it finds a difference, look at the archive first. Write
+  the record again only when a person agrees that the archive has changed: `node demo/test/archive_lists_test.mjs --write`.
 
 ## Shards
 
@@ -128,7 +140,7 @@ CI test is in exactly one shard and that every shard has tests. When a shard gro
 
 - **In a pull request that touches nothing the page is made of or tested with** (issue #414). `scripts/ci_browser_tests.py` names
   the files that are safe: texts and pictures in `docs/`, the sketches in `docs/design/`, `README.md`, `CONTRIBUTING.md`, the tests in
-  Python, and the Python in `src/hwseg/` that the site does not use. Everything else, a new kind of file too, runs every test.
+  Python, and the Python in `src/hwseg/` that neither the site nor a browser test uses. Everything else, a new kind of file too, runs every test.
   - The site is still built, and the Python and JavaScript jobs run.
   - `main` runs every test before it publishes such a change: the run that skipped them does not count as passed in full.
   - To run them all the same: **Run workflow** (CI) on the branch.
@@ -140,7 +152,7 @@ CI test is in exactly one shard and that every shard has tests. When a shard gro
 ## The nightly live check
 
 `.github/workflows/live-check.yml` runs at 05:17 UTC and on demand: `scripts/e2e.sh --live https://sensein.github.io/allineate/`.
-Today that is the smoke test: the page loads, the service worker controls it, the Neuroglancer hook is ready, the sidebar
+Today that is the smoke test and `archive_lists` ("Lists of the archive" above). The smoke test: the page loads, the service worker controls it, the Neuroglancer hook is ready, the sidebar
 has choices and an image layer, the Python self-test passes, the hello demo and the blob demo (`03_blobs.py`, through the
 Python panel as a visitor runs it) finish on the default view, a link that names the retired model `hier_regions` opens with it and
 runs it on a small view, and no page error or failed request appears. It only reads: it loads

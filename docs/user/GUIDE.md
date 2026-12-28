@@ -55,7 +55,11 @@ To run the app from a checkout instead, see the [developer guide](../dev/GUIDE.m
 
 ## 2. Find and open a sample (Explore)
 
-The app opens in Explore. The left side lists every sample (slab) of DANDI 000108, read live from the DANDI API. If the
+The app opens in Explore, with nothing loaded yet. In place of an image it shows a few examples, and the ways to open a dandiset, a folder
+or a project file. Work that this browser kept and that you did not save is named there too. A link or an address that names a sample opens it at once,
+for example `?app=explore&sub=MITU01&sample=33`.
+
+The left side lists every sample (slab) of DANDI 000108, read live from the DANDI API. If the
 API does not answer, the app uses a stored copy of the list and says so.
 
 ![Explore: the samples of subject MITU01 that have YO, one row each with a small picture and its stains, and sample 38 on screen.](img/explore.jpg)
@@ -65,6 +69,7 @@ API does not answer, the app uses a stored copy of the list and says so.
 2. In the same panel, **Order** puts the samples along the brain, by number or by date. **Group by** and **Then by** sort them into groups by subject,
    stain, region or month of imaging. Grouped by stain, a sample stands under each of its stains. A dashed line says where
    sections are missing. For MITU01 the order along the brain was measured; for the others it follows the sample numbers.
+   The macaque sections of 001762 follow their numbers too. **note** marks those whose order is in question: point at it, or open the details, to read why.
 3. Each row shows a thumbnail, the name and the stains of a sample. **incomplete** marks one with strips that DANDI does not
    have. The arrow at the end of the row opens the details: the number of strips, the voxel size, the size on DANDI, the region,
    the acquisition date and a few fields from the sample's metadata file (pathology, fixation, embedding, microscope).
@@ -116,7 +121,12 @@ JPEG file is loaded as a whole: from 20 MB on, the page says how large it is bef
 - OME-Zarr 0.4, 0.5 and 0.6 are read, with whole numbers of up to 32 bits and 32-bit floats. Of a time series, the first time point
   is shown. When a file cannot be opened, the page says why.
 
-The bar under the image shows the plane, with a slider and the keys **Page Up** and **Page Down**, and the pixel size. Click
+The control for the **planes** is at the right end of the bar above the image, for every image and in every mode: the direction, one plane back
+and forward, a slider, and **Middle**. On a touch screen the slider is wider. The keys are `,` and `.` or **Page Up**
+and **Page Down**; with Shift, `,` and `.` go ten planes. Planes have the numbers of Neuroglancer, which count from 0, as links and files do; the range is in brackets. A slab is bent, so
+**Middle** goes to the middle of the tissue at the place you look at. Sections are separate pictures and have one direction.
+
+The bar under the image says which section it is, and the pixel size. Click
 the pixel size to give or correct it. Shapes stay where they are in the image.
 
 #### Images together
@@ -216,20 +226,46 @@ which. If the content of a file changed, the project does not open.
 
 ## 3. View it well: channels and navigation
 
-![An opened sample: YO and NN of the same acquisition as two channels, with the composite preset.](img/explore-open.jpg)
+![An opened sample: YO and NN of the same acquisition as two channels, in green and magenta.](img/explore-open.jpg)
 
 **Display.** Press **Display** at the lower left of the image, or the key **C**. The panel is the same for every image and in every mode. Drag it by its title to where you want it; the arrow in the title folds it. Tick a stain to show it. Click the name of a channel to set its black
 point, white point and gamma, or press **Auto**. **Only** shows one channel alone, and **Reset** takes a channel back to how it opened. **More** has
-brightness, contrast, opacity, the background and the colors: **Gray**, **Fire**, **Red-green** and **Composite** set the colors of every channel at once,
-and **Original** brings back the stains and colors that were on screen before you changed them. The first channel is the main stain: models and Python read it.
+brightness, contrast, opacity and the background. Press the color of a channel to make it gray, fire or any color. **Distinct colors** gives all that are shown
+colors that can be told apart, and **Original** brings back the colors from before. No color shows or hides a channel ([Colors](CHANNELS.md#colors)). The first channel is the main stain: models and Python read it.
 [CHANNELS.md](CHANNELS.md) describes the panel in full.
+
+**Regions.** Some images have labels: brain regions or layers that somebody drew or a program made. For these, **Display** has a line **Regions**.
+It is off at first. Switch it on to see the outlines over the image. Point at a region, or touch it, to read its name and the
+larger parts of the brain it belongs to. With the mouse, your annotations at that place are named below it
+([section 4](#4-draw-and-label-regions-annotate)). The line below the name of the labels says which template and which atlas they come from.
+**The warning sign** above the image shows how many warnings hold for what is on screen, such as "Made by software, not checked by an
+anatomist." Point at it, or touch it, to read them. **How sure is it?** shows what the file says about its own errors. A picture saved with
+the camera of the viewer has the outlines and that first sentence in it. A broken line marks a region that the file says not to use. When several sets exist, choose one from the list.
+Entries that start with **How sure** show, as colored areas, where the regions of a set are tested, not tested, or close to a border. The name
+under the pointer says the same for one place. If the order of some sections is in question, the warning sign names them. A link
+keeps the layer on. If something is wrong, mark it in **Annotate** and add a comment. The regions of a slab fit its strips at their
+corrected places. They go off while **Strips where the files put them** is on, and need the whole slab. Even illumination does not matter to them.
+
+**Regions over the MRI.** The MRI beside a slab of MITU01 shows its own regions, not those of the slab. They have the same names and colors, so a region
+looks the same on both sides. They reach as far as the MRI does. They come coarse first and get sharp when more has loaded. The set **layers** follows
+the cortex. The set **regions** is coarser there than on a slab (0.48 mm), and its outlines often run outside the brain, by about 0.6 mm and in places more than 1 mm. The MRI
+itself lies about 1 mm off the slab (median of all slabs), so the pointer does not mark exactly the same place in the two views. The warning
+sign says so. The photo has the regions of the slab.
+
+**Regions over all slabs on the MRI.** The view of all slabs on their MRI has the same line **Regions**, with the regions of the MRI. Outlines and names
+show in the xy, xz and yz views, over the MRI and over the stains. A slanted cut and the sections in the 3-D view show regions with **Fill** only, without names.
+The outlines come coarse and get finer as you zoom in. The slabs lie about 1 mm off the MRI, so over a stain the regions can be off by that much.
+The choice stays when you open a slab and come back.
 
 **Even illumination**, at the top of the **Display** panel, removes the strips, the fine lines and the change of brightness with
 depth from the display. It is on at first; the switch or the key **I** shows the stored image. Next to it the page says what
 you see: **even**, **stored** or **no correction**. Click that for the reason. The correction can also add soft light or dark
 patches that are not in the tissue, so compare a finding with the stored image. It changes what you see only: models and
-Python read the stored values. The switch also joins the strips where they fit together and shows the sharper one where two overlap,
-because the archive often states their places wrongly. All stains of a slab move together, so they stay on each other. The note says how far tissue moves
+Python read the stored values.
+
+**Where the strips lie** does not depend on it. The page puts the strips of a slab where they fit together and shows the sharper one where two overlap,
+because the archive often states their places wrongly. All stains of a slab move together, so they stay on each other. To check the original data, open
+**More** in the **Display** panel and check **Strips where the files put them**. Even illumination and the regions are off meanwhile. The note says how far tissue moves
 and what could not be measured; [STRIPS.md](../models/STRIPS.md) has the details. Shapes do not move: the note says when some were
 drawn with the strips at other places. A link opens with the setting it was copied with, and older links open as stored. An address
 that you write yourself, such as `?sub=MITU01&stain=NN&sample=33`, opens with it on; add `&even=0` for the stored image. Slabs are bent, so **Go to the middle of
@@ -272,11 +308,15 @@ The MRI was placed automatically. The number that each view gives for its own sl
 104 (5.1 mm) and of 72 (3.8 mm). In four slabs checked at the corrected places, half of the outline lies within 0.7 to 1.9 mm of the MRI, and
 some places are off by more than 4 mm. The menu of the MRI view says so too.
 
-Shapes are drawn and changed in the views of stains only. In the MRI and the photo, dragging with **Select** moves the image, also on a
-point of a shape. With the other tools, hold Space and drag there, or drag with the middle button.
+**Draw on the photo:** the tools work there as in the views of stains, once the photo is there. Such a shape belongs to the photo: its points are
+pixels of the upright photo, and it stays on it at every depth. The list says **on the photo**. The size is in pixels. It is not in the
+views of the stains, and it says nothing about their voxels.
 
-For some slabs the files put strips at wrong places. With **Even illumination** on, the strips stand at corrected places, and the MRI and
-the photo follow them. With it off, the page names each strip that is more than 0.24 mm off (two voxels of the MRI), and says how far.
+In the MRI, shapes cannot be drawn or changed yet. There, dragging with **Select** moves the image, also on a point of a shape. With the
+other tools, hold Space and drag, or drag with the middle button.
+
+For some slabs the files put strips at wrong places. The page shows the strips at corrected places, and the MRI and
+the photo follow them. With **Strips where the files put them** on, the page names each strip that is more than 0.24 mm off (two voxels of the MRI), and says how far.
 
 The name on a view is its menu. A name in it shows only that stain, and a box adds a stain in color. **Match brightness to this
 place** sets the range from the part of the image on screen, which helps at cell level. **×** takes a view away and **+ View** adds one,
@@ -286,8 +326,12 @@ The page chooses the grid that shows the images largest, and **Layout** changes 
 next. Double-click a view in Explore, press Enter or use its button to make it large; Escape goes back. The views move together and a small cross
 shows the place of the cursor in the others. **Layout** can let each move by itself. Every view has its own scale bar.
 
+**Display** is about the view that you click. Its name stands at the top of the panel, with the names of the other views, which can be
+pressed too. In a view of stains the panel has the stains: tick the ones that this view shows, and set their range. In the view of the MRI,
+the photo or another slab it has the settings of that picture, as for an [opened image](CHANNELS.md#views-side-by-side).
+
 The choice stays when you open the next slab and when you go to Annotate. Links and project files keep it. A shape
-that you draw in one view shows in all of them. You can draw in the views of stains only, not in the MRI or the photo. Models, exports and labels do not depend on the views.
+that you draw in a view of stains shows in all of them. One that you draw on the photo shows on the photo only. Models, exports and labels do not depend on the views.
 
 ### Compare stains and sections
 
@@ -304,7 +348,7 @@ image is an outline in the others.](img/compare-images.jpg)
   what is known: same section, neighboring section, another section, another subject, or not known. The same number of two subjects
   is not one section. Without a subject in the name, a number read from names in two folders is not taken for one section either: type
   the section under **Sections and contrasts** when it is. The view with the blue frame is the active one.
-  The bar, `F`, the wheel and Page Up and Page Down work on it.
+  The control for the planes, `F`, the wheel and Page Up and Page Down work on it.
 - The views are **linked**: they move and zoom together, by size in micrometers. A blue mark shows the place of the cursor in the
   other views. **Let go** moves a view alone, and **Link again** brings it back.
 - **Images with different pixel sizes** can stand in one stack when their files give the size. Leave the pixel size empty when the page
@@ -340,7 +384,7 @@ Click **Annotate** in the top bar (or on the sample's panel). The tools are in o
 the label, what the tool can do, undo and redo, and the planes. The line at the upper left of the image says what to do next. The list of
 your annotations is on the right, or under the image in a tall window. **List** hides it.
 
-![Annotate: the tools in one bar over the image, three shapes on one x-y plane, one of them filled and selected, and the annotations by label on the right. The scale bar is 5 mm.](img/annotate.jpg)
+![Annotate: the tools in one bar over the image, three filled shapes on one x-y plane, one of them selected with its tools in the bar, and the annotations by label on the right. The scale bar is 10 mm.](img/annotate.jpg)
 
 **Draw a shape.** Each shape is bound to the plane you draw it on.
 
@@ -355,13 +399,17 @@ Freehand and Polygon close every shape and fill it with its label. **Add** (`A`)
 label or takes it away. The two keys also switch **Close and fill** on. To fill a line later, select it and press **Close and fill** in the bar. The
 page closes it with a straight line and says how long that line is. **Remove fill** takes the fill away again.
 
+To see the image under filled shapes, open **Display** and go to the line **Annotations**, below Regions. **Fill** (`Shift + H`) shows or hides the
+fill of all shapes, and **Opacity** makes it lighter or stronger. This changes only what you see: no shape and no file changes. With the fill off, a
+cut-out has a red outline. Labels of a file that have no outline are not shown then; the page says so. Links and projects keep the choice.
+
 A line has no area. It is saved, loaded and exported as a line, and it is never part of the painted labels.
 
 - A shape belongs to the plane it began on. While you draw, the wheel, the keys and the slider do not change the plane. Finish the
   shape (Enter) or cancel it (Esc) first. Ctrl and the wheel still zoom.
 - The planes are at the right end of the bar. The menu chooses the plane to draw on: `xy`, `xz` or `yz`. The buttons ‹ › (or `,` and `.`) move
-  one plane; with Shift, `,` and `.` move ten. The slider jumps. The marks on it are planes with annotations, in the colors of their labels. Click a mark to go there.
-  On a tablet the slider is over the lower part of the image.
+  one plane; with Shift, `,` and `.` move ten. The slider jumps. The marks on it are planes with annotations, in the colors of their labels. Click a mark to go there. With a finger, tap near
+  a mark, and tap again for the next one if two lie close together.
 - **Keys:** `V` select, `D` freehand, `P` polygon, `1` to `9` a label, `H` hides or shows the selected shape, `F` the next stain. Esc goes
   back to Select. **?** in the top bar, or the key `?`, lists them all.
 - **Move the image while you draw:** hold Space and drag, or drag with the middle button. It works with every tool, also between two
@@ -393,15 +441,23 @@ takes a few seconds, because Python is loaded for it.
 
 **Edit a shape.** With **Select**, click a shape on its own plane, or its row in the list. It shows its points. Drag a point to move it, drag the outline to add
 one, and double-click a point (or choose it and press Delete) to remove it. Hold Shift and drag to move the whole shape. A drag without Shift moves the image. Esc ends the selection.
-**Delete** in the bar (or the key Delete when no point is chosen) removes the whole shape. **•••** has what is seldom needed for the selected shape: **Simplify** removes
-points, and **Open / close** turns a polygon into a line and back. Each edit is one undo step.
+The bar shows what else you can do with the selected shape: **Fill** or **Remove fill**, **Open** (it becomes a line) or **Close**, **Simplify** (fewer points), and
+**Delete point** for a point that you clicked. The box of the shape says how many points it has, and how far **Simplify** may move the outline.
+
+**Delete a shape** with the trash at the end of its row in the list. The shape need not be selected. With a mouse, the trash shows when you point at the row, and
+always on the selected shape. The key Delete works too, when no point is chosen. While the row is not on the screen, as with the list closed, the trash is in the bar.
+The page says what it deleted, with **Undo**. Each edit is one undo step. The other shapes keep their names: after Cortex 1 is deleted, Cortex 2 stays
+Cortex 2, and no number is given twice, also after **Undo**, a reload, or when you open the saved file again. When two people have the same number, as after you open somebody's file, the names say whose they are: Cortex 1 · Ana.
 
 **The annotations** are in the right panel, grouped by label. The heading of a label has its color, its name, its number key and an eye.
 Under it, each shape has one row: what kind it is (a wavy line, an outline or a filled area), its name, an orange dot while it is not saved,
-the plane and the stain it was drawn on, and an eye.
+the plane and the stain it was drawn on, an eye, and a trash.
 
 <img src="img/regions.png" width="280" alt="The annotations, grouped by label, and the box of the selected shape with its name, label, color, plane, stain and area.">
 
+- Point at the image to read what lies there: the region, when **Regions** is on, and then each annotation whose area holds that place, the
+  smallest first. A closed outline counts without its fill, a line within a few pixels, and a cut-out says "cut out". There are at most four,
+  and then how many more. Hidden annotations are not named, and nothing is while you draw or drag. On a touch screen, a tap names the region only.
 - Click a heading, or press its number, to draw with that label next. The tool stays as it is. **＋** adds a label.
 - Click a row to go to its shape and select it. A shape that you draw, or select in the image, marks its row.
 - The eye hides a shape or shows it, and the eye of a heading does so for all shapes with that label. With Alt, only that label is shown.
@@ -438,7 +494,7 @@ their class until you give the label another one.
 **Zoom in before the first shape.** The first shape decides from the zoom how fine the labels are, also from plane to plane. Zoomed
 out, each shape fills many planes of the image, and shapes on planes nearby lie on top of each other. The page warns you on the image
 when a shape would fill eight planes or more, and **Zoom in** goes to a zoom at which it fills fewer. If you already drew shapes that
-are too thick, undo them all and zoom in, or save your work and use **Clear**. The box shows the planes that a thick shape fills,
+are too thick, undo them all and zoom in, or save your work and use **Clear all shapes** under **•••**. The box shows the planes that a thick shape fills,
 such as "plane 1129 (fills 1120 to 1151)". After you load a file, a shape is
 called by the middle of the planes that it fills, and its row shows them.
 
@@ -446,9 +502,46 @@ called by the middle of the planes that it fills, and its row shows them.
 stains side by side). At the lower right are the place under the pointer (click to copy it), a scale bar, − and + to zoom, and
 **Fit**, which shows the whole slab.
 
+**Let a model find shapes (experimental).** Press **Run** in the bar (`R`). The column on the right then shows a second tab with the settings.
+
+1. Choose the model, the image it reads, and how many planes. Only what the model can use is offered. Today that is one model: the tissue outline.
+2. Choose the label for what it finds, and leave out small pieces if you like. **Run** works on the part of the slab that you see, on this plane.
+   You can go on drawing meanwhile. **Stop** ends it.
+3. What it finds is shown with dashed lines. It is only a proposal. **Keep** makes an annotation of it, **Remove** drops it. **Keep all** and
+   **Remove all** do so for all of them, and Undo takes a **Keep** back.
+
+A run never changes the shapes that are there. A kept shape is an outline without a fill, and the file says which model found it. Holes are not in
+the outline, and the page says how many there were. Running the same model again replaces its proposals that are still open in that place.
+You can correct a kept shape like one that you drew, also after you saved and opened it. Its history says which model drafted it, who kept it
+and who changed it.
+Proposals are not saved: keep the good ones before you close the page. No result has been checked by people, so look at every shape.
+
+**Find shapes with Python.** In the **Run** tab, choose **Python: tissue, an example** or **Python: your code**. **Read code** or **Open code** pulls out a
+drawer beside the image. Python runs in this page of your browser: it can read and change what the page can, such as your shapes. It loads the first time, and it cannot be
+stopped while it computes. For a loop without an end, close the tab and open the page again: it offers what you had not saved.
+
+```python
+# setting: smooth 300, 0 to 2000 um
+v = await ng.read(depth=1)                       # the image under the view (section 9)
+await ng.progress(0.2, "Smoothing")              # how far it is, from 0 to 1
+g = ng.util.gaussian(v.data, ng.util.sigma_vox(v, smooth))
+await ng.segmentation(g > 5, view=v)             # what is True here is outlined and proposed
+```
+
+- A line `# setting: name value, least to most unit` makes a box in the tab. The code reads it as a number with that name.
+- Each connected piece becomes one proposed shape with the label that you chose. Points from `ng.annotations` are not shown here.
+- While it runs, the tab shows the time, the step (loading Python, reading the image, computing, making outlines) and what `ng.progress` says. The
+  page can draw only while the code waits, so put `await ng.progress(...)` in long loops.
+- Until it ends, the shapes, the tools, the planes, other images, the code and **Save** wait. You can still move and zoom the image and use **Display**.
+- What the code prints, and any error, is under **Output**.
+- **Change this code** copies the example to your code, which this browser keeps. A project file holds it if you tick that box when you save.
+- A kept shape names the code by its fingerprint (SHA-256), its settings and the image. A project file also holds that code, once, unless you leave
+  Python code out. The file of **Export** and a link do not hold it.
+- Code from a link or a file never runs by itself: you read it first ([PYTHON-REVIEW.md](PYTHON-REVIEW.md)).
+
 **•••** in the top bar holds what you need less often: **Open data**, the results of software in the view with a box for each (`M` hides and shows them),
-**Hide results of software (blind)** for labeling a gold set, how new outlines are smoothed and simplified, **Fill polylines** (for polylines drawn with
-Neuroglancer's own tool), **Clear**, **Viewer controls (Neuroglancer)** and **About**. Esc or a press elsewhere closes a menu.
+**Hide results of software (blind)** for labeling a gold set, how new shapes are smoothed and simplified, **Clear all shapes**, **Viewer controls (Neuroglancer)** and **About**. Esc or a press elsewhere closes a menu.
+If the view has lines that were drawn with Neuroglancer's own tool, **Fill lines drawn in Neuroglancer** is there, too: it makes filled shapes of them.
 
 **In a small window,** such as a phone, there is no room to draw. Annotate then shows a short message. A larger window, or a turned
 device, brings it back with your shapes and with a shape you had begun. Explore works at every size.
@@ -493,19 +586,31 @@ replaced before you say yes.
   person can see it.
 - Not kept: a polygon that is not finished, a comment that was not sent, annotations drawn with Neuroglancer's own tools, and corrected image facts.
 - Undo starts new after the work is brought back.
+- The shapes of a layer that you had hidden come back too, also with a link. If the image shows more shapes than the list has, Save says how many
+  and asks first.
+- If the image takes long, the page says after ten seconds that your unsaved work waits for it. **Save project** waits for that work, too, and asks before
+  it makes a file without it.
+- **Reload frame** in the browser's menu loads only the image view again. Saved and unsaved shapes and comments stay, also those of a file.
 - Each tab brings back its own work first. If another tab left work on the same image, Annotate then asks about that. Bringing it back
   replaces what you see, and your own work stays in the browser for next time.
+- **Delete it** takes the work away from every other tab at once. If its own tab was only still loading, that tab can have it back for 10
+  minutes. After that any open page of the app removes it from the browser. If none is open, it goes with your next visit. The page says so for
+  some seconds, with **Delete for good now**, which removes it at once.
 - If the last change before the reload may be missing, the page says so. Check the shapes before you save.
-- If the browser has no room, the page says so. Save the project then.
+- If you change something before your work is back, what you do now counts, and Annotate asks about the older work.
+- If the browser has no room, the page says so, also before it brings back other work. Save the project then.
 
 Shapes loaded from a project or a label file can be edited like your own. Each keeps who drew it, and the file records who
-edited it and when. When a shape's outline or fill must stay as it is, its box in the right panel says why: for example a
+edited it, when and how. The box of such a shape in the right panel says it in one line, such as "Drafted by a model, edited
+by two people.", and lists the edits under it, oldest first. When you delete such a shape, its comments go, and the file keeps
+who drew it and who deleted it. In a merged file, a shape that two people had in their files is there with the outline of
+each, and both share one thread; each keeps its own history. Its box says "Also in the labels of Ben", and whether his
+outline is another. When a shape's outline or fill must stay as it is, its box says why: for example a
 shape with holes or more than one piece, or labels where another tool painted over the shapes.
 A reload does not bring back what came from a file: its shapes, its other labels and their comments. Their outlines are not drawn then.
 The page says what the saved file has that is not here, counts it as not saved, and asks before you save. Open the file again to have them.
 Your own shapes come back with the reload, and Save waits until they are back. With more than 20, they wait for your approval in the bar
-above, and Save asks first. The page says which ones the reload could not bring back, for example over the limit of 500, or on a layer that is
-hidden or gone.
+above, and Save asks first. The page says which ones the reload could not bring back, for example over the limit of 500.
 [PROJECT-FILE.md](PROJECT-FILE.md) gives the details: what is saved, the limits on files from others, and how to read a
 project file in Python.
 
@@ -520,9 +625,24 @@ shapes are not filled, with an option to omit your current name. Then it downloa
 - the painted labels of each label set;
 - a provenance record and a reference to the volume.
 
+With shapes on the photo, too, you get a ZIP with two label files: `labels-trace.json` for the stains and `labels-trace-photo.json` for the photo.
+**Load labels** reads each of them. The one of the photo needs the photo beside the image.
+
 **Load labels** (in the same place) opens such a file again for the same volume. The evaluation code in `src/hwseg/` reads
 the same format. A label file made before outlines could have holes (label format older than 1.4.0) is not opened: the page
-says so on the image, in every mode, and does not change the file.
+says so on the image, in every mode, and does not change the file. A file that cannot be opened leaves the view as it was.
+
+A file that was merged from the labels of several people (`hwseg.merge`) shows the accepted labels filled, or the merged ones when
+nobody has accepted them yet. What each person drew is there as outlines. The box of a shape says from whose labels it is, and **Find**
+finds a person's shapes by that name. In Explore, a click on a layer such as `trace: regions__alice` shows that person's labels
+filled. Saving keeps everything.
+
+- What you draw goes to your own labels in the file, under the name you gave. It never counts as accepted. When you give no name,
+  the list says "after the merge" instead.
+- When the people drew at different zoom levels, the file has the finest of them. Shapes from a coarser one keep their outline: the
+  box of the shape says so. To change one, change it in that person's own file and merge again.
+- The page opens up to 256 MB of labels, counted as they are in memory. The labels of each person add to it, so a merged file gets
+  there sooner than the files it was made from. If it is refused, merge fewer people into one file.
 
 ## 7. Compare samples and results
 
@@ -600,7 +720,8 @@ a note to check that it is the right one.
 
 ## 9. Models and Python
 
-Both will move to Annotate ([#450](https://github.com/sensein/allineate/issues/450)). Until then they run in Workbench, which has no button anymore: open
+The tissue model and Python run in Annotate ([section 4](#4-draw-and-label-regions-annotate)). The other models will move there too
+([#450](https://github.com/sensein/allineate/issues/450)). Until then they, and Python that adds layers, run in Workbench, which has no button anymore: open
 <https://sensein.github.io/allineate/?app=workbench>. Models are on the left, Python is in a pane beside the viewer.
 
 **Models.** No model has passed every acceptance gate yet, so the model menu offers only *None (image only)*. Tick

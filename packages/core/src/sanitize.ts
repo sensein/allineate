@@ -81,8 +81,11 @@ const DOC_ID = /^[a-z0-9]{1,16}$/;
 const DANDI_HOST = 'dandiarchive.s3.amazonaws.com';
 /** Kinds the page computes itself; reference models and the registry's programs come from the context. */
 export const BUILTIN_KINDS = ['cells', 'vessels', 'regions', 'hregions', 'onnx', 'py', 'trace'] as const;
-/** Label sets a traced layer may name (the semantic tasks of the label schema, demo/trace-ui.js TRACE_TASKS). */
-export const TRACE_TASK_NAMES = ['tissue', 'regions', 'layers'] as const;
+/**
+ * A label set's name (hwseg.labels SET_NAME_RE): a merged file has one for each person, `regions__alice` (#453). It only picks what a page
+ * draws of its own labels.
+ */
+const LABEL_SET = /^[A-Za-z0-9_-]{1,64}$/;
 const LAYER_TYPES = new Set(['image', 'segmentation', 'annotation']);
 /** Data formats a source may name; any other scheme (login flows, python://, gs://, s3://, file://, ...) is refused. */
 const FORMATS = new Set(['precomputed', 'zarr', 'zarr2', 'zarr3', 'n5', 'nifti', 'deepzoom']);
@@ -241,8 +244,6 @@ export interface RunContext {
   models: ReadonlySet<string>;
   /** reference-model kinds (the registry's onnxruntime-web models, nd-seg.js REF) */
   refKinds: ReadonlySet<string>;
-  /** label sets of traced layers (default TRACE_TASK_NAMES) */
-  traceTasks?: ReadonlySet<string>;
   /**
    * the model registry by id (registryMap of demo/models/registry.json): an exported-network run (`kind: 'onnx'`) is checked
    * against its entry (backend, precision, tiling, input spacing) and refused without one; a program or reference-model run is
@@ -426,8 +427,8 @@ export function checkRunParams(p: unknown, ctx: RunContext, levels: readonly Lev
   checkSrc(e, p.src, 'src', ctx);
   const L = checkLevel(e, p.level, 'level', levels);
   if (kind === 'trace') {
-    const tasks = ctx.traceTasks ?? new Set<string>(TRACE_TASK_NAMES);
-    if (typeof p.task !== 'string' || !tasks.has(p.task)) e.push(`task: one of ${[...tasks].join(', ')} required`);
+    if (typeof p.task !== 'string' || !LABEL_SET.test(p.task))
+      e.push('task: the name of a label set (1 to 64 letters, digits, _ and -) required');
     if (typeof p.doc !== 'string' || !DOC_ID.test(p.doc)) e.push('doc: a short id (1 to 16 lowercase letters or digits) required');
     if (p.loaded !== undefined && p.loaded !== 1) e.push('loaded: 1 or absent');
     return e;

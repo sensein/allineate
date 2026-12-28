@@ -62,5 +62,20 @@ await p.setInputFiles('#trace-load', { name: 'second-stain.json', mimeType: 'app
 const names = await images(); check('one shape on the first stain, and "Load labels" with a file of the second: it is refused, and the page says whose labels they are', err2 === '' && one.shapes === 1 && one.asset === lec && now.shapes === 1 && now.asset === lec && now.told.includes(`these labels are of the image layer "${names[0]}", and the shapes here are on "${names[1]}": save and clear them first`), J([err2, one.shapes, one.asset === lec, now.shapes, now.asset === lec, now.told]));
 const f5 = await save(); check('... and Save writes the one shape, on the first stain', f5.docs.length === 1 && f5.docs[0].annotations.length === 1 && f5.docs[0].volume.asset === lec, J([f5.q, f5.docs.map((d) => [d.volume.asset === lec, d.annotations.length])]));
 
+// ---- work that is not saved, and the second stain on top, over a reload
+const load = async () => { await p.setInputFiles('#trace-load', { name: 'second-stain.json', mimeType: 'application/json', buffer: Buffer.from(J(nnFile)) }); await sleep(3000); };
+const again = async (n) => { await p.reload(); await ready(); const ok = await until((k) => { const t = window.__shell.hook().trace; return t.shapes().length === k && !t.busy; }, n, 30000); await sleep(2000); return ok; };
+await p.evaluate(() => window.__shell.hook().trace.clear()); await swap(); await draw(0); await draw(800); await swap(); await sleep(1500); let ok = await again(2); now = await state();
+check('two shapes on the first stain that were never saved, the second on top, and a reload: both are back', ok && now.shapes === 2 && now.asset === lec && now.unsaved === 2, J(now));
+await load(); now = await state(); check('... and "Load labels" with a file of the second is refused', now.shapes === 2 && now.asset === lec && /save and clear them first/.test(now.told), J(now));
+const f6 = await save(); await p.evaluate(() => { const t = window.__shell.hook().trace; return t.edit(t.shapes()[1].id, { op: 'remove' }); }); await sleep(1500); ok = await again(1); const f7 = await save();
+check('one of the saved shapes deleted, and a reload: Save writes the other one, on the first stain', f6.docs[0].annotations.length === 2 && ok && f7.docs.length === 1 && f7.docs[0].annotations.length === 1 && f7.docs[0].volume.asset === lec, J([ok, f7.q, f7.docs.map((d) => [d.volume.asset === lec, d.annotations.length])]));
+await p.reload(); await ready(); await load(); await until(() => window.__shell.hook().trace.shapes().length > 0, null, 30000); await sleep(3000); now = await state();
+check('a file of the second stain while a reload still brings the shapes back: they do not mix', now.shapes === 1 && now.asset === lec, J(now));
+
+// ---- undo steps of the first stain do not come back into the labels of the second
+await p.evaluate(() => window.__shell.hook().trace.clear()); await swap(); await draw(0); await p.evaluate(() => window.__shell.hook().trace.undo()); await swap(); await load(); now = await state();
+const redo = await p.evaluate(() => { const t = window.__shell.hook().trace; t.redo(); return t.shapes().length; }); check('a shape on the first stain, Undo, a file of the second, and Redo: only the shapes of the file', now.asset === nn && now.shapes === 2 && redo === 2, J([now, redo]));
+
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 console.log(fails ? `${fails} failed` : 'all passed'); await browser.close(); srv.kill(); process.exit(fails ? 1 : 0);

@@ -24,8 +24,10 @@ import {
 export { mriFor } from './slab-mri.js';
 export { photoFor } from './slab-photo.js';
 export { slabBeside } from './slab-near.js';
+export { installStackChip } from './stack-chip.js';
 export { isResultLayer, isTraceLayer } from '../modes/state.js';
-export { fitTo, isNear, readViewSet, resultOver, resultsAgain } from './view-set.js';
+export { fitTo, inColors, isNear, readViewSet, resultOver, resultsAgain } from './view-set.js';
+export { readLooks } from './picture-look.js';
 
 export interface SetBarOptions {
   bar: HTMLElement;
@@ -118,7 +120,7 @@ export function installSetBar(o: SetBarOptions) {
     // the button stays where the slab has no MRI, and says why
     const no = offered.some((s) => s.set === 'mri') ? '' : noPicture(has);
     o.bar.hidden = !offered.length && !text && !no;
-    const wide = o.wide() && (o.bar.parentElement?.clientWidth ?? 0) > ROOM;
+    const wide = o.wide() && (o.bar.closest('main')?.clientWidth ?? 0) > ROOM;
     const key = JSON.stringify([
       offered.map((s) => s.set),
       now,
