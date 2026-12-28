@@ -47,6 +47,9 @@ Choices where the design is silent, to confirm with the annotation lead together
 
 Grid convention: voxel ``i`` of a :class:`~hwseg.labels.VolumeRef` covers ``[origin_um + i * voxel_size_um,
 origin_um + (i + 1) * voxel_size_um)``, as in the evaluation harness. A point belongs to the voxel that contains it.
+The page writes the center of the first voxel as ``origin_um``, so two of its files at different levels of one volume have
+different origins although both begin at the same corner: :func:`_same_corner` finds that, and such grids are laid on each
+other by that corner.
 """
 from __future__ import annotations
 
@@ -305,6 +308,14 @@ def same_grid(a: VolumeRef, b: VolumeRef) -> bool:
                 and np.allclose(oa, ob, rtol=0, atol=_TOL))
 
 
+def _same_corner(a: VolumeRef, b: VolumeRef) -> bool:
+    """Whether ``a`` and ``b`` are two levels of one volume, with the center of the first voxel as ``origin_um``, as the
+    page writes it (demo/trace-ui.js, ``volumeDict``): their origins differ by half the difference of their voxel sizes."""
+    oa, va, _ = _vol_arrays(a)
+    ob, vb, _ = _vol_arrays(b)
+    return bool(not np.allclose(va, vb, rtol=0, atol=_TOL) and np.allclose(oa - va / 2, ob - vb / 2, rtol=0, atol=1e-6))
+
+
 def _orientation(vols: Sequence[VolumeRef], origin: np.ndarray, vs: np.ndarray, planes: int) -> tuple[int, ...]:
     """The orientation of each plane of the merged grid, from the inputs that state one; empty if none does."""
     out = [1] * planes
@@ -320,15 +331,29 @@ def common_grid(volumes: Sequence[VolumeRef]) -> VolumeRef:
     """The grid a merge works on: the finest voxel size among the inputs (ties: the lowest level, then the first
     input), anchored on that input's origin, covering the union of the inputs' extents.
 
+    A coarser level of the same volume often ends a little later, because sizes are rounded up to whole voxels. In a slab
+    that happens twice: each strip is rounded up, and then the slab, as its strips do not begin at whole voxels of the
+    coarser level (demo/zarr.js, ``Slab``). Each time it is less than one voxel. So an end that is less than two coarse
+    voxels later does not make the grid larger, and the merged grid is a level that the page opens.
+
     All inputs must refer to the same asset (a ``None`` asset is accepted as "same"). Equal grids give that grid."""
     vols = list(volumes)
     if not vols:
         raise MergeError("common_grid: no volumes")
     _check_same_asset(vols)
     fine = min(vols, key=lambda v: (float(np.prod(v.voxel_size_um)), v.level))
-    org, vs, _ = _vol_arrays(fine)
-    lo = np.min([_vol_arrays(v)[0] for v in vols], axis=0)
-    hi = np.max([_vol_arrays(v)[0] + _vol_arrays(v)[1] * _vol_arrays(v)[2] for v in vols], axis=0)
+    org, vs, shp = _vol_arrays(fine)
+    begins, ends, end = [], [], org + vs * shp
+    for v in vols:
+        o, s, n = _vol_arrays(v)
+        if _same_corner(v, fine):
+            o = org
+        e = o + s * n
+        if np.allclose(o, org, rtol=0, atol=_TOL):               # another level of the same volume: rounded up, not larger
+            e = np.where((e > end) & (e - end < 2 * s - 1e-6) & (s > vs + _TOL), end, e)
+        begins.append(o)
+        ends.append(e)
+    lo, hi = np.min(begins, axis=0), np.max(ends, axis=0)
     start = np.floor((lo - org) / vs + _TOL).astype(int)
     stop = np.ceil((hi - org) / vs - _TOL).astype(int)
     origin = org + start * vs
@@ -347,6 +372,8 @@ def _axis_index(src: VolumeRef, dst: VolumeRef, axis: int) -> np.ndarray:
     """For each voxel of ``dst`` along ``axis``: the index of the ``src`` voxel containing its center, or -1."""
     so, sv, ss = _vol_arrays(src)
     do, dv, ds = _vol_arrays(dst)
+    if _same_corner(src, dst):
+        so = do
     centers = do[axis] + (np.arange(ds[axis]) + 0.5) * dv[axis]
     idx = np.floor((centers - so[axis]) / sv[axis] + _TOL).astype(np.int64)  # boundaries: the upper voxel, always
     idx[(idx < 0) | (idx >= ss[axis])] = -1

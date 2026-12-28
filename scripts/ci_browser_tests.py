@@ -25,10 +25,11 @@ SAFE = (
 )
 SAFE_FILES = ("README.md", "CONTRIBUTING.md")
 ON_THE_SITE = tuple(f"src/hwseg/{m}.py" for m in ("program", "wiring", "programs", "exposure", "labels"))  # by scripts/sync_browser_py.sh
+IN_A_TEST = ("src/hwseg/merge.py",)  # demo/test/project_edit_test.mjs merges two files with it, and opens the result
 
 
 def is_safe(name: str) -> bool:
-    return name in SAFE_FILES or (name not in ON_THE_SITE and any(name.startswith(folder) and name.endswith(kinds) for folder, kinds in SAFE))
+    return name in SAFE_FILES or (name not in ON_THE_SITE + IN_A_TEST and any(name.startswith(folder) and name.endswith(kinds) for folder, kinds in SAFE))
 
 
 def git(*args: str) -> str:

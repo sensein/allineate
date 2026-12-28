@@ -63,6 +63,54 @@ function fractionalTransform(off, f, spUm) {
     ]
   };
 }
+function mergedSets(sets, accepted = /* @__PURE__ */ new Set()) {
+  const whose = /* @__PURE__ */ new Map();
+  for (const [name, task] of sets)
+    if (name.length > task.length + 2 && name.startsWith(`${task}__`)) whose.set(name, name.slice(task.length + 2));
+  const by = [...whose].filter(([, who]) => who !== MERGED);
+  const labeled = new Set(by.map(([name]) => sets.get(name)));
+  const quiet = [...whose].filter(([name, who]) => {
+    const list = sets.get(name);
+    return accepted.has(list) || (who === MERGED ? by.length > 0 && !labeled.has(list) : sets.has(`${list}__${MERGED}`));
+  });
+  return {
+    whose,
+    people: [...new Set(by.map(([, who]) => who))].sort(),
+    quiet: new Set(quiet.map(([name]) => name)),
+    accepted
+  };
+}
+var MERGED = "candidate";
+var NEW = "new";
+function peopleNames(records, whose) {
+  const shown = /* @__PURE__ */ new Map();
+  const noted = /* @__PURE__ */ new Map();
+  for (const { task, prov } of records) {
+    const id = whose.get(task);
+    const who = prov?.source === "human" ? prov.params?.identity : null;
+    if (id === void 0 || id === MERGED || !who || typeof who !== "object") continue;
+    for (const [names, name] of [
+      [shown, who.display_name],
+      [noted, who.annotator]
+    ])
+      if (typeof name === "string" && name.trim()) names.set(id, (names.get(id) ?? /* @__PURE__ */ new Set()).add(name.trim().toLowerCase()));
+  }
+  const out = /* @__PURE__ */ new Map();
+  for (const names of [shown, noted])
+    for (const [id, of] of names) if (of.size === 1) for (const n of of) out.set(n, !out.has(n) || out.get(n) === id ? id : null);
+  return new Map([...out].filter((x) => x[1] !== null));
+}
+function personSet(task, who, people, names = /* @__PURE__ */ new Map()) {
+  const max = 64 - task.length - 2;
+  const letters = who.normalize("NFKD").replace(/\p{M}+/gu, "");
+  const words = letters.replace(/[^A-Za-z0-9_]+/g, "-").replace(/^[-_]+/, "");
+  const plain = words.slice(0, max).replace(/[-_]+$/, "");
+  const low = plain.toLowerCase();
+  const as = who.trim().toLowerCase();
+  const known = names.get(as) ?? people.find((p) => [as, low].includes(p.toLowerCase()));
+  if (known && known.length <= max) return `${task}__${known}`;
+  return `${task}__${!low || low === MERGED || low === "anonymous" ? NEW : plain}`;
+}
 function outlineSkipReason(m, tasks) {
   if (m.loaded) return "loaded from a label file";
   if (typeof m.task !== "string" || !Object.prototype.hasOwnProperty.call(tasks, m.task)) return "unknown label set";
@@ -557,6 +605,12 @@ var TraceStore = class {
     this.history = this.history.map((h) => [...h, ...edits]);
     this.rev++;
   }
+  /** Take edits of addBase out again, from every step: a file that could not be shown (#453). */
+  takeBase(...edits) {
+    const out = new Set(edits);
+    this.history = this.history.map((h) => h.filter((e) => !out.has(e)));
+    this.rev++;
+  }
   /** Replace edit `id` with `next`, in place (so the drawing order stays): one undo step. False if there is no such edit. */
   replace(id, next) {
     const i = this.edits.findIndex((e) => e.id === id);
@@ -671,6 +725,8 @@ export {
   AXIS_INDEX,
   CURIE_RE,
   IRI_RE,
+  MERGED,
+  NEW,
   SHAPE_KINDS,
   SHUT,
   TraceStore,
@@ -693,12 +749,15 @@ export {
   inSlab,
   isClosedKind,
   listLabel,
+  mergedSets,
   minVertices,
   nearestEdge,
   nearestVertex,
   outlinePoints,
   outlineSkipReason,
   pathToPlane,
+  peopleNames,
+  personSet,
   planeAxis,
   planeSlab,
   pointInPolygon,
