@@ -23,7 +23,7 @@ for k, p in models.items():
 json.dump(index, open(f"{OUT}/index.json", "w"), indent=1)
 
 # hand-written weight files: the shipped copies in demo/models (sha256-pinned in demo/models/registry.json) are the source;
-# their generators are archived in pilot/fable/. Copied verbatim when OUT is another directory, indexed with their own kind.
+# Copied verbatim when OUT is another directory, indexed with their own kind.
 import shutil
 from hwseg.model import Program
 FABLE = {"fable_blobs": "blobs", "fable_vessels": "vessels_ms", "fable_exposure": "exposure", "fable_blobs_v2": "blobs", "fable_vessels_v2": "vessels_ms",

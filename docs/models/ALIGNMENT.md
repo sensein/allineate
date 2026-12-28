@@ -1,16 +1,12 @@
 # Aligning light-sheet slabs, their photos and the MRI
 
+> The pictures this page speaks of are no longer in the repository (#646, December 2026).
+
 For donor MITU01 of DANDI:000108 every light-sheet slab can be placed in the MRI of the same brain (DANDI:000026, sub-KC001), through the photo of the section (issue #234). All 104 photographed samples are placed with an affine fit. Five sections (37, 60, 73, 99, 128) are also linked to their slab and refined.
-
-![Contours of the MRI and of a slab on two photos](figures/alignment/overlays.jpg)
-
-*Left: gray/white line of the MRI (red) on the photo of section 60. Right: the slab's (blue) on the photo of section 99. Yellow: outlines. The long yellow band is a tear in the slab. Derived from DANDI:000108 and DANDI:000026.*
 
 ## Where the sections lie
 
 **One sample number is one section of about 0.95 mm, cut from front to back.** The z stored in 000108, 2 mm times the sample number, is not the real spacing. Gaps in the numbers are real gaps: from 128 to 147 are 18.1 mm.
-
-![Place of each photo in the MRI](figures/alignment/order.png)
 
 Each photo was searched on its own: every place, every rotation and a range of sizes, with one common tilt of the cutting plane and no use of the sample number.
 
@@ -56,10 +52,6 @@ The 95 % interval of the 0.35 mm is 0.28 to 0.61 mm. By section: 37 0.28, 128 0.
 - An earlier reading of points at lower zoom, before any fine fit, gave about 1 mm for every method and could not tell them apart.
 
 ## Layer labels from the MRI on a slab
-
-![MRI labels on slabs 60 and 37](figures/alignment/labels-on-slab.jpg)
-
-*Derived from DANDI:000108 and DANDI:000026. Blue: gray/white border. Yellow: border between inner and outer layers, and the surface, from the whole-hemisphere labels. Red and magenta: the same from the BA 44/45 labels. **Derived and not validated.***
 
 - **Which labels.** The BA 44/45 block was drawn by hand on every 10th slice, interpolated and touched up. How the whole-hemisphere volume was made is not documented. Inside the block it agrees with the hand-made labels for 99 % of white matter, 91 % of the inner and 86 % of the outer layers.
 - **Which slabs.** Of the five, 60 and 73 cut the block.
