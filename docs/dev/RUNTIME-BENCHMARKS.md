@@ -16,8 +16,9 @@ Web Worker, the runner (guards, cache off) and the backend's own tiling, in head
   (program upload, pipeline compilation, weights).
 - Tiled models run 2 x 2 tiles (`--tiles 2`) of the core the backend picks on the device, at level 1, on 9 output planes (13 planes
   read with the z halo); SwiftShader runs use 1 tile of a 128-voxel core (192 x 192 read). One-pass models (`hier_regions`,
-  the `regions` composite) run one pass over a fixed box. `nd_cellfinder` runs 5 planes (21 read with its z context) on its
-  192-voxel core.
+  the `regions` composite) run one pass over a fixed box. The Neurodesk reference models
+  (`nd_cellfinder`, `nd_stardist`) were measured before they were taken out (#646): `nd_cellfinder` on 5 planes (21 read with
+  its z context) and its 192-voxel core.
 - Main-thread stall: the longest gap of a 10 ms timer on the page while the job runs, minus 10 ms.
 
 ```bash
@@ -127,5 +128,4 @@ time from a cancel at a random moment of the tile until the device is free: medi
 ## Not measured
 
 - `nd_stardist` (onnxruntime-web, `--ref`): fetching its weights from Hugging Face answered HTTP 405 on the compute nodes, so
-  the benchmark reports it as not measured. The browser test runs the other reference model, `nd_cellfinder`, through the
-  runtime (6 tiles; 4-6 s for a view in most runs, up to 19 s when streaming from DANDI was slow).
+  the benchmark reports it as not measured. The model was taken out later (#646).

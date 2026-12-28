@@ -2545,7 +2545,6 @@ var CHOICES = [
   ["model", "model", isSingle],
   ["exp", "experimental models", isSingle],
   ["depth", "depth", isSingle],
-  ["diam", "object diameter", isSingle],
   ["auto", "run the model again", isSingle],
   ["alpha", "opacity", isSingle],
   ["even", "even illumination", isSingle],
@@ -3614,7 +3613,6 @@ var RUN_FIELDS = {
   vessels: ["family", "model", "level", "box", "zA", "zB", "zA2", "zB2", "rec", "src", "tile"],
   regions: ["level", "zl", "box", "rec", "src"],
   hregions: ["level", "zl", "box", "src"],
-  ref: ["model", "level", "box", "zA", "zB", "zA2", "zB2", "diamUm", "norm", "rec", "src", "tile"],
   onnx: ["model", "level", "box", "zA", "zB", "zA2", "zB2", "src", "precision", "tile"],
   py: ["name", "code", "view"],
   trace: ["task", "doc", "level", "src", "loaded"]
@@ -3625,20 +3623,16 @@ var RUN_OPTIONAL = /* @__PURE__ */ new Set([
   "loaded:trace",
   "tile:cells",
   "tile:vessels",
-  "tile:ref",
   "tile:onnx",
   "precision:onnx"
 ]);
 var RUN_FIELD_SINCE = { tile: 2, precision: 2 };
 var RUN_KIND_SINCE = { onnx: 2 };
 var PROGRAM_BACKENDS = /* @__PURE__ */ new Set(["webgpu-program", "webgpu-hier"]);
-var REF_BACKENDS = /* @__PURE__ */ new Set(["onnxruntime-web", "classical-js"]);
 var ONNX_BACKENDS = /* @__PURE__ */ new Set(["onnx"]);
 var TILE_ALIGNS = ["box", "lattice"];
 var TILE_RULES = {
-  program: { core: [96, 448], halo: 32 },
-  refVessels: { core: [64, 128], halo: 0 },
-  ref: { core: [64, 192], halo: 16 }
+  program: { core: [96, 448], halo: 32 }
 };
 function registryMap(models) {
   return new Map((models ?? []).map((m) => [m.id, m]));
@@ -3664,8 +3658,6 @@ function weightsUrl(f, o) {
 function runWeights(p, ctx) {
   if (!p || typeof p !== "object" || Array.isArray(p)) return null;
   const P = p;
-  if (typeof P.kind !== "string") return null;
-  if (ctx.refKinds.has(P.kind)) return { key: `ref:${P.kind}`, model: P.kind, what: "reference" };
   if (P.kind !== "onnx" || typeof P.model !== "string") return null;
   const precision = typeof P.precision === "string" ? P.precision : "fp32";
   const files = ctx.registry?.get(P.model)?.files ?? [];
@@ -3675,7 +3667,6 @@ function runWeights(p, ctx) {
   return {
     key: `onnx:${P.model}:${precision}`,
     model: P.model,
-    what: "onnx",
     precision,
     ...f && typeof f.bytes === "number" ? { bytes: f.bytes } : {},
     ...from ? { from } : {},
@@ -3907,8 +3898,7 @@ function checkZ(e, p, where, keys, L) {
     if (z.zB2 - z.zA2 > RUN_LIMITS.zPlanes) e.push(`${where}zA2..zB2: more than ${RUN_LIMITS.zPlanes} planes`);
   } else if ("zA" in z && "zB" in z && z.zB - z.zA > RUN_LIMITS.zPlanes) e.push(`${where}zA..zB: more than ${RUN_LIMITS.zPlanes} planes`);
 }
-function checkRec(e, v, where, nullable) {
-  if (v === null && nullable) return;
+function checkRec(e, v, where) {
   if (!isObj(v)) {
     e.push(`${where}: {lo, hi, gamma} required`);
     return;
@@ -3937,10 +3927,8 @@ var KIND_TASK = { cells: "cells", vessels: "vessels" };
 function checkRunParams(p, ctx, levels = null) {
   if (!isObj(p) || typeof p.kind !== "string") return ["run parameters: an object with a kind required"];
   const kind = p.kind;
-  const ref = ctx.refKinds.has(kind);
-  const okey = ref ? "ref" : kind;
-  const spec = Object.hasOwn(RUN_FIELDS, okey) ? RUN_FIELDS[okey] : void 0;
-  if (!spec || !ref && okey === "ref") return [`kind ${short2(json(kind), 40)} is neither a built-in kind nor a reference model`];
+  const spec = Object.hasOwn(RUN_FIELDS, kind) ? RUN_FIELDS[kind] : void 0;
+  if (!spec) return [`this page does not have the model that made it (${short2(json(kind), 40)})`];
   if (kind === "py" && ctx.origin === "peer") return ["Python code is never run from a peer"];
   const e = [];
   if (p.v !== void 0) {
@@ -3948,16 +3936,16 @@ function checkRunParams(p, ctx, levels = null) {
       return [`v: a run schema version (an integer from 1) required (got ${short2(json(p.v) ?? "", 20)})`];
     if (p.v > RUN_SCHEMA_VERSION)
       return [`made by a newer version of allineate (run schema v${p.v}; this page reads up to v${RUN_SCHEMA_VERSION})`];
-    if ((RUN_KIND_SINCE[okey] ?? 1) > p.v) e.push(`kind ${kind}: not in run schema v${p.v}`);
+    if ((RUN_KIND_SINCE[kind] ?? 1) > p.v) e.push(`kind ${kind}: not in run schema v${p.v}`);
     for (const [k, since] of Object.entries(RUN_FIELD_SINCE))
       if (k in p && since > p.v) e.push(`${k}: not in run schema v${p.v}`);
   }
   for (const [k, v] of Object.entries(p))
-    if (k !== "kind" && k !== "v" && !spec.includes(k) && (okey === "onnx" || !smallScalar(v)))
+    if (k !== "kind" && k !== "v" && !spec.includes(k) && (kind === "onnx" || !smallScalar(v)))
       e.push(
-        `${k}: unexpected ${v === null ? "null" : Array.isArray(v) ? "list" : typeof v}${okey === "onnx" ? " (not a field of an ONNX run)" : ""}`
+        `${k}: unexpected ${v === null ? "null" : Array.isArray(v) ? "list" : typeof v}${kind === "onnx" ? " (not a field of an ONNX run)" : ""}`
       );
-  for (const k of spec) if (!(k in p) && !RUN_OPTIONAL.has(`${k}:${okey}`)) e.push(`${k}: required`);
+  for (const k of spec) if (!(k in p) && !RUN_OPTIONAL.has(`${k}:${kind}`)) e.push(`${k}: required`);
   if (e.length) return e;
   if (kind === "py") {
     if (typeof p.name !== "string" || !p.name || p.name.length > RUN_LIMITS.nameChars)
@@ -3988,7 +3976,7 @@ function checkRunParams(p, ctx, levels = null) {
   checkBox(e, p.box, "box", L);
   if (kind === "regions" || kind === "hregions") checkZ(e, p, "", ["zl"], L);
   else checkZ(e, p, "", ["zA", "zB", "zA2", "zB2"], L);
-  if (kind === "regions") checkRec(e, p.rec, "rec", false);
+  if (kind === "regions") checkRec(e, p.rec, "rec");
   const reg = ctx.registry;
   if (kind === "cells" || kind === "vessels") {
     for (const k of ["family", "model"])
@@ -3997,24 +3985,8 @@ function checkRunParams(p, ctx, levels = null) {
     if (fam && !PROGRAM_BACKENDS.has(fam.backend)) e.push(`family: ${fam.id} runs on ${short2(fam.backend, 40)}, not on a WGSL program`);
     if (fam && fam.task !== void 0 && fam.task !== KIND_TASK[kind])
       e.push(`family: ${fam.id} is a ${short2(String(fam.task), 40)} model, not ${kind}`);
-    if (p.rec !== void 0) checkRec(e, p.rec, "rec", false);
+    if (p.rec !== void 0) checkRec(e, p.rec, "rec");
     if (p.tile !== void 0) checkTile(e, p.tile, TILE_RULES.program, "a WGSL program");
-  }
-  if (ref) {
-    if (p.model !== kind) e.push("model: must equal kind for a reference model");
-    const ent = reg?.get(kind);
-    if (ent && !REF_BACKENDS.has(ent.backend)) e.push(`model: ${kind} runs on ${short2(ent.backend, 40)}, not as a reference model`);
-    num(e, p.diamUm, "diamUm", 0.1, 1e3);
-    if (p.norm !== null) {
-      if (!isObj(p.norm)) e.push("norm: {lo, hi} or null required");
-      else {
-        num(e, p.norm.lo, "norm.lo", -1e9, 1e9);
-        num(e, p.norm.hi, "norm.hi", -1e9, 1e9);
-      }
-    }
-    checkRec(e, p.rec, "rec", true);
-    const vessels = ent ? ent.task === "vessels" : /vessel/.test(kind);
-    if (p.tile !== void 0) checkTile(e, p.tile, vessels ? TILE_RULES.refVessels : TILE_RULES.ref, `the reference model ${kind}`);
   }
   if (kind === "onnx") {
     const ent = typeof p.model === "string" ? reg?.get(p.model) : void 0;
@@ -4516,14 +4488,14 @@ var RunBudget = class {
 };
 function runWaitText(why, r, limits = RUN_BUDGET) {
   const w = r.weights;
-  if (why === "weights" && w && w.what === "onnx") {
+  if (why === "weights" && w) {
     const mb = (b) => `${(b / 1e6).toFixed(1)} MB`;
     const size = w.bytes ? mb(w.bytes) : "size not given";
     const from = w.from ? w.from.length > 160 ? w.from.slice(0, 157) + "..." : w.from : "this site's weights location";
     const fallback = w.fallbackBytes ? `; ${mb(w.fallbackBytes)} of fp32 weights instead on a device without fp16 support` : "";
     return `it downloads the ${w.precision ?? "fp32"} weights of the exported network ${w.model} (${size}, from ${from}${fallback}) before it runs`;
   }
-  if (why === "weights") return "it downloads reference-model weights (tens of MB, from Hugging Face) before it runs";
+  if (why === "weights") return "it downloads model weights before it runs";
   if (why === "outlines") {
     const v = ((r.voxels ?? 0) / 1e6).toFixed(1);
     return `it redraws ${r.outlines ?? "?"} traced outlines (${v}M voxels), more than the ${limits.traceOutlines} outlines and ${limits.traceVoxels / 1e6}M voxels drawn without asking; drawing loads Python (Pyodide)`;
@@ -4719,7 +4691,6 @@ export {
   PROGRAM_BACKENDS,
   PROTOCOL_VERSION,
   REFERRER_POLICY,
-  REF_BACKENDS,
   RENDER_LIMITS,
   RESPONSE_HEADERS,
   RUN_BUDGET,

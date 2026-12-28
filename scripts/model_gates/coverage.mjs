@@ -9,7 +9,6 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const { planRun } = await import(path.join(ROOT, 'demo/plan.js'));
 const { parseProgram } = await import(path.join(ROOT, 'demo/engine.js'));
 const { parseHier, isHier } = await import(path.join(ROOT, 'demo/hier.js'));
-const { REF } = await import(path.join(ROOT, 'demo/nd/nd-seg.js'));
 
 export function coverage(reg, strips, opts = {}) {
   const G = reg.gates.coverage, limits = opts.limits || G.limits, idx = JSON.parse(fs.readFileSync(path.join(ROOT, 'demo/models/index.json'), 'utf8'));
@@ -18,12 +17,12 @@ export function coverage(reg, strips, opts = {}) {
   for (const m of reg.models) {
     if (m.role !== 'menu' || !m.gate_report) continue;
     const st = m.input.stains[0], strip = strips.find((s) => s.stain === (st === 'CD31' ? 'LEC' : st)) || strips[0], levels = strip.levels, L0 = levels[0];
-    const M = REF[m.id] || null, prog = !M && m.backend !== 'composite' ? load(m.id) : null, progs = m.backend === 'composite' ? m.components.filter((c) => c !== 'exposure').map(load) : null;
+    const prog = m.backend !== 'composite' ? load(m.id) : null, progs = m.backend === 'composite' ? m.components.filter((c) => c !== 'exposure').map(load) : null;
     const band = m.zoom_um_per_px || [0, Infinity], views = [];
     for (const p of G.zooms_um_per_px) for (const [fx, fy] of G.positions) {
       const [W, H] = G.panel_px, cx = fx * L0.shape[2], cy = fy * L0.shape[1], ex = (p * W) / L0.sp[2], ey = (p * H) / L0.sp[1];
       const view = { gx: [cx - ex / 2, cx + ex / 2], gy: [cy - ey / 2, cy + ey / 2] };
-      const r = planRun({ key: m.id, prog, progs, M, levels, view, lz: L0.shape[0] / 2, fovW: W, limits, nz: G.depth_planes ?? 9, diamUm: st === 'NN' ? 16 : 10 });
+      const r = planRun({ key: m.id, prog, progs, levels, view, lz: L0.shape[0] / 2, fovW: W, limits, nz: G.depth_planes ?? 9 });
       const inBand = p >= band[0] && p <= band[1], pass = (inBand ? r.accepted : true) && (!r.accepted || r.covers);
       views.push({ p, pos: [fx, fy], inBand, accepted: r.accepted, covers: !!r.covers, level: r.level ?? null, tiles: r.tiles ?? 0, used: r.used ?? 0, pass, ...(r.reason ? { reason: r.reason } : {}) });
     }

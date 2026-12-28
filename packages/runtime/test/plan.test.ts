@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { Program } from '@legacy/engine.js';
-import { boxAt, haloOf, maxTokens, planRun, refCore, refLevel, tilePlan, tileSide, zSlab, type Level } from '../src/index.js';
+import { boxAt, haloOf, maxTokens, planRun, tilePlan, tileSide, zSlab, type Level } from '../src/index.js';
 
 const read = <T>(p: string): T => JSON.parse(fs.readFileSync(new URL(`../../../${p}`, import.meta.url), 'utf8')) as T;
 const levels = read<{ strips: { levels: Level[] }[] }>('docs/models/gates/reference_strips.json').strips[0]!.levels;
@@ -45,20 +45,14 @@ describe('device sizing', () => {
 });
 
 describe('geometry helpers', () => {
-  it('refCore and refLevel', () => {
-    expect([refCore({ kind: 'vessels' }), refCore({ dims: 2 }), refCore({ dims: 3 })]).toEqual([128, 160, 192]);
-    const lv = [0.75, 1.5, 3, 6].map((s) => ({ sp: [s, s, s], shape: [10, 10, 10] }));
-    expect(refLevel(lv, 10)).toBe(1);
-    expect(refLevel(lv, 100)).toBe(2);
-  });
   it('boxAt clamps to the level shape', () => {
     const lv = [{ sp: [1, 1, 1], shape: [4, 100, 80] }];
     expect(boxAt(lv, 0, [-10, 200], [10, 20], [0, 0, 0])).toEqual([10, 20, 0, 80]);
   });
-  it('zSlab centres the slab and honours zPatch', () => {
+  it('zSlab centres the slab and honours the planes of context', () => {
     const L = { sp: [5, 1, 1], shape: [40, 10, 10] };
     expect(zSlab(L, 20, 1, 9)).toEqual({ zl: 20, zA: 16, zB: 25, zA2: 14, zB2: 27 });
-    expect(zSlab(L, 0, 1, 1, { zPatch: 8 })).toMatchObject({ zA: 0, zB: 1, zA2: 0, zB2: 8 });
+    expect(zSlab(L, 20, 1, 1, 4)).toMatchObject({ zA: 20, zB: 21, zA2: 16, zB2: 25 });
   });
   it('haloOf of a program without layers is zero', () => expect(haloOf(prog, [1, 1, 1])).toEqual([0, 0, 0]));
 });
@@ -73,9 +67,5 @@ describe('planRun', () => {
     const r = planRun({ key: 'fable_blobs_v2', prog, levels, view: view(1), fovW: 1600, limits });
     expect(r).toMatchObject({ accepted: true, covers: true, level: 0 });
     expect(r.used).toBe(r.tiles);
-  });
-  it('plans reference models at the level the object size calls for', () => {
-    const r = planRun({ key: 'cellpose', M: { dims: 2 }, levels, view: view(2), fovW: 1600, limits, diamUm: 10 });
-    expect(r).toMatchObject({ accepted: true, level: refLevel(levels, 10), core: 160 });
   });
 });

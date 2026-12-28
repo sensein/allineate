@@ -139,7 +139,7 @@ def check_registry(reg: dict, schema: dict | None = None, check_files: bool = Fa
         errs += [f"{m['id']}: unknown component {c}" for c in m.get("components", []) if c not in ids]
         if m["backend"] == "composite" and not m.get("components"):
             errs.append(f"{m['id']}: composite without components")
-        if m["backend"] in ("webgpu-program", "webgpu-hier", "onnx", "onnxruntime-web") and not m["files"]:
+        if m["backend"] in ("webgpu-program", "webgpu-hier", "onnx") and not m["files"]:
             errs.append(f"{m['id']}: {m['backend']} needs files")
         if (m["backend"] == "onnx") != bool(m.get("onnx")):
             errs.append(f"{m['id']}: an onnx block goes with backend onnx, and only with it")

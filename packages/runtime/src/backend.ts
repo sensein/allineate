@@ -8,7 +8,7 @@ import type { OnnxDecode } from './onnx.js';
 import type { Tile } from './tiler.js';
 
 export interface BackendCapabilities {
-  /** registry backend name ('webgpu-program', 'webgpu-hier', 'composite', 'onnx', 'onnxruntime-web', 'classical-js', 'pyodide') */
+  /** registry backend name ('webgpu-program', 'webgpu-hier', 'composite', 'onnx', 'pyodide') */
   id: string;
   /** needs WebGPU */
   gpu: boolean;
@@ -101,7 +101,7 @@ export interface PreparedJob {
 
 export interface TileContext {
   signal?: AbortSignal;
-  /** a status message while a long tile runs (reference models report planes) */
+  /** a status message while a long tile runs */
   say?: (text: string) => void;
   /**
    * told when the request's work on the WebGPU device starts (true) and ends (false). Submitted GPU work cannot be

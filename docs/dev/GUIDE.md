@@ -193,8 +193,8 @@ these flags.
 ## Adding a model
 
 Models are listed and dispatched from the registry, [`demo/models/registry.json`](../../demo/models/registry.json). The
-runtime has backends for WGSL programs (`webgpu-program`, `webgpu-hier`, `composite`), exported networks (`onnx`, see
-[ONNX-BROWSER.md](ONNX-BROWSER.md)) and the retired reference models. A model of an existing backend needs no code:
+runtime has backends for WGSL programs (`webgpu-program`, `webgpu-hier`, `composite`) and exported networks (`onnx`, see
+[ONNX-BROWSER.md](ONNX-BROWSER.md)). A model of an existing backend needs no code:
 
 1. **Weights.** Networks are not committed. The registry gives each file a revision-pinned URL and its SHA-256, and the
    page checks both. Weights with a restrictive or missing license are not redistributed.

@@ -87,7 +87,7 @@ describe('the categories of About', () => {
           n++;
         }
       }
-    expect(n).toBeGreaterThan(120);
+    expect(n).toBeGreaterThan(90);
   });
 
   it('every text of credits.json is shown: in an entry, or as the address of a link', () => {
@@ -141,11 +141,11 @@ describe('the search', () => {
   });
 
   it('counts the entries of each category that have every word', () => {
-    const n = counts(cats, words('Cellpose'));
+    const n = counts(cats, words('U-Net'));
     expect(n.about).toBe(0);
     expect(n.data).toBe(0);
-    expect(n.models).toBeGreaterThanOrEqual(3); // the model and its two papers
-    expect(n.software).toBeGreaterThanOrEqual(4);
+    expect(n.models).toBeGreaterThanOrEqual(3); // the model and the papers
+    expect(n.software).toBeGreaterThanOrEqual(2);
     const both = counts(cats, words('onnx runtime web'));
     const one = counts(cats, words('onnx'));
     for (const k of CATEGORIES) expect(both[k.key]!).toBeLessThanOrEqual(one[k.key]!);

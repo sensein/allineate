@@ -34,8 +34,7 @@ export interface Runtime {
   lock?: Lock;
 }
 export const PYODIDE: Runtime & { upstreamLock: Pin; lock: Lock };
-export const ORT: Runtime;
-/** onnxruntime-web for the exported networks (backend 'onnx'), next to ORT under its own versioned directory */
+/** onnxruntime-web for the exported networks (backend 'onnx') */
 export const ORT_ONNX: Runtime;
 export const RUNTIMES: Runtime[];
 /** vendor/<name>/<version>/, relative to the site root */

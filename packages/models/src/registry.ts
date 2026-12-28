@@ -92,7 +92,7 @@ export interface ModelEntry {
   files: ModelFile[];
   input: { stains: string[]; spacing_um: [number, number]; [k: string]: unknown };
   components?: string[];
-  menu?: { note?: string; hook_label?: string; ref?: boolean; diam?: boolean };
+  menu?: { note?: string; hook_label?: string };
   zoom_um_per_px?: [number, number];
   run?: RunSpec;
   card?: string;
@@ -111,8 +111,6 @@ export interface MenuEntry {
   hookLabel: string;
   stains: string[];
   note: string;
-  ref: boolean;
-  diam: boolean;
   status: Status;
   task: string;
 }
@@ -175,7 +173,7 @@ export function validate(schema: JsonSchema, value: unknown, root: JsonSchema = 
   return errs;
 }
 
-const NEEDS_FILES = ['webgpu-program', 'webgpu-hier', 'onnx', 'onnxruntime-web'];
+const NEEDS_FILES = ['webgpu-program', 'webgpu-hier', 'onnx'];
 
 /** Whether a value fits a setting: its type, its range, its choices. */
 export function settingFits(s: RunSetting, v: unknown): boolean {
@@ -349,8 +347,6 @@ export function menuEntries(reg: Registry, opts: { experimental?: boolean } = {}
       hookLabel: m.menu?.hook_label || m.label,
       stains: m.input.stains,
       note: m.menu?.note || '',
-      ref: !!m.menu?.ref,
-      diam: !!m.menu?.diam,
       status: m.status,
       task: m.task,
     }));

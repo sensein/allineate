@@ -15,7 +15,7 @@
 export type Policy = Readonly<Record<string, readonly string[]>>;
 
 const DATA = 'https://dandiarchive.s3.amazonaws.com'; // DANDI 000108 zarr chunks
-/** reference-model weights (demo/nd/nd-seg.js checks size and SHA-256); the downloads redirect to a *.hf.co CDN host */
+/** weights of the exported networks (packages/runtime checks size and SHA-256); the downloads redirect to a *.hf.co CDN host */
 const WEIGHTS = ['https://huggingface.co', 'https://*.hf.co'];
 /** ontology term lookup for annotation labels (issue #148): the EBI Ontology Lookup Service (OLS4), read only, from the shell */
 const ONTOLOGY = 'https://www.ebi.ac.uk';
