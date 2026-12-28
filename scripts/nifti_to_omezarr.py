@@ -1,6 +1,9 @@
 """Write a NIfTI volume as OME-Zarr in scanner axes, without loss, and check it (issue #239).
 
-    python scripts/nifti_to_omezarr.py IN.nii.gz OUT.ome.zarr --sidecar SIDE.json --source-json SOURCE.json [--check-only]
+    python scripts/nifti_to_omezarr.py IN.nii.gz OUT.ome.zarr --settings settings/000108.json --sidecar SIDE.json --source-json SOURCE.json
+    python scripts/nifti_to_omezarr.py IN.nii.gz OUT.ome.zarr --source-json SOURCE.json --check-only
+
+Scanner, subject, license and channel come from the settings file of the dataset (settings/README.md). If one is missing, nothing is written.
 
 Format: the one DANDI:000108 is moving to: OME-Zarr 0.6, Zarr 3, one shard per level (under 5 GB), chunks of 64 with blosc and zstd, axes
 t c z y x in micrometers, one coordinate system "physical", per level a scale and then a translation.
@@ -22,6 +25,11 @@ from pathlib import Path
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from dataset_settings import load
+
+NEEDED = ["channel", "license", "source.dandiset", "source.original_subject", "source.license",
+          *(f"sidecar.{k}" for k in ("Manufacturer", "ManufacturersModelName", "MagneticFieldStrength", "Description"))]
 CHUNK = 64
 MAX_SHARD = 5e9              # the released DANDI client refuses larger files
 
@@ -63,16 +71,25 @@ def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("nifti")
     p.add_argument("zarr")
-    p.add_argument("--sidecar", required=True)
+    p.add_argument("--settings", help="settings file of the dataset, part nifti; needed to write")
+    p.add_argument("--sidecar", help="side file to write; needed to write")
     p.add_argument("--source-json", required=True, help="DANDI metadata of the source asset")
     p.add_argument("--levels", type=int, default=5)
     p.add_argument("--check-only", action="store_true")
     a = p.parse_args()
+    if not a.check_only:
+        if not (a.settings and a.sidecar):
+            p.error("--settings and --sidecar are needed: scanner, subject and license are not guessed")
+        say = load(a.settings, "nifti", NEEDED)
+        if not (say["channel"] and say["license"] and all(say["source"][k] for k in ("dandiset", "original_subject", "license"))):
+            p.error("channel, license and source cannot be null")
     import nibabel as nib
     import zarr
     import zarr.codecs
 
     src = json.load(open(a.source_json))
+    if not a.check_only and say["source"]["original_subject"] not in src["path"]:
+        raise SystemExit(f"the settings are for {say['source']['original_subject']}, but the source is {src['path']}. Nothing was written.")
     digest = sha256(a.nifti)
     want = src["digest"]["dandi:sha2-256"]
     if digest != want:
@@ -108,26 +125,24 @@ def main():
         g.attrs["ome"] = {"version": "0.6", "multiscales": [{
             "name": os.path.basename(a.zarr).split(".")[0], "coordinateSystems": [{"name": "physical", "axes": axes}], "datasets": ds,
             "type": "mean", "metadata": {"description": "means of 2 x 2 x 2 voxels"}}],
-            "omero": {"channels": [{"label": "flip-2 VFA", "color": "FFFFFF", "active": True,
+            "omero": {"channels": [{"label": say["channel"], "color": "FFFFFF", "active": True,
                                     "window": {"min": 0.0, "max": float(raw.max()), "start": round(lo, 1), "end": round(hi, 1)}}]}}
         g.attrs["source"] = {"nifti_affine_mm": im.affine.tolist(), "axes": "z = S, y = A, x = R of the NIfTI affine (scanner)",
                              "array_order": order, "flipped": flip, "asset": src["identifier"], "sha256": digest}
-        side = {"Manufacturer": "Siemens", "ManufacturersModelName": "MAGNETOM Terra", "MagneticFieldStrength": 7,
-                "InstitutionName": "MGH, HST", "PulseSequenceType": "GRE", "RepetitionTime": 0.045, "FlipAngle": 20,
-                "Description": "EPIC flip-2 volume (synthesized, corrected for B0 and B1+) of the brain of MITU01, converted from NIfTI to "
-                               "OME-Zarr without loss. Copied from DANDI:000026, where the same brain is named sub-KC001.",
+        side = {**{k: q for k, q in say["sidecar"].items() if q is not None},
                 "Sources": [f"https://api.dandiarchive.org/api/assets/{src['identifier']}/download/"],
-                "SourceDataset": {"dandiset": "DANDI:000026/draft", "path": src["path"], "original_subject": "sub-KC001",
+                "SourceDataset": {"dandiset": say["source"]["dandiset"], "path": src["path"],
+                                  "original_subject": say["source"]["original_subject"],
                                   "asset_id": src["identifier"], "asset_modified": src["dateModified"], "sha256": digest,
-                                  "size_bytes": src["contentSize"], "license": "CC-BY-4.0"},
-                "License": "CC-BY-4.0",
+                                  "size_bytes": src["contentSize"], "license": say["source"]["license"]},
+                "License": say["license"],
                 "Affine": {"nifti_voxel_to_scanner_RAS_mm": im.affine.tolist(), "nifti_shape": list(raw.shape),
                            "zarr_axes": "z = S, y = A, x = R, micrometers, all increasing; translation = center of the first voxel",
-                           "zarr_index_from_nifti_index": "z = 1399 - j, y = i, x = k" if order == [1, 0, 2] and flip == [True, False, False]
+                           "zarr_index_from_nifti_index": f"z = {raw.shape[1] - 1} - j, y = i, x = k" if order == [1, 0, 2] and flip == [True, False, False]
                            else f"order {order}, flipped {flip}"},
                 "Conversion": {"script": "scripts/nifti_to_omezarr.py in https://github.com/sensein/allineate",
                                "command": f"python scripts/nifti_to_omezarr.py {os.path.basename(a.nifti)} {os.path.basename(a.zarr)} "
-                                          f"--sidecar {os.path.basename(a.sidecar)} --source-json {os.path.basename(a.source_json)}",
+                                          f"--settings {os.path.basename(a.settings)} --sidecar {os.path.basename(a.sidecar)} --source-json {os.path.basename(a.source_json)}",
                                "software": {"python": sys.version.split()[0], "numpy": np.__version__, "nibabel": nib.__version__,
                                             "zarr": zarr.__version__},
                                "format": "OME-Zarr 0.6, Zarr 3, float32, one shard per level, chunks 64, blosc zstd level 5 with shuffle"}}
