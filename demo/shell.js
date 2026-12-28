@@ -622,6 +622,7 @@ const graysOf = (file) => { if (seenRef !== null && seenRef !== file && viewLook
 async function syncSets(mode = modeNow()) {
   const h = hook(), c = current; refreshSets(); if (c && c.image && !datasetsHere) readDatasets().then(() => { if (datasetsHere && current === c) refreshSets(); });
   if (isSlab(c) && c.at.sub === 'MITU01' && !(places && photoPlaces) && h && h.ready) readPlaces().then(() => { if (current === c && setsOn() && besideOf(c).list.length) hook().sets.offer(besideOf(c).list); refreshSets(); });
+  if (seenRef === null && viewLooks && isSlab(c) && hasPlaces(c)) seenRef = 'slab-places.json';   // gray values from a link to a slab are those of its MRI, also when no view shows it
   if (!h || !h.ready || !h.sets || !mode || !hasSets(c)) return;
   if (!viewSet || !SET_MODES.includes(mode)) { if (h.sets.on) h.sets.stop(); return refreshSets(); }
   h.sets.chrome(mode !== 'annotate'); if (h.sets.on) return;
