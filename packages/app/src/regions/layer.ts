@@ -2,15 +2,16 @@
 // (structures/overlay.ts), drawn again with each picture of the viewer. Switching or hiding them loads nothing of the image again.
 import type { PointerAt, RegionAt } from '../modes/at-pointer.js';
 import { panelView, toPixels, type OverlayViewer, type PanelView } from '../structures/overlay.js';
+import { IN_PLANE, type Axis } from '../structures/set.js';
 
 export interface DrawnRegion {
   id: number;
   color: string;
   /** broken line: the file says not to use it */
   broken: boolean;
-  /** in voxels of the viewer */
+  /** in voxels of the viewer: right and down in its plane, x and y of an xy plane */
   path: Path2D;
-  /** least x and y, most x and y */
+  /** least right and down, most right and down */
   box: readonly [number, number, number, number];
 }
 export interface Look {
@@ -24,14 +25,21 @@ export interface RegionLayer {
   redraw(): void;
   /** what is at the pointer, in lines, and its outline is drawn stronger; null: nothing there, or no pointer */
   mark(e: PointerAt | null): RegionAt | null;
-  /** the views in which regions can be drawn: does one show their plane, and which layers of images are on in them */
-  seen(): { flat: boolean; layers: string[] };
+  /** the views in which regions can be drawn: the axes that they look along, is one cut at a slant, and which layers of images are on in them */
+  seen(): { axes: Axis[]; slanted: boolean; layers: string[] };
   dispose(): void;
 }
-/** the regions at a plane of the viewer; `mri`: in a view that shows the MRI, which has its own */
-type At = (z: number, mri: boolean) => readonly DrawnRegion[];
-/** what is at a place of the viewer (voxels): its region, and lines of text, the first of them its name */
-export type Tell = (x: number, y: number, z: number, mri: boolean) => { id: number; lines: string[]; brief: string[] } | null;
+/** the plane of a view: the axis that it looks along, its place on it, voxels per pixel, and does it show the MRI beside a slab, which has its own regions */
+export interface ViewPlane {
+  axis: Axis;
+  at: number;
+  zoom: number;
+  mri: boolean;
+}
+/** the regions at a plane of the viewer */
+type At = (p: ViewPlane) => readonly DrawnRegion[];
+/** what is at a place of a plane (voxels, right and down): its region, and lines of text, the first of them its name */
+export type Tell = (right: number, down: number, p: ViewPlane) => { id: number; lines: string[]; brief: string[] } | null;
 
 /** how much of the opacity an area has, so that the image stays readable below it */
 export const FILL = 0.35;
@@ -69,10 +77,13 @@ export function createRegionLayer(viewer: OverlayViewer, doc: Document, tell: Te
       viewer.navigationState.pose.displayDimensions.value.displayDimensionIndices,
       viewer.navigationState.position.value,
     );
-  /** the pixels of a panel from voxels (x, y) in the plane of the regions; null on another cut. An image of one plane may have no axis z */
-  const pixels = (v: PanelView): [number, number, number, number, number, number] | null => {
-    const m = toPixels(v.normal ? v : { ...v, normal: 'z' }, 'z'); // from (y, x)
-    return m && [m[2], m[3], m[0], m[1], m[4], m[5]];
+  /** the plane of a panel, and its pixels from voxels (right, down) in it; null on a slanted cut. An image of one plane may have no axis z */
+  const pixels = (v: PanelView, mri: boolean): { plane: ViewPlane; m: [number, number, number, number, number, number] } | null => {
+    const axis = v.normal ?? (viewer.coordinateSpace.value.names.includes('z') ? null : 'z');
+    const m = axis && toPixels({ ...v, normal: axis }, axis); // from (down, right)
+    if (!m) return null;
+    const zoom = Math.max(...IN_PLANE[axis].map((a) => Math.hypot(v.right[a], v.down[a])));
+    return { plane: { axis, at: v.mid[axis], zoom, mri }, m: [m[2], m[3], m[0], m[1], m[4], m[5]] };
   };
 
   function draw(p: Panel) {
@@ -92,11 +103,12 @@ export function createRegionLayer(viewer: OverlayViewer, doc: Document, tell: Te
     const g = c.getContext('2d')!;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, w, h);
-    const m = pixels(v);
-    if (!m) return;
+    const on = pixels(v, isMri(p));
+    if (!on) return;
+    const { m } = on;
     g.setTransform(k, 0, 0, k, 0, 0);
     g.lineJoin = 'round';
-    const seen = at(v.mid.z, isMri(p)).filter(({ box }) => {
+    const seen = at(on.plane).filter(({ box }) => {
       const xs = [box[0], box[2]].flatMap((x) => [box[1], box[3]].map((y) => m[0] * x + m[2] * y + m[4]));
       const ys = [box[0], box[2]].flatMap((x) => [box[1], box[3]].map((y) => m[1] * x + m[3] * y + m[5]));
       return Math.max(...xs) > 0 && Math.min(...xs) < v.width && Math.max(...ys) > 0 && Math.min(...ys) < v.height;
@@ -170,12 +182,12 @@ export function createRegionLayer(viewer: OverlayViewer, doc: Document, tell: Te
     let hit: ReturnType<Tell> = null;
     if (p && e) {
       const box = p.element.getBoundingClientRect();
-      const v = viewOf(p);
-      const m = pixels(v);
+      const on = pixels(viewOf(p), isMri(p));
+      const m = on?.m;
       const det = m && m[0] * m[3] - m[1] * m[2];
       if (m && det) {
         const [px, py] = [e.clientX - box.left - p.element.clientLeft - m[4], e.clientY - box.top - p.element.clientTop - m[5]];
-        hit = tell((m[3] * px - m[2] * py) / det, (m[0] * py - m[1] * px) / det, v.mid.z, isMri(p));
+        hit = tell((m[3] * px - m[2] * py) / det, (m[0] * py - m[1] * px) / det, on.plane);
       }
     }
     if ((hit?.id ?? 0) !== over) {
@@ -201,12 +213,14 @@ export function createRegionLayer(viewer: OverlayViewer, doc: Document, tell: Te
     seen() {
       try {
         const now = panels();
+        const on = now.map((p) => pixels(viewOf(p), false)?.plane.axis);
         return {
-          flat: now.some((p) => pixels(viewOf(p))),
+          axes: [...new Set(on.flatMap((a) => a ?? []))],
+          slanted: on.some((a) => !a),
           layers: [...new Set(now.flatMap((p) => layersOf(p).filter((l) => l.visible).map((l) => l.name)))], // prettier-ignore
         };
       } catch {
-        return { flat: true, layers: [] }; // the panels are being rebuilt
+        return { axes: ['z'], slanted: false, layers: [] }; // the panels are being rebuilt
       }
     },
     dispose() {

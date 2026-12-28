@@ -525,7 +525,7 @@ function matches(path, glob) {
 function imageOf(path) {
   const say = (k) => new RegExp(`(?:^|_)${k}-([A-Za-z0-9]{1,80})(?=[_.])`).exec(nameOf(path))?.[1];
   const [sub, sample, session] = [say("sub"), say("sample"), say("ses")];
-  return sub && sample ? { path, sub, sample, ...session ? { session } : {} } : null;
+  return sub ? { path, sub, ...sample ? { sample } : {}, ...session ? { session } : {} } : null;
 }
 function labelPlace(index, dandiset) {
   const all = obj2(index).datasets;
@@ -561,6 +561,7 @@ function affineOf(x) {
   const size = Math.abs(a * d - b * c);
   return size > 0.25 && size < 4 ? x : null;
 }
+var ORDER = ["regions", "layers", "ba4445"];
 var STEP2 = /^[A-Za-z0-9][A-Za-z0-9-]{0,80}$/;
 async function ofSection(file, root, sections, image, get, signal) {
   const all = sections.slice(0, 4e3).map(obj2);
@@ -627,6 +628,26 @@ async function ofSection(file, root, sections, image, get, signal) {
   );
   return sets.flat().sort((a, b) => +sure(a.label) - +sure(b.label));
 }
+async function ofWhole(file, root, image, get, signal) {
+  const group = root.hemisphere;
+  if (typeof group !== "string" || !STEP2.test(group)) return [];
+  const read = async (path) => obj2(obj2(await get(`${file.url}${group}/labels/${path}zarr.json`, signal, JSON_BYTES)).attributes);
+  const listed = obj2((await read("")).ome).labels;
+  const has = Array.isArray(listed) ? listed.filter((l) => typeof l === "string" && STEP2.test(l)).slice(0, 24) : [];
+  const at = (l) => ORDER.includes(l) ? ORDER.indexOf(l) : ORDER.length;
+  const sets = await Promise.all(
+    has.sort((a, b) => at(a) - at(b)).map(async (label) => {
+      const own = obj2((await read(`${label}/`)).allineate);
+      const on = own.SpatialReference;
+      if (on !== image && on !== `bids:raw:${image}` && pathOf(on) !== image) return null;
+      const side = { ...obj2(obj2(root.same_for_all_slabs)[label]), ...own };
+      const key = label.replace(/-/g, "");
+      const path = `${file.path}/${group}/${label}`;
+      return { key, name: NAMES[label] ?? label, path, url: file.url, group, label, side, table: null, volume: true };
+    })
+  );
+  return sets.filter((s) => s !== null);
+}
 async function inStore(place, image, get, signal) {
   const [before, after] = place.store.split("*");
   const rows = await assets(place, { glob: `${before}*/sub-${image.sub}*${after}`, page_size: "20" }, get, signal);
@@ -639,11 +660,12 @@ async function inStore(place, image, get, signal) {
   const slabs = Array.isArray(root.slabs) ? root.slabs.map(obj2) : [];
   const slab = slabs.find((s) => s.sample === image.sample && (!image.session || s.session === image.session));
   const has = slab && Array.isArray(slab.labels) ? slab.labels : [];
+  if (!slab && image.path) return ofWhole(file, root, image.path, get, signal);
   if (!slab || !WORD2.test(String(slab.session))) return [];
   const group = `sample-${image.sample}_ses-${String(slab.session)}`;
   const own = await about(`${group}/`);
   const hemisphere = root.hemisphere;
-  const names = ["regions", "layers", "ba4445"].filter((n) => has.includes(n));
+  const names = ORDER.filter((n) => has.includes(n));
   return Promise.all(
     names.map(async (label) => {
       const side = { ...obj2(obj2(root.same_for_all_slabs)[label]), ...own, ...await about(`${group}/labels/${label}/`) };
@@ -664,11 +686,12 @@ async function inStore(place, image, get, signal) {
   );
 }
 async function findLabels(place, image, get, signal) {
-  if (![image.sub, image.sample, image.session ?? "x"].every((w) => WORD2.test(w))) return [];
+  if (![image.sub, image.sample ?? "x", image.session ?? "x"].every((w) => WORD2.test(w))) return [];
   if (place.store) {
     const sets2 = await inStore(place, image, get, signal);
     if (sets2 || !place.files) return sets2 ?? [];
   }
+  if (!image.sample) return [];
   const who = `sub-${image.sub}${image.session ? `_ses-${image.session}` : ""}_sample-${image.sample}_`;
   const listed = await assets(place, { glob: `derivatives/*${who}*`, page_size: "200" }, get, signal);
   const rows = listed.filter((r) => nameOf(r.path).startsWith(who));
@@ -764,9 +787,12 @@ function createRegionLayer(viewer, doc, tell, caption) {
     viewer.navigationState.pose.displayDimensions.value.displayDimensionIndices,
     viewer.navigationState.position.value
   );
-  const pixels = (v) => {
-    const m = toPixels(v.normal ? v : { ...v, normal: "z" }, "z");
-    return m && [m[2], m[3], m[0], m[1], m[4], m[5]];
+  const pixels = (v, mri) => {
+    const axis = v.normal ?? (viewer.coordinateSpace.value.names.includes("z") ? null : "z");
+    const m = axis && toPixels({ ...v, normal: axis }, axis);
+    if (!m) return null;
+    const zoom = Math.max(...IN_PLANE[axis].map((a) => Math.hypot(v.right[a], v.down[a])));
+    return { plane: { axis, at: v.mid[axis], zoom, mri }, m: [m[2], m[3], m[0], m[1], m[4], m[5]] };
   };
   function draw(p) {
     if (!at) return;
@@ -785,11 +811,12 @@ function createRegionLayer(viewer, doc, tell, caption) {
     const g = c.getContext("2d");
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, w, h2);
-    const m = pixels(v);
-    if (!m) return;
+    const on = pixels(v, isMri(p));
+    if (!on) return;
+    const { m } = on;
     g.setTransform(k, 0, 0, k, 0, 0);
     g.lineJoin = "round";
-    const seen = at(v.mid.z, isMri(p)).filter(({ box }) => {
+    const seen = at(on.plane).filter(({ box }) => {
       const xs = [box[0], box[2]].flatMap((x) => [box[1], box[3]].map((y) => m[0] * x + m[2] * y + m[4]));
       const ys = [box[0], box[2]].flatMap((x) => [box[1], box[3]].map((y) => m[1] * x + m[3] * y + m[5]));
       return Math.max(...xs) > 0 && Math.min(...xs) < v.width && Math.max(...ys) > 0 && Math.min(...ys) < v.height;
@@ -859,12 +886,12 @@ function createRegionLayer(viewer, doc, tell, caption) {
     let hit = null;
     if (p && e) {
       const box = p.element.getBoundingClientRect();
-      const v = viewOf(p);
-      const m = pixels(v);
+      const on = pixels(viewOf(p), isMri(p));
+      const m = on?.m;
       const det = m && m[0] * m[3] - m[1] * m[2];
       if (m && det) {
         const [px, py] = [e.clientX - box.left - p.element.clientLeft - m[4], e.clientY - box.top - p.element.clientTop - m[5]];
-        hit = tell((m[3] * px - m[2] * py) / det, (m[0] * py - m[1] * px) / det, v.mid.z, isMri(p));
+        hit = tell((m[3] * px - m[2] * py) / det, (m[0] * py - m[1] * px) / det, on.plane);
       }
     }
     if ((hit?.id ?? 0) !== over) {
@@ -889,13 +916,15 @@ function createRegionLayer(viewer, doc, tell, caption) {
     seen() {
       try {
         const now = panels();
+        const on = now.map((p) => pixels(viewOf(p), false)?.plane.axis);
         return {
-          flat: now.some((p) => pixels(viewOf(p))),
+          axes: [...new Set(on.flatMap((a) => a ?? []))],
+          slanted: on.some((a) => !a),
           layers: [...new Set(now.flatMap((p) => layersOf(p).filter((l) => l.visible).map((l) => l.name)))]
           // prettier-ignore
         };
       } catch {
-        return { flat: true, layers: [] };
+        return { axes: ["z"], slanted: false, layers: [] };
       }
     },
     dispose() {
@@ -905,26 +934,6 @@ function createRegionLayer(viewer, doc, tell, caption) {
       made.clear();
     }
   };
-}
-
-// packages/app/src/compare/slab-mri.ts
-function fitted(p, at) {
-  const slab = p.slabs[`${at.sample} ${at.session}`];
-  if (!slab || at.corrected && !slab.page) return null;
-  const { stains, page } = slab;
-  const fixed = at.corrected ? page : void 0;
-  if (!fixed && isMisplaced(stains[at.stain]?.no)) return null;
-  const by = fixed?.by ?? (stains[at.stain]?.slab_from_mri_um ? at.stain : Object.keys(stains).find((s) => stains[s].slab_from_mri_um));
-  const m = by && stains[by]?.slab_from_mri_um;
-  if (!by || !m) return null;
-  const down = fixed?.down_um ?? 0;
-  return { by, place: m.map((r, i) => i === 1 ? [r[0], r[1], r[2], r[3] + down] : r) };
-}
-var isMisplaced = (no2) => /wrong places/.test(no2 ?? "");
-var otherSize = (at, high) => !at.corrected && !!high && Math.abs(at.sp[1] / high - 1) > 0.05;
-function placeOf(p, at) {
-  const fit = fitted(p, at);
-  return fit && !otherSize(at, p.slabs[`${at.sample} ${at.session}`].stains[fit.by].voxel_height_um) ? fit.place : null;
 }
 
 // packages/app/src/regions/outline.ts
@@ -1342,10 +1351,15 @@ async function labelVolumes(at, read, part2) {
       }
     };
   };
-  return { named: namesOf(ome["image-label"]), levels: await Promise.all(levels.map(open2)) };
+  return {
+    named: namesOf(ome["image-label"]),
+    levels: await Promise.all(levels.map(open2)),
+    url: `${base}/`,
+    old: !list2(obj3(list2(ome.multiscales)[0]).coordinateSystems).length
+  };
 }
 
-// packages/app/src/regions/mri.ts
+// packages/app/src/regions/cuts.ts
 function inverse(m) {
   const [a, b, c] = m;
   const cross = (p, q) => [
@@ -1395,16 +1409,34 @@ function planeCut(place, vol, depth) {
     }
   };
 }
+function framesOf(matrix, voxel, first) {
+  const zyx = [2, 1, 0];
+  const place = inverse(zyx.map((r) => [...zyx.map((c) => matrix[r][c] / voxel[c]), matrix[r][3]]));
+  if (!place) return null;
+  const at = place.map((r) => r[0] * first[2] + r[1] * first[1] + r[2] * first[0] + r[3]);
+  const row = { x: 0, y: 1, z: 2 };
+  const of = (axis) => {
+    const [down, right] = IN_PLANE[axis];
+    const all = [right, down, axis].map((a) => row[a]);
+    return {
+      place: all.map((k) => [...place[k].slice(0, 3), place[k][3] - at[k]]),
+      sp: all.map((k) => voxel[2 - k]),
+      off: all.map((k) => -at[k])
+    };
+  };
+  return { z: of("z"), y: of("y"), x: of("x") };
+}
 var open = /* @__PURE__ */ new Map();
 var PLANES = 12;
 var QUICK = 400;
-function mriLabels(o) {
-  const { sp, off } = o.slab;
+var COARSE = 1.25;
+function labelCuts(o) {
   let ready = null;
+  let frames = {};
   let started = false;
   let failed = "";
-  let wanted = null;
   let busy = false;
+  const wanted = /* @__PURE__ */ new Map();
   const planes = /* @__PURE__ */ new Map();
   const fail = (e) => {
     failed = e.message;
@@ -1412,22 +1444,23 @@ function mriLabels(o) {
     o.changed();
   };
   async function start() {
-    const place = placeOf(await o.places(), { ...o.slab, stain: "", corrected: true });
-    if (!place) throw new LabelError("the place of the MRI is not known");
     const id = JSON.stringify(o.at);
     let v = open.get(id);
     if (!v) {
       v = (async () => {
-        const [{ named, levels }, words] = await Promise.all([labelVolumes(o.at, o.bytes, o.part), o.terms().catch(() => [])]);
-        return { levels, regions: regionsOf(named, o.side, [], words) };
+        const [all, words] = await Promise.all([labelVolumes(o.at, o.bytes, o.part), o.terms().catch(() => [])]);
+        return { ...all, regions: regionsOf(all.named, o.side, [], words) };
       })();
       open.set(id, v);
       v.catch(() => open.delete(id));
     }
-    ready = { ...await v, place };
+    const got = await v;
+    frames = await o.frames(got.levels);
+    ready = got;
   }
-  const stepOf = () => Math.min(...ready.levels[0].um);
-  function drawnOf(c, values) {
+  const finest = (l) => Math.min(...l.um);
+  const stepOf = () => finest(ready.levels[0]);
+  function drawnOf(f, c, values) {
     return outlines(values, c.cut.width, c.cut.height).flatMap((r) => {
       const of = ready.regions.get(r.id);
       if (of?.none) return [];
@@ -1435,8 +1468,8 @@ function mriLabels(o) {
       const box = [Infinity, Infinity, -Infinity, -Infinity];
       for (const ring of r.rings) {
         for (let k = 0; k < ring.length; k += 2) {
-          const x = (c.left + (ring[k] - 0.5) * c.step - off[2]) / sp[2];
-          const y = (c.top + (ring[k + 1] - 0.5) * c.step - off[1]) / sp[1];
+          const x = (c.left + (ring[k] - 0.5) * c.step - f.off[0]) / f.sp[0];
+          const y = (c.top + (ring[k + 1] - 0.5) * c.step - f.off[1]) / f.sp[1];
           if (k) path.lineTo(x, y);
           else path.moveTo(x, y);
           box[0] = Math.min(box[0], x);
@@ -1449,23 +1482,31 @@ function mriLabels(o) {
       return [{ id: r.id, color: of?.color ?? "#ffffff", broken: !!of?.unused, path, box }];
     });
   }
+  function next() {
+    const quick = ready.levels.find((l) => finest(l) >= QUICK);
+    for (const [axis, { i, level }] of wanted) {
+      const p = planes.get(`${axis}|${i}`);
+      if (p && p.step <= finest(level)) continue;
+      return { axis, i, level: !p && quick && finest(quick) > finest(level) ? quick : level };
+    }
+    return null;
+  }
   async function read() {
     if (busy || !ready) return;
     busy = true;
     try {
-      for (let i = wanted; i !== null && !planes.get(i)?.done; i = wanted) {
-        const { levels, place } = ready;
-        const quick = levels.find((l) => Math.min(...l.um) >= QUICK) ?? levels[0];
-        for (const l of planes.has(i) ? [levels[0]] : [.../* @__PURE__ */ new Set([quick, levels[0]])]) {
-          const c = planeCut(place, l, i * stepOf());
-          const values = c ? await l.cut(c.cut) : new Uint32Array(1);
-          const cut = c ?? { left: 0, top: 0, step: 1, cut: { width: 1, height: 1, first: [0, 0, 0], right: [0, 0, 0], down: [0, 0, 0] } };
-          planes.delete(i);
-          planes.set(i, { ...cut, values, regions: drawnOf(cut, values), done: l === levels[0] });
-          for (const k of [...planes.keys()].slice(0, -PLANES)) planes.delete(k);
-          o.changed();
-          if (wanted !== i) break;
-        }
+      for (let n = next(); n; n = next()) {
+        const { axis, i, level } = n;
+        const f = frames[axis];
+        const c = planeCut(f.place, level, i * stepOf());
+        const none = { width: 1, height: 1, first: [0, 0, 0], right: [0, 0, 0], down: [0, 0, 0] };
+        const cut = c ?? { left: 0, top: 0, step: finest(level), cut: none };
+        const values = c ? await level.cut(c.cut) : new Uint32Array(1);
+        const k = `${axis}|${i}`;
+        planes.delete(k);
+        planes.set(k, { ...cut, values, regions: drawnOf(f, cut, values) });
+        for (const old of [...planes.keys()].slice(0, -PLANES)) planes.delete(old);
+        o.changed();
       }
     } catch (e) {
       fail(e);
@@ -1473,32 +1514,80 @@ function mriLabels(o) {
       busy = false;
     }
   }
-  const indexOf = (z) => Math.round((off[0] + z * sp[0]) / stepOf());
-  const planeAt = (z) => ready ? planes.get(indexOf(z)) ?? null : null;
+  const indexOf = (f, w) => Math.round((f.off[2] + w * f.sp[2]) / stepOf());
+  const planeAt = (w, axis) => {
+    const f = ready && frames[axis];
+    return f && planes.get(`${axis}|${indexOf(f, w)}`) || null;
+  };
   return {
-    at(z) {
+    at(w, axis = "z", um = 0) {
       if (!started) {
         started = true;
         start().then(o.changed, fail);
       }
-      if (!ready || failed) return [];
-      wanted = indexOf(z);
-      if (!planes.get(wanted)?.done) void read();
-      return planeAt(z)?.regions ?? [];
+      const f = frames[axis];
+      if (!ready || failed || !f) return [];
+      const i = indexOf(f, w);
+      wanted.set(axis, { i, level: [...ready.levels].reverse().find((l) => finest(l) <= um * COARSE) ?? ready.levels[0] });
+      const [k, p] = [`${axis}|${i}`, planeAt(w, axis)];
+      if (p) {
+        planes.delete(k);
+        planes.set(k, p);
+      }
+      if (next()) void read();
+      return p?.regions ?? [];
     },
-    tell(x, y, z) {
-      const p = planeAt(z);
+    tell(u, v, w, axis = "z") {
+      const p = planeAt(w, axis);
       if (!p) return null;
-      const u = Math.round((off[2] + x * sp[2] - p.left) / p.step);
-      const v = Math.round((off[1] + y * sp[1] - p.top) / p.step);
-      const id = u < 0 || v < 0 || u >= p.cut.width || v >= p.cut.height ? 0 : p.values[v * p.cut.width + u];
+      const f = frames[axis];
+      const x = Math.round((f.off[0] + u * f.sp[0] - p.left) / p.step);
+      const y = Math.round((f.off[1] + v * f.sp[1] - p.top) / p.step);
+      const id = x < 0 || y < 0 || x >= p.cut.width || y >= p.cut.height ? 0 : p.values[y * p.cut.width + x];
       return id && ready.regions.get(id) || null;
     },
     get failed() {
       return failed;
     },
-    drawn: (z) => planeAt(z)?.step ?? null
+    get volumes() {
+      return ready;
+    },
+    ids: (w, axis = "z") => planeAt(w, axis)?.regions.map((r) => r.id) ?? [],
+    drawn: (w, axis = "z") => planeAt(w, axis)?.step ?? null
   };
+}
+
+// packages/app/src/compare/slab-mri.ts
+function fitted(p, at) {
+  const slab = p.slabs[`${at.sample} ${at.session}`];
+  if (!slab || at.corrected && !slab.page) return null;
+  const { stains, page } = slab;
+  const fixed = at.corrected ? page : void 0;
+  if (!fixed && isMisplaced(stains[at.stain]?.no)) return null;
+  const by = fixed?.by ?? (stains[at.stain]?.slab_from_mri_um ? at.stain : Object.keys(stains).find((s) => stains[s].slab_from_mri_um));
+  const m = by && stains[by]?.slab_from_mri_um;
+  if (!by || !m) return null;
+  const down = fixed?.down_um ?? 0;
+  return { by, place: m.map((r, i) => i === 1 ? [r[0], r[1], r[2], r[3] + down] : r) };
+}
+var isMisplaced = (no2) => /wrong places/.test(no2 ?? "");
+var otherSize = (at, high) => !at.corrected && !!high && Math.abs(at.sp[1] / high - 1) > 0.05;
+function placeOf(p, at) {
+  const fit = fitted(p, at);
+  return fit && !otherSize(at, p.slabs[`${at.sample} ${at.session}`].stains[fit.by].voxel_height_um) ? fit.place : null;
+}
+
+// packages/app/src/regions/mri.ts
+function mriLabels({ slab, places: places2, ...o }) {
+  const xyz = (v) => [v[2], v[1], v[0]];
+  return labelCuts({
+    ...o,
+    async frames() {
+      const place = placeOf(await places2(), { ...slab, stain: "", corrected: true });
+      if (!place) throw new LabelError("the place of the MRI is not known");
+      return { z: { place, sp: xyz(slab.sp), off: xyz(slab.off) } };
+    }
+  });
 }
 
 // packages/app/src/regions/index.ts
@@ -1556,6 +1645,10 @@ async function ask(url, most, range) {
 var STEP3 = 4;
 var KEPT = 6;
 var MRI_OFF = "The MRI lies about 1 mm off the slab (median of all slabs), so the two views do not point at exactly the same place. Each has its own labels.";
+var STACK_OFF = "The slabs lie about 1 mm off the MRI (median of all slabs), and the regions are those of the MRI. So over a stain they can be off by that much.";
+var OUTSIDE = "The outlines often run outside the brain: by 0.6 mm (median), and up to 1.4 mm at some places, where it was measured.";
+var WHERE = "Outlines and names show in the xy, xz and yz views. Slanted cuts and the sections in the 3-D view show regions with Fill only, without names.";
+var BESIDE = /^image \d+$/;
 var cssColor = (c) => /^#[0-9a-f]{6}$/.test(c) ? c : "#ffffff";
 function installRegions(o) {
   let choice = { on: false };
@@ -1601,11 +1694,13 @@ function installRegions(o) {
   const names = h("ul", { id: "regions-list" });
   const count = h("summary", {});
   const inPlane = h("details", {}, count, names);
+  const where = h("p", { className: "note", id: "regions-where", hidden: true }, WHERE);
   const more = h("details", { id: "regions-more" }, h("summary", {}, "How sure is it?"), said);
   const rest = h(
     "div",
     { hidden: true },
     h("div", { className: "ci-bar" }, h("label", {}, "Opacity ", alpha), h("label", {}, fill, "Fill")),
+    where,
     warn,
     more,
     inPlane,
@@ -1758,13 +1853,14 @@ function installRegions(o) {
       lines: [g.name, up, ...said2, g.trust, inFile, from2].filter(Boolean)
     };
   };
-  function tell(x, y, z, onMri = false) {
-    const p = current() ? now?.placed : null;
-    const own2 = p && mriOf(onMri);
+  function tell(x, y, { axis, at: z, mri }) {
+    if (!now || !current()) return null;
+    const own2 = now.whole?.cuts ?? mriOf(mri);
     if (own2) {
-      const g2 = own2.tell(x, y, z);
-      return g2 && { id: g2.id, ...textOf(g2, p.facts.from) };
+      const g2 = own2.tell(x, y, z, axis);
+      return g2 && { id: g2.id, ...textOf(g2, now.facts.from) };
     }
+    const p = axis === "z" ? now.placed : null;
     const i = p ? p.plane(z) : -1;
     if (!p || i < 0) return null;
     const { size, um, first, values } = p.image;
@@ -1796,26 +1892,49 @@ function installRegions(o) {
         o: createRegionLayer(v.viewer, v.doc, tell, `Regions: ${UNCHECKED.replace(/^./, (c) => c.toLowerCase())}`)
       };
     }
-    const { placed, set } = now;
+    const { placed, set, whole: whole2 } = now;
     const [alpha2, fill2] = [(choice.alpha ?? 100) / 100, !!choice.fill];
-    o.layer(fill2 && placed.um2 ? segmentationLayer(placed.image, placed.regions, set.key, placed.um2, alpha2 * FILL, placed.toImage) : null);
-    layer.o.set((z, onMri) => !current() ? [] : mriOf(onMri)?.at(z) ?? planeOf(placed, z).regions, {
-      alpha: alpha2,
-      fill: fill2 && !placed.um2
-    });
+    const volumes = whole2?.cuts.volumes;
+    if (!fill2) o.layer(null);
+    else if (volumes) o.layer(volumeLayer(volumes, volumes.regions, set.key, whole2, alpha2 * FILL));
+    else o.layer(placed?.um2 ? segmentationLayer(placed.image, placed.regions, set.key, placed.um2, alpha2 * FILL, placed.toImage) : null);
+    const at = ({ axis, at: z, zoom, mri }) => {
+      if (!current()) return [];
+      if (whole2) return whole2.cuts.at(z, axis, zoom * Math.min(...whole2.voxel));
+      return axis !== "z" ? [] : mriOf(mri)?.at(z) ?? planeOf(placed, z).regions;
+    };
+    layer.o.set(at, { alpha: alpha2, fill: fill2 && !!placed && !placed.um2 });
   }
   function list3() {
     const v = o.viewer();
     if (!now || !v) return;
-    const { placed, set } = now;
+    if (now.whole) return listWhole(now.whole.cuts, now.set);
+    const { set } = now;
+    const placed = now.placed;
     const z = v.viewer.coordinateSpace.value.names.indexOf("z");
     const at = placed.plane(z < 0 ? 0 : v.viewer.navigationState.position.value[z]);
     const k = `${set.path}|${at}`;
     if (k === listed) return;
     listed = k;
     const { list: list4 } = planeOf(placed, z < 0 ? 0 : v.viewer.navigationState.position.value[z]);
-    const all = list4.map((r) => named(placed, r.id)).sort((a, b) => a.name.localeCompare(b.name));
-    count.textContent = all.length ? `In this plane (${all.length})` : "No regions in this plane";
+    showNames(
+      list4.map((r) => named(placed, r.id)),
+      "this plane"
+    );
+  }
+  function listWhole(cuts, set) {
+    const ids = [...new Set((layer?.o.seen().axes ?? []).flatMap((a) => cuts.ids(placeOn(a), a)))];
+    const k = `${set.path}|${ids.join()}`;
+    if (k === listed) return;
+    listed = k;
+    showNames(
+      ids.flatMap((id) => cuts.volumes?.regions.get(id) ?? []),
+      "the planes on screen"
+    );
+  }
+  function showNames(regions, where2) {
+    const all = regions.sort((a, b) => a.name.localeCompare(b.name));
+    count.textContent = all.length ? `In ${where2} (${all.length})` : `No regions in ${where2}`;
     names.replaceChildren(
       ...all.map((g) => {
         const color = h("i", {});
@@ -1834,23 +1953,31 @@ function installRegions(o) {
     from.textContent = f.from;
     const all = [
       ...f.warn,
-      { text: now?.mri ? f.photo : f.beside, file: false },
+      { text: now?.whole ? outside() : now?.mri ? f.photo : f.beside, file: false },
       ...f.blind.map((b) => ({ text: b.text, file: false }))
     ].filter((w) => w.text);
     warn.replaceChildren(...all.map((w) => h("p", {}, w.file ? "From the file: " : "", w.text)));
     said.replaceChildren(...[...f.trust, f.source].filter(Boolean).map(note));
     if (!said.childNodes.length) said.append(note("The file does not say."));
+    where.hidden = !now?.whole;
     rest.hidden = false;
   }
+  const placeOn = (a) => {
+    const v = o.viewer()?.viewer;
+    return v?.navigationState.position.value[v.coordinateSpace.value.names.indexOf(a)] ?? 0;
+  };
+  const outside = () => now?.whole && now.set.key === "regions" ? OUTSIDE : "";
   function warnings() {
     if (!choice.on) return [];
     if (none) return [{ text: `No regions here. ${none}` }];
     const v = o.viewer();
     if (!now || !v || !layer) return [];
-    const { placed } = now;
-    const { flat, layers } = layer.o.seen();
-    const areas = !!choice.fill && !!placed.um2;
-    if (!flat && !areas) return [{ text: "No regions here. The outlines show in views of the xy plane only." }];
+    const { axes, slanted, layers } = layer.o.seen();
+    if (now.whole) return ofWhole2(now.whole.cuts, now.facts, axes, slanted, layers);
+    const placed = now.placed;
+    const flat = axes.includes("z");
+    const areas2 = !!choice.fill && !!placed.um2;
+    if (!flat && !areas2) return [{ text: "No regions here. The outlines show in views of the xy plane only." }];
     const z = v.viewer.coordinateSpace.value.names.indexOf("z");
     const at = z < 0 ? 0 : v.viewer.navigationState.position.value[z];
     if (placed.plane(at) < 0) return [{ text: "No regions here. The labels do not reach this plane." }];
@@ -1869,6 +1996,25 @@ function installRegions(o) {
       ...mri && now.mri?.failed ? [{ text: "The labels of the MRI could not be read, so it shows those of the slab." }] : [],
       ...f.blind.filter((b) => stains.has(b.stain)).map((b) => ({ text: b.text })),
       ...f.warn.filter((w) => !w.stain || stains.has(w.stain))
+    ];
+  }
+  function ofWhole2(cuts, f, axes, slanted, layers) {
+    const fill2 = !!choice.fill;
+    if (!axes.length && !fill2)
+      return [
+        {
+          text: `No regions here. The outlines do not show ${slanted ? "on a slanted cut" : "in the 3-D view"}: switch Fill on in Display.`
+        }
+      ];
+    const wait = axes.some((a) => cuts.drawn(placeOn(a), a) === null);
+    const out = outside();
+    return [
+      { text: UNCHECKED },
+      ...wait ? [{ text: "The regions are loading." }] : [],
+      ...out ? [{ text: out }] : [],
+      ...layers.some((l) => BESIDE.test(l)) ? [{ text: STACK_OFF }] : [],
+      ...slanted ? [{ text: `A slanted cut shows ${fill2 ? "the regions without outlines and names" : "no regions: switch Fill on in Display"}.` }] : [],
+      ...f.warn
     ];
   }
   function warnNow() {
@@ -1893,6 +2039,43 @@ function installRegions(o) {
     if (now) which.value = now.set.key;
   }
   const imageOn = (at) => at.slab ? { sub: at.slab.sub, session: at.slab.session, sample: at.slab.sample } : at.file ? imageOf(at.file.path) : null;
+  async function showWhole(at, set, old) {
+    if (!at.place) throw new LabelError("the file of the image does not say where it lies");
+    const { matrix, voxel } = at.place;
+    while (!o.viewer()?.viewer.coordinateSpace.value.names.includes("x")) {
+      await new Promise((r) => setTimeout(r, 200));
+      if (old()) return;
+    }
+    const cuts = labelCuts({
+      at: set,
+      side: set.side,
+      frames(levels) {
+        const f = framesOf(matrix, voxel, levels[0].first);
+        if (!f) throw new LabelError("the place of the image is not known");
+        return f;
+      },
+      terms,
+      bytes,
+      part,
+      changed() {
+        if (now?.whole?.cuts !== cuts) return;
+        if (cuts.failed) {
+          clear();
+          return cannot(`The regions could not be read (${cuts.failed}). Switch them off and on to try again.`);
+        }
+        if (choice.fill) draw();
+        layer?.o.redraw();
+        list3();
+        warnNow();
+      },
+      log: o.log
+    });
+    now = { set, facts: setFacts(set.side), placed: null, mri: null, whole: { cuts, matrix, voxel } };
+    details(now.facts);
+    render();
+    draw();
+    warnNow();
+  }
   async function show(at) {
     busy?.abort();
     const ctl = busy = new AbortController();
@@ -1901,12 +2084,12 @@ function installRegions(o) {
     const image = imageOn(at);
     const place = image && labelPlace(await datasets().catch(() => null), at.file?.dandiset ?? null);
     if (old()) return;
-    own.hidden = !place;
+    own.hidden = !place || !(image.sample || place.store);
     sets = [];
     say("");
     render();
     warnNow();
-    if (!place || !choice.on) return;
+    if (own.hidden || !place || !choice.on) return;
     if (at.no) return cannot(at.no);
     say("Looking for regions…");
     try {
@@ -1918,6 +2101,7 @@ function installRegions(o) {
       render();
       which.value = set.key;
       say(`Reading ${set.name}…`);
+      if (set.volume) return await showWhole(at, set, old);
       const id = JSON.stringify([set.url, set.group, set.label]);
       let f = opened.get(id);
       if (!f) {
@@ -1947,7 +2131,7 @@ function installRegions(o) {
         changed: () => (layer?.o.redraw(), warnNow()),
         log: o.log
       }) : null;
-      now = { set, placed: put2(got, at, knots ?? null, [um("y"), um("x")]), mri };
+      now = { set, facts: got.facts, placed: put2(got, at, knots ?? null, [um("y"), um("x")]), mri, whole: null };
       details(got.facts);
       render();
       draw();
@@ -2016,33 +2200,53 @@ function installRegions(o) {
         status: status.textContent,
         /** um per voxel of the MRI's own labels that are drawn now; null: none */
         mri: now?.mri?.drawn(o.viewer()?.viewer.navigationState.position.value[2] ?? 0) ?? null,
-        names: now ? [...now.placed.regions.values()].map((r) => r.name) : []
+        /** of a volume: um per voxel of what is drawn on each plane on screen */
+        planes: Object.fromEntries((now?.whole && layer ? layer.o.seen().axes : []).map((a) => [a, now.whole.cuts.drawn(placeOn(a), a)])),
+        names: now ? [...(now.placed ?? now.whole?.cuts.volumes)?.regions.values() ?? []].map((r) => r.name) : []
       };
     },
-    tell,
+    /** at a place of a plane: right, down, and through it */
+    tell: (x, y, at, mri = false, axis = "z") => tell(x, y, { axis, at, zoom: 1, mri }),
     /** for the label at the pointer (modes/at-pointer.ts) */
     mark: (e) => layer?.o.mark(e) ?? null
   };
 }
 function segmentationLayer(l, regions, key, um, alpha, toImage = null) {
-  const drawn = [...regions.values()].filter((r) => !r.none);
   const m = (v) => [v * 1e-6, "m"];
   const [ay, ax] = toImage ?? [[1, 0, 0], [0, 1, 0]];
   const place = l.old ? [0, 0] : [l.first[1], l.first[2]];
   const at = (r, k) => (r[0] * place[0] + r[1] * place[1] + r[2]) / um[k];
+  return areas(l.url, regions, key, alpha, {
+    matrix: [
+      [ay[0], ay[1], at(ay, 0)],
+      [ax[0], ax[1], at(ax, 1)]
+    ],
+    inputDimensions: { y: m(l.um[1]), x: m(l.um[2]) },
+    outputDimensions: { y: m(um[0]), x: m(um[1]) }
+  });
+}
+function volumeLayer(l, regions, key, image, alpha) {
+  const { um, first } = l.levels[0];
+  const axes = ["z", "y", "x"];
+  const f = framesOf(image.matrix, image.voxel, first);
+  const rows = axes.map((a, r) => {
+    const [x, y, z, t] = f[a].place[2];
+    const v = image.voxel[r];
+    const own = l.old ? 0 : x * first[2] + y * first[1] + z * first[0];
+    return [z, y, x, (own + t - f[a].off[2]) / v];
+  });
+  const m = (v) => [v * 1e-6, "m"];
+  const dims = (v) => Object.fromEntries(axes.map((a, i) => [a, m(v[i])]));
+  return areas(l.url, regions, key, alpha, { matrix: rows, inputDimensions: dims(um), outputDimensions: dims(image.voxel) });
+}
+function areas(url, regions, key, alpha, transform) {
+  const drawn = [...regions.values()].filter((r) => !r.none);
   return {
     type: "segmentation",
     name: `regions: ${key}`,
     source: {
-      url: `zarr://${l.url}`,
-      transform: {
-        matrix: [
-          [ay[0], ay[1], at(ay, 0)],
-          [ax[0], ax[1], at(ax, 1)]
-        ],
-        inputDimensions: { y: m(l.um[1]), x: m(l.um[2]) },
-        outputDimensions: { y: m(um[0]), x: m(um[1]) }
-      },
+      url: `zarr://${url}`,
+      transform,
       enableDefaultSubsources: false,
       subsources: { default: true }
     },
@@ -2079,5 +2283,6 @@ export {
   rowsOf,
   segmentationLayer,
   setFacts,
-  unpacked
+  unpacked,
+  volumeLayer
 };
