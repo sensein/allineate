@@ -10,6 +10,7 @@ repeat them.
 | End-to-end tests: `scripts/e2e.sh`, the CI shards, Slurm, the watchdog and the call guard | [E2E.md](E2E.md) |
 | CI jobs, deployment, skipping a tree that already passed, PR previews | [DEPLOY.md](DEPLOY.md) |
 | Pinned build inputs (actions, Python, Neuroglancer, npm) and how to bump them | [PINS.md](PINS.md) |
+| Old and new commit ids (the history was made smaller on December 28, 2026) | [old-commit-ids.txt](old-commit-ids.txt) |
 | Sections or slabs of a brain as one volume | [STACK-VOLUME.md](STACK-VOLUME.md) |
 | Exported networks in the browser (ONNX Runtime Web) | [ONNX-BROWSER.md](ONNX-BROWSER.md) |
 | The modes UI (Explore, Annotate, Review; Workbench is going away, #450) | [docs/design/UI-MODES.md](../design/UI-MODES.md) |
@@ -72,8 +73,7 @@ uv sync --extra dev && uv run pytest -q
 `OMP_NUM_THREADS=1 uv run pytest -q -n 4 --dist worksteal` runs them in four processes at once, as CI does. So a test
 writes only to its own `tmp_path`, takes a free port, and changes environment variables through `monkeypatch`.
 
-Without uv, install the CPU wheel of torch first, then `pip install -e ".[dev]"`. Training on GPUs needs its own CUDA
-environment, as described in [train/README.md](../../train/README.md).
+Without uv, install the CPU wheel of torch first, then `pip install -e ".[dev]"`.
 
 Node: 22 (22.13 or newer), 24, or 26 and newer. The Neuroglancer build needs 22.18 or newer.
 
@@ -99,11 +99,14 @@ the checkout. The recipe is "Dev loop" in [ARCHITECTURE.md](ARCHITECTURE.md#dev-
 | `demo/positions.json`, `demo/slab-frames.json` | `docs/models/runs/stack/slabs.json` | `python3 scripts/build_positions.py demo/positions.json demo/slab-frames.json` |
 | `demo/assets.json` | the DANDI API (metadata only) | `python scripts/build_asset_index.py demo/assets.json` |
 
-Commit generated files together with their sources. CI fails when the modules or the status page are out of date.
+The modules, the list of datasets, and `demo/py/hwseg/` are built and not in the repository (`.gitignore`): `assemble_pages.sh` makes them for
+the site. Run `npm run build` after `npm ci`, and again after a change, before the unit tests, the lint, or a single browser test. The other files of
+the table are committed together with their sources, and CI fails when the status page is out of date.
 
 ## Run the page locally
 
 ```bash
+npm ci --ignore-scripts                       # once: the tools that build the page from packages/
 bash scripts/build_neuroglancer.sh            # once: the pinned commit, into build/ng-dist (not committed)
 bash scripts/assemble_pages.sh /tmp/site      # demo/ without the tests, the pinned runtimes, and ng/ with the hook injected
 python -m http.server -d /tmp/site 8000       # then open http://localhost:8000
@@ -118,7 +121,7 @@ because it has no `ng/`. `scripts/e2e.sh --serve` assembles and serves the tree 
 | Check | Command |
 |---|---|
 | Python tests | `python -m pytest -q` |
-| Generated modules match their sources | `npm run build:check` |
+| Build of the page's modules, which the checks below read | `npm run build` |
 | Types | `npm run typecheck` |
 | Syntax of the scripts in `demo/`, ESLint and Prettier | `npm run lint` (`npm run format` rewrites) |
 | Unit tests (Vitest) | `npm test` |
@@ -140,7 +143,7 @@ Several pytest files check the docs and the repository as a whole:
 - `tests/test_no_personal_paths.py` runs the personal-path check over every tracked file, including the metadata of PNG
   and JPEG images (#205). Write `$HWSEG_WORK/...` or a placeholder instead of a scratch or home path, and name the GPU type,
   not the node. To check your own user name too, set `PERSONAL_NAMES` (see "Dev loop" in ARCHITECTURE.md).
-- `tests/test_pilot_archive.py` fails when a live file names a repository path that does not exist.
+- `tests/test_repo_paths.py` fails when a live file names a repository path that does not exist.
 - `tests/test_readme.py` keeps the README's model table in step with the registry, and checks the README's links.
 - `tests/test_credits.py` fails when a bundled package, a vendored runtime or a registry model has no entry in
   `demo/credits.json`, which the About panel shows.
@@ -193,8 +196,7 @@ these flags.
 ## Adding a model
 
 Models are listed and dispatched from the registry, [`demo/models/registry.json`](../../demo/models/registry.json). The
-runtime has backends for WGSL programs (`webgpu-program`, `webgpu-hier`, `composite`), exported networks (`onnx`, see
-[ONNX-BROWSER.md](ONNX-BROWSER.md)) and the retired reference models. A model of an existing backend needs no code:
+runtime runs exported networks (backend `onnx`, see [ONNX-BROWSER.md](ONNX-BROWSER.md)). Such a model needs no code:
 
 1. **Weights.** Networks are not committed. The registry gives each file a revision-pinned URL and its SHA-256, and the
    page checks both. Weights with a restrictive or missing license are not redistributed.
@@ -205,8 +207,8 @@ runtime has backends for WGSL programs (`webgpu-program`, `webgpu-hier`, `compos
    layer, an OME-Zarr label image or image, or the transform of a layer source. The Run panel will be drawn from this block. For
    an exported network it must agree with the `onnx` block, which is what runs.
 3. **Credits.** Add the model and its publications to `demo/credits.json`.
-4. **Gates.** Run the acceptance gates in `scripts/model_gates/` (each script's header says how and where), then
-   `python scripts/model_gates/report.py --apply`, which writes the gate report, the card, STATUS.md and the status.
+4. **Gates.** Run the evaluation harness with `--gate-content docs/models/gates/content.json`
+   ([EVALUATION.md](../models/EVALUATION.md#registry-gates-and-model-cards)), then `python scripts/model_gates/report.py --apply`, which writes the gate report, the card, STATUS.md and the status.
    Never set a status by hand: pytest runs `report.py --check`. [STATUS.md](../models/STATUS.md) says what the gates
    measure and what they do not.
 5. **Tests.** `python -m pytest -q tests/test_registry.py` and `node demo/test/registry_test.mjs`, then run the model in
@@ -277,8 +279,6 @@ the code already: when the test names it for a new dataset, add it to `GENERAL` 
 - **Ports.** Several end-to-end runs can share a node, so give each test run a free port (`PORT`).
 - **Data.** Stream from DANDI:000108 (`hwseg.data.StreamedZarr` and `StreamedSlab` read only the chunks a crop touches).
   Never download whole datasets. Point `HF_HOME` at the lab's shared Hugging Face cache, not at your home directory.
-- **Training.** [train/README.md](../../train/README.md) covers the environment, the configs, the Slurm templates, requeue
-  and the provenance files of a run.
 - **Resource logs.** Wrap long commands in con-duct (`duct`) and report what was measured, not guesses.
 
 ## Labels and the snapshot bank

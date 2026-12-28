@@ -1,7 +1,7 @@
 // Work a shared link (or project file) may start without a click (security review #26, L2; issue #69). A page regenerates
 // the segmentation layers of a link from their run parameters on the first chunk request. RunBudget decides which of
 // those runs start on their own and which wait for the person: at most a few per page, never one that downloads model
-// weights (reference models, and exported networks, #15: see runWeights in runschema.ts), and traced outlines only in small
+// weights (exported networks, #15: see runWeights in runschema.ts), and traced outlines only in small
 // numbers (their fill loads Python). Python runs are not counted here: they always wait for the person's review
 // (ng-hook.js). Runs the page computed itself, or the person approved, always start.
 // Pure: the page asks `check` from a claim (no side effect) and `take` when a run really starts.
@@ -20,7 +20,7 @@ export type RunBudgetLimits = { [K in keyof typeof RUN_BUDGET]: number };
 /** A run a request wants to start. */
 export interface RunRequest {
   kind: string;
-  /** what it would download first: model weights (reference models, exported networks) or Python (Pyodide) */
+  /** what it would download first: model weights (exported networks) or Python (Pyodide) */
   download?: 'weights' | 'pyodide' | null;
   /** the weights (download 'weights'): which model, at which precision, how large (runWeights) */
   weights?: RunWeights | null;
@@ -74,7 +74,7 @@ export class RunBudget {
 /** One sentence for the person on why a run waits (for the prompt and the 403 reply). */
 export function runWaitText(why: RunWait, r: RunRequest, limits: RunBudgetLimits = RUN_BUDGET): string {
   const w = r.weights;
-  if (why === 'weights' && w && w.what === 'onnx') {
+  if (why === 'weights' && w) {
     const mb = (b: number) => `${(b / 1e6).toFixed(1)} MB`;
     const size = w.bytes ? mb(w.bytes) : 'size not given';
     // the location may come from the page's ?weights= base: shown as text, shortened
@@ -82,7 +82,7 @@ export function runWaitText(why: RunWait, r: RunRequest, limits: RunBudgetLimits
     const fallback = w.fallbackBytes ? `; ${mb(w.fallbackBytes)} of fp32 weights instead on a device without fp16 support` : '';
     return `it downloads the ${w.precision ?? 'fp32'} weights of the exported network ${w.model} (${size}, from ${from}${fallback}) before it runs`;
   }
-  if (why === 'weights') return 'it downloads reference-model weights (tens of MB, from Hugging Face) before it runs';
+  if (why === 'weights') return 'it downloads model weights before it runs';
   if (why === 'outlines') {
     const v = ((r.voxels ?? 0) / 1e6).toFixed(1);
     return (

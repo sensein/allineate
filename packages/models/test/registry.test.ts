@@ -61,16 +61,15 @@ describe('checkRegistry', () => {
     expect(mutated((r) => void (first(r).extra = 1)).some((e) => /unexpected property extra/.test(e))).toBe(true);
     expect(mutated((r) => void r.models.push(structuredClone(first(r)))).some((e) => /duplicate id/.test(e))).toBe(true);
     const unstable = mutated((r) => {
-      const m = r.models.find((x) => x.id === 'hier_regions')!;
+      const m = r.models.find((x) => x.id === 'unet3d_tissue')!;
       (m as { status: string }).status = 'stable';
       delete m.gate_report;
     });
     expect(unstable.some((e) => /stable models need/.test(e))).toBe(true);
   });
   it('applies the rules the schema cannot express', () => {
-    const m = { ...first(reg), components: ['nope'], zoom_um_per_px: [2, 1] as [number, number] };
+    const m = { ...first(reg), zoom_um_per_px: [2, 1] as [number, number] };
     const errs = checkRegistry({ models: [m] });
-    expect(errs).toContain(`${m.id}: unknown component nope`);
     expect(errs).toContain(`${m.id}: zoom range reversed`);
   });
   it('checks exported networks: files by commit-pinned url, and an onnx block with backend onnx only (issue #15)', () => {
@@ -82,7 +81,7 @@ describe('checkRegistry', () => {
     expect(checkRegistry({ models: [both] })).toContain(`${onnx.id}: each file needs exactly one of path / url / name`);
     const { onnx: block, ...bare } = onnx;
     expect(checkRegistry({ models: [bare] })).toContain(`${onnx.id}: an onnx block goes with backend onnx, and only with it`);
-    expect(checkRegistry({ models: [{ ...first(reg), onnx: block }] })).toContain(
+    expect(checkRegistry({ models: [{ ...first(reg), backend: 'other', onnx: block }] })).toContain(
       `${first(reg).id}: an onnx block goes with backend onnx, and only with it`,
     );
   });
@@ -94,7 +93,7 @@ describe('what a model needs and gives (run block, issue #450)', () => {
   const plain = (run: unknown): ModelEntry => {
     const m = {
       ...structuredClone(tissue),
-      backend: 'classical-js',
+      backend: 'other',
       input: { ...tissue.input, stains: ['YO', 'NN'] },
       run: run as RunSpec,
     };
@@ -122,8 +121,9 @@ describe('what a model needs and gives (run block, issue #450)', () => {
     result: { kind: 'transform' },
   };
   const drop = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
-  const errors = (run: unknown) =>
-    checkRegistry({ ...reg, models: [plain(drop(run))] }, schema).map((e) => e.replace('unet3d_tissue: ', ''));
+  const open = structuredClone(schema);
+  ((open.$defs as Record<string, JsonSchema>).model!.properties!.backend as JsonSchema).enum = ['onnx', 'other'];
+  const errors = (run: unknown) => checkRegistry({ ...reg, models: [plain(drop(run))] }, open).map((e) => e.replace('unet3d_tissue: ', ''));
 
   it('is there for every model that the menu can offer', () => {
     for (const e of menuEntries(reg, { experimental: true }))
@@ -326,12 +326,9 @@ describe('menuEntries', () => {
     const says = (m: ModelEntry) =>
       [m.label, m.licence, m.training_data, m.author].some((v) => /hand-(written|programmed)/i.test(String(v ?? '')));
     const offered = (r: Registry) => menuEntries(r, { experimental: true }).filter((e) => says(r.models.find((m) => m.id === e.key)!));
-    for (const k of ['fable_blobs_v2', 'fable_vessels_v2', 'hier_cells', 'hier_vessels', 'hier_regions']) {
-      expect([k, byId[k]!.status, says(byId[k]!)]).toEqual([k, 'retired', true]);
-      const back = structuredClone(reg);
-      back.models.find((m) => m.id === k)!.status = 'experimental';
-      expect(offered(back).map((e) => e.key)).toEqual([k]); // the check sees an entry that comes back
-    }
+    const back = structuredClone(reg);
+    first(back).licence = 'Apache-2.0 (hand-written weights)';
+    expect(offered(back).map((e) => e.key)).toEqual([first(back).id]); // the check sees such an entry
     expect(offered(reg)).toEqual([]);
   });
 });

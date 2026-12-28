@@ -50,7 +50,7 @@ references:
     authors:
       - name: Neuroglancer contributors
     version: 2.41.2
-    commit: 547848ac653071f5b0d4600d18d6117bb1eb0967
+    commit: 7785746bf23bd05438b27b76a4efe7be4909235c
     repository-code: "https://github.com/google/neuroglancer"
     license: Apache-2.0
   - type: software
@@ -65,7 +65,7 @@ references:
     title: ONNX Runtime
     authors:
       - name: ONNX Runtime developers
-    version: 1.29.0
+    version: 1.31.1
     url: "https://onnxruntime.ai"
     repository-code: "https://github.com/microsoft/onnxruntime"
     license: MIT
@@ -104,15 +104,3 @@ references:
       Operating Systems, Volume 2
     year: 2024
     doi: 10.1145/3620665.3640366
-  - type: article
-    title: "Neurodesk: an accessible, flexible and portable data analysis environment for reproducible neuroimaging"
-    authors:
-      - family-names: Renton
-        given-names: Angela I.
-      - name: et al.
-    journal: Nature Methods
-    volume: 21
-    start: 804
-    end: 808
-    year: 2024
-    doi: 10.1038/s41592-023-02145-x

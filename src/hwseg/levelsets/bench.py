@@ -21,8 +21,9 @@ import numpy as np
 from scipy import ndimage as ndi
 
 from .. import snapshot as S
+from ..evaluate import bank as D
 from ..evaluate import protocol as P
-from ..train import dense_eval as DE
+from ..evaluate import voxels as DE
 from . import core as L
 from . import phantom as PH
 from . import tools as TL
@@ -224,8 +225,7 @@ def bank_run(out_dir, cases=("vol3d", "vol3d_gaps", "stack2d_gaps", "plane2d"), 
     from ..evaluate import cases_bench as CB
     os.makedirs(out_dir, exist_ok=True)
     torch.set_num_threads(max(1, os.cpu_count() or 1))
-    net, _, info = CB.load_net(run_dir, torch.device("cpu"))
-    base = os.path.join(run_dir, "config.yaml")
+    net, base, info = CB.load_net(run_dir, torch.device("cpu"))
     lv = [f"data.levels=[{','.join(str(x) for x in levels)}]"]
     rep = dict(issue=156, kind="consistency_not_accuracy", model=info, levels=list(levels), evolve=EVOLVE,
                depth=DEPTH, n_layers=N_LAYERS, wm_stains=list(WM_STAINS), note=__doc__.split("\n\n")[1], cases={})
@@ -245,7 +245,7 @@ def bank_run(out_dir, cases=("vol3d", "vol3d_gaps", "stack2d_gaps", "plane2d"), 
                 v = ds.view(j)
                 arrays, _ = ds.view_targets(j, v)
                 vc, ac, spc, obs = ds.apply_case(j, v, arrays)
-                pf = DE.predict(net, ds.normalize(v, r), D_spacing(r), torch.device("cpu"))
+                pf = DE.predict(net, ds.normalize(v, r), D.spacing_of(r), torch.device("cpu"))
                 pc = DE.predict(net, ds.normalize(vc, r), spc, torch.device("cpu"))
                 planes = (np.asarray([int(k) for k in c["kept_planes"].split(";")]) if vc.shape[0] != v.shape[0]
                           else np.arange(v.shape[0]))
@@ -315,11 +315,6 @@ def bank_run(out_dir, cases=("vol3d", "vol3d_gaps", "stack2d_gaps", "plane2d"), 
         np.savez_compressed(os.path.join(out_dir, "views.npz"),
                             **{f"{k}|{n}": np.asarray(x) for k, d in saved.items() for n, x in d.items()})
     return rep
-
-
-def D_spacing(r):
-    from ..train import datasets as D
-    return D.spacing_of(r)
 
 
 def _json(o):

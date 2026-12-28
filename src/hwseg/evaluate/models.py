@@ -5,21 +5,20 @@ stored in the snapshot bank (0 = no data), ``voxel_um`` the (dz, dy, dx) voxel s
 
 - ``(C, z, y, x)`` float class probabilities (a dense / segmentation model),
 - ``(z, y, x)`` integer class indices (dense labels),
-- ``(C,)`` float class probabilities, or an integer, for the whole view (a view classifier such as hwseg.train's
-  ``tiny3d``).
+- ``(C,)`` float class probabilities, or an integer, for the whole view (a view classifier such as ``tiny3d``,
+  ``hwseg.evaluate.unet``).
 
 :class:`EvalModel` wraps the callable with its class names and which classes count as background (everything else is
 foreground) or as countable objects. Adapters:
 
-- :func:`torch_model` for an ``nn.Module`` from ``hwseg.train`` (called as ``module(x, spacing)`` when its forward takes
+- :func:`torch_model` for an ``nn.Module`` (called as ``module(x, spacing)`` when its forward takes
   a spacing, with x normalized as in training and spacing = log2 voxel size), and :func:`load_train_run` for a run
-  directory written by ``python -m hwseg.train`` (config.yaml + newest checkpoint);
+  directory of the training code that was here until December 2026 (config.yaml + newest checkpoint; #646);
 - :func:`onnx_model` for an ONNX file (needs onnxruntime; raises ImportError with a clear message otherwise);
-- :func:`program_model` for the hand-written hierarchical programs in ``demo/models`` (reference models);
 - built-in baselines: :func:`otsu_tissue`, :func:`log_blobs` (physical cell scale), :func:`voxel_blobs` (fixed voxel
   scale: deliberately not scale-aware, a negative control), :func:`constant`.
 
-``resolve(spec)`` turns a CLI string (``builtin:otsu-tissue``, ``torch-run:DIR``, ``onnx:PATH``, ``program:hier_cells``,
+``resolve(spec)`` turns a CLI string (``builtin:otsu-tissue``, ``torch-run:DIR``, ``onnx:PATH``,
 ``python:package.module:factory``) into an EvalModel.
 """
 from __future__ import annotations
@@ -53,8 +52,7 @@ class EvalModel:
     object_classes: names of countable classes (cells, vessel segments): connected components are counted as objects
     gate_quantity:  what the registry's levels / intensity gates compare: "density" (objects per area or volume of the
                     first object class; the default for models with object classes, e.g. cells) or "fg_fraction"
-                    (the default otherwise; use it for vessels, whose connected segments merge at coarse levels, as
-                    scripts/model_gates/content.py does)
+                    (the default otherwise; use it for vessels, whose connected segments merge at coarse levels)
     info:           free-form provenance (source file, sha256, config hash) copied into the report
     """
 
@@ -121,9 +119,9 @@ def from_callable(fn, classes, **kw) -> EvalModel:
 
 
 def normalize_input(v, min_range=0.5):
-    """What hwseg.train feeds its models: log intensity mapped so the view's p01 -> 0 and p99 -> 1 (percentiles of the
-    data voxels, as in the bank manifest), with a floor on the range. Reuses ``hwseg.train.augment.normalize``."""
-    from ..train.augment import normalize
+    """What the networks were trained with: log intensity mapped so the view's p01 -> 0 and p99 -> 1 (percentiles of the
+    data voxels, as in the bank manifest), with a floor on the range (``hwseg.evaluate.normalize``)."""
+    from .normalize import normalize
     m = v > 0
     if not m.any():
         return np.zeros_like(v, np.float32)
@@ -184,37 +182,27 @@ def torch_model(module, classes, name="torch", device="cpu", normalize=True, pad
         return p
 
     info = dict(kind="torch", parameters=int(sum(t.numel() for t in module.parameters())), spacing_input=use_sp,
-                normalize="p01/p99 of data voxels (hwseg.train.augment.normalize)" if normalize else "none")
+                normalize="p01/p99 of data voxels (hwseg.evaluate.normalize)" if normalize else "none")
     info.update(kw.pop("info", {}) or {})
     return EvalModel(fn, classes, name=name, info=info, **kw)
 
 
 def load_train_run(path, device="cpu", classes=None, **kw) -> EvalModel:
-    """A run directory of ``python -m hwseg.train`` (config.yaml + checkpoints/ckpt-*.pt, newest readable one), or a
+    """A run directory of the former training code (config.yaml + checkpoints/ckpt-*.pt, newest readable one), or a
     checkpoint file inside one. Class names default to the bank's tissue strata for ``data.task: tissue``."""
     from pathlib import Path
 
     from .. import snapshot as S
-    from ..train import config as C
-    from ..train import model as TM
-    from ..train.loop import load_checkpoint
+    from . import unet as U
 
     p = Path(path)
     rdir = p.parent.parent if p.is_file() else p
-    cfg = C.load_config(rdir / "config.yaml", expand=False)
+    cfg = U.read_config(rdir)
     task = cfg["data"].get("task", "tissue")
     classes = list(classes or (S.TISSUES if task == "tissue" else []))
     if not classes:
         raise ValueError(f"{rdir}: data.task={task!r}; pass the class names")
-    if p.is_file():
-        import torch
-        ck, st = p, torch.load(p, map_location=device, weights_only=True)
-    else:
-        ck, st = load_checkpoint(rdir, device, log=lambda *_: None)
-    if st is None:
-        raise FileNotFoundError(f"{rdir}: no readable checkpoint")
-    net = TM.build(cfg, len(classes))
-    net.load_state_dict(st["model"])
+    net, cfg, ck, st = U.load_run(rdir, len(classes), device, p if p.is_file() else None)
     info = dict(run_dir=str(rdir), checkpoint=str(ck), step=st.get("step"), config_hash=st.get("config_hash"),
                 model=cfg["model"])
     return torch_model(net, classes, name=kw.pop("name", f"{cfg['run'].get('name', 'run')}@{st.get('step')}"),
@@ -258,56 +246,6 @@ def onnx_model(path, classes=None, name=None, normalize=True, outputs="logits", 
         sha = hashlib.sha256(f.read()).hexdigest()
     info = dict(kind="onnx", path=str(path), sha256=sha, onnxruntime=ort.__version__, inputs=[i.name for i in ins])
     return EvalModel(fn, classes, name=name or os.path.basename(str(path)), info=info, **kw)
-
-
-# ------------------------------------------------------------------------------------------------------- programs
-
-PROGRAM_CLASSES = {"cells": ["background", "nucleus_soma"], "vessels": ["background", "vessel_segment"],
-                   "regions": ["background", "cortex", "white_matter"]}
-PROGRAM_TASK = {"blobs": "cells", "cells": "cells", "vessels_ms": "vessels", "vessels": "vessels", "regions": "regions"}
-
-
-def program_model(model_id, threshold=0.5) -> EvalModel:
-    """A hierarchical hand-written program from ``demo/models`` run by the Python executor (``hwseg.hier_model``),
-    which the browser engines are tested against. cells / vessels: ``seg`` > threshold; regions: ``tissue`` and
-    ``wm`` (tissue that is not white matter = cortex). Flat (non-hierarchical) programs need the exposure window and
-    are not wrapped here."""
-    from pathlib import Path
-
-    import torch
-
-    from ..hier import HierProgram, is_hier
-    from ..hier_model import HierTransformer
-    from .views import ROOT
-    mdir = Path(ROOT) / "demo" / "models"
-    idx = json.loads((mdir / "index.json").read_text())
-    if model_id not in idx:
-        raise ValueError(f"unknown program {model_id!r}")
-    text = (mdir / idx[model_id]["file"]).read_text()
-    if not is_hier(text):
-        raise ValueError(f"{model_id}: only hierarchical programs are wrapped (flat ones need the exposure window)")
-    prog = HierProgram.from_json(text)
-    kind = prog.meta.get("kind", idx[model_id].get("kind"))
-    task = PROGRAM_TASK.get(kind)
-    if task not in PROGRAM_CLASSES:
-        raise ValueError(f"{model_id}: unsupported program kind {kind!r}")
-    net = HierTransformer(prog, torch.float32)
-
-    def fn(v, sp):
-        o = {k: t.numpy() for k, t in net.forward(v, tuple(sp)).items() if hasattr(t, "numpy")}
-        if task == "regions":
-            tis, wm = o["tissue"] > threshold, (o["WM"] if "WM" in o else o["wm"]) > threshold
-            lab = np.zeros(v.shape, np.int32)
-            lab[tis] = 1
-            lab[tis & wm] = 2
-            return lab
-        return (o["seg"] > threshold).astype(np.int32)
-
-    import hashlib
-    info = dict(kind="program", id=model_id, sha256=hashlib.sha256(text.encode()).hexdigest(), threshold=threshold)
-    objs = ["nucleus_soma"] if task == "cells" else (["vessel_segment"] if task == "vessels" else [])
-    return EvalModel(fn, PROGRAM_CLASSES[task], name=model_id, object_classes=objs, info=info,
-                     gate_quantity="density" if task == "cells" else "fg_fraction")
 
 
 # ------------------------------------------------------------------------------------------------------- built-ins
@@ -377,7 +315,7 @@ BUILTINS = {"otsu-tissue": otsu_tissue, "log-blobs": log_blobs, "voxel-blobs": v
 
 def resolve(spec: str, classes=None, device="cpu", **kw) -> EvalModel:
     """CLI model spec -> EvalModel. ``builtin:NAME``, ``torch-run:RUN_DIR_OR_CKPT``, ``onnx:PATH``,
-    ``program:ID``, ``python:package.module:factory`` (factory() returns an EvalModel)."""
+    ``python:package.module:factory`` (factory() returns an EvalModel)."""
     kind, _, arg = spec.partition(":")
     if kind == "builtin":
         if arg not in BUILTINS:
@@ -387,12 +325,10 @@ def resolve(spec: str, classes=None, device="cpu", **kw) -> EvalModel:
         return load_train_run(arg, device=device, classes=classes, **kw)
     if kind == "onnx":
         return onnx_model(arg, classes=classes, **kw)
-    if kind == "program":
-        return program_model(arg)
     if kind == "python":
         mod, _, attr = arg.partition(":")
         m = getattr(importlib.import_module(mod), attr)()
         if not isinstance(m, EvalModel):
             raise TypeError(f"{spec}: factory must return an EvalModel")
         return m
-    raise ValueError(f"model spec {spec!r}: use builtin:, torch-run:, onnx:, program: or python:")
+    raise ValueError(f"model spec {spec!r}: use builtin:, torch-run:, onnx: or python:")

@@ -23,7 +23,7 @@ Hugging Face (`sensein/allineate`, CC-BY-4.0), pinned by commit.
    waits for it any more. The `onnx` block is checked again in the worker (`checkSpec`): whole tile sizes with
    core + 2 halo <= 1024, bounded multiples and z context, and decode channels that index `outputs`.
 3. **Normalization**: `(log(I + 1) - center) / scale` with the source's acquisition reference, a port of
-   `hwseg.train.targets.acquisition_stats` (Otsu threshold on the 100 um-smoothed coarse level, median and half the 16-84%
+   `hwseg.evaluate.targets.acquisition_stats` (Otsu threshold on the 100 um-smoothed coarse level, median and half the 16-84%
    range of the tissue above it, scale at least 0.1), computed once per source on level 5 (or the coarsest level, or a
    finer one when level 5 has more than 16 M voxels). A run can carry its own `norm` instead (the parity test does).
 4. **Tiles**: each tile reads its 128 x 128 box on the whole slab, pads it at the high end by repeating edges to the
@@ -38,7 +38,7 @@ Hugging Face (`sensein/allineate`, CC-BY-4.0), pinned by commit.
 
 ### The instance decoder matches hwseg exactly
 
-`hwseg.train.targets.decode_instances` floods with `scipy.ndimage.watershed_ift`, which is not a plain watershed on the
+`hwseg.evaluate.targets.decode_instances` floods with `scipy.ndimage.watershed_ift`, which is not a plain watershed on the
 cost image: its arcs weigh the absolute difference of the costs of two neighbors (not the cost itself), its queue takes
 object markers before background markers and is last-in-first-out for objects, and its neighbors are flat offsets
 (+-1, +-width, +-plane) that wrap across rows and planes. The background is a marker of its own, so foreground voxels it
@@ -58,7 +58,7 @@ and sha256:
 | `https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.onnx` | 22322684 | `3f585d4a...` |
 | `https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.fp16.onnx` | 11249288 | `7b626931...` |
 
-The files were regenerated on 2026-12-20 (commit `97c49d6`, seed 12; provenance in the model card's Files section and the
+The files were regenerated on 2026-12-20 (commit `1aff8fd`, seed 12; provenance in the model card's Files section and the
 Hub README), so they differ from the run's original exports. The Hub also holds the `unet3d-a100pre` files (first
 recipe), which are not in the registry. The download is redirected to a `*.hf.co` CDN host; the policies of the
 Neuroglancer page and of its worker scripts allow `connect-src https://huggingface.co https://*.hf.co` for that (#71).
@@ -86,13 +86,12 @@ augmentation during training. The PyTorch references and the parity results belo
 
 ## ONNX Runtime Web: vendored and checked
 
-The site serves two builds of `onnxruntime-web`, each pinned file by size and SHA-256 in `demo/vendor/runtime.js` and
-each under its own versioned directory: 1.29.0 (`ORT`) for the reference models (`demo/nd/nd-seg.js`) and 1.31.1
-(`ORT_ONNX`) for the exported networks here, whose 3-D `ConvTranspose` 1.29.0 cannot run on WebGPU (below). The exported
-networks load two files from `vendor/onnxruntime-web/1.31.1/`: `ort.webgpu.bundle.min.mjs` (122 KB, the WebAssembly glue
+The site serves `onnxruntime-web` 1.31.1 (`ORT_ONNX`), each file pinned by size and SHA-256 in `demo/vendor/runtime.js`, under
+its own versioned directory. (Until December 2026 it also served 1.29.0, for the Neurodesk reference models; they were taken
+out, #646.) The networks load two files from `vendor/onnxruntime-web/1.31.1/`: `ort.webgpu.bundle.min.mjs` (122 KB, the WebAssembly glue
 built in) and `ort-wasm-simd-threaded.asyncify.wasm` (28.7 MB), with the license text (`LICENSE`, committed as
 `demo/vendor/LICENSE-onnxruntime-web-1.31.1`) and a `README.txt` of the digests next to them. One packaging step puts
-both builds in the site: `scripts/assemble_pages.sh` runs `scripts/vendor_runtime.mjs`, which downloads every pinned file
+them in the site: `scripts/assemble_pages.sh` runs `scripts/vendor_runtime.mjs`, which downloads every pinned file
 (or reuses `VENDOR_CACHE`), refuses any that does not match, and writes nothing unless all passed; it reads no
 `node_modules`, so the Pages build job needs no root `npm ci` for it. `node scripts/vendor_runtime.mjs --check <site>`
 checks an assembled site or an unpacked Pages artifact: every pinned file of every runtime present with its pinned size
@@ -115,9 +114,6 @@ fails on any policy violation in the page or a worker, checks that ONNX Runtime 
 and that the weights are the registry's, and compares the output on a fixed patch with a stored reference. CI runs it
 (issue #109, see [In CI](#in-ci-a-network-with-real-weights-under-the-policy) below); by hand it also compares with the
 PyTorch references (`SITE=<assembled site> scripts/run_onnx_browser.sh`).
-
-Moving both consumers to one version would drop 26 MB from the site, but needs the reference models checked on 1.31.1 (or
-the U-Net graph rewritten for 1.29.0, as #13 did) and their parity references again: a maintainer decision.
 
 ## Execution providers and precision
 
@@ -165,8 +161,7 @@ normalization, activation and transpose of the fp32 file on WebGPU (137 nodes) a
 pixel shuffle's target shapes: Add, Div, Mul, Squeeze, Concat, Reshape on index tensors) on the CPU, as it does by design;
 the median run takes 87.2 ms on 16 x 128 x 128, as for the first export. The same graph is much slower on SwiftShader
 than the first export (253 s instead of 39 s per entry tile, below), which matters only for forced WebGPU on a software
-adapter, a path the backend does not take. Whether ONNX Runtime Web 1.29.0 (the reference models' version) runs this
-graph on WebGPU, which would allow one runtime version, was not checked.
+adapter, a path the backend does not take.
 
 ### Firefox (wgpu) on macOS: WGSL array aliases
 
@@ -181,7 +176,7 @@ affected (rank <= 4 uses `vecN<u32>`). The `1.33.0-dev.20261112` build of onnxru
 
 `demo/webgpu-compat.js` works around it: on Firefox only, it wraps `GPUDevice.prototype.createShaderModule` and replaces
 each `alias NAME = array<...>;` by its type before the shader reaches the browser (the WGSL means the same). The ONNX
-loaders (`packages/runtime/src/backends/ort.ts`, `demo/nd/nd-seg.js`) install it before ONNX Runtime loads. On Firefox the
+loader (`packages/runtime/src/backends/ort.ts`) installs it before ONNX Runtime loads. On Firefox the
 log says so: the "on webgpu" line, then after the first run "WebGPU (Firefox WGSL compat: N of M shaders rewritten)",
 also when that run fails. Checked
 offline (2026-12-20): the WGSL that 1.31.1 generates for `unet3d.onnx` in Chromium with subgroups hidden (as on Firefox),
@@ -270,7 +265,7 @@ of the mask equal, about 20 s for the four visits (Slurm jobs 33906528, 33906584
 50752367466) gave the same differences in 23 s; one shard missed the cache and saved the weights, and the others restored
 them. Negative controls, run on that node and not committed (Slurm jobs 33906849, 33908284): a reference value moved by
 0.0025, one label flipped far from the threshold, a `new Function` in the runtime worker and an inline script in the page
-each fail the test, and so does a site without `LICENSE-cpython` (also `vendor_runtime --check`) or `LICENSE-clipper-lib`
+each fail the test, and so does a site without `LICENSE-cpython` (also `vendor_runtime --check`)
 for `vendor_test`.
 
 ## Benchmarks
@@ -319,9 +314,9 @@ Needs the PyTorch references, `npm ci` (Playwright, ONNX Runtime Web) and Playwr
 registry's Hugging Face files; `WEIGHTS` (optional) points at local copies of them:
 
 ```bash
-# PyTorch references (CPU, a few minutes; a checkout with hwseg.train from issue #12 on PYTHONPATH). RUN_DIR holds the
+# PyTorch references (CPU, a few minutes). RUN_DIR holds the
 # run's config.yaml and checkpoints/, and onnx/unet3d.onnx.json for the files' hashes (the Hub's, for the hosted files)
-PYTHONPATH=<issue-12 checkout>/src python scripts/onnx_parity_golden.py <RUN_DIR of unet3d-inlog> <golden dir>
+PYTHONPATH=src python scripts/onnx_parity_golden.py <RUN_DIR of unet3d-inlog> <golden dir>
 export GOLDEN=<golden dir> WEIGHTS=<dir with the Hub's unet3d.onnx and unet3d.fp16.onnx> PLAYWRIGHT_BROWSERS_PATH=<browsers>
 # parity (WebGPU + WASM) and benchmarks on an L40S; the same on a CPU node (SwiftShader adapter -> WASM); with SITE
 # (an assembled site) also onnx_csp_test.mjs on the PyTorch references (EPS=auto)
@@ -348,8 +343,6 @@ build in CI.
 - The fp32 WASM parity is close to its limits (1.3e-3 of 2e-3; agreement 0.99993 against 0.9999); a rerun on other
   hardware could cross them without any change to the code.
 - Gates: the entries stay experimental drafts until the acceptance gates run on them; labels are weak (see the #12 card).
-- One ONNX Runtime Web version: the regenerated export has no `ConvTranspose`, so 1.29.0 might run it on WebGPU; not
-  checked (two versions are accepted for now).
 - Lower-end and integrated GPUs, laptops and other browsers are not measured; fp16 on WebGPU with `shader-f16` is not
   measured (no such adapter here).
 - The decoders run on the page's main thread after each core is final; their time per core was not measured separately.

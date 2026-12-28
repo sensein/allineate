@@ -1,10 +1,10 @@
 # The snapshot bank's cortex and white matter, against the MRI
 
+> The pictures this page speaks of are no longer in the repository (#646, December 2026).
+
 **Do not rely on the `cortex` and `white_matter` strata of the snapshot bank.** The bank calls the brighter tissue of a slab cortex (`tissue_masks` in `src/hwseg/snapshot.py`). Against the MRI of the same brain, that is close to chance in more than half of the images we checked, and swapped in some (issue [#80](https://github.com/sensein/allineate/issues/80)).
 
 We placed the MRI ([DANDI:000026](https://dandiarchive.org/dandiset/000026)) in each slab by software (`demo/slab-places.json`). In that MRI gray matter is bright and white matter dark, so the comparison does not depend on how bright the slab is.
-
-![Three slabs: the image, the bank's classes, the MRI at the same place, and the MRI split into cortex and white matter](figures/slab-rules/slabs.jpg)
 
 ## Results
 
@@ -36,7 +36,7 @@ Agreement by group, median (lowest to highest):
 
 ## The rules we tried
 
-Issue #80 suggested to take the class next to the outside of the tissue for cortex, whichever is brighter. These rules are not in the repository, because they are close to chance too. The last column is the record ([code](https://github.com/sensein/allineate/blob/a08aa4e409966b4544af680992cd08a16df53cb9/src/hwseg/train/context.py)).
+Issue #80 suggested to take the class next to the outside of the tissue for cortex, whichever is brighter. These rules are not in the repository, because they are close to chance too. The last column is the record ([code](https://github.com/sensein/allineate/blob/113e3295e26706bf5315c2f6e5621ee3e50213ad/src/hwseg/train/context.py)).
 
 They say "cortex is darker" in all 28 images, also in slab 164, where white matter is darker, and their own test passes every time. Tissue next to the outside is darker in every image, most likely from blur and haze. That drop is larger than the difference between cortex and white matter, so it decides the answer.
 

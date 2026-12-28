@@ -18,7 +18,7 @@
 // NOT RUN IN CI: it needs the PyTorch references (tens of MB from scripts/onnx_parity_golden.py and the run's checkpoint,
 // neither hosted). It is listed as manual in demo/test/slurm-only.txt; CI runs only onnx.test.ts, a tiny synthetic
 // network, which checks the runtime's plumbing but not agreement with PyTorch. Run it by hand (npm ci, Playwright's Chromium):
-//   PYTHONPATH=<checkout with hwseg.train>/src python scripts/onnx_parity_golden.py <runs>/unet3d-inlog <golden dir>
+//   PYTHONPATH=src python scripts/onnx_parity_golden.py <runs>/unet3d-inlog <golden dir>
 //   GOLDEN=<golden dir> WEIGHTS=<dir with the Hub files> node demo/test/onnx_parity_test.mjs
 // or on Slurm with scripts/run_onnx_browser.sh (hardware WebGPU and CPU nodes; docs/dev/ONNX-BROWSER.md).
 import { chromium } from 'playwright';

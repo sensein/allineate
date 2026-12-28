@@ -2,7 +2,7 @@
 not at all. The resampling helpers (stats) and input perturbations (transforms) are checked directly; then the error
 and edge branches of accuracy, consistency, the model adapters and the views; the report's formatting and its "not run"
 renderings; the bank loader and the CLI on a small synthetic bank; and the card hook in scripts/model_gates/report.py.
-CPU only, no network, no bank shards (the synthetic bank reuses real manifest rows, as tests/test_train.py does)."""
+CPU only, no network, no bank shards (the synthetic bank reuses real manifest rows, as tests/test_cases.py does)."""
 import hashlib
 import importlib.util
 import json
@@ -404,10 +404,8 @@ def test_resolve_specs():
     assert M.resolve("python:hwseg.evaluate.models:otsu_tissue").name == "otsu-tissue"
     with pytest.raises(TypeError, match="must return an EvalModel"):
         M.resolve("python:collections:OrderedDict")
-    with pytest.raises(ValueError, match="unknown program"):
-        M.resolve("program:no_such_program")
-    with pytest.raises(ValueError, match="only hierarchical programs"):
-        M.resolve("program:fable_blobs")
+    with pytest.raises(ValueError, match="model spec 'program:hier_cells'"):   # taken out in December 2026 (#646)
+        M.resolve("program:hier_cells")
     assert M.constant(("background", "tissue", "empty"), 2).name == "constant-empty"
 
 
@@ -415,8 +413,7 @@ def test_train_run_adapter_needs_class_names_and_a_checkpoint(tmp_path):
     pytest.importorskip("torch")
     import yaml
 
-    from hwseg.train import config as C
-    cfg = C.load_config(None, overrides=["run.name=noclass", "data.task=none"], expand=False)
+    cfg = {"data": {"task": "none", "patch": [16, 64, 64]}, "model": {"name": "tiny3d"}, "run": {"name": "noclass"}}
     (tmp_path / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
     with pytest.raises(ValueError, match="pass the class names"):
         M.resolve(f"torch-run:{tmp_path}")
@@ -678,15 +675,6 @@ def test_accuracy_page_shows_merged_backgrounds_exclusions_strata_and_tuned_cuto
     assert "Lenient agreement" in html
 
 
-def test_program_regions_adapter_labels_cortex_and_white_matter():
-    pytest.importorskip("torch")
-    ref = M.resolve("program:hier_regions")
-    assert ref.classes == ["background", "cortex", "white_matter"] and ref.object_classes == []
-    v = next(v for v in V.load_public_sample() if v.level == 5 and v.meta["tissue"] == "white_matter")
-    out = ref.predict(v.volume, v.voxel_um)
-    assert out.kind == "dense" and set(np.unique(out.labels)) <= {0, 1, 2} and out.labels.any()
-
-
 def test_gate_content_refuses_view_classifiers(tmp_path):
     vs = stack("s0") + stack("s1")
     clf = K.Runner(view_classifier())
@@ -752,7 +740,7 @@ def test_model_card_appends_the_harness_card_section(tmp_path, monkeypatch):
     monkeypatch.setattr(gr, "EVAL", tmp_path)
     m = json.loads((ROOT / "demo/models/registry.json").read_text())["models"][0]
     plain = gr.card(m, None)
-    assert "hwseg.evaluate" not in plain
+    assert "python -m hwseg.evaluate" not in plain
     (tmp_path / m["id"]).mkdir()
     (tmp_path / m["id"] / "card-section.md").write_text("## Evaluation (hwseg.evaluate)\n\nnumbers\n\n\n")
     assert gr.card(m, None) == plain + "\n## Evaluation (hwseg.evaluate)\n\nnumbers\n"

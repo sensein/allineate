@@ -1,8 +1,10 @@
 # Contributing to allineate
 
+**Before you change the page, read [design/DECISIONS.md](docs/design/DECISIONS.md).** It says what is decided and what is built.
+
 This guide is for people, and for AI agents working for people. Work is tracked as GitHub issues under the meta issue
-[#1](https://github.com/sensein/allineate/issues/1). The plan behind the issues is
-[docs/refactor/PLAN.md](docs/refactor/PLAN.md). The current priority is the MVP of the annotation suite,
+[#1](https://github.com/sensein/allineate/issues/1). What comes next is in the
+[roadmap](https://github.com/sensein/allineate/issues/478). The current priority is the MVP of the annotation suite,
 [#152](https://github.com/sensein/allineate/issues/152).
 
 - Using the app: [docs/user/GUIDE.md](docs/user/GUIDE.md)
@@ -70,8 +72,8 @@ when someone else is to continue).
 7. Merging: rebase onto `main` right before the merge (or "Update branch"), let CI pass, then squash-merge. `main` then
    skips the suites for a tree that already passed ([docs/dev/DEPLOY.md](docs/dev/DEPLOY.md)).
 8. Do not edit generated files by hand. Change the source and run `npm run build` (the `demo/*.js` modules that say
-   `GENERATED` on their first line) or `python scripts/model_gates/report.py` (the model status page and cards). CI fails
-   when either is out of date.
+   `GENERATED` on their first line; they are not in the repository) or `python scripts/model_gates/report.py` (the model status page and
+   cards, which are committed; CI fails when they are out of date).
 
 ## For agents
 

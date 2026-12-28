@@ -199,7 +199,7 @@ for (const [tag, url, approve] of [['B (shell link)', shellLink, true], ['C (Neu
   let S = null, L = null;
   try {
     const p0 = await browser.newPage();
-    await p0.goto(`http://127.0.0.1:${PORT}/models/index.json`);
+    await p0.goto(`http://127.0.0.1:${PORT}/models/registry.json`);
     const strip = await p0.evaluate(async (id) => {
       const { Zarr } = await import('/zarr.js'), { ngState } = await import('/ng-state.js'), z = new Zarr(id);
       await z.init();

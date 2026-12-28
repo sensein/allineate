@@ -17,7 +17,7 @@ the link less than half as long. It is not secret: anybody who has the link can 
   of slides stays a few thousand characters long. The page that opens the link asks the archive for the files again and checks that they are the same. When an
   OME-Zarr was changed on DANDI in the meantime, it still opens, and the page says so: check your outlines then. An image
   from your computer cannot be in a link: the page says so and offers a project file, which names the files and their folder;
-- every model layer with its run parameters (model, pyramid level, box, z planes, exposure window, image ids), so that whoever
+- every model layer with its run parameters (model, pyramid level, box, z planes, image ids), so that whoever
   opens the link recomputes it in their own browser;
 - **Python segmentation layers with their full code** (and the view the code ran on);
 - Python annotation layers with every point;
@@ -45,7 +45,7 @@ has none. Whoever opens such a link reviews the code again before it runs.
 says what it could not read, for example "The link could not be read: it is not complete, or not a link of this page." The
 message is over the image, in every mode; **OK** closes it. You then see the slab the page starts with, or the one the link
 names, and can go on from there. Ask for the link again, or for a project file. A link holds up to about 1 MB of text
-(2 MB as the viewer gets it). A larger view is not copied, and the page says so.
+(2 MB as an address). A larger view is not copied, and the page says so: save the project and send the file, which has no such limit.
 
 **Where the link goes.** Browsers never send the part after `#` to a server: the site (GitHub Pages) and DANDI do not see it.
 But the whole link stays wherever you paste it: chat logs, email, browser history, bookmarks, link shorteners. Treat a link

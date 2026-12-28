@@ -7,7 +7,8 @@ whole-brain MRI to cells, and for labeling them. It runs at **<https://sensein.g
   controls for color and brightness.
 - **Annotate:** outline structures and name them from atlases and ontologies, run a model or your own Python on what you see, comment, save,
   and export labels in an [open format](docs/labels/SCHEMA.md).
-- **Share:** a link opens the same view for someone else. Your work stays on your computer until you send it.
+- **Share:** a link opens the same view for someone else, and an expert can review the structures you labeled. Your work stays on your
+  computer until you send it.
 
 [![The front page](docs/user/img/front-page.jpg)](https://sensein.group/allineate/)
 
@@ -38,6 +39,8 @@ model and no automatic label has been checked against labels made by experts. Wo
 | Compare a slab with its photo, its MRI or other stains | choose what is shown with **Views** |
 | Outline a structure and name it | **Annotate**: draw, then choose a name from a list, an ontology or your own words |
 | Run a model or Python on what you see | the **Run** tab in Annotate |
+| Put two images of the same tissue on each other | **Align…** in the list of images, by hand ([guide](docs/user/GUIDE.md#align-them-by-hand)) |
+| Ask an expert to check labels | make a set of structures and send the link; it opens in **Review** ([format](docs/review/REVIEW-SET.md)) |
 | Keep your work, or hand it on | **Save** gives a project file, **Export labels** a label file, **Share** a link |
 
 **Datasets on the front page**
@@ -47,7 +50,6 @@ model and no automatic label has been checked against labels made by experts. Wo
 | [DANDI:000108](https://dandiarchive.org/dandiset/000108) | slabs of a human brain in light-sheet microscopy, alone and on the MRI of the same brain |
 | [DANDI:001278](https://dandiarchive.org/dandiset/001278) | human hemispheres in X-ray |
 | [DANDI:001762](https://dandiarchive.org/dandiset/001762) | sections of a macaque brain |
-| [DANDI:001372](https://dandiarchive.org/dandiset/001372) | a template of the macaque brain |
 
 **How far to trust it.** Outlines and names that come with a dataset were made by software unless the page says otherwise. Placing one image on
 another is approximate; the page says how far off it is where that was measured.
@@ -64,15 +66,16 @@ The page is static: TypeScript and WebGPU in the browser, with our build of Neur
 ### Run it
 
 ```bash
-bash scripts/build_neuroglancer.sh            # our Neuroglancer build (Node 22.18 or newer)
-bash scripts/assemble_pages.sh /tmp/site      # puts the page together
+npm ci --ignore-scripts                       # the build tools
+bash scripts/build_neuroglancer.sh            # our Neuroglancer build (Node 22.18 or newer), once
+bash scripts/assemble_pages.sh /tmp/site      # builds the page from packages/ and demo/
 python -m http.server -d /tmp/site 8000       # then open http://localhost:8000
 ```
 
 Tests:
 
 ```bash
-npm ci --ignore-scripts && npm run build:check && npm run typecheck && npm run lint && npm test
+npm run build && npm run typecheck && npm run lint && npm test
 uv sync --extra dev && uv run pytest -q
 npx playwright install chromium && scripts/e2e.sh --only smoke,link_restore      # without --only: all browser tests
 ```
@@ -83,16 +86,17 @@ More in the [developer guide](docs/dev/GUIDE.md) and [E2E.md](docs/dev/E2E.md).
 
 | Folder | What |
 |---|---|
-| `packages/` | the source of the page, in TypeScript |
-| `demo/` | the page as it is served: HTML, files built from `packages/`, older code that is not moved yet, small data files, and the browser tests |
+| `packages/` | the source of the page, in TypeScript, in seven parts |
+| `demo/` | the rest of the page: HTML, styles, older JavaScript, the list of models, small data files, and the browser tests. It will be moved ([#646](https://github.com/sensein/allineate/issues/646)) |
 | `datasets/` | one file for each dataset on the front page |
-| `src/hwseg/` | the Python package, still under an old name: labels, placing slabs, light correction, evaluation of models |
-| `scripts/`, `settings/` | build, deploy, and the steps that prepare data, with their settings |
-| `train/`, `bank-manifests/` | settings for training, and lists of the training images |
+| `src/hwseg/` | the Python package, still under an old name: labels, merging, project files, placing slabs, light correction, level sets, evaluation of models |
+| `scripts/`, `settings/`, `pipelines/` | build, checks, deploy, and the steps that prepare data, with their settings |
+| `bank-manifests/` | lists of the image samples that the evaluation reads |
 | `tests/` | the Python tests |
-| `docs/` | guides, label format, model cards, design |
-| `types/` | type declarations for older code |
-| `pilot/` | the first version of the project, not used by the page |
+| `types/` | type declarations for the older JavaScript |
+| `docs/` | guides, label format, model cards, design decisions |
+
+Built files are not in the repository. After a change on `main`, CI builds the site and publishes it on GitHub Pages; each pull request gets a preview.
 
 **Good places to start**
 

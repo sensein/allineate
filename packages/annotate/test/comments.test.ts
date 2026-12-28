@@ -501,7 +501,7 @@ describe('the comments that a tab keeps for a reload (#506)', () => {
     expect(v).toMatchObject({ changed: true, earlier: [] });
     expect(recordsForView(now)).toEqual({ records: now, earlier: [], changed: false });
     const edited = say(both, 'Ana', { op: 'edit', of: id, text: 'Goes, too.' });
-    expect(text(recordsForView(edited, say(edited, 'Ana', { op: 'delete', of: id })))).not.toContain('Goes');
+    expect(text(recordsForView(edited, say(edited, 'Ana', { op: 'delete', of: id })))).not.toMatch(/Goes[.,]/); // a random id can have "Goes" in it
   });
   it('name the earlier text of a comment that somebody else deleted, saved or not: it is not kept', () => {
     expect(text(taken)).toContain('Goes.');

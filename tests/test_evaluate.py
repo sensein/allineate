@@ -1,7 +1,6 @@
 """Evaluation harness (issue #16) on synthetic volumes with known answers and on the committed public sample
 (bank-manifests/v1/public-sample.npz). CPU only, no network, no bank shards."""
 import math
-import pathlib
 
 import numpy as np
 import pytest
@@ -507,9 +506,9 @@ def test_macro_pr_auc_estimate_in_the_ci_is_the_one_of_the_report():
     assert m["est"] is not None and m["est"] == s["report"]["macro_pr_auc"] and "binned_est" not in m and "note" not in m
 
 
-def test_bootstrap_shortcuts_match_the_train_metrics_definitions():
+def test_bootstrap_shortcuts_match_the_metrics_definitions():
     from hwseg.evaluate import accuracy as A
-    from hwseg.train import metrics as TM
+    from hwseg.evaluate import metrics as TM
     rng = np.random.default_rng(3)
     y = rng.integers(0, 4, 5000)
     y[y == 3] = 2                                                     # class 3 absent from the truth
@@ -529,19 +528,19 @@ def test_bootstrap_shortcuts_match_the_train_metrics_definitions():
 
 
 def _train_run(tmp_path):
-    """A run directory as hwseg.train writes it: config.yaml + checkpoints/ckpt-*.pt (tiny3d, untrained)."""
+    """A run directory as the training code wrote it: config.yaml + checkpoints/ckpt-*.pt (tiny3d, untrained)."""
     import torch
     import yaml
 
-    from hwseg.train import config as C
-    from hwseg.train import model as TM
-    cfg = C.load_config(None, overrides=["run.name=evaltest"], expand=False)
+    from hwseg.evaluate import unet as TM
+    cfg = {"data": {"task": "tissue", "patch": [16, 64, 64]}, "model": {"name": "tiny3d", "width": 16, "depth": 3, "spacing_input": True},
+           "run": {"name": "evaltest"}}
     rdir = tmp_path / "evaltest-run"
     (rdir / "checkpoints").mkdir(parents=True)
     (rdir / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
     torch.manual_seed(0)
     net = TM.build(cfg, 7)
-    torch.save(dict(step=5, model=net.state_dict(), config_hash=C.config_hash(cfg)), rdir / "checkpoints" / "ckpt-0000005.pt")
+    torch.save(dict(step=5, model=net.state_dict(), config_hash="0123456789"), rdir / "checkpoints" / "ckpt-0000005.pt")
     return rdir
 
 
@@ -610,14 +609,12 @@ def test_onnx_adapter_matches_torch(tmp_path):
     assert np.allclose(a.proba, b.proba, atol=1e-5)
 
 
-def test_program_reference_model_on_the_public_sample():
-    pytest.importorskip("torch")
+def test_reference_model_on_the_public_sample():
     vs = [v for v in V.load_public_sample() if v.level in (0, 1) and v.meta["stain"] == "LEC"][:4]
-    ref = M.resolve("program:hier_vessels")
-    assert ref.classes == ["background", "vessel_segment"] and ref.object_classes == ["vessel_segment"]
-    assert ref.gate_quantity == "fg_fraction" and M.log_blobs().gate_quantity == "density"
+    ref = M.resolve("builtin:voxel-blobs")
+    assert M.otsu_tissue().gate_quantity == "fg_fraction" and ref.gate_quantity == M.log_blobs().gate_quantity == "density"
     r = K.reference_agreement(K.Runner(M.otsu_tissue()), [K.Runner(ref)], vs, n_boot=20)
-    agg = r["references"]["hier_vessels"]
+    agg = r["references"][ref.name]
     assert agg["n"] == 4 and agg["fg_dice"]["est"] is not None and agg["class_pairs"] == []
 
 
@@ -684,11 +681,9 @@ def test_gate_content_feeds_scripts_model_gates_report(tmp_path):
     spec = importlib.util.spec_from_file_location("gate_report", f"{root}/scripts/model_gates/report.py")
     gr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gr)
-    reg = json.loads(pathlib.Path(f"{root}/demo/models/registry.json").read_text())
-    m = dict(id="otsu_test", files=[])
-    rep = gr.gate_report(m, reg, {}, data, {})
+    rep = gr.gate_report(dict(id="otsu_test", files=[]), data)
     assert rep["gates"]["levels"]["status"] == "pass" and rep["gates"]["coverage"]["status"] == "not run"
-    assert rep["decided_status"] == "experimental"                       # coverage / time not measured by the harness
+    assert rep["decided_status"] == "experimental"                       # coverage and time are not measured by the harness
 
 
 def test_cli_accuracy_from_label_document_directories(tmp_path):

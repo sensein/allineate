@@ -22,7 +22,7 @@ def make_doc(shape=(10, 40, 50), chunks=(4, 16, 16)):
     h = doc.add_provenance("human", annotator="annotator-a", date="2026-12-15", confidence=0.9)
     cp = doc.add_provenance("pseudo", tool="cellpose", tool_version="3.0.10", date="2026-12-14T10:00:00Z",
                             confidence=0.6, params={"diameter": 12})
-    pr = doc.add_provenance("program", tool="hwseg.hier_programs.cells", date="2026-12-14")
+    pr = doc.add_provenance("program", tool="hwseg.train.targets.nuclei_target", date="2026-12-14")
     doc.add_label_set("regions", "regions", chunks)
     doc.add_label_set("cells", "cells", chunks)
     doc.paint("regions", (slice(0, 10), slice(0, 20), slice(0, 50)), "cortex", h)
@@ -711,3 +711,9 @@ def test_instance_agreement():
     assert r["f1"] == pytest.approx(2 / 3)
     r9 = L.instance_agreement(a, b, 0.9)
     assert r9["matched"] == 1
+
+
+def test_what_the_browser_loads_needs_only_numpy():
+    """Pyodide loads a copy of src/hwseg/labels.py, which scripts/sync_browser_py.sh makes for the site."""
+    a = (Path(__file__).resolve().parents[1] / "src/hwseg/labels.py").read_text()
+    assert "import torch" not in a and "scipy" not in a

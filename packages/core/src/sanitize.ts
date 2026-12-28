@@ -16,15 +16,12 @@ import { zarrIdsOf } from './zarrimage.js';
 import { decodeParams, KINDS, parseSlabId, splitSegId, type LevelGeometry, type SlabId } from './volumes.js';
 import {
   ONNX_BACKENDS,
-  PROGRAM_BACKENDS,
-  REF_BACKENDS,
   RUN_FIELDS,
   RUN_FIELD_SINCE,
   RUN_KIND_SINCE,
   RUN_OPTIONAL,
   RUN_SCHEMA_VERSION,
   TILE_ALIGNS,
-  TILE_RULES,
   onnxTileRule,
   precisionsOf,
   type RunModelEntry,
@@ -79,8 +76,8 @@ export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 const STAMP = /^[a-z0-9]{1,32}(?:\.[a-z0-9]{1,16})?$/;
 const DOC_ID = /^[a-z0-9]{1,16}$/;
 const DANDI_HOST = 'dandiarchive.s3.amazonaws.com';
-/** Kinds the page computes itself; reference models and the registry's programs come from the context. */
-export const BUILTIN_KINDS = ['cells', 'vessels', 'regions', 'hregions', 'onnx', 'py', 'trace'] as const;
+/** Kinds the page computes itself. */
+export const BUILTIN_KINDS = ['onnx', 'py', 'trace'] as const;
 /**
  * A label set's name (hwseg.labels SET_NAME_RE): a merged file has one for each person, `regions__alice` (#453). It only picks what a page
  * draws of its own labels.
@@ -240,14 +237,9 @@ export interface RunContext {
   openZarrs?: { has(id: string): boolean };
   /** stains of those zarrs: a Python run's `view.stain` must be one of them (without this list, any stain is refused) */
   stains?: ReadonlySet<string>;
-  /** model ids: models/index.json keys and registry ids (families are model ids too) */
-  models: ReadonlySet<string>;
-  /** reference-model kinds (the registry's onnxruntime-web models, nd-seg.js REF) */
-  refKinds: ReadonlySet<string>;
   /**
    * the model registry by id (registryMap of demo/models/registry.json): an exported-network run (`kind: 'onnx'`) is checked
-   * against its entry (backend, precision, tiling, input spacing) and refused without one; a program or reference-model run is
-   * checked against its entry's backend and task when the entry is there
+   * against its entry (backend, precision, tiling, input spacing) and refused without one
    */
   registry?: ReadonlyMap<string, RunModelEntry>;
 }
@@ -338,17 +330,6 @@ function checkZ(e: Errs, p: Obj, where: string, keys: readonly string[], L: Leve
   } else if ('zA' in z && 'zB' in z && z.zB! - z.zA! > RUN_LIMITS.zPlanes) e.push(`${where}zA..zB: more than ${RUN_LIMITS.zPlanes} planes`);
 }
 
-function checkRec(e: Errs, v: unknown, where: string, nullable: boolean): void {
-  if (v === null && nullable) return;
-  if (!isObj(v)) {
-    e.push(`${where}: {lo, hi, gamma} required`);
-    return;
-  }
-  num(e, v.lo, `${where}.lo`, -100, 100);
-  num(e, v.hi, `${where}.hi`, -100, 100);
-  num(e, v.gamma, `${where}.gamma`, 0.001, 100);
-}
-
 /** a value other versions of the app may add without harm: kept, never read */
 const smallScalar = (v: unknown) => v === null || typeof v === 'boolean' || isNum(v) || (typeof v === 'string' && v.length <= 100);
 const PRECISION = /^[a-z0-9]{1,16}$/;
@@ -365,11 +346,9 @@ function checkTile(e: Errs, v: unknown, rule: TileRule | null, what: string): vo
     e.push(`tile: ${what} has no tiling to check it against`);
     return;
   }
-  int(e, v.core, `tile.core (${what})`, rule.core[0], rule.core[1]);
+  int(e, v.core, `tile.core (${what})`, rule.core, rule.core);
   if (v.halo !== rule.halo) e.push(`tile.halo (${what}): ${rule.halo} required (got ${short(json(v.halo) ?? String(v.halo), 40)})`);
 }
-
-const KIND_TASK: Record<string, string> = { cells: 'cells', vessels: 'vessels' };
 
 /**
  * Check the run parameters of a segmentation volume against the run schema (runschema.ts, version RUN_SCHEMA_VERSION).
@@ -380,10 +359,8 @@ const KIND_TASK: Record<string, string> = { cells: 'cells', vessels: 'vessels' }
 export function checkRunParams(p: unknown, ctx: RunContext, levels: readonly LevelGeometry[] | null = null): string[] {
   if (!isObj(p) || typeof p.kind !== 'string') return ['run parameters: an object with a kind required'];
   const kind = p.kind;
-  const ref = ctx.refKinds.has(kind);
-  const okey = ref ? 'ref' : kind;
-  const spec: readonly string[] | undefined = Object.hasOwn(RUN_FIELDS, okey) ? RUN_FIELDS[okey as keyof typeof RUN_FIELDS] : undefined;
-  if (!spec || (!ref && okey === 'ref')) return [`kind ${short(json(kind), 40)} is neither a built-in kind nor a reference model`];
+  const spec: readonly string[] | undefined = Object.hasOwn(RUN_FIELDS, kind) ? RUN_FIELDS[kind as keyof typeof RUN_FIELDS] : undefined;
+  if (!spec) return [`this page does not have the model that made it (${short(json(kind), 40)})`];
   if (kind === 'py' && ctx.origin === 'peer') return ['Python code is never run from a peer'];
   const e: Errs = [];
   // the schema version a writer may record (absent: read as the current one)
@@ -392,19 +369,19 @@ export function checkRunParams(p: unknown, ctx: RunContext, levels: readonly Lev
       return [`v: a run schema version (an integer from 1) required (got ${short(json(p.v) ?? '', 20)})`];
     if ((p.v as number) > RUN_SCHEMA_VERSION)
       return [`made by a newer version of allineate (run schema v${p.v as number}; this page reads up to v${RUN_SCHEMA_VERSION})`];
-    if ((RUN_KIND_SINCE[okey] ?? 1) > (p.v as number)) e.push(`kind ${kind}: not in run schema v${p.v as number}`);
+    if ((RUN_KIND_SINCE[kind] ?? 1) > (p.v as number)) e.push(`kind ${kind}: not in run schema v${p.v as number}`);
     for (const [k, since] of Object.entries(RUN_FIELD_SINCE))
       if (k in p && since > (p.v as number)) e.push(`${k}: not in run schema v${p.v as number}`);
   }
-  // other fields: small scalars are tolerated (kept, never read) on the pilot's kinds, whose old links may carry them; an ONNX run
+  // other fields: small scalars are tolerated (kept, never read) on the other kinds, whose old links may carry them; an ONNX run
   // (schema v2, no old links) has exactly its fields, so family, rec and norm, which the runtime would read (norm overrides the
   // input normalization in backends/onnx.ts, #58), are refused whatever their value
   for (const [k, v] of Object.entries(p))
-    if (k !== 'kind' && k !== 'v' && !spec.includes(k) && (okey === 'onnx' || !smallScalar(v)))
+    if (k !== 'kind' && k !== 'v' && !spec.includes(k) && (kind === 'onnx' || !smallScalar(v)))
       e.push(
-        `${k}: unexpected ${v === null ? 'null' : Array.isArray(v) ? 'list' : typeof v}${okey === 'onnx' ? ' (not a field of an ONNX run)' : ''}`,
+        `${k}: unexpected ${v === null ? 'null' : Array.isArray(v) ? 'list' : typeof v}${kind === 'onnx' ? ' (not a field of an ONNX run)' : ''}`,
       );
-  for (const k of spec) if (!(k in p) && !RUN_OPTIONAL.has(`${k}:${okey}`)) e.push(`${k}: required`);
+  for (const k of spec) if (!(k in p) && !RUN_OPTIONAL.has(`${k}:${kind}`)) e.push(`${k}: required`);
   if (e.length) return e;
   if (kind === 'py') {
     if (typeof p.name !== 'string' || !p.name || p.name.length > RUN_LIMITS.nameChars)
@@ -434,40 +411,10 @@ export function checkRunParams(p: unknown, ctx: RunContext, levels: readonly Lev
     return e;
   }
   checkBox(e, p.box, 'box', L);
-  if (kind === 'regions' || kind === 'hregions') checkZ(e, p, '', ['zl'], L);
-  else checkZ(e, p, '', ['zA', 'zB', 'zA2', 'zB2'], L);
-  if (kind === 'regions') checkRec(e, p.rec, 'rec', false);
-  const reg = ctx.registry;
-  if (kind === 'cells' || kind === 'vessels') {
-    for (const k of ['family', 'model'])
-      if (typeof p[k] !== 'string' || !ctx.models.has(p[k] as string)) e.push(`${k}: ${short(json(p[k]) ?? '', 40)} is not a known model`);
-    // a registry family runs on a WGSL program and does what the kind says (planJob: kind = the entry's task)
-    const fam = typeof p.family === 'string' ? reg?.get(p.family) : undefined;
-    if (fam && !PROGRAM_BACKENDS.has(fam.backend)) e.push(`family: ${fam.id} runs on ${short(fam.backend, 40)}, not on a WGSL program`);
-    if (fam && fam.task !== undefined && fam.task !== KIND_TASK[kind])
-      e.push(`family: ${fam.id} is a ${short(String(fam.task), 40)} model, not ${kind}`);
-    if (p.rec !== undefined) checkRec(e, p.rec, 'rec', false);
-    if (p.tile !== undefined) checkTile(e, p.tile, TILE_RULES.program, 'a WGSL program');
-  }
-  if (ref) {
-    if (p.model !== kind) e.push('model: must equal kind for a reference model');
-    const ent = reg?.get(kind);
-    if (ent && !REF_BACKENDS.has(ent.backend)) e.push(`model: ${kind} runs on ${short(ent.backend, 40)}, not as a reference model`);
-    num(e, p.diamUm, 'diamUm', 0.1, 1000);
-    if (p.norm !== null) {
-      if (!isObj(p.norm)) e.push('norm: {lo, hi} or null required');
-      else {
-        num(e, p.norm.lo, 'norm.lo', -1e9, 1e9);
-        num(e, p.norm.hi, 'norm.hi', -1e9, 1e9);
-      }
-    }
-    checkRec(e, p.rec, 'rec', true);
-    const vessels = ent ? ent.task === 'vessels' : /vessel/.test(kind);
-    if (p.tile !== undefined) checkTile(e, p.tile, vessels ? TILE_RULES.refVessels : TILE_RULES.ref, `the reference model ${kind}`);
-  }
+  checkZ(e, p, '', ['zA', 'zB', 'zA2', 'zB2'], L);
   if (kind === 'onnx') {
     // an exported network (#15): its registry entry decides the backend, the weights' precisions, the tiling and the input spacing
-    const ent = typeof p.model === 'string' ? reg?.get(p.model) : undefined;
+    const ent = typeof p.model === 'string' ? ctx.registry?.get(p.model) : undefined;
     if (!ent || !ONNX_BACKENDS.has(ent.backend)) {
       e.push(`model: ${short(json(p.model) ?? '', 40)} is not an exported network (backend onnx) in this site's model registry`);
       return e;

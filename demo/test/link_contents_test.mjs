@@ -7,8 +7,8 @@
 // clicks "Export labels": the dialog says what the file records (the annotator name, the export time), and "Omit my current
 // name" writes "anonymous". The name lives in sessionStorage only. Then (review of #90) A loads a label file credited to "Alice"
 // with a merged record (hwseg.merge: a pseudonymous author id, params.identity with the display name and the original annotator;
-// a draft's params.exported_annotator; a display name written into notes), traces as "Bob" and omits the name: the notice names
-// each name that stays, with its field, and the file holds exactly those names and not "Bob".
+// a draft's params.exported_annotator; a display name written into notes), traces as "Bob K." and omits the name: the notice names
+// each name that stays, with its field, and the file holds exactly those names and not "Bob K.".
 // The page is the modes UI (#176): A works in Workbench, whose top bar holds "Copy link"; the controls are set as the modes UI sets
 // them (controls.mjs). Everything runs under the site's Content Security Policy, with no violations (#71).
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
@@ -219,7 +219,7 @@ const ALICE_NAMES = { Alice: 'provenance[].annotator, version.author, annotation
 await A.page.evaluate(() => window.__shell.hook().trace.clear());
 await A.page.setInputFiles('#trace-load', aliceFile);
 await A.page.waitForFunction(() => window.__shell.hook().trace.info().loaded, null, { timeout: 120000 }).catch(() => null);
-await ctl(A.page, '#trace-annotator', 'Bob');
+await ctl(A.page, '#trace-annotator', 'Bob K.');   // with a space: a random id in the file can have "Bob" in it
 const before = await A.page.evaluate(() => window.__shell.hook().trace.info().edits);
 await ctl(A.page, '#trace-on', true); await A.page.waitForFunction(() => window.__shell.hook().trace.options().on, null, { timeout: 5000 });
 await stroke(0.65, before + 1);
@@ -231,8 +231,8 @@ const bobDoc = JSON.parse(bob.text);
 const wantLines = [...Object.entries(ALICE_NAMES).map(([n, f]) => `"${n}": ${f}`), 'also kept as written: version messages (2)',
   'A de-identified export, which would remove every name, is not built yet (issues #121 and #129).'];
 check('A: the notice says "Omit my current name" changes only Bob\'s records, and names every name that stays, with its field',
-  JSON.stringify(bob.names) === JSON.stringify(['Export as "Bob"', 'Omit my current name', 'Cancel']) && !!bob.kept
-  && bob.kept.intro === '"Omit my current name" writes "anonymous" instead of "Bob" in the records this export adds, and changes nothing else. These names stay in the file either way:'
+  JSON.stringify(bob.names) === JSON.stringify(['Export as "Bob K."', 'Omit my current name', 'Cancel']) && !!bob.kept
+  && bob.kept.intro === '"Omit my current name" writes "anonymous" instead of "Bob K." in the records this export adds, and changes nothing else. These names stay in the file either way:'
   && JSON.stringify(bob.kept.lines) === JSON.stringify(wantLines), JSON.stringify(bob.kept));
 // the written file, read field by field (independently of the page's own scan); the file is canonical JSON (sorted keys)
 const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
@@ -243,8 +243,8 @@ for (const p of bobDoc.provenance) { addName(p.annotator, 'provenance[].annotato
   addName(p.params && p.params.exported_annotator, 'provenance[].params.exported_annotator'); }
 addName(bobDoc.version && bobDoc.version.author, 'version.author'); for (const h of bobDoc.history || []) addName(h.author, 'history[].author');
 for (const a of bobDoc.annotations || []) addName(a.author, 'annotations[].author');
-check('A: the file holds exactly the names the notice listed, and "Bob" nowhere; the loaded records pass through untouched',
-  JSON.stringify([...inFile.keys()].sort()) === JSON.stringify(Object.keys(ALICE_NAMES).sort()) && !bob.text.includes('Bob')
+check('A: the file holds exactly the names the notice listed, and "Bob K." nowhere; the loaded records pass through untouched',
+  JSON.stringify([...inFile.keys()].sort()) === JSON.stringify(Object.keys(ALICE_NAMES).sort()) && !bob.text.includes('Bob K.')
   && bobDoc.provenance.some((p) => p.annotator === 'anonymous' && p.tool === 'allineate.trace' && p.date > '2026-12-10')
   && canon(ident(bobDoc.provenance.find((p) => p.id === pid))) === canon(ident(alice.provenance.find((p) => p.id === pid)))
   && canon(bobDoc.version) === canon(alice.version) && canon(bobDoc.history) === canon(alice.history),

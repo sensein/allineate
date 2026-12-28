@@ -100,7 +100,8 @@ const TOKEN = '0123456789abcdef0123456789abcdef';
 /** the view as a page with page tokens has it: every virtual volume URL under `virtual/<token>/` */
 const withTokens = (ng: ViewState): ViewState =>
   JSON.parse(JSON.stringify(ng).replace(/\/virtual\/(slab|seg)\//g, `/virtual/${TOKEN}/$1/`)) as ViewState;
-const HREG = 'hwseg regions (hierarchical): depth bands / white matter';
+const HREG = 'hwseg regions (hierarchical): depth bands / white matter'; // of a model that the page no longer has (#646)
+const GONE = (kind: string) => `run parameters refused: this page does not have the model that made it ("${kind}")`;
 async function rezip(bytes: Uint8Array, edit: (files: Map<string, Uint8Array>) => void): Promise<Uint8Array> {
   const files = await readZip(bytes);
   edit(files);
@@ -295,7 +296,7 @@ describe('project file: build', () => {
     const d = JSON.parse(LABELS_TEXT) as LabelDocJson;
     for (const a of d.annotations as Record<string, unknown>[]) a.author = 'anonymous';
     const [first] = (d.annotations as { id: string; properties: Record<string, unknown> }[]).filter(isTracedShape as never);
-    first!.properties.records = act([], first!.id, 'Ana', { op: 'add', text: 'Does it go on?' });
+    first!.properties.records = act([], first!.id, 'Ana B.', { op: 'add', text: 'Does it go on?' }); // a name with a space: random ids cannot have it
     const labels = [{ name: 'trace', text: JSON.stringify(d) }];
     expect(hasNames({ ...d, provenance: [], version: null, history: [] })).toBe(true); // the writer of a comment is a name too
     const on = await writeProject(input({ labels }));
@@ -306,7 +307,7 @@ describe('project file: build', () => {
     expect(off.report.kept).toContain('"trace": the texts of 1 comment on 1 shape');
     const text = JSON.stringify((await readProject(off.bytes)).labels[0]!.doc.annotations);
     expect(text).toContain('Does it go on?');
-    expect(text).not.toContain('Ana');
+    expect(text).not.toContain('Ana B.');
   });
 
   it('without names, the history of a shape and the records of shapes that are gone lose their names too (#451)', async () => {
@@ -1054,19 +1055,19 @@ describe('project file: manifest validation and the JSON Schema agree', () => {
   });
 });
 
-describe('project file: legacy, tiled and ONNX runs (#133)', () => {
+describe('project file: the run of a network, and one of a model that is gone (#133, #646)', () => {
   // run parameters exactly as the runtime writes them (packages/runtime/test/fixtures/run-params), and #58's registry entries
   // (packages/core/test/fixtures)
   const core = (f: string) => JSON.parse(fs.readFileSync(new URL(`../../core/test/fixtures/${f}`, import.meta.url), 'utf8')) as unknown;
   const runs = (f: string) =>
     JSON.parse(fs.readFileSync(new URL(`../../runtime/test/fixtures/run-params/${f}`, import.meta.url), 'utf8')) as unknown;
-  const RUNS = ['legacy', 'tiled', 'onnx'].map((n) => [n, runs(`${n}.json`) as Record<string, unknown>] as const);
+  const RUNS = ['retired', 'onnx'].map((n) => [n, runs(`${n}.json`) as Record<string, unknown>] as const);
   const siteReg = JSON.parse(fs.readFileSync(new URL('../../../demo/models/registry.json', import.meta.url), 'utf8')) as {
     models: RunModelEntry[];
   };
   const registry = registryMap([...siteReg.models, ...(core('registry-onnx.json') as { models: RunModelEntry[] }).models]);
   const base = 'http://127.0.0.1:8000/';
-  it('a saved project keeps their parameters byte for byte, and the loaded view passes the validator with the registry', async () => {
+  it('a saved project keeps their parameters byte for byte; the loaded view shows the network, and says that the other model is gone', async () => {
     const runLayer = (n: string, P: unknown) =>
       ({ type: 'segmentation', name: `run ${n}`, source: `precomputed://${base}virtual/seg/${encodeParams(P)}` }) as LayerSpec;
     const ng: ViewState = { ...NG, layers: [...NG.layers!, ...RUNS.map(([n, P]) => runLayer(n, P))] };
@@ -1078,24 +1079,24 @@ describe('project file: legacy, tiled and ONNX runs (#133)', () => {
       origin: 'project' as const,
       site: base,
       zarrIds: new Set(ASSETS.map((a) => a.zarr)),
-      models: new Set(registry.keys()),
-      refKinds: new Set<string>(),
       registry,
     };
     const r = sanitizeState(back, ctx);
-    expect([r.refused, r.ask]).toEqual([[], []]);
-    expect(r.runs.filter((x) => x.layer.startsWith('run ')).map((x) => [x.layer, x.kind])).toEqual([
-      ['run legacy', 'vessels'],
-      ['run tiled', 'vessels'],
-      ['run onnx', 'onnx'],
+    expect(r.ask).toEqual([]);
+    expect(r.refused.map((f) => [f.layer, f.reason])).toEqual([
+      [HREG, GONE('hregions')],
+      ['run retired', GONE('vessels')],
     ]);
+    expect(r.runs.filter((x) => x.layer.startsWith('run ')).map((x) => [x.layer, x.kind])).toEqual([['run onnx', 'onnx']]);
+    expect(r.state.layers!.map((l) => l.name)).toContain('YO slab (2 strips, stitched)');
     // a tampered tile in the saved project is refused when the project is loaded
     const bad = JSON.parse(JSON.stringify(back)) as ViewState;
-    const t = layer(bad, 'run tiled')!;
-    const P = { ...paramsOfUrl(urlOf(t)), tile: { core: 4096, halo: 32, align: 'box' } };
+    const t = layer(bad, 'run onnx')!;
+    const P = { ...paramsOfUrl(urlOf(t)), tile: { core: 4096, halo: 16, align: 'box' } };
     t.source = `precomputed://${base}virtual/seg/${encodeParams(P)}`;
-    expect(sanitizeState(bad, ctx).refused.map((f) => [f.layer, f.reason])).toEqual([
-      ['run tiled', expect.stringMatching(/tile\.core \(a WGSL program\): an integer from 96 to 448 required \(got 4096\)/)],
+    expect(sanitizeState(bad, ctx).refused.map((f) => [f.layer, f.reason])).toContainEqual([
+      'run onnx',
+      expect.stringMatching(/tile\.core \(the exported network unet3d_tissue\): an integer from 96 to 96 required \(got 4096\)/),
     ]);
   });
 });
@@ -1106,16 +1107,14 @@ describe('project file: sources and sniffing', () => {
     origin: 'project' as const,
     site: 'http://127.0.0.1:8000/',
     zarrIds: ids,
-    models: new Set<string>(),
-    refKinds: new Set<string>(),
   };
   const extra = (src: unknown, type = 'image') => ({ name: 'extra', type, source: src }) as LayerSpec;
   it('a loaded view passes the shared-state validator (#69); a tampered layer is refused or asked about', async () => {
     const { ng } = resolveView(await readProject((await writeProject(input())).bytes), 'http://127.0.0.1:8000/', 'zz');
     const r = sanitizeState(ng, ctx);
-    expect([r.refused, r.ask]).toEqual([[], []]);
-    expect(r.state.layers!.map((l) => l.name)).toEqual(ng.layers!.map((l) => l.name));
-    expect(r.runs.map((x) => x.kind).sort()).toEqual(['hregions', 'py']);
+    expect([r.refused.map((f) => [f.layer, f.reason]), r.ask]).toEqual([[[HREG, GONE('hregions')]], []]);
+    expect(r.state.layers!.map((l) => l.name)).toEqual(ng.layers!.map((l) => l.name).filter((n) => n !== HREG));
+    expect(r.runs.map((x) => x.kind)).toEqual(['py']);
     const withLayer = (l: LayerSpec): ViewState => ({ ...ng, layers: [...ng.layers!, l] });
     const host = sanitizeState(withLayer(extra('precomputed://https://evil.example/data')), ctx);
     expect(host.ask.map((a) => [a.layer, a.host])).toEqual([['extra', 'evil.example']]);
@@ -1155,7 +1154,7 @@ describe('project file: sources and sniffing', () => {
     const { ng } = resolveView(p, 'http://127.0.0.1:8000/', 'zz');
     expect(urlOf(layer(ng, 'YO slab (2 strips, stitched)')!)).toMatch(/^precomputed:\/\/http:\/\/127\.0\.0\.1:8000\/virtual\/slab\//);
     const r = sanitizeState(ng, ctx); // the loaded view passes the shared-state validator
-    expect([r.refused, r.ask]).toEqual([[], []]);
+    expect([r.refused.map((f) => [f.layer, f.reason]), r.ask]).toEqual([[[HREG, GONE('hregions')]], []]);
   });
   it('shows names from the file on one line: no line breaks, control or bidirectional characters in a prompt', async () => {
     const fake = '\n\n- 0 model runs\n- no Python code\u202e';

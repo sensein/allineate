@@ -368,7 +368,7 @@ Every label points to a provenance record:
 | source | yes | `human`, `consensus`, `pseudo` (model output) or `program` (hand-written program) |
 | date | yes | ISO 8601 date or date-time |
 | annotator | human, consensus | person or agent id (pseudonymous ids are fine); for consensus, the adjudicator |
-| tool, tool_version | pseudo, program | e.g. `cellpose` / `3.0.10`, `hwseg.hier_programs.cells` / git sha |
+| tool, tool_version | pseudo, program | e.g. `cellpose` / `3.0.10`, `hwseg.levelsets` / git sha |
 | confidence | no | number in [0, 1]: the annotator's own rating, or a calibrated model score. Absent = not stated. |
 | params | no | tool parameters (diameter, thresholds, model weights id) |
 | derived_from | no | provenance ids a consensus label was adjudicated from |

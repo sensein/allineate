@@ -5,6 +5,22 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### The line "Visible" is gone (issue #646)
+
+The information about the open image no longer has the line **Visible**, which guessed from the zoom which structures can be seen. The line
+**Window (model)** is gone too: it belonged to models that are no longer in the page.
+
+### The programs with hand-written weights are gone (issue #646)
+
+`fable_*`, `hier_*`, and the other programs with hand-written weights are no longer part of the page. An old link or project file that names
+one opens the image and says that this page does not have the model; its results are not computed again.
+
+### The view stays at its place when an image is laid anew
+
+After aligning by hand, or "Back to the file's place", the view could jump: x, y, and z of the place changed places, so it often showed another plane, and
+the numbers under the image had the wrong letters. Shapes were always kept where they were drawn on the image. A link or project saved after such a jump
+opens at the place that was on screen.
+
 ### Brain regions over all slabs on the MRI
 
 The view of all slabs on their MRI now has **Regions** in **Display**, off at first: outlines and names on the xy, xz and yz views, over the MRI and

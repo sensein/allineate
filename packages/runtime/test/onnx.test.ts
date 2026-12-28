@@ -206,32 +206,29 @@ describe('exported networks in the registry and the planner', () => {
       view: view(4 / 1.3),
       lz: 200,
       fovW: 1600,
-      limits: { maxStorageBufferBindingSize: 0 },
       nz: 9,
       src: { ids: ['a'] },
     });
-    expect(p.needs).toEqual({ exposure: false, norm: false });
     expect(p.params).toMatchObject({ kind: 'onnx', model: 'unet3d_tissue', level: 1, zA: 96, zB: 105, zA2: 92, zB2: 109 });
     expect(p.plan).toMatchObject({ accepted: true, core: 96, covers: true });
     const job = resolveJob(p.params!, registry);
     expect(job.backend).toBe('onnx');
     expect(job.onnx?.outputs).toEqual(['tissue_prob']);
     expect(job.files?.map((f) => f.precision)).toEqual(['fp32', 'fp16']);
-    const far = planJob(tissue, { levels, view: view(400), fovW: 1600, limits: { maxStorageBufferBindingSize: 0 }, src: { ids: ['a'] } });
+    const far = planJob(tissue, { levels, view: view(400), fovW: 1600, src: { ids: ['a'] } });
     expect(far.params).toBeUndefined();
     expect(far.plan.reason).toMatch(/zoom in first/);
     // the band is the scale on screen: a 131 um/px view (a whole slab) runs although its padded run box reads 170 um/px
-    const slab = planJob(tissue, { levels, view: view(131), fovW: 1600, limits: { maxStorageBufferBindingSize: 0 }, src: { ids: ['a'] } });
+    const slab = planJob(tissue, { levels, view: view(131), fovW: 1600, src: { ids: ['a'] } });
     expect(slab.plan).toMatchObject({ accepted: true });
     expect(slab.plan.viewUmPerPx).toBeCloseTo(131, 6);
     expect(slab.plan.umPerPx).toBeCloseTo(131 * 1.3, 6);
-    const over = planJob(tissue, { levels, view: view(165), fovW: 1600, limits: { maxStorageBufferBindingSize: 0 }, src: { ids: ['a'] } });
+    const over = planJob(tissue, { levels, view: view(165), fovW: 1600, src: { ids: ['a'] } });
     expect(over.plan).toMatchObject({ accepted: false, reason: 'zoom in first (165.0 um/px)' });
     // nuclei: never coarser than the trained voxel range (<= 5.25 um), even where the zoom alone would pick a coarser level
-    const lim = { maxStorageBufferBindingSize: 0 };
-    expect(planJob(nuclei, { levels, view: view(1), fovW: 1600, limits: lim, src: { ids: ['a'] } }).params).toMatchObject({ level: 0 });
+    expect(planJob(nuclei, { levels, view: view(1), fovW: 1600, src: { ids: ['a'] } }).params).toMatchObject({ level: 0 });
     const wide = { ...nuclei, zoom_um_per_px: [0.5, 20] };
-    expect(planJob(wide, { levels, view: view(12 / 1.3), fovW: 1600, limits: lim, src: { ids: ['a'] } }).params).toMatchObject({
+    expect(planJob(wide, { levels, view: view(12 / 1.3), fovW: 1600, src: { ids: ['a'] } }).params).toMatchObject({
       level: 1,
     });
   });

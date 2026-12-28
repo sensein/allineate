@@ -3,9 +3,9 @@
   # consistency on the committed public sample (no data download, seconds)
   python -m hwseg.evaluate run --model builtin:otsu-tissue --public-sample --out OUT
 
-  # a trained hwseg.train run on the held-out splits of the snapshot bank (ORCD), with a reference model
+  # a training run (``hwseg.evaluate.unet``) on the held-out splits of the snapshot bank (ORCD), with a reference model
   python -m hwseg.evaluate run --model torch-run:$HWSEG_WORK/runs/smoke-xxxx --bank-dir $HWSEG_WORK/snapshot-bank/v1 \\
-      --reference program:hier_regions --out OUT
+      --reference onnx:other.onnx --out OUT
 
   # accuracy once gold-set label documents exist (directories written by hwseg.labels.write_store)
   python -m hwseg.evaluate run --model onnx:model.onnx --bank-dir ... --truth gold/ --truth-set regions --out OUT
@@ -178,7 +178,7 @@ def parser():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="evaluate a model and write report.json, report.html, card-section.md")
-    r.add_argument("--model", required=True, help="builtin:NAME | torch-run:DIR_OR_CKPT | onnx:PATH | program:ID | python:mod:factory")
+    r.add_argument("--model", required=True, help="builtin:NAME | torch-run:DIR_OR_CKPT | onnx:PATH | python:mod:factory")
     r.add_argument("--classes", help="comma-separated class names (ONNX / torch runs without a tissue task)")
     r.add_argument("--name", help="model name in the report")
     r.add_argument("--device", default="cpu")

@@ -1,5 +1,9 @@
 # Nuclei detection from synthetic data, 2-D and 3-D (issue #157)
 
+> The pictures and the code this page speaks of (`hwseg.synth`, `hwseg.train`, and the folder `train/`) are no longer in the
+> repository (#646, December 2026). The last commit of `main` with the code is [`3b18b5e4`](https://github.com/sensein/allineate/tree/3b18b5e459f12ca9f1ed83040ce38a4848b44e91). What the evaluation
+> still uses is in `hwseg.evaluate`, and has its new name here.
+
 Part of the modeling plan (#160), evaluated on the use-case benchmark (#155,
 [USE-CASES.md](USE-CASES.md)). Second round (this version): the size prior pooled per voxel grid, a visibility-aware
 truth (per-nucleus contrast floor), both detectors retrained, an accuracy check on public labeled light-sheet data
@@ -7,7 +11,7 @@ truth (per-nucleus contrast floor), both detectors retrained, an accuracy check 
 proof of concept: a generator of 000108-like volumes with known nuclei, a small 3-D
 detector, a small 2-D detector, and one 2-D to 3-D extension (per-plane detection linked across planes), scored on
 synthetic held-out volumes (accuracy, known truth) and on the #155 benchmark (consistency only). Code:
-`src/hwseg/synth/`; configs and priors: `train/synth/`; tests: `tests/test_synth.py`; model card:
+the package `hwseg.synth`, with its configs, priors, and tests; model card:
 [cards/synth_detect.md](cards/synth_detect.md).
 
 **Correction (round 4, issue #225): YO and NN are cell / nuclear stains; LEC (lectin) is a vessel stain.** The
@@ -57,11 +61,11 @@ voxels with data only, per training-sized view (one synthetic volume, 16 x 128 x
 tile). The two differ only where voxels were removed (the gap cases), and the scores below moved by at most 0.01. `generate(seed, ...)` is a pure function of its arguments; training uses seeds from 1,000,000,
 threshold selection from 8,000,000 and the held-out test from 9,000,000, so the three never overlap.
 
-### Priors (`hwseg.synth.priors`, `train/synth/priors.json`)
+### Priors (`hwseg.synth.priors`, `synth/priors.json` in `train/`)
 
 Measured on the bank's **train** split only (the held-out donor and slab are never read), for YO, NN and LEC at
 every level: voxel grids per donor and the views' p01 / p50 / p99, and, where the interim nuclei rule is valid
-(in-plane voxel <= 5.25 um), the rule's instances (`hwseg.train.targets.nuclei_target`, a DoG blob detector with a
+(in-plane voxel <= 5.25 um), the rule's instances (`hwseg.evaluate.targets.nuclei_target`, a DoG blob detector with a
 watershed): equivalent diameter, count per mm^3 of tissue, log contrast against the tissue around them, tissue
 spread, and the non-tissue offset. The rule statistics are kept per level cell (stain and level, all donors) and,
 under `grids`, per voxel grid. Sizes, densities and contrasts are pooled (count-weighted) over the **voxel grids**
@@ -87,9 +91,9 @@ is a literature default (light-sheet axial FWHM of a few um at 4x), not a measur
 
 ### Detectors
 
-Both are `hwseg.train.model.UNet3D` with only the `nuclei` head (foreground and normalized distance to the boundary,
+Both are `hwseg.evaluate.unet.UNet3D` with only the `nuclei` head (foreground and normalized distance to the boundary,
 the baseline's head), 4 stages, width 16, max width 128, instance norm, decoded by
-`hwseg.train.targets.decode_instances`:
+`hwseg.evaluate.targets.decode_instances`:
 
 - `det3d`: 3-D kernels, nnU-Net pooling plan from the 16 x 64 x 64 training patch (strides 2,2,2 / 2,2,2 / 1,2,2),
   1.37 M parameters. Trained on generated 16 x 64 x 64 volumes with the case recipes as augmentation (whole 0.4,
@@ -103,7 +107,7 @@ the baseline's head), 4 stages, width 16, max width 128, instance norm, decoded 
   rejected) and a union-find. A missing plane is skipped, not a break.
 
 Training: AdamW, lr 2e-3, cosine with 200 warm-up steps, 6000 steps of 16 volumes, bf16, on one GPU, contrast /
-gamma / flip augmentation on top of the generator (`train/synth/configs/`). Restart-safe (checkpoints every 250
+gamma / flip augmentation on top of the generator (`synth/configs/` in `train/`). Restart-safe (checkpoints every 250
 steps, the `hwseg.train.loop` format), index-deterministic samples.
 
 ## Results
@@ -269,7 +273,7 @@ masks (see the public-data check).
 
 ### What changed
 
-- **Display-like augmentation** (shared default for every trained model; `train/README.md`): percentile windows with
+- **Display-like augmentation** (shared default for every trained model): percentile windows with
   partial saturation, CLAHE-like local contrast, random monotone curves, and the viewer's shader with the per-stain,
   per-level window and gamma ranges of `docs/models/contrast_ranges.json` (#180). Those ranges are measured at
   levels 3-6 only; the detectors work at levels 0-2, where the level-3 ranges are used (an extrapolation).
@@ -320,7 +324,7 @@ objective as before).
 ### Results
 
 Runs trained on one GPU each from commit `4c32b41` (code frozen for the jobs; records in
-`docs/models/runs/synth-detect-v3/`). Every number below comes from the same evaluation code; v2 was re-scored with
+`synth-detect-v3/`, kept outside the repository, see [runs/README.md](runs/README.md)). Every number below comes from the same evaluation code; v2 was re-scored with
 it, so v2's synthetic figures differ slightly from the round-2 table above (e.g. `vol3d` `det3d` 0.71 instead of
 0.73, same thresholds). Thresholds were chosen on validation seeds per model (`det3d` foreground 0.6 / seed 0.4 for
 v2; see each run's `params.json`).
@@ -392,10 +396,7 @@ By stain (`vol3d` `det3d`, mean over settings, v2 / v3a / v3b): YO 0.64 / 0.72 /
 0.39 / 0.47 / 0.47. **Consistency on 84 held-out 000108 views** (28 per stain; Dice of the foreground with the same
 model on the unchanged view, mean over settings / worst; instance F1 mean): `det3d` v2 0.48 / 0.10, 0.48; v3a
 **0.54** / 0.08, 0.59; v3b 0.52 / 0.05, 0.57. `det2d` v2 0.45 / 0.09, 0.50; v3a 0.52 / 0.05, 0.62; v3b **0.54** /
-0.06, 0.62. By stain (`det3d` Dice, v2 / v3a): YO 0.58 / 0.62, LEC 0.41 / 0.43, NN 0.46 / 0.58. Curves:
-[figures/synth-display-robustness.png](figures/synth-display-robustness.png).
-
-![Display robustness of v2, v3a and v3b](figures/synth-display-robustness.png)
+0.06, 0.62. By stain (`det3d` Dice, v2 / v3a): YO 0.58 / 0.62, LEC 0.41 / 0.43, NN 0.46 / 0.58.
 
 The gains are in gamma (above 1.6), the upper window, and bottom saturation, where v2 collapses and v3 stays
 within 0.05-0.1 of its unchanged score. Top saturation (bright voxels clipped) and the lower window (p0.5-60)
@@ -511,7 +512,7 @@ publication rule is unchanged, and both arms are reported.
 ### Results (round 4)
 
 Twelve runs: 2 arms x 2 detectors x 3 seeds (157-159), 6000 steps each, display set on; records in
-[runs/synth-detect-v3/round4](runs/synth-detect-v3/round4/LEDGER.md). v2 is the registered model, re-scored on YO
+`synth-detect-v3/round4` ([kept outside the repository](runs/README.md)). v2 is the registered model, re-scored on YO
 and NN only (its own round-2 thresholds). Synthetic sets: 42 volumes per case (21 per stain), F1 at IoU 0.5 from
 pooled counts; "mean +- sd" is over the three seeds (sample sd).
 
@@ -598,7 +599,7 @@ that did not generate within an hour on one GPU (2 validation, 2 test, 5 held-ou
 31000051, 32000002, 32000015, 32000020, 32000030, 32000034) were dropped before any model was scored on test or
 held-out, and each set extends to the next seeds (`vessels.DROPPED_SEEDS`). All nine are on grids with in-plane voxels
 of 4.57 um or more, so the sets lean towards the finer grids. The 584 training volumes are the ones that finished of
-seeds 0-1199 when generation was stopped (list in `runs/synth-detect-v3/round4/vessels.json`): 42 % on the coarse
+seeds 0-1199 when generation was stopped (list in `synth-detect-v3/round4/vessels.json`): 42 % on the coarse
 grids against 47 % among all 1200 seeds, the same lean. Volumes are generated on GPU (synthspline draws from torch's
 device-specific RNG), except three held-out volumes (seeds 32000031-32000033) that a job without a visible GPU made on
 CPU; their meta records the device.
@@ -672,7 +673,7 @@ planes, so 16-plane views are padded. Feasible, but heavy for the browser.
 licence statement. The authors have been asked (chiara-mauri/VesSynth issue 8); the licence field of DANDI:001602
 could not be read without a login. Until this is settled, neither the VesSynth weights nor anything fine-tuned from
 them is published, uploaded or registered; the fine-tuned checkpoint stays on the cluster and only its sha256 is
-recorded (`runs/synth-detect-v3/round4/vessels.json`).
+recorded (`synth-detect-v3/round4/vessels.json`).
 
 ## Limits
 
@@ -708,12 +709,15 @@ recorded (`runs/synth-detect-v3/round4/vessels.json`).
 
 ## Reproduce
 
+From a checkout of the commit named at the top of this page:
+
 ```bash
+T=train/synth
 # on ORCD; job scripts set PYTHONPATH to the checkout and use a CUDA torch venv
-python -m hwseg.synth.priors --out train/synth/priors.json          # CPU, about 10 min, needs the bank shards
+python -m hwseg.synth.priors --out $T/priors.json               # CPU, about 10 min, needs the bank shards
 # the registered v2 models were trained before the display set (#181): synth.display=none reproduces them
-python -m hwseg.synth.train train/synth/configs/det3d.yaml run.root=$HWSEG_WORK/synth-detect-run synth.display=none   # 1 GPU, ~30 min
-python -m hwseg.synth.train train/synth/configs/det2d.yaml run.root=$HWSEG_WORK/synth-detect-run synth.display=none
+python -m hwseg.synth.train $T/configs/det3d.yaml run.root=$HWSEG_WORK/synth-detect-run synth.display=none   # 1 GPU, ~30 min
+python -m hwseg.synth.train $T/configs/det2d.yaml run.root=$HWSEG_WORK/synth-detect-run synth.display=none
 python -m hwseg.synth.evaluate --det3d $R/det3d --det2d $R/det2d --ref $HWSEG_WORK/runs/unet3d-inlog \
     --out $R/eval --bench                                            # 1 GPU + 16 CPUs
 python -m hwseg.synth.export $R/det3d --out $R/onnx --name synth-det3d   # needs the onnx dependency group
@@ -721,14 +725,14 @@ python -m hwseg.synth.public convert --zip DATASET_WITH_GT.zip --out cellseg3d-m
 python -I -m hwseg.synth.public eval --data cellseg3d-meso.npz --out $R/public \
     --run v2=$R/det3d,$R/det2d,$R/eval/params.json                   # 1 GPU (the data are downloaded: isolated mode)
 # round 3 (#181): display set (default) and paired renders; held-out geometry; display robustness
-python -m hwseg.synth.train train/synth/configs/det3d.yaml run.name=det3d_v3a          # det2d.yaml likewise
-python -m hwseg.synth.train train/synth/configs/det3d_pair.yaml run.name=det3d_v3b     # det2d_pair.yaml likewise
+python -m hwseg.synth.train $T/configs/det3d.yaml run.name=det3d_v3a          # det2d.yaml likewise
+python -m hwseg.synth.train $T/configs/det3d_pair.yaml run.name=det3d_v3b     # det2d_pair.yaml likewise
 python -m hwseg.synth.evaluate --det3d $R/det3d_v3a --det2d $R/det2d_v3a --out $R/eval-v3a [--geometry heldout]
 python -m hwseg.synth.robust --run v2=...,PARAMS --run v3a=$R/det3d_v3a,$R/det2d_v3a,$R/eval-v3a/params.json \
     --out $R/robust --seeds val|test [--bank]                        # 1 GPU + 16 CPUs; --bank reads the snapshot bank
 # round 4 (#225): measured ranges, widened and mixed geometry, nuclear stains only, LEC negative check
 python -m hwseg.synth.ranges --out $R/ranges                         # CPU; real views of the bank's train split
-python -m hwseg.synth.train train/synth/configs/det3d_v3mix.yaml run.name=det3d_v3mix_s158 seed=158   # det2d_v3mix,
+python -m hwseg.synth.train $T/configs/det3d_v3mix.yaml run.name=det3d_v3mix_s158 seed=158   # det2d_v3mix,
 #   det3d_v3 / det2d_v3 (wide-only arm) and seeds 157-159 likewise
 for g in train wide heldout heldout2; do
   python -m hwseg.synth.evaluate --det3d $R/det3d_v3mix_s158 --det2d $R/det2d_v3mix_s158 --out $R/eval-v3mix-s158 \

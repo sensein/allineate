@@ -1,4 +1,4 @@
-// The 'onnx' backend (issue #15): exported networks (the U-Net of issue #12: `python -m hwseg.train.export`) run with ONNX
+// The 'onnx' backend (issue #15): exported networks (the U-Net of issue #12) run with ONNX
 // Runtime on tiles of a job. Weights are fetched at run time from the registry's location (a hosted URL, a committed path, or
 // a `name` under the configurable weights location) and checked against the registry's size and sha256 before a session is
 // created. The execution provider is WebGPU with WASM as the fallback (WASM only on software adapters). A tile reads its whole
@@ -372,7 +372,7 @@ export class OnnxBackend implements Backend {
     throwIfCancelled(ctx.signal);
     const norm = await this.norm(job, vol, spec);
     const perTile = spec.norm === 'view' && !norm;
-    const t = tilingFor(job, { backend: 'onnx', levels: vol.levels, onnx: spec, viewIndependent: true, fresh: !!job.fresh });
+    const t = tilingFor(job, { levels: vol.levels, onnx: spec });
     const sp = [...vol.levels[job.level]!.sp];
     return {
       key: job.key,

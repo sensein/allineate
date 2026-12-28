@@ -2,7 +2,7 @@
 
 Status: review of `main` at `c9dcdfb` (after #42, freehand tracing) and of the deployed site, 2026-12-16. Every file:line
 in this document refers to `c9dcdfb`; for `.github/workflows/ci.yml` and `demo/nd/nd-seg.js` that is before this PR changed
-them. Each required fix is filed as an issue (#66–#78), listed in [`findings.md`](findings.md). Severity reflects the site as
+them. (`demo/nd/` and the reference models were taken out in December 2026, and so were the programs with hand-written weights and their scripts, #646.) Each required fix is filed as an issue (#66–#78), listed in [`findings.md`](findings.md). Severity reflects the site as
 it is today. "Blocks #24" means the fix must land before peer-to-peer collaboration ships. Finding IDs are kept from the
 first review round (PR #44), so M2 keeps its letter although it was raised to High.
 
@@ -466,7 +466,7 @@ max_length)`, the expected size plus one). Cap chunks, label sets, annotations a
 
 - 24 files contain absolute paths into two personal scratch directories of one cluster user, with the user name in the
   path:
-  - `docs/hierarchical/LOG.md`;
+  - the log in `docs/hierarchical/` (taken out in December 2026, #646);
   - in `scripts/`: `compare_regions.py`, `debug_tissue.py`, `eval_tissue_layers.py`, `fable_eval.py`, `fit_exposure.py`,
     `hier_look.py`, `hier_sb.sh`, `make_golden.py`, `tune_cells_real.py`;
   - in `weights/fable/`: `NOTES.md`, `NOTES_tissue_layers.md`, `fable_check.py`, `tl_look.py`, `sb.sh` and nine `run_*.sh`.
@@ -477,16 +477,16 @@ max_length)`, the expected size plus one). Cap chunks, label sets, annotations a
 - `bank-manifests/v1/manifest.csv.gz` (3,234 views) has `subject`, `donor` and `sample` columns. The subject and sample
   codes are the ones DANDI 000108 publishes, and the donor codes group those subjects (`bank-manifests/v1/README.md:46-47`).
   Nothing new is disclosed; this is noted so nobody has to check again.
-- Fine as they are: placeholders such as `<pi>/<nnn>/<you>` (`train/README.md:10`); generic paths in
+- Fine as they are: placeholders such as `<pi>/<nnn>/<you>` (the training guide, line 10); generic paths in
   `bank-manifests/v1/README.md`, `docs/dev/ARCHITECTURE.md` and `scripts/snapshot_bank.sh`; the noreply address in
-  `ci.yml:122`; public partition names in `train/slurm/*.sbatch`. No home directories, login host names, Slurm accounts,
+  `ci.yml:122`; public partition names in the Slurm templates of the training. No home directories, login host names, Slurm accounts,
   tokens or keys were found, and the user name appears nowhere outside those paths.
 
 **Impact.** Low. The paths give a cluster user name and directory layout, and the node name an internal host name. That
 helps targeted phishing or a later intrusion attempt, but grants no access. Scripts with absolute paths also fail for
 everyone else. Git history keeps all of this after the files change.
 
-**Required fix (F13, #78).** Read work directories from an environment variable (`HWSEG_WORK`, as `train/README.md` does) and
+**Required fix (F13, #78).** Read work directories from an environment variable (`HWSEG_WORK`, as the training guide did) and
 write placeholders in notes. Record the GPU type, not the node name. Add a CI check that fails on cluster or home paths
 and node names outside placeholders. Rewriting git history is the maintainers' decision: the repository is already public,
 so a rewrite mostly limits future copies.

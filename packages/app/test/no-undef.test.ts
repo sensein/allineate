@@ -75,16 +75,7 @@ describe('the page sources get no-undef with the globals of where they run', () 
     for (const k of Object.keys(worker)) if (on(worker, k)) expect(k in cfg.PAGE_GLOBALS.worker, k).toBe(true);
   });
   it('the workers reach the modules that run there; the service worker reaches none', () => {
-    for (const f of [
-      'demo/zarr.js',
-      'demo/blosc.js',
-      'demo/unpack.js',
-      'demo/seg.js',
-      'demo/engine.js',
-      'demo/hier.js',
-      'demo/nd/nd-seg.js',
-    ])
-      expect(cfg.PLACES[f], f).toEqual(['page', 'worker']);
+    for (const f of ['demo/zarr.js', 'demo/blosc.js', 'demo/unpack.js']) expect(cfg.PLACES[f], f).toEqual(['page', 'worker']);
     expect(cfg.PLACES[WORKER]).toEqual(['worker']);
     for (const f of ['demo/shell.js', 'demo/ng-hook.js', 'demo/trace-ui.js', 'demo/state-guard.js', 'demo/project-ui.js'])
       expect(cfg.PLACES[f], f).toBeUndefined();
@@ -155,7 +146,7 @@ describe('no-undef reports an undefined name: positive controls that fail', () =
 describe('the page sources pass', () => {
   it('no undefined names, and no exception without a reason', async () => {
     const files = pageSources();
-    expect(files.length).toBeGreaterThan(25);
+    expect(files.length).toBeGreaterThan(15);
     const results = await eslint.lintFiles(files);
     const found = results.flatMap((r) =>
       r.messages.filter((m) => m.ruleId === 'no-undef').map((m) => `${path.relative(ROOT, r.filePath)}:${m.line} ${m.message}`),

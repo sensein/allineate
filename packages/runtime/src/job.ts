@@ -1,8 +1,8 @@
 // Job descriptions (pure). A segmentation job is described by its run parameters, the JSON object a segmentation layer's
 // source URL carries (core SegmentationStore): the hook builds them for a new run, and a shared link hands the same object to
 // whoever opens it. `describeJob` turns them into one normalized description (model, level, box, z planes, tiling), whatever
-// the model, so a fresh run and a regeneration from a link go through the same code. Which backend runs a model, and what
-// its output means, comes from the model registry (demo/models/registry.json), not from per-model branches.
+// the model, so a fresh run and a regeneration from a link go through the same code.
+// Which backend runs a model comes from the model registry (demo/models/registry.json), not from per-model branches.
 import { canonicalJson } from './cache.js';
 import type { OnnxFile, OnnxSpec } from './onnx.js';
 import { rawSpec, type RawSpec } from './raw.js';
@@ -45,9 +45,6 @@ export interface ZRange {
   zB2: number;
 }
 
-/** What a job's labels mean. */
-export type OutputKind = 'instances' | 'classes' | 'regions' | 'labels';
-
 export interface JobDescription {
   /** canonical text of the parameters (object keys sorted): the cache key of the whole run */
   key: string;
@@ -62,18 +59,16 @@ export interface JobDescription {
   src: JobSource | null;
   /** tiling from the link (absent in links made before the runtime: the backend derives it) */
   tile: TileSpec | null;
-  /** one pass over the whole box (region maps), no tiles */
+  /** one pass over the whole box (Python code), no tiles */
   onePass: boolean;
-  /** filled in by resolveJob from the registry: the backend, what the labels mean, a composite model's components */
+  /** filled in by resolveJob from the registry */
   backend?: string;
-  output?: OutputKind;
-  components?: string[];
   /** a new run (not a regeneration from a link): backends may choose a tiling (TileSpec) that the link then stores */
   fresh?: boolean;
   /** exported networks (backend 'onnx'): the registry entry's onnx block and weight files */
   onnx?: OnnxSpec;
   files?: OnnxFile[];
-  /** filled in by resolveJob: the identity of the model's weights or programs in the registry (weightsOf), part of the tile cache key */
+  /** filled in by resolveJob: the identity of the model's weights in the registry (weightsOf), part of the tile cache key */
   weights?: string;
 }
 
@@ -82,15 +77,12 @@ export interface RegistryEntryLike {
   id: string;
   backend: string;
   task: string;
-  components?: string[];
   [k: string]: unknown;
 }
 export interface RegistryLike {
   models: readonly RegistryEntryLike[];
 }
 
-/** Parameters kinds that name their model implicitly (links made by the pilot). Every other kind names it in `model` or is the model id. */
-const KIND_MODEL: Record<string, string> = { hregions: 'hier_regions', regions: 'regions', py: 'python' };
 /** Kinds that are not jobs: the page renders them itself (painted labels of the tracing module). */
 export const RENDERED_KINDS: ReadonlySet<string> = new Set(['trace']);
 
@@ -127,8 +119,7 @@ const tileSpec = (v: unknown): TileSpec | null => {
 /** The model a parameters object names. */
 export function modelOf(P: SegParams): string {
   if (RENDERED_KINDS.has(P.kind)) throw new RangeError(`'${P.kind}' layers are rendered by the page, not computed by a model`);
-  const implicit = KIND_MODEL[P.kind];
-  if (implicit) return implicit;
+  if (P.kind === 'py') return 'python';
   return typeof P.model === 'string' && P.model ? P.model : P.kind;
 }
 
@@ -156,21 +147,6 @@ export function describeJob(P: SegParams): JobDescription {
   }
   const level = num(P.level, 'level');
   const box = box4(P.box, 'box');
-  if (P.zl !== undefined && P.zA === undefined) {
-    const zl = num(P.zl, 'zl');
-    return {
-      key,
-      params: P,
-      kind: P.kind,
-      model,
-      level,
-      box,
-      z: { zA: zl, zB: zl + 1, zA2: zl, zB2: zl + 1 },
-      src: source(P.src),
-      tile: null,
-      onePass: true,
-    };
-  }
   const z = { zA: num(P.zA, 'zA'), zB: num(P.zB, 'zB'), zA2: num(P.zA2 ?? P.zA, 'zA2'), zB2: num(P.zB2 ?? P.zB, 'zB2') };
   if (!(z.zB > z.zA && z.zA2 <= z.zA && z.zB2 >= z.zB)) throw new RangeError(`run parameters: bad z planes ${JSON.stringify(z)}`);
   return { key, params: P, kind: P.kind, model, level, box, z, src: source(P.src), tile: tileSpec(P.tile), onePass: false };
@@ -184,32 +160,19 @@ export function backendOf(job: JobDescription, reg: RegistryLike): string {
   return e.backend;
 }
 
-/** What a job's labels mean, from the registry task (cells: one id per object; vessels: classes; regions: region classes). */
-export function outputOf(job: JobDescription, reg: RegistryLike): OutputKind {
-  if (job.model === 'python') return 'labels';
-  const task =
-    reg.models.find((m) => m.id === job.model)?.task ?? (job.kind === 'vessels' ? 'vessels' : job.kind === 'cells' ? 'cells' : '');
-  return task === 'cells' ? 'instances' : task === 'vessels' ? 'classes' : task === 'regions' ? 'regions' : 'labels';
-}
-
 /**
- * The identity of a model's weights in the registry (issue #111): the sha256 of every file its entry and its components list
- * (or the entry's `version`), so a registry that changes the weights under a session changes the tile cache key. '' when
- * the registry lists none (Python code, classical models without files).
+ * The identity of a model's weights in the registry (issue #111): the sha256 of every file its entry lists (or the entry's `version`), so a registry
+ * that changes the weights under a session changes the tile cache key. '' when the registry lists none (Python code).
  */
 export function weightsOf(model: string, reg: RegistryLike): string {
-  const ids: string[] = [];
-  const add = (id: string, depth: number) => {
-    const e = reg.models.find((m) => m.id === id);
-    if (!e) return;
-    const files = Array.isArray(e.files) ? (e.files as { sha256?: unknown; precision?: unknown }[]) : [];
-    for (const f of files)
-      if (typeof f?.sha256 === 'string') ids.push(`${typeof f.precision === 'string' ? f.precision + ':' : ''}${f.sha256}`);
-    if (!files.length && typeof e.version === 'string') ids.push(`v${e.version}`);
-    if (depth < 2) for (const c of e.components ?? []) add(c, depth + 1);
-  };
-  add(model, 0);
-  return ids.join(',');
+  const e = reg.models.find((m) => m.id === model);
+  if (!e) return '';
+  const files = Array.isArray(e.files) ? (e.files as { sha256?: unknown; precision?: unknown }[]) : [];
+  if (!files.length) return typeof e.version === 'string' ? `v${e.version}` : '';
+  return files
+    .filter((f) => typeof f?.sha256 === 'string')
+    .map((f) => `${typeof f.precision === 'string' ? f.precision + ':' : ''}${f.sha256 as string}`)
+    .join(',');
 }
 
 /**
@@ -224,14 +187,11 @@ export function tileKeyPrefix(job: JobDescription): string {
   return canonicalJson({ params: rest, backend: job.backend ?? null, weights: job.weights ?? null });
 }
 
-/** describeJob plus what the registry says about the model (backend, output, components): what a backend needs to run it. */
+/** describeJob plus what the registry says about the model (backend, weights): what a backend needs to run it. */
 export function resolveJob(P: SegParams, reg: RegistryLike, o: { fresh?: boolean } = {}): JobDescription {
   const job = describeJob(P);
   job.backend = backendOf(job, reg);
-  job.output = outputOf(job, reg);
   const entry = reg.models.find((m) => m.id === job.model);
-  const comps = entry?.components;
-  if (comps) job.components = comps.filter((c) => c !== 'exposure');
   job.weights = weightsOf(job.model, reg);
   if (entry && job.backend === 'onnx') {
     job.onnx = entry.onnx as OnnxSpec;

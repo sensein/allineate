@@ -18,7 +18,7 @@ import ci_browser_tests as cb  # noqa: E402
 
 @pytest.mark.parametrize("name", [
     "README.md", "CONTRIBUTING.md", "docs/dev/DEPLOY.md", "docs/user/new/page.md", "docs/design/img/mode-annotate.jpg",
-    "docs/design/mockups/annotate.html", "docs/design/mockups/mock.css", "src/hwseg/evaluate/roc.py", "tests/test_unet.py",
+    "docs/design/mockups/annotate.html", "docs/design/mockups/mock.css", "src/hwseg/evaluate/roc.py", "tests/test_unet_bank.py",
 ])
 def test_texts_and_python_that_the_site_does_not_use_are_safe(name):
     assert cb.is_safe(name)
@@ -42,12 +42,12 @@ def test_nothing_of_the_page_the_build_or_the_publishing_is_on_the_list():
     if not tracked:
         pytest.skip("needs the git checkout")
     safe = [n for n in tracked if cb.is_safe(n)]
-    assert len(safe) > 200 and {n.split("/")[0] for n in safe} == {"README.md", "CONTRIBUTING.md", "docs", "src", "tests"}
+    assert len(safe) > 150 and {n.split("/")[0] for n in safe} == {"README.md", "CONTRIBUTING.md", "docs", "src", "tests"}
 
 
 def test_python_that_the_page_loads_is_named_as_the_script_copies_it():
-    copied = re.search(r"for f in ([a-z ]+); do cp ", (ROOT / "scripts/sync_browser_py.sh").read_text())[1].split()
-    assert set(cb.ON_THE_SITE) == {f"src/hwseg/{m}.py" for m in copied}
+    copied = re.findall(r'cp "\$ROOT/(src/hwseg/[a-z_]+\.py)" ', (ROOT / "scripts/sync_browser_py.sh").read_text())
+    assert copied and set(cb.ON_THE_SITE) == set(copied)
 
 
 # ---- on a small repository, as a pull request's run checks it out: the merge into the base branch
@@ -113,7 +113,7 @@ def pull_request(tmp_path):
 ])
 def test_what_a_pull_request_changes(pull_request, files, untouched):
     """What changed on main meanwhile does not count: that is not the pull request's."""
-    code, out, log = pull_request(files, on_main={"demo/hier.js": "b"})
+    code, out, log = pull_request(files, on_main={"demo/zarr.js": "b"})
     assert (code, out) == (0, f"untouched={str(untouched).lower()}\n"), log
     assert ("are skipped" in log) == untouched
 

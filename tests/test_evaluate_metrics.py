@@ -21,7 +21,7 @@ from hwseg.evaluate import report as R
 from hwseg.evaluate import roc as RC
 from hwseg.evaluate import stats as ST
 from hwseg.evaluate import views as V
-from hwseg.train.metrics import average_precision
+from hwseg.evaluate.metrics import average_precision
 
 
 def boxes(shape, *specs):
@@ -94,7 +94,7 @@ def test_empty_prediction_or_truth():
 
 
 def test_greedy_is_optimal_at_iou_half_and_above_and_matches_labels_instance_agreement():
-    """The training code (hwseg.train.dense_eval) and the reference family use labels.instance_agreement: the new
+    """The reference family uses labels.instance_agreement: the new
     matcher gives the same numbers there, so one implementation can serve both without changing them."""
     rng = np.random.default_rng(1)
     for _ in range(300):

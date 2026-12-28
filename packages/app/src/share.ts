@@ -31,7 +31,7 @@ export interface CodeLayer {
 export interface LinkContents {
   /** image layers (DANDI sources) */
   images: string[];
-  /** segmentation layers recomputed from their run parameters (model, level, box, exposure, image ids), Python excluded */
+  /** segmentation layers recomputed from their run parameters (model, level, box, image ids), Python excluded */
   models: { name: string; kind: string }[];
   /** Python segmentation layers: their code is in the link */
   code: CodeLayer[];

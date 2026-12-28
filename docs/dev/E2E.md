@@ -35,6 +35,9 @@ scripts/e2e.sh --serve              # assemble and serve the local tree to look 
 sbatch scripts/slurm/e2e.sbatch [same options]   # on a CPU node; E2E_LOG_DIR (default $HWSEG_WORK/logs) holds the results
 ```
 
+On nodes with 128 or more CPUs, the runtime test stood still in the software GPU at its first tile (5 of 5 nodes, December 2026), and it passed on
+nodes with 96. Leave the large nodes out for that test (`sbatch -x <nodes> ...`).
+
 Options: `--site DIR` (an assembled tree, skips assembly), `--ng-dist DIR` (default `$NG_DIST`, else `build/ng-dist`,
 built from the pinned commit if missing), `--out DIR` (default: a new directory under `$TMPDIR`; never inside the
 checkout), `--timeout SEC` per test (default 2400), `--keep-site`.
@@ -98,9 +101,7 @@ without editing the script. Each test gets these variables, and the rest of the 
 5. To have the nightly check run it against the deployed site too, read `LIVE` (load pages only; never write to the site)
    and write `RESULT_JSON`, so a failure issue can name the failing checks.
 
-The tests listed as manual today are the pilot diagnostics (`ng_auto`, `ng_bridge`, `py_bridge`, `shell`, `shell_link`: they
-print results for a person to read), `nd_bridge` (a retired Neurodesk model whose weights fetch from Hugging Face fails
-in headless Chromium on ORCD with HTTP 405) and `onnx_parity` (the U-Net export against PyTorch, issue #15: the weights
+The tests listed as manual today are `py_bridge` (it prints results for a person to read) and `onnx_parity` (the U-Net export against PyTorch, issue #15: the weights
 are on Hugging Face, but the PyTorch references are not hosted). The reasons are in `demo/test/slurm-only.txt`. `ng_link`,
 whose pilot `viewer.html` was gone, was deleted with the pilot archive (#7). `onnx_csp` runs in CI since #109, against a
 small committed reference (`demo/test/onnx_csp/`); it gets the U-Net's weights from `WEIGHTS` (a directory holding the
@@ -154,7 +155,7 @@ CI test is in exactly one shard and that every shard has tests. When a shard gro
 `.github/workflows/live-check.yml` runs at 05:17 UTC and on demand: `scripts/e2e.sh --live https://sensein.github.io/allineate/`.
 Today that is the smoke test and `archive_lists` ("Lists of the archive" above). The smoke test: the page loads, the service worker controls it, the Neuroglancer hook is ready, the sidebar
 has choices and an image layer, the Python self-test passes, the hello demo and the blob demo (`03_blobs.py`, through the
-Python panel as a visitor runs it) finish on the default view, a link that names the retired model `hier_regions` opens with it and
+Python panel as a visitor runs it) finish on the default view, a link that names a retired model (the tiny test network) opens with it and
 runs it on a small view, and no page error or failed request appears. It only reads: it loads
 pages and runs models in the browser.
 
@@ -175,34 +176,13 @@ sbatch -p mit_normal_gpu --gres=gpu:h100:1 scripts/slurm/gpu_bench.sbatch     # 
 The job runs the allocation guard first and stops if it refuses (some nodes lack device confinement or a working driver:
 resubmit with another GPU type or `--exclude` that node; never bypass the guard). In December 2026 the guard refused the L40S
 nodes it was tried on and passed on RTX PRO 6000 nodes. Then, in headless Chromium with hardware WebGPU (Dawn over
-Vulkan), it measures:
+Vulkan), it measures one thing:
 
-1. `gpu_time.json`, from `scripts/model_gates/gpu_time.mjs hw` (the time gate of issue #6): GPU compute and readback per view
-   of each menu model with a gate report, at every zoom of its band, on synthetic data with the gate's standard view
-   (1600 x 900 px panel, 9 planes). Not included: streaming chunks, the exposure program, labeling, drawing.
-2. `hier_gputest.log`, from `demo/test/hier_gputest.mjs hw`: the hierarchical programs on the GPU against the Python golden
-   (pass / fail) and the milliseconds of each program on its golden crop.
-3. `e2e/smoke.json`, from the smoke test with `WEBGPU=hw`: the whole page as a visitor uses it, with the wall time of the
-   blob demo (Pyodide on the CPU) and of the `hier_regions` run on the small view (streaming from DANDI included), and the
-   adapter the page got; a check fails if it is not a hardware adapter.
-
-The summary at the end of `gpu-bench-<job>.log` lists the slowest view per model, the program times and the smoke timings.
-
-Measured on 2026-12-17, NVIDIA RTX PRO 6000 Blackwell Server Edition (driver 620.70), Playwright 1.49.1 (Chromium 1148):
-
-- `gpu_time`, slowest view per model (seconds, at um per screen px): fable_blobs_v2 3.5 (12), fable_vessels_v2 5.4 (12),
-  regions 0.06 (64), hier_cells 81 (6), hier_vessels 74 (6), hier_regions 3.2 (4). One failure: hier_vessels at 2 um/px,
-  "Array buffer allocation failed" in the page.
-- `hier_gputest`: pass; hier_cells 103 ms, hier_vessels 56 ms, hier_regions 292 ms.
-- Smoke test with `WEBGPU=hw`: 11 of 11 checks, 23 s in all; blob demo 1.4 s; hier_regions on the small view 4.1 s
-  (SwiftShader on a CPU node: 7 to 9 s).
-
-The `gpu_time` views take about twice as long as the H100 numbers in `docs/models/gates/gpu_time.json` (Chromium 1255), so on
-this GPU hier_cells and hier_vessels exceed the 60 s per-view budget of issue #6 at 6 um/px.
+`e2e/smoke.json`, from the smoke test with `WEBGPU=hw`: the whole page as a visitor uses it, with the wall time of the blob demo
+(Pyodide on the CPU) and of a run of the tiny test network on a small view (streaming from DANDI included), and the adapter the page
+got; a check fails if it is not a hardware adapter. The summary at the end of `gpu-bench-<job>.log` lists these times.
 
 ## Limits
 
-- `hier_gputest.mjs`, `hier_seg_test.mjs` and `gputest.mjs` listen on fixed ports (8124, 8125, 8123): two jobs running them on
-  the same node at the same moment collide.
 - `--live` runs only tests that read `LIVE`; the other tests need the local tree.
 - A Neuroglancer build given with `--ng-dist` or `NG_DIST` is trusted to be the pinned commit; nothing checks it.

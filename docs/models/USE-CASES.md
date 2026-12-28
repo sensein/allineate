@@ -7,7 +7,7 @@ reports on the benchmark of each case it claims.
 
 This note defines the cases, the benchmark built for each from the snapshot bank (#8), which existing models and
 pseudo-labels apply, what known truth exists, and the evaluation rules. Code: `src/hwseg/cases.py` (case recipes and
-manifests), the `data.case` loader option in `hwseg.train` ([train/README.md](../../train/README.md#use-cases-issue-155)),
+manifests), the `data.case` setting of `src/hwseg/evaluate/bank.py`,
 `src/hwseg/evaluate/protocol.py` (evaluation rules) and `src/hwseg/evaluate/cases_bench.py` (the benchmark run).
 
 ## The cases
@@ -78,7 +78,7 @@ split, under the guideline of 30 positives; per-class numbers are rough.
 | model or label | `vol3d` | `vol3d_gaps` | `stack2d_gaps` | `plane2d` |
 |---|---|---|---|---|
 | 3-D U-Net baseline (#12, `unet3d-inlog`): tissue, nuclei, view stratum | yes, as trained (levels 0-6) | runs, but zero-filled gaps degrade it (62 training views had real missing chunks, mostly at levels 5-6); see the first run below | masked: fails (most planes empty); compact: runs without a voxel-size input (`model.spacing_input` is off) and holds up fairly well | compact only: the plane is repeated by `dense_eval.predict`'s edge padding, a degenerate 3-D input |
-| hand-programmed hierarchical models (`hier_regions`, `hier_cells`, `hier_vessels`; registry, retired) | yes, inside their zoom range (4-160 um/px regions; 0.5-128 cells and vessels) | yes, with the same caveat as the U-Net | 3-D convolutions and pooling: compact stacks only with the true plane spacing | not designed for one plane |
+| hand-programmed hierarchical models (`hier_regions`, `hier_cells`, `hier_vessels`; taken out in December 2026, #646) | yes, inside their zoom range (4-160 um/px regions; 0.5-128 cells and vessels) | yes, with the same caveat as the U-Net | 3-D convolutions and pooling: compact stacks only with the true plane spacing | not designed for one plane |
 | tissue rule (`targets.tissue`, bank strata `snapshot.tissue_masks`) | yes | yes (computed from the whole view, so it exists at missing voxels: in-fill can be scored against it) | yes, per kept plane | yes, per plane |
 | nuclei rule (`targets.nuclei`, YO and NN, in-plane voxel <= 5.25 um) | yes | yes | its 3-D blob test needs neighbouring planes: valid on kept planes only for `s2`, otherwise a 2-D variant is needed | needs a 2-D variant |
 | synthetic-data detectors ([#157](SYNTH-DETECT.md): `synth-det3d`, `synth-det2d`, 2-D to 3-D linking) | yes (synthetic F1 0.73 on visible nuclei; CellSeg3D mesoSPIM centroid F1 0.81-0.85, masks poor) | yes: trained with the gap recipes, the only model that keeps detecting on masked gaps | masked: `synth-det3d`; compact: either, `synth-det2d` linked best at s4-s8 in Python (the browser joins planes by watershed, unevaluated) | `synth-det2d` (compact) |
@@ -120,7 +120,7 @@ No public light-sheet or Nissl human cortex dataset with layer labels was found.
 
 ## Evaluation rules (all modeling issues)
 
-Implemented in `src/hwseg/evaluate/protocol.py`, on top of `hwseg.train.metrics`, `hwseg.train.dense_eval`,
+Implemented in `src/hwseg/evaluate/protocol.py`, on top of `hwseg.evaluate.metrics`, `hwseg.evaluate.voxels`,
 `hwseg.evaluate.stats` and `hwseg.evaluate.accuracy` (the harness of #16; PR #65 adds instance detection, boundary
 error and ROC-AUC to the same package and does not overlap with this module).
 
@@ -161,8 +161,8 @@ kept voxels), `vs_full` (against the same model's whole-view prediction on kept 
 ## First run: the 3-D U-Net baseline on each case (consistency only)
 
 Run `unet3d-inlog` (the regenerated baseline of the model card, step 3000, config hash `e11b00df5e04`) on all
-held-out views of every case, on CPU (16 cores, about 7 min for both layouts). Records:
-`docs/models/runs/unet3d-inlog/cases_bench.json` (masked layout, all cases) and `cases_bench_compact.json` (compact
+held-out views of every case, on CPU (16 cores, about 7 min for both layouts). Records
+(kept outside the repository, see [runs/README.md](runs/README.md)): `unet3d-inlog/cases_bench.json` (masked layout, all cases) and `cases_bench_compact.json` (compact
 layout of `stack2d_gaps` and `plane2d`; the single plane is repeated by edge padding). Each cell is held-out subject /
 held-out slab. Tissue cells are Dice with a 95 % interval over acquisitions (each split has one donor). "vs rule" is
 the tissue rule on kept voxels (`vs_rule`); "vs whole view" is the same model's prediction on the whole 3-D view, on

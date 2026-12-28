@@ -1,13 +1,14 @@
 // Smoke test of the whole page (local tree or the live site): the shell loads, the service worker is active, the Neuroglancer
-// hook is ready, the info panel's Visible line is there (issue #158), Python runs (self-test, the hello demo and the blob demo
-// through the panel), markup in a status line stays text (#74), a link that names a retired model (fable_blobs_v2) opens with it, Run works on a small view and
-// the Visible line then uses it, and no page errors appear. The nightly live check runs it against the deployed site (scripts/e2e.sh --live).
+// hook is ready, Python runs (self-test, the hello demo and the blob demo
+// through the panel), markup in a status line stays text (#74), a link that names a retired model opens with it, Run works on a small view,
+// and no page errors appear. The nightly live check runs it against the deployed site (scripts/e2e.sh --live).
 // Env: SITE=<assembled tree> (served locally)  or  LIVE=<url>;  SHOT_DIR;  RESULT_JSON (write the check names, results and timings
 // there, never page output);  WEBGPU=hw (hardware WebGPU on a GPU node instead of SwiftShader; scripts/slurm/gpu_bench.sbatch)
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
 import { failedRequests, listProblems } from './failed_requests.mjs';
+import { retired, tinyModels } from './tiny_model.mjs';
 import { ctl, linkWith, press } from './controls.mjs';   // the page is the modes UI (#176): controls set as it sets them
 const LIVE = process.env.LIVE, ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8421);
 let srv = null, base = LIVE;
@@ -25,6 +26,7 @@ const browser = await chromium.launch({
   headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', ...gpuArgs] });
 const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
 const page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
+await tinyModels(page, retired);
 const problems = [];
 page.on('pageerror', (e) => problems.push('pageerror: ' + e.message.slice(0, 200)));
 failedRequests(page, problems);
@@ -45,12 +47,6 @@ await page.waitForTimeout(8000);
 check('service worker controls the page', await page.evaluate(() => !!navigator.serviceWorker.controller));
 check('sidebar has subject, stain and sample choices', await page.evaluate(() => document.getElementById('sub').options.length > 1 && document.getElementById('stain').options.length > 1 && document.getElementById('sample').options.length > 0));
 check('image layer present', await page.evaluate(() => (document.getElementById('ng').contentWindow.viewer.state.toJSON().layers || []).some((l) => l.type === 'image')));
-const visibleLine = () => page.evaluate(() => { const dt = [...document.querySelectorAll('#info dt')].find((d) => d.textContent === 'Visible'); return dt && dt.nextElementSibling ? dt.nextElementSibling.textContent : ''; });
-const vis0 = await visibleLine(); check('info panel has the field-of-view Visible line (issue #158)', /\(by scale only/.test(vis0), vis0.slice(0, 160));
-await page.waitForFunction(() => { const d = document.getElementById('ng').contentWindow.viewer.state.toJSON().dimensions; return !!(d && d.x); }, null, { timeout: 60000 }).catch(() => {});   // the axes come with the source
-const probe = await page.evaluate(() => { const v = document.getElementById('ng').contentWindow.viewer, j = v.state.toJSON(), cs = v.coordinateSpace.value, i = Array.from(cs.names).indexOf('x');   // the Visible line's cheap reads equal the state
-  return { ok: v.crossSectionScale.value === j.crossSectionScale && i >= 0 && Math.abs(cs.scales[i] - j.dimensions.x[0]) < 1e-15, z: [v.crossSectionScale.value, j.crossSectionScale], x: [cs.scales[i], j.dimensions.x] }; });
-check('the Visible line reads zoom and voxel size from the live viewer, equal to its state', probe.ok, JSON.stringify(probe));
 // the Python controls live in Workbench's docked pane (#218); press and ctl reach them in any mode, so the page stays in Explore here
 await press(page, '#pyselftest'); await page.waitForFunction(() => /ALL PASS|FAIL|Error/.test(document.getElementById('pyout').textContent), null, { timeout: 150000 }).catch(() => {});
 const st = await page.textContent('#pyout'); check('Python self-test passes', /ALL PASS/.test(st), st.slice(-120).replace(/\n/g, ' '));
@@ -82,9 +78,8 @@ await step('Python demo 03_blobs finds blobs on the default view', async () => {
   const out = await page.textContent('#pyout'), n = +((out.match(/(\d+) blobs above/) || [])[1] || 0);
   return [n > 0 && (await ngLayers()).some((l) => /^py: .*blobs/.test(l)), out.slice(-120).replace(/\n/g, ' ')];
 });
-// One model on a small view, by a link that names it, as older links do: it left the menu (#177). fable_blobs_v2 finds cells, and this close, on one plane,
-// it has one tile to work on: seconds on SwiftShader. hier_regions took 155 s here, and more than its limit of 300 s on a slow runner (#414); it runs in runtime_test.
-const MODEL = 'fable_blobs_v2', VIEW_ZOOM = 0.4;   // Neuroglancer's crossSectionScale: about 1 um for each pixel
+// One model on a small view, by a link that names it, as older links name one that left the menu since (#177): the tiny network of the unit tests
+const MODEL = 'tiny_cells', VIEW_ZOOM = 0.4;   // Neuroglancer's crossSectionScale: about 1 um for each pixel
 await step(`a link with the retired model ${MODEL} opens with it, and Run works on a small view`, async () => {
   await page.setViewportSize({ width: 821, height: 400 });   // Workbench: the viewer beside the panels. Below 820 px they are stacked, and the viewer takes the whole width
   await page.goto(linkWith(base + '?app=workbench&sub=MITU01', { model: MODEL, even: true }));
@@ -99,11 +94,9 @@ await step(`a link with the retired model ${MODEL} opens with it, and Run works 
   let msg = null; const ts = Date.now();
   while (!msg && Date.now() - ts < 300000) { await page.waitForTimeout(500); msg = await done(since); }
   const last = await page.evaluate(() => window.__shell.hook().last);
-  const ok = /^segmentation: [1-9]\d* cells /.test(msg || '') && !!last && last.model === MODEL && last.n > 0;
-  return [ok && /\[retired\]$/.test(named[0]) && /retired model/.test(named[1]) && (await ngLayers()).includes('allineate cell segmentation'), `${named[0]} | ${String(msg).slice(0, 160)}`];
+  const ok = /^segmentation: [1-9]\d* nuclei /.test(msg || '') && !!last && last.model === MODEL && last.n > 0;
+  return [ok && /\[retired\]$/.test(named[0]) && /retired model/.test(named[1]) && (await ngLayers()).some((l) => l.startsWith('allineate nucleus segmentation')), `${named[0]} | ${String(msg).slice(0, 160)}`];
 });
-await page.waitForFunction(() => { const dt = [...document.querySelectorAll('#info dt')].find((d) => d.textContent === 'Visible'); return dt && /\(cell checked by the last run/.test(dt.nextElementSibling.textContent); }, null, { timeout: 15000 }).catch(() => {});
-const vis1 = await visibleLine(); check('the Visible line uses the model run on this view and says what it checked (issue #158)', /\(cell checked by the last run[^()]*\)$/.test(vis1), vis1.slice(0, 160));
 const adapter = await page.evaluate(async () => {   // which WebGPU adapter the page got (SwiftShader reports architecture "swiftshader")
   const a = navigator.gpu && (await navigator.gpu.requestAdapter()), i = (a && a.info) || {};
   return a ? { vendor: i.vendor || '', architecture: i.architecture || '', description: i.description || '', fallback: !!a.isFallbackAdapter } : null;

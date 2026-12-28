@@ -20,7 +20,7 @@ interface App {
   __hwStart?: Start;
 }
 const app = window as unknown as App;
-const APP_TITLE = 'allineate: annotate and segment light-sheet brain images'; // as in index.html
+const APP_TITLE = 'Allineate: See, Annotate, Share'; // as in index.html
 
 const out = (href: string, ...kids: (string | Node)[]) => h('a', { href, target: '_blank', rel: 'noopener' }, ...kids);
 
@@ -105,8 +105,7 @@ function page(f: Featured | null): HTMLElement {
           h(
             'p',
             {},
-            'Open and compare brain images, from a whole hemisphere down to cells. Label structures, and line up images of the same brain. ' +
-              'Then train models from the labels. ',
+            'Open and compare brain images, from a whole hemisphere down to cells. Label structures, and line up images of the same brain. ',
             h('span', { className: 'f-second' }, 'It all happens in your browser, with nothing to install.'),
           ),
           h(
@@ -116,14 +115,10 @@ function page(f: Featured | null): HTMLElement {
               'li',
               {},
               h('b', {}, 'Works today: '),
-              'See and Annotate. Zoom, compare stains, align two images by hand, outline and name structures, save a project.',
+              'See, Annotate, and Share. Zoom, compare stains, align two images by hand, outline and name structures, ' +
+                'save a project, share a link, and ask an expert to review labeled structures.',
             ),
-            h(
-              'li',
-              {},
-              h('b', {}, 'Still to come: '),
-              'Train. Also automatic alignment and expert review. The models in the app now are experimental.',
-            ),
+            h('li', {}, h('b', {}, 'Still to come: '), 'Robust models and training. The models in the app now are experimental.'),
           ),
         ),
         waysIn({

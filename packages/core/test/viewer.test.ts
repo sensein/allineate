@@ -591,6 +591,29 @@ describe('layer list: keeps a reordered global coordinate space', () => {
     return { f, cs, pos, changed, outlines };
   }
 
+  it('restoreView keeps the order of the axes and the place by name, when the space comes back in the order of the image', () => {
+    const { f, cs, pos } = rebuilding([]);
+    const st = structuredClone(f.st);
+    (f.viewer as unknown as { state: { restoreState: (s: unknown) => void } }).state.restoreState = () => {
+      cs.value = space([]);
+      cs.changed.dispatch();
+      setTimeout(() => {
+        cs.value = space(['y', 'x', 'z']);
+        cs.changed.dispatch();
+      }, 10);
+    };
+    vi.useFakeTimers();
+    try {
+      createViewerCore(f.viewer).restoreView(st);
+      vi.advanceTimersByTime(20);
+      expect(cs.value.names).toEqual(['z', 'x', 'y']);
+      expect(Array.from(pos.value)).toEqual([30, 5000, 4000]);
+      expect(f.st.displayDimensions).toEqual(['x', 'y', 'z']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('setLayers keeps the first pending view when a second one comes with the space half rebuilt', () => {
     const { f, cs, pos, outlines } = rebuilding([
       ['x', 'y'],
@@ -727,7 +750,7 @@ describe('guardStateRestore and the hash gate (issue #69)', () => {
     // opened without a link (hash-gate.test.ts: with one)
     const win = Object.assign(new EventTarget() as EventTarget & { __hwHashGate?: Gate }, { location, history: { state: null } });
     const src = fs.readFileSync(new URL('../../../demo/ng-early.js', import.meta.url), 'utf8');
-    vm.runInNewContext(src, { window: win, URL, location }); // a plain script
+    vm.runInNewContext(src, { window: win, URL, URLSearchParams, location }); // a plain script
     const ng = vi.fn(); // Neuroglancer's listener, added after the gate (window listeners run in the order they were added)
     win.addEventListener('hashchange', ng);
     const gate = win.__hwHashGate!;
