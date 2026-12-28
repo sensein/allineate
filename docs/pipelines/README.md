@@ -71,7 +71,7 @@ New image files are OME-Zarr 0.6. Names and side files follow BIDS, with its own
 | 5b Sections, with how sure they are | M `atlas/maps_vol.py`, `maps.py`, `store21.py` and others | atlases, fields → one store | Settings | atlases, sections. Replaces `apply.py` and `publish.py` |
 | 5c Gray and white matter from the image | A `pipelines/levelsets/` | slab → surfaces | Trials | not used for any final label |
 | **6. Overview and links** | | | | |
-| 6a Volume of all slabs | A `align/build_all.py`, `joint/overview.py`, [`scripts/scenes/pieces.py`](../../scripts/scenes/README.md); L `scenes/make.py` | slabs, matrices → volume | Trials | the public volumes come from `make.py` and two bend scripts. Their first half, from strips to pieces of slabs, is `pieces.py`, with settings. It needs two tables that are not public yet |
+| 6a Volume of all slabs | A `align/build_all.py`, `joint/overview.py`, [`scripts/scenes/pieces.py`](../../scripts/scenes/README.md), `stack_volume.py` | slabs, matrices → volume | Trials | the public volumes were made with earlier versions of `pieces.py` and `stack_volume.py`, which now have settings. `pieces.py` needs two tables that are not public yet |
 | 6b Point in a slab ↔ in the MRI | A `src/hwseg/section_transform.py`, `places.py` | matrix, point → point | General | library |
 | 6c Tables for these links | A `slab_places.py`, `photo_places.py`, `build_positions.py` | matrices → JSON | Settings | samples of MITU01. No script in the repo writes `demo/stack-slabs.json` |
 | 6d Volume of all sections | M `atlas/vol3d.py` | sections → volume for the fit | Settings | left-out section; not published |
@@ -123,7 +123,7 @@ This wrote four entries with small pictures into `trial/` when it was run for th
 In order of importance.
 
 1. **Values of one dataset are in the code.** Two that gave wrong files without a warning now come from a [settings file](../../settings/README.md): the pixel size (2a) and the texts of the side file (2d). *Proposal:* the same file for the other steps. It holds the subject, stains, name pattern, pixel sizes, held-out list, exceptions with their reason, dandiset, authors and texts. A script stops if a value is missing. Next is 2b, then 7a, where `make_bids.py --stubs` can show that the results for MR243 stay the same ([dandi-001762#7](https://github.com/sensein/dandi-001762/issues/7)).
-2. **Scripts behind public results are in no public repo:** lost images, the slab labels, the overview volumes, and the list of strip places. *Proposal:* one pull request for each, first as they were run, with the input files named. Settings come out later.
+2. **Scripts behind public results are in no public repo:** lost images, the slab labels, and the list of strip places. *Proposal:* one pull request for each, first as they were run, with the input files named. Settings come out later.
 3. **The registration of slabs (4b) is a record, not a tool.** It needs helper files that no script in the repo makes. *Proposal:* do not repair all trials. Write one command for the joint fit with its inputs listed, and check that it gives the matrices in `slabs.json` again.
 4. **No reader for TIFF, CZI or OME-Zarr 0.4.** *Proposal:* one reader per format behind the same writer and check as 2a. TIFF first, because the test dataset below needs it.
 5. **No general script for step 1.** *Proposal:* one script for the table of images, missing files and held-out list.
