@@ -12,7 +12,7 @@
 //   (window.__hwNg.last.coverage) and no tile was left out, for the runs of COVER and of PARTS=kinds, and for a program's run of
 //   two tiles (PARTS=linkqueue).
 // - the other output kinds run through the same dispatch: the composite regions model (outlines from its masks; one pass over the
-//   full view), a reference model (normalization on the page, the model in the worker; a grid of tiles over the full view) and a
+//   full view), an exported network (the tiny one of the unit tests, in the worker; a grid of tiles over the full view) and a
 //   class-label vessel model (one tile on a small view) (PARTS=kinds).
 // - a model registry that fails its checks is never used: the menu offers no model, the panel says why, and neither a run by
 //   name nor the Detect button runs anything (the hook no longer falls back to the raw registry.json; PARTS=registry).
@@ -36,6 +36,8 @@ import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
+import { createHash } from 'crypto';
+import { fileURLToPath } from 'url';
 import { ngState } from '../ng-state.js';
 import { watchCsp } from './csp_watch.mjs';
 import { routeWeights } from '../../scripts/weights_route.mjs';
@@ -516,9 +518,17 @@ if (PARTS.includes('linkqueue') || !process.env.PARTS) {                     // 
 // queue's first run has two)
 if (PARTS.includes('kinds')) {
   const small = await browser.newContext({ viewport: REPLAY_VIEW });
+  // the tiny network of the unit tests (903 bytes), added to the page's registry: no weights are downloaded
+  const tiny = await browser.newContext({ viewport: FULL_VIEW }), fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../packages/runtime/test/fixtures/tiny3d.onnx');
+  await tiny.route('**/models/registry.json', async (r) => {
+    const reg = await (await r.fetch()).json(), like = reg.models.find((m) => m.id === 'unet3d_tissue'), bytes = fs.readFileSync(fixture);
+    reg.models.push({ ...like, id: 'tiny', label: 'Tiny network of the unit tests', files: [{ name: 'tiny3d.onnx', precision: 'fp32', bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }],
+      onnx: { input: 'x', outputs: ['tissue_prob'], multiple: [4, 16, 16], decode: { kind: 'threshold', channel: 0, threshold: 0.5 }, tile: { core: 96, halo: 16 }, z_context: 1, norm: 'view', px_per_voxel: 2 } });
+    return r.fulfill({ json: reg }); });
+  await tiny.route('**/tiny3d.onnx', (r) => r.fulfill({ path: fixture }));
   const KINDS = [
     { model: 'regions', p: 24, tiles: 1, ok: (s) => /^\d+ outline \+ \d+ cortex\/WM segments/.test(s.status) && s.last.regions && s.last.outline > 0 },
-    { model: 'nd_cellfinder', p: 1.2, tiles: 4, ok: (s) => /^segmentation: \d+ cells/.test(s.status) && s.last.ref && typeof s.last.ref.ep === 'object' },
+    { model: 'tiny', p: 1.2, tiles: 4, view: tiny, ok: (s) => /^segmentation: tissue mask/.test(s.status) && s.last.onnx && s.last.onnx.ep === 'wasm' },
     { model: 'fable_vessels_v2', p: 1.2, tiles: 1, view: small, ok: (s) => /^segmentation: vessel mask/.test(s.status) },
   ];
   for (const k of KINDS) {
@@ -533,7 +543,7 @@ if (PARTS.includes('kinds')) {
     check(`${k.model}: no page errors`, t.errs.length === 0, t.errs.slice(0, 3).join(' ; '));
     await t.page.close();
   }
-  await small.close();
+  await small.close(); await tiny.close();
 }
 
 // ---- 5. exported networks (backend 'onnx', issue #15) through the hook, with their weights from the registry's Hugging Face

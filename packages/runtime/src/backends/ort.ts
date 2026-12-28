@@ -1,5 +1,5 @@
 // ONNX Runtime Web in the browser (issue #15), loaded with integrity checks. The site serves the pinned build (ORT_ONNX in
-// demo/vendor/runtime.js: onnxruntime-web 1.31.1, next to the 1.29.0 build of the reference models) under
+// demo/vendor/runtime.js: onnxruntime-web 1.31.1) under
 // vendor/onnxruntime-web/1.31.1/; scripts/vendor_runtime.mjs puts it there and refuses files that do not match the pins.
 // Here both files are fetched and checked against the same pins (size and SHA-256) before anything runs. The module is then
 // imported from its own same-origin URL, which the page and worker policies allow (script-src 'self', #71 and #94); a blob:

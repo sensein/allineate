@@ -224,7 +224,6 @@ var CHOICES = [
   ["model", "model", isSingle],
   ["exp", "experimental models", isSingle],
   ["depth", "depth", isSingle],
-  ["diam", "object diameter", isSingle],
   ["auto", "run the model again", isSingle],
   ["alpha", "opacity", isSingle],
   ["even", "even illumination", isSingle],
@@ -9406,7 +9405,7 @@ async function installModes(o) {
   const dataSec = section("Data", true);
   adopt(dataSec, ["stain", "sub", "sample", "session", "mode", "strip"]);
   const modelSec = section("Model", true);
-  adopt(modelSec, ["model", "modelstain", "showexp", "expwarn", "modelnote", "diam", "depth", "runrow", "modelreads", "auto"]);
+  adopt(modelSec, ["model", "modelstain", "showexp", "expwarn", "modelnote", "depth", "runrow", "modelreads", "auto"]);
   const displaySec = section("Display", true);
   adopt(displaySec, ["segalpha", "fit", "regen"]);
   const aboutSec = section("Info and about", true);

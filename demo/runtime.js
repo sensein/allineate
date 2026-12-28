@@ -6,9 +6,8 @@ import { haloHier } from "./hier.js";
 import { scaledModel, FAMILIES } from "./route.js";
 var clamp = (v, a, b) => Math.min(Math.max(v, a), b);
 var MAXT = 100;
-var REF_MAXT = 36;
 var HAL = 32;
-var ZOOM_LIMIT = { program: 16, ref: 8 };
+var ZOOM_LIMIT = 16;
 function at(xs, i) {
   const x = xs[i];
   if (x === void 0) throw new RangeError(`index ${i} out of range (length ${xs.length})`);
@@ -37,12 +36,6 @@ function tilePlan(box, core, maxT) {
   tiles.sort((p, q) => dist(p) - dist(q));
   return { tiles, use: tiles.slice(0, maxT) };
 }
-var refCore = (M) => M.kind === "vessels" ? 128 : M.dims === 2 ? 160 : 192;
-function refLevel(levels, diamUm) {
-  let l0 = 0;
-  for (let l = 0; l <= Math.min(2, levels.length - 1); l++) if (diamUm / at(at(levels, l).sp, 2) >= 4) l0 = l;
-  return l0;
-}
 function boxAt(levels, level, gx, gy, off) {
   const f = 2 ** level;
   const [, ny, nx] = at(levels, level).shape;
@@ -56,29 +49,17 @@ function boxAt(levels, level, gx, gy, off) {
     clamp(Math.ceil((gx1 - ox) / f), 1, nx)
   ];
 }
-function zSlab(L, lz, f, nzWant, M = null) {
+function zSlab(L, lz, f, nzWant, zCtx = null) {
   const nzL = at(L.shape, 0);
   const zl = clamp(Math.floor(lz / f), 0, nzL - 1);
   const zA = clamp(zl - (nzWant >> 1), 0, Math.max(0, nzL - nzWant));
   const zB = Math.min(nzL, zA + nzWant);
   const nz = zB - zA;
-  const mz = nz > 1 || M && M.dims === 3 ? Math.min(4, Math.ceil(10 / at(L.sp, 0))) : 0;
-  let zA2 = Math.max(0, zA - mz);
-  let zB2 = Math.min(nzL, zB + mz);
-  if (M && M.zCtx) {
-    zA2 = Math.max(0, zA - M.zCtx);
-    zB2 = Math.min(nzL, zB + M.zCtx);
-  }
-  if (M && M.zPatch) {
-    const need = M.zPatch;
-    zA2 = clamp(zl - (need >> 1), 0, Math.max(0, nzL - need));
-    zB2 = Math.min(nzL, zA2 + need);
-  }
-  return { zl, zA, zB, zA2, zB2 };
+  const mz = zCtx || (nz > 1 ? Math.min(4, Math.ceil(10 / at(L.sp, 0))) : 0);
+  return { zl, zA, zB, zA2: Math.max(0, zA - mz), zB2: Math.min(nzL, zB + mz) };
 }
 function planRun(input) {
-  const { key, prog = null, progs = null, M = null, levels, view, lz = 0, fovW, off = [0, 0, 0], limits } = input;
-  const { nz = 9, diamUm = 10 } = input;
+  const { key, prog = null, progs = null, levels, view, lz = 0, fovW, off = [0, 0, 0], limits, nz = 9 } = input;
   const pad = (r) => {
     const [a, b] = r;
     const m = 0.15 * (b - a);
@@ -97,16 +78,16 @@ function planRun(input) {
   if (key === "regions" || key === "hier_regions") {
     const ps = progs || [prog];
     const hierR = key === "hier_regions";
-    const d = hierR ? Math.max(...at(ps, 0).d) : Math.max(...ps.map((p) => p.d));
+    const d = hierR ? Math.max(...at(ps, 0).d) : Math.max(...ps.map((p2) => p2.d));
     const frac = hierR ? 0.5 : 0.6;
     let level2 = scaledModel(hierR ? "hier_regions" : "fable_cortex_wm", umPerPx, pyramid).level;
     let box2;
     let fits;
     for (; ; ) {
       const L2 = at(levels, level2);
-      const hz = Math.max(...ps.map((p) => at(hierR ? haloOf(p, L2.sp) : haloFor(p, L2.sp), 0)));
+      const hz2 = Math.max(...ps.map((p2) => at(hierR ? haloOf(p2, L2.sp) : haloFor(p2, L2.sp), 0)));
       box2 = boxAt(levels, level2, gx, gy, off);
-      fits = (2 * hz + 1) * (box2[1] - box2[0]) * (box2[3] - box2[2]) <= Math.floor(maxTokens(limits, d) * frac);
+      fits = (2 * hz2 + 1) * (box2[1] - box2[0]) * (box2[3] - box2[2]) <= Math.floor(maxTokens(limits, d) * frac);
       if (fits || level2 >= top) break;
       level2++;
     }
@@ -122,29 +103,19 @@ function planRun(input) {
       onePass: true
     };
   }
-  const ref = !!M;
-  const hier = !ref && !!FAMILIES[key]?.hier;
-  if (umPerPx > (ref ? ZOOM_LIMIT.ref : ZOOM_LIMIT.program) && !hier) {
+  if (umPerPx > ZOOM_LIMIT && !FAMILIES[key]?.hier) {
     return { accepted: false, umPerPx, reason: `zoom in first (${umPerPx.toFixed(1)} um/px)`, covers: false };
   }
-  const level = M ? refLevel(levels, diamUm) : scaledModel(key, umPerPx, pyramid).level;
+  const level = scaledModel(key, umPerPx, pyramid).level;
   const f = 2 ** level;
   const L = at(levels, level);
   const box = boxAt(levels, level, gx, gy, off);
-  const z = zSlab(L, lz, f, Math.max(1, nz), M);
-  let core;
-  let maxT;
-  if (M) {
-    core = refCore(M);
-    maxT = REF_MAXT;
-  } else {
-    const p = prog;
-    const hz = at(haloOf(p, L.sp), 0);
-    const zin = Math.min(at(L.shape, 0), z.zB2 - z.zA2 + 2 * hz);
-    core = tileSide(limits, isHierProgram(p) ? at(p.d, 0) + 2 : p.d, zin) - 2 * HAL;
-    maxT = MAXT;
-  }
-  const { tiles, use } = tilePlan(box, core, maxT);
+  const z = zSlab(L, lz, f, Math.max(1, nz));
+  const p = prog;
+  const hz = at(haloOf(p, L.sp), 0);
+  const zin = Math.min(at(L.shape, 0), z.zB2 - z.zA2 + 2 * hz);
+  const core = tileSide(limits, isHierProgram(p) ? at(p.d, 0) + 2 : p.d, zin) - 2 * HAL;
+  const { tiles, use } = tilePlan(box, core, MAXT);
   const covers = use.length === tiles.length && coversBox(box, level);
   return { accepted: true, umPerPx, level, box, core, tiles: tiles.length, used: use.length, covers, ...z };
 }
@@ -1521,7 +1492,6 @@ async function runTiles(job, backend, o, hold) {
 
 // packages/runtime/src/geometry.ts
 var PROGRAM_BACKENDS = /* @__PURE__ */ new Set(["webgpu-program", "webgpu-hier"]);
-var REF_BACKENDS = /* @__PURE__ */ new Set(["onnxruntime-web", "classical-js"]);
 var ONNX_BACKENDS = /* @__PURE__ */ new Set(["onnx"]);
 var isHier = (p) => !!p && !!p.hier;
 function planJob(entry, input) {
@@ -1529,8 +1499,7 @@ function planJob(entry, input) {
   const key = entry.id;
   if (ONNX_BACKENDS.has(entry.backend)) return planOnnx(entry, input);
   const plan = planRun({ ...rest, key });
-  const ref = REF_BACKENDS.has(entry.backend);
-  const needs = { exposure: entry.backend !== "webgpu-hier", norm: ref };
+  const needs = { exposure: entry.backend !== "webgpu-hier" };
   if (!plan.accepted || plan.level === void 0 || !plan.box) return { plan, needs };
   const { level, box } = plan;
   if (plan.onePass) {
@@ -1539,7 +1508,6 @@ function planJob(entry, input) {
     return { plan, params: { kind: kind2, level, zl, box, src }, needs };
   }
   const z = { zA: plan.zA, zB: plan.zB, zA2: plan.zA2, zB2: plan.zB2 };
-  if (ref) return { plan, params: { kind: key, model: key, level, box, ...z, diamUm: input.diamUm ?? 10, src }, needs };
   const pyramid = { levels: input.levels, top: input.levels.length - 1 };
   const model = scaledModel2(key, plan.umPerPx, pyramid).model;
   const kind = entry.task === "vessels" ? "vessels" : "cells";
@@ -1554,7 +1522,7 @@ function planOnnx(entry, input) {
   const spec = checkSpec(entry.onnx, entry.id);
   const { levels, view, lz = 0, fovW, off = [0, 0, 0], nz = 9, src, precision } = input;
   if (precision !== void 0) pickFile(entry.files, precision);
-  const needs = { exposure: false, norm: false };
+  const needs = { exposure: false };
   const pad = (r) => {
     const m = 0.15 * (r[1] - r[0]);
     return [r[0] - m, r[1] + m];
@@ -1574,7 +1542,7 @@ function planOnnx(entry, input) {
   while (level > 0 && hi !== void 0 && levels[level].sp[2] > hi) level--;
   const L = levels[level];
   const box = boxAt(levels, level, gx, gy, off);
-  const z = zSlab(L, lz, 2 ** level, Math.max(1, nz), { zCtx: spec.z_context ?? 4 });
+  const z = zSlab(L, lz, 2 ** level, Math.max(1, nz), spec.z_context ?? 4);
   const core = spec.tile.core;
   const tiles = Math.ceil((box[1] - box[0]) / core) * Math.ceil((box[3] - box[2]) / core);
   const used = Math.min(tiles, DEFAULT_LIMITS.maxTiles);
@@ -1614,10 +1582,6 @@ function tilingFor(job, o) {
     if (!o.onnx?.tile) throw new RangeError(`${job.model}: onnx block missing`);
     core = o.onnx.tile.core;
     halo = o.onnx.tile.halo;
-  } else if (REF_BACKENDS.has(o.backend)) {
-    if (!o.M) throw new RangeError(`${job.model}: reference model card missing`);
-    core = refCore(o.M);
-    halo = o.M.kind === "vessels" ? 0 : 16;
   } else {
     if (!o.prog) throw new RangeError(`${job.model}: program missing`);
     if (!o.limits) throw new RangeError(`${job.model}: device limits missing`);
@@ -1923,7 +1887,6 @@ var LinkJobs = class {
 import { GPUEngine, parseProgram } from "./engine.js";
 import { isHier as isHier2, parseHier } from "./hier.js";
 import { components3 } from "./instances.js";
-import { REF, ndInfo, ndJobStart, refTile } from "./nd/nd-seg.js";
 import { FAMILIES as FAMILIES2 } from "./route.js";
 import { adjustLogVol, labelVolume, recommendExposure, segRegion, segVolume } from "./seg.js";
 import { Slab, Zarr } from "./zarr.js";
@@ -2936,7 +2899,7 @@ var LocalBackends = class {
   info = null;
   backends = /* @__PURE__ */ new Map();
   ortP = null;
-  /** create the WebGPU device (once); the reference models run without one */
+  /** create the WebGPU device (once); the exported networks can run without one */
   init() {
     return this.info ??= (async () => {
       const gpu = globalThis.navigator?.gpu;
@@ -2979,7 +2942,6 @@ var LocalBackends = class {
     let b = this.backends.get(id);
     if (!b) {
       if (PROGRAM_BACKENDS.has(id) || id === "composite") b = this.programBackend(id);
-      else if (REF_BACKENDS.has(id)) b = this.refBackend(id);
       else if (ONNX_BACKENDS.has(id)) b = this.onnxBackend();
       else throw new Error(`no backend '${id}' in this context`);
       this.backends.set(id, b);
@@ -3140,56 +3102,6 @@ var LocalBackends = class {
       }
     }
     return { lab, z0: zl, z1: zl + 1, n: 0, extra: { tis, wm } };
-  }
-  refBackend(id) {
-    return {
-      id,
-      prepare: async (job) => {
-        await this.init();
-        const vol = await this.volumes.open(job.src);
-        const M = REF[job.kind];
-        if (!M) throw new Error(`unknown reference model ${job.kind}`);
-        ndJobStart(job.kind);
-        const t = tilingFor(job, { backend: id, levels: vol.levels, M, viewIndependent: false, fresh: !!job.fresh });
-        const { ep } = ndInfo(job.kind);
-        return {
-          key: job.key,
-          core: t.core,
-          halo: t.halo,
-          align: t.align,
-          bounds: t.bounds,
-          caps: caps(id, false, false),
-          ...ep ? { variant: { ep } } : {}
-        };
-      },
-      runTile: async (prep, job, tile, ctx = {}) => {
-        const vol = await this.volumes.open(job.src);
-        const P = job.params;
-        const M = REF[job.kind];
-        const ves = M.kind === "vessels";
-        const [Y0, Y1, X0, X1] = tile.read;
-        const { zA2, zB2 } = job.z;
-        const Z = zB2 - zA2;
-        const H = Y1 - Y0;
-        const W = X1 - X0;
-        const data = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1, void 0, ctx.signal);
-        throwIfCancelled(ctx.signal);
-        const say = ctx.say ?? (() => {
-        });
-        const r = await refTile(job.kind, data, [Z, H, W], vol.levels[job.level].sp, {
-          diamUm: P.diamUm,
-          norm: P.norm ?? null,
-          idBase: 0,
-          say,
-          onPlane: (k, n) => say(`${job.kind}: plane ${k}/${n}`)
-        });
-        const full = ves ? r.cls : r.lab;
-        const objs = ves ? [] : keepObjects(r.objs ?? [], tile, job);
-        const info = ndInfo(job.kind);
-        const variant = typeof info.ep === "string" ? { variant: { ep: info.ep } } : {};
-        return { lab: cropToCore(u32(full), tile.read, tile.core, Z), z0: zA2, z1: zB2, n: ves ? 0 : r.n ?? 0, objs, info, ...variant };
-      }
-    };
   }
 };
 
@@ -3632,8 +3544,6 @@ export {
   OnnxBackend,
   PROGRAM_BACKENDS,
   PriorityQueue,
-  REF_BACKENDS,
-  REF_MAXT,
   RENDERED_KINDS,
   RawVolume,
   STATS_SIGMA_UM,
@@ -3698,8 +3608,6 @@ export {
   raceCancel,
   rawSpec,
   readCapped,
-  refCore,
-  refLevel,
   replyProblem,
   requestProblem,
   resetWebgpuFailure,

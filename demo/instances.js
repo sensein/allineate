@@ -1,4 +1,4 @@
-// Instance building shared by the hand-written programs and the Neurodesk reference models (demo/nd/nd-seg.js):
+// Instance building of the hand-written programs:
 // per-plane 2-D components and their linking across z into 3-D objects.
 
 // ---- 2-D connected components (4-neighbour) of a thresholded plane; pixel indices are local to the w x h region.

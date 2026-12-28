@@ -47,7 +47,7 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 | `review.js` (new: review panel for Python code from links and files, issue #67, and for layers that need consent, issue #119) | `app/src/review.ts` (pure: scan, SHA-256, approval record, framing) + `app/src/consent.ts` (pure: consent per layer) + `app/src/review-panel.ts` (DOM) | new (generated); used by `shell.js` and `ng-hook.js` |
 | `share.js` (new: what copied links and label files carry, and the dialog that says so; issue #76) | `app/src/share.ts` (pure) + `app/src/share-dialog.ts` (DOM) | new (generated); used by `shell.js` |
 | (in `share.js`; unsaved work kept in the browser, issue #492) | `app/src/drafts.ts`, `app/src/drafts-pages.ts` (IndexedDB `allineate-drafts`; one entry for each tab and its note in sessionStorage, for 30 days the ids of entries that were saved or deleted, and for 10 minutes the work that was deleted, for its own tab only; a page has a Web Lock with the id of its entry, from its first script on, and `localStorage` has when the page of an entry last went; what a tab keeps is replaced only after it was brought back, and what the person does before that goes first) | used by `shell.js`, which also holds what the viewer's frame had while the browser loads that frame alone again (`frameAgain`, issue #568), and shapes of a link that are still to be redrawn count as saved ones (`coming` in `trace-ui.js`); tests give it a map in place of the store |
-| `route.js`, `engine.js`, `hier.js`, `seg.js`, `instances.js`, `nd/` | `runtime`  | pilot, run through the runtime's backends (`runtime/src/backends/local.ts`) |
+| `route.js`, `engine.js`, `hier.js`, `seg.js`, `instances.js` | `runtime`  | pilot, run through the runtime's backends (`runtime/src/backends/local.ts`) |
 | `regions.js` | `app/src/regions/` | generated: labels over an image (issue #419). `find.ts` looks in the dataset for the label files that name the image (`features.labels` of `datasets/<id>.json`: label files, or one store with a group for each sample; with both, the store holds where it is there. A store that lists `samples` with their `images` also gives the place of a second picture of a section, by the affine in its scene), `zarr.ts` reads one label image by store, group and name (Zarr v3, OME-Zarr 0.5 and 0.6), `facts.ts` puts into words what the file says of itself, `cuts.ts` reads planes of a label volume in parts, coarse first and then as fine as the screen shows it: for the MRI beside a slab (`mri.ts`, group `sample-hemisphere` of the same store), and on three axes for an opened image that the labels of that group name as their `SpatialReference`, `layer.ts` draws outlines and names over the panels. The filled areas over an opened image are a segmentation layer of Neuroglancer itself (`segmentationLayer`, `volumeLayer`, `ViewerCore.setPageLayer`); over a slab the page draws them, since its strips are moved one by one. The files are untrusted: sizes are checked before anything is reserved, and texts are only ever text |
 | `warnings.js` | `app/src/warnings.ts` | generated: the sign with the number of warnings above the image, and their list (issue #419). Each part of the page says with `set(part, list)` what holds now; an empty list takes it back. The page's own warnings come first, and texts of files are cut, marked and cannot replace one. The modes put the sign beside the views of a slab; without that bar it lies on the image (`placeWarnings`) |
 | `ng-state.js`                                | `core/src/ng-state.ts`    | moved (generated) |
@@ -85,9 +85,9 @@ When a pilot module moves, delete its `types/legacy` declaration and switch the 
 
 Moving a module must not change behaviour. For `plan.js` and `registry.js` this is a committed test:
 `packages/runtime/test/parity.test.ts` re-runs a fixed grid on the TypeScript sources and compares digests recorded from the
-pilot modules before they moved (`test/golden/parity.json`, made by `scripts/make_parity_golden.mjs`). The grid is 17,280
-`planRun` cases (every programmed, hierarchical, composite and reference model x 15 zooms x 3 positions x 2 depths x 2 device
-limits x all reference strips) plus registry validation on 198 mutated registries (each with and without the schema) and both menus. The one intended
+pilot modules before they moved (`test/golden/parity.json`, made by `scripts/make_parity_golden.mjs`). The grid is 15,120
+`planRun` cases (every programmed, hierarchical, and composite model x 15 zooms x 3 positions x 2 depths x 2 device
+limits) plus registry validation on 198 mutated registries (each with and without the schema) and both menus. The one intended
 difference: malformed planner input (a missing level, spacing or shape entry) now throws a `RangeError` early.
 Regenerate the golden only for an intended behaviour change, and say so in the PR.
 
@@ -244,7 +244,7 @@ plans runs and writes layers.
 | `geometry.ts` | `planJob`: a registry model on a view -> run parameters (the pilot planner: level, box, z slab); `tilingFor`: tile core and halo per backend and device | unit, coverage |
 | `tiler.ts` | `planTiles` (centre first; `box`: the pilot's tiles, `lattice`: a grid at multiples of the core), crop / feather blending, coverage report | unit |
 | `backend.ts` | the backend interface: `prepare(job)` -> tiling and capabilities, `runTile(prep, job, tile)` -> labels of the tile core | |
-| `backends/local.ts` | adapters over the pilot engines: `webgpu-program`, `webgpu-hier`, `composite` (WGSL programs), `onnxruntime-web` / `classical-js` (reference models) | e2e, benchmarks |
+| `backends/local.ts` | adapters over the pilot engines: `webgpu-program`, `webgpu-hier`, `composite` (WGSL programs) | e2e, benchmarks |
 | `backends/onnx.ts`, `backends/ort.ts`, `onnx.ts` | `onnx`: exported networks (issue #15) on ONNX Runtime Web (WebGPU, WASM fallback; vendored, sha256-checked), weights fetched by URL and checked, normalization, feather-blended float tiles, decoders | unit, e2e parity, benchmarks |
 | `runner.ts` | `runJob`: memory guards, the tile loop with cancellation, the tile cache (resume), progress, instance id offsets | unit |
 | `scheduler.ts`, `links.ts` | `JobScheduler`: lanes (`view` keeps only the latest job, `link` queues), priorities, a running job pausing between tiles for one that runs first, events, cancel; `LinkJobs`: a link's jobs by layer | unit |
@@ -256,14 +256,14 @@ plans runs and writes layers.
 How the hook uses it:
 
 - **A run from the view**: registry entry -> `planJob` -> what the plan needs from the data (the exposure window, computed in
-  the worker; a reference model's normalization) -> `runtime.run(P, { fresh: true })` -> the backend's tiling is stored in
+  the worker) -> `runtime.run(P, { fresh: true })` -> the backend's tiling is stored in
   the run parameters (`P.tile`) -> layers by output kind. Runs go to the scheduler's `view` lane, which holds one job: a
   newer run replaces a queued one and cancels a running one, so continuous mode never queues stale jobs.
 - **Moving the view cancels the run in progress** (position, zoom, layout, the person's layers; the hook's own result
   layers are not a change). The run rejects at once and shows nothing; the tile in flight finishes in the worker and goes to
   the tile cache; a worker still busy with a cancelled tile after its grace time is terminated and replaced (its other
   requests are re-sent). The grace time is per backend (`DEFAULT_GRACE_MS` in `client.ts`): 1.5 s for the WGSL program
-  backends, 30 s for the others (reference models, ONNX networks), whose tiles take seconds and whose sessions would be
+  backends, 30 s for the others (ONNX networks), whose tiles take seconds and whose sessions would be
   lost with the worker; a cancelled `prepare` (weights, sessions, programs) never replaces the worker. Work already on the
   GPU cannot be interrupted and the worker is never terminated during it (#141), so programs submit a tile's GPU work in
   steps: hier programs of about one input plane (`HierGPU.run` in `demo/hier.js`), the others up to 16 of equal work, as many
@@ -437,9 +437,9 @@ schema that the writers (the hook, the job runtime of #4, exported networks of #
 (`RUN_SCHEMA_VERSION` 2; a writer may record it as `v`, and a page refuses a newer one with a clear message). Version 1 is
 the pilot's kinds; version 2 adds:
 
-- `tile: {core, halo, align}` on tiled runs (cells, vessels, reference models, ONNX): exactly those three keys, `align` box
+- `tile: {core, halo, align}` on tiled runs (cells, vessels, ONNX): exactly those three keys, `align` box
   or lattice, and the halo and core range of the run's backend (`TILE_RULES`): WGSL programs 96-448 voxels with a 32-voxel
-  halo (the planner's tile sides minus the halo), reference models at most 128 (vessels, halo 0) or 192 (halo 16), exported
+  halo (the planner's tile sides minus the halo), exported
   networks exactly their registry entry's `onnx.tile` core and halo (96 and 16 for the 3-D U-Nets; the planner writes
   nothing else);
 - `kind: 'onnx'` with `model` (a registry entry with backend `onnx`; refused when the page's registry has none), an optional
@@ -450,7 +450,8 @@ the pilot's kinds; version 2 adds:
   small scalars, which old links may carry.
 
 With the registry (`RunContext.registry`, `registryMap()`), the family of a cells or vessels run must be a WGSL-program entry
-of that task, and a reference model an onnxruntime-web or classical-js entry. Unknown nested structures are still refused
+of that task. A layer of a model that the page does not have (any more) is left out, with the model's name in the message, and
+the image opens. Unknown nested structures are still refused
 (a tile with another key, a tile on a one-pass kind). Tests: `packages/core/test/runschema.test.ts` (the review's fixture,
 the producers' fixtures in `packages/runtime/test/fixtures/run-params/` through a copied link, malformed variants), the project
 round trip in `packages/annotate/test/project.test.ts` and `tests/test_project.py`, and section R of
@@ -458,7 +459,7 @@ round trip in `packages/annotate/test/project.test.ts` and `tests/test_project.p
 
 **Automatic regeneration** (`RunBudget`, `packages/core/src/budget.ts`): a page regenerates the segmentation layers of a
 link from their parameters on the first chunk request. Without asking it starts at most 3 runs per page, never one that
-downloads model weights unless this page already loaded them (reference models, and exported networks at the precision
+downloads model weights unless this page already loaded them (exported networks, at the precision
 the run names: `runWeights()`; the panel names the model, the precision, the size, the file's URL as the runtime fetches
 it (`models/weights/` on the site, or the page's `?weights=` base) and, for fp16, the fp32 size it takes instead on a
 device without fp16 support), and redraws a link's traced
@@ -564,14 +565,13 @@ project's view passes; tampered layers are refused or asked about); e2e `demo/te
 
 Nothing the pages run is loaded from a CDN (issue #70, security review M4). There are two routes, both pinned by hash:
 
-- **Small libraries, bundled from npm.** `fzstd` (zarr chunk decoding) and `clipper-lib` (StarDist polygon suppression) are
+- **Small libraries, bundled from npm.** `fzstd` (zarr chunk decoding) and the readers of image formats (`geotiff`, `fflate`, `jpeg-js`) are
   `dependencies` in `package.json`, so `package-lock.json` pins them by integrity hash. `scripts/build.mjs` bundles each into
-  `demo/vendor/<name>.js` with its license notices (and `LICENSE-<package>` next to it); the bundles are committed like the
+  `demo/vendor/<name>.js` with `LICENSE-<package>` next to it; the bundles are committed like the
   other generated modules, and `npm run build:check` fails if one differs from what the locked package builds to. To update
   one, change its version with `npm install --save-exact`, run `npm run build`, and review the bundle diff.
-- **Large runtimes, served by the site.** Pyodide 314.0.8 (core, plus the numpy and scipy wheels: 30.4 MB),
-  onnxruntime-web 1.29.0 for the reference models (the WebGPU bundle and its WebAssembly: 25.9 MB) and onnxruntime-web
-  1.31.1 for the exported networks (28.9 MB, `ORT_ONNX`; docs/dev/ONNX-BROWSER.md) are too big for the repository. Each file is pinned
+- **Large runtimes, served by the site.** Pyodide 314.0.8 (core, plus the numpy and scipy wheels: 30.4 MB) and
+  onnxruntime-web 1.31.1 for the exported networks (28.9 MB, `ORT_ONNX`; docs/dev/ONNX-BROWSER.md) are too big for the repository. Each file is pinned
   by size and SHA-256 in `demo/vendor/runtime.js`. `scripts/assemble_pages.sh` runs `scripts/vendor_runtime.mjs`, which
   downloads them (or reuses `build/vendor-cache`; set `VENDOR_CACHE` to share one), refuses any file that does not match,
   checks that the Pyodide lock entries the page uses are unchanged from the release's `pyodide-lock.json`, and only then
@@ -579,14 +579,13 @@ Nothing the pages run is loaded from a CDN (issue #70, security review M4). Ther
   In the browser only two kinds of file are checked again: the Pyodide `<script>` carries an `integrity` value for
   `pyodide.js`, and `loadPyodide` gets its lock file from `runtime.js`, so Pyodide fetches each wheel (numpy, scipy) with
   the `integrity` of its lock entry and the browser refuses a changed one. The other runtime files (`pyodide.asm.mjs`,
-  `pyodide.asm.wasm`, `python_stdlib.zip`, and the three onnxruntime-web 1.29.0 files) get no Subresource Integrity in the
-  browser (the segmentation runtime checks the two 1.31.1 files itself before it imports the module from its URL): they are checked when the site is assembled, and in the browser they are same-origin files of the deployed site,
+  `pyodide.asm.wasm`, and `python_stdlib.zip`) get no Subresource Integrity in the
+  browser (the segmentation runtime checks the two onnxruntime-web files itself before it imports the module from its URL): they are checked when the site is assembled, and in the browser they are same-origin files of the deployed site,
   as `ng-hook.js` is, so whoever could change them could change the page that checks them. Each runtime's license text is
   committed as `demo/vendor/LICENSE-<name>` (the npm packages ship none) and written next to its files as
   `vendor/<name>/<version>/LICENSE`, with a `README.txt` that lists the files and their digests. Code inside them under a
   license of its own gets that text next to it too (`notices` in `runtime.js`): CPython's (PSF), as
-  `vendor/pyodide/<version>/LICENSE-cpython`, next to `python_stdlib.zip` (CPython's standard library; #109). The JSBN
-  license of `vendor/clipper.js` is in `vendor/LICENSE-clipper-lib` next to it. CI checks the uploaded
+  `vendor/pyodide/<version>/LICENSE-cpython`, next to `python_stdlib.zip` (CPython's standard library; #109). CI checks the uploaded
   site artifact once more (`scripts/check_site_artifact.mjs`, `docs/dev/DEPLOY.md`). Python code can import
   numpy, scipy and the standard library; other Pyodide packages are not served (importing one fails with
   `ModuleNotFoundError`).
@@ -598,13 +597,11 @@ Nothing the pages run is loaded from a CDN (issue #70, security review M4). Ther
 code made from text (next section), and any URL whose host is not on its allowlist, in the served files under `demo/`.
 Vitest runs it (`packages/runtime/test/remote-code.test.ts`), so CI does too. `demo/test/vendor_test.mjs` (CI end-to-end job) checks in
 the browser that Python and onnxruntime-web load from `vendor/`, that one tiny onnxruntime-web session (two nodes) runs on
-the WebAssembly backend with the expected output, that the license files are served (CPython's next to `python_stdlib.zip`,
-JSBN's next to `clipper.js`), that no request leaves the site except for image data, and that a tampered `pyodide.js` or
+the WebAssembly backend with the expected output, that the license files are served (CPython's next to `python_stdlib.zip`), that no request leaves the site except for image data, and that a tampered `pyodide.js` or
 numpy wheel is refused. It runs only the tiny model. A network with real weights runs in CI too, under the final policy:
 `demo/test/onnx_csp_test.mjs` runs `unet3d_tissue` (its Hugging Face weights, cached in CI by their SHA-256) in the
 Neuroglancer page's runtime worker on WASM and on software WebGPU, compares the output with a stored reference, and fails
-on any policy violation (#109; `docs/dev/ONNX-BROWSER.md`). The reference models (onnxruntime-web 1.29.0) with their real
-weights are checked by `demo/test/nd_bridge_test.mjs`, which is not in CI (weights from Hugging Face).
+on any policy violation (#109; `docs/dev/ONNX-BROWSER.md`).
 
 ### No code from strings in our own code (issue #107)
 

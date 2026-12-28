@@ -52,7 +52,6 @@ function raceCancel(p, signal) {
 import { GPUEngine, parseProgram } from "./engine.js";
 import { isHier as isHier2, parseHier } from "./hier.js";
 import { components3 } from "./instances.js";
-import { REF, ndInfo, ndJobStart, refTile } from "./nd/nd-seg.js";
 import { FAMILIES as FAMILIES2 } from "./route.js";
 import { adjustLogVol, labelVolume, recommendExposure, segRegion, segVolume } from "./seg.js";
 import { Slab, Zarr } from "./zarr.js";
@@ -937,11 +936,9 @@ var maxTokens = (limits, d) => Math.floor(Math.min(limits.maxStorageBufferBindin
 function tileSide(limits, d, zin, hal = HAL) {
   return Math.max(96 + 2 * hal, Math.min(512, Math.floor(Math.sqrt(maxTokens(limits, d) * 0.8 / zin))));
 }
-var refCore = (M) => M.kind === "vessels" ? 128 : M.dims === 2 ? 160 : 192;
 
 // packages/runtime/src/geometry.ts
 var PROGRAM_BACKENDS2 = /* @__PURE__ */ new Set(["webgpu-program", "webgpu-hier"]);
-var REF_BACKENDS2 = /* @__PURE__ */ new Set(["onnxruntime-web", "classical-js"]);
 var ONNX_BACKENDS2 = /* @__PURE__ */ new Set(["onnx"]);
 var isHier = (p) => !!p && !!p.hier;
 var TILE_BUFFER_BYTES = 2 ** 30;
@@ -957,10 +954,6 @@ function tilingFor(job, o) {
     if (!o.onnx?.tile) throw new RangeError(`${job.model}: onnx block missing`);
     core = o.onnx.tile.core;
     halo = o.onnx.tile.halo;
-  } else if (REF_BACKENDS2.has(o.backend)) {
-    if (!o.M) throw new RangeError(`${job.model}: reference model card missing`);
-    core = refCore(o.M);
-    halo = o.M.kind === "vessels" ? 0 : 16;
   } else {
     if (!o.prog) throw new RangeError(`${job.model}: program missing`);
     if (!o.limits) throw new RangeError(`${job.model}: device limits missing`);
@@ -1620,7 +1613,7 @@ var LocalBackends = class {
   info = null;
   backends = /* @__PURE__ */ new Map();
   ortP = null;
-  /** create the WebGPU device (once); the reference models run without one */
+  /** create the WebGPU device (once); the exported networks can run without one */
   init() {
     return this.info ??= (async () => {
       const gpu = globalThis.navigator?.gpu;
@@ -1663,7 +1656,6 @@ var LocalBackends = class {
     let b = this.backends.get(id);
     if (!b) {
       if (PROGRAM_BACKENDS2.has(id) || id === "composite") b = this.programBackend(id);
-      else if (REF_BACKENDS2.has(id)) b = this.refBackend(id);
       else if (ONNX_BACKENDS2.has(id)) b = this.onnxBackend();
       else throw new Error(`no backend '${id}' in this context`);
       this.backends.set(id, b);
@@ -1824,56 +1816,6 @@ var LocalBackends = class {
       }
     }
     return { lab, z0: zl, z1: zl + 1, n: 0, extra: { tis, wm } };
-  }
-  refBackend(id) {
-    return {
-      id,
-      prepare: async (job) => {
-        await this.init();
-        const vol = await this.volumes.open(job.src);
-        const M = REF[job.kind];
-        if (!M) throw new Error(`unknown reference model ${job.kind}`);
-        ndJobStart(job.kind);
-        const t = tilingFor(job, { backend: id, levels: vol.levels, M, viewIndependent: false, fresh: !!job.fresh });
-        const { ep } = ndInfo(job.kind);
-        return {
-          key: job.key,
-          core: t.core,
-          halo: t.halo,
-          align: t.align,
-          bounds: t.bounds,
-          caps: caps(id, false, false),
-          ...ep ? { variant: { ep } } : {}
-        };
-      },
-      runTile: async (prep, job, tile, ctx = {}) => {
-        const vol = await this.volumes.open(job.src);
-        const P = job.params;
-        const M = REF[job.kind];
-        const ves = M.kind === "vessels";
-        const [Y0, Y1, X0, X1] = tile.read;
-        const { zA2, zB2 } = job.z;
-        const Z = zB2 - zA2;
-        const H = Y1 - Y0;
-        const W = X1 - X0;
-        const data = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1, void 0, ctx.signal);
-        throwIfCancelled(ctx.signal);
-        const say = ctx.say ?? (() => {
-        });
-        const r = await refTile(job.kind, data, [Z, H, W], vol.levels[job.level].sp, {
-          diamUm: P.diamUm,
-          norm: P.norm ?? null,
-          idBase: 0,
-          say,
-          onPlane: (k, n) => say(`${job.kind}: plane ${k}/${n}`)
-        });
-        const full = ves ? r.cls : r.lab;
-        const objs = ves ? [] : keepObjects(r.objs ?? [], tile, job);
-        const info = ndInfo(job.kind);
-        const variant = typeof info.ep === "string" ? { variant: { ep: info.ep } } : {};
-        return { lab: cropToCore(u32(full), tile.read, tile.core, Z), z0: zA2, z1: zB2, n: ves ? 0 : r.n ?? 0, objs, info, ...variant };
-      }
-    };
   }
 };
 

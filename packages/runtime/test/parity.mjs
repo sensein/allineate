@@ -35,7 +35,6 @@ export const DEPTHS = [1, 9];
 export async function planDigests(planRun) {
   const { parseProgram } = await import(path.join(ROOT, 'demo/engine.js'));
   const { parseHier, isHier } = await import(path.join(ROOT, 'demo/hier.js'));
-  const { REF } = await import(path.join(ROOT, 'demo/nd/nd-seg.js'));
   const reg = read('demo/models/registry.json');
   const idx = read('demo/models/index.json');
   const load = (k) => {
@@ -47,7 +46,6 @@ export async function planDigests(planRun) {
   const keys = Object.keys(idx).filter((k) => !/exposure/.test(k));
   const cases = [
     ...keys.map((k) => ({ key: k, prog: load(k) })),
-    ...Object.keys(REF).map((k) => ({ key: k, M: REF[k] })),
     { key: 'hier_regions', progs: keys.filter((k) => /hier_regions/.test(k)).map(load) },
     { key: 'regions', progs: ['fable_tissue', 'fable_cortex_wm'].filter((k) => idx[k]).map(load) },
   ].filter((c) => !c.progs || c.progs.length);
@@ -67,7 +65,7 @@ export async function planDigests(planRun) {
               const ex = (p * 1600) / L0.sp[2];
               const ey = (p * 900) / L0.sp[1];
               const view = { gx: [cx - ex / 2, cx + ex / 2], gy: [cy - ey / 2, cy + ey / 2] };
-              const a = { ...c, levels, view, lz: L0.shape[0] / 2, fovW: 1600, limits, nz, diamUm: 12, off: [0, 3, 5] };
+              const a = { ...c, levels, view, lz: L0.shape[0] / 2, fovW: 1600, limits, nz, off: [0, 3, 5] };
               let r;
               try {
                 r = planRun(a);

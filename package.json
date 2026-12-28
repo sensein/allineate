@@ -31,7 +31,6 @@
     "vitest": "5.1.2"
   },
   "dependencies": {
-    "clipper-lib": "6.4.2",
     "fflate": "0.8.4",
     "fzstd": "0.1.1",
     "geotiff": "3.0.5",

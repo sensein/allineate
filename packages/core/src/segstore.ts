@@ -20,7 +20,7 @@ import {
   type SegGeometry,
 } from './volumes.js';
 
-/** Run parameters: a JSON object with a `kind` (model family, reference model, `py`, ...). */
+/** Run parameters: a JSON object with a `kind` (model family, `py`, ...). */
 export interface SegParams {
   kind: string;
   [k: string]: unknown;

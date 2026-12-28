@@ -232,17 +232,6 @@
   {
    "id": "onnxruntime-web",
    "name": "ONNX Runtime Web",
-   "version": "1.29.0",
-   "licence": "MIT",
-   "url": "https://onnxruntime.ai",
-   "pinned_in": "demo/vendor/runtime.js",
-   "licence_file": "vendor/LICENSE-onnxruntime-web",
-   "citation": "ONNX Runtime developers. ONNX Runtime. https://onnxruntime.ai (as its CITATION.cff asks)",
-   "used_for": "Runs the ONNX reference models (WebGPU or WebAssembly): served from vendor/onnxruntime-web/, pinned by size and SHA-256"
-  },
-  {
-   "id": "onnxruntime-web@1.31.1",
-   "name": "ONNX Runtime Web",
    "version": "1.31.1",
    "licence": "MIT",
    "url": "https://onnxruntime.ai",
@@ -260,16 +249,6 @@
    "pinned_in": "package-lock.json",
    "licence_file": "vendor/LICENSE-fzstd",
    "used_for": "Zstandard decompression of the zarr chunks (bundled into vendor/fzstd.js by scripts/build.mjs)"
-  },
-  {
-   "id": "clipper-lib",
-   "name": "clipper-lib (Javascript Clipper)",
-   "version": "6.4.2",
-   "licence": "BSL-1.0",
-   "url": "https://sourceforge.net/projects/jsclipper/",
-   "pinned_in": "package-lock.json",
-   "licence_file": "vendor/LICENSE-clipper-lib",
-   "used_for": "Polygon operations for StarDist non-maximum suppression (bundled into vendor/clipper.js by scripts/build.mjs); includes Tom Wu's jsbn"
   },
   {
    "id": "geotiff",
@@ -300,45 +279,6 @@
    "pinned_in": "package-lock.json",
    "licence_file": "vendor/LICENSE-jpeg-js",
    "used_for": "Reading JPEG images with the same values in every browser (bundled into vendor/jpeg-js.js by scripts/build.mjs)"
-  },
-  {
-   "id": "cellpose-port",
-   "name": "Cellpose port (Neurodesk web apps)",
-   "version": "Cellpose 3.1.1.1",
-   "licence": "BSD-3-Clause",
-   "url": "https://github.com/neurodesk/webapps",
-   "licence_file": "nd/LICENSE-cellpose-port",
-   "notice_file": "nd/NOTICE-cellpose",
-   "cites": [
-    "stringer2021",
-    "stringer2025"
-   ],
-   "used_for": "nd/cellpose-core.js, vendored unmodified: tiling, flow dynamics and mask reconstruction for the retired nd_cellpose reference model"
-  },
-  {
-   "id": "stardist-port",
-   "name": "StarDist and CSBDeep port (Neurodesk web apps)",
-   "version": "StarDist 0.9.1, CSBDeep 0.8.1",
-   "licence": "BSD-3-Clause",
-   "url": "https://github.com/neurodesk/webapps",
-   "licence_file": "nd/LICENSE-stardist-port",
-   "notice_file": "nd/NOTICE-stardist",
-   "cites": [
-    "schmidt2018"
-   ],
-   "used_for": "nd/stardist-core.js, vendored: post-processing and tiling for the retired nd_stardist reference model"
-  },
-  {
-   "id": "cellfinder-port",
-   "name": "cellfinder detection port",
-   "version": "cellfinder 1.10.1",
-   "licence": "BSD-3-Clause",
-   "url": "https://github.com/brainglobe/cellfinder",
-   "licence_file": "nd/LICENSE-cellfinder",
-   "cites": [
-    "tyson2021"
-   ],
-   "used_for": "nd/cellfinder-detect.js: classical 3-D cell candidate detection for the retired nd_cellfinder reference model"
   }
  ],
  "software_build": [
@@ -540,70 +480,6 @@
    "used_for": "Python linting"
   },
   {
-   "id": "cellpose",
-   "name": "Cellpose",
-   "version": "3.1.1.1",
-   "licence": "BSD-3-Clause",
-   "url": "https://github.com/MouseLand/cellpose",
-   "cites": [
-    "stringer2021",
-    "stringer2025"
-   ],
-   "used_for": "Reference model: its nuclei weights (ONNX, fetched at run time from the Neurodesk host) and the ported inference code"
-  },
-  {
-   "id": "stardist",
-   "name": "StarDist",
-   "version": "0.9.1",
-   "licence": "BSD-3-Clause",
-   "url": "https://github.com/stardist/stardist",
-   "cites": [
-    "schmidt2018"
-   ],
-   "used_for": "Reference model: the 2D_versatile_fluo weights (ONNX, fetched at run time from the Neurodesk host) and the ported post-processing"
-  },
-  {
-   "id": "csbdeep",
-   "name": "CSBDeep",
-   "version": "0.8.1",
-   "licence": "BSD-3-Clause",
-   "url": "https://github.com/CSBDeep/CSBDeep",
-   "used_for": "Normalization and tiling ported with StarDist"
-  },
-  {
-   "id": "cellfinder",
-   "name": "cellfinder (BrainGlobe)",
-   "version": "1.10.1",
-   "licence": "BSD-3-Clause",
-   "url": "https://github.com/brainglobe/cellfinder",
-   "cites": [
-    "tyson2021"
-   ],
-   "used_for": "Reference model: classical cell candidate detection, ported to JavaScript"
-  },
-  {
-   "id": "vesselboost",
-   "name": "VesselBoost",
-   "version": null,
-   "licence": "MIT",
-   "url": "https://github.com/KMarshallX/VesselBoost",
-   "cites": [
-    "xu2024"
-   ],
-   "used_for": "Reference model: 3-D vessel network (code MIT; the ONNX weights state no license and are fetched at run time, not redistributed)"
-  },
-  {
-   "id": "neurodesk",
-   "name": "Neurodesk web apps",
-   "version": null,
-   "licence": "MIT",
-   "url": "https://github.com/neurodesk/webapps",
-   "cites": [
-    "renton2024"
-   ],
-   "used_for": "Source of the reference-model ports and of the revision-pinned ONNX weights on Hugging Face"
-  },
-  {
    "id": "synthspline",
    "name": "synthspline",
    "version": null,
@@ -762,131 +638,9 @@
     "https://github.com/sensein/allineate/blob/main/docs/models/STATUS.md"
    ],
    "used_for": "Kept so that old shared links still open; not in the menu"
-  },
-  {
-   "name": "Cellpose 3 nuclei (reference, retired)",
-   "ids": [
-    "nd_cellpose"
-   ],
-   "origin": "trained by the Cellpose authors; weights fetched at run time from the Neurodesk host",
-   "runs_with": "ONNX Runtime Web",
-   "cites": [
-    "stringer2021",
-    "stringer2025"
-   ],
-   "software": [
-    "cellpose",
-    "cellpose-port",
-    "neurodesk"
-   ],
-   "cards": [
-    "https://github.com/sensein/allineate/blob/main/docs/models/cards/nd_cellpose.md"
-   ],
-   "used_for": "Comparison only (the training data include CC-BY-NC sets)"
-  },
-  {
-   "name": "StarDist 2D versatile fluorescence (reference, retired)",
-   "ids": [
-    "nd_stardist"
-   ],
-   "origin": "trained by the StarDist authors; weights fetched at run time from the Neurodesk host",
-   "runs_with": "ONNX Runtime Web, clipper-lib",
-   "cites": [
-    "schmidt2018"
-   ],
-   "software": [
-    "stardist",
-    "stardist-port",
-    "clipper-lib",
-    "neurodesk"
-   ],
-   "cards": [
-    "https://github.com/sensein/allineate/blob/main/docs/models/cards/nd_stardist.md"
-   ],
-   "used_for": "Comparison only"
-  },
-  {
-   "name": "cellfinder candidates (reference, retired)",
-   "ids": [
-    "nd_cellfinder"
-   ],
-   "origin": "classical algorithm by the cellfinder authors; no weights",
-   "runs_with": "JavaScript",
-   "cites": [
-    "tyson2021"
-   ],
-   "software": [
-    "cellfinder",
-    "cellfinder-port"
-   ],
-   "cards": [
-    "https://github.com/sensein/allineate/blob/main/docs/models/cards/nd_cellfinder.md"
-   ],
-   "used_for": "Comparison only"
-  },
-  {
-   "name": "VesselBoost (reference, retired)",
-   "ids": [
-    "nd_vesselboost"
-   ],
-   "origin": "trained by the VesselBoost authors on MR angiography; weights fetched at run time, no license stated",
-   "runs_with": "ONNX Runtime Web",
-   "cites": [
-    "xu2024"
-   ],
-   "software": [
-    "vesselboost",
-    "neurodesk"
-   ],
-   "cards": [
-    "https://github.com/sensein/allineate/blob/main/docs/models/cards/nd_vesselboost.md"
-   ],
-   "used_for": "Comparison only"
   }
  ],
  "publications": [
-  {
-   "id": "stringer2021",
-   "citation": "Stringer C, Wang T, Michaelos M, Pachitariu M (2021). Cellpose: a generalist algorithm for cellular segmentation. Nature Methods 18, 100-106.",
-   "doi": "10.1038/s41592-020-01018-x",
-   "url": "https://doi.org/10.1038/s41592-020-01018-x",
-   "used_for": "Cellpose, the method behind the retired nd_cellpose reference model and its JavaScript port"
-  },
-  {
-   "id": "stringer2025",
-   "citation": "Stringer C, Pachitariu M (2025). Cellpose3: one-click image restoration for improved cellular segmentation. Nature Methods 22, 592-599.",
-   "doi": "10.1038/s41592-025-02595-5",
-   "url": "https://doi.org/10.1038/s41592-025-02595-5",
-   "used_for": "Cellpose 3, whose nuclei weights the retired nd_cellpose reference model runs"
-  },
-  {
-   "id": "schmidt2018",
-   "citation": "Schmidt U, Weigert M, Broaddus C, Myers G (2018). Cell Detection with Star-Convex Polygons. Lecture Notes in Computer Science (MICCAI 2018), 265-273.",
-   "doi": "10.1007/978-3-030-00934-2_30",
-   "url": "https://doi.org/10.1007/978-3-030-00934-2_30",
-   "used_for": "StarDist, the method behind the retired nd_stardist reference model and its JavaScript port"
-  },
-  {
-   "id": "tyson2021",
-   "citation": "Tyson AL, Rousseau CV, Niedworok CJ, Keshavarzi S, Tsitoura C, Cossell L, et al. (2021). A deep learning algorithm for 3D cell detection in whole mouse brain image datasets. PLOS Computational Biology 17, e1009074.",
-   "doi": "10.1371/journal.pcbi.1009074",
-   "url": "https://doi.org/10.1371/journal.pcbi.1009074",
-   "used_for": "cellfinder, whose classical candidate detection the retired nd_cellfinder reference model ports"
-  },
-  {
-   "id": "xu2024",
-   "citation": "Xu M, Ribeiro FL, Barth M, Bernier M, Bollmann S, Chatterjee S, et al. (2024). VesselBoost: A Python toolbox for small blood vessel segmentation in human magnetic resonance angiography data. Aperture Neuro 4.",
-   "doi": "10.52294/001c.123217",
-   "url": "https://doi.org/10.52294/001c.123217",
-   "used_for": "VesselBoost, the network behind the retired nd_vesselboost reference model"
-  },
-  {
-   "id": "renton2024",
-   "citation": "Renton AI, Dao TT, Johnstone T, Civier O, Sullivan RP, White DJ, et al. (2024). Neurodesk: an accessible, flexible and portable data analysis environment for reproducible neuroimaging. Nature Methods 21, 804-808.",
-   "doi": "10.1038/s41592-023-02145-x",
-   "url": "https://doi.org/10.1038/s41592-023-02145-x",
-   "used_for": "Neurodesk, whose web apps provide the reference-model ports and host their ONNX weights"
-  },
   {
    "id": "harris2020",
    "citation": "Harris CR, Millman KJ, van der Walt SJ, Gommers R, Virtanen P, Cournapeau D, et al. (2020). Array programming with NumPy. Nature 585, 357-362.",
@@ -963,6 +717,13 @@
    "doi": "10.1109/WACV57701.2024.00742",
    "url": "https://doi.org/10.1109/WACV57701.2024.00742",
    "used_for": "AnyStar, whose domain-randomized star-convex generator the synthetic-data nuclei detectors (synth_det3d, synth_det2d) follow"
+  },
+  {
+   "id": "schmidt2018",
+   "citation": "Schmidt U, Weigert M, Broaddus C, Myers G (2018). Cell Detection with Star-Convex Polygons. Lecture Notes in Computer Science (MICCAI 2018), 265-273.",
+   "doi": "10.1007/978-3-030-00934-2_30",
+   "url": "https://doi.org/10.1007/978-3-030-00934-2_30",
+   "used_for": "StarDist, the star-convex method behind the instance matching that the evaluation of the synthetic-data detectors follows"
   },
   {
    "id": "weigert2020",
@@ -1065,7 +826,7 @@
    "The app sends no data to an AI service, and no generative model runs in the page.",
    "No AI-generated image or label is used as ground truth: there are no labels yet, and outputs of models and programs are recorded as pseudo-labels (docs/labels/DECISION-pseudo-labels.md)."
   ],
-  "models_in_app": "The segmentation models listed in the model registry (demo/models/registry.json) are not generative AI. Those in the menu are convolutional networks trained in this repository, run with ONNX Runtime Web. The retired hand-programmed models are fixed numerical programs with hand-set weights that WebGPU runs on the current view; the retired reference models (Cellpose, StarDist, VesselBoost) are trained convolutional networks from their authors, run with ONNX Runtime Web; cellfinder detection is a classical algorithm. Each maps an image to labels or detections; none produces text or new images.",
+  "models_in_app": "The segmentation models listed in the model registry (demo/models/registry.json) are not generative AI. Those in the menu are convolutional networks trained in this repository, run with ONNX Runtime Web. The retired hand-programmed models are fixed numerical programs with hand-set weights that WebGPU runs on the current view. Each maps an image to labels or detections; none produces text or new images.",
   "checking": [
    {
     "how": "Maintainer review",
@@ -1143,11 +904,6 @@
    "file": "vendor/LICENSE-cpython"
   },
   {
-   "name": "ONNX Runtime Web",
-   "licence": "MIT",
-   "file": "vendor/LICENSE-onnxruntime-web"
-  },
-  {
    "name": "ONNX Runtime Web 1.31.1",
    "licence": "MIT",
    "file": "vendor/LICENSE-onnxruntime-web-1.31.1"
@@ -1156,11 +912,6 @@
    "name": "fzstd",
    "licence": "MIT",
    "file": "vendor/LICENSE-fzstd"
-  },
-  {
-   "name": "clipper-lib and jsbn",
-   "licence": "BSL-1.0",
-   "file": "vendor/LICENSE-clipper-lib"
   },
   {
    "name": "geotiff and the packages bundled with it (float16, lerc, pako, parse-headers, quick-lru, web-worker, xml-utils, zstddec)",
@@ -1176,31 +927,6 @@
    "name": "jpeg-js",
    "licence": "BSD-3-Clause",
    "file": "vendor/LICENSE-jpeg-js"
-  },
-  {
-   "name": "Cellpose port",
-   "licence": "BSD-3-Clause",
-   "file": "nd/LICENSE-cellpose-port"
-  },
-  {
-   "name": "Cellpose port: third-party notices",
-   "licence": "BSD-3-Clause",
-   "file": "nd/NOTICE-cellpose"
-  },
-  {
-   "name": "StarDist and CSBDeep port",
-   "licence": "BSD-3-Clause",
-   "file": "nd/LICENSE-stardist-port"
-  },
-  {
-   "name": "StarDist port: notices",
-   "licence": "BSD-3-Clause",
-   "file": "nd/NOTICE-stardist"
-  },
-  {
-   "name": "cellfinder",
-   "licence": "BSD-3-Clause",
-   "file": "nd/LICENSE-cellfinder"
   },
   {
    "name": "Neuroglancer",

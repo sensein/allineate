@@ -2,7 +2,7 @@
 
 Status: review of `main` at `c9dcdfb` (after #42, freehand tracing) and of the deployed site, 2026-12-16. Every file:line
 in this document refers to `c9dcdfb`; for `.github/workflows/ci.yml` and `demo/nd/nd-seg.js` that is before this PR changed
-them. Each required fix is filed as an issue (#66–#78), listed in [`findings.md`](findings.md). Severity reflects the site as
+them. (`demo/nd/` and the reference models were taken out in December 2026, #646.) Each required fix is filed as an issue (#66–#78), listed in [`findings.md`](findings.md). Severity reflects the site as
 it is today. "Blocks #24" means the fix must land before peer-to-peer collaboration ships. Finding IDs are kept from the
 first review round (PR #44), so M2 keeps its letter although it was raised to High.
 
