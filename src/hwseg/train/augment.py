@@ -28,7 +28,7 @@ act on the voxels with data (``valid``; voxels without data keep their value, so
 relative to the patch's own p01 / p99 over those voxels and map back onto that range, so they are unit-free (any
 ``data.norm`` and ``data.intensity_units``). ``DISPLAY_SETS["default"]`` is the shared default set every training
 config appends after its own list (``with_display``; ``hwseg.train`` ``augment_display``, ``hwseg.synth.train``
-``synth.display``, ``hwseg.fov`` ``display``); ``none`` turns it off and reproduces earlier runs."""
+``synth.display``); ``none`` turns it off and reproduces earlier runs."""
 from __future__ import annotations
 
 import numpy as np

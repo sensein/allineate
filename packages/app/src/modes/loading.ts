@@ -13,15 +13,7 @@ const DEMO = 'py/demos/03_blobs.py'; // the first visit only: after that the bro
  * What the page asks for only once shell.js runs, one file after the other: together they are asked for as soon as the page is drawn, so the
  * top bar comes earlier. In the order in which they are needed; the browser test compares this list with what the page asks for.
  */
-export const NEXT = [
-  'assets.json',
-  'models/fov_labels.json',
-  'models/registry.json',
-  'models/registry.schema.json',
-  'py/demos/index.json',
-  DEMO,
-  'modes.js',
-];
+export const NEXT = ['assets.json', 'models/registry.json', 'models/registry.schema.json', 'py/demos/index.json', DEMO, 'modes.js'];
 
 const keepsCode = (): boolean => {
   try {

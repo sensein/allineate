@@ -35,6 +35,9 @@ scripts/e2e.sh --serve              # assemble and serve the local tree to look 
 sbatch scripts/slurm/e2e.sbatch [same options]   # on a CPU node; E2E_LOG_DIR (default $HWSEG_WORK/logs) holds the results
 ```
 
+On nodes with 128 or more CPUs, the runtime test stood still in the software GPU at its first tile (5 of 5 nodes, December 2026), and it passed on
+nodes with 96. Leave the large nodes out for that test (`sbatch -x <nodes> ...`).
+
 Options: `--site DIR` (an assembled tree, skips assembly), `--ng-dist DIR` (default `$NG_DIST`, else `build/ng-dist`,
 built from the pinned commit if missing), `--out DIR` (default: a new directory under `$TMPDIR`; never inside the
 checkout), `--timeout SEC` per test (default 2400), `--keep-site`.
