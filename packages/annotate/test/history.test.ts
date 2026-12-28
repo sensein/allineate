@@ -128,7 +128,7 @@ describe('the history in plain words', () => {
       'Drafted by a model (allineate.run tiny@0b2457b2d74a), kept by Ana, edited by Ben.',
     );
     expect(historySteps(l, null, kept).map((s) => `${s.by} ${s.what}`)).toEqual([
-      'Ana kept what the model found',
+      'Ana kept what was found',
       'Ben changed the outline or fill',
     ]);
     expect(historyLine([], run, null, undefined, '', { by: 'anonymous', at: '' })).toMatch(/, kept by a person without a name\.$/);

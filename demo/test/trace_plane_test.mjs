@@ -50,15 +50,23 @@ const fb = await page.$('#ng').then((e) => e.boundingBox());
 const pr = await frame.evaluate(() => { const p = [...window.viewer.display.panels].find((q) => q.sliceView && q.element.getBoundingClientRect().width > 100), b = p.element.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; });
 const cx = fb.x + pr.x + pr.w * 0.4, cy = fb.y + pr.y + pr.h * 0.5, S = 60;
 
-/** the picture is complete. A part of the image that comes between two pictures would count as a difference between them. The page answers after four
- *  minutes at the latest, and asks again then (#442) */
+/** the picture is complete. A part of the image that comes between two pictures would count as a difference between them. A slow network is no fault: at the
+ *  second zoom the image is about 175 parts of 1.4 MB. So this asks in short calls, which the guard for hung calls lets through, and gives up when nothing new came for
+ *  5 minutes. The page answers a request after four minutes at the latest, and asks again then (#442) */
 const settle = async () => {
-  const whole = await frame.evaluate(async (ms) => {
-    const frames = (n) => new Promise((res) => { const step = () => (--n <= 0 ? res() : requestAnimationFrame(step)); requestAnimationFrame(step); }), from = Date.now();
-    while (!window.viewer.isReady() && Date.now() - from < ms) await frames(2);
-    await frames(3); return window.viewer.isReady();
-  }, 300000);
-  if (!whole) problems.push('the picture was not complete after 5 minutes');
+  for (let best = -1, since = Date.now(), from = since, said = since; ;) {
+    const [whole, here, needed] = await frame.evaluate(async (ms) => {
+      const frames = (n) => new Promise((res) => { const step = () => (--n <= 0 ? res() : requestAnimationFrame(step)); requestAnimationFrame(step); }), start = Date.now();
+      while (!window.viewer.isReady() && Date.now() - start < ms) await frames(2);
+      await frames(3);
+      const parts = window.viewer.layerManager.managedLayers.flatMap((l) => l.layer?.renderLayers ?? []).map((r) => r.layerChunkProgressInfo).filter(Boolean), sum = (k) => parts.reduce((n, q) => n + q[k], 0);
+      return [window.viewer.isReady(), sum('numVisibleChunksAvailable'), sum('numVisibleChunksNeeded')];
+    }, 5000);
+    const now = Date.now(); if (whole) return;
+    if (here > best) { best = here; since = now; }
+    if (now - said > 60000) { said = now; console.log(`  waiting for the image: ${here} of ${needed} parts after ${Math.round((now - from) / 1000)} s`); }
+    if (now - since > 300000) { problems.push(`the picture was not complete: ${here} of ${needed} parts, and nothing new for 5 minutes`); return; }
+  }
 };
 const show = (name, on) => frame.evaluate(([n, v]) => window.viewer.layerManager.getLayerByName(n).setVisible(v), [name, on]);
 const clip = { x: cx - S - 12, y: cy - S - 12, width: 2 * S + 24, height: 2 * S + 24 };   // the panel region around the square, in page pixels
