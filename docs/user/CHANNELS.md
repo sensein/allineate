@@ -85,7 +85,7 @@ The panel is the same for a slab, a color slide, an MRI, an X-ray volume and sep
 | **Black point / White point** | what is shown as black and as white. The percent is the place on the slider, from the lowest to the highest value; the stored value stands beside it |
 | **Gamma** | darkens or brightens the middle tones |
 | **Saturation, Gray, Invert** | color images only. **Gray** shows red, green, blue or luminance alone: in dark field one color can show a tracer best. **Invert** needs **Gray** |
-| **Auto** | sets the black and the white point from the part of the image in view ([Auto](#auto)) |
+| **Auto** | sets black point, white point and gamma from the tissue in view ([Auto](#auto)) |
 | **Reset** | this channel as the image opened: color, range, gamma and all else, and shown |
 | **Distinct colors, Original** | the colors of all channels ([Colors](#colors)) |
 
@@ -187,22 +187,29 @@ Neuroglancer does for any stack of image layers.
 
 ## Auto
 
-For a stain of a slab, **Auto** sets the channel's range and gamma from the image in view: the displayed plane of that channel over the field of
-view, read at the finest resolution level at which this is at most 512 x 512 voxels. The window runs from the 0.5th to the
-99.8th percentile of log(I + 1) over the voxels inside the data (counts of 10 or more), and gamma brings the mean of the
-windowed intensity to 0.4, the same form as the exposure program of the models. Zoom into the region you care about first,
-then press **Auto**. In a stitched view it reads the stitched slab of that stain at the place in view (the strip under the
-field of view), served by the Neuroglancer page of this tab. A stain that opens alone has the window 4 to 9; beside
-others it has [a range of its own](#the-range-beside-others).
+**Auto** sets black point, white point and gamma so that the tissue in view uses the range from black to white as evenly as possible. It is
+the same rule for every image, and it knows nothing about the dataset or the stain. It runs only when you press it, and **Reset** goes back.
+
+- **It is about what is in view.** After zooming, press it again: the result is another one. Zoom into the region you care about first.
+- **The empty part does not count** where it is clearly apart from the tissue. The line below the buttons says "Set from the tissue in view". Where
+  the two are not clearly apart, all that is in view counts, so that faint tissue is not lost, and the line says that.
+- **At most 3% of the pixels** become quite black or quite white, together.
+- **No tissue in view**: nothing changes, and the line says so.
+- **Several stains together**: each one gets [its range beside others](#the-range-beside-others). With the range that suits it alone, the sum
+  would be white. For one stain press **Only**, then **Auto**.
+
+How even the grays are is one number: the range is cut into 16 equal steps, and the number is 1 when each step holds the same share of the
+pixels and 1/16 when all are in one step. **Auto** tries black and white points and gamma from 0.4 to 3 and keeps those with the largest number. It
+reads at most 512 x 512 pixels of what is in view, and the whole plane, coarser, to find where the tissue begins (`packages/core/src/autolook.ts`).
+In a stitched view it reads the stitched slab of that stain at the place in view; counts under 10 are outside the data.
 
 ## Opened images
 
 An image from **Open data** has the same controls whatever it is. Nothing changes until you move a slider.
 
 - **How an image opens**: a color image as stored; a gray one with nearly all of its values between black and white.
-- **Auto** makes 0.5% of a gray image black and 0.2% white. Of a color image in bright field the glass becomes nearly white, in dark field
-  the background black. The controls act the same on red, green and blue (but saturation), so the hue stays, up to where a color reaches
-  its maximum.
+- [**Auto**](#auto) works on them as on the stains. In a color image the controls act the same on red, green and blue (but saturation), so the hue
+  stays, up to where a color reaches its maximum. Of several gray channels that are shown together it makes 0.5% of the chosen one black and 0.2% white.
 - **A dark color image** has a line at its upper edge: **Brighten it** does what **Auto** does. After it the same place offers **Show as stored**.
 - **A stack of color images** can hold several contrasts, such as Nissl, bright field and dark field. What is good for one is wrong for the
   other, so each contrast has its own settings. The panel names the contrast it acts on: that of the image on screen. Side by
@@ -301,7 +308,7 @@ is `packages/app/src/channels.ts` with unit tests; the viewer core applies displ
 
 ## Not built yet
 
-- The automatic window is not applied when a channel is added (it starts at 4 to 9): press **Auto**.
+- **Auto** does not run by itself, also not when a channel is added.
 - Models and Python read one stain (the first channel); no model uses two stains.
 - Look-up tables: a color or fire. No other maps, no inverted look-up tables.
 - Stains of different acquisitions (other sessions or samples) cannot be channels of one view: that needs registration.

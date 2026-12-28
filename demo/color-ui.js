@@ -8,6 +8,7 @@
 // colors" is for all that are shown. "Reset" takes one channel back to what it was when the image opened, "Original" the colors of all of them.
 // Docs: docs/user/CHANNELS.md.
 import { apartName, besideName, COLOR_DEFAULT, COLOR_GRAYS, COLOR_RANGE, colorDisplay, colorSetName, colorSetOf, contrastsOf, FILE_CHANNELS_MAX, GRAY_RANGE, grayDisplay, grayTrack, isAsStored, isColorShader, isColorStack, isGrayShader, withColorDisplay, withGrayDisplay, withGrayOpened } from './core.js';
+import { AUTO_SAYS } from './channels-ui.js';
 import { colorName, CONTROL_RANGE, DISTINCT_COLORS, isShown, MOST_LOG } from './channels.js';
 
 const DROPPER = 'M11 6.5 4.5 13v2.5H7L13.5 9M9.5 5l5.5 5.5M12.2 7.8l2.3-2.9a1.5 1.5 0 0 1 2.2 2.1l-2.9 2.4';
@@ -85,7 +86,7 @@ function el(tag, attrs = {}, ...kids) {
 export function installColor(o) {
   document.head.append(el('style', {}, CSS));
   const slab = o.slab;
-  const auto = el('button', { type: 'button', id: 'ci-auto', title: 'Sets the black and the white point from the part of the image in view' }, 'Auto');
+  const auto = el('button', { type: 'button', id: 'ci-auto', title: 'Sets black point, white point and gamma so that the tissue in view uses all grays from black to white' }, 'Auto');
   const reset = el('button', { type: 'button', id: 'ci-reset', title: 'Shows it as the image opened' }, 'Reset');
   const gray = el('select', { id: 'ci-gray', title: 'Shows one of the colors in gray' }, ...COLOR_GRAYS.map((t, i) => el('option', { value: i }, i ? t : 'Off')));
   const invert = el('input', { type: 'checkbox', id: 'ci-invert' }), needs = el('span', { class: 'ci-why' }, 'needs gray');
@@ -232,22 +233,23 @@ export function installColor(o) {
     const was = view.h.openedAs(view.beside); return !!was && firstLooks(was).every((l, i) => same(l, view.rows[i].display));
   }
   /** reads the image for a button; `use` gets what was read, unless another image was opened meanwhile */
-  async function read(what, use) {
+  async function read(what, use, none = 'There is no image in view.') {
     const v = view; said.textContent = 'Reading the image…'; busy = true; render();
     try {
       const r = await what(v); busy = false; look(); if (!view || view.im.id !== v.im.id || view.h !== v.h) return;
       const mine = isColor(v) ? view.row : view.rows.find((q) => q.channel === v.row.channel); if (!mine) return; view.row = mine;
-      if (!r) { said.textContent = 'There is no image in view.'; return; }
+      if (!r) { said.textContent = none; return; }
       said.textContent = ''; use(r);
     } catch (e) { said.textContent = `The image could not be read: ${e.message}`; o.log(`automatic brightness: ${e.message}`, 'error'); } finally { busy = false; render(); }
   }
-  /** black and white point of plane `z` from its pixels: those in view, or all of them */
-  const fit = (z, all) => read((v) => (isColor(v) ? v.h.colorLook({ plane: z, gray: colorDisplay(v.row.controls, colorSetOf(v.im, z)).gray, whole: all, beside: v.beside }) : v.h.grayLook({ plane: z, beside: v.beside, channel: v.row.channel }).then((w) => w && { black: w[0], white: w[1], gamma: 1 })),
-    ({ black, white, gamma }) => put({ ...NEUTRAL, black, white, gamma }, isColor(view) ? colorSetOf(view.im, z) : undefined));
+  /** black point, white point and gamma of plane `z` from its pixels: those in view, or all of them */
+  const fit = (z, all) => read((v) => (isColor(v) ? v.h.colorLook({ plane: z, gray: colorDisplay(v.row.controls, colorSetOf(v.im, z)).gray, whole: all, beside: v.beside }) : v.h.grayLook({ plane: z, beside: v.beside, channel: v.row.channel, alone: v.rows.filter((r) => r.shown).length < 2 })),
+    ({ black, white, gamma, of }) => { put({ ...NEUTRAL, black, white, gamma }, isColor(view) ? colorSetOf(view.im, z) : undefined); said.textContent = AUTO_SAYS[of]; }, AUTO_SAYS.none);
   auto.onclick = async () => {
     look(); if (!view) return; said.textContent = '';
-    if (view.picture) { const w = view.h.sets.autoLook(view.picture.role); if (w) put({ ...NEUTRAL, ...w }); else said.textContent = 'There is no image in view.'; return; }
-    if (!view.slab) return fit(view.z, false); busy = true; render(); try { await slab.auto(view.row.layer); } finally { busy = false; tick(); }
+    if (view.picture) { const w = view.h.sets.autoLook(view.picture.role); if (w) { const { of, ...set } = w; put({ ...NEUTRAL, ...set }); said.textContent = AUTO_SAYS[of]; } else said.textContent = AUTO_SAYS.none; return; }
+    if (!view.slab) return fit(view.z, false); const on = view.rows.filter((r) => r.shown).map((r) => r.layer), together = on.length > 1 && on.includes(view.row.layer);
+    busy = true; render(); try { if (!together) await slab.auto(view.row.layer); else if (view.sets) { on.forEach(slab.looks.range); slab.say(AUTO_SAYS.together); } else await slab.autoTogether(on); } finally { busy = false; tick(); }
   };
   const back = (all) => { const { row: r, im } = view; if (r.shown === false) patch(r.layer, { visible: true }); patch(r.layer, { shaderControls: withGrayOpened(r.controls, all[im.apart ? r.channel : 0], r.at) }); look(); render(); };
   reset.onclick = () => { look(); if (!view) return; said.textContent = ''; if (view.picture) return put(null); if (view.sets) { slab.looks.reset(view.row.layer); look(); return render(); }
@@ -267,8 +269,8 @@ export function installColor(o) {
     for (const p of new Set(planes)) {
       const slot = colorSetOf(im, p), id = `${im.id}|${p}`; const key = keyOf(im, slot); if (left.has(key)) continue;
       if (!isAsStored(colorDisplay(view.row.controls, slot))) { if (!fixed.has(key)) continue; noted = { im, plane: p, set: slot, here: p === z, bright: true }; return; }
-      if (!looks.has(id)) { if (h.imageState() !== 'shown') continue; looks.set(id, null); h.colorLook({ plane: p, whole: true, beside: view.beside }).then((r) => looks.set(id, r), () => {}); }
-      if (looks.get(id)?.dark) { noted = { im, plane: p, set: slot, here: p === z }; return; }
+      if (!looks.has(id)) { if (h.imageState() !== 'shown') continue; looks.set(id, false); h.darkPlane({ plane: p, beside: view.beside }).then((r) => looks.set(id, r), () => {}); }
+      if (looks.get(id)) { noted = { im, plane: p, set: slot, here: p === z }; return; }
     }
   }
   brighten.onclick = async () => {
