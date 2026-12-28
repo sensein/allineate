@@ -4906,8 +4906,7 @@ async function readFeatured(x) {
   return { datasets, zoom: of && steps.length ? { dataset: of.id, caption: text3(z.caption), steps } : null };
 }
 
-// packages/app/src/drafts.ts
-var DONE_FOR = 30 * 24 * 3600 * 1e3;
+// packages/app/src/draft-time.ts
 function draftTime(at, now = /* @__PURE__ */ new Date()) {
   const d = new Date(at);
   const time = d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
