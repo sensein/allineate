@@ -171,7 +171,8 @@ body[data-hw-mode="annotate"] #hw-side { display:flex; flex-direction:column; ga
 body[data-hw-mode="annotate"] #regions-show button { flex:none; width:auto; margin:0; padding:2px 8px; } body[data-hw-mode="annotate"] #regions-show button[aria-pressed="true"] { background:var(--on); border-color:var(--on); color:#fff; }
 body[data-hw-mode="annotate"] #regions-list button { display:flex; align-items:center; gap:7px; height:100%; margin:0; padding:0; border:0; border-radius:0; background:none; color:inherit; font:inherit; text-align:left; } body[data-hw-mode="annotate"] #regions-list :is(.region-head, .region-go) { flex:1; min-width:0; }
 body[data-hw-mode="annotate"] #regions-list .region-head { padding-left:10px; } body[data-hw-mode="annotate"] #regions-list .region-go { padding-left:24px; } #regions-list :is(.region-head, .region-go, .region-shown, .region-del):focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.region-label { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .region-next { flex:none; color:var(--muted); font-weight:400; } #regions-list kbd { flex:none; }
+.region-label { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .region-go > .region-label { flex:1 0 auto; max-width:75%; } .region-go > .region-meta { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; } /* the name first: it tells the rows apart */
+.region-next { flex:none; color:var(--muted); font-weight:400; } #regions-list kbd { flex:none; }
 .region-meta { flex:none; color:var(--muted); font-size:12px; white-space:nowrap; font-variant-numeric:tabular-nums; } #regions-list li[aria-current] .region-meta { color:#fff; } .region-saved { flex:none; width:8px; height:8px; border-radius:50%; background:var(--warn); }
 #regions-list svg { flex:none; width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.7; } #regions-list svg .solid { fill:currentColor; stroke:none; } #regions-list li[aria-current] .region-go svg { color:#fff !important; }
 body[data-hw-mode="annotate"] #regions-list :is(.region-shown, .region-del) { flex:none; justify-content:center; width:28px; } #regions-list li[data-hidden="1"] .region-label { opacity:.6; text-decoration:line-through; }
@@ -221,7 +222,7 @@ body[data-hw-mode="annotate"] #regions-list :is(.region-shown, .region-del) { fl
   body[data-hw-mode="annotate"] :is(#regions-list .region-shown, #regions-list .region-del, #hw-label-add, #hw-shape #hw-shape-close) { width:44px; } :is(#hw-label-add, #hw-shape #hw-shape-close, #hw-shape-color) { height:44px; } #hw-shape-color { width:44px; }
   #regions-list .region-del { margin-left:12px !important; }   /* not right beside the eye */
   /* the name of a shape over its plane and stain: a row has less width, and room for two lines */
-  body[data-hw-mode="annotate"] #regions-list .region-go { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; align-content:center; gap:0 7px; } .region-go > * { grid-row:1 / 3; } .region-go > .region-label { grid-area:1 / 2; } .region-go > .region-meta { grid-area:2 / 2; }
+  body[data-hw-mode="annotate"] #regions-list .region-go { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; align-content:center; gap:0 7px; } .region-go > * { grid-row:1 / 3; } .region-go > .region-label { grid-area:1 / 2; max-width:none; } .region-go > .region-meta { grid-area:2 / 2; }
 }
 /* a tablet on its side: one line for the bar in every state, the slider gives way. A small tablet has two, always */
 @media (min-width:1101px) and (pointer:coarse) { #hw-rail { flex-wrap:nowrap; } #hw-rail > #hw-track { flex-basis:60px; min-width:0; } }
