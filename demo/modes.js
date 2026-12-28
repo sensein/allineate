@@ -224,7 +224,6 @@ var CHOICES = [
   ["model", "model", isSingle],
   ["exp", "experimental models", isSingle],
   ["depth", "depth", isSingle],
-  ["diam", "object diameter", isSingle],
   ["auto", "run the model again", isSingle],
   ["alpha", "opacity", isSingle],
   ["even", "even illumination", isSingle],
@@ -1324,7 +1323,7 @@ function groupShapes(o) {
     return g;
   };
   const q = o.query.trim().toLowerCase();
-  const hit = (r) => (o.filter === "all" || (o.filter === "here" ? r.here : o.filter === "open" ? !!r.open : !r.saved)) && (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ""} ${r.on ?? r.plane} ${whose(r)}`.toLowerCase().includes(q));
+  const hit = (r) => (o.filter === "all" || (o.filter === "here" ? r.here : o.filter === "open" ? !!r.open : !r.saved)) && (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ""} ${r.on ?? `${r.plane} ${planeShort(r)}`} ${whose(r)}`.toLowerCase().includes(q));
   for (const r of o.regions) {
     const g = group(r.label);
     if (!g.ids.length) [g.color, g.hidden] = [r.color, true];
@@ -1354,9 +1353,12 @@ var iconOf = (r) => fills(r) ? "full" : r.closed ? "shut" : "open";
 function planeText(r) {
   if (r.on) return `on the ${r.on}`;
   const [a2, b] = r.planes;
-  const thick = b - a2 > 6 || !r.drawnHere && b > a2;
-  return `${r.axis === "z" ? "plane" : `plane ${r.axis}`} ${r.plane}${thick ? ` (fills ${a2} to ${b})` : ""}`;
+  const axis = r.axis === "z" ? "" : `${r.axis} `;
+  if (rangeOnly(r)) return `planes ${axis}${a2} to ${b}`;
+  return `plane ${axis}${r.plane}${b - a2 > 6 ? ` (fills ${a2} to ${b})` : ""}`;
 }
+var rangeOnly = (r) => !r.drawnHere && r.planes[1] > r.planes[0];
+var planeShort = (r) => `${r.axis} ${rangeOnly(r) ? r.planes.join("–") : r.plane}`;
 function factLines(r, stain) {
   const by2 = r.drawnHere ? "by you" : r.author && r.author !== "anonymous" ? `by ${shownText(r.author)}` : "no name given";
   const who = r.run ? `found by a model, ${by2.startsWith("by") ? `kept ${by2}` : by2}` : by2;
@@ -1534,7 +1536,7 @@ function annotatePanel(d, addButton) {
       go.append(said);
     }
     if (!r.saved) go.append(h("i", { className: "region-saved", role: "img", title: "Not saved yet", "aria-label": "Not saved yet" }));
-    const facts2 = [whose(r), r.on ? `drawn on the ${r.on}` : `${r.axis} ${r.plane}`, r.filling ? "filling …" : r.on ? "" : stain];
+    const facts2 = [whose(r), r.on ? `drawn on the ${r.on}` : planeShort(r), r.filling ? "filling …" : r.on ? "" : stain];
     go.append(h("span", { className: "region-meta" }, facts2.filter(Boolean).join(" · ")));
     const shown = eye(r.hidden, name, "Hide or show in this view (H). Files keep it", () => d.hide([r.id], !r.hidden));
     const kept2 = r.keeps?.includes("delete") ? r.fixed ?? "" : "";
@@ -9406,7 +9408,7 @@ async function installModes(o) {
   const dataSec = section("Data", true);
   adopt(dataSec, ["stain", "sub", "sample", "session", "mode", "strip"]);
   const modelSec = section("Model", true);
-  adopt(modelSec, ["model", "modelstain", "showexp", "expwarn", "modelnote", "diam", "depth", "runrow", "modelreads", "auto"]);
+  adopt(modelSec, ["model", "modelstain", "showexp", "expwarn", "modelnote", "depth", "runrow", "modelreads", "auto"]);
   const displaySec = section("Display", true);
   adopt(displaySec, ["segalpha", "fit", "regen"]);
   const aboutSec = section("Info and about", true);

@@ -78,7 +78,6 @@ describe('the shader of a gray image', () => {
       site: 'https://here/',
       zarrIds: new Set<string>(),
       models: new Set<string>(),
-      refKinds: new Set<string>(),
       openZarrs: new Set([id]),
     };
     const r = sanitizeState({ layers: [layer] }, ctx);

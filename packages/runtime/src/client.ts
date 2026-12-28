@@ -1,7 +1,7 @@
 // The page side of the runtime worker: requests over postMessage, cancellation, and a stuck-worker guard. On cancel the worker
 // is told to stop; the request's promise stays open so that a tile that finishes anyway still reaches the tile cache (the
 // runner itself rejects at once, runner.ts). If the worker is still busy with a cancelled request after its grace time (a
-// read, labelling on the CPU, a reference model's session), it is terminated and a fresh one takes over the requests that
+// read, labelling on the CPU, a network's session), it is terminated and a fresh one takes over the requests that
 // were not cancelled, so a cancel never leaves the next run waiting for long. Work already on the GPU cannot be interrupted:
 // the worker reports it, a cancelled request stops before it, and the worker is never terminated while it runs (that does
 // not stop it, and stalls the browser's GPU process instead; issue #141). A fresh worker loses the WebGPU device, the compiled
@@ -35,7 +35,7 @@ export type GraceMs = number | Readonly<Record<string, number>>;
 
 /**
  * The WGSL program backends (tiles of seconds; the device and programs are quick to rebuild) are replaced after 1.5 s; the
- * reference and network backends, whose tiles take seconds to minutes and whose sessions cost seconds to rebuild, after 30 s.
+ * network backends, whose tiles take seconds to minutes and whose sessions cost seconds to rebuild, after 30 s.
  */
 export const DEFAULT_GRACE_MS: Readonly<Record<string, number>> = {
   'webgpu-program': 1500,

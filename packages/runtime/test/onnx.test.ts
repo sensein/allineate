@@ -210,7 +210,7 @@ describe('exported networks in the registry and the planner', () => {
       nz: 9,
       src: { ids: ['a'] },
     });
-    expect(p.needs).toEqual({ exposure: false, norm: false });
+    expect(p.needs).toEqual({ exposure: false });
     expect(p.params).toMatchObject({ kind: 'onnx', model: 'unet3d_tissue', level: 1, zA: 96, zB: 105, zA2: 92, zB2: 109 });
     expect(p.plan).toMatchObject({ accepted: true, core: 96, covers: true });
     const job = resolveJob(p.params!, registry);

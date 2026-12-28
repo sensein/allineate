@@ -88,7 +88,6 @@ describe('settings per contrast', () => {
       zarrIds: ids,
       stains: new Set(),
       models: new Set(),
-      refKinds: new Set(),
     } as SanitizeContext;
     const url = 'zarr://https://dandiarchive.s3.amazonaws.com/zarr/08a53cc6-e442-479a-9ef0-bfb6308e9125/';
     const state = {

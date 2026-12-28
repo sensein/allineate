@@ -6,6 +6,7 @@ import {
   iconOf,
   kindText,
   nameShapes,
+  planeShort,
   planeText,
   sizeText,
   type Label,
@@ -190,6 +191,11 @@ describe('what the box says', () => {
     expect(factLines(photo, 'NN')[0]).toMatch(/ · drawn on the photo( · |$)/);
     expect(factLines(photo, 'NN')[0]).not.toContain('NN');
     expect(planeText(shape('a', cortex, { planes: [1120, 1151] }))).toBe('plane 1181 (fills 1120 to 1151)');
+    expect(planeShort(shape('a', cortex, { planes: [1120, 1151] }))).toBe('z 1181');
+    const linked = shape('a', cortex, { planes: [896, 959], plane: 928, drawnHere: false }); // the plane that it was drawn on is not known
+    expect([planeShort(linked), planeText(linked)]).toEqual(['z 896–959', 'planes 896 to 959']);
+    expect(planeText({ ...linked, axis: 'y' })).toBe('planes y 896 to 959');
+    expect(planeShort(shape('a', cortex, { drawnHere: false }))).toBe('z 1181');
   });
   it('has an icon for each kind', () => {
     expect([{ closed: false }, { closed: true }, { closed: true, fill: true }].map((o) => iconOf(shape('a', cortex, o)))).toEqual([

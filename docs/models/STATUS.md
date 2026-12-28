@@ -14,10 +14,6 @@ toggle (with a warning); **retired** ones never. Today no model is stable: the m
 | [`hier_cells`](cards/hier_cells.md) | retired | pass | pass | pass | pass | **fail** | pass | hand-written weights; a trained model is to replace it, issue #177 |
 | [`hier_vessels`](cards/hier_vessels.md) | retired | pass | pass | pass | pass | pass | pass | hand-written weights; a trained model is to replace it, issue #177 |
 | [`hier_regions`](cards/hier_regions.md) | retired | pass | pass | pass | pass | pass | pass | hand-written weights; a trained model is to replace it, issue #177 |
-| [`nd_cellpose`](cards/nd_cellpose.md) | retired | **fail** | not run | not run | not run | not run | not run | fails coverage: at 6 um/px (a zoom the viewer accepts) only 36 of 403 tiles are run |
-| [`nd_stardist`](cards/nd_stardist.md) | retired | **fail** | not run | not run | not run | not run | not run | fails coverage: at 6 um/px (a zoom the viewer accepts) only 36 of 403 tiles are run |
-| [`nd_cellfinder`](cards/nd_cellfinder.md) | retired | **fail** | not run | not run | not run | not run | not run | fails coverage: at 6 um/px (a zoom the viewer accepts) only 36 of 286 tiles are run |
-| [`nd_vesselboost`](cards/nd_vesselboost.md) | retired | **fail** | not run | not run | not run | not run | not run | fails coverage: at 6 um/px (a zoom the viewer accepts) only 36 of 624 tiles are run |
 
 ## Retired without gates
 
@@ -46,6 +42,11 @@ toggle (with a warning); **retired** ones never. Today no model is stable: the m
 
 Components (never listed; used inside other models): `exposure` (experimental), `fable_tissue` (retired), `fable_cortex_wm` (retired).
 
+## Taken out
+
+The Neurodesk reference models `nd_cellpose`, `nd_stardist`, `nd_cellfinder`, and `nd_vesselboost` were taken out in December 2026 (issue #646). They failed the
+coverage gate: the page ran at most 36 tiles of a view that needs several hundred. A link that names one opens the image and says that the model is gone.
+
 ## What the gates measure
 
 - **coverage** (`scripts/model_gates/coverage.mjs`, no GPU): the hook's own planner (`demo/plan.js`) on the real pyramid of the reference strips, 12 zooms (0.5, 1, 2, 4, 6, 8, 12, 16, 32, 64, 128, 160 um per screen pixel) x 3 positions, a 1600 x 900 px panel, 9 planes, device limits 2147483644 B storage binding (measured: headless Chromium (Playwright chromium-1255) with hardware WebGPU (Dawn/Vulkan), NVIDIA H100 80GB on a Slurm GPU node, 2026-12-16 (docs/models/gates/gpu_time.json)). Pass: every view inside the declared zoom band is accepted, and every view the viewer accepts runs all of its tiles (no "N tiles nearest the centre" partial result). Views the viewer refuses with "zoom in first" are not failures.
@@ -59,6 +60,5 @@ Components (never listed; used inside other models): `exposure` (experimental), 
 - Content gates run the Python executors on single crops (no browser tiling, no halo trimming); coverage runs no model at all (planning only). Browser-vs-Python agreement is covered by the existing engine parity tests, not re-measured here.
 - Time excludes streaming chunks from S3, the exposure program and labelling, and was measured on one data-centre GPU. Laptop GPUs are slower and may grant smaller buffers: with WebGPU default limits (128 MiB) the coverage plans of the cell and vessel programs fail (`low_limits` in `coverage.json`).
 - Coverage assumed the H100's 2 GiB storage-buffer limit. With WebGPU default limits (128 MiB) hier_vessels, hier_cells and the flat cell / vessel programs fail coverage (only the region models pass).
-- Reference models (Neurodesk ONNX / classical): only coverage was evaluated; their content and time gates need onnxruntime-web in a browser and were not run. The coverage failure follows from the hook's settings for reference models (at most REF_MAXT = 36 tiles, accepted up to ZOOM_LIMIT.ref = 8 um per padded pixel), not from the model itself: with ZOOM_LIMIT.ref = 2 (about 1.5 um per screen pixel) and a declared band up to 1 um/px all four reference models pass coverage (checked with coverage.mjs).
 - For region models the levels and intensity densities use the tissue fraction; white matter is in the IoU but not in the density ratio, and the cortical depth bands are not gated at all. For cells, density is 2-D objects per mm^2 on one plane.
 - Stains other than the reference strips (YO / NN / LEC of sub-MITU01) and other subjects were not tested.

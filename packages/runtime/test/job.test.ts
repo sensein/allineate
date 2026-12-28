@@ -37,19 +37,6 @@ const PILOT: Record<string, SegParams> = {
     src,
   },
   cells_x2: { kind: 'cells', family: 'cells', model: 'cells_x2', level: 1, box: [0, 50, 0, 60], zA: 1, zB: 2, zA2: 0, zB2: 3, src },
-  nd_cellpose: {
-    kind: 'nd_cellpose',
-    model: 'nd_cellpose',
-    level: 0,
-    box: [0, 64, 0, 64],
-    zA: 4,
-    zB: 5,
-    zA2: 4,
-    zB2: 5,
-    diamUm: 10,
-    norm: { lo: 1, hi: 9 },
-    src,
-  },
   py: { kind: 'py', name: 'blobs', code: 'print(1)', view: { level: 3, box: [5, 50, 6, 60], zA: 2, zB: 7, zl: 4, src, umPerPx: 12 } },
 };
 
@@ -68,7 +55,6 @@ describe('describeJob', () => {
     const hv = describeJob(PILOT.hier_vessels!);
     expect(hv).toMatchObject({ model: 'hier_vessels', onePass: false, z: { zA: 36, zB: 45, zA2: 34, zB2: 47 }, src });
     expect(describeJob(PILOT.cells_x2!).model).toBe('cells_x2');
-    expect(describeJob(PILOT.nd_cellpose!).model).toBe('nd_cellpose');
     const py = describeJob(PILOT.py!);
     expect(py).toMatchObject({ model: 'python', level: 3, box: [5, 50, 6, 60], z: { zA: 2, zB: 7, zA2: 2, zB2: 7 }, onePass: true });
   });
@@ -102,7 +88,6 @@ describe('registry-driven dispatch', () => {
       hier_vessels: ['webgpu-hier', 'classes'],
       fable_blobs_v2: ['webgpu-program', 'instances'],
       cells_x2: ['webgpu-program', 'instances'],
-      nd_cellpose: ['onnxruntime-web', 'instances'],
       py: ['pyodide', 'labels'],
     };
     for (const [k, [backend, output]] of Object.entries(want)) {

@@ -17,13 +17,13 @@ PATH = re.compile(r"(?<![\w./$~-])((?:scripts|weights|docs|demo|src|tests|train|
 # named on purpose although absent: outputs a script writes, and files of planned work that docs announce
 NOT_FILES = {
     "docs/models/gates/gpu_time_swiftshader.json",   # written by scripts/model_gates/run_gpu_time.sh
-    "packages/vesselboost/src/pipeline.js",          # planned port named in demo/nd/nd-seg.js
     "demo/channels-ui.js",                           # in PR #52 (issue #18), cited by docs/design/UI-MODES.md
     "packages/app/src/modes.ts",                     # step 1 of docs/design/UI-MODES.md
     "scripts/deploy_pages.sh",                       # the retired branch deploy (#72), named by REVIEW, DEPLOY and its absence test
     "docs/dev/bench/runtime_hw.json",                # written by scripts/run_bench_runtime.sh
     "docs/dev/bench/runtime_swiftshader.json",       # written by scripts/run_bench_runtime.sh
     "packages/runtime/src/backends/ort.ts",          # in PR #58 (issue #15), named by scripts/check_site_artifact.mjs
+    "demo/nd/nd-seg.js",                             # taken out in December 2026 (#646), named by the dated docs/security/REVIEW.md
     # planned files named by the design proposals in docs/design/ (merged as proposals, not built yet)
     "docs/project/SCHEMA.md",                        # docs/design/SANDBOX.md (#66)
     "demo/sandbox/py.html",                          # docs/design/SANDBOX.md (#66)

@@ -55,7 +55,7 @@ function validate(schema, value, root = schema, path = "$") {
   }
   return errs;
 }
-var NEEDS_FILES = ["webgpu-program", "webgpu-hier", "onnx", "onnxruntime-web"];
+var NEEDS_FILES = ["webgpu-program", "webgpu-hier", "onnx"];
 function settingFits(s, v) {
   if (s.type === "boolean") return typeof v === "boolean";
   if (s.type === "choice") return typeof v === "string" && !!s.choices?.includes(v);
@@ -173,8 +173,6 @@ function menuEntries(reg, opts = {}) {
     hookLabel: m.menu?.hook_label || m.label,
     stains: m.input.stains,
     note: m.menu?.note || "",
-    ref: !!m.menu?.ref,
-    diam: !!m.menu?.diam,
     status: m.status,
     task: m.task
   }));

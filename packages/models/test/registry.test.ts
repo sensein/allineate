@@ -94,7 +94,7 @@ describe('what a model needs and gives (run block, issue #450)', () => {
   const plain = (run: unknown): ModelEntry => {
     const m = {
       ...structuredClone(tissue),
-      backend: 'classical-js',
+      backend: 'webgpu-program',
       input: { ...tissue.input, stains: ['YO', 'NN'] },
       run: run as RunSpec,
     };

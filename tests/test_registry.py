@@ -122,10 +122,9 @@ def test_no_hand_written_weights_are_offered(reg):
 
 
 def test_pilot_menu_keys_are_in_registry(reg):
-    """Every key the pilot menus offered (shell sidebar and hook select) has a registry entry, so nothing silently disappears."""
+    """Every key the pilot menus offered (shell sidebar and hook select) has a registry entry; the Neurodesk reference models are gone (#646)."""
     ids = {m["id"] for m in reg["models"]}
-    pilot = {"fable_blobs_v2", "fable_vessels_v2", "regions", "hier_cells", "hier_vessels", "hier_regions", "nd_cellpose", "nd_stardist",
-             "nd_cellfinder", "nd_vesselboost", "cells", "vessels_26dir"}
+    pilot = {"fable_blobs_v2", "fable_vessels_v2", "regions", "hier_cells", "hier_vessels", "hier_regions", "cells", "vessels_26dir"}
     assert pilot <= ids
     idx = json.loads((MODELS_DIR / "index.json").read_text())
     assert set(idx) <= ids

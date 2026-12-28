@@ -146,7 +146,6 @@
     ["model", "model", isSingle],
     ["exp", "experimental models", isSingle],
     ["depth", "depth", isSingle],
-    ["diam", "object diameter", isSingle],
     ["auto", "run the model again", isSingle],
     ["alpha", "opacity", isSingle],
     ["even", "even illumination", isSingle],
