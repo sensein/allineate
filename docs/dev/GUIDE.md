@@ -100,11 +100,14 @@ the checkout. The recipe is "Dev loop" in [ARCHITECTURE.md](ARCHITECTURE.md#dev-
 | `demo/positions.json`, `demo/slab-frames.json` | `docs/models/runs/stack/slabs.json` | `python3 scripts/build_positions.py demo/positions.json demo/slab-frames.json` |
 | `demo/assets.json` | the DANDI API (metadata only) | `python scripts/build_asset_index.py demo/assets.json` |
 
-Commit generated files together with their sources. CI fails when the modules or the status page are out of date.
+The modules, the list of datasets, and `demo/py/hwseg/` are built and not in the repository (`.gitignore`): `assemble_pages.sh` makes them for
+the site. Run `npm run build` after `npm ci`, and again after a change, before the unit tests, the lint, or a single browser test. The other files of
+the table are committed together with their sources, and CI fails when the status page is out of date.
 
 ## Run the page locally
 
 ```bash
+npm ci --ignore-scripts                       # once: the tools that build the page from packages/
 bash scripts/build_neuroglancer.sh            # once: the pinned commit, into build/ng-dist (not committed)
 bash scripts/assemble_pages.sh /tmp/site      # demo/ without the tests, the pinned runtimes, and ng/ with the hook injected
 python -m http.server -d /tmp/site 8000       # then open http://localhost:8000
@@ -119,7 +122,7 @@ because it has no `ng/`. `scripts/e2e.sh --serve` assembles and serves the tree 
 | Check | Command |
 |---|---|
 | Python tests | `python -m pytest -q` |
-| Generated modules match their sources | `npm run build:check` |
+| Build of the page's modules, which the checks below read | `npm run build` |
 | Types | `npm run typecheck` |
 | Syntax of the scripts in `demo/`, ESLint and Prettier | `npm run lint` (`npm run format` rewrites) |
 | Unit tests (Vitest) | `npm test` |

@@ -118,7 +118,7 @@ JavaScript checks, as in CI ([`.github/workflows/ci.yml`](.github/workflows/ci.y
 
 ```bash
 npm ci --ignore-scripts    # replaces a symlinked node_modules; on a small-quota scratch see the recipe below
-npm run build:check && npm run typecheck && npm run lint && npm test
+npm run build && npm run typecheck && npm run lint && npm test
 node demo/test/registry_test.mjs
 ```
 

@@ -5,6 +5,11 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### The line "Visible" is gone (issue #646)
+
+The information about the open image no longer has the line **Visible**, which guessed from the zoom which structures can be seen. The line
+**Window (model)** is gone too: it belonged to models that are no longer in the page.
+
 ### The programs with hand-written weights are gone (issue #646)
 
 `fable_*`, `hier_*`, and the other programs with hand-written weights are no longer part of the page. An old link or project file that names
