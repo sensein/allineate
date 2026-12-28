@@ -290,10 +290,10 @@ async function packedHash(text4) {
   if (full.length > VIEW_BYTES) return null;
   return `#s=${await packText(text4, VIEW_BYTES, "deflate").catch(() => full)}`;
 }
-function readLinkedView(text4) {
+function readLinkedView(text4, most = VIEW_BYTES) {
   let saved;
   try {
-    if (text4.length > VIEW_BYTES || encodeURIComponent(text4).length > VIEW_BYTES) return { view: null, problems: [LARGE] };
+    if (text4.length > most || most < Infinity && encodeURIComponent(text4).length > most) return { view: null, problems: [LARGE] };
     saved = JSON.parse(text4);
   } catch {
     return { view: null, problems: ["it is not complete, or not a link of this page"] };
@@ -4611,7 +4611,7 @@ function startsEmpty(search, hash, session = storage("sessionStorage")) {
 }
 function firstLayout(search, hash, local = storage("localStorage"), session = storage("sessionStorage"), again) {
   const s2 = hashValue(hash, "s");
-  const ui = s2 ? readLinkedView(s2).view?.ui : null;
+  const ui = s2 ? readLinkedView(s2, again ? Infinity : void 0).view?.ui : null;
   const { mode, explore } = decodeModes(ui, search).session;
   const review = reviewAsked(search, hash, session);
   const listed = !review.pending && !(ui && typeof ui === "object" && ui.image) && !!new URLSearchParams(search).get("data");

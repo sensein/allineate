@@ -19,7 +19,7 @@ import {
   applied, inverse, besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
   assembleLabels, memoryLimits, viewLimits, ViewerMemory, MissingParts, segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, PART_OF_VIEW, markPart, CACHE_POLICY, Lru, Behind,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
-  VolumeError, Joins, Wanted, pixelSize, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, openedByShell, withoutHash, registryMap, runWeights,
+  VolumeError, Joins, Wanted, pixelSize, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, openedByShell, withoutHash, takeView, FRAME_HASH, registryMap, runWeights,
 } from './core.js';
 import { PYODIDE, runtimeUrl, sri } from './vendor/runtime.js';
 import { crossOriginFramed } from './csp.js';
@@ -53,6 +53,14 @@ const HELD = !!hashGate && hashGate.opened !== undefined;                 // fal
 const EMBEDDED = openedByShell(window);                                   // in the app page, which drives us through window.__hwNg and shows our messages
 let hashWaiting = hashGate ? hashGate.hash : null, applyHash = null;
 let openedNote = '';                               // what the person should know about the link this page was opened with
+// a view that is too long for this page's address (frame-view.ts, #366): GIVEN by the app page, which has checked it, or AGAIN, what was here
+// before the frame loaded again, which is checked below like a link. A view in the address counts first
+const { given: GIVEN, again: AGAIN } = takeView(EMBEDDED ? window.frameElement : null, HELD && hashGate.opened !== null);
+let unread = AGAIN !== null || (HELD && hashGate.opened !== null);          // a view that waits for its check, at the end of start-up
+if (EMBEDDED) window.addEventListener('pagehide', () => {                   // the next page of this frame finds the view on the element, unless the address holds it
+  const frame = window.frameElement; if (!frame || location.hash || frame.hwView !== undefined || frame.hwAgain !== undefined) return;
+  if (unread) { if (AGAIN !== null) frame.hwAgain = AGAIN; } else if (core) frame.hwAgain = JSON.stringify(core.state()); else if (GIVEN !== null) frame.hwView = GIVEN;
+});
 if (hashGate) hashGate.onHash = (h) => { hashWaiting = h; if (applyHash) applyHash(); };
 
 // A text box keeps the keyboard while the mouse moves over the image (issue #363). Neuroglancer gives the keyboard to a view that the mouse
@@ -250,21 +258,26 @@ if ('serviceWorker' in navigator) {
   // a shared link opened directly: the first load is not controlled yet, so reload once (registerVolumeWorker)
   registerVolumeWorker(navigator.serviceWorker, SW_URL, {
     // the flag is per site: production and a pull request preview (pr-<n>/) share the tab's sessionStorage (one origin)
-    shouldReload: () => !!reloadAddress(location.href, window.__hwOpenedAt) && !sessionStorage.getItem(SW_RELOAD_KEY),
+    shouldReload: () => !!reloadAddress(location.href, GIVEN ?? AGAIN ?? window.__hwOpenedAt) && !sessionStorage.getItem(SW_RELOAD_KEY),
     reload: () => {
       sessionStorage.setItem(SW_RELOAD_KEY, '1');
       // the view as it is now, or the address this page was opened with; not what the address bar says, which another page can change. A
       // link restored in part opens again as it was given, so that the page says again what it left out
-      const now = core ? `${withoutHash(location.href)}#!${encodeURIComponent(JSON.stringify(core.state()))}` : '';
-      const to = openedNote ? window.__hwOpenedAt : reloadAddress(now, window.__hwOpenedAt) || window.__hwOpenedAt;
-      // in the app page, which has checked it: the gate lets this one address through again (hash-gate.ts)
-      history.replaceState(EMBEDDED && HELD && hashGate.opened === null ? { hwChecked: new URL(to).hash } : history.state, '', to);
+      const page = withoutHash(location.href), at = (view) => `${page}#!${encodeURIComponent(view)}`, given = GIVEN ?? AGAIN, opened = given === null ? window.__hwOpenedAt : at(given), now = core ? at(JSON.stringify(core.state())) : '';
+      const to = openedNote ? opened : reloadAddress(now, opened) || opened, hash = to.slice(withoutHash(to).length);
+      // in the app page, which has checked it: the gate lets this one address through again (hash-gate.ts), and a view that is too long for one is given again
+      const checked = EMBEDDED && HELD && hashGate.opened === null && AGAIN === null;
+      if ((checked || AGAIN !== null) && hash.length > FRAME_HASH) { window.frameElement[checked ? 'hwView' : 'hwAgain'] = decodeURIComponent(hash.slice(2)); history.replaceState(null, '', page); history.replaceState = () => {}; }   // Neuroglancer writes no address any more
+      else history.replaceState(checked ? { hwChecked: new URL(to).hash } : history.state, '', to);
       location.reload();
     },
   });
 }
 const el = (t, css, ...kids) => { const e = document.createElement(t); if (css) e.style.cssText = css; e.append(...kids); return e; };   // kids: nodes or text, never markup
 const viewer = await waitForViewer(window);
+if (GIVEN !== null) {                                                           // as Neuroglancer reads its address: at once, before anything here looks at the view
+  try { viewer.state.reset(); viewer.state.restoreState(JSON.parse(withPageToken(GIVEN, SITE, TOKEN))); } catch (e) { openedNote = `the view was not loaded completely: ${String((e && e.message) || e).slice(0, 300)}`; }
+}
 core = createViewerCore(viewer); ngMemory = new ViewerMemory(viewer.chunkQueueManager, room, viewLimits(window)); const missingParts = new MissingParts(viewer.chunkQueueManager);   // parts of the images that a server does not give (issue #445)
 setInterval(() => { const n = missingParts.came; if (document.visibilityState === 'visible') missingParts.look().then(() => { if (!Zarr.reads) return; Zarr.reads.outside = missingParts.coming; if (missingParts.came !== n) Zarr.reads.hear(); }); }, 1000);
 setInterval(() => { if (document.visibilityState === 'visible') ngMemory.fit().then(() => { memory.tooMuch = ngMemory.tooMuch; }); }, 1000);   // a view that needs more gets more, up to an end
@@ -289,7 +302,7 @@ box.append(el('b', '', 'allineate'), ' programmed model in the loop', el('br'), 
 document.body.append(box); if (EMBEDDED) box.style.display = 'none';
 // framed by a page of another origin (issue #71), which can overlay and click this one: Python code from a link does not run
 const FRAMED = crossOriginFramed(window);
-window.__hwNg = { status: '', runs: 0, busy: false, events: [], seq: 0, last: null, framed: FRAMED, regens: [], memory, parts: missingParts, reads: Zarr.reads };   // events: the last 200 status messages, numbered by seq; reads: what comes from the archive (shell.js)
+window.__hwNg = { status: '', runs: 0, busy: false, events: [], seq: 0, last: null, framed: FRAMED, regens: [], memory, parts: missingParts, reads: Zarr.reads, unread: () => unread };   // events: the last 200 status messages, numbered by seq; reads: what comes from the archive (shell.js)
 sayImpl = (t) => { document.getElementById('hw-s').textContent = t; window.__hwNg.status = t; window.__hwNg.events.push({ t: Date.now(), msg: t, n: ++window.__hwNg.seq }); if (window.__hwNg.events.length > 200) window.__hwNg.events.shift(); };
 for (const t of early.splice(0)) say(t);
 if (FRAMED) say('this page is inside a page of another site, which can cover and click it: Python code from links will not run here');
@@ -1156,6 +1169,8 @@ const onThisPage = (st) => JSON.parse(withPageToken(JSON.stringify(st), SITE, TO
     } catch (e) { return `the link was not loaded completely: ${String((e && e.message) || e).slice(0, 300)}`; }
   };
   if (HELD && hashGate.opened !== null) openedNote = await restoreHash(hashGate.opened, true);
+  else if (AGAIN !== null) openedNote = await restoreHash(`#!${encodeURIComponent(AGAIN)}`, true);
+  unread = false;
   applyHash = async () => { const h = hashWaiting; hashWaiting = null; if (h === null) return; const note = await restoreHash(h, false); if (note) say(note); };
 }
 if (hashGate) hashGate.starts = false;                                        // Neuroglancer has the view, and may write its address
