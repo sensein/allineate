@@ -259,7 +259,7 @@ describe('namesInLabels / describeKeptNames ("Omit my current name", review of #
   it('lists what else may identify someone: messages, pseudonymous ids in set names, signing records', () => {
     expect(otherIdentifiers(omitted)).toEqual([
       'version messages (2)',
-      'pseudonymous author ids in label set names (a7)',
+      'pseudonymous author ids in the names of label sets and in shape ids (a7)',
       'signing keys and signatures (1 provenance record)',
     ]);
     expect(otherIdentifiers({ label_sets: { regions: {} }, provenance: [{ params: { level: 3 } }] })).toEqual([]);
@@ -282,7 +282,8 @@ describe('namesInLabels / describeKeptNames ("Omit my current name", review of #
       '"alice.old": provenance[].params.exported_annotator',
       '"Alice A.": history[].author',
       '"Alice Liddell": provenance[].notes (free text)',
-      'also kept as written: version messages (2); pseudonymous author ids in label set names (a7); signing keys and signatures (1 provenance record)',
+      'also kept as written: version messages (2); pseudonymous author ids in the names of label sets and in shape ids (a7); ' +
+        'signing keys and signatures (1 provenance record)',
       'A de-identified export, which would remove every name, is not built yet (issues #121 and #129).',
     ]);
     expect(k.lines.some((l) => l.includes('Bob'))).toBe(false);
