@@ -24,9 +24,9 @@ PRIVATE = {
 
 def use(path, **files):
     """Takes the parts slab_fit and slab_pieces of the settings. ``files``: the tables of PRIVATE that were given (path or None)."""
-    global API, S3, FOLDERS, LEVEL, K, SPACING, NAME
+    global SETTINGS, API, S3, FOLDERS, LEVEL, K, SPACING, NAME
     lib.use(path)
-    s = lib.dataset_settings.load(path, "slab_pieces", NEEDED)
+    s = SETTINGS = lib.dataset_settings.load(path, "slab_pieces", NEEDED)
     for k, what in PRIVATE.items():
         if k in s["needs"] and not files.get(k):
             sys.exit(f"This dataset needs {k}.json, which is not public yet. Give it with --{k} FILE. It holds {what}. Nothing was written.")
