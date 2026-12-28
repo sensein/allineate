@@ -21,7 +21,7 @@ shared folder of the project, under `design/`.
 | New data are OME-Zarr 0.6 or later. The page keeps opening older versions. | in force |
 | Rare cases are detected, reported to the person, and written down in an issue. They are not solved at once. | in force |
 | Images come from public archives, mostly DANDI, or from the person's own computer. | live |
-| Phones are not supported. A small window says so in a message. | live |
+| Annotate needs room: on a phone or in a small window it says so in a message. Explore works at every size. | live |
 
 ## Looking at images
 
@@ -53,7 +53,7 @@ shared folder of the project, under `design/`.
 | A click on a class replaces a label that was typed. **Undo** brings the typed label back. | live |
 | In **Run**, each model says which images and settings it needs, and the person chooses the views that go in. The results are proposals, which a person keeps or removes. | one model and Python are live; the choice of views is not built (#450) |
 | Unsaved work that a person deletes stays in the browser for 10 minutes, and the page says so. | live |
-| When its writer deletes a comment, the text goes everywhere. Who and when stay. | live |
+| When its writer deletes a comment, its texts go from this copy, and from a colleague's copy once they take in the update. A file that was sent before keeps them. Who deleted it, and when, stay. | live |
 | How several people add, delete and review shapes is worked out as one flow. | after the MVP (#24) |
 | A record of comments and edits that cannot be changed unseen. | after the MVP (#494) |
 | It works on a 16-inch laptop and on a tablet, held either way, with buttons of at least 44 px for touch. | live |
