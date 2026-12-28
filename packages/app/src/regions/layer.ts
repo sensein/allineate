@@ -7,7 +7,7 @@ import { IN_PLANE, type Axis } from '../structures/set.js';
 export interface DrawnRegion {
   id: number;
   color: string;
-  /** broken line: the file says not to use it */
+  /** dotted line: the file says not to use it. Dashes are for the shapes of another image (#461) */
   broken: boolean;
   /** in voxels of the viewer: right and down in its plane, x and y of an xy plane */
   path: Path2D;
@@ -127,7 +127,8 @@ export function createRegionLayer(viewer: OverlayViewer, doc: Document, tell: Te
         g.fill(line, 'evenodd');
       }
       const wide = r.id === over ? 1.2 : 0;
-      g.setLineDash(r.broken ? [6, 5] : []);
+      g.setLineDash(r.broken ? [0.1, 5.5] : []);
+      g.lineCap = r.broken ? 'round' : 'butt';
       g.globalAlpha = look.alpha * 0.5;
       g.strokeStyle = edgeOf(r.color);
       g.lineWidth = 3.4 + wide;
