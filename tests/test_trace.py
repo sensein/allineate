@@ -323,6 +323,105 @@ def test_reexport_of_a_loaded_document_keeps_it_untouched(ng):
     assert int(back.label_sets["regions"].prov.get()[6].max()) == p1          # the loaded voxels keep their provenance
 
 
+def test_a_shape_on_a_tilted_plane_is_kept_with_its_voxels_and_not_shown(ng):
+    # label schema 1.6.0 (#461): the page cannot show such a shape yet. A file with one opens, and saving keeps it
+    src = L.LabelDocument(L.VolumeRef.from_dict(VOLUME), doc_id="tilted")
+    p = src.add_provenance("human", annotator="a1")
+    src.add_label_set("regions", "regions")
+    c, s = np.cos(0.3), np.sin(0.3)
+    tilted = {"plane": {"point_um": [30.0, 60.0, 75.0], "a": [s, c, 0.0], "b": [0.0, 0.0, 1.0]},
+              "vertices_um": [[-30, -40], [-30, 40], [30, 40], [30, -40]]}
+    src.add_annotation("polygon", "cortex", p, tilted, ann_id="lean", label_set="regions", created="2026-12-28T00:00:00Z")
+    src.add_annotation("polygon", "white_matter", p, {"plane": {"axis": "z", "position_um": 57.0}, "vertices_um": [[3, 3], [3, 30], [30, 30]]},
+                       ann_id="flat", label_set="regions", created="2026-12-28T00:00:01Z")
+    for a in ("lean", "flat"):
+        src.rasterize_annotation(a, "regions")
+    before = json.loads(L.canonical_json(src.to_dict()))
+    vol, blocks, outlines = ng.trace.load(before)
+    assert [o["id"] for o in outlines] == ["flat"] and any((b["data"] == L.class_id("cortex")).any() for b in blocks)
+    new = stroke(ng, "regions", 5, "add", [[20, 20], [20, 30], [30, 30], [30, 20]], index=1)
+    out = json.loads(ng.trace.document_js(json.dumps(vol), json.dumps([{**{k: v for k, v in new.items() if k != "data"}, "offset": 0,
+                                                                          "length": int(new["data"].size)}]), new["data"].tobytes(), "tracer", "ignored", json.dumps(before)))
+    assert out["schema_version"] == "1.6.0" and L.validate(out) == [] and len(out["annotations"]) == 3
+    assert next(a for a in out["annotations"] if a["id"] == "lean") == next(a for a in before["annotations"] if a["id"] == "lean")
+    was, now = (L.LabelDocument.from_dict(d).label_sets["regions"].labels.get() for d in (before, out))
+    was[1, 20:30, 20:30] = now[1, 20:30, 20:30]
+    assert np.array_equal(was, now)
+
+
+def test_shapes_on_a_picture_that_is_cut_at_an_angle_are_filled_saved_opened_and_changed(ng):
+    # the MRI beside the stains (#461): its document has tilted planes, and `tilted` says that its shapes are shown
+    vol = {"shape": [40, 50, 60], "voxel_size_um": [120.0, 120.0, 120.0], "origin_um": [-1000.0, 500.0, -200.0], "level": 0, "asset": "mri"}
+    c, s = np.cos(0.4), np.sin(0.4)
+    plane = {"point_um": [900.0, 3000.0, 3000.0], "a": [s, c, 0.0], "b": [0.0, 0.0, 1.0]}
+
+    def shape(sid, vertices, cls=5, kind="polygon", created="2026-12-28T00:00:00Z"):
+        st = {"id": sid, "kind": kind, "closed": kind != "line", "fill": kind != "line", "mode": "add", "cls": cls, "axis": "z", "index": 0,
+              "level": 0, "vertices": vertices, "plane": plane, "author": "a1", "created": created, "label": {"text": "cortex", "source": "text", "class": cls}}
+        if kind == "line":
+            return {"task": "regions", "box": [0] * 6, "fill": None, "offset": 0, "length": 0, "shape": st}, b""
+        meta, m = ng.trace.fill_tilted_js(json.dumps({"vertices": vertices, "plane": plane, "volume": vol}))
+        meta = json.loads(meta)
+        st["vertices"] = meta["vertices"]
+        return {"task": "regions", "box": meta["box"], "fill": cls, "length": int(m.size), "shape": st}, m.tobytes()
+
+    def save(items, base=None, **extra):
+        data, edits = b"", []
+        for (e, m) in items:
+            edits.append({**e, "offset": len(data)}); data += m
+        return ng.trace.document_js(json.dumps(vol), json.dumps(edits), data, "a1", "d", base, tilted=True)
+    one, two = shape("one", [[-600, -700], [-600, 700], [600, 700], [600, -700]]), shape("two", [[300, 100], [300, 1500], [1200, 1500], [1200, 100]], 6, created="2026-12-28T00:00:01Z")
+    text = save([one, two, shape("line", [[-900.0, -900.0], [100.0, 900.0]], kind="line", created="2026-12-28T00:00:02Z")])
+    d = json.loads(text)
+    assert d["schema_version"] == "1.6.0" and L.validate(d) == []
+    doc = L.LabelDocument.from_dict(d)
+    want = np.zeros(vol["shape"], np.uint8)
+    for sid in ("one", "two"):
+        m, region = L.annotation_mask(doc.annotations[sid], doc.volume)
+        want[region][m] = doc.annotations[sid].cls
+    assert np.array_equal(doc.label_sets["regions"].labels.get(), want) and len(np.unique(np.argwhere(want == 5)[:, 0])) > 3
+    meta, raw = ng.trace.load_js(text, True)
+    got = {o["id"]: o for o in json.loads(meta)["outlines"]}
+    assert set(got) == {"one", "two", "line"} and all(o["plane"] == plane and "fixed" not in o for o in got.values())
+    assert got["one"]["vertices"] == one[0]["shape"]["vertices"] and np.allclose(got["line"]["vertices"], [[-900, -900], [100, 900]], atol=1e-3)
+    assert got["one"]["mask"]["box"] == one[0]["box"] and raw[got["one"]["mask"]["offset"]:][:one[0]["length"]].tobytes() == one[1]
+    # the first one gets smaller: its voxels go, and the other one stays as it was
+    e, m = shape("one", [[-600, -700], [-600, 0], [0, 0], [0, -700]])
+    e.update(base_shape="one", edited=True)
+    e["shape"]["label"] = got["one"]["label"]
+    again = L.LabelDocument.from_dict(json.loads(save([(e, m)], text)))
+    now = np.zeros(vol["shape"], np.uint8)
+    for sid in ("one", "two"):
+        k, region = L.annotation_mask(again.annotations[sid], again.volume)
+        now[region][k] = again.annotations[sid].cls
+    assert np.array_equal(again.label_sets["regions"].labels.get(), now) and (now == 5).sum() < (want == 5).sum()
+    # another image does not show them
+    assert json.loads(ng.trace.load_js(text)[0])["outlines"] == []
+
+
+def test_large_shapes_at_an_angle_stay_editable_and_a_file_with_too_many_still_opens(ng, monkeypatch):
+    # the box around a tilted shape is mostly empty (#461): the work is what the fill looks at, and the boxes have a limit of their own
+    vol = {"shape": [320, 320, 320], "voxel_size_um": [100.0] * 3, "origin_um": [0.0] * 3, "level": 0, "asset": "mri"}
+    r, data, edits, boxes = 0.5 ** 0.5, b"", [], 0
+    for i in range(3):
+        plane = {"point_um": [16000.0 + 500 * i, 16000.0, 16000.0], "a": [r, r, 0.0], "b": [0.0, 0.0, 1.0]}
+        meta, m = ng.trace.fill_tilted_js(json.dumps({"vertices": [[-20000, -14500], [-20000, 14500], [20000, 14500], [20000, -14500]], "plane": plane, "volume": vol}))
+        meta = json.loads(meta)
+        st = {"id": f"s{i}", "kind": "polygon", "closed": True, "fill": True, "mode": "add", "cls": 5, "axis": "z", "index": 0, "level": 0, "vertices": meta["vertices"],
+              "plane": plane, "author": "a1", "created": f"2026-12-28T00:00:0{i}Z", "label": {"text": "cortex", "source": "text", "class": 5}}
+        edits.append({"task": "regions", "box": meta["box"], "fill": 5, "offset": len(data), "length": int(m.size), "shape": st}); data += m.tobytes(); boxes += m.size
+    assert boxes > ng.trace.SPLIT_VOXELS
+    text = ng.trace.document_js(json.dumps(vol), json.dumps(edits), data, "a1", "d", None, tilted=True)
+
+    def outlines():
+        return json.loads(ng.trace.load_js(text, True)[0])["outlines"]
+    assert [("mask" in o, "fixed" in o) for o in outlines()] == [(True, False)] * 3
+    for name, low in (("PAGE_LABEL_BYTES", boxes + 1000), ("SPLIT_BOXES", boxes - 1)):      # too much to show, or too many boxes: it opens, and says why the shapes stay
+        with monkeypatch.context() as k:
+            k.setattr(ng.trace, name, low)
+            assert ["too large" in o.get("fixed", "") for o in outlines()] == [True] * 3
+
+
 def test_a_label_file_older_than_1_4_0_is_refused_before_anything_is_shown(ng):
     # the page does not open label files made before label schema 1.4.0 (#357): Load labels and a project file get the
     # reason, from hwseg.labels, and nothing is loaded or written
@@ -368,7 +467,7 @@ def test_shapes_export_and_load_identically(ng):
              shape(ng, "regions", 6, "polygon", [[1, 1], [1, 6], [6, 6]], index=6, fill=False)]
     doc = ng.trace.document(VOLUME, edits, annotator="tester")
     d = json.loads(L.canonical_json(doc.to_dict()))
-    assert d["schema_version"] == L.SCHEMA_VERSION and L.validate(d) == []
+    assert d["schema_version"] == L.PLAIN_VERSION and L.validate(d) == []
     back = L.LabelDocument.from_dict(d)
     a = {x.id: x for x in back.annotations.values()}
     assert sorted(a) == sorted(e["shape"]["id"] for e in edits)               # the shape ids are the annotation ids
@@ -534,7 +633,7 @@ def test_label_sources_export_with_curies(ng):
     edits[1]["shape"]["label"] = ONTO
     edits[2]["shape"]["label"] = {"source": "text", "text": "odd streak", "class": 6}
     d = json.loads(L.canonical_json(ng.trace.document(VOLUME, edits).to_dict()))
-    assert d["schema_version"] == L.SCHEMA_VERSION and L.validate(d) == []
+    assert d["schema_version"] == L.PLAIN_VERSION and L.validate(d) == []
     labels = [a["label"] for a in d["annotations"]]
     assert [x["source"] for x in labels] == ["list", "ontology", "text"]
     assert labels[1] == ONTO and "UBERON:0000956" in L.canonical_json(d)
