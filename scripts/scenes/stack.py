@@ -64,7 +64,7 @@ def main():
             D[f.stem], T[f.stem] = r, (y, at(np.array(r["moves"]["affine"][:6]), np.array(r["middle_mm"]), o), o)
     G = {k: around(k, T) for k in T}
     dif = np.array([T[k][1] - G[k][0] for k in T])
-    usual = np.r_[1.48 * np.median(np.abs(dif), 0), RF.SOFT[6:]]
+    usual = np.r_[np.maximum(1.48 * np.median(np.abs(dif), 0), .001 * RF.SOFT[:6]), RF.SOFT[6:]]      # never 0: it is divided by
     names = [k for k in T if not a.samples or k.split("_")[0] in a.samples.split(",")]
     i, n = map(int, a.part.split("/"))
     a.out.mkdir(parents=True, exist_ok=True)
