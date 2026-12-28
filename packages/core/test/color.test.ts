@@ -12,6 +12,7 @@ import {
   fileShader,
   isAsStored,
   isColorShader,
+  isDark,
   ownFileShader,
   sanitizeState,
   withColorDisplay,
@@ -101,46 +102,43 @@ describe('settings per contrast', () => {
   });
 });
 
-describe('automatic black and white point', () => {
-  it('leaves a light background white and makes the tissue dark', () => {
-    const r = colorLook(pixels([9000, [230, 228, 232]], [1000, [120, 80, 140]]), 10000, 255)!;
-    expect(r.white).toBeCloseTo(229 / 255, 1);
-    expect(r.black).toBeCloseTo(90 / 255, 1);
-    expect(r.dark).toBe(false);
+describe('automatic black point, white point and gamma', () => {
+  /** pixels of one color, from `f` times as bright to as given */
+  const shades = (n: number, rgb: readonly [number, number, number], f = 0.6): [number, readonly [number, number, number]][] =>
+    Array.from({ length: 100 }, (_, i) => {
+      const k = f + ((1 - f) * i) / 99;
+      return [n / 100, [rgb[0] * k, rgb[1] * k, rgb[2] * k]];
+    });
+  const glass = shades(9000, [230, 230, 230], 0.98);
+  it('spreads the tissue over the grays, and the glass is white', () => {
+    const r = colorLook(pixels(...glass, ...shades(6000, [150, 120, 160])), 15000, 255)!;
+    expect(r.of).toBe('tissue');
+    expect(r.white).toBeLessThan(200 / 255);
+    expect(r.white).toBeGreaterThan(115 / 255);
+    expect(r.black).toBeLessThan(85 / 255);
   });
-  it('does not take black that surrounds a light image for tissue', () => {
-    const r = colorLook(pixels([5000, [0, 0, 0]], [9000, [230, 230, 230]], [1000, [120, 120, 120]]), 15000, 255)!;
-    expect(r.black).toBeCloseTo(120 / 255, 1);
+  it('takes neither black nor white around a scan for the image', () => {
+    const image = [...glass, ...shades(6000, [150, 120, 160])];
+    const alone = colorLook(pixels(...image), 15000, 255)!;
+    expect(colorLook(pixels([5000, [0, 0, 0]], ...image, [5000, [255, 255, 255]]), 25000, 255)).toEqual(alone);
   });
-  it('takes the glass for white, not the white around the scan nor tissue that covers more than the glass', () => {
-    const parts = pixels(
-      [19000, [255, 255, 255]],
-      [1000, [252, 254, 251]],
-      [2000, [208, 207, 209]],
-      [7000, [150, 140, 160]],
-      [1000, [60, 50, 70]],
-    );
-    const r = colorLook(parts, 30000, 255)!;
-    expect(r.white).toBeCloseTo(207 / 255, 1);
-    expect(r.black).toBeCloseTo(53 / 255, 1);
-    expect(r.dark).toBe(false);
-  });
-  it('leaves a white image as it is', () => {
-    expect(colorLook(pixels([5000, [255, 255, 255]]), 5000, 255)).toEqual({ black: 0, white: 1, gamma: 1, dark: false });
-  });
-  it('stretches a dark image to its brightest tissue, and says that it is dark', () => {
-    const r = colorLook(pixels([7000, [5, 5, 5]], [3000, [40, 20, 10]]), 10000, 255)!;
-    expect(r.black).toBeCloseTo(5 / 255, 1);
-    expect(r.white).toBeCloseTo(40 / 255, 1);
-    expect(r.dark).toBe(true);
+  it('stretches a dark image to its brightest tissue', () => {
+    const r = colorLook(pixels(...shades(7000, [5, 5, 5]), ...shades(3000, [40, 20, 10], 0.4)), 10000, 255)!;
+    expect(r.white).toBeLessThan(45 / 255);
   });
   it('reads one color when one is shown', () => {
-    const r = colorLook(pixels([7000, [5, 5, 5]], [3000, [200, 20, 10]]), 10000, 255, 2)!;
-    expect(r.white).toBeCloseTo(20 / 255, 1);
+    const r = colorLook(pixels(...shades(7000, [5, 5, 5]), ...shades(3000, [200, 20, 10], 0.4)), 10000, 255, 2)!;
+    expect(r.white).toBeLessThan(25 / 255);
   });
   it('says nothing about an empty image', () => {
     expect(colorLook([], 0, 255)).toBeNull();
     expect(colorLook(pixels([5000, [0, 0, 0]]), 5000, 255)).toBeNull();
+    expect(colorLook(pixels([5000, [255, 255, 255]]), 5000, 255)).toBeNull();
+  });
+  it('tells a dark image', () => {
+    expect(isDark(pixels([7000, [5, 5, 5]], [3000, [40, 20, 10]]), 10000, 255)).toBe(true);
+    expect(isDark(pixels(...glass, ...shades(6000, [150, 120, 160])), 15000, 255)).toBe(false);
+    expect(isDark([], 0, 255)).toBe(false);
   });
 });
 

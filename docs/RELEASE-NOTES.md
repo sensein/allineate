@@ -5,6 +5,12 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### Auto uses all the grays for the tissue in view (issue #545)
+
+**Auto** in the **Display** panel now sets black point, white point and gamma so that the tissue in view fills the range from black to white as evenly as
+possible, with one rule for every image. It says in words what it did. With several stains together it sets the ranges that were measured for them
+beside each other. Nothing changes until you press it. See [CHANNELS.md](user/CHANNELS.md#auto).
+
 ### Fewer edges between the strips of a slab
 
 The page brings neighboring strips to the same brightness. The numbers for it were partly wrong and made edges that the images do not have, such as the
