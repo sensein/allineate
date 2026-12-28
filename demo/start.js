@@ -248,7 +248,7 @@
   }
 
   // packages/app/src/modes/state.ts
-  var MODES = ["explore", "annotate", "review", "workbench"];
+  var MODES = ["explore", "annotate", "review"];
   var isMode = (x) => typeof x === "string" && MODES.includes(x);
   var MODE_SPECS = {
     explore: {
@@ -263,12 +263,6 @@
       hint: "Judge labeled structures, or a queue of views",
       layout: "xy",
       ui: { showTopBar: false, showLayerPanel: false }
-    },
-    workbench: {
-      label: "Workbench",
-      hint: "All controls, and Python on the view",
-      layout: "keep",
-      ui: { showTopBar: null, showLayerPanel: null }
     }
   };
   var EXPLORE_GROUPS = ["dataset", "subject", "contrast", "region", "month"];
@@ -298,11 +292,12 @@
     const q = new URLSearchParams(search);
     const u = obj(ui);
     const asked = q.get("app");
-    const raw = asked === "workbench" ? asked : (u.app === "workbench" ? null : u.app) ?? asked ?? void 0;
+    const raw = u.app ?? asked ?? void 0;
     const session3 = newSession();
     let notice = "";
     if (raw !== void 0) {
       if (isMode(raw)) session3.mode = raw;
+      else if (raw === "workbench") notice = "The Workbench is gone. Models and Python are now in Annotate, under Run.";
       else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
     }
     session3.annotate = decodeAnnotate(u.annotate);
@@ -438,22 +433,6 @@
   }
 
   // packages/app/src/modes/pane.ts
-  var PANE_KEY = "hw-py-pane";
-  var PANE_MIN_W = 300;
-  var PANE_MIN_H = 160;
-  var defaultPane = () => ({ open: true, w: 0, h: 0 });
-  var size = (x, min) => typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.max(min, Math.round(x)) : 0;
-  function parsePane(raw) {
-    const d = defaultPane();
-    if (!raw) return d;
-    try {
-      const o = JSON.parse(raw);
-      if (!o || typeof o !== "object") return d;
-      return { open: typeof o.open === "boolean" ? o.open : d.open, w: size(o.w, PANE_MIN_W), h: size(o.h, PANE_MIN_H) };
-    } catch {
-      return d;
-    }
-  }
   var LIST_KEY = "hw-explore-panel";
   var LIST_WIDTHS = ["list", "thumbs", "closed"];
   var parseListWidth = (raw) => LIST_WIDTHS.find((w) => w === raw) ?? "list";
@@ -503,7 +482,6 @@
       list: said ? viewLink ? "thumbs" : "list" : parseListWidth(read(local, LIST_KEY)),
       review: review.pending ? "set" : "queue",
       guest: review.guest,
-      py: parsePane(read(local, PANE_KEY)).open ? "open" : "closed",
       ...listed || startsEmpty(search, hash, session3) ? { image: false } : {}
     };
   }
@@ -513,7 +491,6 @@
     list: "list",
     review: "queue",
     guest: false,
-    py: "open",
     image: false
   };
   function safeLayout(search, hash, again) {
@@ -588,7 +565,7 @@
   }
   function drawFirst(body, l) {
     body.classList.add("hw-modes");
-    Object.assign(body.dataset, { hwMode: l.mode, hwExplore: l.explore, hwList: l.list, hwReview: l.review, hwPy: l.py });
+    Object.assign(body.dataset, { hwMode: l.mode, hwExplore: l.explore, hwList: l.list, hwReview: l.review });
     if (l.guest) body.dataset.hwGuest = "1";
     if (l.image === false) body.dataset.hwImage = "none";
     showLoading(l, () => void modesCss().then(() => say()));

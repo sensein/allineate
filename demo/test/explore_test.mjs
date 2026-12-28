@@ -302,7 +302,7 @@ check('"All samples" returns to the list', await until(() => document.body.datas
     await paste(ours); const here = await stripOf(page); check('a link copied from this page, which is packed (#466), opens its strip in "Open data" and in the field of the front page (?data=)', /#s=[\w-]+$/.test(ours) && long.length > 1700 && start === '97 1' && here === '97 1', `${start} from ${long.length} characters; ${here} from ${ours.length}`);
     await paste(ours.slice(0, -9)); check('one that was cut is not opened, and it says why', await until(() => /^The link could not be read: it is not complete/.test(document.getElementById('od-say').textContent), null, 5000)); await page.click('#od-close'); }
   await paste(link([{ source: 'precomputed://gs://x/y' }])); check('a link with nothing of the archive is not opened, and it says why', await until(() => /None of the images in this link/.test(document.getElementById('od-say').textContent), null, 5000)); await page.click('#od-close'); await page.click('#hw-ex-back'); }
-await page.evaluate(() => window.__modes.setMode('workbench'));
+await page.evaluate(() => window.__modes.setMode('annotate'));
 check('Workbench has the old panel, with the data pickers and the models', await until(() => document.body.dataset.hwMode === 'workbench', null, 5000)
   && await visible('#stain') && await visible('#model') && await visible('#run') && await visible('#pycode'));
 
@@ -340,7 +340,7 @@ api.hang = false;
 // (the catalog, the API listing and the sidecars are Explore's alone; the shell itself reads assets.json and the zarrs)
 const p4 = await ctx.newPage(), asked = [];
 p4.on('request', (r) => { if (/\/catalog\.json$|api\.dandiarchive\.org|dandiarchive\.s3\.amazonaws\.com\/blobs\//.test(r.url())) asked.push(r.url().slice(0, 100)); });
-await p4.goto(`http://localhost:${PORT}/?app=workbench&sub=MITU01`);
+await p4.goto(`http://localhost:${PORT}/?app=annotate&sub=MITU01`);
 await p4.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core); }, null, { timeout: 150000 }).catch(() => {});
 await p4.waitForTimeout(3000);
 const before4 = asked.length, cards4 = await p4.evaluate(() => document.querySelectorAll('#hw-ex-list li').length);

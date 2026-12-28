@@ -60,7 +60,7 @@ r = await load({ exp: true });
 check('the toggle lists models', r.exp && r.model === '' && r.options.length > 0, JSON.stringify(r.options));
 // the shell and the hook agree (#203): a chosen model survives a refill of the menu; when it goes away, auto stops in the hook too
 {
-  const page = await newPage(); await page.goto(link({}).replace('#', '?app=workbench#')); await page.waitForFunction(() => !!window.__shell && !!window.__shell.hook(), null, { timeout: 60000 });
+  const page = await newPage(); await page.goto(link({}).replace('#', '?app=annotate#')); await page.waitForFunction(() => !!window.__shell && !!window.__shell.hook(), null, { timeout: 60000 });
   await page.waitForTimeout(3000);
   const set = (sel, v) => page.evaluate(([s_, v_]) => { const e = document.querySelector(s_); if (e.type === 'checkbox') e.checked = !!v_; else e.value = v_; e.dispatchEvent(new Event('change', { bubbles: true })); }, [sel, v]);
   // A stain change reopens the view: the Neuroglancer frame reloads, and for a moment its document has no hook controls (#184, as in
@@ -82,7 +82,7 @@ check('the toggle lists models', r.exp && r.model === '' && r.options.length > 0
 // the user's path (#203): a model chosen, then another slab opened / the whole slab fitted: it must still be that model,
 // and a refusal to run it must name it (it once fell back to the vessels model, "cells and vessels need ...", at 195 um/px)
 {
-  const page = await newPage(); await page.goto(link({}).replace('#', '?app=workbench#')); await page.waitForFunction(() => !!window.__shell && !!window.__shell.hook(), null, { timeout: 60000 });
+  const page = await newPage(); await page.goto(link({}).replace('#', '?app=annotate#')); await page.waitForFunction(() => !!window.__shell && !!window.__shell.hook(), null, { timeout: 60000 });
   await page.waitForFunction(() => !!window.__shell.hook().ready, null, { timeout: 120000 }); await page.waitForTimeout(3000);
   const set = (sel, v) => page.evaluate(([s_, v_]) => { const e = document.querySelector(s_); if (e.type === 'checkbox') e.checked = !!v_; else e.value = v_; e.dispatchEvent(new Event('change', { bubbles: true })); }, [sel, v]);
   const sel = () => page.evaluate(() => document.getElementById('model').value);

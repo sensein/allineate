@@ -9,7 +9,7 @@ import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import os from 'os'; import path from 'path'; import zlib from 'zlib'; import crypto from 'crypto';
 import { watchCsp } from './csp_watch.mjs';
 import { failedRequests, listProblems } from './failed_requests.mjs';
-import { ctl, inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
+import { ctl, inAnnotate, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8431), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 let pythonComes = Promise.resolve();                                      // a check can hold Python back
@@ -89,7 +89,7 @@ const strokeBox = (L) => { const m = 3; return L.axis === 'z' ? [L.index, L.a0 -
 const allBox = (b) => [b[0], b[1], b[2], b[3], b[4], b[5]];
 
 // ---------------------------------------------------------------- the stitched slab (virtual volume, origin 0)
-await page.goto(inWorkbench(`http://localhost:${PORT}/`));
+await page.goto(inAnnotate(`http://localhost:${PORT}/`));
 if (!(await hookReady(page))) { check('hook ready with the trace API', false); await done(); }
 check('hook ready with the trace API', true);
 let frame = ngFrame(page);

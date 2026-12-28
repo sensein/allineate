@@ -6,7 +6,7 @@ import fs from 'fs'; import path from 'path'; import { spawn } from 'child_proce
 import { writeProject } from '../project.js';
 import { tinyModels } from './tiny_model.mjs';
 import { watchCsp } from './csp_watch.mjs';
-import { ctl, runNamed, toWorkbench } from './controls.mjs';
+import { ctl, runNamed, toAnnotate } from './controls.mjs';
 const PORT = +(process.env.PORT || 8461), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -99,7 +99,7 @@ const upWith = async (q, n) => { for (let i = 0; i < 240; i++) { if ((await show
 // a model run on the slab with corrected places, in strip 5, which only they show. What is asked for is only that the
 // model gets the strip that is on the screen: the tiny network of the unit tests
 const MODEL = 'tiny_cells';
-await p.setViewportSize({ width: 821, height: 400 }); await toWorkbench(p); await ctl(p, '#depth', 1);
+await p.setViewportSize({ width: 821, height: 400 }); await toAnnotate(p); await ctl(p, '#depth', 1);
 const VIEW = await p.evaluate((e) => { const h = window.__shell.hook(), v = document.getElementById('ng').contentWindow.viewer, n = h.core.dimensionNames(), q = v.position.value, s = e.stains.NN.strips[4], k = e.knots[4]; q[n.indexOf('y')] = (s[2] + 1024 * 3.625 - k[2]) / 3.625; v.position.value = Float32Array.from(q); v.crossSectionScale.value = 0.4; return [...v.position.value]; }, table[NN]);
 await p.waitForTimeout(3000); await p.waitForFunction(() => window.__shell.hook()?.ready, null, { timeout: 60000 }).catch(() => {}); await p.evaluate(() => { window.__since = Date.now(); }); await runNamed(p, MODEL);
 let ran = {}; for (let i = 0; i < 600 && !ran.msg; i++) {

@@ -28,13 +28,11 @@ const TITLE: Record<ModeName, string> = {
   explore: 'Choose what to open',
   annotate: 'Nothing to annotate yet',
   review: 'Nothing to review yet',
-  workbench: 'Nothing is open yet',
 };
 const TEXT: Record<ModeName, string> = {
   explore: 'Take a sample from the list, one of the examples below, or data of your own.',
   annotate: 'Open an image first: one of the examples below, or data of your own. All samples are in Explore.',
   review: 'Open a project with annotations, or an image. All samples are in Explore.',
-  workbench: 'Models and Python work on the image on screen. Open one first. All samples are in Explore.',
 };
 
 export function installStart(d: StartDeps): void {

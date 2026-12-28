@@ -16,7 +16,7 @@ import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
-import { ctl, inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
+import { ctl, inAnnotate, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 import { watchCsp } from './csp_watch.mjs';
 import { copyOnlyInClick, viewIn } from './link.mjs';
 
@@ -84,7 +84,7 @@ async function copyWith(p, button) {                                            
 }
 
 // ---------------------------------------------------------------- A: a Python layer, copied with and without its code
-const A = await fresh('A', inWorkbench(`${ORIGIN}/index.html`), { fn: () => { try { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('hw-annotator', 'legacy name'); } } catch (e) { /* */ } } });
+const A = await fresh('A', inAnnotate(`${ORIGIN}/index.html`), { fn: () => { try { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('hw-annotator', 'legacy name'); } } catch (e) { /* */ } } });
 let fA; try { fA = await hookOf(A); } catch (e) { check('A: the viewer starts', false, e.message); await finish(); }
 const store = await A.page.evaluate(() => ({ field: document.getElementById('trace-annotator').value, local: localStorage.getItem('hw-annotator'), session: sessionStorage.getItem('hw-annotator') }));
 check('A: an annotator name kept in localStorage by an earlier version moves to this tab\'s sessionStorage', store.field === 'legacy name' && store.local === null && store.session === 'legacy name', JSON.stringify(store));

@@ -7,7 +7,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
-import { toWorkbench } from './controls.mjs';
+import { toAnnotate } from './controls.mjs';
 import { failedRequests, listProblems } from './failed_requests.mjs';
 import { viewIn } from './link.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8437), DSF = +(process.env.DSF || 1), t0 = Date.now();
@@ -194,7 +194,7 @@ const labelText = await typeOver('#trace-label-q'); check('Annotate: the search 
 await page.fill('#trace-label-q', ''); { const b = await page.$('#ng').then((e) => e.boundingBox()); await page.mouse.click(b.x + 40, b.y + b.height * 0.8); } await page.waitForTimeout(300); check('a press on the image takes the keyboard from the text box', await inImage());
 
 // Workbench
-await toWorkbench(page); await page.waitForTimeout(800);
+await toAnnotate(page); await page.waitForTimeout(800);
 check('Workbench says that it is going away, and the top bar leads on to the other modes', /going away/.test(await page.innerText('#hw-going')) && (await page.$$eval('#hw-modeswitch button', (b) => b.map((x) => x.getAttribute('aria-pressed')))).join() === 'false,false,false');
 { const ui = await page.evaluate(() => window.__shell.sharedView().ui); check('a link copied here does not name Workbench', !('app' in ui) && !!ui.sample, JSON.stringify(ui.app)); }
 v = await view(frame);

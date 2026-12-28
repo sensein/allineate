@@ -5,10 +5,8 @@
 import type { Arrangement } from '../arrange.js';
 import type { Layout, UiVisibility } from '../../../core/src/layout.js';
 
-export const MODES = ['explore', 'annotate', 'review', 'workbench'] as const;
+export const MODES = ['explore', 'annotate', 'review'] as const;
 export type ModeName = (typeof MODES)[number];
-/** the modes the top bar shows. Workbench is going away (#450): it opens at ?app=workbench, and for code that waits for a yes */
-export const SHOWN_MODES = ['explore', 'annotate', 'review'] as const satisfies readonly ModeName[];
 export const isMode = (x: unknown): x is ModeName => typeof x === 'string' && (MODES as readonly string[]).includes(x);
 
 export interface ModeSpec {
@@ -33,12 +31,6 @@ export const MODE_SPECS: Record<ModeName, ModeSpec> = {
     hint: 'Judge labeled structures, or a queue of views',
     layout: 'xy',
     ui: { showTopBar: false, showLayerPanel: false },
-  },
-  workbench: {
-    label: 'Workbench',
-    hint: 'All controls, and Python on the view',
-    layout: 'keep',
-    ui: { showTopBar: null, showLayerPanel: null },
   },
 };
 
@@ -113,19 +105,19 @@ const int = (x: unknown, lo: number, hi: number): number | null =>
 
 /**
  * Read the mode from a link: the `ui` object of `#s=` and the query string (`?app=<mode>`). Links without a mode, older
- * links included, open in Explore. So does a view that was shared from Workbench: only `?app=workbench` opens that (#450),
- * and it does so for any link, as no button leads there.
+ * links included, open in Explore. So does one that names the Workbench, which is gone (#450), and the page says where its tools are.
  * Untrusted input: every field is checked and anything malformed falls back to its default.
  */
 export function decodeModes(ui: unknown, search: string): DecodedModes {
   const q = new URLSearchParams(search);
   const u = obj(ui);
   const asked = q.get('app');
-  const raw = asked === 'workbench' ? asked : ((u.app === 'workbench' ? null : u.app) ?? asked ?? undefined);
+  const raw = u.app ?? asked ?? undefined;
   const session = newSession();
   let notice = '';
   if (raw !== undefined) {
     if (isMode(raw)) session.mode = raw;
+    else if (raw === 'workbench') notice = 'The Workbench is gone. Models and Python are now in Annotate, under Run.';
     else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
   }
   session.annotate = decodeAnnotate(u.annotate);
@@ -159,9 +151,9 @@ export function decodeAnnotate(x: unknown, base: AnnotateState = DEFAULT_ANNOTAT
   return out;
 }
 
-/** The `ui` keys a link carries for the modes (merged into the shell's own `ui` object). Workbench is never named (#450). */
+/** The `ui` keys a link carries for the modes (merged into the shell's own `ui` object). */
 export function encodeModes(s: ModeSession): Record<string, unknown> {
-  const out: Record<string, unknown> = { ...(s.mode === 'workbench' ? {} : { app: s.mode }), annotate: { ...s.annotate } };
+  const out: Record<string, unknown> = { app: s.mode, annotate: { ...s.annotate } };
   if (s.review) out.review = { ...s.review };
   const { group, order, filter } = s.explore;
   const filtered = Object.keys(filter).length > 0;

@@ -53,10 +53,10 @@ export async function openData(page) {
   if (!(await page.isVisible('#open-data'))) await page.click('#hw-more');
   await page.click('#open-data');
 }
-/** the page in Workbench: `http://host:port/` -> `http://host:port/?app=workbench&sub=MITU01` (a URL with a query or hash is kept) */
-export const inWorkbench = (url) => (/[?#]/.test(url) ? url : url + '?app=workbench&sub=MITU01');
+/** the page in Workbench: `http://host:port/` -> `http://host:port/?app=annotate&sub=MITU01` (a URL with a query or hash is kept) */
+export const inAnnotate = (url) => (/[?#]/.test(url) ? url : url + '?app=annotate&sub=MITU01');
 /** an open page goes to Workbench, which has no button any more (#450) */
-export const toWorkbench = (page) => page.evaluate(() => window.__modes.setMode('workbench'));
+export const toAnnotate = (page) => page.evaluate(() => window.__modes.setMode('annotate'));
 /**
  * a window in which Workbench's viewer is as large as the old page's was at 1500 x 900: the viewer gets 60% of the width
  * less 280 px (the control panel) and 66 px of borders and gaps; the top bar takes 44 px

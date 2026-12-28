@@ -418,7 +418,7 @@ jobs:
         if: matrix.shard == 5
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/folder_test.mjs
-      - name: About panel (each section rendered from credits.json, licence files served, also from Workbench; seconds)
+      - name: About panel (each section rendered from credits.json, licence files served, also from Annotate; seconds)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site" }
         run: node demo/test/about_test.mjs
@@ -464,10 +464,6 @@ jobs:
         if: matrix.shard == 5
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/first_paint_test.mjs
-      - name: Python pane beside the viewer (collapse / expand by mouse and keyboard, resize by arrows and drag, Neuroglancer follows, stored per browser, opened by a link with code, below the viewer in one column; issue #218)
-        if: matrix.shard == 3
-        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
-        run: node demo/test/py_pane_test.mjs
       - name: Compute-backend badge next to Run (GPU, CPU, amber after a WebGPU fallback with its reason; issue #186)
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

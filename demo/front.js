@@ -185,7 +185,7 @@ function readLinkedView(text2, most = VIEW_BYTES) {
 }
 
 // packages/app/src/modes/state.ts
-var MODES = ["explore", "annotate", "review", "workbench"];
+var MODES = ["explore", "annotate", "review"];
 var isMode = (x) => typeof x === "string" && MODES.includes(x);
 var MODE_SPECS = {
   explore: {
@@ -200,12 +200,6 @@ var MODE_SPECS = {
     hint: "Judge labeled structures, or a queue of views",
     layout: "xy",
     ui: { showTopBar: false, showLayerPanel: false }
-  },
-  workbench: {
-    label: "Workbench",
-    hint: "All controls, and Python on the view",
-    layout: "keep",
-    ui: { showTopBar: null, showLayerPanel: null }
   }
 };
 var EXPLORE_GROUPS = ["dataset", "subject", "contrast", "region", "month"];
@@ -235,11 +229,12 @@ function decodeModes(ui, search) {
   const q = new URLSearchParams(search);
   const u = obj(ui);
   const asked = q.get("app");
-  const raw = asked === "workbench" ? asked : (u.app === "workbench" ? null : u.app) ?? asked ?? void 0;
+  const raw = u.app ?? asked ?? void 0;
   const session2 = newSession();
   let notice = "";
   if (raw !== void 0) {
     if (isMode(raw)) session2.mode = raw;
+    else if (raw === "workbench") notice = "The Workbench is gone. Models and Python are now in Annotate, under Run.";
     else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
   }
   session2.annotate = decodeAnnotate(u.annotate);
@@ -375,22 +370,6 @@ function showLoading(at, failed) {
 }
 
 // packages/app/src/modes/pane.ts
-var PANE_KEY = "hw-py-pane";
-var PANE_MIN_W = 300;
-var PANE_MIN_H = 160;
-var defaultPane = () => ({ open: true, w: 0, h: 0 });
-var size = (x, min) => typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.max(min, Math.round(x)) : 0;
-function parsePane(raw) {
-  const d = defaultPane();
-  if (!raw) return d;
-  try {
-    const o = JSON.parse(raw);
-    if (!o || typeof o !== "object") return d;
-    return { open: typeof o.open === "boolean" ? o.open : d.open, w: size(o.w, PANE_MIN_W), h: size(o.h, PANE_MIN_H) };
-  } catch {
-    return d;
-  }
-}
 var LIST_KEY = "hw-explore-panel";
 var LIST_WIDTHS = ["list", "thumbs", "closed"];
 var parseListWidth = (raw) => LIST_WIDTHS.find((w) => w === raw) ?? "list";
@@ -440,7 +419,6 @@ function firstLayout(search, hash, local = storage("localStorage"), session2 = s
     list: said ? viewLink ? "thumbs" : "list" : parseListWidth(read(local, LIST_KEY)),
     review: review.pending ? "set" : "queue",
     guest: review.guest,
-    py: parsePane(read(local, PANE_KEY)).open ? "open" : "closed",
     ...listed || startsEmpty(search, hash, session2) ? { image: false } : {}
   };
 }
@@ -450,7 +428,6 @@ var PLAIN = {
   list: "list",
   review: "queue",
   guest: false,
-  py: "open",
   image: false
 };
 function safeLayout(search, hash, again) {
@@ -525,7 +502,7 @@ function say(retry = () => location.reload(), script = false) {
 }
 function drawFirst(body, l) {
   body.classList.add("hw-modes");
-  Object.assign(body.dataset, { hwMode: l.mode, hwExplore: l.explore, hwList: l.list, hwReview: l.review, hwPy: l.py });
+  Object.assign(body.dataset, { hwMode: l.mode, hwExplore: l.explore, hwList: l.list, hwReview: l.review });
   if (l.guest) body.dataset.hwGuest = "1";
   if (l.image === false) body.dataset.hwImage = "none";
   showLoading(l, () => void modesCss().then(() => say()));
@@ -695,7 +672,7 @@ var web = (x) => {
   const url = URL.canParse(text(o.url)) ? new URL(text(o.url)) : null;
   return text(o.name) && url?.protocol === "https:" ? { name: text(o.name), url: url.href } : null;
 };
-function size2(bytes) {
+function size(bytes) {
   const units = ["bytes", "kB", "MB", "GB", "TB", "PB"];
   let n = bytes;
   let i = 0;
@@ -708,10 +685,10 @@ function size2(bytes) {
 var STEP_PX = 1e3;
 async function viewAt(view, position, um) {
   const ng = obj2(view.ng);
-  const [size3, unit] = list(obj2(ng.dimensions).x);
+  const [size2, unit] = list(obj2(ng.dimensions).x);
   const at = list(position);
-  if (view.v !== 1 || !num(size3) || unit !== "m" || at.length !== 3 || !at.every(Number.isFinite)) return "";
-  const there = { ...view, ng: { ...ng, position: at, crossSectionScale: um / 1e6 / num(size3) / STEP_PX } };
+  if (view.v !== 1 || !num(size2) || unit !== "m" || at.length !== 3 || !at.every(Number.isFinite)) return "";
+  const there = { ...view, ng: { ...ng, position: at, crossSectionScale: um / 1e6 / num(size2) / STEP_PX } };
   return `index.html${await packedHash(JSON.stringify(there)) ?? ""}`;
 }
 async function dataset(x) {
@@ -736,7 +713,7 @@ async function dataset(x) {
       marks: list(pic.marks).map(obj2).map((m) => ({ text: text(m.text), x: num(m.x), y: num(m.y) })).filter((m) => m.text)
     },
     what: [text(o.species), text(o.modality), stains.join(", ")].filter(Boolean).join(" · "),
-    amount: [text(o.samples), text(o.voxel), typeof o.bytes === "number" && o.bytes > 0 ? size2(o.bytes) : ""].filter(Boolean).join(" · "),
+    amount: [text(o.samples), text(o.voxel), typeof o.bytes === "number" && o.bytes > 0 ? size(o.bytes) : ""].filter(Boolean).join(" · "),
     citation: [row.citation, ...list(o.cite_also)].map(text).filter(Boolean),
     note: text(o.note),
     href

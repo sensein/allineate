@@ -21,7 +21,7 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { createHash } from 'crypto';
-import { inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
+import { inAnnotate, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 import { watchCsp } from './csp_watch.mjs';
 import { writeProject } from '../project.js';   // the page's own project writer (packages/annotate), as project_test uses it
 import { packedHash, viewIn } from './link.mjs';
@@ -112,7 +112,7 @@ const panelItems = (p) => p.evaluate(() => [...document.querySelectorAll('#rv-di
 }));
 
 // ---------------------------------------------------------------- tab A: a Python layer and a link to it
-const A = await fresh('A', inWorkbench(`http://127.0.0.1:${PORT}/index.html`));
+const A = await fresh('A', inAnnotate(`http://127.0.0.1:${PORT}/index.html`));
 let fA; try { fA = await hookOf(A); } catch (e) { check('A: the viewer starts', false, e.message); await finish(); }
 const CODE = `import numpy as np
 v = await ng.read(depth=3)
@@ -433,7 +433,7 @@ await B.ctx.close();
 // through the review panel like a link's, named after the file; nothing runs, and the only native dialog is the page's "Load the
 // project file ...?" before it loads anything.
 const LOAD = /^Load the project file /;
-const PF = await fresh('P', inWorkbench(`http://127.0.0.1:${PORT}/index.html`), null, (m) => LOAD.test(m));
+const PF = await fresh('P', inAnnotate(`http://127.0.0.1:${PORT}/index.html`), null, (m) => LOAD.test(m));
 try {
   await hookOf(PF);
   const { bytes } = await writeProject({ ng: state.ng, ui: state.ui });

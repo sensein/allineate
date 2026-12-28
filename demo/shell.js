@@ -216,7 +216,7 @@ function viewNow() {
   if (otherLink()) return null;                                                  // a link typed into this tab: the reload opens it
   const m = window.__modes; if (!m || (from.again && !startOver) || frameAgain) return undefined; if (m.structures.open || isLocal(current && current.image)) return null;
   const again = { explore: document.body.dataset.hwExplore, corrected: !!(current && current.corrected), aligned: !!(current && current.aligned) };
-  const as = (ng) => keptHash(linkText(ng)), search = m.mode === 'workbench' ? '?app=workbench' : '';   // a link never names Workbench (#450)
+  const as = (ng) => keptHash(linkText(ng)), search = '';
   try {
     const h = hook(); if (h && h.unread && h.unread()) return undefined;         // the frame was loaded again and has not read its view yet: what was kept stays
     const { ng } = linkView();
@@ -1532,7 +1532,7 @@ const review = installReviewPanel({
   toEditor: (sha) => {
     const o = editorOffers.get(sha); if (!o || framedBy().length) return;
     o.decision = 'approved'; $('pycode').value = o.code; $('pycode').dataset.from = o.source; $('pypanel').open = true;
-    delete $('pycode').dataset.demo; if (window.__modes) window.__modes.showCode();   // the drawer of Run in Annotate (#450); else Workbench with the Python pane open (#218)
+    delete $('pycode').dataset.demo; if (window.__modes) window.__modes.showCode();   // the drawer of Run in Annotate (#450)
     $('pyout').textContent = `Code from ${o.source}, put in the editor after your review (SHA-256 ${sha.slice(0, 16)}...). It has not been run.`;
   },
   discard: (sha) => { editorOffers.delete(sha); },

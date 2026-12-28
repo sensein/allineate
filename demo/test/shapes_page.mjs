@@ -4,7 +4,7 @@ import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
 import { failedRequests, listProblems } from './failed_requests.mjs';
-import { ctl, inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
+import { ctl, inAnnotate, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 const NAME = path.basename(process.argv[1], '_test.mjs'), ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8437), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
@@ -151,7 +151,7 @@ function shapeBox(s, grid, d0, d1) {
 }
 
 // ---------------------------------------------------------------- draw
-await page.goto(inWorkbench(`http://localhost:${PORT}/`));
+await page.goto(inAnnotate(`http://localhost:${PORT}/`));
 if (!(await hookReady(page))) { check('hook ready with the trace API', false); await done(); }
 let frame = ngFrame(page);
 await frame.waitForFunction(() => (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 });
@@ -246,4 +246,4 @@ export async function drawAfterReorder() {
   check('the layer rebuild keeps the reordered dimensions', order2.join() === order1.join(), `${order1} -> ${order2}`);
   return shapes;
 }
-export { page, frame, n, st, made, check, done, T, until, press, ctl, same, firstDiff, fetchBox, shapeBox, visibility, hookReady, ngFrame, ready, browser, watch, PORT, inWorkbench, VIEW };
+export { page, frame, n, st, made, check, done, T, until, press, ctl, same, firstDiff, fetchBox, shapeBox, visibility, hookReady, ngFrame, ready, browser, watch, PORT, inAnnotate, VIEW };

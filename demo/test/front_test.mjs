@@ -130,7 +130,7 @@ await p.context().close();
   await q.context().close(); }
 
 // 4. links skip the page
-for (const u of ['?sub=MITU01h3&stain=NN&sample=4', '?app=workbench', 'index.html#s=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { sub: 'MITU01h3', stain: 'NN', sample: '4' } }))]) {
+for (const u of ['?sub=MITU01h3&stain=NN&sample=4', '?app=annotate', 'index.html#s=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { sub: 'MITU01h3', stain: 'NN', sample: '4' } }))]) {
   const q = await open(BASE + u); check(`skips the page: ${u.slice(0, 34)}`, await shell(q) && !(await q.$('#front')) && await sees(q, '#hw-top')); await q.context().close(); }
 
 // 5. the first dataset opens in Explore; the name in the top bar leads back

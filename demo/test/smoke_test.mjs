@@ -82,7 +82,7 @@ await step('Python demo 03_blobs finds blobs on the default view', async () => {
 const MODEL = 'tiny_cells', VIEW_ZOOM = 0.4;   // Neuroglancer's crossSectionScale: about 1 um for each pixel
 await step(`a link with the retired model ${MODEL} opens with it, and Run works on a small view`, async () => {
   await page.setViewportSize({ width: 821, height: 400 });   // Workbench: the viewer beside the panels. Below 820 px they are stacked, and the viewer takes the whole width
-  await page.goto(linkWith(base + '?app=workbench&sub=MITU01', { model: MODEL, even: true }));
+  await page.goto(linkWith(base + '?app=annotate&sub=MITU01', { model: MODEL, even: true }));
   await page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 }); await page.waitForTimeout(8000);
   const named = await page.evaluate(() => [document.getElementById('model').selectedOptions[0]?.textContent, window.__shell.linkNotice]);
   await ctl(page, '#depth', 1); await page.evaluate((z) => { document.getElementById('ng').contentWindow.viewer.crossSectionScale.value = z; }, VIEW_ZOOM); await page.waitForTimeout(3000);

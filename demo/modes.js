@@ -671,10 +671,6 @@ function setControl(id, value) {
   }
   el.dispatchEvent(new Event("change"));
 }
-function section(title, open2 = true, ...kids) {
-  const d = h("details", { className: "hw-sec", open: open2 }, h("summary", {}, title), ...kids);
-  return d;
-}
 function download(name, text4, type) {
   const a2 = h("a", { download: name });
   a2.href = URL.createObjectURL(new Blob([text4], { type }));
@@ -2815,8 +2811,8 @@ function valueOf(t, key) {
 }
 var blockOf = (t) => `${t.props.dataset === void 0 ? "" : `${t.props.dataset}:`}${t.props.subject ?? ""}`;
 var blockOrder = (a2, b, compare) => (compare.dataset ?? byName)(String(a2.props.dataset ?? ""), String(b.props.dataset ?? "")) || (compare.subject ?? byName)(String(a2.props.subject ?? ""), String(b.props.subject ?? ""));
-var numberOf = (section2) => {
-  const m = /^(?:(?:section|slice|slab|sample|sec|s)[ _-]*)?(\d+)(?:[a-z]\d*)?$/i.exec(String(section2 ?? "").trim());
+var numberOf = (section) => {
+  const m = /^(?:(?:section|slice|slab|sample|sec|s)[ _-]*)?(\d+)(?:[a-z]\d*)?$/i.exec(String(section ?? "").trim());
   return m ? Number(m[1]) : void 0;
 };
 var by = (items, key) => {
@@ -3186,15 +3182,15 @@ function parseEntries(json, dataset2) {
   const entries = rows.map(obj).flatMap((e) => {
     const [p, f] = [obj(e.props), obj(e.facts)];
     const [id, subject, path, name] = [text2(e.id, 200), text2(p.subject, 80), text2(e.path, 1e3), text2(e.name, 120)];
-    const [section2, contrast] = [text2(f.section, 80), text2(f.contrast, 80)];
-    const sample = text2(p.sample, 80) || section2 || name || path.slice(path.lastIndexOf("/") + 1);
+    const [section, contrast] = [text2(f.section, 80), text2(f.contrast, 80)];
+    const sample = text2(p.sample, 80) || section || name || path.slice(path.lastIndexOf("/") + 1);
     const open2 = parseOpen(e.open, dataset2, version, path);
     if (!id || seen.has(id) || !subject || !sample || !open2) return [];
     seen.add(id);
     const [date, thumb] = [text2(p.date, 40), text2(e.thumb, 300)];
     const from = f.from === "measured" || f.from === "stated" || f.from === "assumed" ? f.from : void 0;
     const facts2 = {
-      ...section2 ? { section: section2 } : {},
+      ...section ? { section } : {},
       ...contrast ? { contrast } : {},
       ...typeof f.position === "number" && Number.isFinite(f.position) ? { position: f.position } : {},
       ...Number.isSafeInteger(f.order) ? { order: f.order } : {},
@@ -3247,8 +3243,7 @@ var PictureTurn = class {
 };
 
 // packages/app/src/modes/state.ts
-var MODES = ["explore", "annotate", "review", "workbench"];
-var SHOWN_MODES = ["explore", "annotate", "review"];
+var MODES = ["explore", "annotate", "review"];
 var isMode = (x) => typeof x === "string" && MODES.includes(x);
 var MODE_SPECS = {
   explore: {
@@ -3263,12 +3258,6 @@ var MODE_SPECS = {
     hint: "Judge labeled structures, or a queue of views",
     layout: "xy",
     ui: { showTopBar: false, showLayerPanel: false }
-  },
-  workbench: {
-    label: "Workbench",
-    hint: "All controls, and Python on the view",
-    layout: "keep",
-    ui: { showTopBar: null, showLayerPanel: null }
   }
 };
 var EXPLORE_GROUPS = ["dataset", "subject", "contrast", "region", "month"];
@@ -3299,11 +3288,12 @@ function decodeModes(ui, search) {
   const q = new URLSearchParams(search);
   const u = obj2(ui);
   const asked = q.get("app");
-  const raw = asked === "workbench" ? asked : (u.app === "workbench" ? null : u.app) ?? asked ?? void 0;
+  const raw = u.app ?? asked ?? void 0;
   const session = newSession();
   let notice = "";
   if (raw !== void 0) {
     if (isMode(raw)) session.mode = raw;
+    else if (raw === "workbench") notice = "The Workbench is gone. Models and Python are now in Annotate, under Run.";
     else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
   }
   session.annotate = decodeAnnotate(u.annotate);
@@ -3331,7 +3321,7 @@ function decodeAnnotate(x, base = DEFAULT_ANNOTATE) {
   return out2;
 }
 function encodeModes(s2) {
-  const out2 = { ...s2.mode === "workbench" ? {} : { app: s2.mode }, annotate: { ...s2.annotate } };
+  const out2 = { app: s2.mode, annotate: { ...s2.annotate } };
   if (s2.review) out2.review = { ...s2.review };
   const { group, order, filter } = s2.explore;
   const filtered = Object.keys(filter).length > 0;
@@ -4546,38 +4536,6 @@ function buildExplore(d) {
 }
 
 // packages/app/src/modes/pane.ts
-var PANE_KEY = "hw-py-pane";
-var PANE_MIN_W = 300;
-var PANE_MIN_H = 160;
-var VIEWER_MIN = 320;
-var PANE_STEP = 20;
-var PANE_BIG_STEP = 80;
-var defaultPane = () => ({ open: true, w: 0, h: 0 });
-var size2 = (x, min) => typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.max(min, Math.round(x)) : 0;
-function parsePane(raw) {
-  const d = defaultPane();
-  if (!raw) return d;
-  try {
-    const o = JSON.parse(raw);
-    if (!o || typeof o !== "object") return d;
-    return { open: typeof o.open === "boolean" ? o.open : d.open, w: size2(o.w, PANE_MIN_W), h: size2(o.h, PANE_MIN_H) };
-  } catch {
-    return d;
-  }
-}
-var serializePane = (s2) => JSON.stringify({ open: s2.open, w: size2(s2.w, PANE_MIN_W), h: size2(s2.h, PANE_MIN_H) });
-function clampPane(x, avail, min) {
-  const max = Math.max(min, avail - VIEWER_MIN);
-  return Math.round(Math.min(max, Math.max(min, x)));
-}
-function nudgePane(cur, key, shift, below) {
-  const step2 = shift ? PANE_BIG_STEP : PANE_STEP;
-  const grow = below ? "ArrowUp" : "ArrowLeft";
-  const shrink = below ? "ArrowDown" : "ArrowRight";
-  if (key === grow) return cur + step2;
-  if (key === shrink) return cur - step2;
-  return null;
-}
 var LIST_KEY = "hw-explore-panel";
 var LIST_WIDTHS = ["list", "thumbs", "closed"];
 var parseListWidth = (raw) => LIST_WIDTHS.find((w) => w === raw) ?? "list";
@@ -4629,7 +4587,6 @@ function firstLayout(search, hash, local = storage("localStorage"), session = st
     list: said ? viewLink ? "thumbs" : "list" : parseListWidth(read(local, LIST_KEY)),
     review: review.pending ? "set" : "queue",
     guest: review.guest,
-    py: parsePane(read(local, PANE_KEY)).open ? "open" : "closed",
     ...listed || startsEmpty(search, hash, session) ? { image: false } : {}
   };
 }
@@ -4639,7 +4596,6 @@ var PLAIN = {
   list: "list",
   review: "queue",
   guest: false,
-  py: "open",
   image: false
 };
 function safeLayout(search, hash, again) {
@@ -4852,7 +4808,7 @@ var web = (x) => {
   const url = URL.canParse(text3(o.url)) ? new URL(text3(o.url)) : null;
   return text3(o.name) && url?.protocol === "https:" ? { name: text3(o.name), url: url.href } : null;
 };
-function size3(bytes2) {
+function size2(bytes2) {
   const units = ["bytes", "kB", "MB", "GB", "TB", "PB"];
   let n = bytes2;
   let i = 0;
@@ -4865,10 +4821,10 @@ function size3(bytes2) {
 var STEP_PX = 1e3;
 async function viewAt(view, position, um) {
   const ng = obj3(view.ng);
-  const [size4, unit] = list2(obj3(ng.dimensions).x);
+  const [size3, unit] = list2(obj3(ng.dimensions).x);
   const at = list2(position);
-  if (view.v !== 1 || !num2(size4) || unit !== "m" || at.length !== 3 || !at.every(Number.isFinite)) return "";
-  const there = { ...view, ng: { ...ng, position: at, crossSectionScale: um / 1e6 / num2(size4) / STEP_PX } };
+  if (view.v !== 1 || !num2(size3) || unit !== "m" || at.length !== 3 || !at.every(Number.isFinite)) return "";
+  const there = { ...view, ng: { ...ng, position: at, crossSectionScale: um / 1e6 / num2(size3) / STEP_PX } };
   return `index.html${await packedHash(JSON.stringify(there)) ?? ""}`;
 }
 async function dataset(x) {
@@ -4893,7 +4849,7 @@ async function dataset(x) {
       marks: list2(pic.marks).map(obj3).map((m) => ({ text: text3(m.text), x: num2(m.x), y: num2(m.y) })).filter((m) => m.text)
     },
     what: [text3(o.species), text3(o.modality), stains.join(", ")].filter(Boolean).join(" · "),
-    amount: [text3(o.samples), text3(o.voxel), typeof o.bytes === "number" && o.bytes > 0 ? size3(o.bytes) : ""].filter(Boolean).join(" · "),
+    amount: [text3(o.samples), text3(o.voxel), typeof o.bytes === "number" && o.bytes > 0 ? size2(o.bytes) : ""].filter(Boolean).join(" · "),
     citation: [row.citation, ...list2(o.cite_also)].map(text3).filter(Boolean),
     note: text3(o.note),
     href
@@ -4944,14 +4900,12 @@ function draftTime(at, now = /* @__PURE__ */ new Date()) {
 var TITLE = {
   explore: "Choose what to open",
   annotate: "Nothing to annotate yet",
-  review: "Nothing to review yet",
-  workbench: "Nothing is open yet"
+  review: "Nothing to review yet"
 };
 var TEXT2 = {
   explore: "Take a sample from the list, one of the examples below, or data of your own.",
   annotate: "Open an image first: one of the examples below, or data of your own. All samples are in Explore.",
-  review: "Open a project with annotations, or an image. All samples are in Explore.",
-  workbench: "Models and Python work on the image on screen. Open one first. All samples are in Explore."
+  review: "Open a project with annotations, or an image. All samples are in Explore."
 };
 function installStart(d) {
   const { body } = document;
@@ -5782,7 +5736,7 @@ function runPanel(d) {
     rows.replaceChildren(
       ...list3.map((p, i) => {
         const name = `${labelName(p.label)} ${i + 1}`;
-        const size4 = sizeText({ area: p.area, unit: "mm" });
+        const size3 = sizeText({ area: p.area, unit: "mm" });
         const swatch = h("i", { className: "hw-swatch" });
         swatch.style.background = p.color;
         const notes = [p.holes ? `${s(p.holes, "hole")} not shown` : "", p.cut ? "reaches the edge of what was run" : ""].filter(Boolean);
@@ -5805,7 +5759,7 @@ function runPanel(d) {
             {
               type: "button",
               className: "hw-found-go",
-              title: [`${name}, plane ${p.plane}, ${size4}`, ...notes, "Go to it"].join(". "),
+              title: [`${name}, plane ${p.plane}, ${size3}`, ...notes, "Go to it"].join(". "),
               onclick: () => {
                 t?.goToProposal?.(p.id);
                 render();
@@ -5813,7 +5767,7 @@ function runPanel(d) {
             },
             swatch,
             h("span", {}, name),
-            h("span", { className: "region-meta" }, `z ${p.plane} · ${size4}`)
+            h("span", { className: "region-meta" }, `z ${p.plane} · ${size3}`)
           ),
           act("hw-found-keep", "Keep", "Keep", () => t?.keep?.([p.id])),
           act("hw-found-drop", "✕", "Remove", () => t?.discard?.([p.id]))
@@ -6198,11 +6152,11 @@ function blocksAround(views, layer, box) {
         const at = level.chunkDisplayDimensionIndices.map((d) => d < 0 ? 0 : level.curPositionInChunks[d] ?? 0);
         while (at.length < 3) at.push(0);
         if (!touches(l, at, box)) return;
-        const size4 = middle(level.effectiveVoxelSize);
-        const n = out2.get(size4) ?? { here: 0, missing: 0 };
+        const size3 = middle(level.effectiveVoxelSize);
+        const n = out2.get(size3) ?? { here: 0, missing: 0 };
         if (level.source.chunks.get(key)?.state === DRAWN) n.here++;
         else n.missing++;
-        out2.set(size4, n);
+        out2.set(size3, n);
       });
     }
   return out2;
@@ -6300,8 +6254,8 @@ function readReviewSet(text4) {
   for (const [id2, v] of map(j, "images", LIMITS2.images)) {
     const w = `images.${id2}`;
     const o = isObj3(v) ? v : (bad(w, "not an object"), {});
-    const size4 = (x) => x === null || isNum(x) && x >= 1e-6 && x <= 1e6;
-    const vox = Array.isArray(o.voxel) && o.voxel.length === 3 && o.voxel.every(size4) ? o.voxel : null;
+    const size3 = (x) => x === null || isNum(x) && x >= 1e-6 && x <= 1e6;
+    const vox = Array.isArray(o.voxel) && o.voxel.length === 3 && o.voxel.every(size3) ? o.voxel : null;
     if (!vox) bad(`${w}.voxel`, "three sizes in the order z, y, x (null when one is not known)");
     const base = {
       title: str2(o, "title", w, 200) ?? id2,
@@ -6504,8 +6458,8 @@ var shownVersion = (s2) => s2.versions[s2.versions.length - 1];
 function wrongSlab(im, o) {
   if (im.dandiset !== o.dandiset) return `it is of dandiset ${im.dandiset}, and this page has slabs of ${o.dandiset}`;
   for (const k of ["subject", "sample", "session"]) if (im[k] !== o[k]) return `there is no ${k} ${im[k]}`;
-  const size4 = im.voxel.map((v, i) => Math.abs((v ?? 0) / (o.voxel[i] ?? 1) - 1));
-  if (size4.some((d) => !(d <= 5e-3)))
+  const size3 = im.voxel.map((v, i) => Math.abs((v ?? 0) / (o.voxel[i] ?? 1) - 1));
+  if (size3.some((d) => !(d <= 5e-3)))
     return `the set gives a voxel of ${im.voxel.join(" x ")} um, the slab has ${o.voxel.map((v) => +v.toFixed(4)).join(" x ")} um`;
   for (const [stain, ids] of Object.entries(im.stains)) {
     const on = Object.hasOwn(o.strips, stain) ? o.strips[stain] : void 0;
@@ -8602,10 +8556,10 @@ Cancel, and press "Save my answers" to keep them.`);
     const place = { center: [p.center[0] / u, p.center[1] / v], field: [p.field[0] / u, p.field[1] / v] };
     if (what === "place" && m.axis === p.axis) return frame(p.axis, m.at, place.center, [place.field[0] * 1.6, place.field[1] * 1.6]);
     const box = boxOf(outlinesWith(s2, m));
-    const size4 = [box.max[0] - box.min[0], box.max[1] - box.min[1]];
+    const size3 = [box.max[0] - box.min[0], box.max[1] - box.min[1]];
     const mid = [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2];
     const least = (k) => m.axis === p.axis ? place.field[k] * 0.2 : 0;
-    const f = [Math.max(size4[0] * 1.8, least(0)), Math.max(size4[1] * 1.8, least(1))];
+    const f = [Math.max(size3[0] * 1.8, least(0)), Math.max(size3[1] * 1.8, least(1))];
     frame(m.axis, m.at, mid, f);
   }
   const viewAxis = () => overlay?.o.view()?.normal ?? null;
@@ -9390,7 +9344,7 @@ async function installModes(o) {
   const app = byId("app");
   const modeButtons = /* @__PURE__ */ new Map();
   const switcher = h("nav", { id: "hw-modeswitch", "aria-label": "Mode" });
-  for (const m of SHOWN_MODES) {
+  for (const m of MODES) {
     const b = h("button", {
       type: "button",
       textContent: MODE_SPECS[m].label,
@@ -9513,32 +9467,7 @@ async function installModes(o) {
     chan.removeAttribute("style");
     chan.open = true;
   }
-  const dataSec = section("Data", true);
-  adopt(dataSec, ["stain", "sub", "sample", "session", "mode", "strip"]);
-  const modelSec = section("Model", true);
-  adopt(modelSec, ["model", "modelstain", "showexp", "expwarn", "modelnote", "depth", "runrow", "modelreads", "auto"]);
-  const displaySec = section("Display", true);
-  adopt(displaySec, ["segalpha", "fit", "regen"]);
-  const aboutSec = section("Info and about", true);
-  adopt(aboutSec, ["legend"]);
   const info = byId("info");
-  const aside = document.querySelector("aside");
-  if (aside) {
-    for (const n of [...aside.querySelectorAll(":scope > h1, :scope > p.sub, :scope > p.note")]) aboutSec.append(n);
-  }
-  aboutSec.append(
-    h(
-      "p",
-      { className: "note" },
-      "Browsing samples is in ",
-      h("a", { href: "#", onclick: (e) => (e.preventDefault(), showData()) }, "Explore"),
-      ", tracing in ",
-      h("a", { href: "#", onclick: (e) => (e.preventDefault(), setMode("annotate")) }, "Annotate"),
-      "."
-    )
-  );
-  panel("workbench", "above", h("span", {}, "Workbench is going away. Models and Python will move to Annotate.")).id = "hw-going";
-  panel("workbench", "left", h("h3", {}, "All controls"), dataSec, modelSec, displaySec, aboutSec);
   let notice = null;
   const explore = buildExplore({
     shell,
@@ -10478,66 +10407,6 @@ async function installModes(o) {
     ),
     h("p", { className: "note" }, "Decisions are kept in this page only (export them as JSON or CSV); project files do not hold them yet.")
   );
-  const wbCode = h("div", { className: "hw-wb-code" });
-  adopt(wbCode, ["pydemo", "pycode"]);
-  const wbRun = h("div", { className: "hw-row" });
-  adopt(wbRun, ["pyrun", "pyselftest"]);
-  const tabs = h("div", { className: "hw-tabs", role: "tablist" });
-  const tabBody = h("div", { className: "hw-tabbody" });
-  adopt(wbCode, ["pyreads"]);
-  const consoleTab = h("div", { dataset: { tab: "console" } });
-  adopt(consoleTab, ["pyout", "pynote"]);
-  const figTab = h(
-    "div",
-    { dataset: { tab: "figures" }, hidden: true },
-    h(
-      "p",
-      { className: "note" },
-      "Figures (PNG images from the code, e.g. matplotlib) will appear here once the Python bridge can send images to the page (planned, #19)."
-    )
-  );
-  const layerList = h("ul", { id: "hw-wb-layers" });
-  const layTab = h(
-    "div",
-    { dataset: { tab: "layers" }, hidden: true },
-    h("p", { className: "note" }, "Layers in the view: show or hide them (nothing is deleted)."),
-    layerList
-  );
-  tabBody.append(consoleTab, figTab, layTab);
-  for (const [k, label] of [
-    ["console", "Console"],
-    ["figures", "Figures"],
-    ["layers", "Layers"]
-  ]) {
-    const b = h(
-      "button",
-      { type: "button", role: "tab", dataset: { tab: k }, "aria-selected": String(k === "console"), onclick: () => showTab(k) },
-      label
-    );
-    tabs.append(b);
-  }
-  const pyPane = panel("workbench", "right", h("h3", {}, "Python on this view"), wbCode, wbRun, tabs, tabBody);
-  pyPane.id = "hw-pypane";
-  pyPane.setAttribute("role", "region");
-  pyPane.setAttribute("aria-label", "Python on this view");
-  const pyHandle = h("button", { type: "button", id: "hw-py-handle", "aria-controls": "hw-pypane", "aria-expanded": "true" });
-  const pySplit = h("div", { className: "hw-split", id: "hw-py-split", dataset: { for: "workbench" } }, pyHandle);
-  app.append(pySplit);
-  let pane = defaultPane();
-  try {
-    pane = parsePane(localStorage.getItem(PANE_KEY));
-  } catch {
-  }
-  let savedOpen = pane.open;
-  const narrow = window.matchMedia("(max-width:820px)");
-  const stacked = () => narrow.matches;
-  const paneSize = () => stacked() ? pyPane.getBoundingClientRect().height : pyPane.getBoundingClientRect().width;
-  function savePane() {
-    try {
-      localStorage.setItem(PANE_KEY, serializePane({ ...pane, open: savedOpen }));
-    } catch {
-    }
-  }
   function ngResize() {
     requestAnimationFrame(() => {
       try {
@@ -10546,107 +10415,11 @@ async function installModes(o) {
       }
     });
   }
-  function applyPane() {
-    document.body.dataset.hwPy = pane.open ? "open" : "closed";
-    for (const [k, v] of [
-      ["--hw-py-w", pane.w],
-      ["--hw-py-h", pane.h]
-    ])
-      if (v) app.style.setProperty(k, `${v}px`);
-      else app.style.removeProperty(k);
-    pyHandle.setAttribute("aria-expanded", String(pane.open));
-    pyHandle.setAttribute("aria-label", "Python pane");
-    pyHandle.setAttribute(
-      "aria-keyshortcuts",
-      stacked() ? "Enter Space ArrowUp ArrowDown Shift+ArrowUp Shift+ArrowDown" : "Enter Space ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight"
-    );
-    pyHandle.textContent = stacked() ? pane.open ? "▾" : "▴" : pane.open ? "›" : "‹";
-    pyHandle.title = `${pane.open ? "Collapse" : "Expand"} the Python pane (Enter or Space); arrow keys or dragging the divider resize it`;
-  }
-  function setPaneOpen(open2, save2 = true) {
-    if (save2) savedOpen = open2;
-    if (pane.open === open2) return;
-    pane.open = open2;
-    applyPane();
-    if (save2) savePane();
-    ngResize();
-  }
-  function showPythonPane() {
-    if (session.mode !== "workbench") setMode("workbench");
-    setPaneOpen(true, false);
-  }
   function showCode() {
-    if (session.mode !== "annotate") return showPythonPane();
+    if (session.mode !== "annotate") setMode("annotate");
     setList(true);
     runs.showCode();
   }
-  function sizePane(x) {
-    if (stacked()) pane.h = clampPane(x, window.innerHeight, PANE_MIN_H);
-    else pane.w = clampPane(x, document.querySelector("main").getBoundingClientRect().width + (pane.open ? paneSize() : 0), PANE_MIN_W);
-    if (!pane.open) savedOpen = true;
-    pane.open = true;
-    applyPane();
-  }
-  pyHandle.addEventListener("keydown", (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const next = nudgePane(pane.open ? paneSize() : 0, e.key, e.shiftKey, stacked());
-    if (next === null) return;
-    e.preventDefault();
-    if (!pane.open) {
-      if (next > 0) setPaneOpen(true);
-      return;
-    }
-    sizePane(next);
-    savePane();
-    ngResize();
-  });
-  let drag = null;
-  let dragged = false;
-  let pointerToggled = false;
-  pyHandle.addEventListener("click", () => {
-    if (!pointerToggled) setPaneOpen(!pane.open);
-  });
-  pySplit.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0) return;
-    drag = { x: e.clientX, y: e.clientY, size: pane.open ? paneSize() : 0, id: e.pointerId, onHandle: e.target === pyHandle };
-    dragged = false;
-    pySplit.setPointerCapture(e.pointerId);
-  });
-  pySplit.addEventListener("pointermove", (e) => {
-    if (!drag || e.pointerId !== drag.id) return;
-    const d = stacked() ? drag.y - e.clientY : drag.x - e.clientX;
-    if (!dragged && Math.abs(d) < 4) return;
-    if (!dragged) document.body.classList.add("hw-dragging");
-    dragged = true;
-    const x = drag.size + d;
-    if (!pane.open && x < (stacked() ? PANE_MIN_H : PANE_MIN_W) / 2) return;
-    sizePane(x);
-  });
-  const endDrag = (e) => {
-    if (!drag || e.pointerId !== drag.id) return;
-    const { onHandle } = drag;
-    drag = null;
-    if (dragged) {
-      document.body.classList.remove("hw-dragging");
-      savePane();
-      ngResize();
-    } else if (onHandle && e.type === "pointerup") setPaneOpen(!pane.open);
-    else return;
-    pointerToggled = true;
-    setTimeout(() => pointerToggled = false, 0);
-  };
-  pySplit.addEventListener("pointerup", endDrag);
-  pySplit.addEventListener("pointercancel", endDrag);
-  narrow.addEventListener("change", () => {
-    applyPane();
-    ngResize();
-  });
-  applyPane();
-  const showTab = (k) => {
-    for (const b of tabs.querySelectorAll("button")) b.setAttribute("aria-selected", String(b.dataset.tab === k));
-    for (const d of tabBody.children) d.hidden = d.dataset.tab !== k;
-    if (k === "layers") renderWbLayers();
-  };
   const hook = () => {
     const x = shell.hook();
     return x && x.ready && x.core ? x : null;
@@ -10681,7 +10454,7 @@ async function installModes(o) {
       return false;
     }
   }
-  const ngButtons = [explore.view, displaySec].map((at) => {
+  const ngButtons = [explore.view].map((at) => {
     const b = h("button", { type: "button", className: "hw-ng-panel", onclick: () => toggleNgPanel() }, "Neuroglancer panel");
     b.title = "Neuroglancer's own controls of a layer: all sliders, and the program that draws it";
     at.append(b);
@@ -10707,7 +10480,6 @@ async function installModes(o) {
     render();
     if (to === "annotate") enterAnnotate();
     if (to === "review") enterReview();
-    if (to === "workbench") renderWbLayers();
   }
   function chooseMode(to, then = () => setMode(to)) {
     if (session.mode !== "annotate" || to === "annotate" || !shell.askShape || !shell.hook()?.trace?.info?.().drawing) return then();
@@ -10726,7 +10498,7 @@ async function installModes(o) {
     document.body.dataset.hwMode = session.mode;
     closePop();
     placeNotes();
-    if (info) (session.mode === "workbench" ? aboutSec : explore.infoSlot).append(info);
+    if (info) explore.infoSlot.append(info);
     structures.setActive(session.mode === "review");
     placeShared();
     placePlanes();
@@ -11416,21 +11188,6 @@ async function installModes(o) {
     else download(`review-${stamp}.csv`, reviewCsv(review), "text/csv");
     exportedRecords = review.records;
   }
-  function renderWbLayers() {
-    const c = core();
-    const v = viewer();
-    if (!c || !v) return;
-    layerList.replaceChildren(
-      ...c.layers().map((l) => {
-        const cb = h("input", {
-          type: "checkbox",
-          checked: l.visible !== false,
-          onchange: () => setLayersVisible(v, [l.name], cb.checked)
-        });
-        return h("li", {}, h("label", { className: "check" }, cb, `${l.name} (${l.type ?? "layer"})`));
-      })
-    );
-  }
   function finishName() {
     const at = document.activeElement;
     if (!(at instanceof HTMLInputElement) || !at.matches("#hw-name, #trace-annotator")) return;
@@ -11599,7 +11356,6 @@ async function installModes(o) {
     m.style.setProperty("--hw-head", `${head}px`);
   }
   let seenCore = null;
-  const seenPy = /* @__PURE__ */ new Set();
   function renderDataLine() {
     const cur = shell.current;
     const strip = byId("strip");
@@ -11648,11 +11404,6 @@ async function installModes(o) {
       if (session.mode === "annotate") enterAnnotate(true);
       if (session.mode === "review") enterReview();
     }
-    const pending = shell.hook()?.pendingPy ?? [];
-    if (pending.some((p) => !seenPy.has(p.id))) {
-      for (const p of pending) seenPy.add(p.id);
-      showPythonPane();
-    }
     sayPart();
     renderStains();
     placeFeet();
@@ -11678,7 +11429,6 @@ async function installModes(o) {
     if (session.mode === "explore" && tick % 2 === 0) {
       explore.tick();
     }
-    if (session.mode === "workbench" && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
   }, 400);
   const first = safeLayout(o.search, o.hash, o.again);
@@ -11714,7 +11464,6 @@ async function installModes(o) {
       return { dataset: dataset2, all: !Object.values(rest).some(Boolean) };
     },
     openFirst: explore.openFirst,
-    showPythonPane,
     showCode,
     linkState: () => encodeModes(session),
     get session() {
@@ -11764,7 +11513,6 @@ export {
   MODE_SPECS,
   REASONS,
   RUN_KEY,
-  SHOWN_MODES,
   TOOLS,
   blindHides,
   clampIndex,
