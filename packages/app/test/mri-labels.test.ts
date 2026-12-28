@@ -1,7 +1,7 @@
 // The labels in the space of the MRI, read in parts and cut in the plane of a slab (issue #419).
 import { describe, expect, it } from 'vitest';
 import type { Affine } from '../src/compare/slab-mri.js';
-import { inverse, planeCut } from '../src/regions/mri.js';
+import { framesOf, inverse, planeCut } from '../src/regions/cuts.js';
 import { type Cut, LabelError, type LabelVolume, labelVolumes } from '../src/regions/zarr.js';
 
 const enc = (x: unknown) => new TextEncoder().encode(JSON.stringify(x));
@@ -137,4 +137,37 @@ describe('the plane of a slab in the MRI', () => {
     expect([c.cut.width, c.cut.height]).toEqual([8, 8]);
     expect(planeCut(place, vol, 9000)).toBeNull();
   });
+});
+
+describe('the planes of an image on screen', () => {
+  // voxels of 120 um, z, y, x, with the edge of the first one at -1000, -2000 and -3000 um
+  const matrix = [
+    [120, 0, 0, -1000],
+    [0, 120, 0, -2000],
+    [0, 0, 120, -3000],
+  ];
+  const first: [number, number, number] = [-760, -1760, -2760]; // labels of 480 um
+  const vol = { um: [480, 480, 480] as [number, number, number], first, size: [10, 20, 30] as [number, number, number] };
+  it('cuts each axis through the middle of the voxels, right and down as the views show it', () => {
+    const f = framesOf(matrix, [120, 120, 120], first)!;
+    const at = { z: 2, y: 5, x: 7 }; // voxel of the labels
+    const row = { z: 0, y: 1, x: 2 };
+    for (const [axis, right, down] of [
+      ['z', 'x', 'y'],
+      ['y', 'x', 'z'],
+      ['x', 'y', 'z'],
+    ] as const) {
+      // the middle of that voxel in the viewer: 4 voxels each
+      const through = f[axis]!.off[2] + (at[axis] * 4 + 2) * f[axis]!.sp[2];
+      expect(through / 480).toBeCloseTo(at[axis]);
+      const c = planeCut(f[axis]!.place, vol, through)!;
+      expect([c.cut.width, c.cut.height]).toEqual([vol.size[row[right]], vol.size[row[down]]]);
+      const u = (f[axis]!.off[0] + (at[right] * 4 + 2) * f[axis]!.sp[0] - c.left) / c.step;
+      const v = (f[axis]!.off[1] + (at[down] * 4 + 2) * f[axis]!.sp[1] - c.top) / c.step;
+      expect([u, v].map(Math.round)).toEqual([at[right], at[down]]);
+      const voxel = c.cut.first.map((o, i) => Math.round(o + u * c.cut.right[i]! + v * c.cut.down[i]!));
+      expect(voxel).toEqual([2, 5, 7]);
+    }
+  });
+  it('has none for an image without a place', () => expect(framesOf(matrix.map(() => [0, 0, 0, 0]), [120, 120, 120], first)).toBeNull()); // prettier-ignore
 });

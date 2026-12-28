@@ -19,7 +19,8 @@ export interface LabeledImage {
   path?: string;
   sub: string;
   session?: string;
-  sample: string;
+  /** none: an image of more than one sample, as the MRI of a whole brain */
+  sample?: string;
 }
 export interface LabelSet {
   /** its name in links: `HOMBA`, `brainchopRegions` */
@@ -41,6 +42,8 @@ export interface LabelSet {
   toImage?: Affine;
   /** the same labels in the space of the MRI that they came from, for all of it */
   mri?: LabelAt;
+  /** they fill the volume of the image on screen, in its own space (um): cut as the views cut it (volume.ts) */
+  volume?: boolean;
 }
 /** rows of 2 x 3 numbers: y and x from y, x and 1 */
 export type Affine = readonly [readonly [number, number, number], readonly [number, number, number]];
@@ -76,11 +79,11 @@ export function matches(path: string, glob: string): boolean {
   return path.length - last.length >= i && path.endsWith(last);
 }
 
-/** subject and sample of an opened image, from its name; null when it does not say them */
+/** subject and sample of an opened image, from its name; null when it does not say of whom it is */
 export function imageOf(path: string): LabeledImage | null {
   const say = (k: string) => new RegExp(`(?:^|_)${k}-([A-Za-z0-9]{1,80})(?=[_.])`).exec(nameOf(path))?.[1];
   const [sub, sample, session] = [say('sub'), say('sample'), say('ses')];
-  return sub && sample ? { path, sub, sample, ...(session ? { session } : {}) } : null;
+  return sub ? { path, sub, ...(sample ? { sample } : {}), ...(session ? { session } : {}) } : null;
 }
 
 /** what the list of datasets (demo/collections/index.json) says of the labels of a dataset; null: of the one whose slabs are put together from strips */
@@ -124,6 +127,8 @@ export function affineOf(x: unknown): Affine | null {
   const size = Math.abs(a * d - b * c);
   return size > 0.25 && size < 4 ? (x as unknown as Affine) : null;
 }
+/** the label sets of a store of slabs, in the order of the menu */
+const ORDER = ['regions', 'layers', 'ba4445'];
 /** a name of a group or a label image: one step down */
 const STEP = /^[A-Za-z0-9][A-Za-z0-9-]{0,80}$/;
 
@@ -208,6 +213,36 @@ async function ofSection(
   return sets.flat().sort((a, b) => +sure(a.label!) - +sure(b.label!));
 }
 
+/** The labels of a whole brain, where the image on screen is the one that they say they lie on: `SpatialReference` is its path. */
+async function ofWhole(
+  file: { path: string; url: string },
+  root: Record<string, unknown>,
+  image: string,
+  get: Get,
+  signal?: AbortSignal,
+): Promise<LabelSet[]> {
+  const group = root.hemisphere;
+  if (typeof group !== 'string' || !STEP.test(group)) return [];
+  const read = async (path: string) => obj(obj(await get(`${file.url}${group}/labels/${path}zarr.json`, signal, JSON_BYTES)).attributes);
+  const listed = obj((await read('')).ome).labels;
+  const has = Array.isArray(listed) ? listed.filter((l): l is string => typeof l === 'string' && STEP.test(l)).slice(0, 24) : [];
+  const at = (l: string) => (ORDER.includes(l) ? ORDER.indexOf(l) : ORDER.length);
+  const sets = await Promise.all(
+    has
+      .sort((a, b) => at(a) - at(b))
+      .map(async (label): Promise<LabelSet | null> => {
+        const own = obj((await read(`${label}/`)).allineate);
+        const on = own.SpatialReference;
+        if (on !== image && on !== `bids:raw:${image}` && pathOf(on) !== image) return null;
+        const side = { ...obj(obj(root.same_for_all_slabs)[label]), ...own };
+        const key = label.replace(/-/g, '');
+        const path = `${file.path}/${group}/${label}`;
+        return { key, name: NAMES[label] ?? label, path, url: file.url, group, label, side, table: null, volume: true };
+      }),
+  );
+  return sets.filter((s) => s !== null);
+}
+
 /** The labels of a sample in the store of its subject. Its root lists the samples, and holds what is the same for all of them. */
 async function inStore(place: LabelPlace, image: LabeledImage, get: Get, signal?: AbortSignal): Promise<LabelSet[] | null> {
   const [before, after] = place.store!.split('*') as [string, string];
@@ -221,11 +256,12 @@ async function inStore(place: LabelPlace, image: LabeledImage, get: Get, signal?
   const slabs = Array.isArray(root.slabs) ? root.slabs.map(obj) : [];
   const slab = slabs.find((s) => s.sample === image.sample && (!image.session || s.session === image.session));
   const has = slab && Array.isArray(slab.labels) ? slab.labels : [];
+  if (!slab && image.path) return ofWhole(file, root, image.path, get, signal);
   if (!slab || !WORD.test(String(slab.session))) return [];
   const group = `sample-${image.sample}_ses-${String(slab.session)}`;
   const own = await about(`${group}/`);
   const hemisphere = root.hemisphere;
-  const names = ['regions', 'layers', 'ba4445'].filter((n) => has.includes(n));
+  const names = ORDER.filter((n) => has.includes(n));
   return Promise.all(
     names.map(async (label): Promise<LabelSet> => {
       const side = { ...obj(obj(root.same_for_all_slabs)[label]), ...own, ...(await about(`${group}/labels/${label}/`)) };
@@ -250,11 +286,12 @@ async function inStore(place: LabelPlace, image: LabeledImage, get: Get, signal?
 
 /** The label files of an image, in the order of the patterns; none when the dataset has none for it. */
 export async function findLabels(place: LabelPlace, image: LabeledImage, get: Get, signal?: AbortSignal): Promise<LabelSet[]> {
-  if (![image.sub, image.sample, image.session ?? 'x'].every((w) => WORD.test(w))) return [];
+  if (![image.sub, image.sample ?? 'x', image.session ?? 'x'].every((w) => WORD.test(w))) return [];
   if (place.store) {
     const sets = await inStore(place, image, get, signal);
     if (sets || !place.files) return sets ?? [];
   }
+  if (!image.sample) return [];
   const who = `sub-${image.sub}${image.session ? `_ses-${image.session}` : ''}_sample-${image.sample}_`;
   const listed = await assets(place, { glob: `derivatives/*${who}*`, page_size: '200' }, get, signal);
   const rows = listed.filter((r) => nameOf(r.path).startsWith(who));
