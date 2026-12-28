@@ -119,7 +119,10 @@ export function groupShapes(o: GroupInput): Group[] {
   const q = o.query.trim().toLowerCase();
   const hit = (r: PanelRegion) =>
     (o.filter === 'all' || (o.filter === 'here' ? r.here : o.filter === 'open' ? !!r.open : !r.saved)) &&
-    (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ''} ${r.on ?? r.plane} ${whose(r)}`.toLowerCase().includes(q));
+    (!q ||
+      `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ''} ${r.on ?? `${r.plane} ${planeShort(r)}`} ${whose(r)}`
+        .toLowerCase()
+        .includes(q));
   // one pass over the shapes: a file can have thousands of them, each with a label of its own
   for (const r of o.regions) {
     const g = group(r.label);
@@ -151,13 +154,18 @@ const fills = (r: PanelRegion): boolean => !!(r.fill || r.filling);
 export const kindText = (r: PanelRegion): string =>
   fills(r) ? (r.mode === 'subtract' ? 'cuts out' : 'filled') : r.closed ? 'closed outline' : 'open line';
 export const iconOf = (r: PanelRegion): string => (fills(r) ? 'full' : r.closed ? 'shut' : 'open');
-/** plane 1181, or plane x 340 of a cut; with the planes that it fills when it is thick */
+/** plane 1181, or plane x 340 of a cut; with the planes that it fills when it is thick, or these alone */
 export function planeText(r: PanelRegion): string {
   if (r.on) return `on the ${r.on}`;
   const [a, b] = r.planes;
-  const thick = b - a > 6 || (!r.drawnHere && b > a);
-  return `${r.axis === 'z' ? 'plane' : `plane ${r.axis}`} ${r.plane}${thick ? ` (fills ${a} to ${b})` : ''}`;
+  const axis = r.axis === 'z' ? '' : `${r.axis} `;
+  if (rangeOnly(r)) return `planes ${axis}${a} to ${b}`;
+  return `plane ${axis}${r.plane}${b - a > 6 ? ` (fills ${a} to ${b})` : ''}`;
 }
+/** a thick shape from a link or a file: nobody knows on which of its planes it was drawn, so no single one is named */
+const rangeOnly = (r: PanelRegion): boolean => !r.drawnHere && r.planes[1] > r.planes[0];
+/** "z 1181" in the list; "z 1120–1151" when only the planes that it fills are known */
+export const planeShort = (r: PanelRegion): string => `${r.axis} ${rangeOnly(r) ? r.planes.join('–') : r.plane}`;
 /**
  * what is known of a shape, in two short lines. Who drew it is said as it is stored: a name in a file is not checked. It is cut when it
  * is long, and its invisible characters are shown, so that it cannot turn around the words after it, such as "from a file"
@@ -401,7 +409,7 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       go.append(said);
     }
     if (!r.saved) go.append(h('i', { className: 'region-saved', role: 'img', title: 'Not saved yet', 'aria-label': 'Not saved yet' }));
-    const facts = [whose(r), r.on ? `drawn on the ${r.on}` : `${r.axis} ${r.plane}`, r.filling ? 'filling …' : r.on ? '' : stain];
+    const facts = [whose(r), r.on ? `drawn on the ${r.on}` : planeShort(r), r.filling ? 'filling …' : r.on ? '' : stain];
     go.append(h('span', { className: 'region-meta' }, facts.filter(Boolean).join(' · ')));
     const shown = eye(r.hidden, name, 'Hide or show in this view (H). Files keep it', () => d.hide([r.id], !r.hidden));
     const kept = r.keeps?.includes('delete') ? (r.fixed ?? '') : '';
