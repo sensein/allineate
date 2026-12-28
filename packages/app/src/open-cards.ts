@@ -10,6 +10,7 @@ import type { CatalogSlab, Sample } from './modes/catalog.js';
 import { h } from './modes/dom.js';
 
 export interface FoundSlab {
+  dataset: string;
   sub: string;
   sample: string;
   stain: string;
@@ -265,7 +266,7 @@ export function installCards(o: {
         await o.open.image({ dataset: d.id, assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], view, opening });
       } else
         await o.open.slab({
-          ...{ sub: s.sub, sample: x.sample, stain: x.stain, session: x.sessions[0], opening },
+          ...{ dataset: d.id, sub: s.sub, sample: x.sample, stain: x.stain, session: x.sessions[0], opening },
           channels: channelsWith(s, x).map((q) => q.stain),
           skip: s.stains.flatMap((q) => q.broken),
         });
