@@ -10,6 +10,7 @@
 // Env: SITE=<assembled tree> (production and preview; PREVIEW_SITE=<another tree> for the preview), SHOT_DIR, PORT, PYTHON.
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
+import { tinyModels } from './tiny_model.mjs';
 import { watchCsp } from './csp_watch.mjs';
 import { failedRequests, listProblems } from './failed_requests.mjs';
 import { placed } from './placed.mjs';
@@ -62,6 +63,7 @@ const step = async (name, fn) => {
   try { r = await fn(); } catch (e) { r = [false, 'error: ' + String(e.message || e).split('\n')[0].slice(0, 1200)]; }
   check(name, r[0], r[1], (Date.now() - ts) / 1000);
 };
+await tinyModels(ctx);
 let page = await ctx.newPage();   // step 4 opens production in a second tab, the preview tab staying open
 const ngFrame = () => page.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
 const ngLayers = () => page.evaluate(() => (document.getElementById('ng')?.contentWindow?.viewer?.state.toJSON().layers || []).map((l) => ({ name: l.name, type: l.type, source: JSON.stringify(l.source || '') })));
@@ -109,10 +111,10 @@ const pickSlab = async () => {   // a stitched slab of another sample than the d
   await hookReady(); await page.waitForTimeout(5000);
   return first ? `${want}, opened on a second pick (the first: ${JSON.stringify(first)})` : want;
 };
-// A light model on a small, close view, by name: it left the menu (#177). It counts when the cells it found are in the labels on the
+// The tiny network of the unit tests on a small, close view. It counts when the cells it found are in the labels on the
 // screen (a layer with the right name is not enough), and when its files are those of the site `base`. `from`: where the requests of
 // this page begin in `files`.
-const MODEL = 'fable_blobs_v2';
+const MODEL = 'tiny_cells';
 const runModel = async (base, from) => {
   await page.setViewportSize({ width: 640, height: 480 }); await ctl(page, '#depth', 1); await page.waitForTimeout(3000);
   const zoom = (s) => page.evaluate((s_) => { const c = window.__shell.hook().core.viewer.crossSectionScale, was = c.value; c.value = s_; return was; }, s);
@@ -123,7 +125,7 @@ const runModel = async (base, from) => {
   while (!msg && Date.now() - ts < 300000) { await page.waitForTimeout(500); msg = await done(since); }
   // the cells found, and how many of them have a label of their own at their center
   const labels = () => page.evaluate(() => {
-    const h = window.__shell.hook(), last = h.last || {}, seg = h.core.viewer.layerManager.managedLayers.find((l) => l.name.startsWith('allineate cell segmentation'));
+    const h = window.__shell.hook(), last = h.last || {}, seg = h.core.viewer.layerManager.managedLayers.find((l) => l.name.startsWith('allineate nucleus segmentation'));
     const found = (h.viewState().layers.find((l) => l.name === 'allineate detections') || {}).annotations || [];
     const at = found.map((c) => String((seg && seg.layer && seg.layer.getValueAt(Float32Array.from(c.center), {})) || 0)).filter((v) => v !== '0');
     return { model: last.model, cells: last.n, cached: last.cached, found: found.length, labeled: new Set(at).size };
@@ -132,8 +134,8 @@ const runModel = async (base, from) => {
   if (/^segmentation: /.test(msg || '')) for (const t = Date.now(); !good(cells = await labels()) && Date.now() - t < 60000;) await page.waitForTimeout(500);   // the labels come a moment after the message
   await zoom(far); await page.setViewportSize({ width: 1500, height: 900 });
   const asked = files.slice(from).filter((f) => f.pg === page).map((f) => f.url), other = asked.filter((u) => !u.startsWith(base + 'models/') && u !== base + 'runtime-worker.js');
-  const own = [`models/${MODEL}.json`, 'runtime-worker.js'].every((f) => asked.includes(base + f));
-  return [!!cells && good(cells) && own && !other.length, `${String(msg).slice(0, 120)} | ${JSON.stringify(cells)} | ${asked.length} files, ${other.length ? `not its own: ${[...new Set(other)].slice(0, 3).join(', ')}` : own ? 'all its own' : 'the model or its worker is not among them'}`];
+  const own = ['models/registry.json', 'models/weights/cells3d.onnx', 'runtime-worker.js'].every((f) => asked.includes(base + f));
+  return [!!cells && good(cells) && own && !other.length, `${String(msg).slice(0, 120)} | ${JSON.stringify(cells)} | ${asked.length} files, ${other.length ? `not its own: ${[...new Set(other)].slice(0, 3).join(', ')}` : own ? 'all its own' : 'the registry, the weights or the worker are not among them'}`];
 };
 // what the slab layers are, for the failure detail (origins dropped): an intermittent failure here needs to show which source it saw
 const slabDetail = async () => (await ngLayers()).map((l) => `${l.type}:${l.name}=${l.source.replace(/https?:\/\/[^/"]+/g, '').slice(0, 110)}`).join(' ; ');

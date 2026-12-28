@@ -987,9 +987,10 @@ window.__hwNg.setImage = async (info) => {
     if (typeof s === 'string' || !s || Array.isArray(s)) return Array.isArray(s) ? l : { ...l, source: nu };
     return { ...l, source: { ...s, url: nu, ...(s.transform && s.transform.outputDimensions ? { transform: od(s.transform) } : {}) } };
   });
-  viewer.state.restoreState(st); viewer.position.restoreState(names.map((k, q) => pos[q]));
+  st.displayDimensions = info.shape === 'volume' ? ['x', 'y', 'z'] : ['x', 'y'];   // as fileNgState
+  core.restoreView(st);
   for (let t = 0; t < 40; t++) { await new Promise((r) => setTimeout(r, 50)); if (core.dimensionNames().join() === names.join()) break; }
-  viewer.position.restoreState(pos); viewer.navigationState.pose.displayDimensions.restoreState(info.shape === 'volume' ? ['x', 'y', 'z'] : ['x', 'y']);   // as fileNgState
+  core.moveTo(Object.fromEntries(core.dimensionNames().map((k) => [k, pos[names.indexOf(k)]])));   // by name: never by the order of the axes
   viewer.crossSectionScale.restoreState(perPx / xPerPixel(core.state(), 1));   // as many pixels of the image on the screen as before
   await traceApi.rescale(); views.update(info);
 };

@@ -3156,6 +3156,10 @@ function createViewerCore(viewer) {
     };
     ddWatch = stop;
   }
+  function restoreView(st) {
+    viewer.state.restoreState(cloneState(st));
+    keepView(Object.keys(st.dimensions ?? {}), st.position, Array.isArray(st.displayDimensions) ? st.displayDimensions : null);
+  }
   function panel() {
     for (const p of viewer.display.panels)
       if (p.element && p.element.getBoundingClientRect().width > 100)
@@ -3300,6 +3304,7 @@ function createViewerCore(viewer) {
       pos.value = next;
       return true;
     },
+    restoreView,
     dimensionNames: () => Array.from((viewer.coordinateSpace ?? viewer.navigationState?.position?.coordinateSpace)?.value.names ?? []),
     displayDimensionIndices: () => Array.from(viewer.navigationState?.pose.displayDimensions.value?.displayDimensionIndices ?? []),
     slicePanelAt(target) {

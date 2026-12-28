@@ -787,7 +787,7 @@ async function readFeatured(x) {
 var SOURCE = "https://github.com/sensein/allineate";
 var ISSUES = `${SOURCE}/issues`;
 var app = window;
-var APP_TITLE = "allineate: annotate and segment light-sheet brain images";
+var APP_TITLE = "Allineate: See, Annotate, Share";
 var out2 = (href, ...kids) => h("a", { href, target: "_blank", rel: "noopener" }, ...kids);
 function zoom(f) {
   if (!f.zoom) return "";

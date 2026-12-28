@@ -36,7 +36,7 @@ Agreement by group, median (lowest to highest):
 
 ## The rules we tried
 
-Issue #80 suggested to take the class next to the outside of the tissue for cortex, whichever is brighter. These rules are not in the repository, because they are close to chance too. The last column is the record ([code](https://github.com/sensein/allineate/blob/a08aa4e409966b4544af680992cd08a16df53cb9/src/hwseg/train/context.py)).
+Issue #80 suggested to take the class next to the outside of the tissue for cortex, whichever is brighter. These rules are not in the repository, because they are close to chance too. The last column is the record ([code](https://github.com/sensein/allineate/blob/113e3295e26706bf5315c2f6e5621ee3e50213ad/src/hwseg/train/context.py)).
 
 They say "cortex is darker" in all 28 images, also in slab 164, where white matter is darker, and their own test passes every time. Tissue next to the outside is darker in every image, most likely from blur and haze. That drop is larger than the difference between cortex and white matter, so it decides the answer.
 
