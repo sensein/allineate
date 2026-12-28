@@ -115,7 +115,7 @@ export function installChannels(o) {
     if (on.length < 2) {                                                        // alone again, and nobody has set its range: what Auto found for it when it was alone
       const [ch] = on, a = ch && autos.get(ch.stain); if (a && opened && !isAuto(ch) && atRest(ch) && !rangeSet(opened, state, ch.layer)) commit(setDisplay(state, ch.layer, a)); return;
     }
-    const lone = opened ? on.filter(isAuto) : []; if (lone.length) { for (const ch of lone) linkedOurs.add(ch.stain); return commit(lone.reduce((s, ch) => backToRange(opened, s, ch.layer), state)); }
+    const lone = opened ? on.filter(isAuto) : []; if (lone.length) { for (const ch of lone) linkedOurs.add(ch.stain); return commit(fitted(lone.reduce((s, ch) => backToRange(opened, s, ch.layer), state))); }
     for (const { layer, stain } of on.filter((ch) => ch.stain && isOpeningRange(ch) && !asked.has(ch.layer) && (ours(ch.layer) || linkedOurs.has(ch.stain)))) {
       asked.add(layer); waiting.add(layer); tell();
       measure(layer, stain).then((r) => {
@@ -229,7 +229,9 @@ export function installChannels(o) {
   // ---- automatic window: the displayed plane of the channel over the field of view, at the finest level where that is at most
   // 512 x 512 voxels (the virtual slab through the service worker, which asks the Neuroglancer page that already holds it; a zarr
   // strip directly), and the whole plane, coarser; then channels.js autoWindow
+  let reads = new AbortController();                                            // the reads of this view: they end when another one opens, since its frame answers them
   async function samplePlane(layer, whole = false) {
+    const { signal } = reads;
     const c = core(), l = c && c.layers().find((x) => x.name === layer), vol = l && channelVolume(l);
     if (!vol) throw new Error('not a DANDI image');
     const names = c.dimensionNames(), [ix, iy, iz] = ['x', 'y', 'z'].map((k) => names.indexOf(k)), pos = c.position();
@@ -243,7 +245,7 @@ export function installChannels(o) {
       const L = zr.levels[b.level], z = Math.max(0, Math.min(L.shape[0] - 1, Math.floor((pos[iz] - off[0]) / 2 ** b.level)));
       return zr.crop(b.level, z, z + 1, b.box[2], b.box[3], b.box[0], b.box[1]);    // log(I+1) already
     }
-    const info = await (await fetch(vol.url + '/info')).json(), r0 = info.scales[0].resolution;
+    const info = await (await fetch(vol.url + '/info', { signal })).json(), r0 = info.scales[0].resolution;
     const levels = info.scales.map((sc) => ({ factor: sc.resolution[0] / r0[0], size: [sc.size[0], sc.size[1]] }));
     const b = sampleBox(range(ix, vol.offset[0]), range(iy, vol.offset[1]), levels); if (!b) return new Float32Array(0);
     const sc = info.scales[b.level], [cx, cy, cz] = sc.chunk_sizes[0], D = sc.size[2], [bx0, bx1, by0, by1] = b.box;
@@ -251,7 +253,7 @@ export function installChannels(o) {
     const z0 = Math.floor(z / cz) * cz, z1 = Math.min(D, z0 + cz), parts = [];
     for (let y = Math.floor(by0 / cy) * cy; y < by1; y += cy) for (let x = Math.floor(bx0 / cx) * cx; x < bx1; x += cx) {
       const x1 = Math.min(sc.size[0], x + cx), y1 = Math.min(sc.size[1], y + cy), w = x1 - x, n = w * (y1 - y);
-      parts.push(fetch(`${vol.url}/${sc.key}/${x}-${x1}_${y}-${y1}_${z0}-${z1}`).then(async (r) => {
+      parts.push(fetch(`${vol.url}/${sc.key}/${x}-${x1}_${y}-${y1}_${z0}-${z1}`, { signal }).then(async (r) => {
         if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
         const a = new Uint16Array(await r.arrayBuffer()), out = [];
         for (let yy = Math.max(y, by0); yy < Math.min(y1, by1); yy++)                // the plane, inside the box
@@ -370,7 +372,7 @@ export function installChannels(o) {
     rangeOf: async (layer, here = false) => { const l = !here && state && state.channels.find((c) => c.layer === layer); return l && l.stain ? measure(layer, l.stain) : tissueWindow(await samplePlane(layer, !here)); },
     /** a new Neuroglancer frame (open()): forget the previous view's layers, and drop their rows (until the new view is read,
      * their controls would act on layers that are gone: "auto" failed with "not a DANDI image") */
-    reset() { state = opened = bare = null; fresh = false; failed = 0; linkedOurs = new Set(); fits.clear(); autos.clear(); asked.clear(); waiting.clear(); tell(); sig = ''; rowsKey = ''; round++; added.clear(); results.replaceChildren(nothing); status(''); changedView(); },
+    reset() { reads.abort(); reads = new AbortController(); state = opened = bare = null; fresh = false; failed = 0; linkedOurs = new Set(); fits.clear(); autos.clear(); asked.clear(); waiting.clear(); tell(); sig = ''; rowsKey = ''; round++; added.clear(); results.replaceChildren(nothing); status(''); changedView(); },
     /** channel state for a link (`ui.ch`), or null for a plain single-stain view */
     linkState() {
       read();
