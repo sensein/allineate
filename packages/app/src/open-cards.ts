@@ -30,6 +30,16 @@ export interface Openers {
   image(o: FoundImage & { opening: () => void }): Promise<unknown>;
 }
 
+/** the contrasts of a dataset in words, by their id: what the file in datasets/ says */
+export type Meanings = ReadonlyMap<string, string>;
+export function meaningsIn(index: unknown, dataset: string): Meanings {
+  const sets = (index as { datasets?: unknown } | null)?.datasets;
+  const set = Array.isArray(sets) ? (sets as ({ id?: unknown; contrasts?: unknown } | null)[]).find((d) => d?.id === dataset) : null;
+  const l = Array.isArray(set?.contrasts) ? (set.contrasts as ({ id?: unknown; meaning?: unknown } | null)[]) : [];
+  return new Map(l.flatMap((c) => (typeof c?.id === 'string' && typeof c.meaning === 'string' ? [[c.id, c.meaning] as const] : [])));
+}
+const inWords = (x: CatalogSlab, m: Meanings): string => (x.entry && m.get(x.stain)) || x.stain;
+
 /** what a card stands for, in words: its name, and the images that it has */
 export function wordsOf(s: Sample): { name: string; has: string } {
   const e = s.stains[0]?.entry;
@@ -38,10 +48,11 @@ export function wordsOf(s: Sample): { name: string; has: string } {
   return { name, has: [...new Set(s.stains.map((x) => x.stain))].join(' · ') };
 }
 /** the samples that a text finds: those with this very number or name first */
-export function findSamples(samples: readonly Sample[], text: string): Sample[] {
+export function findSamples(samples: readonly Sample[], text: string, meanings: Meanings = new Map()): Sample[] {
   const words = text.trim().toLowerCase().replace(/\s+/g, ' ');
   if (!words) return [...samples];
-  const of = (s: Sample) => `${wordsOf(s).name} ${s.sub} ${wordsOf(s).has}`.toLowerCase();
+  const of = (s: Sample) =>
+    [wordsOf(s).name, s.sub, wordsOf(s).has, ...s.stains.map((x) => meanings.get(x.stain) ?? '')].join(' ').toLowerCase();
   const own = (s: Sample) => Number([s.sample.toLowerCase(), wordsOf(s).name.toLowerCase()].includes(words));
   return samples.filter((s) => words.split(' ').every((w) => of(s).includes(w))).sort((a, b) => own(b) - own(a));
 }
@@ -70,10 +81,12 @@ export function installCards(o: {
   const one = h('section', { id: 'od-set', hidden: true });
   const root = h('section', { id: 'od-data', 'aria-label': 'Datasets' }, sets, one);
   let index: Dataset[] = [];
+  let lists: unknown = null;
   let loading: Promise<void> | null = null;
 
   async function load(): Promise<void> {
     const json = await get('index.json');
+    lists = json;
     index = parseIndex(json);
     const { datasets } = await readFeatured(json);
     const known = datasets.filter((d) => d.id === BUILT_IN.id || index.some((x) => x.id === d.id && x.entries));
@@ -130,6 +143,7 @@ export function installCards(o: {
     o.tell('');
     if (samples.length === 1) return open(samples[0]!, d);
     const cards = h('div', { id: 'od-samples' });
+    const meanings = meaningsIn(lists, d.id);
     const several = new Set(samples.map((s) => s.sub)).size > 1;
     const find = h('input', {
       type: 'search',
@@ -140,12 +154,12 @@ export function installCards(o: {
     });
     const made = new Map<string, HTMLElement>();
     const cardOf = (s: Sample) => {
-      const c = made.get(s.key) ?? sampleCard(s, d);
+      const c = made.get(s.key) ?? sampleCard(s, d, meanings);
       made.set(s.key, c);
       return c;
     };
     const draw = () => {
-      const shown = findSamples(samples, find.value);
+      const shown = findSamples(samples, find.value, meanings);
       // a search gives one list with the best first; without one the samples stand under their subject
       const groups = several && !find.value.trim() ? [...new Set(shown.map((s) => s.sub))] : [''];
       cards.replaceChildren(
@@ -179,8 +193,8 @@ export function installCards(o: {
     find.focus();
   }
 
-  function sampleCard(s: Sample, d: Card): HTMLElement {
-    const { name, has } = wordsOf(s);
+  function sampleCard(s: Sample, d: Card, meanings: Meanings): HTMLElement {
+    const { name } = wordsOf(s);
     const first = openStain(s);
     const src = pictureOf(s, first);
     const none = () => h('span', { className: 'od-nopic' }, 'no picture');
@@ -209,12 +223,10 @@ export function installCards(o: {
         h(
           'small',
           {},
-          apart.length
-            ? s.stains
-                .filter((x) => !apart.includes(x))
-                .map((x) => x.stain)
-                .join(' · ')
-            : has,
+          s.stains
+            .filter((x) => !apart.includes(x))
+            .map((x) => inWords(x, meanings))
+            .join(' · '),
         ),
       ),
       apart.length
@@ -224,8 +236,13 @@ export function installCards(o: {
             ...apart.map((x) =>
               h(
                 'button',
-                { type: 'button', className: 'od-link', 'aria-label': `Open ${name}, ${x.stain}`, onclick: () => void open(s, d, x) },
-                x.stain,
+                {
+                  type: 'button',
+                  className: 'od-link',
+                  'aria-label': `Open ${name}, ${inWords(x, meanings)}`,
+                  onclick: () => void open(s, d, x),
+                },
+                inWords(x, meanings),
               ),
             ),
           )

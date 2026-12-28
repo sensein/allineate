@@ -874,7 +874,7 @@ function page(f) {
           title: "Open something else",
           id: "f",
           data: openData,
-          folder: async () => void (await (await enter()).__shell?.dataPanel())?.open(),
+          folder: async () => void (await (await enter()).__shell?.dataPanel())?.open("", "here"),
           project: loadProject
         })
       ),

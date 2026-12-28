@@ -14,7 +14,7 @@ const SOURCE = 'https://github.com/sensein/allineate';
 const ISSUES = `${SOURCE}/issues`;
 
 interface App {
-  __shell?: { dataPanel(): Promise<{ open(what?: string): unknown }> };
+  __shell?: { dataPanel(): Promise<{ open(what?: string, way?: 'here'): unknown }> };
   __project?: { load(file: File): Promise<unknown> };
   __about?: { open(): unknown };
   __hwStart?: Start;
@@ -125,7 +125,7 @@ function page(f: Featured | null): HTMLElement {
           title: 'Open something else',
           id: 'f',
           data: openData,
-          folder: async () => void (await (await enter()).__shell?.dataPanel())?.open(),
+          folder: async () => void (await (await enter()).__shell?.dataPanel())?.open('', 'here'),
           project: loadProject,
         }),
       ),

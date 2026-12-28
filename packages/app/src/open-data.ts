@@ -264,7 +264,7 @@ export function installOpenData(o: OpenDataOptions) {
     h(
       'div',
       { className: 'od-row' },
-      h('span', {}, 'Or images on this computer: '),
+      h('span', {}, 'Images on this computer: '),
       h('button', { type: 'button', id: 'od-pick', onclick: () => void pickFolder(readFolder) }, 'Choose a folder…'),
       kept,
     ),
@@ -393,7 +393,7 @@ export function installOpenData(o: OpenDataOptions) {
   const lost = (): string[] =>
     unkept.size
       ? [
-          `sections, contrasts or positions that you gave ${imagesText(unkept.size)} in "Open data" (keep with ` +
+          `sections, contrasts or positions that you gave ${imagesText(unkept.size)} under "Open" (keep with ` +
             `${dir ? '"Remember this folder", or ' : ''}"Save project" once the images are open)`,
         ]
       : [];
@@ -1296,7 +1296,7 @@ export function installOpenData(o: OpenDataOptions) {
       if (s.v === 1)
         throw new Error(
           'it was saved by an earlier version of this page, which cannot tell whether the image is still the same. ' +
-            'Open the image from "Open data" and save the view again',
+            'Open the image again with "Open" and save the view again',
         );
       throw new Error(`the ${local ? 'folder' : 'archive'} now holds other files than those the view was made with`);
     }
@@ -1413,15 +1413,15 @@ export function installOpenData(o: OpenDataOptions) {
 
   return {
     dialog: dlg,
-    /** the dialog, with `text` looked up when given */
-    open(text = '') {
+    /** the dialog, with `text` looked up when given, else at one of its ways in, or as it was */
+    open(text = '', way?: Way) {
       if (!about.hidden) leaveAbout();
       if (!dlg.open) dlg.showModal();
       if (text) {
         go_('link');
         input.value = text;
         void look();
-      } else go_((dlg.dataset.way as Way | undefined) ?? 'link');
+      } else go_(way ?? (dlg.dataset.way as Way));
     },
     /** the panel again for the image on screen: resolves to what the person says now, null when nothing changes */
     correct(info: VolumeInfo): Promise<Said | null> {

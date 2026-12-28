@@ -40,7 +40,7 @@ const wheel = async () => { const [x, y] = await xy(10, 10); await p.mouse.move(
 await polygon('slab', 1, [['a scroll', wheel], ['the button for the next plane', () => p.click('#hw-planenav button[title^="Next plane"]')]]); await p.screenshot({ path: path.join(SHOTS, 'draw_plane_slab.png') });
 
 // ---- a stack of images
-await openData(p); { const [c] = await Promise.all([p.waitForEvent('filechooser'), p.click('#od-pick')]); await c.setFiles(DISK); } await p.waitForFunction(() => document.querySelectorAll('#od-rows li').length === 3); await p.click('#od-all'); await p.click('#od-open'); await p.waitForSelector('#od-ok', { timeout: 60000 });
+await openData(p, 'here'); { const [c] = await Promise.all([p.waitForEvent('filechooser'), p.click('#od-pick')]); await c.setFiles(DISK); } await p.waitForFunction(() => document.querySelectorAll('#od-rows li').length === 3); await p.click('#od-all'); await p.click('#od-open'); await p.waitForSelector('#od-ok', { timeout: 60000 });
 await p.click('#od-ok'); await p.waitForFunction(() => document.getElementById('leave').open || (window.__shell.current && window.__shell.current.image), null, { timeout: 60000 }); if (await p.evaluate(() => document.getElementById('leave').open)) await p.click('#leave-go');
 await p.waitForFunction(() => { const c = window.__shell.current, h = c && window.__shell.hook(); return c && c.image && c.drawn && h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
 await polygon('stack', 1, [['a scroll', wheel], ['Page Down', () => p.keyboard.press('PageDown')], ['the button for the next plane', () => p.click('#hw-plane-next')]]);

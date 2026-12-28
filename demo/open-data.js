@@ -4107,16 +4107,23 @@ var DANDI_API2 = "https://api.dandiarchive.org";
 var LISTING = `${DANDI_API2}/api/dandisets/000108/versions/draft/assets/`;
 
 // packages/app/src/open-cards.ts
+function meaningsIn(index, dataset2) {
+  const sets = index?.datasets;
+  const set = Array.isArray(sets) ? sets.find((d) => d?.id === dataset2) : null;
+  const l = Array.isArray(set?.contrasts) ? set.contrasts : [];
+  return new Map(l.flatMap((c) => typeof c?.id === "string" && typeof c.meaning === "string" ? [[c.id, c.meaning]] : []));
+}
+var inWords = (x, m) => x.entry && m.get(x.stain) || x.stain;
 function wordsOf(s) {
   const e = s.stains[0]?.entry;
   const slab = s.stains.find((x) => !x.entry);
   const name = slab ? `Slab ${s.sample}` : e?.name || (e?.facts.section ? `Section ${e.facts.section}` : s.sample);
   return { name, has: [...new Set(s.stains.map((x) => x.stain))].join(" · ") };
 }
-function findSamples(samples, text6) {
+function findSamples(samples, text6, meanings = /* @__PURE__ */ new Map()) {
   const words = text6.trim().toLowerCase().replace(/\s+/g, " ");
   if (!words) return [...samples];
-  const of = (s) => `${wordsOf(s).name} ${s.sub} ${wordsOf(s).has}`.toLowerCase();
+  const of = (s) => [wordsOf(s).name, s.sub, wordsOf(s).has, ...s.stains.map((x) => meanings.get(x.stain) ?? "")].join(" ").toLowerCase();
   const own = (s) => Number([s.sample.toLowerCase(), wordsOf(s).name.toLowerCase()].includes(words));
   return samples.filter((s) => words.split(" ").every((w) => of(s).includes(w))).sort((a, b) => own(b) - own(a));
 }
@@ -4135,9 +4142,11 @@ function installCards(o) {
   const one = h("section", { id: "od-set", hidden: true });
   const root = h("section", { id: "od-data", "aria-label": "Datasets" }, sets, one);
   let index = [];
+  let lists = null;
   let loading = null;
   async function load() {
     const json = await get("index.json");
+    lists = json;
     index = parseIndex(json);
     const { datasets } = await readFeatured(json);
     const known = datasets.filter((d) => d.id === BUILT_IN.id || index.some((x) => x.id === d.id && x.entries));
@@ -4188,6 +4197,7 @@ function installCards(o) {
     o.tell("");
     if (samples.length === 1) return open2(samples[0], d);
     const cards = h("div", { id: "od-samples" });
+    const meanings = meaningsIn(lists, d.id);
     const several = new Set(samples.map((s) => s.sub)).size > 1;
     const find = h("input", {
       type: "search",
@@ -4198,12 +4208,12 @@ function installCards(o) {
     });
     const made = /* @__PURE__ */ new Map();
     const cardOf = (s) => {
-      const c = made.get(s.key) ?? sampleCard(s, d);
+      const c = made.get(s.key) ?? sampleCard(s, d, meanings);
       made.set(s.key, c);
       return c;
     };
     const draw = () => {
-      const shown = findSamples(samples, find.value);
+      const shown = findSamples(samples, find.value, meanings);
       const groups = several && !find.value.trim() ? [...new Set(shown.map((s) => s.sub))] : [""];
       cards.replaceChildren(
         ...groups.flatMap((sub) => {
@@ -4235,8 +4245,8 @@ function installCards(o) {
     one.hidden = false;
     find.focus();
   }
-  function sampleCard(s, d) {
-    const { name, has } = wordsOf(s);
+  function sampleCard(s, d, meanings) {
+    const { name } = wordsOf(s);
     const first = openStain(s);
     const src = pictureOf(s, first);
     const none = () => h("span", { className: "od-nopic" }, "no picture");
@@ -4264,7 +4274,7 @@ function installCards(o) {
         h(
           "small",
           {},
-          apart.length ? s.stains.filter((x) => !apart.includes(x)).map((x) => x.stain).join(" · ") : has
+          s.stains.filter((x) => !apart.includes(x)).map((x) => inWords(x, meanings)).join(" · ")
         )
       ),
       apart.length ? h(
@@ -4273,8 +4283,13 @@ function installCards(o) {
         ...apart.map(
           (x) => h(
             "button",
-            { type: "button", className: "od-link", "aria-label": `Open ${name}, ${x.stain}`, onclick: () => void open2(s, d, x) },
-            x.stain
+            {
+              type: "button",
+              className: "od-link",
+              "aria-label": `Open ${name}, ${inWords(x, meanings)}`,
+              onclick: () => void open2(s, d, x)
+            },
+            inWords(x, meanings)
           )
         )
       ) : ""
@@ -5290,7 +5305,7 @@ function installOpenData(o) {
     h(
       "div",
       { className: "od-row" },
-      h("span", {}, "Or images on this computer: "),
+      h("span", {}, "Images on this computer: "),
       h("button", { type: "button", id: "od-pick", onclick: () => void pickFolder(readFolder) }, "Choose a folder…"),
       kept
     ),
@@ -5394,7 +5409,7 @@ function installOpenData(o) {
     }
   }
   const lost = () => unkept.size ? [
-    `sections, contrasts or positions that you gave ${imagesText(unkept.size)} in "Open data" (keep with ${dir ? '"Remember this folder", or ' : ""}"Save project" once the images are open)`
+    `sections, contrasts or positions that you gave ${imagesText(unkept.size)} under "Open" (keep with ${dir ? '"Remember this folder", or ' : ""}"Save project" once the images are open)`
   ] : [];
   const mayReplace = async () => !unkept.size || !o.ask || !!await o.ask("Another list replaces this one. Not saved:", lost());
   function begin() {
@@ -6212,7 +6227,7 @@ function installOpenData(o) {
       im.close();
       if (s.v === 1)
         throw new Error(
-          'it was saved by an earlier version of this page, which cannot tell whether the image is still the same. Open the image from "Open data" and save the view again'
+          'it was saved by an earlier version of this page, which cannot tell whether the image is still the same. Open the image again with "Open" and save the view again'
         );
       throw new Error(`the ${local ? "folder" : "archive"} now holds other files than those the view was made with`);
     }
@@ -6317,15 +6332,15 @@ function installOpenData(o) {
   }
   return {
     dialog: dlg,
-    /** the dialog, with `text` looked up when given */
-    open(text6 = "") {
+    /** the dialog, with `text` looked up when given, else at one of its ways in, or as it was */
+    open(text6 = "", way) {
       if (!about.hidden) leaveAbout();
       if (!dlg.open) dlg.showModal();
       if (text6) {
         go_("link");
         input.value = text6;
         void look();
-      } else go_(dlg.dataset.way ?? "link");
+      } else go_(way ?? dlg.dataset.way);
     },
     /** the panel again for the image on screen: resolves to what the person says now, null when nothing changes */
     correct(info) {

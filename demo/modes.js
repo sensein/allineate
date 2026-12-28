@@ -4980,7 +4980,13 @@ function installStart(d) {
         "div",
         { className: "hw-start-top" },
         h("div", {}, title, text4, work),
-        waysIn({ title: "Open something else", id: "start", data: (v) => d.data(v), folder: () => d.data(), project: (f) => d.project(f) })
+        waysIn({
+          title: "Open something else",
+          id: "start",
+          data: (v) => d.data(v),
+          folder: () => d.data("", "here"),
+          project: (f) => d.project(f)
+        })
       ),
       examples
     );
@@ -11575,7 +11581,7 @@ async function installModes(o) {
   installStart({
     main: document.querySelector("main"),
     mode: () => session.mode,
-    data: async (what) => (await shell.dataPanel?.())?.open(what),
+    data: async (what, way) => (await shell.dataPanel?.())?.open(what, way),
     project: (file) => shell.loadProject?.(file),
     kept: async () => await shell.keptWork?.() ?? []
   });

@@ -223,7 +223,7 @@ export interface ShellLike extends ExploreShell {
   /** the mode changed: the views follow it */
   modeViews?(mode: ModeName): void;
   /** Open data, with what is typed there; load a project file; the unsaved work that this browser kept (start-panel.ts) */
-  dataPanel?(): Promise<{ open(what?: string): unknown }>;
+  dataPanel?(): Promise<{ open(what?: string, way?: 'here'): unknown }>;
   loadProject?(file: File): unknown;
   keptWork?(): Promise<Kept[]>;
   /** a short message on the image */
@@ -2915,7 +2915,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   installStart({
     main: document.querySelector('main')!,
     mode: () => session.mode,
-    data: async (what) => (await shell.dataPanel?.())?.open(what),
+    data: async (what, way) => (await shell.dataPanel?.())?.open(what, way),
     project: (file) => shell.loadProject?.(file),
     kept: async () => (await shell.keptWork?.()) ?? [],
   });
