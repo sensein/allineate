@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "dataset": "DANDI:000108",
+  "subject": "MITU01",
+  "nifti": {
+    "channel": "flip-2 VFA",
+    "license": "CC-BY-4.0",
+    "source": {
+      "dandiset": "DANDI:000026/draft",
+      "path": "derivatives/EPIC/sub-KC001/ses-MRI/anat/sub-KC001_ses-MRI_flip-2_VFA.nii.gz",
+      "original_subject": "sub-KC001",
+      "license": "CC-BY-4.0"
+    },
+    "sidecar": {
+      "Manufacturer": "Siemens",
+      "ManufacturersModelName": "MAGNETOM Terra",
+      "MagneticFieldStrength": 7,
+      "InstitutionName": "MGH, HST",
+      "PulseSequenceType": "GRE",
+      "RepetitionTime": 0.045,
+      "FlipAngle": 20,
+      "Description": "EPIC flip-2 volume (synthesized, corrected for B0 and B1+) of the brain of MITU01, converted from NIfTI to OME-Zarr without loss. Copied from DANDI:000026, where the same brain is named sub-KC001."
+    }
+  }
+}
