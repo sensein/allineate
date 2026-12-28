@@ -129,6 +129,7 @@ def _layout(tmp_path, tests, ci_names, slurm_lines):
     td.mkdir(parents=True)
     for name, body in tests.items():
         (td / f"{name}_test.mjs").write_text(STUB_TEST % {"name": name, "body": body})
+    (root / "scripts" / "build.mjs").write_text("console.log('built');\n")  # a stand-in: the real one needs the npm packages
     (td / "slurm-only.txt").write_text("# header\n" + "".join(line + "\n" for line in slurm_lines))
     (root / ".github" / "workflows").mkdir(parents=True)
     (root / ".github/workflows/ci.yml").write_text(

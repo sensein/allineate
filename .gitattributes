@@ -1,6 +1,4 @@
-# Generated modules are compared byte for byte with a fresh build (npm run build:check), so keep LF everywhere.
-demo/registry.js text eol=lf
-demo/collections/index.json text eol=lf
+# Sources of the built files: LF everywhere, so that a build gives the same bytes on every system.
 datasets/** text eol=lf
 packages/** text eol=lf
 types/** text eol=lf
