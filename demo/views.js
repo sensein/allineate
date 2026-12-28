@@ -2553,8 +2553,9 @@ function installSetViews(o) {
   const has = () => ({ stains: stains.map((s) => s.stain), others: roles((r) => !isNear(r)), near: roles(isNear) });
   const roles = (of) => beside.map((b) => b.role).filter(of);
   const besideIn = (show2) => beside.find((b) => b.role === otherIn(show2, has()));
-  const nameOf2 = (show2) => besideIn(show2)?.name ?? viewText(show2);
-  const theName = (show2) => besideIn(show2)?.name ? `Slab ${besideIn(show2).name}` : `The ${viewText(show2)}`;
+  const titleOf = (b) => b?.name ?? b?.called?.replace(/^./, (c) => c.toUpperCase());
+  const nameOf2 = (show2) => titleOf(besideIn(show2)) ?? viewText(show2);
+  const theName = (show2) => besideIn(show2)?.name ? `Slab ${besideIn(show2).name}` : `The ${nameOf2(show2)}`;
   const shortName = (show2) => {
     const name2 = besideIn(show2) ? nameOf2(show2) : stainsIn(show2, has()).join(" + ");
     return name2.charAt(0).toUpperCase() + name2.slice(1);
@@ -2671,7 +2672,7 @@ function installSetViews(o) {
         now();
       },
       (e) => {
-        b.text = `The ${viewText([b.role])} cannot be shown: ${e?.message ?? String(e)}.`;
+        b.text = `The ${b.called ?? viewText([b.role])} cannot be shown: ${e?.message ?? String(e)}.`;
         b.lost = true;
         now();
       }
@@ -2728,7 +2729,13 @@ function installSetViews(o) {
   let laid = "";
   const layoutKey = () => {
     const g = seen().length > 1 ? grid() : { columns: 1, rows: 1 };
-    return JSON.stringify([g.columns, g.rows, seen().length, seen().map((i) => !!set?.views[i]?.own)]);
+    return JSON.stringify([
+      g.columns,
+      g.rows,
+      seen().length,
+      seen().map((i) => !!set?.views[i]?.own),
+      flat() && seen().map((i) => !!besideIn(set.views[i].show))
+    ]);
   };
   function layoutOf() {
     const list = core.layers();
@@ -2737,6 +2744,8 @@ function installSetViews(o) {
       type: "viewer",
       layers: g[k],
       layout: "xy",
+      // a picture that lies at an angle to a flat image is cut only where all three axes are on screen
+      ...besideIn(set.views[i].show) && flat() ? { displayDimensions: { link: "unlinked", value: ["x", "y", "z"] } } : {},
       ...set.views[i].own ? { position: { link: "unlinked" }, crossSectionScale: { link: "unlinked" } } : {}
     }));
     if (vs.length === 1) return vs[0];
@@ -2751,8 +2760,13 @@ function installSetViews(o) {
       const i = cs?.names.indexOf(k) ?? -1;
       return i >= 0 && cs.units?.[i] === "m" ? cs.scales[i] * 1e6 : NaN;
     });
-    return x > 0 && y > 0 && z > 0 ? { x, y, z, least: Math.min(x, y, z) } : null;
+    if (!(x > 0 && y > 0)) return null;
+    return z > 0 ? { x, y, z, least: Math.min(x, y, z) } : { x, y, z: 1, least: Math.min(x, y) };
   }
+  const flat = () => {
+    const cs = core.viewer.coordinateSpace?.value;
+    return cs?.units?.[cs.names.indexOf("z")] === "";
+  };
   function cameraAt(p) {
     const sp = steps();
     const main = cameraOf(viewer.navigationState);
@@ -3058,7 +3072,7 @@ function installSetViews(o) {
     }));
     if (has().stains.length > 1)
       rows.push({ text: "All stains combined", on: now().length === has().stains.length, onclick: () => void show(i, [ALL]) });
-    for (const b of beside) rows.push({ text: b.name ?? viewText([b.role]), on: b === pic, onclick: () => void show(i, [b.role]) });
+    for (const b of beside) rows.push({ text: titleOf(b) ?? viewText([b.role]), on: b === pic, onclick: () => void show(i, [b.role]) });
     if (match && !pic) rows.push({ text: "Match brightness to this place", onclick: () => (closeMenu(), match?.(now())) });
     if (!set?.views[i]?.show.some(isNear)) {
       const layers = core.layers();
@@ -3094,7 +3108,7 @@ function installSetViews(o) {
   function header(i, h2) {
     const v = set.views[i];
     const of = stainsIn(v.show, has());
-    const alone2 = of[0] ?? besideIn(v.show)?.name ?? viewText(v.show);
+    const alone2 = of[0] ?? nameOf2(v.show);
     const own = colors.find((c) => c.stain === of[0])?.own;
     const letters = of.length > 1 ? of.map((s) => ({ text: s, color: colorOf(s) })) : [{ text: alone2, color: v.color && of[0] ? colorOf(of[0]) : own ?? "" }];
     const n = set.views.length;

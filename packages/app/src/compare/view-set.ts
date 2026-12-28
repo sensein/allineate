@@ -7,7 +7,7 @@ import { readLooks, type Looks } from './picture-look.js';
 
 /**
  * What a view can show: `stain:YO`; `stains`: all stains of the sample, laid over each other in colors; `mri`: the MRI of the same
- * brain; `photo`: that of the section;
+ * brain, or the reference that the piece has a place in (Has.reference); `photo`: that of the section;
  * `next` and `before`: the samples beside this one in the list; `slab:MITU01/91/YO`: that sample, whichever one is on screen.
  */
 export type Role = string;
@@ -49,6 +49,10 @@ export interface Has {
   stains: readonly string[];
   /** pictures beside the stains */
   others?: readonly Other[];
+  /** what the picture `mri` is called here, when it is not the MRI of the same brain: `Template` */
+  reference?: string;
+  /** what a sample is called here, when it is not a slab: `section` */
+  piece?: string;
   /** why another picture is not there */
   missing?: Partial<Record<Role, string>>;
   /** other samples that a view can show */
@@ -62,6 +66,7 @@ export const SET_NAMES: Record<SetId, string> = { flip: 'Flip', stains: 'Stains'
 /** the name of a set on this sample: the MRI and the photo are there or not */
 export function setName(id: SetId, has?: Has | null): string {
   const photo = has?.others?.includes('photo');
+  if (id === 'mri' && has?.reference && has.others?.includes('mri')) return has.reference;
   return id === 'mri' && photo ? (has!.others!.includes('mri') ? 'MRI and photo' : 'Photo') : SET_NAMES[id];
 }
 export const LABELS = 'labels';
@@ -165,7 +170,7 @@ export function fitTo(chosen: ViewSet, has: Has, first?: string): { set: ViewSet
     }[chosen.set];
     return {
       set: null,
-      note: `${why} ${chosen.set === 'mri' ? 'The set' : SET_NAMES[chosen.set]} comes back with the next slab that has ${what}.`,
+      note: `${why} ${chosen.set === 'mri' ? 'The set' : SET_NAMES[chosen.set]} comes back with the next ${has.piece ?? 'slab'} that has ${what}.`,
     };
   }
   const layout = { ...(chosen.layout ? { layout: chosen.layout } : {}), ...(chosen.looks ? { looks: chosen.looks } : {}) }; // what stays

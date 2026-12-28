@@ -848,6 +848,14 @@
       "derivatives/atlas/*_seg-HOMBA_dseg.ome.zarr",
       "derivatives/atlas/*_dseg.ome.zarr"
      ]
+    },
+    "reference": {
+     "name": "Template",
+     "piece": "section",
+     "images": "rawbids/",
+     "places": {
+      "file": "section-places.json"
+     }
     }
    },
    "front": {

@@ -397,6 +397,7 @@ function readLooks(x) {
 var SET_NAMES = { flip: "Flip", stains: "Stains", mri: "MRI", samples: "Samples", results: "Results" };
 function setName(id, has) {
   const photo = has?.others?.includes("photo");
+  if (id === "mri" && has?.reference && has.others?.includes("mri")) return has.reference;
   return id === "mri" && photo ? has.others.includes("mri") ? "MRI and photo" : "Photo" : SET_NAMES[id];
 }
 var LABELS = "labels";
@@ -474,7 +475,7 @@ function fitTo(chosen, has, first) {
     }[chosen.set];
     return {
       set: null,
-      note: `${why2} ${chosen.set === "mri" ? "The set" : SET_NAMES[chosen.set]} comes back with the next slab that has ${what}.`
+      note: `${why2} ${chosen.set === "mri" ? "The set" : SET_NAMES[chosen.set]} comes back with the next ${has.piece ?? "slab"} that has ${what}.`
     };
   }
   const layout = { ...chosen.layout ? { layout: chosen.layout } : {}, ...chosen.looks ? { looks: chosen.looks } : {} };
@@ -552,6 +553,7 @@ function inverse(m) {
     return [...l, -(l[0] * a[3] + l[1] * b[3] + l[2] * c[3])];
   });
 }
+var rowOf = (p, at) => p.slabs[at.session ? `${at.sample} ${at.session}` : at.sample];
 function sourceTransform(slabFromFile, axes, origin, grid) {
   const [sp, off] = [[...grid.sp].reverse(), [...grid.off].reverse()];
   const others = [...axes].filter((a) => !"xyz".includes(a));
@@ -583,7 +585,7 @@ var strayText = (out = [], moved = []) => {
 };
 var trust = (stain, off) => "The MRI was placed automatically. " + (off ? `For ${stain} of this slab the error is about ${off} mm. That number counts here. ` : `For ${stain} of this slab the error is not known. `) + "In four slabs checked at the corrected places, half of the outline lies within 0.7 to 1.9 mm of the MRI, and some places are off by more than 4 mm.";
 function fitted(p, at) {
-  const slab = p.slabs[`${at.sample} ${at.session}`];
+  const slab = rowOf(p, at);
   if (!slab || at.corrected && !slab.page) return null;
   const { stains, page } = slab;
   const fixed = at.corrected ? page : void 0;
@@ -600,12 +602,28 @@ var MRI_SCALE = 1.5;
 var otherSize = (at, high) => !at.corrected && !!high && Math.abs(at.sp[1] / high - 1) > 0.05;
 function placeOf(p, at) {
   const fit = fitted(p, at);
-  return fit && !otherSize(at, p.slabs[`${at.sample} ${at.session}`].stains[fit.by].voxel_height_um) ? fit.place : null;
+  return fit && !otherSize(at, rowOf(p, at).stains[fit.by].voxel_height_um) ? fit.place : null;
 }
 var isPlaced = (p, at) => !!fitted(p, at);
+function withoutDepth(t) {
+  const um = t.outputDimensions.z[0];
+  const n = t.matrix[2].length - 1;
+  return {
+    outputDimensions: { ...t.outputDimensions, z: [1, ""] },
+    matrix: t.matrix.map((r, i) => i === 2 ? r.map((v, k) => k < n ? v / um : v) : r)
+  };
+}
+function pieceOf(p, path) {
+  const name2 = path.slice(path.lastIndexOf("/") + 1);
+  for (const [sample, { stains }] of Object.entries(p.slabs))
+    for (const [stain, s] of Object.entries(stains)) if (s.image === name2) return { sample, stain };
+  return null;
+}
 function mriFor(p, at) {
-  const slab = p.slabs[`${at.sample} ${at.session}`];
+  const slab = rowOf(p, at);
   if (!slab) return null;
+  const { called = "MRI", says } = p.mri;
+  const piece = p.piece ?? "slab";
   const { stains, page, warn, doubt } = slab;
   const own = stains[at.stain];
   const fixed = at.corrected ? page : void 0;
@@ -622,7 +640,7 @@ function mriFor(p, at) {
   const by = fit?.by;
   if (!fit || !by) {
     const why = own?.no ?? Object.values(stains)[0]?.no ?? "its place is not known";
-    return { no: warn ? `${warn} Its place in the MRI is not known.` : `The MRI cannot be shown for this slab: ${why}.` };
+    return { no: warn ? `${warn} Its place in the MRI is not known.` : `The ${called} cannot be shown for this ${piece}: ${why}.` };
   }
   const { strips_elsewhere: out, voxel_height_um: high } = stains[by];
   if (otherSize(at, high))
@@ -633,19 +651,21 @@ function mriFor(p, at) {
   const error = off ? offText(off, of, by) : "error not known";
   const beside = fixed ? [] : misplaced.filter((s) => s !== at.stain);
   const text = [
-    "MRI, cut in this plane.",
-    `Approximate: fitted by software${by === at.stain ? "" : ` for ${by}`}, ${error}, not checked.`,
+    `${called.replace(/^./, (c) => c.toUpperCase())}, cut in this plane.`,
+    says?.replace("{off}", String(off ?? "?")) ?? `Approximate: fitted by software${by === at.stain ? "" : ` for ${by}`}, ${error}, not checked.`,
     ...warn ? [`${warn} The lab has not confirmed this.`] : [],
-    ...doubt ? [`This slab ${doubt}.`] : [],
+    ...doubt ? [`This ${piece} ${doubt}.`] : [],
     ...fixed ? [] : strayText(out, own?.moved_mm),
     ...beside.length ? [`The files put the strips of ${names(beside)} at wrong places: ${beside.length > 1 ? "they do" : "it does"} not fit the MRI.`] : []
   ].join(" ");
   const [lo, hi] = p.mri.range;
+  const transform = sourceTransform(fit.place, p.mri.axes, p.mri.origin_um, at);
   return {
     role: "mri",
+    ...p.mri.called ? { called } : {},
     layer: {
       type: "image",
-      source: { url: p.mri.url, transform: sourceTransform(fit.place, p.mri.axes, p.mri.origin_um, at) },
+      source: { url: p.mri.url, transform: at.flat ? withoutDepth(transform) : transform },
       // the brightest tissue lies far above the range it opens with, next to the coil: the sliders reach it
       shader: grayShader(1),
       shaderControls: { value: windowControl([lo, hi, Math.min(0, lo), lo + 4 * (hi - lo)]) },
@@ -654,7 +674,7 @@ function mriFor(p, at) {
       crossSectionRenderScale: MRI_SCALE
     },
     text,
-    trust: trust(of, off),
+    trust: says ? text : trust(of, off),
     ...warn ? { ask: `${warn} The MRI is cut where the tissue fits. The lab has not confirmed this.` } : {}
   };
 }
@@ -815,9 +835,46 @@ function inMri(places, at, position) {
   );
 }
 
+// packages/app/src/compare/go-to.ts
+var XYZ = ["x", "y", "z"];
+var xyz = (c, p) => {
+  const names2 = c.dimensionNames();
+  const at = XYZ.map((n) => p[names2.indexOf(n)]);
+  return at.every((v) => Number.isFinite(v)) ? at : null;
+};
+var pageOf = (c) => {
+  const [panel] = c.viewer.display.panels;
+  return panel?.element?.ownerDocument;
+};
+async function until(f) {
+  for (let i = 0; i < 600; i++) {
+    const got = f();
+    if (got) return got;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return null;
+}
+async function goTo(its, now, to) {
+  let held = 0;
+  let moved = false;
+  const theirs = pageOf(its);
+  const stop = () => moved = true;
+  const how = ["pointerdown", "wheel", "keydown"];
+  for (const e of how) theirs?.addEventListener(e, stop, { capture: true, passive: true });
+  await until(() => {
+    if (moved) return true;
+    const c = now();
+    const at = c && xyz(c, c.position());
+    if (at?.every((v, i) => Math.abs(v - to[i]) < 1)) return ++held > 10;
+    held = 0;
+    c?.moveTo({ x: to[0], y: to[1], z: to[2] });
+    return false;
+  });
+  for (const e of how) theirs?.removeEventListener(e, stop, { capture: true });
+}
+
 // packages/app/src/compare/stack-chip.ts
 var TRIES = 3;
-var XYZ = ["x", "y", "z"];
 var stainOf = (path) => /_stain-([A-Za-z0-9]+)/.exec(path)?.[1] ?? "";
 function installStackChip(o) {
   const text = h("span", {});
@@ -837,15 +894,6 @@ function installStackChip(o) {
     asked = true;
     tries++;
     fetch("stack-slabs.json").then((r) => r.ok ? r.json() : Promise.reject(new Error(String(r.status)))).then((j) => list2 = j).catch(() => asked = false);
-  };
-  const xyz = (c, p) => {
-    const names2 = c.dimensionNames();
-    const at = XYZ.map((n) => p[names2.indexOf(n)]);
-    return at.every((v) => Number.isFinite(v)) ? at : null;
-  };
-  const pageOf = (c) => {
-    const [panel] = c.viewer.display.panels;
-    return panel?.element?.ownerDocument;
   };
   function hear(c) {
     const to = pageOf(c);
@@ -887,14 +935,6 @@ function installStackChip(o) {
       refresh();
     }
   };
-  async function until(f) {
-    for (let i = 0; i < 600; i++) {
-      const got = f();
-      if (got) return got;
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    return null;
-  }
   function refresh() {
     if (busy) return;
     const s = o.now();
@@ -943,23 +983,7 @@ function installStackChip(o) {
           const its = await until(() => o.now()?.slab?.session === slab.session && o.core());
           const here = o.now()?.slab;
           const to = its && here && inSlab(p, here, um);
-          if (!to) return;
-          let held = 0;
-          let moved = false;
-          const theirs = pageOf(its);
-          const stop = () => moved = true;
-          const how = ["pointerdown", "wheel", "keydown"];
-          for (const e of how) theirs?.addEventListener(e, stop, { capture: true, passive: true });
-          await until(() => {
-            if (moved) return true;
-            const c2 = o.core();
-            const now = c2 && xyz(c2, c2.position());
-            if (now?.every((v, i) => Math.abs(v - to[i]) < 1)) return ++held > 10;
-            held = 0;
-            c2?.moveTo({ x: to[0], y: to[1], z: to[2] });
-            return false;
-          });
-          for (const e of how) theirs?.removeEventListener(e, stop, { capture: true });
+          if (to) await goTo(its, o.core, to);
         })
       );
     });
@@ -1034,6 +1058,7 @@ var TIPS = {
   samples: "This sample and the next one of the list",
   results: "What each model found, and your labels, side by side over the same image"
 };
+var REFERENCE_TIP = "The reference at the same places beside the image, and a map to choose another piece";
 var ROOM = 760;
 function installSetBar(o) {
   const doc = o.bar.ownerDocument;
@@ -1072,7 +1097,10 @@ function installSetBar(o) {
   const addRows = (has) => [
     ...has.stains.map((s) => ({ text: s, onclick: () => api()?.add([stainRole(s)]) })),
     ...has.stains.length > 1 ? [{ text: "All stains combined", onclick: () => api()?.add([ALL]) }] : [],
-    ...(has.others ?? []).map((k) => ({ text: viewText([k]), onclick: () => api()?.add([k]) })),
+    ...(has.others ?? []).map((k) => ({
+      text: k === "mri" && has.reference ? has.reference : viewText([k]),
+      onclick: () => api()?.add([k])
+    })),
     ...(has.near ?? []).map((k) => ({ text: viewText([k]).replace(/^./, (c) => c.toUpperCase()), onclick: () => o.near(k) }))
   ];
   const headed = (head, rows) => rows.map((r, i) => i ? r : { ...r, head });
@@ -1116,18 +1144,23 @@ function installSetBar(o) {
       "span",
       { className: "vs-seg", role: "group", "aria-label": "Views" },
       ...ids.map((id) => {
-        const b = button(name2(id), `set-${id || "channels"}`, TIPS[id], () => choose(id));
+        const b = button(
+          name2(id),
+          `set-${id || "channels"}`,
+          id === "mri" && has?.reference ? REFERENCE_TIP : TIPS[id],
+          () => choose(id)
+        );
         b.setAttribute("aria-pressed", String(id === now));
         return b;
       }),
-      ...no ? [lacks(button(SET_NAMES.mri, "set-no-mri", no, () => say(no)))] : []
+      ...no ? [lacks(button(has?.reference ?? SET_NAMES.mri, "set-no-mri", no, () => say(no)))] : []
     ) : button(
       `Views: ${name2(now)}${set2?.changed ? " *" : ""} ▾`,
       "set-menu",
       "",
       (e) => openMenu(e.currentTarget, "Views", [
         ...ids.map((id) => ({ text: name2(id), on: id === now, onclick: () => choose(id) })),
-        ...no ? [{ text: SET_NAMES.mri, note: "not for this slab: why", onclick: () => say(no) }] : [],
+        ...no ? [{ text: has?.reference ?? SET_NAMES.mri, note: `not for this ${has?.piece ?? "slab"}: why`, onclick: () => say(no) }] : [],
         ...set2 && has && set2.views.length < MAX_VIEWS ? headed("Add a view", addRows(has)) : [],
         ...set2 && set2.views.length > 1 ? headed("Layout", layoutRows()) : [],
         ...set2?.changed ? headed("Changed", [{ text: `Back to ${name2(now)}`, onclick: () => choose(now) }]) : []
@@ -1192,6 +1225,7 @@ export {
   isTraceLayer,
   mriFor,
   photoFor,
+  pieceOf,
   readLooks,
   readViewSet,
   resultOver,

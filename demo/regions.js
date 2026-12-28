@@ -1562,8 +1562,9 @@ function labelCuts(o) {
 }
 
 // packages/app/src/compare/slab-mri.ts
+var rowOf = (p, at) => p.slabs[at.session ? `${at.sample} ${at.session}` : at.sample];
 function fitted(p, at) {
-  const slab = p.slabs[`${at.sample} ${at.session}`];
+  const slab = rowOf(p, at);
   if (!slab || at.corrected && !slab.page) return null;
   const { stains, page } = slab;
   const fixed = at.corrected ? page : void 0;
@@ -1578,7 +1579,7 @@ var isMisplaced = (no2) => /wrong places/.test(no2 ?? "");
 var otherSize = (at, high) => !at.corrected && !!high && Math.abs(at.sp[1] / high - 1) > 0.05;
 function placeOf(p, at) {
   const fit = fitted(p, at);
-  return fit && !otherSize(at, p.slabs[`${at.sample} ${at.session}`].stains[fit.by].voxel_height_um) ? fit.place : null;
+  return fit && !otherSize(at, rowOf(p, at).stains[fit.by].voxel_height_um) ? fit.place : null;
 }
 
 // packages/app/src/regions/mri.ts

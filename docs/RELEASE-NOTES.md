@@ -5,6 +5,11 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### Macaque sections beside their template
+
+A section of DANDI:001762 has a new view, **Template**: the MRI template of a macaque brain, cut in the plane of the section. A map shows all
+sections as lines on the template, and one click opens another one. The places are approximate, and nobody has checked them.
+
 ### Brain regions over all slabs on the MRI
 
 The view of all slabs on their MRI now has **Regions** in **Display**, off at first: outlines and names on the xy, xz and yz views, over the MRI and

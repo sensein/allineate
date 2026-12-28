@@ -21,7 +21,7 @@ import {
   type ViewSet,
 } from './view-set.js';
 
-export { mriFor } from './slab-mri.js';
+export { mriFor, pieceOf } from './slab-mri.js';
 export { photoFor } from './slab-photo.js';
 export { slabBeside } from './slab-near.js';
 export { installStackChip } from './stack-chip.js';
@@ -52,6 +52,7 @@ const TIPS: Record<SetId | '', string> = {
   samples: 'This sample and the next one of the list',
   results: 'What each model found, and your labels, side by side over the same image',
 };
+const REFERENCE_TIP = 'The reference at the same places beside the image, and a map to choose another piece';
 /** below this width the sets stand behind one button */
 const ROOM = 760;
 
@@ -93,7 +94,10 @@ export function installSetBar(o: SetBarOptions) {
   const addRows = (has: Has): MenuRow[] => [
     ...has.stains.map((s) => ({ text: s, onclick: () => api()?.add([stainRole(s)]) })),
     ...(has.stains.length > 1 ? [{ text: 'All stains combined', onclick: () => api()?.add([ALL]) }] : []),
-    ...(has.others ?? []).map((k) => ({ text: viewText([k]), onclick: () => api()?.add([k]) })),
+    ...(has.others ?? []).map((k) => ({
+      text: k === 'mri' && has.reference ? has.reference : viewText([k]),
+      onclick: () => api()?.add([k]),
+    })),
     ...(has.near ?? []).map((k) => ({ text: viewText([k]).replace(/^./, (c) => c.toUpperCase()), onclick: () => o.near(k) })),
   ];
   const headed = (head: string, rows: MenuRow[]): MenuRow[] => rows.map((r, i) => (i ? r : { ...r, head }));
@@ -141,16 +145,20 @@ export function installSetBar(o: SetBarOptions) {
           'span',
           { className: 'vs-seg', role: 'group', 'aria-label': 'Views' },
           ...ids.map((id) => {
-            const b = button(name(id), `set-${id || 'channels'}`, TIPS[id], () => choose(id));
+            const b = button(name(id), `set-${id || 'channels'}`, id === 'mri' && has?.reference ? REFERENCE_TIP : TIPS[id], () =>
+              choose(id),
+            );
             b.setAttribute('aria-pressed', String(id === now));
             return b;
           }),
-          ...(no ? [lacks(button(SET_NAMES.mri, 'set-no-mri', no, () => say(no)))] : []),
+          ...(no ? [lacks(button(has?.reference ?? SET_NAMES.mri, 'set-no-mri', no, () => say(no)))] : []),
         )
       : button(`Views: ${name(now)}${set?.changed ? ' *' : ''} ▾`, 'set-menu', '', (e) =>
           openMenu(e.currentTarget as HTMLElement, 'Views', [
             ...ids.map((id) => ({ text: name(id), on: id === now, onclick: () => choose(id) })),
-            ...(no ? [{ text: SET_NAMES.mri, note: 'not for this slab: why', onclick: () => say(no) }] : []),
+            ...(no
+              ? [{ text: has?.reference ?? SET_NAMES.mri, note: `not for this ${has?.piece ?? 'slab'}: why`, onclick: () => say(no) }]
+              : []),
             ...(set && has && set.views.length < MAX_VIEWS ? headed('Add a view', addRows(has)) : []),
             ...(set && set.views.length > 1 ? headed('Layout', layoutRows()) : []),
             ...(set?.changed ? headed('Changed', [{ text: `Back to ${name(now)}`, onclick: () => choose(now) }]) : []),

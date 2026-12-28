@@ -35,7 +35,7 @@
       },
       "about": {
         "space": "LINC template",
-        "source": "DANDI:001372/0.261124.1639 derivatives/template/anat/template_res-250um_desc-MSME_T2w.nii.gz",
+        "source": "DANDI:001372, draft, asset ed0c642e-2253-4713-a3e3-a9ce1b8225a0, sha256 a80d105cf602105b250b99e9652140d57eb7743566baa620676b212ed4874114, derivatives/template/anat/template_res-250um_desc-MSME_T2w.nii.gz",
         "license": "CC-BY-4.0",
         "description": "Ex vivo MRI template of the macaque brain, copied without a change of its values."
       },
@@ -132,6 +132,38 @@
           "c19s50"
         ]
       }
+    }
+  },
+  "reference": {
+    "store": {
+      "dandiset": "001762",
+      "version": "draft",
+      "path": "derivatives/labels/sub-MR243/micr/sub-MR243_desc-labels_dseg.ome.zarr"
+    },
+    "field": "coordinateTransformations/template",
+    "image": {
+      "dandiset": "001372",
+      "version": "draft",
+      "path": "derivatives/template/anat/template_res-250um_desc-MSME_T2w.nii.gz",
+      "name": "LINC macaque template, T2-weighted MRI (DANDI:001372)",
+      "license": "CC-BY-4.0",
+      "sha256": "a80d105cf602105b250b99e9652140d57eb7743566baa620676b212ed4874114"
+    },
+    "called": "template",
+    "range": [
+      0,
+      1600
+    ],
+    "map": {
+      "axis": "x",
+      "at_um": 3000,
+      "text": "A cut from back to front, 3 mm to the right of the middle"
+    },
+    "text": "Approximate: one flat plane in place of the stored map of points, about {off} mm off it. The place was found by software. Nobody has checked it.",
+    "no_place": "it has no place in the template",
+    "leave_out": {
+      "c19s29": "it was left out, because it has a bright field image only and no dark field",
+      "c09s45": "it was left out, because its order is in question and it does not match the template at its place"
     }
   }
 }
