@@ -623,10 +623,10 @@ async function unpackedHash(hash) {
     clearTimeout(timer);
   }
 }
-function readLinkedView(text5) {
+function readLinkedView(text5, most = VIEW_BYTES) {
   let saved;
   try {
-    if (text5.length > VIEW_BYTES || encodeURIComponent(text5).length > VIEW_BYTES) return { view: null, problems: [LARGE] };
+    if (text5.length > most || most < Infinity && encodeURIComponent(text5).length > most) return { view: null, problems: [LARGE] };
     saved = JSON.parse(text5);
   } catch {
     return { view: null, problems: ["it is not complete, or not a link of this page"] };

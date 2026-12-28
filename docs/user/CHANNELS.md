@@ -75,7 +75,7 @@ In strip mode, each channel is the same strip (chunk) of its stain.
 
 The panel is the same for a slab, a color slide, an MRI, an X-ray volume and separate channels.
 
-![Slab 98 with the panel as it was, and as it is](../design/mockups/2026-12/display-step2.jpg)
+![Slab 98 with the panel as it was, and as it is](img/channels-brightness.jpg)
 
 | Control | What it does |
 | --- | --- |
@@ -116,7 +116,7 @@ a second.
 When [views of a slab stand side by side](GUIDE.md#stains-of-a-slab-side-by-side), the panel is about one of them: the one that you click,
 or whose name you press at the top of the panel.
 
-![Slab 33: the panel on the MRI and on the photo, before and after a change](../design/mockups/2026-12/display-step6.jpg)
+![Slab 33: the panel on the MRI and on the photo, before and after a change](img/channels-mri-photo.jpg)
 
 - **The MRI and another slab** have black and white point, gamma, color, **Auto** and **Reset**, and brightness and contrast under **More**.
   **The photo** has saturation and gray too, as a color slide. Each setting changes this picture and no other.
@@ -149,7 +149,7 @@ Fire is hard to read when several channels are added up; the panel says so then.
 **All channels.** **Distinct colors** gives the channels that are shown colors that can be told apart, also with red-green color
 blindness, and adds them up. With tritanopia, which is rare, teal and sky blue look much alike. The ranges stay. It needs two or more that are shown.
 
-![Slab 33 beside its MRI and its photo: as it opens, one stain as fire, and with distinct colors; then one stain alone, before and now](../design/mockups/2026-12/display-step7.jpg)
+![Slab 33 beside its MRI and its photo: as it opens, one stain as fire, and with distinct colors; then one stain alone, before and now](img/channels-colors.jpg)
 
 A stain that no one gave a color is gray alone. Beside others it gets one: pink, green and blue for the first three stains of the
 dataset. It is the same one in **Channels** and in views side by side, and the stain keeps it when it is alone again.
@@ -161,7 +161,7 @@ are shown, in **Channels** as in views side by side, each one gets the range tha
 opened. It stays when you go to another plane, and when the stain is alone again. A range that you set stays as you set it. The home page,
 links and project files keep the ranges that they carry.
 
-![Slabs 33, 88 and 30 in Channels with three stains, before and now](../design/mockups/2026-12/display-step7b.jpg)
+![Slabs 33, 88 and 30 in Channels with three stains, before and now](img/channels-three-stains.jpg)
 
 Slab 88 has hardly any signal on this plane. The measured range is then very narrow and shows the noise of the camera and the edges of the
 strips. For YO there was too little to measure, so it keeps the wide range.

@@ -8,8 +8,7 @@ The goal is a place where people and models agree on the same labels, and where 
 **Status (December 2026): early refactor.** The page works and is deployed at <https://sensein.github.io/allineate/>.
 The models it offers are trained drafts for tissue and nuclei. None has been checked against labels of DANDI 000108,
 because it ships none. The pilot's programs with hand-written weights are not offered any more (#177). Annotation in the
-viewer has started (freehand region tracing); collaboration is planned ([`docs/refactor/PLAN.md`](docs/refactor/PLAN.md)) but not built yet.
-The pilot this grew out of is archived in [`pilot/`](pilot/README.md).
+viewer has started (freehand region tracing); collaboration is planned ([roadmap](https://github.com/sensein/allineate/issues/478)) but not built yet.
 
 ## What works today
 
@@ -97,7 +96,7 @@ model is labeled "retired" and is not re-run automatically.
 | Evaluation | A harness (#16) for consistency metrics and reports; accuracy waits for human labels. | [`docs/models/EVALUATION.md`](docs/models/EVALUATION.md) |
 | Label schema | Schema v1.4.0 (vector shapes on a plane, with holes and pieces; labels from a list, an ontology or free text; conventions for merged annotations) with a reader / writer library (proposed). No human labels collected yet. | [`docs/labels/`](docs/labels/SCHEMA.md) |
 | Zoom and content survey | The statistics are done. The per-level model probes and browser cost are still open. | [`docs/survey/ZOOM-SURVEY.md`](docs/survey/ZOOM-SURVEY.md) |
-| Annotation, project file, collaboration | Freehand region tracing exists (part of #21). The project file (#22) and the first collaboration layer (#24, no network code yet) are in open pull requests; other drawing tools are not started (plan milestones M3, M4). | [`docs/refactor/PLAN.md`](docs/refactor/PLAN.md) |
+| Annotation, project file, collaboration | Freehand region tracing exists (part of #21). The project file (#22) and the first collaboration layer (#24, no network code yet) are in open pull requests; other drawing tools are not started | [roadmap](https://github.com/sensein/allineate/issues/478) |
 
 ## Run it
 
@@ -156,12 +155,10 @@ Heavy work runs on ORCD under Slurm. Data is streamed from DANDI and never downl
 | `bank-manifests/` | Snapshot-bank manifests and splits. |
 | `docs/` | The plan, the architecture, model status and cards, labels, the survey and the hierarchical model design. |
 | `types/` | Type declarations for pilot modules that TypeScript code imports. |
-| `pilot/` | The archived pilot: hand-written weight authoring, experiments and the old README. |
 
 ## Contribute
 
-- **Plan and board.** [`docs/refactor/PLAN.md`](docs/refactor/PLAN.md) gives the architecture, the workstreams and the
-  milestones. The work is tracked as issues under the meta issue
+- **Plan and board.** The [roadmap](https://github.com/sensein/allineate/issues/478) says what comes next. The work is tracked as issues under the meta issue
   [#1](https://github.com/sensein/allineate/issues/1), which links the project board. Each issue states its scope,
   acceptance criteria and dependencies. Issues labeled
   [`agent-ready`](https://github.com/sensein/allineate/issues?q=is%3Aopen+label%3Aagent-ready) can be picked up as they are.

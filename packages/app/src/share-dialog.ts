@@ -7,7 +7,7 @@ export { draftTime } from './draft-time.js';
 export { Drafts, forgetDeleted } from './drafts.js';
 export { withoutTalk } from '../../annotate/src/comments.js';
 export { SavedShapes, talkWithSets } from './saved-shapes.js';
-export { drawnAsSaved, keepStart, notesAsSaved, otherAddress, withMode } from './again.js';
+export { drawnAsSaved, keepLost, keepStart, keptHash, notesAsSaved, otherAddress, withMode } from './again.js';
 
 export interface ChoiceOptions {
   doc: Document;

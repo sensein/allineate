@@ -283,20 +283,30 @@ class Page {
     this.hook = viewer(image);
     await this.back(true);
   }
-  async reload() {
+  /** room: the tab keeps the view (keepView). Without room it is gone, and the image opens again without its shapes (#366) */
+  async reload(room = true) {
     const t = this.hook.trace;
+    this.saved.keep(room ? null : this.hook);
     const d = t.draft();
     const kept = d && structuredClone({ ...d.state, sets: this.project.otherSets(this.hook) });
     const now = this.hook.layers();
     const talk = JSON.parse(JSON.stringify(talkWithSets(t.savedTalk(), this.project.otherSets(this.hook)))) as KeptTalk;
     const o = t.savedOutlines(now)!;
-    const layers = JSON.parse(JSON.stringify(drawnAsSaved(now, o.name, o.ids, o.outlines))) as Layer[];
-    parent.__talkAgain = () => talk;
+    const layers = room ? (JSON.parse(JSON.stringify(drawnAsSaved(now, o.name, o.ids, o.outlines))) as Layer[]) : [];
+    parent.__talkAgain = () => (room ? talk : null);
     this.hook = viewer(this.image, layers);
-    this.start(talk, layers);
+    this.start(room ? talk : null, layers);
     await this.hook.shown();
-    if (kept && this.hook.trace.asLoaded) await this.hook.trace.takeDraft(kept, true);
-    await this.back(false);
+    const own = !!kept && this.hook.trace.asLoaded;
+    if (own) await this.hook.trace.takeDraft(kept, true);
+    await this.back(!room && !own);
+  }
+  /** the page starts in the same tab without a kept view, and opens the image */
+  async anew() {
+    delete parent.__talkAgain;
+    this.hook = viewer(this.image);
+    this.start(null, []);
+    await this.back(true);
   }
   /** "Export labels", with "Omit my current name" or not: the text of the file */
   async exportLabels(omit = false) {
@@ -414,7 +424,12 @@ const TRIPS: Record<string, string[]> = {
   'another image, a reload there, back, and a reload': ['NN', 'reload', 'LEC', 'reload'],
   'another image and back, and a reload': ['NN', 'LEC', 'reload'],
   'a reload, another image and back': ['reload', 'NN', 'LEC'],
+  'a reload without room for the view': ['no room'],
+  'a reload without room, another image and back': ['no room', 'NN', 'LEC'],
+  'a reload without room, and one with it': ['no room', 'reload'],
+  'another image and back, and a reload without room': ['NN', 'LEC', 'no room'],
 };
+const reloads = (steps: string[]) => steps.some((s) => s === 'reload' || s === 'no room');
 /** the change, and what the file has to hold after it */
 async function change(p: Page, what: string, m: Model) {
   await CHANGES[what]!(p, m);
@@ -423,8 +438,8 @@ async function change(p: Page, what: string, m: Model) {
 /** the way; what is not saved goes when an image is opened, and the page has to know that it asks. Gives back what is still expected */
 async function go(p: Page, trip: string[], m: Model, saved: Model, dirty: boolean): Promise<Model> {
   for (const step of trip) {
-    if (step === 'reload') {
-      await p.reload();
+    if (step === 'reload' || step === 'no room') {
+      await p.reload(step === 'reload');
       continue;
     }
     if (step === 'frame') {
@@ -546,7 +561,7 @@ describe('the saved file after every order of steps (#539)', () => {
           const left = await go(p, steps, new Map(first), first, false);
           await change(p, 'a comment', left);
           const second = await check(p, left, sets);
-          await check(p, await go(p, ['NN', 'LEC'], new Map(second), second, false), 1 + (sets - 1) * (steps.includes('reload') ? 0 : 1));
+          await check(p, await go(p, ['NN', 'LEC'], new Map(second), second, false), 1 + (sets - 1) * (reloads(steps) ? 0 : 1));
         });
         it.each(Object.keys(CHANGES))('after %s that was saved, and Save on another image', async (what) => {
           const p = await begin(from);
@@ -556,19 +571,19 @@ describe('the saved file after every order of steps (#539)', () => {
           const left = await go(p, steps, new Map(first), first, false);
           await change(p, what, left);
           const second = await check(p, left, sets);
-          const known = from !== 'drawn' && !steps.includes('reload');
+          const known = from !== 'drawn' && !reloads(steps);
           const lost = from !== 'drawn' && steps.join().startsWith('NN,reload') ? sets : 0;
           for (const named of [lost, 0]) await saveElsewhere(p, second, sets, known, named);
         });
         // where a reload lost the shapes, the rows above say what Save on this image asks
-        const whole = from === 'drawn' ? !steps.join().startsWith('NN,reload') : !steps.includes('reload');
+        const whole = from === 'drawn' ? !steps.join().startsWith('NN,reload') && !steps.includes('no room') : !reloads(steps);
         it.each(whole ? Object.keys(CHANGES) : [])('after %s that was not saved, and Save on another image', async (what) => {
           const p = await begin(from);
           const saved = onScreen(p);
           const m = await go(p, steps, new Map(saved), saved, false);
           expect(onScreen(p)).toEqual(m);
           await change(p, what, new Map());
-          await saveElsewhere(p, saved, sets, from !== 'drawn' && !steps.includes('reload'));
+          await saveElsewhere(p, saved, sets, from !== 'drawn' && !reloads(steps));
         });
       });
 
@@ -756,6 +771,17 @@ describe('the saved file after every order of steps (#539)', () => {
     expect(p.hook.trace.away()).toMatch(/2 shapes and 1 comment/);
     await change(p, 'a new shape', m);
     expect((await check(p, m, 1)).size).toBe(1);
+  });
+  it('a view without room is noted for the next page, until it has room again (#366)', async () => {
+    for (const again of [false, true]) {
+      const p = await begin('drawn');
+      p.saved.keep(p.hook);
+      if (again) p.saved.keep(null);
+      await p.anew();
+      const away = expect(p.hook.trace.away());
+      if (again) away.toBeNull();
+      else away.toMatch(/2 shapes and 1 comment/);
+    }
   });
   it('after "Clear" and a save nothing is said to be missing', async () => {
     const p = await begin('drawn');
