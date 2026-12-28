@@ -19,10 +19,6 @@ model and no automatic label has been checked against labels made by experts. Wo
 
 ## For scientists
 
-![A slab of a human brain: its photo with an outline, above three stains of the same slab](docs/user/img/photo-and-stains.jpg)
-
-*A slab of a human brain: its photo, and three stains in light-sheet microscopy below. The orange outline is only an example. Scale bars: 20 mm.*
-
 **Try it:** open <https://sensein.group/allineate/>, choose a dataset on the front page, and click **Annotate**.
 
 | You want to | How |
@@ -48,19 +44,8 @@ another is approximate; the page says how far off it is where that was measured.
 
 The [user guide](docs/user/GUIDE.md) has every step with pictures. A problem or a wish? [Open an issue](https://github.com/sensein/allineate/issues/new).
 
-### Models
-
-All models are experimental: they failed a check of their behavior, or were not checked. They are drafts, and their results need a look by
-a person. [STATUS.md](docs/models/STATUS.md) has the checks, and a card for each model.
-
-| Model | Status | Task | Notes |
-|---|---|---|---|
-| `unet3d_tissue` | experimental | tissue (all 15 stains) | 3-D U-Net trained on rule-made labels, run with ONNX Runtime Web. A draft: it agrees with rule-made labels, not with human truth. Gates not run. Weights from Hugging Face, hash-checked. |
-| `unet3d_nuclei` | experimental | nuclei (YO, NN) | Same network, nuclei head. A draft that agrees with rule-made labels; valid only for YO / NN at in-plane voxels of 5.25 um or less. Gates not run. |
-| `synth_det3d` | experimental | nuclei (YO, NN) | 3-D detector trained on synthetic data only (#157), run with ONNX Runtime Web. On public labeled light-sheet data it finds cells (centroid F1 0.81) but its masks are too small; read it as detections. Gates not run. |
-| `synth_det2d` | experimental | nuclei (YO, NN), single planes | Same, with in-plane kernels: for one plane or widely spaced planes. Gates not run. |
-
-A model becomes "stable" only when it passes every automatic check. That says that it behaves well, not that it is right.
+**Models.** The **Run** tab in Annotate offers one model today: a draft that outlines tissue. It proposes shapes, and you keep or remove each one. You can
+also run your own Python there. Better models are being trained in [anyzoom](https://github.com/sensein/anyzoom); none of them is in the page yet.
 
 ## For developers
 
@@ -105,6 +90,19 @@ More in the [developer guide](docs/dev/GUIDE.md) and [E2E.md](docs/dev/E2E.md).
 - [SCHEMA.md](docs/labels/SCHEMA.md): the label format, with a Python library to read and write it
 - [docs/pipelines](docs/pipelines/README.md): from raw images to registered and labeled OME-Zarr
 - [Roadmap](https://github.com/sensein/allineate/issues/478): what comes next, and the open issues by area
+
+### Models in the code
+
+The list of models is [registry.json](demo/models/registry.json); a test compares this table with it. Only `unet3d_tissue` is offered in Annotate. The other
+three find nuclei, and can be opened only in the old Workbench, which is going away. All are experimental: none passed every automatic check
+([STATUS.md](docs/models/STATUS.md)).
+
+| Model | Status | Task | Notes |
+|---|---|---|---|
+| `unet3d_tissue` | experimental | tissue (all 15 stains) | 3-D U-Net trained on rule-made labels, run with ONNX Runtime Web. A draft: it agrees with rule-made labels, not with human truth. Gates not run. Weights from Hugging Face, hash-checked. |
+| `unet3d_nuclei` | experimental | nuclei (YO, NN) | Same network, nuclei head. A draft that agrees with rule-made labels; valid only for YO / NN at in-plane voxels of 5.25 um or less. Gates not run. |
+| `synth_det3d` | experimental | nuclei (YO, NN) | 3-D detector trained on synthetic data only (#157), run with ONNX Runtime Web. On public labeled light-sheet data it finds cells (centroid F1 0.81) but its masks are too small; read it as detections. Gates not run. |
+| `synth_det2d` | experimental | nuclei (YO, NN), single planes | Same, with in-plane kernels: for one plane or widely spaced planes. Gates not run. |
 
 ### Contribute
 
