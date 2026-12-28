@@ -4656,6 +4656,7 @@ function installAlign3dBar(o) {
 }
 
 // packages/app/src/compare/auto-bar.ts
+var WAIT3 = 12e4;
 var NOT_CHECKED = "Fitted by software, not checked.";
 var stepWords = (p) => p.step === "read" ? `Reading the images: ${p.done} of ${p.total} files` : `Aligning: ${Math.round(100 * p.done)} %`;
 function installAutoBar(o) {
@@ -4663,7 +4664,7 @@ function installAutoBar(o) {
   const say = h("p", { id: "ala-say", role: "status" });
   const more = h("p", { id: "ala-more", className: "al3-how" });
   const part = h("progress", { id: "ala-part", max: 1, "aria-label": "Progress" });
-  const stop = button("Stop", "ala-stop", "The images stay as they are", () => views?.close());
+  const stop = button("Stop", "ala-stop", "The images stay as they are", () => end());
   const drop = button("Drop it", "ala-drop", "The images stay as they were", () => end());
   const keep = button(
     "Keep it",
@@ -4676,6 +4677,7 @@ function installAutoBar(o) {
   keep.classList.add("primary");
   let views = null;
   let found = null;
+  let job = null;
   function look(state, text5 = "", lines = []) {
     o.bar.hidden = !state;
     part.hidden = stop.hidden = state !== "runs";
@@ -4689,8 +4691,17 @@ function installAutoBar(o) {
   look("");
   function end() {
     views?.close();
-    views = found = null;
+    views = found = job = null;
     look("");
+  }
+  async function opened(j) {
+    for (const from = Date.now(); job === j; await new Promise((r) => setTimeout(r, 100))) {
+      if (o.image() !== j.info) return null;
+      const v = o.views();
+      if (v && v.loaded(j.layers.own) && v.loaded(j.layers.other)) return v;
+      if (Date.now() - from > WAIT3) return "The images have not loaded. Look whether they are on the screen, then try again.";
+    }
+    return null;
   }
   async function take() {
     const f = found;
@@ -4700,29 +4711,41 @@ function installAutoBar(o) {
   return {
     /** the bar of an image that is gone goes too */
     refresh() {
-      if (views && o.views() !== views) {
-        views = found = null;
-        look("");
-      }
+      if (job && o.image() !== job.info) return end();
+      if (!views || o.views() === views) return;
+      const ran = !!job;
+      views = found = job = null;
+      look(ran ? "no" : "", ran ? 'The view was loaded again, and nothing was changed. Press "Align automatically" again.' : "");
     },
     end,
+    /** says why nothing is aligned */
+    refuse(text5) {
+      if (!job && !found) look("no", text5);
+    },
     /** Aligns, and says what came of it. */
     async start(j, told = () => {
     }) {
-      const v = o.views();
-      if (!v) return { error: "The view is still being built." };
-      if (v.busy || v.on) return { error: "Two images are being aligned already." };
-      views = v;
-      found = null;
+      if (job || found) return { error: "Two images are being aligned already." };
+      job = j;
       part.removeAttribute("value");
-      look("runs", `Aligning "${j.names.own}" with "${j.names.other}" …`);
+      look("runs", "Waiting until the images are loaded. Then it starts.");
+      const v = await opened(j);
+      if (job !== j) return { stopped: true };
+      if (!v || typeof v === "string") {
+        job = null;
+        look(v ? "no" : "", v ?? "");
+        return v ? { error: v } : { stopped: true };
+      }
+      views = v;
+      say.textContent = `Aligning "${j.names.own}" with "${j.names.other}" …`;
       const r = await v.start({ info: j.info, beside: j.beside, layers: j.layers }, (p) => {
-        if (views !== v) return;
+        if (job !== j) return;
         part.value = p.step === "read" ? 0.5 * p.done / Math.max(1, p.total) : 0.5 + 0.5 * p.done;
         say.textContent = stepWords(p);
         told(p);
       });
-      if (views !== v) return { stopped: true };
+      if (job !== j) return { stopped: true };
+      job = null;
       if ("stopped" in r) look("");
       else if ("error" in r) look("no", r.error);
       else if (r.no || !r.hand) look("no", `${r.no ?? "No fit was found."} Nothing was changed.`, r.say);

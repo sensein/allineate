@@ -417,6 +417,7 @@ var sources = (l) => [...l?.layer?.dataSources ?? []];
 var images = (l) => sources(l).map(
   (d) => [...d.loadState?.subsources ?? []].find((q) => q.subsourceEntry.subsource.volume)?.subsourceEntry.subsource.volume
 );
+var openParts = (l) => images(l).filter(Boolean).length;
 var VIEW_PIXELS = 512 * 512;
 var CUT_CHUNKS = 600;
 async function cutOut(l, axes, c, o = {}) {
@@ -4521,6 +4522,15 @@ function evened(v, range, log) {
   const [lo, hi] = [of(range[0]), of(range[1])];
   return v.map((x) => Math.min(1, Math.max(0, (of(x) - lo) / Math.max(hi - lo, 1e-9))));
 }
+var NOTED = 0.05;
+function sizeNote(sizes) {
+  const much = sizes.filter((v) => Math.abs(v - 1) > NOTED).sort((a, b) => Math.abs(b - 1) - Math.abs(a - 1));
+  const words = much.map(
+    (v, i) => `${v > 1 ? "stretched" : "shrunk"} by ${Math.round(100 * Math.abs(v - 1))} % in ${i ? "the other" : "one direction"}`
+  );
+  const text = words.join(" and ");
+  return text && `${text[0].toUpperCase()}${text.slice(1)}: look closely.`;
+}
 var time = (s) => s < 0.95 ? `${Math.max(0.1, +s.toFixed(1))} s` : s < 9.5 ? `${+s.toFixed(1)} s` : `${Math.round(s)} s`;
 function resultOf(p, r, b, a) {
   const size = { w: p.fixed.w, h: p.fixed.h, mw: p.moving.w, mh: p.moving.h };
@@ -4530,8 +4540,13 @@ function resultOf(p, r, b, a) {
   if (!hand) return { no: no || "No fit was found.", say: [ran] };
   const { far, turn, stretch } = moved(r.found, r.start, size);
   const by = p.um === null ? `${Math.round(far)} pixels` : far * p.um >= 1e3 ? `${+(far * p.um / 1e3).toFixed(1)} mm` : `${Math.round(far * p.um)} µm`;
-  const s = stretch.map((v) => `${Math.round(100 / v)} %`);
-  return { hand, say: [`Moved by up to ${by}, turned by ${Math.abs(turn).toFixed(1)}°, size ${s[0]} by ${s[1]}.`, ran] };
+  const sizes = stretch.map((v) => 1 / v);
+  const s = sizes.map((v) => `${Math.round(100 * v)} %`);
+  const note = sizeNote(sizes);
+  return {
+    hand,
+    say: [`Moved by up to ${by}, turned by ${Math.abs(turn).toFixed(1)}°, size ${s[0]} by ${s[1]}.`, ...note ? [note] : [], ran]
+  };
 }
 
 // packages/app/src/compare/auto-views.ts
@@ -4710,6 +4725,8 @@ function installAutoAlign(o) {
     get on() {
       return !!shown;
     },
+    /** the images are loaded so far that they can be read */
+    loaded: (names) => names.some((n) => openParts(viewer.layerManager.managedLayers.find((l) => l.name === n)) > 0),
     get busy() {
       return !!work;
     },

@@ -1,7 +1,17 @@
 // Aligning two open images by software (issue #654): what goes into the fit, and what the fit says about the place of the image.
 import { applied, fitByHand, layByHand, readHand, type Affine, type BesideImage, type FitAnswer, type VolumeInfo } from '@hwseg/core';
 import { describe, expect, it } from 'vitest';
-import { framePlaces, planOf, recordOf, resultOf, startOf, type Lying, type Plan, type Under } from '../src/compare/auto-align.js';
+import {
+  framePlaces,
+  planOf,
+  recordOf,
+  resultOf,
+  sizeNote,
+  startOf,
+  type Lying,
+  type Plan,
+  type Under,
+} from '../src/compare/auto-align.js';
 
 const under: Under = { size: [40, 900, 1200], voxel: [20, 10, 5] };
 /** a slide with pixels of 2 um in the plane z = 7.5 */
@@ -120,6 +130,15 @@ describe('resultOf', () => {
     expect(r.say[0]).toMatch(/^Moved by up to [\d.]+ (µm|mm), turned by 0\.0°, size 100 % by 100 %\.$/);
     expect(r.say[1]).toBe('Ran with WebGPU in 0.3 s.');
     expect(resultOf(p, fit({ on: 'cpu', seconds: 12.4 }), slide, under).say[1]).toBe('Ran on the CPU, without WebGPU, in 12 s.');
+  });
+  it('says when a size changed much in one direction, and gives the fit all the same', () => {
+    const s = startOf(p);
+    const r = resultOf(p, fit({ found: [s[0]! / 1.08, s[1]!, s[2]!, s[3]!, s[4]!, s[5]!] }), slide, under);
+    expect(r.hand).toBeDefined();
+    expect(r.say[1]).toBe('Stretched by 8 % in one direction: look closely.');
+    expect(sizeNote([1.04, 0.96])).toBe('');
+    expect(sizeNote([0.93, 1.02])).toBe('Shrunk by 7 % in one direction: look closely.');
+    expect(sizeNote([0.94, 1.08])).toBe('Stretched by 8 % in one direction and shrunk by 6 % in the other: look closely.');
   });
   it('gives no place for a fit that is not plausible', () => {
     const s = startOf(p);

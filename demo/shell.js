@@ -383,22 +383,23 @@ const layersFor = (all, i) => { const from = all.findIndex((q) => q.beside === i
 // aligning two of them by software (#654): the button in the list and the tool in Run come to the same bar. The work and its views are in the Neuroglancer page (packages/app/src/compare/auto-views.ts)
 let autoBar = null, autoOn = null;                                               // its promise, and the bar once it is there
 const autoViews = () => { const h = hook(); return (h && h.ready && h.autoAlign) || null; };
-const autoTools = () => (autoBar ||= import('./open-data.js').then((m) => (autoOn = m.installAutoBar({ bar: $('autoalign'), views: autoViews, apply: layAs, busy: (on, bar) => { document.body.classList.toggle('hw-align3d', on); document.body.classList.toggle('hw-autobar', bar); if (window.__modes) { window.__modes.compare(on); window.__modes.updatePlane(); } } }))));
+const autoTools = () => (autoBar ||= import('./open-data.js').then((m) => (autoOn = m.installAutoBar({ bar: $('autoalign'), views: autoViews, image: () => current && current.image, apply: layAs, busy: (on, bar) => { document.body.classList.toggle('hw-align3d', on); document.body.classList.toggle('hw-autobar', bar); if (window.__modes) { window.__modes.compare(on); window.__modes.updatePlane(); } } }))));
 async function alignAuto(i, told) {
-  const bar = await autoTools(), { besideLayers, namesOf } = await import('./open-data.js'), im = current && current.image; if (!im || !im.beside || !im.beside[i]) return { error: 'This image is not open.' };
-  if (laying()) return { error: 'Finish aligning by hand first.' };
+  const bar = await autoTools(), { besideLayers, namesOf } = await import('./open-data.js'), im = current && current.image, no = !im || !im.beside || !im.beside[i] ? 'This image is not open.' : laying() || byHand.waits ? 'Finish aligning by hand first.' : ''; if (no) { bar.refuse(no); return { error: no }; }
   const all = besideLayers(im), names = namesOf(im, all), r = await bar.start({ info: im, beside: i, layers: layersFor(all, i), names: { own: names[all.findIndex((q) => q.beside === i)], other: names[0] } }, told); banner.log(`align automatically: ${r.error || r.no || (r.hand ? 'a fit was found' : 'stopped')}. ${(r.say || []).join(' ')}`, r.error ? 'error' : undefined); return r;
 }
 const alignRun = {
   images() { const im = current && current.image; if (!im || !im.beside || !im.beside.length) return null; if (!layerNames) return null; const all = layerNames.besideLayers(im), names = layerNames.namesOf(im, all); return { first: names[0], others: all.flatMap((q, k) => (q.beside === undefined ? [] : [{ beside: q.beside, name: names[k] }])) }; },
   run: (i, told) => alignAuto(i, (p) => told(p.step === 'read' ? p : { step: 'align', done: p.done, total: 1 })).then((r) => (r.stopped || r.error ? r : { lines: r.no ? [`${r.no} Nothing was changed.`, ...r.say] : ['Fitted by software, not checked. Compare before and after beside this panel, then keep it or drop it.', ...r.say] })),
-  stop: () => { const v = autoViews(); if (v) v.close(); },
+  stop: () => { if (autoOn) autoOn.end(); },
 };
 let layerNames = null;                                                           // the module with the names of the images, once an image has others beside it
 const layerNamed = () => import('./open-data.js').then((m) => { layerNames = m; if (window.__modes) window.__modes.updatePlane(); });
 const byHand = {
   async start(i, names) { const bar = await alignTools(), { besideLayers } = await import('./open-data.js'), c = current; if (!c || !c.image || !c.image.beside) return; if (autoOn) autoOn.end();
-    const why = bar.start(c.image, { beside: i, names, layers: layersFor(besideLayers(c.image), i) }); if (why) banner.log(why, 'error'); },
+    const im = c.image, layers = layersFor(besideLayers(im), i), there = () => { const v = autoViews(); return !!v && v.loaded(layers.own) && v.loaded(layers.other); }, WAITS = 'The images are still loading. Aligning starts when they are there.';
+    if (byHand.waits) return; if (!there()) { byHand.waits = true; for (let k = 0; k < 1200 && current === c && c.image === im && !there(); k++) { if (!$('told').textContent) tell(WAITS, 'hint'); await new Promise((r) => setTimeout(r, 100)); } byHand.waits = false; if ($('told').textContent === WAITS) tell(''); if (current !== c || c.image !== im) return; }
+    const why = there() ? bar.start(im, { beside: i, names, layers }) : 'The images have not loaded. Look whether they are on the screen, then try again.'; if (why) { banner.log(why, 'error'); tell(why, 'error'); } },
   auto: (i) => void alignAuto(i),
   back: (i) => layAs(i, null),
   async save(i) { const { alignFile } = await import('./open-data.js'), im = current && current.image, f = im && alignFile(im, i); if (!f) return; const short = (n) => n.replace(/\.ome\.zarr$/, '').replace(/[^\w+-]+/g, '-').slice(0, 80), a = document.createElement('a');

@@ -172,10 +172,12 @@ Some datasets hold scene files: views in which their makers put several images t
 
 1. Lay the image roughly in its place first, when it is far off: the software starts from where the images lie now. A quarter of the image is the
    most that it moves one, and 25 degrees the most that it turns one.
-2. It works on the plane that you see, and takes a few seconds. **Stop** ends it.
+2. It works on the plane that you see, and takes a few seconds. When the images still load, it waits for them first. **Stop** ends it.
 3. The page shows both images before and after, side by side: the first one is green, the other one magenta, and both together are gray. Zoom and move
    to compare. **Keep it** lays the image there. **Drop it** leaves everything as it was.
    Drawing, shapes, and Save wait until then.
+4. When a size changed by more than 5 % in one direction, the bar says so, for example "Stretched by 8 % in one direction: look closely". Tissue
+   can really differ that much, or the fit can be wrong. The 5 % is a choice, not a measured limit.
 
 The page cannot tell whether two sections belong together: sections that lie far apart can be fitted too. The software turns, moves, and
 stretches the image. It does not bend it, so torn or squeezed tissue will not fit everywhere. Nobody has checked the result: the list says

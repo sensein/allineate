@@ -8,6 +8,8 @@ type Views = ReturnType<typeof installAutoAlign>;
 export interface AutoBarOptions {
   bar: HTMLElement;
   views(): Views | null;
+  /** the image that is open now; a job of another one ends */
+  image(): VolumeInfo | null;
   /** lays the image where the fit puts it */
   apply(beside: number, hand: HandAlign): Promise<void>;
   /** `on`: before and after are on screen, and the page hides what does not belong there; `bar`: the page makes room for the bar */
@@ -19,6 +21,8 @@ export interface AutoJob {
   layers: { own: readonly string[]; other: readonly string[] };
   names: { own: string; other: string };
 }
+/** a press while the images still load waits this long, in ms */
+export const WAIT = 120_000;
 export const NOT_CHECKED = 'Fitted by software, not checked.';
 export const stepWords = (p: AutoStep): string =>
   p.step === 'read' ? `Reading the images: ${p.done} of ${p.total} files` : `Aligning: ${Math.round(100 * p.done)} %`;
@@ -29,7 +33,7 @@ export function installAutoBar(o: AutoBarOptions) {
   const say = h('p', { id: 'ala-say', role: 'status' });
   const more = h('p', { id: 'ala-more', className: 'al3-how' });
   const part = h('progress', { id: 'ala-part', max: 1, 'aria-label': 'Progress' });
-  const stop = button('Stop', 'ala-stop', 'The images stay as they are', () => views?.close());
+  const stop = button('Stop', 'ala-stop', 'The images stay as they are', () => end());
   const drop = button('Drop it', 'ala-drop', 'The images stay as they were', () => end());
   const keep = button(
     'Keep it',
@@ -43,6 +47,8 @@ export function installAutoBar(o: AutoBarOptions) {
   /** the viewer that the work is in: another image has another one */
   let views: Views | null = null;
   let found: { beside: number; hand: HandAlign } | null = null;
+  /** the job that waits or runs; null: none */
+  let job: AutoJob | null = null;
   function look(state: '' | 'runs' | 'found' | 'no', text = '', lines: readonly string[] = []): void {
     o.bar.hidden = !state;
     part.hidden = stop.hidden = state !== 'runs';
@@ -56,8 +62,18 @@ export function installAutoBar(o: AutoBarOptions) {
   look('');
   function end(): void {
     views?.close();
-    views = found = null;
+    views = found = job = null;
     look('');
+  }
+  /** The viewer once the images can be read: a press right after opening is kept. null: stopped, or another image; a text: why not */
+  async function opened(j: AutoJob): Promise<Views | null | string> {
+    for (const from = Date.now(); job === j; await new Promise((r) => setTimeout(r, 100))) {
+      if (o.image() !== j.info) return null;
+      const v = o.views();
+      if (v && v.loaded(j.layers.own) && v.loaded(j.layers.other)) return v;
+      if (Date.now() - from > WAIT) return 'The images have not loaded. Look whether they are on the screen, then try again.';
+    }
+    return null;
   }
   async function take(): Promise<void> {
     const f = found;
@@ -67,28 +83,41 @@ export function installAutoBar(o: AutoBarOptions) {
   return {
     /** the bar of an image that is gone goes too */
     refresh(): void {
-      if (views && o.views() !== views) {
-        views = found = null;
-        look('');
-      }
+      if (job && o.image() !== job.info) return end();
+      if (!views || o.views() === views) return;
+      const ran = !!job;
+      views = found = job = null;
+      look(ran ? 'no' : '', ran ? 'The view was loaded again, and nothing was changed. Press "Align automatically" again.' : '');
     },
     end,
+    /** says why nothing is aligned */
+    refuse(text: string): void {
+      if (!job && !found) look('no', text);
+    },
     /** Aligns, and says what came of it. */
     async start(j: AutoJob, told: (p: AutoStep) => void = () => {}): Promise<AutoEnd> {
-      const v = o.views();
-      if (!v) return { error: 'The view is still being built.' };
-      if (v.busy || v.on) return { error: 'Two images are being aligned already.' };
-      views = v;
-      found = null;
+      // what it does stands in the bar already
+      if (job || found) return { error: 'Two images are being aligned already.' };
+      job = j;
       part.removeAttribute('value');
-      look('runs', `Aligning "${j.names.own}" with "${j.names.other}" …`);
+      look('runs', 'Waiting until the images are loaded. Then it starts.');
+      const v = await opened(j);
+      if (job !== j) return { stopped: true };
+      if (!v || typeof v === 'string') {
+        job = null;
+        look(v ? 'no' : '', v ?? '');
+        return v ? { error: v } : { stopped: true };
+      }
+      views = v;
+      say.textContent = `Aligning "${j.names.own}" with "${j.names.other}" …`;
       const r = await v.start({ info: j.info, beside: j.beside, layers: j.layers }, (p) => {
-        if (views !== v) return;
+        if (job !== j) return;
         part.value = p.step === 'read' ? (0.5 * p.done) / Math.max(1, p.total) : 0.5 + 0.5 * p.done;
         say.textContent = stepWords(p);
         told(p);
       });
-      if (views !== v) return { stopped: true };
+      if (job !== j) return { stopped: true };
+      job = null;
       if ('stopped' in r) look('');
       else if ('error' in r) look('no', r.error);
       else if (r.no || !r.hand) look('no', `${r.no ?? 'No fit was found.'} Nothing was changed.`, r.say);

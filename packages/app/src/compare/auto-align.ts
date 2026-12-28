@@ -159,6 +159,17 @@ export interface AutoResult {
   /** in short lines */
   say: string[];
 }
+/** more than this, as a part of the size, is said. A choice, not a measured limit */
+export const NOTED = 0.05;
+/** a size that changed much, in plain words; the sizes as parts of what they were. '': nothing to say */
+export function sizeNote(sizes: readonly number[]): string {
+  const much = sizes.filter((v) => Math.abs(v - 1) > NOTED).sort((a, b) => Math.abs(b - 1) - Math.abs(a - 1));
+  const words = much.map(
+    (v, i) => `${v > 1 ? 'stretched' : 'shrunk'} by ${Math.round(100 * Math.abs(v - 1))} % in ${i ? 'the other' : 'one direction'}`,
+  );
+  const text = words.join(' and ');
+  return text && `${text[0]!.toUpperCase()}${text.slice(1)}: look closely.`;
+}
 const time = (s: number) => (s < 0.95 ? `${Math.max(0.1, +s.toFixed(1))} s` : s < 9.5 ? `${+s.toFixed(1)} s` : `${Math.round(s)} s`);
 export function resultOf(p: Plan, r: FitAnswer, b: Lying, a: Under): AutoResult {
   const size = { w: p.fixed.w, h: p.fixed.h, mw: p.moving.w, mh: p.moving.h };
@@ -174,6 +185,11 @@ export function resultOf(p: Plan, r: FitAnswer, b: Lying, a: Under): AutoResult 
         ? `${+((far * p.um) / 1000).toFixed(1)} mm`
         : `${Math.round(far * p.um)} µm`;
   // the fit goes from the first image to this one, so what this one gets is the other way round
-  const s = stretch.map((v) => `${Math.round(100 / v)} %`);
-  return { hand, say: [`Moved by up to ${by}, turned by ${Math.abs(turn).toFixed(1)}°, size ${s[0]} by ${s[1]}.`, ran] };
+  const sizes = stretch.map((v) => 1 / v);
+  const s = sizes.map((v) => `${Math.round(100 * v)} %`);
+  const note = sizeNote(sizes);
+  return {
+    hand,
+    say: [`Moved by up to ${by}, turned by ${Math.abs(turn).toFixed(1)}°, size ${s[0]} by ${s[1]}.`, ...(note ? [note] : []), ran],
+  };
 }

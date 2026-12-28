@@ -5,6 +5,7 @@
 import {
   besideSource,
   cutOut,
+  openParts,
   fitInWorker,
   grayShader,
   layByHand,
@@ -251,6 +252,9 @@ export function installAutoAlign(o: {
     get on() {
       return !!shown;
     },
+    /** the images are loaded so far that they can be read */
+    loaded: (names: readonly string[]): boolean =>
+      names.some((n) => openParts(viewer.layerManager.managedLayers.find((l) => (l as { name?: string }).name === n)) > 0),
     get busy() {
       return !!work;
     },
