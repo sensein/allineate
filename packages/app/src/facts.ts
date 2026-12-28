@@ -8,6 +8,8 @@ export interface Facts {
   contrast?: string | undefined;
   /** um along the cut */
   position?: number | undefined;
+  /** the place in the stack, 1 first, where the data state it: "by position" follows it, whatever the positions are */
+  order?: number | undefined;
   /** `assumed`: from a guess or from section numbers */
   from?: PlaneInfo['from'] | undefined;
 }
@@ -84,6 +86,7 @@ export function guessFacts(path: string): Facts {
  */
 export const said = (was: Facts, change: Facts): Facts => ({
   ...was,
+  ...('position' in change ? { order: undefined } : {}), // a person's place goes before the order of the data
   ...change,
   from: 'position' in change || was.position === undefined ? 'stated' : was.from,
 });
@@ -164,9 +167,9 @@ export function positionsFrom(sections: readonly (string | undefined)[], um: num
   return n.map((v) => +((v - first) * um).toFixed(6));
 }
 
-/** Order for a stack: by position, section or contrast, and within the same one by the other two, then by path. */
-const TIES: Record<string, readonly FactKey[]> = {
-  position: ['position', 'section', 'contrast'],
+/** Order for a stack: by position (where the data state an order: by that), section or contrast, and within the same one by the other two, then by path. */
+const TIES: Record<string, readonly (FactKey | 'order')[]> = {
+  position: ['order', 'position', 'section', 'contrast'],
   section: ['section', 'position', 'contrast'],
   contrast: ['contrast', 'position', 'section'],
 };
@@ -186,4 +189,8 @@ export function inStackOrder<T extends { path: string; facts: Facts }>(items: re
 
 /** The planes of a stack with what the person said about them; an empty answer takes away what a name said. */
 export const withFacts = (planes: readonly PlaneInfo[], facts: readonly (Facts | undefined)[]): PlaneInfo[] =>
-  planes.map((p, i) => ({ ...p, ...facts[i] }) as PlaneInfo);
+  planes.map((p, i) => {
+    const f = { ...facts[i] };
+    delete f.order; // the planes are in order by now
+    return { ...p, ...f } as PlaneInfo;
+  });
