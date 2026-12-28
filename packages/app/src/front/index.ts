@@ -115,14 +115,10 @@ function page(f: Featured | null): HTMLElement {
               'li',
               {},
               h('b', {}, 'Works today: '),
-              'See, Annotate, and Share. Zoom, compare stains, align two images by hand, outline and name structures, save a project, share a link.',
+              'See, Annotate, and Share. Zoom, compare stains, align two images by hand, outline and name structures, ' +
+                'save a project, share a link, and ask an expert to review labeled structures.',
             ),
-            h(
-              'li',
-              {},
-              h('b', {}, 'Still to come: '),
-              'Training models, automatic alignment, and expert review. The models in the app now are experimental.',
-            ),
+            h('li', {}, h('b', {}, 'Still to come: '), 'Robust models and training. The models in the app now are experimental.'),
           ),
         ),
         waysIn({
