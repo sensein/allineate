@@ -490,6 +490,12 @@
     const other = /(^|[#&])(s|id)=/.test(hash) || /[?&](sample|data)=/.test(search);
     return { named, word, again, guest, pending: !!(named || word || again && !other) };
   }
+  var NAMES = ["data", "sample", "sub", "stain", "channels", "views", "regions", "review"];
+  function startsEmpty(search, hash, session2 = storage("sessionStorage")) {
+    if (/(^|[#&])(s|id|r)=/.test(hash) || reviewAsked(search, hash, session2).pending) return false;
+    const q = new URLSearchParams(search);
+    return !NAMES.some((k) => q.get(k)) && !Object.values(decodeModes(null, search).session.explore.filter).some(Boolean);
+  }
   function firstLayout(search, hash, local = storage("localStorage"), session2 = storage("sessionStorage"), again) {
     const s = hashValue(hash, "s");
     const ui = s ? readLinkedView(s).view?.ui : null;
@@ -505,10 +511,18 @@
       review: review.pending ? "set" : "queue",
       guest: review.guest,
       py: parsePane(read(local, PANE_KEY)).open ? "open" : "closed",
-      ...listed ? { image: false } : {}
+      ...listed || startsEmpty(search, hash, session2) ? { image: false } : {}
     };
   }
-  var PLAIN = { mode: "explore", explore: "browse", list: "list", review: "queue", guest: false, py: "open" };
+  var PLAIN = {
+    mode: "explore",
+    explore: "browse",
+    list: "list",
+    review: "queue",
+    guest: false,
+    py: "open",
+    image: false
+  };
   function safeLayout(search, hash, again) {
     try {
       return firstLayout(search, hash, void 0, void 0, again);

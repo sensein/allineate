@@ -250,6 +250,10 @@ jobs:
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/loading_text_test.mjs
+      - name: The app with nothing named in the address (no image data is read, in each mode; the choice of what to open; unsaved work; issue #267)
+        if: matrix.shard == 12
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/start_empty_test.mjs
       - name: Pull request preview path (the site at /allineate/ and /allineate/pr-1/ in one profile; each its own worker, a slab and a model run in both)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

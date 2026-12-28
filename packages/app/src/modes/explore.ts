@@ -3,8 +3,9 @@
 // the browser session), or from the snapshot demo/catalog.json when the API does not answer. A sample's zarr
 // metadata are fetched from DANDI's S3 bucket when its row scrolls into view, its sidecar when its details are opened, and
 // both are kept for the browser session
-// (sessionStorage), so nothing is downloaded wholesale and a metadata request is made once. The thumbnail is the slab's
-// coarsest pyramid level, its middle plane, made in a worker (packages/readers/src/slab-picture.ts, issue #407).
+// (sessionStorage), so nothing is downloaded wholesale and a metadata request is made once. The thumbnail comes with the site
+// (scripts/build_slab_pictures.mjs). For a slab that has none it is made in a worker (packages/readers/src/slab-picture.ts, issue #407) from
+// the slab's coarsest pyramid level, its middle plane, once an image is open.
 // Nothing is fetched until the list is on screen: the catalog loads the first time Explore shows its list (not when the page
 // opens from a link or in another mode), thumbnails are made one or two at a time when the page is idle, and they wait
 // while the list is hidden (another mode, or the viewing layout), so they never compete with the viewer or a model run.
@@ -230,6 +231,9 @@ let look: ReturnType<typeof setTimeout> | undefined;
 let running = 0;
 /** `from`: when a job that failed for lack of memory may run again */
 const queue: { key: string; run: () => Promise<void>; from?: number }[] = [];
+/** the slabs whose small picture comes with the site (scripts/build_slab_pictures.mjs), as `<subject>_<sample>_<stain>` */
+let withPicture = new Set<string>();
+const pictureName = (s: CatalogSlab): string => `${s.sub}_${s.sample}_${s.stain}`;
 const cardOf = new Map<string, HTMLElement>(); // the card that shows a thumbnail now
 let listShown = false;
 function setListShown(on: boolean): void {
@@ -360,7 +364,8 @@ const gapText = (g: Gap): string =>
     : `${g.missing} number${g.missing === 1 ? '' : 's'} missing`;
 
 export function buildExplore(d: ExploreDeps): ExploreApi {
-  turn.loading = d.loading;
+  // a list beside no image reads nothing from the archive: a picture that does not come with the site waits until one is open
+  turn.loading = () => document.body.dataset.hwStart === '1' || d.loading();
   let samples: Sample[] = [];
   let shown: Sample[] = [];
   let opened: Sample | null = null;
@@ -832,6 +837,19 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         if (!entry.thumb) return nothing();
         li.dataset.thumb = 'yes';
         img.replaceChildren(h('img', { src: new URL(entry.thumb, collectionsUrl).href, alt: '', onerror: nothing }));
+        return;
+      }
+      const own = pictureName(primary);
+      if (withPicture.has(own)) {
+        const src = new URL(`${BUILT_IN.id}/slabs/${encodeURIComponent(own)}.webp`, collectionsUrl).href;
+        li.dataset.thumb = 'yes';
+        const lost = () => {
+          withPicture.delete(own);
+          delete li.dataset.thumb;
+          img.textContent = 'loading…';
+          li.hwLoad!();
+        };
+        img.replaceChildren(h('img', { src, alt: '', onerror: lost }));
         return;
       }
       void thumbnail(primary, li).then((t) => {
@@ -1398,7 +1416,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     builtIn = true;
     void (async () => {
       try {
-        const [catJson, assetJson, placeJson, photos] = await Promise.all([
+        const [catJson, assetJson, placeJson, photos, small] = await Promise.all([
           fetch(d.catalogUrl).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`catalog: HTTP ${r.status}`)))),
           fetch(new URL('assets.json', d.catalogUrl).href).then((r) => (r.ok ? r.json() : [])),
           fetch(new URL('positions.json', d.catalogUrl).href)
@@ -1407,8 +1425,11 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
           get(BUILT_IN.entries)
             .then((j) => parseEntries(j, BUILT_IN.id).entries)
             .catch(() => []), // the slabs stand without them
+          get(`${BUILT_IN.id}/slabs.json`).catch(() => null), // their pictures are then made from the archive
         ]);
         pictures = slabsOfEntries(photos);
+        const names = (small as { slabs?: unknown } | null)?.slabs;
+        withPicture = new Set(Array.isArray(names) ? names.filter((n): n is string => typeof n === 'string') : []);
         positions = parsePositions(placeJson);
         assets = Array.isArray(assetJson) ? (assetJson as AssetRow[]) : [];
         const snapshot = parseCatalog(catJson);

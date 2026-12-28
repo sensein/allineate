@@ -33,7 +33,7 @@ const KNOWN: Record<string, Record<string, number>> = {
   // the start, the texts and the pickers (steps 5 and 6); MITU01 also: only its slabs have places in the MRI (#376)
   'demo/shell.js': { '000108': 4, MITU01: 8, YO: 5, NN: 3, LEC: 2 },
   'demo/index.html': { '000108': 1 },
-  'packages/app/src/front/index.ts': { '000108': 1 },
+  'packages/app/src/front/cards.ts': { '000108': 1 },
   // what only some datasets have (#376)
   'packages/app/src/compare/slab-near.ts': { MITU01: 2 },
   'demo/route.js': { LEC: 3, CD31: 3 },
