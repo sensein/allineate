@@ -54,5 +54,19 @@ await open(f.at, 'YO', 1); await go('NN', 2); await go('LEC', 1); f = await save
 // ---- the first image left out of a file by choice
 await open(first.at, 'LEC', 1); await go('NN', 0); const d = await draw(); keep = false; f = await save('alone'); check('"Cancel" makes a file of the second image only', is(f, d, 1, 1), JSON.stringify(f)); keep = true;
 await go('LEC', 1); f = await save('after'); check('... and a Save on the first image has both', is(f, all(a, d), 2, 0), JSON.stringify(f));
+
+// ---- no project file is open: the file of the second image does not have the shapes of the first one, and Save says so (#566)
+const said = () => p.evaluate(() => { const d = document.querySelector('#away-dialog[open]'); return d ? d.textContent.replace(/\s+/g, ' ') : ''; });
+/** Save, and what it says about other images */
+const askedAway = async () => { await p.click('#hw-save-project'); await until(() => !!document.querySelector('#away-dialog[open], #names-dialog[open]') || !window.__project.busy); return said(); };
+const answered = async (as) => { const got = p.waitForEvent('download', { timeout: 60000 }), at = path.join(SHOTS, `project_images_${as}.zip`); await p.click('#away-dialog-save'); await (await got).saveAs(at); await until(() => !window.__project.busy); return (await readProject(new Uint8Array(fs.readFileSync(at)))).labels.flatMap((l) => l.doc.annotations.map((x) => x.id)).join(); };
+await open(); await draw(); await draw(800); await save('alone_a'); await sleep(1500); await p.reload(); await shows('LEC', 2);
+await go('NN', 0); const e = await draw(); let text = await askedAway();
+check('after a reload, Save on the second image names the shapes of the first one, and which file has them', /The new file will not have the 2 shapes on MITU01h3 LEC sample 4\..*They are in the file that you saved or opened before\. Do not write over it\./.test(text), text);
+await p.screenshot({ path: path.join(SHOTS, 'project_images_others.png') });
+await p.click('#away-dialog-cancel'); await until(() => !window.__project.busy); text = await askedAway(); check('"Do not save" makes no file, and the next Save asks again', /2 shapes on MITU01h3 LEC/.test(text), text);
+const got = await answered('alone_b'); check('"Save without them" makes the file of this image', got === e, got);
+f = await save('alone_b2'); check('... and the next Save there does not ask again', is(f, e, 1, 0), JSON.stringify(f));
+await go('YO', 0); await draw(); text = await askedAway(); check('without a reload it is the same, and only what was not said is named', /will not have the 1 shape on MITU01h3 NN sample 4\./.test(text) && !/LEC/.test(text), text); await answered('alone_c');
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 console.log(fails ? `${fails} failed` : 'all passed'); await browser.close(); srv.kill(); process.exit(fails ? 1 : 0);
