@@ -100,7 +100,7 @@ export function linkContents(ng: ViewState, approved: (l: LayerSpec) => boolean 
     else if (run) c.models.push({ name: l.name, kind: String(run.params.kind) });
     else if (l.type === 'annotation') {
       const n = Array.isArray(l.annotations) ? l.annotations.length : 0;
-      if (l.name === 'trace outlines') {
+      if (/^trace outlines(: |$)/.test(l.name)) {
         c.outlines += n;
         c.names.push(...((l.annotations as unknown[] | undefined) ?? []).map(nameOfOutline).filter((x) => x !== null));
       } else if (isPyPointsLayer(l)) c.pyAnnotations.push({ name: l.name, points: n });

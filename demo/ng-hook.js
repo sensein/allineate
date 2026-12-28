@@ -544,9 +544,15 @@ const views = installViews({ core, drawing: () => !!traceApi && traceApi.hold('i
   room: READ_LIMITS.cacheBytes, outlines: () => (traceApi ? traceApi.outlines() : []), wanted: (planes) => { const id = fileOnScreen(); if (id) fileVolumes.look(id, planes); },
   problem: (z) => { const id = fileOnScreen(), p = id && imageProblem(id, z); return p && p.lasting ? p.why : null; } });
 window.__hwNg.views = views;
-const sets = window.__hwNg.sets = installSetViews({ core, short: () => memory.lacked, drawing: (look) => !!traceApi && traceApi.hold(look ? '' : 'image'), tool: () => !!traceApi && traceApi.options().on && traceApi.options().tool !== 'edit' && !traceApi.moving });   // the views of a slab's stains (#306)
+/** a picture beside the stains is open: shapes can be on it, and those that the open project has come in (#461) */
+async function standsBeside(b) {
+  try { await traceApi.standBeside({ role: b.role, transform: b.layer.source.transform, ...b.drawOn }); } catch (e) { say(`it is not possible to draw on the ${b.role}: ${e.message || e}`); return; }
+  try { const p = window.parent !== window && window.parent.__project; if (p) await p.openBeside(window.__hwNg); } catch (e) { /* another origin above */ }
+}
+const sets = window.__hwNg.sets = installSetViews({ core, short: () => memory.lacked, drawing: (look) => !!traceApi && traceApi.hold(look ? '' : 'image'), tool: () => !!traceApi && traceApi.options().on && traceApi.options().tool !== 'edit' && !traceApi.moving,
+  opened: (b) => { void standsBeside(b); }, shapesOn: (b) => traceApi && traceApi.sideLayers(b.drawOn.src.ids.join('+')) });   // the views of a slab's stains (#306)
 const align3d = window.__hwNg.align3d = installAlign3d({ core, drawing: () => !!traceApi && traceApi.hold('image') });   // two images that are open together, aligned by hand (#242); before tracing, whose tools wait meanwhile
-{ const t = installTrace({ core, traceLayers: () => core.layers().map((l) => segRun(l)).filter((q) => q && q.P.kind === 'trace'), volumeId: SegmentationStore.idOf, readable: segMeta, noStain: (el) => sets.noStain(el), unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && imageProblem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, placesOnScreen, placesFailed: (ids) => joinFailed.get(slabKey(ids)) || '', here: import.meta.url, fillAlpha: () => fillAlpha, setFillAlpha, segSource,
+{ const t = installTrace({ core, traceLayers: () => core.layers().map((l) => segRun(l)).filter((q) => q && q.P.kind === 'trace'), volumeId: SegmentationStore.idOf, readable: segMeta, noStain: (el) => sets.noStain(el), imageIn: (el) => sets.imageIn(el), sidesChanged: () => sets.on && core.refreshViews(), unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && imageProblem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, placesOnScreen, placesFailed: (ids) => joinFailed.get(slabKey(ids)) || '', here: import.meta.url, fillAlpha: () => fillAlpha, setFillAlpha, segSource,
     segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev),   // under the site root, like every virtual volume URL
     linkGate: (P, est, id) => {                                                    // a link's traced outlines: redrawn without asking only under the budget (issue #69)
       const req = { kind: 'trace', download: pyP ? null : 'pyodide', outlines: est.outlines, voxels: est.voxels }, why = budget.take(id, req);
@@ -969,7 +975,7 @@ window.__hwNg.setImage = async (info) => {
   views.hold(); const st = core.state(), names = core.dimensionNames(), pos = core.position(), perPx = xPerPixel(core.state());
   const dims = Object.fromEntries(['x', 'y', 'z'].map((k, a) => { const v = info.voxel[2 - a]; return [k, v === null ? [1, ''] : [v * 1e-6, 'm']]; })), od = (t) => ({ ...t, outputDimensions: Object.fromEntries(Object.entries(t.outputDimensions).map(([k, v]) => [k, dims[k] || v])) });
   st.dimensions = { ...st.dimensions, ...dims }; if (views.on) st.layout = 'xy';
-  st.layers = (st.layers || []).filter((l) => !/^trace: |^trace outlines$/.test(l.name)).map((l) => {
+  st.layers = (st.layers || []).filter((l) => !/^trace: |^trace outlines(: |$)/.test(l.name)).map((l) => {
     if (l.type === 'image' && zarrOpened(l.source)) { const b = isFirst(l.source) ? -1 : besideOf(l.source, info); return { ...l, source: b < 0 ? zarrLayerSource(info) : besideSource(info.beside[b], info) }; }
     const s = l.source, url = typeof s === 'string' ? s : s && s.url, v = url && volumeIdOf(url), nu = v && v.which === 'vol' ? pageSourceUrl('vol', fileVolumeAddress(info.id, info.voxel)) : url;
     if (typeof s === 'string' || !s || Array.isArray(s)) return Array.isArray(s) ? l : { ...l, source: nu };

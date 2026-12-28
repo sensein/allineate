@@ -64,6 +64,9 @@ export interface Beside {
   load?: () => Promise<LayerSpec>;
   /** of a photo: its file in the archive */
   asset?: string;
+  /** what the page reads it from, once it is open here: then a person can draw on it. `from`: what says where it lies. `pixels`: its size is not known, its
+   *  voxels of 1 um stand for pixels */
+  drawOn?: { src: { ids: string[]; virtual: boolean; seams: boolean }; from: string; pixels?: boolean };
   /** how much of it has come (0 to 1), while it loads */
   part?: () => number | undefined;
   /** what it is and how sure its place is */

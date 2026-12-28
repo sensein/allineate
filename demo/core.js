@@ -3068,7 +3068,7 @@ function createViewerCore(viewer) {
     const st = state();
     const list = st.layers ?? [];
     const next = forViews(list);
-    const what = (l) => JSON.stringify([l.name, l.type, l.source]);
+    const what = (l) => JSON.stringify([l.name, l.type, l.source, l.annotations]);
     const hide = toHide(list);
     const same = !!api.viewLayers && next.map(what).join() === made.map(what).join() && list.every((l) => l.type !== "image" || own2.has(l.name));
     if (!same) {
