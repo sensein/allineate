@@ -367,7 +367,7 @@ def _solve(step, se, pairs, n_strips, n, a_sd=A_SD, a_fixed=None, pair_sd=0.02):
 # ----------------------------------------------------------------------------------------------------------- estimate
 
 
-def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5, a_sd=A_SD):
+def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5, a_sd=A_SD, odd=None, faces=None):
     """Fit the illumination model to the strips of one acquisition at one coarse level.
 
     Raises ``ValueError`` when there is no slab, almost no signal, when no overlap can be used or most neighbouring strips
@@ -376,7 +376,10 @@ def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5,
 
     ``strips``: ``Strip`` records sorted along y, same shape along y. ``use_x``: boolean over the
     columns of the slab that may enter the fit of the gains (None = all); the rest gives an independent check. ``faces_um``: smoothing width of the two
-    faces of the slab. Returns an ``IlluminationField``."""
+    faces of the slab. ``odd``: a seam whose brightness ratio (log) differs from the usual one by more than this says that one
+    of its strips is dimmer as a whole; it then sets that strip's factor and does not enter the profile across a strip
+    (None = every seam enters the profile). ``faces``: a function (y, x) -> (first face, second face, tissue) on the grid of
+    two lists of absolute places, um, for a stain whose own faces are hidden by haze. Returns an ``IlluminationField``."""
     sp = np.asarray(spacing_um, np.float64)
     org = np.array([s.origin_um for s in strips], np.float64)
     o0 = org.min(0)
@@ -422,6 +425,10 @@ def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5,
         r = np.maximum(np.abs(np.nan_to_num(top) - T), np.abs(np.nan_to_num(bottom) - E))
         good &= r < 2.0 * sp[0]
     tissue = ndi.binary_opening(good, np.ones((3, 3)))
+    if faces is not None:
+        T, E, tissue = faces(*((np.arange(n) + 0.5) * s + o for n, s, o in zip(shape[1:], sp[1:], o0[1:])))
+        T, E = T - o0[0], E - o0[0]
+        typical = float(np.median((E - T)[tissue]))
     inside = ndi.binary_erosion(tissue, np.ones((3, 3)))
     if inside.sum() < 100 or tissue.sum() * sp[1] * sp[2] < MIN_PIECE * 1e6:
         raise ValueError("no slab found: the strips show no tissue between two faces")
@@ -438,8 +445,18 @@ def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5,
     core = (mids > CLAMP[0]) & (mids < CLAMP[1])
     step, se = _row_steps([F[core] for F in sheets])
     pairs = _overlaps([F[core] for F in sheets], off)
+    # ratio at the rows all seams share; where only one seam has rows, nothing else would contradict it
+    level = {i: float(np.median([m for j, *_, m in pairs if j == i])) for i in {j for j, *_ in pairs}}
+    usual = float(np.median(list(level.values()))) if level else 0.0
+    strange = sorted(i for i, m in level.items() if odd is not None and len(level) > 3 and abs(m - usual) > odd)
+    every, pairs = pairs, [q for q in pairs if q[0] not in strange]
     p, a = _solve(step, se, pairs, len(strips), ny, a_sd)
 
+    def tie(p, a, use):                                      # strips beyond such a seam, against those before; most strips keep 0
+        for i in use:
+            a[i + 1:] += float(np.median([m + p[v] - p[u] for j, u, v, m in every if j == i])) + a[i] - a[i + 1]
+        return a - np.median(a) if use else a
+    a = tie(p, a, strange)
     seams = _agreement([F[core] for F in sheets], off, p, a)
     bad = [i for i, (v, _) in seams.items() if v > MAX_DISAGREE]
     total = sum(n for _, n in seams.values())
@@ -448,6 +465,7 @@ def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5,
                          f"(spread of the log ratio {np.median([v for v, _ in seams.values()]):.2f}, usually below 0.15)")
     if bad:                                                  # such a ratio compares different tissue, so it is no evidence
         p, a = _solve(step, se, [q for q in pairs if q[0] not in bad], len(strips), ny, a_sd)
+        a = tie(p, a, [i for i in strange if i not in bad])
     dark = [int(i) for i in np.nonzero(a < -MAX_STRIP)[0]]
     a[dark] = 0.0
     if len(strips) > 1 and not any(q[0] not in bad for q in pairs):
@@ -466,7 +484,7 @@ def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5,
     pb = []
     for k in bands:
         st, e_ = _row_steps([F[k] for F in sheets])
-        pb.append(_solve(st, e_, [q for q in _overlaps([F[k] for F in sheets], off) if q[0] not in bad],
+        pb.append(_solve(st, e_, [q for q in _overlaps([F[k] for F in sheets], off) if q[0] not in bad and q[0] not in strange],
                          len(strips), ny, a_sd, a)[0])
     x = np.array([2 * mids[k].mean() - 1 for k in bands])
     q = ((np.array(pb) - np.mean(pb, 0)) * (x - x.mean())[:, None]).sum(0) / ((x - x.mean()) ** 2).sum()
@@ -486,7 +504,7 @@ def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5,
                           for i, F in enumerate(sheets)])
     out.log_reference = float(_nanmedian(val)) if np.isfinite(val).any() else 0.0
     out.record = dict(seams_used=sorted({i for i, *_ in pairs}), thickness_um=typical, signal=signal,
-                      seam_spread={int(i): round(v, 3) for i, (v, _) in seams.items()}, misaligned_seams=bad, warnings=warn,
+                      seam_spread={int(i): round(v, 3) for i, (v, _) in seams.items()}, misaligned_seams=bad, odd_seams=strange, warnings=warn,
                       tissue_threshold=float(np.exp(cut)),
                       row_step_se=float(np.median(se)), dark_strips=dark)
     created, unsure, darker, spread = _created(out, strips)
