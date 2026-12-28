@@ -349,6 +349,56 @@ def test_a_shape_on_a_tilted_plane_is_kept_with_its_voxels_and_not_shown(ng):
     assert np.array_equal(was, now)
 
 
+def test_shapes_on_a_picture_that_is_cut_at_an_angle_are_filled_saved_opened_and_changed(ng):
+    # the MRI beside the stains (#461): its document has tilted planes, and `tilted` says that its shapes are shown
+    vol = {"shape": [40, 50, 60], "voxel_size_um": [120.0, 120.0, 120.0], "origin_um": [-1000.0, 500.0, -200.0], "level": 0, "asset": "mri"}
+    c, s = np.cos(0.4), np.sin(0.4)
+    plane = {"point_um": [900.0, 3000.0, 3000.0], "a": [s, c, 0.0], "b": [0.0, 0.0, 1.0]}
+
+    def shape(sid, vertices, cls=5, kind="polygon", created="2026-12-28T00:00:00Z"):
+        st = {"id": sid, "kind": kind, "closed": kind != "line", "fill": kind != "line", "mode": "add", "cls": cls, "axis": "z", "index": 0,
+              "level": 0, "vertices": vertices, "plane": plane, "author": "a1", "created": created, "label": {"text": "cortex", "source": "text", "class": cls}}
+        if kind == "line":
+            return {"task": "regions", "box": [0] * 6, "fill": None, "offset": 0, "length": 0, "shape": st}, b""
+        meta, m = ng.trace.fill_tilted_js(json.dumps({"vertices": vertices, "plane": plane, "volume": vol}))
+        meta = json.loads(meta)
+        st["vertices"] = meta["vertices"]
+        return {"task": "regions", "box": meta["box"], "fill": cls, "length": int(m.size), "shape": st}, m.tobytes()
+
+    def save(items, base=None, **extra):
+        data, edits = b"", []
+        for (e, m) in items:
+            edits.append({**e, "offset": len(data)}); data += m
+        return ng.trace.document_js(json.dumps(vol), json.dumps(edits), data, "a1", "d", base, tilted=True)
+    one, two = shape("one", [[-600, -700], [-600, 700], [600, 700], [600, -700]]), shape("two", [[300, 100], [300, 1500], [1200, 1500], [1200, 100]], 6, created="2026-12-28T00:00:01Z")
+    text = save([one, two, shape("line", [[-900.0, -900.0], [100.0, 900.0]], kind="line", created="2026-12-28T00:00:02Z")])
+    d = json.loads(text)
+    assert d["schema_version"] == "1.6.0" and L.validate(d) == []
+    doc = L.LabelDocument.from_dict(d)
+    want = np.zeros(vol["shape"], np.uint8)
+    for sid in ("one", "two"):
+        m, region = L.annotation_mask(doc.annotations[sid], doc.volume)
+        want[region][m] = doc.annotations[sid].cls
+    assert np.array_equal(doc.label_sets["regions"].labels.get(), want) and len(np.unique(np.argwhere(want == 5)[:, 0])) > 3
+    meta, raw = ng.trace.load_js(text, True)
+    got = {o["id"]: o for o in json.loads(meta)["outlines"]}
+    assert set(got) == {"one", "two", "line"} and all(o["plane"] == plane and "fixed" not in o for o in got.values())
+    assert got["one"]["vertices"] == one[0]["shape"]["vertices"] and np.allclose(got["line"]["vertices"], [[-900, -900], [100, 900]], atol=1e-3)
+    assert got["one"]["mask"]["box"] == one[0]["box"] and raw[got["one"]["mask"]["offset"]:][:one[0]["length"]].tobytes() == one[1]
+    # the first one gets smaller: its voxels go, and the other one stays as it was
+    e, m = shape("one", [[-600, -700], [-600, 0], [0, 0], [0, -700]])
+    e.update(base_shape="one", edited=True)
+    e["shape"]["label"] = got["one"]["label"]
+    again = L.LabelDocument.from_dict(json.loads(save([(e, m)], text)))
+    now = np.zeros(vol["shape"], np.uint8)
+    for sid in ("one", "two"):
+        k, region = L.annotation_mask(again.annotations[sid], again.volume)
+        now[region][k] = again.annotations[sid].cls
+    assert np.array_equal(again.label_sets["regions"].labels.get(), now) and (now == 5).sum() < (want == 5).sum()
+    # another image does not show them
+    assert json.loads(ng.trace.load_js(text)[0])["outlines"] == []
+
+
 def test_a_label_file_older_than_1_4_0_is_refused_before_anything_is_shown(ng):
     # the page does not open label files made before label schema 1.4.0 (#357): Load labels and a project file get the
     # reason, from hwseg.labels, and nothing is loaded or written

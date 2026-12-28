@@ -360,6 +360,8 @@ export interface Shape {
   number?: number;
   /** the image it is on, when that is not the first one but one beside it (#461) */
   on?: string;
+  /** a shape on a picture that is cut at an angle (tilted.ts): its plane there. `axis` is then z and `index` 0, and the vertices are um along a and b */
+  plane?: { point_um: Vec3; a: Vec3; b: Vec3 };
   /** what people said about it (comments.ts); a link does not carry them */
   records?: readonly Rec[];
 }
@@ -473,6 +475,7 @@ export function shapeMeta(s: Shape): Record<string, unknown> {
     ...(s.color ? { color: s.color } : {}),
     ...(s.name ? { name: s.name } : {}),
     ...(s.number ? { number: s.number } : {}),
+    ...(s.plane ? { plane: s.plane } : {}),
   };
 }
 
@@ -572,15 +575,17 @@ export interface PlaneMask {
 }
 
 /** A shape -> an edit: with its fill (mask on the shape's plane) when it is closed with fill on, otherwise an empty box. */
-export function shapeEdit(id: number, task: string, shape: Shape, raster: PlaneMask | null): Edit {
+export function shapeEdit(id: number, task: string, shape: Shape, raster: PlaneMask | { box: Edit['box']; mask: Uint8Array } | null): Edit {
   if (!raster || !shape.closed || !shape.fill) return { id, task, box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, shape };
+  const fill = shape.mode === 'add' ? shape.cls : 0;
+  if ('box' in raster) return { id, task, box: raster.box, data: raster.mask, fill, shape }; // on a tilted plane: a box of voxels
   const { a0, b0, h, w, mask } = raster;
   if (mask.length !== h * w) throw new RangeError(`mask has ${mask.length} values, expected ${h} x ${w}`);
   const index = shape.index;
   // the plane mask is already C order for every axis: (1, h, w) for z, (h, 1, w) for y, (h, w, 1) for x
   const box: Edit['box'] =
     shape.axis === 'z' ? [index, a0, b0, 1, h, w] : shape.axis === 'y' ? [a0, index, b0, h, 1, w] : [a0, b0, index, h, w, 1];
-  return { id, task, box, data: mask, fill: shape.mode === 'add' ? shape.cls : 0, shape };
+  return { id, task, box, data: mask, fill, shape };
 }
 
 /** A filled freehand outline (the first tracing slice's stroke) -> an edit; shapeEdit with defaults for the shape's other fields. */
