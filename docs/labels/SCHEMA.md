@@ -1,11 +1,11 @@
-# Label schema (v1.5.0)
+# Label schema (v1.6.0)
 
 Status: proposed in PR for issue #10, 2026-12-15; 1.1.0 (vector shapes and label records, issue #145), 2026-12-20;
 1.2.0 (labels from an ontology, a list or free text, issue #148), 2026-12-20; 1.3.0 (annotation-merge conventions, issue
 #25), 2026-12-22; 1.4.0 (polygons with holes and several pieces, issue #152), 2026-12-24; 1.5.0 (the history of a shape,
-issue #451), 2026-12-27. Label files older than 1.4.0 are not opened (Compatibility).
+issue #451), 2026-12-27; 1.6.0 (shapes on a tilted plane, issue #461), 2026-12-28. Label files older than 1.4.0 are not opened (Compatibility).
 Library: `src/hwseg/labels.py`; tests: `tests/test_labels.py`, `tests/test_trace.py`, `tests/test_merge_versions.py`,
-`tests/test_shape_history.py`.
+`tests/test_shape_history.py`, `tests/test_tilted_planes.py`.
 QA protocol: [QA.md](QA.md). Pseudo-label decision: [DECISION-pseudo-labels.md](DECISION-pseudo-labels.md).
 
 ## Why the schema looks like this
@@ -102,6 +102,23 @@ a hole, a ring inside that hole is an island, and a ring beside the others is an
 - A hole is never stored as a second polygon with `properties.mode = "subtract"`. That records that somebody erased, and it would erase other labels too.
 - A program that changes a polygon writes its `rings_um` back, changed with it or as they were. One that cannot handle rings leaves such a
   polygon unchanged: writing back `vertices_um` alone would fill the holes and drop the other pieces.
+
+**Tilted planes (1.6.0, issue #461).** A picture beside an image can be cut at an angle to its own axes, such as an MRI in the plane of a slab. The
+`plane` of a polygon or a polyline is then a point and two directions, not an axis and a position:
+
+```json
+"plane": {"point_um": [z, y, x], "a": [z, y, x], "b": [z, y, x]}
+```
+
+- `a` and `b` have length 1 and are at right angles (each to 1 part in a million). `[s, t]` in `vertices_um` and `rings_um` is the place `point_um + s a + t b`,
+  so its numbers are micrometres along the plane. The points of a polyline are `[z, y, x]`, as always, and lie on the plane.
+- **Fill:** a voxel is marked when the plane passes through it and its center, seen from across the plane, is inside the outline. The plane passes through
+  it when the center is at most `(|n1| v1 + |n2| v2 + |n3| v3) / 2` from the plane (`n`: the direction across the plane; `v`: the voxel size). So
+  the fill has no holes. On a plane across z, y or x this is the same as before.
+- A plane across z, y or x is better written with `axis`: older readers open that.
+- The box around such a shape is mostly empty, so it has a limit of its own: 2^29 voxels in one filled shape (`TILTED_BOX_VOXELS`).
+- Only a document with such a plane is written as 1.6.0. Every other one is still written as 1.5.0.
+- The page opens such a file, says how many shapes lie on a tilted plane, and saves them unchanged. It cannot show their outlines or change them yet.
 
 Each annotation has `id`, `type`, `class`, `prov`, optional `label_set` + `instance` (link to a voxel instance) and
 free-form `properties`. Since 1.1.0 it may also have:
@@ -518,8 +535,9 @@ says it was made by ...", and nothing verifies it.
   record rules above; 1.3.0 (issue #25) the annotation-merge conventions below, which add no field but change what some
   values mean; 1.4.0 (issue #152) `rings_um`, and an outline without its fill marks nothing; 1.5.0 (issue #451) the
   top-level `records` and the kinds of the history of a shape, and `numbers` (optional). Readers before 1.5.0 refuse the files that this version
-  writes, which are all 1.5.0.
-- A point of a plane-bound polyline may be off its plane by at most 1/100 of a voxel along the plane's axis.
+  writes, which are 1.5.0 or 1.6.0; 1.6.0 (issue #461) tilted planes, and only a document that has one is written as 1.6.0.
+- A point of a plane-bound polyline may be off its plane by at most 1/100 of a voxel along the plane's axis (on a tilted plane: of the voxel's
+  thickness across it).
 - Different major version: refused with a `SchemaError`. Class ids never change meaning within a major version; new
   classes take new ids.
 - Validation is hand-written (`validate` for structure, `validate_deep` for decoded arrays); no jsonschema dependency.

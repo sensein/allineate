@@ -715,6 +715,27 @@ var TraceStore = class {
   }
 };
 var isRing = (r) => Array.isArray(r) && r.every((p) => Array.isArray(p) && p.length === 2 && p.every((v) => typeof v === "number"));
+var isTilted = (p) => {
+  const q = p;
+  return !!q && typeof q === "object" && !("axis" in q) && ["point_um", "a", "b"].every((n) => Array.isArray(q[n]) && q[n].length === 3);
+};
+var countTilted = (doc) => (Array.isArray(doc.annotations) ? doc.annotations : []).filter((a) => isTilted(a?.geometry?.plane)).length;
+function rescaleTilted(g, k) {
+  const p = g.plane;
+  const by = (v) => v.map((x, i) => x * k[i]);
+  const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+  const a = by(p.a);
+  const b = by(p.b);
+  const la = Math.hypot(...a);
+  const ua = a.map((x) => x / la);
+  const lean = dot(b, ua);
+  const rest = b.map((x, i) => x - lean * ua[i]);
+  const lb = Math.hypot(...rest);
+  g.plane = { ...p, point_um: by(p.point_um), a: ua, b: rest.map((x) => x / lb) };
+  const ring = (r) => r.map(([s, t]) => [s * la + t * lean, t * lb]);
+  if (isRing(g.vertices_um)) g.vertices_um = ring(g.vertices_um);
+  if (Array.isArray(g.rings_um) && g.rings_um.every(isRing)) g.rings_um = g.rings_um.map(ring);
+}
 function rescaleLabels(text, from, to, pixelAxes = []) {
   const doc = JSON.parse(text);
   const lab = doc.schema === "hwseg.project" ? doc.labels : doc;
@@ -736,6 +757,7 @@ function rescaleLabels(text, from, to, pixelAxes = []) {
       if (isRing(g.vertices_um)) g.vertices_um = ring(g.vertices_um);
       if (Array.isArray(g.rings_um) && g.rings_um.every(isRing)) g.rings_um = g.rings_um.map(ring);
     }
+    if (isTilted(plane)) rescaleTilted(g, k);
     if (Array.isArray(g.points_um)) g.points_um = g.points_um.map(zyx);
     for (const q of ["position_um", "min_um", "max_um", "radii_um"]) if (q in g) g[q] = zyx(g[q]);
     if (typeof g.radius_um === "number") g.radius_um *= k[2];
@@ -760,6 +782,7 @@ export {
   changedVoxels,
   constantAxis,
   countLabels,
+  countTilted,
   displayToGlobal,
   displayToViewport,
   draftKey,
@@ -773,6 +796,7 @@ export {
   inPlaneAxes,
   inSlab,
   isClosedKind,
+  isTilted,
   listLabel,
   mergedSets,
   minVertices,
