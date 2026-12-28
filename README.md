@@ -9,6 +9,16 @@ whole-brain MRI to cells, and for labeling them. It runs at **<https://sensein.g
   and export labels in an [open format](docs/labels/SCHEMA.md).
 - **Share:** a link opens the same view for someone else. Your work stays on your computer until you send it.
 
+[![The front page](docs/user/img/front-page.jpg)](https://sensein.group/allineate/)
+
+*The front page. Above: one slab of a human brain, from the whole slab down to cells. Below: the featured datasets, which are human brain
+slabs, human hemispheres in X-ray, slabs on the MRI of the same brain, and macaque brain sections.*
+
+![A slab in Annotate, with the Display panel and brain regions open](docs/user/img/annotate-regions.jpg)
+
+*Annotate, with a slab of DANDI:000108 (stain NN). The colored outlines are brain regions found by software (brainchop) on the MRI of this
+brain. No anatomist has checked them.*
+
 The images are read piece by piece from public archives, mostly [DANDI](https://dandiarchive.org). The viewer is
 [Neuroglancer](https://github.com/google/neuroglancer).
 
