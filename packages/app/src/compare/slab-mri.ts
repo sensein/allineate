@@ -166,6 +166,9 @@ export function placeOf(p: SlabPlaces, at: SlabGrid): Affine | null {
   return fit && !otherSize(at, p.slabs[`${at.sample} ${at.session}`]!.stains[fit.by]!.voxel_height_um) ? fit.place : null;
 }
 
+/** whether a fit tells where this stain of the slab lies */
+export const isPlaced = (p: SlabPlaces, at: Pick<SlabGrid, 'sample' | 'session' | 'stain' | 'corrected'>): boolean => !!fitted(p, at);
+
 /** The MRI for the slab on screen; or why there is none (`no`, to say when a person asks for it). Null: nothing is known of this slab. */
 export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | null {
   const slab = p.slabs[`${at.sample} ${at.session}`];

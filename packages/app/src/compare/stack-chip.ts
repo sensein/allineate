@@ -2,12 +2,12 @@
 // it at the same point. Over one of these slabs it leads back to the stack. demo/shell.js says what is on screen and opens things.
 import { besideName, type ViewerCore } from '@hwseg/core';
 import { h } from '../modes/dom.js';
-import { inMri, inSlab, mriPoint, mriPosition, slabAt, type Point, type StackSlabs } from './in-stack.js';
+import { inMri, inSlab, known, mriPoint, mriPosition, slabAt, type Point, type Scan, type StackSlabs } from './in-stack.js';
 import type { SlabGrid, SlabPlaces } from './slab-mri.js';
 
 export interface OnScreen {
-  /** an opened image: the paths of its files, and um per voxel, x, y, z */
-  image?: { paths: string[]; voxel: Point };
+  /** an opened image: the paths of its files, and um per voxel, x, y, z; `corrected`: a slab opens with its strips at the corrected places */
+  image?: { paths: string[]; voxel: Point; corrected: boolean };
   slab?: SlabGrid & { sub: string };
 }
 export interface StackChipOptions {
@@ -16,13 +16,15 @@ export interface StackChipOptions {
   now(): OnScreen | null;
   core(): ViewerCore | null;
   places(): Promise<SlabPlaces | null>;
-  /** opens a slab with the stain that the stack shows; false when it did not */
-  openSlab(o: { sub: string; sample: string; stain: string }): Promise<boolean>;
+  /** opens the scan that the stack shows; false when it did not */
+  openSlab(o: Scan & { sub: string }): Promise<boolean>;
   /** opens the stack; `at` gives the position to show, from the um per voxel of its first image */
   openStack(at: (voxel: Point) => Point): Promise<unknown>;
   /** it could not be opened; what was on screen stays */
   failed(why: string): void;
 }
+/** how often the list of the slabs is asked for, when it does not come */
+const TRIES = 3;
 const XYZ = ['x', 'y', 'z'];
 const stainOf = (path: string) => /_stain-([A-Za-z0-9]+)/.exec(path)?.[1] ?? '';
 
@@ -34,6 +36,7 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
   let act: (() => Promise<void>) | null = null;
   let list: StackSlabs | null = null;
   let asked = false;
+  let tries = 0;
   let busy = false;
   let key = '';
   /** where the person clicked, as long as the view has not gone elsewhere */
@@ -41,8 +44,9 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
   let heard: EventTarget | null = null;
 
   const read = () => {
-    if (asked) return;
+    if (asked || tries >= TRIES) return;
     asked = true;
+    tries++;
     fetch('stack-slabs.json')
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((j: StackSlabs) => (list = j))
@@ -122,8 +126,16 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
     }
     if (s.slab && list === null && !asked) read();
     if (!s.slab || s.slab.sub !== list?.subject || !list.slabs[`${s.slab.sample} ${s.slab.session}`]) return show('', '', '', null);
-    show('slab', '', 'Show in the stack', once(toStack));
-    box.classList.add('one');
+    const { slab } = s;
+    void o.places().then((p) => {
+      if (busy || o.core() !== c) return;
+      const at = xyz(c, c.position());
+      const back = p && at && inMri(p, slab, at);
+      if (back) show('slab', '', 'Show in the stack', once(toStack));
+      else if (p && at) show('lost', 'It is not known exactly where this slab lies in the stack.', '', null);
+      else show('', '', '', null);
+      box.classList.toggle('one', !!back);
+    });
   }
   function overStack(l: StackSlabs, image: NonNullable<OnScreen['image']>, c: ViewerCore) {
     hear(c);
@@ -132,21 +144,22 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
     void o.places().then((p) => {
       if (!p || !at || busy || o.core() !== c) return;
       const um = mriPoint(at, image.voxel, p.mri.origin_um);
-      const slab = slabAt(l, um);
+      const names = new Set(c.layers().flatMap((q) => (q.visible === false ? [] : [q.name])));
+      // the first image is the MRI
+      const on = image.paths.flatMap((q, i) => (i && names.has(besideName(i - 1)) ? [stainOf(q)] : []));
+      const slab = slabAt(l, um, on);
       const where = clicked ? 'where you clicked' : 'at the cross';
       if (!slab) return show('none', `No slab ${where}`, '', null);
       const warn = p.slabs[`${slab.sample} ${slab.session}`]?.warn ?? '';
+      const lost = known(p, slab, image.corrected) ? '' : 'The same point is not known in this slab: it opens in the middle.';
+      const other = on.length && !on.includes(slab.stain) ? ` in ${slab.stain}` : '';
       show(
-        `${slab.sample}|${where}`,
-        `Slab ${slab.sample} ${where}. ${warn}`.trim(),
-        `Open slab ${slab.sample}`,
+        [slab.sample, slab.session, slab.stain, where, lost].join('|'),
+        [`Slab ${slab.sample} ${where}.`, warn, lost].filter(Boolean).join(' '),
+        `Open slab ${slab.sample}${other}`,
         once(async () => {
-          // the first stain that is on; the first image is the MRI
-          const on = new Set(c.layers().flatMap((q) => (q.visible === false ? [] : [q.name])));
-          const stains = image.paths.map(stainOf);
-          const stain = stains.find((n, i) => n && i && on.has(besideName(i - 1))) ?? stains.find(Boolean)!;
-          if (!(await o.openSlab({ sub: l.subject, sample: slab.sample, stain }))) return;
-          const its = await until(() => o.now()?.slab?.sample === slab.sample && o.core());
+          if (!(await o.openSlab({ sub: l.subject, ...slab }))) return;
+          const its = await until(() => o.now()?.slab?.session === slab.session && o.core());
           const here = o.now()?.slab;
           const to = its && here && inSlab(p, here, um);
           if (!to) return;

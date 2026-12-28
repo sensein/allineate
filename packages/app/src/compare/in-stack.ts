@@ -1,13 +1,13 @@
 // From the stack of all slabs over the MRI to one slab, and back (issue #267). demo/stack-slabs.json says where each slab lies in the
 // stack, demo/slab-places.json how the files of a slab lie in the MRI. Pure.
-import { apply, inverse, placeOf, type Affine, type SlabGrid, type SlabPlaces } from './slab-mri.js';
+import { apply, inverse, isPlaced, placeOf, type Affine, type SlabGrid, type SlabPlaces } from './slab-mri.js';
 
 export interface StackSlabs {
   subject: string;
   /** the images that show the stack, by their paths in the dandiset */
   images: string[];
-  /** by sample and acquisition: um in the MRI (x, y, z) -> um in the slab, and the box of its tissue there */
-  slabs: Record<string, { mri_to_slab_um: Affine; box_um: [number, number][] }>;
+  /** by sample and acquisition: the stains that the stack has of it, um in the MRI (x, y, z) -> um in the slab, and the box of its tissue there */
+  slabs: Record<string, { stains: string[]; mri_to_slab_um: Affine; box_um: [number, number][] }>;
 }
 export type Point = [number, number, number];
 
@@ -16,21 +16,33 @@ const NEAR_UM = 1000;
 /** how far over its faces, in halves of its thickness: neighbors do not touch everywhere */
 const OVER = 1.2;
 
-/** The slab at a point of the MRI (um): the one whose middle plane is nearest, in parts of its thickness; null outside of all. */
-export function slabAt(s: StackSlabs, p: Point): { sample: string; session: string } | null {
-  let best: string | null = null;
-  let least = OVER;
-  for (const [key, { mri_to_slab_um: m, box_um: box }] of Object.entries(s.slabs)) {
+/** a scan as the stack has it: a sample can have several, and not each has every stain */
+export interface Scan {
+  sample: string;
+  session: string;
+  /** the one to open: that on screen if the stack has it of this scan */
+  stain: string;
+}
+/**
+ * The slab at a point of the MRI (um): the one whose middle plane is nearest, in parts of its thickness; null outside of all. `on`: the
+ * stains on screen. Where two scans of one sample lie over each other, it is the one that the stack shows in these stains.
+ */
+export function slabAt(s: StackSlabs, p: Point, on: readonly string[] = []): Scan | null {
+  const hits: { sample: string; session: string; far: number; shown?: string; stains: string[] }[] = [];
+  for (const [key, { stains, mri_to_slab_um: m, box_um: box }] of Object.entries(s.slabs)) {
     const q = apply(m, p);
     if (![0, 1].every((i) => q[i]! >= box[i]![0] - NEAR_UM && q[i]! <= box[i]![1] + NEAR_UM)) continue;
     const [lo, hi] = box[2]!;
     const far = Math.abs(q[2]! - (lo + hi) / 2) / ((hi - lo) / 2);
-    if (far < least) [best, least] = [key, far];
+    const [sample = '', session = ''] = key.split(' ');
+    if (far < OVER) hits.push({ sample, session, far, stains, shown: on.find((t) => stains.includes(t)) });
   }
-  if (!best) return null;
-  const [sample = '', session = ''] = best.split(' ');
-  return { sample, session };
+  hits.sort((a, b) => a.far - b.far);
+  const best = hits.find((q) => q.sample === hits[0]!.sample && q.shown) ?? hits[0];
+  return best ? { sample: best.sample, session: best.session, stain: best.shown ?? best.stains[0]! } : null;
 }
+/** whether a point of the stack can be found in the slab once it is open */
+export const known = (places: SlabPlaces, scan: Scan, corrected: boolean): boolean => isPlaced(places, { ...scan, corrected });
 
 type Origin = SlabPlaces['mri']['origin_um'];
 /** a position in the viewer counts from the edge of the first voxel, the files from its middle */
