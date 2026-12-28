@@ -169,12 +169,25 @@ const told = await F.until(() => /The file was not saved: another image was open
 check('Save right after a reload, and another image opens while it waits: no file, and the page says so', waits && told && !got, J([waits, told, !!got, await F.p.evaluate(() => document.getElementById('told').textContent)]));
 await F.ctx.close();
 
+// ---- the connection goes as the redraw begins, and the person finishes a shape then: that one is not kept, and the earlier one still comes back
+const G = await page('Gus'), gus = await G.draw(600, 300); await G.save(); let off = false, stopped = 0;
+await G.ctx.route(/dandiarchive/, (r) => { if (!off) return r.fallback(); stopped++; return r.abort('internetdisconnected'); });
+let lost = false;
+for (let i = 0; i < 6 && !lost; i++) {                                           // again when the metadata were read already: then the new shape is kept
+  await G.p.reload(); await G.p.waitForFunction(() => { try { const h = window.__shell.hook(); return h.ready && !h.trace.shapes().length; } catch { return false; } }, null, { timeout: 90000, polling: 20 });
+  off = true; lost = await G.draw(-600, -300).then(() => false, () => true); if (!lost) { off = false; await G.shapes(2); await G.undo(); await sleep(1000); }
+}
+off = false; const came = await G.shapes(1); now = await G.state();
+check('a reload, and the connection goes while a new shape is finished: the earlier shape comes back once the connection is there', lost && stopped > 0 && came && (await G.p.evaluate((id) => window.__shell.hook().trace.shapes()[0]?.id === id, gus)) && !now.away, J([lost, stopped, now]));
+s = await G.save(); check('... and Save asks nothing', !s.asked && (!s.ids || J(s.ids) === J([gus])), J([s.asked, s.ids]));
+await G.ctx.close();
+
 // ---- case 3: the layers of the shapes taken away by hand: the view kept for the reload has no shape, so the one drawn here is missing too
 const two = { ...file.doc, annotations: file.doc.annotations.slice(0, 2) }, f2 = path.join(TMP, 'two.json'); fs.writeFileSync(f2, J(two));
 const B = await page('Ben'); now = await B.open(f2); await B.draw(600, 300); const kept = await B.save();
 check('Ben opens a file with 2 shapes, draws one, and saves', now.shapes === 2 && !kept.asked && kept.ids.length === 3, J([now.shapes, kept.asked, kept.ids]));
 let gone = await B.layer('removed');
-now = await B.again(/could not bring back/);
+await B.again(/could not bring back/); await B.shapes(1); now = await B.state();   // the page can say so before it draws the one that comes
 check('the layer of the labels taken away, then a reload: the shape he drew is back (#580), and the 2 of the file are missing', gone === 1 && now.shapes === 1 && MISSING(2).test(now.away), J([gone, now]));
 gone = await B.layer('gone');
 now = await B.again(/could not bring back/);
