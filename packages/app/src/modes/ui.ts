@@ -2840,7 +2840,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       byId<HTMLIFrameElement>('ng')?.contentWindow?.addEventListener('pointerdown', () => closePop(), true);
       const page = byId<HTMLIFrameElement>('ng')?.contentDocument;
       const trace = shell.hook()?.trace;
-      if (trace) trace.naming = { names: () => annots.names(), stain: () => shell.current?.at.stain ?? '' };
+      if (trace) trace.naming = { names: () => annots.names(), stain: () => shell.current?.at?.stain ?? '' };
       if (page)
         labelAtPointer(
           page,

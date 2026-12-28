@@ -11508,7 +11508,7 @@ async function installModes(o) {
       byId("ng")?.contentWindow?.addEventListener("pointerdown", () => closePop(), true);
       const page = byId("ng")?.contentDocument;
       const trace = shell.hook()?.trace;
-      if (trace) trace.naming = { names: () => annots.names(), stain: () => shell.current?.at.stain ?? "" };
+      if (trace) trace.naming = { names: () => annots.names(), stain: () => shell.current?.at?.stain ?? "" };
       if (page)
         labelAtPointer(
           page,
