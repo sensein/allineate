@@ -252,6 +252,11 @@ the cortex. The set **regions** is coarser there than on a slab (0.48 mm), and i
 itself lies about 1 mm off the slab (median of all slabs), so the pointer does not mark exactly the same place in the two views. The warning
 sign says so. The photo has the regions of the slab.
 
+**Regions over all slabs on the MRI.** The view of all slabs on their MRI has the same line **Regions**, with the regions of the MRI. Outlines and names
+show in the xy, xz and yz views, over the MRI and over the stains. A slanted cut and the sections in the 3-D view show regions with **Fill** only, without names.
+The outlines come coarse and get finer as you zoom in. The slabs lie about 1 mm off the MRI, so over a stain the regions can be off by that much.
+The choice stays when you open a slab and come back.
+
 **Even illumination**, at the top of the **Display** panel, removes the strips, the fine lines and the change of brightness with
 depth from the display. It is on at first; the switch or the key **I** shows the stored image. Next to it the page says what
 you see: **even**, **stored** or **no correction**. Click that for the reason. The correction can also add soft light or dark

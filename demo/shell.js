@@ -104,7 +104,7 @@ const regions = installRegions({ warnings, openDisplay: () => { const b = $('hw-
 const fill = installFill({ root: $('chanpanel'), trace: () => { const h = hook(); return (h && h.ready && h.trace && h.trace.filled && h.trace) || null; }, tell: (t) => tell(t) });   // below the regions: how the annotations are filled on screen
 function regionsOn() {
   const c = current; if (!c) return null;
-  if (c.image) { const d = c.image.files.length === 1 && c.image.files[0].dandi; return d ? { key: c.image.id, file: { dandiset: d.dandiset, path: d.path } } : null; }
+  if (c.image) { const d = c.image.files.length === 1 && c.image.files[0].dandi; return d ? { key: c.image.id, file: { dandiset: d.dandiset, path: d.path }, ...(c.image.system ? { place: { matrix: c.image.system.matrix, voxel: c.image.voxel } } : {}) } : null; }
   const { sub, session, sample, mode } = c.at, even = !filesPlaces(), no = mode !== 'slab' ? 'Open the whole slab to see its regions: one strip alone is shown at another place.' : !c.joins ? 'The regions cannot be shown: it is not known where the strips of this slab lie.'
     : !even ? 'The regions are off: they fit the strips at their corrected places. Switch “Strips where the files put them” off, under More in Display.' : '';
   return { key: [sub, session, sample, mode, even, !!c.joins].join('/'), slab: { sub, session, sample, sp: c.sp, off: c.off }, ...(no ? { no } : {}) };
