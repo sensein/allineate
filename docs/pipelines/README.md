@@ -67,7 +67,7 @@ New image files are OME-Zarr 0.6. Names and side files follow BIDS, with its own
 | 4d Stain to stain, sections | M `bfdf/` | pairs → affine and its error | Settings | names, pixel sizes, one fault, one pair |
 | 4e Stain to stain, slabs | A `align/stainfix.py`; L `scenes/misfit.py` | slabs → shift | Trials | `stainfix.py` is behind the matrices in `slabs.json` |
 | **5. Labels** | | | | |
-| 5a Slabs | L `labels.py`, `warp.py` and others | MRI labels, matrices → label image | Settings | names, slabs and folders of MITU01 |
+| 5a Slabs | A [`scripts/scenes/labels.py`](../../scripts/scenes/README.md), `bend.py`, `even.py` | MRI labels, matrices → label image | Settings | needs two tables that are not public yet. The labels are held out for anyzoom |
 | 5b Sections, with how sure they are | M `atlas/maps_vol.py`, `maps.py`, `store21.py` and others | atlases, fields → one store | Settings | atlases, sections. Replaces `apply.py` and `publish.py` |
 | 5c Gray and white matter from the image | A `pipelines/levelsets/` | slab → surfaces | Trials | not used for any final label |
 | **6. Overview and links** | | | | |
@@ -123,7 +123,7 @@ This wrote four entries with small pictures into `trial/` when it was run for th
 In order of importance.
 
 1. **Values of one dataset are in the code.** Two that gave wrong files without a warning now come from a [settings file](../../settings/README.md): the pixel size (2a) and the texts of the side file (2d). *Proposal:* the same file for the other steps. It holds the subject, stains, name pattern, pixel sizes, held-out list, exceptions with their reason, dandiset, authors and texts. A script stops if a value is missing. Next is 2b, then 7a, where `make_bids.py --stubs` can show that the results for MR243 stay the same ([dandi-001762#7](https://github.com/sensein/dandi-001762/issues/7)).
-2. **Scripts behind public results are in no public repo:** lost images, the slab labels, the overview volumes, and the list of strip places. *Proposal:* one pull request for each, first as they were run, with the input files named. Settings come out later.
+2. **Scripts behind public results are in no public repo:** lost images, the overview volumes (second half), and the list of strip places. *Proposal:* one pull request for each, first as they were run, with the input files named. Settings come out later.
 3. **The registration of slabs (4b) is a record, not a tool.** It needs helper files that no script in the repo makes. *Proposal:* do not repair all trials. Write one command for the joint fit with its inputs listed, and check that it gives the matrices in `slabs.json` again.
 4. **No reader for TIFF, CZI or OME-Zarr 0.4.** *Proposal:* one reader per format behind the same writer and check as 2a. TIFF first, because the test dataset below needs it.
 5. **No general script for step 1.** *Proposal:* one script for the table of images, missing files and held-out list.
