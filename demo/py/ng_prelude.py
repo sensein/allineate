@@ -549,8 +549,9 @@ class trace:
 
     @staticmethod
     def _is_shape(a):
-        """An annotation the viewer shows as a shape: a polygon, or a traced line bound to a plane."""
-        if a.type not in ("polygon", "polyline") or "plane" not in a.geometry:
+        """An annotation the viewer shows as a shape: a polygon, or a traced line bound to a plane. One on a tilted plane (label
+        schema 1.6.0) is kept as it is and saved again, with its voxels, but cannot be seen or changed here yet (#461)."""
+        if a.type not in ("polygon", "polyline") or "axis" not in a.geometry.get("plane", ()):
             return False
         return a.type == "polygon" or (a.properties.get("tool") == "trace" and a.properties.get("kind") == "line")
 

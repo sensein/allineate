@@ -32,7 +32,7 @@ def as_version(doc: L.LabelDocument, version: str) -> dict:
 def written(doc: L.LabelDocument) -> L.LabelDocument:
     """Written by this library and read again."""
     j = json.loads(L.canonical_json(doc.to_dict()))
-    assert j["schema_version"] == L.SCHEMA_VERSION and L.validate(j) == []
+    assert j["schema_version"] == L.PLAIN_VERSION and L.validate(j) == []
     return L.LabelDocument.from_dict(j)
 
 
@@ -54,8 +54,8 @@ def consensus_doc(set_name="regions") -> L.LabelDocument:
 
 
 def test_the_merge_rules_apply_to_this_version():
-    assert L.LabelDocument(VOL).to_dict()["schema_version"] == L.SCHEMA_VERSION
-    assert json.loads(FIXTURE.read_text())["schema_version"] == L.SCHEMA_VERSION
+    assert L.LabelDocument(VOL).to_dict()["schema_version"] == L.PLAIN_VERSION
+    assert json.loads(FIXTURE.read_text())["schema_version"] == L.PLAIN_VERSION
 
 
 @pytest.mark.parametrize("version", OLDER)
