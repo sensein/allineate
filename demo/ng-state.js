@@ -26,7 +26,8 @@ var COLOR_RANGE = {
 };
 var KEYS = Object.keys(COLOR_DEFAULT);
 var COLOR_SETS = 4;
-var TAG = "// allineate color image v1";
+var TAG = "// allineate color image v2";
+var OLD_TAG = "// allineate color image v1";
 var name = (k, set) => set ? `${k}_${set}` : k;
 var LUMINANCE = [0.2126, 0.7152, 0.0722];
 function colorShader(stack) {
@@ -45,12 +46,19 @@ function colorShader(stack) {
     `const vec3 LUMINANCE = vec3(${LUMINANCE.map(float).join(", ")});`,
     "vec3 tone(vec3 v, float black, float white, float brightness, float contrast, float gamma, float saturation, int gray, int invert) {",
     "  if (gray > 0) v = vec3(gray == 1 ? v.r : gray == 2 ? v.g : gray == 3 ? v.b : dot(v, LUMINANCE));",
-    "  // the same for all three colors, so the hue stays; what is at its default is left out, so the stored values stay as they are",
-    "  if (black != 0.0 || white != 1.0) v = (v - black) / max(white - black, 0.002);",
-    "  if (contrast != 1.0 || brightness != 0.0) v = (v - 0.5) * contrast + 0.5 + brightness;",
-    "  v = clamp(v, 0.0, 1.0);",
-    "  float m = max(v.r, max(v.g, v.b));",
-    "  if (gamma != 1.0 && m > 0.0) v *= pow(m, gamma) / m;",
+    "  // all of it acts on how bright the pixel is, and red, green and blue keep their proportion: so hue and strength of the color stay.",
+    "  // What is at its default is left out, so the stored values stay as they are",
+    "  if (black != 0.0 || white != 1.0 || contrast != 1.0 || brightness != 0.0 || gamma != 1.0) {",
+    "    float l = dot(v, LUMINANCE);",
+    "    vec2 t = (vec2(l, 0.0) - black) / max(white - black, 0.002);",
+    "    t = pow(clamp((t - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0), vec2(gamma));",
+    "    // t.y is what black becomes: that part is gray, else the noise of dark places would get strong colors",
+    "    v = t.y + (l > 0.0 ? v * ((t.x - t.y) / l) : vec3(0.0));",
+    "    // a color that is too bright for the screen goes toward gray, as bright as it should be",
+    "    float m = max(v.r, max(v.g, v.b));",
+    "    if (m > 1.0) v = t.x + (v - t.x) * ((1.0 - t.x) / (m - t.x));",
+    "    v = clamp(v, 0.0, 1.0);",
+    "  }",
     "  if (saturation != 1.0) v = clamp(mix(vec3(dot(v, LUMINANCE)), v, saturation), 0.0, 1.0);",
     "  return gray > 0 && invert > 0 ? 1.0 - v : v;",
     "}",
@@ -60,6 +68,7 @@ function colorShader(stack) {
     "}"
   ].join("\n");
 }
+var isOldColorShader = (shader) => shader.trimStart().startsWith(OLD_TAG);
 var isColorStack = (v) => v.shape === "sections" && v.size[0] > 1;
 
 // packages/core/src/gray.ts
@@ -296,12 +305,15 @@ function ngStateVirtual(ids, L0, view, values = false, base) {
 }
 var fileShader = (channels, rgb, stack = false) => rgb ? colorShader(stack) : grayShader(channels);
 var squashed = (s) => s.replace(/\s+/g, " ").trim();
-var ownFileShader = (s) => [
-  colorShader(false),
-  colorShader(true),
-  grayShader(1, true),
-  ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))
-].find((p) => squashed(p) === squashed(s)) ?? null;
+var ownFileShader = (s) => {
+  if (isOldColorShader(s)) return colorShader(/^#uicontrol int set /m.test(s));
+  return [
+    colorShader(false),
+    colorShader(true),
+    grayShader(1, true),
+    ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))
+  ].find((p) => squashed(p) === squashed(s)) ?? null;
+};
 var fromPage = (url, dims, channels) => channels > 1 ? { url, transform: { outputDimensions: { ...dims, "c^": [1, ""] } } } : url;
 var covers = (b, v) => [1, 2].every((k) => [0, 1, 2].reduce((s, c) => s + Math.abs(b.matrix[k][c]) * b.size[c], 0) > 0.4 * v.size[k]);
 function openedControls(v, windows) {

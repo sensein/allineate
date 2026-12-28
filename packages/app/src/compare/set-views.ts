@@ -1196,10 +1196,13 @@ export function installSetViews(o: SetViewsOptions) {
       told();
       return looks[role];
     },
+    /** another slab stands beside this one */
+    slabs: (): boolean => !!set?.views.some((v) => v.show.some(isNear)),
     /** For Auto as an image opens: what stands alone in a view on screen, and is there at a coarse level.
      * Stains by their layers, pictures by their roles with what was changed in them. */
     lone(): { stains: string[]; pictures: { role: Role; look: Look | undefined }[] } {
       const out: { stains: string[]; pictures: { role: Role; look: Look | undefined }[] } = { stains: [], pictures: [] };
+      if (this.slabs()) return out; // slabs beside each other open with the same range, so that one can compare how bright they are
       for (const i of set ? seen() : []) {
         const v = set!.views[i]!;
         const b = besideIn(v.show);

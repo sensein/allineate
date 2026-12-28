@@ -282,34 +282,28 @@ function autoLook(seen, plane, o = {}) {
   const pick = counts.filter((_, k) => k % step === 0);
   const sure = pick.map((i) => tissue(seen[i]));
   if (sure.filter(Boolean).length < 50) return null;
-  const top = o.top ?? seen;
-  const at = (v) => {
-    const sorted = Float64Array.from(counts, (i) => v[i]).sort();
-    return (p) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
-  };
-  const [dim, bright] = [at(seen), at(top)];
-  const [low, high] = [dim(PARTS[2]), bright(1 - PARTS[2])];
+  const sorted = Float64Array.from(counts, (i) => seen[i]).sort();
+  const at = (p) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+  const [low, high] = [at(PARTS[2]), at(1 - PARTS[2])];
   const room = 0.02 * (high - low);
-  const gray = o.gray ?? ((i, r) => drawn(seen[i], r));
   let best = null;
   for (const dark of PARTS)
     for (const light of PARTS) {
       if ((dark ?? 0) + (light ?? 0) > CLIPPED) continue;
-      const black = dark === null ? Math.max(Math.min(0, low), low - room) : dim(dark);
-      const white = Math.max(light === null ? high + room : bright(1 - light), black + (o.narrow ?? 0));
+      const black = dark === null ? Math.max(Math.min(0, low), low - room) : at(dark);
+      const white = Math.max(light === null ? high + room : at(1 - light), black + (o.narrow ?? 0));
       if (!(white > black)) continue;
       for (const gamma of GAMMAS) {
-        const out = pick.map((i) => gray(i, { black, white, gamma }));
-        const ends = pick.map((i, k) => top[i] >= white ? 1 : out[k]);
+        const out = pick.map((i) => drawn(seen[i], { black, white, gamma }));
         const mine = (v) => v.filter((_, k) => sure[k]);
-        if (Math.max(clipped(ends), clipped(mine(ends))) > CLIPPED) continue;
+        if (Math.max(clipped(out), clipped(mine(out))) > CLIPPED) continue;
         const even = evenness(mine(out));
         if (!best || even > best.even) best = { black, white, gamma, even, of: parted?.clear || !plane ? "tissue" : "view" };
       }
     }
   const { now } = o;
   if (best && now) {
-    const out = pick.map((i) => gray(i, now)).filter((_, k) => sure[k]);
+    const out = pick.map((i) => drawn(seen[i], now)).filter((_, k) => sure[k]);
     if (evenness(out) > best.even) return { black: now.black, white: now.white, gamma: now.gamma, of: "same" };
   }
   return best && { black: best.black, white: best.white, gamma: best.gamma, of: best.of };
@@ -345,7 +339,7 @@ var COLOR_RANGE = {
   invert: [0, 1, 1]
 };
 var KEYS = Object.keys(COLOR_DEFAULT);
-var TAG = "// allineate color image v1";
+var TAG = "// allineate color image v2";
 var name = (k, set) => set ? `${k}_${set}` : k;
 var LUMINANCE = [0.2126, 0.7152, 0.0722];
 var isColorShader = (shader) => typeof shader === "string" && shader.startsWith(TAG);
@@ -388,20 +382,9 @@ function colorLook(data, n, most, gray = 0, plane = { data, n }, now) {
   const w = autoLook(
     seen.map((p) => valueOf(p, gray)),
     all,
-    {
-      bright: isBright(all),
-      next: true,
-      now,
-      ...gray ? {} : { gray: (i, r) => luminanceOf(seen[i], r), top: seen.map((p) => Math.max(...p)) }
-    }
+    { bright: isBright(all), next: true, now }
   );
   return w && { ...w, white: Math.min(1, w.white) };
-}
-function luminanceOf(p, r) {
-  const at = (v2) => Math.min(1, Math.max(0, (v2 - r.black) / (r.white - r.black)));
-  const v = [at(p[0]), at(p[1]), at(p[2])];
-  const m = Math.max(...v);
-  return m > 0 ? valueOf(v, 0) * m ** (r.gamma - 1) : 0;
 }
 
 // packages/core/src/gray.ts
@@ -536,18 +519,28 @@ function viewsLayout(n, layers, tall = false) {
 }
 function imageReady(slice, isImage, coarse = false) {
   slice.isReady();
+  for (let k = 0; k < 3 && slice.visibleSourcesStale; k++) slice.isReady();
+  if (slice.visibleSourcesStale) return false;
   const all = slice.visibleLayers;
   const { logicalWidth: w, pixelSize } = slice.projectionParameters.value;
   const level = (sources) => [...sources].reverse().find((s) => !(Math.max(s.effectiveVoxelSize[0], s.effectiveVoxelSize[1]) > w * pixelSize / COARSE_PIXELS)) ?? sources[0];
-  const images = new Map(
-    [...all].filter(([layer, l]) => isImage(layer) && l.visibleSources.length > 0).map(([layer, l]) => [layer, coarse ? { ...l, visibleSources: [level(l.visibleSources)] } : l])
-  );
-  if (!images.size) return false;
-  slice.visibleLayers = images;
+  const asked = [...all].map(([layer, l]) => {
+    const was = l.visibleSources;
+    const image = isImage(layer) && was.length > 0;
+    const list = !image ? [] : coarse ? [level(was)] : [...was];
+    return { l, was, image, list, first: list[0], n: list.length };
+  });
+  if (!asked.some((q) => q.image)) return false;
+  for (const q of asked) q.l.visibleSources = q.list;
+  let same = true;
   try {
-    return slice.isReady();
+    return slice.isReady() && asked.every((q) => q.list.length === q.n && q.list[0] === q.first);
   } finally {
-    slice.visibleLayers = all;
+    for (const { l, was, list, first, n } of asked) {
+      if (list.length === n && list[0] === first) l.visibleSources = was;
+      else same = false;
+    }
+    if (!same) slice.visibleSourcesStale = true;
   }
 }
 var AheadView = class {
@@ -3480,10 +3473,13 @@ function installSetViews(o) {
       told();
       return looks[role];
     },
+    /** another slab stands beside this one */
+    slabs: () => !!set?.views.some((v) => v.show.some(isNear)),
     /** For Auto as an image opens: what stands alone in a view on screen, and is there at a coarse level.
      * Stains by their layers, pictures by their roles with what was changed in them. */
     lone() {
       const out = { stains: [], pictures: [] };
+      if (this.slabs()) return out;
       for (const i of set ? seen() : []) {
         const v = set.views[i];
         const b = besideIn(v.show);

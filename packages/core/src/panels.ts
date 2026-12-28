@@ -34,6 +34,8 @@ interface SliceViewLike {
   visibility: VisibilityLike & { add(v: VisibilityLike): () => void };
   projectionParameters: { value: SliceProjectionLike & { pixelSize: number }; setViewport(v: unknown): void };
   visibleLayers: Map<unknown, { visibleSources: readonly LevelLike[] }>;
+  /** the lists `visibleSources` are worked out anew at the next question */
+  visibleSourcesStale?: boolean;
   isReady(): boolean;
   flushBackendProjectionParameters(): void;
   dispose(): void;
@@ -111,28 +113,39 @@ export function viewsLayout(n: number, layers: readonly string[], tall = false):
 
 /**
  * Whether every part of the image that a view shows has come. Labels do not count: they are drawn over the image when they come. Neuroglancer
- * asks this of all layers at once, so the others are put aside for the question. `coarse`: only the coarsest level that still has
+ * asks this of all layers at once, so the lists of the others are empty for the question. `coarse`: only the coarsest level that still has
  * COARSE_PIXELS over the width of the view, or the finest one that it draws, has to be there; what is finer may still be on its way.
  */
 export function imageReady(slice: SliceViewLike, isImage: (renderLayer: unknown) => boolean, coarse = false): boolean {
   slice.isReady(); // takes up new layers and places
+  // that can move the view on, and then the lists of sources are old again: with the short lists below Neuroglancer would not get to correct them
+  for (let k = 0; k < 3 && slice.visibleSourcesStale; k++) slice.isReady();
+  if (slice.visibleSourcesStale) return false;
   const all = slice.visibleLayers;
   const { logicalWidth: w, pixelSize } = slice.projectionParameters.value;
   /** Neuroglancer lists the levels from the finest on */
   const level = (sources: readonly LevelLike[]) =>
     [...sources].reverse().find((s) => !(Math.max(s.effectiveVoxelSize[0]!, s.effectiveVoxelSize[1]!) > (w * pixelSize) / COARSE_PIXELS)) ??
     sources[0]!;
-  const images = new Map(
-    [...all]
-      .filter(([layer, l]) => isImage(layer) && l.visibleSources.length > 0)
-      .map(([layer, l]) => [layer, coarse ? { ...l, visibleSources: [level(l.visibleSources)] } : l]),
-  );
-  if (!images.size) return false;
-  slice.visibleLayers = images;
+  // Each record gets another list for the question and stays the record itself: Neuroglancer may bring a layer up to date meanwhile, and what it
+  // writes into a copy, or into another map of layers, would be lost. Such a view never got ready.
+  const asked = [...all].map(([layer, l]) => {
+    const was = l.visibleSources;
+    const image = isImage(layer) && was.length > 0;
+    const list = !image ? [] : coarse ? [level(was)] : [...was];
+    return { l, was, image, list, first: list[0], n: list.length };
+  });
+  if (!asked.some((q) => q.image)) return false;
+  for (const q of asked) q.l.visibleSources = q.list;
+  let same = true;
   try {
-    return slice.isReady();
+    return slice.isReady() && asked.every((q) => q.list.length === q.n && q.list[0] === q.first);
   } finally {
-    slice.visibleLayers = all;
+    for (const { l, was, list, first, n } of asked) {
+      if (list.length === n && list[0] === first) l.visibleSources = was;
+      else same = false; // a new list, which is the right one
+    }
+    if (!same) slice.visibleSourcesStale = true;
   }
 }
 

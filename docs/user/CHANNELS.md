@@ -194,6 +194,10 @@ the same rule for every image, and it knows nothing about the dataset or the sta
 moving, zooming, and another plane change nothing.
 
 - It never changes what somebody set: a link, a project file, or your own settings. A new link holds what is on your screen.
+- When it is not ready 10 seconds after the image is there, for example with a slow connection, the image stays as it opened, and the panel says
+  so. Press **Auto** to set it.
+- **Several slabs side by side** open without Auto, all with the same range, so that you can compare how bright they are. A stain that Auto set
+  before goes back to that range, and gets its own again when its slab is alone.
 - Stains or channels that are shown together keep the ranges they open with, and so do images that lie over each other. Side by side, each picture
   that stands alone in its view gets it.
 - A stain that you show alone later, or the other contrast of a stack, gets it when it first comes on screen.
@@ -218,8 +222,9 @@ In a stitched view it reads the stitched slab of that stain at the place in view
 An image from **Open data** has the same controls whatever it is.
 
 - **How an image opens**: a color image as stored, a gray one with nearly all of its values between black and white. Then [**Auto**](#auto) sets it from the tissue. **Reset** shows it as before Auto.
-- [**Auto**](#auto) works on them as on the stains. In a color image the controls act the same on red, green and blue (but saturation), so the hue
-  stays, up to where a color reaches its maximum. Of several gray channels that are shown together it makes 0.5% of the chosen one black and 0.2% white.
+- [**Auto**](#auto) works on them as on the stains. In a color image black point, white point, brightness, contrast and gamma act on how bright a
+  pixel is, and its red, green and blue keep their proportion. So the hue stays, and the colors are as strong as they are stored. A color that
+  would be too bright for the screen goes toward white. Of several gray channels that are shown together it makes 0.5% of the chosen one black and 0.2% white.
 - **A stack of color images** can hold several contrasts, such as Nissl, bright field and dark field. What is good for one is wrong for the
   other, so each contrast has its own settings. The panel names the contrast it acts on: that of the image on screen. Side by
   side, each OME-Zarr image has the settings of its contrast. Other files share one set side by side. A stack has four

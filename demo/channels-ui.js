@@ -58,6 +58,7 @@ export function installChannels(o) {
   let linkedFits = new Map(), linkedOurs = new Set(), linkedAutos = [], failed = 0;               // the ranges that a link holds: measured, and set by Auto
   const autos = new Map();  // the range that Auto gave a stain when the image opened. No person set it: beside others the stain gets the range for that
   const isAuto = (ch) => { const a = autos.get(ch.stain); return !!a && ['lo', 'hi', 'gamma'].every((k) => ch[k] === a[k]) && atRest(ch); }, atRest = (ch) => ch.brightness === 0 && ch.contrast === 1;
+  const held = new Set();   // those of them that show the range of the opening while another slab is beside this one
   const forget = (layer) => { const ch = state.channels.find((q) => q.layer === layer); if (ch) autos.delete(ch.stain); };   // Reset: the stored range is what the person wants
   const added = new Set();  // layers of stains that the person added to this view
   const waiting = new Set(), tell = () => o.measuring(waiting.size > 0);        // the layers whose range is being measured: the page says so, until a person sets one
@@ -110,7 +111,12 @@ export function installChannels(o) {
   }
   /** several stains are shown: each one whose range the page chose gets the one that was measured for it, as beside the MRI (#549) */
   function fitRanges() {
-    const h = o.hook(); if (!state || !h || (h.sets && h.sets.on)) return;     // views side by side have their own
+    const h = o.hook(); if (!state || !h) return;
+    if (h.sets && h.sets.on) {                                                  // views side by side have their own ranges. Beside another slab a stain has the one of the opening, the same for every slab
+      if (!opened) return; const apart = !h.sets.slabs(), of = state.channels.filter((ch) => (apart ? held.has(ch.stain) && autos.has(ch.stain) && atRest(ch) && !rangeSet(opened, state, ch.layer) : isAuto(ch)));
+      if (apart) held.clear(); else for (const ch of of) held.add(ch.stain);
+      if (of.length) commit(of.reduce((s, ch) => (apart ? setDisplay(s, ch.layer, autos.get(ch.stain)) : backToRange(opened, s, ch.layer)), state)); return;
+    }
     const on = state.channels.filter((ch) => isShown(state, ch)), n = round;
     if (on.length < 2) {                                                        // alone again, and nobody has set its range: what Auto found for it when it was alone
       const [ch] = on, a = ch && autos.get(ch.stain); if (a && opened && !isAuto(ch) && atRest(ch) && !rangeSet(opened, state, ch.layer)) commit(setDisplay(state, ch.layer, a)); return;
@@ -372,7 +378,7 @@ export function installChannels(o) {
     rangeOf: async (layer, here = false) => { const l = !here && state && state.channels.find((c) => c.layer === layer); return l && l.stain ? measure(layer, l.stain) : tissueWindow(await samplePlane(layer, !here)); },
     /** a new Neuroglancer frame (open()): forget the previous view's layers, and drop their rows (until the new view is read,
      * their controls would act on layers that are gone: "auto" failed with "not a DANDI image") */
-    reset() { reads.abort(); reads = new AbortController(); state = opened = bare = null; fresh = false; failed = 0; linkedOurs = new Set(); fits.clear(); autos.clear(); asked.clear(); waiting.clear(); tell(); sig = ''; rowsKey = ''; round++; added.clear(); results.replaceChildren(nothing); status(''); changedView(); },
+    reset() { reads.abort(); reads = new AbortController(); state = opened = bare = null; fresh = false; failed = 0; linkedOurs = new Set(); fits.clear(); autos.clear(); held.clear(); asked.clear(); waiting.clear(); tell(); sig = ''; rowsKey = ''; round++; added.clear(); results.replaceChildren(nothing); status(''); changedView(); },
     /** channel state for a link (`ui.ch`), or null for a plain single-stain view */
     linkState() {
       read();

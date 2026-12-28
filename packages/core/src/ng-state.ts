@@ -2,7 +2,7 @@
 // as uicontrol sliders), explicit dimensions and displayDimensions.
 // Built into demo/ng-state.js by scripts/build.mjs (the shell and the Playwright tests import it from there).
 import type { VolumeInfo } from './source.js';
-import { colorShader, isColorStack } from './color.js';
+import { colorShader, isOldColorShader, isColorStack } from './color.js';
 import { FILE_CHANNELS_MAX, grayShader, windowControl, type ValueWindow } from './gray.js';
 import { besideSource, zarrLayerSource, zarrPlace } from './zarrimage.js';
 import type { BesideImage } from './together.js';
@@ -125,13 +125,17 @@ export function ngStateVirtual(ids: readonly string[], L0: Level0, view: Initial
 export const fileShader = (channels: number, rgb: boolean, stack = false): string => (rgb ? colorShader(stack) : grayShader(channels));
 const squashed = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** The shader of fileShader() that `s` is, whitespace aside, or null. Load the text given back: in `s` a missing line break can turn code into a comment. */
-export const ownFileShader = (s: string): string | null =>
-  [
-    colorShader(false),
-    colorShader(true),
-    grayShader(1, true),
-    ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false)),
-  ].find((p) => squashed(p) === squashed(s)) ?? null;
+export const ownFileShader = (s: string): string | null => {
+  if (isOldColorShader(s)) return colorShader(/^#uicontrol int set /m.test(s));
+  return (
+    [
+      colorShader(false),
+      colorShader(true),
+      grayShader(1, true),
+      ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false)),
+    ].find((p) => squashed(p) === squashed(s)) ?? null
+  );
+};
 
 const fromPage = (url: string, dims: Record<string, [number, string]>, channels: number): SourceSpec =>
   channels > 1 ? { url, transform: { outputDimensions: { ...dims, 'c^': [1, ''] } } } : url;

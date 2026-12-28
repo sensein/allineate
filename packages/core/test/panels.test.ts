@@ -63,10 +63,7 @@ describe('panels', () => {
     refillGroups({}, list);
   });
   it('waits for the image alone: labels that are still coming do not hold up a flip', () => {
-    const [image, labels] = [
-      { done: true, visibleSources: [1] },
-      { done: false, visibleSources: [1] },
-    ];
+    const [image, labels] = [{ visibleSources: [{ done: true }] }, { visibleSources: [{ done: false }] }];
     const slice = {
       projectionParameters: { value: { logicalWidth: 100, pixelSize: 1 } },
       visibleLayers: new Map<unknown, typeof image>([
@@ -74,14 +71,14 @@ describe('panels', () => {
         ['labels', labels],
       ]),
       isReady() {
-        return [...this.visibleLayers.values()].every((l) => l.done);
+        return [...this.visibleLayers.values()].every((l) => l.visibleSources.every((q) => q.done)); // as Neuroglancer asks
       },
     };
     const ready = () => imageReady(slice as unknown as Parameters<typeof imageReady>[0], (l) => l === 'image');
     expect([ready(), slice.isReady(), slice.visibleLayers.size]).toEqual([true, false, 2]);
-    image.done = false;
+    image.visibleSources[0]!.done = false;
     expect(ready()).toBe(false);
-    [image.done, image.visibleSources] = [true, []]; // not taken up yet: it asks for nothing
+    image.visibleSources = []; // not taken up yet: it asks for nothing
     expect(ready()).toBe(false);
   });
   it('can wait for a coarse level only: the finer ones may still be on their way', () => {
@@ -103,6 +100,55 @@ describe('panels', () => {
     levels[1]!.done = false; // 20 voxels are too few
     expect(asks(levels, true)).toBe(false);
     expect([asks([level(64, true)], true), asks([level(64, false)], true)]).toEqual([true, false]); // there is no other
+  });
+  it('asks only when the lists of sources are right: one that is worked out during the question would be lost', () => {
+    const [fine, coarse] = [1, 8].map((um) => ({ effectiveVoxelSize: [um, um, um] })) as [object, object];
+    const image = { visibleSources: [fine, coarse] };
+    let asked = 0;
+    const slice = {
+      projectionParameters: { value: { logicalWidth: 1280, pixelSize: 1 } },
+      visibleLayers: new Map([['image', image]]),
+      visibleSourcesStale: false,
+      isReady() {
+        if (this.visibleSourcesStale) image.visibleSources.splice(0, 9, coarse); // zoomed out: the coarse level is enough
+        this.visibleSourcesStale = ++asked === 1; // the first question moved the view
+        return true;
+      },
+    };
+    expect(imageReady(slice as unknown as Parameters<typeof imageReady>[0], () => true, true)).toBe(true);
+    expect(image.visibleSources).toEqual([coarse]);
+  });
+  it('keeps what Neuroglancer brings up to date during the question', () => {
+    const at = (name: string) => ({ name, effectiveVoxelSize: [1, 1, 1] });
+    const record = (name: string) => ({ allSources: name, visibleSources: [at(`${name} fine`), at(`${name} coarse`)] });
+    const [image, labels] = [record('old'), record('labels')];
+    let asked = 0;
+    const slice = {
+      projectionParameters: { value: { logicalWidth: 1280, pixelSize: 1 } },
+      visibleLayers: new Map([
+        ['image', image],
+        ['labels', labels],
+      ]),
+      visibleSourcesStale: false,
+      isReady() {
+        this.visibleSourcesStale = false;
+        if (++asked !== 2) return true;
+        const l = this.visibleLayers.get('image')!; // its place changed: new sources, and a layer that came
+        l.allSources = 'new';
+        l.visibleSources.length = 0;
+        l.visibleSources.push(at('new fine'), at('new coarse'));
+        this.visibleLayers.set('added', record('added'));
+        return true;
+      },
+    };
+    const ready = () => imageReady(slice as unknown as Parameters<typeof imageReady>[0], (l) => l === 'image', true);
+    expect(ready()).toBe(false); // the answer was about other sources
+    expect(slice.visibleSourcesStale).toBe(true);
+    expect(slice.visibleLayers.get('image')).toBe(image);
+    expect([image.allSources, image.visibleSources.map((q) => q.name)]).toEqual(['new', ['new fine', 'new coarse']]);
+    expect(labels.visibleSources).toHaveLength(2);
+    expect([...slice.visibleLayers.keys()]).toEqual(['image', 'labels', 'added']);
+    expect(ready()).toBe(true);
   });
   it('lays out one to four views in ways the build restores', () => {
     expect(viewsLayout(1, ['image'])).toBe('xy');

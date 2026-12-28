@@ -1878,34 +1878,28 @@ function autoLook(seen, plane, o = {}) {
   const pick = counts.filter((_, k) => k % step2 === 0);
   const sure = pick.map((i) => tissue(seen[i]));
   if (sure.filter(Boolean).length < 50) return null;
-  const top = o.top ?? seen;
-  const at4 = (v) => {
-    const sorted = Float64Array.from(counts, (i) => v[i]).sort();
-    return (p) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
-  };
-  const [dim, bright] = [at4(seen), at4(top)];
-  const [low, high] = [dim(PARTS[2]), bright(1 - PARTS[2])];
+  const sorted = Float64Array.from(counts, (i) => seen[i]).sort();
+  const at4 = (p) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+  const [low, high] = [at4(PARTS[2]), at4(1 - PARTS[2])];
   const room = 0.02 * (high - low);
-  const gray = o.gray ?? ((i, r) => drawn(seen[i], r));
   let best = null;
   for (const dark of PARTS)
     for (const light of PARTS) {
       if ((dark ?? 0) + (light ?? 0) > CLIPPED) continue;
-      const black = dark === null ? Math.max(Math.min(0, low), low - room) : dim(dark);
-      const white = Math.max(light === null ? high + room : bright(1 - light), black + (o.narrow ?? 0));
+      const black = dark === null ? Math.max(Math.min(0, low), low - room) : at4(dark);
+      const white = Math.max(light === null ? high + room : at4(1 - light), black + (o.narrow ?? 0));
       if (!(white > black)) continue;
       for (const gamma of GAMMAS) {
-        const out = pick.map((i) => gray(i, { black, white, gamma }));
-        const ends = pick.map((i, k) => top[i] >= white ? 1 : out[k]);
+        const out = pick.map((i) => drawn(seen[i], { black, white, gamma }));
         const mine = (v) => v.filter((_, k) => sure[k]);
-        if (Math.max(clipped(ends), clipped(mine(ends))) > CLIPPED) continue;
+        if (Math.max(clipped(out), clipped(mine(out))) > CLIPPED) continue;
         const even = evenness(mine(out));
         if (!best || even > best.even) best = { black, white, gamma, even, of: parted?.clear || !plane ? "tissue" : "view" };
       }
     }
   const { now } = o;
   if (best && now) {
-    const out = pick.map((i) => gray(i, now)).filter((_, k) => sure[k]);
+    const out = pick.map((i) => drawn(seen[i], now)).filter((_, k) => sure[k]);
     if (evenness(out) > best.even) return { black: now.black, white: now.white, gamma: now.gamma, of: "same" };
   }
   return best && { black: best.black, white: best.white, gamma: best.gamma, of: best.of };
@@ -2175,7 +2169,8 @@ var COLOR_RANGE = {
 var KEYS = Object.keys(COLOR_DEFAULT);
 var COLOR_GRAYS = ["Color", "Red", "Green", "Blue", "Luminance"];
 var COLOR_SETS = 4;
-var TAG = "// allineate color image v1";
+var TAG = "// allineate color image v2";
+var OLD_TAG = "// allineate color image v1";
 var name = (k, set) => set ? `${k}_${set}` : k;
 var LUMINANCE = [0.2126, 0.7152, 0.0722];
 function colorShader(stack) {
@@ -2194,12 +2189,19 @@ function colorShader(stack) {
     `const vec3 LUMINANCE = vec3(${LUMINANCE.map(float).join(", ")});`,
     "vec3 tone(vec3 v, float black, float white, float brightness, float contrast, float gamma, float saturation, int gray, int invert) {",
     "  if (gray > 0) v = vec3(gray == 1 ? v.r : gray == 2 ? v.g : gray == 3 ? v.b : dot(v, LUMINANCE));",
-    "  // the same for all three colors, so the hue stays; what is at its default is left out, so the stored values stay as they are",
-    "  if (black != 0.0 || white != 1.0) v = (v - black) / max(white - black, 0.002);",
-    "  if (contrast != 1.0 || brightness != 0.0) v = (v - 0.5) * contrast + 0.5 + brightness;",
-    "  v = clamp(v, 0.0, 1.0);",
-    "  float m = max(v.r, max(v.g, v.b));",
-    "  if (gamma != 1.0 && m > 0.0) v *= pow(m, gamma) / m;",
+    "  // all of it acts on how bright the pixel is, and red, green and blue keep their proportion: so hue and strength of the color stay.",
+    "  // What is at its default is left out, so the stored values stay as they are",
+    "  if (black != 0.0 || white != 1.0 || contrast != 1.0 || brightness != 0.0 || gamma != 1.0) {",
+    "    float l = dot(v, LUMINANCE);",
+    "    vec2 t = (vec2(l, 0.0) - black) / max(white - black, 0.002);",
+    "    t = pow(clamp((t - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0), vec2(gamma));",
+    "    // t.y is what black becomes: that part is gray, else the noise of dark places would get strong colors",
+    "    v = t.y + (l > 0.0 ? v * ((t.x - t.y) / l) : vec3(0.0));",
+    "    // a color that is too bright for the screen goes toward gray, as bright as it should be",
+    "    float m = max(v.r, max(v.g, v.b));",
+    "    if (m > 1.0) v = t.x + (v - t.x) * ((1.0 - t.x) / (m - t.x));",
+    "    v = clamp(v, 0.0, 1.0);",
+    "  }",
     "  if (saturation != 1.0) v = clamp(mix(vec3(dot(v, LUMINANCE)), v, saturation), 0.0, 1.0);",
     "  return gray > 0 && invert > 0 ? 1.0 - v : v;",
     "}",
@@ -2209,6 +2211,7 @@ function colorShader(stack) {
     "}"
   ].join("\n");
 }
+var isOldColorShader = (shader) => shader.trimStart().startsWith(OLD_TAG);
 var isColorShader = (shader) => typeof shader === "string" && shader.startsWith(TAG);
 var isColorStack = (v) => v.shape === "sections" && v.size[0] > 1;
 var KIND = /_(BF|DF|PC|DIC|FLUO|CONF|PLI)(?:\.[A-Za-z0-9]+)*$/;
@@ -2269,20 +2272,9 @@ function colorLook(data, n, most, gray = 0, plane = { data, n }, now) {
   const w = autoLook(
     seen.map((p) => valueOf(p, gray)),
     all,
-    {
-      bright: isBright(all),
-      next: true,
-      now,
-      ...gray ? {} : { gray: (i, r) => luminanceOf(seen[i], r), top: seen.map((p) => Math.max(...p)) }
-    }
+    { bright: isBright(all), next: true, now }
   );
   return w && { ...w, white: Math.min(1, w.white) };
-}
-function luminanceOf(p, r) {
-  const at4 = (v2) => Math.min(1, Math.max(0, (v2 - r.black) / (r.white - r.black)));
-  const v = [at4(p[0]), at4(p[1]), at4(p[2])];
-  const m = Math.max(...v);
-  return m > 0 ? valueOf(v, 0) * m ** (r.gamma - 1) : 0;
 }
 var own = /* @__PURE__ */ new WeakMap();
 function contrastPerPart(l, volumes, setOf) {
@@ -2862,18 +2854,28 @@ function viewsLayout(n, layers, tall = false) {
 }
 function imageReady(slice, isImage2, coarse2 = false) {
   slice.isReady();
+  for (let k = 0; k < 3 && slice.visibleSourcesStale; k++) slice.isReady();
+  if (slice.visibleSourcesStale) return false;
   const all = slice.visibleLayers;
   const { logicalWidth: w, pixelSize: pixelSize2 } = slice.projectionParameters.value;
   const level = (sources2) => [...sources2].reverse().find((s) => !(Math.max(s.effectiveVoxelSize[0], s.effectiveVoxelSize[1]) > w * pixelSize2 / COARSE_PIXELS)) ?? sources2[0];
-  const images2 = new Map(
-    [...all].filter(([layer, l]) => isImage2(layer) && l.visibleSources.length > 0).map(([layer, l]) => [layer, coarse2 ? { ...l, visibleSources: [level(l.visibleSources)] } : l])
-  );
-  if (!images2.size) return false;
-  slice.visibleLayers = images2;
+  const asked = [...all].map(([layer, l]) => {
+    const was = l.visibleSources;
+    const image = isImage2(layer) && was.length > 0;
+    const list = !image ? [] : coarse2 ? [level(was)] : [...was];
+    return { l, was, image, list, first: list[0], n: list.length };
+  });
+  if (!asked.some((q) => q.image)) return false;
+  for (const q of asked) q.l.visibleSources = q.list;
+  let same = true;
   try {
-    return slice.isReady();
+    return slice.isReady() && asked.every((q) => q.list.length === q.n && q.list[0] === q.first);
   } finally {
-    slice.visibleLayers = all;
+    for (const { l, was, list, first, n } of asked) {
+      if (list.length === n && list[0] === first) l.visibleSources = was;
+      else same = false;
+    }
+    if (!same) slice.visibleSourcesStale = true;
   }
 }
 var AheadView = class {
@@ -3406,12 +3408,15 @@ function ngStateVirtual(ids, L0, view, values = false, base) {
 }
 var fileShader = (channels, rgb, stack = false) => rgb ? colorShader(stack) : grayShader(channels);
 var squashed = (s) => s.replace(/\s+/g, " ").trim();
-var ownFileShader = (s) => [
-  colorShader(false),
-  colorShader(true),
-  grayShader(1, true),
-  ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))
-].find((p) => squashed(p) === squashed(s)) ?? null;
+var ownFileShader = (s) => {
+  if (isOldColorShader(s)) return colorShader(/^#uicontrol int set /m.test(s));
+  return [
+    colorShader(false),
+    colorShader(true),
+    grayShader(1, true),
+    ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))
+  ].find((p) => squashed(p) === squashed(s)) ?? null;
+};
 var fromPage = (url, dims, channels) => channels > 1 ? { url, transform: { outputDimensions: { ...dims, "c^": [1, ""] } } } : url;
 var covers = (b, v) => [1, 2].every((k) => [0, 1, 2].reduce((s, c) => s + Math.abs(b.matrix[k][c]) * b.size[c], 0) > 0.4 * v.size[k]);
 function openedControls(v, windows) {
@@ -4798,6 +4803,7 @@ export {
   isImageLayer,
   isLocalNetworkHost,
   isMetaPath,
+  isOldColorShader,
   isSegmentationLayer,
   isTablet,
   isWholeText,
