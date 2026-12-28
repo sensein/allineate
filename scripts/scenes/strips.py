@@ -12,7 +12,6 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import dataset_settings  # noqa: E402  lib puts its folder on the path
 import lib  # noqa: E402
 
 NEEDED = ("archive.assets", "archive.zarr", "archive.folders", "level", "joins", "measured_on", "moves", "needs", "section_spacing_um")
@@ -27,7 +26,7 @@ def use(path, **files):
     """Takes the parts slab_fit and slab_pieces of the settings. ``files``: the tables of PRIVATE that were given (path or None)."""
     global API, S3, FOLDERS, LEVEL, K, SPACING, NAME
     lib.use(path)
-    s = dataset_settings.load(path, "slab_pieces", NEEDED)
+    s = lib.dataset_settings.load(path, "slab_pieces", NEEDED)
     for k, what in PRIVATE.items():
         if k in s["needs"] and not files.get(k):
             sys.exit(f"This dataset needs {k}.json, which is not public yet. Give it with --{k} FILE. It holds {what}. Nothing was written.")
