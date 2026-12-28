@@ -1,6 +1,6 @@
 // Shared links naming an experimental or a retired model (issue #6): the model controls must keep the link's model and say so,
 // never switch silently; an older link opens in Explore (#176). A link that cannot be read, or not in full, opens the
-// page with a message, and a long one opens in a short time (#356). Checks the controls only (no model is run), so it is quick. Env: SITE=<assembled tree>, SHOT_DIR, PORT
+// page with a message, and a long one opens in a short time (#356). A large project opens in full, and comes back after a reload (#366). Checks the controls only (no model is run), so it is quick. Env: SITE=<assembled tree>, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
@@ -123,7 +123,7 @@ check('the toggle lists models, and none with hand-written weights (#177)', r.ex
     'a packed view that was cut off': [whole.slice(0, -12), bad['text that was cut off'][1]],
     'a packed view with a changed character': [whole.replace(/^(.{40})(.)/, (all, a, c) => a + (c === 'A' ? 'B' : 'A')), bad['text that was cut off'][1]],
     'a word that holds 100 MB': [packedHash({ v: 1, ui: { ...ui, name: 'x'.repeat(1e8) }, ng: { layers: [image] } }), 'The link could not be read: it holds more than a link can (2 MB).'],
-    'a view with 25,000 notes, more than the viewer can get': [packedHash({ v: 1, ui, ng: { layers: [image, notes(25000)] } }), 'The link could not be read: it holds more than a link can (2 MB).'],
+    'a view with 25,000 notes, more than a link can hold': [packedHash({ v: 1, ui, ng: { layers: [image, notes(25000)] } }), 'The link could not be read: it holds more than a link can (2 MB).'],
     'a packed view with an empty entry': [packedHash({ v: 1, ui, ng: { layers: [null, image] } }), bad['an empty entry among the layers'][1]],
   };
   const countTaken = () => { const Real = window.DecompressionStream; window.__taken = 0; window.DecompressionStream = function (form) { const it = new Real(form), to = it.writable.getWriter(); return { readable: it.readable, writable: { getWriter: () => ({ write: (c) => { window.__taken += c.length; return to.write(c); }, close: () => to.close() }) } }; }; };
@@ -182,10 +182,10 @@ check('the toggle lists models, and none with hand-written weights (#177)', r.ex
   const page = await browser.newPage(), long = { v: 1, ui, ng: { layers: [image], title: 'zarr://http://'.repeat(50000) } };
   const t0 = Date.now(); await page.goto(`http://127.0.0.1:${PORT}/index.html#s=${encodeURIComponent(JSON.stringify(long))}`);
   await page.waitForFunction(() => !!(window.__shell && window.__shell.hook() && window.__shell.hook().ready), null, { timeout: 120000 }).catch(() => {});   // the viewer's page reads it too
-  const took = Date.now() - t0, names = await layersNow(page);
+  const took = Date.now() - t0, names = await page.evaluate(() => window.__shell.hook().viewState().layers.map((l) => l.name)).catch(() => []);   // it is too long for the address of the viewer's page (#366)
   check('a link of 700 KB with many addresses in it opens in a short time', names.includes('mine') && took < 15000, `${took} ms; layers ${names.join(', ')}`);
   const shared = await page.evaluate(async (many) => { const h = window.__shell.hook(), was = h.viewState, say = (p) => p.then((u) => u.length, (e) => e.message), fits = await say(window.__shell.shareUrl()); h.viewState = () => ({ ...was(), layers: [...was().layers, many] }); const large = await say(window.__shell.shareUrl()); h.viewState = was; return [fits, large]; }, notes(25000));
-  check('its copied link is short; a view with 25,000 notes, which the viewer could not open again, is not copied, and the page says so', shared[0] < 10000 && /^this view is too large for a link/.test(shared[1]), JSON.stringify(shared));
+  check('its copied link is short; a view with 25,000 notes, more than a link can hold, is not copied, and the page says so', shared[0] < 10000 && /^this view is too large for a link/.test(shared[1]), JSON.stringify(shared));
   await page.close();
   // nearly as much as a link can hold: it opens, with all its notes
   const text = (n) => encodeURIComponent(JSON.stringify({ v: 1, ui, ng: { layers: [image, notes(n)] } })).length; let n = 25000; while (text(n) > 1990000) n -= 100;
@@ -193,6 +193,43 @@ check('the toggle lists models, and none with hand-written weights (#177)', r.ex
   await last.waitForFunction(() => !!(window.__shell && window.__shell.hook() && window.__shell.hook().ready), null, { timeout: 120000 }).catch(() => {});
   const got = await last.evaluate(() => { try { return (window.__shell.hook().viewState().layers.find((l) => l.name === 'notes') || { annotations: [] }).annotations.length; } catch (e) { return e.message; } }), note = await noteNow(last);
   check('a link with nearly as much as it can hold opens with all its notes', got === n && !note, `${got} of ${n} notes, ${text(n)} characters in the address of the viewer; ${note}`); await last.close();
+  // a project file holds as much as it likes, and the viewer gets it all, although no browser opens so long an address (#366): also where the
+  // viewer's page loads itself once more, for the service worker, and after a reload. What needs an approval waits as ever
+  {
+    const CODE = 'void main() { emitRGBA(vec4(0.1, 0.9, 0.1, 1.0)); }', AWAY = 'far.example', ready = (p) => p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return !!(h && h.ready && h.trace); }, null, { timeout: 120000 }).then(() => true, () => false);
+    const large = () => { const p = window.__shell.hook().viewState(), of = (n) => p.layers.find((l) => l.name === n), bar = document.getElementById('rv-bar'); return { image: !!of('mine'), notes: ((of('notes') || {}).annotations || []).length, code: (of('more') || {}).shader || '', away: !!of('away') || !!document.getElementById('ng').contentWindow.__away, waits: bar && !bar.hidden ? `${bar.dataset.state}: ${bar.innerText}` : '', address: document.getElementById('ng').contentWindow.location.href.length, again: Object.keys(sessionStorage).some((k) => k.startsWith('hw-sw-reload')) }; };
+    const from = await newPage(); await from.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'Ana'); } catch { /* a frame without storage */ } }); await from.goto(`http://127.0.0.1:${PORT}/index.html${packedHash({ v: 1, ui, ng: { layers: [image] } })}`); await ready(from);
+    await from.evaluate((more) => { const h = window.__shell.hook(), was = h.viewState; h.viewState = () => { const v = was(); return { ...v, layers: [...v.layers, ...more] }; }; }, [notes(25000), { ...notes(1), name: 'more', shader: CODE }, { type: 'image', name: 'away', source: `precomputed://https://${AWAY}/volume` }]);
+    await from.evaluate(async () => { const h = window.__shell.hook(), c = h.core.position(), n = h.core.dimensionNames(); await h.trace.trace([[-300, -300], [300, -300], [300, 300]].map(([x, y]) => c.map((v, i) => v + (n[i] === 'x' ? x : n[i] === 'y' ? y : 0))), 'z', { mode: 'add' }, { kind: 'polygon', fill: false }); await h.trace.edit(h.trace.shapes()[0].id, { op: 'comment', act: { op: 'add', text: 'Look here.' } }); });   // a shape with a comment
+    const coming = from.waitForEvent('download', { timeout: 60000 }); await from.evaluate(() => document.getElementById('proj-save').click()); await from.waitForSelector('#names-dialog[open]', { timeout: 20000 }).then(() => from.click('#names-dialog-save'), () => {}); const file = path.join(SHOTS, 'large.allineate.zip'); await (await coming).saveAs(file); await from.close();
+    const ctx = await browser.newContext(), broke = []; await ctx.addInitScript(() => { const was = History.prototype.replaceState; History.prototype.replaceState = function (s, t, u) { if (String(u || '').length > 1048576) throw new DOMException('The operation is insecure.', 'SecurityError'); return was.call(this, s, t, u); };   // as Firefox, which writes no longer address
+      if (window !== top) setInterval(() => { try { if (window.viewer.layerManager.managedLayers.some((l) => l.name === 'away')) window.__away = true; } catch (e) { /* not yet */ } }, 20); });   // the viewer had that layer, if only for a moment
+    const big = await ctx.newPage(), asked = []; big.on('dialog', (d) => d.accept()); big.on('pageerror', (e) => broke.push(e.message)); big.on('request', (r) => { if (r.url().includes(AWAY)) asked.push(r.url()); }); await big.route(WEIGHTS_HOST, (r) => r.abort());
+    await big.goto(`http://127.0.0.1:${PORT}/index.html?app=explore&data=000108`); await big.waitForFunction(() => !!(window.__project && window.__modes), null, { timeout: 60000 }); await big.evaluate(async () => { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); }); await big.setInputFiles('#proj-load', file);   // the viewer's page finds no service worker
+    await big.waitForFunction(() => !!(window.__project.last && !window.__project.busy), null, { timeout: 120000 }).catch(() => {}); await ready(big); await big.screenshot({ path: path.join(SHOTS, 'large.png') }); let has = await big.evaluate(large).catch((e) => ({ why: e.message }));
+    const whole = (h) => h.image && h.notes === 25000 && !broke.length, waits = (h) => h.code !== CODE && !h.away && /^pending: .*2 layers/s.test(h.waits) && !asked.length;
+    check('a project with 25,000 notes opens in full, also when the viewer\'s page loads itself once more', whole(has) && has.again, JSON.stringify({ ...has, broke, last: await big.evaluate(() => window.__project.last) }));
+    check('... and its shader and its data on another site wait for the approval', waits(has), asked.join(' '));
+    await big.reload(); await ready(big); has = await big.evaluate(large).catch((e) => ({ why: e.message }));
+    check('a reload brings all of it back, without what nobody has approved', whole(has) && has.code !== CODE && !has.away && !asked.length && !(await noteNow(big)), JSON.stringify(has));
+    // the frame alone loads once more, as with "Reload frame" in the browser's menu
+    const reframe = async (go, arg) => { await big.evaluate(() => { window.__was = window.__shell.hook(); }); await big.evaluate(go, arg); await big.waitForFunction(() => { const h = window.__shell.hook(); return !!(h && h !== window.__was && h.ready && h.trace); }, null, { timeout: 120000 }).catch(() => {}); return big.evaluate(large).catch((e) => ({ why: e.message })); };
+    const other = JSON.stringify({ layers: [{ type: 'image', name: 'away', source: `precomputed://https://${AWAY}/volume` }] });
+    has = await reframe(() => { const w = document.getElementById('ng').contentWindow; w.viewer.showAxisLines.value = false; w.location.reload(); });
+    const kept = await big.evaluate(() => { sessionStorage.removeItem('hw-again'); window.dispatchEvent(new Event('pagehide')); return { axes: window.__shell.hook().viewState().showAxisLines, notes: (sessionStorage.getItem('hw-again') || '').split('point').length - 1 }; });
+    check('the viewer\'s page loaded again alone shows what was there, with the last change, and that is what the tab keeps', whole(has) && has.address < 200 && kept.axes === false && kept.notes >= 25000, JSON.stringify({ ...has, kept }));
+    has = await reframe((v) => { const f = document.getElementById('ng'); f.hwAgain = v; f.contentWindow.location.reload(); }, other);
+    check('... once it is checked: nothing asks the other site', !has.why && !has.away && !asked.length, JSON.stringify(has));
+    has = await reframe(([v, hash]) => { const f = document.getElementById('ng'); f.hwView = v; f.contentWindow.location.replace(`ng/index.html?embedded=1&at=2${hash}`); }, [other, `#!${encodeURIComponent(JSON.stringify({ layers: [image] }))}`]);
+    check('sent to another address before it has read the view that waits for it, it opens that address, checked, and not the view', has.image && !has.away && !asked.length, JSON.stringify({ ...has, asked }));
+    await big.evaluate((away) => { document.getElementById('ng').contentWindow.location.hash = `#!${encodeURIComponent(JSON.stringify({ layers: [{ type: 'image', name: 'away', source: away }] }))}`; }, `precomputed://https://${AWAY}/volume`); await big.waitForTimeout(3000); has = await big.evaluate(large).catch((e) => ({ why: e.message }));
+    check('an address that somebody else gives such a viewer is checked: nothing asks the other site', !has.away && !asked.length, JSON.stringify(has));
+    await big.goto('about:blank'); await big.goto(`http://127.0.0.1:${PORT}/index.html?app=explore`); await big.waitForFunction(() => !!(window.__project && window.__modes), null, { timeout: 60000 }); await ready(big); await big.setInputFiles('#proj-load', file); await big.waitForFunction(() => !!(window.__project.last && !window.__project.busy), null, { timeout: 120000 }).catch(() => {}); await ready(big);
+    await big.evaluate(() => { sessionStorage.removeItem('hw-again'); sessionStorage.setItem('other', 'x'.repeat(5e6)); }); await big.reload(); await big.waitForFunction(() => document.getElementById('imagenote').checkVisibility() && document.getElementById('imagenote').textContent, null, { timeout: 60000 }).catch(() => {}); const lost = await noteNow(big);
+    check('without room in the tab for so much, the page says after the reload that it did not come back, and what to do', /^What was on screen was too large to come back after the reload\. Open your project file again\./.test(lost), lost); await big.screenshot({ path: path.join(SHOTS, 'large_lost.png') });
+    await big.evaluate((strip) => { void window.__shell.openSample({ sub: 'MITU01', stain: 'YO', sample: '90', strip }); }, image.source.split('/').pop()); await ready(big); const missing = await big.waitForFunction(() => { const h = window.__shell.hook(); return h && h.trace && h.trace.away(); }, null, { timeout: 30000 }).then((h) => h.jsonValue(), () => ''), counted = await big.evaluate(() => window.__shell.unsavedCount);
+    check('... and once its image is open, the page knows what was saved on it, so Save asks (#546)', /^The saved file has 1 shape and 1 comment that the reload could not bring back/.test(missing) && counted === 1, `${missing}; ${counted}`); await ctx.close();
+  }
 }
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.close();

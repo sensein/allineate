@@ -140,7 +140,7 @@ Several pytest files check the docs and the repository as a whole:
 - `tests/test_no_personal_paths.py` runs the personal-path check over every tracked file, including the metadata of PNG
   and JPEG images (#205). Write `$HWSEG_WORK/...` or a placeholder instead of a scratch or home path, and name the GPU type,
   not the node. To check your own user name too, set `PERSONAL_NAMES` (see "Dev loop" in ARCHITECTURE.md).
-- `tests/test_pilot_archive.py` fails when a live file names a repository path that does not exist.
+- `tests/test_repo_paths.py` fails when a live file names a repository path that does not exist.
 - `tests/test_readme.py` keeps the README's model table in step with the registry, and checks the README's links.
 - `tests/test_credits.py` fails when a bundled package, a vendored runtime or a registry model has no entry in
   `demo/credits.json`, which the About panel shows.

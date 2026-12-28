@@ -1,4 +1,4 @@
-# Prettier formats the TypeScript workspace only; the pilot (demo/, Python, data) keeps its own style until it is migrated.
+# Prettier formats the TypeScript workspace only; the older code (demo/, Python, data) keeps its own style until it is migrated.
 *
 !packages/
 !packages/**

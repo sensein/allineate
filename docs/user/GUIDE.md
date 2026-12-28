@@ -602,6 +602,9 @@ replaced before you say yes.
 - If you change something before your work is back, what you do now counts, and Annotate asks about the older work.
 - If the browser has no room, the page says so, also before it brings back other work. Save the project then.
 
+**Large projects.** A project with tens of thousands of notes opens like any other. After a reload it comes back as long as the browser has
+room for it in the tab, about 5 MB. If not, the page says so: open the project file again.
+
 Shapes loaded from a project or a label file can be edited like your own. Each keeps who drew it, and the file records who
 edited it, when and how. The box of such a shape in the right panel says it in one line, such as "Drafted by a model, edited
 by two people.", and lists the edits under it, oldest first. When you delete such a shape, its comments go, and the file keeps
