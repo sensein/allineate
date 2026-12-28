@@ -1,7 +1,7 @@
 // From the stack of slabs to one slab and back (issue #267), with the real lists of the site.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { inMri, inSlab, mriPoint, mriPosition, slabAt, type Point, type StackSlabs } from '../src/compare/in-stack.js';
+import { inMri, inSlab, known, mriPoint, mriPosition, slabAt, type Point, type StackSlabs } from '../src/compare/in-stack.js';
 import type { SlabPlaces } from '../src/compare/slab-mri.js';
 
 const file = <T>(f: string): T => JSON.parse(readFileSync(new URL(`../../../demo/${f}`, import.meta.url), 'utf8')) as T;
@@ -40,6 +40,43 @@ describe('the slab at a point of the stack', () => {
     expect(slabAt(stack, [0, 500_000, 0])).toBeNull();
     expect(slabAt(stack, [300_000, 20_000, -12_000])).toBeNull();
   });
+  it('is the scan that the stack shows, for each slab and each stain on', () => {
+    const files = new Set(
+      file<{ sub: string; sample: string; session: string; stain: string }[]>('assets.json')
+        .filter((a) => a.sub === stack.subject)
+        .map((a) => `${a.sample} ${a.session} ${a.stain}`),
+    );
+    const all = Object.keys(stack.slabs);
+    const wrong: string[] = [];
+    for (const key of all) {
+      const [sample = ''] = key.split(' ');
+      const scans = all.filter((k) => k.startsWith(`${sample} `)); // neighbors left out: they overlap a little
+      const only = { ...stack, slabs: Object.fromEntries(scans.map((k) => [k, stack.slabs[k]!])) };
+      for (const on of [['NN'], ['YO'], ['LEC'], []]) {
+        const got = slabAt(only, middle(key), on)!;
+        const has = scans.filter((k) => stack.slabs[k]!.stains.some((s) => on.includes(s)));
+        const name = `${got.sample} ${got.session}`;
+        const fits = has.length
+          ? has.includes(name) && on.includes(got.stain)
+          : scans.includes(name) && stack.slabs[name]!.stains.includes(got.stain);
+        if (!fits || !files.has(`${name} ${got.stain}`)) wrong.push(`${key} ${on.join()}: ${name} ${got.stain}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+  it.each([
+    ['73', 'NN', '20211119h19m23s36', 'NN'],
+    ['97', 'NN', '20211024h19m12s35', 'NN'],
+    ['50', 'NN', '20220104h13m37s33', 'LEC'],
+    ['85', 'NN', '20211114h20m33s12', 'YO'],
+    ['56', 'LEC', '20220108h22m32s52', 'NN'],
+    ['68', 'NN', '20220102h19m54s44', 'NN'],
+    ['68', 'YO', '20220103h10m16s20', 'YO'],
+  ])('slab %s with %s on is the scan %s in %s', (sample, on, session, stain) => {
+    const key = `${sample} ${session}`;
+    const only = { ...stack, slabs: Object.fromEntries(Object.entries(stack.slabs).filter(([k]) => k.startsWith(`${sample} `))) };
+    expect(slabAt(only, middle(key), [on])).toEqual({ sample, session, stain });
+  });
   it('held-out samples are not in the list', () => {
     expect(Object.keys(stack.slabs).filter((k) => /^15[567]/.test(k))).toEqual([]);
   });
@@ -60,6 +97,13 @@ describe('the same point in the slab', () => {
     const q = inSlab(places, at, p)!;
     expect(Math.abs(at.off[2]! + (q[0] - 0.5) * at.sp[2]! - (b[0]![0] + b[0]![1]) / 2)).toBeLessThan(2500);
     expect(Math.abs(at.off[1]! + (q[1] - 0.5) * at.sp[1]! - (b[1]![0] + b[1]![1]) / 2)).toBeLessThan(2500);
+  });
+  it('is known for all but two slabs of the stack', () => {
+    const lost = Object.entries(stack.slabs).flatMap(([k, { stains }]) => {
+      const [sample = '', session = ''] = k.split(' ');
+      return stains.every((stain) => known(places, { sample, session, stain }, true)) ? [] : [sample];
+    });
+    expect(lost.sort()).toEqual(['127', '67']);
   });
   it('is not known for a slab without a place', () => {
     expect(inSlab(places, { ...at, sample: 'none' }, [0, 0, 0])).toBeNull();

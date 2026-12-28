@@ -602,6 +602,7 @@ function placeOf(p, at) {
   const fit = fitted(p, at);
   return fit && !otherSize(at, p.slabs[`${at.sample} ${at.session}`].stains[fit.by].voxel_height_um) ? fit.place : null;
 }
+var isPlaced = (p, at) => !!fitted(p, at);
 function mriFor(p, at) {
   const slab = p.slabs[`${at.sample} ${at.session}`];
   if (!slab) return null;
@@ -768,20 +769,21 @@ function slabBeside(p, here, there, role, layer, url) {
 // packages/app/src/compare/in-stack.ts
 var NEAR_UM = 1e3;
 var OVER = 1.2;
-function slabAt(s, p) {
-  let best = null;
-  let least = OVER;
-  for (const [key, { mri_to_slab_um: m, box_um: box }] of Object.entries(s.slabs)) {
+function slabAt(s, p, on = []) {
+  const hits = [];
+  for (const [key, { stains, mri_to_slab_um: m, box_um: box }] of Object.entries(s.slabs)) {
     const q = apply2(m, p);
     if (![0, 1].every((i) => q[i] >= box[i][0] - NEAR_UM && q[i] <= box[i][1] + NEAR_UM)) continue;
     const [lo, hi] = box[2];
     const far = Math.abs(q[2] - (lo + hi) / 2) / ((hi - lo) / 2);
-    if (far < least) [best, least] = [key, far];
+    const [sample = "", session = ""] = key.split(" ");
+    if (far < OVER) hits.push({ sample, session, far, stains, shown: on.find((t) => stains.includes(t)) });
   }
-  if (!best) return null;
-  const [sample = "", session = ""] = best.split(" ");
-  return { sample, session };
+  hits.sort((a, b) => a.far - b.far);
+  const best = hits.find((q) => q.sample === hits[0].sample && q.shown) ?? hits[0];
+  return best ? { sample: best.sample, session: best.session, stain: best.shown ?? best.stains[0] } : null;
 }
+var known = (places, scan, corrected) => isPlaced(places, { ...scan, corrected });
 var mriPoint = (at, voxel, origin) => [
   origin.x + (at[0] - 0.5) * voxel[0],
   origin.y + (at[1] - 0.5) * voxel[1],
@@ -807,6 +809,7 @@ function inMri(places, at, position) {
 }
 
 // packages/app/src/compare/stack-chip.ts
+var TRIES = 3;
 var XYZ = ["x", "y", "z"];
 var stainOf = (path) => /_stain-([A-Za-z0-9]+)/.exec(path)?.[1] ?? "";
 function installStackChip(o) {
@@ -817,13 +820,15 @@ function installStackChip(o) {
   let act = null;
   let list2 = null;
   let asked = false;
+  let tries = 0;
   let busy = false;
   let key = "";
   let clicked = null;
   let heard = null;
   const read = () => {
-    if (asked) return;
+    if (asked || tries >= TRIES) return;
     asked = true;
+    tries++;
     fetch("stack-slabs.json").then((r) => r.ok ? r.json() : Promise.reject(new Error(String(r.status)))).then((j) => list2 = j).catch(() => asked = false);
   };
   const xyz = (c, p) => {
@@ -896,8 +901,16 @@ function installStackChip(o) {
     }
     if (s.slab && list2 === null && !asked) read();
     if (!s.slab || s.slab.sub !== list2?.subject || !list2.slabs[`${s.slab.sample} ${s.slab.session}`]) return show("", "", "", null);
-    show("slab", "", "Show in the stack", once(toStack));
-    box.classList.add("one");
+    const { slab } = s;
+    void o.places().then((p) => {
+      if (busy || o.core() !== c) return;
+      const at = xyz(c, c.position());
+      const back = p && at && inMri(p, slab, at);
+      if (back) show("slab", "", "Show in the stack", once(toStack));
+      else if (p && at) show("lost", "It is not known exactly where this slab lies in the stack.", "", null);
+      else show("", "", "", null);
+      box.classList.toggle("one", !!back);
+    });
   }
   function overStack(l, image, c) {
     hear(c);
@@ -906,20 +919,21 @@ function installStackChip(o) {
     void o.places().then((p) => {
       if (!p || !at || busy || o.core() !== c) return;
       const um = mriPoint(at, image.voxel, p.mri.origin_um);
-      const slab = slabAt(l, um);
+      const names2 = new Set(c.layers().flatMap((q) => q.visible === false ? [] : [q.name]));
+      const on = image.paths.flatMap((q, i) => i && names2.has(besideName(i - 1)) ? [stainOf(q)] : []);
+      const slab = slabAt(l, um, on);
       const where = clicked ? "where you clicked" : "at the cross";
       if (!slab) return show("none", `No slab ${where}`, "", null);
       const warn = p.slabs[`${slab.sample} ${slab.session}`]?.warn ?? "";
+      const lost = known(p, slab, image.corrected) ? "" : "The same point is not known in this slab: it opens in the middle.";
+      const other = on.length && !on.includes(slab.stain) ? ` in ${slab.stain}` : "";
       show(
-        `${slab.sample}|${where}`,
-        `Slab ${slab.sample} ${where}. ${warn}`.trim(),
-        `Open slab ${slab.sample}`,
+        [slab.sample, slab.session, slab.stain, where, lost].join("|"),
+        [`Slab ${slab.sample} ${where}.`, warn, lost].filter(Boolean).join(" "),
+        `Open slab ${slab.sample}${other}`,
         once(async () => {
-          const on = new Set(c.layers().flatMap((q) => q.visible === false ? [] : [q.name]));
-          const stains = image.paths.map(stainOf);
-          const stain = stains.find((n, i) => n && i && on.has(besideName(i - 1))) ?? stains.find(Boolean);
-          if (!await o.openSlab({ sub: l.subject, sample: slab.sample, stain })) return;
-          const its = await until(() => o.now()?.slab?.sample === slab.sample && o.core());
+          if (!await o.openSlab({ sub: l.subject, ...slab })) return;
+          const its = await until(() => o.now()?.slab?.session === slab.session && o.core());
           const here = o.now()?.slab;
           const to = its && here && inSlab(p, here, um);
           if (!to) return;
