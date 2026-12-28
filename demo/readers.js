@@ -234,11 +234,13 @@ function laidText(beside, first) {
   if (!beside?.length) return "";
   const of = (how) => beside.filter((b) => b.how === how);
   const spaces = [...new Set(of("space").map((b) => b.space))];
+  const auto = of("hand").filter((b) => b.hand?.by === "software").length;
   const [shared, own, center, hand, scene] = ["space", "own", "center", "hand", "scene"].map((h) => of(h).length);
   return [
     shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : hand + scene === beside.length ? "" : "The files name no common space.",
     scene ? `${scene === beside.length ? "The images are" : `${count(scene)} ${be(scene)}`} placed by a scene file of the dataset. Look whether they fit: the page does not check it.` : "",
-    hand ? `${count(hand)} ${be(hand)} aligned by hand.` : "",
+    hand > auto ? `${count(hand - auto)} ${be(hand - auto)} aligned by hand.` : "",
+    auto ? `${count(auto)} ${be(auto)} fitted by software, not checked.` : "",
     own ? `${count(own)} ${be(own)} placed by the numbers in the files, each in its own space. This is not an alignment.` : "",
     center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : "",
     beside.some((b) => b.how === "center" && b.voxel[2] === null) ? "Where the size of a pixel is not known, a pixel is drawn as a pixel." : ""
@@ -297,7 +299,7 @@ var GRAY_RANGE = {
 };
 var TONES = Object.keys(GRAY_RANGE);
 var MOST = 2n ** 64n - 1n;
-var LIMITS = {
+var LIMITS2 = {
   uint8: [0, 255],
   int8: [-128, 127],
   uint16: [0, 65535],
@@ -2098,6 +2100,7 @@ export {
   ReadError,
   Reader,
   SlabPictures,
+  ZARR_LIMITS,
   archiveJson,
   openOmeZarrs,
   readOmeZarr,

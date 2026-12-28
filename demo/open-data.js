@@ -208,10 +208,10 @@ function fit(h2, b, a, lookMirrored) {
   }
   const at = (r) => m.map((w) => w.reduce((s, v, j) => s + v * r[j], 0));
   const off = p.map((r, k) => Math.hypot(...at(r).map((v, i) => v - q[k][i])));
-  const moved = at(mp);
+  const moved2 = at(mp);
   const matrix = m.map((r, i) => [
     ...r.map((v, j) => v * ub[j] * (h2.mirror && j === 2 ? -1 : 1) / ua[i]),
-    (mq[i] - moved[i]) / ua[i]
+    (mq[i] - moved2[i]) / ua[i]
   ]);
   if (!matrix.flat().every(Number.isFinite) || Math.abs(det3(matrix)) < 1e-18) return "These places give no fit. Mark others.";
   const rms = Math.sqrt(off.reduce((s, v) => s + v * v, 0) / n);
@@ -234,7 +234,12 @@ function readHand(x) {
     (q) => Array.isArray(q) && q.length === 2 && place2(q[0]) && place2(q[1]) ? [[...q[0]], [...q[1]]] : null
   );
   if (!points.every(Boolean)) return void 0;
-  return { kind, points, ...o.mirror === true ? { mirror: true } : {} };
+  return {
+    kind,
+    points,
+    ...o.mirror === true ? { mirror: true } : {},
+    ...o.by === "software" ? { by: "software" } : {}
+  };
 }
 
 // packages/core/src/together.ts
@@ -379,11 +384,13 @@ function laidText(beside, first) {
   if (!beside?.length) return "";
   const of = (how) => beside.filter((b) => b.how === how);
   const spaces = [...new Set(of("space").map((b) => b.space))];
+  const auto = of("hand").filter((b) => b.hand?.by === "software").length;
   const [shared, own, center, hand, scene] = ["space", "own", "center", "hand", "scene"].map((h2) => of(h2).length);
   return [
     shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : hand + scene === beside.length ? "" : "The files name no common space.",
     scene ? `${scene === beside.length ? "The images are" : `${count(scene)} ${be(scene)}`} placed by a scene file of the dataset. Look whether they fit: the page does not check it.` : "",
-    hand ? `${count(hand)} ${be(hand)} aligned by hand.` : "",
+    hand > auto ? `${count(hand - auto)} ${be(hand - auto)} aligned by hand.` : "",
+    auto ? `${count(auto)} ${be(auto)} fitted by software, not checked.` : "",
     own ? `${count(own)} ${be(own)} placed by the numbers in the files, each in its own space. This is not an alignment.` : "",
     center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : "",
     beside.some((b) => b.how === "center" && b.voxel[2] === null) ? "Where the size of a pixel is not known, a pixel is drawn as a pixel." : ""
@@ -443,7 +450,7 @@ var GRAY_RANGE = {
 };
 var TONES = Object.keys(GRAY_RANGE);
 var MOST = 2n ** 64n - 1n;
-var LIMITS = {
+var LIMITS2 = {
   uint8: [0, 255],
   int8: [-128, 127],
   uint16: [0, 65535],
@@ -4069,20 +4076,30 @@ function besideLayers(v) {
   const whose = (f) => subject(f?.dandi?.path ?? f?.name ?? "");
   const mine = whose(v.files[0]);
   const other = (b) => b.how === "space" && !!mine && !!whose(b.file) && whose(b.file) !== mine;
-  const of = (x, zarr, aligned, layer, unchecked = false, hand = false, beside = -1, how) => (x.apart ? x.channels : x.channels.slice(0, 1)).map((c, i) => ({
+  const of = (x, zarr, aligned, layer, unchecked = false, hand = null, beside = -1, how) => (x.apart ? x.channels : x.channels.slice(0, 1)).map((c, i) => ({
     id: x.apart ? `${zarr}:${i}` : zarr,
     name: x.apart ? `${x.name}, ${c.name}` : x.name,
     layer: layer(i),
     aligned,
     ...unchecked ? { unchecked } : {},
-    ...hand ? { hand } : {},
+    ...hand ? { hand: true } : {},
+    ...hand?.by === "software" ? { auto: true } : {},
     ...beside >= 0 && i === 0 ? { beside } : {},
     ...how ? { how } : {}
   }));
   return [
     ...of(v, v.zarr?.[0]?.zarr ?? "", true, apartName),
     ...(v.beside ?? []).flatMap(
-      (b, i) => of(b, b.zarr.zarr, ["space", "hand", "scene"].includes(b.how), (c) => besideName(i, c), other(b), b.how === "hand", i, b.how)
+      (b, i) => of(
+        b,
+        b.zarr.zarr,
+        ["space", "hand", "scene"].includes(b.how),
+        (c) => besideName(i, c),
+        other(b),
+        b.how === "hand" ? b.hand : null,
+        i,
+        b.how
+      )
     )
   ];
 }
@@ -4193,7 +4210,7 @@ function installLayerList(o) {
             oninput: () => edit({ opacity: Number(opacity.value) })
           });
           const bad = h("p", { className: "ll-bad", hidden: true });
-          const state = !i.aligned ? ["not aligned", "It is not known where this image lies on the first one"] : i.unchecked ? ["not checked", "Both files name the same space, but they are of different subjects: look whether they fit"] : i.hand ? ["aligned by hand", "A person laid it there. Nobody else checked it"] : i.how === "scene" ? ["placed by the scene file", "A scene file of the dataset says where it lies. The page does not check it"] : i.how === "space" ? ["placed by its file", "Both files name the same space. The page does not check it"] : null;
+          const state = !i.aligned ? ["not aligned", "It is not known where this image lies on the first one"] : i.unchecked ? ["not checked", "Both files name the same space, but they are of different subjects: look whether they fit"] : i.auto ? ["fitted by software, not checked", "Software laid it there. Look whether it fits"] : i.hand ? ["aligned by hand", "A person laid it there. Nobody else checked it"] : i.how === "scene" ? ["placed by the scene file", "A scene file of the dataset says where it lies. The page does not check it"] : i.how === "space" ? ["placed by its file", "Both files name the same space. The page does not check it"] : null;
           const tool = (text6, title2, onclick) => h("button", { type: "button", title: title2, onclick }, text6);
           const at = i.beside;
           const { tags, text: text5 } = at !== void 0 && v.voxel ? reshaped(v.beside[at], { ...v, voxel: v.voxel }, names[0]) : { tags: [], text: "" };
@@ -4206,6 +4223,13 @@ function installLayerList(o) {
                 "Mark the same places in this image and in the first one",
                 () => o.hand.start(at, { own: names[k], other: names[0] })
               ),
+              ...o.hand.auto ? [
+                tool(
+                  "Align automatically",
+                  "Software lays this image on the first one, from where it lies now. You see it before you keep it",
+                  () => o.hand.auto(at, { own: names[k], other: names[0] })
+                )
+              ] : [],
               ...i.hand ? [
                 tool("Back to the file's place", "Removes the alignment", () => o.hand.back(at)),
                 tool("Save as a file", "The alignment as OME-Zarr writes it (JSON)", () => o.hand.save(at))
@@ -4631,6 +4655,90 @@ function installAlign3dBar(o) {
   };
 }
 
+// packages/app/src/compare/auto-bar.ts
+var NOT_CHECKED = "Fitted by software, not checked.";
+var stepWords = (p) => p.step === "read" ? `Reading the images: ${p.done} of ${p.total} files` : `Aligning: ${Math.round(100 * p.done)} %`;
+function installAutoBar(o) {
+  const button = (text5, id, title, onclick) => h("button", { type: "button", id, title, onclick }, text5);
+  const say = h("p", { id: "ala-say", role: "status" });
+  const more = h("p", { id: "ala-more", className: "al3-how" });
+  const part = h("progress", { id: "ala-part", max: 1, "aria-label": "Progress" });
+  const stop = button("Stop", "ala-stop", "The images stay as they are", () => views?.close());
+  const drop = button("Drop it", "ala-drop", "The images stay as they were", () => end());
+  const keep = button(
+    "Keep it",
+    "ala-keep",
+    `Lay the image there. "Back to the file's place" in the list takes it back`,
+    () => void take()
+  );
+  const close = button("Close", "ala-close", "", () => end());
+  o.bar.replaceChildren(say, h("div", { className: "al3-row" }, part, stop, drop, keep, close), more);
+  keep.classList.add("primary");
+  let views = null;
+  let found = null;
+  function look(state, text5 = "", lines = []) {
+    o.bar.hidden = !state;
+    part.hidden = stop.hidden = state !== "runs";
+    drop.hidden = keep.hidden = state !== "found";
+    close.hidden = state !== "no";
+    say.textContent = text5;
+    more.textContent = lines.join(" ");
+    more.hidden = !lines.length;
+    o.busy(state === "found");
+  }
+  look("");
+  function end() {
+    views?.close();
+    views = found = null;
+    look("");
+  }
+  async function take() {
+    const f = found;
+    end();
+    if (f) await o.apply(f.beside, f.hand);
+  }
+  return {
+    /** the bar of an image that is gone goes too */
+    refresh() {
+      if (views && o.views() !== views) {
+        views = found = null;
+        look("");
+      }
+    },
+    end,
+    /** Aligns, and says what came of it. */
+    async start(j, told = () => {
+    }) {
+      const v = o.views();
+      if (!v) return { error: "The view is still being built." };
+      if (v.busy || v.on) return { error: "Two images are being aligned already." };
+      views = v;
+      found = null;
+      part.removeAttribute("value");
+      look("runs", `Aligning "${j.names.own}" with "${j.names.other}" …`);
+      const r = await v.start({ info: j.info, beside: j.beside, layers: j.layers }, (p) => {
+        if (views !== v) return;
+        part.value = p.step === "read" ? 0.5 * p.done / Math.max(1, p.total) : 0.5 + 0.5 * p.done;
+        say.textContent = stepWords(p);
+        told(p);
+      });
+      if (views !== v) return { stopped: true };
+      if ("stopped" in r) look("");
+      else if ("error" in r) look("no", r.error);
+      else if (r.no || !r.hand) look("no", `${r.no ?? "No fit was found."} Nothing was changed.`, r.say);
+      else {
+        found = { beside: j.beside, hand: r.hand };
+        look(
+          "found",
+          `${NOT_CHECKED} Compare before and after: "${j.names.other}" is green, "${j.names.own}" is magenta, both together are gray.`,
+          r.say
+        );
+      }
+      return r;
+    }
+  };
+}
+
 // packages/app/src/align-file.ts
 var flat = (v) => v.size[0] === 1;
 var systemOf2 = (v) => v.system ?? {
@@ -4663,6 +4771,7 @@ function alignFile(v, i) {
     name,
     axes: axes.map((k) => ({ name: "zyx"[k], type: "space", ...known(x) ? { unit: "micrometer" } : {} }))
   });
+  const auto = b.hand.by === "software";
   const [a, c] = [
     { path: b.name, name: own.space },
     { path: v.name, name: first.space }
@@ -4674,15 +4783,16 @@ function alignFile(v, i) {
         { path: a.path, ...system(b, a.name, from) },
         { path: c.path, ...system(v, c.name, to) }
       ],
-      coordinateTransformations: [{ type: "affine", name: "aligned by hand", input: a, output: c, affine }]
+      coordinateTransformations: [{ type: "affine", name: auto ? "fitted by software" : "aligned by hand", input: a, output: c, affine }]
     },
     allineate: {
-      note: "Aligned by hand from pairs of places. Nobody else checked it. Lengths are in micrometers where a unit is given, also when the file of an image states its coordinate system in another unit. Places are z, y, x in voxels; voxel 0 covers 0 to 1.",
+      note: (auto ? "Fitted by software, not checked. Method of FireANTs (Jena, Chaudhari, Gee, Nat Commun 2026, doi 10.1038/s41467-026-72508-3), affine in one plane. The points are the corners of the image. " : "Aligned by hand from pairs of places. Nobody else checked it. ") + "Lengths are in micrometers where a unit is given, also when the file of an image states its coordinate system in another unit. Places are z, y, x in voxels; voxel 0 covers 0 to 1.",
       images: { input: source(b.file), output: source(v.files[0]) },
       fit: { rigid: "turned and moved", similar: "turned, moved and stretched alike in all directions", affine: "affine" }[b.hand.kind],
       ...b.hand.mirror ? { mirrored: true } : {},
-      points: b.hand.points.map(([p, q], k) => ({ input: p, output: q, off: +fit2.off[k].toPrecision(4) })),
-      off: { rms: +fit2.rms.toPrecision(4), unit: fit2.um ? "micrometer" : "voxel", pairsBeyondNeeded: fit2.spare }
+      points: b.hand.points.map(([p, q], k) => ({ input: p, output: q, ...auto ? {} : { off: +fit2.off[k].toPrecision(4) } })),
+      // the corners fit by the way they were made: how far they are off says nothing
+      ...auto ? {} : { off: { rms: +fit2.rms.toPrecision(4), unit: fit2.um ? "micrometer" : "voxel", pairsBeyondNeeded: fit2.spare } }
     }
   };
 }
@@ -5164,6 +5274,17 @@ function installOpenData(o) {
     { type: "button", id: "od-open", className: "od-primary", onclick: () => void examine(inListOrder(picked)) },
     "Open"
   );
+  const onButton = h(
+    "button",
+    {
+      type: "button",
+      id: "od-on",
+      hidden: true,
+      title: "Each image is a layer, in the middle of the first one: to compare or to align them",
+      onclick: () => void examine(inListOrder(picked), void 0, "", true)
+    },
+    "Open on each other"
+  );
   const facts = factsEditor({
     id: "od",
     rows: () => (picked.length ? inListOrder(picked) : shownItems()).map((i) => ({ key: i.id, name: label(i), path: i.path })),
@@ -5202,7 +5323,7 @@ function installOpenData(o) {
     "Show more"
   );
   listBox.append(
-    h("div", { className: "od-row" }, search, sorting, h("label", { className: "od-check" }, back, "reversed"), all, openButton),
+    h("div", { className: "od-row" }, search, sorting, h("label", { className: "od-check" }, back, "reversed"), all, onButton, openButton),
     h("p", { className: "od-note" }, "Pick one image, or several to open them together. Sections become a stack in the order of the list."),
     sceneBox,
     facts.element,
@@ -5360,9 +5481,10 @@ function installOpenData(o) {
   function count2() {
     openButton.disabled = !picked.length;
     openButton.textContent = picked.length > 1 ? `Open ${picked.length} ${picked.some((i) => /\.zarr$/.test(i.name)) ? "together" : "as one stack"}` : "Open";
+    onButton.hidden = picked.length < 2 || picked.length > ZARR_LIMITS.layers || !picked.every((i) => /\.zarr$/.test(i.name));
     all.textContent = picked.length ? "Pick none" : "Pick all shown";
   }
-  async function examine(list5, newest = o.turn?.() ?? (() => true), note = "") {
+  async function examine(list5, newest = o.turn?.() ?? (() => true), note = "", layers = false) {
     if (!list5.length) return;
     stop();
     const mine = busy = new AbortController();
@@ -5383,7 +5505,7 @@ function installOpenData(o) {
       if (cost && !await agreed(cost)) return tell("");
       if (late()) return;
       if (cost) tell("Loading…");
-      const im = await (local ? reader.open([...local], { known: r.files }) : openFiles(r.files));
+      const im = await (local ? reader.open([...local], { known: r.files }) : openFiles(r.files, {}, layers ? "together" : void 0));
       if (late()) return im.close();
       const cost_ = im.cost?.();
       if (cost_ && !await agreed(cost_, "Open anyway")) return tell("");
@@ -5716,15 +5838,15 @@ function installOpenData(o) {
     const sized = was !== null && now !== null && Math.abs(was - now) > 1e-6 * was ? `The ${local ? "project" : "link or"} file gives ${+now.toPrecision(4)} µm per pixel; the image itself says ${+was.toPrecision(4)} µm.` : "";
     const change = contentChange(s.content, im.info.content);
     const changed = change === "same" ? "" : change === "changed" ? changedText(all2.length, !!s.beside) : unknownText(all2.length, !!s.beside);
-    const moved = sceneFile && s.scene.digest && s.scene.digest !== sceneFile.digest ? "The scene file has changed on DANDI since the view was saved. The images can lie in other places now." : "";
-    const text5 = [note, changed, moved, left, other, sized, cost].filter(Boolean).join(" ");
+    const moved2 = sceneFile && s.scene.digest && s.scene.digest !== sceneFile.digest ? "The scene file has changed on DANDI since the view was saved. The images can lie in other places now." : "";
+    const text5 = [note, changed, moved2, left, other, sized, cost].filter(Boolean).join(" ");
     const windows = info.rgb ? [] : await im.window(info.shape === "volume" ? Math.floor(info.size[0] / 2) : 0);
     return {
       info,
       files,
       windows,
       ...local ? { local } : {},
-      ...info.scene ? { places: (state) => placesAgain(state, info.scene.points, !moved) } : {},
+      ...info.scene ? { places: (state) => placesAgain(state, info.scene.points, !moved2) } : {},
       ...text5 ? { say: text5 } : {}
     };
   }
@@ -5923,10 +6045,12 @@ export {
   describe,
   filesIn,
   installAlign3dBar,
+  installAutoBar,
   installCompareBar,
   installLayerList,
   installOpenData,
   leftText,
+  namesOf,
   pixelsAt,
   planePath,
   planeText,

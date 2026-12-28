@@ -2,3 +2,4 @@
 export { installViews } from './views.js';
 export { installSetViews } from './set-views.js';
 export { installAlign3d } from './align3d-views.js';
+export { installAutoAlign } from './auto-views.js';

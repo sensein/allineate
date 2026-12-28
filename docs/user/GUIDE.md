@@ -143,7 +143,8 @@ each. Switch an image off, or move its slider to see more or less of it. **Adjus
   image that you delete in the viewer says "removed from the view".
 - **Labels and outlines belong to the first image**, the largest volume or slide. The list names it. Tracing reads its values, also when
   another image covers it.
-- **Different sections** without a common space become a stack instead: one section after the other.
+- **Different sections** without a common space become a stack instead: one section after the other. **Open on each other** opens them as layers,
+  to compare or align them.
 - **Colors of slides**: the color controls act on the first image, or on the one where you pressed **Adjust**. They name it.
 - Up to 24 images can be open together. A link and a project file bring them all back. TIFF, PNG and JPEG files open as a stack only.
 
@@ -164,6 +165,23 @@ Some datasets hold scene files: views in which their makers put several images t
   them. Images that need too much are left out.
 - A link and a project file bring the scene back, with the places from the scene file. They say so when the scene file has changed since.
   Points that you add, move or rename in the layer "scene places" come back in the layer "added places".
+
+##### Align them automatically
+
+**Align automatically** in the list lets software lay an image on the first one. The tool **Align two images** under **Run** does the same.
+
+1. Lay the image roughly in its place first, when it is far off: the software starts from where the images lie now. A quarter of the image is the
+   most that it moves one, and 25 degrees the most that it turns one.
+2. It works on the plane that you see, and takes a few seconds. **Stop** ends it.
+3. The page shows both images before and after, side by side: the first one is green, the other one magenta, and both together are gray. Zoom and move
+   to compare. **Keep it** lays the image there. **Drop it** leaves everything as it was.
+
+The page cannot tell whether two sections belong together: sections that lie far apart can be fitted too. The software turns, moves, and
+stretches the image. It does not bend it, so torn or squeezed tissue will not fit everywhere. Nobody has checked the result: the list says
+"fitted by software, not checked". When the images do not get better, or would move too far, the page says so and changes nothing.
+
+It runs in your browser, on the graphics card (WebGPU). When the browser has none, or the graphics card fails, it runs on the processor, and the page says
+so. No image is sent anywhere. The result is kept like an alignment by hand, and **Align…** can correct it: mark pairs of places then.
 
 ##### Align them by hand
 

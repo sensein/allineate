@@ -188,10 +188,10 @@ function fit(h2, b, a, lookMirrored) {
   }
   const at = (r) => m.map((w) => w.reduce((s, v, j) => s + v * r[j], 0));
   const off = p.map((r, k) => Math.hypot(...at(r).map((v, i) => v - q[k][i])));
-  const moved2 = at(mp);
+  const moved3 = at(mp);
   const matrix = m.map((r, i) => [
     ...r.map((v, j) => v * ub[j] * (h2.mirror && j === 2 ? -1 : 1) / ua[i]),
-    (mq[i] - moved2[i]) / ua[i]
+    (mq[i] - moved3[i]) / ua[i]
   ]);
   if (!matrix.flat().every(Number.isFinite) || Math.abs(det3(matrix)) < 1e-18) return "These places give no fit. Mark others.";
   const rms = Math.sqrt(off.reduce((s, v) => s + v * v, 0) / n);
@@ -205,7 +205,69 @@ function fit(h2, b, a, lookMirrored) {
   return { matrix, off, um: um2, rms, spare: n - min, stretch, mirrored: mirrored2 };
 }
 
+// packages/core/src/register/run.ts
+function fitInWorker(make, q, o = {}) {
+  if (o.signal?.aborted) return Promise.resolve(null);
+  const w = make();
+  const stop = () => end(null);
+  let end = () => {
+  };
+  return new Promise((ok, no) => {
+    end = ok;
+    o.signal?.addEventListener("abort", stop);
+    w.onmessage = (e) => {
+      const r = e.data;
+      if ("done" in r) o.told?.(r.done);
+      else if ("answer" in r) ok(r.answer);
+      else no(new Error(r.error));
+    };
+    w.onerror = (e) => no(new Error(e.message || "the worker did not start"));
+    w.postMessage(q);
+  }).finally(() => {
+    o.signal?.removeEventListener("abort", stop);
+    w.terminate();
+  });
+}
+
+// packages/core/src/register/judge.ts
+var LIMITS = { jump: 0.25, turn: 25, stretch: 1.3, part: 0.6, gain: 0.018 };
+function inPixels(t, p) {
+  const [kx, ky] = [(p.mw - 1) / (p.w - 1), (p.mh - 1) / (p.h - 1)];
+  const by = (p.h - 1) / (p.w - 1);
+  return { m: [t[0] * kx, t[1] * kx / by, t[3] * ky * by, t[4] * ky], x: t[2] * (p.mw - 1) / 2, y: t[5] * (p.mh - 1) / 2 };
+}
+function moved(t, start, p) {
+  const [a, b] = [inPixels(t, p), inPixels(start, p)];
+  const [p0, q0, r0, s0] = b.m;
+  const D = p0 * s0 - q0 * r0;
+  const [i, j, k, l] = [s0 / D, -q0 / D, -r0 / D, p0 / D];
+  const [m, n, o, q] = a.m;
+  const [x, y, u, v] = [m * i + n * k, m * j + n * l, o * i + q * k, o * j + q * l];
+  const [e, f] = [Math.hypot(x + v, u - y) / 2, Math.hypot(x - v, u + y) / 2];
+  const [w, h2] = [(p.w - 1) / 2, (p.h - 1) / 2];
+  const far = Math.max(
+    ...[-1, 1].flatMap(
+      (X) => [-1, 1].map((Y) => Math.hypot((m - p0) * X * w + (n - q0) * Y * h2 + a.x - b.x, (o - r0) * X * w + (q - s0) * Y * h2 + a.y - b.y))
+    )
+  );
+  return { far, turn: Math.atan2(u - y, x + v) * 180 / Math.PI, stretch: [e + f, e - f] };
+}
+function notUsed(f, p) {
+  const { far, turn, stretch } = moved(f.found, f.start, p);
+  const wide = Math.max(...stretch, ...stretch.map((s) => 1 / Math.max(s, 1e-9)));
+  const start = 'Lay the image roughly by hand first ("Align…"), then try again.';
+  if (![far, turn, wide].every(Number.isFinite) || stretch[1] <= 0) return `No fit was found. ${start}`;
+  if (f.after.part < LIMITS.part * f.before.part || f.after.part < 0.05)
+    return `After the fit the images would hardly lie on each other. ${start}`;
+  if (far > LIMITS.jump * Math.hypot(p.w, p.h) || Math.abs(turn) > LIMITS.turn || wide > LIMITS.stretch)
+    return `The fit would move, turn, or stretch the image a lot, which is seldom right. ${start}`;
+  if (f.after.score - f.before.score < LIMITS.gain)
+    return far < 4e-3 * Math.hypot(p.w, p.h) ? "The images lie about as well already. No better place was found." : "The images agree hardly better after the fit. Look whether both show the same section.";
+  return "";
+}
+
 // packages/core/src/together.ts
+var compose = (a, b) => a.map((r) => [0, 1, 2, 3].map((j) => r[0] * b[0][j] + r[1] * b[1][j] + r[2] * b[2][j] + (j === 3 ? r[3] : 0)));
 function inverse(m) {
   const [a, b, c] = m;
   const cross2 = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
@@ -217,6 +279,20 @@ function inverse(m) {
   return out.every((r) => r.every(Number.isFinite)) ? out : null;
 }
 var applied = (m, p) => m.map((r) => r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]);
+var laidOf = ({ matrix, how, space, about }) => ({
+  matrix,
+  how,
+  ...space !== void 0 ? { space } : {},
+  ...about ? { about } : {}
+});
+function layByHand(b, hand, v) {
+  const { stated, ...rest } = b;
+  for (const k of ["hand", "about", "space"]) delete rest[k];
+  const file = stated ?? laidOf(b);
+  if (!hand) return { ...rest, ...file };
+  const f = fitByHand(hand, b, v);
+  return typeof f === "string" ? f : { ...rest, matrix: f.matrix, how: "hand", hand, stated: file };
+}
 
 // packages/core/src/autolook.ts
 var LEVELS = 16;
@@ -300,9 +376,9 @@ function autoLook(seen, plane, o = {}) {
       if (!(white > black)) continue;
       for (const gamma of GAMMAS) {
         const out = pick.map((i) => gray(i, { black, white, gamma }));
-        const ends = pick.map((i, k) => top[i] >= white ? 1 : out[k]);
+        const ends2 = pick.map((i, k) => top[i] >= white ? 1 : out[k]);
         const mine = (v) => v.filter((_, k) => sure[k]);
-        if (Math.max(clipped(ends), clipped(mine(ends))) > CLIPPED) continue;
+        if (Math.max(clipped(ends2), clipped(mine(ends2))) > CLIPPED) continue;
         const even = evenness(mine(out));
         if (!best || even > best.even) best = { black, white, gamma, even, of: parted?.clear || !plane ? "tissue" : "view" };
       }
@@ -316,7 +392,129 @@ function grayAuto(seen, plane) {
 }
 
 // packages/core/src/chunkvalues.ts
+function levelsOf(m, axes) {
+  const scales = m.getSources({
+    displayRank: 3,
+    multiscaleToViewTransform: new Float32Array(3 * m.rank),
+    modelChannelDimensionIndices: []
+  })[0];
+  return (scales ?? []).map(({ chunkSource: source, chunkToMultiscaleTransform: t }) => {
+    const r = m.rank;
+    const order = Array.from({ length: r }, (_, d) => {
+      const row = Array.from({ length: r }, (_2, i) => Math.abs(t[d * (r + 1) + i]));
+      return row.indexOf(Math.max(...row));
+    });
+    const grid = {
+      axes: order.map((i) => axes[i] ?? "rest"),
+      size: Array.from(source.spec.upperVoxelBound),
+      chunk: Array.from(source.spec.chunkDataSize)
+    };
+    const side = (a) => Math.max(...Array.from({ length: r }, (_, i) => Math.abs(t[grid.axes.indexOf(a) * (r + 1) + i])));
+    return { source, grid, pixel: side("x"), tall: side("y"), plane: grid.axes.includes("z") ? side("z") : 1 };
+  });
+}
+var sources = (l) => [...l?.layer?.dataSources ?? []];
+var images = (l) => sources(l).map(
+  (d) => [...d.loadState?.subsources ?? []].find((q) => q.subsourceEntry.subsource.volume)?.subsourceEntry.subsource.volume
+);
 var VIEW_PIXELS = 512 * 512;
+var CUT_CHUNKS = 600;
+async function cutOut(l, axes, c, o = {}) {
+  const m = images(l)[0];
+  if (!m) throw new Error("the image is not open");
+  const all = levelsOf(m, axes);
+  const [mz, my, mx] = c.m;
+  const span = Math.min(Math.hypot(mz[0], my[0], mx[0]), Math.hypot(mz[1], my[1], mx[1]));
+  const n = c.w * c.h;
+  const by = (L) => [L.plane / all[0].plane, L.tall / all[0].tall, L.pixel / all[0].pixel];
+  let k = all.length - 1;
+  while (k > 0 && by(all[k])[2] > 1.01 * span) k--;
+  for (; ; k++) {
+    const L = all[k];
+    if (!L) throw new Error("the image has no small version of itself");
+    const { grid: g, source } = L;
+    const [fz, fy, fx] = by(L);
+    const [dx, dy, dz, dc] = ["x", "y", "z", "c"].map((a) => g.axes.indexOf(a));
+    const [W, H, Z] = [g.size[dx], g.size[dy], dz < 0 ? 1 : g.size[dz]];
+    const [cx, cy, cz] = [g.chunk[dx], g.chunk[dy], dz < 0 ? 1 : g.chunk[dz]];
+    const at = new Int32Array(12 * n).fill(-1);
+    const lists = /* @__PURE__ */ new Map();
+    for (let i = 0, q = 0; i < n; i++)
+      for (const [u, v] of FOUR) {
+        const [a, b] = [i % c.w + u, Math.floor(i / c.w) + v];
+        const [z, y, x] = [mz, my, mx].map((r) => r[0] * a + r[1] * b + r[2]);
+        const [iz, iy, ix] = [dz < 0 ? 0 : Math.floor(z / fz), Math.floor(y / fy), Math.floor(x / fx)];
+        if (iz >= 0 && iy >= 0 && ix >= 0 && iz < Z && iy < H && ix < W) {
+          at[q] = ix;
+          at[q + 1] = iy;
+          at[q + 2] = iz;
+          const key2 = `${Math.floor(ix / cx)},${Math.floor(iy / cy)},${Math.floor(iz / cz)}`;
+          const list = lists.get(key2);
+          if (list) list.push(q);
+          else lists.set(key2, [q]);
+        }
+        q += 3;
+      }
+    const cs = dc < 0 ? [0] : [...new Set(c.channels.map((i) => Math.floor(i / g.chunk[dc])))];
+    if (lists.size * cs.length > CUT_CHUNKS) continue;
+    const got = new Float32Array(4 * n);
+    let read = 0;
+    const jobs = [...lists].flatMap(([key2, list]) => cs.map((ch) => ({ p: key2.split(",").map(Number), list, ch })));
+    await Promise.all(
+      jobs.map(async ({ p, list, ch }) => {
+        const chunk = g.axes.map((a) => a === "x" ? p[0] : a === "y" ? p[1] : a === "z" ? p[2] : a === "c" ? ch : 0);
+        await source.fetchChunk(
+          Float32Array.from(chunk),
+          (q) => {
+            if (!q.data) return;
+            const stride = Array.from(
+              q.chunkDataSize,
+              (_, d) => Array.from(q.chunkDataSize).slice(0, d).reduce((a, b) => a * b, 1)
+            );
+            const of = dc < 0 ? [0] : c.channels.filter((i) => Math.floor(i / g.chunk[dc]) === ch).map((i) => (i - ch * g.chunk[dc]) * stride[dc]);
+            for (const j of list) {
+              const e = (at[j] - p[0] * cx) * stride[dx] + (at[j + 1] - p[1] * cy) * stride[dy] + (dz < 0 ? 0 : (at[j + 2] - p[2] * cz) * stride[dz]);
+              for (const s of of) got[j / 3] += Number(q.data[e + s]) / (dc < 0 ? 1 : c.channels.length);
+            }
+          },
+          o.signal ? { signal: o.signal } : {}
+        );
+        o.told?.(++read, jobs.length);
+      })
+    );
+    const [cols, rows] = [gaps(at, 0, W, got), gaps(at, 1, H, got)];
+    const [data, mask] = [new Float32Array(n), new Float32Array(n)];
+    for (let i = 0; i < n; i++) {
+      let had = 0;
+      for (let j = 4 * i; j < 4 * i + 4; j++) {
+        const x = at[3 * j];
+        if (x < 0 || cols[x] || rows[at[3 * j + 1]] || !Number.isFinite(got[j])) continue;
+        had++;
+        data[i] += got[j];
+      }
+      if (had) data[i] /= had;
+      mask[i] = +(had >= 2);
+    }
+    return { data, mask };
+  }
+}
+var FOUR = [
+  [0.25, 0.25],
+  [0.75, 0.25],
+  [0.25, 0.75],
+  [0.75, 0.75]
+];
+function gaps(at, axis, size, got) {
+  const [read, some] = [new Uint8Array(size), new Uint8Array(size)];
+  for (let j = 0; j < got.length; j++) {
+    const i = at[3 * j + axis];
+    if (i < 0) continue;
+    read[i] = 1;
+    if (got[j] !== 0) some[i] = 1;
+  }
+  const [first, last] = [some.indexOf(1), some.lastIndexOf(1)];
+  return read.map((r, i) => +(!!r && !some[i] && i > first && i < last));
+}
 
 // packages/core/src/color.ts
 var COLOR_DEFAULT = {
@@ -405,6 +603,7 @@ var GRAY_RANGE = {
   gamma: [0.2, 3, 0.05, 1]
 };
 var TONES = Object.keys(GRAY_RANGE);
+var FILE_CHANNELS_MAX = 8;
 var MOST = 2n ** 64n - 1n;
 var written = (v, dtype) => dtype === "uint64" ? String(v >= 2 ** 64 ? MOST : BigInt(Math.max(0, Math.round(v)))) : v;
 var windowControl = ([black, white, lowest, highest], dtype) => {
@@ -415,9 +614,49 @@ var windowControl = ([black, white, lowest, highest], dtype) => {
   };
 };
 var TAG2 = "// allineate gray image v1";
+function grayShader(channels, hollow = false) {
+  const n = Math.min(channels, FILE_CHANNELS_MAX);
+  const ends2 = n > 1 ? Array.from({ length: n }, (_, i) => String(i)) : [""];
+  const toned = (s) => `tone(value${s}(), ${TONES.map((k) => k + s).join(", ")})`;
+  return [
+    TAG2,
+    ...ends2.flatMap((s) => [
+      `#uicontrol invlerp value${s}${n > 1 ? `(channel=${s})` : ""}`,
+      `#uicontrol vec3 color${s} color(default="#ffffff")`,
+      `#uicontrol bool fire${s} checkbox(default=false)`,
+      ...n > 1 ? [`#uicontrol bool show${s} checkbox(default=true)`] : [],
+      ...TONES.map((k) => {
+        const [lo, hi, step, normal] = GRAY_RANGE[k];
+        return `#uicontrol float ${k}${s} slider(min=${lo}, max=${hi}, step=${step}, default=${normal})`;
+      })
+    ]),
+    // no name of a control here: Neuroglancer puts `false` or `true` in place of the name of a check box
+    "float tone(float u, float light, float steep, float power) {",
+    "  // what is at its default is left out: every step counts where the page is drawn without a graphics card",
+    "  if (steep != 1.0 || light != 0.0) u = clamp((u - 0.5) * steep + 0.5 + light, 0.0, 1.0);",
+    "  return power != 1.0 ? pow(u, power) : u;",
+    "}",
+    "vec3 tint(float u, vec3 rgb, bool lut) {",
+    "  return lut ? clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0) : rgb * u;",
+    "}",
+    "void main() {",
+    ...hollow && n === 1 ? ["  if (float(toRaw(getDataValue())) == 0.0) discard;"] : [],
+    ...n > 1 ? [
+      "  vec3 v = vec3(0.0);",
+      ...ends2.map((s) => `  if (show${s}) v += tint(${toned(s)}, color${s}, fire${s});`),
+      "  emitRGB(min(v, vec3(1.0)));"
+    ] : [
+      `  float u = ${toned("")};`,
+      "  // in 3-D, gray lets the dark parts through and a color does not",
+      "  if (!fire && color == vec3(1.0)) emitGrayscale(u);",
+      "  else emitRGB(tint(u, color, fire));"
+    ],
+    "}"
+  ].join("\n");
+}
 var isGrayShader = (shader) => typeof shader === "string" && shader.startsWith(TAG2);
 var key = (k, at) => at.channels > 1 ? `${k}${at.channel}` : k;
-var LIMITS = {
+var LIMITS2 = {
   uint8: [0, 255],
   int8: [-128, 127],
   uint16: [0, 65535],
@@ -437,7 +676,7 @@ var nextTo = (v, dtype, span) => dtype === "float32" ? span / 1e3 : Math.max(1, 
 var between = (v, [lo, hi, , normal]) => typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : normal;
 function grayDisplay(controls2, at, dtype) {
   const get = (k) => controls2?.[key(k, at)];
-  const [black, white] = pair(get("value")?.range) ?? LIMITS[dtype];
+  const [black, white] = pair(get("value")?.range) ?? LIMITS2[dtype];
   const color = get("color");
   return {
     show: get("show") !== false,
@@ -453,12 +692,12 @@ function grayDisplay(controls2, at, dtype) {
 function grayTrack(controls2, at, dtype) {
   const value = controls2?.[key("value", at)];
   const range = pair(value?.range);
-  if (!range) return [...LIMITS[dtype]];
+  if (!range) return [...LIMITS2[dtype]];
   const [lo, hi] = [Math.min(...range), Math.max(...range)];
   const window2 = pair(value?.window);
   if (window2 && window2[1] > window2[0]) return [Math.min(lo, window2[0]), Math.max(hi, window2[1])];
   const most = hi + (hi - lo || 1) / 4;
-  return dtype === "float32" ? [Math.min(0, lo), most] : [Math.min(0, lo), Math.min(LIMITS[dtype][1], Math.ceil(most))];
+  return dtype === "float32" ? [Math.min(0, lo), most] : [Math.min(0, lo), Math.min(LIMITS2[dtype][1], Math.ceil(most))];
 }
 function withGrayDisplay(controls2, change, at, dtype) {
   const now = { ...grayDisplay(controls2, at, dtype), ...change };
@@ -530,9 +769,9 @@ function viewsLayout(n, layers, tall = false) {
 function imageReady(slice, isImage) {
   slice.isReady();
   const all = slice.visibleLayers;
-  const images = new Map([...all].filter(([layer, l]) => isImage(layer) && l.visibleSources.length > 0));
-  if (!images.size) return false;
-  slice.visibleLayers = images;
+  const images2 = new Map([...all].filter(([layer, l]) => isImage(layer) && l.visibleSources.length > 0));
+  if (!images2.size) return false;
+  slice.visibleLayers = images2;
   try {
     return slice.isReady();
   } finally {
@@ -672,7 +911,7 @@ function invert(p) {
   const [a, b, c, d] = [p.d / det, -p.b / det, -p.c / det, p.a / det];
   return { a, b, c, d, x: -(a * p.x + c * p.y), y: -(b * p.x + d * p.y) };
 }
-var compose = (p, q) => ({
+var compose2 = (p, q) => ({
   a: p.a * q.a + p.c * q.b,
   b: p.b * q.a + p.d * q.b,
   c: p.a * q.c + p.c * q.d,
@@ -694,12 +933,12 @@ function partsOf(p, im) {
     y: tidy(y, 6)
   };
 }
-var moved = (p, dx, dy) => ({ ...p, x: p.x + dx, y: p.y + dy });
+var moved2 = (p, dx, dy) => ({ ...p, x: p.x + dx, y: p.y + dy });
 function turned(p, deg, [cx, cy]) {
   const [cos, sin] = [Math.cos(rad(deg)), Math.sin(rad(deg))];
-  return compose({ a: cos, b: sin, c: -sin, d: cos, x: cx - cos * cx + sin * cy, y: cy - sin * cx - cos * cy }, p);
+  return compose2({ a: cos, b: sin, c: -sin, d: cos, x: cx - cos * cx + sin * cy, y: cy - sin * cx - cos * cy }, p);
 }
-var mirrored = (p, [cx]) => compose({ a: -1, b: 0, c: 0, d: 1, x: 2 * cx, y: 0 }, p);
+var mirrored = (p, [cx]) => compose2({ a: -1, b: 0, c: 0, d: 1, x: 2 * cx, y: 0 }, p);
 function fitPoints(im, from, to, o) {
   const n = Math.min(from.length, to.length);
   if (n < 2) return null;
@@ -739,19 +978,19 @@ function fitEitherWay(im, from, to, o) {
   return as && other2 && other2.rms < as.rms / 2 ? other2 : as;
 }
 var laidTogether = (al, a, b) => a === b || !!al[a] && al[a].set === al[b]?.set;
-function lay(images, al, z, ref, pose, how = "hand") {
+function lay(images2, al, z, ref, pose, how = "hand") {
   const out = [...al];
   if (z === ref) return out;
   const free = 1 + Math.max(0, ...al.map((x) => x?.set ?? 0));
-  const target = al[ref] ?? { ...partsOf(poseOf(images[ref]), images[ref]), set: free, how: "hand" };
+  const target = al[ref] ?? { ...partsOf(poseOf(images2[ref]), images2[ref]), set: free, how: "hand" };
   out[ref] = target;
   const set = target.set;
-  const put = (i, p, from) => out[i] = { ...partsOf(p, images[i]), set, how: from };
+  const put = (i, p, from) => out[i] = { ...partsOf(p, images2[i]), set, how: from };
   const was = al[z];
   if (was && was.set !== set) {
-    const change = compose(pose, invert(poseOf(images[z], was)));
+    const change = compose2(pose, invert(poseOf(images2[z], was)));
     al.forEach((x, i) => {
-      if (x?.set === was.set && i !== z) put(i, compose(change, poseOf(images[i], x)), x.how);
+      if (x?.set === was.set && i !== z) put(i, compose2(change, poseOf(images2[i], x)), x.how);
     });
   }
   put(z, pose, how);
@@ -864,12 +1103,12 @@ var natural = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 // packages/app/src/compare/together.ts
 var oneBody = (a, b) => a.subject && b.subject ? a.subject === b.subject : a.folder === b.folder || !a.subject && !b.subject && a.from === "stated" && b.from === "stated";
-function sectionsOf(images) {
+function sectionsOf(images2) {
   const out = [];
   const at = /* @__PURE__ */ new Map();
-  images.forEach((im, i) => {
+  images2.forEach((im, i) => {
     const alike = im.section === void 0 ? void 0 : at.get(im.section);
-    const known = alike?.find((g2) => g2.images.some((k) => oneBody(images[k], im)));
+    const known = alike?.find((g2) => g2.images.some((k) => oneBody(images2[k], im)));
     if (known) return void known.images.push(i);
     const g = { section: im.section ?? null, images: [i] };
     out.push(g);
@@ -877,13 +1116,13 @@ function sectionsOf(images) {
   });
   return out;
 }
-var sameSection = (images, i) => sectionsOf(images).find((g) => g.images.includes(i))?.images ?? [];
-function nextStain(images, i, by = 1) {
-  const all = sameSection(images, i);
+var sameSection = (images2, i) => sectionsOf(images2).find((g) => g.images.includes(i))?.images ?? [];
+function nextStain(images2, i, by = 1) {
+  const all = sameSection(images2, i);
   return all[(all.indexOf(i) + by + all.length) % all.length] ?? i;
 }
-function stainsAhead(images, i) {
-  const all = sameSection(images, i);
+function stainsAhead(images2, i) {
+  const all = sameSection(images2, i);
   const k = all.indexOf(i);
   const out = [];
   for (let d = 1; d < all.length; d++) {
@@ -896,17 +1135,17 @@ var number = (s) => {
   const m = /^\D*(\d+)\D*$/.exec(s);
   return m ? Number(m[1]) : null;
 };
-function relation(images, a, b) {
+function relation(images2, a, b) {
   if (a === b) return "same";
-  const [v, w] = [images[a], images[b]];
+  const [v, w] = [images2[a], images2[b]];
   if (v?.subject && w?.subject && v.subject !== w.subject) return "subject";
   const [p, q] = [v?.section, w?.section];
   if (!v || !w || p === void 0 || q === void 0) return "unknown";
-  if (p === q) return sameSection(images, a).includes(b) ? "same" : "unknown";
+  if (p === q) return sameSection(images2, a).includes(b) ? "same" : "unknown";
   if (!oneBody(v, w)) return "unknown";
   const [m, n] = [number(p), number(q)];
   if (m !== null && n !== null && m !== n) return Math.abs(m - n) === 1 ? "next" : "other";
-  const order = sectionsOf(images.filter((im) => oneBody(im, v))).map((g) => g.section).filter((s) => s !== null);
+  const order = sectionsOf(images2.filter((im) => oneBody(im, v))).map((g) => g.section).filter((s) => s !== null);
   return Math.abs(order.indexOf(p) - order.indexOf(q)) === 1 ? "next" : "other";
 }
 var RELATION_TEXT = {
@@ -916,10 +1155,10 @@ var RELATION_TEXT = {
   subject: "another subject",
   unknown: "not known if same section"
 };
-function pickViews(images, now, n) {
-  const out = now.filter((i) => i >= 0 && i < images.length).slice(0, n);
-  if (!out.length && images.length) out.push(0);
-  const more = [...stainsAhead(images, out[0] ?? 0), ...images.map((_, i) => (i + (out[0] ?? 0)) % images.length)];
+function pickViews(images2, now, n) {
+  const out = now.filter((i) => i >= 0 && i < images2.length).slice(0, n);
+  if (!out.length && images2.length) out.push(0);
+  const more = [...stainsAhead(images2, out[0] ?? 0), ...images2.map((_, i) => (i + (out[0] ?? 0)) % images2.length)];
   for (const i of more) if (out.length < n && !out.includes(i)) out.push(i);
   return out;
 }
@@ -1138,7 +1377,7 @@ function installViews(o) {
   const { core } = o;
   const viewer = core.viewer;
   let info = null;
-  let images = [];
+  let images2 = [];
   let views = [];
   let active = 0;
   let at = { x: 0, y: 0, um: 1 };
@@ -1156,8 +1395,8 @@ function installViews(o) {
     return knownOf.list;
   };
   let knownOf = { info: null, planes: void 0, list: [] };
-  const aligns = () => images.map((_, i) => planes()[i]?.align);
-  const pose = (i) => poseOf(images[i], planes()[i]?.align);
+  const aligns = () => images2.map((_, i) => planes()[i]?.align);
+  const pose = (i) => poseOf(images2[i], planes()[i]?.align);
   const placeNow = (v) => v.own ?? at;
   const zAxis = () => core.dimensionNames().indexOf("z");
   let panels = [];
@@ -1168,7 +1407,7 @@ function installViews(o) {
   function camera(v, place = placeNow(v)) {
     const names = core.dimensionNames();
     if (!["x", "y", "z"].every((k) => names.includes(k))) return null;
-    const c = cameraFor(images[v.plane], pose(v.plane), planes()[v.plane]?.align, place);
+    const c = cameraFor(images2[v.plane], pose(v.plane), planes()[v.plane]?.align, place);
     const p = { x: c.x, y: c.y, z: v.plane + 0.5 };
     return { position: names.map((k) => p[k] ?? 0), orientation: c.turn, zoom: c.zoom };
   }
@@ -1214,7 +1453,7 @@ function installViews(o) {
     const names = core.dimensionNames();
     const [ix, iy, iz] = [names.indexOf("x"), names.indexOf("y"), names.indexOf("z")];
     if (ix < 0 || iy < 0 || iz < 0) return;
-    const plane = Math.max(0, Math.min(images.length - 1, Math.floor(c.position[iz])));
+    const plane = Math.max(0, Math.min(images2.length - 1, Math.floor(c.position[iz])));
     const changed = plane !== v.plane;
     if (changed && locked()) return put();
     if (changed) {
@@ -1231,7 +1470,7 @@ function installViews(o) {
       }
     }
     const kept = page && changed && wrote && Math.abs(c.zoom - wrote.zoom) < 1e-7 * c.zoom;
-    const now = placeOf(images[plane], pose(plane), planes()[plane]?.align, { x: c.position[ix], y: c.position[iy], zoom: c.zoom });
+    const now = placeOf(images2[plane], pose(plane), planes()[plane]?.align, { x: c.position[ix], y: c.position[iy], zoom: c.zoom });
     if (kept) now.um = placeNow(v).um;
     if (v.own) v.own = now;
     else at = now;
@@ -1314,7 +1553,7 @@ function installViews(o) {
   }
   const bytes = (i) => {
     if (info?.zarr) return 0;
-    const im = images[i];
+    const im = images2[i];
     const zoom = placeNow(views[active]).um / ((planes()[i]?.align?.scale ?? 1) * Math.min(...im.um));
     const pixels = im.w * im.h / 4 ** Math.max(0, Math.floor(Math.log2(zoom)));
     return pixels * (info?.channels.length ?? 1) * (BYTES[info?.dtype ?? ""] ?? 4) * 4 / 3;
@@ -1360,7 +1599,7 @@ function installViews(o) {
   let going = null;
   async function show(i, plane) {
     const v = views[i];
-    if (!info || !v || !images[plane] || plane !== v.plane && locked()) return;
+    if (!info || !v || !images2[plane] || plane !== v.plane && locked()) return;
     const mine = going = { plane, view: i };
     if (i === active && plane !== v.plane && !stale()) {
       const next = lookAhead(plane);
@@ -1469,7 +1708,7 @@ function installViews(o) {
       const n = others(v.plane).filter((k) => !laidTogether(aligns(), v.plane, k)).length;
       out.push({ text: n ? "stains not aligned: linked by center and size" : "stains aligned by hand", warn: !!n });
     }
-    if (!images[v.plane].sized && images.length > 1) out.push({ text: "pixel size not known", warn: true });
+    if (!images2[v.plane].sized && images2.length > 1) out.push({ text: "pixel size not known", warn: true });
     if (v.own) out.push({ text: "let go", warn: true });
     return out;
   }
@@ -1545,7 +1784,7 @@ function installViews(o) {
       h2.shapes.replaceChildren(
         ...show_.map((q) => {
           let p = poses.get(q.plane);
-          if (!p) poses.set(q.plane, p = compose(s.to, pose(q.plane)));
+          if (!p) poses.set(q.plane, p = compose2(s.to, pose(q.plane)));
           const pts = q.points.map(
             (x) => apply(p, x).map((n) => n.toFixed(1)).join()
           );
@@ -1562,7 +1801,7 @@ function installViews(o) {
       const marks = [];
       if (many && mouse && mouse.view !== i && views[mouse.view] && !matching(i) && !matching(mouse.view)) {
         const from = views[mouse.view];
-        const [x, y] = apply(compose(s.to, pose(from.plane)), mouse.p);
+        const [x, y] = apply(compose2(s.to, pose(from.plane)), mouse.p);
         marks.push(
           svg2("circle", { cx: x, cy: y, r: 7, fill: "none", stroke: "#000", "stroke-width": 3.5, "data-cursor": 1 }),
           svg2("circle", { cx: x, cy: y, r: 7, fill: "none", stroke: "#00e5ff", "stroke-width": 1.5 }),
@@ -1571,7 +1810,7 @@ function installViews(o) {
       }
       if (align && (i === align.view || i === align.on)) {
         const side = i === align.view ? "own" : "other";
-        const p = compose(s.to, pose(v.plane));
+        const p = compose2(s.to, pose(v.plane));
         (align.way === "points" ? align.match[side] : []).forEach((q, k) => {
           const color = align?.picked?.k === k ? "#ff6b5e" : "#ffe14d";
           const [x, y] = apply(p, q);
@@ -1594,7 +1833,7 @@ function installViews(o) {
         });
       }
       h2.marks.replaceChildren(...marks);
-      const own = ownSizes() && images[v.plane].sized;
+      const own = ownSizes() && images2[v.plane].sized;
       h2.scale.style.display = own ? "" : "none";
       if (own) {
         const b = scaleBar(placeNow(v).um / (planes()[v.plane]?.align?.scale ?? 1), 120);
@@ -1637,7 +1876,7 @@ function installViews(o) {
   const viewAt = (t) => panels.findIndex((p) => p.panel.element.contains(t));
   function pixel(i, e) {
     const s = screen(i);
-    return apply(invert(compose(s.to, pose(views[i].plane))), [e.clientX - s.r.left, e.clientY - s.r.top]);
+    return apply(invert(compose2(s.to, pose(views[i].plane))), [e.clientX - s.r.left, e.clientY - s.r.top]);
   }
   addEventListener(
     "mousemove",
@@ -1666,7 +1905,7 @@ function installViews(o) {
     const side = sideOf(i);
     if (align?.way !== "points" || !side) return null;
     const s = screen(i);
-    const to = compose(s.to, pose(views[i].plane));
+    const to = compose2(s.to, pose(views[i].plane));
     const [mx, my] = [e.clientX - s.r.left, e.clientY - s.r.top];
     let best = null;
     let d = NEAR;
@@ -1717,7 +1956,7 @@ function installViews(o) {
       const { side, k, off } = g.what;
       if (first) remember();
       const s = screen(g.view);
-      const p = apply(invert(compose(s.to, pose(v.plane))), [e.clientX - s.r.left + off[0], e.clientY - s.r.top + off[1]]);
+      const p = apply(invert(compose2(s.to, pose(v.plane))), [e.clientX - s.r.left + off[0], e.clientY - s.r.top + off[1]]);
       align.match = movedPoint(align.match, side, k, p);
       align.picked = { side, k };
       return draw();
@@ -1727,7 +1966,7 @@ function installViews(o) {
     if (g.what === "image") {
       if (first) undo.push(g.aligns);
       const { um: um2 } = placeNow(v);
-      setPose(moved(pose(v.plane), dx * um2, dy * um2), false);
+      setPose(moved2(pose(v.plane), dx * um2, dy * um2), false);
     } else shift(v, dx, dy);
   }
   addEventListener(
@@ -1826,7 +2065,7 @@ function installViews(o) {
   function save(next) {
     if (!info) return;
     info.planes = withAligns(
-      images.map((_, i) => info.planes?.[i] ?? {}),
+      images2.map((_, i) => info.planes?.[i] ?? {}),
       next
     );
     alignedNow();
@@ -1835,7 +2074,7 @@ function installViews(o) {
   function setPose(p, step = true, how = "hand") {
     if (!align) return;
     if (step) undo.push(aligns());
-    save(lay(images, aligns(), views[align.view].plane, views[align.on].plane, p, how));
+    save(lay(images2, aligns(), views[align.view].plane, views[align.on].plane, p, how));
     if (step) told();
   }
   function remember() {
@@ -1847,7 +2086,7 @@ function installViews(o) {
     const [z, ref] = [views[align.view].plane, views[align.on].plane];
     const to = pose(ref);
     return fitEitherWay(
-      images[z],
+      images2[z],
       align.match.own.slice(0, n),
       align.match.other.slice(0, n).map((p) => apply(to, p)),
       { mirror: !!planes()[z]?.align?.mirror, scale: align.stretch }
@@ -1954,17 +2193,17 @@ function installViews(o) {
       const [z, ref] = [views[align.view].plane, views[align.on].plane];
       const outline = async (i) => {
         const q = await o.small(i);
-        return outlineOf(q.data, q.w, q.h, q.channels, q.factor * images[i].um[0]);
+        return outlineOf(q.data, q.w, q.h, q.channels, q.factor * images2[i].um[0]);
       };
       const [a, b] = await Promise.all([outline(z), outline(ref)]);
       if (mine !== guess || align !== mode) return true;
       const f = a && b && roughFit(a, b);
       if (!f) return false;
-      const on = compose(pose(ref), invert(poseOf(images[ref])));
+      const on = compose2(pose(ref), invert(poseOf(images2[ref])));
       if (align.way === "check") setWay("move");
       const { own } = views[align.on];
       if (own) views[align.view].own = { ...own };
-      setPose(compose(on, poseOf(images[z], f)), true, "outline");
+      setPose(compose2(on, poseOf(images2[z], f)), true, "outline");
       return true;
     },
     removePoint() {
@@ -2025,7 +2264,7 @@ function installViews(o) {
   }
   function setCount(n) {
     if (!info) return;
-    const k = Math.max(1, Math.min(MAX_VIEWS, images.length, Math.round(n)));
+    const k = Math.max(1, Math.min(MAX_VIEWS, images2.length, Math.round(n)));
     if (k === views.length || locked()) return;
     const now = views.map((v) => v.plane);
     if (k < views.length && active >= k) {
@@ -2061,11 +2300,11 @@ function installViews(o) {
     /** a stack of sections is on screen: from now on this module places the views. `was`: an arrangement from a link or a project file */
     start(v, was) {
       info = v;
-      images = stackImages(v);
+      images2 = stackImages(v);
       undo = [];
-      const a = readArrangement(was, images.length);
+      const a = readArrangement(was, images2.length);
       const c = cameraOf(viewer.navigationState);
-      const z = Math.max(0, Math.min(images.length - 1, Math.floor(c?.position[zAxis()] ?? 0)));
+      const z = Math.max(0, Math.min(images2.length - 1, Math.floor(c?.position[zAxis()] ?? 0)));
       views = a?.views ?? [{ plane: z }];
       active = a?.active ?? 0;
       outlines = a?.outlines ?? true;
@@ -2073,9 +2312,9 @@ function installViews(o) {
       else if (c) {
         const names = core.dimensionNames();
         const [x, y] = [c.position[names.indexOf("x")] ?? 0, c.position[names.indexOf("y")] ?? 0];
-        at = placeOf(images[z], pose(z), planes()[z]?.align, { x, y, zoom: c.zoom });
+        at = placeOf(images2[z], pose(z), planes()[z]?.align, { x, y, zoom: c.zoom });
         const [x0, y0] = [v.size[2] / 2, v.size[1] / 2];
-        const im = images[z];
+        const im = images2[z];
         if (samePlace([x, y], [x0, y0]) && (im.w !== v.size[2] || im.h !== v.size[1])) {
           const [cx, cy] = apply(pose(z), [im.w / 2, im.h / 2]);
           at = {
@@ -2098,10 +2337,10 @@ function installViews(o) {
       held = false;
       if (!info) return;
       if (v.shape !== "sections" || v.size[0] < 2) return leave();
-      const f = Math.min(...stackImages(v)[0].um) / Math.min(...images[0].um);
+      const f = Math.min(...stackImages(v)[0].um) / Math.min(...images2[0].um);
       const same = ownSizes() || v.planes?.some((p) => p.pixel !== void 0);
       info = v;
-      images = stackImages(v);
+      images2 = stackImages(v);
       if (!same && f !== 1)
         for (const p of [at, ...views.flatMap((x) => x.own ? [x.own] : [])]) [p.x, p.y, p.um] = [p.x * f, p.y * f, p.um * f];
       layout();
@@ -2154,7 +2393,7 @@ function installViews(o) {
           next: { ...next, view: next.side && (next.side === "own" ? align.view : align.on) },
           picked: align.picked && align.picked.k,
           asks: align.asks,
-          sized: images[z].sized && images[views[align.on].plane].sized,
+          sized: images2[z].sized && images2[views[align.on].plane].sized,
           stretch: align.stretch,
           fit: f && { rms: f.rms, worst: f.worst, mirror: f.mirror, scale: f.scale },
           together: laidTogether(aligns(), z, views[align.on].plane),
@@ -2183,7 +2422,7 @@ function installViews(o) {
     clientOf(i, p) {
       const s = info && !stale() ? screen(i) : null;
       if (!s) return null;
-      const [x, y] = apply(compose(s.to, pose(views[i].plane)), p);
+      const [x, y] = apply(compose2(s.to, pose(views[i].plane)), p);
       return [s.r.left + x, s.r.top + y];
     },
     /** for tests: where the placed points are, in pixels of their images */
@@ -2700,7 +2939,7 @@ function installSetViews(o) {
       ...[...shapes.values()].flat()
     ]);
     const own = all.filter((l) => !mine.has(l.name));
-    const images = new Set(all.filter((l) => l.type === "image").map((l) => l.name));
+    const images2 = new Set(all.filter((l) => l.type === "image").map((l) => l.name));
     const used = /* @__PURE__ */ new Set();
     const out = seen().map((i) => {
       const next = namesOf(set.views[i]);
@@ -2714,8 +2953,8 @@ function installSetViews(o) {
       return [...here, ...drawn2, ...own.filter((l) => l.type !== "image" && drawnIn(i, l)).map((l) => l.name)];
     });
     const no = new Set(hides(own));
-    out[0]?.unshift(...names.filter((n) => no.has(n) || (images.has(n) || mine.has(n)) && !used.has(n)));
-    const idle = own.find((l) => images.has(l.name))?.name;
+    out[0]?.unshift(...names.filter((n) => no.has(n) || (images2.has(n) || mine.has(n)) && !used.has(n)));
+    const idle = own.find((l) => images2.has(l.name))?.name;
     for (const g of out) if (!g.length && idle) g.push(idle);
     return out;
   }
@@ -3711,13 +3950,14 @@ function installAlign3d(o) {
     if (!s.info.beside?.[s.beside]) return "This image is not open.";
     if (w) stop();
     const b = s.info.beside[s.beside];
-    const pts = b.hand?.points ?? [];
+    const hand2 = b.hand?.by === "software" ? void 0 : b.hand;
+    const pts = hand2?.points ?? [];
     const main = cameraOf(viewer.navigationState);
     w = {
       ...s,
       match: { own: pts.map((p) => p[0]), other: pts.map((p) => p[1]) },
-      kind: b.hand?.kind ?? (b.voxel[2] === null || s.info.voxel[2] === null ? "similar" : "rigid"),
-      mirror: !!b.hand?.mirror,
+      kind: hand2?.kind ?? (b.voxel[2] === null || s.info.voxel[2] === null ? "similar" : "rigid"),
+      mirror: !!hand2?.mirror,
       joined: false,
       picked: null,
       cuts: { own: "xy", other: "xy" },
@@ -4173,8 +4413,334 @@ function installAlign3d(o) {
   addEventListener("resize", () => w && setTimeout(draw, 100));
   return api;
 }
+
+// packages/app/src/compare/auto-align.ts
+var SIDE = 1024;
+var TILT = 0.2;
+function planOf(b, a, z, side = SIDE) {
+  const flat = b.size[0] === 1;
+  const [uy, ux] = [a.voxel[1] ?? 1, a.voxel[2] ?? 1];
+  const known = a.voxel[1] !== null && a.voxel[2] !== null;
+  const uz = a.voxel[0] ?? Math.max(uy, ux);
+  if (flat) {
+    const m = b.matrix;
+    const lean = [1, 2].map((k) => Math.abs(m[0][k] * uz) / Math.hypot(m[1][k] * uy, m[2][k] * ux));
+    if (!(Math.max(...lean) <= TILT)) return "The images do not lie in the same plane. Software aligns two images of one plane.";
+    z = applied(b.matrix, [0.5, b.size[1] / 2, b.size[2] / 2])[0];
+  }
+  if (a.size[0] === 1) z = 0.5;
+  if (!(z >= 0 && z <= a.size[0])) return 'The image does not lie on the first one. Lay it roughly by hand first ("Align…").';
+  const corners = [0, 1].flatMap((i) => [0, 1].flatMap((j) => [0, 1].map((k) => [i * b.size[0], j * b.size[1], k * b.size[2]])));
+  const at = corners.map((p) => applied(b.matrix, p));
+  const box = [1, 2].map((k) => [Math.min(...at.map((p) => p[k])), Math.max(...at.map((p) => p[k]))]);
+  const wide = ([lo, hi]) => hi - lo;
+  const both = (p, q, more) => [Math.max(p[0], q[0] - more), Math.min(p[1], q[1] + more)];
+  const whole = [1, 2].map((k) => [0, a.size[k]]);
+  const own = whole.map((s, k) => both(s, box[k], 0.1 * wide(box[k])));
+  const other2 = box.map((s, k) => both(s, own[k], 0.2 * wide(own[k])));
+  if ([...own, ...other2].some((s) => !(wide(s) > 0)) || box.some((s, k) => !(wide(both(s, whole[k], 0)) > 0)))
+    return 'The images do not lie on each other. Lay the image roughly by hand first ("Align…").';
+  const long = Math.max(wide(own[0]) * uy, wide(own[1]) * ux);
+  const px = Math.max(long / side, Math.min(uy, ux));
+  const [dy, dx] = [px / uy, px / ux];
+  const frame = ([y, x]) => ({ x: x[0], y: y[0], w: Math.round(wide(x) / dx), h: Math.round(wide(y) / dy) });
+  const [fixed, moving] = [frame(own), frame(other2)];
+  if ([fixed, moving].some((f) => Math.min(f.w, f.h) < 32)) return "The images share too small a part for a fit.";
+  return { z, dx, dy, um: known ? px : null, fixed, moving };
+}
+var ofFrame = (p, f) => [
+  [0, 0, p.z],
+  [0, p.dy, f.y],
+  [p.dx, 0, f.x]
+];
+function framePlaces(p, f, matrix) {
+  const back = matrix && inverse(matrix);
+  if (matrix && !back) throw new Error("the image has no size where it lies");
+  const g = ofFrame(p, f);
+  const row = (i) => {
+    const r = back ? back[i] : [0, 1, 2, 3].map((j) => +(i === j));
+    const at = (j) => r[0] * g[0][j] + r[1] * g[1][j] + r[2] * g[2][j];
+    return [at(0), at(1), at(2) + r[3]];
+  };
+  return [row(0), row(1), row(2)];
+}
+function startOf({ dx, dy, fixed: f, moving: m }) {
+  const one = (a, n, b, k, d) => [
+    (n - 1) / (k - 1),
+    2 * ((a - b) / d + (n - 1) / 2) / (k - 1) - 1
+  ];
+  const [x, y] = [one(f.x, f.w, m.x, m.w, dx), one(f.y, f.h, m.y, m.h, dy)];
+  return [x[0], 0, x[1], 0, y[0], y[1]];
+}
+function shownAt(p, t) {
+  const { fixed: f, moving: m, dx, dy } = p;
+  const to = (n, from2, d) => [2 / (d * (n - 1)), -(2 * (from2 + d / 2)) / (d * (n - 1)) - 1];
+  const from = (n, at, d) => [d * (n - 1) / 2, at + d / 2 + d * (n - 1) / 2];
+  const [X, Y] = [to(f.w, f.x, dx), to(f.h, f.y, dy)];
+  const [x, y] = [from(m.w, m.x, dx), from(m.h, m.y, dy)];
+  const row = (s, a, b, c) => [
+    0,
+    s[0] * b * Y[0],
+    s[0] * a * X[0],
+    s[0] * (a * X[1] + b * Y[1] + c) + s[1]
+  ];
+  return [[1, 0, 0, 0], row(y, t[3], t[4], t[5]), row(x, t[0], t[1], t[2])];
+}
+function recordOf(p, t, b, a) {
+  const back = inverse(shownAt(p, t));
+  if (!back) return null;
+  const matrix = compose(back, b.matrix);
+  const flat = b.size[0] === 1;
+  const short = (v) => +v.toFixed(4);
+  const [n, h2, w] = b.size;
+  const places = (flat ? [0.5] : [0, n]).flatMap((z) => [0, h2].flatMap((y) => [0, w].map((x) => [z, y, x])));
+  const hand = {
+    kind: "affine",
+    by: "software",
+    points: places.map((q) => [q, applied(matrix, q).map(short)])
+  };
+  return typeof fitByHand(hand, b, a) === "string" ? null : hand;
+}
+function ends(v, mask) {
+  const step = Math.max(1, Math.floor(v.length / 6e4)) | 1;
+  const some = [];
+  for (let i = 0; i < v.length; i += step) if (mask[i] && v[i] !== 0) some.push(v[i]);
+  some.sort((a, b) => a - b);
+  const at = (q) => some[Math.min(some.length - 1, Math.floor(q * some.length))] ?? 0;
+  return [at(0.01), at(0.99)];
+}
+function evened(v, range, log) {
+  const of = (x) => log ? Math.log1p(Math.max(0, x)) : x;
+  const [lo, hi] = [of(range[0]), of(range[1])];
+  return v.map((x) => Math.min(1, Math.max(0, (of(x) - lo) / Math.max(hi - lo, 1e-9))));
+}
+var time = (s) => s < 0.95 ? `${Math.max(0.1, +s.toFixed(1))} s` : s < 9.5 ? `${+s.toFixed(1)} s` : `${Math.round(s)} s`;
+function resultOf(p, r, b, a) {
+  const size = { w: p.fixed.w, h: p.fixed.h, mw: p.moving.w, mh: p.moving.h };
+  const ran = r.on === "gpu" ? `Ran with WebGPU in ${time(r.seconds)}.` : `Ran on the CPU, without WebGPU, in ${time(r.seconds)}.`;
+  const no = notUsed(r, size);
+  const hand = no ? null : recordOf(p, r.found, b, a);
+  if (!hand) return { no: no || "No fit was found.", say: [ran] };
+  const { far, turn, stretch } = moved(r.found, r.start, size);
+  const by = p.um === null ? `${Math.round(far)} pixels` : far * p.um >= 1e3 ? `${+(far * p.um / 1e3).toFixed(1)} mm` : `${Math.round(far * p.um)} µm`;
+  const s = stretch.map((v) => `${Math.round(100 / v)} %`);
+  return { hand, say: [`Moved by up to ${by}, turned by ${Math.abs(turn).toFixed(1)}°, size ${s[0]} by ${s[1]}.`, ran] };
+}
+
+// packages/app/src/compare/auto-views.ts
+var NAMES2 = ["Before", "After"];
+var COLORS = { other: "#00ff00", own: "#ff00ff" };
+var CSS4 = `
+.al-auto { position:fixed; z-index:20; pointer-events:none; padding:3px 10px; border-radius:0 0 8px 0; color:#eee; background:rgba(20,21,26,.9); }
+.al-auto { font:600 14px/1.5 system-ui, sans-serif; }
+body.al-auto-on :is(.neuroglancer-display-dimensions-widget, .neuroglancer-data-panel-layout-controls) { display:none !important; }`;
+function installAutoAlign(o) {
+  const { core } = o;
+  const viewer = core.viewer;
+  let work = null;
+  let shown = null;
+  let heads = [];
+  let quiet = null;
+  async function read(b, names, f, m, a, told) {
+    const now = core.layers();
+    const at = Math.max(
+      0,
+      names.findIndex((n) => now.some((l) => l.name === n && l.visible !== false))
+    );
+    const layer = viewer.layerManager.managedLayers.find((l) => l.name === names[at]);
+    const channels = b.apart ? [at] : b.rgb ? [0, 1, 2] : [0];
+    const got = await cutOut(layer, b.zarr.axes, { w: f.w, h: f.h, m, channels }, { signal: a, told });
+    const range = ends(got.data, got.mask);
+    return { data: evened(got.data, range, !b.rgb && b.dtype !== "uint8"), mask: got.mask, range };
+  }
+  async function fit2(s, told, a) {
+    const b = s.info.beside[s.beside];
+    const zarr = s.info.zarr?.[0];
+    if (!zarr || s.info.zarr.length !== 1) return { error: "The first image cannot be read for this." };
+    const z = core.position()[core.dimensionNames().indexOf("z")] ?? 0.5;
+    const p = planOf(b, s.info, z, s.side);
+    if (typeof p === "string") return { no: p, say: [] };
+    const files = [
+      [0, 0],
+      [0, 0]
+    ];
+    const count = (i) => (n, all) => {
+      files[i] = [n, all];
+      told({ step: "read", done: files[0][0] + files[1][0], total: files[0][1] + files[1][1] });
+    };
+    const [fixed, moving] = await Promise.all([
+      read({ ...s.info, zarr }, s.layers.other, p.fixed, framePlaces(p, p.fixed, null), a, count(0)),
+      read(b, s.layers.own, p.moving, framePlaces(p, p.moving, b.matrix), a, count(1))
+    ]);
+    a.throwIfAborted();
+    told({ step: "fit", done: 0, total: 1 });
+    const test = o.test?.();
+    const r = await fitInWorker(
+      o.worker,
+      {
+        pair: {
+          w: p.fixed.w,
+          h: p.fixed.h,
+          mw: p.moving.w,
+          mh: p.moving.h,
+          layers: [{ fixed: fixed.data, fixedMask: fixed.mask, moving: moving.data, movingMask: moving.mask }]
+        },
+        start: startOf(p),
+        ...test ? { test } : {}
+      },
+      { signal: a, told: (done) => told({ step: "fit", done, total: 1 }) }
+    );
+    if (!r) return { stopped: true };
+    last = { ...r, plan: p };
+    return { ...resultOf(p, r, b, s.info), plan: p, ranges: { other: fixed.range, own: moving.range } };
+  }
+  let last = null;
+  const copyOf2 = (i, name2) => `${NAMES2[i]}: ${name2}`;
+  function make(list) {
+    if (!shown) return [];
+    const { info, now, next, layers, ranges } = shown;
+    return NAMES2.flatMap(
+      (_, i) => ["other", "own"].flatMap(
+        (side) => layers[side].flatMap((name2) => {
+          const l = list.find((q) => q.name === name2);
+          if (!l) return [];
+          const source = side === "own" ? besideSource({ ...now, matrix: i ? next : now.matrix }, info) : l.source;
+          return [
+            {
+              ...l,
+              name: copyOf2(i, name2),
+              source,
+              visible: true,
+              opacity: 1,
+              blend: "additive",
+              shader: grayShader(1),
+              shaderControls: { value: { range: ranges[side] }, color: COLORS[side] }
+            }
+          ];
+        })
+      )
+    );
+  }
+  function groups(all) {
+    const names = all.map((l) => l.name);
+    const after = new Set([...shown.layers.other, ...shown.layers.own].map((n) => copyOf2(1, n)));
+    return [names.filter((n) => !after.has(n)), names.filter((n) => after.has(n))];
+  }
+  function show(s, next, p, ranges) {
+    const bar = viewer.uiControlVisibilityState?.showLayerPanel;
+    shown = {
+      info: s.info,
+      now: s.info.beside[s.beside],
+      next,
+      ranges,
+      layers: s.layers,
+      layout: viewer.layout.toJSON(),
+      bar: bar?.value,
+      scale: viewer.showScaleBar?.value,
+      at: [...viewer.position.value],
+      zoom: viewer.crossSectionScale.value
+    };
+    core.viewLayers = { make, groups };
+    core.refreshViews();
+    const g = groups([...core.layers(), ...make(core.layers())]);
+    const column = innerWidth < innerHeight;
+    const { fixed: f, dx, dy } = p;
+    const mid = { z: p.z, y: f.y + f.h * dy / 2, x: f.x + f.w * dx / 2 };
+    viewer.position.restoreState(core.dimensionNames().map((n, i) => mid[n] ?? shown.at[i]));
+    const [wide, high] = [innerWidth / (column ? 1 : 2), innerHeight / (column ? 2 : 1)];
+    viewer.crossSectionScale.restoreState(1.05 * dx * Math.max(f.w / wide, f.h / high));
+    viewer.layout.restoreState({
+      type: column ? "column" : "row",
+      children: g.map((layers) => ({ type: "viewer", layers, layout: "xy" }))
+    });
+    if (bar) bar.value = false;
+    if (viewer.showScaleBar) viewer.showScaleBar.value = true;
+    if (!document.getElementById("al-auto-css")) {
+      const css = document.createElement("style");
+      css.id = "al-auto-css";
+      css.textContent = CSS4;
+      document.head.append(css);
+    }
+    document.body.classList.add("al-auto-on");
+    heads = NAMES2.map((name2) => {
+      const e = document.createElement("div");
+      e.className = "al-auto";
+      e.textContent = name2;
+      document.body.append(e);
+      return e;
+    });
+    place();
+    quiet = viewer.display.updateFinished?.add(place) ?? null;
+  }
+  function place() {
+    const views = [...document.querySelectorAll(".neuroglancer-layer-group-viewer")];
+    heads.forEach((e, i) => {
+      const r = views[i]?.getBoundingClientRect();
+      e.hidden = !r;
+      if (r) Object.assign(e.style, { left: `${r.left}px`, top: `${r.top}px` });
+    });
+  }
+  function close2() {
+    work?.abort();
+    if (!shown) return;
+    const { layout, bar, scale, at, zoom } = shown;
+    shown = null;
+    quiet?.();
+    heads.forEach((e) => e.remove());
+    heads = [];
+    document.body.classList.remove("al-auto-on");
+    viewer.layout.restoreState(layout ?? "xy");
+    viewer.position.restoreState(at);
+    viewer.crossSectionScale.restoreState(zoom);
+    core.viewLayers = null;
+    core.refreshViews();
+    const ui = viewer.uiControlVisibilityState?.showLayerPanel;
+    if (ui) ui.value = bar;
+    if (viewer.showScaleBar) viewer.showScaleBar.value = scale ?? true;
+  }
+  return {
+    /** before and after are on screen */
+    get on() {
+      return !!shown;
+    },
+    get busy() {
+      return !!work;
+    },
+    /** what the worker found last (tests) */
+    get last() {
+      return last;
+    },
+    layout: () => shown?.layout ?? "xy",
+    /** Fits the image, and shows before and after when the fit is one to look at. */
+    async start(s, told = () => {
+    }) {
+      const why = work || shown ? "Two images are being aligned already." : !s.info.beside?.[s.beside] ? "This image is not open." : o.waits();
+      if (why) return { error: why };
+      const own = work = new AbortController();
+      try {
+        const r = await fit2(s, told, own.signal);
+        if (own.signal.aborted) return { stopped: true };
+        if ("hand" in r && r.hand) {
+          const late = o.waits();
+          if (late) return { error: late };
+          const laid = layByHand(s.info.beside[s.beside], r.hand, s.info);
+          if (typeof laid === "string") return { error: laid };
+          show(s, laid.matrix, r.plan, r.ranges);
+        }
+        return r;
+      } catch (e) {
+        return own.signal.aborted ? { stopped: true } : { error: `The images could not be aligned: ${e?.message ?? e}` };
+      } finally {
+        work = null;
+      }
+    },
+    /** stops the work, or ends the two views */
+    close: close2
+  };
+}
 export {
   installAlign3d,
+  installAutoAlign,
   installSetViews,
   installViews
 };

@@ -27,7 +27,8 @@ const BROWSER_GLOBALS = { window: 'readonly', self: 'readonly', setTimeout: 'rea
  * a page. The workers the pages start are the entries below: the runtime's module worker (demo/runtime-worker.js, from
  * packages/runtime/src/worker.ts; ng-hook.js gives it to the runtime), the file reader's (demo/reader-worker.js, from
  * packages/readers/src/worker.ts; ng-hook.js and open-data.ts start it), the chunk unpacker's (demo/unpack-worker.js, a page
- * source; unpack.js starts it) and the service worker (demo/sw.js, from packages/core/src/sw.ts; shell.js and ng-hook.js
+ * source; unpack.js starts it), the one that aligns two images (demo/register-worker.js, from packages/core/src/register/worker.ts;
+ * ng-hook.js starts it) and the service worker (demo/sw.js, from packages/core/src/sw.ts; shell.js and ng-hook.js
  * register it). An entry that is a page source runs in its worker only. A page source that an entry imports, directly or
  * through other modules, runs in that worker and may run on a page too. Each file gets the names that every place it runs
  * in has (no document in a worker). packages/app/test/no-undef.test.ts checks that the pages start no other worker.
@@ -35,7 +36,7 @@ const BROWSER_GLOBALS = { window: 'readonly', self: 'readonly', setTimeout: 'rea
  * check, so they need no declaration here.
  */
 export const WORKER_ENTRIES = {
-  worker: ['demo/runtime-worker.js', 'demo/reader-worker.js', 'demo/unpack-worker.js'],
+  worker: ['demo/runtime-worker.js', 'demo/reader-worker.js', 'demo/unpack-worker.js', 'demo/register-worker.js'],
   serviceworker: ['demo/sw.js'],
 };
 /** demo/ modules an entry imports, directly or through other modules (relative static and dynamic imports) */

@@ -113,7 +113,7 @@ describe('the page sources get no-undef with the globals of where they run', () 
           f,
         ).toEqual(f === 'demo/ng-hook.js' ? ['runtime-worker.js'] : []);
     }
-    expect([...new Set(started)].sort()).toEqual(['reader-worker.js', 'unpack-worker.js']);
+    expect([...new Set(started)].sort()).toEqual(['reader-worker.js', 'register-worker.js', 'unpack-worker.js']);
     for (const w of [...started, 'runtime-worker.js']) expect(entries, w).toContain(w);
   });
 });

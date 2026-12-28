@@ -25,7 +25,7 @@ import { PYODIDE, runtimeUrl, sri } from './vendor/runtime.js';
 import { crossOriginFramed } from './csp.js';
 import { EvenFields, imageRecord } from './illumination.js';
 import { FileVolumes, Reader, READ_LIMITS, withVoxel } from './readers.js';
-import { installViews, installSetViews, installAlign3d } from './views.js';
+import { installViews, installSetViews, installAlign3d, installAutoAlign } from './views.js';
 import { ApprovalRecord, foreignAncestors, markNotApproved, NOT_APPROVED, installReviewPanel, pythonCodeOf, scopeOf } from './review.js';
 
 const LAYER = 'allineate detections';
@@ -565,6 +565,8 @@ async function standsBeside(b) {
 }
 const sets = window.__hwNg.sets = installSetViews({ core, short: () => memory.lacked, drawing: (look) => !!traceApi && traceApi.hold(look ? '' : 'image'), tool: () => !!traceApi && traceApi.options().on && traceApi.options().tool !== 'edit' && !traceApi.moving,
   opened: (b) => { void standsBeside(b); }, shapesOn: (b) => traceApi && traceApi.sideLayers(b.drawOn.src.ids.join('+')) });   // the views of a slab's stains (#306)
+// one image laid on another by software (#654); `test`: what a test asks of the worker, set by the test itself, never by a link
+const autoAlign = window.__hwNg.autoAlign = installAutoAlign({ core, waits: () => (align3d.on ? 'Finish aligning by hand first.' : traceApi && traceApi.hold('image') ? 'A shape is being drawn. Finish it first.' : ''), worker: () => new Worker(new URL('register-worker.js', import.meta.url), { type: 'module' }), test: () => window.__hwNg.alignTest });
 const align3d = window.__hwNg.align3d = installAlign3d({ core, drawing: () => !!traceApi && traceApi.hold('image') });   // two images that are open together, aligned by hand (#242); before tracing, whose tools wait meanwhile
 { const t = installTrace({ core, traceLayers: () => core.layers().map((l) => segRun(l)).filter((q) => q && q.P.kind === 'trace'), volumeId: SegmentationStore.idOf, readable: segMeta, noStain: (el) => sets.noStain(el), imageIn: (el) => sets.imageIn(el), sidesChanged: () => sets.on && core.refreshViews(), unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && imageProblem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, placesOnScreen, placesFailed: (ids) => joinFailed.get(slabKey(ids)) || '', here: import.meta.url, fillAlpha: () => fillAlpha, setFillAlpha, segSource,
     segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev),   // under the site root, like every virtual volume URL
@@ -574,8 +576,8 @@ const align3d = window.__hwNg.align3d = installAlign3d({ core, drawing: () => !!
     } });
   window.__hwNg.trace = traceApi = t.api; traceServe = t.serve; traceWake = t.wake;
   hookStarted.then(() => { void t.wake(); setInterval(() => t.wake(), 500); }, () => {});   // the shapes of a layer that is hidden (#580)
-  const aligning = () => { const v = views.on && views.info(); return align3d.on || !!(v && v.align); };
-  installTouch({ on: (target, at) => (aligning() ? (core.slicePanelAt(target) ? { pan: false, taps: false, own: false, ...(align3d.on ? { two: (a, b) => align3d.pinch(target, a, b) } : {}) } : null) : t.api.touchOn(target, at)), reach: t.api.reach, drop: t.api.drop, hand: t.api.hand, afterPen: t.api.afterPen }); }
+  const aligning = () => { const v = views.on && views.info(); return align3d.on || autoAlign.on || !!(v && v.align); };
+  installTouch({ on: (target, at) => (aligning() ? (core.slicePanelAt(target) ? { pan: autoAlign.on, taps: false, own: false, ...(align3d.on ? { two: (a, b) => align3d.pinch(target, a, b) } : {}) } : null) : t.api.touchOn(target, at)), reach: t.api.reach, drop: t.api.drop, hand: t.api.hand, afterPen: t.api.afterPen }); }
 window.__hwNg.pendingRuns = runPending;
 window.__hwNg.approveRuns = async (ids) => {                                     // the person allowed these layers of a link (or project file) to be computed
   budget.approve(...ids); let n = 0;
@@ -928,7 +930,7 @@ window.__hwNg.probe = probeFov;
 window.__hwNg.runtime = runtime;                                                 // the segmentation runtime (scheduler, tile cache, worker) for the shell and tests
 window.__hwNg.linkJobs = linkJobs;                                               // regenerations from the link by segmentation id (tests)
 window.__hwNg.core = core;                                                       // the viewer core (view state, FOV, layers) for the shell and tests
-window.__hwNg.viewState = () => (align3d.on ? { ...core.state(), layout: align3d.layout() } : views.on || sets.on ? { ...core.state(), layout: 'xy' } : core.state());   // which images are side by side stands in the page's own part of a link or file (#280)
+window.__hwNg.viewState = () => (autoAlign.on ? { ...core.state(), layout: autoAlign.layout() } : align3d.on ? { ...core.state(), layout: align3d.layout() } : views.on || sets.on ? { ...core.state(), layout: 'xy' } : core.state());   // which images are side by side stands in the page's own part of a link or file (#280)
 // Virtual volumes this page serves: their URLs carry its token. A layer added to the open view at runtime (a channel from the
 // sidebar, a test volume) takes its source URL from sourceUrl / slabUrl, the core's one builder with this page's token, so the
 // service worker routes it here (a URL without the token is refused); parse any volume URL with the core's volumeIdOf.

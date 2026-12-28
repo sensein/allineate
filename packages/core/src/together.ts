@@ -224,10 +224,11 @@ const short = (s = '') => (s.length > 80 ? `${s.slice(0, 79)}\u2026` : s);
 const count = (n: number) => (n === 1 ? 'One image' : `${n} images`);
 const be = (n: number) => (n === 1 ? 'is' : 'are');
 /** One line about how the images lie to each other: which space was used, and what is not aligned. Empty for an image alone. */
-export function laidText(beside: readonly Pick<BesideImage, 'how' | 'space' | 'voxel'>[] | undefined, first: string): string {
+export function laidText(beside: readonly Pick<BesideImage, 'how' | 'space' | 'voxel' | 'hand'>[] | undefined, first: string): string {
   if (!beside?.length) return '';
   const of = (how: HowLaid) => beside.filter((b) => b.how === how);
   const spaces = [...new Set(of('space').map((b) => b.space))];
+  const auto = of('hand').filter((b) => b.hand?.by === 'software').length;
   const [shared, own, center, hand, scene] = (['space', 'own', 'center', 'hand', 'scene'] as const).map((h) => of(h).length) as [
     number,
     number,
@@ -246,7 +247,8 @@ export function laidText(beside: readonly Pick<BesideImage, 'how' | 'space' | 'v
       ? `${scene === beside.length ? 'The images are' : `${count(scene)} ${be(scene)}`} placed by a scene file of the dataset. Look whether they fit: ` +
         'the page does not check it.'
       : '',
-    hand ? `${count(hand)} ${be(hand)} aligned by hand.` : '',
+    hand > auto ? `${count(hand - auto)} ${be(hand - auto)} aligned by hand.` : '',
+    auto ? `${count(auto)} ${be(auto)} fitted by software, not checked.` : '',
     own ? `${count(own)} ${be(own)} placed by the numbers in the files, each in its own space. This is not an alignment.` : '',
     center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : '',
     beside.some((b) => b.how === 'center' && b.voxel[2] === null)

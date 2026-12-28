@@ -14,6 +14,7 @@ export * from './behind.js';
 export * from './zarrimage.js';
 export * from './answer.js';
 export * from './align3d.js';
+export * from './register/index.js';
 export * from './together.js';
 export * from './autolook.js';
 export * from './chunkvalues.js';

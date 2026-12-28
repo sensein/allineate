@@ -1618,10 +1618,10 @@ function fit(h, b, a, lookMirrored) {
   }
   const at4 = (r) => m.map((w) => w.reduce((s, v, j) => s + v * r[j], 0));
   const off = p.map((r, k) => Math.hypot(...at4(r).map((v, i) => v - q[k][i])));
-  const moved = at4(mp);
+  const moved2 = at4(mp);
   const matrix = m.map((r, i) => [
     ...r.map((v, j) => v * ub[j] * (h.mirror && j === 2 ? -1 : 1) / ua[i]),
-    (mq[i] - moved[i]) / ua[i]
+    (mq[i] - moved2[i]) / ua[i]
   ]);
   if (!matrix.flat().every(Number.isFinite) || Math.abs(det3(matrix)) < 1e-18) return "These places give no fit. Mark others.";
   const rms = Math.sqrt(off.reduce((s, v) => s + v * v, 0) / n);
@@ -1644,8 +1644,77 @@ function readHand(x) {
     (q) => Array.isArray(q) && q.length === 2 && place2(q[0]) && place2(q[1]) ? [[...q[0]], [...q[1]]] : null
   );
   if (!points.every(Boolean)) return void 0;
-  return { kind, points, ...o.mirror === true ? { mirror: true } : {} };
+  return {
+    kind,
+    points,
+    ...o.mirror === true ? { mirror: true } : {},
+    ...o.by === "software" ? { by: "software" } : {}
+  };
 }
+
+// packages/core/src/register/run.ts
+function fitInWorker(make, q, o = {}) {
+  if (o.signal?.aborted) return Promise.resolve(null);
+  const w = make();
+  const stop = () => end(null);
+  let end = () => {
+  };
+  return new Promise((ok, no) => {
+    end = ok;
+    o.signal?.addEventListener("abort", stop);
+    w.onmessage = (e) => {
+      const r = e.data;
+      if ("done" in r) o.told?.(r.done);
+      else if ("answer" in r) ok(r.answer);
+      else no(new Error(r.error));
+    };
+    w.onerror = (e) => no(new Error(e.message || "the worker did not start"));
+    w.postMessage(q);
+  }).finally(() => {
+    o.signal?.removeEventListener("abort", stop);
+    w.terminate();
+  });
+}
+
+// packages/core/src/register/judge.ts
+var LIMITS = { jump: 0.25, turn: 25, stretch: 1.3, part: 0.6, gain: 0.018 };
+function inPixels(t, p) {
+  const [kx, ky] = [(p.mw - 1) / (p.w - 1), (p.mh - 1) / (p.h - 1)];
+  const by = (p.h - 1) / (p.w - 1);
+  return { m: [t[0] * kx, t[1] * kx / by, t[3] * ky * by, t[4] * ky], x: t[2] * (p.mw - 1) / 2, y: t[5] * (p.mh - 1) / 2 };
+}
+function moved(t, start, p) {
+  const [a, b] = [inPixels(t, p), inPixels(start, p)];
+  const [p0, q0, r0, s0] = b.m;
+  const D = p0 * s0 - q0 * r0;
+  const [i, j, k, l] = [s0 / D, -q0 / D, -r0 / D, p0 / D];
+  const [m, n, o, q] = a.m;
+  const [x, y, u, v] = [m * i + n * k, m * j + n * l, o * i + q * k, o * j + q * l];
+  const [e, f] = [Math.hypot(x + v, u - y) / 2, Math.hypot(x - v, u + y) / 2];
+  const [w, h] = [(p.w - 1) / 2, (p.h - 1) / 2];
+  const far = Math.max(
+    ...[-1, 1].flatMap(
+      (X) => [-1, 1].map((Y) => Math.hypot((m - p0) * X * w + (n - q0) * Y * h + a.x - b.x, (o - r0) * X * w + (q - s0) * Y * h + a.y - b.y))
+    )
+  );
+  return { far, turn: Math.atan2(u - y, x + v) * 180 / Math.PI, stretch: [e + f, e - f] };
+}
+function notUsed(f, p) {
+  const { far, turn, stretch } = moved(f.found, f.start, p);
+  const wide = Math.max(...stretch, ...stretch.map((s) => 1 / Math.max(s, 1e-9)));
+  const start = 'Lay the image roughly by hand first ("Align…"), then try again.';
+  if (![far, turn, wide].every(Number.isFinite) || stretch[1] <= 0) return `No fit was found. ${start}`;
+  if (f.after.part < LIMITS.part * f.before.part || f.after.part < 0.05)
+    return `After the fit the images would hardly lie on each other. ${start}`;
+  if (far > LIMITS.jump * Math.hypot(p.w, p.h) || Math.abs(turn) > LIMITS.turn || wide > LIMITS.stretch)
+    return `The fit would move, turn, or stretch the image a lot, which is seldom right. ${start}`;
+  if (f.after.score - f.before.score < LIMITS.gain)
+    return far < 4e-3 * Math.hypot(p.w, p.h) ? "The images lie about as well already. No better place was found." : "The images agree hardly better after the fit. Look whether both show the same section.";
+  return "";
+}
+
+// packages/core/src/register/pair.ts
+var STILL = [1, 0, 0, 0, 1, 0];
 
 // packages/core/src/together.ts
 var SAME = [
@@ -1789,11 +1858,13 @@ function laidText(beside, first) {
   if (!beside?.length) return "";
   const of = (how) => beside.filter((b) => b.how === how);
   const spaces = [...new Set(of("space").map((b) => b.space))];
+  const auto = of("hand").filter((b) => b.hand?.by === "software").length;
   const [shared, own2, center, hand, scene] = ["space", "own", "center", "hand", "scene"].map((h) => of(h).length);
   return [
     shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : hand + scene === beside.length ? "" : "The files name no common space.",
     scene ? `${scene === beside.length ? "The images are" : `${count(scene)} ${be(scene)}`} placed by a scene file of the dataset. Look whether they fit: the page does not check it.` : "",
-    hand ? `${count(hand)} ${be(hand)} aligned by hand.` : "",
+    hand > auto ? `${count(hand - auto)} ${be(hand - auto)} aligned by hand.` : "",
+    auto ? `${count(auto)} ${be(auto)} fitted by software, not checked.` : "",
     own2 ? `${count(own2)} ${be(own2)} placed by the numbers in the files, each in its own space. This is not an alignment.` : "",
     center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : "",
     beside.some((b) => b.how === "center" && b.voxel[2] === null) ? "Where the size of a pixel is not known, a pixel is drawn as a pixel." : ""
@@ -1989,7 +2060,7 @@ function levelsOf(m, axes) {
       chunk: Array.from(source.spec.chunkDataSize)
     };
     const side = (a) => Math.max(...Array.from({ length: r }, (_, i) => Math.abs(t[grid.axes.indexOf(a) * (r + 1) + i])));
-    return { source, grid, pixel: side("x"), plane: grid.axes.includes("z") ? side("z") : 1 };
+    return { source, grid, pixel: side("x"), tall: side("y"), plane: grid.axes.includes("z") ? side("z") : 1 };
   });
 }
 function coarse(m, axes) {
@@ -2157,6 +2228,103 @@ async function planeOf(l, axes, part, channels) {
     )
   );
   return { data, w, h, channels, factor };
+}
+var CUT_CHUNKS = 600;
+async function cutOut(l, axes, c, o = {}) {
+  const m = images(l)[0];
+  if (!m) throw new Error("the image is not open");
+  const all = levelsOf(m, axes);
+  const [mz, my, mx] = c.m;
+  const span = Math.min(Math.hypot(mz[0], my[0], mx[0]), Math.hypot(mz[1], my[1], mx[1]));
+  const n = c.w * c.h;
+  const by = (L) => [L.plane / all[0].plane, L.tall / all[0].tall, L.pixel / all[0].pixel];
+  let k = all.length - 1;
+  while (k > 0 && by(all[k])[2] > 1.01 * span) k--;
+  for (; ; k++) {
+    const L = all[k];
+    if (!L) throw new Error("the image has no small version of itself");
+    const { grid: g, source } = L;
+    const [fz, fy, fx] = by(L);
+    const [dx, dy, dz, dc] = ["x", "y", "z", "c"].map((a) => g.axes.indexOf(a));
+    const [W, H, Z] = [g.size[dx], g.size[dy], dz < 0 ? 1 : g.size[dz]];
+    const [cx, cy, cz] = [g.chunk[dx], g.chunk[dy], dz < 0 ? 1 : g.chunk[dz]];
+    const at4 = new Int32Array(12 * n).fill(-1);
+    const lists = /* @__PURE__ */ new Map();
+    for (let i = 0, q = 0; i < n; i++)
+      for (const [u, v] of FOUR) {
+        const [a, b] = [i % c.w + u, Math.floor(i / c.w) + v];
+        const [z, y, x] = [mz, my, mx].map((r) => r[0] * a + r[1] * b + r[2]);
+        const [iz, iy, ix] = [dz < 0 ? 0 : Math.floor(z / fz), Math.floor(y / fy), Math.floor(x / fx)];
+        if (iz >= 0 && iy >= 0 && ix >= 0 && iz < Z && iy < H && ix < W) {
+          at4[q] = ix;
+          at4[q + 1] = iy;
+          at4[q + 2] = iz;
+          const key2 = `${Math.floor(ix / cx)},${Math.floor(iy / cy)},${Math.floor(iz / cz)}`;
+          const list = lists.get(key2);
+          if (list) list.push(q);
+          else lists.set(key2, [q]);
+        }
+        q += 3;
+      }
+    const cs = dc < 0 ? [0] : [...new Set(c.channels.map((i) => Math.floor(i / g.chunk[dc])))];
+    if (lists.size * cs.length > CUT_CHUNKS) continue;
+    const got = new Float32Array(4 * n);
+    let read = 0;
+    const jobs = [...lists].flatMap(([key2, list]) => cs.map((ch) => ({ p: key2.split(",").map(Number), list, ch })));
+    await Promise.all(
+      jobs.map(async ({ p, list, ch }) => {
+        const chunk = g.axes.map((a) => a === "x" ? p[0] : a === "y" ? p[1] : a === "z" ? p[2] : a === "c" ? ch : 0);
+        await source.fetchChunk(
+          Float32Array.from(chunk),
+          (q) => {
+            if (!q.data) return;
+            const stride = Array.from(
+              q.chunkDataSize,
+              (_, d) => Array.from(q.chunkDataSize).slice(0, d).reduce((a, b) => a * b, 1)
+            );
+            const of = dc < 0 ? [0] : c.channels.filter((i) => Math.floor(i / g.chunk[dc]) === ch).map((i) => (i - ch * g.chunk[dc]) * stride[dc]);
+            for (const j of list) {
+              const e = (at4[j] - p[0] * cx) * stride[dx] + (at4[j + 1] - p[1] * cy) * stride[dy] + (dz < 0 ? 0 : (at4[j + 2] - p[2] * cz) * stride[dz]);
+              for (const s of of) got[j / 3] += Number(q.data[e + s]) / (dc < 0 ? 1 : c.channels.length);
+            }
+          },
+          o.signal ? { signal: o.signal } : {}
+        );
+        o.told?.(++read, jobs.length);
+      })
+    );
+    const [cols, rows] = [gaps(at4, 0, W, got), gaps(at4, 1, H, got)];
+    const [data, mask] = [new Float32Array(n), new Float32Array(n)];
+    for (let i = 0; i < n; i++) {
+      let had = 0;
+      for (let j = 4 * i; j < 4 * i + 4; j++) {
+        const x = at4[3 * j];
+        if (x < 0 || cols[x] || rows[at4[3 * j + 1]] || !Number.isFinite(got[j])) continue;
+        had++;
+        data[i] += got[j];
+      }
+      if (had) data[i] /= had;
+      mask[i] = +(had >= 2);
+    }
+    return { data, mask };
+  }
+}
+var FOUR = [
+  [0.25, 0.25],
+  [0.75, 0.25],
+  [0.25, 0.75],
+  [0.75, 0.75]
+];
+function gaps(at4, axis, size, got) {
+  const [read, some] = [new Uint8Array(size), new Uint8Array(size)];
+  for (let j = 0; j < got.length; j++) {
+    const i = at4[3 * j + axis];
+    if (i < 0) continue;
+    read[i] = 1;
+    if (got[j] !== 0) some[i] = 1;
+  }
+  const [first, last] = [some.indexOf(1), some.lastIndexOf(1)];
+  return read.map((r, i) => +(!!r && !some[i] && i > first && i < last));
 }
 
 // packages/core/src/color.ts
@@ -2383,7 +2551,7 @@ function grayShader(channels, hollow = false) {
 }
 var isGrayShader = (shader) => typeof shader === "string" && shader.startsWith(TAG2);
 var key = (k, at4) => at4.channels > 1 ? `${k}${at4.channel}` : k;
-var LIMITS = {
+var LIMITS2 = {
   uint8: [0, 255],
   int8: [-128, 127],
   uint16: [0, 65535],
@@ -2403,7 +2571,7 @@ var nextTo = (v, dtype, span) => dtype === "float32" ? span / 1e3 : Math.max(1, 
 var between = (v, [lo, hi, , normal]) => typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : normal;
 function grayDisplay(controls, at4, dtype) {
   const get = (k) => controls?.[key(k, at4)];
-  const [black, white] = pair(get("value")?.range) ?? LIMITS[dtype];
+  const [black, white] = pair(get("value")?.range) ?? LIMITS2[dtype];
   const color = get("color");
   return {
     show: get("show") !== false,
@@ -2426,12 +2594,12 @@ function withGrayOpened(controls, opened, at4) {
 function grayTrack(controls, at4, dtype) {
   const value = controls?.[key("value", at4)];
   const range = pair(value?.range);
-  if (!range) return [...LIMITS[dtype]];
+  if (!range) return [...LIMITS2[dtype]];
   const [lo, hi] = [Math.min(...range), Math.max(...range)];
   const window = pair(value?.window);
   if (window && window[1] > window[0]) return [Math.min(lo, window[0]), Math.max(hi, window[1])];
   const most = hi + (hi - lo || 1) / 4;
-  return dtype === "float32" ? [Math.min(0, lo), most] : [Math.min(0, lo), Math.min(LIMITS[dtype][1], Math.ceil(most))];
+  return dtype === "float32" ? [Math.min(0, lo), most] : [Math.min(0, lo), Math.min(LIMITS2[dtype][1], Math.ceil(most))];
 }
 function withGrayDisplay(controls, change, at4, dtype) {
   const now = { ...grayDisplay(controls, at4, dtype), ...change };
@@ -4711,6 +4879,7 @@ export {
   Joins,
   KINDS,
   LEGACY_HW_PREFIX,
+  LIMITS,
   LINE_SHADER,
   LINGER_MS,
   Lru,
@@ -4740,6 +4909,7 @@ export {
   SPREAD,
   STALLED,
   STATE_LIMITS,
+  STILL,
   SegmentationStore,
   StripJoin,
   TILE_ALIGNS,
@@ -4796,6 +4966,7 @@ export {
   createViewerCore,
   crossOriginFramed,
   cutAxis,
+  cutOut,
   decodeParams,
   deeperThan,
   documentHeaders,
@@ -4812,6 +4983,7 @@ export {
   filesIn,
   fillGroups,
   fitByHand,
+  fitInWorker,
   formerTexts,
   fovFromProbes,
   fovFromState,
@@ -4862,11 +5034,13 @@ export {
   memoryLimits,
   metaPolicy,
   metaTags,
+  moved,
   namePadding,
   needed,
   newPageToken,
   ngState,
   ngStateVirtual,
+  notUsed,
   onThisSite,
   onnxTileRule,
   openFrame,

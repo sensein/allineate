@@ -27,6 +27,8 @@ export interface LayerItem {
   unchecked?: true;
   /** true: a person laid it there */
   hand?: true;
+  /** true: software laid it there */
+  auto?: true;
   /** for an image beside the first one: what says where it lies */
   how?: BesideImage['how'];
   /** the first layer of an image beside the first one: which of them it is */
@@ -46,7 +48,7 @@ export function besideLayers(v: Shown): LayerItem[] {
     aligned: boolean,
     layer: (c: number) => string,
     unchecked = false,
-    hand = false,
+    hand: BesideImage['hand'] | null = null,
     beside = -1,
     how?: BesideImage['how'],
   ): LayerItem[] =>
@@ -56,14 +58,24 @@ export function besideLayers(v: Shown): LayerItem[] {
       layer: layer(i),
       aligned,
       ...(unchecked ? { unchecked } : {}),
-      ...(hand ? { hand } : {}),
+      ...(hand ? { hand: true as const } : {}),
+      ...(hand?.by === 'software' ? { auto: true as const } : {}),
       ...(beside >= 0 && i === 0 ? { beside } : {}),
       ...(how ? { how } : {}),
     }));
   return [
     ...of(v, v.zarr?.[0]?.zarr ?? '', true, apartName),
     ...(v.beside ?? []).flatMap((b, i) =>
-      of(b, b.zarr.zarr, ['space', 'hand', 'scene'].includes(b.how), (c) => besideName(i, c), other(b), b.how === 'hand', i, b.how),
+      of(
+        b,
+        b.zarr.zarr,
+        ['space', 'hand', 'scene'].includes(b.how),
+        (c) => besideName(i, c),
+        other(b),
+        b.how === 'hand' ? b.hand : null,
+        i,
+        b.how,
+      ),
     ),
   ];
 }
@@ -143,7 +155,13 @@ export interface LayerListOptions {
   /** aligning by hand: starts it for an image beside the first one, puts it back where its file says, and gives the result as a file */
   /** moves the view to a place in the voxels of the first image (z, y, x) */
   go?(at: readonly number[]): void;
-  hand?: { start(beside: number, names: { own: string; other: string }): void; back(beside: number): void; save(beside: number): void };
+  hand?: {
+    start(beside: number, names: { own: string; other: string }): void;
+    /** software lays it (issue #654) */
+    auto?(beside: number, names: { own: string; other: string }): void;
+    back(beside: number): void;
+    save(beside: number): void;
+  };
 }
 export function installLayerList(o: LayerListOptions) {
   let items: LayerItem[] = [];
@@ -216,13 +234,15 @@ export function installLayerList(o: LayerListOptions) {
             ? ['not aligned', 'It is not known where this image lies on the first one']
             : i.unchecked
               ? ['not checked', 'Both files name the same space, but they are of different subjects: look whether they fit']
-              : i.hand
-                ? ['aligned by hand', 'A person laid it there. Nobody else checked it']
-                : i.how === 'scene'
-                  ? ['placed by the scene file', 'A scene file of the dataset says where it lies. The page does not check it']
-                  : i.how === 'space'
-                    ? ['placed by its file', 'Both files name the same space. The page does not check it']
-                    : null;
+              : i.auto
+                ? ['fitted by software, not checked', 'Software laid it there. Look whether it fits']
+                : i.hand
+                  ? ['aligned by hand', 'A person laid it there. Nobody else checked it']
+                  : i.how === 'scene'
+                    ? ['placed by the scene file', 'A scene file of the dataset says where it lies. The page does not check it']
+                    : i.how === 'space'
+                      ? ['placed by its file', 'Both files name the same space. The page does not check it']
+                      : null;
           const tool = (text: string, title: string, onclick: () => void) => h('button', { type: 'button', title, onclick }, text);
           const at = i.beside;
           // that it is mirrored or stretched is said beside where it is from
@@ -236,6 +256,15 @@ export function installLayerList(o: LayerListOptions) {
                   tool('Align…', 'Mark the same places in this image and in the first one', () =>
                     o.hand!.start(at, { own: names[k]!, other: names[0]! }),
                   ),
+                  ...(o.hand.auto
+                    ? [
+                        tool(
+                          'Align automatically',
+                          'Software lays this image on the first one, from where it lies now. You see it before you keep it',
+                          () => o.hand!.auto!(at, { own: names[k]!, other: names[0]! }),
+                        ),
+                      ]
+                    : []),
                   ...(i.hand
                     ? [
                         tool("Back to the file's place", 'Removes the alignment', () => o.hand!.back(at)),

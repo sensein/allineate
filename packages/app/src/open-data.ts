@@ -25,6 +25,7 @@ import {
   type Input,
   type OpenedInfo,
   type OpenedZarr,
+  ZARR_LIMITS,
 } from '@hwseg/readers';
 import { ordered } from './bids.js';
 import {
@@ -75,11 +76,12 @@ import { NO_MEMORY, PictureTurn } from './picture-turn.js';
 import { brightnessOf, dressed, leftText, placesAgain, placesOf, readScene, SCENE, sceneOf, spacesText, type Scene } from './scene.js';
 export { describe, planePath, planeText, readSpec, specOf, type ImageSpec } from './image-spec.js';
 export { filesIn };
-export { besideLayers, installLayerList, pixelsAt } from './layer-list.js';
+export { besideLayers, installLayerList, namesOf, pixelsAt } from './layer-list.js';
 export { rescaled } from './compare/align.js';
 export { leftText, ONLY_IMAGES } from './pasted-link.js';
 export { installCompareBar } from './compare/bar.js';
 export { installAlign3dBar } from './compare/align3d-bar.js';
+export { installAutoBar } from './compare/auto-bar.js';
 export { alignFile } from './align-file.js';
 
 export interface ShownImage {
@@ -677,6 +679,18 @@ export function installOpenData(o: OpenDataOptions) {
     { type: 'button', id: 'od-open', className: 'od-primary', onclick: () => void examine(inListOrder(picked)) },
     'Open',
   );
+  // sections open as a stack by themselves; to compare or align two of them they have to be layers
+  const onButton = h(
+    'button',
+    {
+      type: 'button',
+      id: 'od-on',
+      hidden: true,
+      title: 'Each image is a layer, in the middle of the first one: to compare or to align them',
+      onclick: () => void examine(inListOrder(picked), undefined, '', true),
+    },
+    'Open on each other',
+  );
   const facts = factsEditor({
     id: 'od',
     rows: () => (picked.length ? inListOrder(picked) : shownItems()).map((i) => ({ key: i.id, name: label(i), path: i.path })),
@@ -716,7 +730,7 @@ export function installOpenData(o: OpenDataOptions) {
     'Show more',
   );
   listBox.append(
-    h('div', { className: 'od-row' }, search, sorting, h('label', { className: 'od-check' }, back, 'reversed'), all, openButton),
+    h('div', { className: 'od-row' }, search, sorting, h('label', { className: 'od-check' }, back, 'reversed'), all, onButton, openButton),
     h('p', { className: 'od-note' }, 'Pick one image, or several to open them together. Sections become a stack in the order of the list.'),
     sceneBox,
     facts.element,
@@ -885,13 +899,14 @@ export function installOpenData(o: OpenDataOptions) {
     openButton.disabled = !picked.length;
     openButton.textContent =
       picked.length > 1 ? `Open ${picked.length} ${picked.some((i) => /\.zarr$/.test(i.name)) ? 'together' : 'as one stack'}` : 'Open';
+    onButton.hidden = picked.length < 2 || picked.length > ZARR_LIMITS.layers || !picked.every((i) => /\.zarr$/.test(i.name));
     all.textContent = picked.length ? 'Pick none' : 'Pick all shown';
   }
 
   // ------------------------------------------------------------ what the files say, and what the person is asked
   /** reads the headers of the picked images, asks what is missing, and shows the image */
-  /** `note`: said with the image once it is on screen */
-  async function examine(list: readonly CollectionItem[], newest: () => boolean = o.turn?.() ?? (() => true), note = '') {
+  /** `note`: said with the image once it is on screen; `layers`: sections, too, open on each other and not as a stack */
+  async function examine(list: readonly CollectionItem[], newest: () => boolean = o.turn?.() ?? (() => true), note = '', layers = false) {
     if (!list.length) return;
     stop();
     const mine = (busy = new AbortController());
@@ -915,7 +930,9 @@ export function installOpenData(o: OpenDataOptions) {
       if (cost && !(await agreed(cost))) return tell('');
       if (late()) return;
       if (cost) tell('Loading…');
-      const im: Opened = await (local ? reader.open([...local], { known: r.files }) : openFiles(r.files));
+      const im: Opened = await (local
+        ? reader.open([...local], { known: r.files })
+        : openFiles(r.files, {}, layers ? 'together' : undefined));
       if (late()) return im.close();
       const cost_ = im.cost?.();
       if (cost_ && !(await agreed(cost_, 'Open anyway'))) return tell('');

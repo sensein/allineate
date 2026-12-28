@@ -5,6 +5,13 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### Align two images automatically (issue #654)
+
+**Align automatically** in the list of images lays one image on another that is open with it, for example two neighboring sections. **Align two images**
+under **Run** does the same. It runs in your browser, on the graphics card where there is one. You see the images before and after, and keep the
+result or drop it. Nobody has checked it, and the page says so. **Open on each other** in "Open data" opens sections as layers for this.
+See [the guide](user/GUIDE.md#align-them-automatically).
+
 ### Brain regions over all slabs on the MRI
 
 The view of all slabs on their MRI now has **Regions** in **Display**, off at first: outlines and names on the xy, xz and yz views, over the MRI and

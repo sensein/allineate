@@ -251,7 +251,7 @@ function grayShader(channels, hollow = false) {
     "}"
   ].join("\n");
 }
-var LIMITS = {
+var LIMITS2 = {
   uint8: [0, 255],
   int8: [-128, 127],
   uint16: [0, 65535],
@@ -569,17 +569,17 @@ function sourceTransform(slabFromFile, axes, origin, grid) {
 }
 var names = (l) => l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l.at(-1)}` : String(l[0] ?? "");
 var strips = (n) => n.length > 1 ? `Strips ${names(n)} lie elsewhere.` : `Strip ${n[0]} lies elsewhere.`;
-function misplacedBy(moved) {
-  const mm = moved.map((q) => q[1]);
+function misplacedBy(moved2) {
+  const mm = moved2.map((q) => q[1]);
   const [least, most] = [Math.min(...mm), Math.max(...mm)];
   const size = least === most ? `${most}` : `${least} to ${most}`;
-  const [where, they] = moved.length > 1 ? ["at wrong places", "they stand at their corrected places"] : ["at a wrong place", "it stands at its corrected place"];
-  const which = `strip${moved.length > 1 ? "s" : ""} ${names(moved.map((q) => q[0]))}`;
+  const [where, they] = moved2.length > 1 ? ["at wrong places", "they stand at their corrected places"] : ["at a wrong place", "it stands at its corrected place"];
+  const which = `strip${moved2.length > 1 ? "s" : ""} ${names(moved2.map((q) => q[0]))}`;
   return `The files put ${which} ${where}, ${size} mm off. With “Strips where the files put them” off, ${they}.`;
 }
-var strayText = (out = [], moved = []) => {
-  const away = out.filter((n) => !moved.some((q) => q[0] === n));
-  return [...away.length ? [strips(away)] : [], ...moved.length ? [misplacedBy(moved)] : []];
+var strayText = (out = [], moved2 = []) => {
+  const away = out.filter((n) => !moved2.some((q) => q[0] === n));
+  return [...away.length ? [strips(away)] : [], ...moved2.length ? [misplacedBy(moved2)] : []];
 };
 var trust = (stain, off) => "The MRI was placed automatically. " + (off ? `For ${stain} of this slab the error is about ${off} mm. That number counts here. ` : `For ${stain} of this slab the error is not known. `) + "In four slabs checked at the corrected places, half of the outline lies within 0.7 to 1.9 mm of the MRI, and some places are off by more than 4 mm.";
 function fitted(p, at) {
@@ -971,13 +971,13 @@ function installStackChip(o) {
           const to = its && here && inSlab(p, here, goal);
           if (!to) return;
           let held = 0;
-          let moved = false;
+          let moved2 = false;
           const theirs = pageOf(its);
-          const stop = () => moved = true;
+          const stop = () => moved2 = true;
           const how = ["pointerdown", "wheel", "keydown"];
           for (const e of how) theirs?.addEventListener(e, stop, { capture: true, passive: true });
           await until(() => {
-            if (moved) return true;
+            if (moved2) return true;
             const c2 = o.core();
             const now2 = c2 && xyz(c2, c2.position());
             if (now2?.every((v, i) => Math.abs(v - to[i]) < 1)) return ++held > 10;

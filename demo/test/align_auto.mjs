@@ -1,0 +1,71 @@
+// Aligning two images that are open together by software (issue #654); align3d_test.mjs runs it with its archive and its pages. Three slides
+// are made up: one, the same one turned, stretched, moved, and in another contrast, and one without tissue. First the way of a
+// person: the button in the list, before and after, keep, drop, a link, and the tool in Run. Then the parts that need WebGPU, with the one
+// that Chromium plays on the CPU: it finds the same transform as the CPU version, and a device that is lost in the middle ends on the CPU.
+import { chromium } from 'playwright';
+import { makeZarr } from './zarr_stores.mjs';
+
+const [W, H] = [640, 520], rad = (5 * Math.PI) / 180;
+/** from -1..1 in the first slide to -1..1 in the second one */
+const T = [Math.cos(rad) * 1.03, -Math.sin(rad) * 0.98, 0.04, Math.sin(rad) * 1.03, Math.cos(rad) * 0.98, -0.03];
+const D = T[0] * T[4] - T[1] * T[3], back = (X, Y) => [(T[4] * (X - T[2]) - T[1] * (Y - T[5])) / D, (T[0] * (Y - T[5]) - T[3] * (X - T[2])) / D];
+function tissue(x, y) {
+  const r = Math.hypot(x / 0.75, y / 0.68) + 0.05 * Math.sin(5 * Math.atan2(y, x) + 1); if (r > 1) return 0;
+  const inner = r + 0.12 * Math.sin(9 * Math.atan2(y, x + 0.1)) * r < 0.7, grain = 0.08 * Math.sin(31 * x + 5 * Math.sin(7 * y)) * Math.cos(27 * y - 3 * x) + 0.05 * Math.sin(13 * x * y + 11 * x);
+  return Math.hypot(x - 0.12, (y + 0.1) / 1.6) < 0.09 ? 0.1 : (inner ? 0.75 : 0.45) + grain;
+}
+const um = (n) => ({ name: n, type: 'space', unit: 'micrometer' });
+const slide = (f) => makeZarr({ version: '0.5', axes: [{ name: 'c', type: 'channel' }, um('y'), um('x')], shape: [1, H, W], chunk: [1, 128, 128], dtype: 'uint16', scale: [1, 1, 1], levels: 2, value: ([, y, x]) => Math.round(9000 * Math.max(0, f((2 * x) / (W - 1) - 1, (2 * y) / (H - 1) - 1))) });
+export const SLIDES = [
+  ['first_FS.ome.zarr', slide(tissue)],
+  ['second_FS.ome.zarr', slide((X, Y) => { const v = tissue(...back(X, Y)); return v && 1 - 0.8 * v; })],
+  ['empty_FS.ome.zarr', slide((X, Y) => 0.5 + 0.002 * Math.sin(40 * X) * Math.sin(40 * Y))],
+];
+/** where the second slide lies: the farthest that a place of it is from where it belongs, in pixels of the first one */
+const off = (m) => Math.max(...[[-0.6, -0.6], [0.6, -0.6], [0, 0], [-0.6, 0.6], [0.6, 0.6]].map(([X, Y]) => {
+  const px = (v, n) => ((v + 1) * (n - 1)) / 2 + 0.5, q = [0.5, px(T[3] * X + T[4] * Y + T[5], H), px(T[0] * X + T[1] * Y + T[2], W)], at = m.map((r) => r[0] * q[0] + r[1] * q[1] + r[2] * q[2] + r[3]);
+  return Math.hypot(at[1] - px(Y, H), at[2] - px(X, W));
+}));
+
+export async function alignAuto({ check, fresh, pick, up, shot, frame, url, archive }) {
+  const lies = (p) => p.evaluate(() => { const v = window.__shell.current.image, b = v.beside[0]; return { how: b.how, by: b.hand && b.hand.by, matrix: b.matrix, layout: window.__shell.hook().core.viewer.layout.toJSON(), names: window.__shell.hook().core.layers().map((l) => l.name), rows: document.querySelector('#layerlist').innerText }; });
+  const open = async (p, a, b) => { await p.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); await pick(p, a, b, 'on'); return up(p, a.replace('_FS', '')); };
+  const done = (p) => p.waitForFunction(() => ['ala-keep', 'ala-close'].some((id) => { const e = document.getElementById(id); return e && !e.hidden && !document.getElementById('autoalign').hidden; }), null, { timeout: 90000 });
+  const press = (p) => p.click('#layerlist li:nth-child(2) button:has-text("Align automatically")'), says = (p) => p.evaluate(() => [document.getElementById('ala-say').textContent, document.getElementById('ala-more').textContent]);
+  const views = (p) => frame(p).evaluate(() => [...window.viewer.layerSpecification.subsets].map((s) => [...s.layerManager.managedLayers].filter((l) => l.visible).map((l) => l.name)));
+
+  const A = await fresh(`${url}?app=annotate&sub=MITU01`); const U = await open(A, 'first_FS', 'second_FS'); await shot(A, 'auto_open'); if (U.fail || U.how?.length !== 1) return check('automatic: the two slides open', false, JSON.stringify(U)); const was = await lies(A);
+  check('automatic: the slide starts off its place, and can be aligned by software', !U.fail && off(was.matrix) > 15 && /Align automatically/.test(was.rows), `${off(was.matrix)} ${U.rows}`);
+  await press(A); await done(A); const said = await says(A); let v = await views(A); await A.waitForTimeout(1500); await shot(A, 'auto_found');
+  check('before and after are side by side, each with both images', v.length === 2 && ['Before: ', 'After: '].every((t, i) => v[i].filter((n) => n.startsWith(t)).length === 2), JSON.stringify(v));
+  check('the page says that software did it and nobody checked, how far it moved, and that it ran on the CPU', /^Fitted by software, not checked\./.test(said[0]) && /^Moved by up to \d+ .m, turned by [45]\.\d°/.test(said[1]) && /Ran on the CPU, without WebGPU, in [\d.]+ s\./.test(said[1]), said.join(' | '));
+  const mid = await lies(A), link = await A.evaluate(() => window.__shell.shareUrl()); check('nothing is changed yet', mid.how === was.how && JSON.stringify(mid.matrix) === JSON.stringify(was.matrix));
+  await A.click('#ala-drop'); await A.waitForTimeout(1200); let r = await lies(A); check('"Drop it" leaves the image where it was, in one view', r.how === was.how && JSON.stringify([r.matrix, r.layout, r.names]) === JSON.stringify([was.matrix, was.layout, was.names]) && !(await A.isVisible('#autoalign')), JSON.stringify(r));
+  await press(A); await done(A); await A.click('#ala-keep'); await A.waitForTimeout(2500); r = await lies(A);
+  check('"Keep it" lays the slide where it belongs, and the list says who did it', r.how === 'hand' && r.by === 'software' && off(r.matrix) < 2 && /fitted by software, not checked/.test(r.rows) && r.layout === 'xy', `${off(r.matrix)} px, ${JSON.stringify(r)}`); await shot(A, 'auto_kept');
+  { const B = await fresh(await A.evaluate(() => window.__shell.shareUrl())), u = await up(B, 'first'), q = await lies(B); check('a link brings it back, still as made by software', !u.fail && q.by === 'software' && off(q.matrix) < 2 && /fitted by software, not checked/.test(q.rows), JSON.stringify([u.fail, q])); await B.context().close(); }
+  { const B = await fresh(link), u = await up(B, 'first'), q = await lies(B); check('a link made while before and after were on screen shows the images as they were', !u.fail && q.how === was.how && q.layout === 'xy' && q.names.every((n) => !/Before|After/.test(n)), JSON.stringify(q)); await B.context().close(); }
+  await A.click('#layerlist button:has-text("Back to the file")'); await A.waitForTimeout(1500); r = await lies(A); check('"Back to the file\'s place" takes it back', r.how === was.how && JSON.stringify(r.matrix) === JSON.stringify(was.matrix), JSON.stringify(r));
+
+  // ---- the tool in Run is the same one
+  await A.click('#hw-modeswitch button[data-mode="annotate"]'); await A.evaluate(() => document.querySelector('#hw-sidetabs [data-side="run"]').click());
+  await A.waitForSelector('#hw-run-align:not([hidden])', { timeout: 15000 }).catch(() => {}); await shot(A, 'auto_run');
+  check('Run offers it, with the image that stays and the one that moves', (await A.isVisible('#hw-run-align')) && /first/.test(await A.textContent('#hw-run-stays')) && /second/.test(await A.textContent('#hw-run-moves')) && !(await A.isVisible('#hw-run-label')), await A.textContent('#hw-run-align').catch(() => ''));
+  await A.click('#hw-run-go'); await done(A); await shot(A, 'auto_run_found'); await A.click('#ala-keep'); await A.waitForTimeout(2500); r = await lies(A); check('   and it gives the same alignment', r.by === 'software' && off(r.matrix) < 2, `${off(r.matrix)}`); await A.context().close();
+
+  // ---- a slide with nothing on it
+  const N = await fresh(`${url}?app=annotate&sub=MITU01`); await open(N, 'first_FS', 'empty_FS'); const n0 = await lies(N); await press(N); await done(N); const no = await says(N), n1 = await lies(N); await shot(N, 'auto_no');
+  check('a fit that is not plausible is not offered, and nothing is changed', /Nothing was changed\.$/.test(no[0]) && !(await N.isVisible('#ala-keep')) && n1.how === n0.how && JSON.stringify(n1.matrix) === JSON.stringify(n0.matrix) && (await views(N)).length < 2, no.join(' | ')); await N.context().close();
+
+  // ---- WebGPU, played by the CPU
+  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader'] });
+  const ctx = await browser.newContext({ viewport: { width: 1300, height: 850 } }); await archive(ctx); const G = await ctx.newPage(); G.on('pageerror', (e) => check('page error', false, e.message)); await G.goto(`${url}?app=annotate&sub=MITU01`); await open(G, 'first_FS', 'second_FS');
+  /** the last fit of the page, with `test` for the worker */
+  const fit = async (test) => { await frame(G).evaluate((t) => { window.__hwNg.alignTest = t; }, test); await press(G); await done(G); const s = await says(G), l = await frame(G).evaluate(() => window.__hwNg.autoAlign.last); await G.click('#ala-drop').catch(() => {}); await G.waitForTimeout(800); return { ...l, said: s }; };
+  const cpu = await fit({ cpu: true }), gpu = await fit({ software: true }), lost = await fit({ software: true, lose: true }), slow = await fit(undefined);
+  const px = (a, b) => Math.max(...[-1, 1].flatMap((X) => [-1, 1].map((Y) => Math.hypot(((a[0] - b[0]) * X + (a[1] - b[1]) * Y + a[2] - b[2]) * W / 2, ((a[3] - b[3]) * X + (a[4] - b[4]) * Y + a[5] - b[5]) * H / 2))));
+  check('WebGPU does the fit, and the page says so', gpu.on === 'gpu' && /Ran with WebGPU in [\d.]+ s\./.test(gpu.said[1]), JSON.stringify([gpu.on, gpu.why, gpu.said]));
+  check('it finds the transform of the CPU version, within half a pixel at the corners', cpu.on === 'cpu' && px(cpu.found, gpu.found) < 0.5, `${px(cpu.found, gpu.found)} px`);
+  check('a GPU that is lost in the middle: the CPU does it, with the same result, and the page says so', lost.on === 'cpu' && px(lost.found, cpu.found) < 1e-6 && /Ran on the CPU, without WebGPU/.test(lost.said[1]) && /destroy|lost/i.test(lost.why), JSON.stringify([lost.on, lost.why, lost.said]));
+  check('a GPU that the CPU plays is not used', slow.on === 'cpu' && /no WebGPU/.test(slow.why), JSON.stringify([slow.on, slow.why])); await browser.close();
+}

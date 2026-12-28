@@ -80,7 +80,7 @@ import {
   type ReviewState,
 } from './review.js';
 import { busy } from './busy.js';
-import { runPanel, type RunHook } from './run-panel.js';
+import { runPanel, type RunDeps, type RunHook } from './run-panel.js';
 import { installStructures, type ReviewShell, type StructuresApi } from '../structures/panel.js';
 import {
   MODE_SPECS,
@@ -201,6 +201,8 @@ export interface ShellLike extends ExploreShell {
   /** changes that a project file would hold and none does yet */
   readonly unsavedCount?: number;
   runCodes?: { put(sha256: string, code: string): void };
+  /** aligning two images that are open together by software (issue #654) */
+  align?: RunDeps['align'];
   keepNow?(): Promise<boolean>;
   /** switch even illumination on or off (#273) */
   toggleEven?(): void;
@@ -1049,6 +1051,11 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     busy: (on) => {
       if (on && !waiting.on) closePop();
       waiting.set(on);
+    },
+    align: {
+      images: () => shell.align?.images() ?? null,
+      run: (beside, told) => shell.align?.run(beside, told) ?? Promise.resolve({ error: 'Not here.' }),
+      stop: () => shell.align?.stop(),
     },
     drawer: (state) => {
       document.body.dataset.hwCode = state;

@@ -244,7 +244,7 @@ function grayShader(channels, hollow = false) {
     "}"
   ].join("\n");
 }
-var LIMITS = {
+var LIMITS2 = {
   uint8: [0, 255],
   int8: [-128, 127],
   uint16: [0, 65535],

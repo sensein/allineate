@@ -112,6 +112,24 @@ virtual volume of the whole-file images, would decode every chunk twice and need
   middle. Images that name a space among themselves, but not with the first, stay together. A name does not prove that images fit, so the
   page says which space it used. A person can align one by hand (`align3d.ts`): the marked pairs are kept (`BesideImage.hand`, in links and
   projects), and the matrix is made from them again. `stated` holds the place from the file. Slides of one kind that do not all name one space become a stack.
+- **Aligning by software** (issue #654; `packages/core/src/register`, `packages/app/src/compare/auto-align.ts`, `auto-views.ts`, `auto-bar.ts`). The page
+  reads one plane of both images, at most 1024 pixels wide or high. A worker (`demo/register-worker.js`) finds the affine transform that makes them agree
+  best, from where they lie now: windowed correlation (squared, 9 pixels), its slope, and Adam, at 1/16, 1/8, and 1/4 of the size. The squared
+  correlation does not mind which stain is bright. Only real gaps in the data are left out, never the outside of the tissue, whose border helps the fit.
+  The result is `BesideImage.hand` with `by: 'software'`: the corners of the image and where each lies, so links, projects, and "Back to the
+  file's place" work as they do for an alignment by hand. `judge.ts` holds the limits for a fit that is not shown at all.
+  WebGPU does the fit (`gpu.ts`). The CPU (`cpu.ts`) does it when there is none, when the device is lost, or when the run fails. Both give the same place
+  within half a pixel at the corners when the images belong together; when they do not, no place is clearly the best, and the two can differ. The method is that of FireANTs; the code is our own (`demo/vendor/LICENSE-fireants`).
+
+  | Seconds for the fit, longer side | 512 px | 1024 px | 2048 px |
+  |---|---|---|---|
+  | WebGPU, one image each | 0.15 to 0.54 | 0.18 to 1.1 | 0.29 to 1.4 |
+  | CPU, one image each | 0.21 to 0.45 | 0.67 to 1.3 | 2.7 to 5.2 |
+  | WebGPU, three stains each | 0.18 to 0.92 | 0.26 to 0.88 | 0.56 to 2.0 |
+  | CPU, three stains each | 0.49 to 1.1 | 2.0 to 4.0 | 8.0 to 16 |
+
+  Measured in Chromium on December 28, 2026, on servers with an NVIDIA data center GPU, once quiet and once busy; other machines differ. The first run needs about 0.05 s more to
+  set up the GPU. Programs that skip steps by `dispatchWorkgroupsIndirect` took ten times as long, because Chromium checks each such call.
 - **Scene files** (`packages/app/src/scene.ts`). A dandiset can hold views that were saved from Neuroglancer (`*scene.json`). The file is
   untrusted, and it is never loaded as a view. The page takes from it: ids of Zarrs, a matrix for each (three axes, no direction stretched or
   pressed more than 1000 times), brightness ranges, opacity, whether 0 is drawn, named points, position and zoom. It takes no address, shader

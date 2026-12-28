@@ -102,7 +102,7 @@ var GRAY_RANGE = {
 };
 var TONES = Object.keys(GRAY_RANGE);
 var MOST = 2n ** 64n - 1n;
-var LIMITS = {
+var LIMITS2 = {
   uint8: [0, 255],
   int8: [-128, 127],
   uint16: [0, 65535],
@@ -373,8 +373,8 @@ function setFacts(side) {
     }))
   );
   const place = obj(s.place_in_the_MRI);
-  const moved = number(place.moved_median_mm);
-  const off = (over) => place.state === "moved" ? `Over ${over} beside the slab, the regions lie off${moved === null ? "" : ` by about ${moved.toFixed(1)} mm`}: this slab got a new place.` : "";
+  const moved2 = number(place.moved_median_mm);
+  const off = (over) => place.state === "moved" ? `Over ${over} beside the slab, the regions lie off${moved2 === null ? "" : ` by about ${moved2.toFixed(1)} mm`}: this slab got a new place.` : "";
   const [beside, photo] = [off("the MRI and the photo"), off("the photo")];
   const barred = Object.values(obj(obj(s.do_not_use).regions)).slice(0, 40).map((n) => str(n, 80)).filter(Boolean);
   if (barred.length) {
@@ -998,7 +998,7 @@ function inSteps(ring, most) {
 // packages/app/src/regions/zarr.ts
 import { decompress } from "./vendor/fzstd.js";
 import { bloscDecode } from "./blosc.js";
-var LIMITS2 = {
+var LIMITS3 = {
   /** voxels of the level that is read, and of one chunk or shard */
   voxels: 32e6,
   chunk: 32e6,
@@ -1029,7 +1029,7 @@ var whole = (x, n, most) => {
 var isStep = (x) => typeof x === "string" && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}$/.test(x);
 var TYPES = { uint8: Uint8Array, uint16: Uint16Array, uint32: Uint32Array };
 async function json(read, url) {
-  const b = await read(url, LIMITS2.jsonBytes);
+  const b = await read(url, LIMITS3.jsonBytes);
   if (!b) return null;
   try {
     return obj3(JSON.parse(new TextDecoder().decode(b)));
@@ -1045,7 +1045,7 @@ function levelsOf(ms) {
   const names = axes.map((a) => String(a.name));
   if (!["y,x", "z,y,x"].includes(names.join())) no("its axes are not (z,) y, x");
   const units = axes.map((a) => UM[String(a.unit)] ?? no("it does not state its size in a unit of length"));
-  const levels = list2(ms.datasets).slice(0, LIMITS2.levels).map(obj3).map((d) => {
+  const levels = list2(ms.datasets).slice(0, LIMITS3.levels).map(obj3).map((d) => {
     if (!isStep(d.path)) return no("the name of a level is not valid");
     let [um, first] = [names.map(() => 1), names.map(() => 0)];
     const steps = list2(d.coordinateTransformations).map(obj3).flatMap((t) => t.type === "sequence" ? list2(t.transformations).map(obj3) : [t]);
@@ -1148,16 +1148,16 @@ function put(out, shape, part2, size, at) {
 async function readArray(read, base, a) {
   const out = new TYPES[a.type](product(a.shape));
   const grid = a.shape.map((s, i) => Math.ceil(s / a.chunk[i]));
-  if (product(grid) > LIMITS2.chunks || product(a.chunk) > LIMITS2.chunk) no("its parts are too many or too large for this page");
+  if (product(grid) > LIMITS3.chunks || product(a.chunk) > LIMITS3.chunk) no("its parts are too many or too large for this page");
   const one = async (at) => {
-    const b = await read(`${base}/${a.key(at)}`, LIMITS2.chunkBytes);
+    const b = await read(`${base}/${a.key(at)}`, LIMITS3.chunkBytes);
     if (!b) return;
     const first = at.map((v, i2) => v * a.chunk[i2]);
     if (!a.inner) return put(out, a.shape, unpacked(b, product(a.chunk), a.type, a.codec), a.chunk, first);
     const { chunk, atEnd, sum } = a.inner;
     const n = a.chunk.map((v, i2) => v / chunk[i2]);
     const [count, size] = [product(n), product(n) * 16 + (sum ? 4 : 0)];
-    if (count > LIMITS2.chunks || b.length < size) no("its parts are too many, or one is cut off");
+    if (count > LIMITS3.chunks || b.length < size) no("its parts are too many, or one is cut off");
     const start = atEnd ? b.length - size : 0;
     const index = new DataView(b.buffer, b.byteOffset + start, count * 16);
     let i = 0;
@@ -1187,19 +1187,19 @@ function namesOf(x) {
   const o = obj3(x);
   const out = /* @__PURE__ */ new Map();
   const isId2 = (v) => Number.isInteger(v) && v > 0 && v <= 4294967295;
-  const text = (v) => typeof v === "string" && v !== "n/a" ? shownName(v, LIMITS2.name) : "";
-  for (const p of list2(o.properties).slice(0, LIMITS2.labels).map(obj3)) {
+  const text = (v) => typeof v === "string" && v !== "n/a" ? shownName(v, LIMITS3.name) : "";
+  for (const p of list2(o.properties).slice(0, LIMITS3.labels).map(obj3)) {
     if (!isId2(p["label-value"])) continue;
     const [certainty, testedAs, mm] = [text(p.certainty), text(p.tested_as), p.border_error_mm];
     out.set(p["label-value"], {
-      name: typeof p.name === "string" ? shownName(p.name, LIMITS2.name) : "",
+      name: typeof p.name === "string" ? shownName(p.name, LIMITS3.name) : "",
       color: "#ffffff",
       ...certainty ? { certainty } : {},
       ...testedAs ? { testedAs } : {},
       ...typeof mm === "number" && Number.isFinite(mm) ? { borderMm: mm } : {}
     });
   }
-  for (const c of list2(o.colors).slice(0, LIMITS2.labels).map(obj3)) {
+  for (const c of list2(o.colors).slice(0, LIMITS3.labels).map(obj3)) {
     const id = c["label-value"];
     if (isId2(id)) out.set(id, { name: "", ...out.get(id), color: hex(c.rgba) });
   }
@@ -1224,7 +1224,7 @@ async function readLabels(at, read) {
   const { axes, levels } = levelsOf(obj3(list2(ome.multiscales)[0]));
   for (const l of levels) {
     const a = arrayOf(await json(read, `${base}/${l.path}/zarr.json`) ?? no("a level of it is missing"), axes.length);
-    if (product(a.shape) > LIMITS2.voxels) continue;
+    if (product(a.shape) > LIMITS3.voxels) continue;
     const three = (v, fill) => axes.length === 3 ? v : [fill, ...v];
     return {
       values: await readArray(read, `${base}/${l.path}`, a),
@@ -1250,7 +1250,7 @@ async function labelVolumes(at, read, part2) {
     const per = a.chunk.map((v, i) => v / s.chunk[i]);
     const shards = a.shape.map((v, i) => Math.ceil(v / a.chunk[i]));
     const grid = per.map((v, i) => v * shards[i]);
-    if (product(grid) > LIMITS2.inner || product(s.chunk) > LIMITS2.chunk / 8) return no("its parts are too many or too large for this page");
+    if (product(grid) > LIMITS3.inner || product(s.chunk) > LIMITS3.chunk / 8) return no("its parts are too many or too large for this page");
     const count = product(per);
     const kept = /* @__PURE__ */ new Map();
     const indexes = /* @__PURE__ */ new Map();
@@ -1277,7 +1277,7 @@ async function labelVolumes(at, read, part2) {
         const k = ((z * per[1] + y) * per[2] + x) * 16;
         const [from, length] = index ? [index.getBigUint64(k, true), index.getBigUint64(k + 8, true)] : [0n, 0n];
         if (!index || from === 0xffffffffffffffffn && length === 0xffffffffffffffffn) kept.set(id, Promise.resolve(null));
-        else if (length > BigInt(LIMITS2.chunkBytes) || from > BigInt(Number.MAX_SAFE_INTEGER) - length) no("a part of it is cut off");
+        else if (length > BigInt(LIMITS3.chunkBytes) || from > BigInt(Number.MAX_SAFE_INTEGER) - length) no("a part of it is cut off");
         else by.set(key, [...by.get(key) ?? [], { id, from: Number(from), length: Number(length) }]);
       }
       const wait = [];
@@ -1331,7 +1331,7 @@ async function labelVolumes(at, read, part2) {
       first: l.first,
       size,
       async cut(c) {
-        if (!(c.width * c.height <= LIMITS2.cut)) return no("the cut is too large for this page");
+        if (!(c.width * c.height <= LIMITS3.cut)) return no("the cut is too large for this page");
         const need = new Uint8Array(product(grid));
         each(c, (_i, chunk) => {
           need[chunk] = 1;
@@ -2264,7 +2264,7 @@ function areas(url, regions, key, alpha, transform) {
   };
 }
 export {
-  LIMITS2 as LIMITS,
+  LIMITS3 as LIMITS,
   LabelError,
   NO_BETTER,
   UNCHECKED,

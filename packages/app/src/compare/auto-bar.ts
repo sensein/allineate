@@ -1,0 +1,106 @@
+// The bar for aligning two images by software (issue #654): how far it is, with Stop; then what was found, with Keep and Drop. It drives
+// auto-views.ts in the Neuroglancer page. "Align automatically" in the list of images and the tool in Run both come here.
+import type { HandAlign, VolumeInfo } from '@hwseg/core';
+import { h } from '../modes/dom.js';
+import type { AutoEnd, AutoStep, installAutoAlign } from './auto-views.js';
+
+type Views = ReturnType<typeof installAutoAlign>;
+export interface AutoBarOptions {
+  bar: HTMLElement;
+  views(): Views | null;
+  /** lays the image where the fit puts it */
+  apply(beside: number, hand: HandAlign): Promise<void>;
+  /** before and after are on screen: the page hides what does not belong there */
+  busy(on: boolean): void;
+}
+export interface AutoJob {
+  info: VolumeInfo;
+  beside: number;
+  layers: { own: readonly string[]; other: readonly string[] };
+  names: { own: string; other: string };
+}
+export const NOT_CHECKED = 'Fitted by software, not checked.';
+export const stepWords = (p: AutoStep): string =>
+  p.step === 'read' ? `Reading the images: ${p.done} of ${p.total} files` : `Aligning: ${Math.round(100 * p.done)} %`;
+
+export function installAutoBar(o: AutoBarOptions) {
+  const button = (text: string, id: string, title: string, onclick: () => void) =>
+    h('button', { type: 'button', id, title, onclick }, text);
+  const say = h('p', { id: 'ala-say', role: 'status' });
+  const more = h('p', { id: 'ala-more', className: 'al3-how' });
+  const part = h('progress', { id: 'ala-part', max: 1, 'aria-label': 'Progress' });
+  const stop = button('Stop', 'ala-stop', 'The images stay as they are', () => views?.close());
+  const drop = button('Drop it', 'ala-drop', 'The images stay as they were', () => end());
+  const keep = button(
+    'Keep it',
+    'ala-keep',
+    'Lay the image there. "Back to the file\'s place" in the list takes it back',
+    () => void take(),
+  );
+  const close = button('Close', 'ala-close', '', () => end());
+  o.bar.replaceChildren(say, h('div', { className: 'al3-row' }, part, stop, drop, keep, close), more);
+  keep.classList.add('primary');
+  /** the viewer that the work is in: another image has another one */
+  let views: Views | null = null;
+  let found: { beside: number; hand: HandAlign } | null = null;
+  function look(state: '' | 'runs' | 'found' | 'no', text = '', lines: readonly string[] = []): void {
+    o.bar.hidden = !state;
+    part.hidden = stop.hidden = state !== 'runs';
+    drop.hidden = keep.hidden = state !== 'found';
+    close.hidden = state !== 'no';
+    say.textContent = text;
+    more.textContent = lines.join(' ');
+    more.hidden = !lines.length;
+    o.busy(state === 'found');
+  }
+  look('');
+  function end(): void {
+    views?.close();
+    views = found = null;
+    look('');
+  }
+  async function take(): Promise<void> {
+    const f = found;
+    end();
+    if (f) await o.apply(f.beside, f.hand);
+  }
+  return {
+    /** the bar of an image that is gone goes too */
+    refresh(): void {
+      if (views && o.views() !== views) {
+        views = found = null;
+        look('');
+      }
+    },
+    end,
+    /** Aligns, and says what came of it. */
+    async start(j: AutoJob, told: (p: AutoStep) => void = () => {}): Promise<AutoEnd> {
+      const v = o.views();
+      if (!v) return { error: 'The view is still being built.' };
+      if (v.busy || v.on) return { error: 'Two images are being aligned already.' };
+      views = v;
+      found = null;
+      part.removeAttribute('value');
+      look('runs', `Aligning "${j.names.own}" with "${j.names.other}" …`);
+      const r = await v.start({ info: j.info, beside: j.beside, layers: j.layers }, (p) => {
+        if (views !== v) return;
+        part.value = p.step === 'read' ? (0.5 * p.done) / Math.max(1, p.total) : 0.5 + 0.5 * p.done;
+        say.textContent = stepWords(p);
+        told(p);
+      });
+      if (views !== v) return { stopped: true };
+      if ('stopped' in r) look('');
+      else if ('error' in r) look('no', r.error);
+      else if (r.no || !r.hand) look('no', `${r.no ?? 'No fit was found.'} Nothing was changed.`, r.say);
+      else {
+        found = { beside: j.beside, hand: r.hand };
+        look(
+          'found',
+          `${NOT_CHECKED} Compare before and after: "${j.names.other}" is green, "${j.names.own}" is magenta, both together are gray.`,
+          r.say,
+        );
+      }
+      return r;
+    },
+  };
+}

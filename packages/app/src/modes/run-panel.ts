@@ -50,6 +50,8 @@ export interface RunResult {
   code_sha256?: string;
   /** how long it took */
   seconds?: number;
+  /** what it says in its own words, in place of the above */
+  lines?: string[];
 }
 export interface ImageInput {
   layer: string;
@@ -116,6 +118,13 @@ export interface RunDeps {
   keepWork(): Promise<boolean>;
   /** Python runs: what would change its input or lose work waits */
   busy(on: boolean): void;
+  /** aligning two images that are open together (issue #654) */
+  align: {
+    /** the first image, which stays, and those beside it; null: one image alone */
+    images(): { first: string; others: { beside: number; name: string }[] } | null;
+    run(beside: number, onProgress: (p: RunStep) => void): Promise<RunResult>;
+    stop(): void;
+  };
   /** the drawer with the code opened or closed, or changed its size */
   drawer(state: '' | 'open' | 'larger'): void;
 }
@@ -161,6 +170,32 @@ export const pythonModel = (id: string, code: string): RunModel =>
       result: { kind: 'annotation' },
     },
   }) as unknown as RunModel;
+/** The tool that aligns two images: it reads two, and what comes out is a place, not shapes. */
+export const ALIGN = 'align:images';
+const ALIGN_MODEL = {
+  id: ALIGN,
+  label: 'Align two images',
+  status: 'supported',
+  training_data: '',
+  licence: '',
+  limits: [],
+  input: { stains: [] },
+  outputs: { type: 'transform', classes: [] },
+  run: {
+    inputs: [
+      { name: 'fixed', label: 'Stays', forms: ['shown'] },
+      { name: 'moving', label: 'Moves', forms: ['shown'] },
+    ],
+    result: { kind: 'transform' },
+  },
+} as unknown as RunModel;
+const ALIGN_ABOUT = [
+  'Turns, moves, and stretches one image until it fits the other, in the plane on the screen, from where they lie now. It does not bend.',
+  'It runs in this browser, with WebGPU where there is one. No image is sent anywhere.',
+  'Our own code, after the method of FireANTs (Jena, Chaudhari, Gee, Nat Commun 2026, doi 10.1038/s41467-026-72508-3).',
+];
+const ALONE = 'It needs two images that are open together. Choose them in Open data.';
+
 /** the label that a class of a model has in our own lists; the model brings no label of its own */
 const OWN: Record<string, RunLabel> = {
   tissue: { task: 'tissue', cls: 4, label: { source: 'list', list: 'tissue', text: 'tissue', class: 4 } },
@@ -182,6 +217,7 @@ export const inputName = (i: ImageInput): string => {
 const s = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
 /** what a run gave, in short lines */
 export function resultLines(r: RunResult): string[] {
+  if (r.lines) return r.lines;
   if (r.stopped) return ['Stopped. Nothing was added.'];
   if (r.error) return [r.error];
   const points = r.points ? [`${s(r.points, 'point')} not shown: only ng.segmentation gives shapes here.`] : [];
@@ -264,10 +300,23 @@ export function runPanel(d: RunDeps): RunPanel {
   const labelSel = h('select', { id: 'hw-run-label' });
   const problem = h('p', { id: 'hw-run-problem', className: 'hw-warn', role: 'status' });
   const go = h('button', { type: 'button', id: 'hw-run-go', className: 'primary', onclick: () => void run() }, 'Run on this view');
-  const status = runStatus(() => d.hook()?.stopShapes?.());
+  const status = runStatus(() => (aligns() ? d.align.stop() : d.hook()?.stopShapes?.()));
   const resultText = h('div', { role: 'status' });
   const seeBtn = h('button', { type: 'button', id: 'hw-run-see', onclick: () => show('list') }, 'See them in Annotations');
   const resultBox = h('div', { id: 'hw-run-result', hidden: true }, resultText, seeBtn);
+  // aligning: two images, nothing to set, and no shapes
+  const aligns = () => model?.id === ALIGN;
+  const stays = h('p', { id: 'hw-run-stays' });
+  const movesSel = h('select', { id: 'hw-run-moves', onchange: () => render() });
+  const alignBox = h(
+    'section',
+    { id: 'hw-run-align', hidden: true },
+    h('span', { className: 'hw-run-head' }, 'Stays'),
+    stays,
+    h('label', { htmlFor: 'hw-run-moves', className: 'hw-run-head' }, 'Moves'),
+    movesSel,
+  );
+  let alignSig = '';
   const controls = h(
     'div',
     {},
@@ -275,10 +324,11 @@ export function runPanel(d: RunDeps): RunPanel {
     warn,
     about,
     codeRow,
-    h('section', {}, inputHead, imageSel, formBox, planesRow),
+    alignBox,
+    h('section', { dataset: { shapes: '' } }, inputHead, imageSel, formBox, planesRow),
     h(
       'section',
-      {},
+      { dataset: { shapes: '' } },
       h('h3', {}, 'Settings'),
       settingsBox,
       h(
@@ -289,7 +339,12 @@ export function runPanel(d: RunDeps): RunPanel {
         h('span', { className: 'note' }, 'mm² and smaller'),
       ),
     ),
-    h('section', {}, h('label', { htmlFor: 'hw-run-label', className: 'hw-run-head' }, 'Label of the outlines'), labelSel),
+    h(
+      'section',
+      { dataset: { shapes: '' } },
+      h('label', { htmlFor: 'hw-run-label', className: 'hw-run-head' }, 'Label of the outlines'),
+      labelSel,
+    ),
     problem,
     go,
   );
@@ -542,11 +597,15 @@ export function runPanel(d: RunDeps): RunPanel {
     labelSig = '';
     if (!model) return render();
     modelSel.value = model.id;
-    warn.textContent = python() ? 'Check every result.' : warnText(model);
+    alignBox.hidden = !aligns();
+    for (const e of controls.querySelectorAll<HTMLElement>('[data-shapes]')) e.hidden = aligns();
+    warn.textContent = python() ? 'Check every result.' : aligns() ? 'Look whether it fits before you keep it.' : warnText(model);
     about.hidden = python();
     codeRow.hidden = !python();
     aboutText.replaceChildren(
-      ...[model.label, `Learned from: ${model.training_data}`, `License: ${model.licence}`, ...model.limits].map((t) => h('p', {}, t)),
+      ...(aligns() ? ALIGN_ABOUT : [model.label, `Learned from: ${model.training_data}`, `License: ${model.licence}`, ...model.limits]).map(
+        (t) => h('p', {}, t),
+      ),
     );
     const i = input();
     inputHead.textContent = i.label;
@@ -591,6 +650,8 @@ export function runPanel(d: RunDeps): RunPanel {
   const closed = () => (document.body.dataset.hwStart ? 'No image is open.' : '');
   function why(): string {
     if (closed()) return closed();
+    if (aligns())
+      return d.align.images() ? (d.plane() === null ? 'It aligns images in the xy plane. Show that plane to run it.' : '') : ALONE;
     if (!images.length) return asking ? 'Looking at the images …' : NONE;
     if (d.plane() === null) return `${python() ? 'Python' : 'A model'} reads the xy plane. Show that plane to run it.`;
     const out = python()
@@ -606,6 +667,7 @@ export function runPanel(d: RunDeps): RunPanel {
     return out.join(' ');
   }
   async function run() {
+    if (aligns()) return void align();
     const hook = d.hook();
     const spec = labelNow();
     if (!hook?.runShapes || !hook.runShapesPython || !model || running || !spec || d.blind() || why()) return render();
@@ -643,6 +705,39 @@ export function runPanel(d: RunDeps): RunPanel {
       if (r?.found !== undefined) r.seconds = seconds;
       render();
     }
+  }
+  async function align() {
+    if (running || d.blind() || why()) return render();
+    const own = (running = { py: false });
+    ranAt = d.at();
+    [result, news] = [null, false];
+    status.start('You can move the image.', true);
+    render();
+    const r = await d.align
+      .run(+movesSel.value, (p) => {
+        if (running !== own) return;
+        status.set(p);
+        Object.assign(own, { done: undefined, total: undefined }, p);
+        renderMark();
+      })
+      .catch((e: unknown): RunResult => ({ error: String((e as Error)?.message ?? e) }));
+    status.end();
+    if (running !== own) return;
+    running = null;
+    result = r;
+    news = tab !== 'run' && !r.stopped;
+    render();
+  }
+  function renderAlign() {
+    const at = d.align.images();
+    const sig = JSON.stringify(at);
+    if (sig === alignSig) return;
+    alignSig = sig;
+    const was = movesSel.value;
+    stays.textContent = at ? shownText(at.first, 80) : '–';
+    movesSel.replaceChildren(...(at?.others ?? []).map((q) => h('option', { value: String(q.beside) }, shownText(q.name, 80))));
+    movesSel.disabled = !at;
+    if (at?.others.some((q) => String(q.beside) === was)) movesSel.value = was;
   }
   async function start(hook: RunHook, spec: RunLabel, own: typeof running, py: boolean, onProgress: (p: RunStep) => void) {
     const src = code();
@@ -723,9 +818,9 @@ export function runPanel(d: RunDeps): RunPanel {
     }
     if (result && !running && ranAt !== d.at()) [result, news] = [null, false]; // another slab: what was said is about the one before
     if (!models.length && hook?.ready) {
-      models = [...(hook.shapeModels?.() ?? []), pythonModel(EXAMPLE, PYTHON_EXAMPLE), pythonModel(OWN_CODE, '')];
+      models = [...(hook.shapeModels?.() ?? []), ALIGN_MODEL, pythonModel(EXAMPLE, PYTHON_EXAMPLE), pythonModel(OWN_CODE, '')];
       modelSel.replaceChildren(...models.map((m) => h('option', { value: m.id }, modelName(m))));
-      return choose(wanted || models[0]!.id);
+      return choose(wanted || (d.align.images() ? ALIGN : models[0]!.id));
     }
     buttons.forEach((b, i) => {
       const on = (i === 0) === (tab === 'list');
@@ -745,7 +840,9 @@ export function runPanel(d: RunDeps): RunPanel {
     controls.inert = !!running?.py;
     resultBox.hidden = !result || !!running || blind;
     if (!model) return;
-    renderLabels();
+    if (aligns()) renderAlign();
+    else renderLabels();
+    go.textContent = aligns() ? 'Align' : 'Run on this view';
     for (const b of formBox.children) b.setAttribute('aria-pressed', String((b as HTMLElement).dataset.form === form));
     planesRow.hidden = form === 'shown' || !input().planes;
     const at = d.plane();
@@ -766,7 +863,7 @@ export function runPanel(d: RunDeps): RunPanel {
         resultText.replaceChildren(...lines.map((t, i) => h('p', { className: i ? 'note' : '' }, t)));
       }
       resultText.classList.toggle('hw-warn', !!result.error);
-      seeBtn.hidden = !d.hook()?.trace?.proposals?.().length;
+      seeBtn.hidden = aligns() || !d.hook()?.trace?.proposals?.().length;
     }
   }
   return {

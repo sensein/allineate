@@ -97,7 +97,12 @@ function readHand(x) {
     (q) => Array.isArray(q) && q.length === 2 && place(q[0]) && place(q[1]) ? [[...q[0]], [...q[1]]] : null
   );
   if (!points.every(Boolean)) return void 0;
-  return { kind, points, ...o.mirror === true ? { mirror: true } : {} };
+  return {
+    kind,
+    points,
+    ...o.mirror === true ? { mirror: true } : {},
+    ...o.by === "software" ? { by: "software" } : {}
+  };
 }
 
 // packages/core/src/autolook.ts
@@ -127,7 +132,7 @@ var GRAY_RANGE = {
 };
 var TONES = Object.keys(GRAY_RANGE);
 var MOST = 2n ** 64n - 1n;
-var LIMITS = {
+var LIMITS2 = {
   uint8: [0, 255],
   int8: [-128, 127],
   uint16: [0, 65535],
@@ -5371,7 +5376,8 @@ var WORDS = {
   tile: "Computing …",
   compute: "Computing …",
   code: "Computing …",
-  outline: "Making outlines …"
+  outline: "Making outlines …",
+  align: "Aligning …"
 };
 var partDone = (p) => Number.isFinite(p.total) && p.total > 0 && Number.isFinite(p.done) ? Math.min(1, Math.max(0, p.done / p.total)) : null;
 function stepText(p) {
@@ -5452,6 +5458,30 @@ var pythonModel = (id, code) => ({
     result: { kind: "annotation" }
   }
 });
+var ALIGN = "align:images";
+var ALIGN_MODEL = {
+  id: ALIGN,
+  label: "Align two images",
+  status: "supported",
+  training_data: "",
+  licence: "",
+  limits: [],
+  input: { stains: [] },
+  outputs: { type: "transform", classes: [] },
+  run: {
+    inputs: [
+      { name: "fixed", label: "Stays", forms: ["shown"] },
+      { name: "moving", label: "Moves", forms: ["shown"] }
+    ],
+    result: { kind: "transform" }
+  }
+};
+var ALIGN_ABOUT = [
+  "Turns, moves, and stretches one image until it fits the other, in the plane on the screen, from where they lie now. It does not bend.",
+  "It runs in this browser, with WebGPU where there is one. No image is sent anywhere.",
+  "Our own code, after the method of FireANTs (Jena, Chaudhari, Gee, Nat Commun 2026, doi 10.1038/s41467-026-72508-3)."
+];
+var ALONE2 = "It needs two images that are open together. Choose them in Open data.";
 var OWN = {
   tissue: { task: "tissue", cls: 4, label: { source: "list", list: "tissue", text: "tissue", class: 4 } }
 };
@@ -5470,6 +5500,7 @@ var inputName = (i) => {
 };
 var s = (n, what) => `${n} ${what}${n === 1 ? "" : "s"}`;
 function resultLines(r) {
+  if (r.lines) return r.lines;
   if (r.stopped) return ["Stopped. Nothing was added."];
   if (r.error) return [r.error];
   const points = r.points ? [`${s(r.points, "point")} not shown: only ng.segmentation gives shapes here.`] : [];
@@ -5539,10 +5570,22 @@ function runPanel(d) {
   const labelSel = h("select", { id: "hw-run-label" });
   const problem = h("p", { id: "hw-run-problem", className: "hw-warn", role: "status" });
   const go = h("button", { type: "button", id: "hw-run-go", className: "primary", onclick: () => void run2() }, "Run on this view");
-  const status = runStatus(() => d.hook()?.stopShapes?.());
+  const status = runStatus(() => aligns() ? d.align.stop() : d.hook()?.stopShapes?.());
   const resultText = h("div", { role: "status" });
   const seeBtn = h("button", { type: "button", id: "hw-run-see", onclick: () => show("list") }, "See them in Annotations");
   const resultBox = h("div", { id: "hw-run-result", hidden: true }, resultText, seeBtn);
+  const aligns = () => model?.id === ALIGN;
+  const stays = h("p", { id: "hw-run-stays" });
+  const movesSel = h("select", { id: "hw-run-moves", onchange: () => render() });
+  const alignBox = h(
+    "section",
+    { id: "hw-run-align", hidden: true },
+    h("span", { className: "hw-run-head" }, "Stays"),
+    stays,
+    h("label", { htmlFor: "hw-run-moves", className: "hw-run-head" }, "Moves"),
+    movesSel
+  );
+  let alignSig = "";
   const controls = h(
     "div",
     {},
@@ -5550,10 +5593,11 @@ function runPanel(d) {
     warn,
     about,
     codeRow,
-    h("section", {}, inputHead, imageSel, formBox, planesRow),
+    alignBox,
+    h("section", { dataset: { shapes: "" } }, inputHead, imageSel, formBox, planesRow),
     h(
       "section",
-      {},
+      { dataset: { shapes: "" } },
       h("h3", {}, "Settings"),
       settingsBox,
       h(
@@ -5564,7 +5608,12 @@ function runPanel(d) {
         h("span", { className: "note" }, "mm² and smaller")
       )
     ),
-    h("section", {}, h("label", { htmlFor: "hw-run-label", className: "hw-run-head" }, "Label of the outlines"), labelSel),
+    h(
+      "section",
+      { dataset: { shapes: "" } },
+      h("label", { htmlFor: "hw-run-label", className: "hw-run-head" }, "Label of the outlines"),
+      labelSel
+    ),
     problem,
     go
   );
@@ -5803,11 +5852,15 @@ function runPanel(d) {
     labelSig = "";
     if (!model) return render();
     modelSel.value = model.id;
-    warn.textContent = python() ? "Check every result." : warnText(model);
+    alignBox.hidden = !aligns();
+    for (const e of controls.querySelectorAll("[data-shapes]")) e.hidden = aligns();
+    warn.textContent = python() ? "Check every result." : aligns() ? "Look whether it fits before you keep it." : warnText(model);
     about.hidden = python();
     codeRow.hidden = !python();
     aboutText.replaceChildren(
-      ...[model.label, `Learned from: ${model.training_data}`, `License: ${model.licence}`, ...model.limits].map((t) => h("p", {}, t))
+      ...(aligns() ? ALIGN_ABOUT : [model.label, `Learned from: ${model.training_data}`, `License: ${model.licence}`, ...model.limits]).map(
+        (t) => h("p", {}, t)
+      )
     );
     const i = input();
     inputHead.textContent = i.label;
@@ -5849,6 +5902,8 @@ function runPanel(d) {
   const closed = () => document.body.dataset.hwStart ? "No image is open." : "";
   function why() {
     if (closed()) return closed();
+    if (aligns())
+      return d.align.images() ? d.plane() === null ? "It aligns images in the xy plane. Show that plane to run it." : "" : ALONE2;
     if (!images.length) return asking ? "Looking at the images …" : NONE;
     if (d.plane() === null) return `${python() ? "Python" : "A model"} reads the xy plane. Show that plane to run it.`;
     const out2 = python() ? [
@@ -5860,6 +5915,7 @@ function runPanel(d) {
     return out2.join(" ");
   }
   async function run2() {
+    if (aligns()) return void align();
     const hook = d.hook();
     const spec = labelNow();
     if (!hook?.runShapes || !hook.runShapesPython || !model || running2 || !spec || d.blind() || why()) return render();
@@ -5895,6 +5951,37 @@ function runPanel(d) {
       if (r?.found !== void 0) r.seconds = seconds;
       render();
     }
+  }
+  async function align() {
+    if (running2 || d.blind() || why()) return render();
+    const own = running2 = { py: false };
+    ranAt = d.at();
+    [result, news] = [null, false];
+    status.start("You can move the image.", true);
+    render();
+    const r = await d.align.run(+movesSel.value, (p) => {
+      if (running2 !== own) return;
+      status.set(p);
+      Object.assign(own, { done: void 0, total: void 0 }, p);
+      renderMark();
+    }).catch((e) => ({ error: String(e?.message ?? e) }));
+    status.end();
+    if (running2 !== own) return;
+    running2 = null;
+    result = r;
+    news = tab !== "run" && !r.stopped;
+    render();
+  }
+  function renderAlign() {
+    const at = d.align.images();
+    const sig = JSON.stringify(at);
+    if (sig === alignSig) return;
+    alignSig = sig;
+    const was = movesSel.value;
+    stays.textContent = at ? shownText(at.first, 80) : "–";
+    movesSel.replaceChildren(...(at?.others ?? []).map((q) => h("option", { value: String(q.beside) }, shownText(q.name, 80))));
+    movesSel.disabled = !at;
+    if (at?.others.some((q) => String(q.beside) === was)) movesSel.value = was;
   }
   async function start(hook, spec, own, py, onProgress) {
     const src = code();
@@ -5966,9 +6053,9 @@ function runPanel(d) {
     }
     if (result && !running2 && ranAt !== d.at()) [result, news] = [null, false];
     if (!models.length && hook?.ready) {
-      models = [...hook.shapeModels?.() ?? [], pythonModel(EXAMPLE, PYTHON_EXAMPLE), pythonModel(OWN_CODE, "")];
+      models = [...hook.shapeModels?.() ?? [], ALIGN_MODEL, pythonModel(EXAMPLE, PYTHON_EXAMPLE), pythonModel(OWN_CODE, "")];
       modelSel.replaceChildren(...models.map((m) => h("option", { value: m.id }, modelName(m))));
-      return choose(wanted2 || models[0].id);
+      return choose(wanted2 || (d.align.images() ? ALIGN : models[0].id));
     }
     buttons.forEach((b, i) => {
       const on = i === 0 === (tab === "list");
@@ -5988,7 +6075,9 @@ function runPanel(d) {
     controls.inert = !!running2?.py;
     resultBox.hidden = !result || !!running2 || blind;
     if (!model) return;
-    renderLabels();
+    if (aligns()) renderAlign();
+    else renderLabels();
+    go.textContent = aligns() ? "Align" : "Run on this view";
     for (const b of formBox.children) b.setAttribute("aria-pressed", String(b.dataset.form === form));
     planesRow.hidden = form === "shown" || !input().planes;
     const at = d.plane();
@@ -6009,7 +6098,7 @@ function runPanel(d) {
         resultText.replaceChildren(...lines.map((t, i) => h("p", { className: i ? "note" : "" }, t)));
       }
       resultText.classList.toggle("hw-warn", !!result.error);
-      seeBtn.hidden = !d.hook()?.trace?.proposals?.().length;
+      seeBtn.hidden = aligns() || !d.hook()?.trace?.proposals?.().length;
     }
   }
   return {
@@ -6104,7 +6193,7 @@ function blocksAround(views, layer, box) {
 var SET_SCHEMA = "allineate.review-set";
 var ANSWERS_SCHEMA = "allineate.review-answers";
 var VERSION2 = "1.0.0";
-var LIMITS2 = {
+var LIMITS3 = {
   bytes: 25e6,
   structures: 2e3,
   places: 2e3,
@@ -6130,7 +6219,7 @@ function readReviewSet(text4) {
     return void 0;
   };
   const end = () => ({ set: null, problems });
-  if (text4.length > LIMITS2.bytes) return bad("file", `larger than ${LIMITS2.bytes / 1e6} MB`), end();
+  if (text4.length > LIMITS3.bytes) return bad("file", `larger than ${LIMITS3.bytes / 1e6} MB`), end();
   let j;
   try {
     j = JSON.parse(text4);
@@ -6189,7 +6278,7 @@ function readReviewSet(text4) {
     };
   }
   const images = {};
-  for (const [id2, v] of map(j, "images", LIMITS2.images)) {
+  for (const [id2, v] of map(j, "images", LIMITS3.images)) {
     const w = `images.${id2}`;
     const o = isObj3(v) ? v : (bad(w, "not an object"), {});
     const size4 = (x) => x === null || isNum(x) && x >= 1e-6 && x <= 1e6;
@@ -6253,7 +6342,7 @@ function readReviewSet(text4) {
   }
   const places = [];
   const seenPlace = /* @__PURE__ */ new Map();
-  for (const [i, v] of list3(j, "places", "", LIMITS2.places).entries()) {
+  for (const [i, v] of list3(j, "places", "", LIMITS3.places).entries()) {
     const o = isObj3(v) ? v : (bad(`places[${i}]`, "not an object"), {});
     const id2 = str2(o, "id", `places[${i}]`, 100, true) ?? "";
     const w = `places[${i}]${id2 ? ` "${id2}"` : ""}`;
@@ -6299,7 +6388,7 @@ function readReviewSet(text4) {
   const structures = [];
   const seen = /* @__PURE__ */ new Set();
   let all = 0;
-  for (const [i, v] of list3(j, "structures", "", LIMITS2.structures).entries()) {
+  for (const [i, v] of list3(j, "structures", "", LIMITS3.structures).entries()) {
     const o = isObj3(v) ? v : (bad(`structures[${i}]`, "not an object"), {});
     const id2 = str2(o, "id", `structures[${i}]`, 100, true) ?? "";
     const w = `structures[${i}]${id2 ? ` "${id2}"` : ""}`;
@@ -6316,11 +6405,11 @@ function readReviewSet(text4) {
     const color = str2(o, "color", w, 7);
     if (color && !/^#[0-9a-fA-F]{6}$/.test(color)) bad(`${w}.color`, "a color such as #ff6a4d");
     let points = 0;
-    const versions = list3(o, "versions", `${w}.`, LIMITS2.versions).map((q, k) => {
+    const versions = list3(o, "versions", `${w}.`, LIMITS3.versions).map((q, k) => {
       const vw = `${w}.versions[${k}]`;
       const vo = isObj3(q) ? q : (bad(vw, "not an object"), {});
       if (!Number.isInteger(vo.version) || vo.version < 0) bad(`${vw}.version`, "a whole number");
-      const shapes = list3(vo, "shapes", `${vw}.`, LIMITS2.shapes).map((s2, n) => {
+      const shapes = list3(vo, "shapes", `${vw}.`, LIMITS3.shapes).map((s2, n) => {
         const sw = `${vw}.shapes[${n}]`;
         const so = isObj3(s2) ? s2 : (bad(sw, "not an object"), {});
         const closed = so.closed !== false;
@@ -6340,7 +6429,7 @@ function readReviewSet(text4) {
     });
     if (versions.some((q, k) => k > 0 && q.version <= versions[k - 1].version)) bad(`${w}.versions`, "the numbers must go up");
     all += points;
-    if (points > LIMITS2.points) bad(w, `more than ${LIMITS2.points} points`);
+    if (points > LIMITS3.points) bad(w, `more than ${LIMITS3.points} points`);
     structures.push({
       id: id2,
       place,
@@ -6353,10 +6442,10 @@ function readReviewSet(text4) {
       versions
     });
   }
-  if (all > LIMITS2.allPoints) bad("structures", `more than ${LIMITS2.allPoints} points in all`);
+  if (all > LIMITS3.allPoints) bad("structures", `more than ${LIMITS3.allPoints} points in all`);
   const hidden = {};
   if (j.hidden !== void 0) {
-    for (const [id2, v] of map(j, "hidden", LIMITS2.structures)) {
+    for (const [id2, v] of map(j, "hidden", LIMITS3.structures)) {
       const w = `hidden.${id2}`;
       if (!seen.has(id2)) bad(w, "no structure with this id");
       const o = isObj3(v) ? v : (bad(w, "not an object"), {});
@@ -6419,15 +6508,15 @@ function otherPlaces(im, shown) {
     return text4("where they fit together", "Switch “Strips where the files put them” off to answer; if it is off, reload the page.");
   return text4(`at ${im.strip_places} places, the page has ${shown} ones`, "Ask for a new set.");
 }
-var ALONE2 = /^[A-Z][A-Za-z]?\d+\w*\b|\b(layers?|areas?|fields?|laminae?|regions?|zones?) ([IVX]+|\d+|[A-Z]{1,3}\d*)\b/;
+var ALONE3 = /^[A-Z][A-Za-z]?\d+\w*\b|\b(layers?|areas?|fields?|laminae?|regions?|zones?) ([IVX]+|\d+|[A-Z]{1,3}\d*)\b/;
 var MANY = /\b(vessel|capillary|arteriole|venule|cell|neuron|axon|space|artifact|slit)\b/i;
 var a = (name) => `${/^[aeiou]/i.test(name) ? "an" : "a"} ${name}`;
-var withArticle = (name) => /^(the|a|an) /i.test(name) || ALONE2.test(name) ? name : MANY.test(name) && !/ (layer|zone) *$/i.test(name) ? a(name) : `the ${name}`;
+var withArticle = (name) => /^(the|a|an) /i.test(name) || ALONE3.test(name) ? name : MANY.test(name) && !/ (layer|zone) *$/i.test(name) ? a(name) : `the ${name}`;
 var nameQuestion = (s2) => {
   const { text: text4 } = s2.label;
-  if (ALONE2.test(text4) && /\b(layers|areas|fields|laminae|regions|zones)\b/i.test(text4)) return `Are these ${text4}?`;
+  if (ALONE3.test(text4) && /\b(layers|areas|fields|laminae|regions|zones)\b/i.test(text4)) return `Are these ${text4}?`;
   if (s2.coverage === "whole") return `Is this ${withArticle(text4)}?`;
-  return ALONE2.test(text4) ? `Is this ${text4}?` : /[^su]s$/i.test(text4) ? `Are these ${text4}?` : `Is each of these ${a(text4)}?`;
+  return ALONE3.test(text4) ? `Is this ${text4}?` : /[^su]s$/i.test(text4) ? `Are these ${text4}?` : `Is each of these ${a(text4)}?`;
 };
 var outlineQuestion = (s2) => s2.coverage === "sample" ? "Are the outlined ones right?" : shownVersion(s2).shapes.every((q) => !q.closed) ? "Is the line in the right place?" : "Is the outline right?";
 var outlineRule = (s2) => {
@@ -6704,12 +6793,12 @@ function readAnswers(text4, set, sha256) {
 }
 var LINK_MAX = 6e4;
 async function packSet(text4) {
-  const word = await packText(text4, LIMITS2.bytes, "deflate-raw").catch(() => null);
+  const word = await packText(text4, LIMITS3.bytes, "deflate-raw").catch(() => null);
   return word && word.length <= LINK_MAX ? word : null;
 }
 async function unpackSet(word) {
   if (word.length > LINK_MAX) throw new Error("the link is cut or changed");
-  return unpackText(word, LIMITS2.bytes, "deflate-raw").catch(() => {
+  return unpackText(word, LIMITS3.bytes, "deflate-raw").catch(() => {
     throw new Error("the link is cut or changed");
   });
 }
@@ -7317,8 +7406,8 @@ function installStructures(o) {
   };
   let placesWere = "";
   let looking = false;
-  const moved = () => !!shell.stripPlaces && shell.stripPlaces !== placesWere;
-  const canAnswer = () => ready && picture3 && !moved() && beside() === null;
+  const moved2 = () => !!shell.stripPlaces && shell.stripPlaces !== placesWere;
+  const canAnswer = () => ready && picture3 && !moved2() && beside() === null;
   const placeOf = (s2) => set.places.find((p) => p.id === s2.place);
   const imageOf = (s2) => set.images[placeOf(s2).image];
   const byIdOf = (id) => set?.structures.find((s2) => s2.id === id) ?? null;
@@ -9200,7 +9289,7 @@ Cancel, and press "Save my answers" to keep them.`);
       if (active) {
         quiet(true);
         const s2 = byIdOf(chosen);
-        if (ready && !looking && s2 && moved()) {
+        if (ready && !looking && s2 && moved2()) {
           placesWere = shell.stripPlaces;
           drawOutlines();
           void waitPicture(s2, goes);
@@ -9896,6 +9985,11 @@ async function installModes(o) {
       if (on && !waiting.on) closePop();
       waiting.set(on);
     },
+    align: {
+      images: () => shell.align?.images() ?? null,
+      run: (beside, told) => shell.align?.run(beside, told) ?? Promise.resolve({ error: "Not here." }),
+      stop: () => shell.align?.stop()
+    },
     drawer: (state) => {
       document.body.dataset.hwCode = state;
       ngResize();
@@ -10090,18 +10184,18 @@ async function installModes(o) {
     if (e.button || e.target.closest("button")) return;
     const r = displayPop.getBoundingClientRect();
     const [dx, dy] = [e.clientX - r.left, e.clientY - r.top];
-    let moved = false;
+    let moved2 = false;
     const move = (m) => {
       if (m.pointerId !== e.pointerId) return;
-      moved ||= Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) > 3;
-      if (moved) putDisplay(m.clientX - dx, m.clientY - dy);
+      moved2 ||= Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) > 3;
+      if (moved2) putDisplay(m.clientX - dx, m.clientY - dy);
     };
     const end = (m) => {
       if (m.pointerId !== e.pointerId) return;
       displayHead.removeEventListener("pointermove", move);
       for (const k of ["pointerup", "pointercancel"]) displayHead.removeEventListener(k, end);
       const at = displayPop.getBoundingClientRect();
-      if (moved) putDisplay(at.left, at.top);
+      if (moved2) putDisplay(at.left, at.top);
     };
     displayHead.setPointerCapture(e.pointerId);
     displayHead.addEventListener("pointermove", move);
