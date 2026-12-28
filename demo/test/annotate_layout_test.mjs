@@ -3,12 +3,14 @@
 import { chromium } from 'playwright';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { ctl } from './controls.mjs';
+import { recordedLists } from './archive_lists.mjs';   // no list of files is asked of the archive (#414)
 const PORT = +(process.env.PORT || 8467), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 500) : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+recordedLists(browser);
 const SIZES = [['1728x1000', 1728, 1000, false], ['1440x790', 1440, 790, false], ['1194x834', 1194, 834, true], ['834x1194', 834, 1194, true]];
 /** what does not fit its box, and what lies outside the window or under something else */
 const problems = (p) => p.evaluate(() => {
@@ -16,12 +18,13 @@ const problems = (p) => p.evaluate(() => {
   if (document.documentElement.scrollHeight > innerHeight || document.documentElement.scrollWidth > innerWidth) out.push('the page scrolls');
   for (const e of document.querySelectorAll('.hw-panel, #hw-labels, #hw-shape, #hw-top')) if (seen(e) && (e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1)) out.push(`${name(e)} is cut: ${e.scrollWidth}x${e.scrollHeight} in ${e.clientWidth}x${e.clientHeight}`);
   for (const e of document.querySelectorAll('#hw-rail button, #hw-planenav :is(button, select, input), #hw-labels :is(button, select, input), #hw-shape :is(button, select)')) {
-    if (!seen(e) || e.closest('.hw-pop')) continue; const r = e.getBoundingClientRect(), top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    if (!seen(e) || e.closest('.hw-pop') || (e.closest('#hw-marks') && matchMedia('(pointer: coarse)').matches)) continue;   // with fingers the slider takes the taps for the marks (touch_test.mjs)
+    const r = e.getBoundingClientRect(), top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
     if (r.x < 0 || r.y < 0 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5 || !(e === top || e.contains(top) || (top && top.contains(e)))) out.push(`${name(e)} is not in reach`); }
   return out; });
 for (const [size, width, height, touch] of SIZES) {
   const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch }), p = await ctx.newPage(); p.on('pageerror', (e) => check(`${size}: page error`, false, e.message));
-  await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
+  await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
   const wait = (f, a = null, ms = 15000) => p.waitForFunction(f, a, { timeout: ms }).then(() => true, () => false);
   for (const set of ['regions', 'layers']) { await p.click('#hw-label'); await p.selectOption('#trace-task', set); await sleep(300); await p.keyboard.press('Escape'); const bad = await problems(p); check(`${size}: everything is on screen with the label set ${set}`, !bad.length, bad.join('; ')); }
   await ctl(p, '#trace-task', 'regions');
@@ -34,7 +37,7 @@ for (const [size, width, height, touch] of SIZES) {
   { const r = await rows(); check(`${size}: the shape that was just drawn is marked in the list, on screen`, r.length === 3 && r[2].on && r[2].seen && r.filter((x) => x.on).length === 1, JSON.stringify(r)); }
   const high = () => p.$eval('#ng', (e) => e.getBoundingClientRect().height), drawn = await high();
   await p.click('#hw-rail button[data-tool="edit"]'); await p.click('#regions-list li[data-id]:nth-child(1 of [data-id]) .region-go'); await wait(() => document.querySelector('#regions-list li[data-id]').getAttribute('aria-current') === 'true'); await sleep(300);
-  { const r = await rows(), bad = await problems(p); check(`${size}: Edit shows its buttons, and the shape stays in view in the list`, r[0].on && r[0].seen && await p.isVisible('#trace-del-shape') && !(await p.isVisible('#hw-add')) && !bad.length, JSON.stringify([r, bad])); }
+  { const r = await rows(), bad = await problems(p); check(`${size}: Edit shows its buttons, and the shape stays in view in the list`, r[0].on && r[0].seen && await p.isVisible('#trace-simplify-shape') && await p.isVisible('#regions-list li[aria-current] .region-del') && !(await p.isVisible('#hw-add')) && !bad.length, JSON.stringify([r, bad])); }
   await p.click('#hw-rail button[data-tool="freehand"]'); await p.click('#hw-fill'); await sleep(200); check(`${size}: and with "Close and fill" on`, await high() === drawn && await p.isVisible('#hw-sub'), `${drawn} ${await high()}`); { const bad = await problems(p); check(`${size}: every button of a drawing tool is in reach`, !bad.length, bad.join('; ')); } await p.click('#hw-fill'); await p.click('#hw-rail button[data-tool="edit"]');
   check(`${size}: the image keeps its height in Edit`, await high() === drawn, `${drawn} ${await high()}`);
   await p.screenshot({ path: path.join(SHOTS, `annotate_${size}.png`) });
@@ -86,7 +89,7 @@ for (const [size, width, height, touch] of SIZES) {
   await ctx.close();
 }
 { // Esc with the keyboard in the image: the shape first, then the tool. A click on an outline adds no point.
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 790 } }), p = await ctx.newPage(); await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`);
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 790 } }), p = await ctx.newPage(); await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01`);
   await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
   const T = (f) => p.evaluate(`(() => { const t = window.__shell.hook().trace; return ${f}; })()`), b = await p.locator('#ng').boundingBox(), at = (x, y) => [b.x + b.width / 2 + x, b.y + b.height / 2 + y];
   const focused = () => p.evaluate(() => document.activeElement.id === 'ng'), go = async (x, y) => { await p.mouse.move(...at(x, y), { steps: 4 }); };
@@ -102,7 +105,7 @@ for (const [size, width, height, touch] of SIZES) {
   await p.keyboard.press('Control+z'); await sleep(500); check('undo takes it away, and no point is chosen', (await T('t.shapes()[0].vertices.length')) === n && (await T('t.selection().vertex')) === null, await T('JSON.stringify(t.selection())')); await ctx.close();
 }
 { // a tool that is picked in the first moment, before the page has noticed the new viewer, stays
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 790 } }), p = await ctx.newPage(); await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`);
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 790 } }), p = await ctx.newPage(); await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01`);
   await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); if (!(h && h.ready && h.trace)) return false; const t = document.getElementById('trace-tool'); t.value = 'polygon'; t.dispatchEvent(new Event('change')); return true; }, null, { timeout: 120000, polling: 'raf' });
   await sleep(1500); const tool = await p.evaluate(() => { const o = window.__shell.hook().trace.options(); return [o.on, o.tool].join(' '); }); check('a tool picked as soon as the viewer is there stays', tool === 'true polygon', tool); await ctx.close();
 }

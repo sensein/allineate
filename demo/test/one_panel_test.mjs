@@ -6,19 +6,21 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { ctl } from './controls.mjs';
+import { recordedLists } from './archive_lists.mjs';   // no list of files is asked of the archive (#414)
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8461), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
   if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
   r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(PORT);
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+recordedLists(browser);
 const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
 const checks = [], problems = []; page.on('pageerror', (e) => problems.push(e.message.slice(0, 200)));
 const check = (name, ok, detail = '') => { checks.push(ok); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const done = async () => { check('no page errors', !problems.length, problems.join('; ')); await page.screenshot({ path: path.join(OUT, 'one_panel.png') }).catch(() => {}); await browser.close(); srv.close();
   const bad = checks.filter((c) => !c).length; console.log(`one_panel: ${checks.length - bad}/${checks.length} passed in ${((Date.now() - t0) / 1000).toFixed(0)} s`); process.exit(bad ? 1 : 0); };
 
-await page.goto(`http://localhost:${PORT}/?app=annotate`);
+await page.goto(`http://localhost:${PORT}/?app=annotate&sub=MITU01`);
 await page.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return !!(h && h.ready && h.trace); }, null, { timeout: 150000 });
 const frame = page.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
 await frame.waitForFunction(() => window.viewer.layout.toJSON() === 'xy' && (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 });

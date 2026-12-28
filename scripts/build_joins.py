@@ -6,14 +6,14 @@ Input:
   a slab. Its columns *_with_proposed_height_um go with the voxel height of the same row. The page takes both, so that stains whose
   height is stated differently lie on each other. Never mix the proposed height with places for the stated one.
 - one JSON line per seam from scripts/seams/measure.py: which strip is the sharper one, and so the cut.
-- brightness from scripts/seams/brightness.mjs: the log of the lower strip against the upper one, in the same tissue at the cut, for
-  the stored values and for even illumination. That script needs the cuts, so this one runs twice, first without it.
+
+The brightness of the lower strip against the upper one is 0 here. scripts/seams/light.py measures it afterwards; it needs the cuts.
 
 For each acquisition, one stain whose stated places are in order gives the page's places: the middles of its strips stay where they are
 stated, up to one shift for the whole slab. All other stains follow by their true places. So tissue that the fit puts together lies together on the
 page (tests/test_strip_places.py checks it for every slab).
 
-    python3 scripts/build_joins.py --version 3.4 <list>/strip_corrections.tsv <measured>/part*.jsonl [<brightness>/b*.jsonl] demo/joins.json
+    python3 scripts/build_joins.py --version 3.4 <list>/strip_corrections.tsv <measured>/part*.jsonl demo/joins.json
 """
 import collections
 import csv
@@ -56,16 +56,6 @@ def sharper(blocks, overlap):
     return float(k[inside][gain[inside].argmax()])
 
 
-def light(blocks, which):
-    """log of the mean brightness, lower against upper strip. The mean, because a blurred strip has dimmer cells and a brighter
-    background than a sharp one, but the same mean."""
-    w = np.array([0.15, 0.225, 0.25, 0.225, 0.12, 0.03])  # the parts of the voxels around the percentiles 5, 25, 50, 75, 95, 99
-    both = np.array([[np.log(np.dot(np.exp(v), w)) for v in b[which]] for b in blocks if b[which]]).reshape(-1, 2)
-    # the brightest blocks: in dark ones the difference is that of the background
-    d = [b - a for a, b in both if a + b > both.sum(1).max() - 2]
-    return round(float(np.clip(np.median(d), -2, 2)), 3) + 0.0 if d else 0.0
-
-
 def near(s):
     return np.abs(s["true_mid"] - s["stated_mid"])[[0, 2]].max() < FAR_UM
 
@@ -87,7 +77,7 @@ def in_order(strips):
 
 def main(version, files, out):
     slabs = collections.defaultdict(lambda: collections.defaultdict(list))
-    seams, bright, heights = {}, {}, {}
+    seams, heights = {}, {}
     copies = collections.defaultdict(lambda: collections.defaultdict(list))
     for f in files:
         if f.endswith(".tsv"):
@@ -111,9 +101,7 @@ def main(version, files, out):
             continue
         for line in open(f):
             r = json.loads(line)
-            if "a" not in r:
-                bright[(r["za"], r["zb"])] = r["blocks"]
-            elif good_blocks(r) or (r["za"], r["zb"]) not in seams:
+            if good_blocks(r) or (r["za"], r["zb"]) not in seams:
                 seams[(r["za"], r["zb"])] = r
     table, count = {}, collections.Counter()
     for key in sorted(slabs):
@@ -150,7 +138,7 @@ def main(version, files, out):
                     continue
                 how = next((v for k, v in HOW.items() if b["how"].startswith(k)), 0)
                 part = cuts.get(a["c"], usual)
-                rows.append([a["c"], b["c"], round(lap + part * (N - lap)), how, *[light(bright.get((a["zarr"], b["zarr"]), []), w) for w in "se"]])
+                rows.append([a["c"], b["c"], round(lap + part * (N - lap)), how, 0.0, 0.0])
                 count[how] += 1
             h = round(collections.Counter(s["h"] for s in strips).most_common(1)[0][0], 4)
             copied = copies[key].get(st)

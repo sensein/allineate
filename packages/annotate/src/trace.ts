@@ -356,6 +356,8 @@ export interface Shape {
   color?: string;
   /** a name that a person typed for this one shape; absent: the page names it after its label (Cortex 1) */
   name?: string;
+  /** its number within its label, given when it was drawn (numbers.ts); absent: not numbered yet */
+  number?: number;
   /** what people said about it (comments.ts); a link does not carry them */
   records?: readonly Rec[];
 }
@@ -370,6 +372,10 @@ export function shapeName(n: unknown): string | null {
   const t = n.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').trim();
   return t.slice(0, LABEL_MAX).trim() || null;
 }
+
+/** A shape's number within its label as shapes store it: a whole number from 1; null for anything else. */
+export const shapeNumber = (n: unknown): number | null =>
+  Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 1e6 ? (n as number) : null;
 
 /** A new shape id: 's' and 10 base-36 characters (random; unique enough within one label document). */
 export function shapeId(rand: () => number = Math.random): string {
@@ -464,6 +470,7 @@ export function shapeMeta(s: Shape): Record<string, unknown> {
     ...(s.params ? { params: s.params } : {}),
     ...(s.color ? { color: s.color } : {}),
     ...(s.name ? { name: s.name } : {}),
+    ...(s.number ? { number: s.number } : {}),
   };
 }
 
@@ -500,6 +507,7 @@ export function shapeFromMeta(
       : {}),
     ...(shapeColor(m.color) ? { color: shapeColor(m.color)! } : {}),
     ...(shapeName(m.name) ? { name: shapeName(m.name)! } : {}),
+    ...(shapeNumber(m.number) ? { number: shapeNumber(m.number)! } : {}),
   };
 }
 
@@ -927,7 +935,7 @@ export function applyShapeOp(
   const idx = (i: number, max: number) => Number.isInteger(i) && i >= 0 && i < max;
   switch (o.op) {
     case 'move':
-      if (!idx(o.i, n) || !finite(o.v)) return { error: 'no such vertex' };
+      if (!idx(o.i, n) || !finite(o.v)) return { error: 'no such point' };
       vs[o.i] = [o.v[0], o.v[1]];
       return { ...same, vertices: vs };
     case 'insert':
@@ -935,9 +943,9 @@ export function applyShapeOp(
       vs.splice(o.i, 0, [o.v[0], o.v[1]]);
       return { ...same, vertices: vs };
     case 'delete':
-      if (!idx(o.i, n)) return { error: 'no such vertex' };
+      if (!idx(o.i, n)) return { error: 'no such point' };
       if (n - 1 < minVertices(s.kind))
-        return { error: `a ${s.kind} needs at least ${minVertices(s.kind)} vertices: delete the shape instead` };
+        return { error: `a ${s.kind} needs at least ${minVertices(s.kind)} points: delete the shape instead` };
       vs.splice(o.i, 1);
       return { ...same, vertices: vs };
     case 'translate':

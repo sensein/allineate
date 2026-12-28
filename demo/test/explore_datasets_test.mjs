@@ -1,7 +1,8 @@
 // Explore with more than the built-in dataset (issues #289, #272): datasets and entries from demo/collections (answered here, so the test
 // does not depend on what the site lists or on the archive), a link that filters the list, the dataset's license and citation, subjects of
 // the same name in two datasets, a stain that only Neuroglancer opens yet, an image opened by its asset with the list beside it, next and
-// previous past an image that cannot be opened, and a link to a view that carries the filter. Env: SITE, SHOT_DIR, PORT
+// previous past an image that cannot be opened, a link to a view that carries the filter, and a slab opened with the pickers while the list
+// is on its way (#379). Env: SITE, SHOT_DIR, PORT
 import * as D from './display.mjs';
 import { chromium } from 'playwright';
 import jpeg from 'jpeg-js';
@@ -90,7 +91,7 @@ check('... and nothing of the built-in dataset was asked for', !ofSlabs(p).lengt
 { const e = await fresh(listLink({ filter: { dataset: '000009' } })); check('a dataset without a list: no image, and the page says how to choose one', await until(e, () => !document.getElementById('openwait').hidden && /^No image is open\. Choose one/.test(document.getElementById('openwait').textContent), null, 40000) && await e.evaluate(() => !window.__shell.current), await e.textContent('#openwait')); await e.waitForTimeout(2000); check('... and nothing of the built-in dataset either', !ofSlabs(e).length, ofSlabs(e).slice(0, 3).join(' ')); await e.context().close(); }
 { const made = sets['index.json'].datasets[1].front; made.view = { ui: { image: { v: 2, id: 'f' + '9'.repeat(64), files: [{ asset: id(9), dandiset: '000001', version: '0.1.0', path: 'sub-M1/9' }], options: {}, voxel: [null, 1, 1], shape: 'plane' } }, ng: { layers: [] } };
   const e = await fresh(listLink({ filter: { dataset: '000001' } })); check('the image of the card is gone: the first of the list opens', await shows(e, 1), await e.textContent('#openfail')); check('... and the page asked for the one of the card first', e.asked.some((u) => u.includes(id(9)))); delete made.view; await e.context().close(); }
-{ const e = await fresh(listLink({ filter: {} })); check('without a dataset in the link the built-in one opens (so the two checks above can fail)', await until(e, () => { const c = window.__shell.current; return !!c && !c.image; }) && await e.waitForTimeout(3000).then(() => ofSlabs(e).length > 0)); await e.context().close(); }
+{ const e = await fresh(`${listLink({ filter: {} })}&sub=MITU01`); check('with a subject of the built-in dataset in the link that one opens (so the two checks above can fail)', await until(e, () => { const c = window.__shell.current; return !!c && !c.image; }) && await e.waitForTimeout(3000).then(() => ofSlabs(e).length > 0)); await e.context().close(); }
 const line = () => p.evaluate(() => getComputedStyle(document.getElementById('hw-ex-dataset')).whiteSpace), short = await line(); await p.click('#hw-ex-dataset'); check('a click unfolds it', short === 'nowrap' && (await line()) === 'normal' && (await p.getAttribute('#hw-ex-dataset', 'aria-expanded')) === 'true', `${short} -> ${await line()}`); await p.click('#hw-ex-dataset');
 check('the order says that the data state it', (await p.textContent('#hw-ex-order-note')) === 'As the data state it for M1.', await p.textContent('#hw-ex-order-note'));
 check('a list that cannot be read is left out, and the page says so', /The list of Broken list could not be read/.test(await p.textContent('#hw-ex-said')), await p.textContent('#hw-ex-said'));
@@ -112,7 +113,7 @@ await p.selectOption('#hw-ex-group', ''); await p.selectOption('#hw-ex-set', '00
 await p.click('#hw-ex-list .hw-ex-card[data-sample="1"] .hw-ex-open');
 check('Open shows the image, and Explore stays', await until(p, () => document.body.dataset.hwMode === 'explore' && document.body.dataset.hwExplore === 'view', null, 20000) && await shows(p, 1), await p.evaluate(() => JSON.stringify([window.__shell.current?.image?.name, document.body.dataset.hwMode, document.body.dataset.hwExplore])));
 check('what the entry says goes with the image, and the panel names it', await p.evaluate(() => { const q = window.__shell.current.image.planes[0]; return q.section === '1' && q.contrast === 'Nissl'; }) && /M1 · sample 1/.test(await p.textContent('#hw-ex-title')) && /Made-up sections/.test(await p.textContent('#hw-ex-meta')) && !(await visible(p, '#hw-ex-sidecar')));
-await D.open(p); check('the panel has what this image has to set, without the presets of the slabs', await p.isVisible('#ci-more') && await p.isVisible('#ci') && !(await p.isVisible('#ch-presets')), (await p.innerText('#chanpanel')).replace(/\s+/g, ' ').slice(0, 200)); await D.open(p, false);
+await D.open(p); check('the panel has what this image has to set, and no colors of channels', await p.isVisible('#ci-more') && await p.isVisible('#ci') && !(await p.isVisible('#ci-all')), (await p.innerText('#chanpanel')).replace(/\s+/g, ' ').slice(0, 200)); await D.open(p, false);
 check('the card on screen is marked', await until(p, () => document.querySelector('#hw-ex-list [aria-current]')?.dataset.key === '000001:M1/1', null, 5000)); await p.screenshot({ path: path.join(SHOTS, 'explore_datasets_view.png') });
 await p.evaluate(() => document.activeElement.blur()); await p.keyboard.press('j');
 check('an image that the archive does not have: the page says so, and the view stays', await until(p, () => /Could not open M1 · sample 2/.test(document.getElementById('hw-ex-said').textContent), null, 20000) && await shows(p, 1), await p.textContent('#hw-ex-said'));
@@ -128,7 +129,7 @@ check('... and stops when it is there', await shows(p, 3) && await until(p, () =
 
 // ... and to a folder on the computer, while the page asks about the image chosen from it
 { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'made-up-')); fs.writeFileSync(path.join(dir, 'own.png'), png(300, 200, [90, 90, 90]));
-  const f = await fresh(`${URL0}?app=explore`); await f.evaluate(() => { window.showDirectoryPicker = undefined; }); await until(f, () => { const h = window.__shell.hook(); return !!(h && h.ready); });
+  const f = await fresh(`${URL0}?app=explore&sub=MITU01`); await f.evaluate(() => { window.showDirectoryPicker = undefined; }); await until(f, () => { const h = window.__shell.hook(); return !!(h && h.ready); });
   slow = 5000; await f.evaluate(() => { window.__late = window.__shell.openEntry({ assets: [{ asset: '44444444-0000-4000-8000-444444444444', dandiset: '000002', version: '0.1.0' }], facts: [] }).catch(() => {}); }); await f.waitForTimeout(500);
   await openData(f); const [c] = await Promise.all([f.waitForEvent('filechooser'), f.click('#od-pick')]); await c.setFiles(dir); await until(f, () => document.querySelectorAll('#od-rows .od-name').length === 1, null, 20000); await f.click('#od-all'); await f.click('#od-open'); await f.waitForSelector('#od-ok', { timeout: 20000 });
   await f.evaluate(() => window.__late); await f.waitForTimeout(6000); slow = 0;
@@ -181,6 +182,30 @@ check('Clear shows every sample of every dataset', (await cards(o)).length > 170
   await d.evaluate((n) => window.__shell.openEntry({ assets: [{ asset: n, dandiset: '000001', path: 'sub-M1/micr/sub-M1_sample-s3_stain-Nissl_BF.png' }], facts: [] }), id(3)); check('... and the next image without it', await shows(d, 3) && (await said(d)) !== lost && !(await said(d)).includes(lost), await said(d)); await d.context().close(); }
 
 // 10. lists that never answer hold up nothing
-silent = true; const z = await fresh(`${URL0}?app=explore`); check('the built-in list is there when the other lists do not answer', await until(z, () => document.querySelectorAll('#hw-ex-list > li').length > 170, null, 20000), String((await cards(z)).length)); await z.context().close(); silent = false;
+silent = true; const z = await fresh(`${URL0}?app=explore&sub=MITU01`); check('the built-in list is there when the other lists do not answer', await until(z, () => document.querySelectorAll('#hw-ex-list > li').length > 170, null, 20000), String((await cards(z)).length)); await z.context().close(); silent = false;
+
+// 11. the first image of a list does not take the place of a slab that the person opened meanwhile another way, here with the pickers
+// (#379); and when that cannot be opened, the first image opens after all. A project file waits until the page has started, so it is
+// not one of these
+{ const at = { sub: 'MITU01', stain: 'NN', sample: '178' }, ZARR = /^https:\/\/dandiarchive\.s3\.amazonaws\.com\/zarr\//;
+  const slab = (q, timeout = 120000) => until(q, (a) => { const c = window.__shell.current; return !!c && !c.image && ['sub', 'stain', 'sample'].every((k) => c.at[k] === a[k]); }, at, timeout);
+  const opening = (q) => until(q, () => !window.__shell.current && /^Opening /.test(document.getElementById('openwait').textContent) && !document.getElementById('openwait').hidden, null, 30000);
+  /** the page starts on the list of 000001, which comes when `go('list')` lets it (in time: the page waits 10 s for a list); `zarr`: the
+   *  strips of the slab wait for `go('zarr')`, and with `broken` they are not there then */
+  async function held({ zarr = false, broken = false } = {}) {
+    const q = await fresh('about:blank'), ctx = q.context(), gates = {}, gate = (k) => new Promise((res) => { gates[k] = res; }), came = {}; q.on('dialog', (d) => d.accept());
+    const g = gate('list'); await ctx.route('**/collections/000001.json', async (r) => { await g; came.list = true; return r.fulfill({ json: sets['000001.json'] }); });
+    if (zarr) { const z = gate('zarr'); await ctx.route(ZARR, async (r) => { await z; return broken ? r.abort('failed') : r.continue(); }); }
+    await ctx.addInitScript(() => { window.__images = []; setInterval(() => { const c = window.__shell && window.__shell.current; if (c && c.image && !window.__images.includes(c.image.name)) window.__images.push(c.image.name); }, 50); });   // every image that was on screen
+    await q.goto(listLink({ filter: { dataset: '000001' } })); await until(q, () => !!window.__modes && !!window.__shell.openSample);
+    return { q, go: (k) => gates[k](), pick: () => q.evaluate((a) => { void window.__shell.openSample(a); }, at), listed: () => !!came.list && q.evaluate(() => !/signal timed out/.test(document.getElementById('hw-ex-said')?.textContent || '')), images: () => q.evaluate(() => window.__images),
+      state: () => q.evaluate(() => JSON.stringify([window.__shell.current && window.__shell.current.at, window.__images, document.getElementById('openwait').hidden || document.getElementById('openwait').textContent, document.getElementById('openfail').hidden || document.getElementById('openfail').textContent])) };
+  }
+  { const { q, go, pick, listed, images, state } = await held(); await pick(); const there = await slab(q, 9000); go('list'); await q.waitForTimeout(8000);
+    check('a slab opened with the pickers while the list of a dataset is on its way stays when the list comes, and its first image does not open (#379)', there && await listed() && await slab(q, 1000) && !(await images()).length, `${there} ${await listed()} ${await state()}`); await q.context().close(); }
+  { const { q, go, pick, listed, images, state } = await held({ zarr: true }); await pick(); const on = await opening(q); go('list'); await q.waitForTimeout(4000); const early = (await images()).length; go('zarr'); const there = await slab(q); await q.waitForTimeout(8000);
+    check('... also when the list comes while that slab is still opening', on && await listed() && !early && there && await slab(q, 1000) && !(await images()).length, `${on} ${early} ${there} ${await state()}`); await q.context().close(); }
+  { const { q, go, pick, listed, state } = await held({ zarr: true, broken: true }); await pick(); const on = await opening(q); go('list'); await q.waitForTimeout(4000); const early = await q.evaluate(() => window.__images.length); go('zarr');
+    check('a slab that cannot be opened: the first image of the list opens after all', on && await listed() && !early && await shows(q, 1), `${on} ${early} ${await state()}`); await q.context().close(); } }
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);

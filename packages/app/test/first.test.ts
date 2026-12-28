@@ -1,9 +1,11 @@
 // The layout the app page starts in (issue #367): worked out from the address and what the browser keeps, before the modes code.
 import { describe, expect, it, vi } from 'vitest';
 import { VIEW_DEPTH } from '../../core/src/shared-view.js';
-import { GUEST_KEY, OPEN_KEY, PLAIN, drawFirst, firstLayout, reviewAsked, safeLayout } from '../src/modes/first.js';
+import { GUEST_KEY, OPEN_KEY, PLAIN, drawFirst, firstLayout, reviewAsked, safeLayout, startsEmpty } from '../src/modes/first.js';
 import { LIST_KEY, PANE_KEY } from '../src/modes/pane.js';
 import { MODES, SHOWN_MODES } from '../src/modes/state.js';
+
+vi.mock('../src/modes/loading.js', () => ({ showLoading: () => {} })); // it needs a page: demo/test/loading_text_test.mjs
 
 const store = (o: Record<string, string> = {}) => ({ getItem: (k: string) => o[k] ?? null });
 const view = (v: unknown) => '#s=' + encodeURIComponent(JSON.stringify(v));
@@ -11,7 +13,15 @@ const at = (search: string, hash = '', local = store(), session = store()) => fi
 
 describe('the first layout', () => {
   it('opens Explore on the list without a link', () => {
-    expect(at('?app=explore')).toEqual({ mode: 'explore', explore: 'browse', list: 'list', review: 'queue', guest: false, py: 'open' });
+    expect(at('?app=explore')).toEqual({
+      mode: 'explore',
+      explore: 'browse',
+      list: 'list',
+      review: 'queue',
+      guest: false,
+      py: 'open',
+      image: false,
+    });
   });
   it('opens the mode a link names, in the view or the query', () => {
     expect(at('', view({ ui: { app: 'annotate' } })).mode).toBe('annotate');
@@ -148,7 +158,6 @@ describe('the first layout', () => {
   });
   it('knows when no image opens: ?data= lists a dandiset, unless a review set or a link opens one first (#426)', () => {
     expect(at('?data=000108').image).toBe(false);
-    expect(at('?data=').image).toBeUndefined();
     expect(at('?data=000108', view({ ui: { image: 'x' } })).image).toBeUndefined();
     expect(at('?data=000108', view({ ui: {} })).image).toBe(false);
     expect(at('?data=000108&review=set-1').image).toBeUndefined();
@@ -156,6 +165,41 @@ describe('the first layout', () => {
     const body = { classList: { add: () => {} }, dataset: {} as Record<string, string> };
     drawFirst(body as unknown as HTMLElement, at('?data=000108'));
     expect(body.dataset.hwImage).toBe('none');
+  });
+  it('loads no image for an address that names nothing to open (#267)', () => {
+    const empty = (search: string, hash = '', session = store()) => {
+      const is = startsEmpty(search, hash, session);
+      if (is) expect(at(search, hash, store(), session).image).toBe(false);
+      return is;
+    };
+    for (const a of [
+      '',
+      '?app=explore',
+      '?app=annotate',
+      '?app=review',
+      '?app=workbench',
+      '?even=0',
+      '?about=credits',
+      '?data=',
+      '?explore=',
+      '?utm_source=x',
+    ])
+      expect([a, empty(a)]).toEqual([a, true]);
+    const named = [
+      'sub=S1',
+      'sample=98',
+      'stain=A',
+      'channels=A,B',
+      'data=000108',
+      'views=mri',
+      'regions=x',
+      'review=set-1',
+      'explore={"filter":{"dataset":"x"}}',
+    ];
+    for (const a of named) expect([a, empty(`?app=explore&${a}`)]).toEqual([a, false]);
+    expect(empty('?app=explore&explore={"group":["contrast"]}')).toBe(true); // an order of the list, not a choice in it
+    for (const a of ['#s=%7B%7D', '#s=x', '#id=abc', '#r=abc']) expect([a, empty('', a)]).toEqual([a, false]);
+    expect(empty('?app=review', '', store({ [OPEN_KEY]: 'set-1' }))).toBe(false); // the review set this tab had open
   });
   it('draws the layout on the body as the modes code does', () => {
     const cls = new Set<string>();

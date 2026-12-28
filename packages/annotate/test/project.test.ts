@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { deflateSync, inflateSync } from 'node:zlib';
 import {
@@ -14,6 +15,7 @@ import {
 import { describe, expect, it } from 'vitest';
 import {
   act,
+  edited as historyEdit,
   PROJECT_LIMITS,
   PROJECT_VERSION,
   readAnnotateSettings,
@@ -22,6 +24,8 @@ import {
   checkLabelFileSize,
   labelDocBytes,
   describeProject,
+  shapeCodes,
+  isShapeCode,
   readProject,
   readZip,
   resolveView,
@@ -148,6 +152,51 @@ describe('project file: build', () => {
     expect(report.contains.join('; ')).toMatch(/Python code \(1 layer, editor\).*names/);
   });
 
+  it('holds the Python code that drafted shapes once, by its SHA-256, as a run that nothing starts (#450)', async () => {
+    const code = 'print("drafted")\n';
+    const sha = createHash('sha256').update(code).digest('hex');
+    const other = 'f'.repeat(64);
+    const doc = JSON.parse(LABELS_TEXT) as LabelDocJson;
+    const shape = (id: string, run: unknown) => ({ ...structuredClone(doc.annotations![0]!), id, properties: { params: { run } } });
+    const run = { model: 'python', code_sha256: sha };
+    doc.annotations = [
+      shape('a', run),
+      shape('b', run),
+      shape('c', { model: 'python', code_sha256: other }),
+      shape('d', { model: 'x', code_sha256: 'no' }),
+    ];
+    const save = (over: Partial<ProjectInput> = {}) =>
+      writeProject(
+        input({ labels: [{ name: 'trace', doc }], codeOf: (s) => (s === sha ? code : s === other ? 'not that code' : null), ...over }),
+      );
+    const { bytes, manifest: m, report } = await save({ editorCode: null });
+    expect(validateManifest(m)).toEqual([]);
+    expect(schemaErrors(SCHEMA, m)).toEqual([]);
+    const own = m.model_runs.filter(isShapeCode);
+    expect(own.map((r) => [r.layer, r.params.code_sha256, r.code!.sha256])).toEqual([[null, sha, sha]]);
+    expect(report.contains.join('; ')).toMatch(
+      /the Python code that drafted shapes \(1\); not the Python code that drafted some shapes \(1\): this browser does not have it/,
+    );
+    const p = await readProject(bytes);
+    expect(p.code.get(own[0]!.code!.entry)).toBe(code);
+    expect(describeProject(p).join('\n')).toMatch(/drafted shapes \(1\): never run on load[^]*2 model runs/);
+    expect(shapeCodes(p)).toEqual({ codes: [[sha, code]], others: 0 });
+    // other code under the name of the first, and code that no shape names, are not taken for it
+    const runs = p.manifest.model_runs;
+    const mine = runs.find(isShapeCode)!;
+    const text = 'print("other")\n';
+    const sha2 = createHash('sha256').update(text).digest('hex');
+    const swapped = { ...mine, code: { ...mine.code!, entry: 'code/b.py', sha256: sha2 } };
+    const extra = { ...swapped, params: { ...mine.params, code_sha256: sha2 } };
+    const code2 = new Map([...p.code, ['code/b.py', text]]);
+    const changed = { ...p, code: code2, manifest: { ...p.manifest, model_runs: [...runs.filter((r) => r !== mine), swapped, extra] } };
+    expect(shapeCodes(changed)).toEqual({ codes: [], others: 2 });
+    expect(describeProject(changed).join('\n')).toMatch(/other Python code that no shape of the file names \(2\): not used/);
+    const without = await save({ includeCode: false });
+    expect(without.manifest.model_runs.filter(isShapeCode)).toEqual([]);
+    expect(without.report.contains.join('; ')).toMatch(/not the Python code that drafted some shapes \(2\): left out/);
+  });
+
   it('leaves code and names out when asked: Python layers dropped, their runs marked, annotators anonymous', async () => {
     const { bytes, manifest: m, report } = await writeProject(input({ includeCode: false, includeNames: false }));
     expect(validateManifest(m)).toEqual([]);
@@ -260,6 +309,41 @@ describe('project file: build', () => {
     expect(text).not.toContain('Ana');
   });
 
+  it('without names, the history of a shape and the records of shapes that are gone lose their names too (#451)', async () => {
+    const d = JSON.parse(LABELS_TEXT) as LabelDocJson;
+    for (const a of d.annotations as Record<string, unknown>[]) a.author = 'anonymous';
+    const [first] = (d.annotations as { id: string; properties: Record<string, unknown> }[]).filter(isTracedShape as never);
+    const was = { source: 'human', annotator: 'Ana Drew', tool: 'allineate.trace' },
+      at = Date.UTC(2026, 11, 26, 12);
+    first!.properties.records = historyEdit(
+      [],
+      { shape: first!.id, by: 'Ben Edit', kind: 'shape.outline', from: was },
+      new Set(),
+      at,
+    ).records;
+    const of = { id: 'g0gone00001', author: 'Dee Made', from: was };
+    const gone = historyEdit([], { shape: 'g0gone00001', by: 'Cy Took', kind: 'shape.delete', of }, new Set(), at);
+    const bare = { ...d, provenance: [], version: null, history: [] };
+    expect(hasNames(bare)).toBe(true); // who edited the shape, and who drew what the edit replaced
+    expect(hasNames({ ...bare, annotations: [] })).toBe(false);
+    expect(hasNames({ ...bare, annotations: [], records: gone.records })).toBe(true); // who deleted a shape, who drew it
+    d.records = gone.records;
+    const off = await writeProject(input({ labels: [{ name: 'trace', text: JSON.stringify(d) }], includeNames: false }));
+    const back = (await readProject(off.bytes)).labels[0]!.doc;
+    const text = JSON.stringify(back);
+    for (const name of ['Ana Drew', 'Ben Edit', 'Cy Took', 'Dee Made']) expect(text).not.toContain(name);
+    expect(hasNames(back)).toBe(false);
+    const shapes = back.annotations as { id: string; properties: { records: Record<string, unknown>[] } }[];
+    const rec = shapes.find((a) => a.id === first!.id)!.properties.records[0]!;
+    expect(rec).toMatchObject({
+      kind: 'shape.outline',
+      by: 'anonymous',
+      from: { source: 'human', annotator: 'anonymous', tool: 'allineate.trace' },
+    });
+    // the rest as it was
+    expect(back.records).toEqual([{ ...gone.records[0], by: 'anonymous', author: 'anonymous', from: { ...was, annotator: 'anonymous' } }]);
+  });
+
   it('keeps traced vector shapes exactly: kind, plane, vertices, label record, author, time and outline color (#145-#149)', async () => {
     const shapes = (d: LabelDocJson) => (d.annotations as Record<string, unknown>[]).filter(isTracedShape);
     expect(
@@ -279,10 +363,8 @@ describe('project file: build', () => {
       annotators: ['annotator-a'],
       authors: ['annotator-b', 'annotator-a'],
     });
-    expect(report.contains.join('; ')).toContain('painted labels and 3 traced shapes (lines, polygons, freehand regions)');
-    expect(describeProject(p).join('\n')).toMatch(
-      /labels "trace": .*3 traced shapes \(lines, polygons, freehand regions\) and 3 other annotations/,
-    );
+    expect(report.contains.join('; ')).toContain('painted labels and 3 shapes (lines, polygons, freehand)');
+    expect(describeProject(p).join('\n')).toMatch(/labels "trace": .*3 shapes \(lines, polygons, freehand\) and 3 other annotations/);
   });
 
   it('a shape author is a name: names off makes it anonymous, and free-text labels are reported as kept', async () => {
@@ -800,6 +882,11 @@ describe('label files: caps before anything is decoded (security review F12, #77
     refused(LABELS, /more than 16 stored chunks/, { chunks: 16 });
     refused(LABELS, /provenance: 2 records \(limit 1\)/, { provenance: 1 });
     refused(LABELS, /annotations: 6 annotations \(limit 5\)/, { annotationsPerDoc: 5 });
+    refused(
+      mut((d) => (d.records = [{}, {}, {}])),
+      /records: 3 records \(limit 2\)/,
+      { goneRecords: 2 },
+    ); // of shapes that are gone (#451)
     refused(LABELS, /annotations\[0\]\.geometry\.vertices_um: 4 points \(limit 3\)/, { outlinePoints: 3 });
     const longOutline = mut((d) => {
       const g = (d.annotations as { geometry: { vertices_um: number[][] } }[])[0]!.geometry;

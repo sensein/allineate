@@ -13,7 +13,7 @@ const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '
 const csp = watchCsp(browser); process.on('exit', () => console.log('Content Security Policy violations:', csp.summary()));   // issue #71
 const ctx = await browser.newContext({ viewport: { width: 1500, height: 900 } });
 const A = await ctx.newPage(); A.on('pageerror', (e) => console.log('[A pageerror]', e.message.slice(0, 200)));
-await A.goto(linkWith(`http://localhost:${PORT}/index.html?app=workbench`, { model: 'hier_regions' }));   // it left the menu (#177): a link names it
+await A.goto(linkWith(`http://localhost:${PORT}/index.html?app=workbench&sub=MITU01`, { model: 'hier_regions' }));   // it left the menu (#177): a link names it
 const ready = (p) => p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 });
 await ready(A); await A.waitForTimeout(12000);
 await press(A, '#run');

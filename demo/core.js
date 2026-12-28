@@ -199,13 +199,13 @@ function volumeSourceUrl(which, id, base, token = null) {
 }
 var zarrSourceUrl = (which, id, base, token = null) => "zarr://" + volumeUrl(which, id, base, token) + "/";
 function slabVolumeId(ids, values = false) {
-  return ids.join("+") + (values === "joined" ? "~j" : values ? "~s" : "");
+  return ids.join("+") + (values === "joined" ? "~j" : values === "places" ? "~p" : values ? "~s" : "");
 }
 function parseSlabId(id) {
-  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[sj])?$/);
+  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[sjp])?$/);
   if (!m) return null;
-  const joined = m[2] === "~j";
-  return { ids: (m[1] ?? "").split("+"), seams: m[2] === "~s", even: joined, ...joined ? { joined } : {} };
+  const joined = m[2] === "~j" || m[2] === "~p";
+  return { ids: (m[1] ?? "").split("+"), seams: m[2] === "~s", even: m[2] === "~j", ...joined ? { joined } : {} };
 }
 function withSlabValues(url, values) {
   const v = volumeIdOf(url);
@@ -539,6 +539,17 @@ var EVEN_FROM = 0.01;
 var FADE_UM = 800;
 var at = (a, i) => a[i];
 var clip = (t) => Math.min(1, Math.max(0, t));
+function slabWarp(K, y) {
+  let i = 0;
+  while (i + 1 < K.length && K[i + 1][0] <= y) i++;
+  const a = K[i];
+  const b = K[i + 1];
+  if (!b || y <= a[0]) return [a[1], a[2], a[3]];
+  const t = (y - a[0]) / (b[0] - a[0]);
+  const near2 = clip((t - 0.5) / SPREAD + 0.5);
+  const ty = Math.abs(b[2] - a[2]) > EVEN_FROM * (b[0] - a[0]) ? t : near2;
+  return [a[1] + (b[1] - a[1]) * near2, a[2] + (b[2] - a[2]) * ty, a[3] + (b[3] - a[3]) * near2];
+}
 var StripJoin = class {
   constructor(strips, knots, stain, sp, version = "", org) {
     this.knots = knots;
@@ -580,16 +591,7 @@ var StripJoin = class {
   fade;
   /** What to add to a page place at the page y `y` (um) to get the true one (um; z, y, x). The same for all stains. */
   warp(y) {
-    const K = this.knots;
-    let i = 0;
-    while (i + 1 < K.length && K[i + 1][0] <= y) i++;
-    const a = K[i];
-    const b = K[i + 1];
-    if (!b || y <= a[0]) return [a[1], a[2], a[3]];
-    const t = (y - a[0]) / (b[0] - a[0]);
-    const near2 = clip((t - 0.5) / SPREAD + 0.5);
-    const ty = Math.abs(b[2] - a[2]) > EVEN_FROM * (b[0] - a[0]) ? t : near2;
-    return [a[1] + (b[1] - a[1]) * near2, a[2] + (b[2] - a[2]) * ty, a[3] + (b[3] - a[3]) * near2];
+    return slabWarp(this.knots, y);
   }
   /** the page y (um) that shows the true y `t` (um) */
   pageY(t) {
@@ -1825,6 +1827,103 @@ function reshaped(b, first, to) {
 var filesIn = (v) => [...v.files, ...(v.beside ?? []).map((b) => b.file)];
 var zarrsIn = (v) => [...v.zarr ?? [], ...(v.beside ?? []).map((b) => b.zarr)].map((p) => p.zarr);
 
+// packages/core/src/autolook.ts
+var LEVELS = 16;
+var CLIPPED = 0.03;
+var SAMPLES = 2048;
+var CLEAR = 0.18;
+var ROUGH = 0.5;
+var PARTS = [null, 0, 25e-4, 5e-3, 0.01, 0.015, 0.02, 0.03];
+var GAMMAS = Array.from({ length: 21 }, (_, i) => Math.round(0.4 * 7.5 ** (i / 20) * 100) / 100);
+function evenness(gray) {
+  const n = new Float64Array(LEVELS);
+  for (let i = 0; i < gray.length; i++) n[Math.min(LEVELS - 1, Math.max(0, Math.floor(gray[i] * LEVELS)))]++;
+  return n.reduce((t, k) => t + Math.min(k / gray.length, 1 / LEVELS), 0);
+}
+function clipped(gray) {
+  let k = 0;
+  for (let i = 0; i < gray.length; i++) if (gray[i] <= 0.01 || gray[i] >= 0.99) k++;
+  return k / gray.length;
+}
+function tissueEdge(values, o = {}) {
+  const v = Float64Array.from(values).sort();
+  if (v.length < 1e3) return null;
+  const [lo, hi] = [v[Math.floor(1e-3 * v.length)], v[Math.floor(0.999 * v.length)]];
+  if (!(hi > lo)) return null;
+  const BINS = 200;
+  const h = new Float64Array(BINS);
+  const at4 = (b) => lo + (b + 0.5) / BINS * (hi - lo);
+  for (const x of v) if (x >= lo && x <= hi) h[Math.min(BINS - 1, Math.floor((x - lo) / (hi - lo) * BINS))]++;
+  if (o.bright) h.reverse();
+  const n = h.reduce((t, k) => t + k, 0);
+  const smooth = Array.from(h, (_, b) => {
+    let [t, w] = [0, 0];
+    for (let d = -9; d <= 9; d++) {
+      const g = Math.exp(-(d * d) / 18);
+      t += g * (h[Math.min(BINS - 1, Math.max(0, b + d))] ?? 0);
+      w += g;
+    }
+    return t / w;
+  });
+  const all = h.reduce((t, k, b) => t + k * b, 0);
+  let found = null;
+  let [below, sum2] = [h[0], 0];
+  for (let b = 1; b < BINS - 1; b++) {
+    below += h[b];
+    sum2 += h[b] * b;
+    if (Math.min(below, n - below) < 0.03 * n || smooth[b] > smooth[b - 1] || smooth[b] >= smooth[b + 1]) continue;
+    const depth = smooth[b] / Math.min(Math.max(...smooth.slice(0, b)), Math.max(...smooth.slice(b)));
+    if (depth > ROUGH) continue;
+    const clear = depth <= CLEAR;
+    const apart = below * (n - below) * (sum2 / below - (all - sum2) / (n - below)) ** 2;
+    if (!found || clear && !found.clear || clear === found.clear && !o.next && apart > found.apart) found = { cut: b, clear, apart };
+  }
+  return found && { edge: at4(o.bright ? BINS - 1 - found.cut : found.cut), clear: found.clear };
+}
+var drawn = (v, r) => Math.min(1, Math.max(0, (v - r.black) / (r.white - r.black))) ** r.gamma;
+function autoLook(seen, plane, o = {}) {
+  const parted = plane && tissueEdge(plane, o);
+  const tissue = (v) => !parted || (o.bright ? v < parted.edge : v > parted.edge);
+  const counts = [];
+  for (let i = 0; i < seen.length; i++) if (!parted?.clear || tissue(seen[i])) counts.push(i);
+  if (counts.length < Math.max(100, 0.02 * seen.length)) return null;
+  const step2 = Math.ceil(counts.length / SAMPLES);
+  const pick = counts.filter((_, k) => k % step2 === 0);
+  const sure = pick.map((i) => tissue(seen[i]));
+  if (sure.filter(Boolean).length < 50) return null;
+  const top = o.top ?? seen;
+  const at4 = (v) => {
+    const sorted = Float64Array.from(counts, (i) => v[i]).sort();
+    return (p) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+  };
+  const [dim, bright] = [at4(seen), at4(top)];
+  const [low, high] = [dim(PARTS[2]), bright(1 - PARTS[2])];
+  const room = 0.02 * (high - low);
+  const gray = o.gray ?? ((i, r) => drawn(seen[i], r));
+  let best = null;
+  for (const dark of PARTS)
+    for (const light of PARTS) {
+      if ((dark ?? 0) + (light ?? 0) > CLIPPED) continue;
+      const black = dark === null ? Math.max(Math.min(0, low), low - room) : dim(dark);
+      const white = Math.max(light === null ? high + room : bright(1 - light), black + (o.narrow ?? 0));
+      if (!(white > black)) continue;
+      for (const gamma of GAMMAS) {
+        const out = pick.map((i) => gray(i, { black, white, gamma }));
+        const ends = pick.map((i, k) => top[i] >= white ? 1 : out[k]);
+        const mine = (v) => v.filter((_, k) => sure[k]);
+        if (Math.max(clipped(ends), clipped(mine(ends))) > CLIPPED) continue;
+        const even = evenness(mine(out));
+        if (!best || even > best.even) best = { black, white, gamma, even, of: parted?.clear || !plane ? "tissue" : "view" };
+      }
+    }
+  return best && { black: best.black, white: best.white, gamma: best.gamma, of: best.of };
+}
+function grayAuto(seen, plane) {
+  const some = (v) => Float64Array.from(v).filter((x) => Number.isFinite(x) && x !== 0);
+  const masked = (v) => v.length - some(v).length > 0.02 * v.length;
+  return masked(plane) ? autoLook(some(seen), null) : autoLook(masked(seen) ? some(seen) : seen, plane);
+}
+
 // packages/core/src/chunkvalues.ts
 function spreadChunks(g, most) {
   const n = g.size.map((s, d) => Math.max(1, Math.ceil(s / g.chunk[d])));
@@ -2157,56 +2256,47 @@ function withColorDisplay(controls, change, set = 0) {
   return out;
 }
 var isAsStored = (d) => KEYS.every((k) => k === "invert" || d[k] === COLOR_DEFAULT[k]);
-var BINS = 512;
-var Histogram = class {
-  n = new Float64Array(BINS);
-  total = 0;
-  add(v) {
-    this.n[Math.min(BINS - 1, Math.max(0, Math.floor(v * BINS)))]++;
-    this.total++;
-  }
-  /** the value that this part of all values is below */
-  at(part) {
-    let sum2 = 0;
-    for (let b = 0; b < BINS; b++) if ((sum2 += this.n[b]) >= part * this.total) return b / (BINS - 1);
-    return 1;
-  }
-  /** the most common value; light and dark parts of an image are told apart with it */
-  mode() {
-    let best = 0;
-    for (let b = 1; b < BINS; b++) if (this.n[b] > this.n[best]) best = b;
-    return best / (BINS - 1);
-  }
-};
 var DARK = 0.35;
 var BLANK = 0.98;
-function colorLook(data, n, most, gray = 0) {
-  const [low, all, high] = [new Histogram(), new Histogram(), new Histogram()];
-  let [some, blank] = [0, 0];
+function scanned(data, n, most) {
+  const out = [];
   for (let i = 0; i < n; i++) {
-    const [r, g, b] = [data[i] / most, data[n + i] / most, data[2 * n + i] / most];
-    const l = LUMINANCE[0] * r + LUMINANCE[1] * g + LUMINANCE[2] * b;
-    const one = gray ? [r, g, b, l][gray - 1] : null;
-    all.add(one ?? l);
-    if (r === 0 && g === 0 && b === 0) continue;
-    some++;
-    if (Math.min(r, g, b) >= BLANK) {
-      blank++;
-      continue;
+    const p = [data[i] / most, data[n + i] / most, data[2 * n + i] / most];
+    if (Math.max(...p) > 0 && Math.min(...p) < BLANK) out.push(p);
+  }
+  return out;
+}
+var valueOf = (p, gray) => gray > 0 && gray < 4 ? p[gray - 1] : LUMINANCE[0] * p[0] + LUMINANCE[1] * p[1] + LUMINANCE[2] * p[2];
+function isBright(values) {
+  const n = new Float64Array(100);
+  for (const v of values) n[Math.min(99, Math.floor(v * 100))]++;
+  return n.indexOf(Math.max(...n)) >= 50;
+}
+function isDark(data, n, most) {
+  const all = scanned(data, n, most);
+  if (all.length < 100 || isBright(all.map((p) => valueOf(p, 0)))) return false;
+  const top = all.map((p) => Math.max(...p)).sort((a, b) => a - b);
+  return top[Math.floor(0.95 * top.length)] < DARK;
+}
+function colorLook(data, n, most, gray = 0, plane = { data, n }) {
+  const seen = scanned(data, n, most);
+  const all = scanned(plane.data, plane.n, most).map((p) => valueOf(p, gray));
+  const w = autoLook(
+    seen.map((p) => valueOf(p, gray)),
+    all,
+    {
+      bright: isBright(all),
+      next: true,
+      ...gray ? {} : { gray: (i, r) => luminanceOf(seen[i], r), top: seen.map((p) => Math.max(...p)) }
     }
-    low.add(one ?? l);
-    high.add(one ?? Math.max(r, g, b));
-  }
-  if (some < 100) return null;
-  if (some - blank < 1e-3 * some) return { black: 0, white: 1, gamma: 1, dark: false };
-  const back = low.mode();
-  if (back > 0.5) {
-    const white2 = low.at(0.98);
-    return { black: Math.max(0, Math.min(low.at(2e-3), white2 - 0.05)), white: white2, gamma: 1, dark: false };
-  }
-  const black = all.at(5e-3);
-  const white = Math.min(1, Math.max(high.at(0.998), black + 0.01));
-  return { black, white, gamma: 1, dark: high.at(0.95) < DARK };
+  );
+  return w && { ...w, white: Math.min(1, w.white) };
+}
+function luminanceOf(p, r) {
+  const at4 = (v2) => Math.min(1, Math.max(0, (v2 - r.black) / (r.white - r.black)));
+  const v = [at4(p[0]), at4(p[1]), at4(p[2])];
+  const m = Math.max(...v);
+  return m > 0 ? valueOf(v, 0) * m ** (r.gamma - 1) : 0;
 }
 var own = /* @__PURE__ */ new WeakMap();
 function contrastPerPart(l, volumes, setOf) {
@@ -2460,12 +2550,17 @@ var CHOICES = [
   ["alpha", "opacity", isSingle],
   ["even", "even illumination", isSingle],
   ["seams", "seams", isSingle],
-  ["places", "places of the strips", isSingle],
+  ["places", "version of the places of the strips", isSingle],
+  ["strips", "places of the strips", isSingle],
   ["views", "views side by side", hasViews],
+  ["looks", "settings of the MRI, the photo and other slabs", isRecord],
   ["ch", "channels", hasChannels],
   ["annotate", "Annotate", isRecord],
   ["review", "Review", isRecord],
-  ["explore", "list of Explore", isRecord]
+  ["explore", "list of Explore", isRecord],
+  ["regions", "regions", isRecord],
+  ["fill", "fill of the annotations", isRecord],
+  ["numbers", "numbers of the shapes", isRecord]
 ];
 function readableChoices(ui) {
   const out = { ...ui };
@@ -2891,6 +2986,7 @@ function createViewerCore(viewer) {
     }
   };
   let made = [];
+  let page = null;
   let own2 = /* @__PURE__ */ new Map();
   const state = () => {
     const st = viewer.state.toJSON();
@@ -2914,7 +3010,7 @@ function createViewerCore(viewer) {
     return /* @__PURE__ */ new Set([...list.filter((l) => l.type === "image").map((l) => l.name), ...api.viewLayers.hides?.(list) ?? []]);
   }
   function withViews(list) {
-    made = forViews(list);
+    made = [...forViews(list), ...page && !api.viewLayers && !list.some((l) => l.name === page.name) ? [page] : []];
     const hide = toHide(list);
     own2 = new Map(list.filter((l) => hide.has(l.name)).map((l) => [l.name, l.visible !== false]));
     const at4 = list.reduce((k, l, i) => l.type === "image" ? i + 1 : k, 0);
@@ -2952,6 +3048,21 @@ function createViewerCore(viewer) {
     urls = null;
     patch();
     keepView(Object.keys(st.dimensions ?? {}), st.position, Array.isArray(st.displayDimensions) ? st.displayDimensions : null);
+  }
+  function setPageLayer(spec) {
+    const was = page;
+    page = spec;
+    if (JSON.stringify(was) === JSON.stringify(spec)) return;
+    const rest = (l) => l && JSON.stringify({ ...l, selectedAlpha: 0 });
+    const p = { selectedAlpha: Number(spec?.selectedAlpha ?? 0) };
+    const live = spec && rest(was) === rest(spec) && made.some((l) => l.name === spec.name) ? liveLayer(spec.name, p) : null;
+    if (live) {
+      made = made.map((l) => l.name === spec.name ? spec : l);
+      return patchLive(live, p);
+    }
+    const st = state();
+    if (!st.layers?.length) return;
+    restoreLayers(cloneState(st.layers), st);
   }
   function refreshViews() {
     const st = state();
@@ -3141,6 +3252,7 @@ function createViewerCore(viewer) {
     viewer,
     allLayersInGroups: false,
     viewLayers: null,
+    setPageLayer,
     refreshViews,
     state,
     layers,
@@ -3157,12 +3269,12 @@ function createViewerCore(viewer) {
       });
       return n;
     },
-    setSelectedAlpha(alpha) {
+    setSelectedAlpha(alpha, which = () => true) {
       const a = Math.max(0, Math.min(1, +alpha));
       let n = 0;
       for (const ml of viewer.layerManager.managedLayers) {
         const sa = ml.layer?.displayState?.selectedAlpha;
-        if (sa) {
+        if (sa && which(ml.name)) {
           sa.value = a;
           n++;
         }
@@ -4303,7 +4415,7 @@ function showHash(w, hash, state) {
   if (w.location.hash !== hash) throw new Error("the link could not be taken out of the address bar");
 }
 function installHashGate(w, failed) {
-  const gate = { opened: null, passed: "", hash: null, onHash: null };
+  const gate = { opened: null, passed: "", starts: false, hash: null, onHash: null };
   const orFail = (step2) => {
     try {
       step2();
@@ -4314,6 +4426,14 @@ function installHashGate(w, failed) {
   };
   orFail(() => {
     w.__hwHashGate = gate;
+    const { history } = w;
+    const write = history.replaceState;
+    history.replaceState = function(state, unused, url) {
+      const own2 = String(url).startsWith("#");
+      if (own2 && gate.starts) return;
+      const was = history.state;
+      write.call(this, own2 && url.length > 1 && was?.hwOpened !== void 0 ? { hwOpened: url } : state, unused, url);
+    };
     w.addEventListener(
       "hashchange",
       (e) => {
@@ -4341,6 +4461,7 @@ function installHashGate(w, failed) {
     const kept = w.history.state?.hwOpened;
     const hash = w.location.hash.length > 1 ? w.location.hash : typeof kept === "string" ? kept : "";
     if (!hash) return;
+    gate.starts = true;
     if (checkedByShell(w)) {
       gate.passed = w.location.hash;
       return;
@@ -4524,20 +4645,25 @@ var MissingParts = class {
    * not see these reads, but its own can wait for a connection behind them (#442)
    */
   came = 0;
+  /** how many parts of those images are on their way. Neuroglancer takes each one whole, so nothing is heard of them before (#438) */
+  coming = 0;
   held = /* @__PURE__ */ new WeakMap();
   asked = 0;
   async look() {
     const { asked } = this;
     const all = [...await this.queue.getStatistics()].filter(([source]) => isImage(source));
     let more = false;
+    let coming = 0;
     for (const [source, s] of all) {
       if (volumeIdOf(source.parameters?.url ?? "")) continue;
       let n = 0;
+      for (let tier = 0; tier < 3; tier++) coming += partCount(s, DOWNLOADING2, tier);
       for (let i = 0; i < 3 * (HELD2 + 1); i++) n += partCount(s, Math.floor(i / 3), i % 3);
       more ||= n > (this.held.get(source) ?? 0);
       this.held.set(source, n);
     }
     if (more) this.came++;
+    this.coming = coming;
     if (asked !== this.asked) return;
     const inView = (state) => all.reduce((a, [, s]) => a + partCount(s, state, VISIBLE), 0);
     this.failed = inView(FAILED);
@@ -4632,6 +4758,7 @@ export {
   apartName,
   applied,
   assembleLabels,
+  autoLook,
   axisIndex,
   besideName,
   besideOf,
@@ -4647,6 +4774,7 @@ export {
   claimRank,
   classifySource,
   clipToScale,
+  clipped,
   cloneState,
   colorDisplay,
   colorLook,
@@ -4667,9 +4795,11 @@ export {
   decodeParams,
   deeperThan,
   documentHeaders,
+  drawn,
   encodeParams,
   ensureSelectionStates,
   errorReply,
+  evenness,
   expectedBytes,
   fileNgState,
   filePrecision,
@@ -4682,6 +4812,7 @@ export {
   fovFromProbes,
   fovFromState,
   fovRange,
+  grayAuto,
   grayDisplay,
   grayShader,
   grayTrack,
@@ -4702,6 +4833,7 @@ export {
   isClaimReply,
   isColorShader,
   isColorStack,
+  isDark,
   isGrayShader,
   isHwLayer,
   isImageLayer,
@@ -4789,6 +4921,7 @@ export {
   slabInfo,
   slabProvider,
   slabVolumeId,
+  slabWarp,
   slicePanels,
   sourceProblem,
   sourceUrls,
@@ -4797,6 +4930,7 @@ export {
   spreadChunks,
   textUpTo,
   timeLimit,
+  tissueEdge,
   unpackedHash,
   upsertLayer,
   urlSafeToJson,

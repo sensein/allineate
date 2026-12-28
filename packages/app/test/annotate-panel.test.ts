@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { inOrder } from '../../annotate/src/numbers.js';
 import {
   factLines,
   groupShapes,
   iconOf,
-  inOrder,
   kindText,
   nameShapes,
   planeText,
@@ -44,6 +44,29 @@ describe('names of shapes', () => {
   it('counts within each label, and a typed name wins', () => {
     const n = nameShapes([shape('a', cortex), shape('b', white), shape('c', cortex), shape('d', cortex, { name: 'My one' })]);
     expect([...n.values()]).toEqual(['Cortex 1', 'White matter 1', 'Cortex 2', 'My one']);
+  });
+  it('uses the number that a shape has', () => {
+    const n = nameShapes([
+      shape('b', cortex, { number: 2 }),
+      shape('e', cortex, { number: 5 }),
+      shape('d', cortex, { number: 4, name: 'My one' }),
+    ]);
+    expect([...n.values()]).toEqual(['Cortex 2', 'Cortex 5', 'My one']);
+  });
+  it('says whose a shape is where two people have the same number, and only there', () => {
+    const ana = { author: 'Ana', loaded: true };
+    const names = (...l: PanelRegion[]) => [...nameShapes(l).values()];
+    const [a1, a2, b1] = [
+      shape('a', cortex, { number: 1, ...ana }),
+      shape('b', cortex, { number: 2, ...ana }),
+      shape('c', cortex, { number: 1, author: 'Ben' }),
+    ];
+    expect(names(a1, a2, b1)).toEqual(['Cortex 1 · Ana', 'Cortex 2', 'Cortex 1 · Ben']);
+    expect(names(a1, a2)).toEqual(['Cortex 1', 'Cortex 2']);
+    expect(names(a1, shape('c', white, { number: 1, author: 'Ben' }))).toEqual(['Cortex 1', 'White matter 1']);
+    expect(names(a1, shape('c', cortex, { number: 1, author: 'anonymous' }))).toEqual(['Cortex 1 · Ana', 'Cortex 1 · no name']);
+    // one person, or nobody named: the file tells them apart
+    expect(names(a1, shape('c', cortex, { number: 1, author: 'Ana' }))).toEqual(['Cortex 1 · from the file', 'Cortex 1']);
   });
 });
 
