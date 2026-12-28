@@ -1,4 +1,35 @@
-# Second fit of slabs to an MRI
+# Slabs in the MRI of the same brain
+
+Two jobs, used for DANDI:000108: cut each slab into the grid of the MRI (`pieces.py`), and find a better place for it (`refit.py` and others). `scripts/stack_volume.py` then puts the pieces into one volume.
+
+## Pieces of the slabs
+
+```
+S="--settings settings/000108.json --runs runs.json --decisions decisions.json"
+python scripts/scenes/pieces.py inputs WORK $S
+python scripts/scenes/pieces.py pieces WORK $S --part 0/1 --bend BENDS
+python scripts/scenes/pieces.py check WORK $S
+```
+
+- **In:** the strips in the archive (one coarse level), their corrected places (`demo/joins.json`), and the fit to the MRI.
+- **Out:** `WORK/pieces/<sample>_<session>_<stain>.npz` with `i` (voxel numbers), `v` (brightness, 1000 for typical tissue), `rim` (may only fill empty voxels) and `missing` (images are missing there). A JSON file for each slab tells what was found.
+- **What it does:** puts the strips at their places, evens the brightness, cuts at the two faces of the slab, and lays the slab into the MRI. With `--bend`, it also adds a smooth bend within the plane.
+- **`check`** lists what changed in the archive since `inputs`. A strip whose file changed is shown as its new file states it, until its place is measured again (`measured_on.json` holds the old checksums).
+- **Time and memory:** two slabs took 79 s with 2.3 GB, on 8 cores, with the download of the strips.
+
+**Two tables are not public yet.** The script stops without them and says what they hold:
+- `runs.json`: images that are missing inside strips
+- `decisions.json`: what was decided by looking, such as strips to leave out
+
+A dataset that needs neither has `"needs": []` in its settings.
+
+**Missing images are not filled in.** An image of this microscope is a plane tilted by 45 degrees. So a strip is parted along the tilt, each run of images goes to its own place, and what is missing stays empty.
+
+**The bend** comes from the labels of the slabs, one OME-Zarr for each slab. The part across the slab is taken out, so that neighbors do not overlap more. The script that makes the bend is not public yet.
+
+**What to look at:** a few slabs beside the MRI, with a scale bar. The bend changes the size of tissue in places, so do not measure sizes in these volumes.
+
+## Second fit
 
 Each slab already has a place in the MRI of the same brain, from a first fit. These scripts look for one small correction in the plane of the slab: shift, rotation, scale, stretch and shear. They moved 49 slabs of DANDI:000108 on December 27, 2026 (`docs/models/runs/stack/moves.json`). Nothing is bent, and depth and tilt stay as they are.
 
@@ -6,17 +37,17 @@ Only the directions of borders are compared, so it does not matter which stain i
 
 **Not for tuning:** the MRI labels of this brain are held out for testing in the anyzoom project. Do not use them to fit or change the place of a slab.
 
-## What it needs
+### What it needs
 
 A folder `WORK` with:
 - `pieces/<sample>_<session>_<stain>.npz`, one for each slab and stain: `i` (voxel numbers in the grid of the MRI, z y x) and `v` (brightness, 1000 for typical tissue, 0 for no data)
 - `cache/mri_x10.npy`, made by `mri.py`
 
-The script that makes the pieces of DANDI:000108 is not public yet. It needs `runs.json`, a table of images that are missing inside strips, which is not public yet either.
+For the fit, make the pieces at the places of the first fit: `"moves": null` in the part `slab_pieces` of the settings. For the final volumes, name the file that `approve.py` wrote.
 
 The part `slab_fit` of `settings/<dataset>.json` holds the values of the dataset ([settings/README.md](../../settings/README.md)). Needs Python 3.11 or later with numpy and scipy, and zarr 3 for `mri.py`.
 
-## Steps
+### Steps
 
 ```
 S="--settings settings/000108.json"
@@ -40,13 +71,13 @@ python scripts/scenes/approve.py places.json review.json moves.json $S
 
 `0/1` is the share of the slabs: `0/8` to `7/8` are eight jobs. A slab that has a result is skipped.
 
-## How to check
+### How to check
 
 - **A person looks before `approve.py`**, best without knowing which place is the new one. `review.json` holds who looked (a role, no name), the day, and the slabs that wait with the reason.
 - `known` in the results tells how far off a known move was found.
 - `held_out` tells how well a place fits in parts that the fit did not see. This is agreement with the MRI, not accuracy.
 
-## Limits
+### Limits
 
 - Written for slabs about 1 mm thick, cut roughly from left to right and top to bottom, and an MRI with x to the right, y to the front and z up.
 - The sizes of the patches and the reach of the search (4 mm) are fixed in the scripts.
