@@ -113,7 +113,6 @@ describe('addresses and the validator', () => {
     zarrIds: new Set(),
     fileIds: new Set(ids),
     models: new Set(),
-    refKinds: new Set(),
   });
   const token = '1'.repeat(32);
   const ADDR = fileVolumeAddress(ID, [null, 0.5, 0.21]);

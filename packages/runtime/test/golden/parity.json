@@ -1,6 +1,6 @@
 {
   "plan": {
-    "cases": 17280,
+    "cases": 15120,
     "digests": {
       "0|0|layers": "acd5ef5befbc216abe573a4e5a230166af2769c2a46fe8d661872728e9fcfe21",
       "0|0|cells": "964df822531f72e32f2102191d9fe6224fea4b79933dda4640f016ea55af826e",
@@ -28,10 +28,6 @@
       "0|0|hier_cells": "0842aff5961dac3538a2cd3b94edf95f967a1894a9ebe82ea94ab600fcf5be69",
       "0|0|hier_vessels": "f451ae01c9c635008c30bd56f62215c2354981d860d794a203a30c0bc5bbe5cf",
       "0|0|hier_regions": "56aaba47d142e239deddb5b48a1edaebe431c8b34d8ce7e859739824322e8c32",
-      "0|0|nd_cellpose": "ef9205c34ab7024599075d7fce7e81511fd02ffee62b2fab3e4fd5d7610cb794",
-      "0|0|nd_stardist": "ef9205c34ab7024599075d7fce7e81511fd02ffee62b2fab3e4fd5d7610cb794",
-      "0|0|nd_cellfinder": "5423cafabdb5706eb168a4b8c859075cbece170ed3e70a78ac46f4e0e2e0bd61",
-      "0|0|nd_vesselboost": "99aedb190d65dda414d2d0a828f120a2c34165d257ccd54fda2d6b8cc4911ca6",
       "0|0|regions": "d8f620ace1b5fa8eedfb2dff31d25882452d33cb4a473e8a7e93ba1c5671827d",
       "0|1|layers": "24f0d83d402bd69510dcb90c53eac2148dc54364e3326e48b9ba25626e8518d6",
       "0|1|cells": "b9eaf04e654d59293c9101dcb43c55f9726d5c014a8bbd4e2eb2e387708f69d1",
@@ -59,10 +55,6 @@
       "0|1|hier_cells": "4736845da389afdc36864a9219c5356fb56cd0d9edf8cbf2db94c133ea92f5e3",
       "0|1|hier_vessels": "62d021be353b03904f18655cd3a3499075194b80ac704bdebbdebfa37534719c",
       "0|1|hier_regions": "acba863a6265a6f8644268e8152039909191ff987b6592f636204986ed3f0007",
-      "0|1|nd_cellpose": "ef9205c34ab7024599075d7fce7e81511fd02ffee62b2fab3e4fd5d7610cb794",
-      "0|1|nd_stardist": "ef9205c34ab7024599075d7fce7e81511fd02ffee62b2fab3e4fd5d7610cb794",
-      "0|1|nd_cellfinder": "5423cafabdb5706eb168a4b8c859075cbece170ed3e70a78ac46f4e0e2e0bd61",
-      "0|1|nd_vesselboost": "99aedb190d65dda414d2d0a828f120a2c34165d257ccd54fda2d6b8cc4911ca6",
       "0|1|regions": "0e96ed6d3759de56e794477cd29e7ba4f7a5cf892c19b4f69cb182cfd59f7df6",
       "1|0|layers": "6606d084502ee5ffd60f1c14705a28a59730297c8b62de6a17f5ec4af2b6d834",
       "1|0|cells": "1d2d9dfd608583c307d245d8b1388f7fc702d2198313b7040ca1a9ba9c1ca47a",
@@ -90,10 +82,6 @@
       "1|0|hier_cells": "6b4090618cfd0f63df8badafdc7874b328bef10068ba146e06f04268f79cacb8",
       "1|0|hier_vessels": "4681fdd243e38fea3d768646fce87ec380dc062ed22676cb5361a1406c978fa9",
       "1|0|hier_regions": "4859f344e78084997c9efca1095766b750d4a0ab2cd25f04d89d9066f0174136",
-      "1|0|nd_cellpose": "0b29c6bbad8418515425e2fd75555a186202c1192467b9808bc2f936c22b3c40",
-      "1|0|nd_stardist": "0b29c6bbad8418515425e2fd75555a186202c1192467b9808bc2f936c22b3c40",
-      "1|0|nd_cellfinder": "1f35b0b10df1a080e4b6de8aff2a55d49f31f6f7d2280b9ee1c5a3aaa472c5eb",
-      "1|0|nd_vesselboost": "7244b95c374f1bf59217241f911ddcb5ce61143aeec79c12c13d23b703038fc5",
       "1|0|regions": "5e620c30d8b6dde64c1882bee105d70593173b75f159741fba952387c1dc61e8",
       "1|1|layers": "2c65af1e8f11447e4a348ae1e86971116e283846f728555166611a7796e3b650",
       "1|1|cells": "6424255fa435ca8541f9ee5ee44bf4bce30fe1fa6fbccd50d3f3ebe025087413",
@@ -121,10 +109,6 @@
       "1|1|hier_cells": "a1a707c308a0e9f00332b01ad02963e3bfa7e4af03fd72ef099ef59ffb43dc94",
       "1|1|hier_vessels": "6ae075fbda5d2358f173767f361d5b9449f23ad80e8d151429749ef7da980dd2",
       "1|1|hier_regions": "00b4cf44804f595b9b566f6554cb89c6dd87b4254d0146151c5c9b02209be419",
-      "1|1|nd_cellpose": "0b29c6bbad8418515425e2fd75555a186202c1192467b9808bc2f936c22b3c40",
-      "1|1|nd_stardist": "0b29c6bbad8418515425e2fd75555a186202c1192467b9808bc2f936c22b3c40",
-      "1|1|nd_cellfinder": "1f35b0b10df1a080e4b6de8aff2a55d49f31f6f7d2280b9ee1c5a3aaa472c5eb",
-      "1|1|nd_vesselboost": "7244b95c374f1bf59217241f911ddcb5ce61143aeec79c12c13d23b703038fc5",
       "1|1|regions": "80b0beef19bb65a1562421dca454a3a59041894c42cab646797b76bc08579dda",
       "2|0|layers": "77fcfb8ab87256e5c2aad94f6c791c3f1d5f837021e29cc970aed24432854e54",
       "2|0|cells": "1f85733fc466bdbade6f8e968658020edef11ec784c78040bae88f970fb3ba4e",
@@ -152,10 +136,6 @@
       "2|0|hier_cells": "45d61d1060575a1a0dff268fbe76cc238d0b08c9af205448ab76e7227bb16452",
       "2|0|hier_vessels": "aa5fc0b7b4b9d9fab99f7005a04cfc8c04fb9b24722d6dffda093994d045ed01",
       "2|0|hier_regions": "11766d4abaafa900d6465de18c20da943328caacb9e243322facfbbbb999aa9c",
-      "2|0|nd_cellpose": "3305ac6f154a8af790c2612b3199799aa90d2be2fc725bfbf2abcb63fbc5abc6",
-      "2|0|nd_stardist": "3305ac6f154a8af790c2612b3199799aa90d2be2fc725bfbf2abcb63fbc5abc6",
-      "2|0|nd_cellfinder": "b666bde6ebf9969263c65f9fccb63966d220e598731821629196cbf10cac3c36",
-      "2|0|nd_vesselboost": "770400c2a4e80e4a53efbad4182e100a52bc79f18da34680130952a3b4d933de",
       "2|0|regions": "889645c19de28879f4c621d708c67ab685ece02c8a06f9d8c6a323791588ae02",
       "2|1|layers": "b6b4e31b9e434081d6bcc1ed54ab834395ddbda0b646f0ef62194a8ff9b9374f",
       "2|1|cells": "6825ab3e39af599e71fa6a0622471872735ea515abf5ba7b11a081e83a450083",
@@ -183,19 +163,15 @@
       "2|1|hier_cells": "bb39a6998c0cfbb5782453bf34a2a8c92eb138c3cf7f7953b018f6e6ac495b95",
       "2|1|hier_vessels": "927276ac331badd675cbd519b96280b6075f9289e81846130ddb0601df5cf82b",
       "2|1|hier_regions": "891dcc295b8a2ba2c926c8e8f35e827b5f686c915e6fe71244c182fc42290305",
-      "2|1|nd_cellpose": "3305ac6f154a8af790c2612b3199799aa90d2be2fc725bfbf2abcb63fbc5abc6",
-      "2|1|nd_stardist": "3305ac6f154a8af790c2612b3199799aa90d2be2fc725bfbf2abcb63fbc5abc6",
-      "2|1|nd_cellfinder": "b666bde6ebf9969263c65f9fccb63966d220e598731821629196cbf10cac3c36",
-      "2|1|nd_vesselboost": "770400c2a4e80e4a53efbad4182e100a52bc79f18da34680130952a3b4d933de",
       "2|1|regions": "c70e96e457d4486d8c9751fdcd2dfcc448dc021cde9ace36d2de9063b6e17abe"
     }
   },
   "registry": {
-    "cases": 445,
+    "cases": 397,
     "digests": {
-      "check": "917dcefecebfbc4b4b64e8745eaa4ed39bf0ff4c5abb277c365037259387882d",
+      "check": "1e2d097568470fd8e9507654669c3c95f4d375ad00b31431e6ac49f21bb2b7bc",
       "menu": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-      "menuExperimental": "38971a6a9aaaf10b29a2fb02f2c39590a3f8e0970d443d13134bc49bdb1a9210"
+      "menuExperimental": "fcb76f5c9d81d7e3c271a2ff294ccc90731b20e1d3ff9f67f88b3a256aa9b0fb"
     }
   },
   "viewStats": {

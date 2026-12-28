@@ -1,18 +1,18 @@
 // Third-party runtimes this site serves itself (issue #70, docs/security/REVIEW.md M4): Pyodide with the numpy and scipy
-// wheels, and onnxruntime-web (1.29.0 for the reference models, 1.31.1 for the exported networks). The page loads nothing
+// wheels, and onnxruntime-web (for the exported networks). The page loads nothing
 // from a CDN. When the site is assembled, scripts/vendor_runtime.mjs downloads each file below (it holds the download
 // addresses), refuses it unless its size and SHA-256 match, and writes it to <site>/vendor/<name>/<version>/ (runtimeDir).
 // The pages and the segmentation runtime import this module for those paths and pins, and for the Pyodide lock file.
 //
 // The pins were checked on 2026-12-17 against the release archives: every file equals the one in the npm tarball
-// (pyodide-314.0.8.tgz, onnxruntime-web-1.29.0.tgz, each matching the registry's sha512 integrity), the Pyodide files also
+// (pyodide-314.0.8.tgz, matching the registry's sha512 integrity; onnxruntime-web: see ORT_ONNX), the Pyodide files also
 // equal those in the GitHub release pyodide-core-314.0.8.tar.bz2, and the wheel digests are those of that release's
 // pyodide-lock.json. To move to a new version, change `version` and the pins together, cross-check them the same way,
 // and say so in the pull request: `node scripts/vendor_runtime.mjs --sums <dir>` prints sizes and digests of downloaded files.
 //
-// Sizes served: Pyodide 30.4 MB (core 13.4 MB, numpy 3.0 MB, scipy 14.0 MB), onnxruntime-web 1.29.0 25.9 MB and 1.31.1 28.9 MB.
-// A browser fetches Pyodide on the first Python run (scipy only when the code imports it), onnxruntime-web 1.29.0 on the first
-// reference-model run and 1.31.1 on the first run of an exported network.
+// Sizes served: Pyodide 30.4 MB (core 13.4 MB, numpy 3.0 MB, scipy 14.0 MB), onnxruntime-web 28.9 MB.
+// A browser fetches Pyodide on the first Python run (scipy only when the code imports it), onnxruntime-web on the first
+// run of an exported network.
 
 /** @typedef {[bytes: number, sha256: string]} Pin */
 /**
@@ -85,26 +85,10 @@ export const PYODIDE = {
   },
 };
 
-/** onnxruntime-web: the WebGPU bundle and the WebAssembly build it loads (also used by its WASM execution provider). */
-export const ORT = {
-  name: 'onnxruntime-web',
-  version: '1.29.0',
-  license: 'MIT (Copyright (c) Microsoft Corporation; the notice is at the top of ort.webgpu.min.mjs)',
-  licenseFile: 'LICENSE-onnxruntime-web',
-  source: 'https://www.npmjs.com/package/onnxruntime-web/v/1.29.0',
-  /** @type {Record<string, Pin>} */
-  files: {
-    'ort.webgpu.min.mjs': [66348, '08272eb8dadd249a0eaa53e19f4e5b5d01bc8a121240719db29093cfb776bc27'],
-    'ort-wasm-simd-threaded.asyncify.mjs': [51407, '5d25483158d53d8f34d0e9c06a654d56c8dca4ebdf370ea0982ef11315a00e0e'],
-    'ort-wasm-simd-threaded.asyncify.wasm': [25749873, '503d17cb7411b79781b9fad1cf0978f03cf06b050c7d399c730e914f473bf549'],
-  },
-};
-
 /**
  * onnxruntime-web for the exported networks (registry backend 'onnx', issue #15; packages/runtime/src/backends/ort.ts): the
- * WebGPU bundle (its WebAssembly glue built in) and the WebAssembly build. A second version next to ORT, each under its own
- * versioned directory: the U-Net exports of issue #12 run entirely on WebGPU with 1.31.1, while the reference models were
- * checked with 1.29.0. Moving both to one version needs both consumers checked again (docs/dev/ONNX-BROWSER.md).
+ * WebGPU bundle (its WebAssembly glue built in) and the WebAssembly build. The U-Net exports of issue #12
+ * run entirely on WebGPU with this version; a new version needs them checked again (docs/dev/ONNX-BROWSER.md).
  * The pins were checked on 2026-12-19: each file equals the one in onnxruntime-web-1.31.1.tgz (the registry's sha512 integrity
  * in package-lock.json, which also pins the package for the Node tests), and jsDelivr serves the same bytes.
  */
@@ -122,7 +106,7 @@ export const ORT_ONNX = {
 };
 
 /** @type {Runtime[]} */
-export const RUNTIMES = [PYODIDE, ORT, ORT_ONNX];
+export const RUNTIMES = [PYODIDE, ORT_ONNX];
 
 // Every address of a runtime comes from the next two functions, and from nowhere else: in a deployed preview scripts/pr_previews.py
 // puts others in their place, which lead to the live site's copy of the same files (docs/dev/DEPLOY.md, "PR previews"; #378).

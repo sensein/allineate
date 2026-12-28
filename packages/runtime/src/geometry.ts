@@ -10,21 +10,17 @@ import {
   boxAt,
   haloOf,
   planRun,
-  refCore,
   tileSide,
   type AnyProgram,
   type DeviceLimits,
   type Level,
   type PlanInput,
   type PlanResult,
-  type RefModel,
   zSlab,
 } from './plan.js';
 
 /** Backends whose models are WGSL programs run on tiles (the composite regions model is one pass). */
 export const PROGRAM_BACKENDS: ReadonlySet<string> = new Set(['webgpu-program', 'webgpu-hier']);
-/** Backends of the reference models (onnxruntime-web networks, classical JS). */
-export const REF_BACKENDS: ReadonlySet<string> = new Set(['onnxruntime-web', 'classical-js']);
 /** Backends of exported networks run on feather-blended tiles (issue #15). */
 export const ONNX_BACKENDS: ReadonlySet<string> = new Set(['onnx']);
 
@@ -34,23 +30,19 @@ const isHier = (p: AnyProgram | null | undefined): boolean => !!p && !!(p as { h
 export interface JobNeeds {
   /** an exposure window (the `exposure` program over the field of view): flat programs and the composite regions model */
   exposure: boolean;
-  /** the reference model's own intensity normalization over the displayed plane */
-  norm: boolean;
 }
 
 export interface JobPlan {
   plan: PlanResult;
-  /** run parameters without the parts that need data (`rec`, `norm`); absent when the plan refuses the view */
+  /** run parameters without the parts that need data (`rec`); absent when the plan refuses the view */
   params?: SegParams;
   needs: JobNeeds;
 }
 
-export interface PlanJobInput extends Omit<PlanInput, 'key' | 'M' | 'prog' | 'progs'> {
+export interface PlanJobInput extends Omit<PlanInput, 'key' | 'prog' | 'progs'> {
   /** the model's program (or the largest component of a composite model) */
   prog?: AnyProgram | null;
   progs?: AnyProgram[] | null;
-  /** reference-model card (nd/nd-seg.js REF entry) */
-  M?: RefModel | null;
   src: JobSource;
   /** exported networks: the weights' precision asked for (?precision=; absent: fp32), stored in the run parameters */
   precision?: string;
@@ -65,9 +57,8 @@ export function planJob(entry: RegistryEntryLike, input: PlanJobInput): JobPlan 
   const key = entry.id;
   if (ONNX_BACKENDS.has(entry.backend)) return planOnnx(entry, input);
   const plan = planRun({ ...rest, key });
-  const ref = REF_BACKENDS.has(entry.backend);
-  // hierarchical programs normalize contrast themselves; the pilot also stored an exposure window for reference runs (display)
-  const needs: JobNeeds = { exposure: entry.backend !== 'webgpu-hier', norm: ref };
+  // hierarchical programs normalize contrast themselves
+  const needs: JobNeeds = { exposure: entry.backend !== 'webgpu-hier' };
   if (!plan.accepted || plan.level === undefined || !plan.box) return { plan, needs };
   const { level, box } = plan;
   if (plan.onePass) {
@@ -76,7 +67,6 @@ export function planJob(entry: RegistryEntryLike, input: PlanJobInput): JobPlan 
     return { plan, params: { kind, level, zl, box, src }, needs };
   }
   const z = { zA: plan.zA!, zB: plan.zB!, zA2: plan.zA2!, zB2: plan.zB2! };
-  if (ref) return { plan, params: { kind: key, model: key, level, box, ...z, diamUm: input.diamUm ?? 10, src }, needs };
   const pyramid = { levels: input.levels, top: input.levels.length - 1 };
   const model = scaledModel(key, plan.umPerPx, pyramid).model;
   const kind = entry.task === 'vessels' ? 'vessels' : 'cells';
@@ -99,7 +89,7 @@ export function planOnnx(entry: RegistryEntryLike, input: PlanJobInput): JobPlan
   const spec: OnnxSpec = checkSpec(entry.onnx, entry.id);
   const { levels, view, lz = 0, fovW, off = [0, 0, 0], nz = 9, src, precision } = input;
   if (precision !== undefined) pickFile(entry.files as OnnxFile[] | undefined, precision); // RangeError: the entry has no such weights
-  const needs: JobNeeds = { exposure: false, norm: false };
+  const needs: JobNeeds = { exposure: false };
   const pad = (r: readonly number[]): [number, number] => {
     const m = 0.15 * (r[1]! - r[0]!);
     return [r[0]! - m, r[1]! + m];
@@ -120,7 +110,7 @@ export function planOnnx(entry: RegistryEntryLike, input: PlanJobInput): JobPlan
   while (level > 0 && hi !== undefined && levels[level]!.sp[2]! > hi) level--;
   const L = levels[level]!;
   const box = boxAt(levels, level, gx, gy, off);
-  const z = zSlab(L, lz, 2 ** level, Math.max(1, nz), { zCtx: spec.z_context ?? 4 });
+  const z = zSlab(L, lz, 2 ** level, Math.max(1, nz), spec.z_context ?? 4);
   const core = spec.tile.core;
   const tiles = Math.ceil((box[1] - box[0]) / core) * Math.ceil((box[3] - box[2]) / core);
   const used = Math.min(tiles, DEFAULT_LIMITS.maxTiles);
@@ -184,7 +174,6 @@ export interface TilingRequest {
   backend: string;
   levels: readonly Level[];
   prog?: AnyProgram | null;
-  M?: RefModel | null;
   limits?: DeviceLimits | null;
   /** a tile's output depends only on what it reads (BackendCapabilities.viewIndependent) */
   viewIndependent?: boolean;
@@ -198,7 +187,7 @@ export interface TilingRequest {
 
 /**
  * How a backend tiles a job on a device. Programs: the pilot's tile side (the z slab plus its halo fits the device buffer)
- * with a 32-voxel overlap; reference models: their fixed tile cores. A tiling stored in the link is used when it fits; a
+ * with a 32-voxel overlap; exported networks: their fixed tile. A tiling stored in the link is used when it fits; a
  * link without one (made by the pilot) regenerates on the pilot's box-aligned tiles.
  */
 export function tilingFor(job: JobDescription, o: TilingRequest): Tiling {
@@ -213,10 +202,6 @@ export function tilingFor(job: JobDescription, o: TilingRequest): Tiling {
     if (!o.onnx?.tile) throw new RangeError(`${job.model}: onnx block missing`);
     core = o.onnx.tile.core;
     halo = o.onnx.tile.halo;
-  } else if (REF_BACKENDS.has(o.backend)) {
-    if (!o.M) throw new RangeError(`${job.model}: reference model card missing`);
-    core = refCore(o.M);
-    halo = o.M.kind === 'vessels' ? 0 : 16;
   } else {
     if (!o.prog) throw new RangeError(`${job.model}: program missing`);
     if (!o.limits) throw new RangeError(`${job.model}: device limits missing`);

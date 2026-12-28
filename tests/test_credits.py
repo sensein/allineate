@@ -2,7 +2,7 @@
 
 The About panel renders demo/credits.json. This test fails when a package the page bundles or vendors (scripts/build.mjs
 VENDOR, the runtimes pinned in demo/vendor/runtime.js with the Pyodide wheels, the Neuroglancer pin in
-scripts/build_neuroglancer.sh), a vendored port's licence file (demo/vendor/, demo/nd/) or a model in the registry
+scripts/build_neuroglancer.sh), a vendored port's licence file (demo/vendor/) or a model in the registry
 (demo/models/registry.json) has no credits entry, when a pinned version differs from the one credited, or when a licence
 file, a model card or a cited publication that the credits link to does not exist. CITATION.cff is checked too.
 """
@@ -45,7 +45,7 @@ def bundled():
 
 def licence_files():
     """The licence and notice files the site serves next to vendored code, as site paths (vendor/LICENSE-fzstd, ...)."""
-    return sorted(str(p.relative_to(DEMO)) for d in ("vendor", "nd") for p in (DEMO / d).iterdir() if re.match(r"(LICENSE|NOTICE)-", p.name))
+    return sorted(str(p.relative_to(DEMO)) for p in (DEMO / "vendor").iterdir() if re.match(r"(LICENSE|NOTICE)-", p.name))
 
 
 def registry_ids():
@@ -131,7 +131,7 @@ def test_the_check_catches_a_missing_entry():
         (lambda c: next(e for e in c["software_page"] if e["id"] == "neuroglancer").update(commit="0" * 40), "neuroglancer is built from"),
         (lambda c: c["models"][0]["ids"].pop(0), "is in the registry but has no credits entry"),
         (lambda c: c["licences"].append({"name": "x", "licence": "MIT", "file": "vendor/LICENSE-missing"}), "does not exist under demo/"),
-        (lambda c: c["licences"].remove(next(l for l in c["licences"] if l.get("file") == "nd/NOTICE-cellpose")), "not listed under licences"),
+        (lambda c: c["licences"].remove(next(l for l in c["licences"] if l.get("file") == "vendor/LICENSE-fzstd")), "not listed under licences"),
         (lambda c: c["publications"].pop(0), "which is not under publications"),
     ]:
         m = copy.deepcopy(c)

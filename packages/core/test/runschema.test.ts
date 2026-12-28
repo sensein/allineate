@@ -44,13 +44,12 @@ const INDEX = read('../../../demo/models/index.json') as Record<string, unknown>
 const REGISTRY = registryMap([...SITE_REG, ...ONNX_ENTRIES]);
 const ZARR = RUNS.legacy!.src.ids[0]!;
 const SITE = 'https://sensein.github.io/allineate/';
-/** the context the page builds (state-guard.js, ng-hook.js): zarr ids, model ids, reference models, registry */
+/** the context the page builds (state-guard.js, ng-hook.js): zarr ids, model ids, registry */
 const ctx: SanitizeContext = {
   origin: 'link',
   site: SITE,
   zarrIds: new Set([ZARR]),
   models: new Set([...Object.keys(INDEX), ...REGISTRY.keys()]),
-  refKinds: new Set([...REGISTRY.keys()].filter((id) => id.startsWith('nd_'))),
   registry: REGISTRY,
 };
 /** a pyramid that holds the fixtures' boxes: level l has shape (z, y, x) = (256, 4096, 32768) / 2^l, voxels (2.5, 0.36, 0.36) um * 2^l */
@@ -82,7 +81,6 @@ describe('the runnable fixture of the review (#88, issue #133)', () => {
   const rctx: RunContext = {
     origin: 'link',
     zarrIds: new Set([id]),
-    refKinds: new Set(),
     models: new Set(['hier_vessels', 'unet3d_tissue']),
   };
   const box = { level: 0, box: [0, 128, 0, 128], zA: 0, zB: 1, zA2: 0, zB2: 1, src: { ids: [id], virtual: false, seams: false } };
@@ -218,20 +216,6 @@ describe('malformed variants are refused', () => {
     ['run schema v1 with a tile', { ...T, v: 1 }, /tile: not in run schema v1/],
     ['run schema v1 with an ONNX run', { ...O, v: 1 }, /kind onnx: not in run schema v1/],
     ['a version that is not a number', { ...T, v: '2' }, /v: a run schema version/],
-    [
-      'a vessel reference model with the halo of the others',
-      {
-        ...T,
-        kind: 'nd_vesselboost',
-        model: 'nd_vesselboost',
-        family: undefined,
-        diamUm: 8,
-        norm: null,
-        rec: null,
-        tile: { core: 128, halo: 16, align: 'box' },
-      },
-      /tile\.halo \(the reference model nd_vesselboost\): 0 required/,
-    ],
   ])('%s', (_, p, why) => {
     expect(refused(JSON.parse(JSON.stringify(p)) as unknown)).toMatch(why);
   });
@@ -242,12 +226,9 @@ describe('malformed variants are refused', () => {
     expect(refused(nuclei, pyramid)).toMatch(/level: 4 has 5\.76 um voxels, coarser than the 5\.25 um unet3d_nuclei takes/);
     expect(refused({ ...nuclei, level: 3 }, pyramid)).toBe('');
   });
-  it('the tiles of every writer are inside the rules (planner sides 160-512 minus the halo; reference cores 128, 160, 192)', () => {
+  it('the tiles of every writer are inside the rules (planner sides 160-512 minus the halo)', () => {
     const ok = (p: unknown) => checkRunParams(p, ctx);
     for (const core of [96, 128, 337, 448]) expect(ok({ ...T, tile: { core, halo: 32, align: 'box' } })).toEqual([]);
-    const ref = { ...T, kind: 'nd_cellpose', model: 'nd_cellpose', family: undefined, diamUm: 10, norm: null, rec: null };
-    for (const core of [128, 160, 192])
-      expect(ok(JSON.parse(JSON.stringify({ ...ref, tile: { core, halo: 16, align: 'box' } })))).toEqual([]);
     expect(TILE_RULES.program).toEqual({ core: [96, 448], halo: 32 });
   });
   it('a stored version that this page reads passes', () => {
@@ -265,7 +246,6 @@ describe('ONNX weight downloads go through the consent budget', () => {
     expect(w).toEqual({
       key: `onnx:${O.model as string}:${precision}`,
       model: O.model,
-      what: 'onnx',
       precision,
       bytes: file.bytes,
       fallbackBytes: 22331065, // fp16 on a device without fp16 support: the runtime takes the fp32 file (effectivePrecision, #58)
@@ -274,14 +254,8 @@ describe('ONNX weight downloads go through the consent budget', () => {
     expect(runWeights({ ...O, precision: undefined }, ctx)).toEqual({
       key: `onnx:${O.model as string}:fp32`,
       model: O.model,
-      what: 'onnx',
       precision: 'fp32',
       bytes: 22331065,
-    });
-    expect(runWeights({ kind: 'nd_cellpose', model: 'nd_cellpose' }, ctx)).toEqual({
-      key: 'ref:nd_cellpose',
-      model: 'nd_cellpose',
-      what: 'reference',
     });
     expect(runWeights(RUNS.tiled, ctx)).toBeNull();
     expect(runWeights(RUNS.legacy, ctx)).toBeNull();

@@ -55,7 +55,7 @@ describe('which Zarr', () => {
     expect(performance.now() - t0).toBeLessThan(2000);
   });
   it('a shared state may read it only when this page has opened it', () => {
-    const ctx = { site: 'https://here/', zarrIds: new Set<string>(), models: new Set<string>(), refKinds: new Set<string>() };
+    const ctx = { site: 'https://here/', zarrIds: new Set<string>(), models: new Set<string>() };
     expect(classifySource(at(Z), ctx).kind).toBe('host');
     const open = { ...ctx, openZarrs: new Set([Z, Y]) };
     expect(classifySource(at(Z), open).kind).toBe('zarr');

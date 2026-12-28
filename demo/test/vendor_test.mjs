@@ -1,9 +1,9 @@
 // Third-party runtimes served by the site itself (issue #70): in the Neuroglancer page, Python (Pyodide, numpy, scipy) and the
-// reference-model runtime (onnxruntime-web) load from <site>/vendor/ and nothing comes from a CDN; a tampered pyodide.js or
+// runtime of the exported networks (onnxruntime-web) load from <site>/vendor/ and nothing comes from a CDN; a tampered pyodide.js or
 // numpy wheel is refused by the browser (the script tag's integrity, and Pyodide's integrity check on each wheel from the
 // lock file in demo/vendor/runtime.js), and the zarr chunks decode with the bundled fzstd. One tiny onnxruntime-web session
-// runs on its WebAssembly backend (as the reference models do on a software GPU), and each runtime's license is served next
-// to its files, as are the licenses of code inside them: CPython's next to python_stdlib.zip, JSBN's next to clipper.js (#109).
+// runs on its WebAssembly backend (as the networks do on a software GPU), and each runtime's license is served next
+// to its files, as are the licenses of code inside them: CPython's next to python_stdlib.zip (#109).
 // Env: SITE (assembled tree), PORT.
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
@@ -43,15 +43,14 @@ const py = (page, code) => page.evaluate((c) => window.__hwNg.runPython(c), code
   const { ctx, page, requests } = await openNg(null);
   const r = await py(page, 'import numpy as np\nfrom scipy import ndimage\nlab, n = ndimage.label(np.eye(4))\nprint("labels", n, np.__version__)');
   check('Python runs numpy and scipy from the site', r.ok && /labels 4 2\.4\.6/.test(r.out), r.out);
-  const ort = await page.evaluate(async () => { const m = await import('/nd/nd-seg.js'); const o = await import(new URL('../vendor/onnxruntime-web/' + m.ORT_VERSION + '/ort.webgpu.min.mjs', location.href).href); return { v: m.ORT_VERSION, ok: typeof o.InferenceSession?.create === 'function' }; });
+  const ort = await page.evaluate(async () => { const m = await import('/vendor/runtime.js'); const o = await import(m.runtimeUrl(m.ORT_ONNX) + 'ort.webgpu.bundle.min.mjs'); return { v: m.ORT_ONNX.version, ok: typeof o.InferenceSession?.create === 'function' }; });
   check('onnxruntime-web loads from the site', ort.ok, JSON.stringify(ort));
-  // the inference path itself: a session on the WebAssembly execution provider, set up as nd-seg.js sets it up (one thread
-  // when the page is not cross-origin isolated), so its glue module and its WebAssembly load from vendor/ and run here
+  // the inference path itself: a session on the WebAssembly execution provider, on one thread (the page
+  // is not cross-origin isolated), so its module and its WebAssembly load from vendor/ and run here
   const sess = await page.evaluate(async (b64) => {
-    const { ORT_VERSION } = await import('/nd/nd-seg.js');
-    const base = new URL('../vendor/onnxruntime-web/' + ORT_VERSION + '/', location.href).href;
-    const ort = await import(base + 'ort.webgpu.min.mjs');
-    ort.env.wasm.wasmPaths = base; ort.env.wasm.numThreads = 1;
+    const rt = await import('/vendor/runtime.js'), base = rt.runtimeUrl(rt.ORT_ONNX);
+    const ort = await import(base + 'ort.webgpu.bundle.min.mjs');
+    ort.env.wasm.wasmPaths = { wasm: base + 'ort-wasm-simd-threaded.asyncify.wasm' }; ort.env.wasm.numThreads = 1;
     try {
       const s = await ort.InferenceSession.create(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), { executionProviders: ['wasm'] });
       const out = await s.run({ x: new ort.Tensor('float32', new Float32Array([1, -3, 3, -4]), [1, 4]) });
@@ -60,24 +59,21 @@ const py = (page, code) => page.evaluate((c) => window.__hwNg.runPython(c), code
   }, TINY_MODEL);
   check('a tiny onnxruntime-web session runs on WebAssembly and gives the expected output',
     sess.ok && JSON.stringify(sess.y) === '[1,0,3,5]', JSON.stringify(sess));
-  const lic = await page.evaluate(async () => Promise.all(['pyodide/314.0.8', 'onnxruntime-web/1.29.0', 'onnxruntime-web/1.31.1'].map(async (d) => {
+  const lic = await page.evaluate(async () => Promise.all(['pyodide/314.0.8', 'onnxruntime-web/1.31.1'].map(async (d) => {
     const r = await fetch('/vendor/' + d + '/LICENSE'); return { d, status: r.status, text: (await r.text()).slice(0, 4000) }; })));
   check('each runtime\'s license is served next to its files (vendor/<name>/<version>/LICENSE)',
     lic[0].status === 200 && /Mozilla Public License Version 2\.0/.test(lic[0].text)
     && lic.slice(1).every((l) => l.status === 200 && /MIT License\s+Copyright \(c\) Microsoft Corporation/.test(l.text) && l.text.includes(l.d.replace('/', ' '))),
     lic.map((l) => `${l.d} ${l.status}`).join(', '));
-  // code inside the vendored files under licenses of its own (issue #109): CPython (python_stdlib.zip is its standard library)
-  // and Tom Wu's JSBN (in clipper.js, whose header only links its license), each license served next to the file
-  const inner = await page.evaluate(async () => Promise.all([['pyodide/314.0.8/python_stdlib.zip', 'pyodide/314.0.8/LICENSE-cpython'],
-    ['clipper.js', 'LICENSE-clipper-lib']].map(async ([file, lic]) => {
+  // code inside the vendored files under a license of its own (issue #109): CPython (python_stdlib.zip is its standard library)
+  const inner = await page.evaluate(async () => Promise.all([['pyodide/314.0.8/python_stdlib.zip', 'pyodide/314.0.8/LICENSE-cpython']].map(async ([file, lic]) => {
     const [f, l] = await Promise.all([file, lic].map((p) => fetch('/vendor/' + p)));
     return { file, lic, fileStatus: f.status, status: l.status, text: await l.text() }; })));
-  check('the PSF license (CPython 3.14.2) is served next to python_stdlib.zip, and the JSBN license next to clipper.js',
+  check('the PSF license (CPython 3.14.2) is served next to python_stdlib.zip',
     inner.every((x) => x.fileStatus === 200 && x.status === 200)
-    && /PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2/.test(inner[0].text) && inner[0].text.includes('github.com/python/cpython/blob/v3.14.2/LICENSE')
-    && /Copyright \(c\) 2003-2005 {2}Tom Wu/.test(inner[1].text) && /All redistributions must retain an intact copy/.test(inner[1].text),
+    && /PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2/.test(inner[0].text) && inner[0].text.includes('github.com/python/cpython/blob/v3.14.2/LICENSE'),
     inner.map((x) => `${x.file} ${x.fileStatus}, ${x.lic} ${x.status}`).join('; '));
-  // the exported networks' build (issue #135), next to the reference models' one: its pinned pair, as the runtime loads it
+  // the exported networks' build (issue #135): its pinned pair, as the runtime loads it
   const unet = await page.evaluate(async () => {
     const { ORT_ONNX } = await import('/vendor/runtime.js'), base = '/vendor/onnxruntime-web/' + ORT_ONNX.version + '/';
     return Promise.all(Object.entries(ORT_ONNX.files).map(async ([name, [bytes, sha]]) => {
@@ -85,16 +81,15 @@ const py = (page, code) => page.evaluate((c) => window.__hwNg.runPython(c), code
       const h = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', b)), (x) => x.toString(16).padStart(2, '0')).join('');
       return { name, ok: b.length === bytes && h === sha }; }));
   });
-  check('onnxruntime-web 1.31.1 (exported networks) is served next to 1.29.0 with its pinned JS/WASM pair', unet.length === 2 && unet.every((u) => u.ok), JSON.stringify(unet));
+  check('onnxruntime-web 1.31.1 (exported networks) is served with its pinned JS/WASM pair', unet.length === 2 && unet.every((u) => u.ok), JSON.stringify(unet));
   const fz = await page.evaluate(async () => { const { Zarr } = await import('/zarr.js'); const a = await (await fetch('/assets.json')).json(), z = new Zarr(a[0].zarr); await z.init(); const L = z.levels[z.top], v = await z.crop(z.top, 0, 1, 0, Math.min(64, L.shape[1]), 0, Math.min(64, L.shape[2])); let s = 0; for (const x of v) s += x; return { n: v.length, s }; });
   check('zarr chunks decode with the bundled fzstd', fz.n > 0 && fz.s > 0, JSON.stringify(fz));
   const hosts = [...new Set(requests.map((u) => new URL(u).host))], foreign = hosts.filter((h) => h !== `localhost:${PORT}` && !DATA_HOSTS.includes(h));
   check('no request leaves the site except for image data', foreign.length === 0, 'hosts: ' + hosts.join(', '));
   const vend = requests.filter((u) => /\/vendor\//.test(u)).map((u) => new URL(u).pathname);
   check('Pyodide, its wheels and onnxruntime-web came from vendor/<name>/<version>/', ['/vendor/pyodide/314.0.8/pyodide.js', '/vendor/pyodide/314.0.8/pyodide.asm.wasm', '/vendor/pyodide/314.0.8/numpy-2.4.6-cp314-cp314-pyemscripten_2026_0_wasm32.whl',
-    '/vendor/pyodide/314.0.8/scipy-1.18.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl', '/vendor/onnxruntime-web/1.29.0/ort.webgpu.min.mjs',
-    '/vendor/onnxruntime-web/1.29.0/ort-wasm-simd-threaded.asyncify.mjs',
-    '/vendor/onnxruntime-web/1.29.0/ort-wasm-simd-threaded.asyncify.wasm'].every((p) => vend.includes(p)), vend.join(' '));
+    '/vendor/pyodide/314.0.8/scipy-1.18.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl', '/vendor/onnxruntime-web/1.31.1/ort.webgpu.bundle.min.mjs',
+    '/vendor/onnxruntime-web/1.31.1/ort-wasm-simd-threaded.asyncify.wasm'].every((p) => vend.includes(p)), vend.join(' '));
   await ctx.close();
 }
 // 2. a tampered pyodide.js: the script tag's integrity value refuses it

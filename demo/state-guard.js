@@ -14,7 +14,7 @@ const layersOf = (state) => (Array.isArray(state && state.layers) ? state.layers
 
 /**
  * The validator with this site's context: the DANDI zarrs of assets.json, the model ids of models/index.json and the
- * registry, the reference models, and the registry entries run parameters are checked against. `admit(ng, { what, levelsOf })` returns
+ * registry, and the registry entries run parameters are checked against. `admit(ng, { what, levelsOf })` returns
  * the state that may load now; `entries()` and `decide(allow, leave)` serve the review panel; `clear()` forgets the view when another
  * one opens. `hook()`: the viewer's hook (demo/ng-hook.js), or null while there is none.
  */
@@ -25,7 +25,6 @@ export async function createStateGuard({ assets, registry, banner, hook = () => 
   const ctx = {
     site, zarrIds: new Set(assets.map((a) => a.zarr)), stains: new Set(assets.map((a) => a.stain)),
     models: new Set([...Object.keys(index), ...models.map((m) => m.id)]),
-    refKinds: new Set(models.filter((m) => /^nd_/.test(m.id)).map((m) => m.id)),     // the reference models (nd/nd-seg.js REF) are the registry's nd_* entries
     registry: registryMap(models),                                                // backend, precision and tiling of each model (runschema.ts, #133)
   };
   let view = null, views = 0;                                                    // the view on screen that came from outside: { what, ng, base, record }; how many there were
