@@ -39,6 +39,8 @@ export interface LabelSet {
   certain?: LabelAt & { words?: boolean };
   /** from um in the space of the labels to um in the image on screen, both (y, x): another picture of the same tissue */
   toImage?: Affine;
+  /** the same labels in the space of the MRI that they came from, for all of it */
+  mri?: LabelAt;
 }
 /** rows of 2 x 3 numbers: y and x from y, x and 1 */
 export type Affine = readonly [readonly [number, number, number], readonly [number, number, number]];
@@ -222,6 +224,7 @@ async function inStore(place: LabelPlace, image: LabeledImage, get: Get, signal?
   if (!slab || !WORD.test(String(slab.session))) return [];
   const group = `sample-${image.sample}_ses-${String(slab.session)}`;
   const own = await about(`${group}/`);
+  const hemisphere = root.hemisphere;
   const names = ['regions', 'layers', 'ba4445'].filter((n) => has.includes(n));
   return Promise.all(
     names.map(async (label): Promise<LabelSet> => {
@@ -237,6 +240,9 @@ async function inStore(place: LabelPlace, image: LabeledImage, get: Get, signal?
         side,
         table: null,
         certain,
+        ...(typeof hemisphere === 'string' && /^[A-Za-z0-9-]{1,80}$/.test(hemisphere)
+          ? { mri: { url: file.url, group: hemisphere, label } }
+          : {}),
       };
     }),
   );
