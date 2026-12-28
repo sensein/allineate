@@ -833,11 +833,11 @@ function labelKey(l) {
 var MOST2 = 4;
 var NAME2 = 60;
 function shapeLines(all, room, nameOf) {
-  const out2 = all.slice(0, room).map(({ id, color, label, cut: cut2 }) => {
+  const out2 = all.slice(0, room).map(({ id, color, label, cut: cut2, from }) => {
     const of = shownText(labelName(label), NAME2);
     const name = shownText(nameOf(id) ?? of, NAME2);
     const own = name.replace(/ \d+$/, "").toLowerCase() !== of.toLowerCase() && name.toLowerCase() !== of.toLowerCase();
-    return { color, text: `${name}${own && of ? ` (${of})` : ""}${cut2 ? ", cut out" : ""}` };
+    return { color, text: `${name}${own && of ? ` (${of})` : ""}${cut2 ? ", cut out" : ""}${from ? `, ${from}` : ""}` };
   });
   return all.length > room ? [...out2, { text: `and ${all.length - room} more` }] : out2;
 }

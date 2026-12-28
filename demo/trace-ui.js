@@ -84,7 +84,7 @@ const LINE_SHADER = `void main() {
 
 // linkGate(P, { outlines, voxels }, id): asked before a link's outlines are redrawn (issue #69); throws (a 403) while the person has not
 // agreed, i.e. beyond the automatic budget of the hook's RunBudget. Drawing loads Python (Pyodide) and fills on the main thread.
-export function installTrace({ core, say, openSource, imageSource, segUrl, segSource, pyCall, here, fillAlpha, setFillAlpha = () => {}, linkGate = () => {}, imageOnScreen = async () => null, placesOnScreen = () => null, placesFailed = () => '', unreadable = () => null, noStain = () => false, imageIn = () => null, sidesChanged = () => {}, traceLayers = () => [], volumeId = () => '', readable = async () => {} }) {
+export function installTrace({ core, say, openSource, imageSource, segUrl, segSource, pyCall, here, fillAlpha, setFillAlpha = () => {}, linkGate = () => {}, imageOnScreen = async () => null, placesOnScreen = () => null, placesFailed = () => '', unreadable = () => null, noStain = () => false, imageIn = () => null, shapesIn = () => true, sidesChanged = () => {}, traceLayers = () => [], volumeId = () => '', readable = async () => {} }) {
   let heard = () => {};                                                          // the page listens: shapes, the choice or the message changed
   const setLayerList = (mutate) => core.setLayers(mutate);                       // only the layer list: view, layout, display dimensions stay
   let store = new TraceStore(), cleared = 0;                                     // cleared: how often. A shape that was on its way then does not come any more (#424)
@@ -713,7 +713,11 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // the units of the shapes, and only a shape whose box holds it is looked at closely: a move of the pointer costs little with many shapes.
   const LINE_PX = 5, boxes = new WeakMap(), boxOf = (rings) => { let b = boxes.get(rings[0]); if (!b) { const [u, v] = [0, 1].map((k) => rings.flat().reduce(([lo, hi], p) => [Math.min(lo, p[k]), Math.max(hi, p[k])], [Infinity, -Infinity])); boxes.set(rings[0], (b = { u, v, area: polygonArea(rings[0]) })); } return b; };
   function shapesAt(x, y) {
-    if (drawing || drag) return null; const el = document.elementFromPoint(x, y), panel = el && slicePanelAt(el), axis = grid && takes(panel) && panelAxis(panel); if (!axis) return []; const side = sideOf(panel), only = side ? side.asset : null;
+    if (drawing || drag) return null; const el = document.elementFromPoint(x, y), panel = el && slicePanelAt(el), dashed = panel ? dashedAt(panel, [x, y], LINE_PX).map(({ s }) => ({ id: s.id, color: outlineColor(s), label: { text: s.label.text, source: s.label.source }, cut: s.mode === 'subtract', from: fromWhere(s) })) : [];
+    return [...ownAt(panel, x, y), ...dashed];
+  }
+  function ownAt(panel, x, y) {
+    const axis = grid && takes(panel) && panelAxis(panel); if (!axis) return []; const side = sideOf(panel), only = side ? side.asset : null;
     const here = toPlane(panel, axis, x, y), [q, r] = [toPlane(panel, axis, x + LINE_PX, y), toPlane(panel, axis, x, y + LINE_PX)], far = [0, 1].map((k) => Math.abs(q[k] - here[k]) + Math.abs(r[k] - here[k])), found = [];
     for (const { shape: s, more } of store.edits) {
       if (!s || (s.on || null) !== only || s.axis !== axis || hidden.has(s.id) || (s.on && !showsPlane(panel, s))) continue; const rings = more ? [s.vertices, ...more] : [s.vertices], b = boxOf(rings), p = s.plane ? toPlane(panel, axis, x, y, s) : here;
@@ -722,6 +726,40 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       if (on && showsPlane(panel, s)) found.push({ id: s.id, color: outlineColor(s), label: { text: s.label.text, source: s.label.source }, cut: s.mode === 'subtract', area: s.closed ? b.area : 0 });
     }
     return found.sort((a, b) => a.area - b.area);
+  }
+  // ---- the shapes of one image on the others (#461): a dashed line about where they lie, never a fill, as no alignment is exact. A layer of the page over each
+  // panel, for this view only: no link and no file has it, and nothing can be changed there. A shape on the photo shows on all planes: its depth is not known.
+  // One on the MRI, or on a stain, shows where the view passes through its own plane
+  const nameOfImage = (s) => (s.on ? nameOfRole(besides.get(s.on).role) : 'stain'), noDepth = (s) => !!s.on && !besides.get(s.on).cut;
+  const fromWhere = (s) => `drawn on the ${nameOfImage(s)}, ${noDepth(s) ? 'depth not known' : 'about here'}`;
+  const dashes = new WeakMap(), SVG = 'http://www.w3.org/2000/svg'; let dashRaf = 0;   // panel element -> { svg, g, key, of: [{ s, rings }] }: x and y of the view
+  function dashedOn(panel) {
+    if (!grid || !store.shapes.length || panelAxis(panel) !== 'z' || !shapesIn(panel.element)) return []; const side = sideOf(panel), z = panel.position()[dimIdx().z]; if (!side && besides.size === 0 && stained(panel)) return [];
+    const mineHere = (s) => (side ? s.on === side.asset : !s.on && stained(panel)), b = (s) => besides.get(s.on);
+    return store.edits.filter(({ shape: s }) => s && !hidden.has(s.id) && !mineHere(s) && (s.on ? !!b(s).place && near(b(s), s, z) : s.axis === 'z' && inSlab(z, planeSlab(s.index, grid.off[0], factorAt(grid.f, 'z')))));
+  }
+  function drawDashed() {
+    dashRaf = 0; const d = dimIdx(); if (d.x < 0) return;
+    for (const p of core.viewer.display.panels) {
+      const panel = p.sliceView && p.element && slicePanelAt(p.element); if (!panel) continue; const el = panel.element, edits = dashedOn(panel); let o = dashes.get(el);
+      if (!edits.length) { if (o) { o.svg.remove(); dashes.delete(el); } continue; }
+      if (!o) { const svg = document.createElementNS(SVG, 'svg'), g = document.createElementNS(SVG, 'g'); svg.setAttribute('data-trace-dashed', ''); svg.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:hidden'; g.setAttribute('fill', 'none'); svg.append(g); el.append(svg); dashes.set(el, (o = { svg, g, key: '', of: [] })); }
+      const key = JSON.stringify([doc, store.rev, edits.map((e) => e.shape.id), [...besides.values()].map((b) => b.place && (b.place.cut || b.place.m))]);
+      if (key !== o.key) {
+        o.key = key; const pos = panel.position(), xy = (s, r) => (s.on ? r.map((v) => onIt(besides.get(s.on), v, s)) : shapeGlobal({ axis: 'z', vertices: r }, pos, d, grid.off, grid.f).map((q) => [q[d.x], q[d.y]]));
+        o.of = edits.map(({ shape: s, more }) => ({ s, rings: [s.vertices, ...(more || [])].map((r) => xy(s, r)) }));
+        o.g.replaceChildren(...o.of.flatMap(({ s, rings }) => { const to = rings.map((r) => `M${r.map((q) => q.join(' ')).join('L')}${s.closed ? 'Z' : ''}`).join(''); return [['#000', 4], [outlineColor(s), 2.5]].map(([c, w]) => { const l = document.createElementNS(SVG, 'path'); l.setAttribute('d', to); l.setAttribute('stroke', c); l.setAttribute('stroke-width', w); l.setAttribute('stroke-dasharray', '8 6'); l.setAttribute('vector-effect', 'non-scaling-stroke'); return l; }); }));
+      }
+      const pos = panel.position().slice(), box = el.getBoundingClientRect(), at = (x, y) => { pos[d.x] = x; pos[d.y] = y; const c = clientOf(panel, pos); return [c[0] - box.left - el.clientLeft, c[1] - box.top - el.clientTop]; }, [O, X, Y] = [at(0, 0), at(1000, 0), at(0, 1000)];
+      o.g.setAttribute('transform', `matrix(${[(X[0] - O[0]) / 1000, (X[1] - O[1]) / 1000, (Y[0] - O[0]) / 1000, (Y[1] - O[1]) / 1000, ...O].join(' ')})`);
+    }
+  }
+  const dashSoon = () => { dashRaf ||= requestAnimationFrame(() => { try { drawDashed(); } catch (e) { dashRaf = 0; /* the views are being rebuilt: the next picture asks again */ } }); };
+  core.viewer.display?.updateFinished?.add(dashSoon);
+  /** the dashed lines near a point of the window, the nearest first */
+  function dashedAt(panel, p, reach_) {
+    const o = dashes.get(panel.element); if (!o) return []; const d = dimIdx(), far = pointerGlobal(panel, p[0] + reach_, p[1]), g = pointerGlobal(panel, ...p), max = Math.hypot(far[d.x] - g[d.x], far[d.y] - g[d.y]);
+    return o.of.map(({ s, rings }) => ({ s, d: Math.min(...rings.map((r) => nearestEdge(r, s.closed, [g[d.x], g[d.y]]).d)) })).filter((q) => q.d <= max).sort((a, b) => a.d - b.d);
   }
   // the shape under a point of a panel: the nearest vertex or edge, else the smallest closed shape around it
   function pickShape(panel, p) {
@@ -784,7 +822,12 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   /** what of the selected shape is at a point of a panel */
   const handleAt = (panel, p) => { const e = sel && grid && store.shapeEdit(sel.id), s = e && !hidden.has(sel.id) && e.shape; return s && takes(panel) && showsPlane(panel, s) ? hitShape(panel, s, p) : null; };
   function clickAt(panel, p) {
-    const hit = pickShape(panel, p), found = hit ? null : proposalAt(panel, p); if (found) { if (sel) select(null); api.chooseProposal(found.id); return; } if (!hit) { if (sel) { select(null); note('trace: nothing selected', 'Nothing is selected.'); } return; }
+    const hit = pickShape(panel, p), other = hit && hit.h.d < Infinity ? null : dashedAt(panel, p, EDGE_PX * reach)[0];
+    if (other) {                                                                 // drawn on another image: it is chosen in the view of that image, and changed only there
+      const { s } = other, there = !!panelOf(s); select(s.id); const what = `was drawn on the ${nameOfImage(s)}`;
+      note(`trace: selected a ${s.kind} that ${what}`, `${sentence(named(s.label)).slice(0, -1)} ${what}. ${there ? 'Change it there' : `To change it, show the ${nameOfImage(s)} in a view`}.`); return;
+    }
+    const found = hit ? null : proposalAt(panel, p); if (found) { if (sel) select(null); api.chooseProposal(found.id); return; } if (!hit) { if (sel) { select(null); note('trace: nothing selected', 'Nothing is selected.'); } return; }
     const s = hit.s; if (sel && sel.id === s.id) return; select(s.id, panel);
     note(`trace: selected a ${s.kind} of ${s.vertices.length} points (${className(s.cls)}) ${whereOf(s)}`, `${sentence(named(s.label)).slice(0, -1)} is selected. Drag a point, or drag the outline to add one.`);
   }

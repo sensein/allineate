@@ -10,6 +10,8 @@ export interface ShapeAt {
   label: { text: string; source?: string };
   /** it cuts out of the others */
   cut: boolean;
+  /** it was drawn on another image than the one of this view: which, and how sure its place is here */
+  from?: string;
 }
 /** the region under the pointer, in lines, its name first */
 export interface RegionAt {
@@ -38,12 +40,12 @@ const NAME = 60;
 
 /** the lines for the shapes; `room`: how many of them fit */
 export function shapeLines(all: readonly ShapeAt[], room: number, nameOf: (id: string) => string | undefined): NameLine[] {
-  const out = all.slice(0, room).map(({ id, color, label, cut }): NameLine => {
+  const out = all.slice(0, room).map(({ id, color, label, cut, from }): NameLine => {
     const of = shownText(labelName(label), NAME);
     const name = shownText(nameOf(id) ?? of, NAME);
     // "Cortex 2" says its label already
     const own = name.replace(/ \d+$/, '').toLowerCase() !== of.toLowerCase() && name.toLowerCase() !== of.toLowerCase();
-    return { color, text: `${name}${own && of ? ` (${of})` : ''}${cut ? ', cut out' : ''}` };
+    return { color, text: `${name}${own && of ? ` (${of})` : ''}${cut ? ', cut out' : ''}${from ? `, ${from}` : ''}` };
   });
   return all.length > room ? [...out, { text: `and ${all.length - room} more` }] : out;
 }
