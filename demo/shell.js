@@ -1126,7 +1126,7 @@ const traceOpts = () => ({ label: pickedLabel(), on: $('trace-on').checked, tool
 // what just happened, on the image and not in the far corner: a few seconds, a hint as long as the shape is being drawn
 let toldN = 0, tellTimer = 0, failure = null;                                   // failure: a save or load that did not work (project-ui.js): it comes back after each other message, until one works or the person closes it
 /** a message on the image, '': none. After a shape was made or changed it can be taken back there, and a new one be edited (`id`) */
-function tell(text, kind = '', id = '', ms = { hint: 0, error: 9000, added: 6000, undo: 6000, back: 0 }[kind] ?? 4000) {   // ms 0: until the next one, or the failure; below 0: until the person closes it or does something
+function tell(text, kind = '', id = '', ms = { hint: 0, read: 12000, error: 9000, added: 6000, undo: 6000, back: 0 }[kind] ?? 4000) {   // ms 0: until the next one, or the failure; below 0: until the person closes it or does something
   const el = $('told'), act = (name, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = name; b.onclick = () => { tell(''); traceDo(f); }; return b; };
   if (kind === 'tool' && !el.hidden && ['error', 'back'].includes(el.dataset.kind)) return;   // how the tool works is also at the top: it does not take the place of what went wrong, or of "Discard"
   if (kind === 'hint' && failure) text = '';                                       // a hint of a tool does not cover what stays until it is closed

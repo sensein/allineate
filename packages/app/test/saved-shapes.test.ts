@@ -14,6 +14,7 @@ import { SavedShapes, talkWithSets } from '../src/saved-shapes.js';
 
 type Layer = { type: string; name: string; visible?: boolean; source?: unknown; annotations?: { id: string }[] };
 type Shape = Record<string, unknown> & { id: string; vertices: number[][]; records?: unknown[] };
+type Sets = Record<string, object>;
 const g = globalThis as unknown as Record<string, unknown>;
 const SIZE = [4, 64, 64];
 
@@ -26,22 +27,22 @@ const volume = (asset: string) => ({
   dandiset: '000108',
   asset,
 });
-const annotation = (s: Shape) => ({
+const annotation = (s: Shape, set = 'regions') => ({
   id: s.id,
   type: 'polygon',
-  label_set: 'regions',
+  label_set: set,
   class: 'cortex',
   prov: 1,
   geometry: { plane: { axis: 'z', position_um: 1.5 }, vertices_um: s.vertices },
   properties: { shape: JSON.stringify({ ...s, records: undefined }), ...(s.records?.length ? { records: s.records } : {}) },
 });
-const document_ = (asset: string, id: string, annotations: unknown[]) =>
+const document_ = (asset: string, id: string, annotations: unknown[], label_sets: Sets = {}) =>
   JSON.stringify({
     schema: 'hwseg.labels',
     schema_version: '1.4.0',
     doc_id: id,
     volume: volume(asset),
-    label_sets: {},
+    label_sets,
     provenance: [{ id: 1, source: 'human', date: '2026-12-19T00:00:00Z', annotator: 'a', tool: 'allineate.trace' }],
     annotations,
   });
@@ -68,20 +69,24 @@ const PY = {
         const d = JSON.parse(text) as { annotations: Ann[] };
         const outlines = d.annotations.map((a, i) => ({
           ...shapeIn(a),
-          task: 'regions',
+          task: a.label_set,
           mask: { box: [1, 0, 0, 1, 1, 1], offset: i, length: 1 },
         }));
         return answer({ blocks: [], outlines }, new Uint8Array(outlines.length).fill(5));
       }),
       document_js: js((vol: string, edits: string, _data: unknown, _who: string, id: string, base: string | null, records: string) => {
-        const was = base ? (JSON.parse(base) as { doc_id: string; annotations: Ann[] }) : { doc_id: id, annotations: [] };
+        const was = base
+          ? (JSON.parse(base) as { doc_id: string; annotations: Ann[]; label_sets: Sets })
+          : { doc_id: id, annotations: [], label_sets: {} };
         const talk = JSON.parse(records) as Record<string, unknown[]>;
-        const all = new Map(was.annotations.map((a) => [a.id, talk[a.id] ? annotation({ ...shapeIn(a), records: talk[a.id]! }) : a]));
-        for (const e of JSON.parse(edits) as { shape?: Shape; base_shape?: string; removed?: boolean }[]) {
+        const all = new Map(
+          was.annotations.map((a) => [a.id, talk[a.id] ? annotation({ ...shapeIn(a), records: talk[a.id]! }, a.label_set) : a]),
+        );
+        for (const e of JSON.parse(edits) as { task: string; shape?: Shape; base_shape?: string; removed?: boolean }[]) {
           if (e.removed) all.delete(e.base_shape!);
-          else if (e.shape) all.set(e.shape.id, annotation(e.shape));
+          else if (e.shape) all.set(e.shape.id, annotation(e.shape, e.task));
         }
-        return document_((JSON.parse(vol) as { asset: string }).asset, was.doc_id, [...all.values()]);
+        return document_((JSON.parse(vol) as { asset: string }).asset, was.doc_id, [...all.values()], was.label_sets);
       }),
     },
   }),
@@ -191,6 +196,8 @@ class Page {
   asked = '';
   /** what Save said about other images (#566) */
   others = '';
+  /** a merged file: whose set each of its shapes is in (#453) */
+  whose = new Map<string, string>();
   told = '';
   private tab = new Map<string, string>();
   constructor() {
@@ -306,7 +313,10 @@ class Page {
     await this.project.save();
     expect(this.project.last?.ok, this.project.last?.msg).toBe(true);
     const p = await readProject(new Uint8Array(await downloads.at(-1)!.arrayBuffer()));
-    return p.labels.map((l) => ({ name: l.name, shapes: (l.doc as unknown as { annotations: Ann[] }).annotations.map(shapeIn) }));
+    return p.labels.map((l) => {
+      const { annotations } = l.doc as unknown as { annotations: Ann[] };
+      return { name: l.name, shapes: annotations.map(shapeIn), sets: annotations.map((a) => a.label_set) };
+    });
   }
 }
 
@@ -317,7 +327,7 @@ const draw = (p: Page, x: number) => p.hook.trace.trace(square(x), 'z', {}, { ki
 const comment = (p: Page, id: string, text: string) => p.hook.trace.edit(id, { op: 'comment', act: { op: 'add', text } });
 const onScreen = (p: Page): Model =>
   new Map(p.hook.trace.shapes().map((s) => [s.id, { vertices: s.vertices, records: [...p.hook.trace.records(s.id)] }]));
-/** two shapes, one with a comment, saved; as in a project file with one or two label sets, or drawn here */
+/** two shapes, one with a comment, saved; as in a project file with one or two label sets, or of two people in a merged one, or drawn here */
 async function begin(from: string): Promise<Page> {
   const p = new Page();
   await draw(p, 2);
@@ -327,7 +337,19 @@ async function begin(from: string): Promise<Page> {
     await p.save();
     return p;
   }
+  const whose = new Map<string, string>();
   const labels = [{ name: 'trace', text: await p.hook.trace.exportJson() }];
+  if (from === 'a merged file') {
+    p.hook.trace.shapes().forEach((s, i) => whose.set(s.id, ['regions__alice', 'regions__bob'][i]!));
+    const { annotations } = JSON.parse(labels[0]!.text) as { annotations: Ann[] };
+    const of = Object.fromEntries(
+      [...whose.values()].map((name) => [
+        name,
+        { task: 'regions', kind: 'instance', labels: { dtype: 'uint32', shape: SIZE, chunks: SIZE, encoding: 'zlib+base64', data: {} } },
+      ]),
+    );
+    labels[0]!.text = document_('LEC', 'merged', annotations.map((a) => ({ ...a, label_set: whose.get(a.id) })), of); // prettier-ignore
+  }
   if (from.includes('two'))
     labels.push({
       name: 'second',
@@ -344,6 +366,7 @@ async function begin(from: string): Promise<Page> {
     });
   const { bytes } = await writeProject({ ng: { layers: [] }, labels, created: '2026-12-19T00:00:00Z' });
   const q = new Page();
+  q.whose = whose;
   await q.project.load(new File([bytes as Uint8Array<ArrayBuffer>], 'p.zip'));
   expect(q.project.last?.ok, q.project.last?.msg).toBe(true);
   if (!from.includes('history')) return q;
@@ -429,6 +452,11 @@ async function check(p: Page, m: Model, sets: number): Promise<Model> {
   ).toEqual([]);
   for (const [id, s] of file) expect(s, `shape ${id} in its newest state`).toEqual(m.get(id));
   const missing = [...m].filter(([id]) => !file.has(id));
+  // next to the shapes of a merged file, a new one goes into a set of its own (#453)
+  for (const d of docs.filter((x) => x.name !== 'second')) {
+    const own = d.shapes.some((s) => p.whose.has(s.id)) ? 'regions__new' : 'regions';
+    expect(d.sets, 'each shape in its set').toEqual(d.shapes.map((s) => p.whose.get(s.id) ?? own));
+  }
   const named = (what: RegExp) => +(what.exec(p.asked)?.[1] ?? 0);
   expect(named(/(\d+) shapes?\b/), `missing shapes that Save names: ${p.asked}`).toBe(missing.length);
   expect(named(/(\d+) comments?\b/), `missing comments that Save names: ${p.asked}`).toBe(
@@ -490,6 +518,7 @@ describe('the saved file after every order of steps (#539)', () => {
     ['a project', 1],
     ['a project with two label sets', 2],
     ['a project whose shapes have a history', 1],
+    ['a merged file', 1],
   ] as const)
     // prettier-ignore
     for (const [trip, steps] of Object.entries(TRIPS))
