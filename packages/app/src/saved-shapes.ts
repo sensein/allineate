@@ -2,7 +2,7 @@
 // saved on it and is not on screen: with the shapes themselves (in memory, for the last MAX images), or only which there were (their ids, in
 // sessionStorage, which a reload leaves). When the image opens again, its shapes come back, or they count as away (Away of comments.ts), so
 // that the page says it, Save asks, and the next reload still knows. An opened project file goes with its shapes.
-import { noneAway, readTalk, withoutTalk, type Away, type KeptTalk } from '../../annotate/src/comments.js';
+import { and, awayCounts, noneAway, readTalk, withoutTalk, type Away, type KeptTalk } from '../../annotate/src/comments.js';
 
 /** the part of trace-ui.js that this uses */
 export interface SavedTrace<S> {
@@ -29,7 +29,17 @@ interface Kept<S, P> {
 }
 type Session = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 const KEY = 'hw-saved';
+/** what a Save on another image has said already (#566) */
+const TOLD = 'hw-saved-told';
 const MAX = 10;
+const MAX_NAMED = 5;
+/** a short text for what was saved on an image: another one for other shapes, comments or label sets */
+function markOf(a: Away): string {
+  const all = [a.shapes, a.comments, a.earlier, a.labels].map((l) => [...(l ?? [])].sort());
+  let n = 0x811c9dc5;
+  for (const c of JSON.stringify([all, a.sets])) n = Math.imul(n ^ c.codePointAt(0)!, 0x01000193) >>> 0;
+  return `${all.map((l) => l.length).join('.')}-${n.toString(36)}`;
+}
 const cleaned = (asset: string, away: unknown): Away | null => readTalk({ asset, of: [], away })?.away ?? null;
 
 /** the comments for a reload, with the label sets of a project file that the view does not show: the reload does not bring them back */
@@ -38,6 +48,8 @@ export const talkWithSets = (talk: KeptTalk | null, sets: number): KeptTalk | nu
 
 export class SavedShapes<S, P extends { sets: number; id: object }, H extends View<S>> {
   private readonly of = new Map<string, Kept<S, P>>();
+  private readonly told = new Map<string, string>();
+  private asked: [string, string][] = [];
   constructor(
     private readonly project: () => ProjectOf<H, P>,
     private readonly tab: Session | null,
@@ -48,6 +60,8 @@ export class SavedShapes<S, P extends { sets: number; id: object }, H extends Vi
         const away = cleaned(asset, a);
         if (away) this.of.set(asset, { away, state: null, project: null });
       }
+      const told = JSON.parse(tab?.getItem(TOLD) ?? '{}') as Record<string, unknown>;
+      for (const [asset, mark] of Object.entries(told)) this.told.set(asset, String(mark));
     } catch {
       /* no storage, or not readable: only this page knows */
     }
@@ -57,6 +71,8 @@ export class SavedShapes<S, P extends { sets: number; id: object }, H extends Vi
       const all = [...this.of].filter(([, k]) => k.away).map(([asset, k]) => [asset, k.away]);
       if (all.length) this.tab?.setItem(KEY, JSON.stringify(Object.fromEntries(all)));
       else this.tab?.removeItem(KEY);
+      if (this.told.size) this.tab?.setItem(TOLD, JSON.stringify(Object.fromEntries(this.told)));
+      else this.tab?.removeItem(TOLD);
     } catch {
       /* no room */
     }
@@ -80,6 +96,27 @@ export class SavedShapes<S, P extends { sets: number; id: object }, H extends Vi
     this.of.set(k.asset, { away: noneAway(away) ? null : away, state: k.state, project });
     const full = [...this.of.values()].filter((v) => v.state);
     if (full.length > MAX) full[0]!.state = null;
+    this.note();
+  }
+  /** What a project file made on this image would leave out, in words: what was saved on other images (#566). '' : nothing, or a Save has said it since
+   *  it was saved. inFile: the images whose labels the open project file has, which go into the new file; null: the file is about this image only */
+  leftOut(asset: string | null, inFile: readonly (string | null)[] | null, name: (asset: string) => string): string {
+    const all = [...this.of].flatMap(([at, k]) => (inFile && at !== asset && !inFile.includes(at) && k.away ? [{ at, away: k.away }] : []));
+    const news = all.filter(({ at, away }) => this.told.get(at) !== markOf(away));
+    this.asked = news.map(({ at, away }) => [at, markOf(away)]);
+    if (!news.length) return '';
+    const some = news.slice(0, MAX_NAMED).map(({ at, away }) => {
+      const n = [...awayCounts(away), ...(away.labels?.length ? ['labels that no shape holds'] : [])];
+      return `the ${and(n.length ? n : ['comments'])} on ${name(at)}`;
+    });
+    const more = news.length - some.length;
+    return `The new file will not have ${some.join(', nor ')}${more ? `, nor what you saved on ${more} other image${more === 1 ? '' : 's'}` : ''}`;
+  }
+  /** the labels of this image are in a file now; that file is without what leftOut said last */
+  saved(asset: string | null): void {
+    if (asset) this.told.delete(asset);
+    for (const [at, mark] of this.asked) this.told.set(at, mark);
+    this.asked = [];
     this.note();
   }
   /** The image is open again. plain: no link, file or project brought its shapes, and no unsaved work; empty: it shows none. Then its saved shapes

@@ -263,6 +263,16 @@ function withoutTalk(v) {
   return { asset: k.asset, of: [], changed: [], mine: [], ...k.own ? { own: k.own } : {}, away: noneAway(away2) ? null : away2 };
 }
 var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length || a.waiting);
+var and = (l) => l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}` : l[0] ?? "";
+function awayCounts(a) {
+  const k = a.shapes?.length ?? 0;
+  return [
+    k ? `${k} shape${k === 1 ? "" : "s"}` : "",
+    a.comments.length ? `${a.comments.length} comment${a.comments.length === 1 ? "" : "s"}` : "",
+    a.earlier.length ? earlierText(a.earlier.length) : "",
+    a.sets ? `${a.sets} other label set${a.sets === 1 ? "" : "s"}` : ""
+  ].filter(Boolean);
+}
 var NEAR = 24 * 3600 * 1e3;
 
 // packages/core/src/source.ts
@@ -1208,7 +1218,15 @@ var Drafts = class _Drafts {
 
 // packages/app/src/saved-shapes.ts
 var KEY = "hw-saved";
+var TOLD = "hw-saved-told";
 var MAX = 10;
+var MAX_NAMED = 5;
+function markOf(a) {
+  const all = [a.shapes, a.comments, a.earlier, a.labels].map((l) => [...l ?? []].sort());
+  let n = 2166136261;
+  for (const c of JSON.stringify([all, a.sets])) n = Math.imul(n ^ c.codePointAt(0), 16777619) >>> 0;
+  return `${all.map((l) => l.length).join(".")}-${n.toString(36)}`;
+}
 var cleaned = (asset, away2) => readTalk({ asset, of: [], away: away2 })?.away ?? null;
 var talkWithSets = (talk, sets) => sets ? { ...talk, away: { ...talk?.away, sets: sets + (talk?.away?.sets ?? 0) } } : talk;
 var SavedShapes = class {
@@ -1221,17 +1239,23 @@ var SavedShapes = class {
         const away2 = cleaned(asset, a);
         if (away2) this.of.set(asset, { away: away2, state: null, project: null });
       }
+      const told = JSON.parse(tab?.getItem(TOLD) ?? "{}");
+      for (const [asset, mark] of Object.entries(told)) this.told.set(asset, String(mark));
     } catch {
     }
   }
   project;
   tab;
   of = /* @__PURE__ */ new Map();
+  told = /* @__PURE__ */ new Map();
+  asked = [];
   note() {
     try {
       const all = [...this.of].filter(([, k]) => k.away).map(([asset, k]) => [asset, k.away]);
       if (all.length) this.tab?.setItem(KEY, JSON.stringify(Object.fromEntries(all)));
       else this.tab?.removeItem(KEY);
+      if (this.told.size) this.tab?.setItem(TOLD, JSON.stringify(Object.fromEntries(this.told)));
+      else this.tab?.removeItem(TOLD);
     } catch {
     }
   }
@@ -1254,6 +1278,27 @@ var SavedShapes = class {
     this.of.set(k.asset, { away: noneAway(away2) ? null : away2, state: k.state, project });
     const full = [...this.of.values()].filter((v) => v.state);
     if (full.length > MAX) full[0].state = null;
+    this.note();
+  }
+  /** What a project file made on this image would leave out, in words: what was saved on other images (#566). '' : nothing, or a Save has said it since
+   *  it was saved. inFile: the images whose labels the open project file has, which go into the new file; null: the file is about this image only */
+  leftOut(asset, inFile, name) {
+    const all = [...this.of].flatMap(([at, k]) => inFile && at !== asset && !inFile.includes(at) && k.away ? [{ at, away: k.away }] : []);
+    const news = all.filter(({ at, away: away2 }) => this.told.get(at) !== markOf(away2));
+    this.asked = news.map(({ at, away: away2 }) => [at, markOf(away2)]);
+    if (!news.length) return "";
+    const some = news.slice(0, MAX_NAMED).map(({ at, away: away2 }) => {
+      const n = [...awayCounts(away2), ...away2.labels?.length ? ["labels that no shape holds"] : []];
+      return `the ${and(n.length ? n : ["comments"])} on ${name(at)}`;
+    });
+    const more = news.length - some.length;
+    return `The new file will not have ${some.join(", nor ")}${more ? `, nor what you saved on ${more} other image${more === 1 ? "" : "s"}` : ""}`;
+  }
+  /** the labels of this image are in a file now; that file is without what leftOut said last */
+  saved(asset) {
+    if (asset) this.told.delete(asset);
+    for (const [at, mark] of this.asked) this.told.set(at, mark);
+    this.asked = [];
     this.note();
   }
   /** The image is open again. plain: no link, file or project brought its shapes, and no unsaved work; empty: it shows none. Then its saved shapes
