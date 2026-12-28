@@ -872,7 +872,7 @@ var PROJECT_LIMITS = {
   /** annotations in the Neuroglancer state's annotation layers, all together */
   viewAnnotations: 2e5
 };
-var TRACE = { layerPrefix: "trace: ", outlines: "trace outlines", annotationId: /^trace-/ };
+var TRACE = { layerPrefix: "trace: ", outlines: "trace outlines", beside: "trace outlines: ", annotationId: /^trace-/ };
 var ProjectError = class extends Error {
   name = "ProjectError";
   errors;
@@ -1446,7 +1446,7 @@ async function buildProject(input) {
   const layers = [];
   for (const l of ng.layers ?? []) {
     if (isTraceLayer(l)) continue;
-    if (l.name === TRACE.outlines) {
+    if (l.name === TRACE.outlines || l.name.startsWith(TRACE.beside)) {
       const own2 = annotationsOf(l).filter((a) => !(isObj(a) && typeof a.id === "string" && TRACE.annotationId.test(a.id)));
       if (own2.length) layers.push({ ...l, annotations: own2 });
       continue;
@@ -1871,5 +1871,6 @@ export {
   validateManifest,
   viewSources,
   withoutPageToken,
-  writeProject
+  writeProject,
+  writeZip
 };

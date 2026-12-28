@@ -686,7 +686,7 @@ function photoFor(p, at, depth, open, mri) {
   const warn = inMri2 && Object.values(inMri2.stains).some((s) => s.slab_from_mri_um) ? inMri2.warn : void 0;
   const [top, whole] = [at.off[0] - at.sp[0] / 2, depth * at.sp[0]];
   const { asset, size } = p.photos[photo];
-  return {
+  const beside = {
     role: "photo",
     asset,
     text: [
@@ -702,6 +702,12 @@ function photoFor(p, at, depth, open, mri) {
     },
     async load() {
       const o = await open(asset);
+      if (o.id)
+        beside.drawOn = {
+          src: { ids: [o.id], virtual: true, seams: false },
+          from: `photo-places.json${p.date ? ` ${p.date}` : ""}`,
+          pixels: true
+        };
       const [, rows, columns] = o.size;
       if (columns !== size[0] || rows !== size[1]) throw new Error("its size is not the one it was fitted with");
       const [a, b] = m;
@@ -719,6 +725,7 @@ function photoFor(p, at, depth, open, mri) {
       };
     }
   };
+  return beside;
 }
 
 // packages/app/src/compare/slab-near.ts
@@ -1014,7 +1021,7 @@ var KEY_LIST = [
   }
 ];
 var MODEL_LAYER = /^(allineate |hwseg |python )/;
-var isTraceLayer = (l) => l.name.startsWith("trace: ") || l.name === "trace outlines";
+var isTraceLayer = (l) => l.name.startsWith("trace: ") || /^trace outlines(: |$)/.test(l.name);
 var isResultLayer = (l) => l.type === "segmentation" && !isTraceLayer(l) || MODEL_LAYER.test(l.name);
 
 // packages/app/src/compare/set-bar.ts

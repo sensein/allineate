@@ -16,6 +16,7 @@ interface PlacedPhoto {
   no?: string;
 }
 export interface PhotoPlaces {
+  date?: string;
   /** `size`: columns and rows as a browser shows it, upright */
   photos: Record<string, { asset: string; size: readonly [number, number] }>;
   /** by sample and acquisition */
@@ -32,6 +33,8 @@ export interface PhotoPlaces {
 }
 /** an opened photo: its address with voxels of 1 um, and what it holds */
 export interface OpenedPhoto {
+  /** as the page names it */
+  id?: string;
   url: string;
   size: readonly number[];
   rgb: boolean;
@@ -77,7 +80,7 @@ export function photoFor(
   const warn = inMri && Object.values(inMri.stains).some((s) => s.slab_from_mri_um) ? inMri.warn : undefined;
   const [top, whole] = [at.off[0]! - at.sp[0]! / 2, depth * at.sp[0]!];
   const { asset, size } = p.photos[photo!]!;
-  return {
+  const beside: Beside = {
     role: 'photo',
     asset,
     text: [
@@ -103,6 +106,12 @@ export function photoFor(
         }),
     async load(): Promise<LayerSpec> {
       const o = await open(asset);
+      if (o.id)
+        beside.drawOn = {
+          src: { ids: [o.id], virtual: true, seams: false },
+          from: `photo-places.json${p.date ? ` ${p.date}` : ''}`,
+          pixels: true,
+        };
       const [, rows, columns] = o.size;
       if (columns !== size[0] || rows !== size[1]) throw new Error('its size is not the one it was fitted with');
       const [a, b] = m!;
@@ -120,4 +129,5 @@ export function photoFor(
       } as unknown as LayerSpec;
     },
   };
+  return beside;
 }

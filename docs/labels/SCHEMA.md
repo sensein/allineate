@@ -170,6 +170,10 @@ where the strips of the slab lay (issue #295, [STRIPS.md](../models/STRIPS.md)):
 `stated` (as the archive states them; also when it is absent) or `mixed`. `volume.places` says the same for a whole file, and files
 at different places are not merged. `params` is free-form, so no version changes. Absent: not known, as in every shape drawn before.
 
+`properties.params.beside` is there when the shape was drawn on a picture beside another image, such as the photo beside the stains (issue #461).
+It records how the picture was shown: `asset`, the image it stood beside; `x_y_from_pixel`, the 2 x 3 matrix that gave the place in voxels of that
+image for a column and a row; and `from`, the table with the places and its date. It is a record only: the shape is in places of its own image, the one in `volume`.
+
 `properties.params.run` says that a model found the shape and a person kept it (issue #450): `model`, `weights_sha256`, `settings`, `input` (the
 images and how they were read), `level`, `box`, `at`, and `kept` (`one by one` or `all at once`). Its provenance record is `pseudo`, with the
 model as the tool. The shape's `author` is the person who kept it, and `created` is when. Keeping a shape is not a check of its outline.
