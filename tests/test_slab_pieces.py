@@ -88,6 +88,20 @@ def test_a_bend_moves_the_slab(S):
     assert np.abs(b[3:, :, 2:] - a[:-3, :, :-2]).max() <= 1
 
 
+def test_a_piece_from_an_earlier_run_does_not_stay(S, monkeypatch):
+    P, out = S["P"], S["tmp"] / "pieces"
+    out.mkdir()
+    inputs = {PATH.format(s, 1): dict(zarr="z1", checksum="c1") for s in (1, 2)}
+    names = {f"{s}_s1{e}" for s in (1, 2) for e in ("_A.npz", ".json", ".from.json")}
+    for n in names:
+        (out / n).write_text("{}")
+    P.drop_old(inputs, out)                                                                      # slab 2 is held out
+    assert {f.name for f in out.iterdir()} == {n for n in names if n.startswith("1_")}
+    monkeypatch.setattr(P, "slab", lambda *a: ({"A": dict(error="left out by a person")}, np.eye(3, 4), None))
+    assert P.piece(inputs, KEY, S["tmp"], out)["stains"]["A"]["left_out"] == "left out by a person"
+    assert not list(out.glob("*.npz"))
+
+
 def test_the_settings_of_000108_are_complete(S):
     with pytest.raises(SystemExit, match="runs.json"):                                           # all else is there
         S["ST"].use(ROOT / "settings/000108.json")
