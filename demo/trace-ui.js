@@ -368,8 +368,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   async function linkFirst() {
     if (rebuilding) { await rebuilding.started.catch(() => {}); return; }
     const x = grid || store.edits.length || coming.size ? null : linkItems({ any: true }).items.find((y) => y.m.doc !== doc && !foreign.has(y.m.doc)); if (!x) return;
-    for (const y of linkItems(x.m).items) coming.set(y.a.id, y); doc = x.m.doc;
-    const g = await makeGrid(Number.isInteger(x.m.level) ? x.m.level : 0, imageSource(core.state())); if (!grid) grid = g;
+    const was = doc, at = cleared; for (const y of linkItems(x.m).items) coming.set(y.a.id, y); doc = x.m.doc;
+    try { const g = await makeGrid(Number.isInteger(x.m.level) ? x.m.level : 0, imageSource(core.state())); if (!grid) grid = g; }
+    catch (e) { if (at === cleared && !grid) { coming.clear(); doc = was; looks = true; } throw e; }   // so the redraw begins with them, as before
   }
   async function addShape(points, axis, spec, o = {}) {
     const add = async () => { adding++; try { return await makeShape(points, axis, spec, o); } finally { if (!--adding) next = null; } };
