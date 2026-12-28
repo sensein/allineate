@@ -24,7 +24,7 @@ export const PROJECT_SCHEMA = 'hwseg.project';
 export const PROJECT_VERSION = '1.1.0';
 export const LABELS_SCHEMA = 'hwseg.labels';
 /** the newest label schema that this page reads (hwseg.labels SCHEMA_VERSION; a test compares them) */
-export const LABELS_VERSION = '1.5.0';
+export const LABELS_VERSION = '1.6.0';
 /**
  * the oldest label schema that this page opens (hwseg.labels OLDEST_VERSION): 1.4.0 changed what an outline marks (holes
  * and separate pieces), and there is no release before it, so an older file is refused with a message and left as it is
