@@ -1,6 +1,6 @@
 # Slabs in the MRI of the same brain
 
-Two jobs, used for DANDI:000108: cut each slab into the grid of the MRI (`pieces.py`), and find a better place for it (`refit.py` and others). `scripts/stack_volume.py` then puts the pieces into one volume.
+Three jobs, used for DANDI:000108: cut each slab into the grid of the MRI (`pieces.py`), find a better place for it (`refit.py` and others), and carry labels of the MRI onto it with a smooth bend (`labels.py`). `scripts/stack_volume.py` then puts the pieces into one volume.
 
 ## Pieces of the slabs
 
@@ -25,7 +25,7 @@ A dataset that needs neither has `"needs": []` in its settings.
 
 **Missing images are not filled in.** An image of this microscope is a plane tilted by 45 degrees. So a strip is parted along the tilt, each run of images goes to its own place, and what is missing stays empty.
 
-**The bend** comes from the labels of the slabs, one OME-Zarr for each slab. The part across the slab is taken out, so that neighbors do not overlap more. The script that makes the bend is not public yet.
+**The bend** comes from `labels.py` (below), one OME-Zarr for each slab: `--bend WORK/labels`. The part across the slab is taken out, so that neighbors do not overlap more.
 
 **What to look at:** a few slabs beside the MRI, with a scale bar. The bend changes the size of tissue in places, so do not measure sizes in these volumes.
 
@@ -82,3 +82,29 @@ python scripts/scenes/approve.py places.json review.json moves.json $S
 - Written for slabs about 1 mm thick, cut roughly from left to right and top to bottom, and an MRI with x to the right, y to the front and z up.
 - The sizes of the patches and the reach of the search (4 mm) are fixed in the scripts.
 - Slabs next to each other share the error of the first fit. That is why `stack.py` exists.
+
+## Labels of the slabs
+
+```
+S="--settings settings/000108.json --runs runs.json --decisions decisions.json"
+python scripts/scenes/labels.py sources WORK $S
+python scripts/scenes/labels.py field WORK $S
+python scripts/scenes/labels.py brain WORK $S
+python scripts/scenes/labels.py bends WORK $S --part 0/1
+python scripts/scenes/labels.py slabs WORK $S --part 0/1
+python scripts/scenes/labels.py report WORK $S
+```
+
+**Held out:** the MRI labels of this brain are kept for testing in the anyzoom project. Do not train or tune with them, and do not use them to fit or change the place of a slab. Every label file, side file of labels, picture and report says so. The certainty, the matrix and the bend are made from the images alone. The bend is fitted to the images only; it never reads the labels.
+
+- **In:** `WORK/inputs.json` (`pieces.py inputs`), `WORK/cache/mri_x10.npy` (`mri.py`), and the labels of the MRI, which `sources` gets from the archive.
+- **Out**, in `WORK/labels`, OME-Zarr 0.6 with a side file each: labels, certainty, matrix and bend of each slab, and the labels in the space of the MRI.
+- **Missing images:** which strips miss images is left out of the label files and side files, because `runs.json` is not public. `--list-missing-images` writes it into both. Do not share such files.
+- **How:** a point of the slab goes through its matrix after the slab is made flat, then the bend is added. The bend lies in the plane and is the same at all depths. Missing tissue is found first and does not count in the fit.
+- **Certainty:** 1 usual, 2 less certain (near missing tissue, or a strong change of area), 3 tissue without a counterpart in the MRI, which gets no label.
+- **Needs** also nibabel, matplotlib, contourpy and [FireANTs](https://github.com/rohitrango/FireANTs). For 000108, commit `9bd0b322` was used, on a CPU.
+
+**How to check:**
+- `WORK/fig` has a picture of each slab with the outlines and a scale bar. A person looks at them.
+- `border_fit` in the side files tells how far the borders of the labels lie from the visible border of gray and white matter. This is agreement, not accuracy. Labels moved by 8 mm are given beside it: if both numbers are close, the fit says nothing.
+- No anatomist has checked the labels.
