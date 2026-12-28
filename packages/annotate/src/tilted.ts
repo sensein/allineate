@@ -61,17 +61,18 @@ export const verticesOf = (q: TiltedPlane, at: readonly ArrayLike<number>[]): [n
     return [dot(d, q.a), dot(d, q.b)];
   });
 
-/** how many voxels the box around a filled shape has (hwseg.labels `_tilted_mask` takes the same one); 0: it is outside the picture */
+/** The box around a filled shape (hwseg.labels `_tilted_mask` takes the same one): `box`, its voxels, 0 when it is outside the picture; `work`, those that
+ *  the fill looks at. The box is mostly empty: along the axis that the plane is most across, it passes through at most three voxels of each column */
 export function tiltedBox(
   q: TiltedPlane,
   vs: readonly V2[],
   vol: { shape: readonly number[]; voxel_size_um: readonly number[]; origin_um: readonly number[] },
-): number {
+): { box: number; work: number } {
   const n = cross(q.a, q.b).map(Math.abs);
   const reach = dot(n, vol.voxel_size_um) / 2;
   const at = placesOf(q, vs).map(turn);
-  let count = vs.length ? 1 : 0;
-  for (let i = 0; i < 3 && count; i++) {
+  const sides = [0, 0, 0];
+  for (let i = 0; i < 3 && vs.length; i++) {
     const size = vol.voxel_size_um[i]!;
     const more = (reach * n[i]!) / size;
     let [lo, hi] = [Infinity, -Infinity];
@@ -81,9 +82,11 @@ export function tiltedBox(
       hi = Math.max(hi, v);
     }
     const inside = (v: number) => Math.min(Math.max(v, 0), vol.shape[i]!);
-    count *= Math.max(0, inside(Math.ceil(hi + more) + 1) - inside(Math.floor(lo - more)));
+    sides[i] = Math.max(0, inside(Math.ceil(hi + more) + 1) - inside(Math.floor(lo - more)));
   }
-  return count;
+  const most = n.map((v, i) => v * vol.voxel_size_um[i]!);
+  const box = sides[0]! * sides[1]! * sides[2]!;
+  return { box, work: box && (3 * box) / sides[most.indexOf(Math.max(...most))]! };
 }
 
 /** The plane that a link states, or null when it is none: a label document would refuse it (each to 1 part in a million, as the schema has it). */

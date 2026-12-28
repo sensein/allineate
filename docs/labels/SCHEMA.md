@@ -118,7 +118,9 @@ a hole, a ring inside that hole is an island, and a ring beside the others is an
 - A plane across z, y or x is better written with `axis`: older readers open that.
 - The box around such a shape is mostly empty, so it has a limit of its own: 2^29 voxels in one filled shape (`TILTED_BOX_VOXELS`).
 - Only a document with such a plane is written as 1.6.0. Every other one is still written as 1.5.0.
-- The page opens such a file, says how many shapes lie on a tilted plane, and saves them unchanged. It cannot show their outlines or change them yet.
+- The page draws, shows and changes such shapes on a picture that stands beside an image and is cut at an angle, such as the MRI beside a slab. A picture that
+  is opened alone shows straight planes only: the page then says how many shapes lie on a tilted plane, and saves them unchanged.
+- A plane across an axis that is written as a tilted one and lies exactly halfway between two layers can mark the other of the two.
 
 Each annotation has `id`, `type`, `class`, `prov`, optional `label_set` + `instance` (link to a voxel instance) and
 free-form `properties`. Since 1.1.0 it may also have:
@@ -172,7 +174,7 @@ at different places are not merged. `params` is free-form, so no version changes
 
 `properties.params.beside` is there when the shape was drawn on a picture beside another image, such as the photo beside the stains (issue #461).
 It records how the picture was shown: `asset`, the image it stood beside; `x_y_from_pixel`, the 2 x 3 matrix that gave the place in voxels of that
-image for a column and a row; and `from`, the table with the places and its date. It is a record only: the shape is in places of its own image, the one in `volume`.
+image for a column and a row (of a picture that is cut at an angle: `x_y_z_from_um`, 3 x 4, for x, y and z in um); and `from`, the table with the places and its date. It is a record only: the shape is in places of its own image, the one in `volume`.
 
 `properties.params.run` says that a model found the shape and a person kept it (issue #450): `model`, `weights_sha256`, `settings`, `input` (the
 images and how they were read), `level`, `box`, `at`, and `kept` (`one by one` or `all at once`). Its provenance record is `pseudo`, with the
