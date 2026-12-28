@@ -497,8 +497,8 @@ their class until you give the label another one.
 out, each shape fills many planes of the image, and shapes on planes nearby lie on top of each other. The page warns you on the image
 when a shape would fill eight planes or more, and **Zoom in** goes to a zoom at which it fills fewer. If you already drew shapes that
 are too thick, undo them all and zoom in, or save your work and use **Clear all shapes** under **•••**. The box shows the planes that a thick shape fills,
-such as "plane 1129 (fills 1120 to 1151)". After you load a file, a shape is
-called by the middle of the planes that it fills, and its row shows them.
+such as "plane 1129 (fills 1120 to 1151)". It shows on all of them. In a link or a file, the plane that it was drawn on is not known, so the row names
+the planes that it fills: "z 1120–1151".
 
 **On the image.** At the lower left are the stains, **Display** (colors, brightness and even illumination, the same in every mode) and **Views** (the
 stains side by side). At the lower right are the place under the pointer (click to copy it), a scale bar, − and + to zoom, and

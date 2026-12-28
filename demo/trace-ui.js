@@ -211,7 +211,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   const fromView = (b, x, y, of) => { const [[a, c, e], [d, f, h]] = lies(b, of).m, k = a * f - c * d, [u, v] = [x - e, y - h]; return [(a * v - d * u) / k - 0.5, (f * u - c * v) / k - 0.5]; };
   /** the image beside the first one that a panel shows, when it can be drawn on */
   const sideOf = (panel) => { const id = panel && imageIn(panel.element), b = id && besides.get(id); return b && b.standing ? b : null; };
-  const nameOfRole = (role) => (role === 'mri' ? 'MRI' : role), whereOf = (s) => (s.on ? `on the ${nameOfRole(besides.get(s.on).role)}` : `on plane ${s.axis} ${planeOf(s)}`);
+  const nameOfRole = (role) => (role === 'mri' ? 'MRI' : role), whereOf = (s) => (s.on ? `on the ${nameOfRole(besides.get(s.on).role)}` : rangeOnly(s) ? `on planes ${s.axis} ${planesOf(s).join(' to ')}` : `on plane ${s.axis} ${planeOf(s)}`);
   /** how the picture was shown as a shape was drawn on it: a record only (nothing is worked out from it) */
   const shownAs = (b) => ({ beside: { asset: grid.asset, ...(b.cut ? { x_y_z_from_um: b.place ? b.place.cut : null } : { x_y_from_pixel: b.place ? b.place.m : null }), ...(b.place && b.place.from ? { from: b.place.from } : {}) } });
 
@@ -248,7 +248,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     const s = await openSource(src); grid = await makeGrid(levelAt(s.z, j), src); return grid;
   }
   // Planes are named as the plane navigator counts them: planes of the image. A label plane can take in several of them (planesOf); a shape
-  // drawn here is called by the one it was drawn on, any other by the middle one. Files and links keep the index in the label grid.
+  // drawn here is called by the one it was drawn on, any other by those that it fills (rangeOnly). Files and links keep the index in the label grid.
   const drawnOn = new Map();
   const slabOf = (s) => { const g = gridOf(s); return planeSlab(s.index, g.off[AXIS_INDEX[s.axis]], factorAt(g.f, s.axis)); };
   /** the area inside a closed outline (mm² or px²), or the length of a line (mm or px), worked out once for each shape */
@@ -260,7 +260,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     sizes.set(s, r); return r;
   }
   const planeOf = (s) => drawnOn.get(s.id) ?? Math.floor(slabOf(s).plane + 1e-6);
-  const planesOf = (s) => { const { plane, half } = slabOf(s); return [Math.floor(plane - half + 1e-6), Math.ceil(plane + half - 1e-6) - 1]; };
+  const planesOf = (s) => { const { plane, half } = slabOf(s); return [Math.floor(plane - half + 1e-6), Math.ceil(plane + half - 1e-6) - 1]; }, rangeOnly = (s) => { if (drawnOn.has(s.id)) return false; const [a, b] = planesOf(s); return b > a; };
 
   // ---- Python
   const pyFill = (vertices, shape, spacing, simplifyUm, smooth) => pyCall((py) => {
