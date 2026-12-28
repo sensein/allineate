@@ -88,7 +88,15 @@ export function createRegionLayer(viewer: OverlayViewer, doc: Document, tell: Te
 
   function draw(p: Panel) {
     if (!at) return;
+    const v = viewOf(p);
+    const on = pixels(v, isMri(p));
     let c = made.get(p.element);
+    if (!on) {
+      // a canvas that is only cleared can keep its last picture on screen
+      c?.remove();
+      made.delete(p.element);
+      return;
+    }
     if (!c) {
       c = doc.createElement('canvas');
       c.className = 'hw-regions';
@@ -96,15 +104,12 @@ export function createRegionLayer(viewer: OverlayViewer, doc: Document, tell: Te
       p.element.prepend(c); // under the buttons and the scale bar of the panel
       made.set(p.element, c);
     }
-    const v = viewOf(p);
     const k = win.devicePixelRatio || 1;
     const [w, h] = [Math.round(v.width * k), Math.round(v.height * k)];
     if (c.width !== w || c.height !== h) [c.width, c.height] = [w, h];
     const g = c.getContext('2d')!;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, w, h);
-    const on = pixels(v, isMri(p));
-    if (!on) return;
     const { m } = on;
     g.setTransform(k, 0, 0, k, 0, 0);
     g.lineJoin = 'round';

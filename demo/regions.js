@@ -796,7 +796,14 @@ function createRegionLayer(viewer, doc, tell, caption) {
   };
   function draw(p) {
     if (!at) return;
+    const v = viewOf(p);
+    const on = pixels(v, isMri(p));
     let c = made.get(p.element);
+    if (!on) {
+      c?.remove();
+      made.delete(p.element);
+      return;
+    }
     if (!c) {
       c = doc.createElement("canvas");
       c.className = "hw-regions";
@@ -804,15 +811,12 @@ function createRegionLayer(viewer, doc, tell, caption) {
       p.element.prepend(c);
       made.set(p.element, c);
     }
-    const v = viewOf(p);
     const k = win.devicePixelRatio || 1;
     const [w, h2] = [Math.round(v.width * k), Math.round(v.height * k)];
     if (c.width !== w || c.height !== h2) [c.width, c.height] = [w, h2];
     const g = c.getContext("2d");
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, w, h2);
-    const on = pixels(v, isMri(p));
-    if (!on) return;
     const { m } = on;
     g.setTransform(k, 0, 0, k, 0, 0);
     g.lineJoin = "round";
