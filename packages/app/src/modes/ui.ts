@@ -1005,6 +1005,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     image: (waits, why) => shell.hook()?.trace?.wait?.(waits, why),
     tell: (text) => shell.tell?.(text),
   });
+  /** the shape or proposal that is picked on the image now, and at the last look */
+  const pickedNow = () => {
+    const t = shell.hook()?.trace;
+    return t?.selection?.()?.id ?? t?.proposals?.().find((x) => x.chosen)?.id ?? '';
+  };
+  let pickedBefore = '';
   const runs = runPanel({
     hook: () => shell.hook(),
     labels: () => {
@@ -1025,6 +1031,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     shown: (tab) => {
       document.body.dataset.hwSide = tab;
       runBtn.setAttribute('aria-pressed', String(tab === 'run'));
+      if (tab === 'run') pickedBefore = pickedNow(); // picked before the person opened Run: it does not lead back to the list
     },
     code: {
       get: () => byId<HTMLTextAreaElement>('pycode')?.value ?? '',
@@ -2817,7 +2824,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         : (image ?? none ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? '' : ' …'}`);
   }
   let tick = 0;
-  let pickedBefore = '';
   setInterval(() => {
     const c = core();
     renderDataLine();
@@ -2869,8 +2875,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       syncTool();
       renderLabel();
       // what was picked on the image is in the first tab
-      const t = shell.hook()?.trace;
-      const picked = t?.selection?.()?.id ?? t?.proposals?.().find((x) => x.chosen)?.id ?? '';
+      const picked = pickedNow();
       if (picked && picked !== pickedBefore && runs.tab === 'run') runs.show('list');
       pickedBefore = picked;
       runs.render();

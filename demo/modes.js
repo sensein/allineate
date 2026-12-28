@@ -9846,6 +9846,11 @@ async function installModes(o) {
     image: (waits, why) => shell.hook()?.trace?.wait?.(waits, why),
     tell: (text4) => shell.tell?.(text4)
   });
+  const pickedNow = () => {
+    const t = shell.hook()?.trace;
+    return t?.selection?.()?.id ?? t?.proposals?.().find((x) => x.chosen)?.id ?? "";
+  };
+  let pickedBefore = "";
   const runs = runPanel({
     hook: () => shell.hook(),
     labels: () => {
@@ -9866,6 +9871,7 @@ async function installModes(o) {
     shown: (tab) => {
       document.body.dataset.hwSide = tab;
       runBtn.setAttribute("aria-pressed", String(tab === "run"));
+      if (tab === "run") pickedBefore = pickedNow();
     },
     code: {
       get: () => byId("pycode")?.value ?? "",
@@ -11482,7 +11488,6 @@ async function installModes(o) {
     dataLine.textContent = session.mode === "annotate" && !image && !none ? `${at.sub} · ${at.sample}${at.mode === "strip" ? ` · ${where}` : ""}${cur ? "" : " …"}` : image ?? none ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? "" : " …"}`;
   }
   let tick = 0;
-  let pickedBefore = "";
   setInterval(() => {
     const c = core();
     renderDataLine();
@@ -11528,8 +11533,7 @@ async function installModes(o) {
     if (session.mode === "annotate") {
       syncTool();
       renderLabel();
-      const t = shell.hook()?.trace;
-      const picked = t?.selection?.()?.id ?? t?.proposals?.().find((x) => x.chosen)?.id ?? "";
+      const picked = pickedNow();
       if (picked && picked !== pickedBefore && runs.tab === "run") runs.show("list");
       pickedBefore = picked;
       runs.render();
