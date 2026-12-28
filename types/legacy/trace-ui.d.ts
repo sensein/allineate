@@ -18,7 +18,7 @@ export interface TraceApi extends SavedTrace<TraceState> {
   loadFile(f: File): Promise<{ blocks: number; outlines: number }>;
   /** what is picked in the panel */
   set(o: { annotator?: string }): unknown;
-  isOf(asset: string | null): Promise<boolean>;
+  isOf(asset: string | null, used?: boolean): Promise<boolean>;
   exportJson(o?: { anonymous?: boolean }): Promise<string>;
   exportAll(o?: { anonymous?: boolean; names?: boolean }): Promise<{ asset: string | null; role: string | null; text: string }[]>;
   trace(points: number[][], axis: string, spec?: object, o?: object): Promise<unknown>;
