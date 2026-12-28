@@ -121,7 +121,8 @@ function viewer(asset: string, layers: Layer[] = []): Hook {
       await late;
       return { z: { levels: [{ sp: [1, 1, 1], shape: SIZE }], top: 0 }, off: [0, 0, 0] };
     },
-    imageSource: () => ({ ids: [asset] }),
+    // the first image layer, as the page around Neuroglancer takes it (#521)
+    imageSource: (j: { layers: Layer[] }) => ({ ids: [String(j.layers.find((l) => l.type === 'image')?.source ?? asset)] }),
     segUrl: (P: unknown) => JSON.stringify(P),
     segSource: (url: string) => ({ url }),
     fillAlpha: () => 0.4,
@@ -1018,4 +1019,30 @@ describe('own shapes after a reload that are not back yet (#531)', () => {
     expect(onScreen(p).size).toBe(1);
     await check(p, m, 1);
   });
+});
+
+describe('image layers in another order (#521)', () => {
+  /** a second stain beside the first, as two image layers; then the second on top */
+  const stains = (p: Page) => p.hook.layers().unshift(...['LEC', 'NN'].map((name) => ({ type: 'image', name, source: name })));
+  const swap = (p: Page) => {
+    const l = p.hook.layers(),
+      [i, k] = ['LEC', 'NN'].map((n) => l.findIndex((x) => x.name === n)) as [number, number];
+    [l[i], l[k]] = [l[k]!, l[i]!];
+  };
+  for (const then of ['a reload', 'a shape drawn', 'a reload and a shape drawn'])
+    it(`two stains, the second moved on top, then ${then}: the shapes are those of the first stain, and come back`, async () => {
+      const p = new Page();
+      stains(p);
+      await draw(p, 2);
+      await draw(p, 20);
+      await comment(p, p.hook.trace.shapes()[0]!.id, 'first');
+      await p.save();
+      const m = onScreen(p);
+      swap(p);
+      if (then.includes('reload')) await p.reload();
+      expect(onScreen(p), 'the shapes are back').toEqual(m);
+      expect(p.hook.trace.away(true), 'nothing is missing').toBeNull();
+      if (then.includes('drawn')) await change(p, 'a new shape', m);
+      await check(p, m, 1);
+    });
 });

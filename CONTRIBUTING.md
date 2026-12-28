@@ -1,5 +1,7 @@
 # Contributing to allineate
 
+**Before you change the page, read [design/DECISIONS.md](docs/design/DECISIONS.md).** It says what is decided and what is built.
+
 This guide is for people, and for AI agents working for people. Work is tracked as GitHub issues under the meta issue
 [#1](https://github.com/sensein/allineate/issues/1). What comes next is in the
 [roadmap](https://github.com/sensein/allineate/issues/478). The current priority is the MVP of the annotation suite,

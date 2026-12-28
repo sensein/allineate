@@ -10,7 +10,7 @@ export interface ProjectUiHook {
     /** "Load labels": the size is checked before the file is read */
     loadFile: (f: File) => Promise<{ blocks: number; outlines: number }>;
     unsaved: () => unknown;
-    isOf: (asset: string | null) => Promise<boolean>;
+    isOf: (asset: string | null, used?: boolean) => Promise<boolean>;
     exportJson: (o?: { anonymous?: boolean }) => Promise<string>;
     exportAll: (o?: { anonymous?: boolean; names?: boolean }) => Promise<{ asset: string | null; role: string | null; text: string }[]>;
   };
