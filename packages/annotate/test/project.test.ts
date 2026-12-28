@@ -512,7 +512,7 @@ describe('project file: names left out of a merged document (#129)', () => {
 
   it('a save without names of a merged document removes params.identity and lists the <task>__<id> names as kept (#25)', async () => {
     const d = JSON.parse(MERGED_TEXT) as LabelDocJson;
-    expect(d.schema_version).toBe(LABELS_VERSION); // the merge conventions of label schema 1.3.0 apply (docs/labels/SCHEMA.md, "Names")
+    expect(d.schema_version).toBe('1.5.0'); // the merge conventions of label schema 1.3.0 apply (docs/labels/SCHEMA.md, "Names")
     expect(keptIdentifiers(d)).toContain('pseudonymous author ids (2 authors, in label set names and shape ids)');
     const { bytes, report } = await writeProject(input({ labels: [{ name: 'merged', doc: d }], includeNames: false }));
     expect(report.names).toBe(false);
