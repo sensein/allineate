@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { AGAIN_KEY, drawnAsSaved, keepStart, notesAsSaved, otherAddress, readStart, withMode } from '../src/again.js';
+import { hashValue } from '../../core/src/shared-view.js';
+import { AGAIN_KEY, drawnAsSaved, keepLost, keepStart, keptHash, notesAsSaved, otherAddress, readStart, withMode } from '../src/again.js';
 import { firstLayout } from '../src/modes/first.js';
 
 const store = () => {
@@ -57,6 +58,19 @@ describe('what a page starts from (#483)', () => {
     };
     expect(keepStart(kept, at, full)).toBe(false);
     expect(s.getItem(AGAIN_KEY)).toBeNull();
+    // the next page opens what the address says, and knows that there was more (#366)
+    keepLost(at, s);
+    expect(readStart(at, true, s)).toEqual({ search: at.search, hash: at.hash, lost: true });
+    expect(readStart(at, false, s)).toEqual({ search: at.search, hash: at.hash });
+    expect(readStart(at, true, s)).toEqual({ search: at.search, hash: at.hash });
+    expect(() => keepLost(at, full)).not.toThrow();
+  });
+  it('a view is kept with little escaping, and read as it was (#366)', () => {
+    const text = JSON.stringify({ a: '%25 & + # = ?', b: 'µm “x” \n\\', c: ['s=1&s=2', '#s=3', '&r=x&id=y'] });
+    const hash = keptHash(text);
+    expect(hashValue(hash, 's')).toBe(text);
+    expect(hashValue(hash, 'id')).toBeNull();
+    expect(hash.length).toBeLessThan(text.length + 40);
   });
 });
 
