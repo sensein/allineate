@@ -118,6 +118,13 @@ export function installSetBar(o: SetBarOptions) {
     if (v) void v.show(v.info().set!.active, [stainRole(stain)]);
     else if (has) o.pick(defaultSets(has, stain).find((s) => s.set === 'flip') ?? null);
   }
+  /** a changed view must not move the images: where its words would take a line more, they are short */
+  function fit(): void {
+    const lines = () =>
+      new Set([...o.bar.children].filter((e) => e.clientWidth).map((e) => Math.round(e.getBoundingClientRect().top / 12))).size;
+    o.bar.classList.remove('vs-tight');
+    if (doc.getElementById('set-back') && lines() > 1) o.bar.classList.add('vs-tight');
+  }
   function refresh(): void {
     const has = o.has();
     const offered = has ? defaultSets(has) : [];
@@ -140,7 +147,7 @@ export function installSetBar(o: SetBarOptions) {
       no,
       o.map?.on(),
     ]);
-    if (key === drawn) return;
+    if (key === drawn) return void fit();
     drawn = key;
     const ids: (SetId | '')[] = offered.length || no ? ['', ...offered.map((s) => s.set)] : [];
     const name = (id: SetId | '') => (id ? setName(id, has) : CHANNELS);
@@ -179,6 +186,11 @@ export function installSetBar(o: SetBarOptions) {
     );
     add.disabled = (set?.views.length ?? 0) >= MAX_VIEWS;
     if (add.disabled) add.title = 'Four views at most';
+    const back = () => {
+      const b = button('Back', 'set-back', `Back to ${name(now)}`, () => choose(now));
+      b.append(h('span', { className: 'vs-long' }, ` to ${name(now)}`));
+      return b;
+    };
     const mapButton = () => {
       const on = o.map?.on() ?? null;
       if (on === null) return [];
@@ -188,9 +200,7 @@ export function installSetBar(o: SetBarOptions) {
     };
     o.bar.replaceChildren(
       ...(ids.length ? [sets] : []),
-      ...(wide && set?.changed
-        ? [h('span', { className: 'vs-changed' }, 'changed'), button(`Back to ${name(now)}`, 'set-back', '', () => choose(now))]
-        : []),
+      ...(wide && set?.changed ? [h('span', { className: 'vs-changed' }, 'changed'), back()] : []),
       ...(wide && set
         ? [button('Layout ▾', 'set-layout', '', (e) => openMenu(e.currentTarget as HTMLElement, 'Layout', layoutRows())), add]
         : []),
@@ -198,6 +208,7 @@ export function installSetBar(o: SetBarOptions) {
       h('span', { id: 'set-note', role: 'status' }, text),
       ...(text ? [button('OK', 'set-ok', 'Hide this note', () => say(''))] : []),
     );
+    fit();
   }
   /** F and Shift+F step, Enter enlarges, Escape goes back; also bound inside the Neuroglancer page */
   function onKey(e: KeyboardEvent): void {

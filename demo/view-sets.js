@@ -1142,6 +1142,11 @@ function installSetBar(o) {
     if (v) void v.show(v.info().set.active, [stainRole(stain)]);
     else if (has) o.pick(defaultSets(has, stain).find((s) => s.set === "flip") ?? null);
   }
+  function fit() {
+    const lines = () => new Set([...o.bar.children].filter((e) => e.clientWidth).map((e) => Math.round(e.getBoundingClientRect().top / 12))).size;
+    o.bar.classList.remove("vs-tight");
+    if (doc.getElementById("set-back") && lines() > 1) o.bar.classList.add("vs-tight");
+  }
   function refresh() {
     const has = o.has();
     const offered = has ? defaultSets(has) : [];
@@ -1163,7 +1168,7 @@ function installSetBar(o) {
       no,
       o.map?.on()
     ]);
-    if (key === drawn) return;
+    if (key === drawn) return void fit();
     drawn = key;
     const ids = offered.length || no ? ["", ...offered.map((s) => s.set)] : [];
     const name2 = (id) => id ? setName(id, has) : CHANNELS;
@@ -1201,6 +1206,11 @@ function installSetBar(o) {
     );
     add.disabled = (set2?.views.length ?? 0) >= MAX_VIEWS;
     if (add.disabled) add.title = "Four views at most";
+    const back = () => {
+      const b = button("Back", "set-back", `Back to ${name2(now)}`, () => choose(now));
+      b.append(h("span", { className: "vs-long" }, ` to ${name2(now)}`));
+      return b;
+    };
     const mapButton = () => {
       const on = o.map?.on() ?? null;
       if (on === null) return [];
@@ -1210,12 +1220,13 @@ function installSetBar(o) {
     };
     o.bar.replaceChildren(
       ...ids.length ? [sets] : [],
-      ...wide && set2?.changed ? [h("span", { className: "vs-changed" }, "changed"), button(`Back to ${name2(now)}`, "set-back", "", () => choose(now))] : [],
+      ...wide && set2?.changed ? [h("span", { className: "vs-changed" }, "changed"), back()] : [],
       ...wide && set2 ? [button("Layout ▾", "set-layout", "", (e) => openMenu(e.currentTarget, "Layout", layoutRows())), add] : [],
       ...mapButton(),
       h("span", { id: "set-note", role: "status" }, text),
       ...text ? [button("OK", "set-ok", "Hide this note", () => say(""))] : []
     );
+    fit();
   }
   function onKey(e) {
     const v = api();
