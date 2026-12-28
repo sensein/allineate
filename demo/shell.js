@@ -19,7 +19,7 @@ import { cutAxis, hashValue, Joins, layByHand, memoryLimits, onThisSite, packedH
 import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText, zarrIdsOf } from './channels.js';
 import { specOf, shorten, withoutSources, imageLevels, withVoxel, fileNgState, fileVolumeAddress, ownImage, zarrSourceUrl, filesIn, zarrsIn } from './image.js';
 import { installProject, waitForStart } from './project-ui.js';
-import { readAnnotateSettings } from './project.js';
+import { readAnnotateSettings, writeZip } from './project.js';
 import { RunCodes } from './python-run.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
 import { askChoice, copyInClick, SavedShapes, talkWithSets, withoutTalk, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, Drafts, draftTime, forgetDeleted, keepStart, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
@@ -150,7 +150,7 @@ function savePoint(h, all = true) {
   const t = h.trace, m = t && t.mark(), notes = all && { hook: h, has: notesNow(h) };
   const c = all && current, im = c && c.image;
   const asset = t && t.asset;
-  return () => { if (t) t.saved(m, !all); savedShapes.saved(asset); if (notes) savedNotes = notes; if (im && c.image === im) c.corrected = c.aligned = false; if (im && dataNow) dataNow.projectSaved(im); keepView(); };   // a page that ends without a word, as in a crash, starts again from that view
+  return () => { if (t) t.saved(m); savedShapes.saved(asset); if (notes) savedNotes = notes; if (im && c.image === im) c.corrected = c.aligned = false; if (im && dataNow) dataNow.projectSaved(im); keepView(); };   // a page that ends without a word, as in a crash, starts again from that view
 }
 /** Before the labels go into a file or a link: every shape drawn so far is in them. It says that it waits, and throws when one is missing. */
 async function shapesDone(h, say, what) {
@@ -224,7 +224,7 @@ function viewNow() {
   try {
     const h = hook(), { ng } = linkView();
     again.talk = talkWithSets(h.trace ? h.trace.savedTalk() : talkBack, project.otherSets(h));
-    if (h.trace) { const o = h.trace.savedOutlines(ng.layers); if (!o) { again.talk = withoutTalk(again.talk); return again.talk && (again.talk.away || again.talk.own) ? { search: location.search, hash: location.hash, again: { ...again, ...numbersOf(numbersNow()) } } : null; } ng.layers = drawnAsSaved(ng.layers, o.name, o.ids, o.outlines); }   // null: the layer of the outlines was taken away by hand, and the address still has the shapes
+    if (h.trace) { const o = h.trace.savedOutlines(ng.layers); if (!o) { again.talk = withoutTalk(again.talk); return again.talk && (again.talk.away || again.talk.own) ? { search: location.search, hash: location.hash, again: { ...again, ...numbersOf(numbersNow()) } } : null; } ng.layers = [o, ...o.beside].reduce((l, q) => drawnAsSaved(l, q.name, o.ids, q.outlines), ng.layers); }   // null: the layer of the outlines was taken away by hand, and the address still has the shapes
     if (savedNotes.hook === h) ng.layers = notesAsSaved(ng.layers, [...savedNotes.has.values()], isNote); return { search, hash: as(ng), again };
   } catch (e) { /* the image is not there yet */ }
   again.talk = firstView === null || opens === firstView ? talkBack : null;
@@ -517,7 +517,7 @@ function photoFile(asset) {
   for (const [k, old] of [...photos].slice(0, -PHOTOS)) if (!photosWait.has(k)) { photos.delete(k); old.then(({ id }) => { if (window.__openImages.get(id)?.quick) window.__openImages.delete(id); }, () => {}); }
   return p;
 }
-const openPhoto = (asset) => photoFile(asset).then((info) => ({ url: hook().volumes.imageUrl(info), size: info.size, rgb: !!info.rgb }));
+const openPhoto = (asset) => photoFile(asset).then((info) => ({ id: info.id, url: hook().volumes.imageUrl(info), size: info.size, rgb: !!info.rgb }));
 /** whether the places of the MRI and the photos hold slabs of this subject */
 const hasPlaces = (c) => c.at.sub === 'MITU01';
 /** asks for the photo that the views of a slab will show, before the many parts of the slab take all connections (#411) */
@@ -1245,16 +1245,24 @@ $('trace-export').onclick = () => traceDo(async (t) => {
   const done = savePoint(hook(), false);                                         // the labels as exported, for the question about unsaved work (#249)
   const named = who !== 'anonymous', file = await project.labelFile(hook(), named), { omitted } = file;
   let text = file.named;
-  const kept = describeKeptNames(JSON.parse(omitted), who);
-  const r = await askChoice({ doc: document, id: 'export-dialog', title: 'Export labels', intro: 'The file records:', lines: [...describeLabelExport(JSON.parse(text), since, new Date().toISOString()), ...(current && current.image && (current.image.planes || []).some((p) => p.pixel) ? ['lengths in pixels: the images have different pixel sizes, which this file does not hold (a project file does)'] : [])],
+  const { more } = file, zip = more.length > 0, begun = JSON.parse(text), of = (d) => `on the ${d.role}`, told = (d) => describeLabelExport(d, since, new Date().toISOString());
+  // one file for each image: a program that reads one gets the shapes of one image (#461)
+  const lines = zip ? [`${more.length + 1} label files in a ZIP, one for each image`, ...told(begun).map((l) => `on this image: ${l}`), ...more.flatMap((d) => told(JSON.parse(d.text)).map((l) => `${of(d)}: ${l}`))] : told(begun);
+  const kept = describeKeptNames(JSON.parse(omitted), who); for (const d of more) {
+    const q = describeKeptNames(JSON.parse(d.omitted), who), last = q.lines.pop(); if (!last) continue;   // its last line is the same for each file
+    if (kept.lines.length) kept.lines.pop(); else kept.intro = q.intro; kept.lines.push(...q.lines.map((l) => `${of(d)}: ${l}`), last);
+  }
+  const r = await askChoice({ doc: document, id: 'export-dialog', title: 'Export labels', intro: 'The file records:', lines: [...lines, ...(current && current.image && (current.image.planes || []).some((p) => p.pixel) ? ['lengths in pixels: the images have different pixel sizes, which this file does not hold (a project file does)'] : [])],
     sections: [{ id: 'kept', ...kept }],
     buttons: [{ id: 'named', label: named ? `Export as "${who}"` : 'Export', primary: true }, ...(named ? [{ id: 'omit', label: 'Omit my current name' }] : []), { id: 'cancel', label: 'Cancel' }],
     note: 'The annotator name is the one typed in this panel (not verified). It is kept for this tab only, not stored in the browser.' });
   if (!r.button || r.button === 'cancel') { banner.log('trace: export canceled'); return; }
   if (r.button === 'omit') text = omitted;
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = `labels-trace-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  done(); file.written(); banner.log(`trace: exported ${(text.length / 1024).toFixed(1)} KB of label JSON (docs/labels/SCHEMA.md)${r.button === 'omit' ? ' without the current name' : ''}`);
+  const when = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-'), bytes = (x) => new TextEncoder().encode(x);
+  const out = zip ? writeZip([{ name: 'labels-trace.json', data: bytes(text) }, ...more.map((d) => ({ name: `labels-${d.name}.json`, data: bytes(r.button === 'omit' ? d.omitted : d.text) }))], new Date()) : bytes(text);
+  a.href = URL.createObjectURL(new Blob([out], { type: zip ? 'application/zip' : 'application/json' })); a.download = `labels-trace-${when}.${zip ? 'zip' : 'json'}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  done(); file.written(); banner.log(`trace: exported ${(out.length / 1024).toFixed(1)} KB of label JSON (docs/labels/SCHEMA.md)${r.button === 'omit' ? ' without the current name' : ''}`);
 });
 $('trace-comments').onchange = () => { const f = $('trace-comments').files[0]; $('trace-comments').value = ''; if (f) project.addComments(f); };
 $('trace-load').onchange = () => { const f = $('trace-load').files[0]; $('trace-load').value = ''; if (f) project.loadLabels(f); };   // what is wrong is said in every mode (#357)
@@ -1379,6 +1387,7 @@ function applyAnnotateSettings(raw) {
 /** the stain a shape was drawn on: of its image in a stack, else of the slab on screen */
 const stainOf = (r) => { const im = current && current.image; return im ? (r.axis === 'z' && im.planes && im.planes[r.plane] && im.planes[r.plane].contrast) || '' : (current && current.at.stain) || ''; };
 const goToShape = (r) => traceDo(async (tt) => {
+  const sets = hook().sets; if (r.on && !r.here && sets && sets.on && !tt.hold('')) { const role = r.on === 'MRI' ? 'mri' : r.on, i = sets.info().set.views.findIndex((v) => v.show.includes(role)); if (i >= 0) sets.setActive(i); else if (sets.info().set.views.length < 4) sets.add([role]); }   // the view with that picture, where one is shown at a time
   if (tt.hold()) return;                                                         // a shape is being drawn: the plane stays
   if (window.__modes) window.__modes.lookAlong(r.axis); tt.goTo(r.id); tt.choose(r.id);
 });
