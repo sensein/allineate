@@ -54,7 +54,7 @@ async function fresh(tag, answer = () => false) {
   const t = { ctx, page, tag, errs: [], dialogs: [] };
   page.on('pageerror', (e) => t.errs.push(`pageerror: ${e.message.slice(0, 200)}`));
   page.on('dialog', async (d) => { const yes = !!answer(d.message()); t.dialogs.push({ msg: d.message(), yes }); await (yes ? d.accept() : d.dismiss()); });
-  await page.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`);   // the modes UI (#176): where people annotate
+  await page.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01`);   // the modes UI (#176): where people annotate
   return t;
 }
 /** the shell's Neuroglancer frame once its hook is ready (after a project load, the new frame) */

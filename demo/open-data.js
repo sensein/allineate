@@ -2804,6 +2804,8 @@ function guessFacts(path) {
 }
 var said = (was, change) => ({
   ...was,
+  ..."position" in change ? { order: void 0 } : {},
+  // a person's place goes before the order of the data
   ...change,
   from: "position" in change || was.position === void 0 ? "stated" : was.from
 });
@@ -2871,7 +2873,7 @@ function positionsFrom(sections, um) {
   return n.map((v) => +((v - first) * um).toFixed(6));
 }
 var TIES = {
-  position: ["position", "section", "contrast"],
+  position: ["order", "position", "section", "contrast"],
   section: ["section", "position", "contrast"],
   contrast: ["contrast", "position", "section"]
 };
@@ -2888,7 +2890,11 @@ function inStackOrder(items, key) {
     return byName(a.path, b.path);
   });
 }
-var withFacts = (planes, facts) => planes.map((p, i) => ({ ...p, ...facts[i] }));
+var withFacts = (planes, facts) => planes.map((p, i) => {
+  const f = { ...facts[i] };
+  delete f.order;
+  return { ...p, ...f };
+});
 
 // packages/app/src/modes/dom.ts
 function h(tag, props = {}, ...kids) {
@@ -3719,6 +3725,7 @@ function parseEntries(json, dataset) {
       ...section ? { section } : {},
       ...contrast ? { contrast } : {},
       ...typeof f.position === "number" && Number.isFinite(f.position) ? { position: f.position } : {},
+      ...Number.isSafeInteger(f.order) ? { order: f.order } : {},
       ...from ? { from } : {}
     };
     return [
