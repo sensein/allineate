@@ -21,6 +21,7 @@ const MODULES = {
   'packages/runtime/src/browser.ts': 'demo/runtime.js',
   'packages/runtime/src/worker.ts': 'demo/runtime-worker.js',
   'packages/annotate/src/trace.ts': 'demo/trace.js',
+  'packages/annotate/src/tags.ts': 'demo/tags.js',
   'packages/annotate/src/labels.ts': 'demo/labels.js',
   'packages/annotate/src/proposals.ts': 'demo/proposals.js',
   'packages/annotate/src/python-run.ts': 'demo/python-run.js',

@@ -10,7 +10,7 @@ export interface ShapeAt {
   label: { text: string; source?: string };
   /** it cuts out of the others */
   cut: boolean;
-  /** it was drawn on another image than the one of this view: which, and how sure its place is here */
+  /** it was drawn on another image than the one of this view, and is dashed here: which, and how sure its place is */
   from?: string;
 }
 /** the region under the pointer, in lines, its name first */
@@ -45,7 +45,7 @@ export function shapeLines(all: readonly ShapeAt[], room: number, nameOf: (id: s
     const name = shownText(nameOf(id) ?? of, NAME);
     // "Cortex 2" says its label already
     const own = name.replace(/ \d+$/, '').toLowerCase() !== of.toLowerCase() && name.toLowerCase() !== of.toLowerCase();
-    return { color, text: `${name}${own && of ? ` (${of})` : ''}${cut ? ', cut out' : ''}${from ? `, ${from}` : ''}` };
+    return { color, text: `${name}${own && of ? ` (${of})` : ''}${cut ? ', cut out' : ''}${from ? ` · ${from}` : ''}` };
   });
   return all.length > room ? [...out, { text: `and ${all.length - room} more` }] : out;
 }

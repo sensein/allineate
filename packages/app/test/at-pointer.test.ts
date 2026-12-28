@@ -20,9 +20,7 @@ describe('the shapes at the pointer', () => {
   });
   it('says what cuts out', () => expect(text([shape('a', 'Cortex', true)], 4, { a: 'Cortex 1' })).toEqual(['Cortex 1, cut out']));
   it('says on which image a dashed one was drawn', () =>
-    expect(text([{ ...shape('a'), from: 'drawn on the photo, depth not known' }], 4)).toEqual([
-      'Cortex, drawn on the photo, depth not known',
-    ]));
+    expect(text([{ ...shape('a'), from: 'photo, depth not known' }], 4)).toEqual(['Cortex · photo, depth not known']));
   it('counts what has no room', () => {
     const all = ['a', 'b', 'c', 'd', 'e'].map((id) => shape(id));
     expect(text(all, 3)).toEqual(['Cortex', 'Cortex', 'Cortex', 'and 2 more']);

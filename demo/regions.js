@@ -834,7 +834,8 @@ function createRegionLayer(viewer, doc, tell, caption) {
         g.fill(line, "evenodd");
       }
       const wide = r.id === over ? 1.2 : 0;
-      g.setLineDash(r.broken ? [6, 5] : []);
+      g.setLineDash(r.broken ? [0.1, 5.5] : []);
+      g.lineCap = r.broken ? "round" : "butt";
       g.globalAlpha = look.alpha * 0.5;
       g.strokeStyle = edgeOf(r.color);
       g.lineWidth = 3.4 + wide;

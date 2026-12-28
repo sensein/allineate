@@ -837,7 +837,7 @@ function shapeLines(all, room, nameOf) {
     const of = shownText(labelName(label), NAME2);
     const name = shownText(nameOf(id) ?? of, NAME2);
     const own = name.replace(/ \d+$/, "").toLowerCase() !== of.toLowerCase() && name.toLowerCase() !== of.toLowerCase();
-    return { color, text: `${name}${own && of ? ` (${of})` : ""}${cut2 ? ", cut out" : ""}${from ? `, ${from}` : ""}` };
+    return { color, text: `${name}${own && of ? ` (${of})` : ""}${cut2 ? ", cut out" : ""}${from ? ` · ${from}` : ""}` };
   });
   return all.length > room ? [...out2, { text: `and ${all.length - room} more` }] : out2;
 }
@@ -1432,7 +1432,8 @@ function annotatePanel(d, addButton) {
     return b;
   };
   const lineOf = (id) => [...ul.children].find((x) => x.dataset.id === id);
-  const nameOf = (id) => nameShapes(inOrder(d.regions() ?? [])).get(id);
+  const allNames = () => nameShapes(inOrder(d.regions() ?? []));
+  const nameOf = (id) => allNames().get(id);
   let removing = false;
   let removed = 0;
   async function remove(id) {
@@ -1762,6 +1763,7 @@ function annotatePanel(d, addButton) {
     remove,
     removable: (id) => !!lineOf(id)?.offsetParent,
     nameOf,
+    names: allNames,
     dispose: () => resized.disconnect()
   };
 }
@@ -11505,6 +11507,8 @@ async function installModes(o) {
       byId("ng")?.contentWindow?.addEventListener("keydown", onKey, true);
       byId("ng")?.contentWindow?.addEventListener("pointerdown", () => closePop(), true);
       const page = byId("ng")?.contentDocument;
+      const trace = shell.hook()?.trace;
+      if (trace) trace.naming = { names: () => annots.names(), stain: () => shell.current?.at.stain ?? "" };
       if (page)
         labelAtPointer(
           page,

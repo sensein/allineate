@@ -224,6 +224,8 @@ export interface AnnotatePanel {
   removable(id: string): boolean;
   /** the name of a shape, as the list has it */
   nameOf(id: string): string | undefined;
+  /** the names of all shapes, by id */
+  names(): Map<string, string>;
   dispose(): void;
 }
 
@@ -295,7 +297,8 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
     return b;
   };
   const lineOf = (id: string) => [...ul.children].find((x) => (x as HTMLElement).dataset.id === id) as HTMLElement | undefined;
-  const nameOf = (id: string) => nameShapes(inOrder(d.regions() ?? [])).get(id);
+  const allNames = () => nameShapes(inOrder(d.regions() ?? []));
+  const nameOf = (id: string) => allNames().get(id);
   // the next row moves up under the pointer: a second click of a double click must not delete that one too
   let removing = false;
   let removed = 0;
@@ -647,6 +650,7 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
     remove,
     removable: (id) => !!lineOf(id)?.offsetParent,
     nameOf,
+    names: allNames,
     dispose: () => resized.disconnect(),
   };
 }
