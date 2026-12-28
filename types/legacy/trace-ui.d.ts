@@ -28,7 +28,7 @@ export interface TraceApi extends SavedTrace<TraceState> {
   settled(): Promise<void>;
   unsaved(): { count: number } | null;
   mark(): unknown;
-  saved(m: unknown): void;
+  saved(m: unknown, first?: boolean): void;
   away(all?: boolean): string | null;
   /** outlines in the view whose shapes are not in the list (#580) */
   readonly notListed: { shapes: number; how: 'ask' | 'soon' | 'lost' | 'stay' };
