@@ -6,7 +6,7 @@
   "url": "https://github.com/sensein/allineate",
   "licence": "Apache-2.0",
   "citation_file": "https://github.com/sensein/allineate/blob/main/CITATION.cff",
-  "summary": "Open and compare brain images, from a whole hemisphere down to cells. Label structures, and line up images of the same brain. Then train models from the labels. It all happens in your browser, with nothing to install."
+  "summary": "Open and compare brain images, from a whole hemisphere down to cells. Label structures, and line up images of the same brain. It all happens in your browser, with nothing to install."
  },
  "data": [
   {
@@ -1030,7 +1030,7 @@
   "used_for": [
    {
     "area": "Design",
-    "text": "Design documents and plans (docs/design/, docs/refactor/PLAN.md, docs/hierarchical/SPEC.md) were drafted by agents from the maintainer's requirements; the maintainer made the decisions, which are recorded in the issues."
+    "text": "Design documents and plans (docs/design/, docs/hierarchical/SPEC.md) were drafted by agents from the maintainer's requirements; the maintainer made the decisions, which are recorded in the issues."
    },
    {
     "area": "Code",
