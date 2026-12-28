@@ -66,7 +66,7 @@ const ok = (p) => p.evaluate(() => {
 const shot = (p, name) => p.screenshot({ path: path.join(SHOTS, `refused_${name}.png`) });
 
 // ---- in the app, in each mode
-const A = await open(`${BASE}?app=annotate`);
+const A = await open(`${BASE}?app=annotate&sub=MITU01`);
 const up = await until(A, () => { const h = window.__shell && window.__modes && window.__shell.hook(); return !!(h && h.ready && h.trace && (h.viewState().layers || []).some((l) => l.type === 'image')); }, null, 120000);
 check('the app is ready', up);
 const shown = await A.evaluate(() => [...document.querySelectorAll('#hw-modeswitch button[data-mode]')].map((b) => b.dataset.mode));
@@ -140,7 +140,8 @@ await A.context().close();
 for (const [way, f] of [['a project file picked', 'project'], ['a dropped label file', 'labels'], ['a dropped project file', 'project']]) {
   const p = await open(BASE); await p.waitForSelector('#front', { timeout: 30000 });
   if (/picked/.test(way)) await p.setInputFiles('#f-project', FILES[f]); else await drop(p, FILES[f]);
-  const t = await said(p, FILES[f].why, 150000);   // the app starts first, and the viewer with it
+  // the app starts first. Labels alone need their image: none is open, and the page opens none by itself, so it says that
+  const t = await said(p, f === 'labels' ? /no image is open\. Open the image that these labels belong to/ : FILES[f].why, 150000);
   check(`front page: ${way} that is not opened says why, on screen`, !!t, t || (await p.evaluate(() => document.getElementById('told')?.textContent || ''))); if (!t) await shot(p, `front_${way.replace(/\W+/g, '_')}`);
   await p.context().close();
 }

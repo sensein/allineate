@@ -974,7 +974,7 @@ export function viewSources(ng: ViewState, assets: readonly AssetRow[] = [], dan
     if (l.type !== 'image') continue;
     const txt = JSON.stringify(l.source ?? '');
     // slabs with their strips at corrected places (docs/models/STRIPS.md)
-    const joined = new Set([...txt.matchAll(/slab\/([0-9a-f+-]+)~j/g)].flatMap((m) => (m[1] ?? '').split('+')));
+    const joined = new Set([...txt.matchAll(/slab\/([0-9a-f+-]+)~[jp]/g)].flatMap((m) => (m[1] ?? '').split('+')));
     const ids = [
       ...[...txt.matchAll(/virtual\/(?:[0-9a-f]{32}\/)?slab\/([0-9a-f+-]+)/g)].flatMap((m) => (m[1] ?? '').split('+')),
       ...[...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1] ?? ''),

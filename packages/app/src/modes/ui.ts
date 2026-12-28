@@ -44,7 +44,8 @@ import type { Rec } from '../../../annotate/src/comments.js';
 import { BUILT_IN } from './catalog.js';
 import { adopt, byId, download, h, isTextField, section, setControl } from './dom.js';
 import { buildExplore, type Channel, type ExploreShell, type OtherSlab } from './explore.js';
-import { modesCss, safeLayout } from './first.js';
+import { modesCss, safeLayout, startsEmpty } from './first.js';
+import { installStart, type Kept } from './start-panel.js';
 import {
   PANE_KEY,
   PANE_MIN_H,
@@ -142,6 +143,8 @@ interface TraceLike extends NonNullable<RunHook['trace']> {
   readonly did?: string;
   /** every shape as the list shows it */
   regions?(): Region[];
+  /** how many shapes of the saved file wait for the person's approval of their layer, after a reload (#531) */
+  readonly waiting?: number;
   setHidden?(id: string, on: boolean): boolean;
   setHiddenAll?(ids: string[], on: boolean): boolean;
   showOnly?(ids: string[] | null): void;
@@ -215,6 +218,10 @@ export interface ShellLike extends ExploreShell {
   showStain?(stain: string): void;
   /** the mode changed: the views follow it */
   modeViews?(mode: ModeName): void;
+  /** Open data, with what is typed there; load a project file; the unsaved work that this browser kept (start-panel.ts) */
+  dataPanel?(): Promise<{ open(what?: string): unknown }>;
+  loadProject?(file: File): unknown;
+  keptWork?(): Promise<Kept[]>;
   /** a short message on the image */
   tell?(text: string, kind?: string): void;
   /** what the image on screen shows: even, stored, seams or mixed; null while it is not known */
@@ -235,6 +242,8 @@ export interface ShellLike extends ExploreShell {
 export interface ModesApi {
   readonly mode: ModeName;
   setMode(m: ModeName): void;
+  /** nothing in this address names something to open (first.ts) */
+  startsEmpty(search: string, hash: string): boolean;
   /** Annotate's label set, class, stroke and blind from a project file (`ui.annotate`, checked as a link's are; issue #253) */
   restoreAnnotate(ui: unknown): void;
   /**
@@ -920,6 +929,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const annots = annotatePanel(
     {
       regions: () => (shell.hook()?.trace?.regions?.() as PanelRegion[] | undefined) ?? null,
+      waiting: () => shell.hook()?.trace?.waiting ?? 0,
       current: currentLabel,
       classes: () => classes().map(listLabel),
       classColor: (l) => CLASS_COLORS[l.class ?? NaN] ?? '#999',
@@ -2886,7 +2896,15 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   renderDataLine();
   new MutationObserver(() => renderDataLine()).observe(document.body, { attributes: true, attributeFilter: ['data-hw-none'] });
   if (decoded.notice) status.append(h('span', { className: 'hw-notice', role: 'alert' }, decoded.notice));
+  installStart({
+    main: document.querySelector('main')!,
+    mode: () => session.mode,
+    data: async (what) => (await shell.dataPanel?.())?.open(what),
+    project: (file) => shell.loadProject?.(file),
+    kept: async () => (await shell.keptWork?.()) ?? [],
+  });
   const api: ModesApi = {
+    startsEmpty,
     updatePlane,
     get mode() {
       return session.mode;

@@ -20,7 +20,7 @@ const check = (name, ok, detail = '') => { checks.push(ok); console.log((ok ? 'P
 const done = async () => { check('no page errors', !problems.length, problems.join('; ')); await page.screenshot({ path: path.join(OUT, 'one_panel.png') }).catch(() => {}); await browser.close(); srv.close();
   const bad = checks.filter((c) => !c).length; console.log(`one_panel: ${checks.length - bad}/${checks.length} passed in ${((Date.now() - t0) / 1000).toFixed(0)} s`); process.exit(bad ? 1 : 0); };
 
-await page.goto(`http://localhost:${PORT}/?app=annotate`);
+await page.goto(`http://localhost:${PORT}/?app=annotate&sub=MITU01`);
 await page.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return !!(h && h.ready && h.trace); }, null, { timeout: 150000 });
 const frame = page.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
 await frame.waitForFunction(() => window.viewer.layout.toJSON() === 'xy' && (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 });

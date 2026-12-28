@@ -588,7 +588,9 @@ export function runPanel(d: RunDeps): RunPanel {
   };
   const labelNow = (): RunLabel | undefined => labels[+labelSel.value];
   /** why it cannot run now, or '' */
+  const closed = () => (document.body.dataset.hwStart ? 'No image is open.' : '');
   function why(): string {
+    if (closed()) return closed();
     if (!images.length) return asking ? 'Looking at the images …' : NONE;
     if (d.plane() === null) return `${python() ? 'Python' : 'A model'} reads the xy plane. Show that plane to run it.`;
     const out = python()
@@ -737,7 +739,7 @@ export function runPanel(d: RunDeps): RunPanel {
     if (tab !== 'run') return;
     if (hook?.ready) askImages(hook);
     const blind = d.blind();
-    none.textContent = blind ? BLIND : model ? '' : 'The image is loading …';
+    none.textContent = blind ? BLIND : model ? '' : closed() || 'The image is loading …';
     none.hidden = !none.textContent;
     controls.hidden = !model || blind;
     controls.inert = !!running?.py;

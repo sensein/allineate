@@ -16,7 +16,7 @@ import { fractionalTransform } from './trace.js';
 import { outlinesOf, largest } from './proposals.js';
 import { PYTHON_MAX, pythonValues } from './python-run.js';
 import {
-  colorLook, colorSetOf, contrastPerPart, isColorShader, isColorStack, partVolumes, pixelsIn, openedControls, valueWindow, FILE_CHANNELS_MAX,
+  colorLook, colorSetOf, contrastPerPart, grayAuto, isColorShader, isColorStack, isDark, partVolumes, pixelsIn, openedControls, valueWindow, FILE_CHANNELS_MAX,
   applied, inverse, besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
   assembleLabels, memoryLimits, viewLimits, ViewerMemory, MissingParts, segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, PART_OF_VIEW, markPart, CACHE_POLICY, Lru, Behind,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
@@ -76,7 +76,7 @@ const siteAssets = () => (assetsP ||= fetch(new URL('assets.json', import.meta.u
 // ---- virtual stitched-slab volume: this page computes the chunks the service worker (sw.js) is asked for
 const slabs = new Lru(CACHE_POLICY.MAX_SLABS);
 // values: false = the stored counts, 'joined' = even illumination (issue #236) with the strips at corrected places (issue #295), true = the former seam correction (links made with it),
-// 'places' = the stored counts at corrected places, each from one strip (what models and Python read where the page shows 'joined')
+// 'places' = the stored counts at corrected places, each from one strip (even illumination off, #374; and what models and Python read)
 const slabKey = (ids, values) => ids.join('+') + (values === true ? 's' : '');  // the even slab is a view of the stored one: same strips, same chunk cache
 function getSlab(ids, values, hidden) {   // hidden: the volume whose hidden layer asks. Its descriptions are read behind everything else until the layer is shown or somebody else asks (issue #371)
   if (values === 'places') return getSlab(ids, false, hidden).then(async (z) => joinSlab(z, z, true));
@@ -86,7 +86,7 @@ function getSlab(ids, values, hidden) {   // hidden: the volume whose hidden lay
   behind.asked(key, hidden); return p;
 }
 // the zarr ids and values of a slab volume id: DANDI zarrs this site lists, never a path (issue #69); null (slabOf) or 400 (slabArgs) otherwise
-const slabOf = (id) => { const a = checkSlabId(id, runCtx ? runCtx.zarrIds : undefined); return a && { ids: a.ids, values: a.joined ? 'joined' : a.seams }; };
+const slabOf = (id) => { const a = checkSlabId(id, runCtx ? runCtx.zarrIds : undefined); return a && { ids: a.ids, values: a.even ? 'joined' : a.joined ? 'places' : a.seams }; };
 const slabArgs = (id) => { const a = slabOf(id); if (!a) throw new VolumeError(400, `not a stitched slab of DANDI zarrs this site lists: ${id.slice(0, 80)}`); return a; };
 const evenFields = new EvenFields(new URL('./', import.meta.url).href, () => siteAssets()), evenOf = new WeakMap();   // stored slab -> its answer (illumination.js)
 const evenKnown = new Map(), keepAnswer = (ids, p) => p.then((a) => { evenKnown.set(slabKey(ids), { ok: !!a.field, retry: !!a.retry }); });   // the answers in hand, by slab: for what must not wait
@@ -175,7 +175,7 @@ const waitText = (id, P) => `this layer waits for your approval before it is com
 // The layer's source URL carries the run parameters (model, level, box, z slab, exposure, image source) as the volume id, so a
 // shared link regenerates the segmentation on demand in whoever opens it (core SegmentationStore); nothing is uploaded or stored.
 // Painted labels (kind 'trace') are rendered by the tracing module from its edit list (trace-ui.js) instead.
-let segAlpha = 0.55, traceServe = null, traceApi = null;
+let segAlpha = 0.55, traceServe = null, traceApi = null, traceWake = () => {};
 // Python-carrying segmentations (issue #67): ids of layers this page computed itself (the person ran that code here), and the code that
 // came with the view (a link, a project file) keyed by its SHA-256 and the data it asks to read (P.view: source, level, box, planes)
 // with the person's decision (review.js); the shell's review panel shows the layers waiting in pyPending. Approval holds for this page
@@ -544,13 +544,14 @@ const views = installViews({ core, drawing: () => !!traceApi && traceApi.hold('i
 window.__hwNg.views = views;
 const sets = window.__hwNg.sets = installSetViews({ core, short: () => memory.lacked, drawing: (look) => !!traceApi && traceApi.hold(look ? '' : 'image'), tool: () => !!traceApi && traceApi.options().on && traceApi.options().tool !== 'edit' && !traceApi.moving });   // the views of a slab's stains (#306)
 const align3d = window.__hwNg.align3d = installAlign3d({ core, drawing: () => !!traceApi && traceApi.hold('image') });   // two images that are open together, aligned by hand (#242); before tracing, whose tools wait meanwhile
-{ const t = installTrace({ core, noStain: (el) => sets.noStain(el), unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && imageProblem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, placesOnScreen, placesFailed: (ids) => joinFailed.get(slabKey(ids)) || '', here: import.meta.url, segAlpha: () => segAlpha, segSource,
+{ const t = installTrace({ core, traceLayers: () => core.layers().map((l) => segRun(l)).filter((q) => q && q.P.kind === 'trace'), volumeId: SegmentationStore.idOf, readable: segMeta, noStain: (el) => sets.noStain(el), unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && imageProblem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, placesOnScreen, placesFailed: (ids) => joinFailed.get(slabKey(ids)) || '', here: import.meta.url, segAlpha: () => segAlpha, segSource,
     segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev),   // under the site root, like every virtual volume URL
     linkGate: (P, est, id) => {                                                    // a link's traced outlines: redrawn without asking only under the budget (issue #69)
       const req = { kind: 'trace', download: pyP ? null : 'pyodide', outlines: est.outlines, voxels: est.voxels }, why = budget.take(id, req);
       if (why) { askRun(id, P, why, req); throw new VolumeError(403, `this layer waits for your approval before it is drawn: ${runWaitText(why, req)}`); }
     } });
-  window.__hwNg.trace = traceApi = t.api; traceServe = t.serve;
+  window.__hwNg.trace = traceApi = t.api; traceServe = t.serve; traceWake = t.wake;
+  hookStarted.then(() => { void t.wake(); setInterval(() => t.wake(), 500); }, () => {});   // the shapes of a layer that is hidden (#580)
   const aligning = () => { const v = views.on && views.info(); return align3d.on || !!(v && v.align); };
   installTouch({ on: (target, at) => (aligning() ? (core.slicePanelAt(target) ? { pan: false, taps: false, own: false, ...(align3d.on ? { two: (a, b) => align3d.pinch(target, a, b) } : {}) } : null) : t.api.touchOn(target, at)), reach: t.api.reach, drop: t.api.drop, hand: t.api.hand, afterPen: t.api.afterPen }); }
 window.__hwNg.pendingRuns = runPending;
@@ -561,11 +562,13 @@ window.__hwNg.approveRuns = async (ids) => {                                    
 };
 // ---- review of Python code that came with the view (issue #67): the shell's review panel (or, on a Neuroglancer page of its own, the
 // panel below) reads pyReview() and decides by content hash and data scope; approval is refused while this page is framed by another site
-/** the volume id and run parameters of a Python segmentation layer, or null */
-function pyLayer(l) {
+/** the volume id and run parameters of a segmentation layer that this page serves, or null */
+function segRun(l) {
   const v = l && l.type === 'segmentation' ? volumeIdOf(layerSourceUrl(l) || '') : null; if (!v || v.which !== 'seg') return null;
-  try { const P = SegmentationStore.paramsOf(v.id); return P.kind === 'py' ? { id: splitSegId(v.id).id, P } : null; } catch (e) { return null; }
+  try { return { id: splitSegId(v.id).id, P: SegmentationStore.paramsOf(v.id) }; } catch (e) { return null; }
 }
+/** the same of a layer of Python code */
+const pyLayer = (l) => { const q = segRun(l); return q && q.P.kind === 'py' ? q : null; };
 let pyScanned = null;
 function scanPy() {                                                              // Python layers of the view that may not run here, before Neuroglancer asks for them
   if (!core) return; const urls = core.layerSourceUrls(), sig = urls.join('\n'); if (sig === pyScanned) return; pyScanned = sig;
@@ -904,7 +907,7 @@ window.__hwNg.regenSeg = async (only = null) => {                            // 
   linkJobs.cancel(only);                                                         // their regenerations from the old source stop (#110)
   if (only === null && runPending.length) budget.approve(...runPending.splice(0).map((p) => p.id));   // "Regenerate segmentations": the person asks for every layer (Python keeps its own review)
   segStore.invalidate(only); runtime.cache.clear();                            // and the runtime's kept tiles
-  core.setLayers((cur) => { const r = restampSegSources(cur, stamp, only); n = r.n; return r.layers; });
+  core.setLayers((cur) => { const r = restampSegSources(cur, stamp, only); n = r.n; return r.layers; }); void traceWake(true);
   say(n ? `regenerating ${n} segmentation layer(s) from their parameters...` : 'no segmentation layers in this view'); return n;
 };
 window.__hwNg.probe = probeFov;
@@ -1040,7 +1043,7 @@ window.__hwNg.imageState = () => {
 /** the color around the image; `hex`: another one */
 window.__hwNg.background = (hex) => { if (hex) for (const g of grounds) g.restoreState(hex); return grounds[0].toString(); };
 // ---- how an opened image is shown (packages/core/src/color.ts, gray.ts): the settings are the controls of its layers; a color stack has them per contrast
-const LOOK_PIXELS = 512 * 512;
+const LOOK_PIXELS = 512 * 512, colorMost = (im) => (/16/.test(im.dtype) ? 65535 : 255);
 /** the part of an opened image under the view, in its own pixels, or all of it (`whole`): { im, x, y, z }; null: nothing of it is in view. `beside`: which of those beside the first one, -1: the first */
 function partInView(beside, plane, whole) {
   const info = imageNow(), im = info && beside >= 0 ? info.beside && info.beside[beside] : info; if (!im) return null;
@@ -1068,11 +1071,16 @@ async function pixelsInView(beside, { plane, whole = false, only }) {
 }
 /** what suits plane `plane` of a color image on screen, from its pixels in view (or `whole`); null: nothing of it is in view */
 window.__hwNg.colorLook = async ({ plane = planeZ(), gray = 0, whole = false, beside = -1 } = {}) => {
-  const got = await pixelsInView(beside, { plane, whole }); if (!got || !got.im.rgb || got.im.apart) return null;
-  return colorLook(got.data, got.n, /16/.test(got.im.dtype) ? 65535 : 255, gray);
+  const [got, all] = await Promise.all([whole, true].map((w) => pixelsInView(beside, { plane, whole: w }))); if (!got || !all || !got.im.rgb || got.im.apart) return null;
+  return colorLook(got.data, got.n, colorMost(got.im), gray, all);
 };
-/** black and white point that suit a gray channel, from its pixels in view: [black, white, lowest, highest]; null: nothing of it is in view */
-window.__hwNg.grayLook = async ({ plane = planeZ(), beside = -1, channel = 0 } = {}) => { const got = await pixelsInView(beside, { plane, only: channel }); return got && valueWindow(got.data, 0.005, 0.998); };
+/** whether almost nothing of a plane of a color image can be seen as stored */
+window.__hwNg.darkPlane = async ({ plane, beside = -1 }) => { const got = await pixelsInView(beside, { plane, whole: true }); return !!got && isDark(got.data, got.n, colorMost(got.im)); };
+/** what suits a gray channel, from its pixels in view; null: nothing of it is in view. `alone`: nothing is added to it. Else it does not have the grays to itself, and nearly all of its values go from black to white */
+window.__hwNg.grayLook = async ({ plane = planeZ(), beside = -1, channel = 0, alone = true } = {}) => {
+  const [got, all] = await Promise.all((alone ? [false, true] : [false]).map((whole) => pixelsInView(beside, { plane, whole, only: channel }))); if (!got) return null;
+  if (alone) return all && grayAuto(got.data, all.data); const w = valueWindow(got.data, 0.005, 0.998); return w && { black: w[0], white: w[1], gamma: 1, of: 'view' };
+};
 /** the controls that the layers of an image opened with; undefined: not yet read; null: not known, since a link or a file brought its own: measureOpened() finds out */
 window.__hwNg.openedAs = (beside = -1) => openedAs.get(beside);
 window.__hwNg.measureOpened = async (beside = -1) => {
