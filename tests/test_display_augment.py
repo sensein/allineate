@@ -106,12 +106,6 @@ def test_every_training_config_gets_the_display_set():
         names = [a["name"] for a in T.SynthNuclei(cfg).augment]
         assert names[len(names) - len(A.display_specs(A.DEFAULT_DISPLAY)):] == \
             [d["name"] for d in A.display_specs(A.DEFAULT_DISPLAY)]
-    import inspect
-
-    from hwseg.fov import models as FM
-    from hwseg.fov import experiment as FE
-    assert inspect.signature(FM.train_cnn).parameters["display"].default is None   # None: A.DEFAULT_DISPLAY
-    assert FE._display(None) == A.DEFAULT_DISPLAY and FE._display("none") == "none"
 
 
 def test_display_ranges_record_and_missing_file(tmp_path):
@@ -172,52 +166,6 @@ def test_synth_hash_uses_the_priors_content_not_its_path(tmp_path):
     assert T.synth_hash(a) == T.synth_hash(b)
     (tmp_path / "p.json").write_text("{}")
     assert T.synth_hash(a) != T.synth_hash(b)
-
-
-def test_fov_display_batch():
-    torch = pytest.importorskip("torch")
-    from hwseg.fov import models as FM
-
-    def batch():
-        x = torch.rand(6, 1, 32, 32, generator=torch.Generator().manual_seed(3)) * 2 - 0.5
-        x[:, :, :4] = -1.0
-        return x
-
-    x, lp = batch(), torch.zeros(6, 1)
-    y = FM.display_batch(x, lp, 0, 5)
-    assert torch.equal(x, batch())                      # the input is not modified in place
-    assert y.shape == x.shape and float(y.min()) >= -1.0 and float(y.max()) <= 2.0
-    assert not torch.equal(y, batch())                  # something fired on this seed
-    assert torch.equal(FM.display_batch(batch(), lp, 0, 5), y)
-    assert torch.equal(FM.display_batch(batch(), lp, 0, 5, "none"), batch())
-    assert torch.equal(y[:, :, :4], batch()[:, :, :4])  # no-data rows untouched
-
-
-def test_fov_mask_survives_jitter_and_rotation():
-    """The no-data mask is built before the intensity jitter and moves with the rotation/flip: no no-data pixel
-    is transformed, and an image no transform touches comes back exactly (no clip side effect)."""
-    torch = pytest.importorskip("torch")
-    from hwseg.fov import models as FM
-    x0 = torch.rand(16, 1, 32, 32, generator=torch.Generator().manual_seed(1)) * 3 - 0.5   # some values above 2
-    x0[:, :, :8] = -1.0
-    x0[:, :, :, :5] = -1.0
-    lp = torch.zeros(16, 1)
-    n_untouched = 0
-    for step in range(4):
-        gen = torch.Generator().manual_seed(step)
-        x, valid = FM._augment(x0.clone(), gen, FM.data_mask(x0))
-        gen2 = torch.Generator().manual_seed(step)
-        assert torch.equal(FM._augment(x0.clone(), gen2), x)        # same draws with or without the mask
-        assert int(valid.sum()) == int(FM.data_mask(x0).sum())
-        xin = x.clone()
-        y = FM.display_batch(x, lp, 0, step, valid=valid)
-        assert torch.equal(x, xin)
-        assert torch.equal(y[~valid], xin[~valid])                  # no no-data pixel transformed
-        untouched = [i for i in range(len(y)) if torch.equal(y[i][valid[i]], xin[i][valid[i]])]
-        for i in untouched:                                         # no clip on images nothing fired on
-            assert torch.equal(y[i], xin[i])
-        n_untouched += sum(bool((xin[i] > 2).any()) for i in untouched)
-    assert n_untouched > 0                                          # the no-clip case was exercised
 
 
 # --------------------------------------------------------------------------------------------- paired renders

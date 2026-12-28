@@ -151,7 +151,7 @@ describe('what the dataset files name', () => {
 
 describe('demo/collections/index.json', () => {
   it('is what the build joins from the files', () => {
-    expect(text(LIST) === joinDatasets(files), 'datasets/ and the list differ: run `npm run build` and commit the result').toBe(true);
+    expect(text(LIST) === joinDatasets(files), 'datasets/ and the list differ: run `npm run build`').toBe(true);
   });
   it('differs as soon as a file does', () => {
     const changed = structuredClone(files);

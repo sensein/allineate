@@ -691,7 +691,7 @@ async function detect(ctx) {
     say(`zoom in first: ${entry.label} ${entry.zoom_um_per_px ? `is declared for ${entry.zoom_um_per_px[0]}-${entry.zoom_um_per_px[1]} um/px` : 'needs a field of view of a few mm'} (this view is ${(plan.viewUmPerPx ?? plan.umPerPx).toFixed(0)} um/px)`);
     return;
   }
-  const P = { ...params }, label = P.model, zl = plan.zl, [y0, y1, x0, x1] = P.box;
+  const P = { ...params }, label = P.model, [y0, y1, x0, x1] = P.box;
   const R = await runtime.run(P, { signal, fresh: true, say, onProgress: (p) => {
     ctx.progress(p);
     if (p.ep) window.__hwNg.ep = p.ep;                                           // 'prepared' and each tile: the provider as soon as it is known
@@ -704,7 +704,7 @@ async function detect(ctx) {
   const boxG = [[x0 * f + off[2], x1 * f + off[2]], [y0 * f + off[1], y1 * f + off[1]]];
   const info = { model: label, backend: entry.backend, read: P.src && P.src.seams ? 'seams' : 'stored', where: device && device.where, level: P.level, tiles: R.nUsed, nTiles: R.nTiles, cached: R.cached,
     complete: R.complete, reason: R.reason || null, seconds: R.seconds, tileMs: R.tileMs, tile: P.tile || null, fovG: [gx0, gy0], boxG,
-    zG: zl * f + off[0], umPerPx: plan.umPerPx, covers: R.complete && cov.complete,   // zG, umPerPx: the plane and scale it ran at (the Visible line uses a run only on its own view)
+    covers: R.complete && cov.complete,
     coverage: { complete: cov.complete, blocks: cov.blocks, covered: cov.coveredBlocks, uncovered: cov.uncovered, overlapped: cov.overlapped } };
   // what the tiles ran on (R.variant: weights, provider and precision of the last computed tile, else prepare's; issue #111), which
   // differs from prepare's when WebGPU failed at run time (epFallback; the precision can change with it, fp32 on WebGPU -> fp16 on WASM)

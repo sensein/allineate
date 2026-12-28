@@ -12,6 +12,11 @@ under **Run** does the same. It runs in your browser, on the graphics card where
 result or drop it. Nobody has checked it, and the page says so. **Open on each other** in "Open data" opens sections as layers for this.
 See [the guide](user/GUIDE.md#align-them-automatically).
 
+### The line "Visible" is gone (issue #646)
+
+The information about the open image no longer has the line **Visible**, which guessed from the zoom which structures can be seen. The line
+**Window (model)** is gone too: it belonged to models that are no longer in the page.
+
 ### The programs with hand-written weights are gone (issue #646)
 
 `fable_*`, `hier_*`, and the other programs with hand-written weights are no longer part of the page. An old link or project file that names

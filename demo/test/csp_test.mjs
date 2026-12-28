@@ -13,7 +13,7 @@
 //      panel's own framed state, approval turned off, is checked by review_panel_test, issue #67);
 //   5. a link carrying Python code waits for review (the review banner, no native prompt) when opened in its own tab, and when framed by another site it
 //      does not run (the frame is refused by frame-ancestors, or the frame check refuses the code);
-//   6. markup that a link puts in the view state (shaderControls) is shown in the sidebar as text, never as elements.
+//   6. markup that a link puts in the view state (the name, shader and shaderControls of a layer) is shown as text or not at all, never as elements.
 // Env: SITE (assembled tree), PORT, SHOT_DIR
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
@@ -229,25 +229,43 @@ check('the link framed by another site: its Python code does not run', log4.dial
   `dialogs ${log4.dialogs.length}; Neuroglancer frame ${refusedFrame ? "refused by frame-ancestors 'self'" : ng4 ? JSON.stringify(ng4) : 'absent'}; shell: ${pyout4.slice(0, 120)}`);
 await p4.screenshot({ path: path.join(OUT, 'csp_framed_link.png') });
 
-// ---- 6. view-state values a link sets are shown as text: markup in the image layer's shaderControls (the sidebar's info rows)
+// ---- 6. what a link puts in the view state is shown as text: markup in the name, the shader and the shaderControls of a layer. The
+// review panel shows the name and the shader, Neuroglancer's list of layers the name. The values of shaderControls are shown as
+// numbers in the Display panel only, and those that are no numbers are dropped, so for them: nothing of the markup reaches the page
 {
-  const st = viewIn(link), MARK = '<img src=x data-hostile=1><b>bold</b>';
+  const st = viewIn(link), mark = (k) => `<img src=x data-hostile="${k}"><b data-hostile="${k}">bold</b>`, NAME = mark('name');
   const im = (st.ng.layers || []).find((l) => l.type === 'image');
-  if (im) im.shaderControls = { ...(im.shaderControls || {}), lo: MARK, hi: MARK, gamma: MARK };
+  const bad = { lo: mark('controls'), hi: mark('controls'), gamma: mark('controls') };
+  if (im) {
+    im.shaderControls = { ...(im.shaderControls || {}), ...bad };
+    st.ng.layers.push({ ...im, name: NAME, shader: `void main() { emitGrayscale(0.5); } // ${mark('shader')}`, shaderControls: bad });
+  }
   delete st.ng.hwsegPython; delete st.py;
-  const hostile = A + 'index.html#s=' + encodeURIComponent(JSON.stringify(st));
   const ctx5 = await browser.newContext({ viewport: { width: 1500, height: 900 } }), p5 = await ctx5.newPage(); watchPage(p5);
-  await p5.goto(hostile); const ok5 = await hookReady(p5);
-  await p5.waitForFunction(() => /Window/.test(document.getElementById('info').textContent), null, { timeout: 20000 }).catch(() => {});
-  const info = await p5.evaluate(() => { const el = document.getElementById('info'); return { text: el.textContent, elems: [...el.querySelectorAll('*')].map((e) => e.tagName.toLowerCase()) }; });
-  const shown = /Window/.test(info.text);
-  check('a link with markup in shaderControls: the info rows show it as text (no element made from it)', ok5 && !!im && info.elems.every((t) => t === 'dt' || t === 'dd') && (!shown || info.text.includes(MARK)),
-    `${shown ? 'shown as text' : 'not shown (the viewer dropped the values)'}; elements ${[...new Set(info.elems)].join(',')}`);
-  // the viewer drops non-numbers today; a view state that keeps them (another viewer version) must still give text only
-  const ng5 = p5.frames().find((f) => f.url().startsWith(A + 'ng/index.html'));
-  if (ng5) await ng5.evaluate((m) => { const vs = window.__hwNg.viewState; window.__hwNg.viewState = () => { const j = vs(), l = (j.layers || []).find((x) => x.type === 'image'); if (l) l.shaderControls = { ...(l.shaderControls || {}), lo: m, hi: m, gamma: m }; return j; }; }, MARK);
-  const forced = await p5.evaluate(() => { window.__shell.refreshInfo(); const el = document.getElementById('info'); return { text: el.textContent, elems: [...el.querySelectorAll('*')].map((e) => e.tagName.toLowerCase()) }; });
-  check('a view state with markup in shaderControls: the info rows show it as text', !!ng5 && forced.text.includes(MARK) && forced.elems.every((t) => t === 'dt' || t === 'dd'), forced.text.slice(0, 200));
+  await p5.goto(A + 'index.html#s=' + encodeURIComponent(JSON.stringify(st))); const ok5 = await hookReady(p5), ng5 = ngFrame(p5);
+  // the elements made from the markup, and whether any text, attribute or field holds that of shaderControls (the frame's address holds the state)
+  const look = (f) => f.evaluate(() => { const all = [...document.querySelectorAll('*')].filter((e) => !/^(SCRIPT|IFRAME)$/.test(e.tagName));
+    const said = (e) => [...[...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data), ...[...e.attributes].map((a) => a.value), typeof e.value === 'string' ? e.value : ''];
+    return { made: document.querySelectorAll('[data-hostile]').length, controls: all.filter((e) => said(e).some((t) => t.includes('data-hostile="controls"'))).map((e) => e.tagName + '#' + e.id) }; });
+  const clean = (l) => l.every((x) => x.made === 0 && x.controls.length === 0), both = async () => [await look(p5.mainFrame()), ...(ng5 ? [await look(ng5)] : [])];
+  const list = ng5 ? await ng5.waitForFunction((m) => [...document.querySelectorAll('.neuroglancer-layer-item-label')].some((e) => e.textContent === m), NAME, { timeout: 30000 }).then(() => true, () => false) : false;
+  check("a link with markup in the name of a layer: Neuroglancer's list of layers shows it as text", ok5 && !!im && list);
+  await p5.click('#rv-bar button', { timeout: 30000 }).catch(() => {});
+  const review = await p5.waitForFunction(() => { const d = document.getElementById('rv-dialog'); return d && d.open ? d.textContent : null; }, null, { timeout: 20000 }).then((h) => h.jsonValue(), () => '');
+  check('the review panel shows the name and the shader of that layer as text', review.includes(NAME) && review.includes(mark('shader')), review.slice(0, 200));
+  const opened = await both();
+  check('no element is made from the markup of a link, and that of shaderControls is nowhere in the page', opened.length === 2 && clean(opened), JSON.stringify(opened));
+  await p5.keyboard.press('Escape');
+  // the page drops these values as it reads the link; a view that has them all the same (another viewer version) must not show them as elements
+  const forced = ng5 && await ng5.evaluate((c) => { const core = window.__hwNg.core, was = core.layers.bind(core); core.layers = () => was().map((l) => (l.type === 'image' ? { ...l, shaderControls: { ...(l.shaderControls || {}), ...c } } : l));
+    return core.layers().some((l) => l.shaderControls && l.shaderControls.lo === c.lo); }, bad);
+  await p5.getByRole('button', { name: 'Display' }).click({ timeout: 20000 }).catch(() => {}); await p5.waitForTimeout(1500);
+  const panel = await p5.evaluate(() => { window.__shell.refreshInfo(); const e = document.getElementById('chanpanel'); return !!e && e.getClientRects().length > 0; }), after = await both();
+  check('a view that holds markup in shaderControls all the same: no element is made from it, with the Display panel open', !!forced && panel && after.length === 2 && after.every((x) => x.made === 0), JSON.stringify({ forced, panel, after }));
+  // the search itself: it finds such an element when there is one
+  const found = await p5.evaluate((m) => { const d = document.createElement('div'); d.innerHTML = m.replace(/<img[^>]*>/, ''); document.body.append(d); const n = document.querySelectorAll('[data-hostile]').length; d.remove(); return n; }, NAME);
+  check('(the search finds an element made from the markup)', found === 1, String(found));
+  await p5.screenshot({ path: path.join(OUT, 'csp_markup.png') });
   await ctx5.close();
 }
 await done();

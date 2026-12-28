@@ -1,6 +1,6 @@
 // fzstd, the Zstandard decoder behind every zarr chunk (issue #70). demo/zarr.js used to import it from a CDN on each visit
 // (security review M4); it is an npm dependency now, pinned by package-lock.json's integrity hash and bundled by
-// scripts/build.mjs into demo/vendor/fzstd.js (build:check fails if the committed bundle differs from a fresh build).
+// scripts/build.mjs into demo/vendor/fzstd.js.
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { describe, expect, it } from 'vitest';
