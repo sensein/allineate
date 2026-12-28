@@ -80,17 +80,14 @@ Read "stable" narrowly, once a model passes:
   128 MiB, as on many laptops.
 - **Coverage of the test data is narrow.** Only the reference strips (YO, NN and LEC of one subject) were tested.
 
-Retired models are hidden from the menu: every program with hand-written weights (`fable_blobs_v2`, `fable_vessels_v2`,
-`hier_cells`, `hier_vessels`, `hier_regions` since #177, and earlier ones of the pilot). Their files stay in
-`demo/models/`, so an old link or project file that names one still opens, and its result layers are computed as before. The
-model is labeled "retired" and is not re-run automatically. The Neurodesk reference models (Cellpose, StarDist, cellfinder,
-VesselBoost) are gone (#646): a link that names one opens the image and says so.
+The programs with hand-written weights (`fable_blobs_v2`, `fable_vessels_v2`, `hier_cells`, `hier_vessels`, `hier_regions`, and
+earlier ones of the pilot) are gone, and so are the Neurodesk reference models (Cellpose, StarDist, cellfinder, VesselBoost) (#646): a link that names one opens the image and says so.
 
 ## What is in progress (not yet part of the product)
 
 | Area | State | Where |
 |---|---|---|
-| TypeScript workspace | Migrated: the model registry (`models`), the run planner (`runtime`), freehand tracing (`annotate/src/trace.ts`, #42) and the viewer core (`core`, #3: view state, field of view, layers, virtual volumes, the service worker); the build writes them back into `demo/` (`registry.js`, `plan.js`, `trace.js`, `core.js`, `sw.js`). Zarr access is still a pilot module in `demo/`. `collab` and `app` are empty. | `packages/`, [`docs/dev/ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md) |
+| TypeScript workspace | Migrated: the model registry (`models`), the run planner (`runtime`), freehand tracing (`annotate/src/trace.ts`, #42) and the viewer core (`core`, #3: view state, field of view, layers, virtual volumes, the service worker); the build writes them back into `demo/` (`registry.js`, `trace.js`, `core.js`, `sw.js`). Zarr access is still a pilot module in `demo/`. `collab` and `app` are empty. | `packages/`, [`docs/dev/ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md) |
 | Snapshot bank v1 | Manifests, splits and a small public sample for 3234 multi-zoom views. The image shards stay on ORCD scratch. | [`bank-manifests/v1/`](bank-manifests/v1/README.md) |
 | Training on ORCD | Streaming datasets, configs, Slurm templates, and a 3-D U-Net baseline (#12) trained on the snapshot bank with ONNX export. Its runs are recorded. The viewer offers it as an experimental model (`unet3d_tissue`, `unet3d_nuclei`); it was not checked against labels. | [`train/`](train/README.md), [`docs/models/runs/`](docs/models/runs/README.md) |
 | Evaluation | A harness (#16) for consistency metrics and reports; accuracy waits for human labels. | [`docs/models/EVALUATION.md`](docs/models/EVALUATION.md) |
@@ -122,7 +119,7 @@ JavaScript checks, as in CI ([`.github/workflows/ci.yml`](.github/workflows/ci.y
 ```bash
 npm ci --ignore-scripts    # replaces a symlinked node_modules; on a small-quota scratch see the recipe below
 npm run build:check && npm run typecheck && npm run lint && npm test
-node demo/test/hier_cpu_test.mjs && node demo/test/registry_test.mjs
+node demo/test/registry_test.mjs
 ```
 
 On a cluster checkout with a small file quota, install `node_modules` in a separate directory and link it, as in the

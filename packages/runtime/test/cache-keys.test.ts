@@ -18,7 +18,7 @@ import {
 } from '../src/index.js';
 
 const reg = JSON.parse(fs.readFileSync(new URL('../../../demo/models/registry.json', import.meta.url), 'utf8')) as RegistryLike;
-const P = { kind: 'vessels', model: 'hier_vessels', level: 1, box: [0, 300, 0, 500], zA: 4, zB: 6, zA2: 3, zB2: 7, src: { ids: ['x'] } };
+const P = { kind: 'onnx', model: 'unet3d_tissue', level: 1, box: [0, 300, 0, 500], zA: 4, zB: 6, zA2: 3, zB2: 7, src: { ids: ['x'] } };
 
 /** a backend whose prepare expects `variant`; its tiles report `ran` (a run-time fallback) or nothing */
 function backend(variant: TileVariant | undefined, ran?: TileVariant) {
@@ -110,14 +110,14 @@ describe('tile cache keys: weights, execution provider and precision (#111)', ()
 
   it("the prefix names the backend and the registry's weights: other weights for the same parameters miss", () => {
     const job = resolveJob(P, reg);
-    const hv = reg.models.find((m) => m.id === 'hier_vessels')!;
-    const sha = (hv.files as { sha256: string }[])[0]!.sha256;
-    expect(job.weights).toBe(sha);
+    const unet = reg.models.find((m) => m.id === 'unet3d_tissue')!;
+    const files = unet.files as { sha256: string }[];
+    for (const f of files) expect(job.weights).toContain(f.sha256);
     expect(tileKeyPrefix(resolveJob(P, reg))).toBe(tileKeyPrefix(job));
     // the same parameters with the registry's weights changed under the session
     const other: RegistryLike = {
       models: reg.models.map((m) =>
-        m.id === 'hier_vessels' ? { ...m, files: [{ ...(m.files as object[])[0], sha256: 'f'.repeat(64) }] } : m,
+        m.id === 'unet3d_tissue' ? { ...m, files: [{ ...(m.files as object[])[0], sha256: 'f'.repeat(64) }] } : m,
       ),
     };
     expect(tileKeyPrefix(resolveJob(P, other))).not.toBe(tileKeyPrefix(job));
@@ -125,14 +125,10 @@ describe('tile cache keys: weights, execution provider and precision (#111)', ()
     expect(tileKeyPrefix(describeJob(P))).not.toBe(tileKeyPrefix(job));
   });
 
-  it('weightsOf lists every file of an entry and of its components, with their precision', () => {
+  it('weightsOf lists every file of an entry, with their precision', () => {
     const unet = reg.models.find((m) => m.id === 'unet3d_tissue')!;
     const files = unet.files as { sha256: string; precision: string }[];
     expect(weightsOf('unet3d_tissue', reg)).toBe(files.map((f) => `${f.precision}:${f.sha256}`).join(','));
-    const comp = reg.models.find((m) => m.id === 'regions')!;
-    const parts = (comp.components ?? []).map((c) => weightsOf(c, reg)).filter(Boolean);
-    expect(parts.length).toBeGreaterThan(1);
-    expect(weightsOf('regions', reg)).toBe(parts.join(','));
     expect(weightsOf('python', reg)).toBe('');
     expect(weightsOf('v', { models: [{ id: 'v', backend: 'x', task: 'cells', version: '3' }] })).toBe('v3');
   });

@@ -1,7 +1,7 @@
 """Report assembly and output: ``report.json`` (schema ``hwseg.evaluate.report``), a self-contained ``report.html`` (no
 CDN, no scripts: inline CSS and SVG) and ``card-section.md`` (a Markdown section to paste into, or append to, a model
 card), plus :func:`gate_content`, which maps a report to the per-model format of ``docs/models/gates/content.json`` so
-``scripts/model_gates/report.py`` can gate a trained model with the same rules as the programmed ones.
+``scripts/model_gates/report.py`` can gate a trained model with the rules of the registry.
 
 Mapping to the registry gates (thresholds from ``demo/models/registry.json`` ``gates``):
 
@@ -13,7 +13,7 @@ Mapping to the registry gates (thresholds from ``demo/models/registry.json`` ``g
 | levels | scale family, adjacent level pairs | every ratio of the gate quantity in ``gates.levels.density_ratio`` |
 
 The gate quantity is the object density of the model's first object class (cells) or the foreground fraction (vessels,
-regions), as in content.py (``EvalModel.gate_quantity``); pairs or transforms where both sides are empty are left out (they are vacuous), and listed.
+regions; ``EvalModel.gate_quantity``); pairs or transforms where both sides are empty are left out (they are vacuous), and listed.
 """
 from __future__ import annotations
 

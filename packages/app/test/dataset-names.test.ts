@@ -36,7 +36,6 @@ const KNOWN: Record<string, Record<string, number>> = {
   'packages/app/src/front/cards.ts': { '000108': 1 },
   // what only some datasets have (#376)
   'packages/app/src/compare/slab-near.ts': { MITU01: 2 },
-  'demo/route.js': { LEC: 3, CD31: 3 },
 };
 /** contrasts that are words of the field: the code may know them for every dataset. A new dataset can bring one that belongs here */
 const GENERAL = ['MRI', 'Nissl', 'BF', 'DF'];

@@ -1,15 +1,15 @@
 """Input perturbations for the contrast and empty-view families.
 
 Intensity maps act on the *raw* intensity I = exp(logI) - 1 and are re-quantized to uint16, as a different exposure
-would be; the names and definitions match ``scripts/model_gates/content.py`` and ``gates.intensity.transforms`` in
-``demo/models/registry.json``, so the harness numbers can feed the registry's intensity gate. Unlike content.py, voxels
+would be; the names and definitions match ``gates.intensity.transforms`` in
+``demo/models/registry.json``, so the harness numbers can feed the registry's intensity gate. Voxels
 with no data (0) stay 0 and voxels with data stay data (raw value at least 1), because 0 means "no data" in the bank:
 a dimmer exposure makes values small, not missing.
 
 Noise adds white Gaussian noise in log units so that the total noise is ``f`` times the view's own noise (Immerkaer's
 estimate, ``hwseg.zoomstats.noise_sigma``): added std = sigma * sqrt(f^2 - 1).
 
-Empty views (also as in content.py): zeros, flat (the median everywhere), dark (I x 0.002), saturated (min(I, q30)).
+Empty views: zeros, flat (the median everywhere), dark (I x 0.002), saturated (min(I, q30)).
 """
 from __future__ import annotations
 

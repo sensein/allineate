@@ -17,7 +17,6 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 /** source module -> generated demo module (ES module; `{ out, format: 'iife' }` for a classic script) */
 const MODULES = {
   'packages/models/src/registry.ts': 'demo/registry.js',
-  'packages/runtime/src/plan.ts': 'demo/plan.js',
   'packages/runtime/src/browser.ts': 'demo/runtime.js',
   'packages/runtime/src/worker.ts': 'demo/runtime-worker.js',
   'packages/annotate/src/trace.ts': 'demo/trace.js',

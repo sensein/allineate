@@ -1,6 +1,6 @@
 // The runtime worker (built into demo/runtime-worker.js, loaded as a module Web Worker by the page): runs the backends off
-// the main thread, so the page stays responsive while tiles compute. It owns its own WebGPU device, volume readers (fetch +
-// decompression of the zarr chunks) and parsed programs. One request at a time is computing on the GPU; the page decides
+// the main thread, so the page stays responsive while tiles compute. It owns its own WebGPU device and volume readers (fetch +
+// decompression of the zarr chunks). One request at a time is computing on the GPU; the page decides
 // the order (runner.ts) and cancels (a cancelled request stops at its next check, at the latest before its GPU work; the
 // page may terminate a busy worker, but not while it reports GPU work running: 'gpu' replies, issue #141).
 import { isCancelled, throwIfCancelled } from './cancel.js';
@@ -29,7 +29,7 @@ const running = new Map<number, AbortController>();
 
 const reply = (msg: WorkerReply, transfer: Transferable[] = []) => scope.postMessage(msg, transfer);
 
-// GPU work (tiles, exposure windows) runs one request at a time, in arrival order: after a cancel, the next job's first tile
+// GPU work (tiles) runs one request at a time, in arrival order: after a cancel, the next job's first tile
 // waits for the cancelled one instead of holding a second tile's buffers at the same time. A request cancelled while it
 // waits ends without running.
 let gpuChain: Promise<unknown> = Promise.resolve();
@@ -62,8 +62,6 @@ async function handle(
       );
       return { value: out, transfer: transferables(out) };
     }
-    case 'exposure':
-      return { value: await exclusive(signal, () => host.exposure(m.src, m.level, m.zl, m.box, { signal, gpu })) };
     default:
       throw new Error(`unknown request type ${JSON.stringify((m as { type?: unknown }).type)}`);
   }

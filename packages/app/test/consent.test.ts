@@ -17,7 +17,6 @@ const A = 'aaaaaaaa-1111-4111-8111-111111111111';
 const ctx: SanitizeContext = {
   site: 'https://site.example/app/',
   zarrIds: new Set([A]),
-  models: new Set(),
   stains: new Set(['YO']),
 } as unknown as SanitizeContext;
 const SHADER = 'void main() { setColor(vec3(1.0, 0.0, 0.0)); }';

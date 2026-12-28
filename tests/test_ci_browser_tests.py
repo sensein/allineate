@@ -46,8 +46,8 @@ def test_nothing_of_the_page_the_build_or_the_publishing_is_on_the_list():
 
 
 def test_python_that_the_page_loads_is_named_as_the_script_copies_it():
-    copied = re.search(r"for f in ([a-z ]+); do cp ", (ROOT / "scripts/sync_browser_py.sh").read_text())[1].split()
-    assert set(cb.ON_THE_SITE) == {f"src/hwseg/{m}.py" for m in copied}
+    copied = re.findall(r'cp "\$ROOT/(src/hwseg/[a-z_]+\.py)" ', (ROOT / "scripts/sync_browser_py.sh").read_text())
+    assert copied and set(cb.ON_THE_SITE) == set(copied)
 
 
 # ---- on a small repository, as a pull request's run checks it out: the merge into the base branch
@@ -113,7 +113,7 @@ def pull_request(tmp_path):
 ])
 def test_what_a_pull_request_changes(pull_request, files, untouched):
     """What changed on main meanwhile does not count: that is not the pull request's."""
-    code, out, log = pull_request(files, on_main={"demo/hier.js": "b"})
+    code, out, log = pull_request(files, on_main={"demo/zarr.js": "b"})
     assert (code, out) == (0, f"untouched={str(untouched).lower()}\n"), log
     assert ("are skipped" in log) == untouched
 
