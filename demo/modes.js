@@ -9351,7 +9351,7 @@ async function installModes(o) {
     },
     "allineate"
   );
-  const openData = byId("open-data");
+  const openData = status.querySelector("#open-data");
   const top = h(
     "header",
     { id: "hw-top" },
@@ -10180,7 +10180,7 @@ async function installModes(o) {
       moreState.append(status);
       if (setbar) look2.append(setbar);
     } else {
-      if (bannerRow) bannerRow.append(...[about].filter((x) => x !== null));
+      if (bannerRow && about) bannerRow.append(about);
       dataLine.after(status);
       if (setbar) viewBar.prepend(setbar);
     }

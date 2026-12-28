@@ -456,7 +456,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     'allineate',
   );
   // the first thing a person needs stands in the top bar, in every mode
-  const openData = byId('open-data');
+  const openData = status.querySelector<HTMLElement>('#open-data');
   const top = h(
     'header',
     { id: 'hw-top' },
@@ -1379,7 +1379,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       moreState.append(status);
       if (setbar) look.append(setbar);
     } else {
-      if (bannerRow) bannerRow.append(...[about].filter((x) => x !== null));
+      if (bannerRow && about) bannerRow.append(about);
       dataLine.after(status);
       if (setbar) viewBar.prepend(setbar);
     }
