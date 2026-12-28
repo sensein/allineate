@@ -1,70 +1,57 @@
 # allineate
 
-*Allineate* (Italian for "aligned") is a browser workbench for light-sheet microscopy of the human brain, built on
-[Neuroglancer](https://github.com/google/neuroglancer). It streams the multiscale OME-Zarr volumes of
-[DANDI:000108](https://dandiarchive.org/dandiset/000108) and runs segmentation models on the current view in the browser.
-The goal is a place where people and models agree on the same labels, and where peers can annotate together.
+*allineate* (from the Italian *allineare*, to align) is a page in your browser for looking at brain images of any scale together, from
+whole-brain MRI to cells, and for labeling them. It runs at **<https://sensein.group/allineate/>**: nothing to install, and no account.
 
-**Status (December 2026): early refactor.** The page works and is deployed at <https://sensein.github.io/allineate/>.
-The models it offers are trained drafts for tissue and nuclei. None has been checked against labels of DANDI 000108,
-because it ships none. The pilot's programs with hand-written weights are not offered any more (#177). Annotation in the
-viewer has started (freehand region tracing); collaboration is planned ([`docs/refactor/PLAN.md`](docs/refactor/PLAN.md)) but not built yet.
-The pilot this grew out of is archived in [`pilot/`](pilot/README.md).
+- **See:** open light-sheet slabs, photos of slabs, thin sections, X-ray scans and MRI, side by side or in one place, with the same
+  controls for color and brightness.
+- **Annotate:** outline structures and name them from atlases and ontologies, run a model or your own Python on what you see, comment, save,
+  and export labels in an [open format](docs/labels/SCHEMA.md).
+- **Share:** a link opens the same view for someone else. Your work stays on your computer until you send it.
 
-## What works today
+The images are read piece by piece from public archives, mostly [DANDI](https://dandiarchive.org). The viewer is
+[Neuroglancer](https://github.com/google/neuroglancer).
 
-- **Front page.** The bare address says what allineate is for and lists featured datasets ([`datasets/`](datasets/), one file each);
-  a link to a view skips it.
-- **Modes.** The page is laid out in three modes around our own Neuroglancer build (pinned commit), switched from the top
-  bar without reloading the viewer: **Explore** browses DANDI 000108 sample by sample and opens one with
-  its stains as channels, or side by side with other stains, samples and results; **Annotate** holds the tracing and shape
-  tools and the regions list; **Review** steps through items with the keyboard. Running models and Python moves into Annotate
-  ([#450](https://github.com/sensein/allineate/issues/450)); until then both are at `?app=workbench`. A link opens the mode it was copied in, an older link opens in Explore ([`docs/design/UI-MODES.md`](docs/design/UI-MODES.md)).
-- **Viewing.** You choose subject, stain, sample and acquisition. Adjacent strips of a slab are stitched in the browser
-  into one virtual volume, served to Neuroglancer by a service worker. Only the chunks in view are fetched from DANDI's S3
-  bucket. You can also paste a dashboard or Neuroglancer link.
-- **Channels** (issue #18). The Display panel (in every mode) shows the
-  other stains of the same acquisition (NN next to YO, or `?channels=NN` in a link) as channel layers, each with its own
-  color, black point, white point, gamma and opacity (gray, fire or any color; distinct colors for all), and model results as
-  overlays. Links keep it. Models run on the first channel. See [`docs/user/CHANNELS.md`](docs/user/CHANNELS.md).
-- **Models on the view.** "Run on this view" runs the selected model on the field of view with WebGPU. The result is added
-  as a Neuroglancer segmentation layer. The run's parameters are stored in the layer's URL, so whoever opens a shared link
-  regenerates the result in their own browser.
-- **Python on the view.** A Pyodide panel reads the current view as a numpy array and writes segmentations or annotations
-  back. It comes with scale-aware demos. A shared link that carries code shows the code and asks before running it.
-- **Shared links.** "Copy link to this view" saves the controls, the mode and the full Neuroglancer state; older links open
-  in Explore.
-- **Tracing regions by hand** (first slice of issue #21). In "Trace regions" you pick a label set and a class and drag on any
-  2-D panel to outline a region, which is filled into a painted segmentation layer, with undo / redo. *Export labels* writes
-  label-schema JSON ([`docs/labels/SCHEMA.md`](docs/labels/SCHEMA.md)) and *Load labels* reads it back; shared links redraw
-  the outlines within limits. Neuroglancer's own voxel editing is not used.
-- **Editing shapes** (issue #147). The Select tool selects a shape on its own plane. You can drag a vertex, press
-  on an edge to add one, and double-click a vertex (or choose it and press Delete) to remove it. Hold Shift and drag inside it to move it.
-  Deleting the whole shape takes Shift+Delete or the Delete shape button. Buttons simplify the shape (Douglas-Peucker; the
-  tolerance is in the shape's own label-voxel grid, not in micrometres, so on anisotropic x-z / y-z planes it is not
-  physically uniform), turn it into an open line or back, and delete it. The
-  fill follows each edit, each edit is one undo step, and the shape stays on its plane. Shapes loaded from a label file
-  cannot be edited yet; shapes rebuilt from a shared link can.
-- **Labels from a list, an ontology or free text** (issue #148). One search box offers your recent labels, the label
-  set's class list, and terms from UBERON (anatomy) and CL (cell types), looked up in the EBI Ontology Lookup Service and
-  cached in the browser; anything else becomes free text. A shape stores the label's text, and for a term its CURIE, IRI
-  and ontology release, so reloading needs no network; the export shows the CURIEs. The selected class still sets the
-  fill. "Relabel selected shape" changes a shape's label as one undo step.
-- **Regions list** (issue #149). The "Regions" panel lists every traced shape with its label (and where the label came
-  from), kind, plane and author. Click a row to go to the shape's plane, centred on it. Per row you can show or hide the
-  shape in this view, recolor its outline, relabel it with the current label, rename it (free text) or delete it. Filter
-  by label, or show only the shapes on the planes through the current position. Edits are undo steps; hiding is not, and
-  exports and links keep hidden shapes.
+**For scientists:** [what you can do](#for-scientists) · **For developers:** [run it, test it, find your way](#for-developers)
 
-## Models: what is stable and what is experimental
+**Status (December 2026).** Still in development: before the first release, links and saved files can stop working when formats change. No
+model and no automatic label has been checked against labels made by experts. Working together in one room is planned, not built.
 
-The menu is generated from the model registry, [`demo/models/registry.json`](demo/models/registry.json). The status page
-[`docs/models/STATUS.md`](docs/models/STATUS.md) is generated from the same file, together with the gate results and one
-card per model. A model is **stable** only when every automated gate passes: it covers the whole view, outputs nothing on
-empty, flat, dark or saturated views, stays consistent under brightness / contrast / gamma changes and across pyramid
-levels, and fits a time budget per view. **Experimental** models failed at least one gate, or the gates were not run. They
-are shown only behind "show experimental models", with a warning. **No model is stable today**: the menu shows only "none"
-(and a note pointing to the toggle) until one is. There is no model for vessels or for cortical regions at the moment.
+## For scientists
+
+![A slab of a human brain: its photo with an outline, above three stains of the same slab](docs/user/img/photo-and-stains.jpg)
+
+*A slab of a human brain: its photo, and three stains in light-sheet microscopy below. The orange outline is only an example. Scale bars: 20 mm.*
+
+**Try it:** open <https://sensein.group/allineate/>, choose a dataset on the front page, and click **Annotate**.
+
+| You want to | How |
+|---|---|
+| Look at a public dataset | choose a card on the front page, or search in **Explore** |
+| Look at your own images | open them from your computer; they are not uploaded ([guide](docs/user/GUIDE.md#open-images-on-your-computer)) |
+| Compare a slab with its photo, its MRI or other stains | choose what is shown with **Views** |
+| Outline a structure and name it | **Annotate**: draw, then choose a name from a list, an ontology or your own words |
+| Run a model or Python on what you see | the **Run** tab in Annotate |
+| Keep your work, or hand it on | **Save** gives a project file, **Export labels** a label file, **Share** a link |
+
+**Datasets on the front page**
+
+| Dataset | What it is |
+|---|---|
+| [DANDI:000108](https://dandiarchive.org/dandiset/000108) | slabs of a human brain in light-sheet microscopy, alone and on the MRI of the same brain |
+| [DANDI:001278](https://dandiarchive.org/dandiset/001278) | human hemispheres in X-ray |
+| [DANDI:001762](https://dandiarchive.org/dandiset/001762) | sections of a macaque brain |
+| [DANDI:001372](https://dandiarchive.org/dandiset/001372) | a template of the macaque brain |
+
+**How far to trust it.** Outlines and names that come with a dataset were made by software unless the page says otherwise. Placing one image on
+another is approximate; the page says how far off it is where that was measured.
+
+The [user guide](docs/user/GUIDE.md) has every step with pictures. A problem or a wish? [Open an issue](https://github.com/sensein/allineate/issues/new).
+
+### Models
+
+All models are experimental: they failed a check of their behavior, or were not checked. They are drafts, and their results need a look by
+a person. [STATUS.md](docs/models/STATUS.md) has the checks, and a card for each model.
 
 | Model | Status | Task | Notes |
 |---|---|---|---|
@@ -73,133 +60,62 @@ are shown only behind "show experimental models", with a warning. **No model is 
 | `synth_det3d` | experimental | nuclei (YO, NN) | 3-D detector trained on synthetic data only (#157), run with ONNX Runtime Web. On public labeled light-sheet data it finds cells (centroid F1 0.81) but its masks are too small; read it as detections. Gates not run. |
 | `synth_det2d` | experimental | nuclei (YO, NN), single planes | Same, with in-plane kernels: for one plane or widely spaced planes. Gates not run. |
 
-Read "stable" narrowly, once a model passes:
+A model becomes "stable" only when it passes every automatic check. That says that it behaves well, not that it is right.
 
-- **Stable is not correct.** No gate compares a result with labels, because there are none. A stable model can be wrong in a
-  consistent way.
-- **The gates ran on a data-center GPU.** Coverage assumed the H100's 2 GiB storage-buffer limit. WebGPU's default limit is
-  128 MiB, as on many laptops.
-- **Coverage of the test data is narrow.** Only the reference strips (YO, NN and LEC of one subject) were tested.
+## For developers
 
-Retired models are hidden from the menu: every program with hand-written weights (`fable_blobs_v2`, `fable_vessels_v2`,
-`hier_cells`, `hier_vessels`, `hier_regions` since #177, and earlier ones of the pilot), and the Neurodesk reference models
-(Cellpose, StarDist, cellfinder, VesselBoost), which fail coverage under the hook's tile cap. Their files stay in
-`demo/models/`, so an old link or project file that names one still opens, and its result layers are computed as before. The
-model is labeled "retired" and is not re-run automatically.
+The page is static: TypeScript and WebGPU in the browser, with our build of Neuroglancer. There is no server; images come straight from public archives.
 
-## What is in progress (not yet part of the product)
-
-| Area | State | Where |
-|---|---|---|
-| TypeScript workspace | Migrated: the model registry (`models`), the run planner (`runtime`), freehand tracing (`annotate/src/trace.ts`, #42) and the viewer core (`core`, #3: view state, field of view, layers, virtual volumes, the service worker); the build writes them back into `demo/` (`registry.js`, `plan.js`, `trace.js`, `core.js`, `sw.js`). Zarr access is still a pilot module in `demo/`. `collab` and `app` are empty. | `packages/`, [`docs/dev/ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md) |
-| Snapshot bank v1 | Manifests, splits and a small public sample for 3234 multi-zoom views. The image shards stay on ORCD scratch. | [`bank-manifests/v1/`](bank-manifests/v1/README.md) |
-| Training on ORCD | Streaming datasets, configs, Slurm templates, and a 3-D U-Net baseline (#12) trained on the snapshot bank with ONNX export. Its runs are recorded. The viewer offers it as an experimental model (`unet3d_tissue`, `unet3d_nuclei`); it was not checked against labels. | [`train/`](train/README.md), [`docs/models/runs/`](docs/models/runs/README.md) |
-| Evaluation | A harness (#16) for consistency metrics and reports; accuracy waits for human labels. | [`docs/models/EVALUATION.md`](docs/models/EVALUATION.md) |
-| Label schema | Schema v1.4.0 (vector shapes on a plane, with holes and pieces; labels from a list, an ontology or free text; conventions for merged annotations) with a reader / writer library (proposed). No human labels collected yet. | [`docs/labels/`](docs/labels/SCHEMA.md) |
-| Zoom and content survey | The statistics are done. The per-level model probes and browser cost are still open. | [`docs/survey/ZOOM-SURVEY.md`](docs/survey/ZOOM-SURVEY.md) |
-| Annotation, project file, collaboration | Freehand region tracing exists (part of #21). The project file (#22) and the first collaboration layer (#24, no network code yet) are in open pull requests; other drawing tools are not started (plan milestones M3, M4). | [`docs/refactor/PLAN.md`](docs/refactor/PLAN.md) |
-
-## Run it
-
-On the deployed site, viewing and Python work in a recent desktop browser. Running a model needs WebGPU; without it
-the page says that detection is unavailable. To run the page from a checkout:
+### Run it
 
 ```bash
-bash scripts/build_neuroglancer.sh            # pinned Neuroglancer build into build/ng-dist (Node >= 22.18; not committed)
-bash scripts/assemble_pages.sh /tmp/site      # demo/ plus Neuroglancer under ng/, with our hook injected
+bash scripts/build_neuroglancer.sh            # our Neuroglancer build (Node 22.18 or newer)
+bash scripts/assemble_pages.sh /tmp/site      # puts the page together
 python -m http.server -d /tmp/site 8000       # then open http://localhost:8000
 ```
 
-Use `localhost`: at any other address the page needs https (`docs/dev/DEPLOY.md`, "https").
-
-The Python package and its tests (the package is still named `hwseg`, its pilot name; the project is now `allineate`):
+Tests:
 
 ```bash
-uv sync --extra dev && uv run pytest -q       # or: pip install torch (CPU wheel), then pip install -e ".[dev]" and pytest
+npm ci --ignore-scripts && npm run build:check && npm run typecheck && npm run lint && npm test
+uv sync --extra dev && uv run pytest -q
+npx playwright install chromium && scripts/e2e.sh --only smoke,link_restore      # without --only: all browser tests
 ```
 
-JavaScript checks, as in CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):
+More in the [developer guide](docs/dev/GUIDE.md) and [E2E.md](docs/dev/E2E.md).
 
-```bash
-npm ci --ignore-scripts    # replaces a symlinked node_modules; on a small-quota scratch see the recipe below
-npm run build:check && npm run typecheck && npm run lint && npm test
-node demo/test/hier_cpu_test.mjs && node demo/test/registry_test.mjs
-```
+### Find your way
 
-On a cluster checkout with a small file quota, install `node_modules` in a separate directory and link it, as in the
-dev loop of [`docs/dev/ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md); never run `npm ci` in a checkout whose
-`node_modules` is such a link.
-
-End-to-end (Playwright with headless Chromium and software WebGPU); [`docs/dev/E2E.md`](docs/dev/E2E.md) says what CI
-runs and how to run the rest on Slurm:
-
-```bash
-npx playwright install chromium
-scripts/e2e.sh                                # assemble the site, run every test, print a summary
-scripts/e2e.sh --only smoke,link_restore      # a subset
-```
-
-The model gates are in `scripts/model_gates/` (Slurm; see the header of each script), and `report.py` rewrites the status
-page. The snapshot bank is rebuilt with `scripts/snapshot_bank.sh`, and training is run with the templates in `train/slurm/`.
-Heavy work runs on ORCD under Slurm. Data is streamed from DANDI and never downloaded wholesale.
-
-## Repository layout
-
-| Path | What |
+| Folder | What |
 |---|---|
-| `demo/` | The deployed site: plain ES modules from the pilot, being migrated into `packages/`. Also model weight files, Python demos, golden outputs and browser tests. |
-| `packages/` | The TypeScript workspace (`core`, `runtime`, `models`, `annotate`, `collab`, `app`). Built modules are written back into `demo/`. |
-| `src/hwseg/` | The Python package: DANDI streaming, the executors behind the hand-written models, the registry, the snapshot bank, labels, zoom statistics and training. |
-| `tests/` | pytest suite, including engine checks and registry / status consistency. |
-| `scripts/` | Build and deploy, model export, golden outputs, model gates, the snapshot bank and the survey. |
-| `train/` | Training configs and Slurm templates. |
-| `bank-manifests/` | Snapshot-bank manifests and splits. |
-| `docs/` | The plan, the architecture, model status and cards, labels, the survey and the hierarchical model design. |
-| `types/` | Type declarations for pilot modules that TypeScript code imports. |
-| `pilot/` | The archived pilot: hand-written weight authoring, experiments and the old README. |
+| `packages/` | the source of the page, in TypeScript |
+| `demo/` | the page as it is served: HTML, files built from `packages/`, older code that is not moved yet, small data files, and the browser tests |
+| `datasets/` | one file for each dataset on the front page |
+| `src/hwseg/` | the Python package, still under an old name: labels, placing slabs, light correction, evaluation of models |
+| `scripts/`, `settings/` | build, deploy, and the steps that prepare data, with their settings |
+| `train/`, `bank-manifests/` | settings for training, and lists of the training images |
+| `tests/` | the Python tests |
+| `docs/` | guides, label format, model cards, design |
+| `types/` | type declarations for older code |
+| `pilot/` | the first version of the project, not used by the page |
 
-## Contribute
+**Good places to start**
 
-- **Plan and board.** [`docs/refactor/PLAN.md`](docs/refactor/PLAN.md) gives the architecture, the workstreams and the
-  milestones. The work is tracked as issues under the meta issue
-  [#1](https://github.com/sensein/allineate/issues/1), which links the project board. Each issue states its scope,
-  acceptance criteria and dependencies. Issues labeled
-  [`agent-ready`](https://github.com/sensein/allineate/issues?q=is%3Aopen+label%3Aagent-ready) can be picked up as they are.
-- **Merging.** Rebase the branch onto `main` right before merging (or "Update branch"), let CI pass, then squash-merge.
-  The commit on `main` then has the tree the pull request's CI tested in full, so `main` only builds and deploys instead
-  of running every suite again ([`docs/dev/DEPLOY.md`](docs/dev/DEPLOY.md), "Skipping a tree that already passed").
-- **Guides.** [Using the app](docs/user/GUIDE.md), [developing](docs/dev/GUIDE.md) and [contributing](CONTRIBUTING.md)
-  (for people and agents). The package boundaries and the dev loop are in [`docs/dev/ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md).
-- **Rules.** TypeScript is strict, with ESLint and Prettier. No code line is over 160 characters, and new Python code is
-  ruff-clean. New logic comes with tests. Docs say what is not done. Changes go through pull requests, and CI must be
-  green.
-- **Models.** A model is listed as stable only through the registry and the gates (otherwise it is experimental, behind
-  the toggle). Add an entry to
-  `demo/models/registry.json` (and credit it in `demo/credits.json`), run the gates, then run `scripts/model_gates/report.py`. Weights with restrictive licenses
-  are not committed. Model cards state the license, training data and limits.
+- [ARCHITECTURE.md](docs/dev/ARCHITECTURE.md): the parts of the page and how they fit together
+- [SCHEMA.md](docs/labels/SCHEMA.md): the label format, with a Python library to read and write it
+- [docs/pipelines](docs/pipelines/README.md): from raw images to registered and labeled OME-Zarr
+- [Roadmap](https://github.com/sensein/allineate/issues/478): what comes next, and the open issues by area
 
-## License
+### Contribute
 
-allineate is licensed under the [Apache License 2.0](LICENSE) (#98): the code, the docs and the hand-written weight files
-in `demo/models/` (the registry gives their license as "same as this repository"). The npm packages and `pyproject.toml`
-declare `Apache-2.0`.
+[CONTRIBUTING.md](CONTRIBUTING.md) is for people and agents. Changes go through pull requests with tests and a review. Rebase the branch, or use
+"Update branch", right before merging, so that the tests ran on what goes in ([DEPLOY.md](docs/dev/DEPLOY.md)).
 
-## Data and third-party software
+## License, credits and citation
 
-The image data is [DANDI:000108](https://dandiarchive.org/dandiset/000108), read chunk by chunk from the public S3 bucket
-under the license stated on its DANDI page. Only small derived samples are committed (the snapshot bank's public sample
-and figures in `docs/`); the volumes stay on DANDI. Neuroglancer is built from a pinned commit
-and is not committed. The retired reference models fetch their weights at run time from revision-pinned, checksummed
-URLs, under their own licenses (listed in the registry), and ship none here.
-
-## Credits and citation
-
-The **About** button, in the page's top bar and on the front page, shows the credits in five categories: About (what allineate
-is, how to cite it, the people and the funding), Data (with the ontologies), Models and papers, Software (in the page, for
-training and evaluation, design references and the license files) and AI use. A search looks in all of them, and each one has
-its own address, such as `?about=data`. It renders [`demo/credits.json`](demo/credits.json), the one machine-readable source;
-`tests/test_credits.py` fails when a bundled or vendored package or a registry model has no entry there. To cite
-allineate, use [`CITATION.cff`](CITATION.cff).
+The code is under the [Apache License 2.0](LICENSE). Images, atlases and models have their own licenses. The **About** button on the page lists
+all of them, with the people, the papers and the software ([credits.json](demo/credits.json)). To cite allineate, use
+[CITATION.cff](CITATION.cff).
 
 This work was supported by the National Institutes of Health awards R24MH117295 (DANDI), UM1MH134812 (BICAN), UM1NS132358
 (LINC), and U24MH136628 (BBQS).
