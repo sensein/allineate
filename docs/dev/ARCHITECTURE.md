@@ -1,8 +1,23 @@
 # Browser code: packages, boundaries and the dev loop
 
 The browser code is moving from the pilot's plain ES modules in `demo/` into a typed npm workspace under `packages/`
-(refactor plan: [`docs/refactor/PLAN.md`](../refactor/PLAN.md), issue #2). The move is incremental: at every step the
+(issue #2). The move is incremental: at every step the
 deployed site is the same set of plain ES modules under `demo/`, and every existing test keeps passing.
+
+## What holds for all code
+
+These are the decisions of the first plan (December 2026) that are still in force. Decisions about the page itself are kept in
+`docs/design/`.
+
+- One place owns each kind of state (view, layers, jobs). Nothing is kept in global state, and the packages meet at typed interfaces.
+- Every feature has a browser test that runs without a screen. The live site gets only a build that passed the tests.
+- A model gets the status `stable` only when it passed the automatic checks. Until then the page calls it experimental.
+- Labels made by a model or a rule are not the truth. Agreement between two models is consistency, not accuracy.
+- Weights whose license does not allow sharing do not go into the repository. A model card names the license, the training data, and
+  the limits.
+- When people work together in a room, only the view and the annotations travel between them. Each person reads the images from the
+  archive.
+- Heavy work runs on a cluster. Image data are read from the archive piece by piece, not copied as a whole.
 
 ## Packages
 

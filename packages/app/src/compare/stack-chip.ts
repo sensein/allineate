@@ -139,8 +139,11 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
   }
   function overStack(l: StackSlabs, image: NonNullable<OnScreen['image']>, c: ViewerCore) {
     hear(c);
-    if (clicked && clicked.cross !== String(c.position())) clicked = null;
-    const at = clicked?.at ?? xyz(c, c.position());
+    const point = () => {
+      if (clicked && clicked.cross !== String(c.position())) clicked = null;
+      return clicked?.at ?? xyz(c, c.position());
+    };
+    const at = point();
     void o.places().then((p) => {
       if (!p || !at || busy || o.core() !== c) return;
       const um = mriPoint(at, image.voxel, p.mri.origin_um);
@@ -158,10 +161,15 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
         [`Slab ${slab.sample} ${where}.`, warn, lost].filter(Boolean).join(' '),
         `Open slab ${slab.sample}${other}`,
         once(async () => {
+          // the cross can have moved since the bar last looked: in the same slab, its place now is the one to open
+          const last = point();
+          const now = last && mriPoint(last, image.voxel, p.mri.origin_um);
+          const there = now && slabAt(l, now, on);
+          const goal = there && there.session === slab.session && there.sample === slab.sample ? now : um;
           if (!(await o.openSlab({ sub: l.subject, ...slab }))) return;
           const its = await until(() => o.now()?.slab?.session === slab.session && o.core());
           const here = o.now()?.slab;
-          const to = its && here && inSlab(p, here, um);
+          const to = its && here && inSlab(p, here, goal);
           if (!to) return;
           // the viewer sets its own first place late, once it knows the image: ours holds when it stays for a while
           let held = 0;
