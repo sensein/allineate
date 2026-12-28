@@ -47,6 +47,9 @@ var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nos
 // packages/core/src/host.ts
 var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
 
+// packages/core/src/autolook.ts
+var GAMMAS = Array.from({ length: 21 }, (_, i) => Math.round(0.4 * 7.5 ** (i / 20) * 100) / 100);
+
 // packages/core/src/chunkvalues.ts
 var VIEW_PIXELS = 512 * 512;
 
@@ -1395,7 +1398,7 @@ function viewSources(ng, assets = [], dandiset) {
   for (const l of ng.layers ?? []) {
     if (l.type !== "image") continue;
     const txt = JSON.stringify(l.source ?? "");
-    const joined = new Set([...txt.matchAll(/slab\/([0-9a-f+-]+)~j/g)].flatMap((m) => (m[1] ?? "").split("+")));
+    const joined = new Set([...txt.matchAll(/slab\/([0-9a-f+-]+)~[jp]/g)].flatMap((m) => (m[1] ?? "").split("+")));
     const ids = [
       ...[...txt.matchAll(/virtual\/(?:[0-9a-f]{32}\/)?slab\/([0-9a-f+-]+)/g)].flatMap((m) => (m[1] ?? "").split("+")),
       ...[...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1] ?? "")

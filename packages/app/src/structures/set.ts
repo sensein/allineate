@@ -468,8 +468,9 @@ export function otherPlaces(im: ReviewImage, shown: string | null): string | nul
   if (!shown) return '';
   const text = (where: string, now: string) =>
     `The outlines of this set were made with the strips ${where}. The outlines would lie beside the tissue. ${now}`;
-  if (im.strip_places === 'stated') return text('where the archive states them', 'Switch even illumination off to answer.');
-  if (shown === 'stated') return text('where they fit together', 'Switch even illumination on to answer; if it is on, reload the page.');
+  if (im.strip_places === 'stated') return text('where the archive states them', 'Switch “Strips where the files put them” on to answer.');
+  if (shown === 'stated')
+    return text('where they fit together', 'Switch “Strips where the files put them” off to answer; if it is off, reload the page.');
   return text(`at ${im.strip_places} places, the page has ${shown} ones`, 'Ask for a new set.');
 }
 

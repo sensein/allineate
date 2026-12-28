@@ -52,7 +52,7 @@ async function fresh(tag, annotator) {
   const t = { ctx, page, tag, errs: [] };
   page.on('pageerror', (e) => t.errs.push(`pageerror: ${e.message.slice(0, 200)}`));
   page.on('dialog', async (d) => { await (/Python panel/.test(d.message()) ? d.dismiss() : d.accept()); });
-  await page.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`);
+  await page.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01`);
   if (!(await hookReady(page))) { check(`${tag}: the viewer starts`, false); await finish(); }
   await ctl(page, '#trace-annotator', annotator);
   return t;

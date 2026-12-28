@@ -50,6 +50,18 @@ export function reviewAsked(search: string, hash: string, session: Store = stora
   return { named, word, again, guest, pending: !!(named || word || (again && !other)) };
 }
 
+/** what names something to open in the address; the rest of it says how the page looks */
+const NAMES = ['data', 'sample', 'sub', 'stain', 'channels', 'views', 'regions', 'review'];
+/**
+ * Nothing in the address names something to open: no view, sample, dandiset or review set, and no choice in Explore's list. The page then
+ * loads no image, and shows what can be opened (start-panel.ts). A link that cannot be read is not empty: the shell says what is wrong with it.
+ */
+export function startsEmpty(search: string, hash: string, session: Store = storage('sessionStorage')): boolean {
+  if (/(^|[#&])(s|id|r)=/.test(hash) || reviewAsked(search, hash, session).pending) return false;
+  const q = new URLSearchParams(search);
+  return !NAMES.some((k) => q.get(k)) && !Object.values(decodeModes(null, search).session.explore.filter).some(Boolean);
+}
+
 export interface FirstLayout {
   mode: ModeName;
   /** Explore: a view, or the list */
@@ -60,7 +72,7 @@ export interface FirstLayout {
   guest: boolean;
   /** Workbench's Python pane */
   py: 'open' | 'closed';
-  /** false: no image opens as the page starts (?data= lists a dandiset), so the top bar has no state of even illumination (#426) */
+  /** false: no image opens as the page starts (nothing is named, or ?data= lists a dandiset), so the top bar has no state of even illumination (#426) */
   image?: false;
 }
 
@@ -93,12 +105,20 @@ export function firstLayout(
     review: review.pending ? 'set' : 'queue',
     guest: review.guest,
     py: parsePane(read(local, PANE_KEY)).open ? 'open' : 'closed',
-    ...(listed ? { image: false as const } : {}),
+    ...(listed || startsEmpty(search, hash, session) ? { image: false as const } : {}),
   };
 }
 
 /** plain Explore: where the app opens when the layout cannot be worked out */
-export const PLAIN: FirstLayout = { mode: 'explore', explore: 'browse', list: 'list', review: 'queue', guest: false, py: 'open' };
+export const PLAIN: FirstLayout = {
+  mode: 'explore',
+  explore: 'browse',
+  list: 'list',
+  review: 'queue',
+  guest: false,
+  py: 'open',
+  image: false,
+};
 
 /** firstLayout, or plain Explore if anything in it fails: the layout never keeps the app from loading (the shell says what is wrong with the link) */
 export function safeLayout(search: string, hash: string, again?: 'view' | 'browse'): FirstLayout {

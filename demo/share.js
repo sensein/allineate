@@ -242,8 +242,8 @@ function readTalk(v) {
     ...ids(a?.shapes).length ? { shapes: [...new Set(ids(a?.shapes))] } : {},
     ...ids(a?.labels).length ? { labels: [...new Set(ids(a?.labels))] } : {}
   };
-  const asset = typeof k.asset === "string" ? k.asset : null;
-  return { asset, of, changed: ids(k.changed), mine: ids(k.mine), away: noneAway(away2) ? null : away2 };
+  const asset = typeof k.asset === "string" ? k.asset : null, own = [...new Set(ids(k.own))];
+  return { asset, of, changed: ids(k.changed), mine: ids(k.mine), ...own.length ? { own } : {}, away: noneAway(away2) ? null : away2 };
 }
 var alsoAway = (a, l) => ({
   ...NONE_AWAY,
@@ -260,9 +260,9 @@ function withoutTalk(v) {
   const k = readTalk(v);
   if (!k) return null;
   const away2 = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
-  return { asset: k.asset, of: [], changed: [], mine: [], away: noneAway(away2) ? null : away2 };
+  return { asset: k.asset, of: [], changed: [], mine: [], ...k.own ? { own: k.own } : {}, away: noneAway(away2) ? null : away2 };
 }
-var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length);
+var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length || a.waiting);
 var NEAR = 24 * 3600 * 1e3;
 
 // packages/core/src/source.ts
@@ -295,6 +295,9 @@ var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nos
 
 // packages/core/src/host.ts
 var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS2})`, "i");
+
+// packages/core/src/autolook.ts
+var GAMMAS = Array.from({ length: 21 }, (_, i) => Math.round(0.4 * 7.5 ** (i / 20) * 100) / 100);
 
 // packages/core/src/chunkvalues.ts
 var VIEW_PIXELS = 512 * 512;
@@ -980,6 +983,13 @@ var Drafts = class {
     if (!mine.length) return [];
     const open2 = await this.alive.others(this.page);
     return mine.filter((d) => !open2.some((p) => p.has === d.id || p.wants === d.id));
+  }
+  /** the entries for any image that no open page has, the latest first: while no image is open, the page says what waits (start-panel.ts) */
+  async waiting() {
+    const all = (await this.store.all().catch(() => [])).filter((d) => d.v === DRAFT_FORM && d.id !== this.entry);
+    if (!all.length) return [];
+    const open2 = await this.alive.others(this.page);
+    return all.filter((d) => !open2.some((p) => p.has === d.id || p.wants === d.id)).sort((a, b) => b.at - a.at);
   }
   /** no other page has taken it since */
   async free(id) {

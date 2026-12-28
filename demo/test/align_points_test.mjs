@@ -20,7 +20,7 @@ const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '
 recordedLists(browser);
 const p = await (await browser.newContext({ viewport: { width: 1600, height: 1000 } })).newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); p.on('dialog', (d) => d.accept());
 await p.addInitScript(() => { if (window.top === window) window.showDirectoryPicker = undefined; window.__wheels = []; addEventListener('wheel', (e) => window.__wheels.push(e.timeStamp), true); });
-await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 });
+await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 });
 async function open(dir, n) {
   await openData(p); const [c] = await Promise.all([p.waitForEvent('filechooser'), p.click('#od-pick')]); await c.setFiles(dir); await sleep(300); if (await p.evaluate(() => document.getElementById('leave').open)) await p.click('#leave-go');
   await p.waitForFunction((k) => document.querySelectorAll('#od-rows li').length === k, n, { timeout: 30000 }); if ((await p.textContent('#od-all')) === 'Pick none') await p.click('#od-all'); await p.click('#od-all'); await p.click('#od-open'); await p.waitForSelector('#od-ok', { timeout: 60000 }); const was = await p.evaluate(() => window.__shell.current && window.__shell.current.image && window.__shell.current.image.id); await p.click('#od-ok');
