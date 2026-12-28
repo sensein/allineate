@@ -84,10 +84,16 @@ const redo = await p.evaluate(() => { const t = window.__shell.hook().trace; t.r
 
 // ---- the layer of the first stain taken away, and a reload: its shapes do not go to the second one
 await p.evaluate(() => window.__shell.hook().trace.clear()); await swap(); await draw(0); await draw(800); const f8 = await save();
-const gone = (await images())[0]; await p.evaluate((n) => window.__shell.hook().core.setLayers((L) => L.filter((l) => l.name !== n)), gone); await sleep(1500); await p.reload(); await ready(); await sleep(6000);
+const gone = (await images())[0], layer = await p.evaluate((n) => window.__shell.hook().core.state().layers.find((l) => l.name === n), gone), putBack = () => p.evaluate((l) => window.__shell.hook().core.setLayers((L) => [l, ...L]), layer); await p.evaluate((n) => window.__shell.hook().core.setLayers((L) => L.filter((l) => l.name !== n)), gone); await sleep(1500); await p.reload(); await ready(); await sleep(6000);
 const err3 = await draw(1600); await sleep(15000); now = await state(); const f9 = await save();
 check('two saved shapes on the first stain, its layer taken away, a reload, and a new shape: only the new one is on the second stain', f8.docs[0].volume.asset === lec && f8.docs[0].annotations.length === 2 && err3 === '' && now.asset === nn && now.shapes === 1, J([err3, now]));
 check('... and Save asks, as the two are not in the list', /2 shapes/.test(f9.q), J([f9.q, f9.docs.map((d) => [d.volume.asset === nn, d.annotations.length])]));
+
+// ---- the same with work that is not saved, and the layer put back on top: the page offers the work again
+await p.evaluate(() => window.__shell.hook().trace.clear()); await putBack(); await sleep(1500); await draw(0); await draw(800); await sleep(3000); const mine = await state();
+await p.evaluate((n) => window.__shell.hook().core.setLayers((L) => L.filter((l) => l.name !== n)), gone); await sleep(1500); await p.reload(); await ready(); await sleep(6000); await putBack(); await sleep(1500); await p.reload(); await ready();
+const offered = await until(() => /2 changed shapes/.test(document.querySelector('#draft-dialog[open]')?.innerText || ''), null, 30000); if (offered) { await p.click('#draft-dialog-take'); await until(() => window.__shell.hook().trace.shapes().length === 2, null, 30000); await sleep(1000); } now = await state();
+check('two shapes that were not saved, the layer taken away, a reload, the layer back on top, and a reload: "Bring it back" has both, on the first stain', mine.asset === lec && mine.shapes === 2 && offered && now.shapes === 2 && now.asset === lec, J([mine, offered, now]));
 
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 console.log(fails ? `${fails} failed` : 'all passed'); await browser.close(); srv.kill(); process.exit(fails ? 1 : 0);

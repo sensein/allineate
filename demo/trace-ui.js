@@ -1544,7 +1544,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
       }
       gone = withMissing({ ...gone, ...(labels.size ? { labels: [...labels] } : {}) }, files);
       const drawn = [...new Set([...[...saved.edits].filter((e) => e.shape && !e.loaded).map((e) => e.shape.id), ...own, ...[...coming.values()].map(idOf)])];   // what the reload brings back from the view (#531)
-      return { asset: imageIds(), ...(usedImage() ? { held: true } : {}), of, changed, mine: [...ids, ...(back ? back.mine.filter((id) => mine.has(id) && !ids.has(id)) : [])], ...(drawn.length ? { own: drawn } : {}), away: noneAway(gone) ? null : gone };
+      return { asset: imageIds(), ...(usedImage() && usedImage() === imageIds() ? { held: true } : {}), of, changed, mine: [...ids, ...(back ? back.mine.filter((id) => mine.has(id) && !ids.has(id)) : [])], ...(drawn.length ? { own: drawn } : {}), away: noneAway(gone) ? null : gone };
     },
     // ---- unsaved work in the browser (#492, packages/app/src/drafts.ts): all that this module holds, as it is
     /** changes with everything that draft() gives */
