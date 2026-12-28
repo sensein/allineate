@@ -12,6 +12,12 @@ under **Run** does the same. It runs in your browser, on the graphics card where
 result or drop it. Nobody has checked it, and the page says so. **Open on each other** in "Open data" opens sections as layers for this.
 See [the guide](user/GUIDE.md#align-them-automatically).
 
+### The view stays at its place when an image is laid anew
+
+After aligning by hand, or "Back to the file's place", the view could jump: x, y, and z of the place changed places, so it often showed another plane, and
+the numbers under the image had the wrong letters. Shapes were always kept where they were drawn on the image. A link or project saved after such a jump
+opens at the place that was on screen.
+
 ### Brain regions over all slabs on the MRI
 
 The view of all slabs on their MRI now has **Regions** in **Display**, off at first: outlines and names on the xy, xz and yz views, over the MRI and

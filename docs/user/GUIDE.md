@@ -175,6 +175,7 @@ Some datasets hold scene files: views in which their makers put several images t
 2. It works on the plane that you see, and takes a few seconds. **Stop** ends it.
 3. The page shows both images before and after, side by side: the first one is green, the other one magenta, and both together are gray. Zoom and move
    to compare. **Keep it** lays the image there. **Drop it** leaves everything as it was.
+   Drawing, shapes, and Save wait until then.
 
 The page cannot tell whether two sections belong together: sections that lie far apart can be fitted too. The software turns, moves, and
 stretches the image. It does not bend it, so torn or squeezed tissue will not fit everywhere. Nobody has checked the result: the list says
