@@ -17,7 +17,7 @@ with paths relative to `${REPO}` / `${HWSEG_WORK}` and no host names.
 
 **How the model was made.** The training code (`hwseg.train` and the folder `train/`) is no longer in the repository (#646, December
 2026). The last commit of `main` that has it is
-[`08f116069d55ded46c2136e215179785f570e3cb`](https://github.com/sensein/allineate/tree/08f116069d55ded46c2136e215179785f570e3cb).
+[`3b18b5e459f12ca9f1ed83040ce38a4848b44e91`](https://github.com/sensein/allineate/tree/3b18b5e459f12ca9f1ed83040ce38a4848b44e91).
 
 | field | value |
 |---|---|

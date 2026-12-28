@@ -1,7 +1,7 @@
 # Nuclei detection from synthetic data, 2-D and 3-D (issue #157)
 
 > The pictures and the code this page speaks of (`hwseg.synth`, `hwseg.train`, and the folder `train/`) are no longer in the
-> repository (#646, December 2026). The last commit of `main` with the code is [`08f11606`](https://github.com/sensein/allineate/tree/08f116069d55ded46c2136e215179785f570e3cb). What the evaluation
+> repository (#646, December 2026). The last commit of `main` with the code is [`3b18b5e4`](https://github.com/sensein/allineate/tree/3b18b5e459f12ca9f1ed83040ce38a4848b44e91). What the evaluation
 > still uses is in `hwseg.evaluate`, and has its new name here.
 
 Part of the modeling plan (#160), evaluated on the use-case benchmark (#155,
