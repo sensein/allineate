@@ -19,6 +19,7 @@ import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText, zarrIdsOf } f
 import { specOf, shorten, withoutSources, imageLevels, withVoxel, fileNgState, fileVolumeAddress, ownImage, zarrSourceUrl, filesIn, zarrsIn } from './image.js';
 import { installProject, waitForStart } from './project-ui.js';
 import { readAnnotateSettings } from './project.js';
+import { RunCodes } from './python-run.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
 import { askChoice, copyInClick, SavedShapes, talkWithSets, withoutTalk, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, Drafts, draftTime, keepStart, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
 import { createStateGuard } from './state-guard.js';
@@ -1082,7 +1083,10 @@ cm = np.array(ndi.center_of_mass(mask, labels, range(1, n + 1)))
 if n: await ng.annotations(cm, view=v, radii_um=5, name="python centroids")
 `;
 try { $('pycode').value = localStorage.getItem('hw-py-code') || PY_EXAMPLE; } catch (e) { $('pycode').value = PY_EXAMPLE; }
-$('pycode').oninput = () => { try { localStorage.setItem('hw-py-code', $('pycode').value); } catch (e) { /* private mode */ } };
+// data-from: whose code it was before the person took it into the editor (#450), stored when the code is: at the first change; data-demo: a demo that nobody has changed
+const codeFrom = (t) => { if (t) $('pycode').dataset.from = t; else delete $('pycode').dataset.from; try { if (t) localStorage.setItem('hw-py-from', t); else localStorage.removeItem('hw-py-from'); } catch (e) { /* private mode */ } };
+try { codeFrom(localStorage.getItem('hw-py-from')); } catch (e) { /* private mode */ }
+$('pycode').oninput = (e) => { if (e) { delete $('pycode').dataset.demo; const f = $('pycode').dataset.from; if (!$('pycode').value.trim()) codeFrom(null); else if (f && !f.endsWith(', then changed')) codeFrom(f + ', then changed'); } try { localStorage.setItem('hw-py-code', $('pycode').value); } catch (e) { /* private mode */ } };
 const pyShow = (ok, text) => { $('pyout').style.color = ok ? 'var(--muted)' : '#d33'; $('pyout').textContent = text; };
 async function runPyUi(code, label) {
   const h = hook(); if (!h || !h.runPython) { pyShow(false, 'The Neuroglancer view is not ready yet: wait for the banner to say "ready", then try again.'); return; }
@@ -1097,7 +1101,7 @@ $('pyselftest').onclick = async () => { try { runPyUi(await (await fetch('py/sel
 try {                                                                              // demo picker
   const demos = await (await fetch('py/demos/index.json')).json(); $('pydemo').add(new Option('(your code)', ''));
   demos.forEach((d) => $('pydemo').add(new Option(d.title, d.file)));
-  $('pydemo').onchange = async () => { if (!$('pydemo').value) return; const f = $('pydemo').value; try { const t = await (await fetch('py/demos/' + f)).text(); if ($('pydemo').value === f) { $('pycode').value = t; $('pycode').oninput(); } } catch (e) { pyShow(false, 'could not load the demo: ' + e.message); } };
+  $('pydemo').onchange = async () => { if (!$('pydemo').value) return; const f = $('pydemo').value; try { const t = await (await fetch('py/demos/' + f)).text(); if ($('pydemo').value === f) { $('pycode').value = t; $('pycode').oninput(); $('pycode').dataset.demo = f; codeFrom(null); } } catch (e) { pyShow(false, 'could not load the demo: ' + e.message); } };
   let stored = null; try { stored = localStorage.getItem('hw-py-code'); } catch (e) { /* private mode */ }
   if (!stored) { $('pydemo').value = '03_blobs.py'; $('pydemo').onchange(); }                // a new visitor starts on a demo that works at any zoom
 } catch (e) { $('pydemo').add(new Option('(demos unavailable)', '')); }
@@ -1531,8 +1535,8 @@ const review = installReviewPanel({
   ignore: (keys) => { const h = hook(); const n = h && h.declinePyCode ? h.declinePyCode(keys) : 0; banner.log(`Python not approved: ${n} layer(s) stay empty and are left out of copied links`); },
   toEditor: (sha) => {
     const o = editorOffers.get(sha); if (!o || framedBy().length) return;
-    o.decision = 'approved'; $('pycode').value = o.code; $('pypanel').open = true;
-    if (window.__modes) window.__modes.showPythonPane();                            // the modes UI: Workbench, the docked Python pane open (#218)
+    o.decision = 'approved'; $('pycode').value = o.code; $('pycode').dataset.from = o.source; $('pypanel').open = true;
+    delete $('pycode').dataset.demo; if (window.__modes) window.__modes.showCode();   // the drawer of Run in Annotate (#450); else Workbench with the Python pane open (#218)
     $('pyout').textContent = `Code from ${o.source}, put in the editor after your review (SHA-256 ${sha.slice(0, 16)}...). It has not been run.`;
   },
   discard: (sha) => { editorOffers.delete(sha); },
@@ -1647,9 +1651,13 @@ function openedSlab() {
   for (const a of assets) if (a.sub === sub && a.sample === sample && a.session === session && !(strips[a.stain] || []).includes(a.zarr)) leftOut.push(a.zarr);
   return { dandiset: '000108', subject: sub, sample, session, strips, leftOut, voxel: c.sp };
 }
-window.__shell = { keptWork, loadProject: (f) => window.__project.load(f), warnings, regions, middle: slabMiddle, middleText: () => $('slabdepth').textContent, chooseLabel, dropPicked, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, toggleFilesPlaces, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, showBeside, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, sharedView: (choice) => JSON.parse(shareView(choice).text), uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
+// Python in the Run tab (#450). The code that drafted shapes, for the project file; and what is not saved goes to the browser before code runs, which can hold the
+// page for good. False: the browser did not keep all of it
+const runCodes = new RunCodes((() => { try { return localStorage; } catch (e) { return null; } })());
+async function keepNow() { const t = traceApi(), n = t && t.draftNow, ok = !n || !(n.unsaved || n.making) || (await drafts.whole()); keepView(); return ok; }
+window.__shell = { keptWork, loadProject: (f) => window.__project.load(f), warnings, runCodes, keepNow, regions, middle: slabMiddle, middleText: () => $('slabdepth').textContent, chooseLabel, dropPicked, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, toggleFilesPlaces, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, showBeside, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, sharedView: (choice) => JSON.parse(shareView(choice).text), uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
-const project = installProject({ $, imageName: (asset) => { const a = assets.find((q) => q.zarr === String(asset || '').split('+')[0]); return a ? nameOf(a) : null; }, shapesDone, shapesHere, askName, askAway, sayNames, failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null, marking, tell: (t, ms) => tell(t, '', '', ms) });
+const project = installProject({ $, codes: runCodes, imageName: (asset) => { const a = assets.find((q) => q.zarr === String(asset || '').split('+')[0]); return a ? nameOf(a) : null; }, shapesDone, shapesHere, askName, askAway, sayNames, failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null, marking, tell: (t, ms) => tell(t, '', '', ms) });
 window.__shell.takeFile = (f) => project.takes(f);                             // a label or project file dropped in Review (#357)
 // a project file that comes while the page starts waits until the start's own view has begun (that view gives way to the file's),
 // or until the start is over: a review set and a list open images one after the other (#387)
