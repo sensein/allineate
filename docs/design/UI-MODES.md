@@ -1,5 +1,8 @@
 # UI modes: Explore, Annotate, Compare, Review and Workbench (design, issue #19)
 
+> **Partly out of date (December 2026).** The page has three modes: Explore, Annotate and Review. Compare became Views, and Workbench
+> becomes the Run tab in Annotate. Where this document says something else than [DECISIONS.md](DECISIONS.md), DECISIONS.md is right.
+>
 > The pictures this page speaks of are no longer in the repository (#646, December 2026).
 
 Status: design proposal for review, 2026-12-16. **Implementation (PR #137; the only layout since #176):** the five modes are
