@@ -12,6 +12,7 @@ export interface ProjectUiHook {
     unsaved: () => unknown;
     isOf: (asset: string | null) => Promise<boolean>;
     exportJson: (o?: { anonymous?: boolean }) => Promise<string>;
+    exportAll: (o?: { anonymous?: boolean; names?: boolean }) => Promise<{ asset: string | null; role: string | null; text: string }[]>;
   };
 }
 export function installProject(opts: {

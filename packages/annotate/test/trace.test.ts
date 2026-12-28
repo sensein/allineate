@@ -249,6 +249,24 @@ describe('TraceStore', () => {
     s.redo();
     expect(s.depth).toBe(2);
   });
+  it('says whether an edit of a kind is in any step, also one that was undone', () => {
+    const s = new TraceStore();
+    const edit = (on?: string) => ({
+      id: s.newId(),
+      task: 'regions',
+      box: [0, 0, 0, 0, 0, 0] as never,
+      data: new Uint8Array(0),
+      fill: 5,
+      ...(on ? { on } : {}),
+    });
+    s.add(edit('photo'));
+    expect(s.holds((e) => !e.on)).toBe(false);
+    s.add(edit());
+    s.undo();
+    expect(s.holds((e) => !e.on)).toBe(true);
+    s.add(edit('photo'));
+    expect(s.holds((e) => !e.on)).toBe(false);
+  });
   it('keeps the edits of a loaded file through undo and redo', () => {
     const s = new TraceStore();
     const edit = (task: string) => ({ id: s.newId(), task, box: [0, 0, 0, 0, 0, 0] as never, data: new Uint8Array(0), fill: 5 });
