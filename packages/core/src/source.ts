@@ -87,6 +87,8 @@ export interface VolumeInfo {
   id: string;
   /** shown to the person */
   name: string;
+  /** what it is, for images that belong together and are known as one thing: named in the top bar in place of the file */
+  title?: string;
   format: string;
   shape: VolumeShape;
   dtype: DataType;

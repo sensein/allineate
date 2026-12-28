@@ -68,7 +68,8 @@ an acceptance all name the heads they saw, so the result is reproducible and lat
 
 Each author's labels live on the trace grid of their log (`grid.set` in #24: asset, level, offset, shape). Different
 assets cannot be merged. Different levels are merged on the **finest** level among the inputs. Coarser labels are
-upsampled by nearest neighbor (each fine voxel takes the coarse voxel that contains it, in physical micrometers), and
+upsampled by nearest neighbor (each fine voxel takes the coarse voxel that contains it, in physical micrometers). The
+size of a coarser level is rounded up to whole voxels, which does not make the merged grid larger (issue #453), and
 the level of each input is recorded in the provenance `params`. Gold tasks fix the grid to the bank view (section 9),
 so this case arises only for ad hoc rooms.
 
@@ -354,6 +355,8 @@ builds anything (#130):
 | `<task>` | accepted result | consensus records, split by how each voxel was decided: (a) `params.method = "rule"` (agreement), (b) `"chose"` with `derived_from` = the chosen author's id, (c) `"redrawn"` with the reviewer's own human record in `derived_from`. `annotator` = the reviewer; `params.accept` = the hash of the `review.accept` op. |
 
 Annotations (outlines, points, boxes) keep their author's provenance id. Consensus objects get the consensus records.
+A merge takes only the shapes of the sets it takes; a merged file is merged again as one input per person
+(`hwseg.merge.inputs_of`), and each shape stays once, with its id (#562).
 The `uint16` provenance arrays have room for every author and method (up to 65,535 records). The document is committed
 with `labels.commit(doc, author=<reviewer userId>, message=...)`.
 

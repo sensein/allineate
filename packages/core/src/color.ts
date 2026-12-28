@@ -3,6 +3,7 @@
 // The settings are the shader controls of the image layer, so links and project files carry them. A stack can hold several contrasts of the
 // same sections (Nissl, bright field, dark field), and what suits one is wrong for the other: its shader has COLOR_SETS sets of controls, one
 // per contrast. Pure, but for contrastPerPart, which touches Neuroglancer's layers.
+import { autoLook, type Auto, type Range } from './autolook.js';
 import type { PlaneInfo, VolumeInfo } from './source.js';
 import type { ManagedLayerLike } from './viewer.js';
 
@@ -137,73 +138,69 @@ export function withColorDisplay(controls: Controls | undefined, change: Partial
 }
 export const isAsStored = (d: ColorDisplay): boolean => KEYS.every((k) => k === 'invert' || d[k] === COLOR_DEFAULT[k]);
 
-const BINS = 512;
-class Histogram {
-  private readonly n = new Float64Array(BINS);
-  private total = 0;
-  add(v: number): void {
-    this.n[Math.min(BINS - 1, Math.max(0, Math.floor(v * BINS)))]!++;
-    this.total++;
-  }
-  /** the value that this part of all values is below */
-  at(part: number): number {
-    let sum = 0;
-    for (let b = 0; b < BINS; b++) if ((sum += this.n[b]!) >= part * this.total) return b / (BINS - 1);
-    return 1;
-  }
-  /** the most common value; light and dark parts of an image are told apart with it */
-  mode(): number {
-    let best = 0;
-    for (let b = 1; b < BINS; b++) if (this.n[b]! > this.n[best]!) best = b;
-    return best / (BINS - 1);
-  }
-}
-export interface ColorLook {
-  /** what "auto" sets */
-  black: number;
-  white: number;
-  gamma: number;
-  /** almost nothing of it can be seen as stored */
-  dark: boolean;
-}
+/** what Auto sets for a color image */
+export type ColorLook = Auto;
 /** below this, the brightest color of nearly all pixels, an image is dark */
 const DARK = 0.35;
 /** from here on in all colors: white where nothing was scanned; next to an edge, lossy compression makes it a little darker */
 const BLANK = 0.98;
-/**
- * What suits an image, from its pixels: red, green and blue one after the other in `data` (`n` pixels), parts of `most`. `gray`: only this
- * color counts (ColorDisplay.gray). On a light background (bright field) the glass becomes white and the darkest tissue black; on a dark one
- * the background becomes black and the brightest tissue white. Null when there is nothing to see. Pixels that are exactly black or
- * white around an image are where nothing was scanned: a bright image is looked at without them.
- */
-export function colorLook(data: ArrayLike<number>, n: number, most: number, gray = 0): ColorLook | null {
-  const [low, all, high] = [new Histogram(), new Histogram(), new Histogram()];
-  let [some, blank] = [0, 0];
+type Rgb = readonly [number, number, number];
+/** the pixels of an image that hold something, as parts of `most`: exactly black or white around an image is where nothing was scanned */
+function scanned(data: ArrayLike<number>, n: number, most: number): Rgb[] {
+  const out: Rgb[] = [];
   for (let i = 0; i < n; i++) {
-    const [r, g, b] = [data[i]! / most, data[n + i]! / most, data[2 * n + i]! / most];
-    const l = LUMINANCE[0] * r + LUMINANCE[1] * g + LUMINANCE[2] * b;
-    const one = gray ? [r, g, b, l][gray - 1]! : null;
-    all.add(one ?? l);
-    if (r === 0 && g === 0 && b === 0) continue;
-    some++;
-    if (Math.min(r, g, b) >= BLANK) {
-      blank++;
-      continue;
-    }
-    low.add(one ?? l);
-    high.add(one ?? Math.max(r, g, b));
+    const p: Rgb = [data[i]! / most, data[n + i]! / most, data[2 * n + i]! / most];
+    if (Math.max(...p) > 0 && Math.min(...p) < BLANK) out.push(p);
   }
-  if (some < 100) return null;
-  if (some - blank < 0.001 * some) return { black: 0, white: 1, gamma: 1, dark: false }; // white all over
-  const back = low.mode();
-  if (back > 0.5) {
-    // the tissue can cover more than the glass, so the most common value is not the glass
-    const white = low.at(0.98);
-    return { black: Math.max(0, Math.min(low.at(0.002), white - 0.05)), white, gamma: 1, dark: false };
-  }
-  const black = all.at(0.005);
-  const white = Math.min(1, Math.max(high.at(0.998), black + 0.01));
-  return { black, white, gamma: 1, dark: high.at(0.95) < DARK };
+  return out;
+}
+/** what the shader takes for the value of a pixel: its luminance, or the color that is shown as gray (ColorDisplay.gray) */
+const valueOf = (p: Rgb, gray: number): number =>
+  gray > 0 && gray < 4 ? p[gray - 1]! : LUMINANCE[0] * p[0] + LUMINANCE[1] * p[1] + LUMINANCE[2] * p[2];
+/** whether more of these values are light than dark, by the most common one */
+function isBright(values: readonly number[]): boolean {
+  const n = new Float64Array(100);
+  for (const v of values) n[Math.min(99, Math.floor(v * 100))]!++;
+  return n.indexOf(Math.max(...n)) >= 50;
+}
+
+/** Almost nothing of this image can be seen as stored. `data`: red, green and blue one after the other (`n` pixels), parts of `most`. */
+export function isDark(data: ArrayLike<number>, n: number, most: number): boolean {
+  const all = scanned(data, n, most);
+  if (all.length < 100 || isBright(all.map((p) => valueOf(p, 0)))) return false;
+  const top = all.map((p) => Math.max(...p)).sort((a, b) => a - b);
+  return top[Math.floor(0.95 * top.length)]! < DARK;
+}
+/**
+ * What suits a color image (autolook.ts), from its pixels in view and those of the whole plane, coarser. On a light background the glass
+ * is the empty part. Null when there is nothing to see.
+ */
+export function colorLook(
+  data: ArrayLike<number>,
+  n: number,
+  most: number,
+  gray = 0,
+  plane: { data: ArrayLike<number>; n: number } = { data, n },
+): ColorLook | null {
+  const seen = scanned(data, n, most);
+  const all = scanned(plane.data, plane.n, most).map((p) => valueOf(p, gray));
+  const w = autoLook(
+    seen.map((p) => valueOf(p, gray)),
+    all,
+    {
+      bright: isBright(all),
+      next: true,
+      ...(gray ? {} : { gray: (i: number, r: Range) => luminanceOf(seen[i]!, r), top: seen.map((p) => Math.max(...p)) }),
+    },
+  );
+  return w && { ...w, white: Math.min(1, w.white) };
+}
+/** how bright the shader draws a pixel: gamma counts for its brightest color, and the others follow */
+function luminanceOf(p: Rgb, r: Range): number {
+  const at = (v: number) => Math.min(1, Math.max(0, (v - r.black) / (r.white - r.black)));
+  const v = [at(p[0]), at(p[1]), at(p[2])] as const;
+  const m = Math.max(...v);
+  return m > 0 ? valueOf(v, 0) * m ** (r.gamma - 1) : 0;
 }
 
 interface ControlsLike {

@@ -12,7 +12,7 @@ const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '
 const csp = watchCsp(browser); process.on('exit', () => console.log('Content Security Policy violations:', csp.summary()));   // issue #71
 const page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
 page.on('pageerror', (e) => console.log('[pageerror]', e.message.slice(0, 200)));
-await page.goto(linkWith(`http://localhost:${PORT}/index.html?app=workbench`, { model: 'hier_regions' }));   // it left the menu (#177): a link names it
+await page.goto(linkWith(`http://localhost:${PORT}/index.html?app=workbench&sub=MITU01`, { model: 'hier_regions' }));   // it left the menu (#177): a link names it
 const ready = () => page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 });
 await ready(); await page.waitForTimeout(15000);
 console.log('sidebar:', JSON.stringify(await page.evaluate(() => ({ stain: stain.value, sample: sample.value, session: session.selectedOptions[0].text, model: model.value, strips: document.querySelectorAll('#strip option').length }))).slice(0, 300));

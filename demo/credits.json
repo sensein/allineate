@@ -49,7 +49,7 @@
    "doi": null,
    "doi_note": "No published version (DANDI API, checked 2026-12-22). Cite the draft by its URL.",
    "citation": "Mazzamuto, Giacomo; Costantini, Irene; Di Meo, Danila; Castelli, Filippo Maria; Pesce, Luca; Scardigli, Marina; Pavone, Francesco Saverio; Roffilli, Matteo; Silvestri, Ludovico; Brady, Niamh; Ramazzotti, Josephine; Hof, Patrick R.; Boas, David A.; Fischl, Bruce; Morgan, Leah; Yang, Jiarui; Chang, Shuaibin; Laffey, Jessie; Magnain, Caroline; Varadarajan, Divya; Wang, Hui; Frost, Robert; Kouwe, Andre van der; Player, Allison Stevens; Atzeni, Alessia; Gonzalez, Juan Eugenio Iglesias; Balbastre, Yael; Vera, Matthew; Cordero, Devani; Nestor, Kimberly; Ammon, William; Nolan, Jackson; Mora, Jocelyn; Pallares, Erendira Garcia; Augustinack, Jean; Diamond, Bram; Fogarty, Morgan; Boyd, Emma; Varghese, Merina; Dalca, Adrian V.; Edlow, Brian; Frosche, Matthew; Wicinski, Bridget; Chen, I-Chun Anderson; Gavryusev, Vladislav (2025) Human brain cell census for BA 44/45 (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000026/draft",
-   "used_for": "The MRI of MITU01 (there sub-KC001): a featured dataset of the front page and its picture, and the space of the slab stack"
+   "used_for": "The MRI of MITU01 (there sub-KC001): the MRI under the stack of slabs, a card of the front page and its picture. The copy in DANDI:000108 is shown"
   },
   {
    "id": "dandi-archive",

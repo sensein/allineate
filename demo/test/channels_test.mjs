@@ -1,10 +1,10 @@
 // Multi-channel views end to end (issue #18), on the assembled site with real data streamed from DANDI 000108: subject MITU01,
 // sample 90, stains YO (nuclei) and NN (NeuN), imaged in one acquisition on one voxel grid, each a whole stitched slab served
 // as a virtual volume. Checks, through the channel manager beside the view in Explore (where a link to a sample opens):
-// - ?channels=NN opens YO + NN as two additive channel layers (green, magenta) whose shaders compile and whose volumes load;
+// - ?channels=NN opens YO + NN as two additive channel layers, each in a color, whose shaders compile and whose volumes load;
 // - what Neuroglancer draws follows the channels (mean color of the panel: mute NN removes magenta, solo NN removes green);
 // - slider, color and LUT edits go to the live layers (no layer-list rebuild, the image is not reloaded);
-// - the preset buttons and LUT menu as labeled; presets (gray, fire, red-green, composite), solo / mute, blending off and on;
+// - gray, fire and any color for one stain, distinct colors for all, the way back, solo / mute, blending off and on;
 // - a model result (segmentation layer) is listed as an overlay with visibility and opacity;
 // - the state round trips through a shared link opened in a fresh browser profile (solo included);
 // - "make model input" swaps the first channel; strip mode uses the same strip of each stain, and its auto window reads the zarr
@@ -174,8 +174,8 @@ let im = await images(A);
 check('?channels=NN opens two channel layers: YO first (model input), then NN',
   im.length === 2 && /^YO slab/.test(im[0].name) && /^NN slab/.test(im[1].name) && im.every((l) => /^\/\/ hwseg channel v1/.test(l.shader)),
   im.map((l) => l.name).join(' | '));
-check('both are additive, opacity 1, green and magenta',
-  im.every((l) => l.blend === 'additive' && l.opacity === 1) && im[0].shaderControls.color === '#00ff00' && im[1].shaderControls.color === '#ff00ff',
+check('both are additive, opacity 1, each in a color',
+  im.every((l) => l.blend === 'additive' && l.opacity === 1) && im[0].shaderControls.color === '#ff5be0' && im[1].shaderControls.color === '#4be06b',
   JSON.stringify(im.map((l) => [l.blend, l.opacity, l.shaderControls.color])));
 const nnIds = JSON.stringify(im[1].source).match(/virtual\/(?:[0-9a-f]{32}\/)?slab\/([0-9a-f+-]+)/)?.[1] || '';
 const assets = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets.json'), 'utf8'));
@@ -189,6 +189,7 @@ let sp = await shaderProblems(A);
 check('the channel shader compiles (no shader or control errors)', sp.length === 0, sp.join(' ; '));
 const sum = await A.page.textContent('#ch-sum');
 check('the panel lists YO + NN', /YO \+ NN/.test(sum), sum);
+await D.paint(A.page, 'YO', '#00ff00'); await D.paint(A.page, 'NN', '#ff00ff'); await sleep(800);                // pure colors, so that each part of the picture says which stain it is
 const both = await meanColor(A);
 await A.page.screenshot({ path: shot('channels_composite.png') });
 await A.page.locator('#chanpanel').screenshot({ path: shot('channels_panel.png') });
@@ -197,7 +198,7 @@ await A.page.locator('#chanpanel').screenshot({ path: shot('channels_panel.png')
 await A.frame().evaluate(() => { window.__ml = [...window.viewer.layerManager.managedLayers]; });
 await D.show(A.page, 'NN').click();
 const yoOnly = await meanColor(A);
-check('composite: green (YO) and red + blue (NN, magenta) both drawn', both.g > 5 && both.r > 5 && both.b > 5, JSON.stringify(both));
+check('both shown: green (YO) and red + blue (NN, magenta) both drawn', both.g > 5 && both.r > 5 && both.b > 5, JSON.stringify(both));
 check('mute NN: pure green (no red or blue left)', yoOnly.r < 2 && yoOnly.b < 2 && yoOnly.g > 5 && yoOnly.magenta < 0.5, JSON.stringify({ both, yoOnly }));
 await D.show(A.page, 'NN').click();
 await D.only(A.page, 'NN').click();
@@ -229,54 +230,50 @@ check('... as live edits: the same layer objects, the layer list was not rebuilt
 
 // ---- 3b. automatic window from the image (the plane in view of the NN slab, at most 512 x 512 voxels, through the service worker)
 await D.auto(A.page, 'NN');
-const autoDone = () => { const s = document.getElementById('ch-status').textContent; return /auto window/.test(s) && !/reading/.test(s); };
+const autoDone = () => { const s = document.getElementById('ch-status').textContent; return /^(Set|Nothing|The image)/.test(s); };
 await A.page.waitForFunction(autoDone, null, { timeout: 120000 }).catch(() => {});
 const autoMsg = await A.page.textContent('#ch-status');
 im = await images(A);
 const nc = { ...DFLT, ...im[1].shaderControls };
-check('auto window: NN gets a window and gamma from its own image',
-  /auto window: [\d.]+\.\.[\d.]+, gamma/.test(autoMsg) && nc.lo < nc.hi && (nc.lo !== 4 || nc.hi !== 9),
+check('Auto with two stains shown: NN gets the range measured for it beside others, and the line says so',
+  /^Set for the stains together/.test(autoMsg) && nc.lo < nc.hi && nc.gamma === 1 && (nc.lo !== 4 || nc.hi !== 9),
   `${autoMsg} | ${JSON.stringify(nc)}`);
-// ---- 4. presets and blending
-await D.preset(A.page, 'fire', 'YO');
+// ---- 4. colors and blending: a color never shows or hides a stain (#549)
+await D.dye(A.page, 'YO', 'fire'); await D.only(A.page, 'YO').click();
 im = await images(A);
 const fire = await meanColor(A);
-check('fire: YO alone, fire LUT', im[0].shaderControls.fire === true && im[0].visible !== false && im[1].visible === false,
+check('fire: a table of YO; "Only" shows it alone', im[0].shaderControls.fire === true && im[0].visible !== false && im[1].visible === false,
   JSON.stringify(im.map((l) => [l.visible, l.shaderControls.fire])));
 check('fire draws black-red-yellow-white (red > green > blue)', fire.r > fire.g && fire.g >= fire.b, JSON.stringify(fire));
 await A.page.locator('main').screenshot({ path: shot('channels_fire.png') });
-await D.preset(A.page, 'red-green');
+await D.only(A.page, 'YO').click();
+check('fire beside another stain: a line says that it is hard to read', await A.page.isVisible('#ci-hard'));
+await D.distinct(A.page);
 im = await images(A);
-check('red-green: YO red, NN green, both shown, no fire',
-  im[0].shaderControls.color === '#ff0000' && im[1].shaderControls.color === '#00ff00' && im.every((l) => l.visible !== false && !l.shaderControls.fire),
+check('Distinct colors: both stains, both shown, no fire',
+  im[0].shaderControls.color === '#ffe14a' && im[1].shaderControls.color === '#7a5cff' && im.every((l) => l.visible !== false && !l.shaderControls.fire),
   JSON.stringify(im.map((l) => [l.visible, l.shaderControls.color, l.shaderControls.fire])));
 await sleep(1500);
-await A.page.locator('main').screenshot({ path: shot('channels_redgreen.png') });
+await A.page.locator('main').screenshot({ path: shot('channels_distinct.png') });
 await D.more(A.page); await A.page.click('#ch-additive');
 im = await images(A);
 check('blending off: default (over) blending on every channel', im.every((l) => (l.blend || 'default') === 'default'),
   JSON.stringify(im.map((l) => l.blend)));
-await D.more(A.page); await A.page.click('#ch-additive');
+await A.page.click('#ch-additive');
 im = await images(A);
 check('blending on again: additive on every channel', im.every((l) => l.blend === 'additive'), JSON.stringify(im.map((l) => l.blend)));
-await D.more(A.page); await A.page.click('#ch-additive');
-await D.preset(A.page, 'composite');
+await A.page.click('#ch-additive');
+await D.original(A.page);
 im = await images(A);
-check('composite: palette colors, additive again',
-  im[0].shaderControls.color === '#00ff00' && im[1].shaderControls.color === '#ff00ff' && im.every((l) => l.blend === 'additive'),
+check('Original: the colors it opened with, additive again',
+  im[0].shaderControls.color === '#ff5be0' && im[1].shaderControls.color === '#4be06b' && im.every((l) => l.blend === 'additive'),
   JSON.stringify(im.map((l) => [l.blend, l.shaderControls.color])));
-// the preset buttons as shown (value = label), then the gray preset: the active channel (YO) alone, white
-const labels = await A.page.evaluate(() => ({
-  presets: [...document.querySelectorAll('#ch-presets [data-preset]')].map((b) => `${b.dataset.preset}=${b.textContent}`) }));
-check('preset buttons Original / Gray / Fire / Red-green / Composite',
-  JSON.stringify(labels) === JSON.stringify({ presets: ['original=Original', 'gray=Gray', 'fire=Fire', 'red-green=Red-green', 'composite=Composite'] }), JSON.stringify(labels));
-await D.preset(A.page, 'gray', 'YO');
+await D.dye(A.page, 'YO', 'gray');
 im = await images(A);
-const grayC = im.map((l) => ({ ...DFLT, ...l.shaderControls }));
-check('gray: YO alone, white, no fire',
-  im[0].visible !== false && im[1].visible === false && grayC[0].color === '#ffffff' && grayC[0].fire === false,
-  JSON.stringify(im.map((l, i) => [l.visible, grayC[i].color, grayC[i].fire])));
-await D.preset(A.page, 'composite');                     // back to the composite for what follows
+check('gray beside another stain: YO white, NN as it was, both shown',
+  im.every((l) => l.visible !== false) && { ...DFLT, ...im[0].shaderControls }.color === '#ffffff' && im[1].shaderControls.color === '#4be06b',
+  JSON.stringify(im.map((l) => [l.visible, l.shaderControls.color])));
+await D.original(A.page);                                                  // back to the colors for what follows
 
 // ---- 5. a model result is listed as an overlay
 await A.frame().evaluate(() => {
@@ -317,7 +314,7 @@ if (process.env.MODEL) {                                                        
 }
 
 // ---- 6. link round trip in a fresh browser profile
-await D.preset(A.page, 'red-green');
+await D.distinct(A.page);
 await D.slide(A.page, 'NN', 'gamma', 0.6);
 await D.slide(A.page, 'YO', 'white', D.place(10));
 await D.only(A.page, 'NN').click();
@@ -339,7 +336,7 @@ check('fresh profile: the same channel layers (names, shader, controls, opacity,
   JSON.stringify(imB) === JSON.stringify(imA) ? '' : `${JSON.stringify(imA)} -> ${JSON.stringify(imB)}`);
 check('... each page\'s stitched slabs carry its own page token', okA.own && okB.own && okA.n >= 2 && okB.n >= 2 && okA.tok !== okB.tok,
   JSON.stringify({ okA, okB }));
-const strip = (s) => JSON.stringify({ ...s, preset: null });
+const strip = (s) => JSON.stringify(s);
 check('fresh profile: the same channel state in the panel (solo NN, YO visible under it)',
   strip(psB) === strip(psA) && /^NN/.test(psB.solo) && psB.channels[0].visible,
   strip(psB) === strip(psA) ? '' : `${strip(psA)} -> ${strip(psB)}`);
@@ -350,11 +347,11 @@ im = await images(B);
 check('fresh profile: ending the solo shows YO again', im.every((l) => l.visible !== false), JSON.stringify(im.map((l) => l.visible)));
 await B.page.close(); await ctxB.close();
 
-// ---- 6b. screenshots for docs/user/CHANNELS.md: zoomed into cortex, composite / red-green / fire, the panel
+// ---- 6b. screenshots for docs/user/CHANNELS.md: zoomed into cortex, in color / distinct colors / fire, the panel
 // (DOCS=1, or DSF >= 2: zoomed views stream much more data)
 if (process.env.DOCS || DSF >= 2) {
   await D.only(A.page, 'NN').click();                                // end the solo
-  await D.preset(A.page, 'composite');
+  await D.original(A.page);
   const gm = await grayMatterNN(A).catch((e) => { console.log('INFO  no gray-matter location: ' + e.message); return null; });
   console.log('INFO  screenshots at NN block', JSON.stringify(gm));
   if (gm) await goToAbs(A, gm.x, gm.y, 1.2); else await goTo(A, 0.3, 0.42, 1.2);
@@ -364,11 +361,11 @@ if (process.env.DOCS || DSF >= 2) {
   await settle(A, 60000, 4000);
   await A.page.screenshot({ path: shot('channels_zoom_composite.png') });
   await A.page.locator('#chanpanel').screenshot({ path: shot('channels_panel_zoom.png') });
-  await D.preset(A.page, 'red-green'); await sleep(2500);
-  await A.page.locator('main').screenshot({ path: shot('channels_zoom_redgreen.png') });
-  await D.preset(A.page, 'fire', 'YO'); await sleep(2500);
+  await D.distinct(A.page); await sleep(2500);
+  await A.page.locator('main').screenshot({ path: shot('channels_zoom_distinct.png') });
+  await D.dye(A.page, 'YO', 'fire'); await D.only(A.page, 'YO').click(); await sleep(2500);
   await A.page.locator('main').screenshot({ path: shot('channels_zoom_fire.png') });
-  await D.preset(A.page, 'composite'); await sleep(1000);
+  await D.only(A.page, 'YO').click(); await D.original(A.page); await sleep(1000);
 }
 
 // ---- 7. make NN the model input: the first channel swaps, the sample stays
@@ -394,12 +391,12 @@ check('strip mode: the same strip (chunk) of NN and YO',
   im.length === 2 && chunkOf(im[0])?.[1] === chunkOf(im[1])?.[1] && chunkOf(im[0])?.[0] === 'NN' && chunkOf(im[1])?.[0] === 'YO',
   JSON.stringify(im.map(chunkOf)));
 await A.page.evaluate(() => { document.getElementById('ch-status').textContent = ''; });
-await D.auto(A.page, 'YO');
+await D.only(A.page, 'YO').click(); await D.auto(A.page, 'YO');
 await A.page.waitForFunction(autoDone, null, { timeout: 120000 }).catch(() => {});
 const stripMsg = await A.page.textContent('#ch-status');
-const yc = { ...DFLT, ...(await images(A))[1].shaderControls }, sm = stripMsg.match(/auto window: ([\d.]+)\.\.([\d.]+), gamma ([\d.]+)/);
-check('strip mode: auto window reads the YO strip (zarr) in view and sets what it reports',
-  !!sm && yc.lo < yc.hi && [yc.lo, yc.hi, yc.gamma].map((v) => v.toFixed(2)).join() === sm.slice(1).join(), `${stripMsg} | ${JSON.stringify(yc)}`);
+const yc = { ...DFLT, ...(await images(A))[1].shaderControls };
+check('strip mode: Auto of YO alone reads its strip (zarr) in view',
+  /^Set from /.test(stripMsg) && yc.lo < yc.hi && (yc.lo !== 4 || yc.hi !== 9), `${stripMsg} | ${JSON.stringify(yc)}`);
 await A.page.close(); await ctxA.close();
 
 // ---- 9. a single-stain view is as before
@@ -414,21 +411,21 @@ await openPanel(C); await sleep(1200);
 // the way back to the colors it opened with (issue #482), at once and in a page opened from a link with changed colors
 await settle(C);
 const looks = async (t) => (await images(t)).map((l) => [l.name, l.visible !== false, l.shader, l.blend || 'default', l.opacity ?? null, { ...DFLT, ...l.shaderControls }]);
-const marked = (t) => t.page.$$eval('#ch-presets .on', (els) => els.map((e) => e.textContent).join());
+const marked = (t) => D.marked(t.page);
 const near = (a, b) => ['r', 'g', 'b'].every((k) => Math.abs(a[k] - b[k]) < 0.5);
 const opened = JSON.stringify(await looks(C)), openedColor = await meanColor(C);
 check('a slab opens with "Original" marked, in gray', await marked(C) === 'Original' && openedColor.g > 5 && Math.abs(openedColor.r - openedColor.g) < 0.5, JSON.stringify(openedColor));
-check('one stain has no presets for several', (await C.page.$$eval('#ch-presets [data-preset]:not([hidden])', (l) => l.map((b) => b.dataset.preset))).join() === 'original,gray,fire');
+check('one stain has no button for the colors of several', !(await C.page.isVisible('#ci-distinct')) && await C.page.isVisible('#ci-original'));
 for (const p of ['gray', 'fire']) {
-  await D.preset(C.page, p);
+  await D.dye(C.page, 'YO', p);
   const other = await marked(C), changed = JSON.stringify(await looks(C)) !== opened;
-  await D.preset(C.page, 'original');
+  await D.original(C.page);
   const now = JSON.stringify(await looks(C));
   check(`Original after ${p}: the layer is as it opened`, changed && other !== 'Original' && now === opened && await marked(C) === 'Original', now === opened ? other : now.slice(0, 900));
 }
 check('... and it is drawn as it opened', near(await meanColor(C), openedColor), JSON.stringify([openedColor, await meanColor(C)]));
 { // Reset takes the range too, here and in a page opened from a link; "Gray" of one stain is as bright as it opened (#374)
-  await D.preset(C.page, 'gray'); check('Gray of one stain is as bright as it opened', near(await meanColor(C), openedColor), JSON.stringify([openedColor, await meanColor(C)])); await D.preset(C.page, 'original');
+  await D.dye(C.page, 'YO', 'gray'); check('Gray of one stain is as bright as it opened', near(await meanColor(C), openedColor), JSON.stringify([openedColor, await meanColor(C)])); await D.original(C.page);
   await D.slide(C.page, 'YO', 'white', D.place(7)); await D.slide(C.page, 'YO', 'gamma', 2); const bright = await meanColor(C), ctx = await newCtx(), link = (await C.page.evaluate(() => window.__shell.shareUrl())).replace(/^https?:\/\/[^/]+\//, BASE);
   check('the percent is the place on the slider, and the stored value stands beside it', await C.page.inputValue('#ci-white-v') === '63.1%' && /^1,09\d$/.test(await C.page.textContent('#ci-white-stored')), JSON.stringify([await C.page.inputValue('#ci-white-v'), await C.page.textContent('#ci-white-stored')]));
   const R = await openShell(ctx, link, 'R2'); await openPanel(R); await settle(R); await D.line(R.page, 'YO').waitFor();
@@ -439,13 +436,13 @@ check('... and it is drawn as it opened', near(await meanColor(C), openedColor),
   await R.page.close(); await ctx.close();
 }
 {
-  await D.preset(C.page, 'fire', 'YO');
+  await D.dye(C.page, 'YO', 'fire');
   const ctx = await newCtx(), link = (await C.page.evaluate(() => window.__shell.shareUrl())).replace(/^https?:\/\/[^/]+\//, BASE);
   const R = await openShell(ctx, link, 'R'); await openPanel(R); await settle(R);
-  const first = await meanColor(R); await D.preset(R.page, 'original');
+  const first = await meanColor(R); await D.original(R.page);
   const last = await meanColor(R), now = JSON.stringify(await looks(R));
   check('a page opened with changed colors goes back to the original too', !near(first, openedColor) && near(last, openedColor) && now === opened, `${JSON.stringify([first, last])} ${now === opened ? '' : now.slice(0, 900)}`);
-  await R.page.close(); await ctx.close(); await D.preset(C.page, 'original');
+  await R.page.close(); await ctx.close(); await D.original(C.page);
 }
 const offered = await C.page.$$eval('#ci-rows input[data-stain]', (els) => els.map((e) => [e.dataset.stain, e.checked, e.disabled]));
 check('the panel offers the other stains of the acquisition (NN, LEC)',
@@ -541,10 +538,11 @@ await C.page.click('#ci-reset'); await sleep(800); { const { lo, hi } = { ...DFL
   const autoNN = async (t) => {
     await D.slide(t.page, 'NN', 'black', D.place(4)); await D.slide(t.page, 'NN', 'white', D.place(9)); await sleep(500);
     await t.page.evaluate(() => { document.getElementById('ch-status').textContent = ''; });
-    await D.auto(t.page, 'NN');
+    await D.only(t.page, 'NN').click(); await D.auto(t.page, 'NN');
     await t.page.waitForFunction(autoDone, null, { timeout: 120000 }).catch(() => {});
     const c = { ...DFLT, ...(await images(t)).find((l) => /^NN /.test(l.name)).shaderControls };
-    return { lo: c.lo, hi: c.hi, msg: await t.page.textContent('#ch-status') };
+    const msg = await t.page.textContent('#ch-status'); await D.only(t.page, 'NN').click(); await sleep(500);
+    return { lo: c.lo, hi: c.hi, msg };
   };
   const res = {};
   for (const [tag, t] of [['P', P], ['Q', Q]]) {
@@ -627,15 +625,15 @@ const M = await openShell(ctxM, BASE + 'index.html?sub=MITU01&stain=YO&sample=90
   check('Explore opens YO with NN hidden; the panel has one line for each stain, and only YO is on',
     im.length === 2 && !/^NN/.test(im[0].name) && /^NN/.test(im[1].name) && im[1].visible === false && JSON.stringify(ui1) === '[["YO",true],["NN",false],["LEC",false]]',
     JSON.stringify({ layers: im.map((l) => [l.name, l.visible]), ui1 }));
-  await D.preset(M.page, 'composite');
+  await D.show(M.page, 'NN').click();
   await M.page.waitForFunction(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image')
     .every((l) => l.visible !== false && /hwseg channel/.test(l.shader || '')), null, { timeout: 30000 }).catch(() => {});
   await sleep(1500);                                                       // the lines follow the viewer
   im = await images(M);
   const boxes = await ticks();
-  check('Explore: the composite preset colors both stains (green, magenta, additive) and the line of NN follows',
+  check('Explore: showing NN gives both stains a color, added up, and its line follows',
     im.length === 2 && im.every((l) => l.visible !== false && /hwseg channel/.test(l.shader) && l.blend === 'additive')
-      && im[0].shaderControls.color === '#00ff00' && im[1].shaderControls.color === '#ff00ff' && JSON.stringify(boxes) === '[["YO",true],["NN",true],["LEC",false]]',
+      && im[0].shaderControls.color === '#ff5be0' && im[1].shaderControls.color === '#4be06b' && JSON.stringify(boxes) === '[["YO",true],["NN",true],["LEC",false]]',
     JSON.stringify({ layers: im.map((l) => [l.name, l.visible, (l.shaderControls || {}).color, l.blend]), boxes }));
   await M.page.screenshot({ path: shot('channels_explore.png') });
   // NN is now one of the manager's channels: opening the sample again must not add a second NN layer next to Explore's
@@ -649,7 +647,7 @@ const M = await openShell(ctxM, BASE + 'index.html?sub=MITU01&stain=YO&sample=90
   await M.page.click('#hw-display-close'); const shut = await where(); await M.page.keyboard.press('c'); const again = await where(); await M.page.keyboard.press('c');
   check('× closes it, C opens and closes it', !shut.open && again.open && !(await where()).open, JSON.stringify([shut, again]));
   await M.page.evaluate(() => { document.getElementById('ch-status').textContent = ''; }); await M.page.keyboard.press('Shift+C'); await M.page.waitForFunction(autoDone, null, { timeout: 120000 }).catch(() => {});
-  check('Shift + C is Auto, with the panel closed too', /auto window: [\d.]+/.test(await M.page.textContent('#ch-status')), await M.page.textContent('#ch-status'));
+  check('Shift + C is Auto, with the panel closed too', /^Set /.test(await M.page.textContent('#ch-status')), await M.page.textContent('#ch-status'));
 }
 await ctxM.close();
 

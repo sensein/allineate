@@ -19,6 +19,14 @@ const hashOf = (text: string) => labelContentHash(parseJsonText(text));
 const FIRST = LABELS_TEXT;
 const SECOND = withDocId(LABELS_TEXT, 'second-document');
 
+/** the document of an image that stands beside the first one */
+const PHOTO_ASSET = `f${'a'.repeat(64)}`;
+const PHOTO = (() => {
+  const d = JSON.parse(SECOND) as { volume: { asset: string } };
+  d.volume.asset = PHOTO_ASSET;
+  return JSON.stringify(d);
+})();
+
 /**
  * The tracing module as project-ui.js sees it (demo/trace-ui.js api): a loaded document passes through export untouched,
  * edits are added on top (here: one provenance record per edit), clear() starts a new store with a new session id.
@@ -28,14 +36,36 @@ class FakeTrace {
   rev = 0;
   loaded: string | null = null;
   edits = 0;
+  /** an image beside the first one (#461): whether it is there, and the document of its shapes */
+  stands = false;
+  photo: string | null = null;
+  async loadBeside(_asset: string, text: string) {
+    this.photo = text;
+    this.rev++;
+    return 1;
+  }
+  async exportAll() {
+    const first = this.loaded || this.edits ? await this.exportJson() : FIRST;
+    return [{ asset: null, role: null, text: first }, ...(this.photo ? [{ asset: PHOTO_ASSET, role: 'photo', text: this.photo }] : [])];
+  }
   info() {
-    return { grid: this.loaded || this.edits ? { level: 2 } : null, edits: (this.loaded ? 1 : 0) + this.edits, doc: this.doc };
+    const own = (this.loaded ? 1 : 0) + this.edits;
+    const grid = own || this.photo ? { level: 2 } : null;
+    const beside = this.stands ? [{ asset: PHOTO_ASSET, role: 'photo', edits: this.photo ? 1 : 0 }] : [];
+    return { grid, edits: own + (this.photo ? 1 : 0), own, beside, doc: this.doc };
   }
   clear() {
     this.doc += '-cleared';
     this.rev = 0;
     this.loaded = null;
     this.edits = 0;
+    this.photo = null;
+  }
+  unsaved() {
+    return null;
+  }
+  async isOf() {
+    return true;
   }
   async loadFile(f: File) {
     return this.loadJson(await f.text());
@@ -253,6 +283,49 @@ describe('project file in the page: saving a loaded project keeps every label do
     });
   }
 
+  it('an image beside the first one: its document comes in when the image is there, and is asked about when it was emptied (#461)', async () => {
+    const all = { trace: await hashOf(FIRST), 'trace-photo': await hashOf(PHOTO) };
+    await project.load(
+      await file([
+        { name: 'trace', text: FIRST },
+        { name: 'trace-photo', text: PHOTO },
+      ]),
+    );
+    const open = (window as unknown as { __project: { openBeside(h: unknown): Promise<void> } }).__project.openBeside;
+    expect(trace().photo).toBe(null);
+    trace().stands = true;
+    await open(current);
+    expect(trace().photo).toBe(PHOTO);
+    expect(await save()).toEqual(all);
+    trace().paint();
+    expect(await save()).toEqual({ ...all, trace: await hashOf(await trace().exportJson()) });
+    trace().photo = null;
+    trace().rev++;
+    answer = () => false;
+    expect(Object.keys(await save())).toEqual(['trace', 'trace-photo']);
+    expect(dialogs.at(-1)).toMatch(/The labels "trace-photo" .* were cleared in this view/);
+    trace().rev++;
+    trace().photo = null;
+    await open(current); // it stayed in the file, so it is there again
+    expect(trace().photo).toBe(PHOTO);
+    trace().photo = null;
+    trace().rev++;
+    answer = () => true;
+    expect(Object.keys(await save())).toEqual(['trace']);
+    const asked = dialogs.length;
+    trace().paint();
+    expect(Object.keys(await save())).toEqual(['trace']); // it does not come back
+    trace().photo = PHOTO;
+    trace().rev++;
+    expect(await save()).toMatchObject({ 'trace-photo': all['trace-photo'] }); // drawn on again: under the name that it had
+    expect(dialogs.length).toBe(asked);
+  });
+
+  it('shapes only on an image beside the first one: the file also says what the first image is (#461)', async () => {
+    Object.assign(trace(), { stands: true, photo: PHOTO });
+    expect(await save()).toEqual({ trace: await hashOf(FIRST), 'trace-photo': await hashOf(PHOTO) });
+  });
+
   it('labels cleared after loading: asks; OK leaves the shown document out, Cancel keeps it as loaded', async () => {
     await project.load(
       await file([
@@ -278,11 +351,91 @@ describe('project file in the page: saving a loaded project keeps every label do
     current = hookWith(new FakeTrace());
     trace().paint();
     const mine = await hashOf(await trace().exportJson());
-    answer = (m) => /A new view was opened/.test(m);
-    expect(await save()).toEqual({ trace: await hashOf(FIRST), second: await hashOf(SECOND), 'trace-2': mine });
+    const all = { trace: await hashOf(FIRST), second: await hashOf(SECOND), 'trace-2': mine };
     answer = () => false;
     expect(await save()).toEqual({ trace: mine });
-    expect(project.last?.msg).toContain('left out (you chose to)');
+    expect(project.last?.msg).toContain('2 document(s) of two-documents.allineate.zip left out (you chose to)');
+    answer = (m) => /A new view was opened/.test(m);
+    expect(await save()).toEqual(all); // asked again: the last file was without them
+    expect(questions()).toHaveLength(2);
+    expect(await save()).toEqual(all); // they are kept from now on, and nothing is asked
+    expect(questions()).toHaveLength(2);
+  });
+
+  // the shapes of an image come back with its project, as saved-shapes.ts does it
+  const another = () => {
+    current = hookWith(new FakeTrace());
+    trace().paint();
+    return current;
+  };
+  const backTo = (h: ProjectUiHook) => {
+    const p = project.shownIn(h)!;
+    current = hookWith(h.trace as unknown as FakeTrace);
+    project.follow(current, p);
+  };
+  const questions = () => dialogs.filter((d) => /A new view was opened/.test(d));
+  const start = async () => {
+    await project.load(await file([{ name: 'trace', text: FIRST }]));
+    answer = (m) => /A new view was opened/.test(m);
+    return current;
+  };
+
+  it('shapes saved on other images stay in the project: a save back on the first image has all of them (#587)', async () => {
+    const a = await start();
+    const b = another();
+    const two = await save();
+    expect(Object.keys(two)).toEqual(['trace', 'trace-2']);
+    backTo(a);
+    expect(await save()).toEqual(two);
+    const c = another();
+    trace().paint();
+    const three = await save();
+    expect(Object.keys(three)).toEqual(['trace', 'trace-2', 'trace-3']);
+    expect(questions()).toHaveLength(2);
+    for (const h of [a, b, c]) {
+      backTo(h);
+      expect(await save()).toEqual(three);
+    }
+    backTo(b);
+    trace().paint();
+    const more = await save();
+    expect(more).toEqual({ ...three, 'trace-2': await hashOf(await trace().exportJson()) });
+    backTo(a);
+    expect(await save()).toEqual(more);
+    expect(questions()).toHaveLength(2);
+  });
+
+  it('... also when the file of the other image was made without them, or was a label file; that image asks again (#587)', async () => {
+    for (const label of [false, true]) {
+      dialogs = [];
+      const a = await start();
+      const b = another();
+      const mine = await hashOf(await trace().exportJson());
+      answer = () => false;
+      if (label) (await project.labelFile(b)).written();
+      else expect(await save()).toEqual({ trace: mine });
+      backTo(a);
+      expect(await save()).toEqual({ trace: await hashOf(FIRST), 'trace-2': mine });
+      const n = questions().length;
+      backTo(b);
+      expect(await save()).toEqual({ trace: mine });
+      expect(questions()).toHaveLength(n + 1);
+      answer = (m) => /^Load the project file/.test(m);
+    }
+  });
+
+  it('shapes that were cleared and left out of the file do not come back under the name of others (#587)', async () => {
+    const a = await start();
+    trace().clear();
+    answer = (m) => /were cleared in this view|A new view was opened/.test(m);
+    expect(await save()).toEqual({});
+    const b = another();
+    expect(Object.keys(await save())).toEqual(['trace']);
+    backTo(a);
+    trace().paint();
+    const both = await save();
+    expect(Object.keys(both).sort()).toEqual(['trace', 'trace-2']);
+    expect(both['trace-2']).toBe(await hashOf(await (b.trace as unknown as FakeTrace).exportJson()));
   });
 
   it('a project loaded next replaces the documents kept from the first one', async () => {

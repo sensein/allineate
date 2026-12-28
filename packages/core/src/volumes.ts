@@ -178,14 +178,17 @@ export const zarrSourceUrl = (which: VolumeKind, id: string, base: string, token
  * and the sharper one where two overlap ('joined', issue #295, join.ts), or the counts of the former seam correction (true), which
  * the page no longer offers.
  */
-export type SlabValues = boolean | 'joined';
+export type SlabValues = boolean | 'joined' | 'places';
 
-/** The volume id of a stitched slab: its strips' zarr ids in slab order joined by `+`, then `~j` (joined) or `~s` (seams). */
+/**
+ * The volume id of a stitched slab: its strips' zarr ids in slab order joined by `+`, then `~j` (even illumination, at corrected places),
+ * `~p` (stored counts at corrected places) or `~s` (seams).
+ */
 export function slabVolumeId(ids: readonly string[], values: SlabValues = false): string {
-  return ids.join('+') + (values === 'joined' ? '~j' : values ? '~s' : '');
+  return ids.join('+') + (values === 'joined' ? '~j' : values === 'places' ? '~p' : values ? '~s' : '');
 }
 
-/** The strips and values of a stitched slab's volume id; `joined` (always with `even`) only where it holds */
+/** The strips and values of a stitched slab's volume id; `joined` only where it holds (~j and ~p) */
 export interface SlabId {
   ids: string[];
   seams: boolean;
@@ -195,10 +198,10 @@ export interface SlabId {
 
 /** The strips and values of a stitched slab's volume id (`slabVolumeId` back), or null when it is not one. */
 export function parseSlabId(id: string): SlabId | null {
-  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[sj])?$/);
+  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[sjp])?$/);
   if (!m) return null;
-  const joined = m[2] === '~j';
-  return { ids: (m[1] ?? '').split('+'), seams: m[2] === '~s', even: joined, ...(joined ? { joined } : {}) };
+  const joined = m[2] === '~j' || m[2] === '~p';
+  return { ids: (m[1] ?? '').split('+'), seams: m[2] === '~s', even: m[2] === '~j', ...(joined ? { joined } : {}) };
 }
 
 /** The URL of a stitched slab with other values; URLs that are not a stitched slab stay as they are. */

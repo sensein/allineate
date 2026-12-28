@@ -1949,6 +1949,17 @@ var EVEN_FROM = 0.01;
 var FADE_UM = 800;
 var at2 = (a, i) => a[i];
 var clip = (t) => Math.min(1, Math.max(0, t));
+function slabWarp(K, y) {
+  let i = 0;
+  while (i + 1 < K.length && K[i + 1][0] <= y) i++;
+  const a = K[i];
+  const b = K[i + 1];
+  if (!b || y <= a[0]) return [a[1], a[2], a[3]];
+  const t = (y - a[0]) / (b[0] - a[0]);
+  const near = clip((t - 0.5) / SPREAD + 0.5);
+  const ty = Math.abs(b[2] - a[2]) > EVEN_FROM * (b[0] - a[0]) ? t : near;
+  return [a[1] + (b[1] - a[1]) * near, a[2] + (b[2] - a[2]) * ty, a[3] + (b[3] - a[3]) * near];
+}
 var StripJoin = class {
   constructor(strips, knots, stain, sp, version = "", org) {
     this.knots = knots;
@@ -1990,16 +2001,7 @@ var StripJoin = class {
   fade;
   /** What to add to a page place at the page y `y` (um) to get the true one (um; z, y, x). The same for all stains. */
   warp(y) {
-    const K = this.knots;
-    let i = 0;
-    while (i + 1 < K.length && K[i + 1][0] <= y) i++;
-    const a = K[i];
-    const b = K[i + 1];
-    if (!b || y <= a[0]) return [a[1], a[2], a[3]];
-    const t = (y - a[0]) / (b[0] - a[0]);
-    const near = clip((t - 0.5) / SPREAD + 0.5);
-    const ty = Math.abs(b[2] - a[2]) > EVEN_FROM * (b[0] - a[0]) ? t : near;
-    return [a[1] + (b[1] - a[1]) * near, a[2] + (b[2] - a[2]) * ty, a[3] + (b[3] - a[3]) * near];
+    return slabWarp(this.knots, y);
   }
   /** the page y (um) that shows the true y `t` (um) */
   pageY(t) {
@@ -2230,6 +2232,9 @@ var Joins = class {
 
 // packages/core/src/host.ts
 var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
+
+// packages/core/src/autolook.ts
+var GAMMAS = Array.from({ length: 21 }, (_, i) => Math.round(0.4 * 7.5 ** (i / 20) * 100) / 100);
 
 // packages/core/src/chunkvalues.ts
 var VIEW_PIXELS = 512 * 512;
@@ -3511,12 +3516,24 @@ function withOnnx(workerUrl, o) {
   if (o.threads) u.searchParams.set("threads", String(o.threads));
   return u.href;
 }
+function withSettings(job, settings) {
+  const names = Object.keys(settings ?? {});
+  if (!names.length) return job;
+  const decode = job.onnx?.decode;
+  for (const n of names)
+    if (!decode || !Object.hasOwn(decode, n) || typeof decode[n] !== "number" || !Number.isFinite(settings[n]))
+      throw new RangeError(`${job.model}: the setting ${n} cannot be changed`);
+  return { ...job, onnx: { ...job.onnx, decode: { ...job.onnx.decode, ...settings } } };
+}
 var DEFAULT_CACHE_BYTES = 512 * 2 ** 20;
 var DEFAULT_MEMORY_BYTES = 2 ** 30;
 var SegRuntime = class {
   constructor(o) {
     this.o = o;
-    this.scheduler = new JobScheduler({ lanes: { view: "latest", link: "queue" }, ...o.onEvent ? { onEvent: o.onEvent } : {} });
+    this.scheduler = new JobScheduler({
+      lanes: { view: "latest", link: "queue", shapes: "queue" },
+      ...o.onEvent ? { onEvent: o.onEvent } : {}
+    });
     this.cache = new ByteLru(o.cacheBytes ?? DEFAULT_CACHE_BYTES, Infinity, o.memoryBytes ?? DEFAULT_MEMORY_BYTES);
     this.limits = { ...DEFAULT_LIMITS, ...o.limits };
   }
@@ -3572,7 +3589,7 @@ var SegRuntime = class {
   /** run a job now (callers that need ordering submit it to the scheduler) */
   async run(P, o = {}) {
     await this.init();
-    const job = this.resolve(P, !!o.fresh);
+    const job = withSettings(this.resolve(P, !!o.fresh), o.settings);
     return runJob(job, this.backend(job.backend), { ...this.limits, cache: this.cache, ...o });
   }
   /** the exposure window of a field of view (in the worker when there is one) */
@@ -3705,5 +3722,6 @@ export {
   webgpuFailure,
   weightsOf,
   withOnnx,
+  withSettings,
   zSlab
 };
