@@ -1374,7 +1374,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     get busy() { return work.size > 0; }, settled, loadJson, loadFile,
     // take mark() before an export starts and give it to saved() once the file is out: what was drawn in between stays unsaved
     unsaved, mark: () => ({ ...mark(), without: [...coming.values(), ...onlyOutlines()].map(idOf) }),
-    saved(m) { saved = m; away = null; own.clear(); without.clear(); for (const id of m.without) without.add(id); fileNow(); heard(); },   // the person was asked about what is away, and about these (shell.js)
+    /** first: the file has only the labels of the first image; what is on others stays as it was saved before (#461) */
+    saved(m, first = false) { saved = first && besides.size ? { ...m, edits: new Set([...editsOn(null, [...m.edits]), ...[...saved.edits].filter(onOf)]) } : m; away = null; own.clear(); without.clear(); for (const id of m.without) without.add(id); fileNow(); heard(); },   // the person was asked about what is away, and about these (shell.js)
     /** goes up when the view that the tab keeps for a reload may have a text of a comment that was deleted since */
     get renew() { return renew; },
     /** how many shapes wait for the person's approval of their layer (#531). Not those that the person has saved without */

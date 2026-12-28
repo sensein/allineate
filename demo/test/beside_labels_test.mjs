@@ -70,6 +70,17 @@ check('back on the first image: the second one has the newest shapes, and nothin
 await p.evaluate(([x]) => window.__shell.hook().trace.edit(x, { op: 'remove' }), [c]); g = await save('removed'); check('a shape that was deleted there is gone from the file', idsIn(g, 'trace-photo') === '' && idsIn(g, 'trace') === a, JSON.stringify([g.names, idsIn(g, 'trace-photo')]));
 await p.screenshot({ path: path.join(SHOTS, 'beside_labels.png') });
 
+// ---- the label file has the first image only: what changed on the second one is still to save
+await fresh(f.at, 1); await beside(); await p.evaluate(([x]) => window.__shell.hook().trace.edit(x, { op: 'translate', d: [5, 5] }), [c]);
+{ const got = p.waitForEvent('download', { timeout: 60000 }); await p.evaluate(() => document.getElementById('trace-export').click()); await p.waitForSelector('#export-dialog[open]', { timeout: 60000 }); await p.click('#export-dialog-named'); await got; await sleep(500); }
+check('after "Export labels" the change on the second image is still unsaved', await p.evaluate(() => !!window.__shell.hook().trace.unsaved())); g = await save('exported');
+check('... and the project has it', corner(g).map(Math.round).join() === '55,65' && !(await p.evaluate(() => window.__shell.hook().trace.unsaved())), JSON.stringify(corner(g)));
+
+// ---- cleared, and left out of the file
+await p.evaluate(() => window.__shell.hook().trace.clear()); await draw(); g = await save('without'); check('labels that were cleared on the second image are left out when the person says so', g.names === 'trace' && g.asked === 1, JSON.stringify([g.names, g.asked]));
+await draw(); g = await save('still'); check('they do not come back with the next change', g.names === 'trace' && !g.asked, JSON.stringify([g.names, g.asked]));
+{ const d = await drawOn(id); g = await save('again'); check('drawn on again, it has one document, under its name', g.names === 'trace,trace-photo' && idsIn(g, 'trace-photo') === d && !g.asked, JSON.stringify([g.names, g.asked])); }
+
 // ---- shapes on the second image only
 await fresh(); await beside(); const only = await drawOn(id); g = await save('only'); check('with shapes on the second image only, the file also says what the first one is', g.names === 'trace,trace-photo' && idsIn(g, 'trace') === '' && g.doc.trace.volume.asset === f.doc.trace.volume.asset && idsIn(g, 'trace-photo') === only, g.names);
 await fresh(g.at, 0); await beside(); const said = await p.evaluate(() => window.__project.last); check('... and it opens', said.ok && await on(id) === only, JSON.stringify([said, await on(id)]));

@@ -312,6 +312,13 @@ describe('project file in the page: saving a loaded project keeps every label do
     trace().rev++;
     answer = () => true;
     expect(Object.keys(await save())).toEqual(['trace']);
+    const asked = dialogs.length;
+    trace().paint();
+    expect(Object.keys(await save())).toEqual(['trace']); // it does not come back
+    trace().photo = PHOTO;
+    trace().rev++;
+    expect(await save()).toMatchObject({ 'trace-photo': all['trace-photo'] }); // drawn on again: under the name that it had
+    expect(dialogs.length).toBe(asked);
   });
 
   it('shapes only on an image beside the first one: the file also says what the first image is (#461)', async () => {

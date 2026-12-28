@@ -46,7 +46,7 @@ export function installProject({ $, codes = null, sources = () => [], hook, uiSt
   // doc and rev identify the tracing store the shown document `active` went into, so a save can tell whether it changed. After a save the
   // documents are those of the new file (saved: true; left: the names of those that were cleared here and are not in it), so a save on another image keeps them as they were last saved (#556).
   // A save on an image that the project did not have adds its shapes to the project (#587); ask: the person left the other documents out of that file, so Save asks again there.
-  // beside: the documents that this view has of images beside the first one: { asset, name, text }, text as it was read or last saved.
+  // beside: the documents that this view has of images beside the first one: { asset, name, text }, text as it was read or last saved (null: it was cleared here).
   // id: one object for each project loaded, with the names that its documents have had
   // unopened: the view of a project file whose labels could not be opened ({ view, file }): Save asks before it writes it without them (#526)
   const state = { busy: false, last: null, project: null, unopened: null };
@@ -68,14 +68,14 @@ export function installProject({ $, codes = null, sources = () => [], hook, uiSt
   const docsOf = async (h, main, p = null, o = {}) => (await inViewer(h, h.trace.exportAll(o))).filter((d) => d.asset || !p || h.trace.info().own || !p.docs.length).map(({ asset, role, text }) => {
     const b = asset && p && (p.beside || []).find((x) => x.asset === asset); return { asset, text, name: !asset ? main : b ? b.name : p ? freeName(p, `trace-${role}`) : `trace-${role}` };
   });
-  /** Call it before a file is made of the labels of view `h`. What it gives back takes, once the file is out, the documents that the project has from now on;
+  /** `part`: the file does not have all that changed in the view, so the next save looks again. Call it before a file is made of the labels of view `h`. What it gives back takes, once the file is out, the documents that the project has from now on;
    *  `mine`: those of this view, when the project did not have them; `now`: those of this view, when it did. Without it a save on another image would leave that one out (#587) */
   const filePoint = (h) => {
     const p = shows.get(h), k = state.project, { doc, rev } = k ? { doc: h.trace.info().doc, rev: h.trace.rev } : {};
-    return ({ docs, mine = [], active = null, now = null, ask = false }) => {
+    return ({ docs, mine = [], active = null, now = null, ask = false, part = false }) => {
       if (p) {
         const has = new Set(docs.map((d) => d.name)), gone = p.docs.filter((d) => shownNames(p).includes(d.name) && !has.has(d.name)); for (const n of has) p.id.add(n);
-        Object.assign(p, { docs: [...plainDocs(docs), ...gone], left: gone.map((d) => d.name), doc, rev, saved: true, ask, ...(now ? { beside: besideIn(now) } : {}) }); return;
+        Object.assign(p, { docs: [...plainDocs(docs), ...gone], left: gone.map((d) => d.name), doc, rev: part ? null : rev, saved: true, ask, ...(now ? { beside: [...besideIn(now), ...(p.beside || []).filter((b) => !now.some((d) => d.asset === b.asset)).map((b) => ({ ...b, text: null }))] } : {}) }); return;   // one that was cleared keeps its name, as `active` does; what the file still has of it comes in again (attach)
       }
       const other = state.project; if (!mine.length || !k || !other || other.id !== k.id) return;
       for (const d of mine) k.id.add(d.name);
@@ -124,14 +124,15 @@ export function installProject({ $, codes = null, sources = () => [], hook, uiSt
     if (own && !kept.ask) {                                                        // ask: its last file was without the others, by choice
       if (has && ti.doc === kept.doc && t.rev === kept.rev) { const labels = inFile(kept); return { labels, said: [...labels.filter((d) => !rest.includes(d)).map((d) => `"${d.name}" (${was})`), ...asLoaded] }; }
       const now = has ? await current(act, kept) : [], empty = new Set(ti && ti.own ? [] : [act]);   // the document of the first image is there without shapes, too
-      const gone = kept.docs.filter((d) => shownNames(kept).includes(d.name) && (empty.has(d.name) ? holds(d) || !now.length : !now.some((n) => n.name === d.name))).map((d) => d.name);
+      const there = kept.docs.filter((d) => d.name === act || !(kept.left || []).includes(d.name) || now.some((n) => n.name === d.name));   // not what the person left out before of an image beside the first one
+      const gone = there.filter((d) => shownNames(kept).includes(d.name) && (empty.has(d.name) ? holds(d) || !now.length : !now.some((n) => n.name === d.name))).map((d) => d.name);
       const changed = now.filter((d) => !gone.includes(d.name)), saying = changed.map((d) => `"${d.name}" (with your changes)`);
-      if (!gone.length) return { labels: withNow(kept.docs, now), said: [...saying, ...asLoaded], then: { docs: withNow(kept.docs, now), now } };
+      if (!gone.length) return { labels: withNow(there, now), said: [...saying, ...asLoaded], then: { docs: withNow(there, now), now } };
       // the shown labels were cleared (or undone)
       const all = gone.map((n) => `"${n}"`).join(', '), one = gone.length === 1;
       const drop = window.confirm(`The labels ${all} loaded from ${file} were cleared in this view. Save without them?\n\nOK leaves ${all} out`
         + `${rest.length ? ` (the other ${rest.length} document(s) are kept)` : ''}. Cancel keeps ${one ? 'it' : 'them'} ${was}.`);
-      const labels = drop ? withNow(kept.docs, now).filter((d) => now.includes(d) || !gone.includes(d.name)) : withNow(kept.docs, changed);
+      const labels = drop ? withNow(there, now).filter((d) => now.includes(d) || !gone.includes(d.name)) : withNow(there, changed);
       return { labels, said: [...saying, ...gone.map((n) => (drop ? `"${n}" left out (you chose to)` : `"${n}" (${was}; cleared in this view)`)), ...asLoaded], then: { docs: labels, now } };
     }
     const docs = own ? rest : inFile(kept), active = own ? act : freeName(kept), mine = has ? await current(active, own ? kept : { id: kept.id, docs }) : [], then = own ? { docs: [...docs, ...mine], now: mine } : { docs, mine, active };
@@ -361,7 +362,7 @@ export function installProject({ $, codes = null, sources = () => [], hook, uiSt
     const f = filePoint(h), named = await inViewer(h, h.trace.exportJson()), omitted = anonymous ? await inViewer(h, h.trace.exportJson({ anonymous: true })) : named;
     return { named, omitted, written: () => {
       const p = shows.get(h), k = state.project;
-      if (p) f({ docs: withNow(inFile(p), [{ name: p.active, text: named }]), ask: p.ask }); else if (k) f({ docs: inFile(k), mine: [{ name: freeName(k), text: named }], active: freeName(k), ask: true });   // the next Save there asks about the others
+      if (p) f({ docs: withNow(inFile(p), [{ name: p.active, text: named }]), ask: p.ask, part: !!h.trace.unsaved() }); else if (k) f({ docs: inFile(k), mine: [{ name: freeName(k), text: named }], active: freeName(k), ask: true });   // the next Save there asks about the others
     } };
   }
   window.__project = { shownIn, follow, openFor, openBeside, idOf: () => (state.project ? state.project.id : null), labelFile, save: guarded(save, NOT_SAVED), load: guarded(load, NOT_OPENED), loadLabels: guarded(loadLabels, NOT_OPENED), addComments: guarded(addComments, NOT_ADDED), takes, otherSets: (h) => (!state.project ? 0 : h === state.project.hook ? others(state.project).length : inFile(state.project).length), get busy() { return state.busy; }, get last() { return state.last; } };   // also for tests
