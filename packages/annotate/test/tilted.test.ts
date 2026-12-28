@@ -58,8 +58,8 @@ describe('pictures cut at an angle (#461)', () => {
       [200, 200],
       [200, 100],
     ] as const;
-    expect(tiltedBox(q, ring, vol)).toBe(2 * 11 * 11);
-    expect(tiltedBox({ ...q, point_um: [500, 0, 0] }, ring, vol)).toBe(0);
+    expect(tiltedBox(q, ring, vol)).toEqual({ box: 2 * 11 * 11, work: 3 * 11 * 11 });
+    expect(tiltedBox({ ...q, point_um: [500, 0, 0] }, ring, vol)).toEqual({ box: 0, work: 0 });
   });
   it('takes only a plane that a label document takes', () => {
     for (const bad of [

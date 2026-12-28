@@ -307,8 +307,10 @@ some places are off by more than 4 mm. The menu of the MRI view says so too.
 pixels of the upright photo, and it stays on it at every depth. The list says **on the photo**. The size is in pixels. It is not in the
 views of the stains, and it says nothing about their voxels.
 
-In the MRI, shapes cannot be drawn or changed yet. There, dragging with **Select** moves the image, also on a point of a shape. With the
-other tools, hold Space and drag, or drag with the middle button.
+**Draw on the MRI:** this works in the same way. The shape lies on the plane of the slab that you see, and its points are places in the MRI, so it stays
+right when the MRI is placed better later. It fills the MRI voxels that the plane passes through. These are about 0.16 mm thick, so you see the shape on
+the planes of the slab close to it, and a click on it in the list goes there. The list says **drawn on the MRI**, and the size is in mm². An outline whose
+box holds more than 32 million MRI voxels cannot be filled: turn **Close and fill** off, or draw it in parts.
 
 For some slabs the files put strips at wrong places. The page shows the strips at corrected places, and the MRI and
 the photo follow them. With **Strips where the files put them** on, the page names each strip that is more than 0.24 mm off (two voxels of the MRI), and says how far.
@@ -326,7 +328,7 @@ pressed too. In a view of stains the panel has the stains: tick the ones that th
 the photo or another slab it has the settings of that picture, as for an [opened image](CHANNELS.md#views-side-by-side).
 
 The choice stays when you open the next slab and when you go to Annotate. Links and project files keep it. A shape
-that you draw in a view of stains shows in all of them. One that you draw on the photo shows on the photo only. Models, exports and labels do not depend on the views.
+that you draw in a view of stains shows in all of them. One that you draw on the photo or the MRI shows there only. Models, exports and labels do not depend on the views.
 
 ### Compare stains and sections
 
@@ -619,8 +621,8 @@ shapes are not filled, with an option to omit your current name. Then it downloa
 - the painted labels of each label set;
 - a provenance record and a reference to the volume.
 
-With shapes on the photo, too, you get a ZIP with two label files: `labels-trace.json` for the stains and `labels-trace-photo.json` for the photo.
-**Load labels** reads each of them. The one of the photo needs the photo beside the image.
+With shapes on the photo or the MRI, too, you get a ZIP with a label file for each: `labels-trace.json` for the stains, `labels-trace-photo.json` for the
+photo and `labels-trace-mri.json` for the MRI. **Load labels** reads each of them. Those of the photo and the MRI need that picture beside the image.
 
 **Load labels** (in the same place) opens such a file again for the same volume. The evaluation code in `src/hwseg/` reads
 the same format. A label file made before outlines could have holes (label format older than 1.4.0) is not opened: the page

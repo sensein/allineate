@@ -447,7 +447,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   /** the time of a new shape: now, or just after the last shape when that has a later time (a file from a computer whose clock is ahead): shapes are numbered by it */
   const drawnAt = () => { let t = Date.now(); for (const s of [...store.shapes, ...making]) t = Math.max(t, Date.parse(s.created) + 1 || 0); return new Date(Math.min(t, Date.UTC(9999, 11, 31))).toISOString(); };
   const TOO_SMALL = 'Too small to keep. Zoom in, or draw it larger.';
-  const TOO_WIDE = `This outline is too large to fill on this image: the box around it holds more than ${MAX_CUT_BOX / 1e6} million voxels. Turn Fill off, or draw it in parts.`;
+  const TOO_WIDE = `This outline is too large to fill on this image: the box around it holds more than ${MAX_CUT_BOX / 1e6} million voxels. Turn “Close and fill” off, or draw it in parts.`;
   const fail = (msg, plain) => { failWhy = msg.replace(/^trace: /, ''); note(msg, plain, 'error'); return null; };
   // The viewer's page was loaded again alone, and the page around is about to put its shapes back (#568): what a person does here waits for them
   const shapesOut = () => { try { return window.parent !== window && !!window.parent.__shapesOut && window.parent.__shapesOut(); } catch (e) { return false; } };
@@ -493,7 +493,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (store.shapes.some((q) => q.id === base.id)) return fail(`trace: a shape with id ${base.id} is already in the view`);
     let e, n = 0, changed = 0, r = null;
     if (filled) {
-      const boxVox = plane ? tiltedBox(plane, vertices, g.volume) : (hi[0] - lo[0] + 2) * (hi[1] - lo[1] + 2);
+      const boxVox = plane ? tiltedBox(plane, vertices, g.volume).box : (hi[0] - lo[0] + 2) * (hi[1] - lo[1] + 2);
       if (budget && boxVox > budget.left) { budget.hit = true; failWhy = 'voxel budget'; return null; }
       if (budget) budget.left -= boxVox;
       if (plane && boxVox > MAX_CUT_BOX) return fail(`trace: ${TOO_WIDE}`);
@@ -971,7 +971,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     let edit, n = 0, r = null;
     if (next.closed && next.fill) {
       let lo = [Infinity, Infinity], hi = [-Infinity, -Infinity]; for (const v of r0.vertices) { lo = [Math.min(lo[0], v[0]), Math.min(lo[1], v[1])]; hi = [Math.max(hi[0], v[0]), Math.max(hi[1], v[1])]; }
-      if (s.plane ? tiltedBox(s.plane, r0.vertices, g.volume) > MAX_CUT_BOX : (hi[0] - lo[0] + 2) * (hi[1] - lo[1] + 2) > MAX_BOX) throw new Error(s.plane ? TOO_WIDE : `the edited outline would span more than ${MAX_BOX / 1e6}M voxels`);
+      if (s.plane ? tiltedBox(s.plane, r0.vertices, g.volume).box > MAX_CUT_BOX : (hi[0] - lo[0] + 2) * (hi[1] - lo[1] + 2) > MAX_BOX) throw new Error(s.plane ? TOO_WIDE : `the edited outline would span more than ${MAX_BOX / 1e6}M voxels`);
       r = await (s.plane ? pyFillCut(r0.vertices, s.plane, g.volume, 0, 0) : pyFill(r0.vertices, shape2, spacing, 0, 0));
       for (const v of r.mask) n += v ? 1 : 0;
       if (!n) throw new Error('the edited outline would enclose no voxel centre: not changed');
@@ -1078,9 +1078,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   /** outlines a rebuild would fill and their bounding boxes in label voxels at the label level (for the automatic budget) */
   function estimate({ items, idx }, level) {
     const full = 2 ** Math.max(0, Math.round(+level) || 0); let outlines = 0, voxels = 0;
-    for (const { a, m } of items) {
+    for (const { a, m, role } of items) {
       if (outlineSkipReason(m, TRACE_TASKS) || !Array.isArray(a.points) || a.points.length < 4) continue;
-      const pts = a.points.slice(0, -1), flat = m.on && readPlane(m.plane); if (flat) { const v = volumeOn(m.on, items); outlines++; if (v && pts.every((p) => Array.isArray(p) && p.length === 3)) voxels += tiltedBox(flat, verticesOf(flat, pts), v); continue; }
+      const pts = a.points.slice(0, -1), flat = m.on && readPlane(m.plane); if (flat) { const v = volumeOn(m.on, items); outlines++; if (v && pts.every((p) => Array.isArray(p) && p.length === 3)) voxels += tiltedBox(flat, verticesOf(flat, pts), v).work; continue; } if (role === 'mri') continue;   // without its plane it is left out
       const ax = m.on ? 'z' : constantAxis(pts, idx, 0.1); if (!ax) continue; const at = m.on ? { x: 0, y: 1 } : idx, f = m.on ? 1 : full;
       const span = (i) => { let lo = Infinity, hi = -Infinity; for (const p of pts) { lo = Math.min(lo, p[i]); hi = Math.max(hi, p[i]); } return (hi - lo) / f + 2; };
       const [pa, pb] = inPlaneAxes(ax); outlines++; voxels += span(at[pa]) * span(at[pb]);

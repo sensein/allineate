@@ -1935,12 +1935,18 @@ def polygon_rings(geometry: dict) -> list[np.ndarray]:
 
 def in_rings(p: np.ndarray, rings: list[np.ndarray]) -> np.ndarray:
     """Which points (rows of ``p``, in the plane) an odd number of ``rings`` go around; ties fall as in :func:`polygon_mask`."""
+    order = np.argsort(p[:, 0], kind="stable")                     # so that an edge meets only the points between its two ends
+    x, y = p[order, 0], p[order, 1]
     inside = np.zeros(len(p), bool)
     for r in rings:
-        for (a0, b0), (a1, b1) in zip(r, np.roll(r, -1, axis=0)):
-            if a0 != a1:
-                inside ^= (p[:, 0] >= min(a0, a1)) & (p[:, 0] < max(a0, a1)) & (p[:, 1] < b0 + (p[:, 0] - a0) * (b1 - b0) / (a1 - a0))
-    return inside
+        q = np.roll(r, -1, axis=0)
+        first, last = (np.searchsorted(x, f(r[:, 0], q[:, 0])) for f in (np.minimum, np.maximum))
+        for (a0, b0), (a1, b1), i, j in zip(r, q, first, last):
+            if i < j:
+                inside[i:j] ^= y[i:j] < b0 + (x[i:j] - a0) * (b1 - b0) / (a1 - a0)
+    out = np.zeros(len(p), bool)
+    out[order] = inside
+    return out
 
 
 def on_tilted(p: np.ndarray, geometry: dict, reach_um: float) -> np.ndarray:

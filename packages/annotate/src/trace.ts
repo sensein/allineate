@@ -1197,3 +1197,6 @@ export function rescaleLabels(text: string, from: Vec3, to: Vec3, pixelAxes: rea
   delete lab.history;
   return JSON.stringify(doc);
 }
+
+// shapes on a picture that is cut at an angle to its own axes (#461)
+export * from './tilted.js';
