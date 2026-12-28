@@ -64,7 +64,7 @@ const live = (all) => Object.fromEntries(Object.entries(all).map(([k, v]) => [k,
 
 // ---- the live site keeps drafts
 const p = await ctx.newPage();
-await p.goto(LIVE + '?app=explore'); await app(p);
+await p.goto(LIVE + '?app=explore&sub=MITU01'); await app(p);
 const example = await p.inputValue('#pycode');
 await ctl(p, '#pycode', '# code of the live site'); await ctl(p, '#trace-annotator', 'live annotator'); await keep(p, 'live');
 await frame(p).evaluate(() => localStorage.setItem('viewer', 'live'));   // Neuroglancer keeps the sign-in of a data server there
@@ -77,7 +77,7 @@ check('the live site keeps its drafts under the names they always had', before.l
 const EMPTY = { code: example, name: null, notes: 0, annotator: '', who: null, set: null };
 const nested = [['sandbox', SANDBOX, 'staging/'], ['preview', PR, 'pr-1/']];
 for (const [who, base, prefix] of nested) {
-  await p.goto(base + '?app=explore'); await app(p);
+  await p.goto(base + '?app=explore&sub=MITU01'); await app(p);
   const first = await reads(p); check(`${who}: shows nothing of the live site's drafts`, same(first, EMPTY), JSON.stringify(first));
   check(`${who}: nor does the viewer's frame`, await frame(p).evaluate(() => localStorage.getItem('viewer')) === null);
   await keep(p, 'gone'); await p.evaluate(async () => { localStorage.clear(); sessionStorage.clear(); await new Promise((ok) => { indexedDB.deleteDatabase('sandbox-test').onsuccess = ok; }); });
@@ -89,12 +89,12 @@ for (const [who, base, prefix] of nested) {
 }
 check('the site uses no cookies and no Cache storage, which would be shared', !before.cookie && !before.caches.length, JSON.stringify([before.cookie, before.caches]));
 for (const [who, base] of [['live', LIVE], ...nested]) {
-  await p.goto(base + '?app=explore'); await app(p); const r = await reads(p);
+  await p.goto(base + '?app=explore&sub=MITU01'); await app(p); const r = await reads(p);
   check(`${who}: has its own drafts again`, same(r, { code: `# code of the ${who === 'live' ? 'live site' : who}`, name: who, notes: 1, annotator: `${who} annotator`, who, set: `a set of ${who}` }), JSON.stringify(r));
 }
 // a server reads an oddly encoded address in another way than the browser: here it gives the preview's page, and the live site's page with the preview's scripts
 for (const odd of ['.%2F', '..%2F']) {
-  await p.goto(`${PR}${odd}?app=explore`); await app(p); const r = await reads(p), says = await p.evaluate(() => document.getElementById('site-label')?.innerText || '');
+  await p.goto(`${PR}${odd}?app=explore&sub=MITU01`); await app(p); const r = await reads(p), says = await p.evaluate(() => document.getElementById('site-label')?.innerText || '');
   check(`preview: at the address ${odd}, too, it has its label and its own drafts`, r.name === 'preview' && r.code === '# code of the preview' && says.startsWith('Preview of pull request 1'), JSON.stringify([says, r]));
 }
 
@@ -115,7 +115,7 @@ for (const [who, base] of nested) {
   check(`${who}: the front page says what it is, with a link to the live site`, l && l.text.startsWith(TEXT[who]) && l.seen && same(l.links, LINKS[who]), JSON.stringify(l));
   check(`${who}: it stands above the front page and covers nothing of it`, await t.evaluate(() => { const f = document.getElementById('front').getBoundingClientRect(), b = document.getElementById('site-label')?.getBoundingClientRect(); return !!b && b.bottom <= f.top + 0.5; }));
   const fits = await t.evaluate(() => [document.documentElement.scrollHeight, innerHeight]); check(`${who}: the front page fits in the window with it`, fits[0] <= fits[1], fits.join());
-  await t.goto(base + '?app=explore'); await app(t);
+  await t.goto(base + '?app=explore&sub=MITU01'); await app(t);
   for (const mode of ['explore', 'annotate', 'review', 'workbench']) { await t.evaluate((m) => window.__modes.setMode(m), mode); await t.waitForTimeout(700); l = await label(t); await t.screenshot({ path: path.join(OUT, `label-${who}-${mode}.png`) });
     check(`${who}: the label is seen in ${mode} and covers nothing`, l && l.text.startsWith(TEXT[who]) && l.seen && l.free && l.h < 40, JSON.stringify(l)); }
   await t.setViewportSize({ width: 700, height: 900 }); await t.waitForTimeout(500); l = await label(t); await t.screenshot({ path: path.join(OUT, `label-${who}-narrow.png`) }); check(`${who}: also in a narrow window`, l && l.seen, JSON.stringify(l));
@@ -135,7 +135,7 @@ check('sandbox: a stitched slab opens, served by the sandbox\'s own worker', ...
 const scopes = await a.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).map((r) => r.scope).sort()); check('each site has its own worker', same(scopes, [LIVE, PR, SANDBOX]), scopes.join());
 const url = await a.evaluate(() => window.__shell.shareUrl()), b = await ctx.newPage(); await b.goto(url); check('a link made in the sandbox opens in the sandbox', ...(await slab(b))); await b.close();
 await ctl(a, '#trace-annotator', 'tester'); const [dl] = await Promise.all([a.waitForEvent('download', { timeout: 120000 }), press(a, '#proj-save')]), file = path.join(OUT, 'sandbox.allineate.zip'); await dl.saveAs(file);
-const c = await ctx.newPage(); await c.goto(SANDBOX + '?app=explore'); await app(c); await c.setInputFiles('#proj-load', file);
+const c = await ctx.newPage(); await c.goto(SANDBOX + '?app=explore&sub=MITU01'); await app(c); await c.setInputFiles('#proj-load', file);
 await c.waitForFunction(() => window.__project.last && !window.__project.busy, null, { timeout: 200000 }).catch(() => {}); check('a project file made in the sandbox opens in the sandbox', ...(await slab(c)));
 const end = live(await raw(p)), was = live(before), kept = (k) => Object.keys(was[k]).every((name) => same(end[k][name], was[k][name]));   // the live site was open again meanwhile: it may have added to them
 check('at the end the live site\'s drafts are as they were', kept('local') && kept('dbs'), JSON.stringify(end));

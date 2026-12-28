@@ -255,6 +255,7 @@ had. A site served by itself, such as the artifact of a CI run, uses the plain n
 | `sessionStorage` (one tab) | annotator's name, the open review, the background, lists from DANDI | its own entries, likewise |
 | IndexedDB | review sets with their answers, folders opened before | its own databases, `staging/allineate-reviews` and so on |
 | Messages between tabs (`BroadcastChannel`) | "this review is open in another tab" | its own channel |
+| Web Locks | the random id of a tab's unsaved work, while that tab is open | shared with the live site; as the ids are random, nothing is mixed up |
 | Service worker | nothing; it passes on the volumes that the page computes | its own, see "Base path" |
 | The browser's cache of files | files by address | its own addresses |
 | Cookies, Cache storage | not used; `packages/core/test/nested-site.test.ts` fails when code starts to | |

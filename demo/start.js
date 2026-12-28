@@ -51,7 +51,7 @@
         store?.removeItem(AGAIN_KEY);
         return plain;
       }
-      const { explore, corrected, aligned, talk } = k.again ?? { explore: "view" };
+      const { explore, corrected, aligned, talk, numbers } = k.again ?? { explore: "view" };
       return {
         search: k.search,
         hash: k.hash,
@@ -59,7 +59,8 @@
           explore: explore === "browse" ? "browse" : "view",
           corrected: !!corrected,
           aligned: !!aligned,
-          ...talk === void 0 ? {} : { talk }
+          ...talk === void 0 ? {} : { talk },
+          ...numbers === void 0 ? {} : { numbers }
         }
       };
     } catch {
@@ -150,12 +151,17 @@
     ["alpha", "opacity", isSingle],
     ["even", "even illumination", isSingle],
     ["seams", "seams", isSingle],
-    ["places", "places of the strips", isSingle],
+    ["places", "version of the places of the strips", isSingle],
+    ["strips", "places of the strips", isSingle],
     ["views", "views side by side", hasViews],
+    ["looks", "settings of the MRI, the photo and other slabs", isRecord],
     ["ch", "channels", hasChannels],
     ["annotate", "Annotate", isRecord],
     ["review", "Review", isRecord],
-    ["explore", "list of Explore", isRecord]
+    ["explore", "list of Explore", isRecord],
+    ["regions", "regions", isRecord],
+    ["fill", "fill of the annotations", isRecord],
+    ["numbers", "numbers of the shapes", isRecord]
   ];
   function readableChoices(ui) {
     const out = { ...ui };
@@ -242,30 +248,30 @@
     return readableView(saved);
   }
 
-  // packages/app/src/modes/pane.ts
-  var PANE_KEY = "hw-py-pane";
-  var PANE_MIN_W = 300;
-  var PANE_MIN_H = 160;
-  var defaultPane = () => ({ open: true, w: 0, h: 0 });
-  var size = (x, min) => typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.max(min, Math.round(x)) : 0;
-  function parsePane(raw) {
-    const d = defaultPane();
-    if (!raw) return d;
-    try {
-      const o = JSON.parse(raw);
-      if (!o || typeof o !== "object") return d;
-      return { open: typeof o.open === "boolean" ? o.open : d.open, w: size(o.w, PANE_MIN_W), h: size(o.h, PANE_MIN_H) };
-    } catch {
-      return d;
-    }
-  }
-  var LIST_KEY = "hw-explore-panel";
-  var LIST_WIDTHS = ["list", "thumbs", "closed"];
-  var parseListWidth = (raw) => LIST_WIDTHS.find((w) => w === raw) ?? "list";
-
   // packages/app/src/modes/state.ts
   var MODES = ["explore", "annotate", "review", "workbench"];
   var isMode = (x) => typeof x === "string" && MODES.includes(x);
+  var MODE_SPECS = {
+    explore: {
+      label: "Explore",
+      hint: "Browse the samples and stains of DANDI 000108; open one in the viewer",
+      layout: "keep",
+      ui: { showTopBar: null, showLayerPanel: null }
+    },
+    annotate: { label: "Annotate", hint: "Trace regions plane by plane", layout: "xy", ui: { showTopBar: false, showLayerPanel: false } },
+    review: {
+      label: "Review",
+      hint: "Judge labeled structures, or a queue of views",
+      layout: "xy",
+      ui: { showTopBar: false, showLayerPanel: false }
+    },
+    workbench: {
+      label: "Workbench",
+      hint: "All controls, and Python on the view",
+      layout: "keep",
+      ui: { showTopBar: null, showLayerPanel: null }
+    }
+  };
   var EXPLORE_GROUPS = ["dataset", "subject", "contrast", "region", "month"];
   var EXPLORE_ORDERS = ["position", "section", "date"];
   var EXPLORE_FILTERS = ["dataset", "subject", "contrast", "region", "text"];
@@ -294,25 +300,25 @@
     const u = obj(ui);
     const asked = q.get("app");
     const raw = asked === "workbench" ? asked : (u.app === "workbench" ? null : u.app) ?? asked ?? void 0;
-    const session2 = newSession();
+    const session3 = newSession();
     let notice = "";
     if (raw !== void 0) {
-      if (isMode(raw)) session2.mode = raw;
+      if (isMode(raw)) session3.mode = raw;
       else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
     }
-    session2.annotate = decodeAnnotate(u.annotate);
+    session3.annotate = decodeAnnotate(u.annotate);
     const rv = obj(u.review);
     const seed = int(rv.seed, 0, 2 ** 31 - 1);
-    if (seed !== null) session2.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
+    if (seed !== null) session3.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
     const ex = obj(u.explore ?? parsed(q.get("explore")));
-    session2.explore.group = [...new Set(strings(ex.group))].filter((k) => EXPLORE_GROUPS.includes(k)).slice(0, 2);
-    session2.explore.order = EXPLORE_ORDERS.find((k) => k === ex.order) ?? EXPLORE_ORDERS[0];
+    session3.explore.group = [...new Set(strings(ex.group))].filter((k) => EXPLORE_GROUPS.includes(k)).slice(0, 2);
+    session3.explore.order = EXPLORE_ORDERS.find((k) => k === ex.order) ?? EXPLORE_ORDERS[0];
     const wanted = obj(ex.filter);
     for (const k of EXPLORE_FILTERS) {
       const v = wanted[k];
-      if (typeof v === "string" && v.trim() && v.length <= 80) session2.explore.filter[k] = v.trim();
+      if (typeof v === "string" && v.trim() && v.length <= 80) session3.explore.filter[k] = v.trim();
     }
-    return { session: session2, notice };
+    return { session: session3, notice };
   }
   function decodeAnnotate(x, base = DEFAULT_ANNOTATE) {
     const an = obj(x);
@@ -330,6 +336,7 @@
     { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter ends, the first corner closes" }
   ];
   var DISPLAY = { name: "Display", key: "C", title: "Black and white point, color and more of the image (key C)" };
+  var RUN_KEY = "R";
   var KEY_LIST = [
     { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
     {
@@ -357,15 +364,109 @@
       keys: [
         ["Space + drag", "always moves the image; so does the middle button"],
         ["Ctrl + wheel", "zoom (or pinch)"],
-        ["Wheel or , .", "plane before, next plane; with Shift + , . ten planes"],
+        ["Wheel or , .", "plane before, next plane (also Page Up, Page Down); with Shift + , . ten planes"],
         ["F", "next stain"],
         ["M", "hide or show model results"],
+        [RUN_KEY, "Run: a model finds shapes for you to check"],
         [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
         [`Shift + ${DISPLAY.key}`, "Auto: black and white point from the part in view"],
-        ["I", "even illumination on or off"]
+        ["I", "even illumination on or off"],
+        ["Shift + H", "show or hide the fill of all annotations"]
       ]
     }
   ];
+
+  // packages/app/src/modes/loading.ts
+  var SLOW = 1e4;
+  var SLOW_TEXT = "The connection is slow. The page is still loading.";
+  var WAIT = 1e3;
+  var DEMO = "py/demos/03_blobs.py";
+  var NEXT = [
+    "assets.json",
+    "models/fov_labels.json",
+    "models/registry.json",
+    "models/registry.schema.json",
+    "models/index.json",
+    "py/demos/index.json",
+    DEMO,
+    "modes.js"
+  ];
+  var keepsCode = () => {
+    try {
+      return !!localStorage.getItem("hw-py-code");
+    } catch {
+      return false;
+    }
+  };
+  function showLoading(at, failed) {
+    const root = document.documentElement;
+    const text = Object.assign(document.createElement("div"), { id: "hw-loading", className: "hw-panel" });
+    Object.assign(text.dataset, { for: at.mode, area: at.mode === "annotate" ? "right" : "left" });
+    if (at.mode === "review" && at.review === "set") text.classList.add("hw-set");
+    if (at.mode === "explore" && at.list === "closed")
+      Object.assign(text.style, { gridArea: "main", placeSelf: "start", zIndex: "1", padding: "0" });
+    text.setAttribute("role", "status");
+    text.setAttribute("aria-atomic", "false");
+    const add = (line) => {
+      text.style.padding = "";
+      text.append(Object.assign(document.createElement("p"), { className: "note", textContent: line }));
+    };
+    const start = performance.now();
+    const timers = [];
+    const look = () => {
+      if (document.getElementById("hw-top")) return end();
+      const app = document.getElementById("app");
+      if (text.isConnected || root.dataset.hwCss !== "ok" || !app?.querySelector(":scope > main")) return;
+      app.append(text);
+      timers.push(setTimeout(() => add(`Loading ${MODE_SPECS[at.mode].label}`), WAIT));
+      timers.push(setTimeout(() => add(SLOW_TEXT), Math.max(WAIT + 100, start + SLOW - performance.now())));
+      for (const href of NEXT.filter((f) => f !== DEMO || !keepsCode())) {
+        const l = Object.assign(document.createElement("link"), { href });
+        if (href.endsWith(".js")) l.rel = "modulepreload";
+        else Object.assign(l, { rel: "preload", as: "fetch", crossOrigin: "anonymous" });
+        document.head.append(l);
+      }
+    };
+    const seen = new MutationObserver(look);
+    let over = false;
+    const end = () => {
+      over = true;
+      seen.disconnect();
+      document.removeEventListener("hw-css", look);
+      timers.forEach(clearTimeout);
+      text.remove();
+    };
+    seen.observe(document.body, { childList: true, subtree: true });
+    document.addEventListener("hw-css", look);
+    look();
+    const load = () => void import("./shell.js").then(end, () => {
+      if (!over) failed();
+      end();
+    });
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", load);
+    else load();
+  }
+
+  // packages/app/src/modes/pane.ts
+  var PANE_KEY = "hw-py-pane";
+  var PANE_MIN_W = 300;
+  var PANE_MIN_H = 160;
+  var defaultPane = () => ({ open: true, w: 0, h: 0 });
+  var size = (x, min) => typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.max(min, Math.round(x)) : 0;
+  function parsePane(raw) {
+    const d = defaultPane();
+    if (!raw) return d;
+    try {
+      const o = JSON.parse(raw);
+      if (!o || typeof o !== "object") return d;
+      return { open: typeof o.open === "boolean" ? o.open : d.open, w: size(o.w, PANE_MIN_W), h: size(o.h, PANE_MIN_H) };
+    } catch {
+      return d;
+    }
+  }
+  var LIST_KEY = "hw-explore-panel";
+  var LIST_WIDTHS = ["list", "thumbs", "closed"];
+  var parseListWidth = (raw) => LIST_WIDTHS.find((w) => w === raw) ?? "list";
 
   // packages/app/src/modes/first.ts
   var OPEN_KEY = "hw-review-set";
@@ -384,19 +485,25 @@
       return null;
     }
   };
-  function reviewAsked(search, hash, session2 = storage("sessionStorage")) {
+  function reviewAsked(search, hash, session3 = storage("sessionStorage")) {
     const named = /^[a-z0-9-]{1,60}$/.exec(new URLSearchParams(search).get("review") ?? "")?.[0] ?? null;
     const word = /(?:^#|&)r=([A-Za-z0-9_-]+)/.exec(hash)?.[1] ?? null;
-    const again = read(session2, OPEN_KEY);
-    const guest = !!(named || word) || !!again && !!read(session2, GUEST_KEY);
+    const again = read(session3, OPEN_KEY);
+    const guest = !!(named || word) || !!again && !!read(session3, GUEST_KEY);
     const other = /(^|[#&])(s|id)=/.test(hash) || /[?&](sample|data)=/.test(search);
     return { named, word, again, guest, pending: !!(named || word || again && !other) };
   }
-  function firstLayout(search, hash, local = storage("localStorage"), session2 = storage("sessionStorage"), again) {
+  var NAMES = ["data", "sample", "sub", "stain", "channels", "views", "regions", "review"];
+  function startsEmpty(search, hash, session3 = storage("sessionStorage")) {
+    if (/(^|[#&])(s|id|r)=/.test(hash) || reviewAsked(search, hash, session3).pending) return false;
+    const q = new URLSearchParams(search);
+    return !NAMES.some((k) => q.get(k)) && !Object.values(decodeModes(null, search).session.explore.filter).some(Boolean);
+  }
+  function firstLayout(search, hash, local = storage("localStorage"), session3 = storage("sessionStorage"), again) {
     const s = hashValue(hash, "s");
     const ui = s ? readLinkedView(s, again ? Infinity : void 0).view?.ui : null;
     const { mode, explore } = decodeModes(ui, search).session;
-    const review = reviewAsked(search, hash, session2);
+    const review = reviewAsked(search, hash, session3);
     const listed = !review.pending && !(ui && typeof ui === "object" && ui.image) && !!new URLSearchParams(search).get("data");
     const viewLink = /(^|[#&])s=/.test(hash);
     const said = again ? false : viewLink ? Object.keys(explore.filter).length > 0 : new URLSearchParams(search).has("explore");
@@ -407,10 +514,18 @@
       review: review.pending ? "set" : "queue",
       guest: review.guest,
       py: parsePane(read(local, PANE_KEY)).open ? "open" : "closed",
-      ...listed ? { image: false } : {}
+      ...listed || startsEmpty(search, hash, session3) ? { image: false } : {}
     };
   }
-  var PLAIN = { mode: "explore", explore: "browse", list: "list", review: "queue", guest: false, py: "open" };
+  var PLAIN = {
+    mode: "explore",
+    explore: "browse",
+    list: "list",
+    review: "queue",
+    guest: false,
+    py: "open",
+    image: false
+  };
   function safeLayout(search, hash, again) {
     try {
       return firstLayout(search, hash, void 0, void 0, again);
@@ -446,7 +561,7 @@
         () => {
           if (!mine.sheet?.cssRules.length) return failed();
           clearTimeout(late);
-          document.getElementById("hw-css-note")?.remove();
+          document.querySelector("#hw-css-note:not([data-script])")?.remove();
           root.dataset.hwCss = "ok";
           document.dispatchEvent(new Event("hw-css"));
         },
@@ -462,11 +577,21 @@
       mine.href = "modes.css";
     }
   }
-  function say() {
+  async function ownScript(script, there, retry) {
+    try {
+      return await script;
+    } catch (e) {
+      if (!there()) say(retry, true);
+      throw e;
+    }
+  }
+  function say(retry = () => location.reload(), script = false) {
+    if (script) document.getElementById("hw-css-note")?.remove();
     if (document.getElementById("hw-css-note")) return;
     const note = Object.assign(document.createElement("div"), { id: "hw-css-note", role: "alert" });
+    if (script) note.dataset.script = "";
     const again = Object.assign(document.createElement("button"), { type: "button", textContent: "Try again" });
-    again.addEventListener("click", () => location.reload());
+    again.addEventListener("click", () => retry());
     note.append(Object.assign(document.createElement("p"), { textContent: CSS_NOTE }), again);
     (document.body ?? document.documentElement).append(note);
     again.focus();
@@ -476,6 +601,7 @@
     Object.assign(body.dataset, { hwMode: l.mode, hwExplore: l.explore, hwList: l.list, hwReview: l.review, hwPy: l.py });
     if (l.guest) body.dataset.hwGuest = "1";
     if (l.image === false) body.dataset.hwImage = "none";
+    showLoading(l, () => void modesCss().then(() => say()));
   }
 
   // packages/app/src/front/address.ts
@@ -484,6 +610,10 @@
   function wantsFront(at) {
     if (at.hash.replace(/^#/, "")) return false;
     return [...new URLSearchParams(at.search).keys()].every((k) => TRACKING.test(k) || k === OVER);
+  }
+  function leaveForFront() {
+    history.pushState(null, "", "?app=explore");
+    location.replace("./");
   }
   var FRONT_TITLE = "Allineate: See, Annotate, Train";
 
@@ -504,17 +634,17 @@
   }
   function storageUnder(store, prefix) {
     const names = () => Object.keys(store).filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length));
-    const own = {
+    const own2 = {
       getItem: (k) => store.getItem(prefix + k),
       setItem: (k, v) => store.setItem(prefix + k, v),
       removeItem: (k) => store.removeItem(prefix + k),
       key: (i) => names()[i] ?? null,
       clear: () => names().forEach((k) => store.removeItem(prefix + k))
     };
-    const method = (k) => typeof k === "symbol" || Object.hasOwn(own, k);
+    const method = (k) => typeof k === "symbol" || Object.hasOwn(own2, k);
     const item = (k) => typeof k === "symbol" ? void 0 : store.getItem(prefix + k) ?? void 0;
     return new Proxy({}, {
-      get: (_, k) => k === "length" ? names().length : method(k) ? own[k] : item(k),
+      get: (_, k) => k === "length" ? names().length : method(k) ? own2[k] : item(k),
       set: (_, k, v) => !method(k) && (store.setItem(prefix + String(k), String(v)), true),
       has: (_, k) => k === "length" || method(k) || item(k) !== void 0,
       deleteProperty: (_, k) => (store.removeItem(prefix + String(k)), true),
@@ -586,9 +716,9 @@
         `Do you serve the page yourself? On the computer that serves it, ${localAddress(href)} works too.`
       ];
     else if (w.top !== w && !w.isSecureContext) {
-      const own = make("a", "Open allineate in its own tab");
-      Object.assign(own, { href, target: "_blank", rel: "noopener" });
-      text = [`The address of the page around this one must start with https, not with http. ${off}`, own];
+      const own2 = make("a", "Open allineate in its own tab");
+      Object.assign(own2, { href, target: "_blank", rel: "noopener" });
+      text = [`The address of the page around this one must start with https, not with http. ${off}`, own2];
     } else {
       title = "allineate needs a newer browser";
       text = ["This browser is too old for the page. Update it, or use another one."];
@@ -647,19 +777,96 @@
     }).catch(() => void 0);
   }
 
+  // packages/app/src/drafts-pages.ts
+  var TAB_KEY = "hw-draft";
+  var DELETED_KEY = "hw-drafts-deleted";
+  var LOCK = "allineate-draft/";
+  var own = /* @__PURE__ */ new Set();
+  var webLocks = {
+    claim(id, now = false) {
+      const name = LOCK + id;
+      const stop = new AbortController();
+      let over = false;
+      let free = () => stop.abort();
+      const got = new Promise((res) => {
+        const held = (lock) => {
+          const mine = !!lock && !over;
+          if (mine) own.add(name);
+          res(mine);
+          return mine ? new Promise((r) => free = r) : void 0;
+        };
+        const ask = async () => navigator.locks.request(name, now ? { ifAvailable: true } : { signal: stop.signal }, held);
+        ask().catch(() => res(false));
+      });
+      const end = () => {
+        over = true;
+        own.delete(name);
+        free();
+      };
+      return { got, at: Date.now(), end };
+    },
+    async others(has = false) {
+      try {
+        const { held = [], pending = [] } = await navigator.locks.query();
+        const me = held.find((l) => own.has(l.name ?? ""))?.clientId;
+        const names = [...held, ...has ? [] : pending].filter((l) => l.clientId !== me).map((l) => l.name ?? "");
+        return names.filter((n) => n.startsWith(LOCK)).map((n) => n.slice(LOCK.length));
+      } catch {
+        return null;
+      }
+    }
+  };
+  var session2 = () => {
+    try {
+      return sessionStorage;
+    } catch {
+      return null;
+    }
+  };
+  function readNote(tab) {
+    try {
+      const k = JSON.parse(tab?.getItem(TAB_KEY) ?? "null");
+      if (!k || typeof k.id !== "string" || typeof k.n !== "number") return null;
+      return {
+        id: k.id,
+        ...typeof k.was === "string" ? { was: k.was } : {},
+        asset: typeof k.asset === "string" ? k.asset : null,
+        n: k.n,
+        making: k.making === true
+      };
+    } catch {
+      return null;
+    }
+  }
+  function firstClaim(w = window, tab = session2(), locks = webLocks) {
+    const k = readNote(tab);
+    if (k) w.__hwClaim = { id: k.id, claim: locks.claim(k.id) };
+  }
+
   // packages/app/src/front/start.ts
   needSecureAddress(window);
   var site = keepStorageApart(window);
   if (site) document.addEventListener("DOMContentLoaded", () => showSiteLabel(site));
   var front = wantsFront(location);
+  try {
+    if (!front) firstClaim();
+    else if (localStorage.getItem(DELETED_KEY)) void import("./share.js").then((m) => m.forgetDeleted());
+  } catch {
+  }
   var unpacked = Promise.resolve();
   document.addEventListener(
     "DOMContentLoaded",
-    () => void unpacked.then(() => front ? import("./front.js") : import("./shell.js"))
+    () => void unpacked.then(
+      () => front ? ownScript(import("./front.js"), () => document.getElementById("front")) : ownScript(import("./shell.js"), () => "__shell" in window)
+    )
   );
   document.documentElement.dataset.page = front ? "front" : "app";
   if (front) document.title = FRONT_TITLE;
   if (!front) {
+    const { search } = location;
+    addEventListener("popstate", () => {
+      if (location.search !== search && wantsFront(location)) leaveForFront();
+    });
     const l = document.createElement("link");
     l.rel = "modulepreload";
     l.href = "shell.js";

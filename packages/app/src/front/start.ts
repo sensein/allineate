@@ -1,12 +1,13 @@
 // What the page starts with (issue #289): the front page for the bare address, else the app. A classic script in the head, so that the
 // choice is made before anything is drawn. The app (viewer, models, Python) is not loaded with the front page.
 import { readStart, type Start } from '../again.js';
-import { drawFirst, modesCss, safeLayout } from '../modes/first.js';
+import { drawFirst, modesCss, ownScript, safeLayout } from '../modes/first.js';
 import { packedIn, unpackedHash } from '../../../core/src/shared-view.js';
-import { FRONT_TITLE, wantsFront } from './address.js';
+import { FRONT_TITLE, leaveForFront, wantsFront } from './address.js';
 import { keepStorageApart } from '../../../core/src/nested-site.js';
 import { needSecureAddress } from './secure.js';
 import { showSiteLabel } from './site-label.js';
+import { DELETED_KEY, firstClaim } from '../drafts-pages.js';
 
 needSecureAddress(window); // first of all: without https nothing below can work, and it throws (issue #405)
 
@@ -15,15 +16,32 @@ const site = keepStorageApart(window);
 if (site) document.addEventListener('DOMContentLoaded', () => showSiteLabel(site));
 
 const front = wantsFront(location);
+try {
+  // other tabs must not take the unsaved work of this one for left over while the app loads (issue #575)
+  if (!front) firstClaim();
+  else if (localStorage.getItem(DELETED_KEY)) void import('@legacy/share.js').then((m) => m.forgetDeleted());
+} catch {
+  /* a browser without storage keeps no work */
+}
 let unpacked: Promise<unknown> = Promise.resolve();
 // first: nothing below may keep the page from loading
 document.addEventListener(
   'DOMContentLoaded',
-  () => void unpacked.then(() => (front ? import('@legacy/front.js') : import('@legacy/shell.js'))),
+  () =>
+    void unpacked.then(() =>
+      front
+        ? ownScript(import('@legacy/front.js'), () => document.getElementById('front'))
+        : ownScript(import('@legacy/shell.js'), () => '__shell' in window),
+    ),
 );
 document.documentElement.dataset.page = front ? 'front' : 'app';
 if (front) document.title = FRONT_TITLE;
 if (!front) {
+  // an app that the front page opened on itself (front/index.ts) and that was loaded again: "back" then changes only the address
+  const { search } = location;
+  addEventListener('popstate', () => {
+    if (location.search !== search && wantsFront(location)) leaveForFront();
+  });
   const l = document.createElement('link');
   l.rel = 'modulepreload';
   l.href = 'shell.js';

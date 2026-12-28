@@ -780,6 +780,22 @@ describe('layers for the views (issue #306)', () => {
     ]);
     expect(core.layers()).toEqual(before);
   });
+  it('a layer of the page: over the images, seen by nobody else, its opacity in place, and left out while views are shown', () => {
+    const { core, viewer, before, inViewer } = start();
+    core.viewLayers = null;
+    core.refreshViews();
+    const areas = (selectedAlpha: number): LayerSpec => ({ ...cells('areas'), selectedAlpha });
+    core.setPageLayer(areas(0.3));
+    expect(inViewer().map(([n]) => n)).toEqual(['YO', 'NN', 'areas', 'cells']);
+    expect(core.layers()).toEqual(before);
+    const n = viewer.layerSpecification.restoreState.mock.calls.length;
+    core.setPageLayer(areas(0.3));
+    expect(viewer.layerSpecification.restoreState.mock.calls.length).toBe(n);
+    core.addLayer(cells('more'));
+    expect(inViewer().map(([q]) => q)).toEqual(['YO', 'NN', 'areas', 'cells', 'more']);
+    core.setPageLayer(null);
+    expect(inViewer().map(([q]) => q)).toEqual(['YO', 'NN', 'cells', 'more']);
+  });
   it('are made again with the list, and go with the views', () => {
     const { core, before, inViewer } = start();
     core.addLayer(cells('more'));

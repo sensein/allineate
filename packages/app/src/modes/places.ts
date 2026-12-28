@@ -34,6 +34,7 @@ export function rowsOf(samples: readonly Sample[], positions: Positions): Rows {
         section: e?.section ?? s.sample,
         contrast: slab.stain || undefined,
         ...(p ? { position: p[0], from: p[1] } : e?.position !== undefined ? { position: e.position, from: e.from } : {}),
+        ...(e?.order !== undefined ? { order: e.order } : {}),
       },
       s,
       slab,

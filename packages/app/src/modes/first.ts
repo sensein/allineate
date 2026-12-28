@@ -2,6 +2,7 @@
 // browser keeps, and the modes code starts in the same one: on the way in, the page shows no other mode and not the old sidebar.
 // Pure but for `drawFirst`; light, as start.js is a script in the head.
 import { hashValue, readLinkedView } from '../../../core/src/shared-view.js';
+import { showLoading } from './loading.js';
 import { LIST_KEY, PANE_KEY, parseListWidth, parsePane, type ListWidth } from './pane.js';
 import { decodeModes, type ModeName } from './state.js';
 
@@ -49,6 +50,18 @@ export function reviewAsked(search: string, hash: string, session: Store = stora
   return { named, word, again, guest, pending: !!(named || word || (again && !other)) };
 }
 
+/** what names something to open in the address; the rest of it says how the page looks */
+const NAMES = ['data', 'sample', 'sub', 'stain', 'channels', 'views', 'regions', 'review'];
+/**
+ * Nothing in the address names something to open: no view, sample, dandiset or review set, and no choice in Explore's list. The page then
+ * loads no image, and shows what can be opened (start-panel.ts). A link that cannot be read is not empty: the shell says what is wrong with it.
+ */
+export function startsEmpty(search: string, hash: string, session: Store = storage('sessionStorage')): boolean {
+  if (/(^|[#&])(s|id|r)=/.test(hash) || reviewAsked(search, hash, session).pending) return false;
+  const q = new URLSearchParams(search);
+  return !NAMES.some((k) => q.get(k)) && !Object.values(decodeModes(null, search).session.explore.filter).some(Boolean);
+}
+
 export interface FirstLayout {
   mode: ModeName;
   /** Explore: a view, or the list */
@@ -59,7 +72,7 @@ export interface FirstLayout {
   guest: boolean;
   /** Workbench's Python pane */
   py: 'open' | 'closed';
-  /** false: no image opens as the page starts (?data= lists a dandiset), so the top bar has no state of even illumination (#426) */
+  /** false: no image opens as the page starts (nothing is named, or ?data= lists a dandiset), so the top bar has no state of even illumination (#426) */
   image?: false;
 }
 
@@ -92,12 +105,20 @@ export function firstLayout(
     review: review.pending ? 'set' : 'queue',
     guest: review.guest,
     py: parsePane(read(local, PANE_KEY)).open ? 'open' : 'closed',
-    ...(listed ? { image: false as const } : {}),
+    ...(listed || startsEmpty(search, hash, session) ? { image: false as const } : {}),
   };
 }
 
 /** plain Explore: where the app opens when the layout cannot be worked out */
-export const PLAIN: FirstLayout = { mode: 'explore', explore: 'browse', list: 'list', review: 'queue', guest: false, py: 'open' };
+export const PLAIN: FirstLayout = {
+  mode: 'explore',
+  explore: 'browse',
+  list: 'list',
+  review: 'queue',
+  guest: false,
+  py: 'open',
+  image: false,
+};
 
 /** firstLayout, or plain Explore if anything in it fails: the layout never keeps the app from loading (the shell says what is wrong with the link) */
 export function safeLayout(search: string, hash: string, again?: 'view' | 'browse'): FirstLayout {
@@ -150,7 +171,7 @@ export function modesCss(slow = CSS_SLOW): Promise<void> {
       () => {
         if (!mine.sheet?.cssRules.length) return failed(); // an answer that is not CSS (a page of a proxy, say) holds no rules
         clearTimeout(late);
-        document.getElementById('hw-css-note')?.remove();
+        document.querySelector('#hw-css-note:not([data-script])')?.remove();
         root.dataset.hwCss = 'ok';
         document.dispatchEvent(new Event('hw-css'));
       },
@@ -167,21 +188,37 @@ export function modesCss(slow = CSS_SLOW): Promise<void> {
   }
 }
 
-/** say that a part of the page did not load, with a button that loads it again */
-function say(): void {
+/**
+ * The script of a page, shell.js or front.js. When it does not come, as without a network, the page says so, as it does for its styles.
+ * `there`: has the page begun? What goes wrong after that is said there. `retry`: what "Try again" does.
+ */
+export async function ownScript<T>(script: Promise<T>, there: () => unknown, retry?: () => void): Promise<T> {
+  try {
+    return await script;
+  } catch (e) {
+    if (!there()) say(retry, true);
+    throw e;
+  }
+}
+
+/** say that a part of the page did not load, with a button that loads it again. `script`: not only its styles, so the note stays when these come */
+function say(retry = () => location.reload(), script = false): void {
+  if (script) document.getElementById('hw-css-note')?.remove();
   if (document.getElementById('hw-css-note')) return;
   const note = Object.assign(document.createElement('div'), { id: 'hw-css-note', role: 'alert' });
+  if (script) note.dataset.script = '';
   const again = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Try again' });
-  again.addEventListener('click', () => location.reload());
+  again.addEventListener('click', () => retry());
   note.append(Object.assign(document.createElement('p'), { textContent: CSS_NOTE }), again);
   (document.body ?? document.documentElement).append(note);
   again.focus(); // the one thing to do; on the front page, the button would be many Tabs away
 }
 
-/** lay the page out in it: demo/modes.css draws each mode from these, before the modes code is there */
+/** lay the page out in it: demo/modes.css draws each mode from these, before the modes code is there; until then the page says what loads (#422) */
 export function drawFirst(body: HTMLElement, l: FirstLayout): void {
   body.classList.add('hw-modes');
   Object.assign(body.dataset, { hwMode: l.mode, hwExplore: l.explore, hwList: l.list, hwReview: l.review, hwPy: l.py });
   if (l.guest) body.dataset.hwGuest = '1';
   if (l.image === false) body.dataset.hwImage = 'none';
+  showLoading(l, () => void modesCss().then(() => say())); // once the styles are there: until then the page says something about them
 }
