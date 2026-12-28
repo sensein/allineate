@@ -338,7 +338,7 @@ the photo follow them. With **Strips where the files put them** on, the page nam
 
 The name on a view is its menu. A name in it shows only that stain, and a box adds a stain in color. **Match brightness to this
 place** sets the range from the part of the image on screen, which helps at cell level. **×** takes a view away and **+ View** adds one,
-four at most. The page then says **changed**, and **Back to Stains** undoes it.
+four at most. The page then says **changed**, and **Back** undoes it.
 
 The page chooses the grid that shows the images largest, and **Layout** changes it. On a small screen there is one view, and `F` goes to the
 next. Double-click a view in Explore, press Enter or use its button to make it large; Escape goes back. The views move together and a small cross

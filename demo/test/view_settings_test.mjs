@@ -58,7 +58,10 @@ for (const [name, steps] of Object.entries({ MRI: [['white', '60'], ['black', '1
 await choose(p, stains); const lines = (await shown(p)).split(','), one = lines[0]; await D.choose(p, one);
 let now = await pictures(p); await type(p, 'white', '95'); let next = await pictures(p); check('a stain: white point changes the view of the stains and no other', changed(now, next) === stains, changed(now, next));
 await p.click('#ci-reset'); next = await pictures(p); check('a stain: "Reset" is how it opened', !changed(first, next), changed(first, next));
+// the row over the views is as high with a change as without one, with narrow and with wide letters: the images must not move
+const heights = () => p.evaluate(() => { const css = document.head.appendChild(document.createElement('style')), bar = document.getElementById('setbar'), all = [0, 0.3, 0.6, 1, 1.5].map((w) => { css.textContent = `#setbar * { letter-spacing:${w}px; }`; return Math.round(bar.getBoundingClientRect().height); }); css.remove(); return all.join(); }), high = await heights();
 await D.show(p, one).click(); next = await pictures(p); check('a stain switched off goes out of this view, and the others stay', !(await sets(p, 'info')).set.views.some((v) => v.show.join() === 'stains') && Object.keys(next).includes('MRI') && next.MRI === first.MRI && next.Photo === first.Photo, JSON.stringify((await sets(p, 'info')).set.views));
+{ const now = await heights(); check('the row over the views keeps its height', high === now && await p.locator('.vs-changed').isVisible(), `${high} | ${now}`); }
 await D.show(p, one).click(); next = await pictures(p); check('and comes back', !changed(first, next), changed(first, next));
 
 // the settings are kept: by the next slab, over "Channels", in a link, in a project file
