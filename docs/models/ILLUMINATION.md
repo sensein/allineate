@@ -1,10 +1,8 @@
 # Even illumination of a stitched slab
 
+> The pictures this page speaks of are no longer in the repository (#646, December 2026).
+
 A slab of DANDI:000108 is imaged as up to 13 overlapping strips. This page describes the correction that removes the strips, the fine horizontal lines and the change of brightness with depth (issue #233). It returns two fields, one to multiply and one to add, so the stored data never change.
-
-![Before, after and the ratio](figures/illumination/before-after.jpg)
-
-*The surface halfway between the slab's two faces. The ratio (right) shows strips, lines and depth only; no gray matter, layers or vessels appear in it.*
 
 ## What is wrong with the images
 
@@ -49,8 +47,6 @@ text = fld.to_json()                                                      # and 
 
 `check_origins`, `repair_z`, `split_layers` and `drop_repeats` should be run on the strip positions first (`load` in the script below does it), see "Positions of the strips". `sheet` samples the surface at a given depth between the faces.
 
-![Parts of the model](figures/illumination/model.png)
-
 ## Results
 
 Medians in percent. "Strip pattern" is the part of the brightness along y that repeats from strip to strip, peak to peak. "Overlap" is the difference between two images of the same tissue.
@@ -80,10 +76,6 @@ These are the 35 slabs of the four test rounds below that the method accepts. Th
 After round 4 a review on all acquisitions led to the checks of positions and overlaps. They change the result only where strips are misplaced. A second review, in the app, found bright structures that the correction had made; see the next section.
 
 **Where it is weakest:** sample 170, LEC, still measures 17 (6 strips, little tissue; no strip is visible), and sample 25, LEC, 11.
-
-![Along the center line](figures/illumination/center-line.png)
-
-*Brightness along the slab's center surface, across the strips. The steps at the left of sample 128 are cortex.*
 
 ## Does it erase real structure?
 
@@ -129,8 +121,6 @@ It did, in some torn slabs and slabs with haze around them. The depth correction
 
 `sub-MITU01h3`, sample 12, NN, exists as `*_SPIM_illum_corr.ome.zarr`. These images are the stored ones times about 1.73, at levels 0, 2 and 5; the strips are still in them. They can't serve as a reference.
 
-![As stored, from the archive, this method](figures/illumination/official.jpg)
-
 ## Positions of the strips
 
 The correction needs to know where strips overlap. Several problems turned up:
@@ -143,10 +133,6 @@ The correction needs to know where strips overlap. Several problems turned up:
 - **Extra strips.** 37 acquisitions hold strips that lie mostly over others, sometimes dark. `drop_repeats` keeps the ones with even spacing.
 - **Strips that do not line up.** In ten acquisitions most neighbors show different tissue in their overlap; these are refused. In about thirty more it concerns one or a few strips.
 - **Strips without data** read as zeros. Zeros are ignored in the estimate and stay zero; corrected voxels with data never become zero.
-
-![Strips in the stored order and reversed](figures/illumination/strip-order.jpg)
-
-*Sample mEhmAD06x15R2 of U01hm15x, YO. Left: the stored order, with a broken tissue edge. Right: reversed, with a continuous one.*
 
 ## Limits
 
@@ -177,4 +163,4 @@ The face grid changes the field by less than 0.5 % in 99 % of the tissue of the 
 
 ## Reproduce
 
-`python scripts/illumination_eval.py --cache DIR --out DIR sub-MITU01:128:YO` (add `:session` where a stain was imaged twice) reads level 5 over HTTP (or from a local copy named in `DANDI_ZARR`) and writes the numbers above. Donor SChmi53 and samples 155 to 157 of MITU01 are held out and refused. Numbers and asset ids of every slab: [runs/illumination/results.json](runs/illumination/results.json). Data: DANDI:000108, draft of 22 December 2026, CC-BY-4.0.
+`python scripts/illumination_eval.py --cache DIR --out DIR sub-MITU01:128:YO` (add `:session` where a stain was imaged twice) reads level 5 over HTTP (or from a local copy named in `DANDI_ZARR`) and writes the numbers above. Donor SChmi53 and samples 155 to 157 of MITU01 are held out and refused. The numbers and asset ids of every slab are kept outside the repository ([runs/README.md](runs/README.md)). Data: DANDI:000108, draft of 22 December 2026, CC-BY-4.0.

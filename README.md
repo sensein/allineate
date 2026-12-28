@@ -9,7 +9,6 @@ The goal is a place where people and models agree on the same labels, and where 
 The models it offers are trained drafts for tissue and nuclei. None has been checked against labels of DANDI 000108,
 because it ships none. The pilot's programs with hand-written weights are not offered any more (#177). Annotation in the
 viewer has started (freehand region tracing); collaboration is planned ([`docs/refactor/PLAN.md`](docs/refactor/PLAN.md)) but not built yet.
-The pilot this grew out of is archived in [`pilot/`](pilot/README.md).
 
 ## What works today
 
@@ -156,7 +155,6 @@ Heavy work runs on ORCD under Slurm. Data is streamed from DANDI and never downl
 | `bank-manifests/` | Snapshot-bank manifests and splits. |
 | `docs/` | The plan, the architecture, model status and cards, labels, the survey and the hierarchical model design. |
 | `types/` | Type declarations for pilot modules that TypeScript code imports. |
-| `pilot/` | The archived pilot: hand-written weight authoring, experiments and the old README. |
 
 ## Contribute
 

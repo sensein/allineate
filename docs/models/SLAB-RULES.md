@@ -1,10 +1,10 @@
 # The snapshot bank's cortex and white matter, against the MRI
 
+> The pictures this page speaks of are no longer in the repository (#646, December 2026).
+
 **Do not rely on the `cortex` and `white_matter` strata of the snapshot bank.** The bank calls the brighter tissue of a slab cortex (`tissue_masks` in `src/hwseg/snapshot.py`). Against the MRI of the same brain, that is close to chance in more than half of the images we checked, and swapped in some (issue [#80](https://github.com/sensein/allineate/issues/80)).
 
 We placed the MRI ([DANDI:000026](https://dandiarchive.org/dandiset/000026)) in each slab by software (`demo/slab-places.json`). In that MRI gray matter is bright and white matter dark, so the comparison does not depend on how bright the slab is.
-
-![Three slabs: the image, the bank's classes, the MRI at the same place, and the MRI split into cortex and white matter](figures/slab-rules/slabs.jpg)
 
 ## Results
 
