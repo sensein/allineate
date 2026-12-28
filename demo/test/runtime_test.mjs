@@ -522,7 +522,7 @@ if (PARTS.includes('kinds')) {
   const tiny = await browser.newContext({ viewport: FULL_VIEW }), fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../packages/runtime/test/fixtures/tiny3d.onnx');
   await tiny.route('**/models/registry.json', async (r) => {
     const reg = await (await r.fetch()).json(), like = reg.models.find((m) => m.id === 'unet3d_tissue'), bytes = fs.readFileSync(fixture);
-    reg.models.push({ ...like, id: 'tiny', label: 'Tiny network of the unit tests', files: [{ name: 'tiny3d.onnx', precision: 'fp32', bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }],
+    reg.models.push({ ...like, id: 'tiny', run: { ...like.run, inputs: [{ ...like.run.inputs[0], planes: [3, 27] }] }, label: 'Tiny network of the unit tests', files: [{ name: 'tiny3d.onnx', precision: 'fp32', bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }],
       onnx: { input: 'x', outputs: ['tissue_prob'], multiple: [4, 16, 16], decode: { kind: 'threshold', channel: 0, threshold: 0.5 }, tile: { core: 96, halo: 16 }, z_context: 1, norm: 'view', px_per_voxel: 2 } });
     return r.fulfill({ json: reg }); });
   await tiny.route('**/tiny3d.onnx', (r) => r.fulfill({ path: fixture }));
