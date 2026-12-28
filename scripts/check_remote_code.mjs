@@ -16,7 +16,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 /** Hosts the pages' code may name, and why. Adding one is a security decision: say why in the pull request. */
 export const ALLOWED_HOSTS = {
   'dandiarchive.s3.amazonaws.com': 'image data (DANDI 000108 zarr chunks)',
-  'huggingface.co': 'reference-model weights, refused unless size and SHA-256 match (demo/nd/nd-seg.js)',
+  'huggingface.co': 'weights of the exported networks, refused unless size and SHA-256 match (packages/runtime/src/backends/onnx.ts)',
   '*.hf.co': 'the CDN hosts the huggingface.co weight downloads redirect to (in the connect-src of the CSP, packages/core/src/csp.ts)',
   'www.ebi.ac.uk':
     'ontology term lookup for annotation labels (EBI Ontology Lookup Service, OLS4; read only, from the shell, in its connect-src; issue #148)',

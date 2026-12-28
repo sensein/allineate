@@ -10,10 +10,8 @@ const rules = (file: string, text: string) => scanText(file, text).map((f) => f.
 describe('demo/ serves no remote code', () => {
   it('has no findings (this is the CI check)', () => {
     const files = servedFiles();
-    expect(files).toEqual(
-      expect.arrayContaining(['demo/index.html', 'demo/ng-hook.js', 'demo/zarr.js', 'demo/nd/nd-seg.js', 'demo/sw.js']),
-    );
-    expect(files).toEqual(expect.arrayContaining(['demo/vendor/fzstd.js', 'demo/vendor/clipper.js', 'demo/vendor/runtime.js']));
+    expect(files).toEqual(expect.arrayContaining(['demo/index.html', 'demo/ng-hook.js', 'demo/zarr.js', 'demo/sw.js']));
+    expect(files).toEqual(expect.arrayContaining(['demo/vendor/fzstd.js', 'demo/vendor/geotiff.js', 'demo/vendor/runtime.js']));
     expect(files.some((f) => f.startsWith('demo/test/'))).toBe(false);
     expect(scanTree()).toEqual([]);
   });
@@ -31,7 +29,7 @@ describe('the rules', () => {
     expect(rules('demo/ng-hook.js', "const PYO = 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/';")).toEqual([
       'host not allowed: cdn.jsdelivr.net',
     ]);
-    expect(rules('demo/nd/nd-seg.js', "const m = { exports: {} }; new Function('module', 'exports', src)(m, m.exports);")).toEqual([
+    expect(rules('demo/a.js', "const m = { exports: {} }; new Function('module', 'exports', src)(m, m.exports);")).toEqual([
       'code from text',
     ]);
   });

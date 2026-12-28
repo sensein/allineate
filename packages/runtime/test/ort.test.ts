@@ -75,9 +75,9 @@ describe('loadOrt', () => {
   });
 
   it('refuses a module that reports another version than the pinned one', async () => {
-    const importFn = vi.fn(async () => fakeOrt('1.29.0'));
+    const importFn = vi.fn(async () => fakeOrt('1.30.0'));
     await expect(loadOrt({ base: BASE, origin: 'https://site.test', fetchFn: site(), importFn })).rejects.toThrow(
-      'reports version 1.29.0, 1.31.1 is pinned',
+      'reports version 1.30.0, 1.31.1 is pinned',
     );
   });
 });

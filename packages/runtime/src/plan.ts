@@ -19,24 +19,13 @@ export interface DeviceLimits {
   maxStorageBufferBindingSize: number;
   maxBufferSize?: number;
 }
-/** The fields of a reference-model (REF) entry that shape a run. */
-export interface RefModel {
-  kind?: string;
-  dims?: number;
-  zCtx?: number;
-  zPatch?: number;
-  [k: string]: unknown;
-}
-
 export const clamp = (v: number, a: number, b: number): number => Math.min(Math.max(v, a), b);
 /** most tiles a programmed-model run uses (centre first) */
 export const MAXT = 100;
-/** most tiles a reference-model (onnxruntime-web) run uses */
-export const REF_MAXT = 36;
 /** in-plane overlap of programmed-model tiles (voxels at the run level) */
 export const HAL = 32;
 /** um per screen pixel above which a non-hierarchical run is refused ("zoom in first") */
-export const ZOOM_LIMIT = { program: 16, ref: 8 } as const;
+export const ZOOM_LIMIT = 16;
 
 // Deliberate change from the pilot: malformed input (a missing pyramid level, spacing or shape entry) throws a RangeError
 // here, where the pilot went on with NaN boxes or failed later with a TypeError. Well-formed input gives the pilot's
@@ -79,16 +68,6 @@ export function tilePlan(box: readonly number[], core: number, maxT: number): { 
   return { tiles, use: tiles.slice(0, maxT) };
 }
 
-/** the reference models' tile core (voxels) */
-export const refCore = (M: RefModel): number => (M.kind === 'vessels' ? 128 : M.dims === 2 ? 160 : 192);
-
-/** the coarsest level (at most 2) at which the declared object spans >= 4 voxels in x */
-export function refLevel(levels: readonly Level[], diamUm: number): number {
-  let l0 = 0;
-  for (let l = 0; l <= Math.min(2, levels.length - 1); l++) if (diamUm / at(at(levels, l).sp, 2) >= 4) l0 = l;
-  return l0;
-}
-
 /** level-local voxel box of a level-0 global range (gx, gy: padded level-0 global voxel ranges; off: source offset) */
 export function boxAt(levels: readonly Level[], level: number, gx: readonly number[], gy: readonly number[], off: readonly number[]): Box {
   const f = 2 ** level;
@@ -112,26 +91,18 @@ export interface ZSlab {
   zB2: number;
 }
 
-/** z slab [zA,zB) of nzWant planes centred on the displayed plane, plus margin planes [zA2,zB2) */
-export function zSlab(L: Level, lz: number, f: number, nzWant: number, M: RefModel | null = null): ZSlab {
+/**
+ * z slab [zA,zB) of nzWant planes centred on the displayed plane, plus margin planes [zA2,zB2): `zCtx` on each side when given,
+ * else about 10 um (at most 4 planes) for a slab of more than one plane
+ */
+export function zSlab(L: Level, lz: number, f: number, nzWant: number, zCtx: number | null = null): ZSlab {
   const nzL = at(L.shape, 0);
   const zl = clamp(Math.floor(lz / f), 0, nzL - 1);
   const zA = clamp(zl - (nzWant >> 1), 0, Math.max(0, nzL - nzWant));
   const zB = Math.min(nzL, zA + nzWant);
   const nz = zB - zA;
-  const mz = nz > 1 || (M && M.dims === 3) ? Math.min(4, Math.ceil(10 / at(L.sp, 0))) : 0;
-  let zA2 = Math.max(0, zA - mz);
-  let zB2 = Math.min(nzL, zB + mz);
-  if (M && M.zCtx) {
-    zA2 = Math.max(0, zA - M.zCtx);
-    zB2 = Math.min(nzL, zB + M.zCtx);
-  }
-  if (M && M.zPatch) {
-    const need = M.zPatch;
-    zA2 = clamp(zl - (need >> 1), 0, Math.max(0, nzL - need));
-    zB2 = Math.min(nzL, zA2 + need);
-  }
-  return { zl, zA, zB, zA2, zB2 };
+  const mz = zCtx || (nz > 1 ? Math.min(4, Math.ceil(10 / at(L.sp, 0))) : 0);
+  return { zl, zA, zB, zA2: Math.max(0, zA - mz), zB2: Math.min(nzL, zB + mz) };
 }
 
 export interface PlanInput {
@@ -141,8 +112,6 @@ export interface PlanInput {
   prog?: AnyProgram | null;
   /** all components of a one-pass regions run */
   progs?: AnyProgram[] | null;
-  /** REF entry for reference models */
-  M?: RefModel | null;
   levels: readonly Level[];
   /** visible level-0 global voxel ranges (unpadded) */
   view: { gx: readonly number[]; gy: readonly number[] };
@@ -154,7 +123,6 @@ export interface PlanInput {
   off?: readonly number[];
   limits: DeviceLimits;
   nz?: number;
-  diamUm?: number;
 }
 
 export interface PlanResult extends Partial<ZSlab> {
@@ -177,8 +145,7 @@ export interface PlanResult extends Partial<ZSlab> {
 
 /** Plan a whole run the way the hook does it. */
 export function planRun(input: PlanInput): PlanResult {
-  const { key, prog = null, progs = null, M = null, levels, view, lz = 0, fovW, off = [0, 0, 0], limits } = input;
-  const { nz = 9, diamUm = 10 } = input;
+  const { key, prog = null, progs = null, levels, view, lz = 0, fovW, off = [0, 0, 0], limits, nz = 9 } = input;
   const pad = (r: readonly number[]): [number, number] => {
     const [a, b] = r as [number, number];
     const m = 0.15 * (b - a);
@@ -225,29 +192,19 @@ export function planRun(input: PlanInput): PlanResult {
     };
   }
 
-  const ref = !!M;
-  const hier = !ref && !!FAMILIES[key]?.hier;
-  if (umPerPx > (ref ? ZOOM_LIMIT.ref : ZOOM_LIMIT.program) && !hier) {
+  if (umPerPx > ZOOM_LIMIT && !FAMILIES[key]?.hier) {
     return { accepted: false, umPerPx, reason: `zoom in first (${umPerPx.toFixed(1)} um/px)`, covers: false };
   }
-  const level = M ? refLevel(levels, diamUm) : scaledModel(key, umPerPx, pyramid).level;
+  const level = scaledModel(key, umPerPx, pyramid).level;
   const f = 2 ** level;
   const L = at(levels, level);
   const box = boxAt(levels, level, gx, gy, off);
-  const z = zSlab(L, lz, f, Math.max(1, nz), M);
-  let core: number;
-  let maxT: number;
-  if (M) {
-    core = refCore(M);
-    maxT = REF_MAXT;
-  } else {
-    const p = prog as AnyProgram;
-    const hz = at(haloOf(p, L.sp), 0);
-    const zin = Math.min(at(L.shape, 0), z.zB2 - z.zA2 + 2 * hz);
-    core = tileSide(limits, isHierProgram(p) ? at(p.d, 0) + 2 : p.d, zin) - 2 * HAL;
-    maxT = MAXT;
-  }
-  const { tiles, use } = tilePlan(box, core, maxT);
+  const z = zSlab(L, lz, f, Math.max(1, nz));
+  const p = prog as AnyProgram;
+  const hz = at(haloOf(p, L.sp), 0);
+  const zin = Math.min(at(L.shape, 0), z.zB2 - z.zA2 + 2 * hz);
+  const core = tileSide(limits, isHierProgram(p) ? at(p.d, 0) + 2 : p.d, zin) - 2 * HAL;
+  const { tiles, use } = tilePlan(box, core, MAXT);
   const covers = use.length === tiles.length && coversBox(box, level);
   return { accepted: true, umPerPx, level, box, core, tiles: tiles.length, used: use.length, covers, ...z };
 }

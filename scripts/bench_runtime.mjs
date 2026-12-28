@@ -5,10 +5,9 @@
 // strip (--data real: a warm-up run of the same job streams its chunks, so the timed run reads them from memory). Also records
 // the longest main-thread stall during each run.
 //   PW_DIR=<dir with node_modules/playwright> node scripts/bench_runtime.mjs [hw|swiftshader] [OUT.json] [--core N] [--tiles K]
-//     [--cases a,b] [--data synthetic|real] [--ref]
+//     [--cases a,b] [--data synthetic|real]
 // --core N    use N-voxel tile cores (default: the core the backend picks on this device; SwiftShader runs use 128)
 // --tiles K   K x K tiles per tiled job (default 2); one-pass models always run one tile
-// --ref       also the ONNX Runtime Web reference model (downloads ONNX Runtime and 5.7 MB of StarDist weights)
 // Runs on a Slurm node: scripts/run_bench_runtime.sh. The record names the hardware (GPU, WebGPU adapter, CPU model), never
 // the host (scripts/bench_record.mjs).
 /* global fetch, location, navigator, performance, setInterval, clearInterval -- page.evaluate runs in the browser */
@@ -97,7 +96,6 @@ const res = await page.evaluate(async (opts) => {
   // the exposure window: fixed on the synthetic data, measured (as the page does) on real data
   const exposure = async (P) => (opts.data === 'real' ? await rt.exposure(src, P.level, P.zl ?? P.zA, P.box) : { lo: 5, hi: 7.2, gamma: 1 });
   const tiled = (model, kind, level, o = {}) => ({ model, ...o, P: { kind, family: model, model, level, box: [0, 0, 0, 0], ...zs(level, 9), src } });
-  const ref = (model, z, extra = {}) => ({ model, P: { kind: model, model, level: 0, box: [0, 0, 0, 0], ...z, diamUm: 10, ...extra, src } });
   const L3 = Math.min(3, levels.length - 1);
   const L5 = Math.min(5, levels.length - 1);
   const cases = [
@@ -113,8 +111,6 @@ const res = await page.evaluate(async (opts) => {
       needsRec: true,
       P: { kind: 'regions', level: L5, zl: mid(L5), box: centred(L5, 64, 204), src },
     },
-    { name: 'nd_cellfinder', ...ref('nd_cellfinder', zs(0, 5, { dims: 3, zCtx: 8 })) },
-    ...(opts.ref ? [{ name: 'nd_stardist', ...ref('nd_stardist', zs(0, 1, { dims: 2 }), { norm: { lo: 150, hi: 1300 } }) }] : []),
   ].filter((c) => !opts.cases || opts.cases.split(',').includes(c.name));
   const out = [];
   for (const c of cases) {

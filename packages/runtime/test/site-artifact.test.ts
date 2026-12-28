@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ORT, ORT_ONNX, runtimeDir } from '@legacy/vendor/runtime.js';
+import { ORT_ONNX, runtimeDir } from '@legacy/vendor/runtime.js';
 import { checkSite, ORT_PAIRS, readTar, type OrtPair } from '../../../scripts/check_site_artifact.mjs';
 
 const REPO = fileURLToPath(new URL('../../../', import.meta.url));
@@ -99,16 +99,10 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 describe('ORT_PAIRS, the builds the site must carry', () => {
-  it('hold both onnxruntime-web builds of demo/vendor/runtime.js (reference models, exported U-Nets): every pinned file, one JS/WASM pair each', () => {
-    expect(ORT_PAIRS).toHaveLength(2);
-    const [ref, unets] = ORT_PAIRS;
-    expect(ref!.dir).toBe(runtimeDir(ORT));
-    expect(ref!.pins).toBe(ORT.files);
-    expect([...ref!.js, ref!.wasm].sort()).toEqual(Object.keys(ORT.files).sort());
-    expect(ref!.js[0]).toBe('ort.webgpu.min.mjs'); // the module runtime.js consumers import
-    expect(ref!.notice).toEqual({ file: 'LICENSE', text: `demo/vendor/${ORT.licenseFile}` });
+  it('hold the onnxruntime-web build of demo/vendor/runtime.js (exported U-Nets): every pinned file, one JS/WASM pair', () => {
+    expect(ORT_PAIRS).toHaveLength(1);
+    const [unets] = ORT_PAIRS;
     expect(unets!.dir).toBe(runtimeDir(ORT_ONNX));
-    expect(unets!.dir).not.toBe(ref!.dir);
     expect(unets!.pins).toBe(ORT_ONNX.files);
     expect([...unets!.js, unets!.wasm].sort()).toEqual(Object.keys(ORT_ONNX.files).sort());
     expect(unets!.js[0]).toBe('ort.webgpu.bundle.min.mjs'); // the module backends/ort.ts imports
@@ -226,7 +220,7 @@ describe('the command line', () => {
   it('exits 0 on the site as assembled, 1 with one line per problem, 2 without an argument', () => {
     const run = (...args: string[]) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8' });
     expect(run().status).toBe(2);
-    // the real ORT_PAIRS against a site that has the reference build's directory with nothing in it
+    // the real ORT_PAIRS against a site that has the build's directory with nothing in it
     const empty = site({ [ORT_PAIRS[0]!.dir + 'README.txt']: 'x' }, 'empty');
     const r = run(artifact(empty));
     expect(r.status).toBe(1);

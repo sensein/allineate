@@ -45,7 +45,6 @@ const CHOICES: readonly (readonly [key: string, words: string, form: (x: unknown
   ['model', 'model', isSingle],
   ['exp', 'experimental models', isSingle],
   ['depth', 'depth', isSingle],
-  ['diam', 'object diameter', isSingle],
   ['auto', 'run the model again', isSingle],
   ['alpha', 'opacity', isSingle],
   ['even', 'even illumination', isSingle],

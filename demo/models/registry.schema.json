@@ -49,7 +49,7 @@
         "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
         "label": { "type": "string", "minLength": 3 },
         "task": { "type": "string", "enum": ["cells", "vessels", "regions", "exposure", "layers"] },
-        "backend": { "type": "string", "enum": ["webgpu-program", "webgpu-hier", "composite", "onnx", "onnxruntime-web", "classical-js"] },
+        "backend": { "type": "string", "enum": ["webgpu-program", "webgpu-hier", "composite", "onnx"] },
         "role": { "type": "string", "enum": ["menu", "component"], "description": "menu: a menu entry (when its status allows); component: used inside another model, never listed" },
         "components": { "type": "array", "items": { "type": "string" } },
         "files": {
@@ -84,7 +84,7 @@
         "zoom_um_per_px": { "$ref": "#/$defs/range", "description": "screen pixel sizes (um) the model is meant for" },
         "menu": {
           "type": "object", "required": ["note"], "additionalProperties": false,
-          "properties": { "note": { "type": "string" }, "ref": { "type": "boolean" }, "diam": { "type": "boolean" }, "hook_label": { "type": "string" } }
+          "properties": { "note": { "type": "string" }, "hook_label": { "type": "string" } }
         },
         "run": { "$ref": "#/$defs/run" },
         "gate_report": { "type": "string" },
