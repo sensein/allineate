@@ -116,7 +116,7 @@ For other formats, make the same table by hand: path, bytes, SHA-256, width, hei
 python scripts/build_entries.py 001278 --contrast HiP-CT --glob 'derivatives/sub-Hb2/*_XPCT.ome.zarr' --out trial
 ```
 
-This wrote one entry with a small picture into `trial/` when it was run for this guide. Without `--out` it writes into `demo/collections/`. Use your dandiset, stain and pattern. The script opens every image that matches, so name the subjects in the pattern, and check it against the held-out list first. Then follow [Adding a dataset](../dev/GUIDE.md#adding-a-dataset). Look at each small picture: is the tissue there, and does the scale bar fit?
+This wrote four entries with small pictures into `trial/` when it was run for this guide. Without `--out` it writes into `demo/collections/`. Use your dandiset, stain and pattern. The script opens every image that matches, so name the subjects in the pattern, and check it against the held-out list first. Then follow [Adding a dataset](../dev/GUIDE.md#adding-a-dataset). Look at each small picture: is the tissue there, and does the scale bar fit?
 
 ## Gaps
 
