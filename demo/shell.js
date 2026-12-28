@@ -15,14 +15,14 @@ import { installFill } from './fill-ui.js';
 import { installRegions } from './regions.js';
 import { installWarnings } from './warnings.js';
 import { EvenFields, evenState } from './illumination.js';
-import { cutAxis, hashValue, Joins, layByHand, memoryLimits, onThisSite, packedHash, parseSlabId, problemsText, readableView, readLinkedView, volumeIdOf, withSlabValues, withWholeSlabs } from './core.js';
+import { cutAxis, hashValue, openFrame, Joins, layByHand, memoryLimits, onThisSite, packedHash, parseSlabId, problemsText, readableView, readLinkedView, volumeIdOf, withSlabValues, withWholeSlabs } from './core.js';
 import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText, zarrIdsOf } from './channels.js';
 import { specOf, shorten, withoutSources, imageLevels, withVoxel, fileNgState, fileVolumeAddress, ownImage, zarrSourceUrl, filesIn, zarrsIn } from './image.js';
 import { installProject, waitForStart } from './project-ui.js';
 import { readAnnotateSettings, writeZip } from './project.js';
 import { RunCodes } from './python-run.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
-import { askChoice, copyInClick, SavedShapes, talkWithSets, withoutTalk, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, Drafts, draftTime, forgetDeleted, keepStart, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
+import { askChoice, copyInClick, SavedShapes, talkWithSets, withoutTalk, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, Drafts, draftTime, forgetDeleted, keepStart, keepLost, keptHash, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
 import { createStateGuard } from './state-guard.js';
 import { fitTo, inColors, installSetBar, installStackChip, mriFor, photoFor, pieceOf, readLooks, readViewSet, slabBeside, isNear, isResultLayer, resultOver, resultsAgain } from './view-sets.js';
 
@@ -220,9 +220,10 @@ function viewNow() {
   if (otherLink()) return null;                                                  // a link typed into this tab: the reload opens it
   const m = window.__modes; if (!m || (from.again && !startOver) || frameAgain) return undefined; if (m.structures.open || isLocal(current && current.image)) return null;
   const again = { explore: document.body.dataset.hwExplore, corrected: !!(current && current.corrected), aligned: !!(current && current.aligned) };
-  const as = (ng) => '#s=' + encodeURIComponent(linkText(ng)), search = m.mode === 'workbench' ? '?app=workbench' : '';   // a link never names Workbench (#450)
+  const as = (ng) => keptHash(linkText(ng)), search = m.mode === 'workbench' ? '?app=workbench' : '';   // a link never names Workbench (#450)
   try {
-    const h = hook(), { ng } = linkView();
+    const h = hook(); if (h && h.unread && h.unread()) return undefined;         // the frame was loaded again and has not read its view yet: what was kept stays
+    const { ng } = linkView();
     again.talk = talkWithSets(h.trace ? h.trace.savedTalk() : talkBack, project.otherSets(h));
     if (h.trace) { const o = h.trace.savedOutlines(ng.layers); if (!o) { again.talk = withoutTalk(again.talk); return again.talk && (again.talk.away || again.talk.own) ? { search: location.search, hash: location.hash, again: { ...again, ...numbersOf(numbersNow()) } } : null; } ng.layers = [o, ...o.beside].reduce((l, q) => drawnAsSaved(l, q.name, o.ids, q.outlines), ng.layers); }   // null: the layer of the outlines was taken away by hand, and the address still has the shapes
     if (savedNotes.hook === h) ng.layers = notesAsSaved(ng.layers, [...savedNotes.has.values()], isNote); return { search, hash: as(ng), again };
@@ -232,7 +233,8 @@ function viewNow() {
   if (from.again && hashS !== null && !cameUp) return undefined;                 // the kept view has not come up, as without a network: it waits for the next reload (#527)
   return hashS === null ? { search: withMode(from.search, m.mode), hash: '', again } : null;
 }
-const keepView = () => { try { const v = viewNow(); if (v !== undefined && !keepStart(v) && v && v.again.talk) keepStart({ ...v, again: { ...v.again, talk: withoutTalk(v.again.talk) } }); }   // no room: then it says how many comments there were
+const keepView = () => { try { const v = viewNow(); if (v === undefined) return;
+  const room = keepStart(v) || !v || !!(v.again.talk && keepStart({ ...v, again: { ...v.again, talk: withoutTalk(v.again.talk) } })); if (!room) keepLost(); savedShapes.keep(room ? null : hook()); }   // no room: then it says how many comments there were, or that there was a view, and what was saved on it is missing
   catch (e) { /* the page is still starting: what it started from stays */ } };
 window.addEventListener('pagehide', keepView); document.addEventListener('visibilitychange', () => { if (document.hidden) keepView(); });   // a tablet may drop a hidden tab without a word
 /** `next` is on screen already, with shapes that are not saved: it stays as it is, instead of a question whether to drop them (#539) */
@@ -347,7 +349,7 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
     if (!latest()) return replaced(bt);
     viewStain = at.stain; $('openwait').hidden = true;
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
-    f.src = 'ng/index.html?embedded=1#!' + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
+    openFrame(f, 'ng/index.html?embedded=1', JSON.stringify(state)); $('ng').replaceWith(f);
     current = { at, joins: !!join, opening: ngOverride ? opening : () => z0, ...(ngOverride && state.layout ? { layout: state.layout } : {}), skip, ids, sp, off, dropped: src.dropped || [], lacks: src.lacks || [], members: [...src.members || [], ...src.spare || []], shape: L0.shape, channels: [{ stain: at.stain, layer: state.layers[0].name }, ...extra] }; seen = current; polled = 0; wasBusy = false; refreshSets(); photoAhead(current);
     banner.finish(bt, true, `${ids.length} strip${ids.length > 1 ? 's' : ''}${current.dropped.length ? `, the archive states ${current.dropped.length} of them on top of others` : ''}${current.lacks.length ? `, ${current.lacks.length} not complete in the archive` : ''}, level-0 grid ${L0.shape.join(' x ')}`);
     if (nameNote) { $('missnote').textContent = nameNote; $('missnote').hidden = false; } sayOver(note);
@@ -419,7 +421,7 @@ function showImage(im, ng = null, what = 'link', arrangement = null) {
     if (ng) { const o = ownImage(ng, state); asIs = !(o.state.layers || []).some((l) => l.type === 'image' && l.shaderControls && Object.keys(l.shaderControls).length); say.push(o.say); Object.assign(state, admitView(o.state, what, { ids: [info.id], levels }, [info.id], state)); if (im.places) say.push(im.places(state)); }   // the image on screen is the named one
     const note = say.filter(Boolean).join(' '); if (note) { banner.log(note, 'error'); $('imagenote').firstChild.textContent = note; $('imagenote').hidden = false; }
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
-    f.src = `ng/index.html?embedded=1&image=${info.id}${asIs ? `&window=${!info.zarr ? 'given' : im.dress && state.layers[0].shaderControls?.value ? 'beside' : 'auto'}` : ''}#!` + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
+    openFrame(f, `ng/index.html?embedded=1&image=${info.id}${asIs ? `&window=${!info.zarr ? 'given' : im.dress && state.layers[0].shaderControls?.value ? 'beside' : 'auto'}` : ''}`, JSON.stringify(state)); $('ng').replaceWith(f);
     current = { arrangement, at, ...((ng || place) && state.layout ? { layout: state.layout } : {}), pickers: pick, skip: [], ids: [info.id], sp: levels[0].sp, off: [0, 0, 0], dropped: [], lacks: [], members: [], shape: info.size, image: info, channels: [{ stain: info.name, layer: state.layers[0].name }] }; seen = current; polled = 0; wasBusy = false; refreshSets();
     $('openwait').textContent = 'Loading the image…'; $('openwait').hidden = false; document.body.classList.add('hw-image'); document.body.classList.toggle('hw-local', isLocal(info)); document.body.classList.toggle('hw-stack', isStack(info));
     if (!own && window.__modes) window.__modes.follow(datasetOf(info), { keep: !!(ng && what === 'link' && ui.explore && ui.explore.filter) });   // Explore's list is that of this image from now on
@@ -1063,7 +1065,7 @@ function linkText(ng) {
 function shareView(choice = {}) { const { ng, approved } = linkView(), r = linkLayers(ng.layers, approved, choice); ng.layers = r.layers; return { text: linkText(ng), left: r.left }; }
 async function shareInfo(choice = {}) {
   const { text, left } = shareView(choice), hash = await packedHash(text);     // packed: less than half as long (#466)
-  if (!hash) throw new Error('this view is too large for a link: use "Export labels" to share the labels instead');
+  if (!hash) throw new Error('this view is too large for a link: save the project and send the file instead');
   const u = new URL('index.html', location.href); u.search = ''; u.hash = hash; return { url: u.href, left };
 }
 const shareUrl = async (choice = {}) => (await shareInfo(choice)).url;
@@ -1634,7 +1636,7 @@ function offerEditorCode(code, source) {
 // deep link: #s=<shared view>, ?stain=YO&sample=98  (or #id=<zarr id>); a project file (demo/project-ui.js) is restored the same way
 const from = window.__hwStart || location, otherLink = otherAddress(from.at ?? location.hash);                                        // the address; after a reload, what was on screen (#483, packages/app/src/again.ts)
 const q = new URLSearchParams(from.search), hashS = hashValue(from.hash, 's'), hashId = hashValue(from.hash, 'id');   // each from its own part: a long link is read quickly (#369)
-const linked = from.unread ? { view: null, problems: [from.unread] } : hashS !== null ? readLinkedView(hashS) : { view: null, problems: [] }, shared = linked.view;   // what of it can be read (issue #356)
+const linked = from.unread ? { view: null, problems: [from.unread] } : hashS !== null ? readLinkedView(hashS, from.again ? Infinity : undefined) : { view: null, problems: [] }, shared = linked.view;   // what of it can be read (issue #356)
 // The comments of the shapes, after a reload (#506): an outline has none. A view that was kept before that cannot say whether there were any
 const talkBack = !from.again ? null : from.again.talk !== undefined ? from.again.talk : ((shared && shared.ng && shared.ng.layers) || []).some((l) => l && Array.isArray(l.annotations) && l.annotations.some((a) => /^trace-/.test((a && a.id) || ''))) ? { away: { unknown: true } } : null;
 const savedShapes = new SavedShapes(() => project, (() => { try { return sessionStorage; } catch (e) { return null; } })());
@@ -1702,6 +1704,7 @@ channels.restore(ui.ch, q.get('channels'));                                     
 const namesView = shared || hashId || ['stain', 'sub', 'sample', 'channels'].some((k) => q.get(k));
 const linkNotice = applyUi(named(shared || { ui: q.get('regions') ? { ...ui, regions: { on: true, set: q.get('regions') } } : ui }), { id: hashId, stain: q.get('stain'), sub: q.get('sub'), sample: q.get('sample'), even: shared ? undefined : q.get('even') !== '0' });
 sayUnread(linked, 'link');
+if (from.lost) { const t = 'What was on screen was too large to come back after the reload. Open your project file again.'; banner.log(t, 'error'); nameNote = [t, nameNote].filter(Boolean).join(' '); }   // #366
 if (shared && shared.ng) viewSource = from.again ? 'This view' : 'This link';
 // Explore (issue #150): select a slab by (subject, stain, sample[, session]) as the pickers would, then open it whole, with
 // the other stains of its acquisition as channels. One open, not one per picker change.

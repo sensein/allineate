@@ -1,5 +1,7 @@
 # Nuclei detection from synthetic data, 2-D and 3-D (issue #157)
 
+> The pictures this page speaks of are no longer in the repository (#646, December 2026).
+
 Part of the modeling plan (#160), evaluated on the use-case benchmark (#155,
 [USE-CASES.md](USE-CASES.md)). Second round (this version): the size prior pooled per voxel grid, a visibility-aware
 truth (per-nucleus contrast floor), both detectors retrained, an accuracy check on public labeled light-sheet data
@@ -320,7 +322,7 @@ objective as before).
 ### Results
 
 Runs trained on one GPU each from commit `4c32b41` (code frozen for the jobs; records in
-`docs/models/runs/synth-detect-v3/`). Every number below comes from the same evaluation code; v2 was re-scored with
+`synth-detect-v3/`, kept outside the repository, see [runs/README.md](runs/README.md)). Every number below comes from the same evaluation code; v2 was re-scored with
 it, so v2's synthetic figures differ slightly from the round-2 table above (e.g. `vol3d` `det3d` 0.71 instead of
 0.73, same thresholds). Thresholds were chosen on validation seeds per model (`det3d` foreground 0.6 / seed 0.4 for
 v2; see each run's `params.json`).
@@ -392,10 +394,7 @@ By stain (`vol3d` `det3d`, mean over settings, v2 / v3a / v3b): YO 0.64 / 0.72 /
 0.39 / 0.47 / 0.47. **Consistency on 84 held-out 000108 views** (28 per stain; Dice of the foreground with the same
 model on the unchanged view, mean over settings / worst; instance F1 mean): `det3d` v2 0.48 / 0.10, 0.48; v3a
 **0.54** / 0.08, 0.59; v3b 0.52 / 0.05, 0.57. `det2d` v2 0.45 / 0.09, 0.50; v3a 0.52 / 0.05, 0.62; v3b **0.54** /
-0.06, 0.62. By stain (`det3d` Dice, v2 / v3a): YO 0.58 / 0.62, LEC 0.41 / 0.43, NN 0.46 / 0.58. Curves:
-[figures/synth-display-robustness.png](figures/synth-display-robustness.png).
-
-![Display robustness of v2, v3a and v3b](figures/synth-display-robustness.png)
+0.06, 0.62. By stain (`det3d` Dice, v2 / v3a): YO 0.58 / 0.62, LEC 0.41 / 0.43, NN 0.46 / 0.58.
 
 The gains are in gamma (above 1.6), the upper window, and bottom saturation, where v2 collapses and v3 stays
 within 0.05-0.1 of its unchanged score. Top saturation (bright voxels clipped) and the lower window (p0.5-60)
@@ -511,7 +510,7 @@ publication rule is unchanged, and both arms are reported.
 ### Results (round 4)
 
 Twelve runs: 2 arms x 2 detectors x 3 seeds (157-159), 6000 steps each, display set on; records in
-[runs/synth-detect-v3/round4](runs/synth-detect-v3/round4/LEDGER.md). v2 is the registered model, re-scored on YO
+`synth-detect-v3/round4` ([kept outside the repository](runs/README.md)). v2 is the registered model, re-scored on YO
 and NN only (its own round-2 thresholds). Synthetic sets: 42 volumes per case (21 per stain), F1 at IoU 0.5 from
 pooled counts; "mean +- sd" is over the three seeds (sample sd).
 
@@ -598,7 +597,7 @@ that did not generate within an hour on one GPU (2 validation, 2 test, 5 held-ou
 31000051, 32000002, 32000015, 32000020, 32000030, 32000034) were dropped before any model was scored on test or
 held-out, and each set extends to the next seeds (`vessels.DROPPED_SEEDS`). All nine are on grids with in-plane voxels
 of 4.57 um or more, so the sets lean towards the finer grids. The 584 training volumes are the ones that finished of
-seeds 0-1199 when generation was stopped (list in `runs/synth-detect-v3/round4/vessels.json`): 42 % on the coarse
+seeds 0-1199 when generation was stopped (list in `synth-detect-v3/round4/vessels.json`): 42 % on the coarse
 grids against 47 % among all 1200 seeds, the same lean. Volumes are generated on GPU (synthspline draws from torch's
 device-specific RNG), except three held-out volumes (seeds 32000031-32000033) that a job without a visible GPU made on
 CPU; their meta records the device.
@@ -672,7 +671,7 @@ planes, so 16-plane views are padded. Feasible, but heavy for the browser.
 licence statement. The authors have been asked (chiara-mauri/VesSynth issue 8); the licence field of DANDI:001602
 could not be read without a login. Until this is settled, neither the VesSynth weights nor anything fine-tuned from
 them is published, uploaded or registered; the fine-tuned checkpoint stays on the cluster and only its sha256 is
-recorded (`runs/synth-detect-v3/round4/vessels.json`).
+recorded (`synth-detect-v3/round4/vessels.json`).
 
 ## Limits
 

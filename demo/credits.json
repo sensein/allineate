@@ -601,7 +601,7 @@
    "cites": [
     "renton2024"
    ],
-   "used_for": "Source of the reference-model ports and of the revision-pinned ONNX weights on Hugging Face (pilot/neurodesk/COMPARE.md)"
+   "used_for": "Source of the reference-model ports and of the revision-pinned ONNX weights on Hugging Face"
   },
   {
    "id": "synthspline",
@@ -1030,7 +1030,7 @@
   "used_for": [
    {
     "area": "Design",
-    "text": "Design documents and plans (docs/design/, docs/refactor/PLAN.md, docs/hierarchical/SPEC.md) were drafted by agents from the maintainer's requirements; the maintainer made the decisions, which are recorded in the issues."
+    "text": "Design documents and plans (docs/design/, docs/hierarchical/SPEC.md) were drafted by agents from the maintainer's requirements; the maintainer made the decisions, which are recorded in the issues."
    },
    {
     "area": "Code",
@@ -1054,7 +1054,7 @@
    },
    {
     "area": "Model weights",
-    "text": "The weights of the models in the menu were trained in this repository. The weights of the retired programs were hand-programmed, not trained: written as explicit numbers and generator scripts by agents and the maintainer during the pilot (pilot/PILOT-README.md). The reference models are their authors' own trained networks."
+    "text": "The weights of the models in the menu were trained in this repository. The weights of the retired programs were hand-programmed, not trained: written as explicit numbers and generator scripts by agents and the maintainer in the first version of the project. The reference models are their authors' own trained networks."
    },
    {
     "area": "Training and evaluation code",

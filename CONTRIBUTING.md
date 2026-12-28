@@ -1,8 +1,8 @@
 # Contributing to allineate
 
 This guide is for people, and for AI agents working for people. Work is tracked as GitHub issues under the meta issue
-[#1](https://github.com/sensein/allineate/issues/1). The plan behind the issues is
-[docs/refactor/PLAN.md](docs/refactor/PLAN.md). The current priority is the MVP of the annotation suite,
+[#1](https://github.com/sensein/allineate/issues/1). What comes next is in the
+[roadmap](https://github.com/sensein/allineate/issues/478). The current priority is the MVP of the annotation suite,
 [#152](https://github.com/sensein/allineate/issues/152).
 
 - Using the app: [docs/user/GUIDE.md](docs/user/GUIDE.md)

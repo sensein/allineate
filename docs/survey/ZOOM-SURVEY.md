@@ -8,7 +8,7 @@ log(I+1)), with zoom stacks at levels 0-6, 15 stains and 7 heuristic tissue type
   `scripts/zoom_survey.py` (the `stats` and `summarize` steps). Tests are in `tests/test_zoomstats.py`.
 - `docs/models/ARCHITECTURE_SURVEY.md`, the path named in the issue, points here.
 - Outputs: `per_view.csv.gz` and `summary.json` (every table below, with CIs) are under `$HWSEG_WORK/issue9/out/` on
-  ORCD. The figures are in `docs/survey/figs/`.
+  ORCD. The figures are no longer in the repository (#646, December 2026).
 - Revision 2 follows the review of PR #35. The noise, autocorrelation and blob-scale estimators were fixed and validated,
   and every number below was recomputed. Several first-round claims did not survive; they are listed at the end.
 
@@ -69,8 +69,6 @@ never fell below 1/e within half the axis.
 
 ### 1. Fine 4x levels show 3-6-voxel texture; from level 2 on, most views are dominated by structure longer than the window can measure
 
-![ACF length, censoring and LoG limits vs voxel size](figs/fig1_scale.png)
-
 *Cortex and white-matter views, train split. Left: median ACF length along x, with 95 % acquisition CIs; the dotted
 line is the 16-voxel ceiling. Middle: share of views past the ACF ceiling. Right: share of views whose noise-corrected
 LoG argmax sits at the 16-voxel limit (^) or the 1-voxel limit (v). Dashed lines: the single 15x YO acquisition (no CI).*
@@ -107,8 +105,6 @@ LoG argmax sits at the 16-voxel limit (^) or the 1-voxel limit (v). Dashed lines
 
 ### 2. Intensity, contrast and noise shift with zoom differently in each tissue
 
-![intensity and noise vs voxel size](figs/fig2_intensity_noise.png)
-
 *YO, NN and LEC 4x acquisitions, train split; median per level and tissue (CIs in `summary.json`).*
 
 - **Median intensity is nearly constant across levels 0-4** within a tissue. For example, NN cortex stays at 6.2-6.3
@@ -132,8 +128,6 @@ LoG argmax sits at the 16-voxel limit (^) or the 1-voxel limit (v). Dashed lines
   statistic cannot show it.
 
 ### 3. Acquisition is a large, label-free nuisance in intensity; level drives contrast, noise and texture scale
-
-![per-acquisition intensity](figs/fig3_acq_intensity.png)
 
 *Median log intensity of cortex and white-matter views per acquisition, train split. Colours: YO blue, NN orange, LEC
 green, minor stains grey.*
@@ -197,8 +191,6 @@ evidence that per-slab normalisation helps a model see anatomy.
 **Transductive normalisation.** The per-acquisition reference, the median view intensity, is computed from each
 acquisition's own unlabelled views, held-out acquisitions included. This is what a deployed model would do on a new
 slab, but it is transductive.
-
-![probe](figs/fig4_probe.png)
 
 **Balanced accuracy (95 % CI over acquisitions)**
 
@@ -325,7 +317,7 @@ The first round had estimator bugs. These claims were withdrawn or rewritten:
 
 ```bash
 python scripts/zoom_survey.py stats --bank $HWSEG_WORK/snapshot-bank/v1 --out $HWSEG_WORK/issue9/out --workers 16
-python scripts/zoom_survey.py summarize --out $HWSEG_WORK/issue9/out --figs docs/survey/figs
+python scripts/zoom_survey.py summarize --out $HWSEG_WORK/issue9/out --figs $HWSEG_WORK/issue9/figs
 ```
 
 The `stats` step takes about 2 minutes on 16 cores and the `summarize` step about 2 minutes; we ran both as Slurm jobs.
