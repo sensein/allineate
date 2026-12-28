@@ -86,7 +86,7 @@ const onWhole = (q, voxel = [5, 5, 5], place = CUT) => put(place, q.map((v, i) =
 /** in the views the block has the voxels of the whole */
 const inView = (q, voxel = [5, 5, 5]) => q.map((v, i) => (v * voxel[i]) / W[i]);
 
-const A = await fresh(`${URL0}?app=annotate`); await A.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 });
+const A = await fresh(`${URL0}?app=annotate&sub=MITU01`); await A.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 });
 await pick(A, 'block_XPCT', 'whole_XPCT'); let U = await up(A, 'whole'); check('the block is not aligned, and can be', !U.fail && U.how.join() === 'center' && /not aligned/.test(U.rows[1]) && /Align/.test(U.rows[1]) && !/Align/.test(U.rows[0]), JSON.stringify(U));
 await start(A); await shot(A, 'start'); let I = await info(A); check('two views, each with its image, and what to do first', I && I.on && I.pairs === 0 && /^Click a place that you find in both images/.test(await text(A, '#al3-say')) && (await A.isDisabled('#al3-done')), JSON.stringify(I));
 check('the list and the bar of the image are away meanwhile', !(await A.isVisible('#layerlist')) && !(await A.isVisible('#planebar')));
@@ -136,7 +136,7 @@ for (const q of ON) { still = (await mark(A, 1, [0.5, q[1] / 10, q[2] / 10])) &&
 { const q = [0.5, 120.5, 90.5], want = brain(put(SLIDE, [0, 120, 90])), [v] = await held(A, 'image 2', [xyz(onWhole(q, [1, 1, 1], SLIDE))], 0.05); check('it lies in the volume at its angle', R.how === 'hand' && near(v, [want], 45), JSON.stringify([v, want])); await shot(A, 'slide'); }
 
 // ---- Delete is the alignment's own key: the shape that is chosen in Annotate stays
-{ const K = await fresh(`${URL0}?app=annotate`); await K.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); await pick(K, 'block_XPCT', 'whole_XPCT'); await up(K, 'whole'); await K.waitForFunction(() => { const h = window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 60000 });
+{ const K = await fresh(`${URL0}?app=annotate&sub=MITU01`); await K.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); await pick(K, 'block_XPCT', 'whole_XPCT'); await up(K, 'whole'); await K.waitForFunction(() => { const h = window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 60000 });
   const made = await K.evaluate(async () => { const h = window.__shell.hook(), v = h.core.viewer, c = [...v.position.value], names = h.core.dimensionNames(), at = (dx, dy) => c.map((q, i) => q + (names[i] === 'x' ? dx : names[i] === 'y' ? dy : 0)); await h.trace.trace([at(-6, -6), at(6, -6), at(6, 6), at(-6, 6)], 'z', {}, { kind: 'polygon', fill: true }); const s = h.trace.shapes().at(-1); if (s) h.trace.select(s.id); return s && s.id; });
   const left = () => K.evaluate(() => { const t = window.__shell.hook().trace; return JSON.stringify([t.shapes().map((s) => s.id), t.selection() && t.selection().id]); }), was = await left(); check('a shape is chosen before the alignment', !!made && was === JSON.stringify([[made], made]), was);
   await start(K); await mark(K, 1, inView(PTS[0])); await mark(K, 0, onWhole(PTS[0])); const pairs = async () => (await info(K)).pairs; check('a pair is marked and none is chosen, and the shape is there', (await pairs()) === 1 && (await left()) === was, await left());
@@ -146,7 +146,7 @@ for (const q of ON) { still = (await mark(A, 1, [0.5, q[1] / 10, q[2] / 10])) &&
   await K.click('#al3-pair-1'); await sleep(300); await K.keyboard.press('Delete'); await sleep(300); check('with a pair chosen, it removes the pair only', (await pairs()) === 0 && (await left()) === was, await left()); await K.context().close(); }
 
 // ---- fingers: one marks, two move and zoom one view, the planes have a slider
-{ const T = await fresh(`${URL0}?app=annotate`, { viewport: { width: 1194, height: 834 }, hasTouch: true, isMobile: true }); await T.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); await pick(T, 'block_XPCT', 'whole_XPCT'); await up(T, 'whole'); await start(T);
+{ const T = await fresh(`${URL0}?app=annotate&sub=MITU01`, { viewport: { width: 1194, height: 834 }, hasTouch: true, isMobile: true }); await T.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); await pick(T, 'block_XPCT', 'whole_XPCT'); await up(T, 'whole'); await start(T);
   const cdp = await T.context().newCDPSession(T), touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) }), o = await (await T.$('#ng')).boundingBox();
   const c = await frame(T).evaluate(() => { const e = [...window.viewer.display.panels].filter((x) => x.sliceView).map((x) => x.element.getBoundingClientRect()).sort((a, b) => b.left - a.left)[0]; return [e.left + e.width / 2, e.top + e.height / 2]; }), at = [o.x + c[0], o.y + c[1]], was = await looks(T);
   const two = (dx, d) => [[at[0] + dx - d, at[1]], [at[0] + dx + d, at[1]]]; await touch('touchStart', [two(0, 50)[0]]); await sleep(30); await touch('touchStart', two(0, 50)); for (let i = 1; i <= 10; i++) { await touch('touchMove', two(6 * i, 50)); await sleep(16); } await sleep(100); const moved = await looks(T);
