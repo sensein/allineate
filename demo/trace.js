@@ -262,7 +262,8 @@ function shapeMeta(s) {
     ...s.params ? { params: s.params } : {},
     ...s.color ? { color: s.color } : {},
     ...s.name ? { name: s.name } : {},
-    ...s.number ? { number: s.number } : {}
+    ...s.number ? { number: s.number } : {},
+    ...s.plane ? { plane: s.plane } : {}
   };
 }
 function shapeFromMeta(m, name, isClass = () => true) {
@@ -302,11 +303,13 @@ function outlinePoints(s, names, off, f, rest) {
 }
 function shapeEdit(id, task, shape, raster) {
   if (!raster || !shape.closed || !shape.fill) return { id, task, box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, shape };
+  const fill = shape.mode === "add" ? shape.cls : 0;
+  if ("box" in raster) return { id, task, box: raster.box, data: raster.mask, fill, shape };
   const { a0, b0, h, w, mask } = raster;
   if (mask.length !== h * w) throw new RangeError(`mask has ${mask.length} values, expected ${h} x ${w}`);
   const index = shape.index;
   const box = shape.axis === "z" ? [index, a0, b0, 1, h, w] : shape.axis === "y" ? [a0, index, b0, h, 1, w] : [a0, b0, index, h, w, 1];
-  return { id, task, box, data: mask, fill: shape.mode === "add" ? shape.cls : 0, shape };
+  return { id, task, box, data: mask, fill, shape };
 }
 function strokeEdit(id, task, mode, cls, axis, index, a0, b0, h, w, mask, vertices, params) {
   const shape = {

@@ -380,6 +380,36 @@ class trace:
         return json.dumps(meta), m.reshape(-1)
 
     @staticmethod
+    def fill_tilted_js(args_json):
+        """fill_js for a shape on a tilted plane (label schema 1.6.0, #461): vertices in um along the plane's a and b, the plane and
+        the volume -> (JSON meta with the box of voxels, uint8 mask). The rule of hwseg.labels, so every reader fills it the same."""
+        import json
+        from hwseg import labels as L
+        a = json.loads(args_json)
+        poly = [[round(float(x), 4), round(float(y), 4)] for x, y in
+                trace.outline(np.asarray(a["vertices"], np.float64), (1, 1), float(a.get("simplify_um", 0)), int(a.get("smooth", 0)))]
+        got = trace._tilted(L.VolumeRef.from_dict(a["volume"]), {"plane": a["plane"], "vertices_um": poly}) if len(poly) > 2 else None
+        region, m = got or ((slice(0, 0),) * 3, np.zeros((0, 0, 0), np.uint8))
+        return json.dumps({"box": [*(int(r.start) for r in region), *(int(n) for n in m.shape)], "vertices": poly}), \
+            np.ascontiguousarray(m, np.uint8).reshape(-1)
+
+    # Whether shapes on tilted planes are shapes of the page: they are in the document of a picture beside the image that the views cut
+    # at an angle, such as an MRI. In that of an image of its own they are kept as they are, and are not shown. Set by load and document
+    tilted = False
+
+    @staticmethod
+    def _on_tilted(a):
+        return "axis" not in a.geometry.get("plane", ("axis",))
+
+    @staticmethod
+    def _tilted(vol, geometry):
+        """The voxels of a polygon on a tilted plane: (region, mask), or None without any."""
+        from types import SimpleNamespace
+        from hwseg import labels as L
+        m, region = L._tilted_mask(SimpleNamespace(id="", geometry=geometry), vol)
+        return (tuple(region), m) if m is not None and m.any() else None
+
+    @staticmethod
     def document(volume, edits, annotator="anonymous", doc_id=None, base=None, records=None, gone=None, numbers=None,
                  most=None):
         """Painted edits -> a hwseg.labels LabelDocument. volume: dict for VolumeRef; edits: list of dicts with task, box
@@ -496,7 +526,9 @@ class trace:
             return None
         vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
         ax = "zyx".index(st["axis"]); others = [i for i in range(3) if i != ax]
-        verts = np.asarray(st["vertices"], float) * vs[others] + org[others]
+        verts = np.asarray(st["vertices"], float)
+        if not st.get("plane"):                                          # on a tilted plane they are um along it
+            verts = verts * vs[others] + org[others]
         pos = float(org[ax] + st["index"] * vs[ax])
         props = {"mode": st.get("mode", "add"), "tool": "trace", "level": doc.volume.level, "kind": kind,
                  "fill": bool(st.get("fill", True)) and closed}
@@ -510,7 +542,13 @@ class trace:
             props["number"] = st["number"]                               # "Cortex 2": its number within its label
         if st.get("records"):
             props["records"] = st["records"]                             # what people said about it (docs/labels/SCHEMA.md, "Comments")
-        if closed:
+        if st.get("plane"):
+            from hwseg import labels as L
+            plane = {k: [float(x) for x in st["plane"][k]] for k in ("point_um", "a", "b")}
+            p0, a, b, _ = L.plane_frame(plane)
+            geom = {"plane": plane, **({"vertices_um": [[round(float(x), 4), round(float(y), 4)] for x, y in verts]} if closed else
+                                       {"points_um": [[round(float(c), 4) for c in p0 + x * a + y * b] for x, y in verts]})}
+        elif closed:
             geom = {"plane": {"axis": st["axis"], "position_um": pos},
                     "vertices_um": [[round(float(a), 4), round(float(b), 4)] for a, b in verts]}
         else:
@@ -550,8 +588,9 @@ class trace:
     @staticmethod
     def _is_shape(a):
         """An annotation the viewer shows as a shape: a polygon, or a traced line bound to a plane. One on a tilted plane (label
-        schema 1.6.0) is kept as it is and saved again, with its voxels, but cannot be seen or changed here yet (#461)."""
-        if a.type not in ("polygon", "polyline") or "axis" not in a.geometry.get("plane", ()):
+        schema 1.6.0) is one only on a picture that the views cut at an angle (`tilted`, #461); elsewhere it is kept as it is and
+        saved again, with its voxels, but cannot be seen or changed."""
+        if a.type not in ("polygon", "polyline") or "plane" not in a.geometry or (trace._on_tilted(a) and not trace.tilted):
             return False
         return a.type == "polygon" or (a.properties.get("tool") == "trace" and a.properties.get("kind") == "line")
 
@@ -565,6 +604,11 @@ class trace:
     @staticmethod
     def _on_grid(doc, a):
         """A shape's plane axis, plane index and vertices on the document's grid, as load() gives them to the page."""
+        if trace._on_tilted(a):                                          # um along the plane
+            from hwseg import labels as L
+            p0, u, w, _ = L.plane_frame(a.geometry["plane"])
+            v = a.geometry["vertices_um"] if a.type == "polygon" else [[(np.asarray(p, float) - p0) @ d for d in (u, w)] for p in a.geometry["points_um"]]
+            return "z", 0, [[round(float(x), 4), round(float(y), 4)] for x, y in v]
         vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
         ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
         raw = a.geometry["vertices_um"] if a.type == "polygon" else [[p[i] for i in others] for p in a.geometry["points_um"]]
@@ -585,6 +629,18 @@ class trace:
         gives it). Nothing is filled, so a file with very large or very many shapes costs no more than reading it."""
         vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
         shp = [int(x) for x in doc.volume.shape]
+        if trace._on_tilted(a):                                          # its box has all three axes: every column meets every edge
+            from hwseg import labels as L
+            n = np.abs(L.plane_frame(a.geometry["plane"])[3])
+            more = L.tilted_reach(a.geometry["plane"], vs) * n / vs
+            pts = (L.polygon_points(a.geometry) - org) / vs
+            lo = [int(x) for x in np.clip(np.floor(pts.min(0) - more), 0, shp)]
+            hi = [int(x) for x in np.clip(np.ceil(pts.max(0) + more) + 1, 0, shp)]
+            size = [h - l for l, h in zip(lo, hi)]
+            if min(size) <= 0:
+                return 0, 0, None
+            columns = int(np.prod(size)) // size[int(np.argmax(n * vs))]
+            return int(np.prod(size)), columns * len(pts) // 256, (None, lo, hi)
         ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
         idx = int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax]))
         if not 0 <= idx < shp[ax]:
@@ -652,6 +708,8 @@ class trace:
     def _mask(doc, a):
         """A filled shape's voxels as the page fills its outline: (region, mask) on the document's grid, or None. A polygon
         with holes or pieces (`rings_um`, label schema 1.4.0) covers what an odd number of its rings go around."""
+        if trace._on_tilted(a):
+            return trace._tilted(doc.volume, a.geometry)
         vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
         shp = [int(x) for x in doc.volume.shape]
         ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
@@ -748,7 +806,10 @@ class trace:
     @staticmethod
     def _near(doc, a, masks):
         """Where the label library's fill of a filled shape may hold voxels that the page's fill does not: (region, mask), the
-        voxels next to its page mask on its plane, or its whole box when the page fills none of it. None when off the grid."""
+        voxels next to its page mask on its plane, or its whole box when the page fills none of it. None when off the grid, and on a
+        tilted plane, where the page fills by the library's rule."""
+        if trace._on_tilted(a):
+            return None
         shp = [int(x) for x in doc.volume.shape]
         ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
         if a.id not in masks:
@@ -840,8 +901,8 @@ class trace:
             if box is None:
                 continue
             idx, lo, hi = box
-            ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
-            region = [slice(idx, idx + 1)] * 3
+            ax = -1 if trace._on_tilted(a) else "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
+            region = [None if idx is None else slice(idx, idx + 1)] * 3
             for o, l, h in zip(others, lo, hi):
                 region[o] = slice(max(l - 1, 0), min(h + 1, shp[o]))
             for key in ls.labels._keys_for(tuple(region)):
@@ -1115,7 +1176,7 @@ class trace:
 
     @staticmethod
     def document_js(volume_json, edits_json, data, annotator="anonymous", doc_id=None, base_text=None, records_json=None,
-                    omit_name=None, gone_json=None, numbers_json=None, most_json=None):
+                    omit_name=None, gone_json=None, numbers_json=None, most_json=None, tilted=False):
         """Viewer export: edits as JSON (each with `offset` / `length` into the concatenated `data` bytes) and the text of a
         loaded document (or None) -> label JSON text. `omit_name` ("Omit my current name"): who edited a shape is written
         "anonymous" where it is that name, in shapes edited in an earlier session too (docs/user/SHARING.md): the `by` of the
@@ -1124,6 +1185,7 @@ class trace:
         `most_json`: the highest number of each label, which the file keeps (None: as the loaded file has it)."""
         import json
         from hwseg import labels as L
+        trace.tilted = bool(tilted)                                      # as load_js had it, so that the split is the same
         raw = np.frombuffer(bytes(data.to_py() if hasattr(data, "to_py") else data), np.uint8)
         edits = json.loads(edits_json)
         for e in edits:
@@ -1201,13 +1263,16 @@ class trace:
         vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
         # polylines in 3-D (vessel centrelines) and untraced polylines pass through; shapes in the order they were painted
         for a in sorted((a for a in doc.annotations.values() if trace._is_shape(a)), key=lambda a: a.created or ""):
-            ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
+            flat = trace._on_tilted(a)
+            others = [i for i in range(3) if flat or i != "zyx".index(a.geometry["plane"]["axis"])]
             axis, index, vertices = trace._on_grid(doc, a)
             o = {"id": a.id, "task": a.label_set or "", "cls": a.cls, **trace._view(L, doc, a),
                  "author": trace._first_author(doc, a) or "", "created": a.created or "",
                  "axis": axis, "index": index, "vertices": vertices, "prov": doc.provenance[a.prov].to_dict()}
+            if flat:
+                o["plane"] = {k: a.geometry["plane"][k] for k in ("point_um", "a", "b")}
             if a.geometry.get("rings_um"):                              # holes and further pieces (schema 1.4.0), on the same grid
-                o["rings"] = [[[round(float(x), 4), round(float(y), 4)] for x, y in (np.asarray(r, float) - org[others]) / vs[others]]
+                o["rings"] = [[[round(float(x), 4), round(float(y), 4)] for x, y in (np.asarray(r, float) if flat else (np.asarray(r, float) - org[others]) / vs[others])]
                               for r in a.geometry["rings_um"]]
             if (made := trace._not_a_person(doc, a)):
                 o["made"] = made                                         # its outline and class stay; a name, a color and Delete do not
@@ -1235,10 +1300,11 @@ class trace:
         return doc.volume.to_dict(), blocks, outlines
 
     @staticmethod
-    def load_js(text):
+    def load_js(text, tilted=False):
         """Viewer import: label JSON text -> (JSON of volume / blocks and shape masks without data / outlines, concatenated
         bytes of the blocks, then of the masks)."""
         import json
+        trace.tilted = bool(tilted)
         vol, blocks, outlines = trace.load(json.loads(text))
         parts, off = [], 0
         for b in [*blocks, *(o["mask"] for o in outlines if "mask" in o)]:  # a shape's voxels: offset / length in its mask

@@ -35,6 +35,10 @@ MRI = {
     "axes": "tczyx",
     "origin_um": {"x": -33126.39236450195, "y": -72597.5341796875, "z": -94737.14346438646},
     "range": [14, 48],
+    # its finest level: planes, rows and columns, and their size in um
+    "shape": [1400, 1600, 640],
+    "voxel_um": [119.99999731779099, 119.99999731779099, 119.99999731779099],
+    "dandiset": "000026",
 }
 # A strip whose stated place is further than this from the corrected one, um: two voxels of the MRI, so one can see that it does not fit
 MOVED_UM = 240
