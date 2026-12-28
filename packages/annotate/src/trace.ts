@@ -785,6 +785,9 @@ export function globalToPlane(g: ArrayLike<number>, axis: Axis, dimIdx: Record<A
   ];
 }
 
+/** what an image beside the first one can be (#461): a part of layer names and of the names of label documents, so a link cannot bring others */
+export const BESIDE_ROLES: readonly string[] = ['photo', 'mri'];
+
 /**
  * The volume of an image that stands beside the first one (#461), as an outline of a link states it: only what the label document needs, and
  * null when it is not one. `asset`: the image that the outline says it is on.

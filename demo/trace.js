@@ -438,6 +438,7 @@ function globalToPlane(g, axis, dimIdx, off, f) {
     toLevelCoord(g[dimIdx[pb]] ?? 0, off[AXIS_INDEX[pb]], factorAt(f, pb))
   ];
 }
+var BESIDE_ROLES = ["photo", "mri"];
 function besideVolume(v, asset) {
   if (!v || typeof v !== "object") return null;
   const { shape, voxel_size_um: size, origin_um: origin, pixel_axes: px, dandiset, content, ...o } = v;
@@ -745,6 +746,7 @@ function rescaleLabels(text, from, to, pixelAxes = []) {
 }
 export {
   AXIS_INDEX,
+  BESIDE_ROLES,
   CURIE_RE,
   IRI_RE,
   MERGED,

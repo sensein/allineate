@@ -1260,7 +1260,9 @@ $('trace-export').onclick = () => traceDo(async (t) => {
   if (r.button === 'omit') text = omitted;
   const a = document.createElement('a');
   const when = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-'), bytes = (x) => new TextEncoder().encode(x);
-  const out = zip ? writeZip([{ name: 'labels-trace.json', data: bytes(text) }, ...more.map((d) => ({ name: `labels-${d.name}.json`, data: bytes(r.button === 'omit' ? d.omitted : d.text) }))], new Date()) : bytes(text);
+  // named by what the picture is: the names in a project can be any
+  const sideNames = more.map((d, i) => { const k = more.slice(0, i).filter((q) => q.role === d.role).length; return `labels-trace-${d.role}${k ? `-${k + 1}` : ''}.json`; });
+  const out = zip ? writeZip([{ name: 'labels-trace.json', data: bytes(text) }, ...more.map((d, i) => ({ name: sideNames[i], data: bytes(r.button === 'omit' ? d.omitted : d.text) }))], new Date()) : bytes(text);
   a.href = URL.createObjectURL(new Blob([out], { type: zip ? 'application/zip' : 'application/json' })); a.download = `labels-trace-${when}.${zip ? 'zip' : 'json'}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   done(); file.written(); banner.log(`trace: exported ${(out.length / 1024).toFixed(1)} KB of label JSON (docs/labels/SCHEMA.md)${r.button === 'omit' ? ' without the current name' : ''}`);
 });
