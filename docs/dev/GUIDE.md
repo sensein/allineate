@@ -10,9 +10,11 @@ repeat them.
 | End-to-end tests: `scripts/e2e.sh`, the CI shards, Slurm, the watchdog and the call guard | [E2E.md](E2E.md) |
 | CI jobs, deployment, skipping a tree that already passed, PR previews | [DEPLOY.md](DEPLOY.md) |
 | Pinned build inputs (actions, Python, Neuroglancer, npm) and how to bump them | [PINS.md](PINS.md) |
+| Sections or slabs of a brain as one volume | [STACK-VOLUME.md](STACK-VOLUME.md) |
 | Exported networks in the browser (ONNX Runtime Web) | [ONNX-BROWSER.md](ONNX-BROWSER.md) |
 | The modes UI (Explore, Annotate, Review; Workbench is going away, #450) | [docs/design/UI-MODES.md](../design/UI-MODES.md) |
 | Opening other images: files, links, readers | [docs/design/DATA-SOURCES.md](../design/DATA-SOURCES.md) |
+| Preparing a new dataset: conversion, registration, labels, files for DANDI, and what is still missing | [docs/pipelines/README.md](../pipelines/README.md) |
 | Using the app | [docs/user/GUIDE.md](../user/GUIDE.md) |
 
 ## Contents

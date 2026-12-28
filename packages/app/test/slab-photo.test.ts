@@ -56,6 +56,17 @@ describe('the photo in the space of a slab', () => {
         'With “Strips where the files put them” off, they stand at their corrected places.',
     });
   });
+  it('can be drawn on once it is open, as the image that the page opened', async () => {
+    const id = `f${'0a'.repeat(32)}`;
+    const b = photoFor(places, at('99', '20211008h20m03s57'), 500, async (a) => ({ ...(await open(a)), id })) as Beside;
+    expect(b.drawOn).toBeUndefined();
+    await b.load!();
+    expect(b.drawOn).toEqual({
+      src: { ids: [id], virtual: true, seams: false },
+      from: `photo-places.json ${places.date}`,
+      pixels: true,
+    });
+  });
   it('is drawn through the whole depth', async () => {
     const b = photoFor(places, at('99', '20211008h20m03s57'), 500, open) as Beside;
     const [top, bottom] = [await placed(b, 9, 9, 0), await placed(b, 9, 9, 1)];

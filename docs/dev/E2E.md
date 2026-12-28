@@ -140,7 +140,7 @@ CI test is in exactly one shard and that every shard has tests. When a shard gro
 
 - **In a pull request that touches nothing the page is made of or tested with** (issue #414). `scripts/ci_browser_tests.py` names
   the files that are safe: texts and pictures in `docs/`, the sketches in `docs/design/`, `README.md`, `CONTRIBUTING.md`, the tests in
-  Python, and the Python in `src/hwseg/` that the site does not use. Everything else, a new kind of file too, runs every test.
+  Python, and the Python in `src/hwseg/` that neither the site nor a browser test uses. Everything else, a new kind of file too, runs every test.
   - The site is still built, and the Python and JavaScript jobs run.
   - `main` runs every test before it publishes such a change: the run that skipped them does not count as passed in full.
   - To run them all the same: **Run workflow** (CI) on the branch.

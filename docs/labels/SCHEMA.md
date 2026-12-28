@@ -153,6 +153,10 @@ where the strips of the slab lay (issue #295, [STRIPS.md](../models/STRIPS.md)):
 `stated` (as the archive states them; also when it is absent) or `mixed`. `volume.places` says the same for a whole file, and files
 at different places are not merged. `params` is free-form, so no version changes. Absent: not known, as in every shape drawn before.
 
+`properties.params.beside` is there when the shape was drawn on a picture beside another image, such as the photo beside the stains (issue #461).
+It records how the picture was shown: `asset`, the image it stood beside; `x_y_from_pixel`, the 2 x 3 matrix that gave the place in voxels of that
+image for a column and a row; and `from`, the table with the places and its date. It is a record only: the shape is in places of its own image, the one in `volume`.
+
 `properties.params.run` says that a model found the shape and a person kept it (issue #450): `model`, `weights_sha256`, `settings`, `input` (the
 images and how they were read), `level`, `box`, `at`, and `kept` (`one by one` or `all at once`). Its provenance record is `pseudo`, with the
 model as the tool. The shape's `author` is the person who kept it, and `created` is when. Keeping a shape is not a check of its outline.
@@ -563,6 +567,20 @@ contain no double underscore, so the first `__` splits the name. The set's `task
 than 64 characters before it builds anything. Provenance: author sets keep the author's `human` records (`annotator` =
 the user id); candidate and accepted sets use `consensus` records whose `params.status` is `"candidate"` or
 `"accepted"`, with the rule and its parameters.
+
+The page opens a merged document with all its sets (issue #453). Of each task it paints the accepted set, else the candidate; the
+sets of the persons, and a candidate derived for a task that nobody labeled, are layers that start switched off. The shapes
+of every person are there as outlines, and keep their author, editors and comments. A person's shape can be edited as in any
+other file ("Edited shapes" above): the edit changes that person's set only, and the candidate and the accepted set stay as they
+were. Saving writes every set.
+
+A new shape goes into the set of who drew it, never into `<task>`, which means that a reviewer accepted it. When the person has a set
+in the file (by the id, or by the one name that the merge recorded for it), that is the one. Otherwise the page makes `<task>__<id>`
+from the name that the person gave: without accents, other characters than letters, digits and `_` as `-`, cut to the length above.
+Without a usable name, or when names are left out of the file, it is `<task>__new`.
+
+Files of different levels are merged on the finest level among them, as that file has it. The shapes of a coarser file keep their
+outline, class and voxels when the page opens the result: their voxels are blocks there, larger than what the outline fills.
 
 ### Names in merged documents
 

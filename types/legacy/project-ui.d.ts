@@ -12,6 +12,7 @@ export interface ProjectUiHook {
     unsaved: () => unknown;
     isOf: (asset: string | null) => Promise<boolean>;
     exportJson: (o?: { anonymous?: boolean }) => Promise<string>;
+    exportAll: (o?: { anonymous?: boolean; names?: boolean }) => Promise<{ asset: string | null; role: string | null; text: string }[]>;
   };
 }
 export function installProject(opts: {
@@ -51,7 +52,15 @@ export interface ProjectUi {
   /** how many label sets of the opened project file the view does not show */
   otherSets: (hook: unknown) => number;
   /** the text of a label file of this view, with the name of the person and (`anonymous`) without it; `written`: the file is out (#556) */
-  labelFile: (hook: unknown, anonymous?: boolean) => Promise<{ named: string; omitted: string; written: () => void }>;
+  labelFile: (
+    hook: unknown,
+    anonymous?: boolean,
+  ) => Promise<{
+    named: string;
+    omitted: string;
+    more: { asset: string; name: string; role: string; text: string; omitted: string }[];
+    written: () => void;
+  }>;
   /** the project file whose labels a view shows, or null, and: this view shows them now (packages/app/src/saved-shapes.ts, #539) */
   shownIn: (hook: unknown) => { sets: number; same: boolean; id: object } | null;
   /** shows the labels that the open project file has of this image, which has just opened; null: none (#565) */

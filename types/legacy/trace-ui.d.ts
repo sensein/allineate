@@ -20,6 +20,7 @@ export interface TraceApi extends SavedTrace<TraceState> {
   set(o: { annotator?: string }): unknown;
   isOf(asset: string | null): Promise<boolean>;
   exportJson(o?: { anonymous?: boolean }): Promise<string>;
+  exportAll(o?: { anonymous?: boolean; names?: boolean }): Promise<{ asset: string | null; role: string | null; text: string }[]>;
   trace(points: number[][], axis: string, spec?: object, o?: object): Promise<unknown>;
   edit(id: string, op: object): Promise<unknown>;
   shapes(): { id: string; vertices: number[][] }[];
@@ -27,7 +28,7 @@ export interface TraceApi extends SavedTrace<TraceState> {
   settled(): Promise<void>;
   unsaved(): { count: number } | null;
   mark(): unknown;
-  saved(m: unknown): void;
+  saved(m: unknown, first?: boolean): void;
   away(all?: boolean): string | null;
   /** outlines in the view whose shapes are not in the list (#580) */
   readonly notListed: { shapes: number; how: 'ask' | 'soon' | 'lost' | 'stay' };

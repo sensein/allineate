@@ -18,6 +18,8 @@ import { canonicalJsonText, member, parseJsonText, setMember, stringifyJsonText,
 import { listZip, readZip, streamInflate, writeZip, ZipError, type Inflate, type ZipEntryIn } from './zip.js';
 import { sanitizeLabel, type ShapeLabel } from './trace.js';
 
+export { writeZip } from './zip.js';
+
 export const PROJECT_SCHEMA = 'hwseg.project';
 export const PROJECT_VERSION = '1.1.0';
 export const LABELS_SCHEMA = 'hwseg.labels';
@@ -78,8 +80,11 @@ export const PROJECT_LIMITS = {
 /** The caps as numbers (PROJECT_LIMITS holds literal types), for readers that take overrides. */
 export type ProjectLimits = { -readonly [K in keyof typeof PROJECT_LIMITS]: number };
 
-/** The tracing module's layers (demo/trace-ui.js): its painted labels and outlines travel as the label document instead. */
-export const TRACE = { layerPrefix: 'trace: ', outlines: 'trace outlines', annotationId: /^trace-/ } as const;
+/**
+ * The tracing module's layers (demo/trace-ui.js): its painted labels and outlines travel as the label document instead. `beside`: the
+ * outlines on an image that stands beside the first one.
+ */
+export const TRACE = { layerPrefix: 'trace: ', outlines: 'trace outlines', beside: 'trace outlines: ', annotationId: /^trace-/ } as const;
 
 export class ProjectError extends Error {
   override name = 'ProjectError';
@@ -524,6 +529,15 @@ export function labelDocBytes(doc: LabelDocJson): number {
   return n;
 }
 
+/** Why labels over the cap are not opened. The blocks of each person's set count, so a merged file gets there first (#453). */
+function tooManyLabels(bytes: number, cap: number, docs: readonly LabelDocJson[]): string {
+  const merged = docs.some((d) => Object.keys(d.label_sets).some((name) => name.includes('__')));
+  return (
+    `the labels in this file take ${Math.ceil(bytes / 2 ** 20)} MB of memory, and this page opens up to ${Math.floor(cap / 2 ** 20)} MB` +
+    (merged ? '. The labels of each person add to it, so a file merged from fewer people can be opened' : '')
+  );
+}
+
 /**
  * A label file's size, before it is read ("Load labels", a label file dropped on the page): at most `jsonBytes`, the cap of
  * every JSON document the readers take. Throws ProjectError saying why.
@@ -549,7 +563,7 @@ export function checkLabelFile(d: unknown, limits: Partial<ProjectLimits> = {}):
   const errs = validateLabelDoc(doc, 'file', 'inline', L);
   if (errs.length) throw new ProjectError(errs);
   const n = labelDocBytes(doc as LabelDocJson);
-  if (n > L.labelBytes) throw new ProjectError(`label chunks decode to ${n} bytes (limit ${L.labelBytes})`);
+  if (n > L.labelBytes) throw new ProjectError(tooManyLabels(n, L.labelBytes, [doc as LabelDocJson]));
   return doc as LabelDocJson;
 }
 
@@ -571,7 +585,7 @@ export const ANNOTATE_CHOICES = {
   edit_tol: [0.5, 1, 2, 4],
   ontologies: ['uberon,cl', 'uberon', 'cl', ''],
 } as const;
-const SHAPE_ID = /^[A-Za-z0-9_.-]{1,64}$/;
+const SHAPE_ID = /^[A-Za-z0-9_./-]{1,128}$/; // a merge puts the person before it: alice/s0freehand1 (#453)
 
 /**
  * Annotate's settings, as `view.ui.annotate` stores them. 1.0.0: the modes UI's label set, class, stroke and blind (also in
@@ -938,7 +952,7 @@ export function keptIdentifiers(doc: LabelDocJson): string[] {
   const talk = commentsIn(doc.annotations);
   if (talk.comments) out.push(`the texts of ${commentsText(talk)}`);
   if (earlierIn(doc.annotations)) out.push(earlierText(earlierIn(doc.annotations)));
-  if (ids.size) out.push(`pseudonymous author ids (${s(ids.size, 'author')}, in label set names)`);
+  if (ids.size) out.push(`pseudonymous author ids (${s(ids.size, 'author')}, in label set names and shape ids)`);
   if (signed) out.push(`signing keys and signatures (${s(signed, 'provenance record')})`);
   return out;
 }
@@ -1025,7 +1039,7 @@ export async function buildProject(
   const layers: LayerSpec[] = [];
   for (const l of ng.layers ?? []) {
     if (isTraceLayer(l)) continue;
-    if (l.name === TRACE.outlines) {
+    if (l.name === TRACE.outlines || l.name.startsWith(TRACE.beside)) {
       const own = annotationsOf(l).filter((a) => !(isObj(a) && typeof a.id === 'string' && TRACE.annotationId.test(a.id)));
       if (own.length) layers.push({ ...l, annotations: own } as LayerSpec);
       continue;
@@ -1331,7 +1345,7 @@ export async function readProject(bytes: Uint8Array, opts: ReadOptions = {}): Pr
     const de = validateLabelDoc(doc, ref.name, 'entries', L);
     if (de.length) throw new ProjectError(de);
     labelBytes += labelDocBytes(doc);
-    if (labelBytes > L.labelBytes) throw new ProjectError(`label chunks decode to more than ${L.labelBytes} bytes`);
+    if (labelBytes > L.labelBytes) throw new ProjectError(tooManyLabels(labelBytes, L.labelBytes, [...labels.map((l) => l.doc), doc]));
     for (const [set, an, k, a, rec] of chunkRecords(tree)) {
       const arr = doc.label_sets[set]![an as 'labels' | 'prov']!;
       const file = strOf(member(rec, 'file'));

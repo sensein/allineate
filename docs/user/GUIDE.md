@@ -308,8 +308,12 @@ The MRI was placed automatically. The number that each view gives for its own sl
 104 (5.1 mm) and of 72 (3.8 mm). In four slabs checked at the corrected places, half of the outline lies within 0.7 to 1.9 mm of the MRI, and
 some places are off by more than 4 mm. The menu of the MRI view says so too.
 
-Shapes are drawn and changed in the views of stains only. In the MRI and the photo, dragging with **Select** moves the image, also on a
-point of a shape. With the other tools, hold Space and drag there, or drag with the middle button.
+**Draw on the photo:** the tools work there as in the views of stains, once the photo is there. Such a shape belongs to the photo: its points are
+pixels of the upright photo, and it stays on it at every depth. The list says **on the photo**. The size is in pixels. It is not in the
+views of the stains, and it says nothing about their voxels.
+
+In the MRI, shapes cannot be drawn or changed yet. There, dragging with **Select** moves the image, also on a point of a shape. With the
+other tools, hold Space and drag, or drag with the middle button.
 
 For some slabs the files put strips at wrong places. The page shows the strips at corrected places, and the MRI and
 the photo follow them. With **Strips where the files put them** on, the page names each strip that is more than 0.24 mm off (two voxels of the MRI), and says how far.
@@ -327,7 +331,7 @@ pressed too. In a view of stains the panel has the stains: tick the ones that th
 the photo or another slab it has the settings of that picture, as for an [opened image](CHANNELS.md#views-side-by-side).
 
 The choice stays when you open the next slab and when you go to Annotate. Links and project files keep it. A shape
-that you draw in one view shows in all of them. You can draw in the views of stains only, not in the MRI or the photo. Models, exports and labels do not depend on the views.
+that you draw in a view of stains shows in all of them. One that you draw on the photo shows on the photo only. Models, exports and labels do not depend on the views.
 
 ### Compare stains and sections
 
@@ -620,9 +624,24 @@ shapes are not filled, with an option to omit your current name. Then it downloa
 - the painted labels of each label set;
 - a provenance record and a reference to the volume.
 
+With shapes on the photo, too, you get a ZIP with two label files: `labels-trace.json` for the stains and `labels-trace-photo.json` for the photo.
+**Load labels** reads each of them. The one of the photo needs the photo beside the image.
+
 **Load labels** (in the same place) opens such a file again for the same volume. The evaluation code in `src/hwseg/` reads
 the same format. A label file made before outlines could have holes (label format older than 1.4.0) is not opened: the page
-says so on the image, in every mode, and does not change the file.
+says so on the image, in every mode, and does not change the file. A file that cannot be opened leaves the view as it was.
+
+A file that was merged from the labels of several people (`hwseg.merge`) shows the accepted labels filled, or the merged ones when
+nobody has accepted them yet. What each person drew is there as outlines. The box of a shape says from whose labels it is, and **Find**
+finds a person's shapes by that name. In Explore, a click on a layer such as `trace: regions__alice` shows that person's labels
+filled. Saving keeps everything.
+
+- What you draw goes to your own labels in the file, under the name you gave. It never counts as accepted. When you give no name,
+  the list says "after the merge" instead.
+- When the people drew at different zoom levels, the file has the finest of them. Shapes from a coarser one keep their outline: the
+  box of the shape says so. To change one, change it in that person's own file and merge again.
+- The page opens up to 256 MB of labels, counted as they are in memory. The labels of each person add to it, so a merged file gets
+  there sooner than the files it was made from. If it is refused, merge fewer people into one file.
 
 ## 7. Compare samples and results
 

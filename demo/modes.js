@@ -530,6 +530,7 @@ var CRC_TABLE = (() => {
 })();
 
 // packages/annotate/src/trace.ts
+var NEW = "new";
 var LABEL_SOURCES = ["list", "ontology", "text"];
 var LABEL_MAX = 256;
 var IRI_MAX = 2048;
@@ -759,7 +760,7 @@ function toolText(s2) {
 function planeMarks(regions, axis, lo, hi) {
   const marks = /* @__PURE__ */ new Map();
   for (const r of regions) {
-    if (r.axis !== axis || r.plane < lo || r.plane > hi) continue;
+    if (r.on || r.axis !== axis || r.plane < lo || r.plane > hi) continue;
     const at = hi > lo ? 100 * (r.plane - lo) / (hi - lo) : 0;
     const k = Math.round(at * 2);
     const m = marks.get(k);
@@ -1266,7 +1267,7 @@ function alsoText(names = [], other = []) {
 }
 function historyTexts(hist, now = /* @__PURE__ */ new Date()) {
   return {
-    line: historyLine(hist.records, hist.was, hist.earlier, shownText, hist.author, hist.kept),
+    line: historyLine(hist.records, hist.was, hist.earlier, shownText, hist.author, hist.kept) + (hist.on ? ` Drawn on the ${hist.on}.` : ""),
     steps: historySteps(hist.records, hist.earlier, hist.kept).map(
       (s2) => `${s2.at ? timeText(s2.at, now) + " · " : ""}${writerText(shownText(s2.by))} ${s2.what}`
     ),
@@ -1302,12 +1303,13 @@ function nameShapes(regions) {
     if (l.length < 2) continue;
     const people = new Set(l.map(by2)).size > 1;
     for (const r of l) {
-      const whose = people ? by2(r) || "no name" : r.loaded && l.some((q) => !q.loaded) ? "from the file" : "";
-      if (whose) out2.set(r.id, `${name} · ${whose}`);
+      const whose2 = people ? by2(r) || "no name" : r.loaded && l.some((q) => !q.loaded) ? "from the file" : "";
+      if (whose2) out2.set(r.id, `${name} · ${whose2}`);
     }
   }
   return out2;
 }
+var whose = (r) => r.of === NEW ? "after the merge" : r.of ? shownText(r.of) : "";
 function groupShapes(o) {
   const names = nameShapes(o.regions);
   const by2 = /* @__PURE__ */ new Map();
@@ -1322,7 +1324,7 @@ function groupShapes(o) {
     return g;
   };
   const q = o.query.trim().toLowerCase();
-  const hit = (r) => (o.filter === "all" || (o.filter === "here" ? r.here : o.filter === "open" ? !!r.open : !r.saved)) && (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ""} ${r.plane}`.toLowerCase().includes(q));
+  const hit = (r) => (o.filter === "all" || (o.filter === "here" ? r.here : o.filter === "open" ? !!r.open : !r.saved)) && (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ""} ${r.on ?? r.plane} ${whose(r)}`.toLowerCase().includes(q));
   for (const r of o.regions) {
     const g = group(r.label);
     if (!g.ids.length) [g.color, g.hidden] = [r.color, true];
@@ -1350,6 +1352,7 @@ var fills = (r) => !!(r.fill || r.filling);
 var kindText = (r) => fills(r) ? r.mode === "subtract" ? "cuts out" : "filled" : r.closed ? "closed outline" : "open line";
 var iconOf = (r) => fills(r) ? "full" : r.closed ? "shut" : "open";
 function planeText(r) {
+  if (r.on) return `on the ${r.on}`;
   const [a2, b] = r.planes;
   const thick = b - a2 > 6 || !r.drawnHere && b > a2;
   return `${r.axis === "z" ? "plane" : `plane ${r.axis}`} ${r.plane}${thick ? ` (fills ${a2} to ${b})` : ""}`;
@@ -1357,9 +1360,10 @@ function planeText(r) {
 function factLines(r, stain) {
   const by2 = r.drawnHere ? "by you" : r.author && r.author !== "anonymous" ? `by ${shownText(r.author)}` : "no name given";
   const who = r.run ? `found by a model, ${by2.startsWith("by") ? `kept ${by2}` : by2}` : by2;
+  const from = !r.loaded ? "" : r.of === void 0 ? "from a file" : r.of === NEW ? `drawn ${whose(r)}` : r.of ? `from the labels of ${whose(r)}` : "made by the merge";
   return [
-    [kindText(r), planeText(r), stain, sizeText(r)].filter(Boolean).join(" · "),
-    [r.label.term && shownText(r.label.term), who, r.loaded ? "from a file" : "", r.edited_by ? `edited by ${shownText(r.edited_by)}` : ""].filter(Boolean).join(" · ")
+    [kindText(r), r.on ? `drawn on the ${r.on}` : planeText(r), r.on ? "" : stain, sizeText(r)].filter(Boolean).join(" · "),
+    [r.label.term && shownText(r.label.term), who, from, r.edited_by ? `edited by ${shownText(r.edited_by)}` : ""].filter(Boolean).join(" · ")
   ];
 }
 var talkText = (r) => `${r.comments} comment${r.comments === 1 ? "" : "s"}, ${r.open ? `${r.open} open` : "all resolved"}`;
@@ -1530,8 +1534,8 @@ function annotatePanel(d, addButton) {
       go.append(said);
     }
     if (!r.saved) go.append(h("i", { className: "region-saved", role: "img", title: "Not saved yet", "aria-label": "Not saved yet" }));
-    const at = `${r.axis} ${r.plane}`;
-    go.append(h("span", { className: "region-meta" }, r.filling ? `${at} · filling …` : `${at}${stain ? ` · ${stain}` : ""}`));
+    const facts2 = [whose(r), r.on ? `drawn on the ${r.on}` : `${r.axis} ${r.plane}`, r.filling ? "filling …" : r.on ? "" : stain];
+    go.append(h("span", { className: "region-meta" }, facts2.filter(Boolean).join(" · ")));
     const shown = eye(r.hidden, name, "Hide or show in this view (H). Files keep it", () => d.hide([r.id], !r.hidden));
     const kept2 = r.keeps?.includes("delete") ? r.fixed ?? "" : "";
     const what = `Delete ${shownText(name)}`;
@@ -3388,7 +3392,7 @@ function planSwitch(s2, to, current) {
   return { session, layout, ui: { ...spec.ui } };
 }
 var MODEL_LAYER = /^(allineate |hwseg |python )/;
-var isTraceLayer = (l) => l.name.startsWith("trace: ") || l.name === "trace outlines";
+var isTraceLayer = (l) => l.name.startsWith("trace: ") || /^trace outlines(: |$)/.test(l.name);
 var isResultLayer = (l) => l.type === "segmentation" && !isTraceLayer(l) || MODEL_LAYER.test(l.name);
 var paletteKeys = (classes) => classes.map((cls, i) => ({ cls, key: i < 9 ? String(i + 1) : null }));
 var blindHides = (layers) => layers.filter((l) => l.visible !== false && l.type !== "image" && !isTraceLayer(l)).map((l) => l.name);
@@ -7382,8 +7386,8 @@ function installStructures(o) {
       const has = Object.keys(answers?.by ?? {}).length > 0;
       let how = "mine";
       if (!samePerson(mine, theirs) && (mine || has)) {
-        const whose = theirs ? `of ${theirs}` : "of somebody who gave no name";
-        how = await ask(`This file holds the answers ${whose}. The answers here are ${mine ? `of ${mine}` : "without a name"}.`, [
+        const whose2 = theirs ? `of ${theirs}` : "of somebody who gave no name";
+        how = await ask(`This file holds the answers ${whose2}. The answers here are ${mine ? `of ${mine}` : "without a name"}.`, [
           ...theirs ? [["theirs", `Go on as ${theirs}`]] : [["mine", "They are mine"]],
           ...has ? [["mix", `Add them here, marked as ${theirs ? `those of ${theirs}` : "not named"}`]] : [],
           ["no", "Do not load them"]
