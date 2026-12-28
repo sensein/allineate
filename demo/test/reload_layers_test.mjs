@@ -82,5 +82,12 @@ check('a file of the second stain while a reload still brings the shapes back: t
 await p.evaluate(() => window.__shell.hook().trace.clear()); await swap(); await draw(0); await p.evaluate(() => window.__shell.hook().trace.undo()); await swap(); await load(); await until(() => { const t = window.__shell.hook().trace; return t.shapes().length === 2 && !t.busy; }, null, 60000); now = await state();
 const redo = await p.evaluate(() => { const t = window.__shell.hook().trace; t.redo(); return t.shapes().length; }); check('a shape on the first stain, Undo, a file of the second, and Redo: only the shapes of the file', now.asset === nn && now.shapes === 2 && redo === 2, J([now, redo]));
 
+// ---- the layer of the first stain taken away, and a reload: its shapes do not go to the second one
+await p.evaluate(() => window.__shell.hook().trace.clear()); await swap(); await draw(0); await draw(800); const f8 = await save();
+const gone = (await images())[0]; await p.evaluate((n) => window.__shell.hook().core.setLayers((L) => L.filter((l) => l.name !== n)), gone); await sleep(1500); await p.reload(); await ready(); await sleep(6000);
+const err3 = await draw(1600); await sleep(15000); now = await state(); const f9 = await save();
+check('two saved shapes on the first stain, its layer taken away, a reload, and a new shape: only the new one is on the second stain', f8.docs[0].volume.asset === lec && f8.docs[0].annotations.length === 2 && err3 === '' && now.asset === nn && now.shapes === 1, J([err3, now]));
+check('... and Save asks, as the two are not in the list', /2 shapes/.test(f9.q), J([f9.q, f9.docs.map((d) => [d.volume.asset === nn, d.annotations.length])]));
+
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 console.log(fails ? `${fails} failed` : 'all passed'); await browser.close(); srv.kill(); process.exit(fails ? 1 : 0);

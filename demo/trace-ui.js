@@ -98,7 +98,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   const pinned = new Set();                                                      // outline annotations of a link that are shown but not rebuilt (loaded from a file)
   // The outlines of a link, or of the view that a reload brought back, whose shapes are not in the list yet: annotation id -> { a, m }. They stay in the
   // view until they are, and whoever keeps the shapes meanwhile (a draft, the saved shapes) keeps them too, as saved ones (#568)
-  const coming = new Map(), idOf = (x) => x.a.id.slice('trace-'.length); let comingAsks = false;   // comingAsks: the person has to allow that they are drawn
+  const coming = new Map(), idOf = (x) => x.a.id.slice('trace-'.length); let comingAsks = false, comingOn = null;   // comingAsks: the person has to allow that they are drawn; comingOn: the image they are on, when known
   /** until all of them are drawn, and those that the redraw did not begin with yet (wake), or have to wait for the person, or failed, or `limit` ms went */
   const redrawn = async (limit = 20000) => { for (const from = Date.now(); (await wake(), coming.size || toDraw().length) && !comingAsks && tries < MAX_REBUILD_TRIES && Date.now() - from < limit;) await new Promise((r) => setTimeout(r, 100)); };
   const without = new Set();                                                     // the ids of shapes still to come, or whose outlines are in the view, that the last Save was made without: that file does not have them
@@ -474,11 +474,17 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     }
   };
   /** The first thing that a person does here, before the shapes of the link are redrawn: these are still to come (serve), in the document and the grid of the link */
+  const isImage = (g, asset) => !asset || g.asset === asset || !!(g.z.file && g.z.file.former && g.z.file.former.includes(asset));
+  /** shapes still to come of an image that is not the one of the labels here (its layer was taken away, say): they stay outlines, and Save says so (#521) */
+  function leaveOut(items, of) {
+    for (const x of items) { pinned.add(x.a.id); coming.delete(x.a.id); } foreign.add(of); refreshLayers();
+    note(`trace: ${items.length} outlines are of an image that is not on screen`, `${items.length} ${items.length === 1 ? 'shape is' : 'shapes are'} on an image that is not in this view. ${items.length === 1 ? 'It stays an outline' : 'They stay outlines'}, and a new file will not have ${items.length === 1 ? 'it' : 'them'}.`); heard();
+  }
   async function linkFirst() {
     if (rebuilding) { await rebuilding.started.catch(() => {}); return; }
     const x = grid || store.edits.length || coming.size ? null : linkItems({ any: true }).items.find((y) => y.m.doc !== doc && !foreign.has(y.m.doc)); if (!x) return;
-    const was = doc, at = cleared; for (const y of linkItems(x.m).items) coming.set(y.a.id, y); doc = x.m.doc;
-    try { const g = await makeGrid(x.role ? levelAt((await openSource(imageSource(core.state()))).z) : Number.isInteger(x.m.level) ? x.m.level : 0, imageSource(core.state())); if (!grid) grid = g; }
+    const was = doc, at = cleared, l = traceLayers().find((q) => q.P.doc === x.m.doc); for (const y of linkItems(x.m).items) coming.set(y.a.id, y); doc = x.m.doc; comingOn = l && l.P.src && l.P.src.ids ? l.P.src.ids.join('+') : back && back.held ? back.asset : null;
+    try { const g = await makeGrid(x.role ? levelAt((await openSource(imageSource(core.state()))).z) : Number.isInteger(x.m.level) ? x.m.level : 0, imageSource(core.state())); if (at !== cleared || grid) return; if (isImage(g, comingOn)) grid = g; else { doc = was; leaveOut([...coming.values()], x.m.doc); } }
     catch (e) { if (at === cleared && !grid) { coming.clear(); doc = was; looks = true; } throw e; }   // so the redraw begins with them, as before
   }
   async function addShape(points, axis, spec, o = {}) {
@@ -1120,7 +1126,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
       }
       if (ok.length > LINK_MAX_OUTLINES) { for (const x of ok.slice(LINK_MAX_OUTLINES)) skip(`over the limit of ${LINK_MAX_OUTLINES} outlines per link`, x); ok = ok.slice(0, LINK_MAX_OUTLINES); }
       sidesOf(items); for (const x of ok) coming.set(x.a.id, x);
-      if (!more) { store = new TraceStore(); saved = mark(); doc = P.doc; const g = await makeGrid(P.level, P.src); if (at !== cleared) return; grid = g; } started();
+      if (!more) { store = new TraceStore(); saved = mark(); doc = P.doc; comingOn = P.src && P.src.ids ? P.src.ids.join('+') : null; const g = await makeGrid(P.level, P.src); if (at !== cleared) return; grid = g; } started();
       const budget = { left: LINK_MAX_VOXELS, room: LINK_MAX_BOXES, hit: false }; let n = 0, lastRefresh = Date.now();
       for (let i = 0; i < ok.length; i++) {
         const x = ok[i], { a, m, s } = x; if (store.shapeEdit(s.id)) { coming.delete(a.id); continue; }   // a file brought it meanwhile
@@ -1174,6 +1180,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
       if (tries >= MAX_REBUILD_TRIES) giveUp();
       else { const link = linkItems(P); if (link.items.length) { try { linkGate(P, estimate(link, P.level), id); } catch (e) { if (!comingAsks) { comingAsks = true; heard(); } throw e; } } comingAsks = false; tries++; startRebuild(P); }   // linkGate throws while the person has not agreed
     }
+    if (P.doc === doc && grid && coming.size && !redrawing && !isImage(grid, comingOn)) { doc = Math.random().toString(36).slice(2, 10); leaveOut([...coming.values()], P.doc); return; }
     if (P.doc === doc && grid && coming.size && !redrawing && tries < MAX_REBUILD_TRIES && Date.now() - failedAt > 5000) {   // the rest, beside what the person has drawn; the person is asked first as for a link
       const more = { items: [...coming.values()], idx: linkItems(P).idx }, was = comingAsks; comingAsks = false; try { linkGate(P, estimate(more, P.level), id); } catch (e) { comingAsks = true; } if (was !== comingAsks) heard(); if (!comingAsks) { tries++; startRebuild(P, more); }
     }
@@ -1584,7 +1591,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
       sets.clear(); for (const [set, list] of d.lists || []) sets.set(set, list); merged = mergedSets(sets, new Set(d.accepted)); known = new Map(d.known);   // whose set each shape is in (#453)
       numbers.take(d.numbers); hidden.clear(); for (const id of d.hidden) hidden.add(id); hideRev++; drawnOn.clear(); for (const [id, plane] of d.drawnOn) drawnOn.set(id, plane);
       mine.clear(); for (const id of d.mine) mine.add(id); fromFile.clear(); for (const [id, l] of d.fromFile) fromFile.set(id, l);
-      left.clear(); own.clear(); without.clear(); coming.clear(); tries = 0; comingAsks = false; const axes = Object.keys(outlineDims()), here = (a) => (String(axes) === String(d.axes) ? a : { ...a, points: a.points.map((p) => axes.map((n) => p[d.axes.indexOf(n)])) });
+      left.clear(); own.clear(); without.clear(); coming.clear(); comingOn = null; tries = 0; comingAsks = false; const axes = Object.keys(outlineDims()), here = (a) => (String(axes) === String(d.axes) ? a : { ...a, points: a.points.map((p) => axes.map((n) => p[d.axes.indexOf(n)])) });
       for (const x of d.coming || []) { coming.set(x.a.id, x.role ? { a: x.a, m: x.m, role: x.role } : { a: here(x.a), m: x.m }); own.add(idOf(x)); if (x.records.length) left.set(idOf(x), x.records); }   // serve goes on with these
       asked = true; away = { ...NONE_AWAY, ...d.away }; away.sets += d.sets || 0; if (noneAway(away)) away = null;
       if (before) away = bothAway(away, fileHere(stillAway(before, d.saved.filter((e) => e.shape).map((e) => recordsOf(e.shape))), [...d.saved.flatMap((e) => (e.shape ? [e.shape.id] : e.removed || [])), ...[...coming.values()].map(idOf)], []));   // what was missing before still is, unless this work knew it (#539)
