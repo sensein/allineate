@@ -79,7 +79,7 @@ await p.reload(); await ready(); await load(); await until(() => window.__shell.
 check('a file of the second stain while a reload still brings the shapes back: they do not mix', now.shapes === 1 && now.asset === lec, J(now));
 
 // ---- undo steps of the first stain do not come back into the labels of the second
-await p.evaluate(() => window.__shell.hook().trace.clear()); await swap(); await draw(0); await p.evaluate(() => window.__shell.hook().trace.undo()); await swap(); await load(); now = await state();
+await p.evaluate(() => window.__shell.hook().trace.clear()); await swap(); await draw(0); await p.evaluate(() => window.__shell.hook().trace.undo()); await swap(); await load(); await until(() => { const t = window.__shell.hook().trace; return t.shapes().length === 2 && !t.busy; }, null, 60000); now = await state();
 const redo = await p.evaluate(() => { const t = window.__shell.hook().trace; t.redo(); return t.shapes().length; }); check('a shape on the first stain, Undo, a file of the second, and Redo: only the shapes of the file', now.asset === nn && now.shapes === 2 && redo === 2, J([now, redo]));
 
 check('no Content Security Policy violations', csp.ok(), csp.summary());
