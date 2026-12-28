@@ -466,7 +466,7 @@ max_length)`, the expected size plus one). Cap chunks, label sets, annotations a
 
 - 24 files contain absolute paths into two personal scratch directories of one cluster user, with the user name in the
   path:
-  - `docs/hierarchical/LOG.md`;
+  - the log in `docs/hierarchical/` (taken out in December 2026, #646);
   - in `scripts/`: `compare_regions.py`, `debug_tissue.py`, `eval_tissue_layers.py`, `fable_eval.py`, `fit_exposure.py`,
     `hier_look.py`, `hier_sb.sh`, `make_golden.py`, `tune_cells_real.py`;
   - in `weights/fable/`: `NOTES.md`, `NOTES_tissue_layers.md`, `fable_check.py`, `tl_look.py`, `sb.sh` and nine `run_*.sh`.
