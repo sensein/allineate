@@ -32,6 +32,7 @@ This takes about a minute, needs no data, and was run for this guide. You need g
 
    ```bash
    git clone https://github.com/sensein/dandi-001762.git
+   git -C dandi-001762 checkout -q b34bafc      # the version that this page was tested with
    git clone --depth 1 -b 0.6 https://github.com/ome/ngff-spec.git
    uv venv -p 3.12 env
    uv pip install -p env -r dandi-001762/convert/requirements.txt ./dandi-001762/convert/codec jsonschema referencing
