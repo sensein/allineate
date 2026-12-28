@@ -45,6 +45,8 @@ export function icon(name: string): SVGSVGElement {
 export interface Region {
   id: string;
   axis: string;
+  /** it is drawn on an image that stands beside the first one (#461): what that is ("photo") */
+  on?: string;
   plane: number;
   color: string;
   label: { text: string; source?: string };
@@ -143,7 +145,7 @@ export interface Mark {
 export function planeMarks(regions: readonly Region[], axis: string, lo: number, hi: number): Mark[] {
   const marks = new Map<number, Mark>();
   for (const r of regions) {
-    if (r.axis !== axis || r.plane < lo || r.plane > hi) continue;
+    if (r.on || r.axis !== axis || r.plane < lo || r.plane > hi) continue;
     const at = hi > lo ? (100 * (r.plane - lo)) / (hi - lo) : 0;
     const k = Math.round(at * 2);
     const m = marks.get(k);

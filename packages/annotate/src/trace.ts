@@ -122,6 +122,82 @@ export function fractionalTransform(
 }
 
 /**
+ * What the label sets of a file are, from their names and tasks. A merged file (docs/labels/SCHEMA.md, "Label set names in merged
+ * documents"; issue #453) has one set for each person, `regions__alice`, one that the merge computed, `regions__candidate`, and one that a
+ * reviewer accepted, `regions`. All painted over each other hide the image, so of each list the best one is painted at first: the accepted
+ * one, else the computed one. `quiet` are the others, and what the merge derived for a list that no person labeled. `accepted` names the
+ * sets with an accepted record; a set `regions` without one does not take the place of the computed one.
+ */
+export function mergedSets(
+  sets: ReadonlyMap<string, string>,
+  accepted: ReadonlySet<string> = new Set(),
+): { whose: Map<string, string>; people: string[]; quiet: Set<string>; accepted: ReadonlySet<string> } {
+  const whose = new Map<string, string>();
+  for (const [name, task] of sets)
+    if (name.length > task.length + 2 && name.startsWith(`${task}__`)) whose.set(name, name.slice(task.length + 2));
+  const by = [...whose].filter(([, who]) => who !== MERGED);
+  const labeled = new Set(by.map(([name]) => sets.get(name)));
+  const quiet = [...whose].filter(([name, who]) => {
+    const list = sets.get(name)!;
+    return accepted.has(list) || (who === MERGED ? by.length > 0 && !labeled.has(list) : sets.has(`${list}__${MERGED}`));
+  });
+  return {
+    whose,
+    people: [...new Set(by.map(([, who]) => who))].sort(),
+    quiet: new Set(quiet.map(([name]) => name)),
+    accepted,
+  };
+}
+/** in place of a person's name: the set that a merge computed (hwseg.merge CANDIDATE) */
+export const MERGED = 'candidate';
+/** in place of a person's name: the set of the shapes that were drawn in a merged file under no name that a set can have (personSet) */
+export const NEW = 'new';
+
+/**
+ * Names that the records of a merged file give for its people (`params.identity`, SCHEMA.md "Names in merged documents"): lower-case
+ * name -> id. Left out: a name that two people have, and the names in a set that holds the work of several.
+ */
+export function peopleNames(
+  records: Iterable<{ task: string; prov?: { source?: unknown; params?: { identity?: unknown } | null } | null }>,
+  whose: ReadonlyMap<string, string>,
+): Map<string, string> {
+  const shown = new Map<string, Set<string>>();
+  const noted = new Map<string, Set<string>>();
+  for (const { task, prov } of records) {
+    const id = whose.get(task);
+    const who = prov?.source === 'human' ? (prov.params?.identity as Record<string, unknown> | null | undefined) : null;
+    if (id === undefined || id === MERGED || !who || typeof who !== 'object') continue;
+    for (const [names, name] of [
+      [shown, who.display_name],
+      [noted, who.annotator],
+    ] as const)
+      // prettier-ignore
+      if (typeof name === 'string' && name.trim()) names.set(id, (names.get(id) ?? new Set()).add(name.trim().toLowerCase()));
+  }
+  const out = new Map<string, string | null>();
+  for (const names of [shown, noted])
+    for (const [id, of] of names) if (of.size === 1) for (const n of of) out.set(n, !out.has(n) || out.get(n) === id ? id : null);
+  return new Map([...out].filter((x): x is [string, string] => x[1] !== null));
+}
+
+/**
+ * The label set of a merged file that a new shape of `who` goes into (#453): `regions__<id>`, as hwseg.merge names the sets of its people.
+ * Never `regions` itself: that one holds what a reviewer accepted. The id is the one that the person has in the file (by id, or by a name
+ * of peopleNames), else one made from the name, else `new`. It holds letters, digits, `_` and `-`, and the set's name at most 64 characters.
+ */
+export function personSet(task: string, who: string, people: readonly string[], names: ReadonlyMap<string, string> = new Map()): string {
+  const max = 64 - task.length - 2;
+  const letters = who.normalize('NFKD').replace(/\p{M}+/gu, ''); // without their accents
+  const words = letters.replace(/[^A-Za-z0-9_]+/g, '-').replace(/^[-_]+/, '');
+  const plain = words.slice(0, max).replace(/[-_]+$/, '');
+  const low = plain.toLowerCase();
+  const as = who.trim().toLowerCase();
+  const known = names.get(as) ?? people.find((p) => [as, low].includes(p.toLowerCase()));
+  if (known && known.length <= max) return `${task}__${known}`;
+  return `${task}__${!low || low === MERGED || low === 'anonymous' ? NEW : plain}`;
+}
+
+/**
  * Whether an outline's stored description (from a shared link) may be filled: its task and class must be ones tracing can
  * paint, its mode add or subtract, and it must not come from a loaded label document (those were never rasterized by the
  * viewer; their voxels travel in the exported JSON, not in links). Returns the reason to skip it, or null.
@@ -282,6 +358,8 @@ export interface Shape {
   name?: string;
   /** its number within its label, given when it was drawn (numbers.ts); absent: not numbered yet */
   number?: number;
+  /** the image it is on, when that is not the first one but one beside it (#461) */
+  on?: string;
   /** what people said about it (comments.ts); a link does not carry them */
   records?: readonly Rec[];
 }
@@ -478,6 +556,8 @@ export interface Edit {
   shape?: Shape;
   /** blocks from a loaded document: the provenance record of their voxels */
   prov?: Record<string, unknown>;
+  /** without a shape: the image it is of, as a shape's `on` says it */
+  on?: string;
   /** edits that came from a loaded label document (the id of that document in the session) */
   loaded?: number;
 }
@@ -705,6 +785,33 @@ export function globalToPlane(g: ArrayLike<number>, axis: Axis, dimIdx: Record<A
   ];
 }
 
+/** what an image beside the first one can be (#461): a part of layer names and of the names of label documents, so a link cannot bring others */
+export const BESIDE_ROLES: readonly string[] = ['photo', 'mri'];
+
+/**
+ * The volume of an image that stands beside the first one (#461), as an outline of a link states it: only what the label document needs, and
+ * null when it is not one. `asset`: the image that the outline says it is on.
+ */
+export function besideVolume(v: unknown, asset: string): Record<string, unknown> | null {
+  if (!v || typeof v !== 'object') return null;
+  const { shape, voxel_size_um: size, origin_um: origin, pixel_axes: px, dandiset, content, ...o } = v as Record<string, unknown>;
+  const three = (x: unknown, ok: (n: number) => boolean): x is number[] =>
+    Array.isArray(x) && x.length === 3 && x.every((n) => typeof n === 'number' && Number.isFinite(n) && ok(n));
+  if (o.asset !== asset || !/^[\w.+-]{1,400}$/.test(asset) || o.level !== 0) return null;
+  if (!three(shape, (n) => Number.isInteger(n) && n > 0 && n <= 1e6) || !three(size, (n) => n > 0) || !three(origin, () => true))
+    return null;
+  return {
+    shape,
+    voxel_size_um: size,
+    origin_um: origin,
+    level: 0,
+    ...(typeof dandiset === 'string' && /^\d{6}$/.test(dandiset) ? { dandiset } : {}),
+    asset,
+    ...(typeof content === 'string' && content.length <= 200 ? { content } : {}),
+    ...(Array.isArray(px) && px.length <= 3 && px.every((a) => a === 'z' || a === 'y' || a === 'x') ? { pixel_axes: px } : {}),
+  };
+}
+
 /** The vertex nearest to p (any 2-D units) and its distance; i = -1 when there are no vertices. */
 export function nearestVertex(pts: readonly (readonly [number, number])[], p: readonly [number, number]): { i: number; d: number } {
   let i = -1;
@@ -926,6 +1033,12 @@ export class TraceStore {
     this.history = this.history.map((h) => [...h, ...edits]);
     this.rev++;
   }
+  /** Take edits of addBase out again, from every step: a file that could not be shown (#453). */
+  takeBase(...edits: Edit[]): void {
+    const out = new Set(edits);
+    this.history = this.history.map((h) => h.filter((e) => !out.has(e)));
+    this.rev++;
+  }
   /** Replace edit `id` with `next`, in place (so the drawing order stays): one undo step. False if there is no such edit. */
   replace(id: number, next: Edit): boolean {
     const i = this.edits.findIndex((e) => e.id === id);
@@ -947,6 +1060,10 @@ export class TraceStore {
     if (!this.edits.some((e) => e.id === id)) return false;
     this.commit(this.edits.filter((e) => e.id !== id));
     return true;
+  }
+  /** Whether an edit of this kind is there, or was up to this step or is after it: undo and redo then need what it is drawn on. */
+  holds(f: (e: Edit) => boolean): boolean {
+    return this.history.some((h) => h.some(f));
   }
   /** The edit holding the shape with id `sid`, if any. */
   shapeEdit(sid: string): Edit | undefined {

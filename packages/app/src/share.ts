@@ -100,7 +100,7 @@ export function linkContents(ng: ViewState, approved: (l: LayerSpec) => boolean 
     else if (run) c.models.push({ name: l.name, kind: String(run.params.kind) });
     else if (l.type === 'annotation') {
       const n = Array.isArray(l.annotations) ? l.annotations.length : 0;
-      if (l.name === 'trace outlines') {
+      if (/^trace outlines(: |$)/.test(l.name)) {
         c.outlines += n;
         c.names.push(...((l.annotations as unknown[] | undefined) ?? []).map(nameOfOutline).filter((x) => x !== null));
       } else if (isPyPointsLayer(l)) c.pyAnnotations.push({ name: l.name, points: n });
@@ -373,7 +373,8 @@ export function otherIdentifiers(doc: LabelDocLike): string[] {
   if (talk) out.push(`the texts of comments (${talk})`);
   if (earlierIn(doc.annotations)) out.push(earlierText(earlierIn(doc.annotations)));
   if (messages) out.push(`version messages (${messages})`);
-  if (ids.size) out.push(`pseudonymous author ids in label set names (${[...ids].map((i) => shownName(i, 40)).join(', ')})`);
+  if (ids.size)
+    out.push(`pseudonymous author ids in the names of label sets and in shape ids (${[...ids].map((i) => shownName(i, 40)).join(', ')})`);
   if (signed) out.push(`signing keys and signatures (${plural(signed, 'provenance record')})`);
   return out;
 }

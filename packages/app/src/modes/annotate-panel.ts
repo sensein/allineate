@@ -3,6 +3,7 @@
 // come from links and files. What a shape is stays in demo/trace-ui.js; this file shows it and passes on what the person does.
 import { inOrder, labelKey as key } from '../../../annotate/src/labels.js';
 import { shownText } from '../../../annotate/src/project.js';
+import { NEW } from '../../../annotate/src/trace.js';
 import { icon, labelName, type Region } from './annotate-bars.js';
 import { historyBox } from './history-panel.js';
 import { h } from './dom.js';
@@ -22,7 +23,10 @@ export interface PanelRegion extends Region {
   /** its number within its label, given when it was drawn */
   number?: number;
   cls: number;
+  /** the list of its label set */
   task: string;
+  /** in a merged file (#453): whose labels it is one of, '' for those that the merge computed */
+  of?: string;
   kind: string;
   mode: string;
   /** the planes of the image that it fills, first and last */
@@ -96,6 +100,8 @@ export interface GroupInput {
   /** the color of a label that no shape gives one */
   colorOf: (l: Label) => string;
 }
+/** in a merged file (#453): whose labels the shape is one of, in words. NEW is nobody's name */
+const whose = (r: PanelRegion): string => (r.of === NEW ? 'after the merge' : r.of ? shownText(r.of) : '');
 /** the list: labels of the label set first, then the others as they came. A label without shapes is there when it is current or was added */
 export function groupShapes(o: GroupInput): Group[] {
   const names = nameShapes(o.regions);
@@ -113,7 +119,7 @@ export function groupShapes(o: GroupInput): Group[] {
   const q = o.query.trim().toLowerCase();
   const hit = (r: PanelRegion) =>
     (o.filter === 'all' || (o.filter === 'here' ? r.here : o.filter === 'open' ? !!r.open : !r.saved)) &&
-    (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ''} ${r.plane}`.toLowerCase().includes(q));
+    (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ''} ${r.on ?? r.plane} ${whose(r)}`.toLowerCase().includes(q));
   // one pass over the shapes: a file can have thousands of them, each with a label of its own
   for (const r of o.regions) {
     const g = group(r.label);
@@ -147,6 +153,7 @@ export const kindText = (r: PanelRegion): string =>
 export const iconOf = (r: PanelRegion): string => (fills(r) ? 'full' : r.closed ? 'shut' : 'open');
 /** plane 1181, or plane x 340 of a cut; with the planes that it fills when it is thick */
 export function planeText(r: PanelRegion): string {
+  if (r.on) return `on the ${r.on}`;
   const [a, b] = r.planes;
   const thick = b - a > 6 || (!r.drawnHere && b > a);
   return `${r.axis === 'z' ? 'plane' : `plane ${r.axis}`} ${r.plane}${thick ? ` (fills ${a} to ${b})` : ''}`;
@@ -158,9 +165,18 @@ export function planeText(r: PanelRegion): string {
 export function factLines(r: PanelRegion, stain: string): [string, string] {
   const by = r.drawnHere ? 'by you' : r.author && r.author !== 'anonymous' ? `by ${shownText(r.author)}` : 'no name given';
   const who = r.run ? `found by a model, ${by.startsWith('by') ? `kept ${by}` : by}` : by;
+  const from = !r.loaded
+    ? ''
+    : r.of === undefined
+      ? 'from a file'
+      : r.of === NEW
+        ? `drawn ${whose(r)}`
+        : r.of
+          ? `from the labels of ${whose(r)}`
+          : 'made by the merge';
   return [
-    [kindText(r), planeText(r), stain, sizeText(r)].filter(Boolean).join(' · '),
-    [r.label.term && shownText(r.label.term), who, r.loaded ? 'from a file' : '', r.edited_by ? `edited by ${shownText(r.edited_by)}` : '']
+    [kindText(r), r.on ? `drawn on the ${r.on}` : planeText(r), r.on ? '' : stain, sizeText(r)].filter(Boolean).join(' · '),
+    [r.label.term && shownText(r.label.term), who, from, r.edited_by ? `edited by ${shownText(r.edited_by)}` : '']
       .filter(Boolean)
       .join(' · '),
   ];
@@ -385,8 +401,8 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       go.append(said);
     }
     if (!r.saved) go.append(h('i', { className: 'region-saved', role: 'img', title: 'Not saved yet', 'aria-label': 'Not saved yet' }));
-    const at = `${r.axis} ${r.plane}`;
-    go.append(h('span', { className: 'region-meta' }, r.filling ? `${at} · filling …` : `${at}${stain ? ` · ${stain}` : ''}`));
+    const facts = [whose(r), r.on ? `drawn on the ${r.on}` : `${r.axis} ${r.plane}`, r.filling ? 'filling …' : r.on ? '' : stain];
+    go.append(h('span', { className: 'region-meta' }, facts.filter(Boolean).join(' · ')));
     const shown = eye(r.hidden, name, 'Hide or show in this view (H). Files keep it', () => d.hide([r.id], !r.hidden));
     const kept = r.keeps?.includes('delete') ? (r.fixed ?? '') : '';
     const what = `Delete ${shownText(name)}`;

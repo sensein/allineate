@@ -872,7 +872,7 @@ var PROJECT_LIMITS = {
   /** annotations in the Neuroglancer state's annotation layers, all together */
   viewAnnotations: 2e5
 };
-var TRACE = { layerPrefix: "trace: ", outlines: "trace outlines", annotationId: /^trace-/ };
+var TRACE = { layerPrefix: "trace: ", outlines: "trace outlines", beside: "trace outlines: ", annotationId: /^trace-/ };
 var ProjectError = class extends Error {
   name = "ProjectError";
   errors;
@@ -1161,6 +1161,10 @@ function labelDocBytes(doc) {
     for (const a of [s.labels, s.prov]) if (a) for (const k of Object.keys(a.data)) n += chunkBytes(a, k);
   return n;
 }
+function tooManyLabels(bytes, cap, docs) {
+  const merged = docs.some((d) => Object.keys(d.label_sets).some((name) => name.includes("__")));
+  return `the labels in this file take ${Math.ceil(bytes / 2 ** 20)} MB of memory, and this page opens up to ${Math.floor(cap / 2 ** 20)} MB` + (merged ? ". The labels of each person add to it, so a file merged from fewer people can be opened" : "");
+}
 function checkLabelFileSize(bytes, name = "the file", limits = {}) {
   const cap = { ...PROJECT_LIMITS, ...limits }.jsonBytes;
   const mib = (n) => (n / 2 ** 20).toFixed(n < 2 ** 20 ? 2 : 0);
@@ -1174,7 +1178,7 @@ function checkLabelFile(d, limits = {}) {
   const errs = validateLabelDoc(doc, "file", "inline", L);
   if (errs.length) throw new ProjectError(errs);
   const n = labelDocBytes(doc);
-  if (n > L.labelBytes) throw new ProjectError(`label chunks decode to ${n} bytes (limit ${L.labelBytes})`);
+  if (n > L.labelBytes) throw new ProjectError(tooManyLabels(n, L.labelBytes, [doc]));
   return doc;
 }
 var chunkEntry = (doc, set, array, key) => `labels/${doc}/chunks/${set}/${array}/${key}`;
@@ -1190,7 +1194,7 @@ var ANNOTATE_CHOICES = {
   edit_tol: [0.5, 1, 2, 4],
   ontologies: ["uberon,cl", "uberon", "cl", ""]
 };
-var SHAPE_ID = /^[A-Za-z0-9_.-]{1,64}$/;
+var SHAPE_ID = /^[A-Za-z0-9_./-]{1,128}$/;
 var SETTING_KEYS = ["task", "cls", "stroke", "blind", "fill", "simplify", "smooth", "edit_tol", "label", "ontologies", "hidden"];
 var ONLY_FILES = ["fill", "simplify", "smooth", "edit_tol", "label", "ontologies"];
 function readAnnotateSettings(x) {
@@ -1368,7 +1372,7 @@ function keptIdentifiers(doc) {
   const talk = commentsIn(doc.annotations);
   if (talk.comments) out.push(`the texts of ${commentsText(talk)}`);
   if (earlierIn(doc.annotations)) out.push(earlierText(earlierIn(doc.annotations)));
-  if (ids.size) out.push(`pseudonymous author ids (${s(ids.size, "author")}, in label set names)`);
+  if (ids.size) out.push(`pseudonymous author ids (${s(ids.size, "author")}, in label set names and shape ids)`);
   if (signed) out.push(`signing keys and signatures (${s(signed, "provenance record")})`);
   return out;
 }
@@ -1442,7 +1446,7 @@ async function buildProject(input) {
   const layers = [];
   for (const l of ng.layers ?? []) {
     if (isTraceLayer(l)) continue;
-    if (l.name === TRACE.outlines) {
+    if (l.name === TRACE.outlines || l.name.startsWith(TRACE.beside)) {
       const own2 = annotationsOf(l).filter((a) => !(isObj(a) && typeof a.id === "string" && TRACE.annotationId.test(a.id)));
       if (own2.length) layers.push({ ...l, annotations: own2 });
       continue;
@@ -1709,7 +1713,7 @@ async function readProject(bytes, opts = {}) {
     const de = validateLabelDoc(doc, ref.name, "entries", L);
     if (de.length) throw new ProjectError(de);
     labelBytes += labelDocBytes(doc);
-    if (labelBytes > L.labelBytes) throw new ProjectError(`label chunks decode to more than ${L.labelBytes} bytes`);
+    if (labelBytes > L.labelBytes) throw new ProjectError(tooManyLabels(labelBytes, L.labelBytes, [...labels.map((l) => l.doc), doc]));
     for (const [set, an, k, a, rec] of chunkRecords(tree)) {
       const arr = doc.label_sets[set][an];
       const file = strOf(member(rec, "file"));
@@ -1867,5 +1871,6 @@ export {
   validateManifest,
   viewSources,
   withoutPageToken,
-  writeProject
+  writeProject,
+  writeZip
 };
