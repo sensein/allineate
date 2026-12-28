@@ -412,7 +412,7 @@ function channelState(layers, o = {}) {
       ...at !== void 0 && at >= 0 ? { at } : {}
     };
   });
-  const overlays = layers.filter((l) => l.type === "segmentation").map((l) => ({ layer: l.name, visible: l.visible !== false, opacity: clamp(Number(l.selectedAlpha ?? 0.5), CONTROL_RANGE.opacity) }));
+  const overlays = layers.filter((l) => l.type === "segmentation" && !l.name.startsWith("trace: ")).map((l) => ({ layer: l.name, visible: l.visible !== false, opacity: clamp(Number(l.selectedAlpha ?? 0.5), CONTROL_RANGE.opacity) }));
   const first = layers.find((l) => l.type === "image" && channelKind(l) !== "plain");
   const blend = first?.blend === "additive" ? "additive" : "default";
   const m = o.memory;

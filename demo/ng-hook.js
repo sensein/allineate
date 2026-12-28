@@ -175,7 +175,7 @@ const waitText = (id, P) => `this layer waits for your approval before it is com
 // The layer's source URL carries the run parameters (model, level, box, z slab, exposure, image source) as the volume id, so a
 // shared link regenerates the segmentation on demand in whoever opens it (core SegmentationStore); nothing is uploaded or stored.
 // Painted labels (kind 'trace') are rendered by the tracing module from its edit list (trace-ui.js) instead.
-let segAlpha = 0.55, traceServe = null, traceApi = null, traceWake = () => {};
+let segAlpha = 0.55, fillAlpha = 0.55, traceServe = null, traceApi = null, traceWake = () => {};
 // Python-carrying segmentations (issue #67): ids of layers this page computed itself (the person ran that code here), and the code that
 // came with the view (a link, a project file) keyed by its SHA-256 and the data it asks to read (P.view: source, level, box, planes)
 // with the person's decision (review.js); the shell's review panel shows the layers waiting in pyPending. Approval holds for this page
@@ -398,9 +398,11 @@ function contourSegments(mask, w, h) {
 }
 // The run covers the visible field of view plus a 15% margin on every side (padRange, core): the viewport can change once the layer
 // panel opens or the window is resized, and the view is read at the moment of the click.
-function setSegAlpha(a) {                                                      // Neuroglancer's own selected-segment opacity, on every segmentation layer
-  segAlpha = Math.max(0, Math.min(1, +a)); return core.setSelectedAlpha(segAlpha);
+const ofTrace = (name) => /^trace: /.test(name);
+function setSegAlpha(a) {                                                      // Neuroglancer's own selected-segment opacity, on the results of models
+  segAlpha = Math.max(0, Math.min(1, +a)); return core.setSelectedAlpha(segAlpha, (name) => !ofTrace(name));
 }
+function setFillAlpha(a) { fillAlpha = Math.max(0, Math.min(1, +a)); return core.setSelectedAlpha(fillAlpha, ofTrace); }   // the fill of the annotations
 // Replace the app's result layers (`allineate ...`, or `hwseg ...` from older links) and set the exposure window on the image layer. The viewer core restores only the
 // layer list: view, layout and display dimensions are never reset, and the mouse hover state cannot break on the new layers.
 function applyHwLayers(specs, rec) { core.setLayers((cur) => withExposure(replaceLayers(cur, (l) => isHwLayer(l.name), specs), rec)); }
@@ -544,7 +546,7 @@ const views = installViews({ core, drawing: () => !!traceApi && traceApi.hold('i
 window.__hwNg.views = views;
 const sets = window.__hwNg.sets = installSetViews({ core, short: () => memory.lacked, drawing: (look) => !!traceApi && traceApi.hold(look ? '' : 'image'), tool: () => !!traceApi && traceApi.options().on && traceApi.options().tool !== 'edit' && !traceApi.moving });   // the views of a slab's stains (#306)
 const align3d = window.__hwNg.align3d = installAlign3d({ core, drawing: () => !!traceApi && traceApi.hold('image') });   // two images that are open together, aligned by hand (#242); before tracing, whose tools wait meanwhile
-{ const t = installTrace({ core, traceLayers: () => core.layers().map((l) => segRun(l)).filter((q) => q && q.P.kind === 'trace'), volumeId: SegmentationStore.idOf, readable: segMeta, noStain: (el) => sets.noStain(el), unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && imageProblem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, placesOnScreen, placesFailed: (ids) => joinFailed.get(slabKey(ids)) || '', here: import.meta.url, segAlpha: () => segAlpha, segSource,
+{ const t = installTrace({ core, traceLayers: () => core.layers().map((l) => segRun(l)).filter((q) => q && q.P.kind === 'trace'), volumeId: SegmentationStore.idOf, readable: segMeta, noStain: (el) => sets.noStain(el), unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && imageProblem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, placesOnScreen, placesFailed: (ids) => joinFailed.get(slabKey(ids)) || '', here: import.meta.url, fillAlpha: () => fillAlpha, setFillAlpha, segSource,
     segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev),   // under the site root, like every virtual volume URL
     linkGate: (P, est, id) => {                                                    // a link's traced outlines: redrawn without asking only under the budget (issue #69)
       const req = { kind: 'trace', download: pyP ? null : 'pyodide', outlines: est.outlines, voxels: est.voxels }, why = budget.take(id, req);

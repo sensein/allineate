@@ -64,6 +64,7 @@ const lighter = (hex) => {
   return '#' + c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
 };
 const LINE_COLORS = { ...Object.fromEntries(Object.entries(COLORS).map(([c, hex]) => [c, lighter(hex)])), 254: '#949494' };   // unknown: a gray that shows on black and on white
+const CUT_COLOR = '#ff3c3c';                                                      // a cut-out: its line while it is drawn, and while no fill is shown
 export const outlineColor = (s) => s.color || LINE_COLORS[s.cls] || OUTLINE_COLOR;
 const OUTLINE_PROPS = [{ id: 'trace_axis', type: 'float32', default: -1 }, { id: 'trace_plane', type: 'float32', default: 0 }, { id: 'trace_half', type: 'float32', default: 0 },
   { id: 'trace_color', type: 'rgb', default: OUTLINE_COLOR }, { id: 'trace_hidden', type: 'float32', default: 0 }];
@@ -83,7 +84,7 @@ const LINE_SHADER = `void main() {
 
 // linkGate(P, { outlines, voxels }, id): asked before a link's outlines are redrawn (issue #69); throws (a 403) while the person has not
 // agreed, i.e. beyond the automatic budget of the hook's RunBudget. Drawing loads Python (Pyodide) and fills on the main thread.
-export function installTrace({ core, say, openSource, imageSource, segUrl, segSource, pyCall, here, segAlpha, linkGate = () => {}, imageOnScreen = async () => null, placesOnScreen = () => null, placesFailed = () => '', unreadable = () => null, noStain = () => false, traceLayers = () => [], volumeId = () => '', readable = async () => {} }) {
+export function installTrace({ core, say, openSource, imageSource, segUrl, segSource, pyCall, here, fillAlpha, setFillAlpha = () => {}, linkGate = () => {}, imageOnScreen = async () => null, placesOnScreen = () => null, placesFailed = () => '', unreadable = () => null, noStain = () => false, traceLayers = () => [], volumeId = () => '', readable = async () => {} }) {
   let heard = () => {};                                                          // the page listens: shapes, the choice or the message changed
   const setLayerList = (mutate) => core.setLayers(mutate);                       // only the layer list: view, layout, display dimensions stay
   let store = new TraceStore(), cleared = 0;                                     // cleared: how often. A shape that was on its way then does not come any more (#424)
@@ -243,12 +244,15 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (od && axisIndices(Object.keys(od))) return od;
     const { d, keys } = keysOf(); return Object.fromEntries(keys.map((k) => [k, d[k]]));
   }
+  let fillShown = true;                                                          // the fill as the Display panel shows it: a view, no shape changes
+  /** a cut-out while no fill is shown: the hole it leaves cannot be seen then, so its outline says it */
+  const cuts = (s) => !!s.fill && s.mode === 'subtract', cutShown = (s) => !fillShown && cuts(s);
   function outlineAnnotation(e, names) {
     const s = e.shape, g = grid, gn = core.dimensionNames(), pos = core.position();
     const pts = outlinePoints(s, names, g.off, g.f, (k) => pos[gn.indexOf(k)] || 0);
     const slab = planeSlab(s.index, g.off[AXIS_INDEX[s.axis]], factorAt(g.f, s.axis));
     const m = { trace: 1, doc, level: g.level, task: e.task, ...shapeMeta(s), ...(e.loaded ? { loaded: 1 } : {}), ...(s.params && s.params.custom_fill ? { custom_fill: 1 } : {}) };
-    return { type: 'polyline', id: 'trace-' + s.id, points: pts, description: JSON.stringify(m), props: [names.indexOf(s.axis), slab.plane, slab.half, outlineColor(s), hidden.has(s.id) ? 1 : 0] };
+    return { type: 'polyline', id: 'trace-' + s.id, points: pts, description: JSON.stringify(m), props: [names.indexOf(s.axis), slab.plane, slab.half, cutShown(s) ? CUT_COLOR : outlineColor(s), hidden.has(s.id) ? 1 : 0] };
   }
   const hasLoaded = () => store.edits.some((e) => e.loaded);
   /** the shape that an outline of the view describes, before it is redrawn */
@@ -333,7 +337,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const off = (name) => { const l = asWas && cur.find((q) => q.name === name); return { ...(l && l.visible === false ? { visible: false } : {}), ...(l && l.archived ? { archived: true } : {}) }; };
       if (grid) for (const t of tasks) {
         const P = { kind: 'trace', task: t, doc, level: grid.level, src: grid.src, ...(loaded ? { loaded: 1 } : {}) };
-        out.push({ type: 'segmentation', name: 'trace: ' + t, source: segSource(segUrl(P, nonce + store.rev + (hideRev ? '.' + hideRev : '')), grid.off, grid.level, grid.z), selectedAlpha: segAlpha(), notSelectedAlpha: 0, tab: 'rendering',
+        out.push({ type: 'segmentation', name: 'trace: ' + t, source: segSource(segUrl(P, nonce + store.rev + (hideRev ? '.' + hideRev : '')), grid.off, grid.level, grid.z), selectedAlpha: fillAlpha(), notSelectedAlpha: 0, tab: 'rendering',
           segmentColors: Object.fromEntries(TRACE_TASKS[t].map((c) => [c, colorOfLabel(listLabel(t, c, className(c))) || COLORS[c]])), ...off('trace: ' + t) });
       }
       if (segOnly) return out;
@@ -439,7 +443,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   /** the line as it is drawn: with a tint where it will be filled, red where it cuts out */
   function paint(ov, kind) {
     const color = outlineColor({ cls: opt.cls }), fills = opt.fill && isClosedKind(kind), sub = fills && opt.mode === 'subtract';
-    ov.line.setAttribute('fill', !fills ? 'none' : sub ? 'rgba(255,60,60,.15)' : color + '26'); ov.line.setAttribute('stroke', sub ? '#ff3c3c' : color);
+    ov.line.setAttribute('fill', !fills ? 'none' : sub ? 'rgba(255,60,60,.15)' : color + '26'); ov.line.setAttribute('stroke', sub ? CUT_COLOR : color);
   }
   function overlay(panel, kind) {
     const r = panel.element.getBoundingClientRect(), NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), line = document.createElementNS(NS, 'polyline');
@@ -665,7 +669,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (visible) {
       const pts = toClient(panel, s, vs), lines = editOv.firstChild.childNodes, closed = s.closed && pts.length > 2, dots = edits ? pts : [];
       for (const l of lines) l.setAttribute('points', [...pts, ...(closed ? [pts[0]] : [])].map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' '));
-      lines[1].setAttribute('stroke', outlineColor(s));
+      lines[1].setAttribute('stroke', cutShown(s) ? CUT_COLOR : outlineColor(s));
       while (editOv.childNodes.length - 1 > dots.length) editOv.lastChild.remove();
       while (editOv.childNodes.length - 1 < dots.length) { const c = document.createElementNS(NS, 'circle'); c.setAttribute('r', reach > 2 ? '8' : '5'); c.setAttribute('stroke', '#14171a'); c.setAttribute('stroke-width', '1.5'); editOv.append(c); }
       dots.forEach(([x, y], i) => { const c = editOv.childNodes[i + 1]; c.setAttribute('cx', x.toFixed(1)); c.setAttribute('cy', y.toFixed(1)); c.setAttribute('fill', i === sel.vertex ? '#ff3c3c' : '#ffffff'); });
@@ -1394,6 +1398,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     // shape editing (#147): the selection, and one edit of a shape (a ShapeOp of trace.ts: move / insert / delete a vertex,
     // translate, simplify (tol in label voxels), close / open; or { op: 'remove' }); each is one undo step
     select(id = null) { if (id !== null && !store.shapeEdit(id)) throw new Error(`no shape ${id} in this view`); select(id); return id; },
+    /** what has a fill: shapes, the cut-outs among them, and labels of a file that no shape holds */
+    filled() { let shapes = 0, n = 0, loose = 0; for (const e of store.edits) { if (e.shape && e.shape.fill) { shapes++; if (cuts(e.shape)) n++; } else if (heldByNone(e)) loose++; } return { shapes, cuts: n, loose }; },
+    setFillShown(on, alpha) { setFillAlpha(on ? alpha : 0); if (on === fillShown) return; fillShown = on; if (store.edits.some((e) => e.shape && cuts(e.shape))) refreshLayers(); },
     at: shapesAt,
     selection: () => (sel ? { id: sel.id, vertex: sel.vertex } : null),
     edit: (id, op) => (shapesOut() ? shapesBack().then(() => editShape(id, op)) : editShape(id, op)), deleteKey,

@@ -7,6 +7,7 @@ import { FRONT_TITLE, leaveForFront, wantsFront } from './address.js';
 import { keepStorageApart } from '../../../core/src/nested-site.js';
 import { needSecureAddress } from './secure.js';
 import { showSiteLabel } from './site-label.js';
+import { DELETED_KEY, firstClaim } from '../drafts-pages.js';
 
 needSecureAddress(window); // first of all: without https nothing below can work, and it throws (issue #405)
 
@@ -15,6 +16,13 @@ const site = keepStorageApart(window);
 if (site) document.addEventListener('DOMContentLoaded', () => showSiteLabel(site));
 
 const front = wantsFront(location);
+try {
+  // other tabs must not take the unsaved work of this one for left over while the app loads (issue #575)
+  if (!front) firstClaim();
+  else if (localStorage.getItem(DELETED_KEY)) void import('@legacy/share.js').then((m) => m.forgetDeleted());
+} catch {
+  /* a browser without storage keeps no work */
+}
 let unpacked: Promise<unknown> = Promise.resolve();
 // first: nothing below may keep the page from loading
 document.addEventListener(

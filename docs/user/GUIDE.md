@@ -246,6 +246,12 @@ under the pointer says the same for one place. If the order of some sections is 
 keeps the layer on. If something is wrong, mark it in **Annotate** and add a comment. The regions of a slab fit its strips at their
 corrected places. They go off while **Strips where the files put them** is on, and need the whole slab. Even illumination does not matter to them.
 
+**Regions over the MRI.** The MRI beside a slab of MITU01 shows its own regions, not those of the slab. They have the same names and colors, so a region
+looks the same on both sides. They reach as far as the MRI does. They come coarse first and get sharp when more has loaded. The set **layers** follows
+the cortex. The set **regions** is coarser there than on a slab (0.48 mm), and its outlines often run outside the brain, by about 0.6 mm and in places more than 1 mm. The MRI
+itself lies about 1 mm off the slab (median of all slabs), so the pointer does not mark exactly the same place in the two views. The warning
+sign says so. The photo has the regions of the slab.
+
 **Even illumination**, at the top of the **Display** panel, removes the strips, the fine lines and the change of brightness with
 depth from the display. It is on at first; the switch or the key **I** shows the stored image. Next to it the page says what
 you see: **even**, **stored** or **no correction**. Click that for the reason. The correction can also add soft light or dark
@@ -383,6 +389,10 @@ your annotations is on the right, or under the image in a tall window. **List** 
 Freehand and Polygon close every shape and fill it with its label. **Add** (`A`) and **Cut out** (`S`) then choose whether the shape gives its area the
 label or takes it away. The two keys also switch **Close and fill** on. To fill a line later, select it and press **Close and fill** in the bar. The
 page closes it with a straight line and says how long that line is. **Remove fill** takes the fill away again.
+
+To see the image under filled shapes, open **Display** and go to the line **Annotations**, below Regions. **Fill** (`Shift + H`) shows or hides the
+fill of all shapes, and **Opacity** makes it lighter or stronger. This changes only what you see: no shape and no file changes. With the fill off, a
+cut-out has a red outline. Labels of a file that have no outline are not shown then; the page says so. Links and projects keep the choice.
 
 A line has no area. It is saved, loaded and exported as a line, and it is never part of the painted labels.
 
@@ -573,6 +583,9 @@ replaced before you say yes.
 - **Reload frame** in the browser's menu loads only the image view again. Saved and unsaved shapes and comments stay, also those of a file.
 - Each tab brings back its own work first. If another tab left work on the same image, Annotate then asks about that. Bringing it back
   replaces what you see, and your own work stays in the browser for next time.
+- **Delete it** takes the work away from every other tab at once. If its own tab was only still loading, that tab can have it back for 10
+  minutes. After that any open page of the app removes it from the browser. If none is open, it goes with your next visit. The page says so for
+  some seconds, with **Delete for good now**, which removes it at once.
 - If the last change before the reload may be missing, the page says so. Check the shapes before you save.
 - If you change something before your work is back, what you do now counts, and Annotate asks about the older work.
 - If the browser has no room, the page says so, also before it brings back other work. Save the project then.

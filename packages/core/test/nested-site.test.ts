@@ -215,7 +215,7 @@ describe('the pages', () => {
 
   // everything a page can keep in a browser that keepStorageApart does not cover, and every storage in a worker, where it does not run
   it('use no other kind of storage, and none in a worker', () => {
-    const others = /\bcaches\b\s*[.[]|\bdocument\.cookie\b|\bcookieStore\b|\bnavigator\.(?:locks|storage)\b|\bSharedWorker\b/;
+    const others = /\bcaches\b\s*[.[]|\bdocument\.cookie\b|\bcookieStore\b|\bnavigator\.storage\b|\bSharedWorker\b/;
     const any = new RegExp(`${others.source}|\\b(?:indexedDB|BroadcastChannel|localStorage|sessionStorage)\\b`);
     const code = (f: string) => read(f).replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, '');
     const files = (fs.readdirSync(new URL('demo/', ROOT), { recursive: true }) as string[]).filter(
@@ -223,6 +223,8 @@ describe('the pages', () => {
     );
     expect(files).toContain('shell.js');
     for (const f of files) expect(others.exec(code(`demo/${f}`))?.[0], f).toBeUndefined();
+    // Web Locks are one for all sites at the address: only for unsaved work, whose ids are random (packages/app/src/drafts-pages.ts)
+    expect(files.filter((f) => /\bnavigator\.locks\b/.test(code(`demo/${f}`))).sort()).toEqual(['share.js', 'start.js']);
     for (const f of ['sw.js', 'runtime-worker.js', 'reader-worker.js']) expect(any.exec(code(`demo/${f}`))?.[0], f).toBeUndefined();
   });
 });

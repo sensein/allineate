@@ -3,7 +3,7 @@
 // (`data-hw-start` on the body, demo/shell.js); the panel is made the first time it is needed.
 import { card, waysIn } from '../front/cards.js';
 import { readFeatured } from '../front/featured.js';
-import { draftTime } from '../drafts.js';
+import { draftTime } from '../draft-time.js';
 import { h } from './dom.js';
 import type { ModeName } from './state.js';
 

@@ -20,7 +20,7 @@ export interface Look {
 }
 export interface RegionLayer {
   /** what to draw at a plane of the viewer; null: nothing there */
-  set(at: ((z: number) => readonly DrawnRegion[]) | null, look: Look): void;
+  set(at: At | null, look: Look): void;
   redraw(): void;
   /** what is at the pointer, in lines, and its outline is drawn stronger; null: nothing there, or no pointer */
   mark(e: PointerAt | null): RegionAt | null;
@@ -28,17 +28,22 @@ export interface RegionLayer {
   seen(): { flat: boolean; layers: string[] };
   dispose(): void;
 }
+/** the regions at a plane of the viewer; `mri`: in a view that shows the MRI, which has its own */
+type At = (z: number, mri: boolean) => readonly DrawnRegion[];
 /** what is at a place of the viewer (voxels): its region, and lines of text, the first of them its name */
-export type Tell = (x: number, y: number, z: number) => { id: number; lines: string[]; brief: string[] } | null;
+export type Tell = (x: number, y: number, z: number, mri: boolean) => { id: number; lines: string[]; brief: string[] } | null;
 
 /** how much of the opacity an area has, so that the image stays readable below it */
 export const FILL = 0.35;
 /** pictures of other slabs lie in the same panel space, but these regions are not theirs (compare/set-views.ts names the layers) */
 const OTHER = /^view: (next|before|slab:)/;
+const MRI = /^view: mri\b/;
 type Managed = { name: string; visible: boolean };
 type Panel = OverlayViewer['display']['panels'] extends Iterable<infer P> ? P : never;
 const layersOf = (p: Panel): Managed[] =>
   (p.sliceView as unknown as { layerManager?: { managedLayers?: Managed[] } })?.layerManager?.managedLayers ?? [];
+
+const isMri = (p: Panel) => layersOf(p).some((l) => l.visible && MRI.test(l.name));
 
 /** dark lines get a light edge, and light ones a dark edge, so that they show on bright and on dark images */
 const edgeOf = (color: string): string => {
@@ -48,7 +53,7 @@ const edgeOf = (color: string): string => {
 
 /** `caption`: what a picture saved from the viewer says of the regions in it */
 export function createRegionLayer(viewer: OverlayViewer, doc: Document, tell: Tell, caption: string): RegionLayer {
-  let at: ((z: number) => readonly DrawnRegion[]) | null = null;
+  let at: At | null = null;
   let look: Look = { alpha: 1, fill: false };
   let over = 0; // the region under the pointer
   const win = doc.defaultView as Window & typeof globalThis;
@@ -91,7 +96,7 @@ export function createRegionLayer(viewer: OverlayViewer, doc: Document, tell: Te
     if (!m) return;
     g.setTransform(k, 0, 0, k, 0, 0);
     g.lineJoin = 'round';
-    const seen = at(v.mid.z).filter(({ box }) => {
+    const seen = at(v.mid.z, isMri(p)).filter(({ box }) => {
       const xs = [box[0], box[2]].flatMap((x) => [box[1], box[3]].map((y) => m[0] * x + m[2] * y + m[4]));
       const ys = [box[0], box[2]].flatMap((x) => [box[1], box[3]].map((y) => m[1] * x + m[3] * y + m[5]));
       return Math.max(...xs) > 0 && Math.min(...xs) < v.width && Math.max(...ys) > 0 && Math.min(...ys) < v.height;
@@ -170,7 +175,7 @@ export function createRegionLayer(viewer: OverlayViewer, doc: Document, tell: Te
       const det = m && m[0] * m[3] - m[1] * m[2];
       if (m && det) {
         const [px, py] = [e.clientX - box.left - p.element.clientLeft - m[4], e.clientY - box.top - p.element.clientTop - m[5]];
-        hit = tell((m[3] * px - m[2] * py) / det, (m[0] * py - m[1] * px) / det, v.mid.z);
+        hit = tell((m[3] * px - m[2] * py) / det, (m[0] * py - m[1] * px) / det, v.mid.z, isMri(p));
       }
     }
     if ((hit?.id ?? 0) !== over) {
