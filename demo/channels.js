@@ -160,6 +160,11 @@ function autoLook(seen, plane, o = {}) {
         if (!best || even > best.even) best = { black, white, gamma, even, of: parted?.clear || !plane ? "tissue" : "view" };
       }
     }
+  const { now } = o;
+  if (best && now) {
+    const out = pick.map((i) => gray(i, now)).filter((_, k) => sure[k]);
+    if (evenness(out) > best.even) return { black: now.black, white: now.white, gamma: now.gamma, of: "same" };
+  }
   return best && { black: best.black, white: best.white, gamma: best.gamma, of: best.of };
 }
 
@@ -708,7 +713,8 @@ function serializeChannelState(s, start) {
       opacity: r3(c.opacity),
       visible: c.visible,
       ...c.gray ? { gray: true } : {},
-      ...c.fit ? { fit: { lo: r3(c.fit.lo), hi: r3(c.fit.hi) } } : {}
+      ...c.fit ? { fit: { lo: r3(c.fit.lo), hi: r3(c.fit.hi) } } : {},
+      ...c.auto ? { auto: true } : {}
     })),
     overlays: s.overlays.map((o) => ({ layer: o.layer, visible: o.visible, opacity: r3(o.opacity) }))
   };
@@ -744,7 +750,8 @@ function parseChannelState(x, inner = false) {
       opacity: numIn(c.opacity, "opacity", 1),
       visible: c.visible !== false,
       ...c.gray === true && isWhite(look) ? { gray: true } : {},
-      ...readFit(c.fit)
+      ...readFit(c.fit),
+      ...c.auto === true ? { auto: true } : {}
     });
   }
   const overlays = [];
@@ -758,9 +765,12 @@ function parseChannelState(x, inner = false) {
   const start = inner ? null : parseChannelState(o.start, true);
   return { v: 1, blend: o.blend === "additive" ? "additive" : "default", solo, channels, overlays, ...start ? { start } : {} };
 }
-function autoWindow(seen, plane = seen) {
+function autoWindow(seen, plane = seen, now) {
   const above = (v, floor) => Array.from(v).filter((x) => x > floor);
-  const w = autoLook(above(seen, Math.log(10.5)), above(plane, 0), { narrow: 0.5 });
+  const w = autoLook(above(seen, Math.log(10.5)), above(plane, 0), {
+    narrow: 0.5,
+    now: now && { black: now.lo, white: now.hi, gamma: now.gamma }
+  });
   if (!w) return null;
   const r2 = (x, r) => Math.round(clamp(x, r) * 100) / 100;
   return { lo: r2(w.black, CONTROL_RANGE.lo), hi: r2(w.white, CONTROL_RANGE.hi), gamma: r2(w.gamma, CONTROL_RANGE.gamma), of: w.of };

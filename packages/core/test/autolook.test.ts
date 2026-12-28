@@ -78,6 +78,16 @@ describe('Auto', () => {
     expect(b!.white).toBeCloseTo(a!.white * 1000, 3);
     expect(b!.gamma).toBe(a!.gamma);
   });
+  it('keeps the range that is shown when the tissue is more even with it, and says so', () => {
+    const v = [...empty, ...tissue];
+    const best = autoLook(v, v)!;
+    const now = { black: 5.8, white: 6.2, gamma: 1 }; // makes more of the tissue black or white than Auto may
+    expect(evenness(tissue.map((x) => drawn(x, now)))).toBeGreaterThan(evenness(tissue.map((x) => drawn(x, best))));
+    expect(autoLook(v, v, { now })).toEqual({ ...now, of: 'same' });
+    expect(autoLook(v, v, { now: best })).toEqual(best);
+    expect(autoLook(v, v, { now: { black: 0, white: 100, gamma: 1 } })).toEqual(autoLook(v, v));
+    expect(autoLook(empty, v, { now: best })).toBeNull();
+  });
   it('keeps black and white apart as asked', () => {
     const v = group(5000, 6, 0.01);
     const w = autoLook(v, null, { narrow: 0.5 });

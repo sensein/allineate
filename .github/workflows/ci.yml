@@ -648,7 +648,11 @@ jobs:
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/view_colors_test.mjs
-      - name: Color images (as stored, black and white point, gray, per contrast, dark images, links) and the background
+      - name: Auto when an image opens (dark slide, stack, volume, slab 99 with one and two stains, links, a change in between, the switch; issue #545; about two minutes)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/auto_open_test.mjs
+      - name: Color images (as stored, black and white point, gray, per contrast, links) and the background
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/color_test.mjs

@@ -12,7 +12,6 @@ import {
   fileShader,
   isAsStored,
   isColorShader,
-  isDark,
   ownFileShader,
   sanitizeState,
   withColorDisplay,
@@ -135,10 +134,11 @@ describe('automatic black point, white point and gamma', () => {
     expect(colorLook(pixels([5000, [0, 0, 0]]), 5000, 255)).toBeNull();
     expect(colorLook(pixels([5000, [255, 255, 255]]), 5000, 255)).toBeNull();
   });
-  it('tells a dark image', () => {
-    expect(isDark(pixels([7000, [5, 5, 5]], [3000, [40, 20, 10]]), 10000, 255)).toBe(true);
-    expect(isDark(pixels(...glass, ...shades(6000, [150, 120, 160])), 15000, 255)).toBe(false);
-    expect(isDark([], 0, 255)).toBe(false);
+  it('takes the range that is shown now into account', () => {
+    const v = pixels(...shades(7000, [5, 5, 5]), ...shades(3000, [40, 20, 10], 0.4));
+    const { of, ...best } = colorLook(v, 10000, 255)!;
+    expect(colorLook(v, 10000, 255, 0, undefined, { black: 0, white: 1, gamma: 1 })).toEqual({ of, ...best });
+    expect(colorLook(v, 10000, 255, 0, undefined, best)).toEqual({ of, ...best }); // pressed twice
   });
 });
 

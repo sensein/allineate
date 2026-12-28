@@ -31,7 +31,7 @@ function el(tag, attrs = {}, ...kids) {
 /** what a person reads after Auto */
 export const AUTO_SAYS = {
   tissue: 'Set from the tissue in view.', view: 'Set from all that is in view: here tissue and background are not clearly apart.', none: 'Nothing was changed: there is no tissue in view, or all of it is equally bright.',
-  together: 'Set for the stains together. For one stain: “Only”, then Auto.',
+  same: 'Nothing was changed: Auto would not show it better.', together: 'Set for the stains together. For one stain: “Only”, then Auto.',
 };
 /**
  * o.root: the <details id="chanpanel"> element; o.assets: demo/assets.json rows; o.hook(): the Neuroglancer page's window.__hwNg
@@ -55,7 +55,9 @@ export function installChannels(o) {
   let bare = null;          // of a link: its layers with nothing of their own, so that the page may choose their range beside others
   const fits = new Map();   // the range measured for a stain in this view, so that Channels and the views side by side have the same
   const asked = new Set();  // layers whose measured range was put in or is being read
-  let linkedFits = new Map(), linkedOurs = new Set(), failed = 0;               // the measured ranges that a link holds
+  let linkedFits = new Map(), linkedOurs = new Set(), linkedAutos = [], failed = 0;               // the ranges that a link holds: measured, and set by Auto
+  const autos = new Map();  // the range that Auto gave a stain when the image opened. No person set it: beside others the stain gets the range for that
+  const isAuto = (ch) => { const a = autos.get(ch.stain); return !!a && ['lo', 'hi', 'gamma'].every((k) => ch[k] === a[k]) && atRest(ch); }, atRest = (ch) => ch.brightness === 0 && ch.contrast === 1;
   const added = new Set();  // layers of stains that the person added to this view
   const waiting = new Set(), tell = () => o.measuring(waiting.size > 0);        // the layers whose range is being measured: the page says so, until a person sets one
   let changedView = () => {}, round = 0;                                      // counts the views, so that the panel knows another one
@@ -83,7 +85,7 @@ export function installChannels(o) {
       const l = channelState(layers, { stainOf, memory }), shown = l.channels.filter((ch) => isShown(l, ch)), on = shown.length;
       bare = new Set(l.channels.filter((ch) => ch.kind === 'plain' && isOpeningRange(ch) && (on < 2 || !isShown(l, ch))).map((ch) => ch.layer));
       if (!fresh && on > 1) for (const ch of shown) asked.add(ch.layer);         // several in a link stay as they came
-      for (const [k, v] of linkedFits) { fits.set(k, v); } linkedOurs = new Set(linkedFits.keys()); linkedFits = new Map();
+      for (const [k, v] of linkedFits) { fits.set(k, v); } linkedOurs = new Set(linkedFits.keys()); linkedFits = new Map(); for (const [k, v] of linkedAutos) autos.set(k, v); linkedAutos = [];
     }
     state = channelState(layers, { stainOf, placeOf, memory, fitOf }); memory = memoryOf(state);
     if (!opened && linked) opened = openedAs(linked, null);
@@ -109,6 +111,7 @@ export function installChannels(o) {
   function fitRanges() {
     const h = o.hook(); if (!state || !h || (h.sets && h.sets.on)) return;     // views side by side have their own
     const on = state.channels.filter((ch) => isShown(state, ch)), n = round; if (on.length < 2) return;
+    const lone = opened ? on.filter(isAuto) : []; if (lone.length) { for (const ch of lone) linkedOurs.add(ch.stain); return commit(lone.reduce((s, ch) => backToRange(opened, s, ch.layer), state)); }
     for (const { layer, stain } of on.filter((ch) => ch.stain && isOpeningRange(ch) && !asked.has(ch.layer) && (ours(ch.layer) || linkedOurs.has(ch.stain)))) {
       asked.add(layer); waiting.add(layer); tell();
       measure(layer, stain).then((r) => {
@@ -126,7 +129,7 @@ export function installChannels(o) {
   /** back to the colors of the opening. What is shown stays */
   function original() {
     read(); if (!state || !opened) return;
-    const kept = rangesKept(opened, state); commit(originalColors(opened, state));
+    const kept = panel.looks.ranged().length > 0 && rangesKept(opened, state); commit(originalColors(opened, state));
     status(kept ? 'original colors; the range and gamma that you set are kept' : '');
   }
   function commit(next) {
@@ -254,15 +257,24 @@ export function installChannels(o) {
     }
     return Float32Array.from((await Promise.all(parts)).flat());
   }
+  const rangeNow = (layer) => { const ch = state && state.channels.find((q) => q.layer === layer); return ch && atRest(ch) ? ch : undefined; };
   async function autoChannel(layer) {
     status('Reading the image…');
     const c = core();
     try {
-      const w = autoWindow(...(await Promise.all([samplePlane(layer), samplePlane(layer, true)])));
+      const w = autoWindow(...(await Promise.all([samplePlane(layer), samplePlane(layer, true)])), rangeNow(layer));
       if (core() !== c) return;                                                // another slab was opened meanwhile: this window is not for it
-      if (!w) { status(AUTO_SAYS.none, true); return; }
+      if (!w || w.of === 'same') { status(w ? AUTO_SAYS.same : AUTO_SAYS.none, !w); return; }
       edit((s) => setDisplay(s, layer, { brightness: 0, contrast: 1, lo: w.lo, hi: w.hi, gamma: w.gamma })); status(AUTO_SAYS[w.of]);
     } catch (e) { if (core() === c) status(`The image could not be read: ${e.message}`, true); }
+  }
+  /** nobody has set this stain: it is as it is when it opens alone */
+  const isOpening = (layer) => { const ch = state && state.channels.find((q) => q.layer === layer); return !!ch && isOpeningRange(ch) && atRest(ch); };
+  /** Auto when the image opens (color-ui.js), from the whole plane: what it found; null: no tissue, or something else has set the range meanwhile */
+  async function autoOpening(layer) {
+    const n = round, plane = await samplePlane(layer, true); if (n !== round) return null; read(); if (!isOpening(layer)) return null;
+    const w = autoWindow(plane, plane, rangeNow(layer)); status(AUTO_SAYS[w ? w.of : 'none']); if (!w || w.of === 'same') return w;
+    const d = { lo: w.lo, hi: w.hi, gamma: w.gamma }; autos.set(state.channels.find((q) => q.layer === layer).stain, d); edit((s) => setDisplay(s, layer, d)); return w;
   }
   /** Auto for stains that are shown together: each one gets the range that was measured for it beside others. With the range that suits it alone the sum would be white (#545) */
   async function autoTogether(layers) {
@@ -333,13 +345,13 @@ export function installChannels(o) {
     only: (layer) => edit((s) => showOnly(s, layer)),
     async add(stain) { extras = [...new Set([...extras, stain])]; adding = true; changedView(); try { await addStain(stain); } finally { adding = false; changedView(); } },
     get adding() { return adding; },
-    auto: autoChannel, autoTogether, original, say: status,
+    auto: autoChannel, autoTogether, autoOpening, isOpening, original, say: status,
     isReset: (layer) => !state || !opened || isStainReset(opened, state, layer),
     reset(layer) { read(); if (!state || !opened) return; status(''); commit(resetStain(opened, state, layer)); },
     /** of views side by side, which say themselves what they show: the settings of a stain alone */
     looks: { isReset: (layer) => !state || !opened || isLook(opened, state, layer), reset(layer) { read(); if (state && opened) commit(backToLook(opened, state, layer)); }, range(layer) { read(); if (state && opened) commit(backToRange(opened, state, layer)); },
-      /** the layers whose range the person set */
-      ranged: () => (state && opened ? state.channels.filter((c) => rangeSet(opened, state, c.layer)).map((c) => c.layer) : []),
+      /** the layers whose range the person set: not Auto as the image opened */
+      ranged: () => (state && opened ? state.channels.filter((c) => rangeSet(opened, state, c.layer) && !isAuto(c)).map((c) => c.layer) : []),
       /** the layers that the person made gray */
       grays: () => (state ? state.channels.filter((c) => c.gray).map((c) => c.layer) : []) },
     /** colors that can be told apart, for these layers; what is shown stays */
@@ -354,17 +366,17 @@ export function installChannels(o) {
     rangeOf: async (layer, here = false) => { const l = !here && state && state.channels.find((c) => c.layer === layer); return l && l.stain ? measure(layer, l.stain) : tissueWindow(await samplePlane(layer, !here)); },
     /** a new Neuroglancer frame (open()): forget the previous view's layers, and drop their rows (until the new view is read,
      * their controls would act on layers that are gone: "auto" failed with "not a DANDI image") */
-    reset() { state = opened = bare = null; fresh = false; failed = 0; linkedOurs = new Set(); fits.clear(); asked.clear(); waiting.clear(); tell(); sig = ''; rowsKey = ''; round++; added.clear(); results.replaceChildren(nothing); status(''); changedView(); },
+    reset() { state = opened = bare = null; fresh = false; failed = 0; linkedOurs = new Set(); fits.clear(); autos.clear(); asked.clear(); waiting.clear(); tell(); sig = ''; rowsKey = ''; round++; added.clear(); results.replaceChildren(nothing); status(''); changedView(); },
     /** channel state for a link (`ui.ch`), or null for a plain single-stain view */
     linkState() {
       read();
       if (!state || !(state.channels.length > 1 || state.solo || state.channels.some((c) => c.kind === 'channel'))) return null;
-      return serializeChannelState(state, opened && (!isOriginal(opened, state) || rangesKept(opened, state)) ? opened : null);
+      return serializeChannelState({ ...state, channels: state.channels.map((c) => (isAuto(c) ? { ...c, auto: true } : c)) }, opened && (!isOriginal(opened, state) || rangesKept(opened, state) || state.channels.some(isAuto)) ? opened : null);
     },
     /** before the first open: a link's channel state (solo, visibility under it) and a deep link's `?channels=` */
     restore(ch, list) {
       const p = parseChannelState(ch);
-      if (p) { linkedFits = new Map(p.channels.filter((c) => c.fit).map((c) => [c.stain, c.fit])); memory = memoryOf(p); linked = p.start || null; extras = p.channels.slice(1).map((c) => c.stain).filter(Boolean); }
+      if (p) { linkedFits = new Map(p.channels.filter((c) => c.fit).map((c) => [c.stain, c.fit])); linkedAutos = p.channels.filter((c) => c.auto).map((c) => [c.stain, { lo: c.lo, hi: c.hi, gamma: c.gamma }]); memory = memoryOf(p); linked = p.start || null; extras = p.channels.slice(1).map((c) => c.stain).filter(Boolean); }
       const l = parseStainList(list, known); if (l.length) extras = l;
     },
     /** the sidebar stain becomes `stain`: the previous one becomes an extra channel in its place */

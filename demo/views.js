@@ -307,12 +307,17 @@ function autoLook(seen, plane, o = {}) {
         if (!best || even > best.even) best = { black, white, gamma, even, of: parted?.clear || !plane ? "tissue" : "view" };
       }
     }
+  const { now } = o;
+  if (best && now) {
+    const out = pick.map((i) => gray(i, now)).filter((_, k) => sure[k]);
+    if (evenness(out) > best.even) return { black: now.black, white: now.white, gamma: now.gamma, of: "same" };
+  }
   return best && { black: best.black, white: best.white, gamma: best.gamma, of: best.of };
 }
-function grayAuto(seen, plane) {
+function grayAuto(seen, plane, now) {
   const some = (v) => Float64Array.from(v).filter((x) => Number.isFinite(x) && x !== 0);
   const masked = (v) => v.length - some(v).length > 0.02 * v.length;
-  return masked(plane) ? autoLook(some(seen), null) : autoLook(masked(seen) ? some(seen) : seen, plane);
+  return masked(plane) ? autoLook(some(seen), null, { now }) : autoLook(masked(seen) ? some(seen) : seen, plane, { now });
 }
 
 // packages/core/src/chunkvalues.ts
@@ -377,7 +382,7 @@ function isBright(values) {
   for (const v of values) n[Math.min(99, Math.floor(v * 100))]++;
   return n.indexOf(Math.max(...n)) >= 50;
 }
-function colorLook(data, n, most, gray = 0, plane = { data, n }) {
+function colorLook(data, n, most, gray = 0, plane = { data, n }, now) {
   const seen = scanned(data, n, most);
   const all = scanned(plane.data, plane.n, most).map((p) => valueOf(p, gray));
   const w = autoLook(
@@ -386,6 +391,7 @@ function colorLook(data, n, most, gray = 0, plane = { data, n }) {
     {
       bright: isBright(all),
       next: true,
+      now,
       ...gray ? {} : { gray: (i, r) => luminanceOf(seen[i], r), top: seen.map((p) => Math.max(...p)) }
     }
   );
@@ -2285,9 +2291,12 @@ var isWhite = (c) => c.color === "#ffffff" && c.lut === "color";
 function channelControls(c) {
   return { color: c.color, fire: c.lut === "fire", lo: c.lo, hi: c.hi, contrast: c.contrast, brightness: c.brightness, gamma: c.gamma };
 }
-function autoWindow(seen, plane = seen) {
+function autoWindow(seen, plane = seen, now) {
   const above = (v, floor) => Array.from(v).filter((x) => x > floor);
-  const w = autoLook(above(seen, Math.log(10.5)), above(plane, 0), { narrow: 0.5 });
+  const w = autoLook(above(seen, Math.log(10.5)), above(plane, 0), {
+    narrow: 0.5,
+    now: now && { black: now.lo, white: now.hi, gamma: now.gamma }
+  });
   if (!w) return null;
   const r2 = (x, r) => Math.round(clamp(x, r) * 100) / 100;
   return { lo: r2(w.black, CONTROL_RANGE.lo), hi: r2(w.white, CONTROL_RANGE.hi), gamma: r2(w.gamma, CONTROL_RANGE.gamma), of: w.of };
@@ -3447,35 +3456,53 @@ function installSetViews(o) {
       const now = withLook(l, set.looks?.[b.role]);
       return { role: b.role, name: name2, kind, look: pictureLook(now), opened: pictureLook(l), track: pictureTrack(now) };
     },
-    /** changes how a picture beside the stains is shown; null: as it opened */
+    /** changes how a picture beside the stains is shown; null: as it opened. Gives all that is changed in it now */
     setLook(role, change) {
       const b = beside.find((q) => q.role === role);
-      if (!set || !b?.layer) return;
+      if (!set || !b?.layer) return void 0;
       const looks = { ...set.looks, [role]: changedLook(b.layer, set.looks?.[role], change) };
       if (!looks[role]) delete looks[role];
       if (Object.keys(looks).length) set.looks = looks;
       else delete set.looks;
       core.refreshViews();
       told();
+      return looks[role];
     },
-    /** black and white point (and gamma) that suit a picture, from its part in the chosen view; null: nothing of it is there */
+    /** For Auto as an image opens: what stands alone in a view on screen, and is drawn.
+     * Stains by their layers, pictures by their roles with what was changed in them. */
+    lone() {
+      const out = { stains: [], pictures: [] };
+      for (const i of set ? seen() : []) {
+        const v = set.views[i];
+        const b = besideIn(v.show);
+        const of = b ? [] : stainsIn(v.show, has());
+        if (!(b ? b.layer && !asks(v.show) : of.length === 1 && !v.color) || !ready(i)) continue;
+        if (b) out.pictures.push({ role: b.role, look: set.looks?.[b.role] });
+        else out.stains.push(...stains.filter((s) => s.stain === of[0]).map((s) => s.layer));
+      }
+      return out;
+    },
+    /** black and white point (and gamma) that suit a picture, from its part in a view that shows it, the chosen one first; null: nothing of it is there */
     autoLook(role) {
       const b = beside.find((q) => q.role === role);
-      const k = set ? seen().indexOf(set.active) : -1;
+      const shows = (i) => besideIn(set.views[i].show) === b;
+      const k = set ? seen().findIndex((i) => shows(i) && (i === set.active || !shows(set.active))) : -1;
       if (!b?.layer || k < 0) return null;
+      const { black, white, gamma, brightness, contrast } = pictureLook(withLook(b.layer, set.looks?.[role]));
+      const now = black !== void 0 && !brightness && contrast === 1 ? { black, white, gamma } : void 0;
       const kind = pictureKind(b.layer);
       const v = valuesIn(k, other(role));
       const n = v[0]?.length ?? 0;
       if (!n) return null;
       if (kind === "color") {
-        const l = colorLook(v.flat(), n, 255, set.looks?.[role]?.gray ?? 0);
-        return l;
+        return colorLook(v.flat(), n, 255, set.looks?.[role]?.gray ?? 0, void 0, now);
       }
       if (kind === "stain") {
-        const w = autoWindow(v[0].map((x) => Math.log(x + 1)));
+        const values = v[0].map((x) => Math.log(x + 1));
+        const w = autoWindow(values, values, now && { lo: now.black, hi: now.white, gamma: now.gamma });
         return w && { black: w.lo, white: w.hi, gamma: w.gamma, of: w.of };
       }
-      return grayAuto(v[0], v[0]);
+      return grayAuto(v[0], v[0], now);
     },
     /** the stains as the chosen view shows them; null: it shows another picture */
     stains() {

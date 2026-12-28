@@ -1916,12 +1916,17 @@ function autoLook(seen, plane, o = {}) {
         if (!best || even > best.even) best = { black, white, gamma, even, of: parted?.clear || !plane ? "tissue" : "view" };
       }
     }
+  const { now } = o;
+  if (best && now) {
+    const out = pick.map((i) => gray(i, now)).filter((_, k) => sure[k]);
+    if (evenness(out) > best.even) return { black: now.black, white: now.white, gamma: now.gamma, of: "same" };
+  }
   return best && { black: best.black, white: best.white, gamma: best.gamma, of: best.of };
 }
-function grayAuto(seen, plane) {
+function grayAuto(seen, plane, now) {
   const some = (v) => Float64Array.from(v).filter((x) => Number.isFinite(x) && x !== 0);
   const masked = (v) => v.length - some(v).length > 0.02 * v.length;
-  return masked(plane) ? autoLook(some(seen), null) : autoLook(masked(seen) ? some(seen) : seen, plane);
+  return masked(plane) ? autoLook(some(seen), null, { now }) : autoLook(masked(seen) ? some(seen) : seen, plane, { now });
 }
 
 // packages/core/src/chunkvalues.ts
@@ -2256,7 +2261,6 @@ function withColorDisplay(controls, change, set = 0) {
   return out;
 }
 var isAsStored = (d) => KEYS.every((k) => k === "invert" || d[k] === COLOR_DEFAULT[k]);
-var DARK = 0.35;
 var BLANK = 0.98;
 function scanned(data, n, most) {
   const out = [];
@@ -2272,13 +2276,7 @@ function isBright(values) {
   for (const v of values) n[Math.min(99, Math.floor(v * 100))]++;
   return n.indexOf(Math.max(...n)) >= 50;
 }
-function isDark(data, n, most) {
-  const all = scanned(data, n, most);
-  if (all.length < 100 || isBright(all.map((p) => valueOf(p, 0)))) return false;
-  const top = all.map((p) => Math.max(...p)).sort((a, b) => a - b);
-  return top[Math.floor(0.95 * top.length)] < DARK;
-}
-function colorLook(data, n, most, gray = 0, plane = { data, n }) {
+function colorLook(data, n, most, gray = 0, plane = { data, n }, now) {
   const seen = scanned(data, n, most);
   const all = scanned(plane.data, plane.n, most).map((p) => valueOf(p, gray));
   const w = autoLook(
@@ -2287,6 +2285,7 @@ function colorLook(data, n, most, gray = 0, plane = { data, n }) {
     {
       bright: isBright(all),
       next: true,
+      now,
       ...gray ? {} : { gray: (i, r) => luminanceOf(seen[i], r), top: seen.map((p) => Math.max(...p)) }
     }
   );
@@ -4867,7 +4866,6 @@ export {
   isClaimReply,
   isColorShader,
   isColorStack,
-  isDark,
   isGrayShader,
   isHwLayer,
   isImageLayer,

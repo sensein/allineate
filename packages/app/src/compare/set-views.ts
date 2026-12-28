@@ -1177,35 +1177,53 @@ export function installSetViews(o: SetViewsOptions) {
       const now = withLook(l, set!.looks?.[b.role]);
       return { role: b.role, name, kind, look: pictureLook(now), opened: pictureLook(l), track: pictureTrack(now) };
     },
-    /** changes how a picture beside the stains is shown; null: as it opened */
-    setLook(role: Role, change: Look | null): void {
+    /** changes how a picture beside the stains is shown; null: as it opened. Gives all that is changed in it now */
+    setLook(role: Role, change: Look | null): Look | undefined {
       const b = beside.find((q) => q.role === role);
-      if (!set || !b?.layer) return;
+      if (!set || !b?.layer) return undefined;
       const looks = { ...set.looks, [role]: changedLook(b.layer, set.looks?.[role], change) };
       if (!looks[role]) delete looks[role];
       if (Object.keys(looks).length) set.looks = looks;
       else delete set.looks;
       core.refreshViews();
       told();
+      return looks[role];
     },
-    /** black and white point (and gamma) that suit a picture, from its part in the chosen view; null: nothing of it is there */
+    /** For Auto as an image opens: what stands alone in a view on screen, and is drawn.
+     * Stains by their layers, pictures by their roles with what was changed in them. */
+    lone(): { stains: string[]; pictures: { role: Role; look: Look | undefined }[] } {
+      const out: { stains: string[]; pictures: { role: Role; look: Look | undefined }[] } = { stains: [], pictures: [] };
+      for (const i of set ? seen() : []) {
+        const v = set!.views[i]!;
+        const b = besideIn(v.show);
+        const of = b ? [] : stainsIn(v.show, has());
+        if (!(b ? b.layer && !asks(v.show) : of.length === 1 && !v.color) || !ready(i)) continue;
+        if (b) out.pictures.push({ role: b.role, look: set!.looks?.[b.role] });
+        else out.stains.push(...stains.filter((s) => s.stain === of[0]).map((s) => s.layer));
+      }
+      return out;
+    },
+    /** black and white point (and gamma) that suit a picture, from its part in a view that shows it, the chosen one first; null: nothing of it is there */
     autoLook(role: Role): Auto | null {
       const b = beside.find((q) => q.role === role);
-      const k = set ? seen().indexOf(set.active) : -1;
+      const shows = (i: number) => besideIn(set!.views[i]!.show) === b;
+      const k = set ? seen().findIndex((i) => shows(i) && (i === set!.active || !shows(set!.active))) : -1;
       if (!b?.layer || k < 0) return null;
+      const { black, white, gamma, brightness, contrast } = pictureLook(withLook(b.layer, set!.looks?.[role]));
+      const now = black !== undefined && !brightness && contrast === 1 ? { black, white: white!, gamma: gamma! } : undefined;
       const kind = pictureKind(b.layer);
       const v = valuesIn(k, other(role));
       const n = v[0]?.length ?? 0;
       if (!n) return null;
       if (kind === 'color') {
-        const l = colorLook(v.flat(), n, 255, set!.looks?.[role]?.gray ?? 0);
-        return l;
+        return colorLook(v.flat(), n, 255, set!.looks?.[role]?.gray ?? 0, undefined, now);
       }
       if (kind === 'stain') {
-        const w = autoWindow(v[0]!.map((x) => Math.log(x + 1)));
+        const values = v[0]!.map((x) => Math.log(x + 1));
+        const w = autoWindow(values, values, now && { lo: now.black, hi: now.white, gamma: now.gamma });
         return w && { black: w.lo, white: w.hi, gamma: w.gamma, of: w.of };
       }
-      return grayAuto(v[0]!, v[0]!);
+      return grayAuto(v[0]!, v[0]!, now);
     },
     /** the stains as the chosen view shows them; null: it shows another picture */
     stains(): ViewStain[] | null {
