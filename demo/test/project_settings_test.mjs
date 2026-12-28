@@ -51,7 +51,7 @@ async function fresh(tag, hash = '', app = 'annotate') {
   const t = { ctx, page, tag, errs: [], dialogs: [] };
   page.on('pageerror', (e) => t.errs.push(`pageerror: ${e.message.slice(0, 200)}`));
   page.on('dialog', async (d) => { const yes = !/Python panel/.test(d.message()); t.dialogs.push(d.message().split('\n')[0]); await (yes ? d.accept() : d.dismiss()); });
-  await page.goto(`http://127.0.0.1:${PORT}/index.html?app=${app}${hash}`);
+  await page.goto(`http://127.0.0.1:${PORT}/index.html?app=${app}&sub=MITU01${hash}`);
   return t;
 }
 const hookReady = (p, before = null) => p.waitForFunction((b) => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.trace && h.id !== b

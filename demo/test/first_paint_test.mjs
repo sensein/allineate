@@ -69,6 +69,9 @@ const look = async (name, p, { mode, still = true, view = null, image = true }) 
   return f;
 };
 
+// an address that names nothing opens nothing: the ways to open something stand where the viewer will be
+const choice = async (name, p) => check(`${name}: what to open is asked, and nothing is open`, await p.waitForSelector('#hw-start .f-card', { timeout: 60000 }).then(() => p.evaluate(() => !window.__shell.current), () => false));
+
 const slab = { v: 1, ui: { sub: 'MITU01', stain: 'YO', sample: '98', session: '20211020h18m48s11', mode: 'slab' } };
 const link = (ui) => BASE + 'index.html#s=' + encodeURIComponent(JSON.stringify({ ...slab, ui: { ...slab.ui, ...ui } }));
 for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
@@ -87,11 +90,11 @@ for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
   await p.goBack(); await p.waitForSelector(card(2), { timeout: 30000 });
   v = await click(card(2)); await look(`${size}, back, then another dataset`, p, { mode: v.ui.app || 'explore', view: v });
   await first(); await Promise.all([p.waitForEvent('framenavigated'), p.click('.f-top nav a[href="?app=explore"]')]);
-  await look(`${size}, the front page's Explore link`, p, { mode: 'explore' });
+  await look(`${size}, the front page's Explore link`, p, { mode: 'explore', image: false }); await choice(`${size}, the front page's Explore link`, p);
   await p.goto('about:blank'); await p.goto(link({ app: 'compare' })); await look(`${size}, an old link that names Compare, a mode that is gone`, p, { mode: 'explore', view: slab });
   const said = await p.textContent('#hw-status .hw-notice').catch(() => '');
   check(`${size}, an old link that names Compare: the page says it opened in Explore`, /unknown mode \("compare"\); opened in Explore/.test(said), said);
-  await p.goto('about:blank'); await p.goto(BASE + 'index.html?app=annotate'); await look(`${size}, ?app=annotate`, p, { mode: 'annotate', still: false });
+  await p.goto('about:blank'); await p.goto(BASE + 'index.html?app=annotate'); await look(`${size}, ?app=annotate`, p, { mode: 'annotate', still: false, image: false }); await choice(`${size}, ?app=annotate`, p);
   await p.goto('about:blank'); await p.goto(link({})); await look(`${size}, a link without a mode`, p, { mode: 'explore', view: slab });
   await p.goto('about:blank'); await p.goto(BASE + 'index.html' + packedHash({ ...slab, ui: { ...slab.ui, app: 'annotate' } })); await look(`${size}, a copied link of Annotate (packed, #466)`, p, { mode: 'annotate', still: false, view: slab });
   // ?data= lists a dandiset and opens no image: the top bar has no state of even illumination, and the first frame knows it (#426)

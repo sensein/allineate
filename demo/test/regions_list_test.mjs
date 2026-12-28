@@ -240,7 +240,7 @@ await F.ctx.close();
 // ---------------------------------------------------------------- text of a file is text, and thousands of shapes do not hold the page up
 // in Annotate itself, where the panel is on screen
 F = { ctx: await browser.newContext({ viewport: { width: 1440, height: 900 } }) }; F.p = await F.ctx.newPage(); watch(F.p, 'many ');
-await F.p.goto(`http://localhost:${PORT}/?app=annotate`);
+await F.p.goto(`http://localhost:${PORT}/?app=annotate&sub=MITU01`);
 if (await hookReady(F.p)) {
   const odd = '<img src=x onerror="window.__odd=1"><b>', long = 'n'.repeat(5000), many = 3000, one = doc.annotations[0];
   const big = { ...doc, annotations: Array.from({ length: many }, (_, i) => ({ ...one, id: `sbig${i}`, author: `${odd}${'a'.repeat(200)}`, label: { source: 'text', text: `${odd} ${i}` }, properties: { ...one.properties, name: `${i} ${odd} ${long}` } })) };

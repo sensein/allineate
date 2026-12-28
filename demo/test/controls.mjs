@@ -53,8 +53,8 @@ export async function openData(page) {
   if (!(await page.isVisible('#open-data'))) await page.click('#hw-more');
   await page.click('#open-data');
 }
-/** the page in Workbench: `http://host:port/` -> `http://host:port/?app=workbench` (a URL with a query or hash is kept) */
-export const inWorkbench = (url) => (/[?#]/.test(url) ? url : url + '?app=workbench');
+/** the page in Workbench: `http://host:port/` -> `http://host:port/?app=workbench&sub=MITU01` (a URL with a query or hash is kept) */
+export const inWorkbench = (url) => (/[?#]/.test(url) ? url : url + '?app=workbench&sub=MITU01');
 /** an open page goes to Workbench, which has no button any more (#450) */
 export const toWorkbench = (page) => page.evaluate(() => window.__modes.setMode('workbench'));
 /**
