@@ -4,7 +4,7 @@
 import { chromium } from 'playwright';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import jpeg from 'jpeg-js';
-import { stubDandiApi } from './guard.mjs';
+import { stubDandiApi } from './dandi_api_stub.mjs';
 import { watchCsp } from './csp_watch.mjs';
 const PORT = +(process.env.PORT || 8473), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
@@ -64,7 +64,9 @@ check('the list shows its small pictures', await p.waitForFunction(() => documen
   await p.click('#od-sets [data-dataset="001762"]'); await p.waitForSelector('#od-samples .od-card'); await p.fill('#od-find', 'dark field'); const dark = await p.$$eval('#od-samples li', (l) => [l.length, l.every((e) => /dark field/.test(e.textContent))]); check('sections are found by a contrast in words', dark[0] > 10 && dark[1], String(dark)); await p.screenshot({ path: path.join(SHOTS, 'open-sections.png') });
   await p.fill('#od-find', 'no such thing'); check('a search without a result says so', /Nothing here/.test(await p.textContent('#od-samples'))); await p.click('#od-sets-back');
   await p.click('#od-sets [data-dataset="000108"]'); await p.waitForSelector('#od-samples .od-card'); await p.fill('#od-find', '33'); const found = await names('#od-samples .od-card'); check('a slab is found by its number, the exact one first', found[0] === 'Slab 33', found.join(', ')); check('and nothing was read from the archive so far', !p.read.length, p.read.slice(0, 3).join(' '));
-  await p.click('#od-samples .od-card >> nth=0'); check('one press opens it, in the same mode, with its stains', await opened(p) && !(await dialog()) && await p.evaluate(() => { const c = window.__shell.current; return window.__modes.mode === 'annotate' && c.at.sample === '33' && c.at.mode === 'slab'; }) && await p.isVisible('button:text-is("LEC")'));
+  await p.click('#od-samples .od-card >> nth=0'); const stains = p.waitForSelector('button:text-is("LEC")', { timeout: 60000 }).then(() => true, () => false);   // its buttons come a moment after the image
+  const now = { opened: await opened(p), dialog: await dialog(), stains: await stains, at: await p.evaluate(() => { const c = window.__shell.current; return [window.__modes.mode, c.at.sample, c.at.mode].join(' '); }) };
+  check('one press opens it, in the same mode, with its stains', now.opened && !now.dialog && now.stains && now.at === 'annotate 33 slab', JSON.stringify(now));
   await p.click('#open-data'); check('"Open" is there again, where the person left it', await p.inputValue('#od-find') === '33'); await photoOf(p.context(), '33'); await p.click('#od-samples .od-apart button >> nth=0'); check('the photo of the slab opens by itself', await p.waitForFunction(() => !document.getElementById('opendata').open && window.__shell.current?.image, null, { timeout: 90000 }).then(() => true, () => false));
   await p.click('#open-data'); await p.click('#od-way-here'); check('the other two ways are one press away', await p.isVisible('#od-pick') && !(await p.isVisible('#od-samples')) && (await p.click('#od-way-link'), await p.isVisible('#od-input')) && !(await p.isVisible('#od-pick'))); await p.keyboard.press('Escape'); check('no error', !p.errors.length, p.errors.join(' ; ')); await p.context().close(); }
 for (const a of ['?app=explore&sub=MITU01', '?app=annotate&sub=MITU01&sample=33&stain=YO']) {

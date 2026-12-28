@@ -10,6 +10,11 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 **Open** is in the top bar in every mode. It shows the datasets as pictures first, then a card for each slab or section. One press opens a slab
 with its stains. A link or a dandiset number, and a folder on your computer, are one press away. The button was called "Open data".
 
+### The line "Visible" is gone (issue #646)
+
+The information about the open image no longer has the line **Visible**, which guessed from the zoom which structures can be seen. The line
+**Window (model)** is gone too: it belonged to models that are no longer in the page.
+
 ### The programs with hand-written weights are gone (issue #646)
 
 `fable_*`, `hier_*`, and the other programs with hand-written weights are no longer part of the page. An old link or project file that names

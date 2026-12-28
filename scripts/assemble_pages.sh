@@ -4,6 +4,8 @@
 # Neuroglancer: the page token, and ng-early.js, the early state guard) injected.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; OUT="$1"; NG="${NG_DIST:-$ROOT/build/ng-dist}"
+[ -d "$ROOT/node_modules" ] || { echo "the page is built from packages/: run 'npm ci --ignore-scripts' in $ROOT first" >&2; exit 1; }
+node "$ROOT/scripts/build.mjs" >/dev/null   # the built modules in demo/ are not in the repository
 "$ROOT/scripts/sync_browser_py.sh" >/dev/null
 mkdir -p "$OUT" && cp -r "$ROOT/demo/." "$OUT/" && rm -rf "$OUT/test" && touch "$OUT/.nojekyll"
 # Pyodide and onnxruntime-web, served from vendor/<name>/<version>/: each file is refused unless it matches its pin (demo/vendor/runtime.js)
