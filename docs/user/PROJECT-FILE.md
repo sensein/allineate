@@ -138,7 +138,7 @@ Also not done:
   The shapes of that image then belong to the project, too: a later save on any of its images has the shapes of all of them.
   `hwseg.project` reads all of them.
 - Shapes that you saved on another image, and that are in no open project file, do not go into the new file. **Save** names them once and
-  asks. They are in the file that you saved or opened before: do not write over it.
+  asks. They are in the file or link that you saved or opened before: do not write over that file.
 - Shapes loaded from a file can be moved, reshaped, renamed, recolored, relabeled and deleted like new ones (issue #254).
   An edited shape keeps its author and created time, and the file records each edit: who, when, what kind, and what made
   the outline it replaced (its history, issue #451; docs/labels/SCHEMA.md, "History of a shape"). Shapes nobody touched are

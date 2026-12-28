@@ -62,7 +62,7 @@ const askedAway = async () => { await p.click('#hw-save-project'); await until((
 const answered = async (as) => { const got = p.waitForEvent('download', { timeout: 60000 }), at = path.join(SHOTS, `project_images_${as}.zip`); await p.click('#away-dialog-save'); await (await got).saveAs(at); await until(() => !window.__project.busy); return (await readProject(new Uint8Array(fs.readFileSync(at)))).labels.flatMap((l) => l.doc.annotations.map((x) => x.id)).join(); };
 await open(); await draw(); await draw(800); await save('alone_a'); await sleep(1500); await p.reload(); await shows('LEC', 2);
 await go('NN', 0); const e = await draw(); let text = await askedAway();
-check('after a reload, Save on the second image names the shapes of the first one, and which file has them', /The new file will not have the 2 shapes on MITU01h3 LEC sample 4\..*They are in the file that you saved or opened before\. Do not write over it\./.test(text), text);
+check('after a reload, Save on the second image names the shapes of the first one, and which file has them', /The new file will not have the 2 shapes on MITU01h3 LEC sample 4\..*They are in the file or link that you saved or opened before\. Do not write over that file\./.test(text), text);
 await p.screenshot({ path: path.join(SHOTS, 'project_images_others.png') });
 await p.click('#away-dialog-cancel'); await until(() => !window.__project.busy); text = await askedAway(); check('"Do not save" makes no file, and the next Save asks again', /2 shapes on MITU01h3 LEC/.test(text), text);
 const got = await answered('alone_b'); check('"Save without them" makes the file of this image', got === e, got);
