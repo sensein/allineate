@@ -138,6 +138,8 @@ fi
 command -v node >/dev/null || die "node is not on PATH (Node 22 needed)"
 (cd "$TESTS_DIR" && node --input-type=module -e "await import('playwright')" 2>/dev/null) ||
   die "Playwright is not installed for this checkout: run 'npm ci --ignore-scripts && npx playwright install chromium' in $ROOT"
+# the tests load some modules of the page that packages/ is built into, also when the site itself is given or deployed
+node "$ROOT/scripts/build.mjs" >/dev/null || die "the page's modules could not be built"
 [ -n "$OUT" ] || OUT="${TMPDIR:-/tmp}/allineate-e2e-$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$OUT" || die "cannot create $OUT"
 OUT="$(cd "$OUT" && pwd)"

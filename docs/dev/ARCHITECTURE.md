@@ -70,8 +70,8 @@ width on the page fits on one screen; `demo/front.css` says what a low window dr
 
 A moved module is written in TypeScript under `packages/*/src` and **built back to the same path** in `demo/` by
 `scripts/build.mjs` (esbuild, one ES module per entry, no minification). The generated file starts with a
-`GENERATED ... do not edit` line and is committed, so that `demo/` stays servable as-is (a static server, `assemble_pages.sh`,
-the Playwright tests), and CI fails if it differs from a fresh build.
+`GENERATED ... do not edit` line. It is not in the repository (#646): `assemble_pages.sh` and `scripts/e2e.sh` build it, and so does CI.
+Run `npm run build` once before the unit tests, the lint, or a single browser test.
 
 Imports of pilot modules that have not moved yet are written `import { Zarr } from '@legacy/zarr.js'`:
 
@@ -549,9 +549,9 @@ Nothing the pages run is loaded from a CDN (issue #70, security review M4). Ther
 
 - **Small libraries, bundled from npm.** `fzstd` (zarr chunk decoding) and the readers of image formats (`geotiff`, `fflate`, `jpeg-js`) are
   `dependencies` in `package.json`, so `package-lock.json` pins them by integrity hash. `scripts/build.mjs` bundles each into
-  `demo/vendor/<name>.js` with `LICENSE-<package>` next to it; the bundles are committed like the
-  other generated modules, and `npm run build:check` fails if one differs from what the locked package builds to. To update
-  one, change its version with `npm install --save-exact`, run `npm run build`, and review the bundle diff.
+  `demo/vendor/<name>.js` with `LICENSE-<package>` next to it; the bundles are built like the
+  other modules and are not in the repository. To update one, change its version with `npm install --save-exact`, and review what changed
+  in the package.
 - **Large runtimes, served by the site.** Pyodide 314.0.8 (core, plus the numpy and scipy wheels: 30.4 MB) and
   onnxruntime-web 1.31.1 for the exported networks (28.9 MB, `ORT_ONNX`; docs/dev/ONNX-BROWSER.md) are too big for the repository. Each file is pinned
   by size and SHA-256 in `demo/vendor/runtime.js`. `scripts/assemble_pages.sh` runs `scripts/vendor_runtime.mjs`, which
@@ -856,7 +856,7 @@ When the pin has the codec (google/neuroglancer pull request 1082), keep only wh
 
 ```bash
 npm ci --ignore-scripts      # tools pinned in package-lock.json: TypeScript, esbuild, ESLint, Prettier, Vitest (+ Playwright)
-npm run build                # packages/* -> demo/*.js (commit the result)
+npm run build                # packages/* -> demo/*.js (not in the repository; the commands below need it)
 npm run typecheck            # tsc --noEmit over packages, tests and legacy declarations
 npm run lint                 # syntax of the scripts in demo/, ESLint (max line 160), Prettier check; `npm run format` rewrites
 npm test                     # Vitest unit tests (packages/*/test)

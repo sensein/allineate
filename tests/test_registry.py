@@ -136,7 +136,8 @@ def test_reports_cards_status_are_current():
     assert r.returncode == 0, r.stdout + r.stderr
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+@pytest.mark.skipif(shutil.which("node") is None or not (ROOT / "demo" / "registry.js").exists(),
+                    reason="needs node and a build (npm run build); CI runs the same test in its job for JavaScript")
 def test_node_registry_tests():
     r = subprocess.run(["node", str(ROOT / "demo/test/registry_test.mjs")], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
