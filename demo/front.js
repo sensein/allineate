@@ -857,7 +857,7 @@ function page(f) {
           h(
             "p",
             {},
-            "Open and compare brain images, from a whole hemisphere down to cells. Label structures, and line up images of the same brain. Then train models from the labels. ",
+            "Open and compare brain images, from a whole hemisphere down to cells. Label structures, and line up images of the same brain. ",
             h("span", { className: "f-second" }, "It all happens in your browser, with nothing to install.")
           ),
           h(
@@ -867,13 +867,13 @@ function page(f) {
               "li",
               {},
               h("b", {}, "Works today: "),
-              "See and Annotate. Zoom, compare stains, align two images by hand, outline and name structures, save a project."
+              "See, Annotate, and Share. Zoom, compare stains, align two images by hand, outline and name structures, save a project, share a link."
             ),
             h(
               "li",
               {},
               h("b", {}, "Still to come: "),
-              "Train. Also automatic alignment and expert review. The models in the app now are experimental."
+              "Training models, automatic alignment, and expert review. The models in the app now are experimental."
             )
           )
         ),
