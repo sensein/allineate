@@ -80,7 +80,7 @@ async function seen(p, at, scale) {
 const near = (a, b, tol) => !!a && a.every((v, i) => Math.abs(v - b[i]) <= tol), layers = (p) => p.evaluate(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image').map((l) => ({ name: l.name, on: l.visible !== false, opacity: l.opacity, range: l.shaderControls && l.shaderControls.value && l.shaderControls.value.range })));
 
 // ---- a fine block in a coarse volume: both files name one space
-const A = await fresh(`${URL0}?app=annotate`); await A.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 });
+const A = await fresh(`${URL0}?app=annotate&sub=MITU01`); await A.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 });
 check('the button says what it does', (await pick(A, 'block_XPCT', 'coarse_XPCT')) === 'Open 2 together'); let U = await up(A, 'coarse'); await shot(A, 'volumes');
 check('the block lies in the volume by the space that both name', !U.fail && U.shape === 'volume' && U.voxel.join() === '20,10,10' && U.how.join() === 'space' && /placed by the space "template"/.test(U.note) && !/not aligned/.test(U.rows.join()), JSON.stringify(U));
 check('the list names both, by what differs', U.rows.length === 2 && /^coarse/.test(U.rows[0]) && /^block/.test(U.rows[1]), U.rows.join(' / '));

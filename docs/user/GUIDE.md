@@ -55,7 +55,11 @@ To run the app from a checkout instead, see the [developer guide](../dev/GUIDE.m
 
 ## 2. Find and open a sample (Explore)
 
-The app opens in Explore. The left side lists every sample (slab) of DANDI 000108, read live from the DANDI API. If the
+The app opens in Explore, with nothing loaded yet. In place of an image it shows a few examples, and the ways to open a dandiset, a folder
+or a project file. Work that this browser kept and that you did not save is named there too. A link or an address that names a sample opens it at once,
+for example `?app=explore&sub=MITU01&sample=33`.
+
+The left side lists every sample (slab) of DANDI 000108, read live from the DANDI API. If the
 API does not answer, the app uses a stored copy of the list and says so.
 
 ![Explore: the samples of subject MITU01 that have YO, one row each with a small picture and its stains, and sample 38 on screen.](img/explore.jpg)
@@ -65,6 +69,7 @@ API does not answer, the app uses a stored copy of the list and says so.
 2. In the same panel, **Order** puts the samples along the brain, by number or by date. **Group by** and **Then by** sort them into groups by subject,
    stain, region or month of imaging. Grouped by stain, a sample stands under each of its stains. A dashed line says where
    sections are missing. For MITU01 the order along the brain was measured; for the others it follows the sample numbers.
+   The macaque sections of 001762 follow their numbers too. **note** marks those whose order is in question: point at it, or open the details, to read why.
 3. Each row shows a thumbnail, the name and the stains of a sample. **incomplete** marks one with strips that DANDI does not
    have. The arrow at the end of the row opens the details: the number of strips, the voxel size, the size on DANDI, the region,
    the acquisition date and a few fields from the sample's metadata file (pathology, fixation, embedding, microscope).
