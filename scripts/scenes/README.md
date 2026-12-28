@@ -95,11 +95,11 @@ python scripts/scenes/labels.py slabs WORK $S --part 0/1
 python scripts/scenes/labels.py report WORK $S
 ```
 
-**Held out:** the MRI labels of this brain are kept for testing in the anyzoom project. Do not train or tune with them, and do not use them to fit or change the place of a slab. Every file that is made says so. The bend is fitted to the images only; it never reads the labels.
+**Held out:** the MRI labels of this brain are kept for testing in the anyzoom project. Do not train or tune with them, and do not use them to fit or change the place of a slab. Every label file, side file of labels, picture and report says so. The certainty, the matrix and the bend are made from the images alone. The bend is fitted to the images only; it never reads the labels.
 
 - **In:** `WORK/inputs.json` (`pieces.py inputs`), `WORK/cache/mri_x10.npy` (`mri.py`), and the labels of the MRI, which `sources` gets from the archive.
 - **Out**, in `WORK/labels`, OME-Zarr 0.6 with a side file each: labels, certainty, matrix and bend of each slab, and the labels in the space of the MRI.
-- **Before sharing:** the side files list the strips and places where images are missing. As long as `runs.json` is not public, leave that part (`missing.images_by_stain`) out.
+- **Missing images:** which strips miss images is left out of the label files and side files, because `runs.json` is not public. `--list-missing-images` writes it into both. Do not share such files.
 - **How:** a point of the slab goes through its matrix after the slab is made flat, then the bend is added. The bend lies in the plane and is the same at all depths. Missing tissue is found first and does not count in the fit.
 - **Certainty:** 1 usual, 2 less certain (near missing tissue, or a strong change of area), 3 tissue without a counterpart in the MRI, which gets no label.
 - **Needs** also nibabel, matplotlib, contourpy and [FireANTs](https://github.com/rohitrango/FireANTs). For 000108, commit `9bd0b322` was used, on a CPU.
