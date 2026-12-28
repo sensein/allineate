@@ -611,7 +611,8 @@ function otherIdentifiers(doc) {
   if (talk) out.push(`the texts of comments (${talk})`);
   if (earlierIn(doc.annotations)) out.push(earlierText(earlierIn(doc.annotations)));
   if (messages) out.push(`version messages (${messages})`);
-  if (ids.size) out.push(`pseudonymous author ids in label set names (${[...ids].map((i) => shownName(i, 40)).join(", ")})`);
+  if (ids.size)
+    out.push(`pseudonymous author ids in the names of label sets and in shape ids (${[...ids].map((i) => shownName(i, 40)).join(", ")})`);
   if (signed) out.push(`signing keys and signatures (${plural(signed, "provenance record")})`);
   return out;
 }

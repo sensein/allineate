@@ -118,6 +118,9 @@ describe('the list by label', () => {
     expect(ids({ filter: 'new' })).toEqual(['b']);
     expect(ids({ query: 'white m' })).toEqual(['b']);
     expect(ids({ query: '1245' })).toEqual(['c']);
+    expect(groups([...three, shape('d', cortex, { of: 'alice' })], { query: 'Alice' }).flatMap((g) => g.rows.map((r) => r.id))).toEqual([
+      'd',
+    ]); // whose labels, in a merged file (#453)
     expect(groups(three, { query: 'nothing' })).toEqual([]);
   });
   it('keeps all shapes of a label for its eye, whatever the filter leaves', () => {
@@ -166,6 +169,10 @@ describe('what the box says', () => {
       'by ab · from a file · edited by cd',
     );
     expect(factLines({ ...r, drawnHere: false, author: 'anonymous' }, '')[1]).toBe('no name given');
+    const merged = { ...r, drawnHere: false, author: 'ab', loaded: true, edited_by: 'cd' }; // #453
+    expect(factLines({ ...merged, of: 'alice' }, '')[1]).toBe('by ab · from the labels of alice · edited by cd');
+    expect(factLines({ ...merged, author: '', edited_by: '', of: 'new' }, '')[1]).toBe('no name given · drawn after the merge'); // `new` is nobody
+    expect(factLines({ ...merged, author: '', edited_by: '', of: '' }, '')[1]).toBe('no name given · made by the merge');
   });
   it('says that a shape cuts out only while it has its fill (#338)', () => {
     const cut = (o: Partial<PanelRegion>) => kindText(shape('a', cortex, { mode: 'subtract', ...o }));
