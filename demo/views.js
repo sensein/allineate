@@ -2340,7 +2340,7 @@ var KEY_LIST = [
   }
 ];
 var MODEL_LAYER = /^(allineate |hwseg |python )/;
-var isTraceLayer = (l) => l.name.startsWith("trace: ") || l.name === "trace outlines";
+var isTraceLayer = (l) => l.name.startsWith("trace: ") || /^trace outlines(: |$)/.test(l.name);
 var isResultLayer = (l) => l.type === "segmentation" && !isTraceLayer(l) || MODEL_LAYER.test(l.name);
 
 // packages/app/src/compare/picture-look.ts
@@ -2524,6 +2524,7 @@ var ROUGH2 = 3.5;
 var ROUGH_FOR = 3e4;
 var ANSWER = 2500;
 var NARROW = 330;
+var BESIDE = "trace outlines: ";
 var alone = (stain) => `view: ${stain}`;
 var inColor = (stain) => `view: ${stain} in color`;
 var other = (role) => `view: ${role}, no stain`;
@@ -2580,6 +2581,8 @@ function installSetViews(o) {
     if (!set) return [];
     return enlarged !== null || tight() ? [set.active] : set.views.map((_, i) => i);
   }
+  const shapesOn = (b) => b?.drawOn && b.layer && !asks([b.role]) ? o.shapesOn?.(b) ?? null : null;
+  let shapes = /* @__PURE__ */ new Map();
   function namesOf(v) {
     const b = besideIn(v.show);
     if (b) return asks(v.show) ? [] : [other(b.role)];
@@ -2601,6 +2604,7 @@ function installSetViews(o) {
   function make(list) {
     const on = new Set([...seen().map((i) => set.views[i]), ...going ? [going.from] : []].flatMap(namesOf));
     const out = [];
+    shapes = /* @__PURE__ */ new Map();
     const found = stains.flatMap((s, i) => {
       const l = list.find((x) => x.name === s.layer);
       return l ? [{ s, i, l }] : [];
@@ -2634,6 +2638,12 @@ function installSetViews(o) {
             name: other(b.role)
           });
         else bringIn(b);
+        const drawn2 = shapesOn(b) ?? [];
+        shapes.set(
+          b.role,
+          drawn2.map((l) => l.name)
+        );
+        out.push(...drawn2);
       }
     return out;
   }
@@ -2655,7 +2665,11 @@ function installSetViews(o) {
     delete b.load;
     const now = () => set && beside.includes(b) && changed();
     load().then(
-      (l) => (b.layer = l, now()),
+      (l) => {
+        b.layer = l;
+        if (b.drawOn) o.opened?.(b);
+        now();
+      },
       (e) => {
         b.text = `The ${viewText([b.role])} cannot be shown: ${e?.message ?? String(e)}.`;
         b.lost = true;
@@ -2665,6 +2679,7 @@ function installSetViews(o) {
   }
   function drawnIn(i, l) {
     const v = set.views[i];
+    if (l.name.startsWith(BESIDE)) return false;
     if (v.show.some(isNear)) return false;
     if (!v.over || !isResultLayer(l) && !isTraceLayer(l)) return true;
     if (isTraceLayer(l) && !quick) return true;
@@ -2673,7 +2688,11 @@ function installSetViews(o) {
   const hides = (list) => set ? list.filter((l) => l.type !== "image" && !seen().some((i) => drawnIn(i, l))).map((l) => l.name) : [];
   function groups(all) {
     const names = all.map((l) => l.name);
-    const mine = /* @__PURE__ */ new Set([...stains.flatMap((s) => [alone(s.stain), inColor(s.stain)]), ...beside.map((b) => other(b.role))]);
+    const mine = /* @__PURE__ */ new Set([
+      ...stains.flatMap((s) => [alone(s.stain), inColor(s.stain)]),
+      ...beside.map((b) => other(b.role)),
+      ...[...shapes.values()].flat()
+    ]);
     const own = all.filter((l) => !mine.has(l.name));
     const images = new Set(all.filter((l) => l.type === "image").map((l) => l.name));
     const used = /* @__PURE__ */ new Set();
@@ -2682,7 +2701,11 @@ function installSetViews(o) {
       const from = going?.view === i ? namesOf(going.from) : [];
       const here = [...new Set(from.length === 1 ? [...next, ...from] : [...from, ...next])].filter((n) => names.includes(n));
       for (const n of here) used.add(n);
-      return [...here, ...own.filter((l) => l.type !== "image" && drawnIn(i, l)).map((l) => l.name)];
+      const b = besideIn(set.views[i].show);
+      const over2 = set.views[i].over;
+      const drawn2 = b && (!quick || !over2 || over2.includes(LABELS)) ? (shapes.get(b.role) ?? []).filter((n) => names.includes(n)) : [];
+      for (const n of drawn2) used.add(n);
+      return [...here, ...drawn2, ...own.filter((l) => l.type !== "image" && drawnIn(i, l)).map((l) => l.name)];
     });
     const no = new Set(hides(own));
     out[0]?.unshift(...names.filter((n) => no.has(n) || (images.has(n) || mine.has(n)) && !used.has(n)));
@@ -3227,6 +3250,10 @@ function installSetViews(o) {
       return (um2 - b.position[n] * sp[k]) / (b.zoom * sp.least) + half(f);
     });
   }
+  const pictureAt = (t) => {
+    const k = set ? viewAt(t) : -1;
+    return k < 0 ? void 0 : besideIn(set.views[seen()[k]].show);
+  };
   const viewAt = (t) => panels.findIndex((p) => p.panel.element.contains(t));
   const pressed = /* @__PURE__ */ new Set();
   addEventListener(
@@ -3258,7 +3285,8 @@ function installSetViews(o) {
       const k = set ? viewAt(e.target) : -1;
       if (k < 0) return;
       if (many()) setActive(seen()[k]);
-      if (e.button || !o.tool?.() || !besideIn(set.views[seen()[k]].show)) return;
+      const b = besideIn(set.views[seen()[k]].show);
+      if (e.button || !o.tool?.() || !b || shapesOn(b)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       noDraw = performance.now() + ANSWER;
@@ -3363,8 +3391,12 @@ function installSetViews(o) {
     },
     /** in the view here no stain is drawn: a picture beside the stains, where shapes are not drawn or changed */
     noStain(target) {
-      const k = set ? viewAt(target) : -1;
-      return k >= 0 && !!besideIn(set.views[seen()[k]].show);
+      return !!pictureAt(target);
+    },
+    /** the picture beside the stains that the view here shows, when a person can draw on it: as the page names it */
+    imageIn(target) {
+      const b = pictureAt(target);
+      return b && shapesOn(b) ? b.drawOn.src.ids.join("+") : null;
     },
     start,
     /** one more picture that views can show */

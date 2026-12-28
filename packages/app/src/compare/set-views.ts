@@ -92,6 +92,10 @@ export interface SetViewsOptions {
   drawing(look?: boolean): boolean;
   /** a press draws now: a tool is chosen, and the press does not move the image (Space, the middle button). Tools work in the views of stains only */
   tool?(): boolean;
+  /** the picture beside the stains is open: a person can draw on it from now on (`drawOn` of Beside) */
+  opened?(b: Beside): void;
+  /** what is drawn over it (fill and outlines); null: one cannot draw on it */
+  shapesOn?(b: Beside): LayerSpec[] | null;
   /** the device had no more memory: that is why a picture does not come, not the archive */
   short?(): boolean;
 }
@@ -115,6 +119,8 @@ const ANSWER = 2500;
 const NARROW = 330;
 /** what decides the layers of a view */
 type Drawn = Pick<SetView, 'show' | 'color'>;
+/** outlines on a picture beside the stains, as links keep them (demo/trace-ui.js) */
+const BESIDE = 'trace outlines: ';
 const alone = (stain: string) => `view: ${stain}`;
 const inColor = (stain: string) => `view: ${stain} in color`;
 const other = (role: string) => `view: ${role}, no stain`;
@@ -196,6 +202,10 @@ export function installSetViews(o: SetViewsOptions) {
     if (!set) return [];
     return enlarged !== null || tight() ? [set.active] : set.views.map((_, i) => i);
   }
+  /** shapes on a picture beside the stains; null: it cannot be drawn on */
+  const shapesOn = (b: Beside | undefined) => (b?.drawOn && b.layer && !asks([b.role]) ? (o.shapesOn?.(b) ?? null) : null);
+  /** the shapes over each picture, as they were made last */
+  let shapes = new Map<Role, string[]>();
   /** the layers a view draws */
   function namesOf(v: Drawn): string[] {
     const b = besideIn(v.show);
@@ -223,6 +233,7 @@ export function installSetViews(o: SetViewsOptions) {
   function make(list: readonly LayerSpec[]): LayerSpec[] {
     const on = new Set([...seen().map((i): Drawn => set!.views[i]!), ...(going ? [going.from] : [])].flatMap(namesOf));
     const out: LayerSpec[] = [];
+    shapes = new Map();
     const found = stains.flatMap((s, i) => {
       const l = list.find((x) => x.name === s.layer);
       return l ? [{ s, i, l }] : [];
@@ -260,6 +271,12 @@ export function installSetViews(o: SetViewsOptions) {
             name: other(b.role),
           });
         else bringIn(b);
+        const drawn = shapesOn(b) ?? [];
+        shapes.set(
+          b.role,
+          drawn.map((l) => l.name),
+        );
+        out.push(...drawn);
       }
     return out;
   }
@@ -285,7 +302,11 @@ export function installSetViews(o: SetViewsOptions) {
     delete b.load;
     const now = () => set && beside.includes(b) && changed();
     load().then(
-      (l) => ((b.layer = l), now()),
+      (l) => {
+        b.layer = l;
+        if (b.drawOn) o.opened?.(b);
+        now();
+      },
       (e: unknown) => {
         // the page around this frame makes errors of its own kind
         b.text = `The ${viewText([b.role])} cannot be shown: ${(e as Error | null)?.message ?? String(e)}.`;
@@ -297,6 +318,7 @@ export function installSetViews(o: SetViewsOptions) {
   /** labels, results and shapes that view `i` draws over its image; another sample has none of them */
   function drawnIn(i: number, l: LayerLike): boolean {
     const v = set!.views[i]!;
+    if (l.name.startsWith(BESIDE)) return false; // made anew over its picture (shapes)
     if (v.show.some(isNear)) return false;
     if (!v.over || (!isResultLayer(l) && !isLabel(l))) return true;
     if (isLabel(l) && !quick) return true; // in Annotate one sees what one draws, in every view
@@ -306,7 +328,11 @@ export function installSetViews(o: SetViewsOptions) {
     set ? list.filter((l) => l.type !== 'image' && !seen().some((i) => drawnIn(i, l))).map((l) => l.name) : [];
   function groups(all: readonly LayerSpec[]): string[][] {
     const names = all.map((l) => l.name);
-    const mine = new Set([...stains.flatMap((s) => [alone(s.stain), inColor(s.stain)]), ...beside.map((b) => other(b.role))]);
+    const mine = new Set([
+      ...stains.flatMap((s) => [alone(s.stain), inColor(s.stain)]),
+      ...beside.map((b) => other(b.role)),
+      ...[...shapes.values()].flat(),
+    ]);
     const own = all.filter((l) => !mine.has(l.name));
     const images = new Set(all.filter((l) => l.type === 'image').map((l) => l.name));
     const used = new Set<string>();
@@ -317,7 +343,11 @@ export function installSetViews(o: SetViewsOptions) {
       // sees through them, so they lie below
       const here = [...new Set(from.length === 1 ? [...next, ...from] : [...from, ...next])].filter((n) => names.includes(n));
       for (const n of here) used.add(n);
-      return [...here, ...own.filter((l) => l.type !== 'image' && drawnIn(i, l)).map((l) => l.name)];
+      const b = besideIn(set!.views[i]!.show);
+      const over = set!.views[i]!.over;
+      const drawn = b && (!quick || !over || over.includes(LABELS)) ? (shapes.get(b.role) ?? []).filter((n) => names.includes(n)) : [];
+      for (const n of drawn) used.add(n);
+      return [...here, ...drawn, ...own.filter((l) => l.type !== 'image' && drawnIn(i, l)).map((l) => l.name)];
     });
     // layers that no view shows are hidden, and stand in the first group: Neuroglancer drops a layer without one
     const no = new Set(hides(own));
@@ -943,6 +973,10 @@ export function installSetViews(o: SetViewsOptions) {
       return (um - b.position[n]! * sp[k]) / (b.zoom * sp.least) + half(f);
     }) as [number, number];
   }
+  const pictureAt = (t: EventTarget | null) => {
+    const k = set ? viewAt(t) : -1;
+    return k < 0 ? undefined : besideIn(set!.views[seen()[k]!]!.show);
+  };
   const viewAt = (t: EventTarget | null) => panels.findIndex((p) => p.panel.element.contains(t as Node | null));
   // A drag that moves the image goes on in the panel where it began. New panels in the middle of it would lose the rest of the drag, so
   // another grid waits until the button or the finger is up; the look twice a second makes it then. Until then the page is not measured
@@ -977,7 +1011,8 @@ export function installSetViews(o: SetViewsOptions) {
       const k = set ? viewAt(e.target) : -1;
       if (k < 0) return;
       if (many()) setActive(seen()[k]!);
-      if (e.button || !o.tool?.() || !besideIn(set!.views[seen()[k]!]!.show)) return;
+      const b = besideIn(set!.views[seen()[k]!]!.show);
+      if (e.button || !o.tool?.() || !b || shapesOn(b)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       noDraw = performance.now() + ANSWER;
@@ -1085,8 +1120,12 @@ export function installSetViews(o: SetViewsOptions) {
     },
     /** in the view here no stain is drawn: a picture beside the stains, where shapes are not drawn or changed */
     noStain(target: EventTarget | null): boolean {
-      const k = set ? viewAt(target) : -1;
-      return k >= 0 && !!besideIn(set!.views[seen()[k]!]!.show);
+      return !!pictureAt(target);
+    },
+    /** the picture beside the stains that the view here shows, when a person can draw on it: as the page names it */
+    imageIn(target: EventTarget | null): string | null {
+      const b = pictureAt(target);
+      return b && shapesOn(b) ? b.drawOn!.src.ids.join('+') : null;
     },
     start,
     /** one more picture that views can show */

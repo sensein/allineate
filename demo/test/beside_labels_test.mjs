@@ -6,6 +6,8 @@ import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { readProject } from '../project.js';
 import { watchCsp } from './csp_watch.mjs';
+/** the files of a ZIP that holds them as they are */
+const stored = (b) => { const out = []; for (let o = 0; b.readUInt32LE(o) === 0x04034b50; ) { const n = b.readUInt32LE(o + 18), at = o + 30 + b.readUInt16LE(o + 26); out.push({ name: b.toString('utf8', o + 30, at), text: b.toString('utf8', at, at + n) }); o = at + n; } return out; };
 const PORT = +(process.env.PORT || 8493), HERE = path.dirname(fileURLToPath(import.meta.url)), SHOTS = process.env.SHOT_DIR || '.';
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -43,7 +45,7 @@ const idsIn = (f, name) => (f.doc[name] ? f.doc[name].annotations.map((a) => a.i
 await p.goto(URL1); await shows('LEC', 0); const id = await beside(), level = () => p.evaluate(() => (window.__shell.hook().trace.info().grid || {}).level);
 const c = await drawOn(id), was = await level(); await p.evaluate(() => { const v = window.__shell.hook().core.viewer; v.crossSectionScale.restoreState(v.crossSectionScale.value * 8); }); await sleep(500);
 const a = await draw(); check('a shape on the second image does not decide how fine the labels of the first one are', (await level()) > was, JSON.stringify([was, await level()]));
-check('each image has its own shape, and the list and the image have that of the first one only', await first() === a && await on(id) === c && await p.evaluate(() => { const t = window.__shell.hook(); return t.trace.regions().length === 1 && t.viewState().layers.find((l) => l.name === 'trace outlines').annotations.length === 1; }), JSON.stringify([await first(), await on(id)]));
+check('each image has its own shape, the list has both, and the outlines of the first image have its own only', await first() === a && await on(id) === c && await p.evaluate(() => { const t = window.__shell.hook(); return t.trace.regions().map((r) => r.on || '').join() === 'photo,' && t.viewState().layers.find((l) => l.name === 'trace outlines').annotations.length === 1; }), JSON.stringify([await first(), await on(id)]));
 const step = async (what) => { await p.evaluate((w) => window.__shell.hook().trace[w](), what); return `${await first()}|${await on(id)}`; };
 { const seen = [await step('undo'), await step('undo'), await step('redo'), await step('redo')]; check('Undo and redo go through both in the order of the work', JSON.stringify(seen) === JSON.stringify([`|${c}`, '|', `|${c}`, `${a}|${c}`]), JSON.stringify(seen)); }
 
@@ -70,11 +72,20 @@ check('back on the first image: the second one has the newest shapes, and nothin
 await p.evaluate(([x]) => window.__shell.hook().trace.edit(x, { op: 'remove' }), [c]); g = await save('removed'); check('a shape that was deleted there is gone from the file', idsIn(g, 'trace-photo') === '' && idsIn(g, 'trace') === a, JSON.stringify([g.names, idsIn(g, 'trace-photo')]));
 await p.screenshot({ path: path.join(SHOTS, 'beside_labels.png') });
 
-// ---- the label file has the first image only: what changed on the second one is still to save
+// ---- "Export labels": a ZIP with a label file for each image, and nothing is left to save
 await fresh(f.at, 1); await beside(); await p.evaluate(([x]) => window.__shell.hook().trace.edit(x, { op: 'translate', d: [5, 5] }), [c]);
-{ const got = p.waitForEvent('download', { timeout: 60000 }); await p.evaluate(() => document.getElementById('trace-export').click()); await p.waitForSelector('#export-dialog[open]', { timeout: 60000 }); await p.click('#export-dialog-named'); await got; await sleep(500); }
-check('after "Export labels" the change on the second image is still unsaved', await p.evaluate(() => !!window.__shell.hook().trace.unsaved())); g = await save('exported');
-check('... and the project has it', corner(g).map(Math.round).join() === '55,65' && !(await p.evaluate(() => window.__shell.hook().trace.unsaved())), JSON.stringify(corner(g)));
+{ const got = p.waitForEvent('download', { timeout: 60000 }); await p.evaluate(() => document.getElementById('trace-export').click()); await p.waitForSelector('#export-dialog[open]', { timeout: 60000 }); const said = await p.evaluate(() => document.getElementById('export-dialog').textContent); await p.click('#export-dialog-named'); const d = await got, to = path.join(SHOTS, 'beside_export.zip'); await d.saveAs(to); await sleep(500);
+  const l = stored(fs.readFileSync(to)), doc = (n) => JSON.parse(l.find((e) => e.name === n).text), of = (n) => doc(n).annotations.map((x) => x.properties.shape_id ?? x.id).length;
+  check('"Export labels" gives a label file for each image', /\.zip$/.test(d.suggestedFilename()) && l.map((e) => e.name).join() === 'labels-trace.json,labels-trace-photo.json' && of('labels-trace.json') === 1 && of('labels-trace-photo.json') === 1 && doc('labels-trace-photo.json').volume.asset === id, JSON.stringify(l.map((e) => e.name)));
+  fs.writeFileSync(path.join(SHOTS, 'beside_photo.json'), l[1].text);
+  check('... and says so', /2 label files in a ZIP/.test(said) && /on the photo: /.test(said), said); }
+check('nothing is left to save then', await p.evaluate(() => !window.__shell.hook().trace.unsaved())); g = await save('exported');
+check('and the project has the change', corner(g).map(Math.round).join() === '55,65' && !(await p.evaluate(() => window.__shell.hook().trace.unsaved())), JSON.stringify(corner(g)));
+
+// ---- the label file of the second image
+await fresh(); await beside(); await p.setInputFiles('#trace-load', path.join(SHOTS, 'beside_photo.json')); await until(([x, i]) => window.__shell.hook().trace.shapes(i).some((q) => q.id === x), [c, id], 90000);
+check('"Load labels" puts it on that image', await on(id) === c && !(await first()), JSON.stringify([await first(), await on(id), await p.evaluate(() => window.__project.last)]));
+await fresh(f.at, 1); await beside();
 
 // ---- cleared, and left out of the file
 await p.evaluate(() => window.__shell.hook().trace.clear()); await draw(); g = await save('without'); check('labels that were cleared on the second image are left out when the person says so', g.names === 'trace' && g.asked === 1, JSON.stringify([g.names, g.asked]));

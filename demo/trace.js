@@ -438,6 +438,25 @@ function globalToPlane(g, axis, dimIdx, off, f) {
     toLevelCoord(g[dimIdx[pb]] ?? 0, off[AXIS_INDEX[pb]], factorAt(f, pb))
   ];
 }
+var BESIDE_ROLES = ["photo", "mri"];
+function besideVolume(v, asset) {
+  if (!v || typeof v !== "object") return null;
+  const { shape, voxel_size_um: size, origin_um: origin, pixel_axes: px, dandiset, content, ...o } = v;
+  const three = (x, ok) => Array.isArray(x) && x.length === 3 && x.every((n) => typeof n === "number" && Number.isFinite(n) && ok(n));
+  if (o.asset !== asset || !/^[\w.+-]{1,400}$/.test(asset) || o.level !== 0) return null;
+  if (!three(shape, (n) => Number.isInteger(n) && n > 0 && n <= 1e6) || !three(size, (n) => n > 0) || !three(origin, () => true))
+    return null;
+  return {
+    shape,
+    voxel_size_um: size,
+    origin_um: origin,
+    level: 0,
+    ...typeof dandiset === "string" && /^\d{6}$/.test(dandiset) ? { dandiset } : {},
+    asset,
+    ...typeof content === "string" && content.length <= 200 ? { content } : {},
+    ...Array.isArray(px) && px.length <= 3 && px.every((a) => a === "z" || a === "y" || a === "x") ? { pixel_axes: px } : {}
+  };
+}
 function nearestVertex(pts, p) {
   let i = -1;
   let d = Infinity;
@@ -727,6 +746,7 @@ function rescaleLabels(text, from, to, pixelAxes = []) {
 }
 export {
   AXIS_INDEX,
+  BESIDE_ROLES,
   CURIE_RE,
   IRI_RE,
   MERGED,
@@ -736,6 +756,7 @@ export {
   TraceStore,
   applyShapeOp,
   axisIndices,
+  besideVolume,
   changedVoxels,
   constantAxis,
   countLabels,
