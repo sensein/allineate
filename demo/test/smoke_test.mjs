@@ -48,8 +48,6 @@ check('service worker controls the page', await page.evaluate(() => !!navigator.
 check('sidebar has subject, stain and sample choices', await page.evaluate(() => document.getElementById('sub').options.length > 1 && document.getElementById('stain').options.length > 1 && document.getElementById('sample').options.length > 0));
 check('image layer present', await page.evaluate(() => (document.getElementById('ng').contentWindow.viewer.state.toJSON().layers || []).some((l) => l.type === 'image')));
 // the Python controls live in Annotate, under Run; press and ctl reach them in any mode, so the page stays in Explore here
-await press(page, '#pyselftest'); await page.waitForFunction(() => /ALL PASS|FAIL|Error/.test(document.getElementById('pyout').textContent), null, { timeout: 150000 }).catch(() => {});
-const st = await page.textContent('#pyout'); check('Python self-test passes', /ALL PASS/.test(st), st.slice(-120).replace(/\n/g, ' '));
 await ctl(page, '#pydemo', '00_hello.py');   // the demo's code is fetched on change: wait for it, or the previous code runs
 await page.waitForFunction(() => /marked the centre/.test(document.getElementById('pycode').value), null, { timeout: 30000 }).catch(() => {});
 await press(page, '#pyrun');

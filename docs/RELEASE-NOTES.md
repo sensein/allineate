@@ -5,6 +5,12 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### The Workbench is gone (issue #450)
+
+Models and Python are now in **Annotate**, under **Run**. The page has three modes: Explore, Annotate, and Review. `?app=workbench`, and a link that was
+made there, open in Explore and say where the tools are. A model no longer runs again by itself when the view changes, also not from an old link.
+Python code from a link still waits until you allow it.
+
 ### Run has the models for nuclei, the Python examples, and results as layers (issue #450)
 
 **Run** in Annotate now also offers the experimental models for nuclei. They find thousands of small objects, so their result is a layer over the

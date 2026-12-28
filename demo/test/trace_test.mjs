@@ -9,7 +9,7 @@ import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import os from 'os'; import path from 'path'; import zlib from 'zlib'; import crypto from 'crypto';
 import { watchCsp } from './csp_watch.mjs';
 import { failedRequests, listProblems } from './failed_requests.mjs';
-import { ctl, inAnnotate, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
+import { ctl, fourPanels, inAnnotate, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8431), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 let pythonComes = Promise.resolve();                                      // a check can hold Python back
@@ -184,7 +184,7 @@ check('a Neuroglancer polyline is filled as an outline', s.info.edits === 3 && C
 check('the filled polyline is replaced by a trace outline', await frame.evaluate(() => { const l = window.viewer.state.toJSON().layers.find((q) => q.name === 'trace outlines'); return !l.annotations.some((a) => a.id === 'userpoly1') && l.annotations.length === 3; }));
 
 // 5. the x-z and y-z panels (4-panel layout)
-await frame.evaluate(() => window.viewer.layout.restoreState('4panel'));
+await fourPanels(page);
 await until(frame, () => [...window.viewer.display.panels].filter((p) => p.sliceView && p.element.getBoundingClientRect().width > 100).length >= 3, null, 20000);
 fb = await page.$('#ng').then((e) => e.boundingBox());
 const panels = await slicePanels(frame);

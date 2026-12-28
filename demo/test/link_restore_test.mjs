@@ -23,8 +23,9 @@ async function load(ui) {
   const page = await newPage(); const errs = []; page.on('pageerror', (e) => errs.push(e.message));
   await page.goto(link(ui)); await page.waitForFunction(() => !!window.__shell, null, { timeout: 60000 });
   await page.waitForFunction(() => !!window.__modes, null, { timeout: 30000 }).catch(() => {});
-  const s = await page.evaluate(() => ({ mode: document.body.dataset.hwMode, model: document.getElementById('model').value, exp: document.getElementById('showexp').checked, auto: document.getElementById('auto').checked,
-    notice: window.__shell.linkNotice, options: [...document.getElementById('model').options].map((o) => o.value).filter(Boolean), note: document.getElementById('modelnote').textContent, label: document.getElementById('model').selectedOptions[0]?.textContent || '' }));
+  if (ui.auto) await page.waitForFunction(() => window.__shell.hook()?.ready, null, { timeout: 120000 }).catch(() => {});   // a run by itself began when the viewer was ready
+  const s = await page.evaluate(() => ({ mode: document.body.dataset.hwMode, model: document.getElementById('model').value, auto: document.getElementById('ng').contentDocument?.getElementById('hw-auto')?.checked ?? false,
+    notice: window.__shell.linkNotice, options: [...document.getElementById('model').options].map((o) => o.value).filter(Boolean), label: document.getElementById('model').selectedOptions[0]?.textContent || '' }));
   await page.close(); return { ...s, errs };
 }
 const reg = withTiny(JSON.parse(fs.readFileSync(path.join(ROOT, 'models/registry.json'), 'utf8')), gone).models;
@@ -35,7 +36,7 @@ const cells = reg.find((m) => m.role === 'menu' && m.status === 'experimental' &
 let r = await load({ model: expId, auto: true });
 check('an older link (no mode in it) opens in Explore, the page\'s default mode (#176)', r.mode === 'explore', String(r.mode));
 { const w = await load({ app: 'workbench' }); check('so does a link that was made in the Workbench, and the page says where its parts are (#450)', w.mode === 'explore' && /^The Workbench is gone\. Models and Python are now in Annotate, under Run\.$/.test(w.notice), JSON.stringify([w.mode, w.notice])); }
-check(`experimental link (${expId}) keeps its model and turns on the toggle`, r.model === expId && r.exp && !r.notice && r.auto, JSON.stringify(r));
+check(`experimental link (${expId}) keeps its model; its "run again" of before starts nothing (#450)`, r.model === expId && !r.notice && !r.auto, JSON.stringify(r));
 r = await load({ model: retId, auto: true });
 check(`retired link (${retId}) keeps its model, labelled, with a notice that says why, and no auto re-run`, r.model === retId && /\[retired\]/.test(r.label) && r.notice.includes('uses the retired model') && r.notice.includes(reg.find((m) => m.id === retId).status_reason) && !r.auto, JSON.stringify(r));
 {   // a project file or a second link naming the same retired model: the menu still lists it once
@@ -55,10 +56,8 @@ for (const gone of ['hier_cells', 'nd_cellpose', 'no_such_model']) {   // taken 
   check('... and the image of such a link opens', open); await p.close(); }
 r = await load({});
 check('no model is stable: the registry has none', !reg.some((m) => m.role === 'menu' && m.status === 'stable'));
-check('no model in the link: no model selected, toggle off, the menu is just None, with a note pointing to the toggle', r.model === '' && !r.exp && r.options.join() === '' && /show experimental models/.test(r.note), JSON.stringify(r));
-r = await load({ exp: true });
-check('the toggle lists models', r.exp && r.model === '' && r.options.length > 0, JSON.stringify(r.options));
-// the shell and the hook agree (#203): a chosen model survives a refill of the menu; when it goes away, auto stops in the hook too
+check('no model in the link: none is chosen, and the menu lists them', r.model === '' && r.options.length > 0, JSON.stringify(r));
+// a chosen model survives a refill of the menu, and goes when the new stain does not have it (#203)
 {
   const page = await newPage(); await page.goto(link({}).replace('#', '?app=annotate#')); await page.waitForFunction(() => !!window.__shell && !!window.__shell.hook(), null, { timeout: 60000 });
   await page.waitForTimeout(3000);
@@ -67,16 +66,15 @@ check('the toggle lists models', r.exp && r.model === '' && r.options.length > 0
   // preview_path_test.mjs). Read the state only once the frame's own auto checkbox is there again.
   const st = async () => {
     await page.waitForFunction(() => { const d = document.getElementById('ng').contentDocument; return !!(d && d.getElementById('hw-auto')); }, null, { timeout: 60000 }).catch(() => {});
-    return page.evaluate(() => { const h = document.getElementById('ng').contentDocument.getElementById('hw-auto'); return ({ model: document.getElementById('model').value, auto: document.getElementById('auto').checked, hookAuto: h ? h.checked : 'no hook control in the frame' }); });
+    return page.evaluate(() => { const h = document.getElementById('ng').contentDocument.getElementById('hw-auto'); return ({ model: document.getElementById('model').value, hook: !!h }); });
   };
   const until = async (ok, ms = 30000) => { const t0 = Date.now(); let v = await st(); while (!ok(v) && Date.now() - t0 < ms) { await page.waitForTimeout(500); v = await st(); } return v; };   // settled, or what it last saw
-  await set('#showexp', true); await set('#model', cells.id);
-  await page.evaluate(() => { document.getElementById('auto').checked = true; document.getElementById('ng').contentDocument.getElementById('hw-auto').checked = true; });   // auto on in both, without a run
+  await set('#model', cells.id);
   await page.evaluate(() => { const e = document.getElementById('stain'); e.value = 'NN'; e.dispatchEvent(new Event('change', { bubbles: true })); });   // refill: the model serves NN too
-  let r2 = await until((v) => v.model === cells.id && v.auto === v.hookAuto); check('a chosen model survives a stain change that still offers it', r2.model === cells.id && r2.auto === r2.hookAuto, JSON.stringify(r2));
+  let r2 = await until((v) => v.model === cells.id && v.hook); check('a chosen model survives a stain change that still offers it', r2.model === cells.id, JSON.stringify(r2));
   await page.evaluate(() => { const e = document.getElementById('stain'); e.value = 'LEC'; e.dispatchEvent(new Event('change', { bubbles: true })); });   // the model is not for LEC
-  r2 = await until((v) => v.model === '' && !v.auto && !v.hookAuto);
-  check('when the model is not offered any more: None, auto off, and the hook agrees', r2.model === '' && !r2.auto && !r2.hookAuto, JSON.stringify(r2));
+  r2 = await until((v) => v.model === '' && v.hook);
+  check('when the model is not offered any more: None', r2.model === '', JSON.stringify(r2));
   await page.close();
 }
 // the user's path (#203): a model chosen, then another slab opened / the whole slab fitted: it must still be that model,
@@ -86,7 +84,7 @@ check('the toggle lists models', r.exp && r.model === '' && r.options.length > 0
   await page.waitForFunction(() => !!window.__shell.hook().ready, null, { timeout: 120000 }); await page.waitForTimeout(3000);
   const set = (sel, v) => page.evaluate(([s_, v_]) => { const e = document.querySelector(s_); if (e.type === 'checkbox') e.checked = !!v_; else e.value = v_; e.dispatchEvent(new Event('change', { bubbles: true })); }, [sel, v]);
   const sel = () => page.evaluate(() => document.getElementById('model').value);
-  await set('#showexp', true); await set('#model', cells.id);
+  await set('#model', cells.id);
   await page.evaluate(() => window.__shell.openSample({ stain: 'YO', sub: 'MITU01', sample: '90' })); await page.waitForTimeout(2000);
   check(`openSample keeps the chosen model (${cells.id})`, (await sel()) === cells.id, await sel());
   await page.evaluate(() => document.getElementById('fit').click()); await page.waitForTimeout(3000);

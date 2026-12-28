@@ -365,7 +365,7 @@ for (const [what, viewport, file] of [['an iPad', { width: 820, height: 1180 }, 
 // ---- 8. from another mode
 {
   const p = await page('index.html?app=annotate');
-  await p.click('#bn-about'); await ready(p);
+  await p.click('#hw-more'); await p.click('#bn-about'); await ready(p);
   const n = await p.evaluate(() => document.querySelectorAll('#about-body .about-entry').length);
   check('from Annotate the panel opens and renders too', n >= SECTIONS.about.people, n);
   check('no page errors from Annotate', p.errs.length === 0, p.errs.join(' ; '));

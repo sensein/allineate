@@ -17,8 +17,8 @@ viewer has started (freehand region tracing); collaboration is planned ([roadmap
 - **Modes.** The page is laid out in three modes around our own Neuroglancer build (pinned commit), switched from the top
   bar without reloading the viewer: **Explore** browses DANDI 000108 sample by sample and opens one with
   its stains as channels, or side by side with other stains, samples and results; **Annotate** holds the tracing and shape
-  tools and the regions list; **Review** steps through items with the keyboard. Running models and Python moves into Annotate
-  ([#450](https://github.com/sensein/allineate/issues/450)); until then both are at `?app=workbench`. A link opens the mode it was copied in, an older link opens in Explore ([`docs/design/UI-MODES.md`](docs/design/UI-MODES.md)).
+  tools and the regions list; **Review** steps through items with the keyboard. Models and Python run in Annotate,
+  under **Run**. A link opens the mode it was copied in, an older link opens in Explore ([`docs/design/UI-MODES.md`](docs/design/UI-MODES.md)).
 - **Viewing.** You choose subject, stain, sample and acquisition. Adjacent strips of a slab are stitched in the browser
   into one virtual volume, served to Neuroglancer by a service worker. Only the chunks in view are fetched from DANDI's S3
   bucket. You can also paste a dashboard or Neuroglancer link.

@@ -1,7 +1,7 @@
 # UI modes: Explore, Annotate, Compare, Review and Workbench (design, issue #19)
 
-> **Partly out of date (December 2026).** The page has three modes: Explore, Annotate and Review. Compare became Views, and Workbench
-> becomes the Run tab in Annotate. Where this document says something else than [DECISIONS.md](DECISIONS.md), DECISIONS.md is right.
+> **Partly out of date (December 2026).** The page has three modes: Explore, Annotate and Review. Compare became Views, and the Workbench
+> is gone (#450): models and Python are the **Run** tab in Annotate. Where this document says something else than [DECISIONS.md](DECISIONS.md), DECISIONS.md is right.
 >
 > The pictures this page speaks of are no longer in the repository (#646, December 2026).
 
@@ -17,9 +17,9 @@ paged and bounded, no credentials or referrer, checked before use, kept for the 
 answer, the page lists the snapshot `demo/catalog.json` instead and says so (`python3 scripts/build_catalog.py
 demo/catalog.json --built YYYY-MM-DD`: the same listing and the sidecars' voxel size and region, which the live list also
 takes from it). The page fetches each sidecar from DANDI's S3 bucket
-once per browser session. Today's full panel is in Workbench. **Workbench is going away (#450):** no button leads there, and links and project files no longer name it. It
-opens at `?app=workbench`, and by itself for Python code that waits for a yes, until Annotate can run models and Python. **Compare is no longer a mode (#306)**: its
-uses are views in Explore and Annotate (`packages/app/src/compare/view-set.ts`), so what is said about it below is history. The rest of
+once per browser session. **The Workbench is gone (#450):** `?app=workbench`, and a link that names it, open in
+Explore with a line that says where models and Python are. Python code of a link waits for a yes in the bar at the top, in every mode. **Compare is no longer a mode (#306)**: its
+uses are views in Explore and Annotate (`packages/app/src/compare/view-set.ts`). What is said below about it and about the Workbench is history. The rest of
 this document is the
 proposal as reviewed. The issue asks for wireframes first, feedback from two
 users, then Explore, Annotate and Compare. This document is the wireframe step: it proposes the modes and lists what to ask the two users ([section 11](#11-feedback-from-two-users-questionnaire)).
@@ -183,7 +183,7 @@ has the trash only while the row is not on the screen. Settings for new shapes a
   set"). Display names are self-asserted until #25 adds signatures; the record says so.
 - **Hidden:** everything not needed to decide. Panning and zooming stay possible; "back to the item's view" undoes them.
 
-### Workbench
+### Workbench (gone, #450)
 
 - **For:** analysts and developers.
 - **Tasks:** write and run Python on the view (`ng.read()`, `ng.segmentation()`, `ng.annotations()`, the demos), look at

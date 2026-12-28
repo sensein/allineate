@@ -60,7 +60,7 @@ try { registry = await loadRegistry(new URL('models/', location.href).href); } c
 const guard = await createStateGuard({ assets, registry, banner, hook: () => hook() });   // shared state is checked before it loads (issue #69, state-guard.js)
 const NONE = { key: '', label: 'None (image only)', stains: null, note: '' };
 let MODELS = [NONE];
-function buildModels() { MODELS = [...(registry ? menuEntries(registry, { experimental: $('showexp').checked }) : []), NONE]; $('expwarn').hidden = !$('showexp').checked; }
+function buildModels() { MODELS = [...(registry ? menuEntries(registry, { experimental: true }) : []), NONE]; }
 function fillModelStain() {                                                     // of several stains of this acquisition, the one that models and Python read: the first channel
   const l = current && !current.image ? channels.panel.stains() : [], s = $('modelstain'), key = l.join(); s.hidden = $('modelstainlab').hidden = l.length < 2;
   if (s.dataset.is !== key) { s.dataset.is = key; s.replaceChildren(...l.map((st) => new Option(st, st))); } if (l.length && document.activeElement !== s) s.value = current.at.stain;
@@ -71,12 +71,12 @@ function fillModels() {
   buildModels(); const st = $('stain').value, own = !!(current && current.image), ok = (m) => (own ? !m.key : !m.stains || m.stains.includes(st)); $('model').replaceChildren();
   MODELS.forEach((m) => { const o = new Option(m.label + (ok(m) ? '' : own ? ' (not for this image)' : ' (not for this stain)'), m.key); o.disabled = !ok(m); $('model').add(o); });
   $('model').value = prev && [...$('model').options].some((o) => o.value === prev && !o.disabled) ? prev : '';   // never chosen for you: None until picked
-  if (prev && !$('model').value) { $('auto').checked = false; const h = hook(); if (h && h.setAuto) h.setAuto(false, ''); if (h && h.epForModel) h.epForModel(''); }   // the model went away: stop the hook's auto-run too
+  if (prev && !$('model').value) { const h = hook(); if (h && h.epForModel) h.epForModel(''); }   // the model went away
   showModelNote();
 }
 // opened images (#269, #242): no model was made for them, and the page says so where a model is chosen and in the information about the image
 const NO_MODELS = 'None of the models applies to this image. All of them were made for the light-sheet slabs of DANDI 000108.';
-const showModelNote = () => { const m = MODELS.find((x) => x.key === $('model').value); $('modelnote').textContent = current && current.image ? NO_MODELS : !MODELS.some((x) => x.key) ? 'No model is stable yet. Tick "show experimental models" to try the experimental ones.' : m && m.key ? (m.status === 'experimental' ? 'Experimental (acceptance gates not passed): ' : m.status === 'retired' ? 'Retired: ' : '') + m.note : ''; };
+const showModelNote = () => { const m = MODELS.find((x) => x.key === $('model').value); $('modelnote').textContent = current && current.image ? NO_MODELS : !MODELS.some((x) => x.key) ? 'No model applies to this image.' : m && m.key ? (m.status === 'experimental' ? 'Experimental (acceptance gates not passed): ' : m.status === 'retired' ? 'Retired: ' : '') + m.note : ''; };
 const hook = () => { if (!current) return null; const f = $('ng'); try { return f && f.contentWindow && f.contentWindow.__hwNg; } catch (e) { return null; } };
 let linkPlaces = '';                                                          // version of the corrected places that the opened view was made with (#295)
 const filesPlaces = () => $('strips-files').checked, slabValues = () => (filesPlaces() ? false : $('even').checked ? 'joined' : 'places');   // what a stitched slab shows (packages/core/src/volumes.ts, SlabValues)
@@ -349,7 +349,7 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
     current = { at, joins: !!join, opening: ngOverride ? opening : () => z0, ...(ngOverride && state.layout ? { layout: state.layout } : {}), skip, ids, sp, off, dropped: src.dropped || [], lacks: src.lacks || [], members: [...src.members || [], ...src.spare || []], shape: L0.shape, channels: [{ stain: at.stain, layer: state.layers[0].name }, ...extra] }; seen = current; polled = 0; wasBusy = false; refreshSets(); photoAhead(current);
     banner.finish(bt, true, `${ids.length} strip${ids.length > 1 ? 's' : ''}${current.dropped.length ? `, the archive states ${current.dropped.length} of them on top of others` : ''}${current.lacks.length ? `, ${current.lacks.length} not complete in the archive` : ''}, level-0 grid ${L0.shape.join(' x ')}`);
     if (nameNote) { $('missnote').textContent = nameNote; $('missnote').hidden = false; } sayOver(note);
-    updateInfo(); legend(); return current;
+    updateInfo(); return current;
   } catch (e) {
     if (!latest()) return replaced(bt);
     banner.finish(bt, false, e.message); clearView(''); $('openfail').textContent = `${nameOf(at)} cannot be shown: ${e.message}.`; $('openfail').hidden = false; sayOver(note); return null;
@@ -721,10 +721,6 @@ async function lackingText(h, slabs) {
 }
 const sizeText = (s) => `${[2, 1, 0].map((a) => +s[a].toFixed(3)).join(' x ')} µm`;
 
-function legend() {                                                             // color swatches and their names, built as elements (#74)
-  const m = MODELS.find((x) => x.key === $('model').value), sw = (bg, text) => { const s = document.createElement('span'); s.style.background = bg; return [s, text]; };
-  $('legend').replaceChildren(...(!m || !m.key ? [] : sw('#ff3cc8', 'detections')));
-}
 function updateInfo() {
   fillModelStain();
   const h = hook(), rows = [];
@@ -768,12 +764,12 @@ function sayParts(p) {
 $('partsnote').lastChild.onclick = () => { const h = hook(); if (!h || !h.parts) return; $('partsnote').firstChild.textContent = PARTS_AGAIN; h.parts.again(); sayParts(h.parts); };
 // ---- bridge to the hook inside the iframe: status events -> banner, busy flag -> a banner task
 setInterval(() => {
-  const h = hook(); $('run').disabled = !(h && h.ready) || !$('model').value; if (!pyBusy) $('pyrun').disabled = $('pyselftest').disabled = !current; $('pyrun').title = current ? '' : 'Open an image first';
+  const h = hook(); $('run').disabled = !(h && h.ready) || !$('model').value; if (!pyBusy) $('pyrun').disabled = !current; $('pyrun').title = current ? '' : 'Open an image first';
   if (!h) return;
   updateEpBadge(h.ep); if (h.memory && h.memory.short) { h.memory.short = 0; sayShort(); freeChunks(false); }
   if (h.memory && h.memory.tooMuch) sayTooMuch();
   sayParts(h.parts);
-  if (h.ready && h !== infoHook) { infoHook = h; $('ng').contentWindow.addEventListener('keydown', setBar.onKey, true); syncSets(); startViews(h).catch((e) => banner.log('images side by side are not available: ' + e.message, 'error')); if (current && current.image) if (current && current.image) $('ng').contentWindow.addEventListener('wheel', planeWheel, { capture: true, passive: false }); savedNotes = { hook: h, has: notesNow(h) }; updateInfo(); if (h.setAuto && $('auto').checked && $('model').value) h.setAuto(true, $('model').value, false); }                // a new viewer is ready: its window (from a link, say) joins the info rows
+  if (h.ready && h !== infoHook) { infoHook = h; $('ng').contentWindow.addEventListener('keydown', setBar.onKey, true); syncSets(); startViews(h).catch((e) => banner.log('images side by side are not available: ' + e.message, 'error')); if (current && current.image) if (current && current.image) $('ng').contentWindow.addEventListener('wheel', planeWheel, { capture: true, passive: false }); savedNotes = { hook: h, has: notesNow(h) }; updateInfo(); }                // a new viewer is ready: its window (from a link, say) joins the info rows
   for (const e of h.events) if (e.n > polled) { polled = e.n; banner.log((/^trace/.test(e.msg) ? '' : 'model: ') + e.msg, /^error|request failed:/.test(e.msg) ? 'error' : /^trace: /.test(e.msg) ? 'quiet' : 'info'); }   // numbered: the hook keeps only the last 200
   if (h.ready && hasSets(current)) { const key = h.core.viewer.layerManager.managedLayers.map((l) => l.name).join('|'); if (key !== layersKey) { layersKey = key; refreshSets(); } fitResults(h); }   // a result or a label came: they can stand side by side
   if (h.ready) { updateEven(h); updateDepth(h); updatePlaces(h); if (current && current.image) { showPlanes(); onePlane(h); awaitImage(h); if (current.image.beside && layerList) layerList.then((l) => l.refresh()); } } if (alignBar) alignBar.then((b) => b.refresh()); stackChip.refresh();
@@ -790,12 +786,10 @@ $('sample').onchange = () => { fillSessions(); choose(); };
 $('session').onchange = () => { fillStrips(); choose(); };
 $('mode').onchange = () => { $('strip').hidden = $('striplab').hidden = $('mode').value !== 'strip'; choose(); };
 $('strip').onchange = () => choose();
-$('showexp').onchange = () => { const cur = $('model').value; fillModels(); if ([...$('model').options].some((o) => o.value === cur && !o.disabled)) $('model').value = cur; legend(); showModelNote(); };
-$('model').onchange = () => { legend(); showModelNote(); const h = hook(); if ($('auto').checked && h) h.setAuto(true, $('model').value); };
+$('model').onchange = showModelNote;
 $('segalpha').oninput = () => { $('segalpha-v').textContent = $('segalpha').value + '%'; const h = hook(); if (h && h.setSegAlpha) h.setSegAlpha($('segalpha').value / 100); };
 $('depth').onchange = () => { const h = hook(); if (h) h.setDepth($('depth').value); };
 $('run').onclick = () => { const h = hook(); if (h) { h.setDepth($('depth').value); if (h.setSegAlpha) h.setSegAlpha($('segalpha').value / 100); } if (h && $('model').value) h.runModel($('model').value); };
-$('auto').onchange = () => { const h = hook(); if (h) h.setAuto($('auto').checked && !!$('model').value, $('model').value); };
 $('fit').onclick = () => leave(pickers(), () => { nameNote = ''; open(); });
 // ---- even illumination (issue #236): the same slabs with ~j in their volume id (~p: the stored counts at the same places). Switching it changes the layers' source in place, so
 // the view stays where it is. The Neuroglancer page (ng-hook.js) applies the field, and answers whether a slab has one (h.even).
@@ -946,7 +940,7 @@ document.addEventListener('pointerdown', (e) => { if (!$('evenctl').contains(e.t
 window.addEventListener('blur', () => { if (document.activeElement === $('ng')) showEven(false); });   // a click in the viewer's frame
 // A link = this page + sidebar choices + the full Neuroglancer state (layers, view, shader, panel). Segmentation layers carry their
 // run parameters in the source URL, so opening the link regenerates them on demand; the (large) cell-centre annotation layer is left out.
-const uiState = () => ({ ...(current ? current.at : pickers()), ...(current && current.image ? { image: specOf(current.image) } : {}), ...(comparing() ? { views: comparing().arrangement() } : {}), ...(viewSet && hasSets(current) ? { views: { v: 2, ...(setsOn() ? hook().sets.set() : viewSet) } } : viewLooks && isSlab(current) ? { looks: viewLooks } : {}), even: $('even').checked, strips: filesPlaces() ? 'files' : 'page', ...(placesNow ? { places: placesNow } : {}), ...(regions.state() ? { regions: regions.state() } : {}), alpha: $('segalpha').value, fill: fill.state(), model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, auto: $('auto').checked, ...numbersOf(numbersNow()), ...(window.__modes ? window.__modes.linkState() : {}) });
+const uiState = () => ({ ...(current ? current.at : pickers()), ...(current && current.image ? { image: specOf(current.image) } : {}), ...(comparing() ? { views: comparing().arrangement() } : {}), ...(viewSet && hasSets(current) ? { views: { v: 2, ...(setsOn() ? hook().sets.set() : viewSet) } } : viewLooks && isSlab(current) ? { looks: viewLooks } : {}), even: $('even').checked, strips: filesPlaces() ? 'files' : 'page', ...(placesNow ? { places: placesNow } : {}), ...(regions.state() ? { regions: regions.state() } : {}), alpha: $('segalpha').value, fill: fill.state(), model: $('model').value, depth: $('depth').value, ...numbersOf(numbersNow()), ...(window.__modes ? window.__modes.linkState() : {}) });
 // The highest number that each label ever got ("Cortex 5"), where no shape on screen shows it, so that none is given twice (packages/annotate/src/numbers.ts).
 // numbersBack: those of the view that a link, a project file or a reload brings; they are of its image, the next one that opens. A reload that could not
 // keep the view, as its layer of the shapes was gone, has them beside it (viewNow)
@@ -1060,14 +1054,13 @@ $('pycode').oninput = (e) => { if (e) { delete $('pycode').dataset.demo; const f
 const pyShow = (ok, text) => { $('pyout').style.color = ok ? 'var(--muted)' : '#d33'; $('pyout').textContent = text; };
 async function runPyUi(code, label) {
   const h = hook(); if (!h || !h.runPython) { pyShow(false, 'The Neuroglancer view is not ready yet: wait for the banner to say "ready", then try again.'); return; }
-  const at = current.at; pyAt = ''; pyBusy = true; $('pyrun').disabled = $('pyselftest').disabled = true; pyShow(true, `${label}: running... (first use loads Python, a few seconds to a minute)`); const t = banner.start('other', label), t0 = Date.now();
+  const at = current.at; pyAt = ''; pyBusy = true; $('pyrun').disabled = true; pyShow(true, `${label}: running... (first use loads Python, a few seconds to a minute)`); const t = banner.start('other', label), t0 = Date.now();
   const tick = setInterval(() => { if (/running/.test($('pyout').textContent)) pyShow(true, `${label}: running... ${((Date.now() - t0) / 1000).toFixed(0)} s`); }, 1000);
   try { const r = await Promise.race([h.runPython(code), viewLeft.then(() => { throw new Error('stopped: another slab was chosen while it ran'); })]); pyShow(r.ok, (r.ok ? '' : 'Error:\n') + (r.out || (r.ok ? 'done (the demo printed nothing)' : 'failed'))); pyAt = nameOf(at); banner.finish(t, r.ok, r.ok ? 'finished' : 'error'); }
   catch (e) { pyShow(false, 'Error: ' + (e.message || e)); banner.finish(t, false, 'error'); }
-  finally { clearInterval(tick); pyBusy = false; $('pyrun').disabled = $('pyselftest').disabled = false; }
+  finally { clearInterval(tick); pyBusy = false; $('pyrun').disabled = false; }
 }
 $('pyrun').onclick = () => runPyUi($('pycode').value, 'Python on this view');
-$('pyselftest').onclick = async () => { try { runPyUi(await (await fetch('py/selftest.py')).text(), 'Python self-test'); } catch (e) { pyShow(false, 'could not load the self-test: ' + e.message); } };
 try {                                                                              // demo picker
   const demos = await (await fetch('py/demos/index.json')).json(); $('pydemo').add(new Option('(your code)', ''));
   demos.forEach((d) => $('pydemo').add(new Option(d.title, d.file)));
@@ -1563,7 +1556,6 @@ function applyUi(ui, pick = {}) {
   const start = assets.find((a) => a.zarr === pick.id) || assets.find((a) => a.stain === (ui.stain || pick.stain || 'YO') && a.sub === (ui.sub || pick.sub || 'MITU01') && a.sample === (ui.sample || pick.sample || '98')) || assets.find((a) => a.stain === 'YO' && a.sub === 'MITU01') || assets[0];
   // a link may name a model that is now experimental or retired (issue #6): show it, never switch silently
   const linkModel = ui.model && registry ? registry.models.find((m) => m.id === ui.model) : null;
-  if (ui.exp || (linkModel && linkModel.status === 'experimental')) $('showexp').checked = true;
   $('stain').value = start.stain; $('sub').value = start.sub; fillSamples(); $('sample').value = start.sample; fillSessions(); $('session').value = ui.session && [...$('session').options].some((o) => o.value === ui.session) ? ui.session : start.session; fillStrips(); fillModels();
   if (ui.mode && ui.mode !== 'image') { $('mode').value = ui.mode; $('strip').hidden = $('striplab').hidden = ui.mode !== 'strip'; }
   if (ui.strip && [...$('strip').options].some((o) => o.value === ui.strip)) $('strip').value = ui.strip;
@@ -1574,7 +1566,7 @@ function applyUi(ui, pick = {}) {
     if (!MODELS.some((m) => m.key === linkModel.id))                        // once, however many links or project files name it
       MODELS.splice(MODELS.length - 1, 0, { key: linkModel.id, label: linkModel.label + ' [retired]', stains: linkModel.input.stains, note: linkModel.status_reason, status: 'retired' });
     if (![...$('model').options].some((o) => o.value === linkModel.id)) $('model').add(new Option(linkModel.label + ' [retired]', linkModel.id), $('model').options.length - 1);
-    notice = `This link or project file uses the retired model "${linkModel.label}" (${linkModel.status_reason}). The menu lists it for this view only. You can run it here; it does not run by itself.`;
+    notice = `This link or project file uses the retired model "${linkModel.label}" (${linkModel.status_reason}). The menu lists it for this view only. You can run it here.`;
   }
   if (ui.model !== undefined && [...$('model').options].some((o) => o.value === ui.model && !o.disabled)) $('model').value = ui.model;
   else if (ui.model) notice ||= linkModel ? `The link's model "${ui.model}" is not available for this stain; showing "${$('model').selectedOptions[0]?.textContent || 'none'}" instead.`
@@ -1582,7 +1574,7 @@ function applyUi(ui, pick = {}) {
   if (notice) banner.log(notice, 'error');
   regions.restore(ui.regions); fill.restore(ui.fill, ui.alpha);
   if (ui.alpha) { $('segalpha').value = ui.alpha; $('segalpha-v').textContent = ui.alpha + '%'; } if (ui.depth) $('depth').value = ui.depth;
-  $('auto').checked = !!ui.auto && !notice; legend(); showModelNote();
+  showModelNote();   // ui.auto and ui.exp of an older link do nothing: a run takes a click, and Run lists every model (#450)
   return notice;
 }
 /**
@@ -1631,7 +1623,7 @@ async function openSample(o) {
   if (keepsWork({ ...at, skip }) && (o.channels || []).every((st) => typeof st !== 'string' || current.channels.some((c) => c.stain === st))) { if (o.opening) o.opening(); return current; }
   return leave({ ...at, skip }, () => {                                          // null when the person stays
     if (o.opening) o.opening();
-    setPickers(at); nameNote = ''; fillModels(); legend(); return open(null, (o.channels || []).filter((st) => typeof st === 'string'), skip);
+    setPickers(at); nameNote = ''; fillModels(); return open(null, (o.channels || []).filter((st) => typeof st === 'string'), skip);
   });
 }
 /** open an image of Explore's list by its assets in the archive (packages/app/src/entries.ts); `facts`: what is known about each; `same`: it is of the sample on screen, and keeps the place if both have the same voxels; `say`: said over it; `view`: that of the card of its dataset */
@@ -1661,8 +1653,8 @@ window.__shell.takeFile = (f) => project.takes(f);                             /
 // or until the start is over: a review set and a list open images one after the other (#387)
 let started; waitForStart(new Promise((r) => { started = r; }));
 try {                                                                            // the start: also when it stops with an error, a file that waits goes on
-// UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in four modes (Workbench holds
-// them all). A link opens the mode it names (ui.app or ?app=), else Explore; start.js drew the page in it (#367). Should the module
+// UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the page out in three modes and
+// takes some of the controls above. A link opens the mode it names (ui.app or ?app=), else Explore; start.js drew the page in it (#367). Should the module
 // fail to load, the controls go back to the sidebar, with the error in the status line.
 { try { window.__modes = await (await import('./modes.js')).installModes({ shell: window.__shell, ui, search: from.search, hash: from.hash, again: from.again && from.again.explore, log: (m) => banner.log(m, 'error'), css: new URL('modes.css', location.href).href }); } catch (e) { banner.log('UI modes unavailable: ' + (e.message || e), 'error'); document.body.classList.remove('hw-modes'); for (const k of Object.keys(document.body.dataset)) if (/^hw[A-Z]/.test(k)) delete document.body.dataset[k]; } }
 const startNote = nameNote;                                                       // for what opens no view of the link: clearView forgets it

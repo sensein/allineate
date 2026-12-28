@@ -56,6 +56,11 @@ export async function openData(page) {
 export const inAnnotate = (url) => (/[?#]/.test(url) ? url : url + '?app=annotate&sub=MITU01');
 /** an open page goes to Annotate */
 export const toAnnotate = (page) => page.evaluate(() => window.__modes.setMode('annotate'));
+/** the four panels of Neuroglancer in Annotate, once Annotate has put its own layout (one plane) into the viewer */
+export async function fourPanels(page) {
+  await page.waitForFunction(() => { const v = document.getElementById('ng').contentWindow.viewer; return document.body.dataset.hwMode === 'annotate' && v && v.showScaleBar.value === false; }, null, { timeout: 60000 });
+  await page.evaluate(() => document.getElementById('ng').contentWindow.viewer.layout.restoreState('4panel'));
+}
 /**
  * a large window: the viewer has room beside the panels, and the whole slab is seen in it
  */
