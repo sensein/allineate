@@ -71,6 +71,98 @@ function imageSource(layers, opened) {
 // packages/core/src/host.ts
 var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
 
+// packages/core/src/autolook.ts
+var LEVELS = 16;
+var CLIPPED = 0.03;
+var SAMPLES = 2048;
+var CLEAR = 0.18;
+var ROUGH = 0.5;
+var PARTS = [null, 0, 25e-4, 5e-3, 0.01, 0.015, 0.02, 0.03];
+var GAMMAS = Array.from({ length: 21 }, (_, i) => Math.round(0.4 * 7.5 ** (i / 20) * 100) / 100);
+function evenness(gray) {
+  const n = new Float64Array(LEVELS);
+  for (let i = 0; i < gray.length; i++) n[Math.min(LEVELS - 1, Math.max(0, Math.floor(gray[i] * LEVELS)))]++;
+  return n.reduce((t, k) => t + Math.min(k / gray.length, 1 / LEVELS), 0);
+}
+function clipped(gray) {
+  let k = 0;
+  for (let i = 0; i < gray.length; i++) if (gray[i] <= 0.01 || gray[i] >= 0.99) k++;
+  return k / gray.length;
+}
+function tissueEdge(values, o = {}) {
+  const v = Float64Array.from(values).sort();
+  if (v.length < 1e3) return null;
+  const [lo, hi] = [v[Math.floor(1e-3 * v.length)], v[Math.floor(0.999 * v.length)]];
+  if (!(hi > lo)) return null;
+  const BINS = 200;
+  const h = new Float64Array(BINS);
+  const at = (b) => lo + (b + 0.5) / BINS * (hi - lo);
+  for (const x of v) if (x >= lo && x <= hi) h[Math.min(BINS - 1, Math.floor((x - lo) / (hi - lo) * BINS))]++;
+  if (o.bright) h.reverse();
+  const n = h.reduce((t, k) => t + k, 0);
+  const smooth = Array.from(h, (_, b) => {
+    let [t, w] = [0, 0];
+    for (let d = -9; d <= 9; d++) {
+      const g = Math.exp(-(d * d) / 18);
+      t += g * (h[Math.min(BINS - 1, Math.max(0, b + d))] ?? 0);
+      w += g;
+    }
+    return t / w;
+  });
+  const all = h.reduce((t, k, b) => t + k * b, 0);
+  let found = null;
+  let [below, sum] = [h[0], 0];
+  for (let b = 1; b < BINS - 1; b++) {
+    below += h[b];
+    sum += h[b] * b;
+    if (Math.min(below, n - below) < 0.03 * n || smooth[b] > smooth[b - 1] || smooth[b] >= smooth[b + 1]) continue;
+    const depth = smooth[b] / Math.min(Math.max(...smooth.slice(0, b)), Math.max(...smooth.slice(b)));
+    if (depth > ROUGH) continue;
+    const clear = depth <= CLEAR;
+    const apart = below * (n - below) * (sum / below - (all - sum) / (n - below)) ** 2;
+    if (!found || clear && !found.clear || clear === found.clear && !o.next && apart > found.apart) found = { cut: b, clear, apart };
+  }
+  return found && { edge: at(o.bright ? BINS - 1 - found.cut : found.cut), clear: found.clear };
+}
+var drawn = (v, r) => Math.min(1, Math.max(0, (v - r.black) / (r.white - r.black))) ** r.gamma;
+function autoLook(seen, plane, o = {}) {
+  const parted = plane && tissueEdge(plane, o);
+  const tissue = (v) => !parted || (o.bright ? v < parted.edge : v > parted.edge);
+  const counts = [];
+  for (let i = 0; i < seen.length; i++) if (!parted?.clear || tissue(seen[i])) counts.push(i);
+  if (counts.length < Math.max(100, 0.02 * seen.length)) return null;
+  const step = Math.ceil(counts.length / SAMPLES);
+  const pick = counts.filter((_, k) => k % step === 0);
+  const sure = pick.map((i) => tissue(seen[i]));
+  if (sure.filter(Boolean).length < 50) return null;
+  const top = o.top ?? seen;
+  const at = (v) => {
+    const sorted = Float64Array.from(counts, (i) => v[i]).sort();
+    return (p) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+  };
+  const [dim, bright] = [at(seen), at(top)];
+  const [low, high] = [dim(PARTS[2]), bright(1 - PARTS[2])];
+  const room = 0.02 * (high - low);
+  const gray = o.gray ?? ((i, r) => drawn(seen[i], r));
+  let best = null;
+  for (const dark of PARTS)
+    for (const light of PARTS) {
+      if ((dark ?? 0) + (light ?? 0) > CLIPPED) continue;
+      const black = dark === null ? Math.max(Math.min(0, low), low - room) : dim(dark);
+      const white = Math.max(light === null ? high + room : bright(1 - light), black + (o.narrow ?? 0));
+      if (!(white > black)) continue;
+      for (const gamma of GAMMAS) {
+        const out = pick.map((i) => gray(i, { black, white, gamma }));
+        const ends = pick.map((i, k) => top[i] >= white ? 1 : out[k]);
+        const mine = (v) => v.filter((_, k) => sure[k]);
+        if (Math.max(clipped(ends), clipped(mine(ends))) > CLIPPED) continue;
+        const even = evenness(mine(out));
+        if (!best || even > best.even) best = { black, white, gamma, even, of: parted?.clear || !plane ? "tissue" : "view" };
+      }
+    }
+  return best && { black: best.black, white: best.white, gamma: best.gamma, of: best.of };
+}
+
 // packages/core/src/chunkvalues.ts
 var VIEW_PIXELS = 512 * 512;
 
@@ -497,6 +589,11 @@ function backToLook(o, s, layer) {
     return e ? { ...inColorOf(c, e), ...numbersOf(e), kind: e.kind } : c;
   });
 }
+function backToRange(o, s, layer) {
+  const c = entry(s, layer);
+  const e = c && openedEntry(o, s, c);
+  return e ? setDisplay(s, layer, { lo: e.lo, hi: e.hi, gamma: e.gamma, brightness: e.brightness, contrast: e.contrast }) : s;
+}
 function colored(s) {
   const bare = (c) => c.kind !== "custom" && !c.gray && isWhite(c);
   if (s.solo || s.channels.filter((c) => c.visible).length < 2 || !s.channels.some((c) => c.visible && bare(c))) return s;
@@ -661,29 +758,12 @@ function parseChannelState(x, inner = false) {
   const start = inner ? null : parseChannelState(o.start, true);
   return { v: 1, blend: o.blend === "additive" ? "additive" : "default", solo, channels, overlays, ...start ? { start } : {} };
 }
-function autoWindow(v, o = {}) {
-  const pLo = o.pLo ?? 5e-3, pHi = o.pHi ?? 0.998, floor = o.floor ?? Math.log(11);
-  const BINS = 1200, W = 12 / BINS, hist = new Float64Array(BINS);
-  let n = 0, sum = 0;
-  for (let i = 0; i < v.length; i++) {
-    const x = v[i] ?? 0;
-    if (!(x >= floor)) continue;
-    hist[Math.min(BINS - 1, Math.floor(x / W))]++;
-    n++;
-    sum += x;
-  }
-  if (n < 100) return null;
-  const pct = (p) => {
-    let acc = 0;
-    for (let b = 0; b < BINS; b++) if ((acc += hist[b]) >= p * n) return (b + 0.5) * W;
-    return 12;
-  };
-  const lo = clamp(pct(pLo), CONTROL_RANGE.lo);
-  const hi = clamp(Math.max(pct(pHi), lo + 0.5), CONTROL_RANGE.hi);
-  const um = Math.min(0.95, Math.max(0.05, (sum / n - lo) / Math.max(hi - lo, 0.01)));
-  const gamma = clamp(Math.log(0.4) / Math.log(um), [0.4, 2.5]);
-  const r2 = (x) => Math.round(x * 100) / 100;
-  return { lo: r2(lo), hi: r2(hi), gamma: r2(gamma) };
+function autoWindow(seen, plane = seen) {
+  const above = (v, floor) => Array.from(v).filter((x) => x > floor);
+  const w = autoLook(above(seen, Math.log(10.5)), above(plane, 0), { narrow: 0.5 });
+  if (!w) return null;
+  const r2 = (x, r) => Math.round(clamp(x, r) * 100) / 100;
+  return { lo: r2(w.black, CONTROL_RANGE.lo), hi: r2(w.white, CONTROL_RANGE.hi), gamma: r2(w.gamma, CONTROL_RANGE.gamma), of: w.of };
 }
 function tissueWindow(v, floor = Math.log(11)) {
   const BINS = 240;
@@ -808,6 +888,7 @@ export {
   asChannelLayer,
   autoWindow,
   backToLook,
+  backToRange,
   channelControls,
   channelFromLayer,
   channelKind,
