@@ -5543,7 +5543,8 @@ function runPanel(d) {
     labelBox,
     layerNote,
     problem,
-    go
+    h("div", { className: "runrow" }, go, byId("epbadge"))
+    // the badge: whether a model runs on the graphics card (the shell fills it)
   );
   const none = h("p", { className: "note", id: "hw-run-none" });
   const layerRows = h("ul", {});

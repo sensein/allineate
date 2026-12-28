@@ -786,7 +786,8 @@ async function findShapes(ctx, choice, o) {
   throwIfCancelled(signal);
   const on = traceApi.drawnOnto(), context = 2 * (entry.onnx.z_context ?? 4), { plan, params } = planJob(entry, { levels: zarr.levels, view: { gx, gy }, lz: z - off[0], fovW: fov.w, off, nz: pick.planes - context, src: srcSpec, ...(onnxOpt.precision ? { precision: onnxOpt.precision } : {}) });
   if (!params) throw new Error('The view is too wide for this model. Zoom in, then run again.');
-  const settings = runSettings(entry, givesLayer(entry) ? {} : choice.settings), R = await runtime.run(params, { signal, fresh: true, say, settings, pause: ctx.pause, pauseDuring: ctx.pauseDuring, onProgress: (p) => { if (p.phase === 'prepare') o.onProgress({ step: 'model' }); else if (p.phase === 'tile' || p.phase === 'prepared') o.onProgress({ step: 'tile', done: p.done, total: p.total }); } });
+  epForModel(entry.id);
+  const settings = runSettings(entry, givesLayer(entry) ? {} : choice.settings), R = await runtime.run(params, { signal, fresh: true, say, settings, pause: ctx.pause, pauseDuring: ctx.pauseDuring, onProgress: (p) => { if (p.ep) window.__hwNg.ep = p.ep; if (p.phase === 'prepare') o.onProgress({ step: 'model' }); else if (p.phase === 'tile' || p.phase === 'prepared') o.onProgress({ step: 'tile', done: p.done, total: p.total }); } });
   throwIfCancelled(signal);
   if (!core.layers().some((x) => { try { return x.type === 'image' && imageSource({ layers: [x] }).ids.join() === srcSpec.ids.join(); } catch (e) { return false; } })) throw new Error('Another image was opened meanwhile.');
   if (givesLayer(entry)) {                                                       // the link keeps the job, and it has no place for other settings: the model's own are used

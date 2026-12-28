@@ -16,7 +16,7 @@ import {
 } from '../../../models/src/registry.js';
 import { labelName } from './annotate-bars.js';
 import { sizeText, type Label } from './annotate-panel.js';
-import { h } from './dom.js';
+import { byId, h } from './dom.js';
 import { doneText, partDone, runStatus, type RunStep } from './run-status.js';
 
 /** the fields of a registry entry that this file reads */
@@ -325,7 +325,7 @@ export function runPanel(d: RunDeps): RunPanel {
     labelBox,
     layerNote,
     problem,
-    go,
+    h('div', { className: 'runrow' }, go, byId('epbadge')), // the badge: whether a model runs on the graphics card (the shell fills it)
   );
   const none = h('p', { className: 'note', id: 'hw-run-none' });
   // the results that are layers, also those that came with a link or a file
