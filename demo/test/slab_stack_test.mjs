@@ -60,6 +60,8 @@ await p.screenshot({ path: path.join(SHOTS, 'slab-stack.png') });
   const before = await canvases(3), place = await p.evaluate(() => [...document.getElementById('ng').contentWindow.viewer.navigationState.position.value]); await p.mouse.move(...view); await p.keyboard.down('Shift'); await p.mouse.down(); await p.mouse.move(view[0] + 60, view[1] + 40, { steps: 6 }); await p.mouse.up(); await p.keyboard.up('Shift');
   check('tilted, no outline stays on screen', before && await canvases(0)); await p.screenshot({ path: path.join(SHOTS, 'slab-stack-tilted.png') });
   await p.evaluate((at) => { const n = document.getElementById('ng').contentWindow.viewer.navigationState; n.pose.orientation.reset(); n.position.value = Float32Array.from(at); }, place); check('and upright again, they are back', await canvases(3) && await drawn());
+  // the tilt moved the cross, and the bar names the slab at it only at its next look
+  check('with the cross put back, the bar names the first slab again', await said(`^Slab ${sample} at the cross`), await chip());
 }
 await p.click('#hw-stackchip button'); up = await ready(false); await said('^Show in the stack'); s = await now(); check('its button opens that slab', up && s.sample === sample, `${sample}: ${s.sample}`);
 check('not in the middle, but where the cross was', up && await p.evaluate(() => { const c = window.__shell.current, q = window.__shell.hook().core.position(); return Math.abs(q[0] - c.shape[2] / 2) > 5; }), String(xyz(s))); await p.screenshot({ path: path.join(SHOTS, 'slab-stack-slab.png') });
