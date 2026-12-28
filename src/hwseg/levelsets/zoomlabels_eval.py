@@ -42,7 +42,7 @@ def _json(o):
 
 
 def _report(truth, pred, names):
-    from ..train import metrics as M
+    from ..evaluate import metrics as M
     r = M.classification_report(np.asarray(truth, int), np.asarray(pred, int), names=names)
     return dict(balanced_accuracy=r["balanced_accuracy"], macro_f1=r["macro_f1"], mcc=r["mcc"],
                 accuracy=r["accuracy"], majority_accuracy=r["majority_accuracy"],
@@ -916,7 +916,8 @@ def cross_stain(views, levels=(2, 5)):
     against ``<stack>-<STAIN>.npz``): MCC over voxels both call gray or white matter and neither ignores, and the
     white-matter fraction each gives. Consistency only: both sides come from the same pipeline."""
     import glob
-    from ..train import metrics as M
+
+    from ..evaluate import metrics as M
     out = {}
     for p in sorted(glob.glob(os.path.join(views, "*-*.npz"))):
         stem = os.path.basename(p)[:-4]

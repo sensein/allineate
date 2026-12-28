@@ -513,7 +513,7 @@ def main(argv=None):
     p.set_defaults(fn=cmd_phantom)
     p = sub.add_parser("bank")
     p.add_argument("--out", required=True)
-    p.add_argument("--run", required=True, help="hwseg.train run directory (the U-Net tissue head)")
+    p.add_argument("--run", required=True, help="directory of a training run (the U-Net tissue head)")
     p.add_argument("--cases", nargs="*", default=["vol3d", "vol3d_gaps", "stack2d_gaps", "plane2d"])
     p.add_argument("--max-views", type=int, default=0)
     p.add_argument("--no-external", action="store_true")
