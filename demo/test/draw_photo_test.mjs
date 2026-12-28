@@ -6,6 +6,7 @@ import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { readProject } from '../project.js';
 import { ctl, filled } from './controls.mjs';
+import { viewIn, withView } from './link.mjs';
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 const PORT = +(process.env.PORT || 8494), HERE = path.dirname(fileURLToPath(import.meta.url)), SHOTS = process.env.SHOT_DIR || '.';
@@ -82,6 +83,11 @@ check('a shape in the view of the stains is on them', await count(p, '1,1'), awa
 const link = await p.evaluate(() => window.__shell.shareUrl());
 const was = JSON.stringify(await T(p, 't.shapes(x).map((q) => [q.id, q.vertices, q.label.text])', id)), now = (q) => T(q, 't.shapes(x).map((k) => [k.id, k.vertices, k.label.text])', id).then(JSON.stringify);
 { const q = await open(link); await photo(q); const ok = await count(q, '1,1'); check('a link brings both back, each on its image', ok && await now(q) === was, `${await n(q)} ${await now(q)} ${was} ${link.length}`); { const f = await q.locator('#ng').boundingBox(); let k = null; for (let i = 0; i < 60 && k !== '5'; i++) { await q.waitForTimeout(500); k = await under('view: fill on photo, regions', (at[0][0] + at[1][0]) / 2 - f.x, (at[0][1] + at[2][1]) / 2 - f.y, q); } check('with its fill', k === '5', String(k)); } await q.screenshot({ path: path.join(SHOTS, 'draw_photo_link.png') }); await q.context().close(); }
+{ const v = viewIn(link), l = v.ng.layers.find((k) => k.name === 'trace outlines: photo'); l.name = 'trace outlines: ../x y';   // a link that somebody changed: a picture of no known kind, on an image that nobody knows
+  const odd = withView(link, JSON.parse(JSON.stringify(v).replaceAll(id, '00000000-0000-4000-8000-000000000001'))), q = await open(odd); await photo(q); await count(q, '1,0'); check('a picture of no known kind in a link is not taken', await n(q) === '1,0', await n(q));
+  let name = null; q.on('download', (d) => { name = d.suggestedFilename(); }); const asked = []; await q.click('#hw-save-project');
+  for (let i = 0; i < 240 && !name; i++) { await q.waitForTimeout(250); const d = await q.evaluate(() => { const o = document.querySelector('dialog[open]'); return o && [o.id, o.textContent]; }); if (d) { asked.push(d[1]); await q.click(`#${d[0]}-save`); } }
+  check('... the page says so, and the project can still be saved', !!name && /1 shape that is not in the list/.test(asked.join()), JSON.stringify([name, asked])); await q.context().close(); }
 await p.reload(); await photo(p); check('so does a reload', await count(p, '1,1') && await now(p) === was, `${await n(p)} ${await now(p)}`);
 const got = p.waitForEvent('download', { timeout: 90000 }), file = path.join(SHOTS, 'draw_photo.zip'); await p.click('#hw-save-project'); await until(p, () => !!document.querySelector('#names-dialog[open]') || !window.__project.busy, null, 60000); if (await p.evaluate(() => !!document.querySelector('#names-dialog[open]'))) await p.click('#names-dialog-save'); await (await got).saveAs(file);
 { const { labels } = await readProject(new Uint8Array(fs.readFileSync(file))), d = labels.find((l) => l.name === 'trace-photo')?.doc; check('a project file has a document for each', labels.map((l) => l.name).join() === 'trace,trace-photo' && d.annotations.length === 1 && d.volume.asset === id && d.volume.pixel_axes?.length === 3, JSON.stringify([labels.map((l) => l.name), d && d.volume])); }

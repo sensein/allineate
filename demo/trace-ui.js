@@ -20,7 +20,7 @@
 //              re-import as label-schema JSON (docs/labels/SCHEMA.md; provenance source=human, tool=allineate.trace).
 import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, planeSlab, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds, countLabels,
   isClosedKind, minVertices, endsAtStart, simplifyClosed, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
-  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, holdsVoxelCentre, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeNumber, shapeCentre, besideVolume, factorAt, rescaleLabels, mergedSets, MERGED, NEW, peopleNames, personSet } from './trace.js';
+  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, holdsVoxelCentre, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeNumber, shapeCentre, besideVolume, BESIDE_ROLES, factorAt, rescaleLabels, mergedSets, MERGED, NEW, peopleNames, personSet } from './trace.js';
 import { ShapeNumbers, labelKey } from './labels.js';
 import { runOf, runProvenance } from './proposals.js';
 import { COMMENT_LIMITS, act, alsoAway, awayKinds, awayText, bothAway, commentsText, countComments, fileHere, joinAll, limitFile, NO_NAME, noneAway, NONE_AWAY, notBackText, readRecords, readTalk, recordsForView, rename, stillAway, takeIn, withMissing, withRecordsIn } from './comments.js';
@@ -1116,9 +1116,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     done.then(() => { tries = 0; }, () => {});
     done.catch((e) => { if (at !== cleared) return; failedAt = Date.now(); rebuilding = null; if (!more && !changes() && !making.length) { store = prev.store; saved = prev.saved; doc = prev.doc; grid = prev.grid; coming.clear(); } started(); note(`trace: could not redraw the link's labels (${tries < MAX_REBUILD_TRIES ? 'will retry' : 'gave up'}): ` + (e.message || e)); });
   }
-  /** the images beside the first one that the outlines of a link say they are on. A picture that stands here is known better */
+  /** the images beside the first one that the outlines of a link say they are on: not the first one itself. A picture that stands here is known better */
   function sidesOf(items) {
-    for (const { m, role, layer } of items) { const v = role && !besides.has(m.on) && m.image ? besideVolume(m.image.volume, m.on) : null; if (v) besides.set(m.on, besideGrid(role, m.on, v, placeIn(layer))); }
+    for (const { m, role, layer } of items) { const v = BESIDE_ROLES.includes(role) && !besides.has(m.on) && m.on !== imageIds() && m.image ? besideVolume(m.image.volume, m.on) : null; if (v) besides.set(m.on, besideGrid(role, m.on, v, placeIn(layer))); }
   }
   /** the place of a picture that the layer of its outlines states */
   function placeIn(l) {
