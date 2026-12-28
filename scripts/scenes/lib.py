@@ -43,6 +43,11 @@ def held(sample):
     return sample in HELD or re.match(r"\d*", sample)[0] in HELD
 
 
+def order(key):
+    """slabs by number"""
+    return int(re.match(r"\d*", key[0])[0] or 0), key
+
+
 def keys(work, samples=None):
     """[(sample, session)] of the slabs in WORK/pieces that have a place in the MRI, in order, without the held-out ones"""
     names = {tuple(f.name.split(".")[0].split("_")[:2]) for f in (work / "pieces").iterdir() if f.suffix in (".npz", ".json")}
@@ -51,7 +56,7 @@ def keys(work, samples=None):
         s = TABLES["slabs"].get(k[0], {})
         if not held(k[0]) and s.get("shown") and (pick is None or k[0] in pick) and any(e.get("session", s["session"]) == k[1] for e in s["stains"].values()):
             out.append(k)
-    return sorted(out, key=lambda k: (int(re.match(r"\d*", k[0])[0] or 0), k))
+    return sorted(out, key=order)
 
 
 def mri(work):
