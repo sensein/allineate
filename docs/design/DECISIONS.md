@@ -1,100 +1,108 @@
 # Design decisions
 
 What the project lead has decided about the page, so that nobody has to look for it in chats, issues or old mockups.
-Add a decision here in the same pull request that builds it, or as soon as it is made.
 
-Last changed: 28 December 2026. "Live" means that it is on the page now. The mockups are not in the repository (#646): they are in the
-shared folder of the project, under `design/`.
+**To add a decision:** a new row, in the pull request that builds it or as soon as it is made. **To add a follow-up:** a new line at the end of the last
+cell, with `<br>`, the date, what changed, and a link. When a decision changes, the first cell says what holds now, and the old one becomes a follow-up.
+
+- **Decided** is the time (UTC) of the public post that states what the row says now, with a link to it. "Recorded" means that only a later post
+  was found. Often that is the day on which the project lead read the first version of this page and confirmed it.
+- **State and follow-ups** starts with the state now. Then come the changes, oldest first, and what is still open. "Live" means that it is on the page.
+
+The mockups are not in the repository (#646): they are in the shared folder of the project, under `design/`.
 
 ## The whole page
 
-| Decision | State |
-| --- | --- |
-| The title is "Allineate: See, Annotate, Train". | live |
-| Annotation is the first goal: the MVP (#152). It includes the Display panel, at least one model, and running Python. The compute API (#292), sign-in and shared storage (#309) come after it. | being built |
-| Three modes: **Explore, Annotate, Review**. Comparing is done with **Views**, in Explore and Annotate. | live |
-| **Workbench goes away.** Models and Python become one tool in Annotate, called **Run**. | the button is gone; the old mode still opens at `?app=workbench` (#450) |
-| **The hand-written programs leave the page** (`fable_*`, `hier_*`). A model from anyzoom takes their place. | out of the menu; their files go with #646; no anyzoom model yet |
-| **No backward compatibility before the first release.** Old links, formats and controls are dropped, without redirects or converters. A link that names something that is gone still opens the image and says so. | in force |
-| **Neuroglancer first.** We stay as compatible with it as possible, add only small changes that improve it, and offer them to its authors. | in force |
-| **Files of one dataset do not belong in the page.** Places, joins and other results are packed with the dataset, and the page reads them from there. | in force for new files; old ones move with #376 |
-| New data are OME-Zarr 0.6 or later. The page keeps opening older versions. | in force |
-| Rare cases are detected, reported to the person, and written down in an issue. They are not solved at once. | in force |
-| Images come from public archives, mostly DANDI, or from the person's own computer. | live |
-| Annotate needs room: on a phone or in a small window it says so in a message. Explore works at every size. | live |
+| Decision | Decided | State and follow-ups |
+| --- | --- | --- |
+| The title is "Allineate: See, Annotate, Share". "Train" comes back when the page has a part for it. | [2026-12-28 17:07](https://github.com/sensein/allineate/pull/653) | waits for the merge of #653<br>2026-12-23: first title, "See, Annotate, Train", with the front page ([#293](https://github.com/sensein/allineate/pull/293))<br>2026-12-25: the same title for the whole app ([#375](https://github.com/sensein/allineate/issues/375#issuecomment-8074444785))<br>2026-12-28: "Train" became "Share" ([#653](https://github.com/sensein/allineate/pull/653)) |
+| Annotation is the first goal: the MVP. It includes the Display panel, at least one model, and running Python. | [2026-12-27 15:03](https://github.com/sensein/allineate/issues/152) | being built<br>2026-12-23: annotation comes first, and the compute API ([#292](https://github.com/sensein/allineate/issues/292)) after it ([#152](https://github.com/sensein/allineate/issues/152#issuecomment-7978694225))<br>2026-12-23: sign-in and shared storage come after it, too ([#309](https://github.com/sensein/allineate/issues/309))<br>2026-12-27: the model, Python and the Display panel became part of the goal ([#152](https://github.com/sensein/allineate/issues/152)); a first model is in Annotate ([#592](https://github.com/sensein/allineate/pull/592)) |
+| Three modes: **Explore, Annotate, Review**. Comparing is done with **Views**, in Explore and Annotate. | [2026-12-25 07:47](https://github.com/sensein/allineate/issues/347#issuecomment-8060127482) | live<br>2026-12-16: first plan: five modes, with Compare and Workbench ([#19](https://github.com/sensein/allineate/issues/19))<br>2026-12-25: Compare became views ([#326](https://github.com/sensein/allineate/pull/326))<br>2026-12-26: three modes in the top bar ([#470](https://github.com/sensein/allineate/pull/470)) |
+| **Workbench goes away.** Models and Python become one tool in Annotate, called **Run**. | [2026-12-25 07:47](https://github.com/sensein/allineate/issues/347#issuecomment-8060127482) | the button is gone; the old mode still opens at `?app=workbench`<br>2026-12-26: out of the menu ([#470](https://github.com/sensein/allineate/pull/470))<br>2026-12-27: Run is a tab in Annotate, with a first model ([#592](https://github.com/sensein/allineate/pull/592))<br>open: the old mode itself ([#450](https://github.com/sensein/allineate/issues/450)) |
+| **The hand-written programs leave the page** (`fable_*`, `hier_*`). A model from anyzoom takes their place. | [2026-12-25 06:01](https://github.com/sensein/allineate/pull/344#issuecomment-8057826117) | out of the menu; the files are still there<br>2026-12-25: out of the menu ([#368](https://github.com/sensein/allineate/pull/368))<br>2026-12-28: their files go, too ([#646](https://github.com/sensein/allineate/issues/646))<br>open: no model from anyzoom yet |
+| **No backward compatibility before the first release.** Old links, formats and controls are dropped, without redirects or converters. A link that names something that is gone still opens the image and says so. | [2026-12-25 07:48](https://github.com/sensein/allineate/issues/347#issuecomment-8060164109) | in force<br>2026-12-25: label files older than 1.4.0 are not opened ([#357](https://github.com/sensein/allineate/pull/357#issuecomment-8063416976))<br>2026-12-25: a link that names a retired model opens with a notice ([#368](https://github.com/sensein/allineate/pull/368)) |
+| **Neuroglancer first.** We stay as compatible with it as possible, add only small changes that improve it, and offer them to its authors. | [2026-12-27 15:39](https://github.com/sensein/allineate/issues/419#issuecomment-8124039371) | in force<br>2026-12-25: we keep a fork, with one branch for each fix; nothing is sent before the project lead has said yes to it ([#458](https://github.com/sensein/allineate/issues/458))<br>2026-12-27: became the rule for labels and scenes, too |
+| **Files of one dataset do not belong in the page.** Places, joins and other results are packed with the dataset, and the page reads them from there. | [2026-12-27 21:41](https://github.com/sensein/allineate/issues/376#issuecomment-8131158743) | in force for new files<br>2026-12-25: first said: the page is not tied to single datasets ([#375](https://github.com/sensein/allineate/issues/375), [#376](https://github.com/sensein/allineate/issues/376))<br>2026-12-27: confirmed, with no copy left in the page; the old files move after the MVP ([#376](https://github.com/sensein/allineate/issues/376#issuecomment-8131158743)) |
+| New work uses OME-Zarr 0.6 or later. The page keeps opening older versions. | [2026-12-27 15:41](https://github.com/sensein/allineate/issues/419#issuecomment-8124077474) | in force<br>open: the datasets we have are updated over time |
+| Rare cases are detected, reported to the person, and written down in an issue. They are not solved at once. | [2026-12-27 14:55](https://github.com/sensein/allineate/issues/347#issuecomment-8123159254) | in force<br>2026-12-27: added to the roadmap ([#478](https://github.com/sensein/allineate/issues/478)) |
+| Images come from public archives, mostly DANDI, or from the person's own computer. | [2026-12-22 18:45](https://github.com/sensein/allineate/issues/269#issuecomment-7963293829) | live<br>2026-12-22: DANDI only, for the moment ([#269](https://github.com/sensein/allineate/issues/269#issuecomment-7963285484)); one minute later, folders on the computer were added<br>2026-12-23: folders on the computer open ([#277](https://github.com/sensein/allineate/pull/277)) |
+| Annotate needs room: on a phone or in a small window it says so in a message. Explore works at every size. | recorded [2026-12-25 08:38](https://github.com/sensein/allineate/pull/373#issuecomment-8061237738) | live<br>2026-12-24: the message is in Annotate ([#325](https://github.com/sensein/allineate/pull/325))<br>2026-12-28: this line corrected; before, it said that no part of the page works on a phone ([#373](https://github.com/sensein/allineate/pull/373)) |
 
 ## Looking at images
 
-| Decision | State |
-| --- | --- |
-| **Even illumination is on by default**, with one switch. | live |
-| The strips of a slab are shown at their corrected places. A second switch shows them where the files put them. | live |
-| Dark slides open as stored. One click on "Brighten it" brightens them. | live |
-| **Auto uses one rule for every kind of image** and adjusts to the view that is open. It may set gamma. It does not run by itself. | live; a setting that applies it to every image as it opens is planned (#545) |
-| The Display panel is the same in every mode. It follows the view that a person clicks, and moves only when the person moves it. | live |
-| The background is black at first and can be changed. | live |
-| Every picture has a scale bar with its length. This holds for figures, documents and cards too. | in force |
-| Stains are named by their letters: YO, NN, LEC. | live |
-| Planes have the numbers of Neuroglancer, which count from 0. | live |
-| Views of a slab: one stain at a time, stains side by side, and MRI with photo and stains. | live |
-| Several images can be opened together, also when they share no space. They can then be aligned by hand. | live |
-| The page says how sure a fit is, such as "fitted by software, not checked". It never calls a place or a name checked when no expert has checked it. | live |
-| Hatching of areas that are not certain. | after the MVP |
+| Decision | Decided | State and follow-ups |
+| --- | --- | --- |
+| **Even illumination is on by default**, with one switch. | [2026-12-22 18:43](https://github.com/sensein/allineate/issues/273) | live<br>2026-12-22: built ([#275](https://github.com/sensein/allineate/pull/275))<br>2026-12-27: it changes only the brightness; the places of the strips got their own switch ([#604](https://github.com/sensein/allineate/pull/604)) |
+| The strips of a slab are shown at their corrected places. A second switch shows them where the files put them. | recorded [2026-12-25 08:38](https://github.com/sensein/allineate/pull/373#issuecomment-8061237738) | live<br>2026-12-24: corrected places came with even illumination ([#301](https://github.com/sensein/allineate/pull/301))<br>2026-12-27: a switch of their own ([#604](https://github.com/sensein/allineate/pull/604)) |
+| Dark slides open as stored. One click on "Brighten it" brightens them. | recorded [2026-12-25 08:38](https://github.com/sensein/allineate/pull/373#issuecomment-8061237738) | live<br>2026-12-24: built ([#331](https://github.com/sensein/allineate/pull/331)) |
+| **Auto uses one rule for every kind of image** and adjusts to the view that is open. It may set gamma. It does not run by itself. | [2026-12-27 21:52](https://github.com/sensein/allineate/issues/545#issuecomment-8131364737) | live<br>2026-12-27: first version: only the tissue counts, and no gamma ([#512](https://github.com/sensein/allineate/pull/512#issuecomment-8107191861))<br>2026-12-27: asked for one rule that is not tuned on two slabs ([#512](https://github.com/sensein/allineate/pull/512#issuecomment-8111525289))<br>2026-12-28: the new rule is on the page ([#609](https://github.com/sensein/allineate/pull/609)); several stains together keep the ranges they open with<br>open: a setting that applies Auto to each image as it opens ([#544](https://github.com/sensein/allineate/issues/544)) |
+| The Display panel is the same in every mode. It follows the view that a person clicks, and moves only when the person moves it. | [2026-12-27 05:20](https://github.com/sensein/allineate/issues/374#issuecomment-8112727596) | live<br>2026-12-25: the same controls for every image ([#374](https://github.com/sensein/allineate/issues/374)), in one panel named "Display" ([#374](https://github.com/sensein/allineate/issues/374#issuecomment-8075188747))<br>2026-12-27: the panel never moves by itself; built ([#522](https://github.com/sensein/allineate/pull/522)) |
+| The background is black at first and can be changed. | recorded [2026-12-25 08:38](https://github.com/sensein/allineate/pull/373#issuecomment-8061237738) | live<br>2026-12-24: black for every image ([#331](https://github.com/sensein/allineate/pull/331)) |
+| Every picture has a scale bar with its length. This holds for figures, documents and cards too. | recorded [2026-12-25 08:38](https://github.com/sensein/allineate/pull/373#issuecomment-8061237738) | in force<br>2026-12-23: on every picture of the front page ([#293](https://github.com/sensein/allineate/pull/293)) |
+| Stains are named by their letters: YO, NN, LEC. | recorded [2026-12-25 08:38](https://github.com/sensein/allineate/pull/373#issuecomment-8061237738) | live<br>2026-12-23: the same names in two datasets ([#294](https://github.com/sensein/allineate/pull/294)) |
+| Planes have the numbers of Neuroglancer, which count from 0. | [2026-12-27 08:00](https://github.com/sensein/allineate/issues/374#issuecomment-8115397395) | live<br>2026-12-25: count from 1 everywhere ([#374](https://github.com/sensein/allineate/issues/374#issuecomment-8075181480))<br>2026-12-27: changed to 0, so that there is one number for each plane; built ([#538](https://github.com/sensein/allineate/pull/538)) |
+| Views of a slab: one stain at a time, stains side by side, and MRI with photo and stains. | [2026-12-23 16:33](https://github.com/sensein/allineate/issues/306#issuecomment-8000403268) | live<br>2026-12-23: one stain at a time, and side by side ([#312](https://github.com/sensein/allineate/pull/312))<br>2026-12-24: MRI ([#313](https://github.com/sensein/allineate/pull/313))<br>2026-12-25: photo ([#343](https://github.com/sensein/allineate/pull/343)) |
+| Several images can be opened together, also when they share no space. They can then be aligned by hand. | recorded [2026-12-25 08:38](https://github.com/sensein/allineate/pull/373#issuecomment-8061237738) | live<br>2026-12-24: opened together ([#336](https://github.com/sensein/allineate/pull/336)), and aligned by hand ([#340](https://github.com/sensein/allineate/pull/340)) |
+| The page says how sure a fit is, such as "fitted by software, not checked". It never calls a place or a name checked when no expert has checked it. | recorded [2026-12-25 08:38](https://github.com/sensein/allineate/pull/373#issuecomment-8061237738) | live<br>2026-12-25: at the photo beside a slab ([#343](https://github.com/sensein/allineate/pull/343)) |
+| Hatching of areas that are not certain waits. | [2026-12-27 21:22](https://github.com/sensein/allineate/issues/607) | after the MVP<br>open: the idea is kept in [#607](https://github.com/sensein/allineate/issues/607) |
 
 ## Annotate
 
-| Decision | State |
-| --- | --- |
-| Annotate opens in **Select**, never in a drawing tool. | live |
-| **"Close and fill" is one setting for Freehand and Polygon, off by default.** With it off, a stroke stays an open line. | live |
-| There is no Line tool. Freehand and Polygon do both things it did. | live |
-| Only tools that work are shown. Brush, Erase, Point and Fill are not built. | live |
-| The mockup of Annotate is the target. The project lead sees the built page beside it before a visible change is merged. | in force |
-| A click on a class replaces a label that was typed. **Undo** brings the typed label back. | live |
-| In **Run**, each model says which images and settings it needs, and the person chooses the views that go in. The results are proposals, which a person keeps or removes. | one model and Python are live; the choice of views is not built (#450) |
-| Unsaved work that a person deletes stays in the browser for 10 minutes, and the page says so. | live |
-| When its writer deletes a comment, its texts go from this copy, and from a colleague's copy once they take in the update. A file that was sent before keeps them. Who deleted it, and when, stay. | live |
-| How several people add, delete and review shapes is worked out as one flow. | after the MVP (#24) |
-| A record of comments and edits that cannot be changed unseen. | after the MVP (#494) |
-| It works on a 16-inch laptop and on a tablet, held either way, with buttons of at least 44 px for touch. | live |
+| Decision | Decided | State and follow-ups |
+| --- | --- | --- |
+| Annotate opens in **Select**, never in a drawing tool. | recorded [2026-12-25 08:38](https://github.com/sensein/allineate/pull/373#issuecomment-8061237738) | live<br>2026-12-24: built ([#325](https://github.com/sensein/allineate/pull/325)) |
+| **"Close and fill" is one setting for Freehand and Polygon, off by default.** With it off, a stroke stays an open line. | recorded [2026-12-25 08:38](https://github.com/sensein/allineate/pull/373#issuecomment-8061237738) | live<br>2026-12-24: the pictures were shown and accepted ([#338](https://github.com/sensein/allineate/pull/338#issuecomment-8025482266))<br>2026-12-25: built ([#338](https://github.com/sensein/allineate/pull/338)) |
+| There is no Line tool. Freehand and Polygon do both things it did. | recorded [2026-12-25 08:38](https://github.com/sensein/allineate/pull/373#issuecomment-8061237738) | live<br>2026-12-25: the tool is gone ([#338](https://github.com/sensein/allineate/pull/338)) |
+| Only tools that work are shown. Brush, Erase, Point and Fill are not built. | recorded [2026-12-25 08:38](https://github.com/sensein/allineate/pull/373#issuecomment-8061237738) | live<br>2026-12-23: tools that did not work were taken out ([#302](https://github.com/sensein/allineate/pull/302)) |
+| The mockup of Annotate is the target. The project lead sees the built page beside it before a visible change is merged. | recorded [2026-12-25 08:38](https://github.com/sensein/allineate/pull/373#issuecomment-8061237738) | in force<br>2026-12-24: bars and right panel accepted ([#338](https://github.com/sensein/allineate/pull/338#issuecomment-8025482266)) |
+| A click on a class replaces a label that was typed. **Undo** brings the typed label back. | [2026-12-25 08:38](https://github.com/sensein/allineate/pull/358#issuecomment-8061237121) | live<br>2026-12-25: built ([#358](https://github.com/sensein/allineate/pull/358)) |
+| In **Run**, each model says which images and settings it needs, and the person chooses the views that go in. The results are proposals, which a person keeps or removes. | recorded [2026-12-27 15:34](https://github.com/sensein/allineate/issues/450#issuecomment-8123922658) | one model and Python are live<br>2026-12-25: results of models are apart from a person's own shapes ([#450](https://github.com/sensein/allineate/issues/450))<br>2026-12-27: Run is a tab, and Python code is in a drawer ([#450](https://github.com/sensein/allineate/issues/450#issuecomment-8123922658)); a first model is live ([#592](https://github.com/sensein/allineate/pull/592))<br>open: the choice of views ([#450](https://github.com/sensein/allineate/issues/450)) |
+| Unsaved work that a person deletes stays in the browser for 10 minutes, and the page says so. | recorded [2026-12-28 01:58](https://github.com/sensein/allineate/pull/581) | live<br>2026-12-28: built, with "Delete for good now" for shared computers ([#581](https://github.com/sensein/allineate/pull/581)) |
+| When its writer deletes a comment, its texts go from this copy, and from a colleague's copy once they take in the update. A file that was sent before keeps them. Who deleted it, and when, stay. | recorded [2026-12-26 17:19](https://github.com/sensein/allineate/pull/475) | live<br>2026-12-26: built ([#475](https://github.com/sensein/allineate/pull/475))<br>2026-12-28: this line corrected; before, it said that the text goes everywhere ([#373](https://github.com/sensein/allineate/pull/373)) |
+| How several people add, delete and review shapes is worked out as one flow. | [2026-12-28 05:54](https://github.com/sensein/allineate/issues/24) | after the MVP<br>2026-12-28: two rules for joining files are decided and wait for it ([#579](https://github.com/sensein/allineate/issues/579#issuecomment-8140800159)) |
+| A record of comments and edits that cannot be changed unseen comes later. | [2026-12-26 21:57](https://github.com/sensein/allineate/issues/494) | after the MVP<br>open: [#494](https://github.com/sensein/allineate/issues/494) |
+| It works on a 16-inch laptop and on a tablet, held either way, with buttons of at least 44 px for touch. | recorded [2026-12-25 08:38](https://github.com/sensein/allineate/pull/373#issuecomment-8061237738) | live<br>2026-12-23: touch became part of the MVP ([#310](https://github.com/sensein/allineate/issues/310))<br>2026-12-25: bars for both, with 44 px ([#338](https://github.com/sensein/allineate/pull/338)) |
 
 ## Front page and Explore
 
-| Decision | State |
-| --- | --- |
-| The front page shows a few chosen datasets with a picture, and each picture opens the view that it shows. | live |
-| Pictures on cards have the letters of the stains and a scale bar. | live |
-| The macaque card shows one place in thirds: bright field, Nissl, dark field. | live |
-| Explore opens without data, with its controls and a few examples. | live |
+| Decision | Decided | State and follow-ups |
+| --- | --- | --- |
+| The front page shows a few chosen datasets with a picture, and each picture opens the view that it shows. | [2026-12-23 02:47](https://github.com/sensein/allineate/issues/289) | live<br>2026-12-23: built ([#293](https://github.com/sensein/allineate/pull/293))<br>2026-12-28: each picture opens its own place and size ([#603](https://github.com/sensein/allineate/pull/603)) |
+| Pictures on cards have the letters of the stains and a scale bar. | recorded [2026-12-25 08:38](https://github.com/sensein/allineate/pull/373#issuecomment-8061237738) | live<br>2026-12-23: scale bars ([#293](https://github.com/sensein/allineate/pull/293)) |
+| The macaque card shows one place in thirds: bright field, Nissl, dark field. | recorded [2026-12-25 08:38](https://github.com/sensein/allineate/pull/373#issuecomment-8061237738) | live<br>2026-12-24: built ([#337](https://github.com/sensein/allineate/pull/337)) |
+| Explore opens without data, with its controls and a few examples. | recorded [2026-12-27 20:55](https://github.com/sensein/allineate/pull/603) | live<br>2026-12-28: built ([#603](https://github.com/sensein/allineate/pull/603)) |
 
 ## Reviews by experts
 
-| Decision | State |
-| --- | --- |
-| A reviewer judges a structure in the full image, with zoom, never from a crop alone. | live |
-| Neuroanatomists judge names and outlines. A look by the team or by a model is not such a check. | in force |
-| Expert reviewers are invited only after the changes above are live. | open (#288) |
+| Decision | Decided | State and follow-ups |
+| --- | --- | --- |
+| A reviewer judges a structure in the full image, with zoom, never from a crop alone. | [2026-12-23 02:46](https://github.com/sensein/allineate/issues/288) | live<br>2026-12-24: the review page ([#297](https://github.com/sensein/allineate/pull/297)) |
+| Neuroanatomists judge names and outlines. A look by the team or by a model is not such a check. | [2026-12-23 02:46](https://github.com/sensein/allineate/issues/288) | in force<br>2026-12-25: the second sentence was confirmed ([#373](https://github.com/sensein/allineate/pull/373#issuecomment-8061237738)) |
+| Expert reviewers are invited only after the changes above are live. | [2026-12-24 07:32](https://github.com/sensein/allineate/issues/288#issuecomment-8025093250) | open<br>2026-12-25: the review page was fixed ([#341](https://github.com/sensein/allineate/pull/341))<br>open: a new set for the reviewers ([#288](https://github.com/sensein/allineate/issues/288)) |
 
 ## The repository
 
-| Decision | State |
-| --- | --- |
-| Files that are built from the source are not committed. CI builds the page and sends it to GitHub Pages. | step 4 of #646 |
-| Pictures for a preview or a review stay out of the repository. | in force |
-| The history is made smaller before others fork the repository. | step 9 of #646, on a day that the project lead agrees to |
+| Decision | Decided | State and follow-ups |
+| --- | --- | --- |
+| Files that are built from the source are not committed. CI builds the page and sends it to GitHub Pages. | [2026-12-28 14:51](https://github.com/sensein/allineate/issues/646) | open<br>open: step 4 of [#646](https://github.com/sensein/allineate/issues/646) |
+| Pictures for a preview or a review stay out of the repository. | [2026-12-28 14:23](https://github.com/sensein/allineate/issues/646) | in force<br>2026-12-28: the old ones are out of the current files ([#649](https://github.com/sensein/allineate/pull/649), [#652](https://github.com/sensein/allineate/pull/652)) |
+| The history is made smaller before others fork the repository. | [2026-12-28 14:23](https://github.com/sensein/allineate/issues/646) | open<br>open: step 9 of [#646](https://github.com/sensein/allineate/issues/646), on a day that the project lead agrees to |
 
 ## Merging
 
-- Agents may merge when all tests pass on the exact head, the scan for private details is clean, and one reviewer other than the
-  author finds nothing that must be fixed.
-- A change in what untrusted files, links or code can do always needs that reviewer.
-- Changes to workflows, other than adding tests, and pull requests with the label `needs-human-review` wait for a person.
+| Decision | Decided | State and follow-ups |
+| --- | --- | --- |
+| Agents may merge when all tests pass on the exact head, the scan for private details is clean, and one reviewer other than the author finds nothing that must be fixed. | [2026-12-26 22:31](https://github.com/sensein/allineate/issues/347#issuecomment-8104953586) | in force<br>2026-12-22: first said, for clean tests ([#270](https://github.com/sensein/allineate/pull/270))<br>2026-12-26: the same terms for the agents of both groups ([#347](https://github.com/sensein/allineate/issues/347#issuecomment-8105337719)), while the page is not in production ([#347](https://github.com/sensein/allineate/issues/347#issuecomment-8106649131)) |
+| A change in what untrusted files, links or code can do always needs that reviewer. | recorded [2026-12-25 08:38](https://github.com/sensein/allineate/pull/373#issuecomment-8061237738) | in force<br>2026-12-22: in the contributing guide ([#270](https://github.com/sensein/allineate/pull/270)) |
+| Changes to workflows, other than adding or regrouping tests, and pull requests with the label `needs-human-review` wait for a person. | [2026-12-27 14:51](https://github.com/sensein/allineate/issues/347#issuecomment-8123077411) | in force<br>2026-12-27: the label was agreed between the groups ([#347](https://github.com/sensein/allineate/issues/347#issuecomment-8107825938)) |
 
 ## Proposed, not decided
 
-These come from the design review of 23 December 2026. Ask before building them.
+These come from the design review of 23 December 2026.
 
-- One short line for each sample in Explore, with the filters behind one button.
-- Opening a folder in one step: what was found, the pixel size, "Open".
-- The list and the questions of a review in one column.
-- The same keys in all modes: F next image, J and K next and previous sample, Z whole image.
+| Proposal | Decided | State and follow-ups |
+| --- | --- | --- |
+| One short line for each sample in Explore, with the filters behind one button. | not decided | proposed; ask before building it<br>2026-12-25: listed here ([#373](https://github.com/sensein/allineate/pull/373)) |
+| Opening a folder in one step: what was found, the pixel size, "Open". | not decided | proposed; ask before building it<br>2026-12-25: listed here ([#373](https://github.com/sensein/allineate/pull/373)) |
+| The list and the questions of a review in one column. | not decided | proposed; ask before building it<br>2026-12-25: listed here ([#373](https://github.com/sensein/allineate/pull/373)) |
+| The same keys in all modes: F next image, J and K next and previous sample, Z whole image. | not decided | proposed; ask before building it<br>2026-12-25: listed here ([#373](https://github.com/sensein/allineate/pull/373)) |
