@@ -576,6 +576,7 @@ class trace:
     SPLIT_SHAPES = 1000             # filled shapes
     SPLIT_RINGS = 3000              # their outlines, holes and pieces (rings): each is filled on its own
     SPLIT_VOXELS = 64_000_000       # voxels in the boxes of their rings, or around all rings of a shape when that is more
+    SPLIT_BOXES = 192 << 20         # voxels in the boxes of shapes on tilted planes, which are mostly empty: memory, not work
     SPLIT_CROSSINGS = 2_000_000     # rows that the edges of their rings cross: the work of the fill
     _SHAPE_PROPS = ("mode", "tool", "level", "kind", "fill", "params", "color", "name", "number", "edited_by", "edited")
 
@@ -640,7 +641,7 @@ class trace:
             if min(size) <= 0:
                 return 0, 0, None
             columns = int(np.prod(size)) // size[int(np.argmax(n * vs))]
-            return int(np.prod(size)), columns * len(pts) // 256, (None, lo, hi)
+            return 3 * columns, columns * len(pts) // 256, (None, lo, hi)  # at most three voxels of a column are looked at
         ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
         idx = int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax]))
         if not 0 <= idx < shp[ax]:
@@ -688,7 +689,7 @@ class trace:
         {"why": the reason} when together they pass a limit. They count for the file and not for each set, so that a file of
         many sets takes no longer than one."""
         semantic = {name for name, ls in doc.label_sets.items() if ls.kind == "semantic"}
-        boxes, rings, voxels, crossings = {}, 0, 0, 0
+        boxes, rings, voxels, crossings, room = {}, 0, 0, 0, 0
         for a in doc.annotations.values():
             if a.label_set not in semantic or not trace._is_shape(a) or not trace._filled(a):
                 continue
@@ -700,8 +701,16 @@ class trace:
                                "to split it into its shapes here"}
             v, c, boxes[a.id] = trace._fill_cost(doc, a)
             voxels += v; crossings += c
-            if voxels > trace.SPLIT_VOXELS or crossings > trace.SPLIT_CROSSINGS:
+            if (box := boxes[a.id]) and box[0] is None:
+                room += int(np.prod(np.subtract(box[2], box[1])))
+            if room > trace.SPLIT_BOXES or voxels > trace.SPLIT_VOXELS or crossings > trace.SPLIT_CROSSINGS:
                 return {"why": "the filled shapes of the file are too large or too detailed to split the file into its shapes here"}
+        if room:                                                         # the boxes are shown whole (`load`): with the voxels of no shape they stay under the cap, so that the file opens
+            for name in semantic:
+                ls = doc.label_sets[name].labels
+                room += sum(lab.size * len(np.unique(doc.label_sets[name].prov.get(ls.chunk_slices(key))[lab > 0])) for key, lab in ls.data.items())
+            if room + voxels > trace.PAGE_LABEL_BYTES:
+                return {"why": "the filled shapes of the file are too large to split the file into its shapes here"}
         return {"boxes": boxes}
 
     @staticmethod

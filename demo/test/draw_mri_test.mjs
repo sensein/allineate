@@ -33,7 +33,8 @@ async function open(url) {
   await stubDandiApi(ctx, (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ count: 0, next: null, results: [] }) }));
   await ctx.route('**/photo-places.json', (r) => r.fulfill({ status: 503, body: '' }));
   await ctx.route(MRI.url.split('|')[0] + '**', (r) => { const b = made[r.request().url().split(MRI.url.split('|')[0])[1].split('?')[0]], cors = { 'access-control-allow-origin': '*' }; return b ? r.fulfill({ status: 200, contentType: 'application/octet-stream', headers: cors, body: r.request().method() === 'HEAD' ? '' : b }) : r.fulfill({ status: 404, headers: cors, body: '' }); });
-  await ctx.addInitScript(() => { try { if (window.top === window) sessionStorage.setItem('hw-annotator', 'Ana'); } catch { /* a frame without storage */ } });
+  await ctx.addInitScript(() => { try { if (window.top === window) sessionStorage.setItem('hw-annotator', 'Ana'); sessionStorage.setItem('hw-thick-planes', '9999'); } catch { /* a frame without storage */ } });
+  // hw-thick-planes: the note about thick planes would lie over the places where this test draws
   const p = await ctx.newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); p.on('dialog', (d) => d.accept()); await p.goto(url); return p;
 }
 const until = (p, f, a, timeout = 90000) => p.waitForFunction(f, a, { timeout, polling: 200 }).then(() => true, () => false);
@@ -102,5 +103,18 @@ const got = p.waitForEvent('download', { timeout: 90000 }), file = path.join(SHO
 const q = await open(URL1); await mri(q); await q.setInputFiles('#proj-load', file); await until(q, () => !window.__project.busy, null, 120000); await mri(q); await same(q, 'and it opens with all of them');
 check('... and they can be changed there', !(await T(q, 't.shapes(x).some((k) => k.fixed)', id)) && await q.evaluate(async (x) => { const t = window.__shell.hook().trace, k = t.shapes(x)[0], had = JSON.stringify(k.vertices); await t.edit(k.id, { op: 'translate', d: [500, 500] }); return JSON.stringify(t.shapes(x)[0].vertices) !== had; }, id));
 await q.screenshot({ path: path.join(SHOTS, 'draw_mri_file.png') });
+// ---- a file with a shape on a straight plane of the MRI, as another program can write it: it is in the list and is saved as it was, and the others are there
+{ const d = (await readProject(new Uint8Array(fs.readFileSync(file)))).labels.find((l) => l.name === 'trace-mri').doc, a = structuredClone(d.annotations[0]), mm = MRI.origin_um.z + 700 * MRI.voxel_um[0], y = MRI.origin_um.y + 900 * MRI.voxel_um[1], x = MRI.origin_um.x + 300 * MRI.voxel_um[2];
+  Object.assign(a, { id: 'straight', geometry: { plane: { axis: 'z', position_um: mm }, vertices_um: [[y, x], [y, x + 6000], [y + 6000, x + 6000]] } }); a.properties = { mode: 'add', tool: 'trace', level: 0, kind: 'polygon', fill: false }; d.annotations.push(a); delete d.version; delete d.history;
+  const r = await open(URL1); await mri(r); const said = await r.evaluate(([i, t]) => window.__shell.hook().trace.loadBeside(i, t).then(String, (e) => `error: ${e.message}`), [id, JSON.stringify(d)]); await r.waitForTimeout(3000);
+  const rows = await T(r, 't.regions().map((k) => [k.id, k.on, k.here, k.area && +k.area.toFixed(1), k.unit])'), shown = await ng(r).evaluate(() => window.__hwNg.core.viewer.layerManager.managedLayers.some((l) => l.name === 'view: shapes on mri'));
+  check('a shape on a straight plane of the MRI is in the list, with its size, and the others are shown', said === '3' && shown && JSON.stringify(rows.find((k) => k[0] === 'straight')) === '["straight","MRI",false,18,"mm"]' && rows.filter((k) => k[2]).length === 2, JSON.stringify([said, shown, rows]));
+  await T(r, 't.goTo(x)', 'straight'); const out = JSON.parse(await r.evaluate((i) => window.__shell.hook().trace.exportJson({ on: i }), id)); check('... and it is saved as it was', JSON.stringify(out.annotations.find((k) => k.id === 'straight').geometry) === JSON.stringify(a.geometry) && out.annotations.length === 3); await r.context().close(); }
+
+// ---- large shapes: the boxes around them hold many voxels, and all come back
+{ const r = await open(URL1); await mri(r); await filled(r); await tool(r, 'polygon'); const b = await view(r, 0), um1 = await r.evaluate(() => window.__shell.current.sp[2] * window.__shell.hook().core.viewer.navigationState.zoomFactor.value), h = Math.round(20000 / um1);
+  for (const [i, dx] of [-60, 0, 60].entries()) { const c = [b.x + b.width / 2 + dx, b.y + b.height - h - 25]; for (const [u, v] of [[-h, -h], [h, -h], [h, h], [-h, h]]) { await r.mouse.click(Math.round(c[0] + u), Math.round(c[1] + v)); await r.waitForTimeout(150); } await r.keyboard.press('Enter'); await count(r, `0,${i + 1}`); }
+  await r.screenshot({ path: path.join(SHOTS, 'draw_mri_big.png') }); const big = await T(r, 't.regions().map((k) => Math.round(k.area))'), url = await r.evaluate(() => window.__shell.shareUrl()); await r.reload(); await mri(r); const back = await count(r, '0,3'); check('three shapes of 40 mm come back after a reload', back && big.every((k) => k > 1400), `${await n(r)} ${big}`);
+  const l = await open(url); await mri(l); check('... and from a link', await count(l, '0,3'), await n(l)); await l.context().close(); await r.context().close(); }
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 console.log(fails ? `${fails} failed` : 'all passed'); await browser.close(); srv.kill(); process.exit(fails ? 1 : 0);

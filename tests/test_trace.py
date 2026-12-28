@@ -399,6 +399,29 @@ def test_shapes_on_a_picture_that_is_cut_at_an_angle_are_filled_saved_opened_and
     assert json.loads(ng.trace.load_js(text)[0])["outlines"] == []
 
 
+def test_large_shapes_at_an_angle_stay_editable_and_a_file_with_too_many_still_opens(ng, monkeypatch):
+    # the box around a tilted shape is mostly empty (#461): the work is what the fill looks at, and the boxes have a limit of their own
+    vol = {"shape": [320, 320, 320], "voxel_size_um": [100.0] * 3, "origin_um": [0.0] * 3, "level": 0, "asset": "mri"}
+    r, data, edits, boxes = 0.5 ** 0.5, b"", [], 0
+    for i in range(3):
+        plane = {"point_um": [16000.0 + 500 * i, 16000.0, 16000.0], "a": [r, r, 0.0], "b": [0.0, 0.0, 1.0]}
+        meta, m = ng.trace.fill_tilted_js(json.dumps({"vertices": [[-20000, -14500], [-20000, 14500], [20000, 14500], [20000, -14500]], "plane": plane, "volume": vol}))
+        meta = json.loads(meta)
+        st = {"id": f"s{i}", "kind": "polygon", "closed": True, "fill": True, "mode": "add", "cls": 5, "axis": "z", "index": 0, "level": 0, "vertices": meta["vertices"],
+              "plane": plane, "author": "a1", "created": f"2026-12-28T00:00:0{i}Z", "label": {"text": "cortex", "source": "text", "class": 5}}
+        edits.append({"task": "regions", "box": meta["box"], "fill": 5, "offset": len(data), "length": int(m.size), "shape": st}); data += m.tobytes(); boxes += m.size
+    assert boxes > ng.trace.SPLIT_VOXELS
+    text = ng.trace.document_js(json.dumps(vol), json.dumps(edits), data, "a1", "d", None, tilted=True)
+
+    def outlines():
+        return json.loads(ng.trace.load_js(text, True)[0])["outlines"]
+    assert [("mask" in o, "fixed" in o) for o in outlines()] == [(True, False)] * 3
+    for name, low in (("PAGE_LABEL_BYTES", boxes + 1000), ("SPLIT_BOXES", boxes - 1)):      # too much to show, or too many boxes: it opens, and says why the shapes stay
+        with monkeypatch.context() as k:
+            k.setattr(ng.trace, name, low)
+            assert ["too large" in o.get("fixed", "") for o in outlines()] == [True] * 3
+
+
 def test_a_label_file_older_than_1_4_0_is_refused_before_anything_is_shown(ng):
     # the page does not open label files made before label schema 1.4.0 (#357): Load labels and a project file get the
     # reason, from hwseg.labels, and nothing is loaded or written
