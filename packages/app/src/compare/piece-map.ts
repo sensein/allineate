@@ -13,6 +13,8 @@ export type Line = [number, number, number, number];
 export interface Piece {
   /** as in the list of places */
   key: string;
+  /** what a person reads */
+  name: string;
   series: string;
   /** null: it does not cross the cut, or has no place */
   line: Line | null;
@@ -41,13 +43,24 @@ export function lineOf(m: Affine, box: readonly (readonly [number, number])[], c
   });
   return hits.length === 2 ? [...hits[0]!, ...hits[1]!] : null;
 }
-/** the pieces of a list of places (scripts/section_places.py) */
+/** `73 20211119h19m23s36` has two scans of sample 73: the day tells them apart */
+function nameIn(p: SlabPlaces, key: string): string {
+  const [sample = key, session] = key.split(' ');
+  const day = /^(\d{4})(\d\d)(\d\d)/.exec(session ?? '');
+  return day && Object.keys(p.slabs).filter((k) => k.startsWith(`${sample} `)).length > 1
+    ? `${sample} (${day.slice(1).join('-')})`
+    : sample;
+}
+/** the pieces of a list of places (scripts/section_places.py, scripts/slab_places.py), in the order that the list states */
 export function piecesOf(p: SlabPlaces, cut: Pick<MapOf, 'axis' | 'at_um'>): Piece[] {
-  return Object.entries(p.slabs).map(([key, s]): Piece => {
-    const first = Object.values(s.stains)[0];
+  const row = Object.entries(p.slabs).sort(([, a], [, b]) => (a.order ?? 0) - (b.order ?? 0));
+  return row.map(([key, s]): Piece => {
+    const all = Object.values(s.stains);
+    const first = all.find((q) => q.slab_from_mri_um) ?? all[0];
     const m = first?.slab_from_mri_um;
     return {
       key,
+      name: nameIn(p, key),
       series: s.series ?? '',
       line: m && s.box_um ? lineOf(m, s.box_um, cut) : null,
       ...(s.doubt || s.warn ? { doubt: s.doubt ?? s.warn } : {}),
@@ -57,7 +70,7 @@ export function piecesOf(p: SlabPlaces, cut: Pick<MapOf, 'axis' | 'at_um'>): Pie
 }
 /** the slabs of a stack (demo/stack-slabs.json), in the same map */
 export const piecesOfStack = (s: StackSlabs, cut: Pick<MapOf, 'axis' | 'at_um'>): Piece[] =>
-  Object.entries(s.slabs).map(([key, q]) => ({ key, series: '', line: lineOf(q.mri_to_slab_um, q.box_um, cut) }));
+  Object.entries(s.slabs).map(([key, q]) => ({ key, name: key, series: '', line: lineOf(q.mri_to_slab_um, q.box_um, cut) }));
 
 /** The piece whose line is nearest to a place of the cut, and the point of the reference on that line; null: none within `most` um. */
 export function pieceNear(
@@ -91,10 +104,20 @@ export interface PieceMapOptions {
   file(name: string): string;
   /** a person chose a piece; `at`: the point of the reference that was clicked */
   open(key: string, at: Point | null): Promise<void>;
+  /** a person closed the map */
+  close(): void;
 }
 /** how near a click must be to a line, pixels */
 const NEAR = 14;
-const COLORS = { now: '#ffffff', other: '#5ac86e', doubt: '#ffa028' };
+const COLORS = { now: '#ffffff', doubt: '#ffa028' };
+/** a color for each series, in the order in which they come */
+const SERIES = ['#5ac86e', '#c08cff', '#4fb3ff', '#ff7fa8'];
+/** the step to the piece before or after `now`, in the order of the list, among those that `may` be opened */
+export function stepFrom(pieces: readonly Piece[], now: string, by: number, may: (p: Piece) => boolean): Piece | undefined {
+  const i = pieces.findIndex((p) => p.key === now);
+  const row = by > 0 ? pieces.slice(i + 1) : pieces.slice(0, i < 0 ? undefined : i).reverse();
+  return row.find(may);
+}
 const ENDS: Record<MapOf['axis'], [string, string]> = { x: ['back', 'front'], y: ['left', 'right'], z: ['left', 'right'] };
 
 export function installPieceMap(o: PieceMapOptions) {
@@ -113,8 +136,11 @@ export function installPieceMap(o: PieceMapOptions) {
       Math.max(...pieces.flatMap((p) => (p.line ? [p.line[1], p.line[3]] : []))),
     ],
   ];
+  const colorOf = (s: string, i = series.indexOf(s)) => SERIES[Math.max(0, i) % SERIES.length]!;
+  const may = (p: Piece) => !p.no && (only === null || p.series === only);
   let now = '';
-  let shown = '';
+  /** the series that one steps through; null: all */
+  let only: string | null = null;
   let over = '';
   let busy = false;
   const NS = 'http://www.w3.org/2000/svg';
@@ -144,7 +170,7 @@ export function installPieceMap(o: PieceMapOptions) {
       text,
     );
   const [before, after] = [step(-1, '‹'), step(1, '›')];
-  const kinds = h('span', { className: 'pm-series', role: 'group', 'aria-label': 'Series' });
+  const kinds = h('span', { className: 'pm-series', role: 'group', 'aria-label': `Which ${what}s` });
   const mm = 10;
   const bar = h('div', { className: 'pm-bar' }, h('i', { style: `width:${(100 * mm * 1000) / W}%` }), `${mm} mm`);
   const out = h('details', { className: 'pm-out' });
@@ -153,33 +179,38 @@ export function installPieceMap(o: PieceMapOptions) {
   const box = h(
     'section',
     { id: 'piece-map', 'aria-label': 'Map', hidden: true },
-    h('h2', {}, `Map: choose a ${what}`),
+    h(
+      'div',
+      { className: 'pm-head' },
+      h('h2', {}, `Map: choose a ${what}`),
+      h('button', { type: 'button', title: 'Close the map', 'aria-label': 'Close the map', onclick: () => o.close() }, '×'),
+    ),
     kinds,
     h('div', { className: 'pm-pic' }, pic as unknown as HTMLElement),
     h('div', { className: 'pm-ends' }, h('span', {}, ENDS[map.axis][0]), h('span', {}, ENDS[map.axis][1])),
     bar,
     said,
     h('div', { className: 'pm-step' }, before, pick, after),
+    h('p', { className: 'pm-order' }, `${what.replace(/^./, (c) => c.toUpperCase())}s are ${map.order}.`),
     h(
       'div',
       { className: 'pm-key' },
       key(COLORS.now, `this ${what}`),
-      key(COLORS.other, `other ${what}s`),
-      key(COLORS.doubt, 'order in question', true),
+      ...(series.length ? series : [`other ${what}s`]).map((s, i) => key(colorOf(s, i), s)),
+      key(COLORS.doubt, map.doubt, true),
     ),
-    h(
-      'p',
-      {},
-      `${map.text}. Lines are the planes that stand for the ${what}s: an approximation. The places were found by software. Nobody has checked them.`,
-    ),
+    h('p', {}, `${map.text}. Each line is the plane of one ${what}: approximate, fitted by software. Nobody has checked the places.`),
     out,
   );
   o.root.append(box);
 
-  const mine = () => pieces.filter((p) => p.series === shown);
+  /** the piece on screen stays, also when it is of the other series */
+  const mine = () => pieces.filter((p) => only === null || p.series === only || p.key === now);
+  const nameOf = (k: string) => pieces.find((p) => p.key === k)?.name ?? k;
   const say = (t = '') => {
     const p = pieces.find((q) => q.key === over);
-    said.textContent = t || (p ? `${p.key}${p.doubt ? '. Order in question' : ''}` : now ? `${now} is open` : '');
+    const its = p && [p.name, p.series].filter(Boolean).join(', ');
+    said.textContent = t || (p ? `${its}${p.doubt ? `: ${map.doubt}` : ''}` : now ? `${nameOf(now)} is open` : '');
   };
   function draw() {
     const all = mine();
@@ -189,8 +220,8 @@ export function installPieceMap(o: PieceMapOptions) {
         .sort((p, q) => +(p.key === now) - +(q.key === now) || +(p.key === over) - +(q.key === over))
         .map((p) => {
           const [x0, y0, x1, y1] = p.line!;
-          const color = p.key === now ? COLORS.now : p.doubt ? COLORS.doubt : COLORS.other;
-          const wide = p.key === now ? 4 : p.key === over ? 3 : 1.4;
+          const color = p.key === now ? COLORS.now : p.doubt ? COLORS.doubt : colorOf(p.series);
+          const wide = p.key === now ? 4 : p.key === over ? 3 : 1.2;
           const l = svg('line', {
             x1: x0 - a0,
             y1: b1 - y0,
@@ -207,16 +238,21 @@ export function installPieceMap(o: PieceMapOptions) {
     );
     kinds.hidden = series.length < 2;
     kinds.replaceChildren(
-      ...series.map((s) => h('button', { type: 'button', 'aria-pressed': String(s === shown), onclick: () => ((shown = s), draw()) }, s)),
+      ...[null, ...series].map((s) =>
+        h(
+          'button',
+          { type: 'button', 'aria-pressed': String(s === only), onclick: () => ((only = s), draw()) },
+          s ?? (series.length === 2 ? 'both' : 'all'),
+        ),
+      ),
     );
     const open = all.filter((p) => !p.no);
     pick.replaceChildren(
       ...(open.some((p) => p.key === now) ? [] : [h('option', { value: '' }, `Choose a ${what}`)]),
-      ...open.map((p) => h('option', { value: p.key, selected: p.key === now }, `${p.key}${p.doubt ? ' (order in question)' : ''}`)),
+      ...open.map((p) => h('option', { value: p.key, selected: p.key === now }, `${p.name}${p.doubt ? ` (${map.doubt})` : ''}`)),
     );
-    const at = open.findIndex((p) => p.key === now);
-    before.disabled = busy || at === 0;
-    after.disabled = busy || at === open.length - 1;
+    before.disabled = busy || !stepFrom(pieces, now, -1, may);
+    after.disabled = busy || !stepFrom(pieces, now, 1, may);
     pick.disabled = busy;
     const none = all.filter((p) => p.no);
     const why = [...new Set(none.map((p) => p.no!))];
@@ -224,7 +260,7 @@ export function installPieceMap(o: PieceMapOptions) {
     const wasOpen = out.open;
     out.replaceChildren(
       h('summary', {}, `Not on the map: ${none.length}`),
-      ...why.map((w) => h('p', {}, `${none.filter((p) => p.no === w).map((p) => p.key).join(', ')}: ${w}.`)), // prettier-ignore
+      ...why.map((w) => h('p', {}, `${none.filter((p) => p.no === w).map((p) => p.name).join(', ')}: ${w}.`)), // prettier-ignore
     );
     out.open = wasOpen;
     say();
@@ -233,12 +269,12 @@ export function installPieceMap(o: PieceMapOptions) {
     if (!k || busy || (k === now && !at)) return;
     busy = true;
     draw();
-    say(`Opening ${k}…`);
+    say(`Opening ${nameOf(k)}…`);
     let failed = '';
     try {
       await o.open(k, at);
     } catch (e) {
-      failed = `${k} could not be opened: ${e instanceof Error ? e.message : String(e)}`;
+      failed = `${nameOf(k)} could not be opened: ${e instanceof Error ? e.message : String(e)}`;
     } finally {
       busy = false;
       draw();
@@ -246,9 +282,7 @@ export function installPieceMap(o: PieceMapOptions) {
     }
   }
   function next(by: number) {
-    const open = mine().filter((p) => !p.no);
-    const i = open.findIndex((p) => p.key === now);
-    const to = i < 0 ? open[by > 0 ? 0 : open.length - 1] : open[i + by];
+    const to = stepFrom(pieces, now, by, may);
     if (to) void go(to.key, null);
   }
   const under = (e: MouseEvent) => {
@@ -278,7 +312,6 @@ export function installPieceMap(o: PieceMapOptions) {
       box.hidden = false;
       if (k === now) return;
       now = k;
-      shown = pieces.find((p) => p.key === k)?.series ?? series[0] ?? '';
       draw();
     },
     hide: () => void (box.hidden = true),

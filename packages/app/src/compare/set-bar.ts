@@ -42,17 +42,20 @@ export interface SetBarOptions {
   pick(set: ViewSet | null): void;
   /** one more view with another sample */
   near(role: Role): void;
+  /** the map of all pieces beside the views; null: there is none now */
+  map?: { on(): boolean | null; press(): void };
 }
 const CHANNELS = 'Channels';
 const TIPS: Record<SetId | '', string> = {
   '': 'One view, with the channels as they are set',
   flip: 'One view: step through the stains with F',
   stains: 'Each stain in a view, and all of them combined',
-  mri: 'The MRI of the same brain, cut in the plane of the slab, and the photo of the section, beside the stains',
+  mri: 'The MRI of the same brain, cut in the plane of the slab, and the photo of the section, beside the stains, with a map of all slabs',
   samples: 'This sample and the next one of the list',
   results: 'What each model found, and your labels, side by side over the same image',
 };
-const REFERENCE_TIP = 'The reference at the same places beside the image, and a map to choose another piece';
+const referenceTip = (name: string, piece = 'slab') =>
+  `${name}, not of this brain, cut in the plane of the ${piece}, beside the image, with a map of all ${piece}s`;
 /** below this width the sets stand behind one button */
 const ROOM = 760;
 
@@ -135,6 +138,7 @@ export function installSetBar(o: SetBarOptions) {
       has?.stains,
       has?.others,
       no,
+      o.map?.on(),
     ]);
     if (key === drawn) return;
     drawn = key;
@@ -145,8 +149,11 @@ export function installSetBar(o: SetBarOptions) {
           'span',
           { className: 'vs-seg', role: 'group', 'aria-label': 'Views' },
           ...ids.map((id) => {
-            const b = button(name(id), `set-${id || 'channels'}`, id === 'mri' && has?.reference ? REFERENCE_TIP : TIPS[id], () =>
-              choose(id),
+            const b = button(
+              name(id),
+              `set-${id || 'channels'}`,
+              id === 'mri' && has?.reference ? referenceTip(has.reference, has.piece) : TIPS[id],
+              () => choose(id),
             );
             b.setAttribute('aria-pressed', String(id === now));
             return b;
@@ -172,6 +179,13 @@ export function installSetBar(o: SetBarOptions) {
     );
     add.disabled = (set?.views.length ?? 0) >= MAX_VIEWS;
     if (add.disabled) add.title = 'Four views at most';
+    const mapButton = () => {
+      const on = o.map?.on() ?? null;
+      if (on === null) return [];
+      const b = button('Map', 'set-map', `A map of all ${has?.piece ?? 'slab'}s, to choose another one`, () => o.map!.press());
+      b.setAttribute('aria-pressed', String(on));
+      return [b];
+    };
     o.bar.replaceChildren(
       ...(ids.length ? [sets] : []),
       ...(wide && set?.changed
@@ -180,6 +194,7 @@ export function installSetBar(o: SetBarOptions) {
       ...(wide && set
         ? [button('Layout ▾', 'set-layout', '', (e) => openMenu(e.currentTarget as HTMLElement, 'Layout', layoutRows())), add]
         : []),
+      ...mapButton(),
       h('span', { id: 'set-note', role: 'status' }, text),
       ...(text ? [button('OK', 'set-ok', 'Hide this note', () => say(''))] : []),
     );

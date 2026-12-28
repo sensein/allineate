@@ -60,3 +60,11 @@ def test_the_table_of_the_page():
             assert ("no" in stain) != ("slab_from_mri_um" in stain)
             if key in left:
                 assert stain["no"] == left[key]
+
+
+def test_the_map_follows_the_order_of_the_list():
+    order = {e["facts"]["section"]: e["facts"]["order"] for e in json.loads((ROOT / "demo/collections/001762.json").read_text())["entries"]}
+    rows = {k: v["order"] for k, v in TABLE["slabs"].items()}
+    assert len(set(rows.values())) == len(rows)
+    assert {k: int(v) for k, v in rows.items()} == {k: order[sp.whole(k)] for k in rows}
+    assert sp.order_of({"c09s75": 149}, "c09s75b") == 149.1 and sp.order_of({"c09s40": 79}, "c09s40") == 79

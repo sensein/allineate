@@ -239,6 +239,8 @@ export interface ShellLike extends ExploreShell {
     layout?: Layout;
     /** an opened image (#269) */
     image?: { files: readonly { dandi?: { asset: string; path: string } }[] };
+    /** what the bar at the top says of it, where the data have words for it */
+    called?: string;
   } | null;
 }
 export interface ModesApi {
@@ -2818,10 +2820,11 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const none = cur ? undefined : document.body.dataset.hwNone; // what is said while no slab is chosen (a link to other data)
     const full = `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}`;
     dataLine.title = `${image ?? full}. Click for the samples (Explore)`;
+    const called = image && cur?.called;
     dataLine.textContent =
       session.mode === 'annotate' && !image && !none
         ? `${at.sub} · ${at.sample}${at.mode === 'strip' ? ` · ${where}` : ''}${cur ? '' : ' …'}`
-        : (image ?? none ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? '' : ' …'}`);
+        : called || image || none || `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? '' : ' …'}`;
   }
   let tick = 0;
   setInterval(() => {

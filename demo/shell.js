@@ -494,11 +494,11 @@ function fitResults(h) {
 }
 /** the stains of the slab's acquisition; after a set has started, those that can be shown */
 const stainsOf = (c) => c.stains || PRIMARY.concat(assets.map((a) => a.stain)).filter((st, i, l) => l.indexOf(st) === i && assets.some((a) => a.stain === st && a.sub === c.at.sub && a.sample === c.at.sample && a.session === c.at.session && !c.skip.includes(a.zarr)));
-let slabHas = null, layersKey = '';                                                               // the row stays where it is while the next slab opens: the image must not move under the mouse
-const setBar = installSetBar({ bar: $('setbar'), has: () => { if (current) slabHas = has_(current); const m = modeNow(); return !m || SET_MODES.includes(m) ? slabHas : null; }, views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate', shown: () => { const h = hook(); return h && h.ready ? h.core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => channels.stainOf(l)) : []; },
+const MAP_WIDE = 340, mapWish = {}; let mapHere = null; let slabHas = null, layersKey = '';                                                               // the row stays where it is while the next slab opens: the image must not move under the mouse
+const setBar = installSetBar({ bar: $('setbar'), has: () => { if (current) slabHas = has_(current); const m = modeNow(); return !m || SET_MODES.includes(m) ? slabHas : null; }, views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate', map: { on: () => (mapHere ? document.body.classList.contains('hw-map') : null), press: () => pressMap() }, shown: () => { const h = hook(); return h && h.ready ? h.core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => channels.stainOf(l)) : []; },
   pick(set) { const h = hook(); if (draws(h)) return setBar.say(DRAWN_FIRST); setBar.say(''); viewSet = withLooks(set && h && h.sets && h.sets.on && h.sets.colored() ? inColors(set) : set); forgetPhotos(PHOTO_LATE); if (h && h.sets && h.sets.on) h.sets.stop(); syncSets(); },
   near: (role) => void showBeside(role) });
-function refreshSets() { setBar.refresh(); document.body.classList.toggle('hw-sets', !$('setbar').hidden); document.body.classList.toggle('hw-views', setsOn()); if (window.__modes) { window.__modes.scaleBar(); window.__modes.updatePlane(); } showMap(); }
+function refreshSets() { if (current && current.image) current.called = calledNow(current); showMap(); setBar.refresh(); document.body.classList.toggle('hw-sets', !$('setbar').hidden); document.body.classList.toggle('hw-views', setsOn()); if (window.__modes) { window.__modes.scaleBar(); window.__modes.updatePlane(); } }
 // The MRI of the same brain and the photo of the section in the space of a slab: slab-places.json and photo-places.json say where they lie, and are read once, when a slab of
 // that brain is on screen. The photo itself is read when a view shows it.
 let places = null, photoPlaces = null, placesAsked = null, placesFailed = {};
@@ -554,24 +554,38 @@ function referenceBeside(c) {
   const at = r.list && !r.failed && pieceNow(c, r), b = r.failed ? { no: r.failed } : at && mriFor(r.list, at) || { no: `This image is not in the list of places in the ${r.name.toLowerCase()}.` };
   return b.no ? { list: [], has: { ...has, others: [], missing: { mri: b.no } } } : { list: [b], has: { ...has, others: ['mri'] } };
 }
-/** the map of the pieces beside the views, while a person looks at the reference (packages/app/src/compare/piece-map.ts) */
+/** the map of all pieces for the one on screen, slab or section alike: the list of places, its name in it, and how another one is opened; null: there is no map now */
+function mapOf(c) {
+  if (!c || !wantsMri(viewSet) || !SET_MODES.includes(modeNow())) return null;
+  if (isSlab(c)) return hasPlaces(c) && places && places.map ? { file: 'slab-places.json', places, key: `${c.at.sample} ${c.at.session}`, at: (n = c) => ({ sample: n.at.sample, session: n.at.session, stain: n.at.stain, sp: n.sp, off: n.off, corrected: !!n.joins && !filesPlaces() }), open: (key, stains) => openSlabOf(c, key, stains) } : null;
+  const r = refOf(c); return r && r.list && r.list.map ? { file: r.places.file, places: r.list, key: (pieceNow(c, r) || { sample: '' }).sample, at: (n = c) => pieceNow(n, r), open: (key, stains) => openSection(r, key, stains) } : null;
+}
+// It opens by itself in Explore where the views keep 860 px beside it, enough for two in a row; the button "Map" of the row opens and closes it. What a person chose stays, for each mode
+const mapOpens = () => { const m = modeNow(), wide = innerWidth > 1000; return mapWish[m] ?? (m === 'explore' && wide && document.querySelector('main').clientWidth + (document.body.classList.contains('hw-map') ? MAP_WIDE : 0) - MAP_WIDE > 860); };
 function showMap() {
-  const c = current; if (!c && viewSet) return; const r = wantsMri(viewSet) && SET_MODES.includes(modeNow()) ? refOf(c) : null, on = !!(r && r.list && r.list.map); document.body.classList.toggle('hw-map', on);
+  const c = current; if (!c && viewSet) return; const m = mapHere = mapOf(c), on = !!m && mapOpens(); document.body.classList.toggle('hw-map', on); document.body.classList.toggle('hw-ref', !!c && !!c.image && wantsMri(viewSet) && !!refOf(c));
   if (!on) { if (pieceMap) pieceMap.map.hide(); return; }
   mapLoads ||= import('./piece-map.js').catch((e) => { mapLoads = null; banner.log(`the map is not available: ${e.message}`, 'error'); });
-  mapLoads.then((m) => { if (!m || current !== c || !document.body.classList.contains('hw-map')) return; const { file } = r.places;
-    if (!pieceMap || pieceMap.file !== file) { if (pieceMap) pieceMap.map.remove(); pieceMap = { file, map: m.installPieceMap({ root: document.querySelector('main'), places: r.list, file: (n) => new URL(n, location.href).href, open: (key, at) => openPiece(m, key, at) }) }; }
-    pieceMap.map.show((pieceNow(c, r) || { sample: '' }).sample); });
+  mapLoads.then((lib) => { if (!lib || current !== c || !document.body.classList.contains('hw-map')) return;
+    if (!pieceMap || pieceMap.file !== m.file) { if (pieceMap) pieceMap.map.remove(); pieceMap = { file: m.file, map: lib.installPieceMap({ root: document.querySelector('main'), places: m.places, file: (n) => new URL(n, location.href).href, open: (key, at) => openPiece(lib, key, at), close: () => pressMap(false) }) }; }
+    pieceMap.map.show(m.key); });
 }
+function pressMap(on = !document.body.classList.contains('hw-map')) { mapWish[modeNow()] = on; refreshSets(); }
+addEventListener('resize', () => { if (mapHere) refreshSets(); });
 /** opens another piece of the map: the same kind of image as on screen if it has one; `at`: at this point of the reference */
-async function openPiece(m, key, at) {
-  const r = refOf(current); if (!r || !r.list) return; const all = r.list.slabs[key].stains, mine = pieceNow(current, r); if (mine && mine.sample === key) { const h = hook(), to = at && h && h.ready && m.inSlab(r.list, mine, at); if (to) await m.goTo(h.core, () => { const q = hook(); return q && q.ready && q.core || null; }, to); return; }
-  const { image } = mine && all[mine.stain] && !all[mine.stain].no ? all[mine.stain] : Object.values(all)[0];
-  const d = await fetch(`collections/${r.entries}`).then((q) => (q.ok ? q.json() : Promise.reject(new Error('the list of images did not come')))), e = d.entries.find((q) => q.path.endsWith(`/${image}`)); if (!e) throw new Error('it is not in the list of images');
-  await openEntry({ assets: [{ dandiset: r.at.dandiset, version: r.at.version, path: e.path, ...e.open.assets[0] }], facts: [e.facts] });
-  const c = current, n = c && refOf(c), to = at && n && n.at.path === e.path && m.inSlab(n.list, pieceNow(c, n), at); if (!to) return;
-  const core = () => { const h = current === c && hook(); return h && h.ready && h.core || null; }, its = await m.until(core); if (its) await m.goTo(its, core, to);
+async function openPiece(lib, key, at) {
+  const m = mapOf(current); if (!m) return; const its = m.at(); let c = current;
+  if (m.key !== key) { const all = m.places.slabs[key].stains, ok = (st) => all[st] && all[st].slab_from_mri_um; await m.open(key, [...(its && ok(its.stain) ? [its.stain] : []), ...Object.keys(all).filter(ok)]); c = current; }
+  const n = at && c && mapOf(c), to = n && n.key === key && n.at(c) && lib.inSlab(n.places, n.at(c), at); if (!to) return;
+  const core = () => { const h = current === c && hook(); return h && h.ready && h.core || null; }, now = await lib.until(core); if (now) await lib.goTo(now, core, to);
 }
+async function openSection(r, key, stains) {
+  const { image } = r.list.slabs[key].stains[stains[0]], d = await fetch(`collections/${r.entries}`).then((q) => (q.ok ? q.json() : Promise.reject(new Error('the list of images did not come')))), e = d.entries.find((q) => q.path.endsWith(`/${image}`)); if (!e) throw new Error('it is not in the list of images');
+  await openEntry({ assets: [{ dandiset: r.at.dandiset, version: r.at.version, path: e.path, ...e.open.assets[0] }], facts: [e.facts] });
+}
+async function openSlabOf(c, key, stains) { const [sample, session] = key.split(' '); await openSample({ sub: c.at.sub, sample, session, stain: stains[0] }); }
+/** the section on screen in the words of the slabs, in the bar at the top: whose brain, how it was stained or taken, and which one */
+const calledNow = (c) => { const r = refOf(c), p = r && c.image.planes && c.image.planes[0]; return p && p.section ? [(/(?:^|\/)sub-([^/_]+)/.exec(r.at.path) || [])[1], p.contrast, `${r.piece} ${p.section}`].filter(Boolean).join(' · ') : ''; };
 /** the pictures that can stand beside the stains of a slab: { list, has } (has: for the view sets) */
 function besideOf(c) {
   if (c.image) return referenceBeside(c);

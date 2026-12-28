@@ -639,7 +639,7 @@ function pieceOf(p, path) {
 function mriFor(p, at) {
   const slab = rowOf(p, at);
   if (!slab) return null;
-  const { called = "MRI", says } = p.mri;
+  const { called = "MRI", words = "MRI", error: known2 } = p.mri;
   const piece = p.piece ?? "slab";
   const { stains, page, warn, doubt } = slab;
   const own = stains[at.stain];
@@ -665,11 +665,11 @@ function mriFor(p, at) {
       no: `The MRI cannot be shown for this image: its voxels are drawn ${+at.sp[1].toFixed(3)} µm high, and the fit has ${high} µm.`
     };
   const [off, of] = own?.off_mm ? [own.off_mm, at.stain] : [stains[by].off_mm, by];
-  const error = off ? offText(off, of, by) : "error not known";
+  const error = off ? known2?.replace("{off}", String(off)) ?? offText(off, of, by) : "error not known";
   const beside = fixed ? [] : misplaced.filter((s) => s !== at.stain);
   const text = [
-    `${called.replace(/^./, (c) => c.toUpperCase())}, cut in this plane.`,
-    says?.replace("{off}", String(off ?? "?")) ?? `Approximate: fitted by software${by === at.stain ? "" : ` for ${by}`}, ${error}, not checked.`,
+    `${words}, cut in this plane.`,
+    `Approximate: fitted by software${by === at.stain ? "" : ` for ${by}`}, ${error}, not checked.`,
     ...warn ? [`${warn} The lab has not confirmed this.`] : [],
     ...doubt ? [`This ${piece} ${doubt}.`] : [],
     ...fixed ? [] : strayText(out, own?.moved_mm),
@@ -693,7 +693,7 @@ function mriFor(p, at) {
     },
     ...drawOn ? { drawOn } : {},
     text,
-    trust: says ? text : trust(of, off),
+    trust: p.mri.trust?.replace("{off}", String(off ?? "?")) ?? trust(of, off),
     ...warn ? { ask: `${warn} The MRI is cut where the tissue fits. The lab has not confirmed this.` } : {}
   };
 }
@@ -1080,11 +1080,11 @@ var TIPS = {
   "": "One view, with the channels as they are set",
   flip: "One view: step through the stains with F",
   stains: "Each stain in a view, and all of them combined",
-  mri: "The MRI of the same brain, cut in the plane of the slab, and the photo of the section, beside the stains",
+  mri: "The MRI of the same brain, cut in the plane of the slab, and the photo of the section, beside the stains, with a map of all slabs",
   samples: "This sample and the next one of the list",
   results: "What each model found, and your labels, side by side over the same image"
 };
-var REFERENCE_TIP = "The reference at the same places beside the image, and a map to choose another piece";
+var referenceTip = (name2, piece = "slab") => `${name2}, not of this brain, cut in the plane of the ${piece}, beside the image, with a map of all ${piece}s`;
 var ROOM = 760;
 function installSetBar(o) {
   const doc = o.bar.ownerDocument;
@@ -1160,7 +1160,8 @@ function installSetBar(o) {
       wide,
       has?.stains,
       has?.others,
-      no
+      no,
+      o.map?.on()
     ]);
     if (key === drawn) return;
     drawn = key;
@@ -1173,7 +1174,7 @@ function installSetBar(o) {
         const b = button(
           name2(id),
           `set-${id || "channels"}`,
-          id === "mri" && has?.reference ? REFERENCE_TIP : TIPS[id],
+          id === "mri" && has?.reference ? referenceTip(has.reference, has.piece) : TIPS[id],
           () => choose(id)
         );
         b.setAttribute("aria-pressed", String(id === now));
@@ -1200,10 +1201,18 @@ function installSetBar(o) {
     );
     add.disabled = (set2?.views.length ?? 0) >= MAX_VIEWS;
     if (add.disabled) add.title = "Four views at most";
+    const mapButton = () => {
+      const on = o.map?.on() ?? null;
+      if (on === null) return [];
+      const b = button("Map", "set-map", `A map of all ${has?.piece ?? "slab"}s, to choose another one`, () => o.map.press());
+      b.setAttribute("aria-pressed", String(on));
+      return [b];
+    };
     o.bar.replaceChildren(
       ...ids.length ? [sets] : [],
       ...wide && set2?.changed ? [h("span", { className: "vs-changed" }, "changed"), button(`Back to ${name2(now)}`, "set-back", "", () => choose(now))] : [],
       ...wide && set2 ? [button("Layout ▾", "set-layout", "", (e) => openMenu(e.currentTarget, "Layout", layoutRows())), add] : [],
+      ...mapButton(),
       h("span", { id: "set-note", role: "status" }, text),
       ...text ? [button("OK", "set-ok", "Hide this note", () => say(""))] : []
     );

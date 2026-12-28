@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { inMri, inSlab, type StackSlabs } from '../src/compare/in-stack.js';
-import { lineOf, pieceNear, piecesOf, piecesOfStack } from '../src/compare/piece-map.js';
+import { lineOf, pieceNear, piecesOf, piecesOfStack, stepFrom } from '../src/compare/piece-map.js';
 import { apply, mriFor, pieceOf, type Affine, type Beside, type SlabGrid, type SlabPlaces } from '../src/compare/slab-mri.js';
 import { defaultSets, fitTo, setName } from '../src/compare/view-set.js';
 
@@ -58,9 +58,41 @@ describe('the line of a piece in a cut through its reference', () => {
     ];
     const box: [number, number][] = [[-1000, 1000], [0, 3000], [0, 0]]; // prettier-ignore
     const at = { axis: 'x', at_um: 200 } as const;
-    const pieces = [{ key: 'a', series: '', line: lineOf(m, box, at) }];
+    const pieces = [{ key: 'a', name: 'a', series: '', line: lineOf(m, box, at) }];
     expect(pieceNear(pieces, at, 540, 1000, 100)).toEqual({ piece: pieces[0], at: [200, 500, 1000] });
     expect(pieceNear(pieces, at, 700, 1000, 100)).toBeNull();
+  });
+});
+
+describe('the row of the pieces', () => {
+  it('two series take turns, by the order that the list states; one can step in one of them', () => {
+    const all = piecesOf(sections, cut);
+    expect(all.slice(0, 5).map((p) => p.name)).toEqual(['c09s01', 'c19s01', 'c09s02', 'c19s02', 'c09s03']);
+    expect(new Set(all.map((p) => p.series)).size).toBe(2);
+    const next = (k: string, by: number, may = (p: { no?: string; series: string }) => !p.no) => stepFrom(all, k, by, may)?.name;
+    expect(next('c19s30', 1)).toBe('c09s31');
+    expect(next('c19s30', -1)).toBe('c09s30');
+    expect(next('c19s30', 1, (p) => !p.no && p.series === 'Nissl')).toBe('c09s31');
+    expect(next('c09s31', 1, (p) => !p.no && p.series === 'Nissl')).toBe('c09s32');
+    expect(next('c19s28', 1)).toBe('c09s29');
+    expect(next('c09s29', 1)).toBe('c09s30'); // tracer 29 is left out
+    expect(next('c09s01', -1)).toBeUndefined();
+  });
+  it('slabs follow each other along the brain, as in the list of Explore, and each with a place has a line', () => {
+    const slabs = file<SlabPlaces>('slab-places.json');
+    const all = piecesOf(slabs, slabs.map!);
+    const at = file<{ subjects: Record<string, Record<string, [number]>> }>('positions.json').subjects.MITU01!;
+    const um = all.map((p) => at[p.key.split(' ')[0]!]?.[0]).filter((v) => v !== undefined);
+    expect(um).toEqual([...um].sort((a, b) => a - b));
+    expect(all.filter((p) => !p.no && !p.line).length).toBeLessThan(3);
+    expect(all.filter((p) => p.name.includes('(')).map((p) => p.name)).toEqual(
+      expect.arrayContaining(['73 (2021-08-15)', '73 (2021-11-19)']),
+    );
+    // the same line as from the matrix of the stack, to a few mm
+    const other = new Map(piecesOfStack(stack, slabs.map!).map((p) => [p.key, p.line]));
+    const far = all.flatMap((p) => (p.line && other.get(p.key) ? p.line.map((v, i) => Math.abs(v - other.get(p.key)![i]!)) : []));
+    expect(far.sort((a, b) => a - b)[Math.floor(far.length / 2)]).toBeLessThan(300);
+    expect(far.at(-1)).toBeLessThan(6000);
   });
 });
 
@@ -76,7 +108,7 @@ describe('a section beside its template', () => {
     expect(b.called).toBe('template');
     expect(b.drawOn).toBeUndefined(); // no shape can be drawn on the template
     expect(b.text).toMatch(
-      /^Template, cut in this plane\. Approximate: one flat plane .* about [\d.]+ mm off it\. .* Nobody has checked it\./,
+      /^Template, not of this brain, cut in this plane\. Approximate: fitted by software, one flat plane about [\d.]+ mm off .*, not checked\./,
     );
   });
   it('counts planes along z, where the image has no size', () => {

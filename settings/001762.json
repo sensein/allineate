@@ -70,7 +70,8 @@
     "sections": {
       "store": "$STACK_DATA/store/labels/derivatives/labels/sub-MR243/micr/sub-MR243_desc-labels_dseg.ome.zarr",
       "store_name": "derivatives/labels/sub-MR243/micr/sub-MR243_desc-labels_dseg.ome.zarr",
-      "field": "coordinateTransformations/template",
+      "sections": { "dandiset": "001762", "version": "draft", "path": "derivatives/labels/sections.tsv" },
+    "field": "coordinateTransformations/template",
       "jump_um": 340,
       "labels": true
     },
@@ -140,6 +141,7 @@
       "version": "draft",
       "path": "derivatives/labels/sub-MR243/micr/sub-MR243_desc-labels_dseg.ome.zarr"
     },
+    "sections": { "dandiset": "001762", "version": "draft", "path": "derivatives/labels/sections.tsv" },
     "field": "coordinateTransformations/template",
     "image": {
       "dandiset": "001372",
@@ -157,9 +159,13 @@
     "map": {
       "axis": "x",
       "at_um": 3000,
-      "text": "A cut from back to front, 3 mm to the right of the middle"
+      "text": "The template, not of this brain, cut from back to front, 3 mm to the right of the middle",
+      "order": "ordered by sample number",
+      "doubt": "order in question"
     },
-    "text": "Approximate: one flat plane in place of the stored map of points, about {off} mm off it. The place was found by software. Nobody has checked it.",
+    "words": "Template, not of this brain",
+    "error": "one flat plane about {off} mm off the stored map of points",
+    "trust": "The template was placed automatically. One flat plane stands for the map of points that the dataset stores, about {off} mm off it. How good that map is, nobody has checked.",
     "no_place": "it has no place in the template",
     "leave_out": {
       "c19s29": "it was left out, because it has a bright field image only and no dark field",

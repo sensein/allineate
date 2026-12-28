@@ -3,16 +3,20 @@
 
   python scripts/slab_places.py
   python scripts/slab_places.py --moves    only lays the later moves on the file that is there; needs no archive
+  python scripts/slab_places.py --map      only makes the map again: the order and the box of each slab, and demo/slab-map.webp
 
 Reads docs/models/runs/stack/slabs.json (docs/models/STACK.md) and demo/assets.json. When the fit is repeated, run it again: the file says
 from which data it was made and on which day. A matrix takes um in the space of the MRI (its x, y, z) to the um that the files of a stain
 state for its strips. So it belongs to the places stated there. `page` says which stain's matrix holds for all stains at the corrected
 places, and how far the slab is moved down there.
+For the map (packages/app/src/compare/piece-map.ts) each slab has its `order` along the brain, that of demo/positions.json as in the list of
+Explore, and the box of its tissue in the space of its first matrix, from demo/stack-slabs.json. The map is a cut through the MRI.
 `moved_mm` lists the strips of a stain that the files put elsewhere than the corrected places have them. Needs the archive for the stated places.
 """
 
 import datetime
 import json
+import re
 import sys
 import urllib.request
 from collections import Counter
@@ -39,6 +43,13 @@ MRI = {
     "shape": [1400, 1600, 640],
     "voxel_um": [119.99999731779099, 119.99999731779099, 119.99999731779099],
     "dandiset": "000026",
+}
+MAP = {
+    "axis": "x",
+    "at_um": 12000,
+    "text": "The MRI of this same brain, cut from back to front",
+    "order": "ordered by place along the brain",
+    "doubt": "number or place in question",
 }
 # A strip whose stated place is further than this from the corrected one, um: two voxels of the MRI, so one can see that it does not fit
 MOVED_UM = 240
@@ -86,6 +97,44 @@ def move(data):
                 e["off_mm"] = None
     rows = data.pop("slabs")                # last in the file, one slab on a line
     return {**data, "moves": moves["date"], "slabs": rows}
+
+
+def with_map(data):
+    """The order of the slabs along the brain, and the box of the tissue of each; then the cut through the MRI."""
+    stack = json.loads((ROOT / "demo" / "stack-slabs.json").read_text())["slabs"]
+    along = json.loads((ROOT / "demo" / "positions.json").read_text())["subjects"]["MITU01"]
+    at = {k: v[0] for k, v in along.items()}
+    # one without a position stands behind the slab of the same number
+    row = sorted(data["slabs"], key=lambda k: (at.get(k.split()[0], at.get(re.match(r"\d+", k)[0], 0)), k.split()[0] not in at, k))
+    for i, key in enumerate(row):
+        slab = data["slabs"][key]
+        slab["order"] = i + 1
+        slab.pop("box_um", None)
+        m = next((np.array(e["slab_from_mri_um"]) for e in slab["stains"].values() if "slab_from_mri_um" in e), None)
+        if m is None or key not in stack:
+            continue
+        # the stack has the slab in a space of its own, turned a little: the middle moves, and the sides keep their lengths there
+        box, back = np.array(stack[key]["box_um"], float), np.array(inverse(stack[key]["mri_to_slab_um"]))
+        turn = m[:, :3] @ back[:, :3]
+        middle, half = turn @ box.mean(1) + m[:, :3] @ back[:, 3] + m[:, 3], np.linalg.norm(turn, axis=0) * (box[:, 1] - box[:, 0]) / 2
+        slab["box_um"] = [[round(float(c - h)), round(float(c + h))] for c, h in zip(middle, half, strict=True)]
+    rows = data.pop("slabs")
+    return {**data, "map": {**MAP, "picture": cut_of_mri()}, "slabs": rows}
+
+
+def cut_of_mri(level=2):
+    """The cut through the MRI for the map, front at the right and up is up: a small picture. Returns where it lies, um"""
+    import zarr
+    from PIL import Image
+
+    v = zarr.open_array(MRI["url"].split("|")[0] + str(level), mode="r")
+    um = [s * 2**level for s in MRI["voxel_um"]]  # z, y, x
+    first = [MRI["origin_um"][k] + (n - s) / 2 for k, n, s in zip("zyx", um, MRI["voxel_um"], strict=True)]
+    p = np.asarray(v[0, 0, :, :, round((MAP["at_um"] - first[2]) / um[2])])
+    lo, hi = MRI["range"]
+    Image.fromarray(np.uint8(np.clip((p[::-1] - lo) / (hi - lo), 0, 1) * 255)).save(OUT.with_name("slab-map.webp"), quality=80)
+    edge = [[round(first[k] - um[k] / 2), round(first[k] + um[k] * (p.shape[k] - 0.5))] for k in (1, 0)]
+    return {"file": "slab-map.webp", "um": edge}
 
 
 def write(data):
@@ -159,6 +208,8 @@ def moved(table, name, stain, down, entry, assets):
 def main():
     if "--moves" in sys.argv[1:]:
         return write(move(json.loads(OUT.read_text())))
+    if "--map" in sys.argv[1:]:
+        return write(with_map(json.loads(OUT.read_text())))
     fit = json.loads((ROOT / FIT).read_text())
     assets = {a["zarr"]: a for a in json.loads((ROOT / "demo" / "assets.json").read_text())}
     sessions = {}
@@ -218,7 +269,7 @@ def main():
         "mri": MRI,
         "slabs": dict(sorted(slabs.items())),
     }
-    write(move(data))
+    write(with_map(move(data)))
     n = sum("slab_from_mri_um" in e for s in slabs.values() for e in s["stains"].values())
     print(f"{OUT.name}: {len(slabs)} slabs, {n} images with a place, {OUT.stat().st_size} bytes")
 

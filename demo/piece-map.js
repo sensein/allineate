@@ -236,12 +236,20 @@ function lineOf(m, box, cut) {
   });
   return hits.length === 2 ? [...hits[0], ...hits[1]] : null;
 }
+function nameIn(p, key) {
+  const [sample = key, session] = key.split(" ");
+  const day = /^(\d{4})(\d\d)(\d\d)/.exec(session ?? "");
+  return day && Object.keys(p.slabs).filter((k) => k.startsWith(`${sample} `)).length > 1 ? `${sample} (${day.slice(1).join("-")})` : sample;
+}
 function piecesOf(p, cut) {
-  return Object.entries(p.slabs).map(([key, s]) => {
-    const first = Object.values(s.stains)[0];
+  const row = Object.entries(p.slabs).sort(([, a], [, b]) => (a.order ?? 0) - (b.order ?? 0));
+  return row.map(([key, s]) => {
+    const all = Object.values(s.stains);
+    const first = all.find((q) => q.slab_from_mri_um) ?? all[0];
     const m = first?.slab_from_mri_um;
     return {
       key,
+      name: nameIn(p, key),
       series: s.series ?? "",
       line: m && s.box_um ? lineOf(m, s.box_um, cut) : null,
       ...s.doubt || s.warn ? { doubt: s.doubt ?? s.warn } : {},
@@ -249,7 +257,7 @@ function piecesOf(p, cut) {
     };
   });
 }
-var piecesOfStack = (s, cut) => Object.entries(s.slabs).map(([key, q]) => ({ key, series: "", line: lineOf(q.mri_to_slab_um, q.box_um, cut) }));
+var piecesOfStack = (s, cut) => Object.entries(s.slabs).map(([key, q]) => ({ key, name: key, series: "", line: lineOf(q.mri_to_slab_um, q.box_um, cut) }));
 function pieceNear(pieces, cut, a, b, most) {
   let best = null;
   for (const piece of pieces) {
@@ -268,7 +276,13 @@ function pieceNear(pieces, cut, a, b, most) {
   return { piece: best.piece, at };
 }
 var NEAR = 14;
-var COLORS = { now: "#ffffff", other: "#5ac86e", doubt: "#ffa028" };
+var COLORS = { now: "#ffffff", doubt: "#ffa028" };
+var SERIES = ["#5ac86e", "#c08cff", "#4fb3ff", "#ff7fa8"];
+function stepFrom(pieces, now, by, may) {
+  const i = pieces.findIndex((p) => p.key === now);
+  const row = by > 0 ? pieces.slice(i + 1) : pieces.slice(0, i < 0 ? void 0 : i).reverse();
+  return row.find(may);
+}
 var ENDS = { x: ["back", "front"], y: ["left", "right"], z: ["left", "right"] };
 function installPieceMap(o) {
   const { places } = o;
@@ -286,8 +300,10 @@ function installPieceMap(o) {
       Math.max(...pieces.flatMap((p) => p.line ? [p.line[1], p.line[3]] : []))
     ]
   ];
+  const colorOf = (s, i = series.indexOf(s)) => SERIES[Math.max(0, i) % SERIES.length];
+  const may = (p) => !p.no && (only === null || p.series === only);
   let now = "";
-  let shown = "";
+  let only = null;
   let over = "";
   let busy = false;
   const NS = "http://www.w3.org/2000/svg";
@@ -315,7 +331,7 @@ function installPieceMap(o) {
     text
   );
   const [before, after] = [step(-1, "‹"), step(1, "›")];
-  const kinds = h("span", { className: "pm-series", role: "group", "aria-label": "Series" });
+  const kinds = h("span", { className: "pm-series", role: "group", "aria-label": `Which ${what}s` });
   const mm = 10;
   const bar = h("div", { className: "pm-bar" }, h("i", { style: `width:${100 * mm * 1e3 / W}%` }), `${mm} mm`);
   const out = h("details", { className: "pm-out" });
@@ -323,40 +339,44 @@ function installPieceMap(o) {
   const box = h(
     "section",
     { id: "piece-map", "aria-label": "Map", hidden: true },
-    h("h2", {}, `Map: choose a ${what}`),
+    h(
+      "div",
+      { className: "pm-head" },
+      h("h2", {}, `Map: choose a ${what}`),
+      h("button", { type: "button", title: "Close the map", "aria-label": "Close the map", onclick: () => o.close() }, "×")
+    ),
     kinds,
     h("div", { className: "pm-pic" }, pic),
     h("div", { className: "pm-ends" }, h("span", {}, ENDS[map.axis][0]), h("span", {}, ENDS[map.axis][1])),
     bar,
     said,
     h("div", { className: "pm-step" }, before, pick, after),
+    h("p", { className: "pm-order" }, `${what.replace(/^./, (c) => c.toUpperCase())}s are ${map.order}.`),
     h(
       "div",
       { className: "pm-key" },
       key(COLORS.now, `this ${what}`),
-      key(COLORS.other, `other ${what}s`),
-      key(COLORS.doubt, "order in question", true)
+      ...(series.length ? series : [`other ${what}s`]).map((s, i) => key(colorOf(s, i), s)),
+      key(COLORS.doubt, map.doubt, true)
     ),
-    h(
-      "p",
-      {},
-      `${map.text}. Lines are the planes that stand for the ${what}s: an approximation. The places were found by software. Nobody has checked them.`
-    ),
+    h("p", {}, `${map.text}. Each line is the plane of one ${what}: approximate, fitted by software. Nobody has checked the places.`),
     out
   );
   o.root.append(box);
-  const mine = () => pieces.filter((p) => p.series === shown);
+  const mine = () => pieces.filter((p) => only === null || p.series === only || p.key === now);
+  const nameOf = (k) => pieces.find((p) => p.key === k)?.name ?? k;
   const say = (t = "") => {
     const p = pieces.find((q) => q.key === over);
-    said.textContent = t || (p ? `${p.key}${p.doubt ? ". Order in question" : ""}` : now ? `${now} is open` : "");
+    const its = p && [p.name, p.series].filter(Boolean).join(", ");
+    said.textContent = t || (p ? `${its}${p.doubt ? `: ${map.doubt}` : ""}` : now ? `${nameOf(now)} is open` : "");
   };
   function draw() {
     const all = mine();
     lines.replaceChildren(
       ...all.filter((p) => p.line).sort((p, q) => +(p.key === now) - +(q.key === now) || +(p.key === over) - +(q.key === over)).map((p) => {
         const [x0, y0, x1, y1] = p.line;
-        const color = p.key === now ? COLORS.now : p.doubt ? COLORS.doubt : COLORS.other;
-        const wide = p.key === now ? 4 : p.key === over ? 3 : 1.4;
+        const color = p.key === now ? COLORS.now : p.doubt ? COLORS.doubt : colorOf(p.series);
+        const wide = p.key === now ? 4 : p.key === over ? 3 : 1.2;
         const l = svg("line", {
           x1: x0 - a0,
           y1: b1 - y0,
@@ -373,16 +393,21 @@ function installPieceMap(o) {
     );
     kinds.hidden = series.length < 2;
     kinds.replaceChildren(
-      ...series.map((s) => h("button", { type: "button", "aria-pressed": String(s === shown), onclick: () => (shown = s, draw()) }, s))
+      ...[null, ...series].map(
+        (s) => h(
+          "button",
+          { type: "button", "aria-pressed": String(s === only), onclick: () => (only = s, draw()) },
+          s ?? (series.length === 2 ? "both" : "all")
+        )
+      )
     );
     const open = all.filter((p) => !p.no);
     pick.replaceChildren(
       ...open.some((p) => p.key === now) ? [] : [h("option", { value: "" }, `Choose a ${what}`)],
-      ...open.map((p) => h("option", { value: p.key, selected: p.key === now }, `${p.key}${p.doubt ? " (order in question)" : ""}`))
+      ...open.map((p) => h("option", { value: p.key, selected: p.key === now }, `${p.name}${p.doubt ? ` (${map.doubt})` : ""}`))
     );
-    const at = open.findIndex((p) => p.key === now);
-    before.disabled = busy || at === 0;
-    after.disabled = busy || at === open.length - 1;
+    before.disabled = busy || !stepFrom(pieces, now, -1, may);
+    after.disabled = busy || !stepFrom(pieces, now, 1, may);
     pick.disabled = busy;
     const none = all.filter((p) => p.no);
     const why = [...new Set(none.map((p) => p.no))];
@@ -390,7 +415,7 @@ function installPieceMap(o) {
     const wasOpen = out.open;
     out.replaceChildren(
       h("summary", {}, `Not on the map: ${none.length}`),
-      ...why.map((w) => h("p", {}, `${none.filter((p) => p.no === w).map((p) => p.key).join(", ")}: ${w}.`))
+      ...why.map((w) => h("p", {}, `${none.filter((p) => p.no === w).map((p) => p.name).join(", ")}: ${w}.`))
       // prettier-ignore
     );
     out.open = wasOpen;
@@ -400,12 +425,12 @@ function installPieceMap(o) {
     if (!k || busy || k === now && !at) return;
     busy = true;
     draw();
-    say(`Opening ${k}…`);
+    say(`Opening ${nameOf(k)}…`);
     let failed = "";
     try {
       await o.open(k, at);
     } catch (e) {
-      failed = `${k} could not be opened: ${e instanceof Error ? e.message : String(e)}`;
+      failed = `${nameOf(k)} could not be opened: ${e instanceof Error ? e.message : String(e)}`;
     } finally {
       busy = false;
       draw();
@@ -413,9 +438,7 @@ function installPieceMap(o) {
     }
   }
   function next(by) {
-    const open = mine().filter((p) => !p.no);
-    const i = open.findIndex((p) => p.key === now);
-    const to = i < 0 ? open[by > 0 ? 0 : open.length - 1] : open[i + by];
+    const to = stepFrom(pieces, now, by, may);
     if (to) void go(to.key, null);
   }
   const under = (e) => {
@@ -445,7 +468,6 @@ function installPieceMap(o) {
       box.hidden = false;
       if (k === now) return;
       now = k;
-      shown = pieces.find((p) => p.key === k)?.series ?? series[0] ?? "";
       draw();
     },
     hide: () => void (box.hidden = true),
@@ -460,5 +482,6 @@ export {
   pieceNear,
   piecesOf,
   piecesOfStack,
+  stepFrom,
   until
 };

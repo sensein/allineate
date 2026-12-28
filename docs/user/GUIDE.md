@@ -297,12 +297,16 @@ The row above a slab chooses what stands on the screen, in Explore and in Annota
   MITU01. The button says **MRI** or **Photo** when a slab has only one of them. The MRI is coarse at first, and gets sharp when the stains
   are there.
   An address can ask for it: `?app=explore&sub=MITU01&stain=NN&sample=33&views=mri`.
-- **Template**: for the macaque sections of DANDI:001762, the MRI template of a macaque brain, cut in the plane of the section. A map beside the
-  image shows the sections as lines on a cut through the template: click a line to open that section at that place, or use the arrows. Orange
-  lines are sections whose order is in question. The map also names the sections that have no place, and says why.
+- **Template**: the same view for the macaque sections of DANDI:001762: the MRI template of a macaque brain, not of this brain, cut in the plane
+  of the section, and the image. There is no photo.
+
+**Map** in this row shows all slabs or sections as lines on a cut through the MRI or the template. Click a line to open that one at that place, or
+use the arrows and the list. They follow the same order as the list of Explore: sections by sample number, Nissl and tracer in turn, and slabs by
+their place along the brain. For sections, choose **both**, **Nissl**, or **tracer** to step through one series. Dashed orange lines are those whose
+order, number, or place is in question. The map also names those without a place, and says why. It opens by itself when the window is wide enough.
 
 The place of a section in the template is approximate: one flat plane. The view says how far that plane is from the stored map of points. How good
-that map is, nobody has checked.
+that map is, nobody has checked. After section 40 the numbers of the two series drift apart, so a step by number can jump on the map.
 
 The places of the MRI and the photo are approximate: software fitted them, and nobody has checked them. Each view says how far off it may
 be: for the MRI about 1 mm on most slabs, up to 5 mm on some; for the photo about half a millimeter where the fit is good. So use them to

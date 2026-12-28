@@ -9,9 +9,11 @@ approximate anyway, so the page uses one flat plane in place of the map: a matri
 far it is from the map (`off_mm`, median). That is not the error of the map itself, which nobody has checked. Reads public files only.
 """
 import argparse
+import csv
 import datetime
 import gzip
 import hashlib
+import io
 import json
 import struct
 import sys
@@ -28,7 +30,7 @@ from dataset_settings import load
 
 API = "https://api.dandiarchive.org/api"
 S3 = "https://dandiarchive.s3.amazonaws.com"
-NEEDS = ["store", "field", "image", "called", "range", "map", "text", "leave_out", "no_place"]
+NEEDS = ["store", "sections", "field", "image", "called", "words", "error", "trust", "range", "map", "leave_out", "no_place"]
 
 
 def get(url):
@@ -51,6 +53,23 @@ def asset(where):
         raise SystemExit(f"DANDI:{where['dandiset']} has no {where['path']}")
     address = f"{S3}/zarr/{row['zarr']}" if row.get("zarr") else f"{S3}/blobs/{row['blob'][:3]}/{row['blob'][3:6]}/{row['blob']}"
     return address, row["asset_id"]
+
+
+def orders(where):
+    """name of a section -> its number in the row of all sections, from the table of the dataset"""
+    rows = csv.DictReader(io.StringIO(get(asset(where)[0]).decode()), delimiter="\t")
+    return {r["sample_id"].removeprefix("sample-"): int(r["order"]) for r in rows}
+
+
+def whole(sample):
+    """the section of a part: 75a -> 75"""
+    return sample.rstrip("abcdefghijklmnopqrstuvwxyz")
+
+
+def order_of(at, sample):
+    """a section in two parts stands where its number does, the first part first"""
+    n = whole(sample)
+    return at[n] + ((ord(sample[len(n)]) - ord("a")) / 10 if sample != n else 0)
 
 
 def points(base):
@@ -146,7 +165,7 @@ def one(store, s, r):
     own = json.loads(get(f"{base}/zarr.json"))["attributes"]
     aff = scene_affines(own)
     names = [(i["path"].split("/")[-1], i["space"]) for i in s["images"]]
-    row = {"series": s["series"], "stains": {}}
+    row = {"order": order_of(r["at"], s["sample"]), "series": s["series"], "stains": {}}
     if "order_group" in s:
         row["doubt"] = f"has an order in question. {r['order_groups'][s['order_group']]['text'].rstrip('.')}"
     no = r["left_out"].get(s["sample"])
@@ -181,7 +200,7 @@ def main():
     if hashlib.sha256(raw).hexdigest() != s["image"]["sha256"]:  # a file of a draft can change
         raise SystemExit("the image of the reference is another file than the settings say (sha256). The places were made for that one. Nothing was written.")
     root = json.loads(get(f"{store}/zarr.json"))["attributes"]["allineate"]
-    r = {**root, "field": s["field"], "left_out": s["leave_out"], "no_place": s["no_place"]}
+    r = {**root, "field": s["field"], "left_out": s["leave_out"], "no_place": s["no_place"], "at": orders(s["sections"])}
     unknown = set(s["leave_out"]) - {q["sample"] for q in root["samples"]}
     if unknown:
         raise SystemExit(f"leave_out names sections that the store does not have: {', '.join(sorted(unknown))}")
@@ -193,7 +212,7 @@ def main():
         "about": "Where the template lies in the space of each section: one flat plane, fitted to the map of points that the dataset stores. Made by software, not checked by a person",
         "made_by": f"scripts/section_places.py --settings {Path(a.settings).parent.name}/{Path(a.settings).name}",
         "date": datetime.date.today().isoformat(),
-        "source": {"places": s["store"], "image": where, "license": s["image"]["license"]},
+        "source": {"places": s["store"], "order": s["sections"], "image": where, "license": s["image"]["license"]},
         "piece": "section",
         "mri": {
             "name": s["image"]["name"],
@@ -204,7 +223,7 @@ def main():
             # the edge of the first voxel: Neuroglancer counts a NIfTI from there
             "origin_um": {k: float(m[i, 3] - m[i, i] / 2) for i, k in enumerate("xyz")},
             "range": s["range"],
-            "says": s["text"],
+            **{k: s[k] for k in ("words", "error", "trust")},
         },
         "map": {**s["map"], "picture": cut(v, m, s["map"], s["range"], a.picture)},
         "slabs": rows,

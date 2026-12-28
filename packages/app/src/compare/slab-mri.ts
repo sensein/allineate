@@ -55,8 +55,12 @@ export interface SlabPlaces {
     axes: string;
     origin_um: Record<'x' | 'y' | 'z', number>;
     range: [number, number];
-    /** how sure the places are, where {off} is the distance in mm; left out: the words for the MRI */
-    says?: string;
+    /** what its picture is, before ", cut in this plane"; left out: MRI */
+    words?: string;
+    /** what is known of its distance, with {off} in mm, where that is not the error of the place */
+    error?: string;
+    /** how far to trust the places, with {off} in mm: in the menu of the view; left out: what was measured for the MRI */
+    trust?: string;
     /** its finest level, z, y, x: with these, shapes can be drawn on it */
     shape?: [number, number, number];
     voxel_um?: [number, number, number];
@@ -65,7 +69,17 @@ export interface SlabPlaces {
   /** what a piece is called; left out: slab */
   piece?: string;
   /** the cut through the reference that shows each piece as a line (piece-map.ts), and its picture: um of its edges, across and up */
-  map?: { axis: 'x' | 'y' | 'z'; at_um: number; text: string; picture?: { file: string; um: [[number, number], [number, number]] } };
+  map?: {
+    axis: 'x' | 'y' | 'z';
+    at_um: number;
+    /** what the cut is, and of which brain */
+    text: string;
+    /** how the pieces follow each other: `ordered by sample number` */
+    order: string;
+    /** what a dashed line means: `order in question` */
+    doubt: string;
+    picture?: { file: string; um: [[number, number], [number, number]] };
+  };
   /** by sample, and acquisition where there are several */
   slabs: Record<
     string,
@@ -74,9 +88,11 @@ export interface SlabPlaces {
       page?: Shifted;
       warn?: string;
       doubt?: string;
-      /** its neighbors have the same */
+      /** its number in the row that the list, the arrows and the map follow */
+      order?: number;
+      /** where pieces of several kinds take turns: which kind it is */
       series?: string;
-      /** its tissue, um in the space of its first stain */
+      /** its tissue, um in the space of its first stain that has a place */
       box_um?: [number, number][];
     }
   >;
@@ -262,7 +278,7 @@ export function pieceOf(p: SlabPlaces, path: string): { sample: string; stain: s
 export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | null {
   const slab = rowOf(p, at);
   if (!slab) return null;
-  const { called = 'MRI', says } = p.mri;
+  const { called = 'MRI', words = 'MRI', error: known } = p.mri;
   const piece = p.piece ?? 'slab';
   const { stains, page, warn, doubt } = slab;
   const own = stains[at.stain];
@@ -295,12 +311,11 @@ export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | n
     };
   // the error of the stain on screen, also where it stands at the places of another one
   const [off, of] = own?.off_mm ? [own.off_mm, at.stain] : [stains[by]!.off_mm, by];
-  const error = off ? offText(off, of, by) : 'error not known';
+  const error = off ? (known?.replace('{off}', String(off)) ?? offText(off, of, by)) : 'error not known';
   const beside = fixed ? [] : misplaced.filter((s) => s !== at.stain);
   const text = [
-    `${called.replace(/^./, (c) => c.toUpperCase())}, cut in this plane.`,
-    says?.replace('{off}', String(off ?? '?')) ??
-      `Approximate: fitted by software${by === at.stain ? '' : ` for ${by}`}, ${error}, not checked.`,
+    `${words}, cut in this plane.`,
+    `Approximate: fitted by software${by === at.stain ? '' : ` for ${by}`}, ${error}, not checked.`,
     ...(warn ? [`${warn} The lab has not confirmed this.`] : []),
     ...(doubt ? [`This ${piece} ${doubt}.`] : []),
     ...(fixed ? [] : strayText(out, own?.moved_mm)),
@@ -326,7 +341,7 @@ export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | n
     } as unknown as LayerSpec,
     ...(drawOn ? { drawOn } : {}),
     text,
-    trust: says ? text : trust(of, off),
+    trust: p.mri.trust?.replace('{off}', String(off ?? '?')) ?? trust(of, off),
     ...(warn ? { ask: `${warn} The MRI is cut where the tissue fits. The lab has not confirmed this.` } : {}),
   };
 }

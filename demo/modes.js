@@ -11489,7 +11489,8 @@ async function installModes(o) {
     const none = cur ? void 0 : document.body.dataset.hwNone;
     const full = `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}`;
     dataLine.title = `${image ?? full}. Click for the samples (Explore)`;
-    dataLine.textContent = session.mode === "annotate" && !image && !none ? `${at.sub} · ${at.sample}${at.mode === "strip" ? ` · ${where}` : ""}${cur ? "" : " …"}` : image ?? none ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? "" : " …"}`;
+    const called = image && cur?.called;
+    dataLine.textContent = session.mode === "annotate" && !image && !none ? `${at.sub} · ${at.sample}${at.mode === "strip" ? ` · ${where}` : ""}${cur ? "" : " …"}` : called || image || none || `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? "" : " …"}`;
   }
   let tick = 0;
   setInterval(() => {
