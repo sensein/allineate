@@ -6,6 +6,7 @@ import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
+import { knownAssets } from './dandi_assets.mjs';
 import { packedHash } from './link.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8471), BASE = `http://localhost:${PORT}/`;
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.webp': 'image/webp' };
@@ -153,11 +154,7 @@ for (const u of ['?sub=MITU01h3&stain=NN&sample=4', '?app=workbench', 'index.htm
     check(`the picture "${step.text}" opens its own place and size`, up && s.mode === 'explore' && !s.asks && s.at.sample === view.ui.sample && step.position.every((v, i) => Math.abs(v - s.state.position[i]) < 1) && Math.abs(wide / step.um - 1) < 0.02 && colors(s.state.layers) === colors(view.ng.layers), JSON.stringify([s.state.position, wide, colors(s.state.layers)]));
     await q.screenshot({ path: path.join(OUT, `front-zoom-${n + 1}.png`) }); await q.context().close(); } }
 
-// what the archive says of the images of the first views: tests do not ask the live API
-const INFO = { '7a273a05-e99b-46b2-9871-b4743c805d7c': ['0f17a7c9-2024-4eca-8fcd-c15db7ca23be', 'rawbids/sub-MR243/micr/sub-MR243_sample-c19s21_stain-FS_DF.ome.zarr', 846128024, '495429354b612f5204044a789d9be43c-19--846128024'], '521153a6-7b11-4ce3-96ff-813cc77e6ed4': ['53e4e1bf-d6a7-4346-9fc8-e500aad10b33', 'derivatives/sub-Hb2/micr/sub-Hb2_sample-leftHemi_acq-overview_desc-masked_XPCT.ome.zarr', 225002504509, 'e105d763ffc07fb421f85f6d1a4c88e6-761--225002504509'], 'ead846ff-77d2-4984-be40-6259148527ed': ['cbaf26b7-01c0-49dc-9674-7bfe9a4b0759', 'derivatives/EPIC/sub-MITU01/ses-MRI/anat/sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr', 4368212520, 'e584f22d6fb48762a4a14a8d688a19a4-11--4368212520'] };
 const SLABS = new Set(JSON.parse(fs.readFileSync(path.join(ROOT, 'assets.json'), 'utf8')).map((a) => a.zarr));
-const archive = (q) => stubDandiApi(q.context(), (r) => { const id = /\/assets\/([0-9a-f-]{36})\/info\//.exec(r.request().url())?.[1], [zarr, path, size, sum] = INFO[id] || [];
-  return r.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(zarr ? { asset_id: id, blob: null, zarr, path, size, modified: '2026-12-22T00:00:00Z', metadata: { digest: { 'dandi:dandi-zarr-checksum': sum } } } : { count: 0, next: null, previous: null, results: [] }) }); });
 // 5a. a card with a short address opens that: a slab beside the MRI and its photo, each with its words
 const PHOTO = { asset_id: 'be169ea2-0889-458c-a585-029f7d76169a', blob: 'df6eb39a-5df4-4e87-9a57-49925410532f', zarr: null, path: 'sub-MITU01/ses-20211005h21m12s47/micr/sub-MITU01_ses-20211005h21m12s47_sample-33_photo.jpg', size: 2627417, metadata: { digest: { 'dandi:dandi-etag': '20fa71dd60145ea97a966a8ccaeb7a9c-1' } } };
 for (const d of f.datasets.filter((x) => x.front.open && !x.front.hidden)) { const q = await open(BASE), at = new URLSearchParams(d.front.open);
@@ -170,7 +167,7 @@ for (const d of f.datasets.filter((x) => x.front.open && !x.front.hidden)) { con
   check(`${d.id} opens in Explore on a slab beside the MRI and its photo, with even illumination on`, s.there && s.mode === 'explore' && s.at.sub === at.get('sub') && s.at.sample === at.get('sample') && !s.asks && s.views.includes('mri') && s.views.includes('photo') && /^MRI, cut in this plane\. Approximate/.test(s.words) && /Photo of the cut face/.test(s.words), JSON.stringify(s));
   await q.waitForTimeout(+(process.env.VIEW_MS || 8000)); await q.screenshot({ path: path.join(OUT, `front-opened-${d.id}.png`) }); await q.context().close(); }
 // 5b. the other datasets open in Explore too, with their images beside the view (images come from the archive)
-for (const d of f.datasets.filter((x) => x.entries && !x.front.hidden && !x.front.open)) { const q = await open(BASE); await archive(q); await front(q); const t = Date.now(); await q.click(`.f-card[data-dataset="${d.id}"] .f-button`);
+for (const d of f.datasets.filter((x) => x.entries && !x.front.hidden && !x.front.open)) { const q = await open(BASE); await knownAssets(q.context()); await front(q); const t = Date.now(); await q.click(`.f-card[data-dataset="${d.id}"] .f-button`);
   const up = await q.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready && window.__shell.current && window.__shell.current.image; }, null, { timeout: 150000 }).then(() => true, () => false);
   const s = await q.evaluate(() => { const h = window.__shell.hook(); return { mode: document.body.dataset.hwMode, name: window.__shell.current && window.__shell.current.image && window.__shell.current.image.name, state: h && h.ready ? h.core.state() : {}, asks: document.querySelectorAll('dialog[open]').length, said: document.getElementById('imagenote').hidden ? '' : document.getElementById('imagenote').textContent }; }), v = d.front.view;
   check(`${d.id} opens in Explore on its first view`, up && s.mode === 'explore' && s.name === v.ui.name && !s.asks && !s.said && ['position', 'crossSectionOrientation'].filter((k) => v.ng[k]).every((k) => v.ng[k].every((n, i) => Math.abs(n - s.state[k][i]) < 0.6)), JSON.stringify([Date.now() - t, s]));
@@ -178,7 +175,7 @@ for (const d of f.datasets.filter((x) => x.entries && !x.front.hidden && !x.fron
   check(`with the images of ${d.id} beside it`, await q.waitForFunction((n) => document.body.dataset.hwList === 'thumbs' && [...document.querySelectorAll('.hw-panel[data-for="explore"] img')].filter((i) => i.naturalWidth).length >= Math.min(n, 4), n, { timeout: 30000 }).then(() => true, () => false));
   await q.waitForTimeout(+(process.env.VIEW_MS || 8000)); await q.screenshot({ path: path.join(OUT, `front-opened-${d.id}.png`) }); await q.context().close(); }
 
-for (const d of f.datasets.filter((x) => x.entries && x.front.browse && !x.front.hidden)) { const q = await open(BASE), asked = []; await archive(q); q.context().on('request', (r) => asked.push(r.url())); await front(q); await q.click(`.f-card[data-dataset="${d.id}"] .f-go .f-browse`); await shell(q);
+for (const d of f.datasets.filter((x) => x.entries && x.front.browse && !x.front.browse_open && !x.front.hidden)) { const q = await open(BASE), asked = []; await knownAssets(q.context()); q.context().on('request', (r) => asked.push(r.url())); await front(q); await q.click(`.f-card[data-dataset="${d.id}"] .f-go .f-browse`); await shell(q);
   const n = JSON.parse(fs.readFileSync(path.join(ROOT, 'collections', d.entries), 'utf8')).entries.length; await q.waitForTimeout(6000); const t = await q.evaluate(() => document.body.innerText);
   check(`"Browse" lists ${d.id} in Explore`, t.includes(d.citation.slice(0, 30)), `${n} entries`); const other = asked.filter((u) => (u.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g) || []).some((z) => SLABS.has(z)));
   const first = d.front.view.ui.name;

@@ -1,5 +1,5 @@
 {
- "about": "What the Open data dialog knows beside the archive (issue #269): examples to try, and pixel sizes that were measured on images whose files do not say them, in um per stored pixel (across, down), by asset id.",
+ "about": "What the Open data dialog knows beside the archive (issue #269): examples to try, and pixel sizes that were measured on images whose files do not say them, in um per stored pixel (across, down), by asset id. Also which files lie in one space.",
  "examples": [
   {
    "name": "Block of human brain, HiP-CT (3-D)",
@@ -12,6 +12,20 @@
   {
    "name": "One block of cortex in three contrasts, OCT (3-D)",
    "open": "https://dandiarchive.org/dandiset/001246/draft/files?location=sub-I39/micr/sub-I39_ses-01"
+  }
+ ],
+ "spaces": [
+  {
+   "name": "MRI of this brain",
+   "title": "000108: slabs on MRI",
+   "dandiset": "000108",
+   "how": "SpatialReference in the side files of the stacked volumes names the MRI",
+   "files": [
+    "derivatives/EPIC/sub-MITU01/ses-MRI/anat/sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr",
+    "derivatives/allineate/sub-MITU01/micr/sub-MITU01_sample-hemisphere_stain-NN_space-individual_desc-stacked_SPIM.ome.zarr",
+    "derivatives/allineate/sub-MITU01/micr/sub-MITU01_sample-hemisphere_stain-YO_space-individual_desc-stacked_SPIM.ome.zarr",
+    "derivatives/allineate/sub-MITU01/micr/sub-MITU01_sample-hemisphere_stain-LEC_space-individual_desc-stacked_SPIM.ome.zarr"
+   ]
   }
  ],
  "pixel_sizes": [
