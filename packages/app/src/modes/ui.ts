@@ -2324,6 +2324,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   /** one control for the planes of every image (#374): in the bar above the image, off where the view shows no plane */
   function updatePlane() {
     const cur = shell.current;
+    look.hidden = !cur; // at once with the row over the views, not in the next round of the timer
     const apart = !!cur?.image && !document.body.classList.contains('hw-cut'); // sections are separate pictures: no other direction
     const p = planeInfo();
     const n = p ? p.hi - p.lo + 1 : (cur?.shape[0] ?? 0); // known before the image is there, so that the bar does not move it
