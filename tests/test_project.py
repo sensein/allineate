@@ -229,6 +229,8 @@ def test_a_broken_setting_is_left_out_with_a_warning():
 
 def test_a_shape_id_that_ends_in_a_line_break_is_not_one():
     """The browser reader (project.ts) refuses it; ``$`` in a Python pattern also matches before a final line break."""
+    assert P.annotate_settings({"hidden": ["alice/s0freehand1", "x" * 129]}) == (                       # an id after a merge (#453)
+        {"hidden": ["alice/s0freehand1"]}, ["view.ui.annotate.hidden: 1 entries that are not shape ids"])
     assert P.annotate_settings({"hidden": ["s0freehand1\n", "s0freehand1"]}) == (
         {"hidden": ["s0freehand1"]}, ["view.ui.annotate.hidden: 1 entries that are not shape ids"])
 

@@ -105,7 +105,7 @@ export function installProject({ $, codes = null, sources = () => [], hook, uiSt
    */
   async function labelsToSave(h) {
     const t = h.trace, ti = t && t.info(), has = !!(ti && ti.grid && ti.edits), kept = state.project;
-    const current = async (name = 'trace') => ({ name, text: await inViewer(h, t.exportJson()) });   // painted labels and outlines (docs/labels/SCHEMA.md)
+    const current = async (name = 'trace') => ({ name, text: await inViewer(h, t.exportJson({ names: $('proj-names').checked })) });   // painted labels and outlines (docs/labels/SCHEMA.md)
     if (!kept) return has ? { labels: [await current()], said: ['"trace"'] } : { labels: [], said: [] };
     const file = shownText(kept.file), act = kept.active, rest = others(kept), was = kept.saved ? 'as last saved' : 'as loaded';
     const asLoaded = rest.map((d) => `"${d.name}" (${was}, not shown)`), own = h === kept.hook;
@@ -192,7 +192,7 @@ export function installProject({ $, codes = null, sources = () => [], hook, uiSt
       try { r = await inViewer(h, h.trace.loadFile(file)); } catch (e) { if (!e.gone || i || onScreen() !== at) throw e; }   // once more, when the viewer's page alone was loaded again
     }
     state.unopened = null;                                                         // labels are here now: Save no longer asks about those of a project (#526)
-    say(`loaded labels from ${file.name}: ${r.blocks} label blocks, ${r.outlines} outlines`); wrong.delete(NOT_OPENED);
+    say(`loaded labels from ${file.name}: ${r.blocks} label blocks, ${r.outlines} outlines${r.merged || ''}`); wrong.delete(NOT_OPENED);
   }
   /** "Add only the comments": those of a project or label file go onto the shapes that are on screen, and nothing else of the file comes in (#462) */
   async function addComments(file) {
@@ -216,7 +216,7 @@ export function installProject({ $, codes = null, sources = () => [], hook, uiSt
   /** the labels of a project file in place of those on screen, which stay when these cannot be opened (#526) */
   async function loadLabelText(h, text, what) {
     const r = await inViewer(h, h.trace.loadJson(text, true));
-    return `${what}: ${r.blocks} label blocks, ${r.outlines} outlines`;
+    return `${what}: ${r.blocks} label blocks, ${r.outlines} outlines${r.merged || ''}`;
   }
 
   async function load(file) {
