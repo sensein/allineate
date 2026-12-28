@@ -1,10 +1,8 @@
 # All slabs of MITU01 in one stack, in the space of the MRI
 
+> The pictures this page speaks of are no longer in the repository (#646, December 2026).
+
 102 light-sheet slabs of MITU01 can be shown at its place in the brain, next to the MRI, in Neuroglancer (issue #239). The space is the scanner frame of the MRI: x = right, y = front, z = up, in micrometers.
-
-![Stack before and after the joint fit, and the MRI](figures/stack/all-slabs.jpg)
-
-*The YO slabs in two planes: each slab fitted alone, the joint fit, and the MRI at the same place. Gaps are slabs that do not exist or are not shown. Derived from DANDI:000108 and DANDI:000026.*
 
 ## How to open it
 
@@ -43,10 +41,6 @@ Measured in our Neuroglancer build, headless, with graphics in software. Times o
 - Each strip costs about 20 requests before anything is drawn, so a stack of 750 to 850 strips is out of reach. Neuroglancer loads archived layers too, so hiding them does not help.
 - **Clipping.** A stored volume is about 5 mm deep for about 1 mm of tissue, and Neuroglancer cannot clip a source. In the strip states, a shader leaves out voxels darker than 30 % of the tissue. In the overview, each slab is cut between its two real faces. There, 0 means that there is no tissue of a slab or no image of it; the darkest tissue has the value 1.
 - **Bent slabs.** One matrix cannot straighten a bent slab. In section 99 the bend is 1.5 mm, and a flat cut through the strips loses part of the tissue. The overview follows the faces.
-
-![Section 99: MRI, strips, overview](figures/stack/section-99.jpg)
-
-*Section 99, cut along its plane: MRI, strips, merged overview.*
 
 ## Which way a slab lies
 

@@ -126,8 +126,9 @@ export function hashValue(hash: string, key: string): string | null {
 }
 
 /**
- * The longest view that a link can hold, as an address, where many signs take three characters: the viewer gets its view in the address
- * of its frame, and Chromium opens none over 2,097,152 characters (#366). The text itself is never longer than that, in bytes.
+ * The longest view that a link can hold, as an address, where many signs take three characters: Chromium opens no address over 2,097,152
+ * characters, so a link that is written out holds no more. The text itself is never longer than that, in bytes. A project file and a
+ * reload have no such limit (#366).
  */
 export const VIEW_BYTES = 2_000_000;
 /** unpacking takes some milliseconds; a page that waits longer goes on without the view */
@@ -179,11 +180,11 @@ export async function unpackedHash(hash: string): Promise<{ hash: string; unread
   }
 }
 
-/** `readableView` of the text of a link. */
-export function readLinkedView(text: string): { view: SharedView | null; problems: string[] } {
+/** `readableView` of the text of a link. `most`: another limit, for a view that did not come in a link. */
+export function readLinkedView(text: string, most = VIEW_BYTES): { view: SharedView | null; problems: string[] } {
   let saved: unknown;
   try {
-    if (text.length > VIEW_BYTES || encodeURIComponent(text).length > VIEW_BYTES) return { view: null, problems: [LARGE] };
+    if (text.length > most || (most < Infinity && encodeURIComponent(text).length > most)) return { view: null, problems: [LARGE] };
     saved = JSON.parse(text);
   } catch {
     return { view: null, problems: ['it is not complete, or not a link of this page'] };

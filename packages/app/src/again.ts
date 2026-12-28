@@ -23,6 +23,8 @@ export interface Start {
     /** the highest numbers of the shapes, when the view could not be kept with them (ShapeNumbers of numbers.ts, which checks them) */
     numbers?: unknown;
   };
+  /** after a reload only: what was on screen had no room in this tab, so the page opens what its address says (#366) */
+  lost?: true;
 }
 type Place = { href: string; search: string; hash: string };
 type Keeps = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -43,6 +45,7 @@ export function readStart(at: Place = location, reload = reloaded(), store = ses
     const text = store?.getItem(AGAIN_KEY);
     if (!text) return plain;
     const k = JSON.parse(text) as Partial<Start & { href: string }> | null;
+    if (reload && k?.href === at.href && k.lost) return { ...plain, lost: true };
     if (!reload || k?.href !== at.href || typeof k.search !== 'string' || typeof k.hash !== 'string') {
       store?.removeItem(AGAIN_KEY);
       return plain;
@@ -74,6 +77,18 @@ export function keepStart(start: Start | null, at: Place = location, store = ses
     return false; // private mode, or more than the browser keeps
   }
 }
+
+/** keeps only that there was a view, for one that has no room */
+export function keepLost(at: Place = location, store = session()): void {
+  try {
+    store?.setItem(AGAIN_KEY, JSON.stringify({ href: at.href, lost: true }));
+  } catch {
+    /* a reload opens what the address says, without a word */
+  }
+}
+
+/** The view with this text, as `keepStart` keeps it: only what `hashValue` reads as something else is escaped, so that more has room. */
+export const keptHash = (text: string): string => `#s=${text.replace(/[%&+#]/g, encodeURIComponent)}`;
 
 /** an address that names the mode, and else what it named before */
 export function withMode(search: string, mode: string): string {
