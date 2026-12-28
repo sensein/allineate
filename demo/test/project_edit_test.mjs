@@ -370,6 +370,7 @@ check('F: no page errors', !F.errs.length, F.errs.slice(0, 3).join(' | '));
 // Made by the library (src/hwseg/merge.py) in the page's Python: B's labels with F's comments as alice's, A's as bob's, and a shape of the
 // consensus; once as merged, once with the set that a reviewer accepted
 const G = await fresh('G', 'editor-g');
+const talkedG = structuredClone(talked); { const a = talkedG.annotations.find((x) => x.id === S1.id); a.properties.records = [...saveB.anns[S1.id].properties.records, ...a.properties.records]; }   // with the history that B's edit left (#451)
 const src = (f) => JSON.stringify(fs.readFileSync(new URL(`../../src/hwseg/${f}`, import.meta.url), 'utf8')), doc = (t) => `json.loads(${JSON.stringify(t)})`;
 const made = await G.page.evaluate((c) => window.__shell.hook().runPython(c), `import json, os, sys, js
 from scipy import optimize
@@ -379,7 +380,7 @@ for name, text in (('__init__', ''), ('labels', ${src('labels.py')}), ('merge', 
         f.write(text)
 sys.path.insert(0, '/opt/merging')
 from hwseg import labels as L, merge as M
-alice, bob = (L.LabelDocument.from_dict(d) for d in (${doc(JSON.stringify(talked))}, ${doc(saveA.text)}))
+alice, bob = (L.LabelDocument.from_dict(d) for d in (${doc(JSON.stringify(talkedG))}, ${doc(saveA.text)}))
 m = M.merge_documents({'alice': alice, 'bob': bob}, merged_by='carol', date='2026-12-26')
 a = m.doc.annotations['bob/${S2.id}']
 m.doc.add_annotation('polygon', a.cls, m.candidate_prov['regions'], a.geometry, ann_id='both', label_set='regions__candidate', created=a.created)
@@ -419,14 +420,16 @@ const seen = (t) => t.page.evaluate(() => { const h = window.__shell.hook(); ret
   shapes: Object.fromEntries(h.trace.regions().map((r) => [r.id, r])) }; });
 const voxel = (t, set, zyx) => t.page.evaluate(([n, v]) => window.__shell.hook().trace.valueAt(n, ...v), [set, zyx]);
 const written = (t) => t.page.evaluate(() => window.__shell.hook().trace.exportJson());
+const editsOf = (l) => (l || []).filter((x) => x.kind.startsWith('shape.')).map((x) => `${x.by} ${x.kind}`).join();
 const G1 = await open(G, mergedFiles[0]), g1 = await seen(G), own = [`alice/${S1.id}`, `alice/${S3.id}`, `alice/${H.id}`, ...[S1, S2, S3, H].map((x) => `bob/${x.id}`)];
 check('G: a merged file opens, and the page says whose labels it holds and what is filled', G1.ok && /^Merged from the labels of alice and bob\. Filled: the merged labels, which nobody has reviewed yet\. /.test(g1.told) && /Merged from the labels of alice and bob/.test(G1.msg), `${G1.msg} | ${g1.told}`);
 check('G: every shape is there with who drew it, its editor and its comments, and can be edited', Object.keys(g1.shapes).sort().join() === [...own, 'both'].sort().join()
-  && own.every((id) => g1.shapes[id].author === 'author-a' && !g1.shapes[id].fixed && g1.shapes[id].of === id.split('/')[0]) && g1.shapes[own[0]].edited_by === 'editor-b' && g1.shapes[own[0]].comments === 1
-  && !g1.shapes[`bob/${S1.id}`].edited_by && !g1.shapes[`bob/${S1.id}`].comments, JSON.stringify(Object.values(g1.shapes).map((r) => [r.id, r.author, r.edited_by, r.comments, r.fixed])));
-await choose(G.page, own[0]); const factsG = await G.page.$eval('#hw-facts', (m) => m.textContent);
+  && own.every((id) => g1.shapes[id].author === 'author-a' && !g1.shapes[id].fixed && g1.shapes[id].of === id.split('/')[0]) && editsOf(g1.shapes[own[0]].history.records) === 'editor-b shape.outline' && g1.shapes[own[0]].comments === 1
+  && !g1.shapes[`bob/${S1.id}`].history.records.length && g1.shapes[`bob/${S1.id}`].comments === 1,   // two copies of a shape have one thread of comments (#469)
+  JSON.stringify(Object.values(g1.shapes).map((r) => [r.id, r.author, r.history, r.comments, r.fixed])));
+await choose(G.page, own[0]); const factsG = await G.page.evaluate(() => ['hw-facts', 'hw-history'].map((id) => document.getElementById(id).textContent).join(' | '));
 await choose(G.page, 'both'); const whyG = await G.page.$eval('#hw-fixed', (e) => (e.hidden ? '' : e.textContent));
-check('G: the right panel says whose labels a shape is from, and why one of the consensus stays', /by author-a · from the labels of alice · edited by editor-b/.test(factsG) && /it is a consensus label/.test(whyG), `${factsG} | ${whyG}`);
+check('G: the right panel says whose labels a shape is from, and why one of the consensus stays', /by author-a · from the labels of alice/.test(factsG) && /Drafted by author-a, edited by editor-b\./.test(factsG) && /it is a consensus label/.test(whyG), `${factsG} | ${whyG}`);
 check('G: each set is a layer with its name; the computed one is painted, the others are off at first', JSON.stringify(Object.entries(g1.layers).sort()) === JSON.stringify([['regions__alice', false],
   ['regions__bob', false], ['regions__candidate', true], ['tissue__candidate', false]]), JSON.stringify(g1.layers));
 const vG = [await voxel(G, 'regions__alice', P1.right), await voxel(G, 'regions__bob', P1.right), await voxel(G, 'regions__bob', P2.centre), await voxel(G, 'regions__candidate', P2.centre), await voxel(G, 'regions__candidate', P3.left)];
@@ -449,11 +452,12 @@ await G.page.evaluate((id) => window.__shell.hook().trace.setHidden(id, true), `
 const asked = G.page.waitForSelector('#names-dialog[open]', { timeout: 60000 }).then(() => press(G.page, '#names-dialog-save'), () => {});   // the comments go into the file
 const saveG = await save(G, 'merged.allineate.zip'), fileG = JSON.parse(saveG.text), wasG = JSON.parse(mergedText[0]), same = (k) => JSON.stringify(fileG.label_sets[k]) === JSON.stringify(wasG.label_sets[k]);
 check('G: saved, the file has every set and shape; only alice\'s set changed, and the edited shapes name their editor', drewG && Object.keys(fileG.label_sets).sort().join() === [mineG, ...Object.keys(wasG.label_sets)].sort().join() && !same('regions__alice')
-  && ['regions__bob', 'regions__candidate', 'tissue__candidate'].every(same) && wasG.annotations.every((q) => saveG.anns[q.id] && (own.slice(0, 2).includes(q.id) ? saveG.anns[q.id].properties.edited_by === 'editor-g' : JSON.stringify(saveG.anns[q.id]) === JSON.stringify(q))),
+  && ['regions__bob', 'regions__candidate', 'tissue__candidate'].every(same) && wasG.annotations.every((q) => saveG.anns[q.id] && (own.slice(0, 2).includes(q.id) ? editsOf(saveG.anns[q.id].properties.records).endsWith(q.id === own[0] ? 'editor-g shape.outline' : 'editor-g shape.class')
+    : isDeepStrictEqual(saveG.anns[q.id], q.id === 'both' ? { ...q, properties: { ...q.properties, number: 5 } } : q))),
   Object.keys(fileG.label_sets).filter((k) => !same(k)).join());
 const G3 = await loadFile(G, saveG.file); await until(G.page, () => window.__shell.hook().trace.regions().length === 9, null, 60000); const g3 = await seen(G);
 check('G: opened again as a project, all of it is there, a hidden shape too, and the computed set is still painted', G3.ok && Object.keys(g3.shapes).length === 9 && g3.layers[mineG] === false && g3.layers.regions__candidate && Object.values(g3.shapes).filter((r) => r.hidden).map((r) => r.id).join() === `bob/${S2.id}`
-  && g3.shapes[own[0]].edited_by === 'editor-g' && g3.shapes[own[0]].comments === 1, `${G3.msg} | ${JSON.stringify(Object.values(g3.shapes).map((r) => [r.id, r.hidden]))}`);
+  && editsOf(g3.shapes[own[0]].history.records) === 'editor-b shape.outline,editor-g shape.outline' && g3.shapes[own[0]].comments === 1, `${G3.msg} | ${JSON.stringify(Object.values(g3.shapes).map((r) => [r.id, r.hidden]))}`);
 // a file that cannot be opened leaves the view as it was: one of another level, and one whose layers the viewer does not take
 const clearG = () => G.page.evaluate(() => window.__shell.hook().trace.clear()), empty = (x) => !Object.keys(x.shapes).length && x.grid === null && !x.unsaved && !x.layers.regions__candidate;
 await clearG(); const start = await seen(G), wrongFile = path.join(OUT, 'wrong-labels.json'); fs.writeFileSync(wrongFile, JSON.stringify({ ...wasG, volume: { ...wasG.volume, level: wasG.volume.level - 1 } }));
