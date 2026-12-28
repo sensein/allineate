@@ -12,6 +12,11 @@ beside a slab. **Map** shows all slabs of MITU01, or all sections, as lines on t
 tracer sections are on one map, each in its color, and the arrows go through both by sample number. The places are approximate, and nobody has
 checked them.
 
+### The programs with hand-written weights are gone (issue #646)
+
+`fable_*`, `hier_*`, and the other programs with hand-written weights are no longer part of the page. An old link or project file that names
+one opens the image and says that this page does not have the model; its results are not computed again.
+
 ### The view stays at its place when an image is laid anew
 
 After aligning by hand, or "Back to the file's place", the view could jump: x, y, and z of the place changed places, so it often showed another plane, and

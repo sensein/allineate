@@ -194,8 +194,7 @@ these flags.
 ## Adding a model
 
 Models are listed and dispatched from the registry, [`demo/models/registry.json`](../../demo/models/registry.json). The
-runtime has backends for WGSL programs (`webgpu-program`, `webgpu-hier`, `composite`) and exported networks (`onnx`, see
-[ONNX-BROWSER.md](ONNX-BROWSER.md)). A model of an existing backend needs no code:
+runtime runs exported networks (backend `onnx`, see [ONNX-BROWSER.md](ONNX-BROWSER.md)). Such a model needs no code:
 
 1. **Weights.** Networks are not committed. The registry gives each file a revision-pinned URL and its SHA-256, and the
    page checks both. Weights with a restrictive or missing license are not redistributed.
@@ -206,8 +205,8 @@ runtime has backends for WGSL programs (`webgpu-program`, `webgpu-hier`, `compos
    layer, an OME-Zarr label image or image, or the transform of a layer source. The Run panel will be drawn from this block. For
    an exported network it must agree with the `onnx` block, which is what runs.
 3. **Credits.** Add the model and its publications to `demo/credits.json`.
-4. **Gates.** Run the acceptance gates in `scripts/model_gates/` (each script's header says how and where), then
-   `python scripts/model_gates/report.py --apply`, which writes the gate report, the card, STATUS.md and the status.
+4. **Gates.** Run the evaluation harness with `--gate-content docs/models/gates/content.json`
+   ([EVALUATION.md](../models/EVALUATION.md#registry-gates-and-model-cards)), then `python scripts/model_gates/report.py --apply`, which writes the gate report, the card, STATUS.md and the status.
    Never set a status by hand: pytest runs `report.py --check`. [STATUS.md](../models/STATUS.md) says what the gates
    measure and what they do not.
 5. **Tests.** `python -m pytest -q tests/test_registry.py` and `node demo/test/registry_test.mjs`, then run the model in

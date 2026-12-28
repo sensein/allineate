@@ -112,7 +112,6 @@ describe('addresses and the validator', () => {
     site: 'https://h/a/',
     zarrIds: new Set(),
     fileIds: new Set(ids),
-    models: new Set(),
   });
   const token = '1'.repeat(32);
   const ADDR = fileVolumeAddress(ID, [null, 0.5, 0.21]);

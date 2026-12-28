@@ -55,7 +55,6 @@ function validate(schema, value, root = schema, path = "$") {
   }
   return errs;
 }
-var NEEDS_FILES = ["webgpu-program", "webgpu-hier", "onnx"];
 function settingFits(s, v) {
   if (s.type === "boolean") return typeof v === "boolean";
   if (s.type === "choice") return typeof v === "string" && !!s.choices?.includes(v);
@@ -149,10 +148,7 @@ function checkRegistry(reg, schema = null) {
     ids.add(m.id);
   }
   for (const m of reg.models) {
-    const components = m.components ?? [];
-    for (const c of components) if (!ids.has(c)) errs.push(`${m.id}: unknown component ${c}`);
-    if (m.backend === "composite" && !components.length) errs.push(`${m.id}: composite without components`);
-    if (NEEDS_FILES.includes(m.backend) && !m.files.length) errs.push(`${m.id}: ${m.backend} needs files`);
+    if (m.backend === "onnx" && !m.files.length) errs.push(`${m.id}: ${m.backend} needs files`);
     for (const f of m.files)
       if ([f.path, f.url, f.name].filter((x) => !!x).length !== 1) errs.push(`${m.id}: each file needs exactly one of path / url / name`);
     if (m.backend === "onnx" !== !!m.onnx) errs.push(`${m.id}: an onnx block goes with backend onnx, and only with it`);

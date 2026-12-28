@@ -404,10 +404,8 @@ def test_resolve_specs():
     assert M.resolve("python:hwseg.evaluate.models:otsu_tissue").name == "otsu-tissue"
     with pytest.raises(TypeError, match="must return an EvalModel"):
         M.resolve("python:collections:OrderedDict")
-    with pytest.raises(ValueError, match="unknown program"):
-        M.resolve("program:no_such_program")
-    with pytest.raises(ValueError, match="only hierarchical programs"):
-        M.resolve("program:fable_blobs")
+    with pytest.raises(ValueError, match="model spec 'program:hier_cells'"):   # taken out in December 2026 (#646)
+        M.resolve("program:hier_cells")
     assert M.constant(("background", "tissue", "empty"), 2).name == "constant-empty"
 
 
@@ -676,15 +674,6 @@ def test_accuracy_page_shows_merged_backgrounds_exclusions_strata_and_tuned_cuto
     assert "Background classes merged for evaluation: empty" in html and "excluded" in html
     assert "cutoff chosen by nested group-wise CV on the tuning set" in html and "too few groups" in html
     assert "Lenient agreement" in html
-
-
-def test_program_regions_adapter_labels_cortex_and_white_matter():
-    pytest.importorskip("torch")
-    ref = M.resolve("program:hier_regions")
-    assert ref.classes == ["background", "cortex", "white_matter"] and ref.object_classes == []
-    v = next(v for v in V.load_public_sample() if v.level == 5 and v.meta["tissue"] == "white_matter")
-    out = ref.predict(v.volume, v.voxel_um)
-    assert out.kind == "dense" and set(np.unique(out.labels)) <= {0, 1, 2} and out.labels.any()
 
 
 def test_gate_content_refuses_view_classifiers(tmp_path):

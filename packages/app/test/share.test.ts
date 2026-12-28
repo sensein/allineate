@@ -30,7 +30,7 @@ const PY = 'import numpy as np\nv = await ng.read()\nprint(v)\n';
 const view: ViewState = {
   layers: [
     { name: 'image', type: 'image', source: 'zarr://https://dandiarchive.s3.amazonaws.com/zarr/0f0e/' },
-    seg('hwseg regions', { kind: 'hregions', level: 3, box: [0, 1, 0, 1] }),
+    seg('allineate tissue segmentation', { kind: 'onnx', model: 'unet3d_tissue', level: 3, box: [0, 1, 0, 1] }),
     seg('py: blobs', { kind: 'py', name: 'blobs', code: PY, view: { level: 2 } }),
     seg('py: other', { kind: 'py', name: 'other', code: 'x = 1', view: { level: 2 } }),
     { name: 'py: centroids', type: 'annotation', source: 'local://annotations', annotations: [{}, {}, {}] },
@@ -68,7 +68,7 @@ describe('linkContents / describeLink', () => {
   it('groups the layers by what they reveal', () => {
     const c = linkContents(view, (l) => l.name !== 'py: other');
     expect(c.images).toEqual(['image']);
-    expect(c.models.map((m) => m.kind)).toEqual(['hregions']); // painted labels are described by their outlines
+    expect(c.models.map((m) => m.kind)).toEqual(['onnx']); // painted labels are described by their outlines
     expect(c.code).toEqual([
       { name: 'py: blobs', lines: 3, bytes: PY.length, approved: true },
       { name: 'py: other', lines: 1, bytes: 5, approved: false },
@@ -131,7 +131,7 @@ describe('linkLayers', () => {
       { name: 'py: other', why: 'code' },
       { name: 'py: centroids', why: 'points' },
     ]);
-    expect(r.layers.map((l) => l.name)).toEqual(['image', 'hwseg regions', 'trace outlines', 'trace: regions', 'notes']);
+    expect(r.layers.map((l) => l.name)).toEqual(['image', 'allineate tissue segmentation', 'trace outlines', 'trace: regions', 'notes']);
   });
 });
 

@@ -628,7 +628,7 @@ VIEW_MIN_VOXELS = 16      # fewer voxels with data: no intensity reference (the 
 def view_stats(image):
     """(p01, p99) of the log intensity over the voxels with data (> 0; 0 is "no data"), linear-interpolated
     percentiles; None when fewer than ``VIEW_MIN_VOXELS`` voxels hold data. The Python counterpart of the browser's
-    ``viewStats`` (packages/runtime/src/onnx.ts; parity golden ``viewStats`` in packages/runtime/test/golden/parity.json)."""
+    ``viewStats`` (packages/runtime/src/onnx.ts; parity golden ``viewStats`` in packages/runtime/test/golden/view-stats.json)."""
     a = np.asarray(image, np.float32)
     a = a[a > 0].astype(np.float64)
     if a.size < VIEW_MIN_VOXELS:
@@ -638,9 +638,9 @@ def view_stats(image):
 
 
 def view_stats_golden(path):
-    """Write the ``viewStats`` section of the runtime's parity golden (``path``: packages/runtime/test/golden/parity.json):
+    """Write the recorded view normalization that the runtime's tests read (``path``: packages/runtime/test/golden/view-stats.json):
     fixed inputs and this function's (center, scale) = (p01, max(p99 - p01, 0.5)), rounded to 4 decimals as the browser
-    rounds; the TypeScript and Python tests both check them. The other sections are kept; run prettier --write on the file
+    rounds; the TypeScript and Python tests both check them. Run prettier --write on the file
     afterwards (the repository's JSON style)."""
     import json
     rng = np.random.default_rng(157)
@@ -657,11 +657,8 @@ def view_stats_golden(path):
         st = view_stats(np.asarray(v, np.float32))
         out[name] = dict(values=v, stats=None if st is None else dict(
             center=round(st[0], 4), scale=round(max(st[1] - st[0], VIEW_MIN_RANGE), 4)))
-    with open(path) as f:
-        golden = json.load(f)
-    golden["viewStats"] = out
     with open(path, "w") as f:
-        f.write(json.dumps(golden, indent=2) + "\n")
+        f.write(json.dumps({"viewStats": out}, indent=2) + "\n")
     return out
 
 

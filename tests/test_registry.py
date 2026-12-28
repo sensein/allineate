@@ -16,9 +16,9 @@ SCHEMA = json.loads((MODELS_DIR / "registry.schema.json").read_text())
 
 def _stable_without_report(r):
     """No model is stable today, so promote one to stable and drop its gate report."""
-    m = next(x for x in r["models"] if x["id"] == "hier_regions")
+    m = next(x for x in r["models"] if x["id"] == "unet3d_tissue")
     m["status"] = "stable"
-    m.pop("gate_report")
+    m.pop("gate_report", None)
 
 
 @pytest.fixture(scope="module")
@@ -37,11 +37,10 @@ def test_registry_is_valid_and_hashes_match(reg):
     (lambda r: r["models"][0]["input"].update(spacing_um=[5.0, 1.0]), "spacing range reversed"),
     (lambda r: r["models"].append(copy.deepcopy(r["models"][0])), "duplicate id"),
     (lambda r: _stable_without_report(r), "stable models need"),
-    (lambda r: r["models"][0].update(components=["nope"]), "unknown component"),
     # exported networks (issue #15): files by url (pinned on Hugging Face) or by name (the configured weights location), the onnx block
     (lambda r: next(m for m in r["models"] if m["backend"] == "onnx")["files"][0].update(name="m.onnx"), "exactly one of path / url / name"),
     (lambda r: next(m for m in r["models"] if m["backend"] == "onnx").pop("onnx"), "onnx block goes with backend onnx"),
-    (lambda r: r["models"][0].update(onnx=next(m for m in r["models"] if m["backend"] == "onnx")["onnx"]), "onnx block goes with backend onnx"),
+    (lambda r: r["models"][0].update(backend="webgpu-program"), "not in"),
     (lambda r: next(m for m in r["models"] if m["backend"] == "onnx")["onnx"]["tile"].pop("halo"), "missing halo"),
 ])
 def test_validator_rejects(reg, mutate, msg):
@@ -80,8 +79,9 @@ def test_validator_rejects_run_blocks(reg, mutate, msg):
 
 def test_sha256_mismatch_is_detected(reg):
     r = copy.deepcopy(reg)
-    m = next(m for m in r["models"] if m["files"] and "path" in m["files"][0])
-    m["files"][0]["sha256"] = "0" * 64
+    f = r["models"][0]["files"][0]
+    del f["url"]
+    f.update(path="models/registry.schema.json", sha256="0" * 64)   # any file of the site
     assert any("sha256 mismatch" in e for e in check_registry(r, SCHEMA, check_files=True))
 
 
@@ -101,33 +101,18 @@ def test_menu_selection(reg):
     assert {"unet3d_tissue", "unet3d_nuclei", "synth_det3d", "synth_det2d"} <= {e["key"] for e in both}
 
 
-HAND_WRITTEN = {"fable_blobs_v2", "fable_vessels_v2", "hier_cells", "hier_vessels", "hier_regions"}
-
-
-def _offered_by_hand(reg):
-    """Entries that the menu offers, experimental ones included, and whose weights were written by hand (the entry says so)."""
-    says = re.compile(r"hand-(written|programmed)", re.I)
-    by_hand = {m["id"] for m in reg["models"] if any(says.search(m.get(k, "")) for k in ("label", "licence", "training_data", "author"))}
-    assert HAND_WRITTEN <= by_hand
-    return by_hand & {e["key"] for e in menu_entries(reg, experimental=True)}
-
-
 def test_no_hand_written_weights_are_offered(reg):
-    """The programs with hand-written weights left the menu (issue #177); their entries stay, for links and project files that name them."""
-    assert {m["status"] for m in reg["models"] if m["id"] in HAND_WRITTEN} == {"retired"}
-    assert _offered_by_hand(reg) == set()
+    """The programs with hand-written weights left the menu (issue #177) and then the registry (#646)."""
+    says = re.compile(r"hand-(written|programmed)", re.I)
+
+    def offered(r):
+        by_hand = {m["id"] for m in r["models"] if any(says.search(m.get(k, "")) for k in ("label", "licence", "training_data", "author"))}
+        return by_hand & {e["key"] for e in menu_entries(r, experimental=True)}
+
+    assert offered(reg) == set()
     r = copy.deepcopy(reg)
-    next(m for m in r["models"] if m["id"] == "hier_regions")["status"] = "experimental"
-    assert _offered_by_hand(r) == {"hier_regions"}
-
-
-def test_pilot_menu_keys_are_in_registry(reg):
-    """Every key the pilot menus offered (shell sidebar and hook select) has a registry entry; the Neurodesk reference models are gone (#646)."""
-    ids = {m["id"] for m in reg["models"]}
-    pilot = {"fable_blobs_v2", "fable_vessels_v2", "regions", "hier_cells", "hier_vessels", "hier_regions", "cells", "vessels_26dir"}
-    assert pilot <= ids
-    idx = json.loads((MODELS_DIR / "index.json").read_text())
-    assert set(idx) <= ids
+    r["models"][0]["licence"] = "Apache-2.0 (hand-written weights)"
+    assert offered(r) == {r["models"][0]["id"]}                              # the check sees such an entry
 
 
 def test_stable_models_have_card_and_green_report(reg):
@@ -139,7 +124,7 @@ def test_stable_models_have_card_and_green_report(reg):
             assert (ROOT / m["card"]).exists(), m["id"]
 
 
-def test_every_pilot_menu_model_has_a_card(reg):
+def test_every_menu_model_has_a_card(reg):
     for m in reg["models"]:
         if m["role"] == "menu" and (m["status"] != "retired" or m.get("gate_report")):
             assert m.get("card") and (ROOT / m["card"]).exists(), m["id"]
@@ -162,6 +147,7 @@ def test_validator_parity_edge_cases(reg):
     assert validate({"type": "integer", "enum": [1]}, 1.0) == []
     assert validate({"enum": [1]}, True)
     r = copy.deepcopy(reg)
-    m = next(m for m in r["models"] if m["files"] and "path" in m["files"][0])
-    m["files"][0]["path"] = ""
+    f = r["models"][0]["files"][0]
+    del f["url"]
+    f["path"] = ""
     assert any("exactly one of path / url" in e for e in check_registry(r, SCHEMA))

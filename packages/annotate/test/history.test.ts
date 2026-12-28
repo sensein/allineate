@@ -108,8 +108,8 @@ describe('the history in plain words', () => {
     expect(historyLine([], ANA)).toBe('Drafted by Ana.');
     expect(historyLine([], { source: 'human', annotator: 'anonymous' })).toBe('Drafted by a person.');
     expect(historyLine([], { source: 'consensus', annotator: 'Dee' })).toBe('Drafted by a consensus.');
-    expect(historyLine(step([], 'Ben', 'shape.name', null, T0), { source: 'program', tool: 'hwseg.hier_programs.cells' })).toBe(
-      'Drafted by a program (hwseg.hier_programs.cells), edited by Ben.',
+    expect(historyLine(step([], 'Ben', 'shape.name', null, T0), { source: 'program', tool: 'hwseg.train.targets.nuclei_target' })).toBe(
+      'Drafted by a program (hwseg.train.targets.nuclei_target), edited by Ben.',
     );
     expect(historyLine(step([], 'anonymous', 'shape.name', null, T0), ANA)).toBe('Drafted by Ana, edited by a person without a name.');
     expect(historyLine([], null)).toBe('It is not known who drafted it.');

@@ -237,8 +237,7 @@ Your own shapes have a line of their own, **Annotations**, at the end of the pan
 
 ## Models and Python use the first channel
 
-Models and Python code run on one stain: the first channel, which is the main stain. The model's exposure window still
-applies to that channel. To run a model on another stain of the view, choose it under **Stain it reads** in the settings of the model: that stain
+Models and Python code run on one stain: the first channel, which is the main stain. To run a model on another stain of the view, choose it under **Stain it reads** in the settings of the model: that stain
 becomes the main stain and the first channel, the previous one becomes a channel after it, and the sample and session
 stay.
 

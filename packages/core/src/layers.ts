@@ -62,13 +62,6 @@ export function markPart(layers: readonly LayerSpec[], part: (l: LayerSpec) => b
 export const isImageLayer = (l: LayerSpec): l is ImageLayerSpec => l.type === 'image';
 export const isSegmentationLayer = (l: LayerSpec): l is SegmentationLayerSpec => l.type === 'segmentation';
 
-/** Exposure window found by the exposure program: log(I+1) lower / upper bound and gamma. */
-export interface Exposure {
-  lo: number;
-  hi: number;
-  gamma: number;
-}
-
 /** A segmentation layer showing a label volume, with the app's display defaults (selected-segment opacity, no outlines of the rest). */
 export function segLayer(
   name: string,
@@ -134,21 +127,6 @@ export function patchLayerSpec<T extends LayerSpec>(spec: T, patch: LayerPatch):
   if (patch.visible === false) out.visible = false;
   else if (patch.visible === true) delete out.visible;
   return out as T;
-}
-
-/** Set the exposure window (2 decimals) on the first image layer whose shader has our `lo` / `hi` / `gamma` sliders. */
-export function withExposure(layers: readonly LayerSpec[], rec: Exposure | null | undefined): LayerSpec[] {
-  if (!rec) return [...layers];
-  let done = false;
-  return layers.map((l) => {
-    if (done || !isImageLayer(l)) return l;
-    done = true;
-    if (!/uicontrol float lo/.test(String(l.shader ?? ''))) return l;
-    return {
-      ...l,
-      shaderControls: { ...(l.shaderControls ?? {}), lo: +rec.lo.toFixed(2), hi: +rec.hi.toFixed(2), gamma: +rec.gamma.toFixed(2) },
-    };
-  });
 }
 
 /**

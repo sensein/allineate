@@ -372,7 +372,7 @@ export class OnnxBackend implements Backend {
     throwIfCancelled(ctx.signal);
     const norm = await this.norm(job, vol, spec);
     const perTile = spec.norm === 'view' && !norm;
-    const t = tilingFor(job, { backend: 'onnx', levels: vol.levels, onnx: spec, viewIndependent: true, fresh: !!job.fresh });
+    const t = tilingFor(job, { levels: vol.levels, onnx: spec });
     const sp = [...vol.levels[job.level]!.sp];
     return {
       key: job.key,

@@ -24,7 +24,7 @@ export { STAIN_NOTES } from './stains.js';
 export const CHANNEL_TAG = '// hwseg channel v1';
 /**
  * The shader of every channel: the app's display pipeline (log(I+1) window lo / hi, contrast, brightness, gamma; the same
- * controls as the single-stain shader, so the model's exposure window still applies) plus a color and a fire look-up table.
+ * controls as the single-stain shader, so a window applies to both) plus a color and a fire look-up table.
  * Everything that differs between channels is a shader control, so a channel edit never recompiles a different program.
  */
 export const CHANNEL_SHADER = `${CHANNEL_TAG}: one stain of a multi-channel view (color or fire LUT, log window, gamma)
@@ -54,7 +54,7 @@ export const LUTS: readonly Lut[] = ['color', 'fire'];
  */
 export type ChannelKind = 'channel' | 'plain' | 'custom';
 
-/** Display of one channel. Window `lo` / `hi` in log(I+1) units (as the exposure program reports it). */
+/** Display of one channel. Window `lo` / `hi` in log(I+1) units. */
 export interface ChannelDisplay {
   color: string;
   lut: Lut;

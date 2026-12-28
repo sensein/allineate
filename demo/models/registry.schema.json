@@ -11,29 +11,16 @@
     "about": { "type": "string" },
     "gates": {
       "type": "object",
-      "description": "Acceptance-gate thresholds, declared before the gates are run (scripts/model_gates/).",
-      "required": ["coverage", "empty", "intensity", "levels", "time"],
+      "description": "Acceptance-gate thresholds, declared before the gates are run (python -m hwseg.evaluate gate, scripts/model_gates/report.py).",
+      "required": ["empty", "intensity", "levels"],
       "additionalProperties": false,
       "properties": {
-        "coverage": {
-          "type": "object", "required": ["panel_px", "zooms_um_per_px", "positions", "limits"], "additionalProperties": false,
-          "properties": {
-            "panel_px": { "type": "array", "items": { "type": "integer", "minimum": 100 }, "minItems": 2, "maxItems": 2 },
-            "zooms_um_per_px": { "type": "array", "items": { "type": "number", "minimum": 0 }, "minItems": 1 },
-            "positions": { "type": "array", "items": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "minItems": 2, "maxItems": 2 }, "minItems": 1 },
-            "depth_planes": { "type": "integer", "minimum": 1 },
-            "limits": { "type": "object", "required": ["maxStorageBufferBindingSize", "maxBufferSize"], "additionalProperties": false,
-              "properties": { "source": { "type": "string" }, "maxStorageBufferBindingSize": { "type": "integer", "minimum": 1 }, "maxBufferSize": { "type": "integer", "minimum": 1 } } }
-          }
-        },
         "empty": { "type": "object", "required": ["max_foreground_fraction"], "additionalProperties": false,
           "properties": { "max_foreground_fraction": { "type": "number", "minimum": 0, "maximum": 1 }, "views": { "type": "array", "items": { "type": "string" } } } },
         "intensity": { "type": "object", "required": ["min_iou", "density_ratio"], "additionalProperties": false,
           "properties": { "min_iou": { "type": "number", "minimum": 0, "maximum": 1 }, "density_ratio": { "$ref": "#/$defs/range" }, "transforms": { "type": "array", "items": { "type": "string" } } } },
         "levels": { "type": "object", "required": ["density_ratio"], "additionalProperties": false,
-          "properties": { "density_ratio": { "$ref": "#/$defs/range" } } },
-        "time": { "type": "object", "required": ["max_seconds_per_view"], "additionalProperties": false,
-          "properties": { "max_seconds_per_view": { "type": "number", "minimum": 0 }, "reference_gpu": { "type": "string" } } }
+          "properties": { "density_ratio": { "$ref": "#/$defs/range" } } }
       }
     },
     "models": { "type": "array", "items": { "$ref": "#/$defs/model" }, "minItems": 1 }
@@ -48,10 +35,9 @@
       "properties": {
         "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
         "label": { "type": "string", "minLength": 3 },
-        "task": { "type": "string", "enum": ["cells", "vessels", "regions", "exposure", "layers"] },
-        "backend": { "type": "string", "enum": ["webgpu-program", "webgpu-hier", "composite", "onnx"] },
-        "role": { "type": "string", "enum": ["menu", "component"], "description": "menu: a menu entry (when its status allows); component: used inside another model, never listed" },
-        "components": { "type": "array", "items": { "type": "string" } },
+        "task": { "type": "string", "enum": ["cells", "vessels", "regions"] },
+        "backend": { "type": "string", "enum": ["onnx"] },
+        "role": { "type": "string", "enum": ["menu"], "description": "menu: a menu entry (when its status allows)" },
         "files": {
           "type": "array",
           "items": {
