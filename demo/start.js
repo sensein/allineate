@@ -614,7 +614,7 @@
     history.pushState(null, "", "?app=explore");
     location.replace("./");
   }
-  var FRONT_TITLE = "Allineate: See, Annotate, Train";
+  var FRONT_TITLE = "Allineate: See, Annotate, Share";
 
   // packages/core/src/nested-site.ts
   var NESTED_SITE = /^(?:pr-\d+|staging)\//;
