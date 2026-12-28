@@ -63,6 +63,10 @@ await p.screenshot({ path: path.join(SHOTS, 'slab-stack.png') });
   // the tilt moved the cross, and the bar names the slab at it only at its next look
   check('with the cross put back, the bar names the first slab again', await said(`^Slab ${sample} at the cross`), await chip());
 }
+// moved a little inside the slab and clicked at once, before the bar looks again: the point is the new one
+{ const moved = await p.evaluate(() => { const c = window.__shell.hook().core, i = c.dimensionNames().indexOf('x'), at = [...c.position()]; at[i] += 12; c.viewer.navigationState.position.value = Float32Array.from(at); document.querySelector('#hw-stackchip button').click(); return ['x', 'y', 'z'].map((n) => at[c.dimensionNames().indexOf(n)]); });
+  up = await ready(false); await said('^Show in the stack'); await p.waitForTimeout(3000); await p.click('#hw-stackchip button'); up = await ready(true) && up; await said('^Slab'); s = await now(); check('clicked right after the cross moved, it opens at the new place', up && far(xyz(s), moved) < 0.6, `${moved} ${xyz(s)}`);
+  await p.evaluate((at) => { const c = window.__shell.hook().core; c.moveTo({ x: at[0], y: at[1], z: at[2] }); }, from); await said(`^Slab ${sample} at the cross`); }
 await p.click('#hw-stackchip button'); up = await ready(false); await said('^Show in the stack'); s = await now(); check('its button opens that slab', up && s.sample === sample, `${sample}: ${s.sample}`);
 check('not in the middle, but where the cross was', up && await p.evaluate(() => { const c = window.__shell.current, q = window.__shell.hook().core.position(); return Math.abs(q[0] - c.shape[2] / 2) > 5; }), String(xyz(s))); await p.screenshot({ path: path.join(SHOTS, 'slab-stack-slab.png') });
 { const [a, b] = await p.evaluate(() => ['#hw-stackchip button', '#hw-fit'].map((q) => document.querySelector(q)?.getBoundingClientRect().toJSON())); check('over a slab the way back stands beside Fit', a.width > 0 && (!b || a.right <= b.left || a.bottom <= b.top), JSON.stringify([a, b])); }
