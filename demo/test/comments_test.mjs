@@ -18,7 +18,7 @@ async function person(name, viewport = { width: 1440, height: 900 }, touch = fal
   const ctx = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch, acceptDownloads: true }), p = await ctx.newPage();
   p.on('pageerror', (e) => check(`${name || 'no name'}: page error`, false, e.message)); p.on('dialog', (d) => d.accept());
   await ctx.addInitScript((n) => { try { if (n) sessionStorage.setItem('hw-annotator', n); } catch { /* a frame without storage */ } }, name);
-  await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`);
+  await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01`);
   await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 });
   return p;
 }

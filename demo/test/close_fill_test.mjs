@@ -10,7 +10,7 @@ let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; cons
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 recordedLists(browser);
-async function open(url = `http://127.0.0.1:${PORT}/index.html?app=annotate`) {
+async function open(url = `http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01`) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true }), p = await ctx.newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); p.on('dialog', (d) => d.accept());
   await ctx.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'tester'); } catch { /* a frame without storage */ } });
   await p.goto(url); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);

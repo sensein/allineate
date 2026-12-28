@@ -6,7 +6,7 @@ import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 import { toWorkbench } from './controls.mjs';
-import { viewIn } from './link.mjs';
+import { packedHash, viewIn } from './link.mjs';
 const PORT = +(process.env.PORT || 8437), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -22,12 +22,13 @@ async function open(url) {
 const link = (ui) => `${BASE}index.html#s=` + encodeURIComponent(JSON.stringify({ v: 1, ui }));
 const note = async (page, re) => { await page.waitForFunction((s) => new RegExp(s).test(document.getElementById('evennote').textContent), re, { timeout: 90000 }).catch(() => {}); return page.textContent('#evennote'); };
 const urls = (page) => page.evaluate(() => window.__shell.hook().core.layerSourceUrls().filter((u) => /\/slab\//.test(u)));
-const setEven = (page, on) => page.evaluate((v) => { const e = document.getElementById('even'); e.checked = v; e.dispatchEvent(new Event('change')); }, on);
+const setEven = (page, on) => page.evaluate((v) => { const e = document.getElementById('even'), f = document.getElementById('strips-files'); if (v && f.checked) { f.checked = false; f.dispatchEvent(new Event('change')); } e.checked = v; e.dispatchEvent(new Event('change')); }, on);
 // one 128 x 128 x 32 chunk of the slab on screen at level 5, as Neuroglancer gets it (through the service worker)
-const chunk = (page) => page.evaluate(async () => {
+// 503, or nothing in a minute: ask again, as Neuroglancer does. Each question is a call of its own: one call may take 90 s (guard.mjs)
+const chunk = async (page) => { let r; for (let k = 0; k < 40; k++) { r = await chunkOnce(page); if (r.status !== 503) break; await new Promise((f) => setTimeout(f, 2000)); } return r; };
+const chunkOnce = (page) => page.evaluate(async () => {
   const u = window.__shell.hook().core.layerSourceUrls().find((q) => /\/slab\//.test(q)).replace('precomputed://', '');
-  const r = await document.getElementById('ng').contentWindow.fetch(`${u}/5/640-768_128-256_0-32`); if (r.status !== 200) return { status: r.status };
-  const a = new Uint16Array(await r.arrayBuffer());
+  let r, a; try { r = await document.getElementById('ng').contentWindow.fetch(`${u}/5/640-768_128-256_0-32`, { signal: AbortSignal.timeout(60000) }); if (r.status !== 200) return { status: r.status, why: (await r.text()).slice(0, 200) }; a = new Uint16Array(await r.arrayBuffer()); } catch (e) { return { status: 503, why: e.message }; }
   let s = 0, zeros = 0; for (const v of a) { s += v; if (!v) zeros++; } return { status: r.status, n: a.length, mean: s / a.length, zeros };
 });
 const view = (page) => page.evaluate(() => { const s = window.__shell.hook().viewState(); return JSON.stringify([s.position, s.crossSectionScale]); });
@@ -57,14 +58,27 @@ const draw = () => page.evaluate(async () => {
   const h = window.__shell.hook(), p = h.core.position(), n = h.core.dimensionNames(), at = (dx, dy) => p.map((v, i) => v + (n[i] === 'x' ? dx : n[i] === 'y' ? dy : 0));
   await h.trace.trace([at(0, 0), at(300, 0), at(300, 300)], 'z', {}, { kind: 'line' }); return h.trace.shapes().at(-1).params.image; });
 const onEven = await draw(); check('... and the places of its strips', await page.evaluate(() => { const h = window.__shell.hook(); return /^corrected \d+(\.\d+)+$/.test(h.placesOnScreen()) && h.trace.shapes().at(-1).params.places === h.placesOnScreen(); })); await page.focus('#even'); await page.keyboard.press('i'); await page.waitForFunction(() => document.getElementById('evenstate').textContent === 'stored', null, { timeout: 30000 }).catch(() => {});
-check('the I key switches', !(await page.isChecked('#even')) && (await urls(page)).every((u) => !u.endsWith('~j')));
+check('the I key switches', !(await page.isChecked('#even')) && (await urls(page)).every((u) => u.endsWith('~p')));
 const onStored = await draw(), file = await page.evaluate(async () => JSON.parse(await window.__shell.hook().trace.exportJson()).annotations.map((a) => a.properties.params.image).sort());
 check('labels record the image they were drawn on', onEven === 'even' && onStored === 'stored' && file.join() === 'even,stored', `${onEven}, ${onStored}; file: ${file}`);
 await page.evaluate(() => window.__shell.hook().trace.clear());
 const decided = await page.evaluate(() => { const s = window.__shell, a = [s.imageShown]; s.toggleEven(); a.push(s.imageShown); s.toggleEven(); a.push(s.imageShown); return a; });
 check('a decision right after the switch records the image as switched', decided.join() === 'stored,even,stored', decided.join());
-await setEven(page, false); await page.waitForTimeout(500);
-const back = await chunk(page); check('switched off: the stored values again', back.mean === stored.mean, JSON.stringify(back));
+// ---- the strips stay where they fit together without even illumination; the places of the files are a switch of their own, and there even illumination is gray
+let flat;
+{ const state = (p) => p.evaluate(() => ({ even: document.getElementById('even').checked, gray: document.getElementById('even').disabled, files: document.getElementById('strips-files').checked, ends: [...new Set(window.__shell.hook().core.layerSourceUrls().filter((u) => /\/slab\//.test(u)).map((u) => (u.match(/~\w$/) || ['none'])[0]))].join() }));
+  const is = async (p, want, what) => { await p.waitForFunction((w) => window.__shell.hook()?.core?.layerSourceUrls().some((u) => /\/slab\//.test(u) && (u.match(/~\w$/) || ['none'])[0] === w), want.ends, { timeout: 60000 }).catch(() => {}); const s = await state(p); check(what, JSON.stringify(s) === JSON.stringify(want), JSON.stringify(s)); };
+  const OFF = { even: false, gray: false, files: false, ends: '~p' }, FILES = { even: false, gray: true, files: true, ends: 'none' };
+  await setEven(page, false); await is(page, OFF, 'even illumination off: the stored counts, and the strips do not move'); flat = await chunk(page); check('... which are not the even ones', flat.status === 200 && Math.abs(flat.mean - even.mean) > 0.5, JSON.stringify(flat));
+  check('... and what a model or Python would read', await page.evaluate(async () => (await import('./core.js')).imageSource(window.__shell.hook().core.layers()).joined === true)); const two = await page.evaluate(() => window.__shell.shareUrl());
+  await draw(); await D.open(page); if (!(await page.$eval('#ci-more', (e) => e.open))) await page.click('#ci-more > summary'); await page.click('#strips-files'); await is(page, FILES, 'the strips where the files put them: even illumination is off and gray'); { const c = await chunk(page); check('... the stored counts at the stated places, as before', c.mean === stored.mean, JSON.stringify([c, stored])); }
+  check('... the page says that a shape stays where it was drawn', await page.waitForFunction(() => /made with the strips at other places. They stay there/.test(document.getElementById('strips-note').textContent) && !document.getElementById('hw-warn').hidden, null, { timeout: 30000 }).then(() => true, () => false), await page.textContent('#strips-note'));
+  await page.screenshot({ path: path.join(SHOTS, 'strips_files.png') }); await page.focus('#strips-files'); await page.keyboard.press('i'); check('... and the I key says why it does nothing', (await state(page)).ends === 'none' && /needs the strips at their corrected places/.test(await page.textContent('#told')), await page.textContent('#told')); const three = await page.evaluate(() => window.__shell.shareUrl());
+  await page.click('#strips-files'); await is(page, OFF, 'switched back, it is as it was'); await page.evaluate(() => window.__shell.hook().trace.clear());
+  for (const [u, want, what] of [[two, OFF, 'a link keeps "stored, at the corrected places"'], [three, FILES, 'a link keeps "where the files put them"']]) { const q = await open(u); await is(q, want, what); await q.close(); }
+  { const v = viewIn(two); delete v.ui.strips; delete v.ng; v.ui.even = false; const q = await open(`${BASE}index.html${packedHash(v)}`); await is(q, FILES, 'a link of before with even illumination off: the places in the files, as it was made'); await q.close(); } }
+await page.waitForTimeout(500);
+const back = await chunk(page); check('switched back: the stored values at the corrected places again', back.mean === flat.mean, JSON.stringify([back, flat]));
 await page.close();
 
 const p2 = await open(shared); await note(p2, 'models and Python');
@@ -88,10 +102,10 @@ const c3 = await chunk(p3); check('... and the note says that models and Python 
 check('a link with the former seam option opens and shows it, with a note', (await urls(p3)).some((u) => u.endsWith('~s')) && c3.status === 200 && c3.mean > 0 && /former seam correction/.test(t), JSON.stringify(c3) + ' ' + t);
 await p3.close();
 
-const pv = await open(`${BASE}index.html?app=explore`); await note(pv, 'models and Python');
+const pv = await open(`${BASE}index.html?app=explore&sub=MITU01`); await note(pv, 'models and Python');
 check('a new visit: on', await pv.isChecked('#even') && (await urls(pv)).every((u) => u.endsWith('~j')) && (await pv.textContent('#evenstate')) === 'even', (await urls(pv)).join(' ').slice(-60));
 await pv.close();
-for (const [add, on, says] of [['', true, 'an address that names a slab: on, as a new visit'], ['&even=0', false, 'the same with even=0: stored']]) {
+for (const [add, on, says] of [['', true, 'an address that names a slab: on, as a new visit'], ['&even=0', false, 'the same with even=0: stored, where the files put the strips']]) {
   const pa = await open(`${BASE}index.html?sub=${SLAB.sub}&stain=${SLAB.stain}&sample=${SLAB.sample}${add}`); check(says, (await pa.isChecked('#even')) === on && (await urls(pa)).every((u) => u.endsWith('~j') === on), (await urls(pa)).join(' ').slice(-60)); await pa.close(); }
 const pe = await open(link({ sub: 'MITU01', stain: 'NN', sample: '23', mode: 'slab', even: true })); t = await note(pe, 'models and Python');
 check('a slab with a strip that holds no image data is corrected', (await pe.textContent('#evenstate')) === 'even', t); await pe.close();

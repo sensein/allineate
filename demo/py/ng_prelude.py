@@ -1,6 +1,7 @@
 """`ng`: Python <-> Neuroglancer bridge, loaded into Pyodide inside the Neuroglancer page.
    v = await ng.read(depth=9)                      # log(I+1) around the current view (numpy, shape (z, y, x))
    await ng.segmentation(labels_uint32, view=v)     # show as a segmentation layer (zyx, same shape as v.data)
+   await ng.progress(0.4, "smoothing")              # how far it is, 0 to 1; lets the page draw (put it in long loops)
    await ng.annotations(points_zyx, view=v)         # ellipsoid annotations at voxel coordinates of v
 
 No data: voxels of the crop that hold no image (outside every strip of a stitched slab, outside the volume, chunks missing
@@ -75,8 +76,14 @@ async def annotations(points, view, radii_um=None, name="python annotations"):
     await js.__hwPy.annotations(to_js(p.ravel()), to_js(r), name)
 
 
+def progress(fraction, text=""):
+    """`await ng.progress(0.4, "smoothing")`: how far the code is, from 0 to 1, shown with the text under the Run button of Annotate.
+    The page can only draw while the code waits, so put this in long loops, with `await`. Calls that follow each other quickly cost little."""
+    return js.__hwPy.progress(float(fraction), str(text))
+
+
 ng = types.ModuleType("ng")
-ng.read, ng.segmentation, ng.annotations, ng.View = read, segmentation, annotations, View
+ng.read, ng.segmentation, ng.annotations, ng.progress, ng.View = read, segmentation, annotations, progress, View
 sys.modules["ng"] = ng
 
 

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Drafts, draftTime, type Done, type Draft } from '../src/drafts.js';
+import { draftTime } from '../src/draft-time.js';
+import { Drafts, type Done, type Draft } from '../src/drafts.js';
 import { firstClaim, type FirstClaim, type Locks } from '../src/drafts-pages.js';
 
 function browser() {
@@ -142,8 +143,9 @@ describe('unsaved work in the browser (#492)', () => {
     const one = b.page({ now: 'x' });
     await one.flush();
     const other = b.page({ now: null }, new Map());
-    expect(await other.find('a')).toEqual([]); // the first page is open
+    expect([await other.find('a'), await other.waiting()]).toEqual([[], []]); // the first page is open
     b.goes(one);
+    expect((await other.waiting()).map((d) => d.id)).toEqual([one.id]); // any image, and also while its page may still be loading
     const again = b.page({ now: null });
     expect(await again.own('a')).toMatchObject({ draft: { id: one.id }, whole: true, elsewhere: false });
     expect((await again.find('a')).map((d) => d.id)).toEqual([one.id]);
@@ -684,6 +686,7 @@ describe('work of a tab that is only still loading (#575)', () => {
     later(30_000);
     const [d] = await c.find('a');
     expect([await c.claim(d!), await c.remove(d!), await c.stillKept(d!), b.kept.has(a.id)]).toEqual(['ours', true, true, true]);
+    expect(await c.waiting()).toEqual([]); // the start view does not name it
     const again = b.page({ now: 'of a' });
     again.adopt((await again.own('a'))!.draft!);
     await again.flush();

@@ -139,7 +139,8 @@ var NUMBER_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven",
 var countText = (n, one, many) => `${n < NUMBER_WORDS.length ? NUMBER_WORDS[n] : n} ${n === 1 ? one : many}`;
 var madeToolText = (m, name) => m.tool ? ` (${[m.tool, m.tool_version].filter((t) => !!t).map((t) => name(t)).join(" ")})` : "";
 function madeText(m, name = (s) => s) {
-  if (m.source === "pseudo") return "a model" + madeToolText(m, name);
+  if (m.source === "pseudo")
+    return (m.tool === "allineate.run" && /^python(@|$)/.test(m.tool_version ?? "") ? "Python code" : "a model") + madeToolText(m, name);
   if (m.source === "program") return "a program" + madeToolText(m, name);
   if (m.source === "consensus") return "a consensus";
   if (m.source === "human") return m.annotator && m.annotator !== NO_NAME ? name(m.annotator) : "a person";
@@ -174,7 +175,7 @@ var STEP_WHAT = {
 function historySteps(list, earlier = null, kept) {
   const steps = list.filter(isHistory).map((r) => ({ at: r.at, by: r.by, what: STEP_WHAT[r.kind] }));
   if (earlier) steps.push({ at: earlier.at, by: earlier.by || NO_NAME, what: "edited it" });
-  if (kept) steps.unshift({ at: kept.at, by: kept.by || NO_NAME, what: "kept what the model found" });
+  if (kept) steps.unshift({ at: kept.at, by: kept.by || NO_NAME, what: "kept what was found" });
   return steps.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
 }
 
@@ -476,8 +477,8 @@ function readTalk(v) {
     ...ids(a?.shapes).length ? { shapes: [...new Set(ids(a?.shapes))] } : {},
     ...ids(a?.labels).length ? { labels: [...new Set(ids(a?.labels))] } : {}
   };
-  const asset = typeof k.asset === "string" ? k.asset : null;
-  return { asset, of, changed: ids(k.changed), mine: ids(k.mine), away: noneAway(away) ? null : away };
+  const asset = typeof k.asset === "string" ? k.asset : null, own = [...new Set(ids(k.own))];
+  return { asset, of, changed: ids(k.changed), mine: ids(k.mine), ...own.length ? { own } : {}, away: noneAway(away) ? null : away };
 }
 var alsoAway = (a, l) => ({
   ...NONE_AWAY,
@@ -510,15 +511,22 @@ function stillAway(a, lists) {
   const rest = { ...a, comments: a.comments.filter((id) => !adds.has(id)), earlier: a.earlier.filter((id) => !was.has(id)) };
   return noneAway(rest) ? null : rest;
 }
+function withMissing(a, ids) {
+  return ids.length ? { ...NONE_AWAY, ...a, shapes: [.../* @__PURE__ */ new Set([...a?.shapes ?? [], ...ids])] } : a;
+}
 function withoutTalk(v) {
   const k = readTalk(v);
   if (!k) return null;
   const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
-  return { asset: k.asset, of: [], changed: [], mine: [], away: noneAway(away) ? null : away };
+  return { asset: k.asset, of: [], changed: [], mine: [], ...k.own ? { own: k.own } : {}, away: noneAway(away) ? null : away };
 }
-var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length);
+var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length || a.waiting);
 var and = (l) => l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}` : l[0] ?? "";
 function awayText(a) {
+  const w = a.waiting ?? 0, wait = w ? `${w} shape${w === 1 ? "" : "s"} wait${w === 1 ? "s" : ""} for your approval in the bar above` : "";
+  return [wait, noneAway({ ...a, waiting: 0 }) ? "" : lostText(a)].filter(Boolean).join(". ");
+}
+function lostText(a) {
   const k = a.shapes?.length ?? 0;
   const some = [
     k ? `${k} shape${k === 1 ? "" : "s"}` : "",
@@ -640,6 +648,7 @@ export {
   stillAway,
   takeIn,
   threadsOf,
+  withMissing,
   withRecordsIn,
   withTalk,
   withoutTalk

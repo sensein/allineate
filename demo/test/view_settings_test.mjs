@@ -78,15 +78,18 @@ check('the next slab has the same settings', JSON.stringify(await looks(p)) === 
 }
 if (SLABS) {
 // the other sets of views, on slab 98: each control changes the view that is chosen, or is not there
-const s = await start(`${URL0}?app=explore&sub=MITU01&stain=NN&sample=98&views=stains`, 4), OFFERED = ['View', 'Show', 'Color', 'Only', 'Distinct colors', 'Original', 'Black point', 'White point', 'Gamma', 'Auto', 'Reset', 'Brightness', 'Contrast', 'Results of models', 'Background Black', 'Background Gray', 'Background White', 'Another background color'];
+const s = await start(`${URL0}?app=explore&sub=MITU01&stain=NN&sample=98&views=stains`, 4), OFFERED = ['View', 'Show', 'Color', 'Only', 'Distinct colors', 'Original', 'Black point', 'White point', 'Gamma', 'Auto', 'Reset', 'Strips where the files put them', 'Brightness', 'Contrast', 'Results of models', 'Background Black', 'Background Gray', 'Background White', 'Another background color'];
 for (const [set, n] of [['stains', 4], ['flip', 1], ['samples', 2]]) {
   if (set !== 'stains') { await s.click(`#set-${set}`); await still(s, n); } await D.more(s); const l = (await sets(s, 'names')).map((v) => v.name);
   for (const name of set === 'samples' ? l : [l[0], ...(n > 2 ? [l.at(-1)] : [])]) {
     if (n > 1) await choose(s, name); const has = await D.controls(s), all = [...has.always, ...has.more].filter((c) => !l.includes(c)); check(`${set}, ${name}: no control that does nothing here`, all.every((c) => OFFERED.includes(c)), all);
     const own = await pictures(s); let was = own; const with_ = (d) => changed(was, d).split(',').includes(name) && (!/Slab|sample/i.test(name) || changed(was, d) === name);
     for (const [k, v] of [['white', name.startsWith('Slab') ? '70' : '95'], ['gamma', '2'], ['brightness', '20'], ['contrast', '1.5']]) { await type(s, k, v); const d = await pictures(s); check(`${set}, ${name}: ${k} changes it`, with_(d), `${changed(was, d)} | ${await val(s, k)}`); was = d; }
+    const mine = set === 'stains' && name === l.at(-1); if (mine) { await D.paint(s, 0, '#ff8000'); await D.line(s, 0).locator('.ci-swatch').evaluate((e) => e.click()); was = await pictures(s); }
     await s.click('#ci-auto'); await sleep(2500); await s.waitForFunction(() => !document.getElementById('ci-auto').disabled); let d = await pictures(s); check(`${set}, ${name}: Auto changes it`, with_(d), changed(was, d));
-    await s.click('#ci-reset'); d = await pictures(s); check(`${set}, ${name}: "Reset" is how it opened`, !changed(own, d), changed(own, d));
+    if (mine) check(`${set}, ${name}: Auto keeps the color that a person chose`, JSON.stringify(await s.evaluate(() => window.__shell.hook().core.layers().map((q) => q.shaderControls))).includes('#ff8000'));
+    if (await s.isEnabled('#ci-reset')) await s.click('#ci-reset');   // Auto of several stains is how they opened, and then there is nothing to reset
+    d = await pictures(s); check(`${set}, ${name}: "Reset" is how it opened`, !changed(own, d), changed(own, d));
   }
   await s.screenshot({ path: path.join(SHOTS, `view_settings_${set}.png`) });
 }
