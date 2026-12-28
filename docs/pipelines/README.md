@@ -49,10 +49,10 @@ New image files are OME-Zarr 0.6. Names and side files follow BIDS, with its own
 | 1d Is the order of the sections right? | M `atlas/order*.py`, `pairs2*.py`, `depth2*.py`, `order_groups.py` | sections → evidence per group | Trials | ten groups are listed in the code, their verdicts were set by reading. `order_groups.py` holds the final ones |
 | 1e Is each slab the one its name says? | L | slab and photo → match | Trials | many versions; the results are not public yet |
 | **2. Convert** | | | | |
-| 2a JPEG 2000 → OME-Zarr 0.5 | M `convert/slide.py` | JP2 → store, check file | Settings | pixel sizes, loss, `DF` in the name |
+| 2a JPEG 2000 → OME-Zarr 0.5 | M `convert/slide.py` | JP2 → store, check file | Settings | pixel sizes come from the settings file. In the code: loss, `DF` in the name |
 | 2b 0.5 → 0.6 | M `bids/to_v06.py` | study → study | Settings | the subject |
 | 2c Check of 0.6; one file per level | M `bids/check_v06.py`, `repack.py` | study → report; study | Settings | `check_v06.py`: the subject, the bright and dark field pairs, the size of a label pixel. `repack.py` has no value of a dataset; it needs images below `rawbids/` and chunks of 512 |
-| 2d NIfTI → 0.6 | A `nifti_to_omezarr.py` | NIfTI → store, side file | Settings | all texts of the side file, the channel name |
+| 2d NIfTI → 0.6 | A `nifti_to_omezarr.py` | NIfTI → store, side file | General | texts come from the settings file |
 | 2e TIFF, CZI | | | Missing | |
 | 2f OME-Zarr 0.4 → 0.6 | | | Missing | planned for 000108 |
 | **3. Prepare** | | | | |
@@ -86,9 +86,9 @@ New image files are OME-Zarr 0.6. Names and side files follow BIDS, with its own
 | 8c The dataset's file | A `datasets/<id>.json` | | General | already one settings file per dataset |
 | 8d Strips, even light and MRI in the viewer | A app code | | Settings | goes by the name of the dataset ([#376](https://github.com/sensein/allineate/issues/376)) |
 
-Of 35 rows, 3 are general, 21 need settings, 9 have only trial versions, and 2 are missing.
+Of 35 rows, 4 are general, 20 need settings, 9 have only trial versions, and 2 are missing.
 
-"General" is not "proven". For this guide, 7c ran on the macaque labels, and 6b passed its tests. 8c was not run. Two rows that need settings also ran: 2c on a made-up image, and 8a on the example in its own help text.
+"General" is not "proven". For this guide, 7c ran on the macaque labels, and 6b passed its tests. 2d ran on a made-up volume. 8c was not run. Two rows that need settings also ran: 2c on a made-up image, and 8a on the example in its own help text.
 
 Not all scripts know `--help`. `seams/measure.py`, `slab_places.py` and `build_positions.py` do not, and the last one then writes a file with that name. Read the text at the top of a script before you start it.
 
@@ -122,7 +122,7 @@ This wrote four entries with small pictures into `trial/` when it was run for th
 
 In order of importance.
 
-1. **Values of one dataset are in the code.** Some give wrong files without a warning: an assumed pixel size (2a), and the texts of another brain's MRI (2d). *Proposal:* one settings file per dataset, which holds the subject, stains, name pattern, pixel sizes, held-out list, exceptions with their reason, dandiset, authors and texts. A script stops if a value is missing. Start with 2a, 2b and 2d. Then 7a, where `make_bids.py --stubs` can show that the results for MR243 stay the same ([dandi-001762#7](https://github.com/sensein/dandi-001762/issues/7)).
+1. **Values of one dataset are in the code.** Two that gave wrong files without a warning now come from a [settings file](../../settings/README.md): the pixel size (2a) and the texts of the side file (2d). *Proposal:* the same file for the other steps. It holds the subject, stains, name pattern, pixel sizes, held-out list, exceptions with their reason, dandiset, authors and texts. A script stops if a value is missing. Next is 2b, then 7a, where `make_bids.py --stubs` can show that the results for MR243 stay the same ([dandi-001762#7](https://github.com/sensein/dandi-001762/issues/7)).
 2. **Scripts behind public results are in no public repo:** lost images, the second fit, the slab labels, the overview volumes, and the list of strip places. *Proposal:* one pull request for each, first as they were run, with the input files named. Settings come out later.
 3. **The registration of slabs (4b) is a record, not a tool.** It needs helper files that no script in the repo makes. *Proposal:* do not repair all trials. Write one command for the joint fit with its inputs listed, and check that it gives the matrices in `slabs.json` again.
 4. **No reader for TIFF, CZI or OME-Zarr 0.4.** *Proposal:* one reader per format behind the same writer and check as 2a. TIFF first, because the test dataset below needs it.
