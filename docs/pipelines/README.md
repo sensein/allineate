@@ -71,7 +71,7 @@ New image files are OME-Zarr 0.6. Names and side files follow BIDS, with its own
 | 5b Sections, with how sure they are | M `atlas/maps_vol.py`, `maps.py`, `store21.py` and others | atlases, fields → one store | Settings | atlases, sections. Replaces `apply.py` and `publish.py` |
 | 5c Gray and white matter from the image | A `pipelines/levelsets/` | slab → surfaces | Trials | not used for any final label |
 | **6. Overview and links** | | | | |
-| 6a Volume of all slabs | A `align/build_all.py`, `joint/overview.py`; L `scenes/make.py` | slabs, matrices → volume | Trials | the public volumes come from `make.py` and two bend scripts, all in L |
+| 6a Volume of all slabs | A `align/build_all.py`, `joint/overview.py`, [`scripts/scenes/pieces.py`](../../scripts/scenes/README.md); L `scenes/make.py` | slabs, matrices → volume | Trials | the public volumes come from `make.py` and two bend scripts. Their first half, from strips to pieces of slabs, is `pieces.py`, with settings. It needs two tables that are not public yet |
 | 6b Point in a slab ↔ in the MRI | A `src/hwseg/section_transform.py`, `places.py` | matrix, point → point | General | library |
 | 6c Tables for these links | A `slab_places.py`, `photo_places.py`, `build_positions.py` | matrices → JSON | Settings | samples of MITU01. No script in the repo writes `demo/stack-slabs.json` |
 | 6d Volume of all sections | M `atlas/vol3d.py` | sections → volume for the fit | Settings | left-out section; not published |
