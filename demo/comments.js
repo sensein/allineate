@@ -526,14 +526,17 @@ function awayText(a) {
   const w = a.waiting ?? 0, wait = w ? `${w} shape${w === 1 ? "" : "s"} wait${w === 1 ? "s" : ""} for your approval in the bar above` : "";
   return [wait, noneAway({ ...a, waiting: 0 }) ? "" : lostText(a)].filter(Boolean).join(". ");
 }
-function lostText(a) {
+function awayCounts(a) {
   const k = a.shapes?.length ?? 0;
-  const some = [
+  return [
     k ? `${k} shape${k === 1 ? "" : "s"}` : "",
     a.comments.length ? `${a.comments.length} comment${a.comments.length === 1 ? "" : "s"}` : "",
     a.earlier.length ? earlierText(a.earlier.length) : "",
     a.sets ? `${a.sets} other label set${a.sets === 1 ? "" : "s"}` : ""
   ].filter(Boolean);
+}
+function lostText(a) {
+  const some = awayCounts(a);
   const more = a.unknown ? ", and may have more" : "";
   if (a.labels?.length)
     return `The saved file has ${and([...some, "labels that no shape holds"])}${more}. The reload could not bring them back`;
@@ -611,6 +614,8 @@ export {
   NO_NAME,
   act,
   alsoAway,
+  and,
+  awayCounts,
   awayKinds,
   awayText,
   bothAway,

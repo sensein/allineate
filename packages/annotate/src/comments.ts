@@ -467,7 +467,7 @@ export function withoutTalk(v: unknown): KeptTalk | null {
 }
 export const noneAway = (a: Away | null): boolean =>
   !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length || a.waiting);
-const and = (l: readonly string[]): string => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}` : (l[0] ?? ''));
+export const and = (l: readonly string[]): string => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}` : (l[0] ?? ''));
 /** "The saved file has 2 shapes and 3 comments that the reload could not bring back"; with labels that no shape holds: "The saved file has
  *  1 shape and labels that no shape holds. The reload could not bring them back" */
 export function awayText(a: Away): string {
@@ -475,14 +475,18 @@ export function awayText(a: Away): string {
     wait = w ? `${w} shape${w === 1 ? '' : 's'} wait${w === 1 ? 's' : ''} for your approval in the bar above` : '';
   return [wait, noneAway({ ...a, waiting: 0 }) ? '' : lostText(a)].filter(Boolean).join('. ');
 }
-function lostText(a: Away): string {
+/** how many shapes, comments and label sets these are, one entry each: "2 shapes", "3 comments" */
+export function awayCounts(a: Away): string[] {
   const k = a.shapes?.length ?? 0;
-  const some = [
+  return [
     k ? `${k} shape${k === 1 ? '' : 's'}` : '',
     a.comments.length ? `${a.comments.length} comment${a.comments.length === 1 ? '' : 's'}` : '',
     a.earlier.length ? earlierText(a.earlier.length) : '',
     a.sets ? `${a.sets} other label set${a.sets === 1 ? '' : 's'}` : '',
   ].filter(Boolean);
+}
+function lostText(a: Away): string {
+  const some = awayCounts(a);
   const more = a.unknown ? ', and may have more' : '';
   if (a.labels?.length)
     return `The saved file has ${and([...some, 'labels that no shape holds'])}${more}. The reload could not bring them back`;

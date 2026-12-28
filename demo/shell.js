@@ -123,6 +123,9 @@ function setPrimary(st) {                                                       
 
 const pickers = () => ({ sub: $('sub').value, stain: $('stain').value, sample: $('sample').value, session: $('session').value, mode: $('mode').value, strip: $('strip').value });
 const nameOf = (at) => at.name || `${at.sub} ${at.stain} sample ${at.sample}`;
+/** the name of the image that labels belong to (its id); null: this page does not know it */
+const imageName = (asset) => { const a = assets.find((q) => q.zarr === String(asset || '').split('+')[0]); return a ? nameOf(a) : null; };
+const imageNamed = (asset) => imageName(asset) || 'an image that this page does not know';
 const setPickers = (at) => {
   $('stain').value = at.stain; $('sub').value = at.sub; fillSamples(); $('sample').value = at.sample; fillSessions(); $('session').value = at.session; fillStrips();
   $('mode').value = at.mode; $('strip').hidden = $('striplab').hidden = at.mode !== 'strip'; if (at.strip) $('strip').value = at.strip;
@@ -146,7 +149,8 @@ for (const e of ['pagehide', 'pageshow']) window.addEventListener(e, () => { pag
 function savePoint(h, all = true) {
   const t = h.trace, m = t && t.mark(), notes = all && { hook: h, has: notesNow(h) };
   const c = all && current, im = c && c.image;
-  return () => { if (t) t.saved(m); if (notes) savedNotes = notes; if (im && c.image === im) c.corrected = c.aligned = false; if (im && dataNow) dataNow.projectSaved(im); keepView(); };   // a page that ends without a word, as in a crash, starts again from that view
+  const asset = t && t.asset;
+  return () => { if (t) t.saved(m); savedShapes.saved(asset); if (notes) savedNotes = notes; if (im && c.image === im) c.corrected = c.aligned = false; if (im && dataNow) dataNow.projectSaved(im); keepView(); };   // a page that ends without a word, as in a crash, starts again from that view
 }
 /** Before the labels go into a file or a link: every shape drawn so far is in them. It says that it waits, and throws when one is missing. */
 async function shapesDone(h, say, what) {
@@ -1201,13 +1205,14 @@ async function shapesHere() {
 const KEEP_THEM = { ask: 'To keep them, approve them in the bar above before you save.', soon: 'They are still being drawn: wait until they are in the list, and save then.', lost: 'To keep them, reload the page. If they are still not in the list, keep the link or the file that has them.', stay: 'The page can show them only as outlines. To keep them, keep the link or the file that has them.' };
 let fileWaits = false;                                                           // a file is made, and waits for unsaved work: this may come back now
 /** before a file is made: what the last one has and this page does not, since a reload (#506), and `also` (#526), and outlines without
- *  their shape (#580). False: do not save */
-async function askAway(also = '') {
+ *  their shape (#580), and for a project file what was saved on other images (#566), but for those of `inFile`. False: do not save */
+async function askAway(also = '', inFile = null) {
   await shapesHere(); const t = traceApi(), away = t && t.away(true), work = notHere && notHere.t === t, o = offer && offer.t === t ? offer : {}, d = o.waits || o.older, { shapes: only = 0, how } = (t && t.notListed) || {};
   const kept = d ? `Shapes or comments from ${draftTime(d.at)} that you had not saved are not back yet${o.waits ? ': they wait for the image' : ''}` : !drafts.looked && 'This browser has not said yet whether it has shapes or comments that you had not saved';
   const waits = away && t.waiting && !t.awayKinds(true);                           // they only wait for an approval (#531)
-  const text = [also, kept, work && 'Shapes or comments that you had not saved could not be brought back', away, only && `This view shows ${only} shape${only === 1 ? ' that is' : 's that are'} not in the list of shapes`].filter(Boolean).join('. '); if (!text) return true;
-  const r = await askChoice({ doc: document, id: 'away-dialog', title: 'Save without them?', intro: `${text}.`, lines: ['The new file will not have them.', ...(d ? ['What you had not saved is still kept in this browser. The page brings it back later, or asks about it in Annotate.'] : []), ...(work && notHere.kept ? ['What you had not saved is still kept in this browser: reload the page, and choose "Bring it back".'] : []), ...(waits ? [KEEP_THEM.ask] : away ? ['To keep them, open the saved file again before you go on. Do not write over it.'] : []), ...(only && !(waits && how === 'ask') ? [KEEP_THEM[how]] : [])],
+  const text = [also, kept, work && 'Shapes or comments that you had not saved could not be brought back', away, only && `This view shows ${only} shape${only === 1 ? ' that is' : 's that are'} not in the list of shapes`].filter(Boolean).join('. ');
+  const others = savedShapes.leftOut(t && t.asset, inFile, imageNamed); if (!text && !others) return true;
+  const r = await askChoice({ doc: document, id: 'away-dialog', title: 'Save without them?', intro: `${text || others}.`, lines: [...(text ? ['The new file will not have them.'] : []), ...(d ? ['What you had not saved is still kept in this browser. The page brings it back later, or asks about it in Annotate.'] : []), ...(work && notHere.kept ? ['What you had not saved is still kept in this browser: reload the page, and choose "Bring it back".'] : []), ...(waits ? [KEEP_THEM.ask] : away ? ['To keep them, open the saved file again before you go on. Do not write over it.'] : []), ...(only && !(waits && how === 'ask') ? [KEEP_THEM[how]] : []), ...(others ? [...(text ? [`${others}.`] : []), `${text ? 'What is on other images is' : 'They are'} in the file or link that you saved or opened before. Do not write over that file.`] : [])],
     buttons: [{ id: 'cancel', label: 'Do not save', primary: true }, { id: 'save', label: 'Save without them' }] });
   if (r.button !== 'save') { shutAway = null; return false; }
   notHere = null; return true;
@@ -1673,7 +1678,7 @@ const runCodes = new RunCodes((() => { try { return localStorage; } catch (e) { 
 async function keepNow() { const t = traceApi(), n = t && t.draftNow, ok = !n || !(n.unsaved || n.making) || (await drafts.whole()); keepView(); return ok; }
 window.__shell = { keptWork, loadProject: (f) => window.__project.load(f), warnings, runCodes, keepNow, regions, toggleFill: () => fill.toggle(), middle: slabMiddle, middleText: () => $('slabdepth').textContent, chooseLabel, dropPicked, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, toggleFilesPlaces, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, showBeside, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, sharedView: (choice) => JSON.parse(shareView(choice).text), uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
-const project = installProject({ $, codes: runCodes, imageName: (asset) => { const a = assets.find((q) => q.zarr === String(asset || '').split('+')[0]); return a ? nameOf(a) : null; }, shapesDone, shapesHere, askName, askAway, sayNames, failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null, marking, tell: (t, ms) => tell(t, '', '', ms) });
+const project = installProject({ $, codes: runCodes, imageName, shapesDone, shapesHere, askName, askAway, sayNames, failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null, marking, tell: (t, ms) => tell(t, '', '', ms) });
 window.__shell.takeFile = (f) => project.takes(f);                             // a label or project file dropped in Review (#357)
 // a project file that comes while the page starts waits until the start's own view has begun (that view gives way to the file's),
 // or until the start is over: a review set and a list open images one after the other (#387)

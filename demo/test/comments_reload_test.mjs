@@ -107,7 +107,8 @@ check('a view from before this change: the page says that comments may be missin
 await brings(one.doc); await save('save'); await p.evaluate(() => { window.__full = true; }); await again(2); now = await says(SAYS);
 check('no room for them in the tab: the page says how many there were', now.records.flat().length === 0 && now.unsaved === 1 && /has 1 comment that the reload could not bring back/.test(now.told), JSON.stringify(now));
 await p.evaluate(() => sessionStorage.setItem('test-asset', 'another-image')); await again(2); now = await state(); check('what is missing on one image is not asked about on another', now.unsaved === 0 && !SAYS.test(now.told), JSON.stringify(now));
-two = await save(); check('... and Save does not ask there', !!two.bytes && !two.away, two.away);
+two = await save('save'); check('... and Save names it only as what is on that other image, once (#566)', !!two.bytes && /The new file will not have the .*1 comment on an image that this page does not know\./.test(two.away) && !SAYS.test(two.away), two.away);
+two = await save(); check('... and does not ask again', !!two.bytes && !two.away, two.away);
 
 // ---- the viewer's page alone (#568): what was saved is back, and what was not is still not saved, also after a reload and in the file
 await talk({ op: 'add', text: 'Saved.' }); await save(); was = await state(); now = await alone(2);
