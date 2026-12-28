@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  besideVolume,
   endsAtStart,
   rescaleLabels,
   TraceStore,
@@ -520,4 +521,28 @@ describe('endsAtStart', () => {
     expect(endsAtStart(ring(60, 0.94))).toBe(false);
     expect(endsAtStart(ring(60, 0.94), 2)).toBe(true);
   });
+});
+
+describe('the image beside the first one, as a link states it (#461)', () => {
+  const id = `f${'1b'.repeat(32)}`;
+  const vol = {
+    shape: [1, 40, 30],
+    voxel_size_um: [1, 1, 1],
+    origin_um: [0.5, 0.5, 0.5],
+    level: 0,
+    asset: id,
+    pixel_axes: ['z', 'y', 'x'],
+  };
+  it('keeps what the label document needs, and nothing else', () => {
+    expect(besideVolume({ ...vol, url: 'https://example.org', orientation: [6] }, id)).toEqual(vol);
+  });
+  it.each([
+    ['another image', { asset: `f${'2c'.repeat(32)}` }],
+    ['another level', { level: 1 }],
+    ['no size', { shape: [1, 40] }],
+    ['a size below one', { shape: [0, 40, 30] }],
+    ['a size that is no number', { voxel_size_um: [1, 'a', 1] }],
+    ['a place that is not finite', { origin_um: [0, Infinity, 0] }],
+  ])('is refused with %s', (_, x) => expect(besideVolume({ ...vol, ...x }, id)).toBeNull());
+  it('is refused when it is none', () => expect([null, 'x', 3].map((v) => besideVolume(v, id))).toEqual([null, null, null]));
 });

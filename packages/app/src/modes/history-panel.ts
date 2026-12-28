@@ -19,6 +19,8 @@ export interface ShapeHistory {
   also?: readonly string[];
   /** of those, whose copy has another outline */
   otherOutline?: readonly string[];
+  /** the picture beside the first image that it was drawn on, such as "photo" (#461) */
+  on?: string;
 }
 
 const listText = (n: readonly string[]): string => (n.length === 1 ? n[0]! : `${n.slice(0, -1).join(', ')} and ${n.at(-1)}`);
@@ -38,7 +40,8 @@ export function alsoText(names: readonly string[] = [], other: readonly string[]
 /** what the box says of a shape's history: the line, then each step, oldest first */
 export function historyTexts(hist: ShapeHistory, now: Date = new Date()): { line: string; steps: string[]; also?: string } {
   return {
-    line: historyLine(hist.records, hist.was, hist.earlier, shownText, hist.author, hist.kept),
+    line:
+      historyLine(hist.records, hist.was, hist.earlier, shownText, hist.author, hist.kept) + (hist.on ? ` Drawn on the ${hist.on}.` : ''),
     steps: historySteps(hist.records, hist.earlier, hist.kept).map(
       (s) => `${s.at ? timeText(s.at, now) + ' · ' : ''}${writerText(shownText(s.by))} ${s.what}`,
     ),

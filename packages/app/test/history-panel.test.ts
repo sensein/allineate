@@ -20,6 +20,11 @@ describe('the history of a shape in the panel (#451)', () => {
       steps: ['Dec 26, 09:30 · Ana changed the outline or fill', 'Dec 26, 11:05 · Ben changed the name'],
     });
   });
+  it('a shape on a picture beside the image says so (#461)', () => {
+    const line = (on?: string) =>
+      historyTexts({ records: [], was: { source: 'human', annotator: 'Ana' }, earlier: null, ...(on ? { on } : {}) }, NOW).line;
+    expect(line('photo')).toBe(`${line()} Drawn on the photo.`);
+  });
   it('a shape nobody edited: the line alone, from its own record', () => {
     expect(historyTexts({ records: [], was: MODEL, earlier: null }, NOW)).toEqual({
       line: 'Drafted by a model (cellpose 3.0.10).',

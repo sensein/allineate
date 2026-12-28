@@ -185,6 +185,10 @@ describe('what the box says', () => {
   });
   it('names the axis of a cut, and the planes of a thick shape', () => {
     expect(planeText(shape('a', cortex, { axis: 'y', plane: 340 }))).toBe('plane y 340');
+    const photo = shape('a', cortex, { on: 'photo', plane: 0 }); // on a picture beside the image: no plane, no stain (#461)
+    expect(planeText(photo)).toBe('on the photo');
+    expect(factLines(photo, 'NN')[0]).toMatch(/ · drawn on the photo( · |$)/);
+    expect(factLines(photo, 'NN')[0]).not.toContain('NN');
     expect(planeText(shape('a', cortex, { planes: [1120, 1151] }))).toBe('plane 1181 (fills 1120 to 1151)');
   });
   it('has an icon for each kind', () => {

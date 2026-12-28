@@ -785,6 +785,30 @@ export function globalToPlane(g: ArrayLike<number>, axis: Axis, dimIdx: Record<A
   ];
 }
 
+/**
+ * The volume of an image that stands beside the first one (#461), as an outline of a link states it: only what the label document needs, and
+ * null when it is not one. `asset`: the image that the outline says it is on.
+ */
+export function besideVolume(v: unknown, asset: string): Record<string, unknown> | null {
+  if (!v || typeof v !== 'object') return null;
+  const { shape, voxel_size_um: size, origin_um: origin, pixel_axes: px, dandiset, content, ...o } = v as Record<string, unknown>;
+  const three = (x: unknown, ok: (n: number) => boolean): x is number[] =>
+    Array.isArray(x) && x.length === 3 && x.every((n) => typeof n === 'number' && Number.isFinite(n) && ok(n));
+  if (o.asset !== asset || !/^[\w.+-]{1,400}$/.test(asset) || o.level !== 0) return null;
+  if (!three(shape, (n) => Number.isInteger(n) && n > 0 && n <= 1e6) || !three(size, (n) => n > 0) || !three(origin, () => true))
+    return null;
+  return {
+    shape,
+    voxel_size_um: size,
+    origin_um: origin,
+    level: 0,
+    ...(typeof dandiset === 'string' && /^\d{6}$/.test(dandiset) ? { dandiset } : {}),
+    asset,
+    ...(typeof content === 'string' && content.length <= 200 ? { content } : {}),
+    ...(Array.isArray(px) && px.length <= 3 && px.every((a) => a === 'z' || a === 'y' || a === 'x') ? { pixel_axes: px } : {}),
+  };
+}
+
 /** The vertex nearest to p (any 2-D units) and its distance; i = -1 when there are no vertices. */
 export function nearestVertex(pts: readonly (readonly [number, number])[], p: readonly [number, number]): { i: number; d: number } {
   let i = -1;
