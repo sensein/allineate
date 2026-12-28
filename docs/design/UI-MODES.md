@@ -72,8 +72,6 @@ person who writes Python scrolls past both. The trace panel and the model panel 
 but nothing tells the person which one is active. In Trace mode a left drag draws instead of panning, and the only way
 to pan is to untick Trace mode.
 
-<img src="img/today-sidebar.jpg" alt="Today's sidebar with the Trace regions and Python panels open: 2,968 CSS pixels tall" width="220">
-
 ## 3. Who uses the app, and for what
 
 | Who | Typical task | What gets in their way today |
