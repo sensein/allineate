@@ -1,24 +1,27 @@
 # Step 2: convert to OME-Zarr 0.6
 
-[Back to the guide](README.md). New files are OME-Zarr 0.6. Never convert in place: keep the originals until a person says that they may go.
+[Back to the guide](README.md). New files are OME-Zarr 0.6. What a script must know about your data comes from the [settings file of the dataset](../../settings/README.md). If a value is missing, the script says which one and writes nothing. Never convert in place: keep the originals until a person says that they may go.
 
 | Input | Script | Ready for new data? |
 |---|---|---|
-| JPEG 2000 sections (RGB, 8 bit) | `convert/` and `bids/` of [dandi-001762](https://github.com/sensein/dandi-001762) | after three changes, below |
-| NIfTI volume | [`scripts/nifti_to_omezarr.py`](../../scripts/nifti_to_omezarr.py) | pixels and places: yes. Its side file: no, see below |
+| JPEG 2000 sections (RGB, 8 bit) | `convert/` and `bids/` of [dandi-001762](https://github.com/sensein/dandi-001762) | with a settings file and one change in the code, below |
+| NIfTI volume | [`scripts/nifti_to_omezarr.py`](../../scripts/nifti_to_omezarr.py) | with a settings file |
 | TIFF, CZI, OME-Zarr 0.4 | none | missing |
 
 ## Sections: JPEG 2000
 
 **In:** `$STACK_DIR/original/<series>/<name>.jp2`. **Out:** one OME-Zarr for each section, and one check file.
 
-**Values fixed in the code. Change them in your own copy:**
+**Settings,** in the part `convert` of the settings file ([the one of MR243](https://github.com/sensein/dandi-001762/blob/main/settings/001762.json) is the example):
+
+- `pixel_um`: the pixel size that the files must state, `bright` and `dark`. A file that states another size stops the script.
+- `no_pixel_size`: only for files that state none. It lists them by name, with the size and the reason, and the image is marked `pixel_size_assumed`. Any other file without a size stops the script. Ask the lab; do not guess.
+
+**Still fixed in the code. Change it in your own copy:**
 
 | File | What | Value for MR243 |
 |---|---|---|
-| `convert/slide.py`, in `main` | pixel size that the file must have | 0.438748 µm bright field, 0.439701 µm dark field. Another size stops the script |
-| the same | pixel size when the file has none | 0.438748 µm. **For new data this is wrong and does not stop the script.** It writes `pixel_size_assumed: true` into the file |
-| the same | JPEG XL distance (how much may be lost) | 0.55 bright, 0.35 dark, 0.3 for files that are lossless |
+| `convert/slide.py`, in `main` | JPEG XL distance (how much may be lost) | 0.55 bright, 0.35 dark, 0.3 for files that are lossless |
 | the same | what counts as dark field | the name ends with `DF` |
 | `bids/to_v06.py` | `SUB`, the name of the subject | `sub-MR243` |
 
@@ -32,7 +35,7 @@ This takes about a minute, needs no data, and was run for this guide. You need g
 
    ```bash
    git clone https://github.com/sensein/dandi-001762.git
-   git -C dandi-001762 checkout -q b34bafc      # the version that this page was tested with
+   git -C dandi-001762 checkout -q 9856d54      # the version that this page was tested with
    git clone --depth 1 -b 0.6 https://github.com/ome/ngff-spec.git
    uv venv -p 3.12 env
    uv pip install -p env -r dandi-001762/convert/requirements.txt ./dandi-001762/convert/codec jsonschema referencing
@@ -75,10 +78,10 @@ This takes about a minute, needs no data, and was run for this guide. You need g
    python make_trial.py
    ```
 
-3. Put your pixel size and your subject into the copy:
+3. Write the settings file, and put your subject into the copy:
 
    ```bash
-   sed -i 's/assert um == (0.439701 if dark else 0.438748), um/assert um == 0.5, um/' dandi-001762/convert/slide.py
+   echo '{"v": 1, "dataset": "made up", "subject": "01", "convert": {"pixel_um": {"bright": 0.5, "dark": 0.5}}}' > settings.json
    sed -i 's/sub-MR243/sub-01/' dandi-001762/bids/to_v06.py
    ```
 
@@ -86,7 +89,7 @@ This takes about a minute, needs no data, and was run for this guide. You need g
 
    ```bash
    python dandi-001762/convert/tables.py
-   python dandi-001762/convert/slide.py 0
+   python dandi-001762/convert/slide.py 0 --settings settings.json
    ```
 
 5. Write the metadata as 0.6, put each level into one file, and check both:
@@ -109,7 +112,7 @@ This test shows that the steps fit together. It says nothing about the quality f
 
 | In the output of `slide.py` | Meaning |
 |---|---|
-| `pixel_um`, `pixel_size_assumed` | must be the scanner's value, and `false` |
+| `pixel_um`, `pixel_size_assumed` | must be the scanner's value, and `false`, unless the settings list the file |
 | `ssimulacra2_min` | the worst of the test regions: 100 is no visible difference. MR243: 91.8 to 93.1, depending on the series |
 | `shift` | largest change of the mean color in a region, of 255: must be near 0 |
 | `sharpness` | 1 is unchanged |
@@ -121,7 +124,7 @@ The script writes these numbers but does not judge them. A person looks at a few
 
 **What failed before**
 
-- A slide without a pixel size got the size of its neighbors. It is marked, and a person must confirm it.
+- A slide without a pixel size got the size of its neighbors, without a stop. Now the script stops.
 - On a repeat, 2 of 3 slides had the same bytes. Compare the pixels, not only the checksums.
 - `repack.py` changes only images below `rawbids/`, and expects chunks of 512 x 512.
 
@@ -129,7 +132,11 @@ The script writes these numbers but does not judge them. A person looks at a few
 
 **In:** a `.nii` or `.nii.gz` whose axes run along the scanner axes; a rotated one is refused. Also a JSON file that says where the volume comes from (for a file on DANDI, the metadata of its asset). **Out:** an OME-Zarr 0.6 with five levels, 32-bit numbers without loss, and a side file.
 
-> **Correct the side file by hand.** The script writes the texts of the MRI of MITU01 for every input: scanner, field strength, flip angle, institution, subject, DANDI:000026, license, and the channel name `flip-2 VFA` inside the image. Nothing warns you.
+**Settings,** in the part `nifti` of the settings file ([`settings/000108.json`](../../settings/000108.json) is the example):
+
+- `source`: the file that the volume comes from, with its dandiset, path, subject and license. The script stops for any other file.
+- `sidecar`: scanner, field strength and description, and other BIDS fields if you know them. `null` means that nobody knows the value; it is left out of the side file.
+- `channel` and `license` of the new file.
 
 Try it with a made-up volume. This was run for this guide. `ALLINEATE` is the folder of this repo; Python needs `numpy`, `nibabel` and `zarr` 3.
 
@@ -147,9 +154,14 @@ nib.save(nib.Nifti1Image(data, np.diag([0.5, 0.5, 0.5, 1])), "volume.nii.gz")
 raw = open("volume.nii.gz", "rb").read()
 json.dump({"digest": {"dandi:sha2-256": hashlib.sha256(raw).hexdigest()}, "identifier": "made-up", "path": "volume.nii.gz",
            "dateModified": "2026-01-01", "contentSize": len(raw)}, open("source.json", "w"))
+json.dump({"v": 1, "dataset": "made up", "subject": "01", "nifti": {
+    "channel": "made up", "license": "CC0-1.0",
+    "source": {"dandiset": "made up", "path": "volume.nii.gz", "original_subject": "01", "license": "CC0-1.0"},
+    "sidecar": {"Manufacturer": None, "ManufacturersModelName": None, "MagneticFieldStrength": None, "Description": "Made-up volume"}}},
+    open("settings.json", "w"))
 P
 python make_volume.py
-python $ALLINEATE/scripts/nifti_to_omezarr.py volume.nii.gz volume.ome.zarr --sidecar volume.json --source-json source.json
+python $ALLINEATE/scripts/nifti_to_omezarr.py volume.nii.gz volume.ome.zarr --settings settings.json --sidecar volume.json --source-json source.json
 ```
 
-The last line must be `ALL CHECKS PASSED`: every value is the same as in the NIfTI, and all levels lie at the right place. To check again later, add `--check-only`. Time for a large volume: not measured.
+The last line must be `ALL CHECKS PASSED`: every value is the same as in the NIfTI, and all levels lie at the right place. To check again later, run it with `--check-only`; then it needs no settings. Look at the side file: does each line fit your volume? Time for a large volume: not measured.
