@@ -486,6 +486,7 @@ can edit or delete your own comments. Undo takes back each step. Shapes loaded f
 - After a reload the saved comments are back with their shapes. Some things are not: comments on shapes that were loaded from a file, the
   **Earlier text** of a comment that somebody else deleted, the other label sets of a project file, and all comments when the browser has no
   room. The page then says what is missing, counts that as not saved, and asks before you save. Open the saved file again to have them.
+  Moving an image layer in the list does not change the image of your shapes: they stay with it, also after a reload.
   When the image cannot be read after a reload, as without a network, reload again later: shapes and comments come back with the image.
 - To get the comments of a colleague onto your own shapes, use **Add only the comments of a file** under ▾ beside **Save**. Nothing else of
   the file comes in, and a comment that you already have is not added twice. The page first says how many comments
@@ -605,6 +606,9 @@ replaced before you say yes.
 - If the last change before the reload may be missing, the page says so. Check the shapes before you save.
 - If you change something before your work is back, what you do now counts, and Annotate asks about the older work.
 - If the browser has no room, the page says so, also before it brings back other work. Save the project then.
+
+**Large projects.** A project with tens of thousands of notes opens like any other. After a reload it comes back as long as the browser has
+room for it in the tab, about 5 MB. If not, the page says so: open the project file again.
 
 Shapes loaded from a project or a label file can be edited like your own. Each keeps who drew it, and the file records who
 edited it, when and how. The box of such a shape in the right panel says it in one line, such as "Drafted by a model, edited

@@ -161,8 +161,8 @@ kept voxels), `vs_full` (against the same model's whole-view prediction on kept 
 ## First run: the 3-D U-Net baseline on each case (consistency only)
 
 Run `unet3d-inlog` (the regenerated baseline of the model card, step 3000, config hash `e11b00df5e04`) on all
-held-out views of every case, on CPU (16 cores, about 7 min for both layouts). Records:
-`docs/models/runs/unet3d-inlog/cases_bench.json` (masked layout, all cases) and `cases_bench_compact.json` (compact
+held-out views of every case, on CPU (16 cores, about 7 min for both layouts). Records
+(kept outside the repository, see [runs/README.md](runs/README.md)): `unet3d-inlog/cases_bench.json` (masked layout, all cases) and `cases_bench_compact.json` (compact
 layout of `stack2d_gaps` and `plane2d`; the single plane is repeated by edge padding). Each cell is held-out subject /
 held-out slab. Tissue cells are Dice with a 95 % interval over acquisitions (each split has one donor). "vs rule" is
 the tissue rule on kept voxels (`vs_rule`); "vs whole view" is the same model's prediction on the whole 3-D view, on

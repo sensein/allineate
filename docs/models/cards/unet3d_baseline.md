@@ -8,7 +8,7 @@ rule-made labels, for annotators to correct, not results. This hand-written card
 There are no human labels yet. Every number below is agreement with rule-made weak labels or self-consistency.
 **None of it is accuracy** (docs/labels/DECISION-pseudo-labels.md).
 
-**Where the numbers come from.** Every run's records are committed under [`docs/models/runs/<run>/`](../runs/README.md):
+**Where the numbers come from.** Every run has a folder of records, kept outside the repository since December 2026 ([list](../runs/README.md)):
 config, `run.json`, the end-of-training `eval.json`, and `eval_reeval.json`, which holds the same run evaluated again by
 `python -m hwseg.train.reeval` with the current evaluation code (commit `2e16f2b`: MCC, PR-AUC with floor and lift,
 view-level bootstrap intervals, tile consistency). The numbers here are from `eval_reeval.json` unless a row says
@@ -270,7 +270,7 @@ fraction differs by 0.03-0.14 on heldout_subject and 0.00-0.07 on heldout_slab. 
 
 ### First-recipe runs
 
-These are the runs of the first card version, re-evaluated with the current code (records in `docs/models/runs/`).
+These are the runs of the first card version, re-evaluated with the current code (records kept [outside the repository](../runs/README.md)).
 All use seed 12.
 
 | run | config and overrides | tissue Dice | predicted tissue fraction (rule 0.44 / 0.50) | nuclei Dice | instance F1 | `cls` balanced accuracy |

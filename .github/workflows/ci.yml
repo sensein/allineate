@@ -294,6 +294,10 @@ jobs:
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/reload_missing_test.mjs
+      - name: Shapes on a slab with a second stain whose layer was moved on top (drawn, saved, after a reload; issue #521; about a minute)
+        if: matrix.shard == 5
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/reload_layers_test.mjs
       - name: Files and links of vector shapes (export / reload, a link, older files and links; the same shapes on their planes; about three minutes)
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

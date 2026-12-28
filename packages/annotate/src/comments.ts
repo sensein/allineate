@@ -350,6 +350,8 @@ export interface Away {
 export interface KeptTalk {
   /** the image; null: not known */
   asset: string | null;
+  /** shapes are on that image, or their undo steps, or were saved on it, also when another image layer is on top (#521) */
+  held?: boolean;
   /** the records of each shape, as last saved, without the text of any deleted comment */
   of: [string, Rec[]][];
   /** shapes with a deletion that no file has yet */
@@ -415,7 +417,15 @@ export function readTalk(v: unknown): KeptTalk | null {
   };
   const asset = typeof k.asset === 'string' ? k.asset : null,
     own = [...new Set(ids(k.own))];
-  return { asset, of, changed: ids(k.changed), mine: ids(k.mine), ...(own.length ? { own } : {}), away: noneAway(away) ? null : away };
+  return {
+    asset,
+    ...(asset && k.held === true ? { held: true } : {}),
+    of,
+    changed: ids(k.changed),
+    mine: ids(k.mine),
+    ...(own.length ? { own } : {}),
+    away: noneAway(away) ? null : away,
+  };
 }
 /** `a`, and the comments of this list are not here either */
 export const alsoAway = (a: Away | null, l: readonly Rec[]): Away => ({
@@ -463,7 +473,15 @@ export function withoutTalk(v: unknown): KeptTalk | null {
   const k = readTalk(v);
   if (!k) return null;
   const away = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
-  return { asset: k.asset, of: [], changed: [], mine: [], ...(k.own ? { own: k.own } : {}), away: noneAway(away) ? null : away };
+  return {
+    asset: k.asset,
+    ...(k.held ? { held: true } : {}),
+    of: [],
+    changed: [],
+    mine: [],
+    ...(k.own ? { own: k.own } : {}),
+    away: noneAway(away) ? null : away,
+  };
 }
 export const noneAway = (a: Away | null): boolean =>
   !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length || a.waiting);

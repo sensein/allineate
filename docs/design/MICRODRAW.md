@@ -1,11 +1,10 @@
 # MicroDraw as the 2-D annotator (design, issue #20)
 
+> The pictures this page speaks of are no longer in the repository (#646, December 2026).
+
 Status: design proposal for review, 2026-12-16. No product code. The investigation reads MicroDraw's public source; a
 throwaway spike (kept out of the repo) checks the two questions the design rests on: tiles of our virtual volume served to
-OpenSeadragon in a sandboxed frame, and the coordinate mapping between that frame and Neuroglancer. The two figures in
-sections 1 and 8 are static HTML pages (`docs/design/mockups/`, HTML and CSS only) rendered to PNG by Playwright
-(1440 x 900 CSS pixels, device scale factor 2, Slurm jobs 33367937 and 33368115). The pane wireframe is stored as JPEG to
-keep the repository small; its viewer areas are crops of real screenshots.
+OpenSeadragon in a sandboxed frame, and the coordinate mapping between that frame and Neuroglancer.
 
 ## Contents
 
@@ -67,8 +66,6 @@ system to keep in sync, a license question, and either upstream changes or a for
 The acceptance criterion of the issue (trace a polygon in MicroDraw on the slab, see it in Neuroglancer at the same place,
 saved in the project file) is reachable with this design; the spike checks the parts that could have made it impossible
 (tiles into a sandboxed frame, and the coordinate mapping).
-
-![What runs where: our page (label document, viewer core, VolumeHost with a new dzi provider, a MicroDraw bridge) and the sandboxed frame (a vendored client-only MicroDraw with a port-backed host), joined by one MessageChannel](img/microdraw-architecture.png)
 
 ## 2. MicroDraw as it is
 
@@ -266,12 +263,6 @@ Loop guard: each side ignores a view message that matches what it last sent (wit
 by view-settled events, not per frame, so the two viewers move together after a gesture ends, not during it. When both
 viewers are visible, the one under the pointer leads.
 
-![Wireframe: Annotate mode (#19) with Neuroglancer and the MicroDraw pane side by side on plane z 1129, same field and scale. A tissue region being edited vertex by vertex in MicroDraw appears in Neuroglancer as outline and painted labels](img/microdraw-pane.jpg)
-
-The left viewer is a crop of today's page, the right one a crop of the spike's OpenSeadragon frame on the same plane,
-scaled to the same field; the outline is one gyrus traced from that screenshot. MicroDraw's own toolbar and region list
-are drawn as a mock.
-
 ## 9. Annotations: mapping, rasterizing, import, export, project file
 
 - **One source of truth: the label document** (`hwseg.labels`, `docs/labels/SCHEMA.md`) in the shell. MicroDraw shows the
@@ -340,8 +331,6 @@ device scale factor 1):
 
 Results (Slurm job 33365058, `mit_quicktest`, 1 min 53 s, `DONE fails=0`, no page errors):
 
-![Spike page: the parent's log of frame checks on the left; OpenSeadragon in the sandboxed frame showing plane z = 1129 of the stitched slab, all tiles sent over the port](img/spike-overview.jpg)
-
 | Check | Result |
 | --- | --- |
 | Frame origin | `"null"` (opaque) |
@@ -354,8 +343,6 @@ Results (Slurm job 33365058, `mit_quicktest`, 1 min 53 s, `DONE fails=0`, no pag
 | View set by the parent (center (91,969.9, 51,083.2) um, 8 um per screen pixel), read back from the frame | center error 0.000 um, scale error 0.0000 %; maps to Neuroglancer position `[35869.68, 14091.92, 1129.5]`, `crossSectionScale` 3.1201 |
 | Drag in the frame, 200 px left and 100 px up | reported center moved by (+1,600, +800) um = (200, 100) screen px x 8 um |
 | Neuroglancer set to the mapped view | shows the same field as the frame (picture below) |
-
-![Left: the sandboxed OpenSeadragon frame at 8 um per screen pixel. Right: Neuroglancer set to the position and scale mapped from the frame's view. Same field, same features (Neuroglancer's panel is 100 px wider)](img/spike-vs-ng.jpg)
 
 A polygon drawn as Paper.js points (`magicV` units) and mapped with section 7's formulas:
 

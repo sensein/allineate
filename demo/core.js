@@ -2641,10 +2641,10 @@ async function unpackedHash(hash) {
     clearTimeout(timer);
   }
 }
-function readLinkedView(text) {
+function readLinkedView(text, most = VIEW_BYTES) {
   let saved;
   try {
-    if (text.length > VIEW_BYTES || encodeURIComponent(text).length > VIEW_BYTES) return { view: null, problems: [LARGE] };
+    if (text.length > most || most < Infinity && encodeURIComponent(text).length > most) return { view: null, problems: [LARGE] };
     saved = JSON.parse(text);
   } catch {
     return { view: null, problems: ["it is not complete, or not a link of this page"] };
@@ -4473,6 +4473,38 @@ function installHashGate(w, failed) {
   return gate;
 }
 
+// packages/core/src/frame-view.ts
+var FRAME_HASH = 1e6;
+function frameHash(text) {
+  if (text.length > FRAME_HASH) return null;
+  const hash = `#!${encodeURIComponent(text)}`;
+  return hash.length > FRAME_HASH ? null : hash;
+}
+function openFrame(frame, page, text) {
+  const hash = frameHash(text);
+  if (hash === null) frame.hwView = text;
+  frame.src = page + (hash ?? "");
+}
+function takeView(frame, inAddress) {
+  const f = frame ?? {};
+  const { hwView, hwAgain } = f;
+  delete f.hwView;
+  delete f.hwAgain;
+  const given = !inAddress && typeof hwView === "string" ? hwView : null;
+  return { given, again: !inAddress && given === null && typeof hwAgain === "string" ? hwAgain : null };
+}
+function skipLongAddresses(h, page = null) {
+  const write = h.replaceState;
+  h.replaceState = function(state, unused, url) {
+    const long = String(url ?? "").length > FRAME_HASH;
+    try {
+      write.call(this, state, unused, long && page !== null ? page : url);
+    } catch (e) {
+      if (!long) throw e;
+    }
+  };
+}
+
 // packages/core/src/budget.ts
 var RUN_BUDGET = {
   /** runs that start without asking, per page (a page is one opened link or project file) */
@@ -4699,6 +4731,7 @@ export {
   FILE_CHANNELS_MAX,
   FILE_VOLUME_ID,
   FINGERPRINT,
+  FRAME_HASH,
   GRAY_RANGE,
   HAND_POINTS,
   HEADER_ONLY,
@@ -4812,6 +4845,7 @@ export {
   fovFromProbes,
   fovFromState,
   fovRange,
+  frameHash,
   grayAuto,
   grayDisplay,
   grayShader,
@@ -4864,6 +4898,7 @@ export {
   ngStateVirtual,
   onThisSite,
   onnxTileRule,
+  openFrame,
   openParts,
   openedByShell,
   openedControls,
@@ -4918,6 +4953,7 @@ export {
   segLayer,
   serialize,
   share,
+  skipLongAddresses,
   slabInfo,
   slabProvider,
   slabVolumeId,
@@ -4928,6 +4964,7 @@ export {
   sourceUrlsHave,
   splitSegId,
   spreadChunks,
+  takeView,
   textUpTo,
   timeLimit,
   tissueEdge,
