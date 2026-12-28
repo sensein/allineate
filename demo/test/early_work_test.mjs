@@ -13,7 +13,8 @@ const URL1 = `http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01h3&stai
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const csp = watchCsp(browser); let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 900) : '')); };
 const until = (q, f, a, timeout = 60000) => q.waitForFunction(f, a, { timeout }).then(() => true, () => false);
-const ready = (q) => until(q, () => { const c = window.__shell && window.__modes && window.__shell.current, h = c && window.__shell.hook(); return !!(h && h.ready && h.trace && h.core.layerSourceUrls().length); }, null, 90000);
+/** the image is there. Nobody waits here for a page that may still be loading (#575) */
+const ready = async (q) => { const ok = await until(q, () => { const c = window.__shell && window.__modes && window.__shell.current, h = c && window.__shell.hook(); return !!(h && h.ready && h.trace && h.core.layerSourceUrls().length); }, null, 90000); await q.evaluate(async () => { (await import('./share.js')).Drafts.loading = 0; }); return ok; };
 const open = async (ctx) => { const q = await ctx.newPage(); q.on('dialog', (d) => d.accept()); q.on('pageerror', (e) => check('page error', false, e.message)); await q.goto(URL1); await ready(q); await sleep(1000); return q; };
 /** a polygon, `dx` to the right; its id */
 const draw = (q, dx, fill = false) => q.evaluate(async ([d, fill]) => { const h = window.__shell.hook(), c = h.core.position(), n = h.core.dimensionNames(); await h.trace.trace([[-300, -300], [300, -300], [300, 300], [-300, 300]].map(([x, y]) => c.map((v, i) => v + (n[i] === 'x' ? x + d : n[i] === 'y' ? y : 0))), 'z', { mode: 'add' }, { kind: 'polygon', fill }); return h.trace.shapes().at(-1).id; }, [dx, fill]);
