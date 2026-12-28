@@ -16,7 +16,7 @@
 //   sample again adds no second layer of a stain the view already has;
 // - all of it under the site's Content Security Policy (issue #71): no violations.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT, DSF (device scale factor of the screenshots, default 1), DOCS=1 (zoomed screenshots for
-// docs/user/CHANNELS.md; on by default with DSF >= 2), MODEL=1 (also run the hier_regions model for the overlay screenshot;
+// docs/user/CHANNELS.md; on by default with DSF >= 2), MODEL=1 (also run the unet3d_tissue model for the overlay screenshot;
 // experimental since #203, so the test turns on "show experimental models" first; needs WebGPU, slow on SwiftShader).
 import * as D from './display.mjs';
 import { chromium } from 'playwright';
@@ -301,10 +301,10 @@ check('overlay visibility and opacity reach Neuroglancer', seg.visible === false
 await ovRow.locator('.ov-vis').check();
 await removeSegs(A);
 if (process.env.MODEL) {                                                        // a real model result for the docs (slow on SwiftShader)
-  await runNamed(A.page, 'hier_regions');                                       // by name: it left the menu (#177)
+  await runNamed(A.page, 'unet3d_tissue');
   const t0 = Date.now(); let s = '';
   while (Date.now() - t0 < 900000) {
-    await sleep(3000); s = await A.page.evaluate(() => window.__shell.hook().status); if (/hierarchical regions|error/.test(s)) break;
+    await sleep(3000); s = await A.page.evaluate(() => window.__shell.hook().status); if (/^segmentation: |error/.test(s)) break;
   }
   console.log(`INFO  model run: ${s} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
   await sleep(4000);

@@ -82,7 +82,7 @@ export interface SlicePanel {
 }
 /** The parts of Neuroglancer's `Viewer` (window.viewer) the core uses. */
 export interface NgViewerLike {
-  state: { toJSON(): unknown; changed: SignalLike };
+  state: { toJSON(): unknown; restoreState(st: unknown): void; changed: SignalLike };
   layerSpecification: {
     restoreState(layers: unknown): void;
     /** merges the layers' spaces into the global one; retained, it keeps the dimensions it has (src/coordinate_transform.ts) */
@@ -232,6 +232,11 @@ export interface ViewerCore {
   moveTo(coords: Record<string, number>): boolean;
   /** names of the global coordinate space, in order (empty for a moment while the layer list is rebuilt) */
   dimensionNames(): string[];
+  /**
+   * Restores a whole view state. The restore empties the coordinate space for a moment, and Neuroglancer builds it again in the order of the
+   * images' own axes with the position's values by index: another place, on another plane. The order, place and shown axes of `st` come back.
+   */
+  restoreView(st: ViewState): void;
   /** global index of each displayed dimension (-1: none) */
   displayDimensionIndices(): number[];
   /** the 2-D cross-section panel whose element contains `target` (an event target), if any */
@@ -477,6 +482,11 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     ddWatch = stop;
   }
 
+  function restoreView(st: ViewState): void {
+    viewer.state.restoreState(cloneState(st));
+    keepView(Object.keys(st.dimensions ?? {}), st.position, Array.isArray(st.displayDimensions) ? st.displayDimensions : null);
+  }
+
   function panel(): PanelLike & { element: NonNullable<PanelLike['element']> } {
     for (const p of viewer.display.panels)
       if (p.element && p.element.getBoundingClientRect().width > 100)
@@ -636,6 +646,7 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
       pos.value = next;
       return true;
     },
+    restoreView,
     dimensionNames: () => Array.from((viewer.coordinateSpace ?? viewer.navigationState?.position?.coordinateSpace)?.value.names ?? []),
     displayDimensionIndices: () => Array.from(viewer.navigationState?.pose.displayDimensions.value?.displayDimensionIndices ?? []),
     slicePanelAt(target: unknown): SlicePanel | null {
