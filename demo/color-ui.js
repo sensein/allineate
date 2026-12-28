@@ -257,7 +257,7 @@ export function installColor(o) {
 
   // ---- Auto when an image opens (#545): once for each image that is shown alone, from the whole plane, and only where nobody has set anything: not in a
   // link, a file, or a scene, and not what a person changed. Stains and channels that are shown together, and images over each other, keep the range they open with
-  const start = { view: null, on: true, done: new Set(), tries: 0, busy: false };
+  const start = { view: null, on: true, done: new Set(), empty: {}, tries: 0, busy: false };
   const given = new Map();                                                      // what it gave a picture beside the stains, by role: such a look does not go on to the next slab
   /** what it may set now: { key, open: whether it is as it opened, run } */
   function lone(h) {
@@ -285,13 +285,14 @@ export function installColor(o) {
   }
   const stainAt = (layer) => ({ key: `stain ${layer}`, open: slab.isOpening(layer), run: () => slab.autoOpening(layer) });
   async function atOpening() {
-    const id = o.fresh(), h = hook(); if (id !== start.view) Object.assign(start, { view: id, on: opens.checked, done: new Set(), tries: 0 });
+    const id = o.fresh(), h = hook(); if (id !== start.view) Object.assign(start, { view: id, on: opens.checked, done: new Set(), empty: {}, tries: 0 });
     if (id === null || start.busy || busy || dragging || !h) return; start.busy = true;
     try {
       for (const q of lone(h)) {
         if (start.done.has(q.key)) continue; if (!q.open) { start.done.add(q.key); continue; }
         if (!start.on) { if (q.key.startsWith('picture') && given.size) { const role = q.key.slice(8); if (given.delete(role)) h.sets.setLook(role, null); } start.done.add(q.key); continue; }
-        const w = await q.run(); if (o.fresh() !== id) return; start.done.add(q.key); start.tries = 0; if (!view || !view.slab) said.textContent = AUTO_SAYS[w ? w.of : 'none'];
+        const w = await q.run(); if (o.fresh() !== id) return; if (!w && (start.empty[q.key] = (start.empty[q.key] || 0) + 1) < 8) continue;   // nothing of it is there yet, or no tissue: look again for some seconds
+        start.done.add(q.key); start.tries = 0; if (!view || !view.slab) said.textContent = AUTO_SAYS[w ? w.of : 'none'];
       }
     } catch (e) { if (o.fresh() === id && ++start.tries > 3) { start.on = false; o.log(`Auto when the image opened: ${e.message}`, 'info'); } } finally { start.busy = false; render(); }
   }

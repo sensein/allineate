@@ -54,7 +54,7 @@ async function openShell(ctx, url, tag) {
   const frame = () => page.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
   return { page, frame, errs, tag };
 }
-const newCtx = () => browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: DSF });
+const newCtx = async () => { const c = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: DSF }); await c.addInitScript(() => { try { localStorage.setItem('allineate.display.auto', '0'); } catch { /* a frame without storage */ } }); return c; };   // the ranges that a stain opens with are checked here
 /** the Neuroglancer layers as JSON, from the viewer core */
 const layers = (t) => t.frame().evaluate(() => window.__hwNg.core.layers());
 const images = async (t) => (await layers(t)).filter((l) => l.type === 'image');
