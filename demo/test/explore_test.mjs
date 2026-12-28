@@ -2,7 +2,7 @@
 // key metadata (listed live from the DANDI API, kept for the session; the snapshot demo/catalog.json when the API fails), each card's sidecar is fetched once and kept for the session, a thumbnail is
 // rendered from the coarsest level, the filters (subject, stain, region, text) narrow the list, and "Open" loads the sample
 // in the viewer with its channels (the other stains of its acquisition) and switches to the viewing layout. The old full
-// panel is in Workbench ("Show all controls").
+// panel is in Workbench, which no button opens (#450).
 // Hermetic: nothing leaves the machine. The DANDI API listing is stubbed from the page's own tables (every strip 1 byte, so a
 // card's size counts its strips, plus one slab the page cannot open), then made to fail for a second tab. The sidecars (DANDI blobs on S3) are stubbed, and every zarr is a small synthetic
 // OME-Zarr served by Playwright routing (two levels, one memcpy-Blosc chunk each, strips stacked along y with an overlap),
@@ -10,9 +10,13 @@
 // shows) go through the same routes (Playwright's service-worker network events, Chromium); any other off-site request
 // fails the test.
 // Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT
+import * as D from './display.mjs';
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { packedHash, viewIn } from './link.mjs';
+import { lookOf, zoomThenFit } from './controls.mjs';
+import { failedRequests, listProblems } from './failed_requests.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';   // also routes the service worker's fetches
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8441), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
@@ -97,13 +101,13 @@ const page = await ctx.newPage();
 const problems = [], checks = [];
 const chunk = /dandiarchive\.s3\.amazonaws\.com\/zarr\/[^?]*\/(zarr\.json|\.zarray|\.zattrs|\.zgroup|\d+\/\d+\/\d+)$/;   // a probe for another zarr version, or a chunk never written: normal
 page.on('pageerror', (e) => problems.push(`pageerror: ${e.message.slice(0, 200)}`));
-page.on('response', (r) => { if (r.status() >= 400 && !/favicon|\.map$/.test(r.url()) && !(chunk.test(r.url()) && [403, 404].includes(r.status()))) problems.push(`http ${r.status()}: ${r.url().slice(0, 120)}`); });
+failedRequests(page, problems, { skip: (r) => chunk.test(r.url()) && [403, 404].includes(r.status()) });
 const check = (name, ok, detail = '') => { checks.push({ name, ok: !!ok }); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const shot = (name) => page.screenshot({ path: path.join(OUT, `explore-${name}.png`) }).catch(() => {});
 const done = async () => {
   check('hermetic: no request left the machine; the zarrs and the API listing were the stubs', !offsite.length && zarrHits.meta > 0 && zarrHits.chunks > 0 && api.hits > 0, `${offsite.slice(0, 3).join(' ; ')} | ${JSON.stringify(zarrHits)} | api ${api.hits}`);
   check('the API was asked with no credentials and no referrer; nothing went past the stub', !api.leaks.length && dandiApi.seen <= dandiApi.stubbed, `${api.leaks.slice(0, 2).join(' ; ')} | ${dandiApi.stubbed} stubbed, ${dandiApi.seen} made`);
-  check('no page errors or failed requests', !problems.length, problems.slice(0, 5).join(' ; '));
+  check('no page errors or failed requests', !problems.length, listProblems(problems));
   check('no Content Security Policy violations', csp.ok(), csp.summary());
   await browser.close(); srv.close();
   const bad = checks.filter((c) => !c.ok).length; console.log(`explore: ${checks.length - bad}/${checks.length} passed in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
@@ -114,7 +118,7 @@ const visible = (sel) => page.evaluate((s) => { const e = document.querySelector
 const cards = () => page.$$eval('#hw-ex-list li', (ls) => ls.map((l) => ({ sub: l.dataset.sub, sample: l.dataset.sample, stains: [...l.querySelectorAll('.hw-ex-stain')].map((b) => b.textContent), text: l.textContent })));
 const pick = async (sel, value) => { await page.selectOption(sel, value); await page.waitForTimeout(200); };
 
-await page.goto(`http://localhost:${PORT}/?app=explore`);
+await page.goto(`http://localhost:${PORT}/?app=explore&sub=MITU01`);
 const hookUp = await until(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core); }, null, 150000);
 check('the page and the viewer start', hookUp);
 if (!hookUp) await done();
@@ -132,7 +136,7 @@ check('a card shows subject, sample, stains and key metadata (strips, voxel size
 const intro = () => page.evaluate(() => { const e = document.getElementById('hw-ex-intro'); return { source: e.dataset.source, text: e.textContent }; });
 let it0 = await intro();
 check('the list is the live DANDI API listing (paged), and says so; a listed slab the page cannot open is counted', it0.source === 'live' && /Listed live from the DANDI API/.test(it0.text) && /1 more slabs/.test(it0.text) && api.hits >= 2 + 2 * Math.floor(LIST['*.ome.zarr'].length / 1000), `${api.hits} requests | ${it0.text.slice(-160)}`);
-check('the old full panel is not in Explore (data pickers, models)', !(await visible('#stain')) && !(await visible('#model')) && await visible('#hw-ex-all'));
+check('the old full panel is not in Explore (data pickers, models)', !(await visible('#stain')) && !(await visible('#model')));
 check('About stays in the top bar', await visible('#bn-about'));
 await shot('list');
 // one short row per sample; the choices are behind one button (#306)
@@ -152,7 +156,7 @@ check('the stain filter narrows the list to samples with that stain', cs.length 
 await pick('#hw-ex-sub', 'mEhm');
 cs = await cards();
 check('the subject filter narrows it further', cs.length === expect((s) => s.stains.includes('ABETA') && s.sub === 'mEhm') && cs.length > 0 && cs.every((c) => c.sub === 'mEhm'), `${cs.length}`);
-check('the count line follows the filters, and names them', (await page.textContent('#hw-ex-count')) === `${cs.length} of ${samples.size} samples` && (await page.textContent('#hw-ex-active')) === 'mEhm · ABETA', await page.textContent('#hw-ex-active'));
+check('the count line follows the filters, and names them', (await page.textContent('#hw-ex-count')) === `${cs.length} of ${samples.size} samples` && (await page.textContent('#hw-ex-active')) === 'mEhm · ABETA · along the brain', await page.textContent('#hw-ex-active'));
 await page.click('#hw-ex-clear');
 await pick('#hw-ex-region', '(not stated)');
 cs = await cards();
@@ -198,10 +202,14 @@ const ch = await page.evaluate(() => { const s = window.__shell, h = s.hook(); r
 check('the sample opens in the viewer with its channels (YO shown; NN, LEC as image layers)', opened && ch.map((c) => c.stain).join() === 'YO,NN,LEC' && ch[0].visible && !ch[1].visible && !ch[2].visible, JSON.stringify(ch));
 const fr = page.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
 check('Neuroglancer shows the image', fr && await fr.waitForFunction(() => [...window.viewer.display.panels].some((p) => p.sliceView && p.element.getBoundingClientRect().width > 100), null, { timeout: 90000 }).then(() => true, () => false));
-check('the viewing panel lists the channels, the sample and the sidecar', await until(() => document.querySelectorAll('#hw-ex-channels input[type=checkbox]').length === 3
+check('the viewing panel lists the channels, the sample and the sidecar', await until(() => document.querySelectorAll('#ci-rows input[data-stain]').length === 3
   && /MITU01 · sample 90/.test(document.getElementById('hw-ex-title').textContent) && /PFA \(stubbed sidecar\)/.test(document.getElementById('hw-ex-sidecar').textContent), null, 10000));
-check('one section of channels, and Neuroglancer\'s side panel is closed', await page.evaluate(() => [...document.querySelectorAll('#hw-explore-view :is(h4, summary)')].filter((e) => /^Channels/.test(e.textContent)).length === 1 && !!document.querySelector('#chanpanel #hw-ex-channels') && window.__shell.hook().viewState().selectedLayer?.visible !== true));
-await page.check('#hw-ex-channels input[data-stain="NN"]');
+check('the settings of the image are in one panel over the image, and Neuroglancer\'s side panel is closed', !(await page.isVisible('#chanpanel')) && await page.evaluate(() => !document.querySelector('#hw-explore-view #ci-rows') && !!document.querySelector('#hw-display-pop #ci-rows') && window.__shell.hook().viewState().selectedLayer?.visible !== true));
+// what "All controls" had alone (#450): the information about the image on screen, and Fit
+{ const text = await page.innerText('#hw-explore-view'), times = (w) => (text.match(new RegExp(`^(${w})$`, 'gm')) || []).length, q = await zoomThenFit(page, await lookOf(page));
+  check('the panel says each thing about the slab once, and nothing about models', times('Strips') === 1 && times('Voxel|Voxel \\(level 0\\)') === 1 && times('Subject') === 1 && !/^(Models|Python|Last run|Visible|Window)/m.test(text), text.replace(/\n/g, ' / ').slice(-500));
+  check('Fit shows the whole slab again after zooming in', q.ok, q.text); }
+await D.open(page); await page.check('#ci-rows input[data-stain="NN"]'); await D.open(page, false);
 check('a channel box shows its layer in the viewer', await until(() => { const h = window.__shell.hook(), c = window.__shell.current.channels[1]; return h.core.layers().find((l) => l.name === c.layer)?.visible !== false; }, null, 5000));
 await shot('opened');
 
@@ -231,10 +239,10 @@ await page.evaluate((x) => window.__shell.openSample({ sub: 'MITU01', sample: x,
 const iNow = order_.indexOf((await now_()).split(' ')[0]); for (const a of assetRows) if (a.sub === 'MITU01' && a.sample === order_[iNow + 1]) gone.add(a.zarr); await page.keyboard.press('j'); const lost = await until(() => !document.getElementById('openfail').hidden, null, 20000);
 await page.keyboard.press('j'); check('after a sample that could not be shown, J goes on', lost && await stepTo(async () => {}, `${order_[iNow + 2]} NN`), `${order_[iNow]} -> ${await now_()}`);
 // (the link without the filters of this page: with them it would show the list)
-{ const lk = await page.evaluate(() => { const u = new URL(window.__shell.shareUrl()), s = JSON.parse(new URLSearchParams(u.hash.slice(1)).get('s')); delete s.ui.explore; u.hash = 's=' + encodeURIComponent(JSON.stringify(s)); return u.href; }), p = await ctx.newPage(); await p.goto(lk); await p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core); }, null, { timeout: 120000 }); const from = await p.evaluate(() => window.__shell.current.at.sample); await p.click('#hw-ex-next');
+{ const lk = await page.evaluate(() => { const u = new URL('index.html', location.href), s = window.__shell.sharedView(); u.search = ''; delete s.ui.explore; u.hash = 's=' + encodeURIComponent(JSON.stringify(s)); return u.href; }), p = await ctx.newPage(); await p.goto(lk); await p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core); }, null, { timeout: 120000 }); const from = await p.evaluate(() => window.__shell.current.at.sample); await p.click('#hw-ex-next');
   const ok = await p.waitForFunction((w) => { const c = window.__shell.current; return !!c && c.at.sample === w; }, order_[order_.indexOf(from) + 1], { timeout: 60000 }).then(() => true, () => false); check('on a page opened from a link, Next loads the list and goes on', ok, `${from} -> ${await p.evaluate(() => window.__shell.current && window.__shell.current.at.sample)}; ${await p.textContent('#hw-ex-said')}`); await p.close(); }
 await page.evaluate(() => window.__shell.openSample({ sub: 'MITU01', sample: '90', stain: 'YO', channels: ['NN', 'LEC'] })); await stepTo(async () => {}, '90 YO'); await page.waitForTimeout(800);
-await until(() => document.querySelectorAll('#hw-ex-channels input[type=checkbox]').length === 3, null, 10000);
+await until(() => document.querySelectorAll('#ci-rows input[data-stain]').length === 3, null, 10000);
 // the left panel: full, thumbnails only, closed (issue #272)
 const wide = () => page.evaluate(() => ({ w: document.body.dataset.hwList, main: Math.round(document.querySelector('main').getBoundingClientRect().width), ng: Math.round(document.getElementById('ng').contentWindow.innerWidth) }));
 const full = await wide(); await page.focus('#hw-list-less'); await page.keyboard.press('Enter'); await page.waitForTimeout(300); const slim = await wide();
@@ -261,22 +269,46 @@ check('the key T goes through the widths', seq.join() === 'closed,list,thumbs', 
 await page.frames().find((f) => /\/ng\/index\.html/.test(f.url())).evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', bubbles: true, cancelable: true }))); check('... also from inside the viewer', (await wide()).w === 'closed');
 await page.keyboard.press('t'); await page.focus('#hw-ex-back'); await page.click('#hw-ex-back'); await page.focus('#hw-ex-text'); await page.keyboard.press('t'); check('typing in the search box does not', (await wide()).w === 'list'); await page.fill('#hw-ex-text', '');
 await page.evaluate(() => document.activeElement.blur()); await page.keyboard.press('t'); await page.keyboard.press('t'); await page.click('#hw-dataline'); check('the sample name in the top bar opens the full list', (await wide()).w === 'list' && await visible('#hw-ex-sub'));
-{ await page.evaluate(() => document.activeElement.blur()); await page.keyboard.press('t'); const p = await ctx.newPage(); await p.setViewportSize({ width: 390, height: 800 }); await p.goto(`http://localhost:${PORT}/?app=explore`);
+{ await page.evaluate(() => document.activeElement.blur()); await page.keyboard.press('t'); const p = await ctx.newPage(); await p.setViewportSize({ width: 390, height: 800 }); await p.goto(`http://localhost:${PORT}/?app=explore&sub=MITU01`);
   const row = await p.waitForFunction(() => { const l = [...document.querySelectorAll('#hw-ex-list li')].slice(0, 2).map((e) => e.getBoundingClientRect()); return l.length === 2 && l[0].width > 0 && l[0].top === l[1].top && l[1].left > l[0].left && { w: document.body.dataset.hwList, over: Math.max(...['hw-explore', 'hw-list-more'].map((i) => document.getElementById(i).getBoundingClientRect().right)) - innerWidth }; }, null, { timeout: 60000 }).then((x) => x.jsonValue(), () => null);
   check('the width is remembered; on a small screen the thumbnails are a row', row && row.w === 'thumbs' && row.over <= 1, JSON.stringify(row)); await p.waitForTimeout(3000); await p.screenshot({ path: path.join(OUT, 'explore-small.png'), fullPage: true }); await p.close();
   await page.keyboard.press('t'); await page.keyboard.press('t'); }
 await page.locator('#hw-ex-list li[data-sub="MITU01"][data-sample="90"] .hw-ex-open').click(); await until(() => document.body.dataset.hwExplore === 'view', null, 10000);
 
 // 5. back to the list; the old panel in Workbench
+{ const words = await page.evaluate(() => document.body.innerText); check('beside a sample a button leads on to Annotate, and none to Workbench (#450)', await visible('.hw-ex-next button') && !/workbench|all controls/i.test(words)); }
 await page.click('#hw-ex-back');
 check('"All samples" returns to the list', await until(() => document.body.dataset.hwExplore === 'browse', null, 5000) && await visible('#hw-ex-list'));
-await page.click('#hw-ex-all');
-check('"Show all controls" opens Workbench with the data pickers and the models', await until(() => document.body.dataset.hwMode === 'workbench', null, 5000)
+// another acquisition, one strip, and a pasted link of Neuroglancer: what the older pickers did (#306)
+{ const of = (x) => assetRows.filter((a) => a.sub === 'MITU01' && a.sample === '97' && a.stain === 'YO' && (!x || a.session === x)), sessions = [...new Set(of().map((a) => a.session))].sort(), card97 = '#hw-ex-list li[data-sub="MITU01"][data-sample="97"]';
+  const at = () => page.evaluate(() => window.__shell.current && window.__shell.current.at), opens = (want) => until((w) => { const c = window.__shell.current; return !!c && Object.entries(w).every(([k, v]) => c.at[k] === v); }, want, 60000);
+  await page.click(`${card97} .hw-ex-details`); const acqs = await page.$$eval(`${card97} .hw-ex-acq`, (l) => l.map((e) => [e.dataset.session, e.textContent])), size = (s) => new Set(of(s).map((a) => a.chunk)).size;
+  check('the details list the acquisitions with date and strips, the whole ones first', sessions.length > 1 && acqs.length === sessions.length && acqs.every(([s, t], i) => t.includes(`${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`) && t.includes(`${size(s)} strip`) && (!i || size(acqs[i - 1][0]) >= size(s))), JSON.stringify(acqs)); await shot('acquisitions');
+  const other = sessions[sessions.length - 1]; await page.click(`${card97} .hw-ex-acq[data-session="${other}"]`); check('a click opens that acquisition', await opens({ sample: '97', session: other, mode: 'slab' }), JSON.stringify(await at()));
+  await page.click('#hw-ex-back'); if (!(await visible(`${card97} .hw-ex-parts`))) await page.click(`${card97} .hw-ex-details`); await page.click(`${card97} .hw-ex-parts summary`); await page.click(`${card97} .hw-ex-strip >> nth=1`);
+  check('a number under Strips opens that strip alone', await opens({ sample: '97', mode: 'strip' }) && (await page.evaluate(() => window.__shell.current.ids.length)) === 1, JSON.stringify(await at()));
+  const ours = await page.waitForFunction(() => { const h = window.__shell.hook(); return h && h.ready && window.__shell.shareUrl(); }, null, { timeout: 60000 }).then((h) => h.jsonValue());   // the link of that strip, for below
+  const zarr = (a) => ({ source: `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${a.zarr}/` }), link = (layers) => `https://neuroglancer-demo.appspot.com/#!${encodeURIComponent(JSON.stringify({ layers }))}`, paste = async (t) => { await page.click('#open-data'); await page.fill('#od-input', t); await page.click('#od-form button[type=submit]'); };
+  const nn = assetRows.filter((a) => a.sub === 'MITU01' && a.sample === '90' && a.stain === 'NN'); await paste(link([...nn.map(zarr), { source: 'precomputed://gs://x/y' }]));
+  check('a pasted link of Neuroglancer opens its slab, and the page says what it does not show', await opens({ sample: '90', stain: 'NN', mode: 'slab' }) && await until(() => /The link has 1 image more/.test(document.getElementById('imagenote').textContent), null, 10000), await page.textContent('#imagenote'));
+  const whole = await page.waitForFunction(() => { const h = window.__shell.hook(), c = window.__shell.current; return h && h.ready && c.at.sample === '90' && window.__shell.shareUrl(); }, null, { timeout: 60000 }).then((h) => h.jsonValue());
+  await paste(whole); check('a link copied from this page to a whole slab: "Open data" says where it goes', await until(() => document.getElementById('od-say').textContent === 'Open this link in the address bar.', null, 5000), await page.textContent('#od-say')); await page.click('#od-close');
+  { const q = await ctx.newPage(); await q.route(/amazonaws\.com\/zarr\/.*\/\.zattrs$/, (r) => setTimeout(() => r.fallback(), 1500)); await q.goto(`http://localhost:${PORT}/index.html?data=${encodeURIComponent(link(nn.map(zarr)))}`); const got = await q.waitForFunction(() => { const c = window.__shell && window.__shell.current; return c && c.at.sample; }, null, { timeout: 60000 }).then((h) => h.jsonValue(), () => q.evaluate(() => document.body.dataset.hwNone || 'nothing'));
+    check('a page that starts with such a link (?data=) opens its slab too, also when that takes some seconds', got === '90', got);
+    const text = await q.innerText('#hw-explore-view').catch((e) => e.message); check('and the panel has the information about it, though it is not from the list', ['Subject', 'Strips', 'Voxel'].every((w) => new RegExp(`^${w}`, 'm').test(text)) && !/sidecar/i.test(text), text.replace(/\n/g, ' / ').slice(-300)); await q.close(); }
+  { const notes = { type: 'annotation', name: 'notes', source: { url: 'local://annotations' }, annotations: Array.from({ length: 80 }, (_, i) => ({ type: 'point', id: `n${i * 7919 % 1000}`, point: [i * 977 % 3000, i * 1013 % 3000, i] })) };
+    const long = ours.replace(/#.*$/, '') + packedHash({ ...viewIn(ours), ng: { ...viewIn(ours).ng, layers: [...viewIn(ours).ng.layers, notes] } });   // as long as many real ones: the field must not cut it
+    const q = await ctx.newPage(), stripOf = (p) => p.waitForFunction(() => { const c = window.__shell && window.__shell.current; return c && c.at.mode === 'strip' && `${c.at.sample} ${c.ids.length}`; }, null, { timeout: 60000 }).then((h) => h.jsonValue(), () => 'nothing'); await q.goto(`http://localhost:${PORT}/index.html?data=${encodeURIComponent(long)}`); const start = await stripOf(q); await q.close();
+    await paste(ours); const here = await stripOf(page); check('a link copied from this page, which is packed (#466), opens its strip in "Open data" and in the field of the front page (?data=)', /#s=[\w-]+$/.test(ours) && long.length > 1700 && start === '97 1' && here === '97 1', `${start} from ${long.length} characters; ${here} from ${ours.length}`);
+    await paste(ours.slice(0, -9)); check('one that was cut is not opened, and it says why', await until(() => /^The link could not be read: it is not complete/.test(document.getElementById('od-say').textContent), null, 5000)); await page.click('#od-close'); }
+  await paste(link([{ source: 'precomputed://gs://x/y' }])); check('a link with nothing of the archive is not opened, and it says why', await until(() => /None of the images in this link/.test(document.getElementById('od-say').textContent), null, 5000)); await page.click('#od-close'); await page.click('#hw-ex-back'); }
+await page.evaluate(() => window.__modes.setMode('workbench'));
+check('Workbench has the old panel, with the data pickers and the models', await until(() => document.body.dataset.hwMode === 'workbench', null, 5000)
   && await visible('#stain') && await visible('#model') && await visible('#run') && await visible('#pycode'));
 
 // 6. the listing is kept for the session: a reload asks the API nothing
 const hits0 = api.hits;
-await page.evaluate(() => localStorage.setItem('hw-explore-arrange', '{"group":[],"order":"date"}'));
+await page.evaluate(() => { window.__modes.setMode('explore'); localStorage.setItem('hw-explore-arrange', '{"group":[],"order":"date"}'); });   // a reload stays in its mode (#483)
 await page.reload();
 await until((n) => document.querySelectorAll('#hw-ex-list li').length === n, samples.size, 60000);
 it0 = await intro();
@@ -286,7 +318,7 @@ check('a reload lists from the session copy (no API request)', it0.source === 'l
 // 7. the API fails (a new tab: its own session): the snapshot is listed, and the page says so
 api.fail = true;
 const p2 = await ctx.newPage();
-await p2.goto(`http://localhost:${PORT}/?app=explore`);
+await p2.goto(`http://localhost:${PORT}/?app=explore&sub=MITU01`);
 const snapListed = await p2.waitForFunction((n) => document.querySelectorAll('#hw-ex-list li').length === n && document.getElementById('hw-ex-intro').dataset.source === 'snapshot', samples.size, { timeout: 90000 }).then(() => true, () => false);
 const it2 = await p2.evaluate(() => { const e = document.getElementById('hw-ex-intro'); return { source: e?.dataset.source, text: e?.textContent || '' }; });
 const big = await p2.evaluate(() => document.querySelector('#hw-ex-list li[data-sub="MITU01"][data-sample="90"]')?.textContent || '');
@@ -297,7 +329,7 @@ await p2.close();
 // 8. the API hangs (a new tab): the snapshot is listed at once, not after the listing's 30 s limit, and says it is asking
 api.fail = false; api.hang = true;
 const p3 = await ctx.newPage(), ts3 = Date.now();
-await p3.goto(`http://localhost:${PORT}/?app=explore`);
+await p3.goto(`http://localhost:${PORT}/?app=explore&sub=MITU01`);
 const snapNow = await p3.waitForFunction((n) => document.querySelectorAll('#hw-ex-list li').length === n && document.getElementById('hw-ex-intro').dataset.source === 'snapshot-pending', samples.size, { timeout: 20000 }).then(() => true, () => false);
 const it3 = await p3.evaluate(() => document.getElementById('hw-ex-intro')?.textContent || '');
 check('the API hanging: the snapshot is listed at once (well before the 30 s limit), and the page says it is still asking', snapNow && /asking the DANDI API/.test(it3), `${((Date.now() - ts3) / 1000).toFixed(1)} s | ${it3.slice(-120)}`);
@@ -308,7 +340,7 @@ api.hang = false;
 // (the catalog, the API listing and the sidecars are Explore's alone; the shell itself reads assets.json and the zarrs)
 const p4 = await ctx.newPage(), asked = [];
 p4.on('request', (r) => { if (/\/catalog\.json$|api\.dandiarchive\.org|dandiarchive\.s3\.amazonaws\.com\/blobs\//.test(r.url())) asked.push(r.url().slice(0, 100)); });
-await p4.goto(`http://localhost:${PORT}/?app=workbench`);
+await p4.goto(`http://localhost:${PORT}/?app=workbench&sub=MITU01`);
 await p4.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core); }, null, { timeout: 150000 }).catch(() => {});
 await p4.waitForTimeout(3000);
 const before4 = asked.length, cards4 = await p4.evaluate(() => document.querySelectorAll('#hw-ex-list li').length);

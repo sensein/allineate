@@ -1,4 +1,6 @@
 import { UNPACK } from './unpack.js';
+/** who hears how a read goes on, by the signal that the read was given: (files that came, files that are asked for) => void, each time one more */
+export const PARTS = new WeakMap();
 
 export const S3 = 'https://dandiarchive.s3.amazonaws.com/zarr/';
 export const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
@@ -21,6 +23,64 @@ export class Line { constructor(n, wait = () => false) { this.n = n; this.wait =
 }
 export const LINE = new Line(8, (level) => UNPACK.full(level));                    // no more is read while many chunks wait to be unpacked
 UNPACK.onroom = () => LINE.next();
+// The reads from the archive that run now (issue #442). A connection that stalls gives no error by itself, and a slow one has not stalled: a read ends
+// when nothing came for Zarr.quietLimit. It may first wait for one of the six connections: what comes for others counts for it too, but only until a
+// read asked for after it is answered, since then it has a connection. A small picture goes behind all others, so it has no limit until it is answered.
+// Counted in four ticks, not by the clock: after the page itself stood still, what came meanwhile is read before the next tick.
+// What takes the connections is not always heard: another tab, and in a hidden tab the MRI. A read that waits behind these can count as silent. That
+// costs little: nothing of it has come yet, and it is asked for again.
+// Small files and lists of files (`small`) count too. The page asks for some of them outside the viewer's frame, with a copy of this file of its own: `n`, the
+// time of asking, is the same clock in both, so shell.js can tell its reads what came in the frame (`follow`, issue #438).
+// The browser's cache answers without a connection, and does not say so: the archive sends no Timing-Allow-Origin. So an answer within Zarr.cacheTime does
+// not show that reads asked for before it have a connection.
+export const READS = {
+  on: new Set(), n: 0, answered: 0, timer: 0,
+  heard: -Infinity,                                                            // when something last came (Date.now())
+  outside: 0,                                                                  // how many parts are on their way that the page hears of only when they are whole: Neuroglancer reads the MRI itself (ng-hook.js)
+  seen: 0, looked: 0, awake: 0,                                                // `follow`: the other copy's `heard` at the last look, the time of that look, and the first look after a pause
+  all: false,                                                                  // whether this page hears what comes for others (ng-hook.js). If not, a read has no limit until it is answered: it may stand behind them
+  /** `read(signal, came)` is one read; it calls `came` when its answer begins, and for each piece of it. `last`: when something last came that counts for it.
+   *  A read that takes the place of one that was given up brings no news, so its start does not count */
+  async go(signal, read, { behind = false, small = false } = {}) {
+    this.n = Math.max(this.n + 1e-3, Date.now());                              // no two alike
+    const ctl = new AbortController(), stop = () => ctl.abort(), me = { n: this.n, ticks: 0, waits: true, asked: Date.now(), last: this.heard, began: 0, behind, small, stop, why: '' };
+    const came = () => { const now = me.last = Date.now(); me.ticks = 0; if (me.waits) { me.waits = false; me.began = now; if (now - me.asked > Zarr.cacheTime) this.answered = Math.max(this.answered, me.n); } this.hear(); };
+    if (signal.aborted) stop(); signal.addEventListener('abort', stop); this.on.add(me); this.timer ||= setInterval(() => this.tick(), Zarr.quietLimit / 4);
+    try { return await read(ctl.signal, came); } catch (e) { throw me.why ? Object.assign(new Error(me.why), { silent: true }) : e; }
+    finally { signal.removeEventListener('abort', stop); this.on.delete(me); if (!this.on.size) { clearInterval(this.timer); this.timer = 0; } }
+  },
+  /** something came: for one of these reads, or for another one that takes a connection (Neuroglancer reads the MRI itself, ng-hook.js). `answered`: of another
+   *  copy of this file, when it asked for the latest of its reads that were answered */
+  hear(answered = 0) {
+    this.heard = Date.now(); this.answered = Math.max(this.answered, answered);
+    for (const r of this.on) if (r.waits && r.n > this.answered) { r.ticks = 0; r.last = this.heard; }
+  },
+  tick() {
+    for (const r of this.on) {
+      if (r.small && r.began && Date.now() - r.began > Zarr.smallLimit) r.why = `not complete after ${Zarr.smallLimit / 60000} minutes`;
+      else if (!(r.waits && (r.behind || !(this.all || r.small))) && ++r.ticks > 4) r.why = `nothing came from the archive for ${Zarr.quietLimit / 1000} s`;
+      if (r.why) r.stop();
+    }
+  },
+  /** each second (shell.js): what came in the viewer's frame since the last look. `other`: the frame's copy of this object */
+  follow(other) {
+    const now = Date.now(); if (now - this.looked > 10000) this.awake = now; this.looked = now;   // the computer slept, or the page stood still: the archive gets its time anew
+    if (!other) return; this.outside = other.outside || 0; if (other.heard > this.seen) { this.seen = other.heard; this.hear(other.answered); }
+  },
+  /** whether nothing came for too long for a small file or a list that waits since `since`. Longer while parts come that are heard only when they are whole */
+  late(since) {
+    const last = Math.max(since, this.awake, ...[...this.on].filter((r) => r.small).map((r) => r.last));
+    return Date.now() - last >= (this.outside ? Zarr.quietLimit : Zarr.newsLimit);
+  },
+};
+/** the bytes of an answer, read piece by piece; `came` is called for each */
+async function bytesOf(r, came) {
+  const { body } = r; if (!body) return new Uint8Array(await r.arrayBuffer());
+  const from = body.getReader(), pieces = []; let n = 0;
+  for (;;) { const { done, value } = await from.read(); if (done) break; came(); pieces.push(value); n += value.length; }
+  const all = new Uint8Array(n); n = 0; for (const p of pieces) { all.set(p, n); n += p.length; }
+  return all;
+}
 
 // Strips the archive lists but does not hold completely, found so far on this page: zarr id -> 'data' (metadata or a level is
 // missing) or 'place' (no voxel size and position). A Slab leaves them out; the shell names them, and those with no image data ('image').
@@ -38,18 +98,26 @@ export function agreedSize(sizes) {
   return { strip: one[0], used: others.reduce((best, s) => (count(s) > count(best) ? s : best)) };
 }
 // A JSON file of a zarr. S3 answers 404, or 403, for a file that is not there; anything else that fails is an error of the read.
-async function meta(url, later = false) {   // later: after the other reads that wait for a connection
+// `listing`: a listing of its files instead, as text; the ms before it is asked for again at once. That is only for a broken connection or a 403:
+// an archive that is busy (429, 5xx) or slow must not get more requests, so the caller asks again later (issue #395).
+// Without a limit for silence, a connection that stalls would keep a slab from opening (#268). `signal`: stops the read, when it does not stay behind. `later`: a signal. Until it fires, the read stays behind the others that wait for a connection, without a limit, since that wait would count.
+// Then it is asked again like any other, which is no failure: the browser cannot move a read that waits (issue #371).
+async function meta(url, later, signal = new AbortController().signal, listing = null) {
   // tried again like a chunk (Zarr._load): a passing 403 or server error must not leave out a strip and move the others
-  const d = Zarr.retryDelays;
+  const d = listing || Zarr.retryDelays;
   for (let t = 0, err; ; t++) {
-    try {
-      const r = await fetch(url, later ? { priority: 'low' } : undefined);
-      if (r.ok) return await r.json();
+    const behind = later && !later.aborted;
+    const read = async (how, came = () => {}) => {
+      const r = await fetch(url, how); came(); if (r.ok) { const text = new TextDecoder().decode(await bytesOf(r, came)); return listing ? text : JSON.parse(text); }
       if (r.status === 404 || (r.status === 403 && t >= Math.min(2, d.length))) throw Object.assign(new Error('the archive does not hold all files of this strip'), { lacks: 'data' });
-      err = `HTTP ${r.status}`;
-    } catch (e) { if (e.lacks) throw e; err = e.message; }
-    if (t >= d.length) throw new Error(`could not read the strip's metadata (${err}); try again`);
-    await new Promise((res) => setTimeout(res, d[t]));
+      throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status });
+    };
+    try { return await (behind ? read({ priority: 'low', signal: later }) : READS.go(signal, (stop, came) => read({ signal: stop }, came), { small: true })); } catch (e) {
+      if (e.lacks || signal.aborted) throw e; if (behind && later.aborted) { t--; continue; }
+      err = e.message; if (listing && (e.silent || e.status > 403)) t = d.length;
+    }
+    if (t >= d.length) throw new Error(`could not read the strip's ${listing ? 'list of files' : 'metadata'} (${err}); try again`);
+    await sleep(d[t], signal);
   }
 }
 
@@ -66,8 +134,18 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
   signal.addEventListener('abort', onAbort, { once: true });
 });
 // One memory budget for the chunk caches of every open zarr, strips and the strips of stitched slabs alike (security review #26,
-// L2: each strip's cache could reach 700 MB): least recently used chunks go first, whichever zarr holds them.
-export const CHUNK_CACHE = { max: 1e9, bytes: 0, lru: new Map() };
+// L2: each strip's cache could reach 700 MB): least recently used chunks go first, whichever zarr holds them. `max`: each page sets its own
+// (packages/core/src/memory.ts, issue #406). `onshort`: called when the device has no more memory; `max` never goes below `least` then.
+export const CHUNK_CACHE = { max: 200e6, least: 32e6, bytes: 0, lru: new Map(), onshort: () => {}, freed: -Infinity };
+/** whether a read failed because the device has no more memory: as Safari and Firefox say it, and as Chrome does */
+export const outOfMemory = (e) => /out of memory|allocation failed/i.test(String(e && e.message));
+/** Memory is short: the cache is emptied and holds half as much from now on. Many reads fail together, which counts once. `tell`: false when the page knows it already */
+export function freeChunks(tell = true) {
+  const C = CHUNK_CACHE, now = performance.now(), again = now - C.freed < 5000;
+  for (const e of C.lru.values()) if (e.z.cache.delete(e.key)) e.z.bytes -= e.n;
+  C.lru.clear(); C.bytes = 0; if (again) return;
+  C.freed = now; C.max = Math.max(C.least, C.max / 2); if (tell) C.onshort();
+}
 let zarrSerial = 0;
 function cacheTouch(z, key, n) {                                                 // n: bytes of a chunk just added (0: a hit, only moved to the end)
   const C = CHUNK_CACHE, k = z.uid + '/' + key, e = C.lru.get(k);
@@ -79,52 +157,65 @@ function cacheTouch(z, key, n) {                                                
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export class Zarr {
+  static reads = READS;                    // for other files of the page: a browser can have an older copy of this one for some minutes, and an import that it lacks would stop them
   static retryDelays = [250, 750, 2000];   // ms before each retry of a failed chunk fetch
-  constructor(id) {
+  static quietLimit = 60000;               // ms without anything from the archive until a read is given up, and tried again (READS)
+  static smallLimit = 300000;              // ms from the first byte until a small file or a list is given up, also when something still comes
+  static cacheTime = 200;                  // ms: an answer that takes no longer can come from the browser's cache (READS)
+  static newsLimit = 20000;                // ms without news from the archive until the page names the strips that still wait for a clear answer (shell.js): on a slow connection the listings wait behind the image
+  /** `keep` false: the chunks are not kept, neither here nor in the cache that all zarrs share (small pictures, issue #407) */
+  constructor(id, keep = true) {
     if (!UUID.test(String(id))) throw new Error(`not a DANDI zarr id: ${String(id).slice(0, 60)}`);   // ids come from links: never a path (security review #26, L2)
-    this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.uid = ++zarrSerial; this.cache = new Map(); this.bytes = 0; this.net = 0; this.inflight = new Map();
+    this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.uid = ++zarrSerial; this.cache = new Map(); this.bytes = 0; this.net = 0; this.inflight = new Map(); this.keep = keep;
   }
-  /** `ends`: read the finest and the coarsest level only (3 small files, not 8), enough for where a strip lies and for a small picture; the levels between stay empty */
-  async init(ends = false, later = false) {
-    try { await this._init(ends, later); } catch (e) { if (e.lacks) lacking.set(this.base.slice(S3.length), e.lacks); throw e; }
+  /** `ends`: read the finest and the coarsest level only (3 small files, not 8), enough for where a strip lies; the levels between stay empty. 'top': the coarsest only (2 files), enough for a small picture */
+  async init(ends = false, later, signal) {   // later, signal: as for meta
+    try { await this._init(ends, later, signal); } catch (e) { if (e.lacks) lacking.set(this.base.slice(S3.length), e.lacks); throw e; }
   }
-  async _init(ends, later) {
-    const attrs = await meta(this.base + '/.zattrs', later);
+  async _init(ends, later, signal) {
+    const attrs = await meta(this.base + '/.zattrs', later, signal);
     const ds = attrs.multiscales[0].datasets;
     if (!ds.every((d) => (d.coordinateTransformations || []).some((t) => t.type === 'scale'))) throw Object.assign(new Error('the archive gives no voxel size and position for this strip'), { lacks: 'place' });
+    this.finest = ds[0].coordinateTransformations.find((t) => t.type === 'scale').scale.slice(-3);   // its voxel size, known without the finest level itself
     this.levels = await Promise.all(ds.map(async (d, l) => {
-      if (ends && l > 0 && l < ds.length - 1) return null;
-      const za = await meta(`${this.base}/${d.path}/.zarray`, later), ct = d.coordinateTransformations;
+      if (ends && l < ds.length - 1 && (l > 0 || ends === 'top')) return null;
+      const za = await meta(`${this.base}/${d.path}/.zarray`, later, signal), ct = d.coordinateTransformations;
       const sc = ct.find((t) => t.type === 'scale').scale.slice(-3);
       const tr = (ct.find((t) => t.type === 'translation') || { translation: [0, 0, 0, 0, 0] }).translation.slice(-3);
       return { path: d.path, shape: za.shape.slice(-3), chunks: za.chunks.slice(-3), sp: sc, tr };
     }));
     this.top = this.levels.length - 1;
   }
-  // Whether the archive holds all of this strip: 'all', 'part', or 'none' (metadata without any image); null when it cannot be told. From
-  // one listing of its three coarsest levels, some 60 chunks: whole strips have every one of them, and all strips that lack a level
-  // lack some of them (3,873 strips checked, issue #273). A strip that lacks only finer chunks is not found.
-  async held() {
+  // Whether the archive holds all of this strip: 'all', 'part', or 'none' (metadata without any image); null when its answers do not tell
+  // (not a listing, or not a whole one). From one listing of its three coarsest levels, some 60 chunks: whole strips have every one of them, and all
+  // strips that lack a level lack some of them (3,873 strips checked, issue #273). A strip that lacks only finer chunks is not found. It fails
+  // when there is no answer. One listing at a time; `signal`: stops asking; `delays`: as `listing` for meta
+  async held(signal, delays = Zarr.retryDelays) {
     const from = Math.max(0, this.levels.length - 3), root = `zarr/${this.base.slice(S3.length)}/`, levels = this.levels.slice(from);
-    const list = async (q) => { const r = await fetch(`${new URL(S3).origin}/?${new URLSearchParams({ 'list-type': '2', ...q })}`).catch(() => null), t = r && r.ok ? await r.text().catch(() => '') : ''; return /<KeyCount>\d/.test(t) && !/<IsTruncated>true/.test(t) ? [...t.matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1].slice(root.length)) : null; };
+    const list = async (q) => {
+      const t = await meta(`${new URL(S3).origin}/?${new URLSearchParams({ 'list-type': '2', ...q })}`, null, signal, delays).catch((e) => { if (e.lacks) return ''; throw e; });
+      const n = t.match(/<KeyCount>(\d+)</), keys = [...t.matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1].slice(root.length));
+      return n && +n[1] === keys.length && (q['max-keys'] || !/<IsTruncated>true/.test(t)) ? keys : null;
+    };
     const keys = await list({ prefix: root, 'start-after': `${root}${levels[0].path}/` }); if (!keys) return null;
     const n = levels.map((L) => keys.filter((k) => k.startsWith(`${L.path}/0/0/`)).length);
     if (levels.every((L, i) => n[i] >= L.shape.reduce((a, v, k) => a * Math.ceil(v / L.chunks[k]), 1))) return 'all';
     if (n.some(Boolean)) return 'part';
-    const finer = await Promise.all(this.levels.slice(0, from).map((L) => fetch(`${new URL(S3).origin}/?${new URLSearchParams({ 'list-type': '2', 'max-keys': '1', prefix: `${root}${L.path}/0/` })}`).then((r) => (r.ok ? r.text() : null)).then((t) => (t ? !/<KeyCount>0</.test(t) : null), () => null)));
-    return finer.includes(true) ? 'part' : finer.includes(null) ? null : 'none';
+    let clear = true;
+    for (const L of this.levels.slice(0, from)) { const some = await list({ 'max-keys': '1', prefix: `${root}${L.path}/0/` }); if (some && some.length) return 'part'; clear &&= !!some; }   // one with a chunk is enough
+    return clear ? 'none' : null;
   }
   // `signal` (optional): this caller stops waiting (rejects with an AbortError) when it fires; the shared fetch itself stops, and
-  // stops retrying, once no caller is waiting for it any more
-  chunk(l, cz, cy, cx, signal) {
-    const key = `${l}/${cz}/${cy}/${cx}`, hit = this.cache.get(key);
+  // stops retrying, once no caller is waiting for it any more. `part`: as for unpackChunk, only where chunks are not kept
+  chunk(l, cz, cy, cx, signal, part) {
+    const key = `${l}/${cz}/${cy}/${cx}${part ? `:${part}` : ''}`, hit = this.cache.get(key);
     if (hit) { this.cache.delete(key); this.cache.set(key, hit); cacheTouch(this, key, 0); return Promise.resolve(hit); }
     let e = this.inflight.get(key);
     if (!e) {
       const ctl = new AbortController();
       e = { ctl, n: 0 };
       this.stat.inflight++;
-      e.p = this._load(key, l, cz, cy, cx, ctl.signal).finally(() => { this.stat.inflight--; if (this.inflight.get(key) === e) this.inflight.delete(key); });
+      e.p = this._load(key, l, cz, cy, cx, ctl.signal, part).finally(() => { this.stat.inflight--; if (this.inflight.get(key) === e) this.inflight.delete(key); });
       e.p.catch(() => {});                                                      // waiters handle the rejection
       this.inflight.set(key, e);
     }
@@ -144,31 +235,31 @@ export class Zarr {
       e.p.then((v) => { if (leave()) { e.n--; resolve(v); } }, (err) => { if (leave()) { e.n--; reject(err); } });
     });
   }
-  async _load(key, l, cz, cy, cx, signal) {
+  async _load(key, l, cz, cy, cx, signal, part) {
     // a chunk the store does not have (404, or 403 from S3 for a missing key, after the retries below) is all 0 = no data, and is
     // cached. Any other failure (network error, 5xx, bad payload) is retried with backoff and, if it still fails, rejects (as a
     // transient error): it is never read as no data, because a transient failure in one viewer would then change what a Python
     // layer computes there (issue #211). The backoff sleeps outside the limiter, so an outage does not hold the read slots.
     const L = this.levels[l], n = L.chunks[0] * L.chunks[1] * L.chunks[2], url = `${this.base}/${L.path}/0/0/${cz}/${cy}/${cx}`, d = Zarr.retryDelays;
-    let arr, err;
-    for (let t = 0; t <= d.length && !arr; t++) {
+    let arr, err, silent = 0;                                                     // a read that gets no answer is tried once more, not three times: each try takes a minute (#442)
+    for (let t = 0; t <= d.length && !arr && silent < 2; t++) {
       if (signal.aborted) throw abortError(signal);
       if (t) await sleep(d[t - 1], signal);
       try {
-        arr = await LINE.go(l, async () => {
-          const r = await fetch(url, { signal });
+        arr = await LINE.go(l, () => READS.go(signal, async (stop, came) => {
+          const r = await fetch(url, this.keep ? { signal: stop } : { signal: stop, priority: 'low' }); came();   // the image on screen goes before a small picture
           if (r.status === 404) return new Uint16Array(n);
           if (r.status === 403) { if (t >= Math.min(2, d.length)) return new Uint16Array(n); throw new Error('HTTP 403'); }   // S3 answers 403 for a missing key; a transient 403 is retried first
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          const buf = new Uint8Array(await r.arrayBuffer()); this.net += buf.length;
+          const buf = await bytesOf(r, came); this.net += buf.length;
           return buf;
-        }, signal);
-        if (arr instanceof Uint8Array) { const buf = arr; arr = null; arr = await UNPACK.unpack(buf, n, { level: l, signal, here: t === d.length }); }   // its place in the line is free meanwhile; at the last try the page does it, whatever fails in a worker
-      } catch (e) { if (signal.aborted) throw abortError(signal); err = e; }
+        }, { behind: !this.keep }), signal);
+        if (arr instanceof Uint8Array) { const buf = arr; arr = null; arr = await UNPACK.unpack(buf, n, { level: l, signal, here: t === d.length, part }); }   // its place in the line is free meanwhile; at the last try the page does it, whatever fails in a worker
+      } catch (e) { if (signal.aborted) throw abortError(signal); err = e; if (e.silent) silent++; if (outOfMemory(e)) freeChunks(); }
     }
     if (!arr) { const e = new Error(`zarr: could not read chunk ${key} of ${this.base} (${err && err.message})`); e.transient = true; throw e; }
     const has = this.cache.get(key); if (has) return has;                       // given up at the last moment and read again meanwhile: counted once
-    this.cache.set(key, arr); this.bytes += arr.byteLength; cacheTouch(this, key, arr.byteLength);
+    if (this.keep) { this.cache.set(key, arr); this.bytes += arr.byteLength; cacheTouch(this, key, arr.byteLength); }
     this.stat.chunks++; this.stat.bytes = this.net;
     return arr;
   }
@@ -189,24 +280,27 @@ export class Zarr {
     await this._rows(l, z0, z1, y0, y1, x0, x1, signal, (data, src, dst, n) => out.set(data.subarray(src, src + n), dst));
     return out;
   }
-  // read the chunks under a box, then hand over each piece of a row: put(chunk, offset in it, offset in the box, length)
+  // read the chunks under a box, and hand over each piece of a row as its chunk comes, so that none is held for the others: put(chunk, offset in it, offset in the box, length)
   async _rows(l, z0, z1, y0, y1, x0, x1, signal, put) {
     const L = this.levels[l], [cz, cy, cx] = L.chunks;
-    const jobs = [];
+    const jobs = [], seen = signal && PARTS.get(signal);
     for (let a = Math.floor(z0 / cz); a <= Math.floor((z1 - 1) / cz); a++)
       for (let b = Math.floor(y0 / cy); b <= Math.floor((y1 - 1) / cy); b++)
-        for (let c = Math.floor(x0 / cx); c <= Math.floor((x1 - 1) / cx); c++)
-          jobs.push(this.chunk(l, a, b, c, signal).then((data) => ({ a, b, c, data })));
+        for (let c = Math.floor(x0 / cx); c <= Math.floor((x1 - 1) / cx); c++) {
+          const zs = Math.max(z0, a * cz), ze = Math.min(z1, (a + 1) * cz), plane = cy * cx, part = this.keep ? undefined : [(zs - a * cz) * plane, (ze - a * cz) * plane];
+          if (seen) seen(0, 1);
+          jobs.push(this.chunk(l, a, b, c, signal, part).then((data) => {
+            if (seen) seen(1, 0);
+            const ys = Math.max(y0, b * cy), ye = Math.min(y1, (b + 1) * cy),
+              xs = Math.max(x0, c * cx), xe = Math.min(x1, (c + 1) * cx);
+            for (let z = zs; z < ze; z++) for (let y = ys; y < ye; y++) {
+              put(data, ((z - a * cz) * cy + (y - b * cy)) * cx + (xs - c * cx), ((z - z0) * (y1 - y0) + (y - y0)) * (x1 - x0) + (xs - x0), xe - xs);
+            }
+          }));
+        }
     const got = await Promise.allSettled(jobs), bad = got.filter((g) => g.status === 'rejected');
     if (signal && signal.aborted) throw abortError(signal);
     if (bad.length) throw Object.assign(new Error(`could not read ${bad.length} chunk${bad.length > 1 ? 's' : ''} (${bad[0].reason && bad[0].reason.message}); try again`), { transient: true });
-    for (const { a, b, c, data } of got.map((g) => g.value)) {
-      const zs = Math.max(z0, a * cz), ze = Math.min(z1, (a + 1) * cz), ys = Math.max(y0, b * cy), ye = Math.min(y1, (b + 1) * cy),
-        xs = Math.max(x0, c * cx), xe = Math.min(x1, (c + 1) * cx);
-      for (let z = zs; z < ze; z++) for (let y = ys; y < ye; y++) {
-        put(data, ((z - a * cz) * cy + (y - b * cy)) * cx + (xs - c * cx), ((z - z0) * (y1 - y0) + (y - y0)) * (x1 - x0) + (xs - x0), xe - xs);
-      }
-    }
   }
 }
 
@@ -216,11 +310,11 @@ export class Zarr {
 // Slab places every strip by that translation (what Neuroglancer does with a multi-source layer), blends overlaps with a
 // feathered average along y, and exposes the same interface as Zarr (levels, top, crop, stat, net, bytes, base).
 export class Slab {
-  constructor(ids) { this.members = ids.map((id) => new Zarr(id)); this.base = `slab:${ids[0]}+${ids.length}`; this.ids = ids; }
+  constructor(ids, keep = true) { this.members = ids.map((id) => new Zarr(id, keep)); this.base = `slab:${ids[0]}+${ids.length}`; this.ids = ids; }
   get stat() { const t = { inflight: 0, chunks: 0, bytes: 0 }; for (const m of this.members) { t.inflight += m.stat.inflight; t.chunks += m.stat.chunks; t.bytes += m.stat.bytes; } return t; }
   get net() { return this.members.reduce((a, m) => a + m.net, 0); }
   get bytes() { return this.members.reduce((a, m) => a + m.bytes, 0); }
-  async init(ends = false, later = false) {   // as for Zarr.init
+  async init(ends = false, later) {   // as for Zarr.init
     // a strip the archive does not hold completely is left out; any other failure fails the slab
     const got = await Promise.allSettled(this.members.map((m) => m.init(ends, later))), bad = got.find((g) => g.status === 'rejected' && !(g.reason && g.reason.lacks));
     if (bad) throw bad.reason;
@@ -228,8 +322,8 @@ export class Slab {
     if (!got.some((g) => g.status === 'fulfilled')) throw new Error(this.members.length > 1 ? 'the archive has no strip of this slab that can be placed' : got[0].reason.message);
     this.lacks = this.ids.filter((_, i) => !has(_, i)); this.members = this.members.filter(has); this.ids = this.ids.filter(has);
     this.listed = this.ids;   // also the strips left out below: a volume id names these, so that joined() can bring back the ones whose place is known
-    const size = agreedSize(this.members.map((m) => m.levels[0].sp));   // places (tr) are stated in um and hold
-    if (size) { const m = this.members[size.strip]; resized.set(this.ids[size.strip], { said: m.levels[0].sp, used: size.used }); for (const L of m.levels) if (L) L.sp = L.sp.map((v, a) => v * size.used[a]); }
+    const sizes = this.members.map((m) => (m.levels[0] ? m.levels[0].sp : m.finest)), size = agreedSize(sizes);   // places (tr) are stated in um and hold
+    if (size) { const m = this.members[size.strip]; resized.set(this.ids[size.strip], { said: sizes[size.strip], used: size.used }); for (const L of m.levels) if (L) L.sp = L.sp.map((v, a) => v * size.used[a]); }
     // A strip that covers most of an earlier strip's y-range is a re-acquisition, not a neighbour (neighbours overlap ~10%):
     // averaging two scans with different illumination makes a band, so keep the first and list the rest as dropped. For 42 images the archive states other parts of the slab there; joined() shows those where they belong.
     const top0 = this.members[0].levels[this.members[0].levels.length - 1], yr = (m) => { const L = m.levels[m.levels.length - 1]; return [L.tr[1], L.tr[1] + L.shape[1] * L.sp[1]]; };

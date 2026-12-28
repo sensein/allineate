@@ -1352,6 +1352,7 @@ var epOf = (info) => {
     }
   };
 };
+var partialText = (r) => `only part of the view was run: ${r.nUsed} of ${r.nTiles} tiles, from the center out${r.reason ? ` (${r.reason})` : ""}. Zoom in, or move, and run again`;
 function tilesFor(job, prep, center) {
   if (prep.core === null) return [{ index: 0, row: 0, col: 0, core: job.box, read: job.box, priority: 0 }];
   return planTiles(job.box, { core: prep.core, halo: prep.halo, bounds: prep.bounds, align: prep.align, ...center ? { center } : {} });
@@ -1936,7 +1937,7 @@ var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
 var VOLUME_KINDS = ["slab", "seg", "vol"];
 var KINDS = VOLUME_KINDS.join("|");
 var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
 var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
 var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
@@ -1948,6 +1949,17 @@ var EVEN_FROM = 0.01;
 var FADE_UM = 800;
 var at2 = (a, i) => a[i];
 var clip = (t) => Math.min(1, Math.max(0, t));
+function slabWarp(K, y) {
+  let i = 0;
+  while (i + 1 < K.length && K[i + 1][0] <= y) i++;
+  const a = K[i];
+  const b = K[i + 1];
+  if (!b || y <= a[0]) return [a[1], a[2], a[3]];
+  const t = (y - a[0]) / (b[0] - a[0]);
+  const near = clip((t - 0.5) / SPREAD + 0.5);
+  const ty = Math.abs(b[2] - a[2]) > EVEN_FROM * (b[0] - a[0]) ? t : near;
+  return [a[1] + (b[1] - a[1]) * near, a[2] + (b[2] - a[2]) * ty, a[3] + (b[3] - a[3]) * near];
+}
 var StripJoin = class {
   constructor(strips, knots, stain, sp, version = "", org) {
     this.knots = knots;
@@ -1989,16 +2001,7 @@ var StripJoin = class {
   fade;
   /** What to add to a page place at the page y `y` (um) to get the true one (um; z, y, x). The same for all stains. */
   warp(y) {
-    const K = this.knots;
-    let i = 0;
-    while (i + 1 < K.length && K[i + 1][0] <= y) i++;
-    const a = K[i];
-    const b = K[i + 1];
-    if (!b || y <= a[0]) return [a[1], a[2], a[3]];
-    const t = (y - a[0]) / (b[0] - a[0]);
-    const near = clip((t - 0.5) / SPREAD + 0.5);
-    const ty = Math.abs(b[2] - a[2]) > EVEN_FROM * (b[0] - a[0]) ? t : near;
-    return [a[1] + (b[1] - a[1]) * near, a[2] + (b[2] - a[2]) * ty, a[3] + (b[3] - a[3]) * near];
+    return slabWarp(this.knots, y);
   }
   /** the page y (um) that shows the true y `t` (um) */
   pageY(t) {
@@ -2230,6 +2233,9 @@ var Joins = class {
 // packages/core/src/host.ts
 var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
 
+// packages/core/src/autolook.ts
+var GAMMAS = Array.from({ length: 21 }, (_, i) => Math.round(0.4 * 7.5 ** (i / 20) * 100) / 100);
+
 // packages/core/src/chunkvalues.ts
 var VIEW_PIXELS = 512 * 512;
 
@@ -2245,6 +2251,25 @@ var COLOR_DEFAULT = {
   invert: 0
 };
 var KEYS = Object.keys(COLOR_DEFAULT);
+
+// packages/core/src/gray.ts
+var GRAY_RANGE = {
+  brightness: [-0.5, 0.5, 0.01, 0],
+  contrast: [0.2, 4, 0.05, 1],
+  gamma: [0.2, 3, 0.05, 1]
+};
+var TONES = Object.keys(GRAY_RANGE);
+var MOST = 2n ** 64n - 1n;
+var LIMITS = {
+  uint8: [0, 255],
+  int8: [-128, 127],
+  uint16: [0, 65535],
+  int16: [-32768, 32767],
+  uint32: [0, 2 ** 32 - 1],
+  int32: [-(2 ** 31), 2 ** 31 - 1],
+  uint64: [0, 2 ** 64],
+  float32: [0, 1]
+};
 
 // packages/core/src/csp.ts
 var DATA = "https://dandiarchive.s3.amazonaws.com";
@@ -2297,6 +2322,20 @@ var TRACE_OUTLINE_SHADER = `void main() {
 }`;
 var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
+
+// packages/core/src/memory.ts
+var MB = 1e6;
+var MEMORY_LIMITS = {
+  computer: { app: 100 * MB, viewer: 300 * MB, models: 500 * MB, system: 2e3 * MB, graphics: 1e3 * MB },
+  // the last two are Neuroglancer's own
+  tablet: { app: 50 * MB, viewer: 150 * MB, models: 150 * MB, system: 600 * MB, graphics: 400 * MB }
+};
+var VIEW_LIMITS = {
+  computer: { system: 3e3 * MB, graphics: 2e3 * MB },
+  tablet: { system: 1e3 * MB, graphics: 800 * MB }
+};
+var LEAST = 200 * MB;
+var STEP = 50 * MB;
 
 // packages/runtime/src/backends/onnx.ts
 import { webGpuCompatNote } from "./webgpu-compat.js";
@@ -3477,12 +3516,24 @@ function withOnnx(workerUrl, o) {
   if (o.threads) u.searchParams.set("threads", String(o.threads));
   return u.href;
 }
+function withSettings(job, settings) {
+  const names = Object.keys(settings ?? {});
+  if (!names.length) return job;
+  const decode = job.onnx?.decode;
+  for (const n of names)
+    if (!decode || !Object.hasOwn(decode, n) || typeof decode[n] !== "number" || !Number.isFinite(settings[n]))
+      throw new RangeError(`${job.model}: the setting ${n} cannot be changed`);
+  return { ...job, onnx: { ...job.onnx, decode: { ...job.onnx.decode, ...settings } } };
+}
 var DEFAULT_CACHE_BYTES = 512 * 2 ** 20;
 var DEFAULT_MEMORY_BYTES = 2 ** 30;
 var SegRuntime = class {
   constructor(o) {
     this.o = o;
-    this.scheduler = new JobScheduler({ lanes: { view: "latest", link: "queue" }, ...o.onEvent ? { onEvent: o.onEvent } : {} });
+    this.scheduler = new JobScheduler({
+      lanes: { view: "latest", link: "queue", shapes: "queue" },
+      ...o.onEvent ? { onEvent: o.onEvent } : {}
+    });
     this.cache = new ByteLru(o.cacheBytes ?? DEFAULT_CACHE_BYTES, Infinity, o.memoryBytes ?? DEFAULT_MEMORY_BYTES);
     this.limits = { ...DEFAULT_LIMITS, ...o.limits };
   }
@@ -3538,7 +3589,7 @@ var SegRuntime = class {
   /** run a job now (callers that need ordering submit it to the scheduler) */
   async run(P, o = {}) {
     await this.init();
-    const job = this.resolve(P, !!o.fresh);
+    const job = withSettings(this.resolve(P, !!o.fresh), o.settings);
     return runJob(job, this.backend(job.backend), { ...this.limits, cache: this.cache, ...o });
   }
   /** the exposure window of a field of view (in the worker when there is one) */
@@ -3637,6 +3688,7 @@ export {
   outputOf,
   padEdge,
   paddedShape,
+  partialText,
   percentilesSorted,
   pickFile,
   planJob,
@@ -3670,5 +3722,6 @@ export {
   webgpuFailure,
   weightsOf,
   withOnnx,
+  withSettings,
   zSlab
 };

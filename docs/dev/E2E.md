@@ -7,7 +7,7 @@ through Playwright, with software WebGPU (SwiftShader), and exits nonzero on a f
 | ----- | --------- | ------- |
 | CI, every PR and push to `main` | the tests named in the `e2e_shards` jobs of `.github/workflows/ci.yml`, in parallel shards (plus the node-only ones in the `js` job) | automatic |
 | Slurm or a workstation | every test, CI and Slurm-only, in a fixed order with a summary | `scripts/e2e.sh`, `sbatch scripts/slurm/e2e.sbatch` |
-| Nightly, against the deployed site | the tests that support a live URL (today `smoke`) | `.github/workflows/live-check.yml` |
+| Nightly, against the deployed site | the tests that support a live URL (today `smoke` and `archive_lists`) | `.github/workflows/live-check.yml` |
 | An ORCD GPU node | timings with hardware WebGPU | `sbatch scripts/slurm/gpu_bench.sbatch` |
 
 ## Set up once
@@ -25,7 +25,8 @@ Neuroglancer build instead of building one per checkout. Run suites in batch job
 
 ```bash
 scripts/e2e.sh                      # assemble the site, run every test (smoke first, then by name), summary, exit 1 on a failure
-scripts/e2e.sh --list               # name, where it runs (ci | slurm-only), live support, reason
+scripts/e2e.sh --list               # name, where it runs (ci | slurm-only), its shard of CI, live support, reason
+scripts/e2e.sh --shard 5            # the tests of one shard of CI, with the settings they have there
 scripts/e2e.sh --only smoke,trace   # a subset, in the same fixed order
 scripts/e2e.sh --all                # also the manual diagnostics (see below)
 scripts/e2e.sh --live https://sensein.github.io/allineate/   # the live-capable tests against a deployed site; builds nothing
@@ -40,7 +41,10 @@ checkout), `--timeout SEC` per test (default 2400), `--keep-site`.
 
 In CI each test step has a time limit of its own (issue #95): every e2e shard preloads `demo/test/watchdog.mjs` into every
 node process (`NODE_OPTIONS=--import=...`), which stops a `demo/test/*_test.mjs` still running after `E2E_TEST_MINUTES`
-(default 20; 0 turns it off) with exit status 124 and a line naming the test. To use it outside CI:
+(default 20, 12 for the runtime test; 0 turns it off) with exit status 124 and a line naming the test. A test that hangs
+late in its shard is stopped earlier, 28 minutes after the shard began (`E2E_JOB_ENDS`): the job itself ends after 30, and
+would not say which test it was. With `scripts/e2e.sh --shard`, `E2E_TEST_MINUTES` set by hand wins over the value in `ci.yml`.
+To use it outside CI:
 `NODE_OPTIONS=--import=$PWD/demo/test/watchdog.mjs node demo/test/smoke_test.mjs`. The `js` job runs its self-test,
 `demo/test/watchdog_test.mjs` (no browser, seconds).
 
@@ -83,13 +87,14 @@ without editing the script. Each test gets these variables, and the rest of the 
 
 1. Name it `demo/test/<name>_test.mjs`; read `SITE` and `PORT`, write screenshots to `SHOT_DIR`, exit nonzero on a failure.
 2. Either add a step to the `e2e_shards` job in `.github/workflows/ci.yml` (`run: node demo/test/<name>_test.mjs`, with
-   `if: matrix.shard == <k>`: pick the shard with the least time, see "Shards" below), or add a line
+   `if: matrix.shard == <k>`: pick the shard that took the least time in a recent run), or add a line
    `<name> <reason>` to `demo/test/slurm-only.txt` (too slow for CI, needs a GPU, needs network access CI lacks, ...). A
    reason that starts with `manual:` marks a diagnostic without a pass/fail verdict: `scripts/e2e.sh` runs it only with
    `--all` or `--only`.
 3. `tests/test_e2e_coverage.py` (in the Python CI job) fails until the test is in exactly one of the two places, and checks
    that `scripts/e2e.sh --list` agrees.
-4. The bare address shows the front page (issue #289), which does not start the app: open `?app=explore` for Explore.
+4. The bare address shows the front page (issue #289), which does not start the app: open `?app=explore` for Explore. That loads no image: name one, as in
+   `?app=explore&sub=MITU01` (its first slab, as before) or `&sample=33`.
 5. To have the nightly check run it against the deployed site too, read `LIVE` (load pages only; never write to the site)
    and write `RESULT_JSON`, so a failure issue can name the failing checks.
 
@@ -103,48 +108,61 @@ registry's files; CI restores it from its cache, keyed by the file's SHA-256), a
 `build/weights-cache` (`WEIGHTS_CACHE`) with Node, checked by size and SHA-256 (`scripts/fetch_weights.mjs`), so it also
 runs where headless Chromium cannot reach the Hub.
 
+## Lists of the archive
+
+Issue #414. For the note on missing parts, the page asks the data archive for one list of files for each strip. In the browser tests these lists
+come from a record, `demo/test/archive_lists.json`: `watchCsp` sees to it, and a test without it calls `recordedLists(browser)`
+(`demo/test/archive_lists.mjs`). Image data and what describes them still come from the archive.
+
+- **A test opens a strip that is not in the record:** the archive is asked, and the last lines of the test (`LISTS ...`) name the strip and
+  the command that records it.
+- **Every night** `archive_lists_test.mjs` compares the record with the archive. If it finds a difference, look at the archive first. Write
+  the record again only when a person agrees that the archive has changed: `node demo/test/archive_lists_test.mjs --write`.
+
 ## Shards
 
-Issue #182. CI runs the tests in eight parallel jobs, `End-to-end shard <k>/8` (job `e2e_shards`, a matrix). Each shard
+Issue #182. CI runs the tests in twelve parallel jobs, `End-to-end shard <k>/12` (job `e2e_shards`, a matrix). Each shard
 downloads the build job's site artifact, installs Playwright (about 20 s) and runs the test steps whose
-`if: matrix.shard == <k>` names it. The times are medians of the test steps in eight passing runs of 23 December 2026,
-open_zarr from its first one (setup adds about half a minute; a slow runner takes up to a third longer):
+`if: matrix.shard == <k>` names it. `ci.yml` is the only list of them, and this prints it:
 
-| Shard | Tests | Test time |
-| ----- | ----- | --------- |
-| 1 | smoke (first), preview_path, unsaved, state_guard, link_restore, one_panel, vendor, about, color, align3d | ~15 min |
-| 2 | trace_plane, channels, trace, open_data, explore_datasets, onnx_csp, touch, strips | ~15 min |
-| 3 | annotate, ui_modes, review_panel, viewer_core, sw_routing, py_pane, hier_seg, label_sources, view_sets | ~14 min |
-| 4 | py_demos, csp, jpegxl, fresh_link, align_points, compare_images, regions_list, shape_edit, link_contents, front, slab_mri | ~17 min |
-| 5 | runtime (the segmentation runtime test, alone) | ~14 min |
-| 6 | project (the project file round trip: model runs regenerated in three fresh profiles), shapes_files, fill_wait | ~15 min |
-| 7 | shapes, even, latest_choice, file_volume, missing, folder, ep_badge, compare, draw_plane, open_together | ~14 min |
-| 8 | open_zarr, explore, structures, zoom_out, annotate_layout | ~15 min |
+```bash
+scripts/e2e.sh --list              # every test with its shard
+scripts/e2e.sh --list --shard 5    # the tests of one shard
+```
 
-The longest shard, runtime, sets the length of a run: about 17 minutes after the build.
+The job page of a run shows how long each step took. The longest shard sets the length of a run.
 `fail-fast` is off, so every shard reports and one run shows every failing test. Screenshots are uploaded per shard
 (`e2e-screenshots-<k>`). The job `e2e`, `End-to-end (Playwright, software WebGPU)`, sums the shards up under the old
 check name. It fails if any shard failed, was cancelled or did not run. `tests/test_ci_workflows.py` checks that every
-CI test is in exactly one shard, that every shard has tests, and that the runtime test has a shard of its own. When a
-shard grows past the others, move a test: the step times are in each run's job log.
+CI test is in exactly one shard and that every shard has tests. When a shard grows past the others, move a test.
 
-On `main`, the shards (and the Python and JavaScript jobs) are skipped when the merged tree already passed in full on its
-pull request run (docs/dev/DEPLOY.md, "Skipping a tree that already passed"). That is why to rebase right before merging.
+### When they are skipped
+
+- **In a pull request that touches nothing the page is made of or tested with** (issue #414). `scripts/ci_browser_tests.py` names
+  the files that are safe: texts and pictures in `docs/`, the sketches in `docs/design/`, `README.md`, `CONTRIBUTING.md`, the tests in
+  Python, and the Python in `src/hwseg/` that neither the site nor a browser test uses. Everything else, a new kind of file too, runs every test.
+  - The site is still built, and the Python and JavaScript jobs run.
+  - `main` runs every test before it publishes such a change: the run that skipped them does not count as passed in full.
+  - To run them all the same: **Run workflow** (CI) on the branch.
+  - The list is checked by every other run: it deletes these files before it builds the site and before it tests it. A test
+    that needs one of them fails there. Then take the file off the list.
+- **On `main`, when the merged tree already passed in full** on its pull request run (docs/dev/DEPLOY.md, "Skipping a tree that already
+  passed"), with the Python and JavaScript jobs. That is why to rebase right before merging.
 
 ## The nightly live check
 
 `.github/workflows/live-check.yml` runs at 05:17 UTC and on demand: `scripts/e2e.sh --live https://sensein.github.io/allineate/`.
-Today that is the smoke test: the page loads, the service worker controls it, the Neuroglancer hook is ready, the sidebar
+Today that is the smoke test and `archive_lists` ("Lists of the archive" above). The smoke test: the page loads, the service worker controls it, the Neuroglancer hook is ready, the sidebar
 has choices and an image layer, the Python self-test passes, the hello demo and the blob demo (`03_blobs.py`, through the
-Python panel as a visitor runs it) finish on the default view, the `hier_regions` model (experimental, so the test turns on the toggle) runs on a small view (a
-640 x 480 window at the default center and zoom), and no page error or failed request appears. It only reads: it loads
+Python panel as a visitor runs it) finish on the default view, a link that names the retired model `hier_regions` opens with it and
+runs it on a small view, and no page error or failed request appears. It only reads: it loads
 pages and runs models in the browser.
 
 If a check fails, the job fails and opens an issue titled "Nightly live-site check is failing", or comments on the open one.
 The text comes from `scripts/live_check_issue.py`: the run link and the names of the failing tests and checks, reduced to
 plain words. It never quotes logs or page output, so text the page can influence cannot add Markdown, links or @-mentions
 (security review #26, L4 / F10; `tests/test_live_check_issue.py`). The logs and screenshots are in the run's `live-check`
-artifact. The project-file round trip named in issue #5 is checked in CI (shard 6, `project_test.mjs`), not by the live check.
+artifact. The project-file round trip named in issue #5 is checked in CI (`project_test.mjs`), not by the live check.
 
 ## Real-GPU recipe (ORCD)
 

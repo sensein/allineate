@@ -12,8 +12,9 @@
 // asked about again and does not run (review of PR #87), and after a reload every layer waits for review again. A project file with
 // the same layers (P) is restored through the shell's restore() and its code waits in the panel too, named after the file. A shell framed by
 // a page of another origin (F) refuses approval and says why (with no service worker, as in a browser that refuses service workers
-// to third-party frames: with one, the worker's frame-ancestors 'self' refuses the frame outright, which csp_test checks). In the modes UI (#176) the link opens in Workbench, the banner
-// sits under the top bar, and the page runs under its own Content Security Policy with no violations (#71).
+// to third-party frames: with one, the worker's frame-ancestors 'self' refuses the frame outright, which csp_test checks). In the modes UI (#176) the page goes to
+// Workbench for the link's code, also since no button leads there (#450). The question is seen whichever mode the link names, in
+// each mode a person goes on to, and in a small window; the yes works in each of them. The banner sits under the top bar, and the page runs under its own Content Security Policy with no violations (#71).
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import http from 'http';
@@ -23,6 +24,7 @@ import { createHash } from 'crypto';
 import { inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 import { watchCsp } from './csp_watch.mjs';
 import { writeProject } from '../project.js';   // the page's own project writer (packages/annotate), as project_test uses it
+import { packedHash, viewIn } from './link.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8491), FRAME_PORT = PORT + 1, T0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
@@ -51,8 +53,8 @@ const sha = (s) => createHash('sha256').update(s, 'utf8').digest('hex');
 const finish = async () => { check('no Content Security Policy violations', csp.ok(), csp.summary()); await browser.close(); srv.close(); framer.close(); console.log(`${fails ? `${fails} check(s) failed` : 'all checks passed'} (${secs(T0)})`); process.exit(fails ? 1 : 0); };
 
 /** a fresh profile; native dialogs are recorded and dismissed (there should be none), or accepted when `accept(message)` says so */
-async function fresh(tag, url, init = null, accept = () => false) {
-  const ctx = await browser.newContext({ viewport: VIEW });
+async function fresh(tag, url, init = null, accept = () => false, viewport = VIEW) {
+  const ctx = await browser.newContext({ viewport });
   if (init) await ctx.addInitScript(init.fn, init.arg);
   const page = await ctx.newPage(), t = { ctx, page, tag, errs: [], dialogs: [] };
   page.on('pageerror', (e) => t.errs.push(`pageerror: ${e.message.slice(0, 200)}`));
@@ -134,7 +136,7 @@ lab = (v.valid & (v.filled() > np.median(v.data[v.valid]))).astype(np.uint32)
 print("LINK-CODE-RAN long")
 await ng.segmentation(lab, view=v, name="review long")
 `;
-const hashLink = new URL(linkA).hash, state = JSON.parse(decodeURIComponent(hashLink.replace(/^#s=/, '')));
+const state = viewIn(linkA);
 const pyL = state.ng.layers.find((l) => l.name === 'py: review probe');
 const enc = (P) => Buffer.from(JSON.stringify(P), 'utf8').toString('base64url');
 const srcOf = (l) => String((l.source && l.source.url) || l.source), idOf = (l) => srcOf(l).replace(/^.*\/virtual\/(?:[0-9a-f]{32}\/)?seg\//, '').split('.')[0];
@@ -150,9 +152,43 @@ const addInPage = (f, L) => f.evaluate((l) => {
 }, JSON.stringify(L));
 const P2 = { ...P1, name: 'review long', code: LONG }, P3 = { ...P2, encoding: 'another' };
 state.ng.layers.push(withParams(pyL, 'py: review long', P2), withParams(pyL, 'py: review long (copy)', P3));
-const link = linkA.replace(/#.*$/, '#s=' + encodeURIComponent(JSON.stringify(state)));
+const link = linkA.replace(/#.*$/, packedHash(state));   // packed, as Share copies it (#466): its code waits like that of a link written out
+check('a link made in Workbench does not name it (#450)', !('app' in state.ui) && !!state.ui.sample, JSON.stringify(state.ui.app));
 check('the link: three Python layers, two pieces of code (one encoded two ways), the long one over 1200 characters',
   LONG.length > 1200 && enc(P2) !== enc(P3) && state.ng.layers.filter((l) => /^py: /.test(l.name)).length === 3, `${LONG.length} characters`);
+
+// ---------------------------------------------------------------- the same link, naming each mode: the question is there, wherever the person goes
+/** what the question says to a person: '' when it is not there, or something lies over its button */
+const asked = (p) => p.evaluate(() => { const b = document.getElementById('rv-bar-review'), r = b && b.getBoundingClientRect();
+  return r && r.width && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b ? document.querySelector('#rv-bar span').textContent : ''; });
+const WAITS = 'This link carries Python for 3 layers. Nothing has run.';
+for (const [app, viewport, tour] of [['explore', undefined, ['annotate', 'review', 'explore']], ['annotate', undefined, ['explore', 'review', 'annotate']], ['review', undefined, ['annotate', 'explore', 'review']],
+  ['workbench', undefined, []], ['annotate', { width: 390, height: 844 }, ['explore', 'review', 'annotate']]]) {
+  const what = `a link that names ${app}${viewport ? ', in a small window' : ''}`, t1 = Date.now();
+  const L = await fresh(what, link.replace(/#.*$/, '#s=' + encodeURIComponent(JSON.stringify({ ...state, ui: { ...state.ui, app } }))), null, undefined, viewport);
+  try {
+    const f = await hookOf(L), nothingRan = async () => (await probe(f, 'py: review long')).status === 403 && !/LINK-CODE-RAN/.test(await f.evaluate(() => window.__hwNg.pyOut || ''))
+      && !(await events(f)).some((m) => /^python: (segmentation|regenerated)|starting regeneration/.test(m)) && !L.dialogs.length;
+    await L.page.waitForFunction((w) => document.querySelector('#rv-bar span')?.textContent === w && document.body.dataset.hwMode === 'workbench', WAITS, { timeout: 120000 }).catch(() => null);
+    const seen = [[await L.page.evaluate(() => document.body.dataset.hwMode), await asked(L.page)]];
+    check(`${what}: the page shows Workbench with the question, and says that Workbench is going away`, seen[0].join() === `workbench,${WAITS}` && await L.page.isVisible('#pycode') && await L.page.$eval('#hw-going span', (n) => { const r = n.getBoundingClientRect(); return /going away/.test(n.innerText)
+        && [r.top + 2, r.bottom - 2].every((y) => document.elementFromPoint(r.left + 4, y) === n); }), JSON.stringify(seen));
+    for (const [i, m] of tour.entries()) {                                          // by mouse and by keyboard
+      const b = L.page.locator(`#hw-modeswitch button[data-mode="${m}"]`); if (i % 2) { await b.focus(); await L.page.keyboard.press('Enter'); } else await b.click();
+      await sleep(1200); seen.push([await L.page.evaluate(() => document.body.dataset.hwMode), await asked(L.page)]);
+    }
+    check(`${what}: the question stays in each mode the person goes on to`, seen.slice(1).join() === tour.map((m) => `${m},${WAITS}`).join(), JSON.stringify(seen.slice(1)));
+    await L.page.screenshot({ path: `${OUT}/review_panel_link_${app}${viewport ? '_small' : ''}.png` });
+    await L.page.click('#rv-bar-review', { timeout: 10000 }); const open = await dialogOpen(L.page), codes = (await panelItems(L.page)).map((i) => i.sha).sort();
+    await L.page.keyboard.press('Escape'); await sleep(300);
+    check(`${what}: its button shows the code, closing that is no yes, and nothing ran`, open && codes.join() === [sha(CODE), sha(LONG)].sort().join() && !(await dialogOpen(L.page)) && (await asked(L.page)) === WAITS && await nothingRan(), JSON.stringify({ open, codes: codes.length, asked: await asked(L.page) }));
+    if (app === 'explore') {                                                         // the yes, in a mode that has no Python pane
+      await L.page.click('#rv-bar-review'); await L.page.waitForFunction(() => !document.getElementById('rv-run').disabled, null, { timeout: 10000 }); await L.page.click('#rv-run');
+      const t2 = Date.now(); let r; while ((r = await probe(f, 'py: review probe')).status !== 200 && Date.now() - t2 < 240000) await sleep(1000);
+      check(`${what}: after the yes in Explore the code runs, and the question is gone`, r.status === 200 && r.labeled > 0 && !(await asked(L.page)) && (await L.page.evaluate(() => document.body.dataset.hwMode)) === 'explore', JSON.stringify(r)); }
+  } catch (e) { check(`${what}: the viewer starts`, false, e.message); }
+  check(`${what}: no page errors`, !L.errs.length, `${L.errs.join(' | ')} (${secs(t1)})`); await L.ctx.close();
+}
 
 // ---------------------------------------------------------------- B: a fresh profile with its own code in the editor opens the link
 const OWN = 'print("OWN-CODE-RAN: the person\'s own code")\n';
@@ -212,7 +248,7 @@ check('B: Ignore closes the panel, marks the three layers "not approved", and th
   && JSON.stringify(namesIgnored) === JSON.stringify(['py: review long (copy) (not approved)', 'py: review long (not approved)', 'py: review probe (not approved)'])
   && decided.every((d) => d === 'declined') && (await fB.evaluate(() => window.__hwNg.pendingPy.length)) === 0, `${JSON.stringify(namesIgnored)} | ${JSON.stringify(bar)}`);
 const share = await B.page.evaluate(() => window.__shell.shareInfo());
-const shared = JSON.parse(decodeURIComponent(new URL(share.url).hash.replace(/^#s=/, '')));
+const shared = viewIn(share.url);
 check('B: a copied link leaves the not-approved layers out', share.left.length === 3 && !shared.ng.layers.some((l) => /virtual\/(?:[0-9a-f]{32}\/)?seg\//.test(srcOf(l)) && /^py: /.test(l.name)),
   `left ${JSON.stringify(share.left)}`);
 check('B: the editor is unchanged after Ignore', (await B.page.inputValue('#pycode')) === OWN);
@@ -234,7 +270,7 @@ await B.page.click('#rv-bar-review');
 await B.page.waitForFunction(() => document.getElementById('rv-dialog').open, null, { timeout: 10000 }).catch(() => null);
 const again = await panelItems(B.page);
 const kept = await B.page.evaluate(() => window.__shell.shareInfo({ unapproved: true }));   // the copy notice's "Also include" box (issue #76)
-const keptState = JSON.parse(decodeURIComponent(new URL(kept.url).hash.replace(/^#s=/, '')));
+const keptState = viewIn(kept.url);
 check('B: "Review again" lists the code as not approved; a link copied with "Also include" keeps the layers (by the person\'s choice)',
   again.length === 2 && again.every((i) => i.decision === 'declined') && kept.left.length === 0 && keptState.ng.layers.filter((l) => /^py: /.test(l.name)).length === 3);
 s0 = await seqOf(fB); t0 = Date.now();
@@ -270,7 +306,7 @@ const review = await fB.evaluate(() => window.__hwNg.pyReview()), hiddenProbe = 
 const hiddenId = await fB.evaluate(() => { const l = (window.__hwNg.viewState().layers || []).find((q) => /^py: review hidden/.test(q.name));
   return l && String(l.source.url || l.source).replace(/^.*\/virtual\/(?:[0-9a-f]{32}\/)?seg\//, '').split('.')[0]; });
 const hiddenApprove = await fB.evaluate((i) => window.__hwNg.approvePy(i).then(() => 'approved', (e) => String(e.message)), hiddenId);
-const hiddenShare = await B.page.evaluate(() => window.__shell.shareInfo().left);
+const hiddenShare = await B.page.evaluate(() => window.__shell.shareInfo().then((s) => s.left));
 bar = await barOf(B.page);
 check('B: a layer whose Python code is not text is refused: not offered for review, marked, left out of links, never approvable',
   hiddenMsgs.some((m) => /^refused the layer "py: review hidden": its Python code is not text \(a list\)/.test(m))
@@ -375,18 +411,20 @@ check('B: ignored, those two layers stay empty and are marked; the layers on the
   (await probe(fB, 'py: review long (wider)')).status === 403 && (await pyLayerNames(fB)).includes('py: review long (wider)' + NA)
   && (await probe(fB, 'py: review long')).status === 200);
 
-// ---- a reload is a new page load: nothing approved before is remembered, so the link's layers wait for review again
+// ---- a reload is a new page load: it opens what was on screen (#483), and nothing approved before is remembered, so every Python layer waits
+// for review again, those of the link and those that came later. The two that are refused for what they ask (hidden code, a stain that is code) stay refused
+const bare = (l) => l.map((n) => n.replace(NA, '')).sort(), onScreen = bare(await pyLayerNames(fB)).filter((n) => !/hidden|\(stain\)/.test(n)), all = `Python for ${onScreen.length} layers`;
 await B.page.reload();
 try { fB = await hookOf(B); } catch (e) { check('B: the viewer starts again after a reload', false, e.message); await finish(); }
 s0 = await seqOf(fB); t0 = Date.now(); bar = await barOf(B.page);
-while (Date.now() - t0 < 120000 && !(bar.shown && bar.state === 'pending' && /3 layers/.test(bar.text))) { await sleep(500); bar = await barOf(B.page); }
+while (Date.now() - t0 < 120000 && !(bar.shown && bar.state === 'pending' && bar.text.includes(all))) { await sleep(500); bar = await barOf(B.page); }
 await sleep(3000); bar = await barOf(B.page);
-const reloaded = await fB.evaluate(() => window.__hwNg.pyReview()), reProbe = await probe(fB, 'py: review long');
+const reloaded = await fB.evaluate(() => window.__hwNg.pyReview()), reProbe = await probe(fB, 'py: review long'), refused = [(await probe(fB, 'py: review hidden')).status, (await probe(fB, 'py: review long (stain)')).status];
 const ranAfter = /LINK-CODE-RAN/.test(await fB.evaluate(() => window.__hwNg.pyOut || '')) || (await eventsSince(fB, 0)).some((m) => /starting regeneration|regenerated segmentation/.test(m));
 check('B: after a reload, the code approved before waits for review again (banner, 403) and nothing runs',
-  bar.shown && bar.state === 'pending' && /^This link carries Python for 3 layers\. Nothing has run\.$/.test(bar.text) && reloaded.length === 2
-  && reloaded.every((i) => i.decision === 'pending') && reProbe.status === 403 && !ranAfter && !(await dialogOpen(B.page)),
-  `bar ${JSON.stringify(bar)} | ${JSON.stringify(reloaded.map((i) => [i.sha256.slice(0, 8), i.decision, i.layers.map((l) => l.name)]))} | probe ${JSON.stringify(reProbe)} | ran ${ranAfter}`);
+  bar.shown && bar.state === 'pending' && onScreen.length > 3 && bar.text === `This view carries ${all}. Nothing has run.` && bare(reloaded.flatMap((i) => i.layers.map((l) => l.name))).join() === onScreen.join()
+  && reloaded.every((i) => i.decision === 'pending') && reProbe.status === 403 && !refused.includes(200) && !ranAfter && !(await dialogOpen(B.page)),
+  `bar ${JSON.stringify(bar)} | ${JSON.stringify(reloaded.map((i) => [i.sha256.slice(0, 8), i.decision, i.layers.map((l) => l.name)]))} | probe ${JSON.stringify(reProbe)} | before ${onScreen} | refused ${refused} | dialog ${await dialogOpen(B.page)} | ran ${ranAfter}`);
 check('B: no native dialog at any point, no page errors', !B.dialogs.length && !B.errs.length, [...B.dialogs, ...B.errs].join(' | ').slice(0, 400));
 await B.ctx.close();
 

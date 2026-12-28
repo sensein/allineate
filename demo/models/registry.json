@@ -112,8 +112,8 @@
    "licence": "same as this repository (hand-written weights)",
    "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
    "author": "fable (hand-written weights)",
-   "status": "experimental",
-   "status_reason": "gates not passed: empty (fail), levels (fail)",
+   "status": "retired",
+   "status_reason": "hand-written weights; a trained model is to replace it, issue #177",
    "limits": [
     "pyramid levels 0-1 only: every scale is gated off from level 2 up",
     "needs the exposure program for its input window"
@@ -166,8 +166,8 @@
    "licence": "same as this repository (hand-written weights)",
    "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
    "author": "fable (hand-written weights)",
-   "status": "experimental",
-   "status_reason": "gates not passed: empty (fail)",
+   "status": "retired",
+   "status_reason": "hand-written weights; a trained model is to replace it, issue #177",
    "limits": [
     "pyramid levels 0-1 only",
     "LEC stain only was looked at"
@@ -272,8 +272,8 @@
    "licence": "same as this repository (hand-written weights)",
    "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
    "author": "hand-programmed hierarchical transformer (docs/hierarchical/SPEC.md)",
-   "status": "experimental",
-   "status_reason": "gates not passed: levels (fail)",
+   "status": "retired",
+   "status_reason": "hand-written weights; a trained model is to replace it, issue #177",
    "limits": [
     "no ground truth: not validated against labels"
    ],
@@ -323,8 +323,8 @@
    "licence": "same as this repository (hand-written weights)",
    "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
    "author": "hand-programmed hierarchical transformer (docs/hierarchical/SPEC.md)",
-   "status": "experimental",
-   "status_reason": "gates pass, but not validated against labels: hand-written weights, to be replaced (issues #188, #157)",
+   "status": "retired",
+   "status_reason": "hand-written weights; a trained model is to replace it, issue #177",
    "limits": [
     "no ground truth: not validated against labels"
    ],
@@ -379,8 +379,8 @@
    "licence": "same as this repository (hand-written weights)",
    "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
    "author": "hand-programmed hierarchical transformer (docs/hierarchical/SPEC.md)",
-   "status": "experimental",
-   "status_reason": "gates pass, but not validated against labels: hand-written weights, to be replaced (issues #188, #157)",
+   "status": "retired",
+   "status_reason": "hand-written weights; a trained model is to replace it, issue #177",
    "limits": [
     "no ground truth: not validated against labels"
    ],
@@ -464,6 +464,36 @@
    "menu": {
     "note": "draft, agrees with rule-made labels (not human truth): 3-D U-Net (issue #12) run with ONNX Runtime Web (WebGPU, WASM fallback); tissue probability > 0.5; 22 MB fp32 / 11 MB fp16 weights fetched from Hugging Face at run time",
     "hook_label": "tissue (3-D U-Net, ONNX)"
+   },
+   "run": {
+    "inputs": [
+     {
+      "name": "image",
+      "label": "Image",
+      "forms": [
+       "planes"
+      ],
+      "planes": [
+       9,
+       33
+      ]
+     }
+    ],
+    "settings": [
+     {
+      "name": "threshold",
+      "label": "Min. certainty",
+      "type": "number",
+      "default": 0.5,
+      "range": [
+       0,
+       1
+      ]
+     }
+    ],
+    "result": {
+     "kind": "annotation"
+    }
    },
    "card": "docs/models/cards/unet3d_tissue.md",
    "onnx": {
@@ -549,6 +579,47 @@
    "menu": {
     "note": "draft, agrees with rule-made labels (not human truth): 3-D U-Net (issue #12) run with ONNX Runtime Web; nuclei foreground and distance, decoded into instances (seeded watershed); valid only for YO / NN at <= 5.25 um in-plane voxels",
     "hook_label": "nuclei (3-D U-Net, ONNX)"
+   },
+   "run": {
+    "inputs": [
+     {
+      "name": "image",
+      "label": "Image",
+      "forms": [
+       "planes"
+      ],
+      "planes": [
+       9,
+       33
+      ]
+     }
+    ],
+    "settings": [
+     {
+      "name": "fg_thr",
+      "label": "Min. certainty",
+      "type": "number",
+      "default": 0.5,
+      "range": [
+       0,
+       1
+      ]
+     },
+     {
+      "name": "min_volume_um3",
+      "label": "Leave out smaller than",
+      "type": "number",
+      "default": 50,
+      "range": [
+       0,
+       100000
+      ],
+      "unit": "um^3"
+     }
+    ],
+    "result": {
+     "kind": "annotation"
+    }
    },
    "card": "docs/models/cards/unet3d_nuclei.md",
    "onnx": {
@@ -641,6 +712,47 @@
     "note": "experimental, trained on synthetic data only (issue #157): 3-D U-Net nuclei detector run with ONNX Runtime Web; foreground and distance decoded into instances (seeded watershed); detections, not masks; valid only for YO / NN at <= 5.25 um in-plane voxels",
     "hook_label": "nuclei (synthetic 3-D, ONNX)"
    },
+   "run": {
+    "inputs": [
+     {
+      "name": "image",
+      "label": "Image",
+      "forms": [
+       "planes"
+      ],
+      "planes": [
+       9,
+       33
+      ]
+     }
+    ],
+    "settings": [
+     {
+      "name": "fg_thr",
+      "label": "Min. certainty",
+      "type": "number",
+      "default": 0.6,
+      "range": [
+       0,
+       1
+      ]
+     },
+     {
+      "name": "min_volume_um3",
+      "label": "Leave out smaller than",
+      "type": "number",
+      "default": 50,
+      "range": [
+       0,
+       100000
+      ],
+      "unit": "um^3"
+     }
+    ],
+    "result": {
+     "kind": "annotation"
+    }
+   },
    "card": "docs/models/cards/synth_det3d.md",
    "onnx": {
     "about": "synthetic-data detector of issue #157: input x (1, 1, z, y, x), outputs nuclei_prob and nuclei_dist (1, 1, z, y, x)",
@@ -731,6 +843,47 @@
    "menu": {
     "note": "experimental, trained on synthetic data only (issue #157): 2-D U-Net nuclei detector (each plane on its own) run with ONNX Runtime Web; best on a single plane or widely spaced planes; detections, not masks; valid only for YO / NN at <= 5.25 um in-plane voxels",
     "hook_label": "nuclei (synthetic 2-D, ONNX)"
+   },
+   "run": {
+    "inputs": [
+     {
+      "name": "image",
+      "label": "Image",
+      "forms": [
+       "planes"
+      ],
+      "planes": [
+       1,
+       25
+      ]
+     }
+    ],
+    "settings": [
+     {
+      "name": "fg_thr",
+      "label": "Min. certainty",
+      "type": "number",
+      "default": 0.6,
+      "range": [
+       0,
+       1
+      ]
+     },
+     {
+      "name": "min_volume_um3",
+      "label": "Leave out smaller than",
+      "type": "number",
+      "default": 50,
+      "range": [
+       0,
+       100000
+      ],
+      "unit": "um^3"
+     }
+    ],
+    "result": {
+     "kind": "annotation"
+    }
    },
    "card": "docs/models/cards/synth_det2d.md",
    "onnx": {

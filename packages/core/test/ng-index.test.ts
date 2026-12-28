@@ -17,7 +17,7 @@ const BUILT =
   '<link href="main.7d0c891299ff1e90.css" rel="stylesheet"></head><body></body></html>';
 const HOOK_TAG = '<script type="module" src="../ng-hook.js"></script>';
 const TOKEN = '<script src="../ng-token.js"></script>';
-const GUARD = '<script src="../ng-early.js"></script>';
+const GUARD = '<script src="ng-early.js"></script>';
 
 /** #69: the early state guard before the first <script> */
 const withGuard = (html: string) => html.replace('<script', GUARD + '<script');
@@ -44,8 +44,21 @@ describe('checkNgIndex', () => {
   });
 
   it('requires the early state guard (#69): an assembly that lost it fails', () => {
-    expect(EARLY.find((s) => s.src === '../ng-early.js')?.required).toBe(true);
-    expect(checkNgIndex(assemble(BUILT).replace(GUARD, ''))).toEqual(['the early state guard (#69) (../ng-early.js) is missing']);
+    expect(EARLY.find((s) => s.src === 'ng-early.js')?.required).toBe(true);
+    expect(checkNgIndex(assemble(BUILT).replace(GUARD, ''))).toEqual(['the early state guard (#69) (ng-early.js) is missing']);
+  });
+
+  it("has the early state guard next to the page, where Neuroglancer's scripts are: found from every address that finds those (#120)", () => {
+    // a server may give the page at an address with a doubled or encoded slash, from which "../" leads somewhere else
+    for (const at of ['ng/', 'ng//', 'ng/%2F/', '/ng/'])
+      expect(new URL(EARLY[1]!.src, `https://site.example/${at}index.html`).pathname).toBe(`/${at}ng-early.js`);
+    expect(checkNgIndex(assemble(BUILT).replace(GUARD, '<script src="../ng-early.js"></script>'))).toEqual([
+      'the early state guard (#69) (ng-early.js) is missing',
+      'a script of ours that is not in EARLY: ../ng-early.js',
+    ]);
+    const sh = read('scripts/assemble_pages.sh');
+    expect(sh).toContain(GUARD);
+    expect(sh).toContain('cp "$OUT/ng-early.js" "$OUT/ng/ng-early.js"');
   });
 
   it('requires the page-token script (#73): an assembly that lost it fails', () => {
@@ -94,15 +107,15 @@ describe('checkNgIndex', () => {
     ]);
     // between Neuroglancer's chunks and its main script: the check wants it before Neuroglancer's first script
     expect(checkNgIndex(page.replace(GUARD, '').replace('<script defer src="main', GUARD + '<script defer src="main'))).toEqual([
-      "the early state guard (#69) (../ng-early.js) comes after Neuroglancer's 453.641ea1cf0c4d6541.js",
+      "the early state guard (#69) (ng-early.js) comes after Neuroglancer's 453.641ea1cf0c4d6541.js",
     ]);
     const deferred = page.replace(TOKEN, '<script defer src="../ng-token.js"></script>');
     expect(checkNgIndex(deferred)).toEqual([
       'the page-token script (#73) (../ng-token.js) is defer: it must run while the page is parsed, before Neuroglancer',
     ]);
-    const mod = page.replace(GUARD, '<script type="module" async src="../ng-early.js"></script>');
+    const mod = page.replace(GUARD, '<script type="module" async src="ng-early.js"></script>');
     expect(checkNgIndex(mod)).toEqual([
-      'the early state guard (#69) (../ng-early.js) is async, type=module: it must run while the page is parsed, before Neuroglancer',
+      'the early state guard (#69) (ng-early.js) is async, type=module: it must run while the page is parsed, before Neuroglancer',
     ]);
     expect(checkNgIndex(withToken(page))).toEqual([
       'the page-token script (#73) (../ng-token.js) appears 2 times: it would initialize more than once',

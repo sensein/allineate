@@ -13,6 +13,7 @@ import {
   checkRunParams,
   colorShader,
   fileShader,
+  grayShader,
   classifySource,
   encodeParams,
   isLocalNetworkHost,
@@ -311,6 +312,62 @@ describe('sanitizeState: sources on other hosts need consent', () => {
   });
 });
 
+describe('sanitizeState: consent for single parts, by key (issue #119)', () => {
+  const custom = 'void main() { emitRGB(vec3(1.0, 0.0, 0.0)); }';
+  const foreign = { type: 'image', name: 'foreign', source: 'precomputed://https://foreign.example/vol', shader: custom };
+  const allow = (st: unknown, keys: string[]) => sanitizeState(st, { ...ctx, consent: { items: new Set(keys) } });
+  it('a layer on another host is asked about with its shader at once, each with its full text', () => {
+    const r = sanitizeState(state(image(), foreign), ctx);
+    expect(names(r)).toEqual(['slab']);
+    expect(r.ask.map((a) => [a.layer, a.what, a.host ?? a.where, a.text])).toEqual([
+      ['foreign', 'host', 'foreign.example', foreign.source],
+      ['foreign', 'shader', 'shader', custom],
+    ]);
+  });
+  it('the data without the shader loads with the default shader; the shader without the data loads nothing', () => {
+    const [host, shader] = sanitizeState(state(foreign), ctx).ask.map((a) => a.key);
+    expect(allow(state(foreign), [host!]).state.layers).toEqual([{ type: 'image', name: 'foreign', source: foreign.source }]);
+    expect(names(allow(state(foreign), [shader!]))).toEqual([]);
+    expect(allow(state(foreign), [host!, shader!]).state.layers).toEqual([foreign]);
+  });
+  it('one layer allowed allows no other: not the same host, not the same shader, not the same name', () => {
+    const st = state(foreign, { ...foreign, name: 'second' }, foreign);
+    const { ask } = sanitizeState(st, ctx);
+    expect(new Set(ask.map((a) => a.key)).size).toBe(6);
+    expect(
+      names(
+        allow(
+          st,
+          ask.slice(0, 2).map((a) => a.key),
+        ),
+      ),
+    ).toEqual(['foreign']);
+  });
+  it('another address or another shader needs consent of its own', () => {
+    const keys = sanitizeState(state(foreign), ctx).ask.map((a) => a.key);
+    expect(names(allow(state({ ...foreign, source: foreign.source + '2' }), keys))).toEqual([]);
+    expect(allow(state({ ...foreign, shader: custom + ' ' }), keys).state.layers![0]).not.toHaveProperty('shader');
+  });
+  it('a layer that is refused for another reason is not asked about', () => {
+    const r = sanitizeState(
+      state(
+        { ...foreign, source: [foreign.source, 'python://volume'] },
+        { type: 'annotation', name: 'notes', source: 'precomputed://https://foreign.example/a', annotations: 'x' },
+      ),
+      ctx,
+    );
+    expect(r.refused.map((f) => f.layer)).toEqual(['foreign', 'notes']);
+    expect(r.ask).toEqual([]);
+  });
+  it('a layer that waits does not use up the annotations a view may hold', () => {
+    const points = Array.from({ length: 3 }, (_, i) => ({ type: 'point', id: `p${i}`, point: [0, 0, 0] }));
+    const waits = { type: 'annotation', name: 'waits', source: 'precomputed://https://foreign.example/a', annotations: points };
+    const st = state(waits, { type: 'annotation', name: 'mine', source: 'local://annotations', annotations: points });
+    const r = sanitizeState(st, { ...ctx, limits: { annotations: 4 } });
+    expect([names(r), r.refused]).toEqual([['mine'], []]);
+  });
+});
+
 describe('sanitizeState: refused sources', () => {
   const refusedFor = (url: unknown, type = 'image') => {
     const r = sanitizeState(state({ type, name: 'x', source: url }), ctx);
@@ -457,8 +514,11 @@ describe('sanitizeState: malformed or out-of-range run parameters', () => {
     delete bare.stains;
     expect(checkRunParams(py('NN'), bare).join()).toMatch(/view\.stain/); // a page without its list accepts none
   });
-  it('traced layers: a known label set and a short document id', () => {
-    expect(refusedRun({ ...P.trace, task: 'everything' })).toMatch(/task: one of tissue, regions, layers/);
+  it('traced layers: the name of a label set (of one person in a merged file, #453) and a short document id', () => {
+    for (const task of ['regions', 'regions__alice', 'tissue__candidate', 'x'.repeat(64)])
+      expect(checkRunParams({ ...P.trace, task }, ctx), task).toEqual([]);
+    for (const task of ['', 'x'.repeat(65), 'regions alice', 'regions/alice', '<b>', 'regions\n', 7, null, ['regions']])
+      expect(refusedRun({ ...P.trace, task }), String(task)).toMatch(/task: the name of a label set/);
     expect(refusedRun({ ...P.trace, doc: 'x'.repeat(40) })).toMatch(/doc: a short id/);
     expect(refusedRun({ ...P.trace, doc: '<b>' })).toMatch(/doc/);
     expect(refusedRun({ ...P.trace, loaded: 2 })).toMatch(/loaded/);
@@ -518,7 +578,15 @@ describe('sanitizeState: shaders', () => {
     expect(plain.state.layers![0]!.shaderControls).toEqual({ lo: 4.5, gamma: 0.7 });
   });
   it("the app's own shader is loaded as the app writes it: joined lines, which a comment would switch off, are not kept", () => {
-    const shaders = [NG_SHADER, CHANNEL_SHADER, colorShader(false), colorShader(true), fileShader(2, false)];
+    const shaders = [
+      NG_SHADER,
+      CHANNEL_SHADER,
+      colorShader(false),
+      colorShader(true),
+      fileShader(2, false),
+      grayShader(1),
+      grayShader(1, true),
+    ];
     for (const own of shaders) {
       for (const text of [own.replace(/\n/g, ' '), own.replace(/\n/g, '\n\n  '), own]) {
         const r = sanitizeState(state(image(slabUrl, { shader: text })), ctx);
@@ -529,7 +597,16 @@ describe('sanitizeState: shaders', () => {
   });
   it('an unknown shader is asked for and dropped without consent (the layer loads with the default shader)', () => {
     const r = sanitizeState(state(image(slabUrl, { shader: custom })), ctx);
-    expect(r.ask).toEqual([{ layer: 'slab', what: 'shader', detail: expect.stringMatching(/custom shader \(\d+ characters\)/) }]);
+    expect(r.ask).toEqual([
+      {
+        layer: 'slab',
+        what: 'shader',
+        where: 'shader',
+        text: custom,
+        key: expect.any(String),
+        detail: expect.stringMatching(/custom shader \(\d+ characters\)/),
+      },
+    ]);
     expect(names(r)).toEqual(['slab']);
     expect(r.state.layers![0]).not.toHaveProperty('shader');
     expect(r.state.layers![0]).not.toHaveProperty('shaderControls');
@@ -550,6 +627,10 @@ describe('sanitizeState: shaders', () => {
     });
     expect(big.refused[0]!.reason).toMatch(/shader dropped \(16385 characters/);
     expect(big.state.layers![0]).not.toHaveProperty('shader');
+    // the length comes first, for a shader of the app too
+    const wide = (n: number) => sanitizeState(state(image(slabUrl, { shader: NG_SHADER + ' '.repeat(n - NG_SHADER.length) })), ctx);
+    expect(wide(STATE_LIMITS.shaderChars)).toMatchObject({ refused: [], ask: [], state: { layers: [{ shader: NG_SHADER }] } });
+    expect(wide(STATE_LIMITS.shaderChars + 1).refused[0]!.reason).toMatch(/shader dropped \(16385 characters/);
   });
 });
 
@@ -643,6 +724,19 @@ describe('parseNgHash: what a changed URL hash asks Neuroglancer to restore', ()
     });
     for (const h of ['', '#', '#!']) expect(parseNgHash(h)).toEqual({ kind: 'state', state: {}, merge: false });
   });
+  it("Neuroglancer's URL-safe form: single quotes, _ or & as the comma, percent-encoded or not (issue #120)", () => {
+    const text = "{'layers':[{'type':'image'_'name':'x'&'source':'precomputed://https://foreign.example/v'}]}";
+    for (const t of [text, encodeURIComponent(text), encodeURI(text)])
+      expect(parseNgHash('#!' + t)).toEqual({ kind: 'state', state: st, merge: false });
+    expect(parseNgHash("#!+{'position':[1_2_3]}")).toEqual({ kind: 'state', state: { position: [1, 2, 3] }, merge: true });
+  });
+  it('a state in the URL-safe form gets the same checks as JSON', () => {
+    const p = parseNgHash(
+      "#!{'layers':[{'type':'image'_'name':'x'_'source':'python://volume'}_{'type':'image'_'name':'y'_'source':'zarr://https://foreign.example/v'}]}",
+    );
+    const r = sanitizeState((p as { state: unknown }).state, ctx);
+    expect([names(r), r.refused.map((f) => f.layer), r.ask.map((a) => a.layer)]).toEqual([[], ['x'], ['y']]);
+  });
   it('a state stored at a URL is named, not fetched', () => {
     expect(parseNgHash('#!https://foreign.example/state.json')).toEqual({ kind: 'url', url: 'https://foreign.example/state.json' });
     expect(parseNgHash('#!gs://bucket/state.json')).toMatchObject({ kind: 'url' });
@@ -650,7 +744,8 @@ describe('parseNgHash: what a changed URL hash asks Neuroglancer to restore', ()
   });
   it('anything else is refused', () => {
     expect(parseNgHash('#s=x')).toMatchObject({ kind: 'refused', reason: expect.stringMatching(/not a Neuroglancer state/) });
-    expect(parseNgHash("#!{'a':1}")).toMatchObject({ kind: 'refused', reason: 'the state is not JSON' });
+    for (const bad of ['{"a":1', "{'a':1", "{'a':'b}", '{a:1}', "{'a':True}", "{'a':(1,2)}", '["a\\\'"]', "{'a':'b'}x", '_', 'state'])
+      expect(parseNgHash('#!' + bad), bad).toMatchObject({ kind: 'refused', reason: expect.stringMatching(/neither JSON nor/) });
     expect(parseNgHash('#!%E0%A4%A')).toMatchObject({ kind: 'refused' });
     expect(parseNgHash('#![1,2]')).toMatchObject({ kind: 'refused', reason: expect.stringMatching(/an object/) });
   });
@@ -844,6 +939,8 @@ describe('checkRunParams, classifySource and helpers', () => {
     expect(checkSlabId(A)).toEqual({ ids: [A], seams: false, even: false });
     expect(checkSlabId(`${A}~x`)).toBeNull();
     expect(checkSlabId(`${A}~s~j`)).toBeNull();
+    expect(checkSlabId(`${A}+${B}~p`, ctx.zarrIds)).toEqual({ ids: [A, B], seams: false, even: false, joined: true });
+    for (const bad of [`${A}~p~j`, `${A}~q`]) expect(checkSlabId(bad)).toBeNull();
     expect(checkSlabId(`${A}+${OTHER}`, ctx.zarrIds)).toBeNull();
     expect(checkSlabId('../x')).toBeNull();
     expect(checkSlabId(`${A}+`)).toBeNull();
@@ -893,6 +990,15 @@ describe('checkRunParams, classifySource and helpers', () => {
       expect(isLocalNetworkHost(h), h).toBe(true);
     for (const h of ['example.com.', '64:ff9b::808:808', '2002:808:808::1', '2600:1f18::1', '198.20.0.1'])
       expect(isLocalNetworkHost(h), h).toBe(false);
+  });
+  it('isLocalNetworkHost: a very long address is read in a moment', () => {
+    const dots = '.'.repeat(200_000);
+    const t0 = performance.now();
+    expect(isLocalNetworkHost(`a${dots}b.example`)).toBe(false);
+    expect(isLocalNetworkHost(`data.example${dots}`)).toBe(false);
+    expect(isLocalNetworkHost(`localhost${dots}`)).toBe(true);
+    expect(isLocalNetworkHost(dots)).toBe(true);
+    expect(performance.now() - t0).toBeLessThan(2000);
   });
   it('the loopback forms of the review are refused as sources (URL() writes them as checked here)', () => {
     for (const u of [

@@ -67,6 +67,53 @@ describe('unpacking chunks', () => {
     expect(unpackChunk(pack(values, true), values.length)).toEqual(values);
     expect(() => unpackChunk(pack(values), 7)).toThrow('chunk has 5000 values, expected 7');
   });
+  it('unpacks only the blocks that hold the part that is needed (#407)', () => {
+    // three blocks of 100 values, stored as they are
+    const raw = new Uint8Array(values.slice(1, 301).buffer);
+    const out = new Uint8Array(16 + 3 * 4 + 3 * 204);
+    const v = new DataView(out.buffer);
+    out.set([2, 1, (4 << 5) | 0x10, 2]);
+    v.setUint32(4, 600, true);
+    v.setUint32(8, 200, true);
+    for (const i of [0, 1, 2]) {
+      const at = 28 + i * 204;
+      v.setUint32(16 + 4 * i, at, true);
+      v.setUint32(at, 200, true);
+      out.set(raw.subarray(200 * i, 200 * i + 200), at + 4);
+    }
+    const all = unpackChunk(out, 300);
+    expect(all).toEqual(values.slice(1, 301));
+    const blocks = (part: [number, number]) => {
+      const a = unpackChunk(out, 300, part);
+      return [0, 1, 2].map((i) =>
+        a[100 * i + 50] === 0 ? '-' : a.slice(100 * i, 100 * i + 100).join() === all.slice(100 * i, 100 * i + 100).join(),
+      );
+    };
+    expect(blocks([100, 200])).toEqual(['-', true, '-']);
+    expect(blocks([199, 201])).toEqual(['-', true, true]);
+    expect(blocks([0, 1])).toEqual([true, '-', '-']);
+  });
+  it('a chunk that cannot be handed to a worker is an error at once, and the others go on (#442)', async () => {
+    const { u, made } = pool(1);
+    const send = vi.spyOn(Fake.prototype, 'postMessage');
+    const all = [1, 2, 3, 4].map(() => u.unpack(pack(values), values.length));
+    const late = () => new Promise((r) => setTimeout(r, 200, 'nothing'));
+    const soon = (p: Promise<unknown>) => Promise.race([p.then(() => 'values', (e: Error) => e.message), late()]); // prettier-ignore
+    const got = Promise.all(all.map(soon));
+    send.mockImplementationOnce(() => {
+      throw new RangeError('Out of memory');
+    });
+    for (let i = 0; i < 4; i++) {
+      try {
+        made[0]!.go();
+      } catch {
+        /* a browser goes on after an error in a message */
+      }
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    send.mockRestore();
+    expect(await got).toEqual(['values', 'values', 'Out of memory', 'values']);
+  });
   it('starts a worker only when all others are busy, and shares the work evenly', async () => {
     const { made, u } = pool(2);
     const first = u.unpack(pack(values), values.length);
@@ -181,6 +228,8 @@ describe('chunks that wait for a worker', () => {
   it('a worker that says nothing counts as stopped, and the page goes on', async () => {
     vi.useFakeTimers();
     const { made, u } = pool(1, { quiet: 20000 });
+    const told = vi.fn();
+    u.onstop = told;
     const had = settled(u.unpack(pack(values), values.length));
     const more = [u.unpack(pack(values), values.length), u.unpack(pack(values), values.length)];
     const second = settled(more[0]!);
@@ -192,6 +241,7 @@ describe('chunks that wait for a worker', () => {
     expect([await had, await second]).toEqual(['Error', 'Error']);
     expect(await more[1]).toEqual(values); // it waited here, so it is not read again
     expect(vi.getTimerCount()).toBe(0);
+    expect(told.mock.calls.map(([e]) => (e as Error).message)).toEqual(['the worker that unpacks images does not answer']);
   });
   it('a worker that is slow, or has nothing to do, is left alone', async () => {
     vi.useFakeTimers();

@@ -3,6 +3,7 @@
 // data) still load. Drawing, undo and the planes of the outlines as drawn: shapes_test.mjs.
 // Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT
 import { browser, check, done, drawAfterReorder, fetchBox, firstDiff, hookReady, inWorkbench, ngFrame, page, PORT, ready, refresh, reorder, same, T, until, VIEW, visibility, watch } from './shapes_page.mjs';
+import { viewIn } from './link.mjs';
 
 await reorder();
 const shapes = await drawAfterReorder(), st = await refresh();
@@ -10,7 +11,7 @@ const shapes = await drawAfterReorder(), st = await refresh();
 // ---------------------------------------------------------------- export, then load in a fresh page: identical shapes
 const text = await page.evaluate(() => window.__shell.hook().trace.exportJson()), doc = JSON.parse(text);
 const lines = doc.annotations.filter((a) => a.type === 'polyline'), polys = doc.annotations.filter((a) => a.type === 'polygon');
-check('export: label schema 1.3, lines as polylines on their plane, closed shapes as polygons, with kind, fill, label, author, created', doc.schema_version === '1.3.0' && lines.length === 2 && polys.length === 7
+check('export: label schema 1.5, lines as polylines on their plane, closed shapes as polygons, with kind, fill, label, author, created', doc.schema_version === '1.5.0' && lines.length === 2 && polys.length === 7
   && lines.every((a) => a.geometry.plane && a.properties.kind === 'line' && a.properties.fill === false) && doc.annotations.every((a) => a.label && a.author && a.created && shapes.some((s) => s.id === a.id)),
   `${doc.annotations.length} annotations: ${doc.annotations.map((a) => `${a.type}/${a.properties.kind}`).join(', ')}`);
 async function fresh(url = null) {
@@ -31,17 +32,20 @@ if (F.fr) {
 } else check('fresh page ready', false);
 await F.ctx.close();
 
-// a label document of schema 1.0.0 (no lines, no kind / fill / label / author / created): polygons load as filled freehand regions
-const old = JSON.parse(text); old.schema_version = '1.0.0';
-old.annotations = old.annotations.filter((a) => a.type === 'polygon' && a.properties.fill).map(({ label, author, created, ...a }) => ({ ...a, properties: { mode: a.properties.mode, tool: 'trace', level: a.properties.level } }));   // eslint-disable-line no-unused-vars
+// polygons without kind / fill / label / author / created (of another tool) load as filled freehand regions; the same file
+// marked with label schema 1.0.0 is not opened (#357): the page says why and loads nothing
+const bare = JSON.parse(text);
+bare.annotations = bare.annotations.filter((a) => a.type === 'polygon' && a.properties.fill).map(({ label, author, created, ...a }) => ({ ...a, properties: { mode: a.properties.mode, tool: 'trace', level: a.properties.level } }));   // eslint-disable-line no-unused-vars
 F = await fresh();
 if (F.fr) {
-  const r = await F.p.evaluate((t) => window.__shell.hook().trace.loadJson(t), JSON.stringify(old)), g = await T(F.p), want = shapes.filter((s) => s.closed && s.fill);
-  const asOld = want.map(({ params, ...s }) => ({ ...s, kind: 'freehand', created: '', author: doc.provenance[0].annotator }));   // eslint-disable-line no-unused-vars
-  check('a 1.0.0 document still loads: its polygons as filled freehand regions with labels from their class', r.outlines === want.length && same(g.shapes, asOld)
-    && g.shapes.every((s) => s.author === doc.provenance[0].annotator), firstDiff(g.shapes, asOld));
-  await visibility(F.p, F.fr, g.shapes.filter((s, i, a) => a.findIndex((q) => q.axis === s.axis) === i), g.info.grid, '1.0.0 document');
-} else check('fresh page ready (1.0.0 document)', false);
+  const said = await F.p.evaluate((t) => window.__shell.hook().trace.loadJson(t).then(() => '', (e) => String((e && e.message) || e)), JSON.stringify({ ...bare, schema_version: '1.0.0' }));
+  check('a label file of schema 1.0.0 is not opened: the page gives the reason and loads nothing', /earlier version of the label format \(1\.0\.0\).*The file is unchanged/.test(said) && (await T(F.p)).shapes.length === 0, said);
+  const r = await F.p.evaluate((t) => window.__shell.hook().trace.loadJson(t), JSON.stringify(bare)), g = await T(F.p), want = shapes.filter((s) => s.closed && s.fill);
+  const plain = g.shapes.map(({ number, ...s }) => s), asOld = want.map(({ params, number, ...s }) => ({ ...s, kind: 'freehand', created: '', author: doc.provenance[0].annotator }));   // eslint-disable-line no-unused-vars
+  check('polygons without kind, label, author or created load as filled freehand regions with labels from their class', r.outlines === want.length && g.shapes.every((q) => q.number > 0) && same(plain, asOld)
+    && g.shapes.every((s) => s.author === doc.provenance[0].annotator), firstDiff(plain, asOld));
+  await visibility(F.p, F.fr, g.shapes.filter((s, i, a) => a.findIndex((q) => q.axis === s.axis) === i), g.info.grid, 'polygons of another tool');
+} else check('fresh page ready (polygons of another tool)', false);
 await F.ctx.close();
 
 // ---------------------------------------------------------------- shared links: this one, and one from before shapes
@@ -60,7 +64,7 @@ check('a shared link gives identical shapes (lines and unfilled shapes included)
 if (K.g) await visibility(K.p, K.fr, K.g.shapes.filter((s, i, a) => a.findIndex((q) => q.axis === s.axis && q.kind === s.kind) === i), K.g.info.grid, 'opened from a link');
 await K.ctx.close();
 // a link from before shapes: outlines with only task / class / mode in their description and no plane properties (#153), closed only
-const u = new URL(link), s0 = JSON.parse(decodeURIComponent(u.hash.slice(3))), ol = s0.ng.layers.find((l) => l.name === 'trace outlines');
+const u = new URL(link), s0 = viewIn(link), ol = s0.ng.layers.find((l) => l.name === 'trace outlines');
 ol.annotations = ol.annotations.filter((a) => { const m = JSON.parse(a.description); return m.kind !== 'line' && m.fill; }).map((a) => {
   const m = JSON.parse(a.description), { props, ...rest } = a;                                                                      // eslint-disable-line no-unused-vars
   return { ...rest, id: 'trace-' + Math.floor(Math.random() * 1e6), description: JSON.stringify({ trace: 1, doc: m.doc, level: m.level, task: m.task, cls: m.cls, mode: m.mode }) };

@@ -9,10 +9,13 @@ var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
 var VOLUME_KINDS = ["slab", "seg", "vol"];
 var KINDS = VOLUME_KINDS.join("|");
 var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
 var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
 var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
+
+// packages/core/src/layers.ts
+var PART_OF_VIEW = " (part of the view)";
 
 // packages/core/src/host.ts
 var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
@@ -215,6 +218,103 @@ function inverse(m) {
 }
 var applied = (m, p) => m.map((r) => r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]);
 
+// packages/core/src/autolook.ts
+var LEVELS = 16;
+var CLIPPED = 0.03;
+var SAMPLES = 2048;
+var CLEAR = 0.18;
+var ROUGH = 0.5;
+var PARTS = [null, 0, 25e-4, 5e-3, 0.01, 0.015, 0.02, 0.03];
+var GAMMAS = Array.from({ length: 21 }, (_, i) => Math.round(0.4 * 7.5 ** (i / 20) * 100) / 100);
+function evenness(gray) {
+  const n = new Float64Array(LEVELS);
+  for (let i = 0; i < gray.length; i++) n[Math.min(LEVELS - 1, Math.max(0, Math.floor(gray[i] * LEVELS)))]++;
+  return n.reduce((t, k) => t + Math.min(k / gray.length, 1 / LEVELS), 0);
+}
+function clipped(gray) {
+  let k = 0;
+  for (let i = 0; i < gray.length; i++) if (gray[i] <= 0.01 || gray[i] >= 0.99) k++;
+  return k / gray.length;
+}
+function tissueEdge(values, o = {}) {
+  const v = Float64Array.from(values).sort();
+  if (v.length < 1e3) return null;
+  const [lo, hi] = [v[Math.floor(1e-3 * v.length)], v[Math.floor(0.999 * v.length)]];
+  if (!(hi > lo)) return null;
+  const BINS = 200;
+  const h2 = new Float64Array(BINS);
+  const at = (b) => lo + (b + 0.5) / BINS * (hi - lo);
+  for (const x of v) if (x >= lo && x <= hi) h2[Math.min(BINS - 1, Math.floor((x - lo) / (hi - lo) * BINS))]++;
+  if (o.bright) h2.reverse();
+  const n = h2.reduce((t, k) => t + k, 0);
+  const smooth = Array.from(h2, (_, b) => {
+    let [t, w] = [0, 0];
+    for (let d = -9; d <= 9; d++) {
+      const g = Math.exp(-(d * d) / 18);
+      t += g * (h2[Math.min(BINS - 1, Math.max(0, b + d))] ?? 0);
+      w += g;
+    }
+    return t / w;
+  });
+  const all = h2.reduce((t, k, b) => t + k * b, 0);
+  let found = null;
+  let [below, sum] = [h2[0], 0];
+  for (let b = 1; b < BINS - 1; b++) {
+    below += h2[b];
+    sum += h2[b] * b;
+    if (Math.min(below, n - below) < 0.03 * n || smooth[b] > smooth[b - 1] || smooth[b] >= smooth[b + 1]) continue;
+    const depth = smooth[b] / Math.min(Math.max(...smooth.slice(0, b)), Math.max(...smooth.slice(b)));
+    if (depth > ROUGH) continue;
+    const clear = depth <= CLEAR;
+    const apart = below * (n - below) * (sum / below - (all - sum) / (n - below)) ** 2;
+    if (!found || clear && !found.clear || clear === found.clear && !o.next && apart > found.apart) found = { cut: b, clear, apart };
+  }
+  return found && { edge: at(o.bright ? BINS - 1 - found.cut : found.cut), clear: found.clear };
+}
+var drawn = (v, r) => Math.min(1, Math.max(0, (v - r.black) / (r.white - r.black))) ** r.gamma;
+function autoLook(seen, plane, o = {}) {
+  const parted = plane && tissueEdge(plane, o);
+  const tissue = (v) => !parted || (o.bright ? v < parted.edge : v > parted.edge);
+  const counts = [];
+  for (let i = 0; i < seen.length; i++) if (!parted?.clear || tissue(seen[i])) counts.push(i);
+  if (counts.length < Math.max(100, 0.02 * seen.length)) return null;
+  const step = Math.ceil(counts.length / SAMPLES);
+  const pick = counts.filter((_, k) => k % step === 0);
+  const sure = pick.map((i) => tissue(seen[i]));
+  if (sure.filter(Boolean).length < 50) return null;
+  const top = o.top ?? seen;
+  const at = (v) => {
+    const sorted = Float64Array.from(counts, (i) => v[i]).sort();
+    return (p) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+  };
+  const [dim, bright] = [at(seen), at(top)];
+  const [low, high] = [dim(PARTS[2]), bright(1 - PARTS[2])];
+  const room = 0.02 * (high - low);
+  const gray = o.gray ?? ((i, r) => drawn(seen[i], r));
+  let best = null;
+  for (const dark of PARTS)
+    for (const light of PARTS) {
+      if ((dark ?? 0) + (light ?? 0) > CLIPPED) continue;
+      const black = dark === null ? Math.max(Math.min(0, low), low - room) : dim(dark);
+      const white = Math.max(light === null ? high + room : bright(1 - light), black + (o.narrow ?? 0));
+      if (!(white > black)) continue;
+      for (const gamma of GAMMAS) {
+        const out = pick.map((i) => gray(i, { black, white, gamma }));
+        const ends = pick.map((i, k) => top[i] >= white ? 1 : out[k]);
+        const mine = (v) => v.filter((_, k) => sure[k]);
+        if (Math.max(clipped(ends), clipped(mine(ends))) > CLIPPED) continue;
+        const even = evenness(mine(out));
+        if (!best || even > best.even) best = { black, white, gamma, even, of: parted?.clear || !plane ? "tissue" : "view" };
+      }
+    }
+  return best && { black: best.black, white: best.white, gamma: best.gamma, of: best.of };
+}
+function grayAuto(seen, plane) {
+  const some = (v) => Float64Array.from(v).filter((x) => Number.isFinite(x) && x !== 0);
+  const masked = (v) => v.length - some(v).length > 0.02 * v.length;
+  return masked(plane) ? autoLook(some(seen), null) : autoLook(masked(seen) ? some(seen) : seen, plane);
+}
+
 // packages/core/src/chunkvalues.ts
 var VIEW_PIXELS = 512 * 512;
 
@@ -229,7 +329,162 @@ var COLOR_DEFAULT = {
   gray: 0,
   invert: 0
 };
+var COLOR_RANGE = {
+  black: [0, 1, 2e-3],
+  white: [0, 1, 2e-3],
+  brightness: [-0.5, 0.5, 0.01],
+  contrast: [0.2, 4, 0.05],
+  gamma: [0.2, 3, 0.05],
+  saturation: [0, 3, 0.05],
+  gray: [0, 4, 1],
+  invert: [0, 1, 1]
+};
 var KEYS = Object.keys(COLOR_DEFAULT);
+var TAG = "// allineate color image v1";
+var name = (k, set) => set ? `${k}_${set}` : k;
+var LUMINANCE = [0.2126, 0.7152, 0.0722];
+var isColorShader = (shader) => typeof shader === "string" && shader.startsWith(TAG);
+function colorDisplay(controls2, set = 0) {
+  const out = { ...COLOR_DEFAULT };
+  for (const k of KEYS) {
+    const v = controls2?.[name(k, set)];
+    if (typeof v === "number" && Number.isFinite(v)) out[k] = Math.min(COLOR_RANGE[k][1], Math.max(COLOR_RANGE[k][0], v));
+  }
+  return out;
+}
+function withColorDisplay(controls2, change, set = 0) {
+  const now = change ? { ...colorDisplay(controls2, set), ...change } : COLOR_DEFAULT;
+  const out = { ...controls2 };
+  for (const k of KEYS) {
+    const v = Math.round(Math.min(COLOR_RANGE[k][1], Math.max(COLOR_RANGE[k][0], now[k])) * 1e3) / 1e3;
+    if (v === COLOR_DEFAULT[k]) delete out[name(k, set)];
+    else out[name(k, set)] = v;
+  }
+  return out;
+}
+var BLANK = 0.98;
+function scanned(data, n, most) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const p = [data[i] / most, data[n + i] / most, data[2 * n + i] / most];
+    if (Math.max(...p) > 0 && Math.min(...p) < BLANK) out.push(p);
+  }
+  return out;
+}
+var valueOf = (p, gray) => gray > 0 && gray < 4 ? p[gray - 1] : LUMINANCE[0] * p[0] + LUMINANCE[1] * p[1] + LUMINANCE[2] * p[2];
+function isBright(values) {
+  const n = new Float64Array(100);
+  for (const v of values) n[Math.min(99, Math.floor(v * 100))]++;
+  return n.indexOf(Math.max(...n)) >= 50;
+}
+function colorLook(data, n, most, gray = 0, plane = { data, n }) {
+  const seen = scanned(data, n, most);
+  const all = scanned(plane.data, plane.n, most).map((p) => valueOf(p, gray));
+  const w = autoLook(
+    seen.map((p) => valueOf(p, gray)),
+    all,
+    {
+      bright: isBright(all),
+      next: true,
+      ...gray ? {} : { gray: (i, r) => luminanceOf(seen[i], r), top: seen.map((p) => Math.max(...p)) }
+    }
+  );
+  return w && { ...w, white: Math.min(1, w.white) };
+}
+function luminanceOf(p, r) {
+  const at = (v2) => Math.min(1, Math.max(0, (v2 - r.black) / (r.white - r.black)));
+  const v = [at(p[0]), at(p[1]), at(p[2])];
+  const m = Math.max(...v);
+  return m > 0 ? valueOf(v, 0) * m ** (r.gamma - 1) : 0;
+}
+
+// packages/core/src/gray.ts
+var GRAY_RANGE = {
+  brightness: [-0.5, 0.5, 0.01, 0],
+  contrast: [0.2, 4, 0.05, 1],
+  gamma: [0.2, 3, 0.05, 1]
+};
+var TONES = Object.keys(GRAY_RANGE);
+var MOST = 2n ** 64n - 1n;
+var written = (v, dtype) => dtype === "uint64" ? String(v >= 2 ** 64 ? MOST : BigInt(Math.max(0, Math.round(v)))) : v;
+var windowControl = ([black, white, lowest, highest], dtype) => {
+  const both = (a, b) => [written(a, dtype), written(b, dtype)];
+  return {
+    range: both(black, white),
+    ...lowest === void 0 || highest === void 0 ? {} : { window: both(Math.min(black, white, lowest), Math.max(black, white, highest)) }
+  };
+};
+var TAG2 = "// allineate gray image v1";
+var isGrayShader = (shader) => typeof shader === "string" && shader.startsWith(TAG2);
+var key = (k, at) => at.channels > 1 ? `${k}${at.channel}` : k;
+var LIMITS = {
+  uint8: [0, 255],
+  int8: [-128, 127],
+  uint16: [0, 65535],
+  int16: [-32768, 32767],
+  uint32: [0, 2 ** 32 - 1],
+  int32: [-(2 ** 31), 2 ** 31 - 1],
+  uint64: [0, 2 ** 64],
+  float32: [0, 1]
+};
+var isWholeText = (v) => typeof v === "string" && /^(0|[1-9][0-9]{0,19})$/.test(v) && BigInt(v) <= MOST;
+var pair = (v) => {
+  if (!Array.isArray(v) || v.length !== 2) return null;
+  const n = v.map((x) => isWholeText(x) ? Number(x) : x);
+  return n.every((x) => typeof x === "number" && Number.isFinite(x)) ? n : null;
+};
+var nextTo = (v, dtype, span) => dtype === "float32" ? span / 1e3 : Math.max(1, 2 ** (Math.floor(Math.log2(Math.abs(v) || 1)) - 51));
+var between = (v, [lo, hi, , normal]) => typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : normal;
+function grayDisplay(controls2, at, dtype) {
+  const get = (k) => controls2?.[key(k, at)];
+  const [black, white] = pair(get("value")?.range) ?? LIMITS[dtype];
+  const color = get("color");
+  return {
+    show: get("show") !== false,
+    color: typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color) ? color.toLowerCase() : "#ffffff",
+    fire: get("fire") === true,
+    black,
+    white,
+    brightness: between(get("brightness"), GRAY_RANGE.brightness),
+    contrast: between(get("contrast"), GRAY_RANGE.contrast),
+    gamma: between(get("gamma"), GRAY_RANGE.gamma)
+  };
+}
+function grayTrack(controls2, at, dtype) {
+  const value = controls2?.[key("value", at)];
+  const range = pair(value?.range);
+  if (!range) return [...LIMITS[dtype]];
+  const [lo, hi] = [Math.min(...range), Math.max(...range)];
+  const window2 = pair(value?.window);
+  if (window2 && window2[1] > window2[0]) return [Math.min(lo, window2[0]), Math.max(hi, window2[1])];
+  const most = hi + (hi - lo || 1) / 4;
+  return dtype === "float32" ? [Math.min(0, lo), most] : [Math.min(0, lo), Math.min(LIMITS[dtype][1], Math.ceil(most))];
+}
+function withGrayDisplay(controls2, change, at, dtype) {
+  const now = { ...grayDisplay(controls2, at, dtype), ...change };
+  const out = { ...controls2 };
+  const put = (k, v, normal) => {
+    if (v === normal) delete out[key(k, at)];
+    else out[key(k, at)] = v;
+  };
+  if (change.black !== void 0 || change.white !== void 0) {
+    const [lowest, highest] = grayTrack(controls2, at, dtype);
+    const stored = (v) => dtype === "float32" ? Number(v.toPrecision(6)) : Math.round(v);
+    let black = stored(now.black);
+    let white = stored(now.white);
+    if (white === black) {
+      const step = nextTo(black, dtype, highest - lowest);
+      if (black + step > highest) black -= step;
+      else white += step;
+    }
+    out[key("value", at)] = windowControl([black, white, lowest, highest], dtype);
+  }
+  if (at.channels > 1) put("show", now.show, true);
+  put("color", now.color, "#ffffff");
+  put("fire", now.fire, false);
+  for (const k of TONES) put(k, Math.round(between(now[k], GRAY_RANGE[k]) * 1e3) / 1e3, GRAY_RANGE[k][3]);
+  return out;
+}
 
 // packages/core/src/panels.ts
 var near = (a, b, tol, part = 0) => a.length === b.length && Array.from(a).every((v, i) => Math.abs(v - b[i]) <= Math.max(tol, part * Math.abs(v)));
@@ -371,6 +626,20 @@ var TRACE_OUTLINE_SHADER = `void main() {
 }`;
 var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
+
+// packages/core/src/memory.ts
+var MB = 1e6;
+var MEMORY_LIMITS = {
+  computer: { app: 100 * MB, viewer: 300 * MB, models: 500 * MB, system: 2e3 * MB, graphics: 1e3 * MB },
+  // the last two are Neuroglancer's own
+  tablet: { app: 50 * MB, viewer: 150 * MB, models: 150 * MB, system: 600 * MB, graphics: 400 * MB }
+};
+var VIEW_LIMITS = {
+  computer: { system: 3e3 * MB, graphics: 2e3 * MB },
+  tablet: { system: 1e3 * MB, graphics: 800 * MB }
+};
+var LEAST = 200 * MB;
+var STEP = 50 * MB;
 
 // packages/app/src/compare/align.ts
 function stackImages(v) {
@@ -578,8 +847,8 @@ function bidsProperties(path) {
   const parts = stemOf(path).split("_");
   for (const p of parts) {
     const m = p.match(/^([a-zA-Z]+)-(.+)$/);
-    const key = m && ENTITY[m[1]];
-    if (key && m) out[key] = m[2];
+    const key2 = m && ENTITY[m[1]];
+    if (key2 && m) out[key2] = m[2];
   }
   const last = parts[parts.length - 1] ?? "";
   if (parts.length > 1 && /^[A-Za-z0-9]+$/.test(last)) {
@@ -654,10 +923,10 @@ function pickViews(images, now, n) {
   for (const i of more) if (out.length < n && !out.includes(i)) out.push(i);
   return out;
 }
-function tellApart(name, names) {
+function tellApart(name2, names) {
   const parts = (n) => n.replace(/\.[A-Za-z0-9]{1,5}$/, "").split(/[_\s]+/);
   const all = names.map((n) => new Set(parts(n)));
-  return parts(name).filter((t) => !all.every((s) => s.has(t))).join(" ");
+  return parts(name2).filter((t) => !all.every((s) => s.has(t))).join(" ");
 }
 
 // packages/app/src/side-files.ts
@@ -1128,7 +1397,7 @@ function installViews(o) {
   let over = [];
   let mouse = null;
   let frame = 0;
-  let drawn = "";
+  let drawn2 = "";
   const draw = () => {
     frame ||= requestAnimationFrame(() => {
       frame = 0;
@@ -1156,7 +1425,7 @@ function installViews(o) {
       twins.map((k) => planes()[k]?.name ?? "")
     ) || file})` : p.contrast;
   };
-  const name = (i) => {
+  const name2 = (i) => {
     const p = planes()[i];
     const what = p?.contrast || sameSection(placed_(), i).length > 1 ? stain(i) : "";
     const who = new Set(placed_().map((q) => q.subject)).size > 1 ? placed_()[i]?.subject : void 0;
@@ -1225,12 +1494,12 @@ function installViews(o) {
   function header(i, h2) {
     const v = views[i];
     const said = status(i);
-    const key = JSON.stringify([v.plane, !!v.own, !!align, said, placed_().map((p) => [p.subject, p.section, p.contrast]), views.length]);
-    if (key === h2.key) return;
-    h2.key = key;
+    const key2 = JSON.stringify([v.plane, !!v.own, !!align, said, placed_().map((p) => [p.subject, p.section, p.contrast]), views.length]);
+    if (key2 === h2.key) return;
+    h2.key = key2;
     const pick = document.createElement("select");
     pick.setAttribute("aria-label", `Image in view ${i + 1}`);
-    pick.append(...sectionsOf(placed_()).flatMap((g) => g.images.map((k) => new Option(name(k), String(k)))));
+    pick.append(...sectionsOf(placed_()).flatMap((g) => g.images.map((k) => new Option(name2(k), String(k)))));
     pick.value = String(v.plane);
     pick.onchange = () => {
       setActive(i);
@@ -1335,7 +1604,7 @@ function installViews(o) {
       }
       const bad = many && i !== active ? o.problem(v.plane) : null;
       const wait = going?.slow && going.view === i ? going.plane : many && i !== active && o.loading(v.plane) ? v.plane : null;
-      const text = bad ? `This image cannot be shown: ${bad}.` : wait !== null ? `Loading ${name(wait)}…` : "";
+      const text = bad ? `This image cannot be shown: ${bad}.` : wait !== null ? `Loading ${name2(wait)}…` : "";
       h2.none.style.display = text ? "" : "none";
       h2.none.textContent = text;
       const next = align?.way === "points" ? nextPoint(align.match) : null;
@@ -1343,7 +1612,7 @@ function installViews(o) {
       h2.next.style.display = here ? "" : "none";
       h2.next.textContent = here ? `Point ${next.number}: click the same place here` : "";
     });
-    drawn = drawnKey();
+    drawn2 = drawnKey();
   }
   const drawnKey = () => JSON.stringify([
     o.outlines().length && listId(o.outlines()),
@@ -1359,7 +1628,7 @@ function installViews(o) {
   setInterval(() => {
     if (!info || held) return;
     if (stale()) settle();
-    else if (drawnKey() !== drawn) {
+    else if (drawnKey() !== drawn2) {
       draw();
       aheadSoon();
     }
@@ -1870,7 +2139,7 @@ function installViews(o) {
         on: !!info,
         views: (info ? views : []).map((v, i) => ({
           ...v,
-          name: name(v.plane),
+          name: name2(v.plane),
           status: status(i).map((s) => s.text).join(", ")
         })),
         active,
@@ -1943,8 +2212,9 @@ void main() {
   u = pow(clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0), gamma);
   emitRGB(fire ? fireLut(u) : color * u);
 }`;
-var CHANNEL_PALETTE = ["#00ff00", "#ff00ff", "#00ffff", "#ffff00", "#ff8000", "#4080ff"];
+var CHANNEL_PALETTE = ["#ff5be0", "#4be06b", "#4aa8ff", "#ffe14a", "#ff8000", "#7a5cff", "#b8f5ff"];
 var paletteColor = (i) => CHANNEL_PALETTE[(i % CHANNEL_PALETTE.length + CHANNEL_PALETTE.length) % CHANNEL_PALETTE.length];
+var MOST_LOG = Math.log(65536);
 var NG_IMAGE_OPACITY = 0.5;
 var CONTROL_RANGE = {
   lo: [0, 12],
@@ -1982,8 +2252,8 @@ var isPlainShader = (shader) => typeof shader === "string" && /#uicontrol float 
 function channelKind(l) {
   return isChannelShader(l.shader) ? "channel" : isPlainShader(l.shader) ? "plain" : "custom";
 }
-function stainFromName(name) {
-  const m = name.match(/^([A-Za-z0-9]+) (?:slab|strip)\b/);
+function stainFromName(name2) {
+  const m = name2.match(/^([A-Za-z0-9]+) (?:slab|strip)\b/);
   return m?.[1] ?? "";
 }
 function channelFromLayer(l, stainOf) {
@@ -2011,9 +2281,115 @@ function channelFromLayer(l, stainOf) {
     visible: l.visible !== false
   };
 }
+var isWhite = (c) => c.color === "#ffffff" && c.lut === "color";
 function channelControls(c) {
   return { color: c.color, fire: c.lut === "fire", lo: c.lo, hi: c.hi, contrast: c.contrast, brightness: c.brightness, gamma: c.gamma };
 }
+function autoWindow(seen, plane = seen) {
+  const above = (v, floor) => Array.from(v).filter((x) => x > floor);
+  const w = autoLook(above(seen, Math.log(10.5)), above(plane, 0), { narrow: 0.5 });
+  if (!w) return null;
+  const r2 = (x, r) => Math.round(clamp(x, r) * 100) / 100;
+  return { lo: r2(w.black, CONTROL_RANGE.lo), hi: r2(w.white, CONTROL_RANGE.hi), gamma: r2(w.gamma, CONTROL_RANGE.gamma), of: w.of };
+}
+
+// packages/app/src/modes/state.ts
+var TOOLS = [
+  { name: "Select", id: "edit", key: "v", how: "drag to move the image, click a shape to select it, drag its points" },
+  { name: "Freehand", id: "freehand", key: "d", how: "drag to draw a line; end where you started to close it" },
+  { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter ends, the first corner closes" }
+];
+var DISPLAY = { name: "Display", key: "C", title: "Black and white point, color and more of the image (key C)" };
+var RUN_KEY = "R";
+var KEY_LIST = [
+  { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
+  {
+    title: "While you draw",
+    keys: [
+      ["Enter", "finish the shape"],
+      ["Backspace", "take back the last point"],
+      ["Esc", "cancel the shape; once more: back to Select"],
+      ["1 to 9", "choose a label"],
+      ["A or S", "close and fill: add, or cut out"]
+    ]
+  },
+  {
+    title: "Changes",
+    keys: [
+      ["Ctrl or Cmd + Z", "undo; with Shift: do it again"],
+      ["Shift + drag", "move the selected shape"],
+      ["Delete", "delete the selected shape, or the point you chose"],
+      ["H", "hide or show the selected shape"],
+      ["Ctrl or Cmd + S", "save the project"]
+    ]
+  },
+  {
+    title: "The image",
+    keys: [
+      ["Space + drag", "always moves the image; so does the middle button"],
+      ["Ctrl + wheel", "zoom (or pinch)"],
+      ["Wheel or , .", "plane before, next plane (also Page Up, Page Down); with Shift + , . ten planes"],
+      ["F", "next stain"],
+      ["M", "hide or show model results"],
+      [RUN_KEY, "Run: a model finds shapes for you to check"],
+      [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
+      [`Shift + ${DISPLAY.key}`, "Auto: black and white point from the part in view"],
+      ["I", "even illumination on or off"],
+      ["Shift + H", "show or hide the fill of all annotations"]
+    ]
+  }
+];
+var MODEL_LAYER = /^(allineate |hwseg |python )/;
+var isTraceLayer = (l) => l.name.startsWith("trace: ") || /^trace outlines(: |$)/.test(l.name);
+var isResultLayer = (l) => l.type === "segmentation" && !isTraceLayer(l) || MODEL_LAYER.test(l.name);
+
+// packages/app/src/compare/picture-look.ts
+var ONE = { channel: 0, channels: 1 };
+var TYPE = "float32";
+function pictureKind(l) {
+  if (isGrayShader(l.shader)) return "gray";
+  if (isColorShader(l.shader)) return "color";
+  return channelKind(l) === "custom" ? null : "stain";
+}
+var controls = (l) => l.shaderControls ?? {};
+function pictureLook(l) {
+  const kind = pictureKind(l);
+  if (kind === "gray") {
+    const { black, white, brightness: brightness2, contrast: contrast2, gamma: gamma2, color: color2, fire } = grayDisplay(controls(l), ONE, TYPE);
+    return { black, white, brightness: brightness2, contrast: contrast2, gamma: gamma2, color: color2, fire };
+  }
+  if (kind === "color") return colorDisplay(controls(l));
+  const { lo, hi, brightness, contrast, gamma, color, lut } = channelFromLayer(l);
+  return { black: lo, white: hi, brightness, contrast, gamma, color, fire: lut === "fire" };
+}
+var pictureTrack = (l) => pictureKind(l) === "gray" ? grayTrack(controls(l), ONE, TYPE) : pictureKind(l) === "color" ? [0, 1] : [0, MOST_LOG];
+function withLook(l, look) {
+  if (!look || !Object.keys(look).length) return l;
+  const kind = pictureKind(l);
+  if (kind === "gray") return { ...l, shaderControls: withGrayDisplay(controls(l), look, ONE, TYPE) };
+  if (kind === "color") return { ...l, shaderControls: withColorDisplay(controls(l), look) };
+  if (!kind) return l;
+  const c = channelFromLayer(l);
+  const {
+    black: lo = c.lo,
+    white: hi = c.hi,
+    fire,
+    color = c.color,
+    brightness = c.brightness,
+    contrast = c.contrast,
+    gamma = c.gamma
+  } = look;
+  const d = { ...c, lo, hi, color, brightness, contrast, gamma, lut: fire ?? c.lut === "fire" ? "fire" : "color" };
+  return { ...l, shader: CHANNEL_SHADER, shaderControls: channelControls(d) };
+}
+function changedLook(l, look, change) {
+  const start = pictureLook(l);
+  const all = Object.entries({ ...look, ...change }).filter(([k]) => k in start);
+  const points = all.some(([k, v]) => (k === "black" || k === "white") && v !== start[k]);
+  const out = Object.fromEntries(all.filter(([k, v]) => k === "black" || k === "white" ? points : v !== start[k]));
+  return change && Object.keys(out).length ? out : void 0;
+}
+var TONES2 = { ...GRAY_RANGE, saturation: COLOR_RANGE.saturation, gray: COLOR_RANGE.gray, invert: COLOR_RANGE.invert };
 
 // packages/app/src/modes/dom.ts
 function h(tag, props = {}, ...kids) {
@@ -2066,25 +2442,27 @@ function openMenu(at, title, rows, foot = "") {
       "aria-label": tick.label,
       onchange: (e) => tick.set(e.target.checked)
     });
-    return h("div", { className: "r" }, box, b);
+    const line = h("div", { className: "r" }, box, b);
+    return r.head ? [h("h3", {}, r.head), line] : [line];
   };
   const pop = h(
     "div",
     { className: "vs-pop", role: "group", "aria-label": title },
     h("h3", {}, title),
-    ...rows.map(row),
+    ...rows.flatMap(row),
     foot && h("p", {}, foot)
   );
   doc.body.append(pop);
   const a = at.getBoundingClientRect();
   const view = doc.defaultView;
   pop.style.left = `${Math.max(6, Math.min(a.left, view.innerWidth - pop.offsetWidth - 8))}px`;
-  pop.style.top = `${Math.max(6, Math.min(a.bottom + 4, view.innerHeight - pop.offsetHeight - 8))}px`;
+  const low = a.bottom + 4 + pop.offsetHeight > view.innerHeight - 8;
+  pop.style.top = `${Math.max(6, low ? a.top - pop.offsetHeight - 6 : a.bottom + 4)}px`;
   at.setAttribute("aria-expanded", "true");
   const outside = (e) => {
     if (!pop.contains(e.target) && !at.contains(e.target)) close?.(false);
   };
-  const key = (e) => {
+  const key2 = (e) => {
     if (e.key === "Escape") close?.(true);
     else if (!pop.contains(e.target)) return;
     if (e.key !== "Tab" && e.key !== "Enter" && e.key !== " ") e.preventDefault();
@@ -2096,23 +2474,27 @@ function openMenu(at, title, rows, foot = "") {
     pop.remove();
     at.setAttribute("aria-expanded", "false");
     view.removeEventListener("pointerdown", outside, true);
-    view.removeEventListener("keydown", key, true);
+    view.removeEventListener("keydown", key2, true);
     view.removeEventListener("blur", away);
     if (back && at.isConnected) at.focus();
   };
   view.addEventListener("pointerdown", outside, true);
-  view.addEventListener("keydown", key, true);
+  view.addEventListener("keydown", key2, true);
   view.addEventListener("blur", away);
   pop.querySelector("button, input")?.focus();
 }
 
 // packages/app/src/compare/view-set.ts
+var LABELS = "labels";
+var resultOver = (layer) => `result:${layer.endsWith(PART_OF_VIEW) ? layer.slice(0, -PART_OF_VIEW.length) : layer}`;
+var isNear = (role) => role === "next" || role === "before" || role.startsWith("slab:");
 var ALL = "stains";
 var stainRole = (stain) => `stain:${stain}`;
 var stainIn = (role) => role.startsWith("stain:") ? role.slice(6) : null;
 var stainsIn = (show, has) => show.includes(ALL) ? [...has.stains] : has.stains.filter((s) => show.includes(stainRole(s)));
-var otherIn = (show, has) => has.others?.find((k) => show.includes(k)) ?? null;
-var nameOf = (r) => stainIn(r) ?? (r === "mri" ? "MRI" : r);
+var otherIn = (show, has) => [...has.others ?? [], ...has.near ?? []].find((k) => show.includes(k)) ?? null;
+var NAMES = { mri: "MRI", photo: "photo", next: "the next sample", before: "the sample before" };
+var nameOf = (r) => stainIn(r) ?? NAMES[r] ?? (isNear(r) ? r.slice(5).split("/").join(" ") : r);
 var sameImages = (a, b) => a.join() === b.join();
 function viewText(show) {
   return show.map((r) => r === ALL ? "All stains combined" : nameOf(r)).join(" + ");
@@ -2138,13 +2520,16 @@ function bestGrid(n, width, height, shape, layout = "auto", head = 0) {
 var WAIT = 3e4;
 var SAY = 250;
 var LONG = 15e3;
-var COLORS = { NN: "#4be06b", YO: "#ff5be0", LEC: "#4aa8ff" };
+var ROUGH2 = 3.5;
+var ROUGH_FOR = 3e4;
+var ANSWER = 2500;
 var NARROW = 330;
+var BESIDE = "trace outlines: ";
 var alone = (stain) => `view: ${stain}`;
 var inColor = (stain) => `view: ${stain} in color`;
 var other = (role) => `view: ${role}, no stain`;
 function installSetViews(o) {
-  const { core } = o;
+  const { core, short } = o;
   const viewer = core.viewer;
   let stains = [];
   let beside = [];
@@ -2152,16 +2537,28 @@ function installSetViews(o) {
   let set = null;
   let told = () => {
   };
+  let answers = () => {
+  };
   let going = null;
+  let rough = 0;
   let was = null;
   let colors = [];
   let ranges = /* @__PURE__ */ new Map();
+  let owned = /* @__PURE__ */ new Set();
+  let grays = /* @__PURE__ */ new Set();
   let match = null;
   let size = { width: 1, height: 1 };
   let quick = false;
   let enlarged = null;
-  const has = () => ({ stains: stains.map((s) => s.stain), others: beside.map((b) => b.role) });
+  const has = () => ({ stains: stains.map((s) => s.stain), others: roles((r) => !isNear(r)), near: roles(isNear) });
+  const roles = (of) => beside.map((b) => b.role).filter(of);
   const besideIn = (show2) => beside.find((b) => b.role === otherIn(show2, has()));
+  const nameOf2 = (show2) => besideIn(show2)?.name ?? viewText(show2);
+  const theName = (show2) => besideIn(show2)?.name ? `Slab ${besideIn(show2).name}` : `The ${viewText(show2)}`;
+  const shortName = (show2) => {
+    const name2 = besideIn(show2) ? nameOf2(show2) : stainsIn(show2, has()).join(" + ");
+    return name2.charAt(0).toUpperCase() + name2.slice(1);
+  };
   const asks = (show2) => {
     const b = besideIn(show2);
     return b?.ask && !known.has(b.ask) ? b.ask : "";
@@ -2184,33 +2581,44 @@ function installSetViews(o) {
     if (!set) return [];
     return enlarged !== null || tight() ? [set.active] : set.views.map((_, i) => i);
   }
-  function namesOf(show2) {
-    const b = besideIn(show2);
-    if (b) return asks(show2) ? [] : [other(b.role)];
-    const of = stainsIn(show2, has());
-    return of.length === 1 ? [alone(of[0])] : of.map(inColor);
+  const shapesOn = (b) => b?.drawOn && b.layer && !asks([b.role]) ? o.shapesOn?.(b) ?? null : null;
+  let shapes = /* @__PURE__ */ new Map();
+  function namesOf(v) {
+    const b = besideIn(v.show);
+    if (b) return asks(v.show) ? [] : [other(b.role)];
+    const of = stainsIn(v.show, has());
+    return of.length === 1 && !v.color ? [alone(of[0])] : of.map(inColor);
   }
-  function color(l, i) {
-    const c = channelFromLayer(l);
-    return c.kind === "channel" && c.color !== "#ffffff" ? c.color : COLORS[stains[i].stain] ?? paletteColor(i);
+  function lookBeside(l, i) {
+    const { kind, color, lut } = channelFromLayer(l);
+    const own = kind === "channel" && (!isWhite({ color, lut }) || grays.has(stains[i].stain));
+    return own ? { color, lut } : { color: stains[i].color ?? paletteColor(i), lut: "color" };
   }
+  const grayAlone = (stain) => !!set?.views.some((v) => v.color === false && stainsIn(v.show, has()).join() === stain);
+  function lookAlone(l, i) {
+    const { color, lut } = channelFromLayer(l);
+    return grayAlone(stains[i].stain) ? { color: "#ffffff", lut: "color" } : { color, lut };
+  }
+  const nameColor = (c) => c.lut === "fire" || isWhite(c) ? "" : c.color;
+  const measured = (stain) => owned.has(stain) ? void 0 : ranges.get(stain);
   function make(list) {
-    const on = new Set([...seen().map((i) => set.views[i].show), ...going ? [going.from] : []].flatMap(namesOf));
+    const on = new Set([...seen().map((i) => set.views[i]), ...going ? [going.from] : []].flatMap(namesOf));
     const out = [];
+    shapes = /* @__PURE__ */ new Map();
     const found = stains.flatMap((s, i) => {
       const l = list.find((x) => x.name === s.layer);
       return l ? [{ s, i, l }] : [];
     });
-    colors = found.map(({ s, i, l }) => ({ stain: s.stain, color: color(l, i) }));
+    colors = found.map(({ s, i, l }) => ({ stain: s.stain, color: nameColor(lookBeside(l, i)), own: nameColor(lookAlone(l, i)) }));
     const base = (l) => ({ type: "image", source: l.source });
-    const hidden = (name) => on.has(name) ? {} : { visible: false };
-    for (const { s, l } of found) {
+    const hidden = (name2) => on.has(name2) ? {} : { visible: false };
+    for (const { s, i, l } of found) {
       const c = channelFromLayer(l);
-      const look = c.kind === "channel" ? { shader: CHANNEL_SHADER, shaderControls: channelControls({ ...c, color: "#ffffff", lut: "color" }) } : { shader: l.shader, shaderControls: l.shaderControls ?? {} };
+      const look = c.kind === "channel" ? { shader: CHANNEL_SHADER, shaderControls: channelControls({ ...c, ...lookAlone(l, i) }) } : { shader: l.shader, shaderControls: l.shaderControls ?? {} };
       out.push({ ...base(l), ...look, name: alone(s.stain), opacity: 1, blend: "default", ...hidden(alone(s.stain)) });
     }
     for (const { s, i, l } of found) {
-      const c = { ...channelFromLayer(l), ...ranges.get(s.stain), color: color(l, i), lut: "color" };
+      const c = { ...channelFromLayer(l), ...measured(s.stain), ...lookBeside(l, i) };
       out.push({
         ...base(l),
         name: inColor(s.stain),
@@ -2221,23 +2629,94 @@ function installSetViews(o) {
         ...hidden(inColor(s.stain))
       });
     }
-    for (const b of beside) if (on.has(other(b.role))) out.push({ ...b.layer, name: other(b.role) });
+    for (const b of beside)
+      if (on.has(other(b.role))) {
+        if (b.layer)
+          out.push({
+            ...withLook(b.layer, set.looks?.[b.role]),
+            ...rough && fine(b) ? { crossSectionRenderScale: ROUGH2 } : {},
+            name: other(b.role)
+          });
+        else bringIn(b);
+        opens(b);
+        const drawn2 = shapesOn(b) ?? [];
+        shapes.set(
+          b.role,
+          drawn2.map((l) => l.name)
+        );
+        out.push(...drawn2);
+      }
     return out;
   }
+  const fine = (b) => b.layer?.crossSectionRenderScale;
+  function refine() {
+    if (!set || !rough) return;
+    const waits = seen().some((i) => stainsIn(set.views[i].show, has()).length && !ready(i));
+    if (waits && performance.now() - rough < ROUGH_FOR) return;
+    rough = 0;
+    for (const b of beside) {
+      const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role));
+      const target = l?.layer?.sliceViewRenderScaleTarget;
+      if (target && fine(b)) target.value = fine(b);
+    }
+  }
+  const open = /* @__PURE__ */ new WeakSet();
+  function opens(b) {
+    if (!b.layer || !b.drawOn || open.has(b)) return;
+    open.add(b);
+    setTimeout(() => o.opened?.(b), 0);
+  }
+  function bringIn(b) {
+    const { load } = b;
+    if (!load) return;
+    delete b.load;
+    const now = () => set && beside.includes(b) && changed();
+    load().then(
+      (l) => {
+        b.layer = l;
+        now();
+      },
+      (e) => {
+        b.text = `The ${viewText([b.role])} cannot be shown: ${e?.message ?? String(e)}.`;
+        b.lost = true;
+        now();
+      }
+    );
+  }
+  function drawnIn(i, l) {
+    const v = set.views[i];
+    if (l.name.startsWith(BESIDE)) return false;
+    if (v.show.some(isNear)) return false;
+    if (!v.over || !isResultLayer(l) && !isTraceLayer(l)) return true;
+    if (isTraceLayer(l) && !quick) return true;
+    return v.over.includes(isTraceLayer(l) ? LABELS : resultOver(l.name));
+  }
+  const hides = (list) => set ? list.filter((l) => l.type !== "image" && !seen().some((i) => drawnIn(i, l))).map((l) => l.name) : [];
   function groups(all) {
     const names = all.map((l) => l.name);
-    const mine = /* @__PURE__ */ new Set([...stains.flatMap((s) => [alone(s.stain), inColor(s.stain)]), ...beside.map((b) => other(b.role))]);
-    const own = names.filter((n) => !mine.has(n));
+    const mine = /* @__PURE__ */ new Set([
+      ...stains.flatMap((s) => [alone(s.stain), inColor(s.stain)]),
+      ...beside.map((b) => other(b.role)),
+      ...[...shapes.values()].flat()
+    ]);
+    const own = all.filter((l) => !mine.has(l.name));
     const images = new Set(all.filter((l) => l.type === "image").map((l) => l.name));
     const used = /* @__PURE__ */ new Set();
     const out = seen().map((i) => {
-      const next = namesOf(set.views[i].show);
+      const next = namesOf(set.views[i]);
       const from = going?.view === i ? namesOf(going.from) : [];
       const here = [...new Set(from.length === 1 ? [...next, ...from] : [...from, ...next])].filter((n) => names.includes(n));
       for (const n of here) used.add(n);
-      return [...here, ...own.filter((n) => !images.has(n))];
+      const b = besideIn(set.views[i].show);
+      const over2 = set.views[i].over;
+      const drawn2 = b && (!quick || !over2 || over2.includes(LABELS)) ? (shapes.get(b.role) ?? []).filter((n) => names.includes(n)) : [];
+      for (const n of drawn2) used.add(n);
+      return [...here, ...drawn2, ...own.filter((l) => l.type !== "image" && drawnIn(i, l)).map((l) => l.name)];
     });
-    out[0]?.unshift(...names.filter((n) => (images.has(n) || mine.has(n)) && !used.has(n)));
+    const no = new Set(hides(own));
+    out[0]?.unshift(...names.filter((n) => no.has(n) || (images.has(n) || mine.has(n)) && !used.has(n)));
+    const idle = own.find((l) => images.has(l.name))?.name;
+    for (const g of out) if (!g.length && idle) g.push(idle);
     return out;
   }
   let panels = [];
@@ -2313,6 +2792,7 @@ function installSetViews(o) {
     laid = layoutKey();
     viewer.layout.restoreState(layoutOf());
     panels = [];
+    pressed.clear();
     laidAt = performance.now();
     settle();
   }
@@ -2344,12 +2824,15 @@ function installSetViews(o) {
     stains = [...of];
     beside = [...others];
     ranges = /* @__PURE__ */ new Map();
+    owned = /* @__PURE__ */ new Set();
+    grays = /* @__PURE__ */ new Set();
     size = um2;
     panels = [];
     measure();
     going = null;
     enlarged = null;
     set = structuredClone(next);
+    rough = performance.now();
     if (!quick) together2(set);
     if (first)
       was = {
@@ -2358,7 +2841,7 @@ function installSetViews(o) {
         scale: viewer.showScaleBar?.value,
         lines: viewer.showAxisLines?.value
       };
-    core.viewLayers = { make, groups };
+    core.viewLayers = { make, groups, hides };
     core.refreshViews();
     layout();
     chrome(true);
@@ -2400,7 +2883,7 @@ function installSetViews(o) {
     });
   }
   function changed() {
-    measure();
+    if (!inUse()) measure();
     core.refreshViews();
     if (layoutKey() !== laid) layout();
     draw();
@@ -2410,7 +2893,7 @@ function installSetViews(o) {
     if (!set || i === set.active || !set.views[i]) return;
     const one = seen().length === 1 && set.views.length > 1;
     if (one) keepPlaces();
-    const from = set.views[set.active].show;
+    const from = set.views[set.active];
     set.active = i;
     if (enlarged !== null) enlarged = i;
     if (one) {
@@ -2425,7 +2908,8 @@ function installSetViews(o) {
   async function show(i, next) {
     const v = set?.views[i];
     if (!set || !v || sameImages(v.show, next) || !(stainsIn(next, has()).length || besideIn(next)) || o.drawing()) return;
-    const before = v.show;
+    const before = { ...v };
+    if (stainsIn(v.show, has()).length > 1) v.color = true;
     v.show = [...next];
     if (set.set !== "flip" || next.length > 1 || next[0] === ALL) set.changed = true;
     if (seen().includes(i)) await arrive(i, before);
@@ -2449,11 +2933,16 @@ function installSetViews(o) {
   function ready(i) {
     const p = panels[seen().indexOf(i)];
     if (!p || !set?.views[i]) return false;
-    const names = new Set(namesOf(set.views[i].show));
-    if (!names.size) return true;
+    const names = new Set(namesOf(set.views[i]));
+    if (!names.size || besideIn(set.views[i].show)?.lost) return true;
     const { managedLayers } = core.viewer.layerManager;
-    const drawn = new Set(managedLayers.filter((m) => names.has(m.name)).flatMap((m) => m.layer?.renderLayers ?? []));
-    return drawn.size > 0 && imageReady(p.panel.sliceView, (l) => drawn.has(l));
+    const drawn2 = new Set(managedLayers.filter((m) => names.has(m.name)).flatMap((m) => m.layer?.renderLayers ?? []));
+    return drawn2.size > 0 && imageReady(p.panel.sliceView, (l) => drawn2.has(l));
+  }
+  function colored() {
+    const of = (v2) => stainsIn(v2.show, has()).length;
+    const v = set && [set.views[set.active], ...set.views].find(of);
+    return !!v && (of(v) > 1 || !!v.color);
   }
   async function flip(by = 1) {
     if (!set || o.drawing()) return;
@@ -2464,7 +2953,7 @@ function installSetViews(o) {
   function add(show_) {
     if (!set || set.views.length >= MAX_VIEWS || o.drawing()) return;
     enlarged = null;
-    set.views.push({ show: [...show_] });
+    set.views.push({ show: [...show_], ...colored() ? { color: true } : {} });
     set.active = set.views.length - 1;
     set.changed = true;
     changed();
@@ -2551,11 +3040,13 @@ function installSetViews(o) {
     b.append(svg2);
     return b;
   }
-  const colorOf = (stain) => colors.find((c) => c.stain === stain)?.color ?? "#ffffff";
+  const overText = (over2) => over2.length ? `with ${over2.map((o2) => o2 === LABELS ? "labels" : o2.slice(7).replace(/^(allineate|hwseg) /, "")).join(", ")}` : "image only";
+  const overOf = (v) => v.over && !quick && !v.over.includes(LABELS) && core.layers().some(isTraceLayer) ? [LABELS, ...v.over] : v.over;
+  const colorOf = (stain) => colors.find((c) => c.stain === stain)?.color || "#ffffff";
   function menu(at, i) {
     const now = () => stainsIn(set?.views[i]?.show ?? [], has());
     const pic = besideIn(set?.views[i]?.show ?? []);
-    const roles = (l) => has().stains.filter((s) => l.includes(s)).map(stainRole);
+    const roles2 = (l) => has().stains.filter((s) => l.includes(s)).map(stainRole);
     const rows = has().stains.map((s) => ({
       text: s,
       dot: colorOf(s),
@@ -2566,26 +3057,59 @@ function installSetViews(o) {
         checked: now().includes(s),
         set: (on) => {
           const next = on ? [...now(), s] : now().filter((q) => q !== s);
-          if (next.length) void show(i, roles(next));
+          if (next.length) void show(i, roles2(next));
           else closeMenu();
         }
       }
     }));
     if (has().stains.length > 1)
       rows.push({ text: "All stains combined", on: now().length === has().stains.length, onclick: () => void show(i, [ALL]) });
-    for (const b of beside) rows.push({ text: viewText([b.role]), on: b === pic, onclick: () => void show(i, [b.role]) });
+    for (const b of beside) rows.push({ text: b.name ?? viewText([b.role]), on: b === pic, onclick: () => void show(i, [b.role]) });
     if (match && !pic) rows.push({ text: "Match brightness to this place", onclick: () => (closeMenu(), match?.(now())) });
+    if (!set?.views[i]?.show.some(isNear)) {
+      const layers = core.layers();
+      const over2 = [
+        ...layers.some(isTraceLayer) ? [[LABELS, "Labels"]] : [],
+        ...layers.filter(isResultLayer).map((l) => [resultOver(l.name), l.name.replace(/^(allineate|hwseg) /, "")])
+      ];
+      const drawn2 = () => set?.views[i]?.over ?? over2.map(([k]) => k);
+      const put = (next) => {
+        const v = set?.views[i];
+        if (!v) return;
+        if (over2.every(([k]) => next.includes(k))) delete v.over;
+        else v.over = next;
+        set.changed = true;
+        changed();
+      };
+      for (const [k, text] of over2) {
+        if (k === LABELS && !quick) continue;
+        rows.push({
+          text: `Over it: ${text}`,
+          on: false,
+          onclick: () => put([k]),
+          tick: {
+            label: `Draw ${text}`,
+            checked: drawn2().includes(k),
+            set: (on) => put(on ? [...drawn2(), k] : drawn2().filter((q) => q !== k))
+          }
+        });
+      }
+    }
     openMenu(at, "This view shows", rows, pic?.trust ?? "A name shows only that image. Boxes combine stains in color.");
   }
   function header(i, h2) {
     const v = set.views[i];
     const of = stainsIn(v.show, has());
-    const letters = of.length > 1 ? of.map((s) => ({ text: s, color: colorOf(s) })) : [{ text: of[0] ?? viewText(v.show), color: "" }];
+    const alone2 = of[0] ?? besideIn(v.show)?.name ?? viewText(v.show);
+    const own = colors.find((c) => c.stain === of[0])?.own;
+    const letters = of.length > 1 ? of.map((s) => ({ text: s, color: colorOf(s) })) : [{ text: alone2, color: v.color && of[0] ? colorOf(of[0]) : own ?? "" }];
     const n = set.views.length;
     const one = seen().length === 1;
-    const key = JSON.stringify([i, letters, n, one, enlarged, tight()]);
-    if (key === h2.key) return;
-    h2.key = key;
+    const drawn2 = overOf(v);
+    const over2 = drawn2 && overText(drawn2);
+    const key2 = JSON.stringify([i, letters, over2, n, one, enlarged, tight()]);
+    if (key2 === h2.key) return;
+    h2.key = key2;
     const pick = button("", "What this view shows", () => menu(pick, i));
     pick.className = "hwv-pick";
     pick.setAttribute("aria-haspopup", "true");
@@ -2594,7 +3118,7 @@ function installSetViews(o) {
       if (l.color) b.style.color = l.color;
       pick.append(b);
     }
-    pick.append(" ▾");
+    pick.append(over2 ? ` ${over2} ▾` : " ▾");
     const steps_ = one ? [button("‹", "Image before (Shift+F)", () => void flip(-1)), button("›", "Next image (F)", () => void flip(1))] : [];
     const size2 = n < 2 || one && enlarged === null ? [] : [one ? button("All views", "Back to all views", () => enlarge(null)) : larger(button("", "Enlarge", () => enlarge(i)))];
     const gone = one ? [] : [button("×", "Remove this view", () => remove(i))];
@@ -2635,17 +3159,23 @@ function installSetViews(o) {
         h2.scale.replaceChildren(b.text, bar);
       }
       words(h2, set.views[i].show);
-      const wait = going?.slow && going.view === i || empty(set.views[i].show);
-      const here = performance.now() < noDraw && i === set.active && !!besideIn(set.views[i].show);
+      const wait = going?.slow && going.view === i || empty(set.views[i]);
+      const here = performance.now() < noDraw && i === set.active && besideIn(set.views[i].show);
       const lost = failed(set.views[i].show);
       const slow = late(set.views[i].show);
-      const name = viewText(set.views[i].show);
+      const name2 = nameOf2(set.views[i].show);
       h2.say.style.display = wait || here || lost || slow ? "" : "none";
-      h2.say.textContent = here ? "Draw in a view of a stain" : lost || (slow === "long" ? `The ${name} has not come yet: the archive does not answer, or is slow. The page keeps asking.` : wait || slow ? `Loading ${name}…` : "");
+      h2.say.textContent = here ? isNear(here.role) ? "Draw in a view of the open sample" : "Draw in a view of a stain" : lost || (slow === "long" ? `${theName(set.views[i].show)} has not come yet: ${why()}. The page keeps asking.` : wait || slow ? loading(set.views[i].show, name2) : "");
       const at = sp && mouse && mouse.view !== k && panels[mouse.view] ? seenAt(mouse, k, sp) : null;
       h2.cross.style.display = at ? "" : "none";
       if (at) h2.cross.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;
     });
+  }
+  function loading(show_, name2) {
+    const b = besideIn(show_);
+    if (!b?.part) return `Loading ${name2}…`;
+    const part = b.part();
+    return `${theName(show_)} is loading…${part ? ` ${Math.floor(100 * part)} %` : ""}`;
   }
   function words(h2, show_) {
     const b = besideIn(show_);
@@ -2661,28 +3191,58 @@ function installSetViews(o) {
     };
     h2.what.replaceChildren(text, ...ask ? [button(`Show the ${viewText(show_)}`, `Show the ${viewText(show_)}`, go)] : []);
   }
+  const why = () => short?.() ? "this device is short of memory" : "the archive does not answer, or is slow";
   function failed(show_) {
     const b = besideIn(show_);
     if (!b) return "";
     const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role));
-    return l?.layer?.dataSources?.some((d) => d.loadState?.error) ? `The ${viewText(show_)} cannot be read now. Try again later.` : "";
+    return l?.layer?.dataSources?.some((d) => d.loadState?.error) ? `${theName(show_)} cannot be read now${short?.() ? ": this device is short of memory. Load the page again." : ". Try again later."}` : "";
   }
   const askedAt = /* @__PURE__ */ new Map();
+  const parts = /* @__PURE__ */ new Map();
   function late(show_) {
     const b = besideIn(show_);
-    if (!b || asks(show_)) return null;
+    if (!b || b.lost || asks(show_)) return null;
     const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role));
-    const drawn = l?.layer?.renderLayers.length && !empty(show_);
-    if (drawn) askedAt.delete(b.role);
-    else if (!askedAt.has(b.role)) askedAt.set(b.role, performance.now());
-    return drawn ? null : performance.now() - askedAt.get(b.role) > LONG ? "long" : "soon";
+    const drawn2 = l?.layer?.renderLayers.length && !empty({ show: [...show_] });
+    const part = b.part?.();
+    if (drawn2) askedAt.delete(b.role);
+    else if (!askedAt.has(b.role) || part !== void 0 && part !== parts.get(b.role)) askedAt.set(b.role, performance.now());
+    if (part !== void 0) parts.set(b.role, part);
+    return drawn2 ? null : performance.now() - askedAt.get(b.role) > LONG ? "long" : "soon";
   }
-  function empty(show_) {
-    const names = new Set(namesOf(show_));
+  function empty(v) {
+    const names = new Set(namesOf(v));
+    const b = besideIn(v.show);
+    if (b && names.size && !b.layer) return !b.lost;
     const { managedLayers } = core.viewer.layerManager;
     const of = managedLayers.filter((m) => names.has(m.name)).flatMap((m) => m.layer?.renderLayers.map((r) => r.layerChunkProgressInfo) ?? []);
     const wanted = of.filter((q) => q?.numVisibleChunksNeeded);
     return wanted.length > 0 && wanted.every((q) => !q.numVisibleChunksAvailable);
+  }
+  function valuesIn(k, layer) {
+    const c = panels[k] && cameraOf(panels[k].nav);
+    const sp = steps();
+    const l = core.viewer.layerManager.managedLayers.find((q) => q.name === layer);
+    const from = l?.layer?.renderLayers.find((r) => r.getValueAt);
+    if (!c || !sp || !from) return [];
+    const { clientWidth: w, clientHeight: h2 } = panels[k].panel.element;
+    const [ix, iy] = ["x", "y"].map((d) => core.dimensionNames().indexOf(d));
+    const px = c.zoom * sp.least;
+    const step = Math.max(1, Math.sqrt(w * h2 / 4e4));
+    const out = [];
+    for (let y = step / 2; y < h2; y += step)
+      for (let x = step / 2; x < w; x += step) {
+        const at = Float32Array.from(c.position);
+        at[ix] += (x - w / 2) * px / sp.x;
+        at[iy] += (y - h2 / 2) * px / sp.y;
+        const v = from.getValueAt(at);
+        if (v === null || v === void 0) continue;
+        (Array.isArray(v) || ArrayBuffer.isView(v) ? [...v] : [v]).forEach(
+          (q, i) => (out[i] ??= []).push(Number(q))
+        );
+      }
+    return out;
   }
   function seenAt(m, i, sp) {
     const [a, b] = [cameraOf(panels[m.view].nav), cameraOf(panels[i].nav)];
@@ -2696,7 +3256,23 @@ function installSetViews(o) {
       return (um2 - b.position[n] * sp[k]) / (b.zoom * sp.least) + half(f);
     });
   }
+  const pictureAt = (t) => {
+    const k = set ? viewAt(t) : -1;
+    return k < 0 ? void 0 : besideIn(set.views[seen()[k]].show);
+  };
   const viewAt = (t) => panels.findIndex((p) => p.panel.element.contains(t));
+  const pressed = /* @__PURE__ */ new Set();
+  addEventListener(
+    "pointerdown",
+    (e) => {
+      if (e.isPrimary) pressed.clear();
+      if (set && viewAt(e.target) >= 0) pressed.add(e.pointerId);
+    },
+    true
+  );
+  for (const t of ["pointerup", "pointercancel"]) addEventListener(t, (e) => pressed.delete(e.pointerId), true);
+  addEventListener("pointermove", (e) => e.buttons || pressed.delete(e.pointerId), true);
+  const inUse = () => o.drawing(true) || pressed.size > 0;
   addEventListener(
     "mousemove",
     (e) => {
@@ -2715,12 +3291,14 @@ function installSetViews(o) {
       const k = set ? viewAt(e.target) : -1;
       if (k < 0) return;
       if (many()) setActive(seen()[k]);
-      if (e.button || !o.tool?.() || !besideIn(set.views[seen()[k]].show)) return;
+      const b = besideIn(set.views[seen()[k]].show);
+      if (e.button || !o.tool?.() || !b || shapesOn(b)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      noDraw = performance.now() + 2500;
+      noDraw = performance.now() + ANSWER;
+      answers(ANSWER);
       draw();
-      setTimeout(draw, 2600);
+      setTimeout(draw, ANSWER + 100);
     },
     true
   );
@@ -2758,16 +3336,18 @@ function installSetViews(o) {
     draw();
     clearTimeout(sized);
     sized = setTimeout(() => {
-      if (!set || o.drawing()) return;
+      if (!set || inUse()) return;
       keepPlaces();
       changed();
     }, 200);
   });
   setInterval(() => {
     if (!set) return;
+    refine();
     if (stale()) return settle();
+    if (inUse()) return draw();
     measure();
-    if (layoutKey() === laid || o.drawing()) return draw();
+    if (layoutKey() === laid) return draw();
     keepPlaces();
     changed();
   }, 500);
@@ -2795,26 +3375,53 @@ function installSetViews(o) {
     },
     /** the mode has set the parts of the viewer that are shown; `free`: Explore, where no tool draws */
     chrome(free) {
+      const other_ = quick !== free;
       quick = free;
       if (!set) return;
-      if (was) was.bar = viewer.uiControlVisibilityState?.showLayerPanel?.value;
+      if (was) was = { ...was, bar: viewer.uiControlVisibilityState?.showLayerPanel?.value, scale: free, lines: free };
       chrome(true);
       if (!free) setLinked(true);
+      if (other_ && set.views.some((v) => v.over)) changed();
     },
     onChange(cb) {
       told = cb;
     },
-    /** pictures that can stand beside the stains, known only after the set began */
+    /** a view answers a press for `ms`: a note of the page that can lie over it steps back for so long */
+    onAnswer(cb) {
+      answers = cb;
+    },
+    /** pictures that can stand beside the stains, known only after the set began; the other samples that the views show stay */
     offer(others) {
-      if (set && !beside.length) beside = [...others];
+      if (set) beside = [...others.filter((b) => !beside.some((q) => q.role === b.role)), ...beside];
       told();
     },
     /** in the view here no stain is drawn: a picture beside the stains, where shapes are not drawn or changed */
     noStain(target) {
-      const k = set ? viewAt(target) : -1;
-      return k >= 0 && !!besideIn(set.views[seen()[k]].show);
+      return !!pictureAt(target);
+    },
+    /** the picture beside the stains that the view here shows, when a person can draw on it: as the page names it */
+    imageIn(target) {
+      const b = pictureAt(target);
+      return b && shapesOn(b) ? b.drawOn.src.ids.join("+") : null;
     },
     start,
+    /** one more picture that views can show */
+    bring(b) {
+      beside = [...beside.filter((q) => q.role !== b.role), b];
+    },
+    /** other views in place of these, when a result or a label came: the page looks where it did. False: not now, someone draws */
+    refit(next) {
+      if (!set || o.drawing()) return false;
+      keepPlaces();
+      going = null;
+      enlarged = null;
+      const here = linked() ? void 0 : whereIs(0);
+      const { looks } = set;
+      set = { ...structuredClone(next), ...looks ? { looks } : {} };
+      if (here) for (const v of set.views) v.own = { ...here };
+      changed();
+      return true;
+    },
     stop,
     show,
     flip,
@@ -2827,6 +3434,82 @@ function installSetViews(o) {
     /** what the menu of a view does for its stains: a range for the part of the image on screen (the ranges of a whole slab are too wide at cell level) */
     onMatch(cb) {
       match = cb;
+    },
+    /** the picture that the chosen view shows; null: it shows stains */
+    picture() {
+      const b = set && besideIn(set.views[set.active].show);
+      if (!b) return null;
+      const show_ = set.views[set.active].show;
+      const name2 = nameOf2(show_);
+      const l = asks(show_) ? void 0 : b.layer;
+      const kind = l ? pictureKind(l) : null;
+      if (!l || !kind) return { role: b.role, name: name2, kind: null, look: {}, opened: {}, track: [0, 1] };
+      const now = withLook(l, set.looks?.[b.role]);
+      return { role: b.role, name: name2, kind, look: pictureLook(now), opened: pictureLook(l), track: pictureTrack(now) };
+    },
+    /** changes how a picture beside the stains is shown; null: as it opened */
+    setLook(role, change) {
+      const b = beside.find((q) => q.role === role);
+      if (!set || !b?.layer) return;
+      const looks = { ...set.looks, [role]: changedLook(b.layer, set.looks?.[role], change) };
+      if (!looks[role]) delete looks[role];
+      if (Object.keys(looks).length) set.looks = looks;
+      else delete set.looks;
+      core.refreshViews();
+      told();
+    },
+    /** black and white point (and gamma) that suit a picture, from its part in the chosen view; null: nothing of it is there */
+    autoLook(role) {
+      const b = beside.find((q) => q.role === role);
+      const k = set ? seen().indexOf(set.active) : -1;
+      if (!b?.layer || k < 0) return null;
+      const kind = pictureKind(b.layer);
+      const v = valuesIn(k, other(role));
+      const n = v[0]?.length ?? 0;
+      if (!n) return null;
+      if (kind === "color") {
+        const l = colorLook(v.flat(), n, 255, set.looks?.[role]?.gray ?? 0);
+        return l;
+      }
+      if (kind === "stain") {
+        const w = autoWindow(v[0].map((x) => Math.log(x + 1)));
+        return w && { black: w.lo, white: w.hi, gamma: w.gamma, of: w.of };
+      }
+      return grayAuto(v[0], v[0]);
+    },
+    /** the stains as the chosen view shows them; null: it shows another picture */
+    stains() {
+      if (!set || besideIn(set.views[set.active].show)) return null;
+      const v = set.views[set.active];
+      const on = stainsIn(v.show, has());
+      const mixed = on.length > 1 || !!v.color;
+      const list = core.layers();
+      return stains.flatMap((s, i) => {
+        const l = list.find((x) => x.name === s.layer);
+        if (!l) return [];
+        const range = mixed ? measured(s.stain) : void 0;
+        const { color, lut } = (mixed ? lookBeside : lookAlone)(l, i);
+        return [{ layer: s.layer, stain: s.stain, shown: on.includes(s.stain), color, fire: lut === "fire", ...range ? { range } : {} }];
+      });
+    },
+    /** the names of the views on screen, for a person who picks one */
+    names: () => set ? seen().map((i) => ({ view: i, name: shortName(set.views[i].show) })) : [],
+    /** the layers whose range a person set: where several are combined, too, it takes the place of the measured one; and those made gray */
+    setOwned(ranged, gray) {
+      const of = (layers) => new Set(stains.filter((s) => layers.includes(s.layer)).map((s) => s.stain));
+      const same = (a, b) => a.size === b.size && [...a].every((s) => b.has(s));
+      const [r, g] = [of(ranged), of(gray)];
+      if (same(r, owned) && same(g, grays)) return;
+      owned = r;
+      grays = g;
+      if (set) core.refreshViews();
+    },
+    colored,
+    /** a person gave a stain a color: a set from an old link, where a stain alone is gray, shows it from now on */
+    recolored() {
+      if (set) {
+        for (const v of set.views) if (v.color === false) delete v.color;
+      }
     },
     /** each stain gets its own brightness range where several are combined (at one range for all they look alike) */
     setRanges(next) {
@@ -2944,11 +3627,11 @@ function installAlign3d(o) {
     if (!w) return [];
     const b = beside();
     return SIDES.flatMap(
-      (side) => w.layers[side].flatMap((name) => {
-        const l = list.find((q) => q.name === name);
+      (side) => w.layers[side].flatMap((name2) => {
+        const l = list.find((q) => q.name === name2);
         if (!l) return [];
         const source = side === "own" ? besideSource({ ...b, matrix: shownBy }, w.info) : l.source;
-        return [{ ...l, name: copyOf(side, name), source, visible: true, opacity: 1 }];
+        return [{ ...l, name: copyOf(side, name2), source, visible: true, opacity: 1 }];
       })
     );
   }
@@ -3105,15 +3788,15 @@ function installAlign3d(o) {
       box.append(marks, scale, next);
       const head = el("div", "al3-head");
       head.dataset.side = side;
-      const name = el("b", "", w.names[side]);
-      name.title = w.names[side];
-      head.append(name, el("span"));
+      const name2 = el("b", "", w.names[side]);
+      name2.title = w.names[side];
+      head.append(name2, el("span"));
       let plane = null;
       if (!flat(side)) {
         plane = el("input");
-        Object.assign(plane, { type: "range", min: "1", title: "The plane of this view" });
+        Object.assign(plane, { type: "range", min: "0", title: "The plane of this view" });
         plane.setAttribute("aria-label", `Plane of ${w.names[side]}`);
-        plane.oninput = () => toPlane(side, +plane.value - 1);
+        plane.oninput = () => toPlane(side, +plane.value);
         const step = (by, text, title) => {
           const b = el("button", "al3-step", text);
           Object.assign(b, { type: "button", title });
@@ -3284,8 +3967,9 @@ function installAlign3d(o) {
       if (e.type !== "keydown") return false;
       if ((e.ctrlKey || e.metaKey) && k === "z" && !e.shiftKey) api.undo();
       else if (e.ctrlKey || e.metaKey || e.altKey) return false;
-      else if ((k === "delete" || k === "backspace") && w.picked !== null) api.remove();
-      else return /^[a-z0-9]$/.test(k);
+      else if (k === "delete" || k === "backspace") {
+        if (w.picked !== null) api.remove();
+      } else return /^[a-z0-9]$/.test(k);
       return true;
     }
   };
@@ -3434,7 +4118,7 @@ function installAlign3d(o) {
       Object.assign(h2.head.style, { left: `${q.left}px`, top: `${q.r.top - HEAD2}px`, width: `${q.v.width}px` });
       if (h2.plane) {
         const p = planeOf(side);
-        Object.assign(h2.plane, { max: String(p.n), value: String(p.at + 1) });
+        Object.assign(h2.plane, { max: String(p.n - 1), value: String(p.at) });
       }
       const c = w.cuts[w.joined ? "other" : side];
       h2.head.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.cut === c)));

@@ -3,6 +3,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { failedRequests, listProblems } from './failed_requests.mjs';
 import { ctl, inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 const NAME = path.basename(process.argv[1], '_test.mjs'), ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8437), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
@@ -14,11 +15,11 @@ const csp = watchCsp(browser);
 const page = await browser.newPage({ viewport: VIEW });
 const problems = [], checks = [], made = [], BUSY = /^too many virtual volume requests/;
 const watch = (p, tag) => { p.on('pageerror', (e) => problems.push(`${tag}pageerror: ${e.message.slice(0, 200)}`));
-  p.on('response', (r) => { if (r.status() >= 400 && !/favicon|\.map$/.test(r.url())) { const why = r.headers()['x-reason'] || ''; if (!BUSY.test(why)) problems.push(`${tag}http ${r.status()}: ${r.url().slice(0, 120)}${why && ` (${why})`}`); } }); };   // the worker takes 512 requests at a time; Neuroglancer asks again for the others
+  failedRequests(p, problems, { tag, skip: (r) => BUSY.test(r.headers()['x-reason'] || '') }); };   // the worker takes 512 requests at a time; Neuroglancer asks again for the others
 watch(page, '');
 const check = (name, ok, detail = '') => { checks.push({ name, ok }); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const done = async () => {
-  const real = problems.filter((m) => !/\/(zarr\.json|\.zarray|\.zattrs|\.zgroup)$/.test(m)); if (made.length) check('no page errors or failed requests', real.length === 0, real.slice(0, 4).join(' ; '));
+  const real = problems.filter((m) => !/\/(zarr\.json|\.zarray|\.zattrs|\.zgroup)$/.test(m)); if (made.length) check('no page errors or failed requests', real.length === 0, listProblems(real));
   check('no Content Security Policy violations', csp.ok(), csp.summary()); await page.screenshot({ path: path.join(OUT, `${NAME}.png`) }).catch(() => {}); await browser.close(); srv.close();
   const bad = checks.filter((c) => !c.ok).length; console.log(`${NAME}: ${checks.length - bad}/${checks.length} passed in ${((Date.now() - t0) / 1000).toFixed(0)} s`); process.exit(bad ? 1 : 0); };
 const hookReady = (p) => p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.trace); }, null, { timeout: 150000 }).then(() => true, () => false);
@@ -78,6 +79,22 @@ function centre(s, grid) {
 const setPos = (fr, g) => fr.evaluate((q) => { const v = window.viewer, n = Array.from(v.coordinateSpace.value.names), pos = Float32Array.from(v.navigationState.position.value);
   for (const [k, val] of Object.entries(q)) if (n.includes(k)) pos[n.indexOf(k)] = val; v.navigationState.position.value = pos; }, g);
 const show = (fr, on) => fr.evaluate((v) => window.viewer.layerManager.getLayerByName('trace outlines').setVisible(v), on);
+/** the parts in view that Neuroglancer still waits for (its states 2 to 5 at the first priority, "visible", as in original_colors_test.mjs); -1 while it is not ready */
+const waiting = (fr) => fr.evaluate(async () => { const v = window.viewer; if (!v.isReady()) return -1; let n = 0;
+  for (const st of (await v.chunkQueueManager.getStatistics()).values()) for (let i = 2; i < 6; i++) n += st[i * 9]; return n; });
+/** a picture of the viewer (the page clipped to it) once Neuroglancer has every part in view and two pictures in a row are the same (#510):
+ *  right after a load or a move, parts can still arrive between the pictures with and without the outlines */
+async function still(p, fr, clip) {
+  await settle(fr);
+  let last = null, idle = false; const end = Date.now() + 60000;
+  for (;;) {
+    const left = await waiting(fr), now = await p.screenshot({ clip });
+    if (idle && !left && now.equals(last)) return now;
+    idle = !left; last = now;
+    if (Date.now() > end) { console.log(`  the picture did not settle in 60 s (${left} parts in view still wait)`); return now; }
+    await p.waitForTimeout(100);
+  }
+}
 const R = 45, STRIP = 4, LONG = 35;                                         // page pixels around each panel's centre
 /**
  * Outline pixels per panel at a position (hiding the outline layer changes them): in the panel looking along `axis`, a box around
@@ -87,10 +104,10 @@ const R = 45, STRIP = 4, LONG = 35;                                         // p
 async function outlinePixels(p, fr, g, axis) {
   await setPos(fr, g); await settle(fr);
   const fb = await p.$('#ng').then((e) => e.boundingBox()), panels = await slicePanels(fr);
-  const rects = panels.map((q) => { const cx = fb.x + q.x + q.w / 2, cy = fb.y + q.y + q.h / 2;
+  const rects = panels.map((q) => { const cx = q.x + q.w / 2, cy = q.y + q.h / 2;                // in the picture of the viewer
     return q.axis === axis ? { x: cx - R, y: cy - R, w: 2 * R, h: 2 * R }
       : q.hx === axis ? { x: cx - STRIP, y: cy - LONG, w: 2 * STRIP, h: 2 * LONG } : { x: cx - LONG, y: cy - STRIP, w: 2 * LONG, h: 2 * STRIP }; });
-  const on = await p.screenshot(); await show(fr, false); await settle(fr); const off = await p.screenshot(); await show(fr, true);
+  const on = await still(p, fr, fb); await show(fr, false); const off = await still(p, fr, fb); await show(fr, true);
   const n = await diffIn(on, off, rects);
   return Object.fromEntries(panels.map((q, i) => [q.axis, n[i]]));
 }
@@ -118,7 +135,7 @@ const firstDiff = (a, b) => { const A = strip(a), B = strip(b); for (let i = 0; 
 const fetchBox = (fr, b, task = 'regions') => fr.evaluate(async ([bb, t]) => {
   const lay = (window.viewer.state.toJSON().layers || []).find((l) => l.name === 'trace: ' + t); if (!lay) return null;
   // the service worker answers 503 while it has too many virtual-volume requests in flight (Neuroglancer retries those; so do we)
-  const get = async (url) => { for (let i = 0; ; i++) { const r = await fetch(url); if (r.status !== 503 || !/^too many virtual volume requests/.test(r.headers.get('x-reason') || '') || i >= 10) return r; await new Promise((res) => setTimeout(res, 250 * (i + 1))); } };
+  const get = async (url) => { for (let i = 0; ; i++) { const r = await fetch(url); if (r.status !== 503 || !/^too many virtual volume requests/.test(r.headers.get('x-reason') || '') || i >= 31) return r; await new Promise((res) => setTimeout(res, Math.min(500 * 2 ** i, 5000) * (1 + Math.random()))); } };   // 32 tries, 0.5 to 10 s apart, as Neuroglancer's fetchOk
   const base = (typeof lay.source === 'string' ? lay.source : lay.source.url).replace(/^precomputed:\/\//, ''), info = await (await get(base + '/info')).json(), vo = info.scales[0].voxel_offset;
   const r = await get(`${base}/0/${bb[2] + vo[0]}-${bb[5] + vo[0]}_${bb[1] + vo[1]}-${bb[4] + vo[1]}_${bb[0] + vo[2]}-${bb[3] + vo[2]}`);
   if (!r.ok) return { error: r.status };
@@ -164,13 +181,13 @@ await tool('polygon');
 for (const [dx, dy] of [[20, -70], [80, -70], [80, -20]]) await page.mouse.click(Z.cx + dx, Z.cy + dy);
 await until(page, () => window.__shell.hook().trace.info().placing === 3, null, 5000);
 await page.mouse.dblclick(Z.cx + 30, Z.cy - 25); await after('clicks + double-click', 'polygon', 'z', true, 4);
-await tool('line'); await drag([[Z.cx - 90, Z.cy + 50], [Z.cx - 40, Z.cy + 70], [Z.cx + 10, Z.cy + 45], [Z.cx + 60, Z.cy + 75], [Z.cx + 90, Z.cy + 50]]); await after('drag', 'line', 'z', false);
+await tool('freehand', false); await drag([[Z.cx - 90, Z.cy + 50], [Z.cx - 40, Z.cy + 70], [Z.cx + 10, Z.cy + 45], [Z.cx + 60, Z.cy + 75], [Z.cx + 90, Z.cy + 50]]); await after('drag', 'line', 'z', false);
 // a polygon with fill off: a vector shape only
 await tool('polygon', false);
-for (const [dx, dy] of [[-90, 90], [-50, 90], [-70, 115]]) await page.mouse.click(Z.cx + dx, Z.cy + dy);
-await page.keyboard.press('Enter'); await after('fill off', 'polygon', 'z', false, 3);
+for (const [dx, dy] of [[-90, 90], [-50, 90], [-70, 115], [-90, 90]]) await page.mouse.click(Z.cx + dx, Z.cy + dy);   // back on the first corner: closed
+await after('fill off', 'polygon', 'z', false, 3);
 // x-z panel: line placed by clicks (the first click starts it), Enter; polygon by clicks with Backspace; freehand region
-await tool('line');
+await tool('polygon', false);
 for (const [dx, dy] of [[-80, -dz], [-50, dz], [-20, -dz / 2]]) await page.mouse.click(Y.cx + dx, Y.cy + dy);
 await until(page, () => window.__shell.hook().trace.info().placing === 3, null, 5000);
 await page.keyboard.press('Enter'); await after('clicks + Enter', 'line', 'y', false, 3);

@@ -3,9 +3,9 @@
 import { bloscDecode } from './blosc.js';
 import * as fz from './vendor/fzstd.js';   // fzstd 0.1.1 from npm, bundled by scripts/build.mjs (no CDN: issue #70)
 
-/** the `n` 16-bit values of a packed chunk */
-export function unpackChunk(buf, n) {
-  const raw = bloscDecode(buf, (s, o) => fz.decompress(s, o)), a = new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength >> 1);
+/** the `n` 16-bit values of a packed chunk. `part`: [from, to), the values that are needed; the others may be 0 */
+export function unpackChunk(buf, n, part) {
+  const raw = bloscDecode(buf, (s, o) => fz.decompress(s, o), ...(part || []).map((v) => 2 * v)), a = new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength >> 1);
   if (a.length !== n) throw new Error(`chunk has ${a.length} values, expected ${n}`);
   return a;
 }
@@ -21,16 +21,17 @@ export class Unpackers {
   constructor(max, start, { quiet = 20000, full = 16 } = {}) {
     this.max = max; this.start = start; this.quiet = quiet; this.most = full;
     this.list = []; this.queue = []; this.serial = 0; this.off = !max; this.paging = false; this.timer = 0;
+    this.onstop = (e) => console.warn(e.message);                               // called once, when the workers are given up
     this.onroom = () => {};                                                     // called when a chunk leaves the queue
   }
   /** whether so many chunks of this level or a coarser one wait that no more should be read */
   full(level) { let n = 0; for (const j of this.queue) if (j.level >= level) n++; return n >= this.most; }
-  /** The values of a packed chunk; `buf` goes to a worker and cannot be used afterwards. `signal`: the chunk is not wanted any more. `here`: the page does it now. */
-  unpack(buf, n, { level = 0, signal, here = false } = {}) {
+  /** The values of a packed chunk; `buf` goes to a worker and cannot be used afterwards. `signal`: the chunk is not wanted any more. `here`: the page does it now. `part`: as for unpackChunk. */
+  unpack(buf, n, { level = 0, signal, here = false, part } = {}) {
     return new Promise((resolve, reject) => {
-      if (here) return resolve(unpackChunk(buf, n));
+      if (here) return resolve(unpackChunk(buf, n, part));
       if (signal && signal.aborted) return reject(gone(signal));
-      const j = { id: ++this.serial, buf, n, level }, drop = () => { const at = this.queue.indexOf(j); if (at >= 0) { this.queue.splice(at, 1); this.onroom(); } reject(gone(signal)); };   // one that a worker has is done, and its values are not used
+      const j = { id: ++this.serial, buf, n, level, part }, drop = () => { const at = this.queue.indexOf(j); if (at >= 0) { this.queue.splice(at, 1); this.onroom(); } reject(gone(signal)); };   // one that a worker has is done, and its values are not used
       const end = (f) => (v) => { if (signal) signal.removeEventListener('abort', drop); f(v); };
       j.resolve = end(resolve); j.reject = end(reject); if (signal) signal.addEventListener('abort', drop, { once: true });
       const at = this.queue.findIndex((o) => o.level < level); this.queue.splice(at < 0 ? this.queue.length : at, 0, j);
@@ -41,8 +42,9 @@ export class Unpackers {
     while (!this.off && this.queue.length) {
       let w; try { w = this._pick(); } catch (e) { this._stop(e); break; }
       if (!w) return;
-      const { id, buf, n } = this.queue[0]; if (!w.jobs.size) w.ticks = 0;
-      w.jobs.set(id, this.queue.shift()); w.port.postMessage({ id, buf, n }, [buf.buffer]); this._watch(); this.onroom();
+      const j = this.queue.shift(), { id, buf, n, part } = j; if (!w.jobs.size) w.ticks = 0;
+      w.jobs.set(id, j); try { w.port.postMessage({ id, buf, n, part }, [buf.buffer]); this._watch(); } catch (e) { w.jobs.delete(id); j.reject(e); }   // no memory to send it: it is read again, and does not wait for a worker that never got it (#442)
+      this.onroom();
     }
     if (this.off) this._page();
   }
@@ -65,14 +67,14 @@ export class Unpackers {
     }, this.quiet / 4);
   }
   _stop(err) {   // from now on the page does it; what a worker had is read again (Zarr._load tries again), what waits here is done here
-    this.off = true; clearInterval(this.timer); this.timer = 0; const all = this.list; this.list = [];
+    const first = !this.off; this.off = true; clearInterval(this.timer); this.timer = 0; const all = this.list; this.list = [];
     for (const w of all) { w.port.terminate(); for (const j of w.jobs.values()) j.reject(err); w.jobs.clear(); }
-    this._page();
+    if (first) this.onstop(err); this._page();
   }
   async _page() {   // one after the other, and the page can answer between two
     if (this.paging) return; this.paging = true;
     for (let j; (j = this.queue.shift());) {
-      try { j.resolve(unpackChunk(j.buf, j.n)); } catch (e) { j.reject(e); }
+      try { j.resolve(unpackChunk(j.buf, j.n, j.part)); } catch (e) { j.reject(e); }
       this.onroom(); if (this.queue.length) await new Promise((r) => setTimeout(r, 0));
     }
     this.paging = false;

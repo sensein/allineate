@@ -9,7 +9,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+
+vi.setConfig({ testTimeout: 60_000 }); // ESLint reads the whole project for the first text: several seconds, more on a busy machine
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const SINK = /\b(innerHTML|outerHTML|insertAdjacentHTML)\b|\.\s*write(ln)?\s*\(|\[\s*(['"`])write(ln)?\3\s*\]/;

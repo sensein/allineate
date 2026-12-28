@@ -1,7 +1,8 @@
 // The entries of Explore for datasets other than the built-in one (issues #289, #272): what they look like, and the one check of their
-// files. A new dataset needs no code: a line in demo/collections/index.json, and a file with its entries next to it.
+// files. A new dataset needs no code: a file in datasets/ (docs/dev/GUIDE.md, "Adding a dataset"), and a file with its entries here.
 //
-// index.json: { "v": 1, "datasets": [ { "id": "001278", "name": "Short name", "entries": "001278.json", "license": "CC-BY-4.0",
+// index.json, which the build joins from the files in datasets/:
+//   { "v": 1, "datasets": [ { "id": "001278", "name": "Short name", "entries": "001278.json", "license": "CC-BY-4.0",
 //   "citation": "as the archive gives it" } ] }. A dataset whose images lie in another one has that one's citation in "cite_also": [ "..." ]
 // (also read from the front page's object "front"). Other fields belong to the front page. A line without "entries" has no list here.
 //
@@ -12,12 +13,14 @@
 //     "path": "path in the dandiset",
 //     "props": { "subject": "M1", "sample": "...", "region": "...", "date": "YYYY-MM-DD" },        all but the subject optional
 //     "facts": { "section": "12", "contrast": "Nissl", "position": 4800, "from": "measured" },     Facts (facts.ts): only what is
-//                                              known; position in um along the cut; from: measured, stated or assumed
+//                                              known; position in um along the cut; from: measured, stated or assumed;
+//                                              "order": 12, its place in the stack where the data state it (then not by position)
 //     "thumb": "001278/12.jpg",                                      a small picture next to the file; optional
 //     "note": "one or two sentences to show with the image, when a person must know them; optional",
 //     "open": { "assets": [ { "asset": "<asset id>", "dandiset": "001278", "version": "draft" } ] } }
 // An image is looked up by its path, then by its asset id, which the archive can change. Several assets are the planes of one stack, in
-// order, each with a "path" of its own; a volume stands alone. When this app cannot open the image yet:
+// order, each with a "path" of its own; a volume stands alone. Volumes that lie in one space open together, as layers; with "asCard": true
+// they open as the card of the front page shows them, and must be those of its view. When this app cannot open the image yet:
 //     "open": { "neuroglancer": "https://neuroglancer-demo.appspot.com/#!...", "why": "one sentence" }
 //
 // demo/collections/000108.json has the photos of the built-in dataset (scripts/build_photos.py): they stand with the slabs of their sample.
@@ -35,8 +38,11 @@ export interface Dataset {
   license: string;
   /** all that must be cited, the dataset itself first */
   citations: string[];
+  /** the view of its card on the front page (front/featured.ts) */
+  view?: unknown;
 }
-export type EntryOpen = { assets: SpecAsset[] } | { neuroglancer: string; why: string };
+/** `asCard`: with the view of the dataset's card, which shows the same images */
+export type EntryOpen = { assets: SpecAsset[]; asCard?: boolean } | { neuroglancer: string; why: string };
 export interface Entry {
   dataset: string;
   id: string;
@@ -60,6 +66,10 @@ const NEUROGLANCER = 'https://neuroglancer-demo.appspot.com';
 const MAX = 20000;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const DANDISET = /^\d{6}$/;
+/** the id of a dataset of the site: a dandiset, and a word behind it where a dandiset has more than one */
+const DATASET = /^\d{6}(-[a-z0-9]+)?$/;
+/** the dandiset that a dataset of the site is in: its id is not always the number */
+export const dandisetOf = (dataset: string): string => dataset.slice(0, 6);
 const VERSION = /^(draft|\d+\.\d+\.\d+)$/;
 /** a file next to index.json: no way out of its folder */
 const FILE = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
@@ -77,16 +87,17 @@ export function parseIndex(json: unknown): Dataset[] {
     const id = text(d.id, 40);
     const entries = d.entries === undefined ? '' : text(d.entries, 200);
     const file = FILE.test(entries) && entries.endsWith('.json');
-    if (!DANDISET.test(id) || seen.has(id) || (d.entries !== undefined && !file)) return [];
+    if (!DATASET.test(id) || seen.has(id) || (d.entries !== undefined && !file)) return [];
     seen.add(id);
     const citations = [d.citation, ...list(d.cite_also), ...list(obj(d.front).cite_also)].map((c) => text(c, 4000)).filter(Boolean);
     return [
       {
         id,
-        name: text(d.name, 120) || `DANDI:${id}`,
+        name: text(d.name, 120) || `DANDI:${dandisetOf(id)}`,
         entries,
         license: text(d.license, 80),
         citations: [...new Set(citations)].slice(0, 10),
+        ...(obj(d.front).view ? { view: obj(d.front).view } : {}),
       },
     ];
   });
@@ -96,13 +107,15 @@ function parseOpen(x: unknown, dataset: string, version: string, path: string): 
   const o = obj(x);
   if (Array.isArray(o.assets)) {
     const assets = o.assets.map(obj).map((a): SpecAsset | null => {
-      const [asset, d, v] = [text(a.asset, 40), text(a.dandiset, 40) || dataset, text(a.version, 40) || version];
+      const [asset, d, v] = [text(a.asset, 40), text(a.dandiset, 40) || dandisetOf(dataset), text(a.version, 40) || version];
       const at = placeIn(a.path ?? ((o.assets as unknown[]).length === 1 ? path : undefined));
       return UUID.test(asset) && DANDISET.test(d) && VERSION.test(v)
         ? { asset, dandiset: d, version: v, ...(at ? { path: at } : {}) }
         : null;
     });
-    return assets.length && assets.every((a) => a) ? { assets: assets as SpecAsset[] } : null;
+    return assets.length && assets.every((a) => a)
+      ? { assets: assets as SpecAsset[], ...(o.asCard === true ? { asCard: true } : {}) }
+      : null;
   }
   try {
     const u = new URL(typeof o.neuroglancer === 'string' ? o.neuroglancer : '');
@@ -133,6 +146,7 @@ export function parseEntries(json: unknown, dataset: string): { entries: Entry[]
       ...(section ? { section } : {}),
       ...(contrast ? { contrast } : {}),
       ...(typeof f.position === 'number' && Number.isFinite(f.position) ? { position: f.position } : {}),
+      ...(Number.isSafeInteger(f.order) ? { order: f.order as number } : {}),
       ...(from ? { from } : {}),
     };
     return [

@@ -242,6 +242,62 @@ def test_common_grid_takes_the_finest_level_and_the_union_extent():
         M.common_grid([fine, L.VolumeRef((4, 8, 8), (2.0, 1.0, 1.0), asset="other")])
 
 
+def _page_level(level, base=(131, 475, 963), first=3):
+    """A level of a volume as the page writes it: each level half the size of the one before, rounded up, and the center of the
+    first voxel as origin (demo/trace-ui.js, volumeDict)."""
+    f = 2 ** (level - first)
+    size = (2.5 * f, 1.8 * f, 1.8 * f)
+    off = (100.0, -36.0, 0.0)  # where a slab begins in the volume
+    return L.VolumeRef(tuple(-(-n // f) for n in base), size, tuple(o + s / 2 for o, s in zip(off, size)), asset=ASSET, level=level)
+
+
+@pytest.mark.parametrize("levels", [(4, 5), (3, 5), (3, 4, 6)])
+def test_files_of_different_zoom_levels_of_the_page_go_on_the_finest_of_them(levels):
+    """Issue #453: the coarser level is rounded up to whole voxels, which made the merged grid larger than any level of the
+    volume, and the page refused the file. The labels lie where they were drawn."""
+    vols = [_page_level(k) for k in levels]
+    for order in (vols, vols[::-1]):
+        g = M.common_grid(order)
+        assert g.to_dict() == vols[0].to_dict()
+    for v in vols[1:]:
+        f = 2 ** (v.level - levels[0])
+        for axis in range(3):
+            assert M._axis_index(v, vols[0], axis).tolist() == [i // f for i in range(vols[0].shape[axis])]
+        for axis in range(3):  # and back: the finer voxel at or after the center of the coarser one
+            back = M._axis_index(vols[0], v, axis)
+            assert all(b in (-1, f * j + f // 2) for j, b in enumerate(back.tolist()))
+
+
+# (z, y, x) voxels of slabs at levels 0 to 6, as the page has them from the archive's metadata, and the voxel size of level 0
+SLABS = {
+    "MITU01, YO, sample 90": ((2.564, 3.625, 2.564), [(2259, 18542, 49819), (1130, 9271, 24910), (565, 4636, 12455), (283, 2318, 6228),
+                              (142, 1159, 3115), (71, 580, 1558), (36, 290, 779)]),
+    "MITU01, NN, sample 147": ((2.564, 3.625, 2.564), [(2048, 18570, 28017), (1024, 9285, 14009), (512, 4643, 7005), (256, 2322, 3504),
+                               (128, 1161, 1752), (64, 581, 876), (32, 291, 438)]),
+    "MITU01, YO, sample 56": ((2.443761035780708, 3.456, 2.443761035780708), [(2064, 18639, 45453), (1032, 9320, 22727), (516, 4660, 11364),
+                              (258, 2330, 5682), (129, 1165, 2842), (65, 583, 1422), (33, 292, 712)]),
+    "MITU01h3, LEC, sample 4": ((2.444, 3.456, 2.444), [(2096, 7596, 15374), (1048, 3798, 7687), (524, 1899, 3844), (262, 950, 1922),
+                                (131, 475, 962), (66, 238, 482), (33, 119, 242)]),
+}
+
+
+@pytest.mark.parametrize("slab", SLABS)
+def test_the_merged_grid_of_a_real_slab_is_a_level_that_the_page_opens(slab):
+    """Each strip of a slab is rounded up to whole voxels, and then the slab: the coarser level ends up to 1.875 of its voxels
+    later than the finer one (#453)."""
+    size, shapes = SLABS[slab]
+    vols = [L.VolumeRef(n, tuple(s * 2**k for s in size), tuple(s * 2**k / 2 for s in size), asset=ASSET, level=k) for k, n in enumerate(shapes)]
+    for i, fine in enumerate(vols):
+        for coarse in vols[i + 1:]:
+            assert M.common_grid([coarse, fine]).to_dict() == fine.to_dict(), (fine.level, coarse.level)
+
+
+def test_a_coarser_level_that_is_really_larger_still_makes_the_grid_larger():
+    fine = L.VolumeRef((4, 8, 8), (1.0, 1.0, 1.0), (0.5, 0.5, 0.5), asset=ASSET, level=2)
+    coarse = L.VolumeRef((2, 4, 6), (2.0, 2.0, 2.0), (1.0, 1.0, 1.0), asset=ASSET, level=3)
+    assert M.common_grid([fine, coarse]).shape == (4, 8, 12)
+
+
 def test_coarse_labels_are_upsampled_by_nearest_neighbor_and_levels_recorded():
     fine_vol = L.VolumeRef((4, 8, 8), (2.0, 1.0, 1.0), asset=ASSET, level=2)
     coarse_vol = L.VolumeRef((2, 4, 4), (4.0, 2.0, 2.0), asset=ASSET, level=3)
@@ -599,3 +655,48 @@ def test_pixels_and_micrometres_are_not_mixed():
     assert "pixel_axes" not in c.to_dict()
     with pytest.raises(M.MergeError, match="pixel size"):
         M.common_grid([a, c])
+
+
+def test_the_merge_reads_holes_and_pieces():
+    # a coverage region with a hole, and a piece beside it: the hole is not covered, the piece is; a crop keeps a shape for its piece
+    vol = L.VolumeRef((1, 20, 20), (1.0, 1.0, 1.0))
+    g = {"plane": {"axis": "z", "position_um": 0.0}, "vertices_um": [[0, 0], [0, 9], [9, 9], [9, 0]],
+         "rings_um": [[[3, 3], [3, 6], [6, 6], [6, 3]], [[14, 14], [14, 18], [18, 18], [18, 14]]]}
+    doc = L.LabelDocument(vol)
+    p = doc.add_provenance("human", annotator="a", date="2026-12-24T10:00:00Z", tool="x")
+    a = doc.annotations[doc.add_annotation("polygon", "background", p, g, properties={"complete": True})]
+    at = np.array([[0, 1.5, 1.5], [0, 4.5, 4.5], [0, 16.5, 16.5], [0, 12.5, 12.5]])
+    assert M._in_region_um(at, a, vol).tolist() == [True, False, True, False]
+    m, region = L.annotation_mask(a, vol)
+    full = np.zeros(vol.shape, bool)
+    full[region] = m
+    assert [bool(full[0, int(y), int(x)]) for _, y, x in at] == [True, False, True, False]
+    view = L.VolumeRef((1, 6, 6), (1.0, 1.0, 1.0), origin_um=(0.0, 13.0, 13.0))
+    assert len(M.crop_to_view(doc, view).annotations) == 1
+
+
+def test_fill_means_nothing_on_a_box_in_the_merge():
+    # a box with fill false is still a coverage region and a merge object, as before 1.4.0
+    vol = L.VolumeRef((1, 20, 20), (1.0, 1.0, 1.0))
+    doc = L.LabelDocument(vol)
+    p = doc.add_provenance("human", annotator="a", date="2026-12-24T10:00:00Z", tool="x")
+    box = {"min_um": [0, 0, 0], "max_um": [1, 9, 9]}
+    cov = doc.annotations[doc.add_annotation("box", "background", p, box,
+                                             properties={"complete": True, "task": "regions", "fill": False})]
+    assert M.is_coverage_annotation(cov, doc) and int(M.coverage_mask(doc, "regions").sum()) == 81
+    doc.add_annotation("box", "cortex", p, box, ann_id="bx", properties={"task": "regions", "fill": False})
+    assert [o.kind for o in M.objects_from_document(doc, "regions", "a") if o.id == "bx"] == ["box"]
+
+
+def test_an_outline_that_is_not_filled_is_no_coverage_region():
+    # an outline alone has no inside, so it says nothing about where its author looked (docs/labels/SCHEMA.md, traced shapes)
+    vol = L.VolumeRef((1, 20, 20), (1.0, 1.0, 1.0))
+    doc = L.LabelDocument(vol)
+    p = doc.add_provenance("human", annotator="a", date="2026-12-24T10:00:00Z", tool="x")
+    g = {"plane": {"axis": "z", "position_um": 0.0}, "vertices_um": [[0, 0], [0, 9], [9, 9], [9, 0]]}
+    a = doc.annotations[doc.add_annotation("polygon", "background", p, g, properties={"complete": True, "task": "regions",
+                                                                                      "fill": False})]
+    assert not M.is_coverage_annotation(a, doc) and not M.coverage_mask(doc, "regions").any()
+    assert not M.author_coverage(doc, "regions").any()
+    a.properties["fill"] = True
+    assert M.is_coverage_annotation(a, doc) and int(M.coverage_mask(doc, "regions").sum()) == 81

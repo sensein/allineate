@@ -1,11 +1,12 @@
 {
  "about": "Credits for allineate (issue #161): the one machine-readable source for the About panel (demo/about.js). tests/test_credits.py fails when a bundled or vendored package or a registry model has no entry, or a licence file is missing. Citations were checked against Crossref, DataCite, arXiv and the DANDI API on 2026-12-20.",
- "updated": "2026-12-20",
+ "updated": "2026-12-26",
  "project": {
   "name": "allineate",
   "url": "https://github.com/sensein/allineate",
   "licence": "Apache-2.0",
-  "citation_file": "https://github.com/sensein/allineate/blob/main/CITATION.cff"
+  "citation_file": "https://github.com/sensein/allineate/blob/main/CITATION.cff",
+  "summary": "Open and compare brain images, from a whole hemisphere down to cells. Label structures, and line up images of the same brain. Then train models from the labels. It all happens in your browser, with nothing to install."
  },
  "data": [
   {
@@ -48,7 +49,7 @@
    "doi": null,
    "doi_note": "No published version (DANDI API, checked 2026-12-22). Cite the draft by its URL.",
    "citation": "Mazzamuto, Giacomo; Costantini, Irene; Di Meo, Danila; Castelli, Filippo Maria; Pesce, Luca; Scardigli, Marina; Pavone, Francesco Saverio; Roffilli, Matteo; Silvestri, Ludovico; Brady, Niamh; Ramazzotti, Josephine; Hof, Patrick R.; Boas, David A.; Fischl, Bruce; Morgan, Leah; Yang, Jiarui; Chang, Shuaibin; Laffey, Jessie; Magnain, Caroline; Varadarajan, Divya; Wang, Hui; Frost, Robert; Kouwe, Andre van der; Player, Allison Stevens; Atzeni, Alessia; Gonzalez, Juan Eugenio Iglesias; Balbastre, Yael; Vera, Matthew; Cordero, Devani; Nestor, Kimberly; Ammon, William; Nolan, Jackson; Mora, Jocelyn; Pallares, Erendira Garcia; Augustinack, Jean; Diamond, Bram; Fogarty, Morgan; Boyd, Emma; Varghese, Merina; Dalca, Adrian V.; Edlow, Brian; Frosche, Matthew; Wicinski, Bridget; Chen, I-Chun Anderson; Gavryusev, Vladislav (2025) Human brain cell census for BA 44/45 (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000026/draft",
-   "used_for": "The MRI of MITU01 (there sub-KC001): a featured dataset of the front page and its picture, and the space of the slab stack"
+   "used_for": "The MRI of MITU01 (there sub-KC001): the MRI under the stack of slabs, a card of the front page and its picture. The copy in DANDI:000108 is shown"
   },
   {
    "id": "dandi-archive",
@@ -193,7 +194,7 @@
    "url": "https://www.python.org",
    "bundled_in": "pyodide",
    "licence_file": "vendor/LICENSE-cpython",
-   "used_for": "The Python interpreter inside Pyodide, and its standard library (python_stdlib.zip, served with this licence next to it)"
+   "used_for": "The Python interpreter inside Pyodide, and its standard library (python_stdlib.zip, served with this license next to it)"
   },
   {
    "id": "emscripten",
@@ -226,7 +227,7 @@
    "cites": [
     "virtanen2020"
    ],
-   "used_for": "Image filters and labelling in the Python panel (Pyodide wheel, pinned; loaded on import)"
+   "used_for": "Image filters and labeling in the Python panel (Pyodide wheel, pinned; loaded on import)"
   },
   {
    "id": "onnxruntime-web",
@@ -278,7 +279,7 @@
    "url": "https://github.com/geotiffjs/geotiff.js",
    "pinned_in": "package-lock.json",
    "licence_file": "vendor/LICENSE-geotiff",
-   "used_for": "Reading TIFF and OME-TIFF images (bundled into vendor/geotiff.js by scripts/build.mjs, with pako, zstddec, xml-utils, float16, quick-lru, parse-headers (MIT, Zlib, BSD-3-Clause, CC0-1.0), lerc and web-worker (Apache-2.0); their licences are in the same file)"
+   "used_for": "Reading TIFF and OME-TIFF images (bundled into vendor/geotiff.js by scripts/build.mjs, with pako, zstddec, xml-utils, float16, quick-lru, parse-headers (MIT, Zlib, BSD-3-Clause, CC0-1.0), lerc and web-worker (Apache-2.0); their licenses are in the same file)"
   },
   {
    "id": "fflate",
@@ -480,12 +481,12 @@
    "cites": [
     "virtanen2020"
    ],
-   "used_for": "Filters, labelling and statistics in the Python code"
+   "used_for": "Filters, labeling and statistics in the Python code"
   },
   {
    "id": "zarr-python",
    "name": "zarr-python",
-   "version": "2.18.6",
+   "version": "3.1.6 / 3.4.2 (by Python version)",
    "licence": "MIT",
    "url": "https://zarr.dev",
    "pinned_in": "uv.lock",
@@ -496,7 +497,7 @@
   {
    "id": "numcodecs-py",
    "name": "numcodecs (Python)",
-   "version": "0.15.2",
+   "version": "0.16.6 / 0.17.1 (by Python version)",
    "licence": "MIT",
    "url": "https://github.com/zarr-developers/numcodecs",
    "pinned_in": "uv.lock",
@@ -589,7 +590,7 @@
    "cites": [
     "xu2024"
    ],
-   "used_for": "Reference model: 3-D vessel network (code MIT; the ONNX weights state no licence and are fetched at run time, not redistributed)"
+   "used_for": "Reference model: 3-D vessel network (code MIT; the ONNX weights state no license and are fetched at run time, not redistributed)"
   },
   {
    "id": "neurodesk",
@@ -631,7 +632,7 @@
    "cites": [
     "mauri2026"
    ],
-   "used_for": "Vessel segmenter (code MIT; weights from the MGH LCN public FTP, no licence stated; the authors were asked in chiara-mauri/VesSynth issue 8) evaluated zero-shot and fine-tuned on synthetic lectin volumes (issue #225); neither its weights nor the fine-tuned ones are redistributed or shipped in the page"
+   "used_for": "Vessel segmenter (code MIT; weights from the MGH LCN public FTP, no license stated; the authors were asked in chiara-mauri/VesSynth issue 8) evaluated zero-shot and fine-tuned on synthetic lectin volumes (issue #225); neither its weights nor the fine-tuned ones are redistributed or shipped in the page"
   },
   {
    "id": "oct_vesselseg",
@@ -647,7 +648,7 @@
  ],
  "models": [
   {
-   "name": "Hierarchical transformers (hand-programmed)",
+   "name": "Hierarchical transformers (hand-programmed, retired)",
    "ids": [
     "hier_cells",
     "hier_vessels",
@@ -666,7 +667,7 @@
    "used_for": "Cells, vessels, and tissue / depth bands / white matter on the current view"
   },
   {
-   "name": "Flat programs, hand-written by agents",
+   "name": "Flat programs, hand-written by agents (retired)",
    "ids": [
     "fable_blobs_v2",
     "fable_vessels_v2",
@@ -688,7 +689,7 @@
     "https://github.com/sensein/allineate/blob/main/docs/models/cards/exposure.md",
     "https://github.com/sensein/allineate/blob/main/docs/models/cards/regions.md"
    ],
-   "used_for": "Nuclei / somata, vessels, the display window, and (retired) tissue and region contours"
+   "used_for": "Nuclei / somata, vessels, the display window, and tissue and region contours"
   },
   {
    "name": "3-D U-Net baseline (trained here; draft)",
@@ -828,7 +829,7 @@
    "ids": [
     "nd_vesselboost"
    ],
-   "origin": "trained by the VesselBoost authors on MR angiography; weights fetched at run time, no licence stated",
+   "origin": "trained by the VesselBoost authors on MR angiography; weights fetched at run time, no license stated",
    "runs_with": "ONNX Runtime Web",
    "cites": [
     "xu2024"
@@ -1053,18 +1054,18 @@
    },
    {
     "area": "Model weights",
-    "text": "The weights of the models in the app were hand-programmed, not trained: written as explicit numbers and generator scripts by agents and the maintainer during the pilot (pilot/PILOT-README.md). The reference models are their authors' own trained networks."
+    "text": "The weights of the models in the menu were trained in this repository. The weights of the retired programs were hand-programmed, not trained: written as explicit numbers and generator scripts by agents and the maintainer during the pilot (pilot/PILOT-README.md). The reference models are their authors' own trained networks."
    },
    {
     "area": "Training and evaluation code",
-    "text": "The training pipeline (train/), the evaluation harness, the acceptance gates and the snapshot-bank tools were written mostly by agents. The 3-D U-Net baseline trained with them is not in the app."
+    "text": "The training pipeline (train/), the evaluation harness, the acceptance gates and the snapshot-bank tools were written mostly by agents. The app offers the 3-D U-Net baseline trained with them as an experimental model."
    }
   ],
   "not_used_for": [
    "The app sends no data to an AI service, and no generative model runs in the page.",
    "No AI-generated image or label is used as ground truth: there are no labels yet, and outputs of models and programs are recorded as pseudo-labels (docs/labels/DECISION-pseudo-labels.md)."
   ],
-  "models_in_app": "The segmentation models listed in the model registry (demo/models/registry.json) are not generative AI. The hand-programmed models are fixed numerical programs with hand-set weights that WebGPU runs on the current view; the reference models (Cellpose, StarDist, VesselBoost) are trained convolutional networks from their authors, run with ONNX Runtime Web; cellfinder detection is a classical algorithm. Each maps an image to labels or detections; none produces text or new images.",
+  "models_in_app": "The segmentation models listed in the model registry (demo/models/registry.json) are not generative AI. Those in the menu are convolutional networks trained in this repository, run with ONNX Runtime Web. The retired hand-programmed models are fixed numerical programs with hand-set weights that WebGPU runs on the current view; the retired reference models (Cellpose, StarDist, VesselBoost) are trained convolutional networks from their authors, run with ONNX Runtime Web; cellfinder detection is a classical algorithm. Each maps an image to labels or detections; none produces text or new images.",
   "checking": [
    {
     "how": "Maintainer review",
@@ -1099,10 +1100,31 @@
   ],
   "contributors_source": "Authors of commits on main (git log), people only; automated dependency updates are not listed.",
   "contributors_url": "https://github.com/sensein/allineate/graphs/contributors",
-  "agents": "Most commits were made with AI coding agents (Claude Code agents, Anthropic); that work is acknowledged as agent-assisted (see How AI was used).",
+  "agents": "Most commits were made with AI coding agents (Claude Code agents, Anthropic); that work is acknowledged as agent-assisted (see AI use).",
   "dataset_contributors": "The contributors of DANDI:000108 are listed under Data.",
-  "funding": null,
-  "funding_note": "Funding acknowledgements will be added once provided."
+  "funding": [
+   {
+    "award": "R24MH117295",
+    "title": "DANDI: Distributed Archives for Neurophysiology Data Integration",
+    "url": "https://reporter.nih.gov/project-details/11325089"
+   },
+   {
+    "award": "UM1MH134812",
+    "title": "BICAN: Center for Multi-Scale Multi-Omic Human and non-human primate Brain Atlas",
+    "url": "https://reporter.nih.gov/project-details/11336329"
+   },
+   {
+    "award": "UM1NS132358",
+    "title": "BRAIN CONNECTS: The center for Large-scale Imaging of Neural Circuits (LINC)",
+    "url": "https://reporter.nih.gov/project-details/11387800"
+   },
+   {
+    "award": "U24MH136628",
+    "title": "BBQS AI Resource and Data Coordinating Center (BARD.CC)",
+    "url": "https://reporter.nih.gov/project-details/10888562"
+   }
+  ],
+  "funding_note": "This work was supported by the National Institutes of Health awards R24MH117295 (DANDI), UM1MH134812 (BICAN), UM1NS132358 (LINC), and U24MH136628 (BBQS)."
  },
  "licences": [
   {

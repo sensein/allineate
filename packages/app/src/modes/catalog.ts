@@ -73,7 +73,7 @@ export interface Filters {
 }
 
 export const PRIMARY_STAINS = ['YO', 'NN', 'LEC'];
-export const STAIN_NOTES: Record<string, string> = { YO: 'nuclei', NN: 'neurons', LEC: 'vessels' };
+export { STAIN_NOTES } from '../stains.js';
 /** other words for the stains above, so that an image whose file name says "stain-NN" stands with them, however its entry puts it */
 export const STAIN_WORDS: Record<string, readonly string[]> = {
   YO: ['nuclei', 'YOYO-1'],
@@ -140,6 +140,39 @@ export function parseCatalog(json: unknown): Catalog & { dropped: number } {
 
 /** `20210919h18m20s55` -> `2021-09-19` ('' if it is not a session label). */
 export const sessionDate = (s: string): string => (/^\d{8}/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : '');
+
+/** one acquisition of a slab in one stain */
+export interface Acquisition<T> {
+  session: string;
+  /** its date, with the time when another one is of the same day */
+  when: string;
+  strips: T[];
+  /** how many different strips (one can be imaged twice) */
+  count: number;
+}
+/** The acquisitions of a slab in one stain: the whole ones (with the most strips) first, and of those the newest first. */
+export function acquisitionsOf<T extends { zarr: string; sub: string; sample: string; stain: string; session: string; chunk: number }>(
+  rows: readonly T[],
+  slab: Pick<CatalogSlab, 'sub' | 'sample' | 'stain'>,
+  left: readonly string[] = [],
+): Acquisition<T>[] {
+  const by = new Map<string, T[]>();
+  for (const r of rows) {
+    if (r.sub !== slab.sub || r.sample !== slab.sample || r.stain !== slab.stain || left.includes(r.zarr)) continue;
+    by.set(r.session, [...(by.get(r.session) ?? []), r]);
+  }
+  const day = (session: string) => sessionDate(session) || session;
+  const time = (session: string) => session.replace(/^\d{8}h(\d\d)m(\d\d).*$|^.*$/, (_, h, m) => (h ? ` ${h}:${m}` : ''));
+  const days = [...by.keys()].map(day);
+  return [...by]
+    .map(([session, strips]) => ({
+      session,
+      when: day(session) + (days.filter((x) => x === day(session)).length > 1 ? time(session) : ''),
+      strips: strips.sort((a, b) => a.chunk - b.chunk),
+      count: new Set(strips.map((r) => r.chunk)).size,
+    }))
+    .sort((a, b) => b.count - a.count || b.session.localeCompare(a.session));
+}
 
 /** the built-in dataset first */
 export const datasetOrder = (a: string, b: string): number => Number(b === BUILT_IN.id) - Number(a === BUILT_IN.id) || a.localeCompare(b);

@@ -1,13 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
+  besideVolume,
+  endsAtStart,
   rescaleLabels,
+  countTilted,
   TraceStore,
   changedVoxels,
   constantAxis,
   countLabels,
   displayToGlobal,
   fractionalTransform,
+  mergedSets,
   outlineSkipReason,
+  peopleNames,
+  personSet,
   fromLevelCoord,
   inPlaneAxes,
   inSlab,
@@ -135,9 +141,134 @@ describe('panel geometry', () => {
   });
 });
 
+describe('the label sets of a merged file (#453)', () => {
+  const of = (...names: string[]) => mergedSets(new Map(names.map((n) => [n, n.split('__')[0]!])), new Set(['regions']));
+  const quiet = (...names: string[]) => [...of(...names).quiet];
+  const people = ['regions__alice', 'regions__bob'];
+  it('says whose each set is', () => {
+    const m = of('regions', ...people, 'regions__candidate', 'cells__alice', 'layers__carol__2');
+    expect(m.people).toEqual(['alice', 'bob', 'carol__2']);
+    expect([...m.whose]).toEqual([
+      ['regions__alice', 'alice'],
+      ['regions__bob', 'bob'],
+      ['regions__candidate', 'candidate'],
+      ['cells__alice', 'alice'],
+      ['layers__carol__2', 'carol__2'],
+    ]);
+  });
+  it('paints the accepted set of a list, else the computed one, else those of the persons', () => {
+    expect(quiet('regions', ...people, 'regions__candidate')).toEqual([...people, 'regions__candidate']);
+    const layers = ['layers', 'layers__alice', 'layers__bob'];
+    expect(quiet(...layers, 'layers__candidate')).toEqual(layers.slice(1));
+    expect(quiet(...layers)).toEqual([]);
+    expect(quiet('regions', ...people, 'regions__candidate', ...layers, 'layers__candidate')).toEqual([
+      ...people,
+      'regions__candidate',
+      ...layers.slice(1),
+    ]);
+  });
+  it('a set `regions` without an accepted record does not take the place of the computed one', () => {
+    const names = ['regions', ...people, 'regions__candidate'];
+    expect([...mergedSets(new Map(names.map((n) => [n, 'regions']))).quiet]).toEqual(people);
+  });
+  it('does not paint what the merge derived for a list that nobody labeled, unless there is nothing else', () => {
+    expect(quiet('layers__alice', 'layers__candidate', 'tissue__candidate')).toEqual(['layers__alice', 'tissue__candidate']);
+    expect(quiet('layers__candidate', 'tissue__candidate')).toEqual([]);
+  });
+  it('leaves other files alone: their own sets, and names that only look like it', () => {
+    expect(of('regions', 'tissue')).toMatchObject({ whose: new Map(), people: [], quiet: new Set() });
+    expect(mergedSets(new Map([['first__try', 'regions'], ['regions__', 'regions'], ['__proto__', 'regions']])).whose.size).toBe(0); // prettier-ignore
+  });
+});
+
+describe('the set of a merged file that a new shape goes into (#453)', () => {
+  const people = ['alice', 'lab-2'];
+  it('is the one of who drew it, never the plain one, which means accepted', () => {
+    expect(personSet('regions', 'alice', people)).toBe('regions__alice');
+    expect(personSet('regions', ' Alice ', people)).toBe('regions__alice');
+    expect(personSet('layers', 'Lab 2', people)).toBe('layers__lab-2');
+    expect(personSet('regions', 'Ana', people)).toBe('regions__Ana');
+  });
+  it('has an id that a set name can hold', () => {
+    expect(personSet('regions', 'Zoë Müller-Łoś (MIT)', people)).toBe('regions__Zoe-Muller-os-MIT');
+    expect(personSet('regions', 'ana@lab.org', people)).toBe('regions__ana-lab-org');
+    const long = personSet('regions', 'x'.repeat(54) + ' y'.repeat(40), people);
+    expect(long).toBe('regions__' + 'x'.repeat(54));
+    expect(personSet('regions', 'x'.repeat(300), people)).toHaveLength(64);
+  });
+  it('is a neutral one without a usable name, and never the computed one', () => {
+    for (const who of ['', '  ', 'anonymous', 'Anonymous', '山田', '--', '__', 'candidate', 'Candidate'])
+      expect(personSet('regions', who, people)).toBe('regions__new');
+  });
+  it('finds a person by the name that the file has for the id', () => {
+    const whose = new Map([['regions__a1', 'a1'], ['regions__b2', 'b2'], ['regions__c3', 'c3'], ['regions__candidate', 'candidate']]); // prettier-ignore
+    const by = (task: string, identity: unknown, source = 'human') => ({ task, prov: { source, params: { identity } } });
+    const names = peopleNames(
+      [
+        by('regions__a1', { display_name: 'Ana M.', annotator: 'ana' }),
+        by('regions__a1', { display_name: 'Ana M.', annotator: 'ana' }),
+        by('regions__b2', { annotator: 'bob' }), // bob's labels, with some that eve edited: neither name says whose the set is
+        by('regions__b2', { annotator: 'eve' }),
+        by('regions__c3', { display_name: 'Chris' }),
+        by('regions__c3', 'Dan'),
+        by('regions__c3', { display_name: 7 }),
+        by('regions__candidate', { display_name: 'Mia' }),
+        by('regions', { display_name: 'Rob' }),
+        by('regions__c3', { display_name: 'Net' }, 'pseudo'),
+        { task: 'regions__c3', prov: null },
+      ],
+      whose,
+    );
+    expect([...names]).toEqual([['ana m.', 'a1'], ['chris', 'c3'], ['ana', 'a1']]); // prettier-ignore
+    expect(personSet('regions', 'ANA M.', ['a1', 'b2'], names)).toBe('regions__a1');
+    expect(personSet('regions', 'eve', ['a1', 'b2'], names)).toBe('regions__eve');
+    // a name that several people have is nobody's, also when it is the name of three, or of one of them twice
+    const sam = (...ids: string[]) => peopleNames(ids.map((id) => by(`regions__${id}`, { display_name: 'Sam' })), whose); // prettier-ignore
+    for (const ids of [
+      ['a1', 'b2'],
+      ['a1', 'b2', 'c3'],
+      ['a1', 'b2', 'a1'],
+      ['a1', 'b2', 'c3', 'c3'],
+    ])
+      expect(personSet('regions', 'Sam', ['a1', 'b2', 'c3'], sam(...ids)), ids.join()).toBe('regions__Sam');
+    expect(personSet('regions', 'Sam', ['a1', 'b2', 'c3'], sam('a1', 'a1'))).toBe('regions__a1');
+  });
+});
+
 const square = (n: number) => new Uint8Array(n * n).fill(1);
 
 describe('TraceStore', () => {
+  it('says how many steps undo can take back; the shapes of a file are none', () => {
+    const s = new TraceStore();
+    const edit = (task: string) => ({ id: s.newId(), task, box: [0, 0, 0, 0, 0, 0] as never, data: new Uint8Array(0), fill: 5 });
+    s.addBase(edit('file'));
+    expect(s.depth).toBe(0);
+    s.add(edit('a'));
+    s.add(edit('b'));
+    expect(s.depth).toBe(2);
+    s.undo();
+    expect(s.depth).toBe(1);
+    s.redo();
+    expect(s.depth).toBe(2);
+  });
+  it('says whether an edit of a kind is in any step, also one that was undone', () => {
+    const s = new TraceStore();
+    const edit = (on?: string) => ({
+      id: s.newId(),
+      task: 'regions',
+      box: [0, 0, 0, 0, 0, 0] as never,
+      data: new Uint8Array(0),
+      fill: 5,
+      ...(on ? { on } : {}),
+    });
+    s.add(edit('photo'));
+    expect(s.holds((e) => !e.on)).toBe(false);
+    s.add(edit());
+    s.undo();
+    expect(s.holds((e) => !e.on)).toBe(true);
+    s.add(edit('photo'));
+    expect(s.holds((e) => !e.on)).toBe(false);
+  });
   it('keeps the edits of a loaded file through undo and redo', () => {
     const s = new TraceStore();
     const edit = (task: string) => ({ id: s.newId(), task, box: [0, 0, 0, 0, 0, 0] as never, data: new Uint8Array(0), fill: 5 });
@@ -148,6 +279,30 @@ describe('TraceStore', () => {
     expect(s.edits.map((e) => e.task)).toEqual(['file', 'file']);
     expect(s.redo()).toBe(true);
     expect(s.edits.map((e) => e.task)).toEqual(['mine', 'file', 'file']);
+  });
+  it('gives back a file that could not be shown, from every step, and leaves what was drawn (#453)', () => {
+    const s = new TraceStore();
+    const edit = (task: string) => ({ id: s.newId(), task, box: [0, 0, 0, 0, 0, 0] as never, data: new Uint8Array(0), fill: 5 });
+    s.add(edit('one'));
+    s.add(edit('two'));
+    s.undo();
+    const file = [edit('file'), edit('file')];
+    s.addBase(...file);
+    const rev = s.rev;
+    s.takeBase(...file);
+    expect([s.edits.map((e) => e.task), s.depth, s.rev > rev]).toEqual([['one'], 1, true]);
+    s.redo();
+    expect(s.edits.map((e) => e.task)).toEqual(['one', 'two']);
+  });
+  it('changes several edits in one undo step, and none when nothing changes', () => {
+    const s = new TraceStore();
+    const edit = (task: string) => ({ id: s.newId(), task, box: [0, 0, 0, 0, 0, 0] as never, data: new Uint8Array(0), fill: 5 });
+    s.add(edit('a'), edit('b'), edit('a'));
+    expect(s.replaceEach((e) => e)).toBe(false);
+    expect(s.replaceEach((e) => (e.task === 'a' ? { ...e, fill: 6 } : e))).toBe(true);
+    expect(s.edits.map((e) => e.fill)).toEqual([6, 5, 6]);
+    s.undo();
+    expect(s.edits.map((e) => e.fill)).toEqual([5, 5, 5]);
   });
   it('places a plane mask on each orientation', () => {
     const m = new Uint8Array([1, 0, 1, 1, 1, 0]); // 2 rows x 3 columns
@@ -306,6 +461,12 @@ describe('another pixel size for the same image (#269)', () => {
             [3 * f, 4 * f],
             [7 * f, 4 * f],
           ],
+          rings_um: [
+            [
+              [f, f],
+              [2 * f, f],
+            ],
+          ],
         },
       },
       { geometry: { points_um: [[1.5, 3 * f, 5 * f]] } },
@@ -320,4 +481,99 @@ describe('another pixel size for the same image (#269)', () => {
     expect(um).toEqual({ ...doc(25), volume: { ...doc(25).volume, pixel_axes: ['z'] } }); // the old checksum is gone
     expect(JSON.parse(rescaleLabels(JSON.stringify(um), [1, 50, 50], [1, 2, 2], []))).toEqual(doc(1));
   });
+  it('moves an outline on a tilted plane with its pixels, and keeps its directions at right angles (#461)', () => {
+    const [c, s] = [Math.cos(0.3), Math.sin(0.3)];
+    const plane = { point_um: [5, 6, 7], a: [s, c * 0.8, c * 0.6], b: [0, -0.6, 0.8] };
+    const geometry = {
+      plane,
+      vertices_um: [
+        [1, 2],
+        [3, -4],
+        [5, 6],
+      ],
+      rings_um: [
+        [
+          [1, 1],
+          [2, 1],
+          [1, 2],
+        ],
+      ],
+    };
+    const text = JSON.stringify({ ...doc(1), annotations: [{ type: 'polygon', geometry }] });
+    type G = typeof geometry;
+    const at = (g: G) =>
+      [...g.vertices_um, ...g.rings_um[0]!].map(([u, v]) => g.plane.point_um.map((p, i) => p + u! * g.plane.a[i]! + v! * g.plane.b[i]!));
+    const got = (JSON.parse(rescaleLabels(text, [1, 2, 2], [3, 2, 5])) as { annotations: { geometry: G }[] }).annotations[0]!.geometry;
+    at(geometry).forEach((p, n) => p.forEach((x, i) => expect(at(got)[n]![i]).toBeCloseTo(x * [3, 1, 2.5][i]!, 9)));
+    const dot = (u: number[], v: number[]) => u.reduce((t, x, i) => t + x * v[i]!, 0);
+    expect(
+      [dot(got.plane.a, got.plane.a), dot(got.plane.b, got.plane.b), dot(got.plane.a, got.plane.b)].map((x) => Math.abs(+x.toFixed(9))),
+    ).toEqual([1, 1, 0]);
+    expect([countTilted(JSON.parse(text)), countTilted(doc(1)), countTilted({})]).toEqual([1, 0, 0]);
+  });
+  it('leaves outlines that are not rings as they are, for hwseg.labels to refuse, and does not throw on them', () => {
+    const plane = { axis: 'z', position_um: 1.5 };
+    const bad = [
+      { type: 'polyline', geometry: { plane, points_um: [[1.5, 2, 2]], rings_um: [5] } },
+      { type: 'polygon', geometry: { plane, vertices_um: [5], rings_um: [[5]] } },
+      { type: 'polygon', geometry: { plane, vertices_um: [[2, 'a']], rings_um: 'x' } },
+      { type: 'polygon', geometry: { plane: { axis: 'q', position_um: 1.5 }, vertices_um: [[2, 2]] } },
+    ];
+    const out = JSON.parse(rescaleLabels(JSON.stringify({ ...doc(1), annotations: bad }), [1, 2, 2], [1, 4, 4]));
+    expect(
+      out.annotations.map((a: { geometry: { rings_um?: unknown; vertices_um?: unknown } }) => [
+        a.geometry.vertices_um,
+        a.geometry.rings_um,
+      ]),
+    ).toEqual([
+      [undefined, [5]],
+      [[5], [[5]]],
+      [[[2, 'a']], 'x'],
+      [[[2, 2]], undefined],
+    ]);
+    expect(out.annotations[0].geometry.points_um).toEqual([[1.5, 4, 4]]);
+  });
+});
+
+describe('endsAtStart', () => {
+  const line = (n: number, f: (t: number) => [number, number]) => Array.from({ length: n }, (_, i) => f(i / (n - 1)));
+  const ring = (r: number, part = 1) => line(40, (t) => [r * Math.cos(2 * Math.PI * part * t), r * Math.sin(2 * Math.PI * part * t)]);
+  it('closes a line that comes back to its start', () => {
+    expect(endsAtStart(ring(40))).toBe(true);
+    expect(endsAtStart(ring(40, 0.95))).toBe(true); // 12.5 pixels short
+    expect(endsAtStart(ring(40, 0.8))).toBe(false);
+  });
+  it('leaves a short line drawn slowly open', () => {
+    expect(endsAtStart(line(20, (t) => [14 * t, 0]))).toBe(false);
+    expect(endsAtStart(line(20, (t) => [14 * t, 2 * Math.sin(9 * t)]))).toBe(false);
+    expect(endsAtStart(line(30, () => [5, 5]))).toBe(false); // a press that did not move
+  });
+  it('gives a finger more room', () => {
+    expect(endsAtStart(ring(60, 0.94))).toBe(false);
+    expect(endsAtStart(ring(60, 0.94), 2)).toBe(true);
+  });
+});
+
+describe('the image beside the first one, as a link states it (#461)', () => {
+  const id = `f${'1b'.repeat(32)}`;
+  const vol = {
+    shape: [1, 40, 30],
+    voxel_size_um: [1, 1, 1],
+    origin_um: [0.5, 0.5, 0.5],
+    level: 0,
+    asset: id,
+    pixel_axes: ['z', 'y', 'x'],
+  };
+  it('keeps what the label document needs, and nothing else', () => {
+    expect(besideVolume({ ...vol, url: 'https://example.org', orientation: [6] }, id)).toEqual(vol);
+  });
+  it.each([
+    ['another image', { asset: `f${'2c'.repeat(32)}` }],
+    ['another level', { level: 1 }],
+    ['no size', { shape: [1, 40] }],
+    ['a size below one', { shape: [0, 40, 30] }],
+    ['a size that is no number', { voxel_size_um: [1, 'a', 1] }],
+    ['a place that is not finite', { origin_um: [0, Infinity, 0] }],
+  ])('is refused with %s', (_, x) => expect(besideVolume({ ...vol, ...x }, id)).toBeNull());
+  it('is refused when it is none', () => expect([null, 'x', 3].map((v) => besideVolume(v, id))).toEqual([null, null, null]));
 });

@@ -103,10 +103,17 @@ var levelFactor = (levels, l) => {
   return f ? [f[0] ?? 1, f[1] ?? 1, f[2] ?? 1] : 2 ** l;
 };
 
+// packages/core/src/nested-site.ts
+var NESTED_SITE = /^(?:pr-\d+|staging)\//;
+function servedPath(href) {
+  const u = new URL(href);
+  u.pathname = u.pathname.replace(/%(?!25|5c)[2-7][0-9a-f]/gi, decodeURIComponent).replace(/\/{2,}/g, "/");
+  return u.pathname;
+}
+
 // packages/core/src/volumes.ts
 var VOLUME_KINDS = ["slab", "seg", "vol"];
 var KINDS = VOLUME_KINDS.join("|");
-var NESTED_SITE = /^pr-\d+\//;
 function scopedPath(url, scope) {
   let u, s;
   try {
@@ -117,7 +124,8 @@ function scopedPath(url, scope) {
   }
   if (u.origin !== s.origin || !u.pathname.startsWith(s.pathname)) return null;
   const rel = u.pathname.slice(s.pathname.length);
-  return NESTED_SITE.test(rel) ? null : rel;
+  const served = servedPath(url).slice(servedPath(scope).length);
+  return NESTED_SITE.test(rel) || NESTED_SITE.test(served) ? null : rel;
 }
 var PAGE_TOKEN = /^[0-9a-f]{32}$/;
 function newPageToken(random = (a) => crypto.getRandomValues(a)) {
@@ -146,9 +154,26 @@ function virtualRequestOf(url, scope) {
   const m = rel === null ? null : ("/" + rel).match(new RegExp("^" + VIRTUAL_PATH.source));
   return m ? toRequest(m) : null;
 }
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
 function withPageToken(text, site, token) {
-  return text.replace(VIRTUAL_SOURCE, (_m, scheme, kind) => `${scheme}${new URL(`virtual/${token}/${kind}/`, site).href}`);
+  return text.replace(
+    sourceStarts(text),
+    (_m, scheme, kind) => `${scheme}${new URL(`virtual/${token}/${kind}/`, site).href}`
+  );
+}
+var sourceStarts = (text) => new RegExp(`(?<=^|(?<!\\\\)${/["']/.exec(text)?.[0] ?? '"'})${VIRTUAL_SOURCE.source}`, "g");
+var OUR_VOLUMES = /(?<=^|(?<!\\)")((?:precomputed|zarr):\/\/)https?:\/\/[^"]*?\/virtual\//g;
+function onThisSite(state, site) {
+  return JSON.parse(JSON.stringify(state).replace(OUR_VOLUMES, (_m, scheme) => scheme + new URL("virtual/", site).href));
+}
+function layersWithPageToken(layers, site, token) {
+  const own2 = new URL("virtual/", site).href;
+  const point = (url) => typeof url === "string" && /^(?:precomputed|zarr):\/\//.test(url) && url.slice(url.indexOf("://") + 3).startsWith(own2) ? withPageToken(url, site, token) : url;
+  const source = (s) => s && typeof s === "object" && "url" in s ? { ...s, url: point(s.url) } : point(s);
+  return layers.map((l) => {
+    const from = l.source;
+    return from === void 0 ? l : { ...l, source: Array.isArray(from) ? from.map(source) : source(from) };
+  });
 }
 function hashWithPageToken(hash, site, token) {
   if (!hash.startsWith("#!")) return hash;
@@ -174,13 +199,13 @@ function volumeSourceUrl(which, id, base, token = null) {
 }
 var zarrSourceUrl = (which, id, base, token = null) => "zarr://" + volumeUrl(which, id, base, token) + "/";
 function slabVolumeId(ids, values = false) {
-  return ids.join("+") + (values === "joined" ? "~j" : values ? "~s" : "");
+  return ids.join("+") + (values === "joined" ? "~j" : values === "places" ? "~p" : values ? "~s" : "");
 }
 function parseSlabId(id) {
-  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[sj])?$/);
+  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[sjp])?$/);
   if (!m) return null;
-  const joined = m[2] === "~j";
-  return { ids: (m[1] ?? "").split("+"), seams: m[2] === "~s", even: joined, ...joined ? { joined } : {} };
+  const joined = m[2] === "~j" || m[2] === "~p";
+  return { ids: (m[1] ?? "").split("+"), seams: m[2] === "~s", even: m[2] === "~j", ...joined ? { joined } : {} };
 }
 function withSlabValues(url, values) {
   const v = volumeIdOf(url);
@@ -197,10 +222,10 @@ function volumeIdOf(url) {
   return m ? { which: m[2], id: m[3] ?? "", token: m[1] ?? null } : null;
 }
 function sourceUrlsHave(urls, which, id, exact = false) {
-  const key = volumeKey(which, id);
+  const key2 = volumeKey(which, id);
   return urls.some((u) => {
     const v = volumeIdOf(u);
-    return !!v && (exact ? v.which === which && v.id === id : volumeKey(v.which, v.id) === key);
+    return !!v && (exact ? v.which === which && v.id === id : volumeKey(v.which, v.id) === key2);
   });
 }
 function bytesToBinary(b) {
@@ -374,6 +399,15 @@ var Lru = class {
 var HW_PREFIX = "allineate ";
 var LEGACY_HW_PREFIX = "hwseg ";
 var isHwLayer = (name2) => name2.startsWith(HW_PREFIX) || name2.startsWith(LEGACY_HW_PREFIX);
+var PART_OF_VIEW = " (part of the view)";
+function markPart(layers, part) {
+  return layers.map((l) => {
+    const is = part(l);
+    const has = l.name.endsWith(PART_OF_VIEW);
+    if (is === null || is === has) return l;
+    return { ...l, name: is ? l.name + PART_OF_VIEW : l.name.slice(0, -PART_OF_VIEW.length) };
+  });
+}
 var isImageLayer = (l) => l.type === "image";
 var isSegmentationLayer = (l) => l.type === "segmentation";
 function segLayer(name2, source, alpha, extra = {}) {
@@ -505,6 +539,17 @@ var EVEN_FROM = 0.01;
 var FADE_UM = 800;
 var at = (a, i) => a[i];
 var clip = (t) => Math.min(1, Math.max(0, t));
+function slabWarp(K, y) {
+  let i = 0;
+  while (i + 1 < K.length && K[i + 1][0] <= y) i++;
+  const a = K[i];
+  const b = K[i + 1];
+  if (!b || y <= a[0]) return [a[1], a[2], a[3]];
+  const t = (y - a[0]) / (b[0] - a[0]);
+  const near2 = clip((t - 0.5) / SPREAD + 0.5);
+  const ty = Math.abs(b[2] - a[2]) > EVEN_FROM * (b[0] - a[0]) ? t : near2;
+  return [a[1] + (b[1] - a[1]) * near2, a[2] + (b[2] - a[2]) * ty, a[3] + (b[3] - a[3]) * near2];
+}
 var StripJoin = class {
   constructor(strips, knots, stain, sp, version = "", org) {
     this.knots = knots;
@@ -546,16 +591,7 @@ var StripJoin = class {
   fade;
   /** What to add to a page place at the page y `y` (um) to get the true one (um; z, y, x). The same for all stains. */
   warp(y) {
-    const K = this.knots;
-    let i = 0;
-    while (i + 1 < K.length && K[i + 1][0] <= y) i++;
-    const a = K[i];
-    const b = K[i + 1];
-    if (!b || y <= a[0]) return [a[1], a[2], a[3]];
-    const t = (y - a[0]) / (b[0] - a[0]);
-    const near2 = clip((t - 0.5) / SPREAD + 0.5);
-    const ty = Math.abs(b[2] - a[2]) > EVEN_FROM * (b[0] - a[0]) ? t : near2;
-    return [a[1] + (b[1] - a[1]) * near2, a[2] + (b[2] - a[2]) * ty, a[3] + (b[3] - a[3]) * near2];
+    return slabWarp(this.knots, y);
   }
   /** the page y (um) that shows the true y `t` (um) */
   pageY(t) {
@@ -734,12 +770,12 @@ function joinOf(slab, table, assets) {
   const asset = (id) => assets.find((a) => a.zarr === id);
   const first = asset(slab.ids[0]);
   if (!first || slab.ids.some((id) => !asset(id))) return null;
-  const key = [first.sub, first.session, first.sample].join("/");
-  const entry = table.slabs[key];
+  const key2 = [first.sub, first.session, first.sample].join("/");
+  const entry = table.slabs[key2];
   const stain = entry?.stains?.[first.stain];
   if (!entry || !stain) return null;
   const fault = faultOf(entry.knots, stain);
-  if (fault) throw new Error(`joins.json: ${key} ${first.stain}: ${fault}`);
+  if (fault) throw new Error(`joins.json: ${key2} ${first.stain}: ${fault}`);
   const strip = (id, m) => {
     const L = m.levels[0];
     return { id, chunk: asset(id)?.chunk ?? NaN, um: [...L.tr], shape: [...L.shape] };
@@ -871,9 +907,49 @@ function wholeChunk(info, s, box2, data) {
   return out;
 }
 
+// packages/core/src/answer.ts
+var STALLED = 6e4;
+function timeLimit(stop, ms = STALLED) {
+  const c = new AbortController();
+  let timer;
+  const again2 = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => c.abort(new Error(`nothing came for ${ms / 1e3} s`)), ms);
+  };
+  const given = () => c.abort(stop.reason);
+  if (stop?.aborted) given();
+  else {
+    stop?.addEventListener("abort", given);
+    again2();
+  }
+  const done = () => {
+    clearTimeout(timer);
+    stop?.removeEventListener("abort", given);
+  };
+  return { signal: c.signal, again: again2, done };
+}
+async function textUpTo(r, most) {
+  const from = r.body?.getReader();
+  if (!from) return "";
+  const words2 = new TextDecoder();
+  let [out, n] = ["", 0];
+  for (; ; ) {
+    const { done, value } = await from.read();
+    if (done) return out + words2.decode();
+    n += value.length;
+    if (n > most) {
+      await from.cancel().catch(() => {
+      });
+      return null;
+    }
+    out += words2.decode(value, { stream: true });
+  }
+}
+
 // packages/core/src/protocol.ts
 var PROTOCOL_VERSION = 1;
 var CLAIM = { none: 0, canCompute: 1, inLayers: 2, holds: 3 };
+var SERVE_TIMEOUT_MS = 29e4;
 var isClaimRank = (x) => x === 0 || x === 1 || x === 2 || x === 3;
 function isClaimReply(x) {
   const r = x;
@@ -909,6 +985,10 @@ function pickOwner(cands, requesterId) {
 // packages/core/src/host.ts
 var ZARR_PROBE = /(^|\/)(zarr\.json|\.zgroup|\.zattrs|\.zarray|\.zmetadata)$/;
 var TRANSIENT_NOTE_MS = 1e4;
+var ANSWER_MS = 24e4;
+var LINGER_MS = 15e3;
+var UNANSWERED_MS = 2e3;
+var UNANSWERED_PAUSE_MS = 6e4;
 var VolumeError = class extends Error {
   constructor(status, message, quiet = false) {
     super(message);
@@ -997,7 +1077,21 @@ var VolumeHost = class {
    * this page made when the worker picked it; when its claim is lower now, it answers 421 (not here any more).
    */
   async serve(req, minRank, signal) {
+    const limit = timeLimit(signal, ANSWER_MS);
+    const work = timeLimit(signal, ANSWER_MS + LINGER_MS);
+    const late = new Promise(
+      (answer) => limit.signal.addEventListener("abort", () => signal?.aborted || answer(errorReply(503, "not ready in time: ask again")))
+    );
+    try {
+      return await Promise.race([late, this.answer(req, minRank, work.signal, limit.signal, signal).finally(work.done)]);
+    } finally {
+      limit.done();
+    }
+  }
+  /** `signal` ends the work. `late`: the request has its answer, so what becomes of the work is not said; `gone`: nobody waits for it */
+  async answer(req, minRank, signal, late, gone) {
     const st = this.stat(req);
+    const since = Date.now();
     st.requests++;
     let r;
     let expected = null;
@@ -1037,8 +1131,10 @@ var VolumeHost = class {
       }
       r = checkReply(r, req, expected);
     } catch (e) {
-      if (signal?.aborted) return errorReply(499, "nobody waits for this chunk any more");
+      if (gone?.aborted) return errorReply(499, "nobody waits for this chunk any more");
+      if (late.aborted) return errorReply(503, "not ready in time: ask again");
       if (e instanceof VolumeError && e.quiet) return errorReply(e.status, e.message);
+      if (req.which !== "seg" && this.options.short?.(e)) return errorReply(503, "this device has no more memory");
       transient = e?.transient === true;
       const status = e instanceof VolumeError ? e.status : transient ? 503 : 500;
       r = errorReply(status, String(e?.message ?? e).slice(0, 2e3));
@@ -1046,12 +1142,30 @@ var VolumeHost = class {
     if (r.status >= 400) {
       st.errors++;
       st.lastError = new TextDecoder().decode(r.body);
-      const quiet = transient && Date.now() - this.lastTransientNote < TRANSIENT_NOTE_MS;
+      const quiet = transient && (Date.now() - this.lastTransientNote < TRANSIENT_NOTE_MS || !!this.options.wasHidden?.(since));
       if (transient && !quiet) this.lastTransientNote = Date.now();
       if (r.status !== 421 && r.status !== 403 && !quiet)
         this.options.onError?.(`virtual volume request failed: ${st.lastError.slice(0, 300)}`);
     }
     return r;
+  }
+  unanswered = 0;
+  nextUnanswered = -Infinity;
+  /**
+   * The service worker gave up on a request (504). A page that stood still while it was hidden has not failed, and many requests make one
+   * message (#442). The service worker does not say when it asked: at most SERVE_TIMEOUT_MS ago.
+   */
+  gaveUp(n) {
+    const now = Date.now();
+    if (this.options.wasHidden?.(now - SERVE_TIMEOUT_MS) || !this.options.shows?.(n.which, n.id)) return;
+    if (this.unanswered++) return;
+    const wait = Math.max(UNANSWERED_MS, this.nextUnanswered - now);
+    this.nextUnanswered = now + wait + UNANSWERED_PAUSE_MS;
+    setTimeout(() => {
+      const many = this.unanswered === 1 ? "one part" : `${this.unanswered} parts`;
+      this.unanswered = 0;
+      this.options.onError?.(`${many} of the view got no answer in time; the viewer asks again`);
+    }, wait);
   }
   /**
    * Answer the service worker's messages on `container` (navigator.serviceWorker). Returns a function that stops it. With
@@ -1077,14 +1191,22 @@ var VolumeHost = class {
         port.onmessage = (q) => {
           if (q.data?.kind === "hw-cancel") gone.abort();
         };
-        const r = await this.serve(
-          { which: m.which, id: m.ids, path: m.path, token: token2 },
-          isClaimRank(m.rank) ? m.rank : void 0,
-          gone.signal
-        );
-        port.onmessage = null;
-        port.postMessage(r, [r.body]);
-      } else if (m.kind === "hw-volume-error" && onNotice && (token2 === null || this.isMine(token2))) onNotice(m);
+        const send = (r) => {
+          port.onmessage = null;
+          port.postMessage(r, [r.body]);
+        };
+        const rank = isClaimRank(m.rank) ? m.rank : void 0;
+        try {
+          send(await this.serve({ which: m.which, id: m.ids, path: m.path, token: token2 }, rank, gone.signal));
+        } catch (e) {
+          this.options.short?.(e);
+          send(errorReply(503, "the answer could not be sent"));
+        }
+      } else if (m.kind === "hw-volume-error" && (token2 === null || this.isMine(token2))) {
+        const n = m;
+        if (n.status === 504 && this.options.shows) this.gaveUp(n);
+        else onNotice?.(n);
+      }
     };
     container.addEventListener("message", handler);
     container.startMessages?.();
@@ -1162,16 +1284,14 @@ function pixelSize(viewer) {
 }
 var Wanted = class {
   /**
-   * `pixel`: the size of a pixel now (um), null when not known, and then nothing is put aside. `holdMs`: how long a chunk waits before it is
-   * answered with 503, which Neuroglancer asks again (the service worker waits no longer than 290 s).
+   * `pixel`: the size of a pixel now (um), null when not known, and then nothing is put aside. How long a chunk may wait is not decided here:
+   * its request has one time limit, however often it is put aside (host.ts, ANSWER_MS).
    */
-  constructor(pixel, holdMs = 24e4, everyMs = 150) {
+  constructor(pixel, everyMs = 150) {
     this.pixel = pixel;
-    this.holdMs = holdMs;
     this.everyMs = everyMs;
   }
   pixel;
-  holdMs;
   everyMs;
   looks = /* @__PURE__ */ new Set();
   timer;
@@ -1215,11 +1335,9 @@ var Wanted = class {
   }
   back(voxel, signal) {
     if (!signal?.aborted && this.needs(voxel)) return Promise.resolve();
-    const since = Date.now();
     return new Promise((go, no) => {
       const off = this.watch(() => {
-        const late = Date.now() - since > this.holdMs;
-        if (signal?.aborted || late) {
+        if (signal?.aborted) {
           off();
           no(new VolumeError(503, "no view needs this level now", true));
         } else if (this.needs(voxel)) {
@@ -1227,6 +1345,65 @@ var Wanted = class {
           go();
         }
       });
+    });
+  }
+};
+
+// packages/core/src/behind.ts
+var Behind = class {
+  /** `shown`: how a volume's layers are; `onLayers`: calls back when the layers change, until the function it returns is called */
+  constructor(shown, onLayers) {
+    this.shown = shown;
+    this.onLayers = onLayers;
+  }
+  shown;
+  onLayers;
+  /** more than one for a key when a volume is opened again while its first read waits */
+  reads = /* @__PURE__ */ new Set();
+  off = null;
+  due = false;
+  /** runs `read`; its signal fires when the read is wanted now */
+  async read(key2, read) {
+    const r = { key: key2, now: new AbortController(), ids: /* @__PURE__ */ new Set() };
+    this.reads.add(r);
+    try {
+      return await read(r.now.signal);
+    } finally {
+      this.reads.delete(r);
+      this.follow();
+    }
+  }
+  /** what `key` reads is asked for: by the hidden volume `id`, which can wait until it is shown, or by somebody who wants it now */
+  asked(key2, id) {
+    for (const r of this.reads) {
+      if (r.key !== key2) continue;
+      if (id === void 0) r.now.abort();
+      else r.ids.add(id);
+    }
+    this.follow();
+  }
+  /** follows the layers as long as a hidden volume waits */
+  follow() {
+    const waits = [...this.reads].some((r) => r.ids.size && !r.now.signal.aborted);
+    if (waits) this.off ??= this.onLayers(() => this.changed());
+    else {
+      this.off?.();
+      this.off = null;
+    }
+  }
+  /** looks once the change is over: while Neuroglancer builds its layer list again, the list is empty for a moment */
+  changed() {
+    if (this.due) return;
+    this.due = true;
+    queueMicrotask(() => {
+      this.due = false;
+      for (const r of this.reads)
+        for (const id of r.ids) {
+          const s = this.shown(id);
+          if (s === "shown") r.now.abort();
+          else if (s === "closed") r.ids.delete(id);
+        }
+      this.follow();
     });
   }
 };
@@ -1325,7 +1502,7 @@ function zarrIdsOf(source) {
   const list = Array.isArray(source) ? source : [source];
   const ids = list.map((s) => {
     const url = typeof s === "string" ? s : s?.url;
-    return typeof url === "string" ? zarrIdOf(url.replace(/\|.*$/, "")) : null;
+    return typeof url === "string" ? zarrIdOf(url.replace(/^([^|]*)\|.*$/, "$1")) : null;
   });
   return ids.length && ids.every((x) => x !== null) ? ids : null;
 }
@@ -1506,6 +1683,10 @@ var box = (m, size) => {
   return [0, 1].map((e) => [0, 1, 2].map((k) => Math[e ? "max" : "min"](...all.map((p) => p[k]))));
 };
 var says = (x) => !!x.own?.some((r, k) => Math.abs(r[3]) > Math.abs(r[k]) && !(x.flat && k === 0));
+function placedBy(all, places) {
+  return all.map((x, i) => ({ ...x, places: [{ space: SCENE, matrix: places[i] }] }));
+}
+var SCENE = "\0scene";
 function groupsOf(all) {
   const left = new Set(all.keys());
   const out = [];
@@ -1563,7 +1744,7 @@ function layTogether(all, first) {
     for (const i of members) {
       if (done.has(i)) continue;
       const rel = compose(back2, place(all[i], space));
-      if (lead === a) laid[i] = { matrix: rel, how: "space", space };
+      if (lead === a) laid[i] = space === SCENE ? { matrix: rel, how: "scene" } : { matrix: rel, how: "space", space };
       else center(i, all[lead], rel);
       done.add(i);
     }
@@ -1608,17 +1789,140 @@ function laidText(beside, first) {
   if (!beside?.length) return "";
   const of = (how) => beside.filter((b) => b.how === how);
   const spaces = [...new Set(of("space").map((b) => b.space))];
-  const [shared, own2, center, hand] = ["space", "own", "center", "hand"].map((h) => of(h).length);
+  const [shared, own2, center, hand, scene] = ["space", "own", "center", "hand", "scene"].map((h) => of(h).length);
   return [
-    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : hand === beside.length ? "" : "The files name no common space.",
+    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : hand + scene === beside.length ? "" : "The files name no common space.",
+    scene ? `${scene === beside.length ? "The images are" : `${count(scene)} ${be(scene)}`} placed by a scene file of the dataset. Look whether they fit: the page does not check it.` : "",
     hand ? `${count(hand)} ${be(hand)} aligned by hand.` : "",
     own2 ? `${count(own2)} ${be(own2)} placed by the numbers in the files, each in its own space. This is not an alignment.` : "",
     center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : "",
     beside.some((b) => b.how === "center" && b.voxel[2] === null) ? "Where the size of a pixel is not known, a pixel is drawn as a pixel." : ""
   ].filter(Boolean).join(" ");
 }
+function reshaped(b, first, to) {
+  const plain = { um: b.voxel, tags: [], text: "" };
+  const { voxel } = first;
+  if (b.how !== "scene" || [...voxel, ...b.voxel].some((u) => u === null)) return plain;
+  const um3 = [0, 1, 2].map((k) => Math.hypot(...b.matrix.map((r, i) => r[k] * voxel[i])));
+  const times = um3.map((u, k) => u / b.voxel[k]);
+  const other = times.some((t) => Math.abs(t - 1) > 0.05);
+  const evenly = times.every((t) => Math.abs(t / times[2] - 1) <= 0.05);
+  const n = (t) => String(+t.toPrecision(3));
+  const way = (m) => {
+    const [z, y, x] = m ?? SAME;
+    const minor = (i, j) => y[i] * x[j] - y[j] * x[i];
+    return Math.sign(z[0] * minor(1, 2) - z[1] * minor(0, 2) + z[2] * minor(0, 1));
+  };
+  const mirrored = way(b.matrix) * way(b.system?.matrix) * way(first.system?.matrix) < 0;
+  const said = [
+    ...!other ? [] : evenly ? [`${n(times[2])} times as large as the files say`] : [`${n(times[2])} times as long in x, ${n(times[1])} in y and ${n(times[0])} in z as the files say`],
+    ...mirrored ? ["mirrored: check left and right"] : []
+  ];
+  return {
+    um: other ? um3 : b.voxel,
+    tags: [...other ? [evenly ? `other size: ${n(times[2])} times` : "other shape"] : [], ...mirrored ? ["mirrored"] : []],
+    text: said.length ? `Next to "${short(to)}", shown ${said.join(", and ")}.` : ""
+  };
+}
 var filesIn = (v) => [...v.files, ...(v.beside ?? []).map((b) => b.file)];
 var zarrsIn = (v) => [...v.zarr ?? [], ...(v.beside ?? []).map((b) => b.zarr)].map((p) => p.zarr);
+
+// packages/core/src/autolook.ts
+var LEVELS = 16;
+var CLIPPED = 0.03;
+var SAMPLES = 2048;
+var CLEAR = 0.18;
+var ROUGH = 0.5;
+var PARTS = [null, 0, 25e-4, 5e-3, 0.01, 0.015, 0.02, 0.03];
+var GAMMAS = Array.from({ length: 21 }, (_, i) => Math.round(0.4 * 7.5 ** (i / 20) * 100) / 100);
+function evenness(gray) {
+  const n = new Float64Array(LEVELS);
+  for (let i = 0; i < gray.length; i++) n[Math.min(LEVELS - 1, Math.max(0, Math.floor(gray[i] * LEVELS)))]++;
+  return n.reduce((t, k) => t + Math.min(k / gray.length, 1 / LEVELS), 0);
+}
+function clipped(gray) {
+  let k = 0;
+  for (let i = 0; i < gray.length; i++) if (gray[i] <= 0.01 || gray[i] >= 0.99) k++;
+  return k / gray.length;
+}
+function tissueEdge(values, o = {}) {
+  const v = Float64Array.from(values).sort();
+  if (v.length < 1e3) return null;
+  const [lo, hi] = [v[Math.floor(1e-3 * v.length)], v[Math.floor(0.999 * v.length)]];
+  if (!(hi > lo)) return null;
+  const BINS = 200;
+  const h = new Float64Array(BINS);
+  const at4 = (b) => lo + (b + 0.5) / BINS * (hi - lo);
+  for (const x of v) if (x >= lo && x <= hi) h[Math.min(BINS - 1, Math.floor((x - lo) / (hi - lo) * BINS))]++;
+  if (o.bright) h.reverse();
+  const n = h.reduce((t, k) => t + k, 0);
+  const smooth = Array.from(h, (_, b) => {
+    let [t, w] = [0, 0];
+    for (let d = -9; d <= 9; d++) {
+      const g = Math.exp(-(d * d) / 18);
+      t += g * (h[Math.min(BINS - 1, Math.max(0, b + d))] ?? 0);
+      w += g;
+    }
+    return t / w;
+  });
+  const all = h.reduce((t, k, b) => t + k * b, 0);
+  let found = null;
+  let [below, sum2] = [h[0], 0];
+  for (let b = 1; b < BINS - 1; b++) {
+    below += h[b];
+    sum2 += h[b] * b;
+    if (Math.min(below, n - below) < 0.03 * n || smooth[b] > smooth[b - 1] || smooth[b] >= smooth[b + 1]) continue;
+    const depth = smooth[b] / Math.min(Math.max(...smooth.slice(0, b)), Math.max(...smooth.slice(b)));
+    if (depth > ROUGH) continue;
+    const clear = depth <= CLEAR;
+    const apart = below * (n - below) * (sum2 / below - (all - sum2) / (n - below)) ** 2;
+    if (!found || clear && !found.clear || clear === found.clear && !o.next && apart > found.apart) found = { cut: b, clear, apart };
+  }
+  return found && { edge: at4(o.bright ? BINS - 1 - found.cut : found.cut), clear: found.clear };
+}
+var drawn = (v, r) => Math.min(1, Math.max(0, (v - r.black) / (r.white - r.black))) ** r.gamma;
+function autoLook(seen, plane, o = {}) {
+  const parted = plane && tissueEdge(plane, o);
+  const tissue = (v) => !parted || (o.bright ? v < parted.edge : v > parted.edge);
+  const counts = [];
+  for (let i = 0; i < seen.length; i++) if (!parted?.clear || tissue(seen[i])) counts.push(i);
+  if (counts.length < Math.max(100, 0.02 * seen.length)) return null;
+  const step2 = Math.ceil(counts.length / SAMPLES);
+  const pick = counts.filter((_, k) => k % step2 === 0);
+  const sure = pick.map((i) => tissue(seen[i]));
+  if (sure.filter(Boolean).length < 50) return null;
+  const top = o.top ?? seen;
+  const at4 = (v) => {
+    const sorted = Float64Array.from(counts, (i) => v[i]).sort();
+    return (p) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+  };
+  const [dim, bright] = [at4(seen), at4(top)];
+  const [low, high] = [dim(PARTS[2]), bright(1 - PARTS[2])];
+  const room = 0.02 * (high - low);
+  const gray = o.gray ?? ((i, r) => drawn(seen[i], r));
+  let best = null;
+  for (const dark of PARTS)
+    for (const light of PARTS) {
+      if ((dark ?? 0) + (light ?? 0) > CLIPPED) continue;
+      const black = dark === null ? Math.max(Math.min(0, low), low - room) : dim(dark);
+      const white = Math.max(light === null ? high + room : bright(1 - light), black + (o.narrow ?? 0));
+      if (!(white > black)) continue;
+      for (const gamma of GAMMAS) {
+        const out = pick.map((i) => gray(i, { black, white, gamma }));
+        const ends = pick.map((i, k) => top[i] >= white ? 1 : out[k]);
+        const mine = (v) => v.filter((_, k) => sure[k]);
+        if (Math.max(clipped(ends), clipped(mine(ends))) > CLIPPED) continue;
+        const even = evenness(mine(out));
+        if (!best || even > best.even) best = { black, white, gamma, even, of: parted?.clear || !plane ? "tissue" : "view" };
+      }
+    }
+  return best && { black: best.black, white: best.white, gamma: best.gamma, of: best.of };
+}
+function grayAuto(seen, plane) {
+  const some = (v) => Float64Array.from(v).filter((x) => Number.isFinite(x) && x !== 0);
+  const masked = (v) => v.length - some(v).length > 0.02 * v.length;
+  return masked(plane) ? autoLook(some(seen), null) : autoLook(masked(seen) ? some(seen) : seen, plane);
+}
 
 // packages/core/src/chunkvalues.ts
 function spreadChunks(g, most) {
@@ -1655,16 +1959,17 @@ function pickValues(data, dims, at4, g, channels, most = 4096) {
     return out;
   });
 }
-function valueWindow(values) {
-  let v = Float64Array.from(values.filter((x) => Number.isFinite(x))).sort();
+function valueWindow(values, low = 2e-3, high = 0.998) {
+  let v = Float64Array.from(values).filter((x) => Number.isFinite(x)).sort();
   if (!v.length) return null;
+  const ends = [v[0], v[v.length - 1]];
   const some = v.filter((x) => x !== 0);
   if (some.length && v.length - some.length > 0.02 * v.length) v = some;
   const at4 = (q) => v[Math.min(v.length - 1, Math.floor(q * v.length))];
-  const [lo, hi] = [at4(2e-3), at4(0.998)];
-  if (hi > lo) return [lo, hi];
+  const [lo, hi] = [at4(low), at4(high)];
+  if (hi > lo) return [lo, hi, ...ends];
   const [a, b] = [v[0], v[v.length - 1]];
-  return b > a ? [a, b] : a > 0 ? [0, a] : [a, a + 1];
+  return b > a ? [a, b, ...ends] : a > 0 ? [0, a, 0, a] : [a, a + 1, a, a + 1];
 }
 function levelsOf(m, axes) {
   const scales = m.getSources({
@@ -1683,8 +1988,8 @@ function levelsOf(m, axes) {
       size: Array.from(source.spec.upperVoxelBound),
       chunk: Array.from(source.spec.chunkDataSize)
     };
-    const x = grid.axes.indexOf("x");
-    return { source, grid, pixel: Math.max(...Array.from({ length: r }, (_, i) => Math.abs(t[x * (r + 1) + i]))) };
+    const side = (a) => Math.max(...Array.from({ length: r }, (_, i) => Math.abs(t[grid.axes.indexOf(a) * (r + 1) + i])));
+    return { source, grid, pixel: side("x"), plane: grid.axes.includes("z") ? side("z") : 1 };
   });
 }
 function coarse(m, axes) {
@@ -1741,7 +2046,7 @@ async function valueWindows(l, axes, channels, o = {}) {
     })
   );
   if (!read && failed) throw failed;
-  return values.map(valueWindow);
+  return values.map((v) => valueWindow(v));
 }
 var partVolumes = (l) => images(l);
 var VIEW_PIXELS = 512 * 512;
@@ -1752,13 +2057,13 @@ async function pixelsIn(l, axes, part, channels, at4) {
   const all = levelsOf(m, axes[part] ?? []);
   const none = { data: new Float32Array(0), n: 0 };
   let pick = null;
-  for (const { source: source2, grid: g2, pixel } of all) {
+  for (const { source: source2, grid: g2, pixel, plane } of all) {
     const f = pixel / all[0].pixel;
     const range = g2.axes.map((a, d) => {
       if (a === "x" || a === "y")
         return [Math.max(0, Math.floor(Math.min(...at4[a]) / f)), Math.min(g2.size[d], Math.ceil(Math.max(...at4[a]) / f))];
-      if (a === "c") return [0, Math.min(channels, g2.size[d])];
-      const p = a === "z" ? Math.max(0, Math.min(g2.size[d] - 1, Math.floor(at4.z ?? 0))) : 0;
+      if (a === "c") return at4.only === void 0 ? [0, Math.min(channels, g2.size[d])] : [at4.only, at4.only + 1];
+      const p = a === "z" ? Math.max(0, Math.min(g2.size[d] - 1, Math.floor((at4.z ?? 0) * all[0].plane / plane))) : 0;
       return [p, p + 1];
     });
     if (range.some(([a, b]) => b <= a)) continue;
@@ -1778,7 +2083,8 @@ async function pixelsIn(l, axes, part, channels, at4) {
   });
   if (chunks.length > 4 * VIEW_CHUNKS) throw new Error("the image has no small version of itself");
   const [w, h] = [to[x] - from[x], to[y] - from[y]];
-  const got = new Float32Array(w * h * channels).fill(NaN);
+  const several = at4.only === void 0 ? channels : 1;
+  const got = new Float32Array(w * h * several).fill(NaN);
   await Promise.all(
     chunks.map(
       (p) => source.fetchChunk(
@@ -1797,7 +2103,7 @@ async function pixelsIn(l, axes, part, channels, at4) {
             for (let j = ys[0]; j < ys[1]; j++)
               for (let i = xs[0]; i < xs[1]; i++) {
                 const [gx, gy] = [p[x] * g.chunk[x] + i - from[x], p[y] * g.chunk[y] + j - from[y]];
-                const ch = c < 0 ? 0 : p[c] * g.chunk[c] + k;
+                const ch = c < 0 ? 0 : p[c] * g.chunk[c] + k - from[c];
                 got[(ch * h + gy) * w + gx] = Number(q.data[i * stride[x] + j * stride[y] + (c < 0 ? 0 : k * stride[c]) + rest]);
               }
         },
@@ -1807,8 +2113,8 @@ async function pixelsIn(l, axes, part, channels, at4) {
   );
   const keep = [];
   for (let i = 0; i < w * h; i++) if (!Number.isNaN(got[i])) keep.push(i);
-  const data = new Float32Array(keep.length * channels);
-  for (let k = 0; k < channels; k++) keep.forEach((i, j) => data[k * keep.length + j] = got[k * w * h + i]);
+  const data = new Float32Array(keep.length * several);
+  for (let k = 0; k < several; k++) keep.forEach((i, j) => data[k * keep.length + j] = got[k * w * h + i]);
   return { data, n: keep.length };
 }
 function partLoading(l, part) {
@@ -1950,56 +2256,47 @@ function withColorDisplay(controls, change, set = 0) {
   return out;
 }
 var isAsStored = (d) => KEYS.every((k) => k === "invert" || d[k] === COLOR_DEFAULT[k]);
-var BINS = 512;
-var Histogram = class {
-  n = new Float64Array(BINS);
-  total = 0;
-  add(v) {
-    this.n[Math.min(BINS - 1, Math.max(0, Math.floor(v * BINS)))]++;
-    this.total++;
-  }
-  /** the value that this part of all values is below */
-  at(part) {
-    let sum = 0;
-    for (let b = 0; b < BINS; b++) if ((sum += this.n[b]) >= part * this.total) return b / (BINS - 1);
-    return 1;
-  }
-  /** the most common value; light and dark parts of an image are told apart with it */
-  mode() {
-    let best = 0;
-    for (let b = 1; b < BINS; b++) if (this.n[b] > this.n[best]) best = b;
-    return best / (BINS - 1);
-  }
-};
 var DARK = 0.35;
 var BLANK = 0.98;
-function colorLook(data, n, most, gray = 0) {
-  const [low, all, high] = [new Histogram(), new Histogram(), new Histogram()];
-  let [some, blank] = [0, 0];
+function scanned(data, n, most) {
+  const out = [];
   for (let i = 0; i < n; i++) {
-    const [r, g, b] = [data[i] / most, data[n + i] / most, data[2 * n + i] / most];
-    const l = LUMINANCE[0] * r + LUMINANCE[1] * g + LUMINANCE[2] * b;
-    const one = gray ? [r, g, b, l][gray - 1] : null;
-    all.add(one ?? l);
-    if (r === 0 && g === 0 && b === 0) continue;
-    some++;
-    if (Math.min(r, g, b) >= BLANK) {
-      blank++;
-      continue;
+    const p = [data[i] / most, data[n + i] / most, data[2 * n + i] / most];
+    if (Math.max(...p) > 0 && Math.min(...p) < BLANK) out.push(p);
+  }
+  return out;
+}
+var valueOf = (p, gray) => gray > 0 && gray < 4 ? p[gray - 1] : LUMINANCE[0] * p[0] + LUMINANCE[1] * p[1] + LUMINANCE[2] * p[2];
+function isBright(values) {
+  const n = new Float64Array(100);
+  for (const v of values) n[Math.min(99, Math.floor(v * 100))]++;
+  return n.indexOf(Math.max(...n)) >= 50;
+}
+function isDark(data, n, most) {
+  const all = scanned(data, n, most);
+  if (all.length < 100 || isBright(all.map((p) => valueOf(p, 0)))) return false;
+  const top = all.map((p) => Math.max(...p)).sort((a, b) => a - b);
+  return top[Math.floor(0.95 * top.length)] < DARK;
+}
+function colorLook(data, n, most, gray = 0, plane = { data, n }) {
+  const seen = scanned(data, n, most);
+  const all = scanned(plane.data, plane.n, most).map((p) => valueOf(p, gray));
+  const w = autoLook(
+    seen.map((p) => valueOf(p, gray)),
+    all,
+    {
+      bright: isBright(all),
+      next: true,
+      ...gray ? {} : { gray: (i, r) => luminanceOf(seen[i], r), top: seen.map((p) => Math.max(...p)) }
     }
-    low.add(one ?? l);
-    high.add(one ?? Math.max(r, g, b));
-  }
-  if (some < 100) return null;
-  if (some - blank < 1e-3 * some) return { black: 0, white: 1, gamma: 1, dark: false };
-  const back = low.mode();
-  if (back > 0.5) {
-    const white2 = low.at(0.98);
-    return { black: Math.max(0, Math.min(low.at(2e-3), white2 - 0.05)), white: white2, gamma: 1, dark: false };
-  }
-  const black = all.at(5e-3);
-  const white = Math.min(1, Math.max(high.at(0.998), black + 0.01));
-  return { black, white, gamma: 1, dark: high.at(0.95) < DARK };
+  );
+  return w && { ...w, white: Math.min(1, w.white) };
+}
+function luminanceOf(p, r) {
+  const at4 = (v2) => Math.min(1, Math.max(0, (v2 - r.black) / (r.white - r.black)));
+  const v = [at4(p[0]), at4(p[1]), at4(p[2])];
+  const m = Math.max(...v);
+  return m > 0 ? valueOf(v, 0) * m ** (r.gamma - 1) : 0;
 }
 var own = /* @__PURE__ */ new WeakMap();
 function contrastPerPart(l, volumes, setOf) {
@@ -2024,6 +2321,338 @@ function contrastPerPart(l, volumes, setOf) {
     r.shaderControlState = state;
     r.redrawNeeded?.dispatch();
   }
+}
+
+// packages/core/src/gray.ts
+var GRAY_RANGE = {
+  brightness: [-0.5, 0.5, 0.01, 0],
+  contrast: [0.2, 4, 0.05, 1],
+  gamma: [0.2, 3, 0.05, 1]
+};
+var TONES = Object.keys(GRAY_RANGE);
+var FILE_CHANNELS_MAX = 8;
+var MOST = 2n ** 64n - 1n;
+var written = (v, dtype) => dtype === "uint64" ? String(v >= 2 ** 64 ? MOST : BigInt(Math.max(0, Math.round(v)))) : v;
+var windowControl = ([black, white, lowest, highest], dtype) => {
+  const both = (a, b) => [written(a, dtype), written(b, dtype)];
+  return {
+    range: both(black, white),
+    ...lowest === void 0 || highest === void 0 ? {} : { window: both(Math.min(black, white, lowest), Math.max(black, white, highest)) }
+  };
+};
+var TAG2 = "// allineate gray image v1";
+function grayShader(channels, hollow = false) {
+  const n = Math.min(channels, FILE_CHANNELS_MAX);
+  const ends = n > 1 ? Array.from({ length: n }, (_, i) => String(i)) : [""];
+  const toned = (s) => `tone(value${s}(), ${TONES.map((k) => k + s).join(", ")})`;
+  return [
+    TAG2,
+    ...ends.flatMap((s) => [
+      `#uicontrol invlerp value${s}${n > 1 ? `(channel=${s})` : ""}`,
+      `#uicontrol vec3 color${s} color(default="#ffffff")`,
+      `#uicontrol bool fire${s} checkbox(default=false)`,
+      ...n > 1 ? [`#uicontrol bool show${s} checkbox(default=true)`] : [],
+      ...TONES.map((k) => {
+        const [lo, hi, step2, normal] = GRAY_RANGE[k];
+        return `#uicontrol float ${k}${s} slider(min=${lo}, max=${hi}, step=${step2}, default=${normal})`;
+      })
+    ]),
+    // no name of a control here: Neuroglancer puts `false` or `true` in place of the name of a check box
+    "float tone(float u, float light, float steep, float power) {",
+    "  // what is at its default is left out: every step counts where the page is drawn without a graphics card",
+    "  if (steep != 1.0 || light != 0.0) u = clamp((u - 0.5) * steep + 0.5 + light, 0.0, 1.0);",
+    "  return power != 1.0 ? pow(u, power) : u;",
+    "}",
+    "vec3 tint(float u, vec3 rgb, bool lut) {",
+    "  return lut ? clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0) : rgb * u;",
+    "}",
+    "void main() {",
+    ...hollow && n === 1 ? ["  if (float(toRaw(getDataValue())) == 0.0) discard;"] : [],
+    ...n > 1 ? [
+      "  vec3 v = vec3(0.0);",
+      ...ends.map((s) => `  if (show${s}) v += tint(${toned(s)}, color${s}, fire${s});`),
+      "  emitRGB(min(v, vec3(1.0)));"
+    ] : [
+      `  float u = ${toned("")};`,
+      "  // in 3-D, gray lets the dark parts through and a color does not",
+      "  if (!fire && color == vec3(1.0)) emitGrayscale(u);",
+      "  else emitRGB(tint(u, color, fire));"
+    ],
+    "}"
+  ].join("\n");
+}
+var isGrayShader = (shader) => typeof shader === "string" && shader.startsWith(TAG2);
+var key = (k, at4) => at4.channels > 1 ? `${k}${at4.channel}` : k;
+var LIMITS = {
+  uint8: [0, 255],
+  int8: [-128, 127],
+  uint16: [0, 65535],
+  int16: [-32768, 32767],
+  uint32: [0, 2 ** 32 - 1],
+  int32: [-(2 ** 31), 2 ** 31 - 1],
+  uint64: [0, 2 ** 64],
+  float32: [0, 1]
+};
+var isWholeText = (v) => typeof v === "string" && /^(0|[1-9][0-9]{0,19})$/.test(v) && BigInt(v) <= MOST;
+var pair = (v) => {
+  if (!Array.isArray(v) || v.length !== 2) return null;
+  const n = v.map((x) => isWholeText(x) ? Number(x) : x);
+  return n.every((x) => typeof x === "number" && Number.isFinite(x)) ? n : null;
+};
+var nextTo = (v, dtype, span) => dtype === "float32" ? span / 1e3 : Math.max(1, 2 ** (Math.floor(Math.log2(Math.abs(v) || 1)) - 51));
+var between = (v, [lo, hi, , normal]) => typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : normal;
+function grayDisplay(controls, at4, dtype) {
+  const get = (k) => controls?.[key(k, at4)];
+  const [black, white] = pair(get("value")?.range) ?? LIMITS[dtype];
+  const color = get("color");
+  return {
+    show: get("show") !== false,
+    color: typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color) ? color.toLowerCase() : "#ffffff",
+    fire: get("fire") === true,
+    black,
+    white,
+    brightness: between(get("brightness"), GRAY_RANGE.brightness),
+    contrast: between(get("contrast"), GRAY_RANGE.contrast),
+    gamma: between(get("gamma"), GRAY_RANGE.gamma)
+  };
+}
+function withGrayOpened(controls, opened, at4) {
+  const out = { ...controls };
+  for (const k of ["value", "color", "fire", "show", ...TONES].map((q) => key(q, at4)))
+    if (opened[k] === void 0) delete out[k];
+    else out[k] = opened[k];
+  return out;
+}
+function grayTrack(controls, at4, dtype) {
+  const value = controls?.[key("value", at4)];
+  const range = pair(value?.range);
+  if (!range) return [...LIMITS[dtype]];
+  const [lo, hi] = [Math.min(...range), Math.max(...range)];
+  const window = pair(value?.window);
+  if (window && window[1] > window[0]) return [Math.min(lo, window[0]), Math.max(hi, window[1])];
+  const most = hi + (hi - lo || 1) / 4;
+  return dtype === "float32" ? [Math.min(0, lo), most] : [Math.min(0, lo), Math.min(LIMITS[dtype][1], Math.ceil(most))];
+}
+function withGrayDisplay(controls, change, at4, dtype) {
+  const now = { ...grayDisplay(controls, at4, dtype), ...change };
+  const out = { ...controls };
+  const put = (k, v, normal) => {
+    if (v === normal) delete out[key(k, at4)];
+    else out[key(k, at4)] = v;
+  };
+  if (change.black !== void 0 || change.white !== void 0) {
+    const [lowest, highest] = grayTrack(controls, at4, dtype);
+    const stored = (v) => dtype === "float32" ? Number(v.toPrecision(6)) : Math.round(v);
+    let black = stored(now.black);
+    let white = stored(now.white);
+    if (white === black) {
+      const step2 = nextTo(black, dtype, highest - lowest);
+      if (black + step2 > highest) black -= step2;
+      else white += step2;
+    }
+    out[key("value", at4)] = windowControl([black, white, lowest, highest], dtype);
+  }
+  if (at4.channels > 1) put("show", now.show, true);
+  put("color", now.color, "#ffffff");
+  put("fire", now.fire, false);
+  for (const k of TONES) put(k, Math.round(between(now[k], GRAY_RANGE[k]) * 1e3) / 1e3, GRAY_RANGE[k][3]);
+  return out;
+}
+
+// packages/core/src/pack.ts
+var TooLong = class extends Error {
+};
+var WORD = /^[A-Za-z0-9_-]+$/;
+async function through(bytes, t, max, piece) {
+  const to = t.writable.getWriter();
+  const out = t.readable.getReader();
+  let over = false;
+  void (async () => {
+    for (let i = 0; i < bytes.length && !over; i += piece) await to.write(bytes.slice(i, i + piece));
+    if (!over) await to.close();
+  })().catch(() => {
+  });
+  const parts = [];
+  let n = 0;
+  for (; ; ) {
+    const { done, value } = await out.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) {
+      over = true;
+      void out.cancel().catch(() => {
+      });
+      throw new TooLong(`larger than ${max} bytes`);
+    }
+    parts.push(value);
+  }
+  const all = new Uint8Array(n);
+  let at4 = 0;
+  for (const p of parts) {
+    all.set(p, at4);
+    at4 += p.length;
+  }
+  return all;
+}
+async function packText(text, max, form) {
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.length > max) throw new TooLong(`larger than ${max} bytes`);
+  const b = await through(bytes, new CompressionStream(form), Infinity, bytes.length);
+  const s = [];
+  for (let i = 0; i < b.length; i += 8192) s.push(String.fromCharCode(...b.subarray(i, i + 8192)));
+  return btoa(s.join("")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+async function unpackText(word, max, form) {
+  try {
+    if (word.length > 1.4 * max) throw new TooLong(`packed, it is larger than ${max} bytes`);
+    if (!WORD.test(word)) throw new Error("not a word");
+    const raw = atob(word.replace(/-/g, "+").replace(/_/g, "/"));
+    const b = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await through(b, new DecompressionStream(form), max, 4096));
+  } catch (e) {
+    if (e instanceof TooLong) throw e;
+    throw new Error("the link is cut or changed", { cause: e });
+  }
+}
+
+// packages/core/src/shared-view.ts
+var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+var VIEW_DEPTH = 100;
+function deeperThan(value, max) {
+  let level = [value];
+  for (let depth = 0; ; depth++) {
+    const next = [];
+    for (const v of level) if (v && typeof v === "object") for (const x of Object.values(v)) next.push(x);
+    if (!level.some((v) => v && typeof v === "object")) return false;
+    if (depth >= max) return true;
+    level = next;
+  }
+}
+var isSingle = (x) => typeof x === "string" || typeof x === "number" || typeof x === "boolean";
+var hasViews = (x) => isRecord(x) && Array.isArray(x.views);
+var hasChannels = (x) => isRecord(x) && Array.isArray(x.channels);
+var CHOICES = [
+  ["sub", "subject", isSingle],
+  ["stain", "stain", isSingle],
+  ["sample", "sample", isSingle],
+  ["session", "acquisition", isSingle],
+  ["mode", "slab or strip", isSingle],
+  ["strip", "strip", isSingle],
+  ["imageId", "image", isSingle],
+  ["name", "name of the image", isSingle],
+  ["local", "image of this computer", isSingle],
+  ["app", "mode of the page", isSingle],
+  ["model", "model", isSingle],
+  ["exp", "experimental models", isSingle],
+  ["depth", "depth", isSingle],
+  ["diam", "object diameter", isSingle],
+  ["auto", "run the model again", isSingle],
+  ["alpha", "opacity", isSingle],
+  ["even", "even illumination", isSingle],
+  ["seams", "seams", isSingle],
+  ["places", "version of the places of the strips", isSingle],
+  ["strips", "places of the strips", isSingle],
+  ["views", "views side by side", hasViews],
+  ["looks", "settings of the MRI, the photo and other slabs", isRecord],
+  ["ch", "channels", hasChannels],
+  ["annotate", "Annotate", isRecord],
+  ["review", "Review", isRecord],
+  ["explore", "list of Explore", isRecord],
+  ["regions", "regions", isRecord],
+  ["fill", "fill of the annotations", isRecord],
+  ["numbers", "numbers of the shapes", isRecord]
+];
+function readableChoices(ui) {
+  const out = { ...ui };
+  const lost = [];
+  for (const [key2, words2, form] of CHOICES) {
+    if (out[key2] === void 0 || form(out[key2])) continue;
+    if (out[key2] !== null) lost.push(words2);
+    delete out[key2];
+  }
+  return { ui: out, lost };
+}
+function readableView(saved) {
+  if (!isRecord(saved)) return { view: null, problems: ["it does not hold a view"] };
+  const problems = [];
+  const part = (key2, what) => {
+    const v = saved[key2];
+    if (v === void 0 || v === null) return void 0;
+    if (!isRecord(v)) problems.push(`${what} cannot be read`);
+    else if (deeperThan(v, VIEW_DEPTH))
+      problems.push(`${what} ${key2 === "ui" ? "are" : "is"} nested too deeply (more than ${VIEW_DEPTH} levels)`);
+    else return v;
+    return void 0;
+  };
+  const { ui, lost } = readableChoices(part("ui", "the choices of its view") ?? {});
+  if (lost.length) problems.push(`these choices of its view cannot be read: ${lost.join(", ")}`);
+  let ng = part("ng", "the state of its viewer");
+  if (ng && ng.layers !== void 0 && ng.layers !== null) {
+    const list = Array.isArray(ng.layers) ? ng.layers : null;
+    const layers = (list ?? []).filter(isRecord);
+    if (!list) problems.push("its list of layers cannot be read");
+    else if (layers.length < list.length) {
+      const n = list.length - layers.length;
+      problems.push(`${n} ${n === 1 ? "entry of its list of layers is not a layer" : "entries of its list of layers are not layers"}`);
+    }
+    if (!list || layers.length < list.length) ng = { ...ng, layers };
+  }
+  const view = { ...saved, ui, ng };
+  if (!ng) delete view.ng;
+  return { view, problems };
+}
+function hashValue(hash, key2) {
+  const part = hash.replace(/^#/, "").split("&").find((x) => x === key2 || x.startsWith(`${key2}=`));
+  return part === void 0 ? null : new URLSearchParams(part).get(key2);
+}
+var VIEW_BYTES = 2e6;
+var UNPACK_MS = 1e4;
+var LARGE = "it holds more than a link can (2 MB)";
+var OLD = "this browser is too old. Open it in a newer one";
+var LATE = "unpacking it took more than 10 seconds. Try again";
+async function packedHash(text) {
+  const full = encodeURIComponent(text);
+  if (full.length > VIEW_BYTES) return null;
+  return `#s=${await packText(text, VIEW_BYTES, "deflate").catch(() => full)}`;
+}
+var packedIn = (hash) => {
+  const s = hashValue(hash, "s");
+  return s !== null && WORD.test(s) ? s : null;
+};
+async function unpackedHash(hash) {
+  const word = packedIn(hash);
+  if (word === null) return { hash };
+  if (typeof DecompressionStream === "undefined") return { hash, unread: OLD };
+  let timer;
+  const tooLate = new Error(LATE);
+  const late = new Promise((_, no) => {
+    timer = setTimeout(() => no(tooLate), UNPACK_MS);
+  });
+  try {
+    const text = encodeURIComponent(await Promise.race([unpackText(word, VIEW_BYTES, "deflate"), late]));
+    if (text.length > VIEW_BYTES) return { hash, unread: LARGE };
+    const parts = hash.replace(/^#/, "").split("&");
+    parts[parts.findIndex((p) => p.startsWith("s="))] = `s=${text}`;
+    return { hash: `#${parts.join("&")}` };
+  } catch (e) {
+    if (e === tooLate) return { hash, unread: LATE };
+    return e instanceof TooLong ? { hash, unread: LARGE } : { hash };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function readLinkedView(text) {
+  let saved;
+  try {
+    if (text.length > VIEW_BYTES || encodeURIComponent(text).length > VIEW_BYTES) return { view: null, problems: [LARGE] };
+    saved = JSON.parse(text);
+  } catch {
+    return { view: null, problems: ["it is not complete, or not a link of this page"] };
+  }
+  return readableView(saved);
+}
+function problemsText({ view, problems }, what) {
+  return problems.length ? `The ${what} could not be read${view ? " in full" : ""}: ${problems.join("; ")}.` : "";
 }
 
 // packages/core/src/segstore.ts
@@ -2245,10 +2874,10 @@ function viewsLayout(n, layers, tall = false) {
   const line = (k, type = "row") => ({ type, children: Array.from({ length: k }, view) });
   return n === 4 ? { type: "column", children: [line(2), line(2)] } : line(n, tall ? "column" : "row");
 }
-function imageReady(slice, isImage) {
+function imageReady(slice, isImage2) {
   slice.isReady();
   const all = slice.visibleLayers;
-  const images2 = new Map([...all].filter(([layer, l]) => isImage(layer) && l.visibleSources.length > 0));
+  const images2 = new Map([...all].filter(([layer, l]) => isImage2(layer) && l.visibleSources.length > 0));
   if (!images2.size) return false;
   slice.visibleLayers = images2;
   try {
@@ -2258,9 +2887,9 @@ function imageReady(slice, isImage) {
   }
 }
 var AheadView = class {
-  constructor(panel, isImage) {
+  constructor(panel, isImage2) {
     this.panel = panel;
-    this.isImage = isImage;
+    this.isImage = isImage2;
     const of = (x) => x.constructor;
     const s = panel.sliceView;
     const n = s.navigationState;
@@ -2300,7 +2929,7 @@ function refillGroups(spec, layers) {
 }
 function fillGroups(spec, groups, layers) {
   const all = [...spec.subsets ?? []];
-  if (all.length !== groups.length) return;
+  if (all.length !== groups.length) groups = all.map(() => layers.map((l) => l.name));
   const now = new Map(layers.map((l) => [l.name, l]));
   all.forEach((s, i) => {
     const has = s.layerManager.managedLayers;
@@ -2357,6 +2986,7 @@ function createViewerCore(viewer) {
     }
   };
   let made = [];
+  let page = null;
   let own2 = /* @__PURE__ */ new Map();
   const state = () => {
     const st = viewer.state.toJSON();
@@ -2375,9 +3005,14 @@ function createViewerCore(viewer) {
     const taken = new Set(list.map((l) => l.name));
     return (api.viewLayers?.make(list) ?? []).filter((l) => !taken.has(l.name));
   }
+  function toHide(list) {
+    if (!api.viewLayers) return /* @__PURE__ */ new Set();
+    return /* @__PURE__ */ new Set([...list.filter((l) => l.type === "image").map((l) => l.name), ...api.viewLayers.hides?.(list) ?? []]);
+  }
   function withViews(list) {
-    made = forViews(list);
-    own2 = new Map(api.viewLayers ? list.filter((l) => l.type === "image").map((l) => [l.name, l.visible !== false]) : []);
+    made = [...forViews(list), ...page && !api.viewLayers && !list.some((l) => l.name === page.name) ? [page] : []];
+    const hide = toHide(list);
+    own2 = new Map(list.filter((l) => hide.has(l.name)).map((l) => [l.name, l.visible !== false]));
     const at4 = list.reduce((k, l, i) => l.type === "image" ? i + 1 : k, 0);
     const all = list.map((l) => own2.has(l.name) ? { ...l, visible: false } : l);
     return [...all.slice(0, at4), ...made, ...all.slice(at4)];
@@ -2414,16 +3049,40 @@ function createViewerCore(viewer) {
     patch();
     keepView(Object.keys(st.dimensions ?? {}), st.position, Array.isArray(st.displayDimensions) ? st.displayDimensions : null);
   }
+  function setPageLayer(spec) {
+    const was = page;
+    page = spec;
+    if (JSON.stringify(was) === JSON.stringify(spec)) return;
+    const rest = (l) => l && JSON.stringify({ ...l, selectedAlpha: 0 });
+    const p = { selectedAlpha: Number(spec?.selectedAlpha ?? 0) };
+    const live = spec && rest(was) === rest(spec) && made.some((l) => l.name === spec.name) ? liveLayer(spec.name, p) : null;
+    if (live) {
+      made = made.map((l) => l.name === spec.name ? spec : l);
+      return patchLive(live, p);
+    }
+    const st = state();
+    if (!st.layers?.length) return;
+    restoreLayers(cloneState(st.layers), st);
+  }
   function refreshViews() {
     const st = state();
     const list = st.layers ?? [];
     const next = forViews(list);
-    const what = (l) => JSON.stringify([l.name, l.type, l.source]);
-    const images2 = list.filter((l) => l.type === "image");
-    const same = !!api.viewLayers && next.map(what).join() === made.map(what).join() && images2.length === own2.size && images2.every((l) => own2.has(l.name));
+    const what = (l) => JSON.stringify([l.name, l.type, l.source, l.annotations]);
+    const hide = toHide(list);
+    const same = !!api.viewLayers && next.map(what).join() === made.map(what).join() && list.every((l) => l.type !== "image" || own2.has(l.name));
     if (!same) {
       if (next.length + made.length + own2.size) restoreLayers(cloneState(list), st);
       return;
+    }
+    for (const l of list) {
+      if (hide.has(l.name) === own2.has(l.name)) continue;
+      const visible = own2.has(l.name) ? own2.get(l.name) : false;
+      const ml = liveLayer(l.name, { visible });
+      if (!ml) return restoreLayers(cloneState(list), st);
+      if (own2.has(l.name)) own2.delete(l.name);
+      else own2.set(l.name, l.visible !== false);
+      patchLive(ml, { visible });
     }
     for (const [i, l] of next.entries()) {
       const was = made[i];
@@ -2593,6 +3252,7 @@ function createViewerCore(viewer) {
     viewer,
     allLayersInGroups: false,
     viewLayers: null,
+    setPageLayer,
     refreshViews,
     state,
     layers,
@@ -2609,12 +3269,12 @@ function createViewerCore(viewer) {
       });
       return n;
     },
-    setSelectedAlpha(alpha) {
+    setSelectedAlpha(alpha, which = () => true) {
       const a = Math.max(0, Math.min(1, +alpha));
       let n = 0;
       for (const ml of viewer.layerManager.managedLayers) {
         const sa = ml.layer?.displayState?.selectedAlpha;
-        if (sa) {
+        if (sa && which(ml.name)) {
           sa.value = a;
           n++;
         }
@@ -2749,76 +3409,38 @@ function ngStateVirtual(ids, L0, view, values = false, base) {
     ]
   };
 }
-var FILE_CHANNELS_MAX = 8;
-function fileShader(channels, rgb, stack = false) {
-  if (rgb) return colorShader(stack);
-  if (channels === 1) return "#uicontrol invlerp value\nvoid main() {\n  emitGrayscale(value());\n}";
-  const k = Array.from({ length: Math.min(channels, FILE_CHANNELS_MAX) }, (_, i) => i);
-  return [
-    ...k.map(
-      (i) => `#uicontrol invlerp value${i}(channel=${i})
-#uicontrol vec3 color${i} color(default="#ffffff")
-#uicontrol bool show${i} checkbox(default=true)`
-    ),
-    "void main() {",
-    "  vec3 v = vec3(0.0);",
-    ...k.map((i) => `  if (show${i}) v += color${i} * value${i}();`),
-    "  emitRGB(min(v, vec3(1.0)));",
-    "}"
-  ].join("\n");
-}
-var APART_SHADER = `#uicontrol invlerp value
-#uicontrol vec3 color color(default="#ffffff")
-void main() {
-  emitRGB(color * value());
-}`;
+var fileShader = (channels, rgb, stack = false) => rgb ? colorShader(stack) : grayShader(channels);
 var squashed = (s) => s.replace(/\s+/g, " ").trim();
 var ownFileShader = (s) => [
   colorShader(false),
   colorShader(true),
-  APART_SHADER,
+  grayShader(1, true),
   ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))
 ].find((p) => squashed(p) === squashed(s)) ?? null;
 var fromPage = (url, dims, channels) => channels > 1 ? { url, transform: { outputDimensions: { ...dims, "c^": [1, ""] } } } : url;
 var covers = (b, v) => [1, 2].every((k) => [0, 1, 2].reduce((s, c) => s + Math.abs(b.matrix[k][c]) * b.size[c], 0) > 0.4 * v.size[k]);
-function imageLayers(v, at4, windows, name2, opacity = 1, stack = false) {
+function openedControls(v, windows) {
+  const all = v.channels.slice(0, FILE_CHANNELS_MAX);
+  const colors = channelColors(v);
+  const value = (key2, w) => w ? { [key2]: windowControl(w, v.dtype) } : {};
+  if (v.apart) return all.map((_, i) => ({ ...value("value", v.rgb ? [0, 255, 0, 255] : windows?.[i]), color: colors[i] }));
+  if (v.rgb) return [{}];
+  if (all.length === 1) return [value("value", windows?.[0])];
+  return [Object.assign({}, ...all.map((_, i) => ({ ...value(`value${i}`, windows?.[i]), [`color${i}`]: colors[i] })))];
+}
+function imageLayers(v, at4, windows, name2, opacity = 1, stack = false, hollow = false) {
   const n = v.channels.length;
-  const range = (c) => ({ range: [...windows?.[c] ?? [0, 1]] });
-  const colors = n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
-  if (v.apart)
-    return v.channels.slice(0, FILE_CHANNELS_MAX).map((c, i) => ({
-      type: "image",
-      name: name2(i),
-      source: at4.source,
-      ...at4.place?.(i),
-      tab: "rendering",
-      opacity,
-      ...i ? { blend: "additive" } : {},
-      shader: APART_SHADER,
-      shaderControls: {
-        ...v.rgb ? { value: { range: [0, 255] } } : windows ? { value: range(i) } : {},
-        color: v.rgb ? RGB_COLORS[i] : c.color ?? colors[i % colors.length]
-      }
-    }));
-  const controls = {};
-  if (!v.rgb && n === 1 && windows) controls.value = range(0);
-  if (!v.rgb && n > 1)
-    v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
-      if (windows) controls[`value${i}`] = range(i);
-      controls[`color${i}`] = c.color ?? colors[i % colors.length];
-    });
-  return [
-    {
-      type: "image",
-      name: name2(0),
-      source: at4.source,
-      // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
-      ...at4.place ? { ...at4.place(0), opacity } : {},
-      tab: "rendering",
-      shader: fileShader(n, v.rgb, stack),
-      ...Object.keys(controls).length ? { shaderControls: controls } : {}
-    }
-  ];
+  return openedControls(v, windows).map((controls, i) => ({
+    type: "image",
+    name: name2(i),
+    source: at4.source,
+    // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
+    ...at4.place ? { ...at4.place(i), opacity } : {},
+    tab: "rendering",
+    ...i ? { blend: "additive" } : {},
+    shader: v.apart ? grayShader(1) : n === 1 && !v.rgb ? grayShader(1, hollow) : fileShader(n, v.rgb, stack),
+    ...Object.keys(controls).length ? { shaderControls: controls } : {}
+  }));
 }
 function fileNgState(v, url, panel, windows = null) {
   const dim = (u) => u === null ? [1, ""] : [um2(u), "m"];
@@ -2857,7 +3479,9 @@ function fileNgState(v, url, panel, windows = null) {
           { source: besideSource(b, v), place: (c) => zarrPlace({ zarr: [b.zarr], ...b.apart ? { apart: true } : {} }, c) },
           null,
           (c) => besideName(i, c),
-          covers(b, v) ? 0.5 : 1
+          covers(b, v) ? 0.5 : 1,
+          false,
+          b.hollow
         )
       )
     ]
@@ -2867,6 +3491,12 @@ var apartName = (i) => i ? `image, channel ${i + 1}` : "image";
 var besideName = (i, c = 0) => `image ${i + 2}${c ? `, channel ${c + 1}` : ""}`;
 var RGB_COLORS = ["#ff0000", "#00ff00", "#0000ff"];
 var CHANNEL_COLORS = ["#ffffff", "#ff40ff", "#40ff40", "#40a0ff", "#ffd040", "#ff6040", "#40ffff", "#a080ff"];
+function channelColors(v) {
+  const n = v.channels.length;
+  if (n === 1 && !v.apart) return ["#ffffff"];
+  const colors = v.rgb || n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
+  return v.channels.map((c, i) => !v.rgb && c.color || colors[i % colors.length]);
+}
 
 // packages/core/src/csp.ts
 var DATA = "https://dandiarchive.s3.amazonaws.com";
@@ -2903,6 +3533,19 @@ var WORKER = {
   "worker-src": ["'self'", "blob:"],
   ...LOCKED
 };
+function mayConnect(policy, url, self) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  return (policy["connect-src"] ?? policy["default-src"] ?? []).some((s) => {
+    if (s === "'self'") return u.origin === new URL(self).origin;
+    const m = /^(https?:)\/\/(\*\.)?([^/*]+)$/.exec(s);
+    return !!m && u.protocol === m[1] && (m[2] ? u.host.endsWith("." + m[3]) : u.host === m[3]);
+  });
+}
 var HEADER_ONLY = ["frame-ancestors", "report-uri", "report-to", "sandbox"];
 var REFERRER_POLICY = "strict-origin-when-cross-origin";
 function serialize(policy) {
@@ -3040,6 +3683,16 @@ function runWeights(p, ctx) {
   };
 }
 
+// packages/core/src/url-safe.ts
+var PIECE = /'([^'\\]*(?:\\.[^'\\]*)*)'|"[^"\\]*(?:\\.[^"\\]*)*"|["'][^]*|[_&]/g;
+function urlSafeToJson(text) {
+  return text.replace(PIECE, (piece, inner) => {
+    if (piece === "_" || piece === "&") return ",";
+    if (inner === void 0) return piece;
+    return `"${inner.replace(/\\.|"/g, (c) => c === '"' ? '\\"' : c === "\\'" ? "'" : c)}"`;
+  });
+}
+
 // packages/core/src/sanitize.ts
 var STATE_LIMITS = {
   /** characters of the state as JSON */
@@ -3083,7 +3736,7 @@ var STAMP = /^[a-z0-9]{1,32}(?:\.[a-z0-9]{1,16})?$/;
 var DOC_ID = /^[a-z0-9]{1,16}$/;
 var DANDI_HOST = "dandiarchive.s3.amazonaws.com";
 var BUILTIN_KINDS = ["cells", "vessels", "regions", "hregions", "onnx", "py", "trace"];
-var TRACE_TASK_NAMES = ["tissue", "regions", "layers"];
+var LABEL_SET = /^[A-Za-z0-9_-]{1,64}$/;
 var LAYER_TYPES = /* @__PURE__ */ new Set(["image", "segmentation", "annotation"]);
 var FORMATS = /* @__PURE__ */ new Set(["precomputed", "zarr", "zarr2", "zarr3", "n5", "nifti", "deepzoom"]);
 var ZARR_FORMATS = /* @__PURE__ */ new Set(["zarr", "zarr2", "zarr3"]);
@@ -3326,8 +3979,8 @@ function checkRunParams(p, ctx, levels = null) {
   checkSrc(e, p.src, "src", ctx);
   const L = checkLevel(e, p.level, "level", levels);
   if (kind === "trace") {
-    const tasks = ctx.traceTasks ?? new Set(TRACE_TASK_NAMES);
-    if (typeof p.task !== "string" || !tasks.has(p.task)) e.push(`task: one of ${[...tasks].join(", ")} required`);
+    if (typeof p.task !== "string" || !LABEL_SET.test(p.task))
+      e.push("task: the name of a label set (1 to 64 letters, digits, _ and -) required");
     if (typeof p.doc !== "string" || !DOC_ID.test(p.doc)) e.push("doc: a short id (1 to 16 lowercase letters or digits) required");
     if (p.loaded !== void 0 && p.loaded !== 1) e.push("loaded: 1 or absent");
     return e;
@@ -3412,7 +4065,10 @@ function ipv6Words(h) {
   return [...head, ...Array(fill).fill(0), ...tail];
 }
 function isLocalNetworkHost(hostname) {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  const name2 = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  let end = name2.length;
+  while (name2[end - 1] === ".") end--;
+  const h = name2.slice(0, end);
   if (h === "localhost" || /\.(localhost|local|internal|lan|home\.arpa)$/.test(h)) return true;
   const v4 = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
   if (v4) return isLocalV4(+v4[1], +v4[2], +v4[3]);
@@ -3507,7 +4163,9 @@ function cleanControls(c, kind, limits) {
     if (isNum(v)) out[k] = v;
     else if (kind !== "preset" && typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v)) out[k] = v;
     else if ((kind === "channel" || kind === "file") && typeof v === "boolean") out[k] = v;
-    else if (loose && isObj(v) && Object.entries(v).every(([q, a]) => ["range", "window", "channel"].includes(q) && Array.isArray(a) && a.every(isNum)))
+    else if (loose && isObj(v) && Object.entries(v).every(
+      ([q, a]) => ["range", "window", "channel"].includes(q) && Array.isArray(a) && a.every((n) => isNum(n) || isWholeText(n))
+    ))
       out[k] = v;
   }
   return out;
@@ -3548,10 +4206,10 @@ function sanitizeState(state, ctx) {
   if (out.layers !== void 0 && !Array.isArray(out.layers)) res.refused.push({ layer: null, reason: "layers is not a list" });
   if (raw.length > limits.layers)
     res.refused.push({ layer: null, reason: `${raw.length - limits.layers} layers over the limit of ${limits.layers}` });
-  const hosts = ctx.consent?.hosts ?? /* @__PURE__ */ new Set();
+  const { items, hosts, shaders: allShaders } = ctx.consent ?? {};
   const kept = [];
   let annotations = 0;
-  for (const l of raw.slice(0, limits.layers)) {
+  for (const [at4, l] of raw.slice(0, limits.layers).entries()) {
     const name2 = isObj(l) && typeof l.name === "string" ? short2(l.name, 80) : null;
     const refuse = (reason) => res.refused.push({ layer: name2, reason });
     if (!isObj(l)) {
@@ -3574,7 +4232,13 @@ function sanitizeState(state, ctx) {
       continue;
     }
     const why = [];
-    const need = [];
+    const asks = [];
+    const ask = (item) => {
+      const own2 = { ...item, layer: l.name, key: JSON.stringify([at4, l.name, item.what, item.where ?? item.host, item.text]) };
+      asks.push(own2);
+      return own2;
+    };
+    let waits = false;
     const runs = [];
     const sources2 = list.map((s) => {
       const obj = isObj(s) ? { ...s } : null;
@@ -3592,8 +4256,14 @@ function sanitizeState(state, ctx) {
       else if (!SOURCES_OF[type].includes(c.kind))
         why.push(`a ${c.kind === "seg" ? "segmentation" : c.kind} source in ${type === "segmentation" ? "a" : "an"} ${type} layer`);
       else if (c.kind === "host") {
-        res.ask.push({ layer: l.name, what: "host", host: c.host, detail: short2(c.url) + (c.note ? ` (${c.note})` : "") });
-        if (!hosts.has(c.host)) need.push(c.host);
+        const { key: key2 } = ask({
+          what: "host",
+          host: c.host,
+          text: c.url,
+          ...c.note ? { note: c.note } : {},
+          detail: short2(c.url) + (c.note ? ` (${c.note})` : "")
+        });
+        if (!items?.has(key2) && !hosts?.has(c.host)) waits = true;
       } else if (c.kind === "seg") runs.push({ layer: l.name, id: c.id, kind: String(c.params.kind) });
       if (c.kind === "seg" || c.kind === "slab" || c.kind === "file") {
         const before = obj ? obj.url : s;
@@ -3606,7 +4276,6 @@ function sanitizeState(state, ctx) {
       refuse(why.join("; "));
       continue;
     }
-    if (need.length) continue;
     const layer = { ...l };
     const allowed = LAYER_KEYS[type];
     const dropped = Object.keys(layer).filter((k) => !allowed.has(k));
@@ -3622,6 +4291,7 @@ function sanitizeState(state, ctx) {
       res.notes.push({ layer: layer.name, reason: `${k} ${isNum(v) ? `${v} kept within ${lo} to ${hi}` : "ignored (not a number)"}` });
     }
     if (l.source !== void 0) layer.source = Array.isArray(l.source) ? sources2 : sources2[0];
+    let points = 0;
     if ("annotations" in layer) {
       const a = layer.annotations;
       if (type !== "annotation") delete layer.annotations;
@@ -3639,7 +4309,7 @@ function sanitizeState(state, ctx) {
         if (good.length < a.length)
           res.notes.push({ layer: layer.name, reason: `${a.length - good.length} malformed annotations left out` });
         layer.annotations = good;
-        annotations += good.length;
+        points = good.length;
       }
     }
     if (Array.isArray(layer.segments) && layer.segments.length > limits.segments) {
@@ -3656,12 +4326,13 @@ function sanitizeState(state, ctx) {
     let custom = false;
     let dropShader = false;
     for (const s of shaders) {
-      const own2 = s.where === "shader" && s.text ? presetShader(type, s.text) : null;
+      const fits = !!s.text && s.text.length <= limits.shaderChars;
+      const own2 = fits && s.where === "shader" ? presetShader(type, s.text) : null;
       if (own2) {
         layer.shader = own2;
         continue;
       }
-      if (!s.text || s.text.length > limits.shaderChars) {
+      if (!fits) {
         res.refused.push({
           layer: layer.name,
           reason: `${s.where} dropped (${s.text ? `${s.text.length} characters, limit ${limits.shaderChars}` : "not text"})`
@@ -3670,8 +4341,8 @@ function sanitizeState(state, ctx) {
         continue;
       }
       custom = true;
-      res.ask.push({ layer: layer.name, what: "shader", detail: `a custom ${s.where} (${s.text.length} characters)` });
-      if (!ctx.consent?.shaders) dropShader = true;
+      const { key: key2 } = ask({ what: "shader", where: s.where, text: s.text, detail: `a custom ${s.where} (${s.text.length} characters)` });
+      if (!items?.has(key2) && !allShaders) dropShader = true;
     }
     if (dropShader) {
       for (const k of ["shader", "shaderControls", "skeletonRendering", "skeletonShader", "segmentColorShader"]) delete layer[k];
@@ -3682,6 +4353,9 @@ function sanitizeState(state, ctx) {
       if (c) layer.shaderControls = c;
       else delete layer.shaderControls;
     }
+    res.ask.push(...asks);
+    if (waits) continue;
+    annotations += points;
     kept.push(layer);
     res.runs.push(...runs);
   }
@@ -3698,13 +4372,106 @@ function parseNgHash(hash) {
   const merge = s.startsWith("!+");
   let state;
   try {
-    state = JSON.parse(decodeURIComponent(s.slice(merge ? 2 : 1)));
+    const text = decodeURIComponent(s.slice(merge ? 2 : 1));
+    try {
+      state = JSON.parse(text);
+    } catch {
+      state = JSON.parse(urlSafeToJson(text));
+    }
   } catch {
-    return { kind: "refused", reason: "the state is not JSON" };
+    return { kind: "refused", reason: "the state is neither JSON nor Neuroglancer's URL-safe form of it" };
   }
+  if (deeperThan(state, VIEW_DEPTH)) return { kind: "refused", reason: `the state is nested too deeply (more than ${VIEW_DEPTH} levels)` };
   return isObj(state) ? { kind: "state", state, merge } : { kind: "refused", reason: "not a Neuroglancer state (an object)" };
 }
 var sanitizePeerState = (state, ctx) => sanitizeState(state, { ...ctx, origin: "peer" });
+
+// packages/core/src/hash-gate.ts
+var withoutHash = (href) => href.replace(/#.*$/s, "");
+var hashIn = (href) => /#.+$/s.exec(href)?.[0] ?? "";
+function resolvedAddress(href) {
+  const u = new URL(href);
+  const path = u.pathname.replace(/%2f/gi, "/").replace(/\/{2,}/g, "/");
+  if (path !== u.pathname) u.pathname = path;
+  return u.href;
+}
+function openedByShell(w) {
+  if (!new URLSearchParams(w.location.search).has("embedded") || w.parent === w) return false;
+  try {
+    const parent = w.parent;
+    return parent.location.origin === w.location.origin && !!parent.__shell;
+  } catch {
+    return false;
+  }
+}
+function checkedByShell(w) {
+  if (!openedByShell(w)) return false;
+  const { hash } = w.location;
+  const src = w.frameElement?.src;
+  return w.history.state?.hwChecked === hash || typeof src === "string" && hashIn(src) === hash;
+}
+function showHash(w, hash, state) {
+  w.history.replaceState(state, "", withoutHash(w.location.href) + hash);
+  if (w.location.hash !== hash) throw new Error("the link could not be taken out of the address bar");
+}
+function installHashGate(w, failed) {
+  const gate = { opened: null, passed: "", starts: false, hash: null, onHash: null };
+  const orFail = (step2) => {
+    try {
+      step2();
+    } catch (e) {
+      failed(e);
+      throw e;
+    }
+  };
+  orFail(() => {
+    w.__hwHashGate = gate;
+    const { history } = w;
+    const write = history.replaceState;
+    history.replaceState = function(state, unused, url) {
+      const own2 = String(url).startsWith("#");
+      if (own2 && gate.starts) return;
+      const was = history.state;
+      write.call(this, own2 && url.length > 1 && was?.hwOpened !== void 0 ? { hwOpened: url } : state, unused, url);
+    };
+    w.addEventListener(
+      "hashchange",
+      (e) => {
+        e.stopImmediatePropagation();
+        const { newURL } = e;
+        gate.hash = newURL ? new URL(newURL).hash : w.location.hash;
+        gate.onHash?.(gate.hash);
+      },
+      true
+    );
+    Object.defineProperty(w, "viewer", {
+      configurable: true,
+      enumerable: true,
+      get: () => void 0,
+      set: (viewer) => {
+        orFail(() => {
+          const { hash: hash2 } = w.location;
+          if (hash2 === gate.passed) return;
+          showHash(w, gate.passed, w.history.state);
+          gate.hash = hash2;
+        });
+        Object.defineProperty(w, "viewer", { configurable: true, enumerable: true, writable: true, value: viewer });
+      }
+    });
+    const kept = w.history.state?.hwOpened;
+    const hash = w.location.hash.length > 1 ? w.location.hash : typeof kept === "string" ? kept : "";
+    if (!hash) return;
+    gate.starts = true;
+    if (checkedByShell(w)) {
+      gate.passed = w.location.hash;
+      return;
+    }
+    gate.opened = hash;
+    w.__hwOpenedAt = withoutHash(w.location.href) + hash;
+    showHash(w, "", { hwOpened: hash });
+  });
+  return gate;
+}
 
 // packages/core/src/budget.ts
 var RUN_BUDGET = {
@@ -3763,11 +4530,161 @@ function runWaitText(why, r, limits = RUN_BUDGET) {
   }
   return `a link starts at most ${limits.autoRuns} layers without asking`;
 }
+
+// packages/core/src/memory.ts
+var MB = 1e6;
+var MEMORY_LIMITS = {
+  computer: { app: 100 * MB, viewer: 300 * MB, models: 500 * MB, system: 2e3 * MB, graphics: 1e3 * MB },
+  // the last two are Neuroglancer's own
+  tablet: { app: 50 * MB, viewer: 150 * MB, models: 150 * MB, system: 600 * MB, graphics: 400 * MB }
+};
+var VIEW_LIMITS = {
+  computer: { system: 3e3 * MB, graphics: 2e3 * MB },
+  tablet: { system: 1e3 * MB, graphics: 800 * MB }
+};
+var LEAST = 200 * MB;
+var STEP = 50 * MB;
+function isTablet(page) {
+  const { maxTouchPoints, platform } = page.navigator;
+  if (!maxTouchPoints) return false;
+  return /^(Mac|iP)/.test(platform ?? "") || page.matchMedia("(pointer: coarse)").matches;
+}
+var memoryLimits = (page) => MEMORY_LIMITS[isTablet(page) ? "tablet" : "computer"];
+var viewLimits = (page) => VIEW_LIMITS[isTablet(page) ? "tablet" : "computer"];
+var [ON_CARD, HELD, DOWNLOADING] = [0, 2, 3];
+var FAILED = 6;
+var VISIBLE = 0;
+var [PREFETCH, RECENT] = [1, 2];
+var count2 = (s, state, tier, what) => s[(state * 3 + tier) * 3 + what] ?? 0;
+var partCount = (s, state, tier) => count2(s, state, tier, 0);
+var sum = (s, last, tiers, what) => Array.from({ length: last + 1 }, (_, st) => tiers.reduce((a, t) => a + count2(s, st, t, what), 0)).reduce((a, b) => a + b, 0);
+var ViewerMemory = class {
+  constructor(queue, limits, most = limits, againMs = 15e3) {
+    this.queue = queue;
+    this.most = most;
+    this.againMs = againMs;
+    this.base = { system: limits.system, graphics: limits.graphics };
+    this.limit(limits.system, limits.graphics);
+  }
+  queue;
+  most;
+  againMs;
+  left = 4;
+  base;
+  /** the images on screen need more than the page may take, so parts of them stay blurred or empty */
+  tooMuch = false;
+  /** as the viewer's default too: so that no link carries the limits of one device to another, and a link that is opened does not reset them */
+  limit(system, graphics) {
+    const { systemMemory, gpuMemory } = this.queue.capacities;
+    for (const [{ sizeLimit: s }, n] of [
+      [systemMemory, system],
+      [gpuMemory, graphics]
+    ])
+      if (s.value !== n || s.defaultValue !== n) s.value = s.defaultValue = n;
+  }
+  /**
+   * The limits follow what the images on screen need, and a quarter more, up to `most`. They go back when a view needs less. Parts that have
+   * not come yet are not counted: Neuroglancer does not know their size. So this is called again and again, while they come.
+   */
+  async fit() {
+    const all = [...(await this.queue.getStatistics()).values()];
+    const need = (what) => all.reduce((a, s) => a + sum(s, HELD, [VISIBLE], what), 0);
+    const room = (k, n) => Math.max(this.base[k], Math.min(this.most[k], Math.ceil(1.25 * n / STEP) * STEP));
+    const graphics = need(2);
+    this.limit(room("system", need(1)), room("graphics", graphics));
+    this.tooMuch = graphics > Math.max(this.base.graphics, this.most.graphics);
+  }
+  async use() {
+    const { systemMemory, gpuMemory } = this.queue.capacities;
+    const all = [...(await this.queue.getStatistics()).values()];
+    const held = (last, what) => all.reduce((a, s) => a + sum(s, last, [VISIBLE, PREFETCH, RECENT], what), 0);
+    return {
+      system: { used: held(DOWNLOADING, 1), limit: systemMemory.sizeLimit.value },
+      graphics: { used: held(ON_CARD, 2), limit: gpuMemory.sizeLimit.value }
+    };
+  }
+  /**
+   * The device has no more memory: the viewer keeps half as much (more only for a view that needs it), lets go of the images that no view
+   * shows, and asks again for those that failed, now and a little later. Only a few times for a page, so that a device with too little
+   * memory does not ask for ever.
+   */
+  async giveBack() {
+    if (!this.left) return;
+    this.left--;
+    const half = (n) => Math.min(n, Math.max(LEAST, n / 2));
+    this.base = { system: half(this.base.system), graphics: half(this.base.graphics) };
+    await this.fit();
+    await this.drop((s) => !sum(s, FAILED, [VISIBLE, PREFETCH], 0));
+    await this.again();
+    setTimeout(() => void this.again(), this.againMs);
+  }
+  again() {
+    return this.drop((s) => [VISIBLE, PREFETCH, RECENT].some((t) => count2(s, FAILED, t, 0)));
+  }
+  async drop(which) {
+    for (const [source, s] of await this.queue.getStatistics()) if (which(s)) source.invalidateCache();
+  }
+};
+
+// packages/core/src/parts.ts
+var [HELD2, DOWNLOADING2, QUEUED] = [2, 3, 4];
+function isImage(source) {
+  const { spec, parameters } = source;
+  return !!spec && volumeIdOf(parameters?.url ?? "")?.which !== "seg";
+}
+var MissingParts = class {
+  constructor(queue) {
+    this.queue = queue;
+  }
+  queue;
+  /** how many parts in view were given up, and how many are still on their way */
+  failed = 0;
+  waiting = 0;
+  /**
+   * how often parts were found that have come since the look before, of images that Neuroglancer reads itself, such as the MRI. The page does
+   * not see these reads, but its own can wait for a connection behind them (#442)
+   */
+  came = 0;
+  /** how many parts of those images are on their way. Neuroglancer takes each one whole, so nothing is heard of them before (#438) */
+  coming = 0;
+  held = /* @__PURE__ */ new WeakMap();
+  asked = 0;
+  async look() {
+    const { asked } = this;
+    const all = [...await this.queue.getStatistics()].filter(([source]) => isImage(source));
+    let more = false;
+    let coming = 0;
+    for (const [source, s] of all) {
+      if (volumeIdOf(source.parameters?.url ?? "")) continue;
+      let n = 0;
+      for (let tier = 0; tier < 3; tier++) coming += partCount(s, DOWNLOADING2, tier);
+      for (let i = 0; i < 3 * (HELD2 + 1); i++) n += partCount(s, Math.floor(i / 3), i % 3);
+      more ||= n > (this.held.get(source) ?? 0);
+      this.held.set(source, n);
+    }
+    if (more) this.came++;
+    this.coming = coming;
+    if (asked !== this.asked) return;
+    const inView = (state) => all.reduce((a, [, s]) => a + partCount(s, state, VISIBLE), 0);
+    this.failed = inView(FAILED);
+    this.waiting = inView(DOWNLOADING2) + inView(QUEUED);
+  }
+  /** Asks again for what is missing. Neuroglancer can only forget all parts of the same level, so those come again too. */
+  async again() {
+    this.asked++;
+    this.waiting += this.failed;
+    this.failed = 0;
+    for (const [source, s] of await this.queue.getStatistics())
+      if (isImage(source) && partCount(s, FAILED, VISIBLE)) source.invalidateCache();
+    this.asked++;
+  }
+};
 export {
-  APART_SHADER,
+  ANSWER_MS,
   AheadView,
   BLEND_UM,
   BUILTIN_KINDS,
+  Behind,
   CACHE_POLICY,
   CHANNEL_SHADER,
   CLAIM,
@@ -3778,9 +4695,11 @@ export {
   CONTENT,
   EVEN_FROM,
   FADE_UM,
+  FAILED,
   FILE_CHANNELS_MAX,
   FILE_VOLUME_ID,
   FINGERPRINT,
+  GRAY_RANGE,
   HAND_POINTS,
   HEADER_ONLY,
   HW_PREFIX,
@@ -3788,11 +4707,15 @@ export {
   KINDS,
   LEGACY_HW_PREFIX,
   LINE_SHADER,
+  LINGER_MS,
   Lru,
+  MEMORY_LIMITS,
+  MissingParts,
   NG,
   NG_SHADER,
   ONNX_BACKENDS,
   PAGE_TOKEN,
+  PART_OF_VIEW,
   PROGRAM_BACKENDS,
   PROTOCOL_VERSION,
   REFERRER_POLICY,
@@ -3808,17 +4731,24 @@ export {
   RUN_SCHEMA_VERSION,
   RunBudget,
   SAME,
+  SERVE_TIMEOUT_MS,
   SHELL,
   SPREAD,
+  STALLED,
   STATE_LIMITS,
   SegmentationStore,
   StripJoin,
   TILE_ALIGNS,
   TILE_RULES,
   TRACE_OUTLINE_SHADER,
-  TRACE_TASK_NAMES,
+  UNPACK_MS,
   UUID,
+  VIEW_BYTES,
+  VIEW_DEPTH,
+  VIEW_LIMITS,
+  VISIBLE,
   VOLUME_KINDS,
+  ViewerMemory,
   VolumeError,
   VolumeHost,
   WORKER,
@@ -3828,6 +4758,7 @@ export {
   apartName,
   applied,
   assembleLabels,
+  autoLook,
   axisIndex,
   besideName,
   besideOf,
@@ -3843,6 +4774,7 @@ export {
   claimRank,
   classifySource,
   clipToScale,
+  clipped,
   cloneState,
   colorDisplay,
   colorLook,
@@ -3861,10 +4793,13 @@ export {
   crossOriginFramed,
   cutAxis,
   decodeParams,
+  deeperThan,
   documentHeaders,
+  drawn,
   encodeParams,
   ensureSelectionStates,
   errorReply,
+  evenness,
   expectedBytes,
   fileNgState,
   filePrecision,
@@ -3877,7 +4812,12 @@ export {
   fovFromProbes,
   fovFromState,
   fovRange,
+  grayAuto,
+  grayDisplay,
+  grayShader,
+  grayTrack,
   guardStateRestore,
+  hashValue,
   hashWithPageToken,
   headerPolicy,
   headersFor,
@@ -3886,17 +4826,22 @@ export {
   imageReady,
   imageSource,
   inViewerSpace,
+  installHashGate,
   inverse,
   isAsStored,
   isClaimRank,
   isClaimReply,
   isColorShader,
   isColorStack,
+  isDark,
+  isGrayShader,
   isHwLayer,
   isImageLayer,
   isLocalNetworkHost,
   isMetaPath,
   isSegmentationLayer,
+  isTablet,
+  isWholeText,
   joinOf,
   jsonReply,
   laidAgain,
@@ -3904,8 +4849,12 @@ export {
   layByHand,
   layTogether,
   layerSourceUrl,
+  layersWithPageToken,
   levelFactor,
   lookFrom,
+  markPart,
+  mayConnect,
+  memoryLimits,
   metaPolicy,
   metaTags,
   namePadding,
@@ -3913,9 +4862,14 @@ export {
   newPageToken,
   ngState,
   ngStateVirtual,
+  onThisSite,
   onnxTileRule,
   openParts,
+  openedByShell,
+  openedControls,
   ownFileShader,
+  packedHash,
+  packedIn,
   padRange,
   parseChunkPath,
   parseFileVolumeAddress,
@@ -3923,6 +4877,7 @@ export {
   parseSlabId,
   parseVirtualPath,
   parseZarrPath,
+  partCount,
   partLoading,
   partVolumes,
   patchLayerSpec,
@@ -3931,11 +4886,15 @@ export {
   pickValues,
   pixelSize,
   pixelsIn,
+  placedBy,
   planeLevels,
   planeOf,
   precisionsOf,
   presetShader,
+  problemsText,
   readHand,
+  readLinkedView,
+  readableView,
   readsImage,
   refillGroups,
   registerVolumeWorker,
@@ -3944,6 +4903,8 @@ export {
   removeLayers,
   replaceLayers,
   replyText,
+  reshaped,
+  resolvedAddress,
   restampSegSources,
   runSource,
   runWaitText,
@@ -3960,16 +4921,23 @@ export {
   slabInfo,
   slabProvider,
   slabVolumeId,
+  slabWarp,
   slicePanels,
   sourceProblem,
   sourceUrls,
   sourceUrlsHave,
   splitSegId,
   spreadChunks,
+  textUpTo,
+  timeLimit,
+  tissueEdge,
+  unpackedHash,
   upsertLayer,
+  urlSafeToJson,
   valueWindow,
   valueWindows,
   viewKey,
+  viewLimits,
   viewsLayout,
   virtualRequestOf,
   virtualUrl,
@@ -3981,12 +4949,16 @@ export {
   waitForViewer,
   weightsUrl,
   wholeChunk,
+  windowControl,
   withColorDisplay,
   withExposure,
+  withGrayDisplay,
+  withGrayOpened,
   withHeaders,
   withPageToken,
   withSlabValues,
   withWholeSlabs,
+  withoutHash,
   workerHeaders,
   xPerPixel,
   zarrArray,

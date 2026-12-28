@@ -19,7 +19,7 @@ function planeLevels(size, voxel, target = 1024) {
 var VOLUME_KINDS = ["slab", "seg", "vol"];
 var KINDS = VOLUME_KINDS.join("|");
 var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
 function volumeUrl(which, id, base, token = null) {
   return new URL(`virtual/${token ? token + "/" : ""}${which}/${id}`, base).href;
 }
@@ -112,7 +112,7 @@ function zarrIdsOf(source) {
   const list = Array.isArray(source) ? source : [source];
   const ids = list.map((s) => {
     const url = typeof s === "string" ? s : s?.url;
-    return typeof url === "string" ? zarrIdOf(url.replace(/\|.*$/, "")) : null;
+    return typeof url === "string" ? zarrIdOf(url.replace(/^([^|]*)\|.*$/, "$1")) : null;
   });
   return ids.length && ids.every((x) => x !== null) ? ids : null;
 }
@@ -120,6 +120,9 @@ function zarrIdsOf(source) {
 // packages/core/src/together.ts
 var filesIn = (v) => [...v.files, ...(v.beside ?? []).map((b) => b.file)];
 var zarrsIn = (v) => [...v.zarr ?? [], ...(v.beside ?? []).map((b) => b.zarr)].map((p) => p.zarr);
+
+// packages/core/src/autolook.ts
+var GAMMAS = Array.from({ length: 21 }, (_, i) => Math.round(0.4 * 7.5 ** (i / 20) * 100) / 100);
 
 // packages/core/src/chunkvalues.ts
 var VIEW_PIXELS = 512 * 512;
@@ -183,72 +186,103 @@ function colorShader(stack) {
 }
 var isColorStack = (v) => v.shape === "sections" && v.size[0] > 1;
 
-// packages/core/src/ng-state.ts
-var BACKGROUND = { crossSectionBackgroundColor: "#000000" };
-var um2 = (v) => v * 1e-6;
+// packages/core/src/gray.ts
+var GRAY_RANGE = {
+  brightness: [-0.5, 0.5, 0.01, 0],
+  contrast: [0.2, 4, 0.05, 1],
+  gamma: [0.2, 3, 0.05, 1]
+};
+var TONES = Object.keys(GRAY_RANGE);
 var FILE_CHANNELS_MAX = 8;
-function fileShader(channels, rgb, stack = false) {
-  if (rgb) return colorShader(stack);
-  if (channels === 1) return "#uicontrol invlerp value\nvoid main() {\n  emitGrayscale(value());\n}";
-  const k = Array.from({ length: Math.min(channels, FILE_CHANNELS_MAX) }, (_, i) => i);
+var MOST = 2n ** 64n - 1n;
+var written = (v, dtype) => dtype === "uint64" ? String(v >= 2 ** 64 ? MOST : BigInt(Math.max(0, Math.round(v)))) : v;
+var windowControl = ([black, white, lowest, highest], dtype) => {
+  const both = (a, b) => [written(a, dtype), written(b, dtype)];
+  return {
+    range: both(black, white),
+    ...lowest === void 0 || highest === void 0 ? {} : { window: both(Math.min(black, white, lowest), Math.max(black, white, highest)) }
+  };
+};
+var TAG2 = "// allineate gray image v1";
+function grayShader(channels, hollow = false) {
+  const n = Math.min(channels, FILE_CHANNELS_MAX);
+  const ends = n > 1 ? Array.from({ length: n }, (_, i) => String(i)) : [""];
+  const toned = (s) => `tone(value${s}(), ${TONES.map((k) => k + s).join(", ")})`;
   return [
-    ...k.map(
-      (i) => `#uicontrol invlerp value${i}(channel=${i})
-#uicontrol vec3 color${i} color(default="#ffffff")
-#uicontrol bool show${i} checkbox(default=true)`
-    ),
+    TAG2,
+    ...ends.flatMap((s) => [
+      `#uicontrol invlerp value${s}${n > 1 ? `(channel=${s})` : ""}`,
+      `#uicontrol vec3 color${s} color(default="#ffffff")`,
+      `#uicontrol bool fire${s} checkbox(default=false)`,
+      ...n > 1 ? [`#uicontrol bool show${s} checkbox(default=true)`] : [],
+      ...TONES.map((k) => {
+        const [lo, hi, step, normal] = GRAY_RANGE[k];
+        return `#uicontrol float ${k}${s} slider(min=${lo}, max=${hi}, step=${step}, default=${normal})`;
+      })
+    ]),
+    // no name of a control here: Neuroglancer puts `false` or `true` in place of the name of a check box
+    "float tone(float u, float light, float steep, float power) {",
+    "  // what is at its default is left out: every step counts where the page is drawn without a graphics card",
+    "  if (steep != 1.0 || light != 0.0) u = clamp((u - 0.5) * steep + 0.5 + light, 0.0, 1.0);",
+    "  return power != 1.0 ? pow(u, power) : u;",
+    "}",
+    "vec3 tint(float u, vec3 rgb, bool lut) {",
+    "  return lut ? clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0) : rgb * u;",
+    "}",
     "void main() {",
-    "  vec3 v = vec3(0.0);",
-    ...k.map((i) => `  if (show${i}) v += color${i} * value${i}();`),
-    "  emitRGB(min(v, vec3(1.0)));",
+    ...hollow && n === 1 ? ["  if (float(toRaw(getDataValue())) == 0.0) discard;"] : [],
+    ...n > 1 ? [
+      "  vec3 v = vec3(0.0);",
+      ...ends.map((s) => `  if (show${s}) v += tint(${toned(s)}, color${s}, fire${s});`),
+      "  emitRGB(min(v, vec3(1.0)));"
+    ] : [
+      `  float u = ${toned("")};`,
+      "  // in 3-D, gray lets the dark parts through and a color does not",
+      "  if (!fire && color == vec3(1.0)) emitGrayscale(u);",
+      "  else emitRGB(tint(u, color, fire));"
+    ],
     "}"
   ].join("\n");
 }
-var APART_SHADER = `#uicontrol invlerp value
-#uicontrol vec3 color color(default="#ffffff")
-void main() {
-  emitRGB(color * value());
-}`;
+var LIMITS = {
+  uint8: [0, 255],
+  int8: [-128, 127],
+  uint16: [0, 65535],
+  int16: [-32768, 32767],
+  uint32: [0, 2 ** 32 - 1],
+  int32: [-(2 ** 31), 2 ** 31 - 1],
+  uint64: [0, 2 ** 64],
+  float32: [0, 1]
+};
+
+// packages/core/src/ng-state.ts
+var BACKGROUND = { crossSectionBackgroundColor: "#000000" };
+var um2 = (v) => v * 1e-6;
+var fileShader = (channels, rgb, stack = false) => rgb ? colorShader(stack) : grayShader(channels);
 var fromPage = (url, dims, channels) => channels > 1 ? { url, transform: { outputDimensions: { ...dims, "c^": [1, ""] } } } : url;
 var covers = (b, v) => [1, 2].every((k) => [0, 1, 2].reduce((s, c) => s + Math.abs(b.matrix[k][c]) * b.size[c], 0) > 0.4 * v.size[k]);
-function imageLayers(v, at, windows, name2, opacity = 1, stack = false) {
+function openedControls(v, windows) {
+  const all = v.channels.slice(0, FILE_CHANNELS_MAX);
+  const colors = channelColors(v);
+  const value = (key, w) => w ? { [key]: windowControl(w, v.dtype) } : {};
+  if (v.apart) return all.map((_, i) => ({ ...value("value", v.rgb ? [0, 255, 0, 255] : windows?.[i]), color: colors[i] }));
+  if (v.rgb) return [{}];
+  if (all.length === 1) return [value("value", windows?.[0])];
+  return [Object.assign({}, ...all.map((_, i) => ({ ...value(`value${i}`, windows?.[i]), [`color${i}`]: colors[i] })))];
+}
+function imageLayers(v, at, windows, name2, opacity = 1, stack = false, hollow = false) {
   const n = v.channels.length;
-  const range = (c) => ({ range: [...windows?.[c] ?? [0, 1]] });
-  const colors = n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
-  if (v.apart)
-    return v.channels.slice(0, FILE_CHANNELS_MAX).map((c, i) => ({
-      type: "image",
-      name: name2(i),
-      source: at.source,
-      ...at.place?.(i),
-      tab: "rendering",
-      opacity,
-      ...i ? { blend: "additive" } : {},
-      shader: APART_SHADER,
-      shaderControls: {
-        ...v.rgb ? { value: { range: [0, 255] } } : windows ? { value: range(i) } : {},
-        color: v.rgb ? RGB_COLORS[i] : c.color ?? colors[i % colors.length]
-      }
-    }));
-  const controls = {};
-  if (!v.rgb && n === 1 && windows) controls.value = range(0);
-  if (!v.rgb && n > 1)
-    v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
-      if (windows) controls[`value${i}`] = range(i);
-      controls[`color${i}`] = c.color ?? colors[i % colors.length];
-    });
-  return [
-    {
-      type: "image",
-      name: name2(0),
-      source: at.source,
-      // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
-      ...at.place ? { ...at.place(0), opacity } : {},
-      tab: "rendering",
-      shader: fileShader(n, v.rgb, stack),
-      ...Object.keys(controls).length ? { shaderControls: controls } : {}
-    }
-  ];
+  return openedControls(v, windows).map((controls, i) => ({
+    type: "image",
+    name: name2(i),
+    source: at.source,
+    // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
+    ...at.place ? { ...at.place(i), opacity } : {},
+    tab: "rendering",
+    ...i ? { blend: "additive" } : {},
+    shader: v.apart ? grayShader(1) : n === 1 && !v.rgb ? grayShader(1, hollow) : fileShader(n, v.rgb, stack),
+    ...Object.keys(controls).length ? { shaderControls: controls } : {}
+  }));
 }
 function fileNgState(v, url, panel, windows = null) {
   const dim = (u) => u === null ? [1, ""] : [um2(u), "m"];
@@ -287,7 +321,9 @@ function fileNgState(v, url, panel, windows = null) {
           { source: besideSource(b, v), place: (c) => zarrPlace({ zarr: [b.zarr], ...b.apart ? { apart: true } : {} }, c) },
           null,
           (c) => besideName(i, c),
-          covers(b, v) ? 0.5 : 1
+          covers(b, v) ? 0.5 : 1,
+          false,
+          b.hollow
         )
       )
     ]
@@ -297,6 +333,12 @@ var apartName = (i) => i ? `image, channel ${i + 1}` : "image";
 var besideName = (i, c = 0) => `image ${i + 2}${c ? `, channel ${c + 1}` : ""}`;
 var RGB_COLORS = ["#ff0000", "#00ff00", "#0000ff"];
 var CHANNEL_COLORS = ["#ffffff", "#ff40ff", "#40ff40", "#40a0ff", "#ffd040", "#ff6040", "#40ffff", "#a080ff"];
+function channelColors(v) {
+  const n = v.channels.length;
+  if (n === 1 && !v.apart) return ["#ffffff"];
+  const colors = v.rgb || n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
+  return v.channels.map((c, i) => !v.rgb && c.color || colors[i % colors.length]);
+}
 
 // packages/core/src/csp.ts
 var DATA = "https://dandiarchive.s3.amazonaws.com";
@@ -350,6 +392,20 @@ var TRACE_OUTLINE_SHADER = `void main() {
 var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
 
+// packages/core/src/memory.ts
+var MB = 1e6;
+var MEMORY_LIMITS = {
+  computer: { app: 100 * MB, viewer: 300 * MB, models: 500 * MB, system: 2e3 * MB, graphics: 1e3 * MB },
+  // the last two are Neuroglancer's own
+  tablet: { app: 50 * MB, viewer: 150 * MB, models: 150 * MB, system: 600 * MB, graphics: 400 * MB }
+};
+var VIEW_LIMITS = {
+  computer: { system: 3e3 * MB, graphics: 2e3 * MB },
+  tablet: { system: 1e3 * MB, graphics: 800 * MB }
+};
+var LEAST = 200 * MB;
+var STEP = 50 * MB;
+
 // packages/readers/src/types.ts
 function turned(p, o, channels) {
   if (o === 1) return p;
@@ -394,10 +450,13 @@ var READ_LIMITS = {
   xmlChars: 16e6
 };
 var ReadError = class extends Error {
-  constructor(message) {
+  /** `passing`: the file is not the reason, so it can be read another time (no memory, or the reader was stopped) */
+  constructor(message, passing = false) {
     super(message);
+    this.passing = passing;
     this.name = "ReadError";
   }
+  passing;
 };
 var BYTES = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint32: 4, int32: 4, float32: 4 };
 function checkSize(width, height, planes, channels, dtype) {
@@ -415,6 +474,9 @@ var isPrintDpi = (dpi) => [72, 75, 96, 100, 120, 144, 150, 200, 300, 600, 1200].
 function hintFromUm(um3, why) {
   return um3 > 0 && Number.isFinite(um3) && !isPrintDpi(25400 / um3) ? { um: +um3.toPrecision(6), why } : void 0;
 }
+
+// packages/readers/src/remote.ts
+var BLOCK = 1 << 20;
 
 // packages/readers/src/blocks.ts
 var Collect = class {
@@ -646,11 +708,63 @@ function exifOrientation(a) {
   return null;
 }
 var pngPlane = async (f, h) => decodePng(await bytes(f), f.name, h.channels);
-async function jpegPlane(f, h) {
+function plainJpeg(b) {
+  const out = new Uint8Array(b.length);
+  let n = 0;
+  const add = (part) => {
+    out.set(part, n);
+    n += part.length;
+  };
+  add(b.subarray(0, 2));
+  let i = 2;
+  while (i + 4 <= b.length && b[i] === 255 && b[i + 1] !== 218) {
+    if (b[i + 1] === 255) {
+      i++;
+      continue;
+    }
+    const end = i + 2 + (b[i + 2] << 8 | b[i + 3]);
+    if (b[i + 1] !== 225 && b[i + 1] !== 226) add(b.subarray(i, end));
+    i = end;
+  }
+  add(b.subarray(i));
+  return out.subarray(0, n);
+}
+function givesBack(on) {
+  const color = [18, 137, 214, 255];
+  on.fillStyle = `rgb(${color.slice(0, 3).join()})`;
+  on.fillRect(0, 0, 8, 8);
+  return on.getImageData(0, 0, 8, 8).data.every((v, i) => v === color[i % 4]);
+}
+async function byBrowser(data, w, h, channels) {
+  if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") return null;
+  let m = null;
+  try {
+    m = await createImageBitmap(new Blob([plainJpeg(data)], { type: "image/jpeg" }), { colorSpaceConversion: "none" });
+    const rows = Math.min(h, 256);
+    const on = new OffscreenCanvas(w, rows).getContext("2d", { alpha: false, willReadFrequently: true });
+    if (!on || m.width !== w || m.height !== h || !givesBack(on)) return null;
+    const out = new Uint8Array(w * h * channels);
+    for (let y = 0; y < h; y += rows) {
+      const n = Math.min(rows, h - y);
+      on.drawImage(m, 0, -y);
+      const rgba = on.getImageData(0, 0, w, n).data;
+      for (let c = 0; c < channels; c++) for (let i = c, o = (c * h + y) * w, end = o + w * n; o < end; i += 4, o++) out[o] = rgba[i];
+    }
+    return out;
+  } catch {
+    return null;
+  } finally {
+    m?.close();
+  }
+}
+async function jpegPlane(f, h, quick) {
   const data = await bytes(f);
   let scans = 0;
   for (let i = data.indexOf(255); i >= 0; i = data.indexOf(255, i + 1)) if (data[i + 1] === 218) scans++;
   if (scans > READ_LIMITS.jpegScans) throw new ReadError(`${f.name} has ${scans} scans: the file is damaged`);
+  const stored = h.orientation >= 5 ? [h.height, h.width] : [h.width, h.height];
+  const fast = quick && await byBrowser(data, ...stored, h.channels);
+  if (fast) return turned({ width: stored[0], height: stored[1], data: fast }, h.orientation, h.channels);
   const m = await import("./vendor/jpeg-js.js");
   const decode = m.decode ?? m.default.decode;
   const mp = READ_LIMITS.jpegPixels / 1e6;
@@ -660,14 +774,13 @@ async function jpegPlane(f, h) {
   } catch (e) {
     throw new ReadError(`${f.name} could not be decoded: it is damaged or an unusual JPEG (${e.message})`);
   }
-  const stored = h.orientation >= 5 ? [h.height, h.width] : [h.width, h.height];
   if (p.width !== stored[0] || p.height !== stored[1]) throw new ReadError(`${f.name} is damaged: its parts give different sizes`);
   const n = p.width * p.height;
   const out = new Uint8Array(n * h.channels);
   for (let c = 0; c < h.channels; c++) for (let i = 0, o = c * n; i < n; i++, o++) out[o] = p.data[i * 3 + c];
   return turned({ width: p.width, height: p.height, data: out }, h.orientation, h.channels);
 }
-var opener = (format, head, headBytes, plane) => async (files) => {
+var opener = (format, head, headBytes, plane) => async (files, _, quick) => {
   const f = files[0];
   const h = head(await bytes(f, Math.min(headBytes, f.size)), f.name);
   checkSize(h.width, h.height, 1, h.channels, h.dtype);
@@ -688,7 +801,7 @@ var opener = (format, head, headBytes, plane) => async (files) => {
       ...turn ? { planes: [{ name: f.name, orientation: h.orientation }] } : {},
       ...h.hint ? { hint: h.hint } : {}
     },
-    plane: () => plane(f, h)
+    plane: () => plane(f, h, quick)
   };
 };
 var openPng = opener("PNG", pngHead, 1 << 16, pngPlane);
@@ -891,6 +1004,7 @@ function specOf(v) {
     ...v.files[0]?.local ? { files: v.files.map((f) => ({ path: f.local?.path ?? f.name, size: f.size, digest: f.digest })), folder: v.files[0].local.folder } : { files: v.files.map(assetIn) },
     ...v.beside?.length ? { beside: v.beside.map((b) => assetIn(b.file)) } : {},
     ...v.beside?.some((b) => b.hand) ? { hand: v.beside.map((b) => b.hand ?? null) } : {},
+    ...v.scene && v.beside?.length ? { scene: { ...assetIn(v.scene.file), digest: v.scene.file.digest } } : {},
     ...v.content ? { content: v.content } : {},
     options: v.options,
     voxel: v.voxel,

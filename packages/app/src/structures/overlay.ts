@@ -30,7 +30,7 @@ interface PanelLike {
   sliceView?: { projectionParameters: { value: { logicalWidth: number; logicalHeight: number; invViewMatrix: ArrayLike<number> } } };
 }
 export interface OverlayViewer {
-  display: { panels: Iterable<PanelLike>; updateFinished?: { add(f: () => void): () => unknown } };
+  display: { canvas?: HTMLCanvasElement; panels: Iterable<PanelLike>; updateFinished?: { add(f: () => void): () => unknown } };
   coordinateSpace: { value: { names: readonly string[] } };
   navigationState: {
     position: { value: ArrayLike<number> };

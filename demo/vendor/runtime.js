@@ -124,6 +124,8 @@ export const ORT_ONNX = {
 /** @type {Runtime[]} */
 export const RUNTIMES = [PYODIDE, ORT, ORT_ONNX];
 
+// Every address of a runtime comes from the next two functions, and from nowhere else: in a deployed preview scripts/pr_previews.py
+// puts others in their place, which lead to the live site's copy of the same files (docs/dev/DEPLOY.md, "PR previews"; #378).
 /** The directory a runtime is served from, relative to the site root (versioned, so a new version never mixes with an old one). */
 export const runtimeDir = (/** @type {Runtime} */ rt) => `vendor/${rt.name}/${rt.version}/`;
 

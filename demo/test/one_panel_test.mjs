@@ -6,19 +6,21 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { ctl } from './controls.mjs';
+import { recordedLists } from './archive_lists.mjs';   // no list of files is asked of the archive (#414)
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8461), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
   if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
   r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(PORT);
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+recordedLists(browser);
 const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
 const checks = [], problems = []; page.on('pageerror', (e) => problems.push(e.message.slice(0, 200)));
 const check = (name, ok, detail = '') => { checks.push(ok); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const done = async () => { check('no page errors', !problems.length, problems.join('; ')); await page.screenshot({ path: path.join(OUT, 'one_panel.png') }).catch(() => {}); await browser.close(); srv.close();
   const bad = checks.filter((c) => !c).length; console.log(`one_panel: ${checks.length - bad}/${checks.length} passed in ${((Date.now() - t0) / 1000).toFixed(0)} s`); process.exit(bad ? 1 : 0); };
 
-await page.goto(`http://localhost:${PORT}/?app=annotate`);
+await page.goto(`http://localhost:${PORT}/?app=annotate&sub=MITU01`);
 await page.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return !!(h && h.ready && h.trace); }, null, { timeout: 150000 });
 const frame = page.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
 await frame.waitForFunction(() => window.viewer.layout.toJSON() === 'xy' && (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 });
@@ -38,6 +40,7 @@ async function polygon(pts) {
   const n = (await shapes()).length; for (const [x, y] of pts) { await page.mouse.click(x, y); await page.waitForTimeout(60); } await page.keyboard.press('Enter');
   await page.waitForFunction((k) => window.__shell.hook().trace.shapes().length > k, n, { timeout: 60000 }).catch(() => {});
 }
+await page.click('#hw-more'); await page.click('#hw-ngown'); await page.keyboard.press('Escape');   // Neuroglancer's own buttons, the one in the corner too
 await ctl(page, '#trace-tool', 'polygon'); await ctl(page, '#trace-fill', false); await ctl(page, '#trace-simplify', '0');
 await page.waitForFunction(() => { const o = window.__shell.hook().trace.options(); return o.on && o.tool === 'polygon'; }); await page.waitForTimeout(1500);
 await polygon([[cx - 60, cy], [cx + 80, cy + 60], await corner()]); await page.waitForTimeout(400);
@@ -51,9 +54,10 @@ const off = s2 && s2.vertices.length === 4 ? Math.max(...s2.vertices.map((v, i) 
 check('the second shape in a row is where it was drawn', off < 2, `at most ${off.toFixed(2)} pixels off`);
 await page.mouse.click(...(await corner())); await page.waitForTimeout(500);
 check('with no shape begun, the corner button still changes the panels, and draws nothing', await layout() === '4panel-alt' && (await shapes()).length === 2, String(await layout()));
-await page.fill('#trace-label-q', 'claustrum'); await page.click('#hw-rail button[data-tool="line"]'); await page.waitForTimeout(500);
+await page.click('#hw-label'); await page.fill('#trace-label-q', 'claustrum'); await page.click('#hw-rail button[data-tool="edit"]'); await page.waitForTimeout(500);
 check('typed text that was not chosen is said not to be the label', /"claustrum" is typed but not chosen/.test(await page.textContent('#trace-label-current')), await page.textContent('#trace-label-current'));
-await page.fill('#trace-label-q', 'claustrum'); await page.press('#trace-label-q', 'Enter'); const picked = () => page.evaluate(() => window.__shell.hook().trace.options().label?.text);
-const chosen = await picked(); for (const t of ['polygon', 'freehand']) await page.click(`#hw-rail button[data-tool="${t}"]`); await page.keyboard.press('2'); await page.waitForTimeout(300);
-check('a chosen label stays when the tool and the class change', !!chosen && chosen === await picked(), `${chosen} -> ${await picked()}`);
+await page.click('#hw-label'); await page.fill('#trace-label-q', 'claustrum'); await page.press('#trace-label-q', 'Enter'); const picked = () => page.evaluate(() => window.__shell.hook().trace.options().label?.text);
+const chosen = await picked(); for (const t of ['polygon', 'freehand']) await page.click(`#hw-rail button[data-tool="${t}"]`); await page.waitForTimeout(300);
+check('a chosen label stays when the tool changes', !!chosen && chosen === await picked(), `${chosen} -> ${await picked()}`);
+{ await page.keyboard.press('2'); await page.waitForTimeout(1000); const now = await page.evaluate(() => window.__shell.currentLabel().text), key = await page.evaluate(() => [...document.querySelectorAll('#regions-list .region-head')].map((e) => e.textContent)); check('a number chooses the label that the list shows with it', now !== chosen && !(await picked()) && key.some((t) => t.toLowerCase().includes(now.toLowerCase().replaceAll('_', ' ')) && /draws next2$/.test(t)), `${now} | ${key.join(' / ')}`); }
 await done();

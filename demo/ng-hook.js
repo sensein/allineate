@@ -5,19 +5,22 @@
 // once the view settles; moving the view cancels a run in progress.
 import { parseProgram } from './engine.js';
 import { parseHier, isHier } from './hier.js';
-import { loadRegistry } from './registry.js';
-import { Zarr, Slab, clamp } from './zarr.js';
+import { loadRegistry, runProblems, runSettings } from './registry.js';
+import { Zarr, Slab, clamp, CHUNK_CACHE, freeChunks, outOfMemory, PARTS } from './zarr.js';
+import { UNPACK } from './unpack.js';
 import { REF, fovNorm } from './nd/nd-seg.js';
-import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, isCancelled, throwIfCancelled, PROGRAM_BACKENDS, REF_BACKENDS } from './runtime.js';
+import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, partialText, isCancelled, throwIfCancelled, PROGRAM_BACKENDS, REF_BACKENDS } from './runtime.js';
 import { installTrace } from './trace-ui.js';
 import { installTouch } from './touch-ui.js';
 import { fractionalTransform } from './trace.js';
+import { outlinesOf, largest } from './proposals.js';
+import { PYTHON_MAX, pythonValues } from './python-run.js';
 import {
-  colorLook, colorSetOf, contrastPerPart, isColorShader, isColorStack, partVolumes, pixelsIn,
+  colorLook, colorSetOf, contrastPerPart, grayAuto, isColorShader, isColorStack, isDark, partVolumes, pixelsIn, openedControls, valueWindow, FILE_CHANNELS_MAX,
   applied, inverse, besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
-  segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
+  assembleLabels, memoryLimits, viewLimits, ViewerMemory, MissingParts, segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, PART_OF_VIEW, markPart, CACHE_POLICY, Lru, Behind,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
-  VolumeError, Joins, Wanted, pixelSize, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, registryMap, runWeights,
+  VolumeError, Joins, Wanted, pixelSize, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, openedByShell, withoutHash, registryMap, runWeights,
 } from './core.js';
 import { PYODIDE, runtimeUrl, sri } from './vendor/runtime.js';
 import { crossOriginFramed } from './csp.js';
@@ -37,13 +40,33 @@ const SW_URL = new URL('sw.js', import.meta.url).href;
 // status line: messages before the UI exists (a volume request can arrive first) are kept and shown once it does
 const early = []; let sayImpl = null;
 const say = (t) => { if (sayImpl) sayImpl(t); else early.push(t); };
+UNPACK.onstop = (e) => say(`${e.message}: the page unpacks images itself until it is loaded again, and answers more slowly`);
 let core = null;                                   // the viewer core, once Neuroglancer has created window.viewer
+// how much memory the page may take (issue #406). `short`: this page found that the device has no more; the app page takes it back and says it once. `lacked`: that has happened. `tooMuch`: the images on screen need more than the page may take
+const room = memoryLimits(window), memory = { short: 0, lacked: false, tooMuch: false, use: async () => ({ chunks: { used: CHUNK_CACHE.bytes, limit: CHUNK_CACHE.max }, ...(core && await ngMemory.use()) }), free: () => { memory.lacked = true; freeChunks(false); if (ngMemory) ngMemory.giveBack(); } };
+let ngMemory = null; CHUNK_CACHE.max = room.viewer; CHUNK_CACHE.onshort = () => { memory.short = 1; memory.free(); };
 // A changed URL hash (issue #69): Neuroglancer would restore it at once, unchecked, and a page that opened this one may set it at
 // any time. ng-early.js keeps the change from Neuroglancer (its listener comes first); the hook restores the new state once it is
-// checked like a link (applyHash, at the end of start-up; until then the latest hash waits).
+// checked like a link (applyHash, at the end of start-up; until then the latest hash waits). On a page opened directly it also keeps
+// the hash the page was opened with (hashGate.opened, issue #120): Neuroglancer starts empty, and the hook restores what may load.
 const hashGate = window.__hwHashGate || null;
+const HELD = !!hashGate && hashGate.opened !== undefined;                 // false: no ng-early.js, or a copy from before #120 in the browser's cache, which keeps only changes
+const EMBEDDED = openedByShell(window);                                   // in the app page, which drives us through window.__hwNg and shows our messages
 let hashWaiting = hashGate ? hashGate.hash : null, applyHash = null;
+let openedNote = '';                               // what the person should know about the link this page was opened with
 if (hashGate) hashGate.onHash = (h) => { hashWaiting = h; if (applyHash) applyHash(); };
+
+// A text box keeps the keyboard while the mouse moves over the image (issue #363). Neuroglancer gives the keyboard to a view that the mouse
+// enters, and looks for a text box only in its own document, so one of the page around it lost it: the next Backspace was one for a shape, and the
+// letters of a comment were answers. Neuroglancer hears of the mouse once nobody types any more. A press on the image takes the keyboard at once.
+const typingAround = () => { try { const e = window.parent.document.activeElement; return !!e && (e.isContentEditable === true || /^textarea$/i.test(e.tagName) || (/^input$/i.test(e.tagName) && !/^(checkbox|radio|range|color|button|submit|reset|file|image)$/.test(e.type))); } catch (e) { return false; } };   // a page of another origin: no box of ours
+const entered = new Set();
+window.addEventListener('mouseenter', (ev) => { if (typingAround()) { ev.stopImmediatePropagation(); entered.add(ev.target); } }, true);
+window.addEventListener('mousemove', () => { if (!entered.size || typingAround()) return; const all = [...entered]; entered.clear(); for (const e of all) if (e.isConnected && e.matches && e.matches(':hover')) e.dispatchEvent(new MouseEvent('mouseenter')); }, true);
+// It gives the keyboard a moment after the mouse came, from a timer, which is late on a busy computer: a person can be in a text box by then
+// (issue #561). So this looks again when a view takes the keyboard: only a press on the image takes it from a text box; else the view waits, as above.
+const takeKeys = HTMLElement.prototype.focus, pressed = () => /^((pointer|mouse)(down|up)|(dbl)?click|touch\w+)$/.test(window.event ? window.event.type : '');
+if (window.parent !== window) HTMLElement.prototype.focus = function (...how) { if (typingAround() && !pressed()) entered.add(this); else takeKeys.apply(this, how); };
 
 // the site's list of strips (demo/assets.json), read once
 let assetsP = null;
@@ -53,17 +76,17 @@ const siteAssets = () => (assetsP ||= fetch(new URL('assets.json', import.meta.u
 // ---- virtual stitched-slab volume: this page computes the chunks the service worker (sw.js) is asked for
 const slabs = new Lru(CACHE_POLICY.MAX_SLABS);
 // values: false = the stored counts, 'joined' = even illumination (issue #236) with the strips at corrected places (issue #295), true = the former seam correction (links made with it),
-// 'places' = the stored counts at corrected places, each from one strip (what models and Python read where the page shows 'joined')
+// 'places' = the stored counts at corrected places, each from one strip (even illumination off, #374; and what models and Python read)
 const slabKey = (ids, values) => ids.join('+') + (values === true ? 's' : '');  // the even slab is a view of the stored one: same strips, same chunk cache
-function getSlab(ids, values, later = false) {   // later: its layer is hidden, so its descriptions are read after those of what is on screen
-  if (values === 'places') return getSlab(ids, false, later).then(async (z) => joinSlab(z, z, true));
-  if (values === 'joined') return getSlab(ids, false, later).then(async (z) => { keepAnswer(ids, evenAnswer(z)); const [e, j] = await Promise.all([evenSlab(z), joinOf(z)]); return j ? joinSlab(z, e) : e; });
+function getSlab(ids, values, hidden) {   // hidden: the volume whose hidden layer asks. Its descriptions are read behind everything else until the layer is shown or somebody else asks (issue #371)
+  if (values === 'places') return getSlab(ids, false, hidden).then(async (z) => joinSlab(z, z, true));
+  if (values === 'joined') return getSlab(ids, false, hidden).then(async (z) => { keepAnswer(ids, evenAnswer(z)); const [e, j] = await Promise.all([evenSlab(z), joinOf(z)]); return j ? joinSlab(z, e) : e; });
   const key = slabKey(ids, values); let p = slabs.get(key);
-  if (!p) { p = (async () => { const z = new Slab(ids); z.asked = slabKey(ids); await z.init(false, later); const j = await joinOf(z); if (j) z.widen(j); if (values) await z.setSeams(true); return z; })(); slabs.set(key, p); p.catch(() => slabs.delete(key)); }
-  return p;
+  if (!p) { p = (async () => { const z = new Slab(ids); z.asked = slabKey(ids); await (hidden ? behind.read(key, (now) => z.init(false, now)) : z.init()); const j = await joinOf(z); if (j) z.widen(j); if (values) await z.setSeams(true); return z; })(); slabs.set(key, p); p.catch(() => slabs.delete(key)); }
+  behind.asked(key, hidden); return p;
 }
 // the zarr ids and values of a slab volume id: DANDI zarrs this site lists, never a path (issue #69); null (slabOf) or 400 (slabArgs) otherwise
-const slabOf = (id) => { const a = checkSlabId(id, runCtx ? runCtx.zarrIds : undefined); return a && { ids: a.ids, values: a.joined ? 'joined' : a.seams }; };
+const slabOf = (id) => { const a = checkSlabId(id, runCtx ? runCtx.zarrIds : undefined); return a && { ids: a.ids, values: a.even ? 'joined' : a.joined ? 'places' : a.seams }; };
 const slabArgs = (id) => { const a = slabOf(id); if (!a) throw new VolumeError(400, `not a stitched slab of DANDI zarrs this site lists: ${id.slice(0, 80)}`); return a; };
 const evenFields = new EvenFields(new URL('./', import.meta.url).href, () => siteAssets()), evenOf = new WeakMap();   // stored slab -> its answer (illumination.js)
 const evenKnown = new Map(), keepAnswer = (ids, p) => p.then((a) => { evenKnown.set(slabKey(ids), { ok: !!a.field, retry: !!a.retry }); });   // the answers in hand, by slab: for what must not wait
@@ -86,10 +109,11 @@ function joinOf(z) {
 async function joinSlab(z, base, own = false) { const j = await joinOf(z); if (!j) return base; const m = joinViews[+own]; let v = m.get(base); if (!v) m.set(base, v = base.joined(j, own)); return v; }
 const evenSaid = new Set();
 // a slab's chunks; the first one at a depth also brings the whole slab at the coarsest level there, so that zooming out shows a picture at once
+if (Zarr.reads) Zarr.reads.all = true;                                             // this page also hears of the images that Neuroglancer reads itself (missingParts below)
 const wanted = new Wanted(() => pixelSize(window.viewer));                         // chunks far finer than every view are put aside until one needs them
 const previews = new WeakMap();                                                 // the first strip of a slab, shared by its stored and even forms -> the coarse planes read
-/** every layer that shows this volume is hidden */
-const isHidden = (id) => { const l = core.layers().filter((q) => sourceUrlsHave(coreSourceUrls([q]), 'slab', id)); return !!l.length && l.every((q) => q.visible === false); };
+const shownAs = (id) => { const l = core.layers().filter((q) => sourceUrlsHave(coreSourceUrls([q]), 'slab', id)); return !l.length ? 'closed' : l.every((q) => q.visible === false) ? 'hidden' : 'shown'; };
+const behind = new Behind(shownAs, (f) => window.viewer.layerManager.layersChanged.add(f));
 function slabVolume(open) {
   const p = slabProvider(open);
   return { ...p, chunk: (scale, box, info, signal) => { open().then((z) => preview(z, +scale.key, box[4])).catch(() => {}); return wanted.read(Math.max(scale.resolution[0], scale.resolution[1]) / 1000, (s) => p.chunk(scale, box, info, s), signal); } };
@@ -114,7 +138,7 @@ const openImages = () => { try { const m = window.parent !== window && window.pa
 const fileVolumes = new FileVolumes(new Reader(() => new Worker(new URL('reader-worker.js', import.meta.url), { type: 'module' })), (id) => { const m = openImages(); return m && m.get(id); });
 // an OME-Zarr (issue #242) is read by Neuroglancer itself: this page only has its description. `image` in the address of this page says which image it shows
 const OWN_IMAGE = new URLSearchParams(location.search).get('image');
-const ownZarr = () => { const m = OWN_IMAGE && openImages(), im = m && m.get(OWN_IMAGE); return im && im.info.zarr ? im.info : null; };
+const imageNow = () => { const m = OWN_IMAGE && openImages(), im = m && m.get(OWN_IMAGE); return im ? im.info : null; }, ownZarr = () => { const im = imageNow(); return im && im.zarr ? im : null; };
 const isFirst = (source) => readsImage(source, ownZarr());                       // of images that are open together (#242), the one that labels and tracing belong to
 const zarrOpened = (source) => { const z = ownZarr(); return z && (isFirst(source) || besideOf(source, z) >= 0) ? z.id : null; };
 async function fileSource(id) {                                                 // as openSource gives a slab: levels with their factor per axis, no origin
@@ -151,7 +175,7 @@ const waitText = (id, P) => `this layer waits for your approval before it is com
 // The layer's source URL carries the run parameters (model, level, box, z slab, exposure, image source) as the volume id, so a
 // shared link regenerates the segmentation on demand in whoever opens it (core SegmentationStore); nothing is uploaded or stored.
 // Painted labels (kind 'trace') are rendered by the tracing module from its edit list (trace-ui.js) instead.
-let segAlpha = 0.55, traceServe = null, traceApi = null;
+let segAlpha = 0.55, fillAlpha = 0.55, traceServe = null, traceApi = null, traceWake = () => {};
 // Python-carrying segmentations (issue #67): ids of layers this page computed itself (the person ran that code here), and the code that
 // came with the view (a link, a project file) keyed by its SHA-256 and the data it asks to read (P.view: source, level, box, planes)
 // with the person's decision (review.js); the shell's review panel shows the layers waiting in pyPending. Approval holds for this page
@@ -202,13 +226,15 @@ const registered = new Map();
 // The worker sends requests as soon as Neuroglancer restores a shared link, while this module is still starting (WebGPU, model
 // index, tracing, the state its volumes need further down). Requests wait for the end of the module (at most HOOK_WAIT); claims
 // are answered at once. If the module fails to start, requests fail at once with the reason.
-const HOOK_WAIT = 240000;
+const HOOK_WAIT = 230000;                                                       // less than a request may take in all (host.ts, ANSWER_MS), so that the reason is said
 let started = null, startFailed = null; const hookStarted = new Promise((res, rej) => { started = res; startFailed = rej; }); hookStarted.catch(() => {});
 const OWN_SCRIPT = /\/(ng-hook|core|trace(-ui)?)\.js/;                         // errors from this page's own modules (not Neuroglancer's) fail the start
 window.addEventListener('error', (e) => { if (OWN_SCRIPT.test(e.filename || '')) startFailed(new Error(String(e.message || e.error))); });
 window.addEventListener('unhandledrejection', (e) => { if (OWN_SCRIPT.test(String((e.reason && e.reason.stack) || ''))) startFailed(new Error(String((e.reason && e.reason.message) || e.reason))); });
+// when this page was last hidden: a browser may stop a hidden page, and what waited then has not failed (#442)
+let away = -Infinity, hiddenNow = document.hidden; document.addEventListener('visibilitychange', () => { hiddenNow = document.hidden; away = Date.now(); });
 const volumeHost = new VolumeHost({
-  provider: (which, id) => registered.get(`${which}:${id.split('.')[0]}`) || (which === 'slab' ? slabVolume(() => { const a = slabArgs(id); return getSlab(a.ids, a.values, isHidden(id)); }) : which === 'vol' ? fileVolumes.provider(id) : segStore.provider(id)),
+  provider: (which, id) => registered.get(`${which}:${id.split('.')[0]}`) || (which === 'slab' ? slabVolume(() => { const a = slabArgs(id); return getSlab(a.ids, a.values, shownAs(id) === 'hidden' ? id : undefined); }) : which === 'vol' ? fileVolumes.provider(id) : segStore.provider(id)),
   claim: (which, id) => {                                                       // computed segmentations: held > shown (blocked while waiting for approval); painted: exact URL
     const urls = core ? core.layerSourceUrls() : window.viewer ? coreSourceUrls(window.viewer.state.toJSON().layers || []) : [];   // Neuroglancer may ask before the core exists
     if (registered.has(`${which}:${id.split('.')[0]}`)) return claimRank(which, id, { holds: true, urls, canCompute: false });
@@ -216,30 +242,33 @@ const volumeHost = new VolumeHost({
     if (which === 'vol') return claimRank(which, id, { holds: !!fileVolumes.provider(id), urls: [], canCompute: false });
     const a = slabOf(id); return claimRank(which, id, { holds: !!a && slabs.has(slabKey(a.ids, a.values)), urls, canCompute: true });
   },
-}, { onError: (m) => say(m), visible: () => document.visibilityState === 'visible', focused: () => document.hasFocus(),
+}, { onError: (m) => say(m), short: (e) => { if (outOfMemory(e)) freeChunks(); return outOfMemory(e); }, visible: () => document.visibilityState === 'visible', wasHidden: (since) => hiddenNow || document.hidden || away >= since,
+  shows: (which, id) => !!core && sourceUrlsHave(core.layerSourceUrls(), which, id, true), focused: () => document.hasFocus(),
   ready: hookStarted, readyTimeoutMs: HOOK_WAIT, token: TOKEN, workerUrl: SW_URL });   // only this page's volumes, only from our worker
 if ('serviceWorker' in navigator) {
-  // requests for volumes this page owns (its token); a request that failed before it reached this page (it did not answer in time)
-  // is shown when this page displays that exact volume.
-  volumeHost.listen(navigator.serviceWorker, (n) => {
-    if (!core) return; const urls = core.layerSourceUrls();
-    if (n.status === 403) { if (n.which === 'seg' && sourceUrlsHave(urls, n.which, n.id)) segStore.noteRefused(n.id); return; }
-    if (sourceUrlsHave(urls, n.which, n.id, true)) say('virtual volume request failed: ' + String(n.message).slice(0, 300));
-  });
+  // requests for volumes this page owns (its token). Those that it did not answer in time make one message (host.ts, gaveUp)
+  volumeHost.listen(navigator.serviceWorker, (n) => { if (core && n.status === 403 && n.which === 'seg' && sourceUrlsHave(core.layerSourceUrls(), n.which, n.id)) segStore.noteRefused(n.id); });
   // a shared link opened directly: the first load is not controlled yet, so reload once (registerVolumeWorker)
   registerVolumeWorker(navigator.serviceWorker, SW_URL, {
     // the flag is per site: production and a pull request preview (pr-<n>/) share the tab's sessionStorage (one origin)
     shouldReload: () => !!reloadAddress(location.href, window.__hwOpenedAt) && !sessionStorage.getItem(SW_RELOAD_KEY),
     reload: () => {
       sessionStorage.setItem(SW_RELOAD_KEY, '1');
-      const to = reloadAddress(location.href, window.__hwOpenedAt); if (to !== location.href) history.replaceState(history.state, '', to);
+      // the view as it is now, or the address this page was opened with; not what the address bar says, which another page can change. A
+      // link restored in part opens again as it was given, so that the page says again what it left out
+      const now = core ? `${withoutHash(location.href)}#!${encodeURIComponent(JSON.stringify(core.state()))}` : '';
+      const to = openedNote ? window.__hwOpenedAt : reloadAddress(now, window.__hwOpenedAt) || window.__hwOpenedAt;
+      // in the app page, which has checked it: the gate lets this one address through again (hash-gate.ts)
+      history.replaceState(EMBEDDED && HELD && hashGate.opened === null ? { hwChecked: new URL(to).hash } : history.state, '', to);
       location.reload();
     },
   });
 }
 const el = (t, css, ...kids) => { const e = document.createElement(t); if (css) e.style.cssText = css; e.append(...kids); return e; };   // kids: nodes or text, never markup
 const viewer = await waitForViewer(window);
-core = createViewerCore(viewer);
+core = createViewerCore(viewer); ngMemory = new ViewerMemory(viewer.chunkQueueManager, room, viewLimits(window)); const missingParts = new MissingParts(viewer.chunkQueueManager);   // parts of the images that a server does not give (issue #445)
+setInterval(() => { const n = missingParts.came; if (document.visibilityState === 'visible') missingParts.look().then(() => { if (!Zarr.reads) return; Zarr.reads.outside = missingParts.coming; if (missingParts.came !== n) Zarr.reads.hear(); }); }, 1000);
+setInterval(() => { if (document.visibilityState === 'visible') ngMemory.fit().then(() => { memory.tooMuch = ngMemory.tooMuch; }); }, 1000);   // a view that needs more gets more, up to an end
 // the color around the image, in cross sections and in 3-D: black, unless the view names another (Neuroglancer starts with a gray, exactly 0.5)
 const grounds = [viewer.crossSectionBackgroundColor, viewer.perspectiveViewBackgroundColor];
 for (const g of grounds) { const own = g.defaultValue, now = g.value, plain = [0, 1, 2].every((i) => now[i] === own[i]); g.defaultValue = new Float32Array(3); if (plain) g.reset(); }
@@ -252,17 +281,16 @@ const box = el('div', 'position:fixed;left:8px;bottom:8px;z-index:9999;backgroun
 const checkbox = (id, text, title) => { const l = el('label', '', Object.assign(el('input'), { type: 'checkbox', id }), text); if (title) l.title = title; return l; };
 box.append(el('b', '', 'allineate'), ' programmed model in the loop', el('br'), Object.assign(el('select'), { id: 'hw-m' }), ' ',
   checkbox('hw-exp', ' experimental', 'show models that have not passed the acceptance gates (failed one, or not yet run)'),
-  Object.assign(el('div', 'color:#e0a040', 'experimental models have not passed the acceptance gates (some failed one, the 3-D U-Net drafts have not been gated yet; hover an entry for its reason): results may change with zoom or brightness, or appear on empty images'), { id: 'hw-expwarn', hidden: true }), ' ',
+  Object.assign(el('div', 'color:#e0a040', 'experimental models have not passed the acceptance gates (they were not run on them yet; hover an entry for its reason): results may change with zoom or brightness, or appear on empty images'), { id: 'hw-expwarn', hidden: true }), ' ',
   Object.assign(el('select', '', ...[[1, '1 plane (2-D)'], [5, '5 planes'], [9, '9 planes'], [15, '15 planes'], [25, '25 planes']].map(([v, t]) => new Option(t, String(v), v === 9, v === 9))),
     { id: 'hw-nz', title: 'planes in z the detector runs on (3-D); 1 = displayed plane only' }), ' ',
   Object.assign(el('button', '', 'Detect in this view'), { id: 'hw-run' }), ' ', checkbox('hw-auto', ' auto'),
   Object.assign(el('div', 'color:#9a9a94;margin-top:4px', 'idle'), { id: 'hw-s' }));
-const EMBEDDED = new URLSearchParams(location.search).has('embedded');    // the shell page drives us through window.__hwNg
 { const css = document.createElement('style'); css.textContent = '.neuroglancer-display-dimensions-widget { background-color:rgba(0,0,0,.85); }'; document.head.append(css); }   // the names of the axes can be read on a white background too
 document.body.append(box); if (EMBEDDED) box.style.display = 'none';
 // framed by a page of another origin (issue #71), which can overlay and click this one: Python code from a link does not run
 const FRAMED = crossOriginFramed(window);
-window.__hwNg = { status: '', runs: 0, busy: false, events: [], seq: 0, last: null, framed: FRAMED, regens: [] };   // events: the last 200 status messages, numbered by seq
+window.__hwNg = { status: '', runs: 0, busy: false, events: [], seq: 0, last: null, framed: FRAMED, regens: [], memory, parts: missingParts, reads: Zarr.reads };   // events: the last 200 status messages, numbered by seq; reads: what comes from the archive (shell.js)
 sayImpl = (t) => { document.getElementById('hw-s').textContent = t; window.__hwNg.status = t; window.__hwNg.events.push({ t: Date.now(), msg: t, n: ++window.__hwNg.seq }); if (window.__hwNg.events.length > 200) window.__hwNg.events.shift(); };
 for (const t of early.splice(0)) say(t);
 if (FRAMED) say('this page is inside a page of another site, which can cover and click it: Python code from links will not run here');
@@ -291,7 +319,7 @@ const qs = new URLSearchParams(location.search), onnxOpt = { ...(globalThis.__hw
 if (qs.get('weights')) onnxOpt.weightsBase = qs.get('weights');
 if (qs.get('ortep')) onnxOpt.ep = qs.get('ortep');
 if (qs.get('precision')) onnxOpt.precision = qs.get('precision');
-runtime = new SegRuntime({ registry: REG, workerUrl: HERE('runtime-worker.js' + (ndep ? `?ndep=${encodeURIComponent(ndep)}` : '')), modelsBase: HERE('models/'),
+runtime = new SegRuntime({ registry: REG, workerUrl: HERE('runtime-worker.js' + `?chunks=${room.models}` + (ndep ? `&ndep=${encodeURIComponent(ndep)}` : '')), modelsBase: HERE('models/'),
   pageBackends: { pyodide: pyBackend() }, onnx: onnxOpt });
 let device = null;
 try { device = await runtime.init(); } catch (e) { say('segmentation runtime unavailable: ' + e.message); }
@@ -346,7 +374,9 @@ const probeFov = () => core.getFov();
 // DANDI zarr ids (or the virtual slab) of the view's image layer. Without a usable table of places the strips on screen are where the archive states them, so a run reads them there
 const imageSource = (j) => { const { joined, ...s } = imageSourceOf(j.layers, zarrOpened); return joined && !joinFailed.has(slabKey(s.ids)) ? { ...s, joined } : s; };
 const openedOnce = new Set();
+const cutGrids = new Map();   // pictures beside the stains that are only drawn on, not read here (#461): id -> the grid of the shapes on them
 async function openSource({ ids, virtual, seams, joined }) {
+  if (cutGrids.has(ids.join('+'))) return cutGrids.get(ids.join('+'));
   if (FILE_VOLUME_ID.test(ids[0])) return fileSource(ids[0]);
   const okey = ids.join('+') + (virtual ? 'v' : ''); if (!openedOnce.has(okey)) { openedOnce.add(okey); say(`opening ${ids.length > 1 || virtual ? `stitched slab (${ids.length} strips)` : 'strip'}...`); }   // not on every chunk request
   const z = virtual ? await getSlab(ids, joined ? 'places' : seams) : (ids.length > 1 ? await getSlab(ids, false) : (sources[ids[0]] ||= await (async () => { const q = new Zarr(ids[0]); await q.init(); return q; })()));
@@ -370,9 +400,11 @@ function contourSegments(mask, w, h) {
 }
 // The run covers the visible field of view plus a 15% margin on every side (padRange, core): the viewport can change once the layer
 // panel opens or the window is resized, and the view is read at the moment of the click.
-function setSegAlpha(a) {                                                      // Neuroglancer's own selected-segment opacity, on every segmentation layer
-  segAlpha = Math.max(0, Math.min(1, +a)); return core.setSelectedAlpha(segAlpha);
+const ofTrace = (name) => /^trace: /.test(name);
+function setSegAlpha(a) {                                                      // Neuroglancer's own selected-segment opacity, on the results of models
+  segAlpha = Math.max(0, Math.min(1, +a)); return core.setSelectedAlpha(segAlpha, (name) => !ofTrace(name));
 }
+function setFillAlpha(a) { fillAlpha = Math.max(0, Math.min(1, +a)); return core.setSelectedAlpha(fillAlpha, ofTrace); }   // the fill of the annotations
 // Replace the app's result layers (`allineate ...`, or `hwseg ...` from older links) and set the exposure window on the image layer. The viewer core restores only the
 // layer list: view, layout and display dimensions are never reset, and the mouse hover state cannot break on the new layers.
 function applyHwLayers(specs, rec) { core.setLayers((cur) => withExposure(replaceLayers(cur, (l) => isHwLayer(l.name), specs), rec)); }
@@ -405,7 +437,7 @@ async function pyRead(level, depth, margin) {
   let view;
   if (pyCtx && pyCtx.forced) view = pyCtx.forced;                                // regeneration: the saved view, not the live one
   else {
-    const j = core.state(), fov = await probeFov(), d = j.dimensions || {}, A = axisIdx(d), srcSpec = imageSource(j), src = (notForFiles(srcSpec, 'Python'), await openSource(srcSpec)), zarr = src.z, off = src.off, L0 = zarr.levels[0];
+    const own = pyCtx && pyCtx.shapes, j = own ? own.state : core.state(), fov = own ? own.fov : await probeFov(), d = j.dimensions || {}, A = axisIdx(d), srcSpec = own ? own.src : imageSource(j), src = (notForFiles(srcSpec, 'Python'), await openSource(srcSpec)), zarr = src.z, off = src.off, L0 = zarr.levels[0];
     const gx = padRange([fov.tl[A.x], fov.br[A.x]].sort((a, b) => a - b).map((v) => v)), gy = padRange([fov.tl[A.y], fov.br[A.y]].sort((a, b) => a - b)), umPerPx = ((fov.br[A.x] - fov.tl[A.x]) * L0.sp[2]) / fov.w;
     let lv = level == null ? 0 : Math.max(0, Math.min(zarr.top, Math.round(level)));
     if (level == null) for (let l = 0; l <= zarr.top; l++) if (zarr.levels[l].sp[2] <= Math.abs(umPerPx) * 1.0) lv = l;
@@ -420,9 +452,12 @@ async function pyRead(level, depth, margin) {
   say(`python: reading ${view.zB - view.zA} x ${y1 - y0} x ${x1 - x0} voxels at level ${view.level}...`);
   // no data (outside every strip of a stitched slab, chunks missing from the store, the strips' raw 0 padding) reads as NaN, so
   // Python statistics and thresholds see only the image (ng.read docstring, demo/py/ng_prelude.py)
-  const valid = new Uint8Array((view.zB - view.zA) * (y1 - y0) * (x1 - x0)), data = await src.z.crop(view.level, view.zA, view.zB, y0, y1, x0, x1, valid);
+  const valid = new Uint8Array((view.zB - view.zA) * (y1 - y0) * (x1 - x0)), own = pyCtx && pyCtx.shapes, { signal } = new AbortController(); let done = 0, total = 0;
+  if (own) { await stepOf(own.o, { step: 'read' }); PARTS.set(signal, (came, asked) => { done += came; total += asked; if (own.o.onProgress) own.o.onProgress({ step: 'read', done, total }); }); }
+  const data = await src.z.crop(view.level, view.zA, view.zB, y0, y1, x0, x1, valid, own ? signal : undefined);
   for (let i = 0; i < data.length; i++) if (!valid[i]) data[i] = NaN;
   if (!pyCtx || !pyCtx.forced) lastPyView = view;
+  if (own) await stepOf(own.o, { step: 'compute' });
   const stain = await stainOf(view.src.ids);                                    // from the site's list, never from a saved view: it is text the code reads (#87 review)
   return { data, shape: [view.zB - view.zA, y1 - y0, x1 - x0], level: view.level, spacing: [...L.sp], origin: [view.zA, y0, x0], plane: view.zl - view.zA, umPerPx: view.umPerPx ?? 0, stain: stain || '' };
 }
@@ -430,11 +465,19 @@ function pyBlock(flat, shape, view) {
   const [nz, h, w] = shape; return { x0: view.box[2], x1: view.box[2] + w, y0: view.box[0], y1: view.box[0] + h, z0: view.zA, z1: view.zA + nz, lab: new Uint32Array(flat) };   // copy: `flat` can be a view into Pyodide's memory, which is reused after the run
 }
 const addLayer = (spec) => core.addLayer(spec);
+// a run says what it does (the Run tab, #450), and the page has time to draw it: Python holds the page while it computes. A page that is not on screen draws nothing
+const drawn = () => new Promise((ok) => { requestAnimationFrame(() => setTimeout(ok, 0)); setTimeout(ok, 200); });
+const stepOf = async (o, p) => { if (o && o.onProgress) { o.onProgress(p); await drawn(); } };
+let breathed = 0;
 window.__hwPy = {
   read: (level, depth, margin) => pyRead(level, depth == null ? 9 : depth, margin),
   async segmentation(flat, shape, name) {
     const view = pyCtx && pyCtx.forced ? pyCtx.forced : lastPyView; if (!view) throw new Error('call ng.read() first');
     const block = pyBlock(flat, shape.toJs ? shape.toJs() : shape, view);
+    if (pyCtx && pyCtx.shapes) {                                                 // the Run tab (#450): outlined and proposed when the code has ended; no layer
+      if (block.x1 !== view.box[3] || block.y1 !== view.box[1] || block.z1 !== view.zB) throw new Error('ng.segmentation: the marks must have the shape of the last ng.read()');
+      if (pyCtx.shapes.marks.length >= 20) throw new Error('ng.segmentation: 20 times is the most in one run'); pyCtx.shapes.marks.push({ view, lab: block.lab }); return;
+    }
     if (pyCtx && pyCtx.capture) { pyCtx.capture.push({ name, block }); return; }   // regenerating: keep it, with its name (the code may make several layers)
     { let nz = 0, mx = 0; for (const q of block.lab) { if (q) nz++; if (q > mx) mx = q; } say(`python: segmentation ${nz} labeled voxels, max id ${mx}, view ${JSON.stringify(view.box)} z ${view.zA}-${view.zB}`); }
     const P = { kind: 'py', name, code: pyCode, view: { level: view.level, box: view.box, zA: view.zA, zB: view.zB, zl: view.zl, src: view.src, umPerPx: view.umPerPx, ...(view.stain ? { stain: view.stain } : {}) } }, id = SegmentationStore.idOf(P);
@@ -442,8 +485,15 @@ window.__hwPy = {
     const ps = await openSource(view.src); addLayer(segLayer('py: ' + name, segSource(putSeg(P, [block]), ps.off, view.level, ps.z)));
     say(`python: segmentation layer "py: ${name}" (${shape[0] ?? ''} planes)`);
   },
+  /** ng.progress: shown for a run of the Run tab; everywhere it gives the page a moment, at most ten times a second */
+  progress(part, text) {
+    if (!(part >= 0 && part <= 1)) throw new Error('ng.progress: a number from 0 to 1'); const own = pyCtx && pyCtx.shapes;
+    if (own && own.o.onProgress) own.o.onProgress({ step: 'code', done: part, total: 1, text: String(text).slice(0, 200) });
+    if (performance.now() - breathed < 100) return Promise.resolve(); return drawn().then(() => { breathed = performance.now(); });
+  },
   async annotations(pts, rad, name) {
     if (pyCtx && pyCtx.forced) return;                                           // annotations are not part of a regenerated volume
+    if (pyCtx && pyCtx.shapes) { pyCtx.shapes.points += rad.length; return; }    // the Run tab takes outlines only, and says so
     const view = lastPyView; if (!view) throw new Error('call ng.read() first');
     const j = core.state(), d = j.dimensions || {}, keys = Object.keys(d), pos = j.position || [], src = await openSource(view.src), L = src.z.levels[view.level], L0 = src.z.levels[0], f = 2 ** view.level;
     const P = Array.from(pts), R = Array.from(rad), ann = [];
@@ -471,9 +521,9 @@ async function withPyModules(py, code) {
 }
 async function runPyCode(code, ctx) {                                            // one Python job at a time
   const job = pyQ.then(async () => {
-    const py = await getPy(); await withPyModules(py, code); await py.loadPackagesFromImports(code);
-    const prev = pyCtx; pyCtx = ctx || null; if (!ctx) { pyCode = code; window.__hwNg.pyOut = ''; }
-    try { const g = py.toPy({}); g.set('ng', py.pyimport('ng')); await py.runPythonAsync(code, { globals: g }); }
+    const own = ctx && ctx.shapes && ctx.shapes.o; if (own) await stepOf(own, { step: 'python' }); const py = await getPy(); await withPyModules(py, code); await py.loadPackagesFromImports(code);
+    if (own) await stepOf(own, { step: 'compute' }); const prev = pyCtx; pyCtx = ctx || null; if (!ctx) pyCode = code; if (!ctx || ctx.shapes) window.__hwNg.pyOut = '';
+    try { const g = py.toPy({}); for (const [k, v] of Object.entries(ctx && ctx.values ? ctx.values : pythonValues(code))) g.set(k, v); g.set('ng', py.pyimport('ng')); await py.runPythonAsync(code, { globals: g, filename: '<code>' }); }
     finally { pyCtx = prev; }
   });
   pyQ = job.catch(() => {}); return job;
@@ -496,15 +546,24 @@ const views = installViews({ core, drawing: () => !!traceApi && traceApi.hold('i
   room: READ_LIMITS.cacheBytes, outlines: () => (traceApi ? traceApi.outlines() : []), wanted: (planes) => { const id = fileOnScreen(); if (id) fileVolumes.look(id, planes); },
   problem: (z) => { const id = fileOnScreen(), p = id && imageProblem(id, z); return p && p.lasting ? p.why : null; } });
 window.__hwNg.views = views;
-const sets = window.__hwNg.sets = installSetViews({ core, drawing: () => !!traceApi && traceApi.hold('image'), tool: () => !!traceApi && traceApi.options().on && traceApi.options().tool !== 'edit' });   // the views of a slab's stains (#306)
+/** a picture beside the stains is open: shapes can be on it, and those that the open project has come in (#461) */
+async function standsBeside(b) {
+  await hookStarted; const { cut, src } = b.drawOn;
+  if (cut) { const id = src.ids.join('+'), { shape, voxel_size_um: sp } = cut.volume; cutGrids.set(id, { z: { levels: [{ shape, sp, tr: [0, 0, 0] }], top: 0 }, off: [0, 0, 0] }); runCtx.zarrIds.add(id); }   // its fill is served as that of any image
+  try { await traceApi.standBeside({ role: b.role, transform: b.layer.source.transform, ...b.drawOn }); } catch (e) { say(`it is not possible to draw on the ${b.role}: ${e.message || e}`); return; }
+  try { const p = window.parent !== window && window.parent.__project; if (p) await p.openBeside(window.__hwNg); } catch (e) { /* another origin above */ }
+}
+const sets = window.__hwNg.sets = installSetViews({ core, short: () => memory.lacked, drawing: (look) => !!traceApi && traceApi.hold(look ? '' : 'image'), tool: () => !!traceApi && traceApi.options().on && traceApi.options().tool !== 'edit' && !traceApi.moving,
+  opened: (b) => { void standsBeside(b); }, shapesOn: (b) => traceApi && traceApi.sideLayers(b.drawOn.src.ids.join('+')) });   // the views of a slab's stains (#306)
 const align3d = window.__hwNg.align3d = installAlign3d({ core, drawing: () => !!traceApi && traceApi.hold('image') });   // two images that are open together, aligned by hand (#242); before tracing, whose tools wait meanwhile
-{ const t = installTrace({ core, noStain: (el) => sets.noStain(el), unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && imageProblem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, placesOnScreen, placesFailed: (ids) => joinFailed.get(slabKey(ids)) || '', here: import.meta.url, segAlpha: () => segAlpha, segSource,
+{ const t = installTrace({ core, traceLayers: () => core.layers().map((l) => segRun(l)).filter((q) => q && q.P.kind === 'trace'), volumeId: SegmentationStore.idOf, readable: segMeta, noStain: (el) => sets.noStain(el), imageIn: (el) => sets.imageIn(el), sidesChanged: () => sets.on && core.refreshViews(), unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && imageProblem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, placesOnScreen, placesFailed: (ids) => joinFailed.get(slabKey(ids)) || '', here: import.meta.url, fillAlpha: () => fillAlpha, setFillAlpha, segSource,
     segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev),   // under the site root, like every virtual volume URL
     linkGate: (P, est, id) => {                                                    // a link's traced outlines: redrawn without asking only under the budget (issue #69)
       const req = { kind: 'trace', download: pyP ? null : 'pyodide', outlines: est.outlines, voxels: est.voxels }, why = budget.take(id, req);
       if (why) { askRun(id, P, why, req); throw new VolumeError(403, `this layer waits for your approval before it is drawn: ${runWaitText(why, req)}`); }
     } });
-  window.__hwNg.trace = traceApi = t.api; traceServe = t.serve;
+  window.__hwNg.trace = traceApi = t.api; traceServe = t.serve; traceWake = t.wake;
+  hookStarted.then(() => { void t.wake(); setInterval(() => t.wake(), 500); }, () => {});   // the shapes of a layer that is hidden (#580)
   const aligning = () => { const v = views.on && views.info(); return align3d.on || !!(v && v.align); };
   installTouch({ on: (target, at) => (aligning() ? (core.slicePanelAt(target) ? { pan: false, taps: false, own: false, ...(align3d.on ? { two: (a, b) => align3d.pinch(target, a, b) } : {}) } : null) : t.api.touchOn(target, at)), reach: t.api.reach, drop: t.api.drop, hand: t.api.hand, afterPen: t.api.afterPen }); }
 window.__hwNg.pendingRuns = runPending;
@@ -515,11 +574,13 @@ window.__hwNg.approveRuns = async (ids) => {                                    
 };
 // ---- review of Python code that came with the view (issue #67): the shell's review panel (or, on a Neuroglancer page of its own, the
 // panel below) reads pyReview() and decides by content hash and data scope; approval is refused while this page is framed by another site
-/** the volume id and run parameters of a Python segmentation layer, or null */
-function pyLayer(l) {
+/** the volume id and run parameters of a segmentation layer that this page serves, or null */
+function segRun(l) {
   const v = l && l.type === 'segmentation' ? volumeIdOf(layerSourceUrl(l) || '') : null; if (!v || v.which !== 'seg') return null;
-  try { const P = SegmentationStore.paramsOf(v.id); return P.kind === 'py' ? { id: splitSegId(v.id).id, P } : null; } catch (e) { return null; }
+  try { return { id: splitSegId(v.id).id, P: SegmentationStore.paramsOf(v.id) }; } catch (e) { return null; }
 }
+/** the same of a layer of Python code */
+const pyLayer = (l) => { const q = segRun(l); return q && q.P.kind === 'py' ? q : null; };
 let pyScanned = null;
 function scanPy() {                                                              // Python layers of the view that may not run here, before Neuroglancer asks for them
   if (!core) return; const urls = core.layerSourceUrls(), sig = urls.join('\n'); if (sig === pyScanned) return; pyScanned = sig;
@@ -564,6 +625,25 @@ if (!EMBEDDED) {                                                                
   setInterval(() => panel.refresh(), 1000);
 }
 
+// ---- runs that covered only part of their view (issue #421), by segmentation id: null for one that covered all of it, else how much
+// was run and the place it was meant for (global voxels). The layer's name says it too, so links and project files keep it.
+const parts = new Lru(200, () => segStore.displayedIds());
+const segIdOf = (l) => { const v = l.type === 'segmentation' ? volumeIdOf(layerSourceUrl(l) || '') : null; return v && v.which === 'seg' ? splitSegId(v.id).id : null; };
+function notePart(P, R, off) {
+  const f = 2 ** P.level, [y0, y1, x0, x1] = P.box, b = R.blocks[0], at = (o, lo, hi) => [lo * f + o, hi * f + o];
+  parts.set(SegmentationStore.idOf(P), R.complete ? null : { used: R.nUsed, tiles: R.nTiles, at: { z: at(off[0], b.z0, b.z1), y: at(off[1], y0, y1), x: at(off[2], x0, x1) } });
+}
+function markParts() {                                                           // a run made again from a link or a file may have covered more, or less, than its name says
+  const is = (l) => { const id = segIdOf(l); return id && parts.has(id) ? !!parts.get(id) : null; };
+  if (core.layers().some((l) => { const p = is(l); return p !== null && p !== l.name.endsWith(PART_OF_VIEW); })) core.setLayers((cur) => markPart(cur, is));
+}
+/** the run on screen that covered only part of its view, { used, tiles }, while the center of the view is in the place it was meant for; else null */
+window.__hwNg.partial = () => {
+  const names = core.viewer.coordinateSpace.value.names, c = core.position(), here = (at) => names.every((n, i) => !at[n] || (c[i] >= at[n][0] && c[i] <= at[n][1]));
+  for (const l of core.layers()) { const p = l.visible === false ? null : parts.get(segIdOf(l)); if (p && here(p.at)) return { used: p.used, tiles: p.tiles }; }
+  return null;
+};
+
 // ---- compute a segmentation from its parameters. A run from the view and a regeneration from a shared link are the same job
 // description run by the same runtime (packages/runtime: the registry picks the backend; no per-model code here). Regenerations
 // queue in the runtime's 'link' lane, after a run from the view, and a running one pauses before its next tile while a run from
@@ -576,7 +656,8 @@ function computeSeg(P) {
   const h = runtime.scheduler.submit((ctx) => runtime.run(P, { signal: ctx.signal, pause: ctx.pause, pauseDuring: ctx.pauseDuring, say,
     onProgress: (p) => ctx.progress(p) }), { lane: 'link', priority: 1, label: `regenerate ${P.kind}` });
   linkJobs.track(id, h, segStore.displayedIds().has(id));
-  return h.promise.then((r) => {
+  return h.promise.then(async (r) => {
+    if (P.kind !== 'py') { notePart(P, r, (await openSource(P.src)).off); setTimeout(markParts, 0); if (!r.complete) say(partialText(r)); }   // (not inside a volume request)
     // the tiling a regeneration ran on (the link's own when it carries one that fits; else derived): tests compare it with the run's
     window.__hwNg.regens.push({ id, tile: tileOf(r.prep), replaced: (r.prep.info && r.prep.info.replaced) || null });
     if (window.__hwNg.regens.length > 20) window.__hwNg.regens.shift();
@@ -648,7 +729,6 @@ async function detect(ctx) {
     complete: R.complete, reason: R.reason || null, seconds: R.seconds, tileMs: R.tileMs, tile: P.tile || null, fovG: [gx0, gy0], boxG,
     zG: zl * f + off[0], umPerPx: plan.umPerPx, covers: R.complete && cov.complete,   // zG, umPerPx: the plane and scale it ran at (the Visible line uses a run only on its own view)
     coverage: { complete: cov.complete, blocks: cov.blocks, covered: cov.coveredBlocks, uncovered: cov.uncovered, overlapped: cov.overlapped } };
-  if (!R.complete) say(`field of view needs ${R.nTiles} tiles; the ${R.nUsed} nearest the centre were run (${R.reason}) - zoom in for full coverage`);
   // what the tiles ran on (R.variant: weights, provider and precision of the last computed tile, else prepare's; issue #111), which
   // differs from prepare's when WebGPU failed at run time (epFallback; the precision can change with it, fp32 on WebGPU -> fp16 on WASM)
   const v = R.variant || {};
@@ -658,6 +738,7 @@ async function detect(ctx) {
   if (onnx) info.onnx = onnxInfo;                                    // execution provider, precision, weights, normalization
   const c = { P, R, rec, j, d, off, zarr, umPerPx: plan.umPerPx, info, key, ref, M, diamUm, entry };
   if (P.kind === 'regions') showRegions(c); else if (P.kind === 'hregions') showHRegions(c); else showObjects(c);
+  if (!R.complete) say(partialText(R));                                          // the last word: what was found is only a part (issue #421)
 }
 // composite regions model: gray / white matter labels plus outlines (Neuroglancer annotations have no region type: contour lines)
 function showRegions({ P, R, rec, j, d, off, zarr, umPerPx, info }) {
@@ -692,7 +773,7 @@ function showObjects({ P, R, rec, j, d, off, zarr, umPerPx, info, key, ref, M, d
     return { type: 'ellipsoid', id: 'd' + i, center: keys.map((kk, q) => (g[kk] !== undefined ? g[kk] : pos[q] || 0)), radii: keys.map((kk) => rad[kk] || 1) }; });
   // the segmentation (voxel labels) is the result; the object centres / extents are an optional, hidden annotation layer
   const name = onnx ? `allineate ${entry.outputs.classes[0]} segmentation (${key})` : (isVessel ? 'allineate vessel segmentation' : 'allineate cell segmentation') + (ref ? ` (${key.replace('nd_', '')})` : '');
-  const specs = [segLayer(name, segSource(putSeg(P, R.blocks), off, P.level, zarr))];
+  const specs = [segLayer(name + (R.complete ? '' : PART_OF_VIEW), segSource(putSeg(P, R.blocks), off, P.level, zarr))]; notePart(P, R, off);
   if (!isVessel) specs.push({ type: 'annotation', name: LAYER, visible: false, annotationColor: '#ff3cc8', source: { url: 'local://annotations', transform: { outputDimensions: dimJSON } }, annotations: ann });
   applyResult(specs, rec);
   if (ref && R.info) refInfo = R.info;                                           // ONNX Runtime version / execution provider, as reported where it ran
@@ -720,6 +801,86 @@ const run = () => {
   }).finally(() => { if (--viewJobs === 0) window.__hwNg.busy = false; });
 };
 $('hw-run').onclick = run;
+// ---- Run in Annotate (#450): a model on one image layer of the view. What it finds comes back as proposed shapes (proposals.js, trace-ui.js), and
+// no layer is added. The run has a lane of its own: it goes on when the view moves, so that the person can draw meanwhile. What is chosen is
+// checked against the model's `run` block (registry.js runProblems); the network, its files and its address come from the registry only.
+const findsShapes = (m) => m.role === 'menu' && m.status !== 'retired' && m.backend === 'onnx' && !!m.run && m.run.result.kind === 'annotation' && m.run.inputs.length === 1 && m.outputs.type === 'semantic';
+window.__hwNg.shapeModels = () => REG.models.filter(findsShapes);
+/** the image layers of the view that a model can read, as the scene names them: { layer, stain, shown } */
+window.__hwNg.shapeInputs = async () => {
+  const out = [];
+  for (const l of core.layers()) {
+    if (l.type !== 'image') continue; let src; try { src = imageSource({ layers: [l] }); } catch (e) { continue; }   // no image of the archive: a photograph, a file
+    if (!isFile(src)) out.push({ layer: l.name, stain: await stainOf(src.ids), shown: l.visible !== false });
+  }
+  return out;
+};
+const thousands = (n) => n.toLocaleString('en-US');
+async function findShapes(ctx, choice, o) {
+  needRegistry(); const { signal } = ctx, entry = REG.models.find((m) => m.id === choice.model && findsShapes(m)); if (!entry) throw new Error('This model is not in the list.');
+  const j = core.state(), wrong = runProblems(entry, choice, { layers: (j.layers || []).filter((x) => x.type === 'image').map((x) => x.name), dims: Object.keys(j.dimensions || {}).length }); if (wrong.length) throw new Error(wrong.join(' '));
+  const pick = choice.inputs[0]; if (pick.position) throw new Error('This model runs at the place on screen only.');
+  const l = (j.layers || []).find((x) => x.type === 'image' && x.name === pick.layer); if (!l) throw new Error('This image is no longer in the view. Choose another one.');
+  const srcSpec = imageSource({ layers: [l] }); notForFiles(srcSpec, 'Models'); const fov = await probeFov(), d = j.dimensions || {}; if (!(d.x && d.y && d.z)) throw new Error('This image has no x, y and z.');
+  const { z: zarr, off } = await openSource(srcSpec), A = axisIdx(d), span = (i) => [fov.tl[i], fov.br[i]].sort((a, b) => a - b), gx = span(A.x), gy = span(A.y), z = fov.c[A.z];
+  if (!(gx[1] - gx[0] > 1 && gy[1] - gy[0] > 1)) throw new Error('A model reads the xy plane. Show that plane, then run again.');
+  throwIfCancelled(signal);
+  const on = traceApi.drawnOnto(), context = 2 * (entry.onnx.z_context ?? 4), { plan, params } = planJob(entry, { levels: zarr.levels, view: { gx, gy }, lz: z - off[0], fovW: fov.w, off, limits: runtime.deviceLimits() || NO_GPU, nz: pick.planes - context, src: srcSpec, ...(onnxOpt.precision ? { precision: onnxOpt.precision } : {}) });
+  if (!params) throw new Error('The view is too wide for this model. Zoom in, then run again.');
+  const settings = runSettings(entry, choice.settings), R = await runtime.run(params, { signal, fresh: true, say, settings, pause: ctx.pause, pauseDuring: ctx.pauseDuring, onProgress: (p) => { if (p.phase === 'prepare') o.onProgress({ step: 'model' }); else if (p.phase === 'tile' || p.phase === 'prepared') o.onProgress({ step: 'tile', done: p.done, total: p.total }); } });
+  throwIfCancelled(signal);
+  if (!core.layers().some((x) => { try { return x.type === 'image' && imageSource({ layers: [x] }).ids.join() === srcSpec.ids.join(); } catch (e) { return false; } })) throw new Error('Another image was opened meanwhile.');
+  const v = R.variant || {}, { level, box, zA, zB } = params, r = await proposeMarks([{ level, box, zA, zB, labels: (zl) => assembleLabels(R.blocks, [box[2], box[3], box[0], box[1], zl, zl + 1], [0, 0, 0]) }], { zarr, off, z, srcSpec, o, on, whole: R.complete,
+    run: { model: entry.id, ...(v.weights ? { weights_sha256: v.weights } : {}), ...(v.ep ? { ran_on: v.ep } : {}), ...(v.precision ? { precision: v.precision } : {}), settings }, input: { form: pick.form, planes: pick.planes } });
+  say(`run: ${entry.id} found ${r.found} shapes on plane z ${r.plane} (level ${level}, ${thousands(box[3] - box[2])} x ${thousands(box[1] - box[0])} voxels, ${R.nUsed} of ${R.nTiles} tiles, ${v.ep || ''} ${v.precision || ''}, ${R.seconds.toFixed(0)} s); ${r.small} smaller than ${o.leaveOut} mm2 left out`);
+  return { ...r, partial: R.complete ? null : { used: R.nUsed, tiles: R.nTiles } };
+}
+/** Propose the outlines of what a run marked. marks: [{ level, box, zA, zB, labels(plane of the level) }]: on the plane that holds the plane on
+ *  screen, outlined in voxels of the image. They are taken together, and the largest go in. run, input: what made them; on: drawnOnto() when it began */
+async function proposeMarks(marks, { zarr, off, z, srcSpec, o, on, whole, run, input }) {
+  await stepOf(o, { step: 'outline' }); const all = []; let small = 0;
+  for (const m of marks) {
+    const f = 2 ** m.level, sp = zarr.levels[m.level].sp, zl = clamp(Math.floor((z - off[0]) / f), m.zA, m.zB - 1), [y0, y1, x0, x1] = m.box, mm2 = sp[1] * sp[2] / 1e6;
+    const found = outlinesOf(m.labels(zl), x1 - x0, y1 - y0, { minArea: Math.max(1, o.leaveOut / mm2) }); small += found.small;
+    all.push(...found.pieces.map((p) => ({ points: p.points.map(([y, x]) => [(y0 + y) * f + off[1], (x0 + x) * f + off[2]]), area: p.area * mm2, holes: p.holes, cut: p.cut })));
+  }
+  all.sort((a, b) => b.area - a.area);
+  const taken = largest(all), m = marks[marks.length - 1], f = 2 ** m.level, [y0, y1, x0, x1] = m.box, zl = clamp(Math.floor((z - off[0]) / f), m.zA, m.zB - 1), plane = Math.floor(z);
+  const made = { ...run, leave_out_mm2: o.leaveOut, input: { stain: await stainOf(srcSpec.ids), assets: srcSpec.ids, ...(srcSpec.joined ? { joined: true } : {}), ...input }, plane, level: m.level, um_per_voxel: +zarr.levels[m.level].sp[2].toFixed(4), box: m.box, at: new Date().toISOString() };
+  const found = traceApi.propose({ z, slab: [zl * f + off[0], (zl + 1) * f + off[0]], spec: o.spec, run: made, on, ran: whole ? [y0 * f + off[1], y1 * f + off[1], x0 * f + off[2], x1 * f + off[2]] : null, items: taken });
+  return { found, more: all.length - found, small, holes: taken.reduce((s, p) => s + p.holes, 0), plane, partial: null };
+}
+/** Run a model on what the person chose. choice: { model, inputs, settings } as runProblems reads it; o: { spec: { task, cls, label }, leaveOut (mm2),
+ *  onProgress }. Gives { found, … }, { error } or { stopped } */
+window.__hwNg.runShapes = async (choice, o) => {
+  const leaveOut = Number.isFinite(o.leaveOut) && o.leaveOut >= 0 ? o.leaveOut : 0;
+  try { return await runtime.scheduler.submit((ctx) => findShapes(ctx, choice, { ...o, leaveOut, onProgress: o.onProgress || (() => {}) }), { lane: 'shapes', label: `run ${choice.model}` }).promise; }
+  catch (e) { if (isCancelled(e)) return { stopped: true }; say(`run failed: ${e.message || e}`); return { error: String((e && e.message) || e) }; }
+};
+/** Run Python that the person sees in the drawer of the Run tab, on one image layer at the place on screen. choice: { layer, settings }. No layer is added: what
+ *  ng.segmentation marks is proposed. Only the button of the page calls this; code of a link or a file waits in the review panel (issue #67). It can do what
+ *  the code of the Python panel can, and it cannot be stopped while it computes */
+async function pythonShapes(code, choice, o) {
+  if (typeof code !== 'string' || !code.trim()) throw new Error('There is no code to run.'); if (code.length > PYTHON_MAX) throw new Error('This code is too long.');
+  const values = pythonValues(code, choice.settings), state = core.state(), l = (state.layers || []).find((x) => x.type === 'image' && x.name === choice.layer); if (!l) throw new Error('This image is no longer in the view. Choose another one.');
+  const src = imageSource({ layers: [l] }); notForFiles(src, 'Python'); const fov = await probeFov(), d = state.dimensions || {}; if (!(d.x && d.y && d.z)) throw new Error('This image has no x, y and z.');
+  const A = axisIdx(d), z = fov.c[A.z]; if (!(Math.abs(fov.br[A.x] - fov.tl[A.x]) > 1 && Math.abs(fov.br[A.y] - fov.tl[A.y]) > 1)) throw new Error('Python reads the xy plane. Show that plane, then run again.');
+  const on = traceApi.drawnOnto(), shapes = { state, fov, src, o, marks: [], points: 0 }; await runPyCode(code, { shapes, values });
+  if (!core.layers().some((x) => { try { return x.type === 'image' && imageSource({ layers: [x] }).ids.join() === src.ids.join(); } catch (e) { return false; } })) throw new Error('Another image was opened meanwhile.');
+  if (!shapes.marks.length) return { found: 0, plane: Math.floor(z), unmarked: true, points: shapes.points };
+  const { z: zarr, off } = await openSource(src), made = await sha256Text(code), views = shapes.marks.map((m) => m.view);
+  const r = await proposeMarks(shapes.marks.map(({ view: v, lab }) => { const n = (v.box[1] - v.box[0]) * (v.box[3] - v.box[2]); return { level: v.level, box: v.box, zA: v.zA, zB: v.zB, labels: (zl) => lab.subarray((zl - v.zA) * n, (zl - v.zA + 1) * n) }; }), { zarr, off, z, srcSpec: src, o, on, whole: true,
+    run: { model: 'python', code_sha256: made, settings: values }, input: { form: 'planes', planes: Math.max(...views.map((v) => v.zB - v.zA)) } });
+  say(`run: python found ${r.found} shapes on plane z ${r.plane}`); return { ...r, points: shapes.points, code_sha256: made };
+}
+const sha256Text = async (t) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+window.__hwNg.runShapesPython = async (code, choice, o) => {
+  const leaveOut = Number.isFinite(o.leaveOut) && o.leaveOut >= 0 ? o.leaveOut : 0; window.__hwNg.pyOut = '';
+  try { const r = await pythonShapes(code, choice, { ...o, leaveOut }); return { ...r, out: window.__hwNg.pyOut || '' }; }
+  catch (e) { const text = String((e && e.message) || e), line = e && e.name === 'PythonError' ? [...text.matchAll(/File "<code>", line (\d+)/g)].pop() : null; say(`run failed: ${text}`);
+    return { error: (line ? `The code stopped at line ${line[1]}. ` : '') + text.trim().split('\n').pop().replace(/^(pyodide\.ffi\.)?JsException: (Error: )?/, ''), out: (window.__hwNg.pyOut || '') + (e && e.name === 'PythonError' ? text : '') }; }
+};
+window.__hwNg.stopShapes = () => runtime.scheduler.cancelLane('shapes', 'stopped');
 // view changes: position, zoom, layout and the layer list; writing our own result layers is not one (painted labels and outlines,
 // `trace...`, are not either). A change cancels the run in progress; in continuous mode a run starts once the view has settled
 // (600 ms without a change). The watcher is on while a run from the view is queued or running, or continuous mode is on, and
@@ -758,7 +919,7 @@ window.__hwNg.regenSeg = async (only = null) => {                            // 
   linkJobs.cancel(only);                                                         // their regenerations from the old source stop (#110)
   if (only === null && runPending.length) budget.approve(...runPending.splice(0).map((p) => p.id));   // "Regenerate segmentations": the person asks for every layer (Python keeps its own review)
   segStore.invalidate(only); runtime.cache.clear();                            // and the runtime's kept tiles
-  core.setLayers((cur) => { const r = restampSegSources(cur, stamp, only); n = r.n; return r.layers; });
+  core.setLayers((cur) => { const r = restampSegSources(cur, stamp, only); n = r.n; return r.layers; }); void traceWake(true);
   say(n ? `regenerating ${n} segmentation layer(s) from their parameters...` : 'no segmentation layers in this view'); return n;
 };
 window.__hwNg.probe = probeFov;
@@ -818,7 +979,7 @@ window.__hwNg.setImage = async (info) => {
   views.hold(); const st = core.state(), names = core.dimensionNames(), pos = core.position(), perPx = xPerPixel(core.state());
   const dims = Object.fromEntries(['x', 'y', 'z'].map((k, a) => { const v = info.voxel[2 - a]; return [k, v === null ? [1, ''] : [v * 1e-6, 'm']]; })), od = (t) => ({ ...t, outputDimensions: Object.fromEntries(Object.entries(t.outputDimensions).map(([k, v]) => [k, dims[k] || v])) });
   st.dimensions = { ...st.dimensions, ...dims }; if (views.on) st.layout = 'xy';
-  st.layers = (st.layers || []).filter((l) => !/^trace: |^trace outlines$/.test(l.name)).map((l) => {
+  st.layers = (st.layers || []).filter((l) => !/^trace: |^trace outlines(: |$)/.test(l.name)).map((l) => {
     if (l.type === 'image' && zarrOpened(l.source)) { const b = isFirst(l.source) ? -1 : besideOf(l.source, info); return { ...l, source: b < 0 ? zarrLayerSource(info) : besideSource(info.beside[b], info) }; }
     const s = l.source, url = typeof s === 'string' ? s : s && s.url, v = url && volumeIdOf(url), nu = v && v.which === 'vol' ? pageSourceUrl('vol', fileVolumeAddress(info.id, info.voxel)) : url;
     if (typeof s === 'string' || !s || Array.isArray(s)) return Array.isArray(s) ? l : { ...l, source: nu };
@@ -845,34 +1006,44 @@ async function lookAtSlide(z) {
   const o = ownZarr(), l = o && o.zarr.length > 1 && zarrLayer(); if (!l || zarrSeen.has(z) || !o.zarr[z] || openParts(l.live) !== o.zarr.length) return; zarrSeen.add(z);
   try { await valueWindows(l.live, o.zarr.map((p) => p.axes), o.channels.length, { part: z, chunks: 1 }); } catch (e) { zarrBad.set(z, zarrWhy(e)); }
 }
+/** the layers of an opened image, by name; `beside`: which of those beside the first one, -1 for the first */
+const layersOf = (im, beside) => (im.apart ? im.channels.slice(0, FILE_CHANNELS_MAX) : [0]).map((_, c) => (beside < 0 ? apartName(c) : besideName(beside, c)));
+const controlsOf = (name) => core.layers().find((l) => l.name === name)?.shaderControls || {};
+// how each image opened, for "Reset": the controls of its layers. `window` in the address: with what was measured (given: by the app page before
+// this one started; auto: here; beside: here too, but the first one has that of a scene file). Without it a link or a file brought its own
+const openedAs = new Map(), WINDOW = new URLSearchParams(location.search).get('window');
+/** the measured values become black and white of the layers that have none (`all`: of all layers); what the person set meanwhile stays */
+function setWindows(im, beside, w, was, all) {
+  const names = layersOf(im, beside), fresh = openedControls(im, w), values = (k) => (all || !was[k].value ? Object.fromEntries(Object.entries(fresh[k]).filter(([key]) => key.startsWith('value'))) : {});
+  names.forEach((n, k) => { const set = values(k); if (Object.keys(set).length && core.layers().some((l) => l.name === n)) core.patchLayer(n, { shaderControls: { ...controlsOf(n), ...set } }); });
+  openedAs.set(beside, was.map((c, k) => ({ ...c, ...values(k) })));
+}
+const OPEN_CHUNKS = [48, 24];                                                   // read for the brightness of the first image, and of one beside it
 async function startZarr() {
-  const o = ownZarr(); let l; if (!o) { zarrReady = true; return; }
+  const o = ownZarr(), im = imageNow(); let l;
+  if (!o) { zarrReady = true; if (!im || WINDOW === null) return; while (!core.layers().some((q) => q.name === apartName(0))) await new Promise((r) => setTimeout(r, 100)); openedAs.set(-1, layersOf(im, -1).map(controlsOf)); return; }
   for (;;) { l = zarrLayer(); const bad = l && sourceProblem(l.live); if (bad) { zarrBad.set(0, { why: `the viewer cannot open it (${bad.slice(0, 200)})`, lasting: true }); zarrReady = true; return; } if (l && openParts(l.live) >= o.zarr.length) break; await new Promise((r) => setTimeout(r, 100)); }
-  const auto = new URLSearchParams(location.search).has('window') && !o.rgb;
+  const auto = WINDOW === 'auto' && !o.rgb, was = layersOf(o, -1).map(controlsOf);   // 'beside': a scene file gave this one its own
   try {
-    const w = await valueWindows(l.live, o.zarr.map((p) => p.axes), o.channels.length, { chunks: auto ? 48 : 4 });
-    const now = core.layers().find((q) => q.name === l.spec.name);
-    if (auto && o.apart) w.forEach((r, c) => { const q = core.layers().find((k) => k.name === apartName(c)); if (q && r) core.patchLayer(q.name, { shaderControls: { ...q.shaderControls, value: { range: r } } }); });   // a layer per channel
-    else if (auto && now) core.patchLayer(now.name, { shaderControls: { ...now.shaderControls, ...Object.fromEntries(w.flatMap((r, c) => (r ? [[o.channels.length > 1 ? `value${c}` : 'value', { range: r }]] : []))) } });
+    const w = await valueWindows(l.live, o.zarr.map((p) => p.axes), o.channels.length, { chunks: auto ? OPEN_CHUNKS[0] : 4 });
+    if (WINDOW !== null) setWindows(o, -1, auto ? w : null, was, auto);
   } catch (e) { zarrBad.set(0, zarrWhy(e)); if (o.zarr.length > 1) { zarrBad.clear(); zarrSeen.clear(); } }
   zarrReady = true;
 }
-startZarr();
+startZarr().finally(() => { if (!openedAs.has(-1)) openedAs.set(-1, null); });
 /** the images beside the first one: their brightness, and why one cannot be shown (by layer) */
 const besideBad = new Map();
 async function startBeside(b, i) {
-  const names = (b.apart ? b.channels : [0]).map((_, c) => besideName(i, c)), say = (why) => names.forEach((n) => besideBad.set(n, why)); let l;
+  const names = layersOf(b, i), say = (why) => names.forEach((n) => besideBad.set(n, why)); let l;
   for (;;) { l = zarrLayer(names[0]); const bad = l && sourceProblem(l.live); if (bad) return say(`the viewer cannot open it (${bad.slice(0, 200)})`); if (l && openParts(l.live)) break; await new Promise((r) => setTimeout(r, 100)); }
-  const auto = new URLSearchParams(location.search).has('window') && !b.rgb;
+  const auto = WINDOW !== null && !b.rgb, was = names.map(controlsOf);
   try {
-    const w = await valueWindows(l.live, [b.zarr.axes], b.channels.length, { chunks: auto ? 24 : 4 });
-    if (auto) names.forEach((n, k) => { const q = core.layers().find((x) => x.name === n), set = (b.apart ? [[w[k], 'value']] : w.map((r, c) => [r, b.channels.length > 1 ? `value${c}` : 'value'])).filter(([r]) => r); if (q && set.length) core.patchLayer(n, { shaderControls: { ...q.shaderControls, ...Object.fromEntries(set.map(([r, key]) => [key, { range: r }])) } }); });
+    const w = await valueWindows(l.live, [b.zarr.axes], b.channels.length, { chunks: auto ? OPEN_CHUNKS[1] : 4 });
+    if (WINDOW !== null) setWindows(b, i, auto ? w : null, was, false);
   } catch (e) { say(zarrWhy(e).why); }
 }
-if (ownZarr()) (ownZarr().beside || []).forEach(startBeside);
+if (ownZarr()) (ownZarr().beside || []).forEach((b, i) => startBeside(b, i).finally(() => { if (!openedAs.has(i)) openedAs.set(i, null); }));
 window.__hwNg.layerProblem = (name) => besideBad.get(name) || (name === 'image' && zarrBad.get(0) || {}).why || '';
-/** Neuroglancer's own controls of a layer: opens them, or closes them when they are those of this layer */
-window.__hwNg.adjustLayer = (name) => { const s = viewer.selectedLayer, m = viewer.layerManager.managedLayers.find((q) => q.name === name); if (!m) return; const same = s.visible && s.layer === m; s.layer = m; s.visible = !same; };
 /** the opened image, at the plane of the view, on its way to the screen: 'loading' until its first part is there, then 'shown'; 'none' while no part of it is in the view; or the reason it cannot be read */
 window.__hwNg.imageState = () => {
   const id = fileOnScreen(); if (id && ownZarr()) { if (!zarrReady) return 'loading'; lookAtSlide(planeZ()); }
@@ -883,33 +1054,52 @@ window.__hwNg.imageState = () => {
 };
 /** the color around the image; `hex`: another one */
 window.__hwNg.background = (hex) => { if (hex) for (const g of grounds) g.restoreState(hex); return grounds[0].toString(); };
-// ---- how a color image is shown (packages/core/src/color.ts): the settings are the controls of its layer; a stack has them per contrast
-const LOOK_PIXELS = 512 * 512;
-/** the same for image `i` beside the first one: the part of it under the view, from the corners of the view in its own pixels */
-async function lookBeside(i, gray, whole) {
-  const info = ownZarr(), b = info && info.beside && info.beside[i], back = b && inverse(b.matrix); if (!back || !b.rgb || b.apart) return null;
-  const n = core.dimensionNames(), p = core.position(), r = [...viewer.display.panels].map((s) => s.element && s.element.getBoundingClientRect()).find((q) => q && q.width > 100) || { width: 1000, height: 1000 }, half = Math.hypot(r.width, r.height) / 2 * xPerPixel(core.state()), [z, y, x] = ['z', 'y', 'x'].map((k) => p[n.indexOf(k)]);
-  const at = whole ? null : [[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([v, u]) => applied(back, [z, y + v * half, x + u * half])), box = (k) => (at ? [Math.max(0, Math.min(...at.map((q) => q[k]))), Math.min(b.size[k], Math.max(...at.map((q) => q[k])))] : [0, b.size[k]]);
-  const [ys, xs] = [box(1), box(2)]; if (!(ys[1] > ys[0] && xs[1] > xs[0])) return null;
-  const got = await pixelsIn(zarrLayer(besideName(i))?.live, [b.zarr.axes], 0, 3, { x: xs, y: ys, z: at ? applied(back, [z, y, x])[0] : b.size[0] / 2 }); return colorLook(got.data, got.n, /16/.test(b.dtype) ? 65535 : 255, gray);
-}
-/** what suits plane `plane` of the color image on screen, from its pixels in view (or `whole`); null: nothing of it is in view */
-window.__hwNg.colorLook = async ({ plane = planeZ(), gray = 0, whole = false, beside = -1 } = {}) => {
-  if (beside >= 0) return lookBeside(beside, gray, whole);
-  const id = fileOnScreen(), info = id && fileVolumes.find(id).info; if (!info || !info.rgb || info.apart) return null;
-  const st = core.state(), n = core.dimensionNames(), p = core.position(), perPx = xPerPixel(st), q = st.crossSectionOrientation, [ny, nx] = (info.planes && info.planes[plane] && info.planes[plane].size) || [info.size[1], info.size[2]];
-  const panel = [...viewer.display.panels].map((s) => s.element && s.element.getBoundingClientRect()).find((r) => r && r.width > 100) || { width: 1000, height: 1000 };
-  const turned = Array.isArray(q) && (q[0] || q[1] || q[2]), side = (a) => (turned ? Math.hypot(panel.width, panel.height) : a) / 2 * perPx, rows = info.voxel[1] && info.voxel[2] ? info.voxel[2] / info.voxel[1] : 1;
-  const box = (k, half, most) => { const c = p[n.indexOf(k)], r = whole ? [0, most] : [Math.max(0, c - half), Math.min(most, c + half)]; return r[1] > r[0] ? r : null; };
-  const x = box('x', side(panel.width), nx), y = box('y', side(panel.height) * rows, ny); if (!x || !y) return null;
-  let got; const z = Math.max(0, Math.min(info.size[0] - 1, plane)), stack = isColorStack(info);
-  if (info.zarr) got = await pixelsIn(zarrLayer()?.live, info.zarr.map((k) => k.axes), stack ? z : 0, 3, { x, y, z: stack ? 0 : z });
-  else {
-    const h = await fileVolumes.handle(id), at = (L) => [x, y].flatMap((r, i) => { const f = L.factor[2 - i]; return [Math.floor(r[0] / f), Math.min(L.shape[2 - i], Math.ceil(r[1] / f))]; }), area = (L) => { const b = at(L); return (b[1] - b[0]) * (b[3] - b[2]); };
-    const fits = h.levels.findIndex((L) => area(L) <= LOOK_PIXELS), l = fits < 0 ? h.levels.length - 1 : fits, L = h.levels[l], zl = Math.min(L.shape[0] - 1, Math.floor(z / L.factor[0]));
-    if (area(L) <= 0) return null; const data = await h.read(l, [...at(L), zl, zl + 1]); got = { data, n: area(L) };
+// ---- how an opened image is shown (packages/core/src/color.ts, gray.ts): the settings are the controls of its layers; a color stack has them per contrast
+const LOOK_PIXELS = 512 * 512, colorMost = (im) => (/16/.test(im.dtype) ? 65535 : 255);
+/** the part of an opened image under the view, in its own pixels, or all of it (`whole`): { im, x, y, z }; null: nothing of it is in view. `beside`: which of those beside the first one, -1: the first */
+function partInView(beside, plane, whole) {
+  const info = imageNow(), im = info && beside >= 0 ? info.beside && info.beside[beside] : info; if (!im) return null;
+  const st = core.state(), n = core.dimensionNames(), p = core.position(), perPx = xPerPixel(st), at = (k) => p[n.indexOf(k)], r = [...viewer.display.panels].map((s) => s.element && s.element.getBoundingClientRect()).find((q) => q && q.width > 100) || { width: 1000, height: 1000 }, slant = Math.hypot(r.width, r.height);
+  let x, y, z;
+  if (beside >= 0) {                                                            // from the corners of the view
+    const back = inverse(im.matrix), half = slant / 2 * perPx; if (!back) return null;
+    const ends = whole ? null : [[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([v, u]) => applied(back, [at('z'), at('y') + v * half, at('x') + u * half])), box = (k) => (ends ? [Math.max(0, Math.min(...ends.map((q) => q[k]))), Math.min(im.size[k], Math.max(...ends.map((q) => q[k])))] : [0, im.size[k]]);
+    y = box(1); x = box(2); z = whole ? im.size[0] / 2 : applied(back, [at('z'), at('y'), at('x')])[0];
+  } else {
+    const q = st.crossSectionOrientation, [ny, nx] = (im.planes && im.planes[plane] && im.planes[plane].size) || [im.size[1], im.size[2]], turned = Array.isArray(q) && (q[0] || q[1] || q[2]), side = (a) => (turned ? slant : a) / 2 * perPx, rows = im.voxel[1] && im.voxel[2] ? im.voxel[2] / im.voxel[1] : 1;
+    const box = (k, half, most) => (whole ? [0, most] : [Math.max(0, at(k) - half), Math.min(most, at(k) + half)]);
+    x = box('x', side(r.width), nx); y = box('y', side(r.height) * rows, ny); z = Math.max(0, Math.min(im.size[0] - 1, plane));
   }
-  return colorLook(got.data, got.n, /16/.test(info.dtype) ? 65535 : 255, gray);
+  return x[1] > x[0] && y[1] > y[0] ? { im, x, y, z } : null;
+}
+/** its pixels, `n` per channel, one channel after the other; `only`: this channel alone */
+async function pixelsInView(beside, { plane, whole = false, only }) {
+  const v = partInView(beside, plane, whole); if (!v) return null; const { im, x, y, z } = v, count = im.channels.length;
+  if (beside >= 0) return { im, ...await pixelsIn(zarrLayer(besideName(beside))?.live, [im.zarr.axes], 0, count, { x, y, z, only }) };
+  if (im.zarr) { const stack = isColorStack(im); return { im, ...await pixelsIn(zarrLayer()?.live, im.zarr.map((k) => k.axes), stack ? z : 0, count, { x, y, z: stack ? 0 : z, only }) }; }
+  const h = await fileVolumes.handle(im.id), at = (L) => [x, y].flatMap((r, i) => { const f = L.factor[2 - i]; return [Math.floor(r[0] / f), Math.min(L.shape[2 - i], Math.ceil(r[1] / f))]; }), area = (L) => { const b = at(L); return (b[1] - b[0]) * (b[3] - b[2]); };
+  const fits = h.levels.findIndex((L) => area(L) <= LOOK_PIXELS), l = fits < 0 ? h.levels.length - 1 : fits, L = h.levels[l], zl = Math.min(L.shape[0] - 1, Math.floor(z / L.factor[0])), n = area(L); if (n <= 0) return null;
+  const data = await h.read(l, [...at(L), zl, zl + 1]); return { im, n, data: only === undefined ? data : data.subarray(only * n, (only + 1) * n) };
+}
+/** what suits plane `plane` of a color image on screen, from its pixels in view (or `whole`); null: nothing of it is in view */
+window.__hwNg.colorLook = async ({ plane = planeZ(), gray = 0, whole = false, beside = -1 } = {}) => {
+  const [got, all] = await Promise.all([whole, true].map((w) => pixelsInView(beside, { plane, whole: w }))); if (!got || !all || !got.im.rgb || got.im.apart) return null;
+  return colorLook(got.data, got.n, colorMost(got.im), gray, all);
+};
+/** whether almost nothing of a plane of a color image can be seen as stored */
+window.__hwNg.darkPlane = async ({ plane, beside = -1 }) => { const got = await pixelsInView(beside, { plane, whole: true }); return !!got && isDark(got.data, got.n, colorMost(got.im)); };
+/** what suits a gray channel, from its pixels in view; null: nothing of it is in view. `alone`: nothing is added to it. Else it does not have the grays to itself, and nearly all of its values go from black to white */
+window.__hwNg.grayLook = async ({ plane = planeZ(), beside = -1, channel = 0, alone = true } = {}) => {
+  const [got, all] = await Promise.all((alone ? [false, true] : [false]).map((whole) => pixelsInView(beside, { plane, whole, only: channel }))); if (!got) return null;
+  if (alone) return all && grayAuto(got.data, all.data); const w = valueWindow(got.data, 0.005, 0.998); return w && { black: w[0], white: w[1], gamma: 1, of: 'view' };
+};
+/** the controls that the layers of an image opened with; undefined: not yet read; null: not known, since a link or a file brought its own: measureOpened() finds out */
+window.__hwNg.openedAs = (beside = -1) => openedAs.get(beside);
+window.__hwNg.measureOpened = async (beside = -1) => {
+  const info = imageNow(), im = beside < 0 ? info : info.beside[beside], n = im.channels.length; let w = null;
+  if (!im.rgb) w = beside >= 0 ? await valueWindows(zarrLayer(besideName(beside))?.live, [im.zarr.axes], n, { chunks: OPEN_CHUNKS[1] }) : im.zarr ? await valueWindows(zarrLayer()?.live, im.zarr.map((p) => p.axes), n, { chunks: OPEN_CHUNKS[0] })
+    : await (await fileVolumes.handle(im.id)).window(im.shape === 'volume' ? Math.floor(im.size[0] / 2) : 0);
+  openedAs.set(beside, openedControls(im, w)); return openedAs.get(beside);
 };
 // each slide of a stack shows the settings of its contrast. The slides of an OME-Zarr stack are drawn one by one, so also side by side; those of
 // other files are one volume with one set of controls, which follows the plane of the view
@@ -929,9 +1119,8 @@ window.__hwNg.setAuto = (on, key, now = true) => { if (key) { $('hw-m').value = 
 // Shared state that reaches this page (issue #69) is checked like a link: what the app page would refuse or ask about is left out
 // (there is no one to ask here), and the page says so. Run boxes are checked against the pyramid of the state's image source when it
 // is a DANDI zarr this site lists (`levelsFor`; requests are checked again when served).
-// - Opened directly (not through the app page, which checks a link before Neuroglancer starts): Neuroglancer has already restored
-//   the link, so it is cleaned here; from now on every other whole-state restore is checked first (a state Neuroglancer was still
-//   loading from a URL, its state editor).
+// - Opened directly (not through the app page, which checks a link before Neuroglancer starts): ng-early.js kept the link from
+//   Neuroglancer (issue #120), so it is checked and restored here; every other whole-state restore is checked too (the state editor).
 // - Every page: a changed URL hash (applyHash) is checked before anything in it loads, and a state stored at a URL is not fetched.
 const leftOut = (r) => [...r.refused.map((f) => `${f.layer || 'the view'}: ${f.reason}`), ...r.ask.map((a) => `${a.layer}: ${a.what === 'host' ? 'data from ' + a.host : a.detail}`)];
 let lastLevels = null;                                                           // { key, levels } of the last image source opened for a check
@@ -945,15 +1134,15 @@ async function levelsFor(st) {                                                  
 const checkState = (st) => sanitizeState(st, { ...runCtx, site: SITE, levelsOf: levelsOfKnown });
 // a state restored after start-up: its virtual volumes pointed at this page's token first (#73), as ng-token.js does for the first one
 const onThisPage = (st) => JSON.parse(withPageToken(JSON.stringify(st), SITE, TOKEN));
-{ let viaShell = false; try { viaShell = EMBEDDED && window.parent !== window && !!window.parent.__shell; } catch (e) { /* framed by another origin */ }
+{
   const guarded = (st) => {                                                     // a whole-state restore on a page opened directly
     if (!st || typeof st !== 'object' || Array.isArray(st)) return null;         // not a state: nothing restored
     const r = checkState(onThisPage(st)); if (r.refused.length || r.ask.length) say(`left out of this view: ${leftOut(r).join('; ').slice(0, 600)}`);
     if (!('layers' in st)) delete r.state.layers;                                // a merge (#!+{...}) changes only what it names
     return r.state;
   };
-  const raw = guardStateRestore(viewer, viaShell ? undefined : guarded);
-  if (!viaShell) {
+  const raw = guardStateRestore(viewer, EMBEDDED ? undefined : guarded);
+  if (!EMBEDDED && !HELD) {                                                      // Neuroglancer has restored the link itself: clean it
     await levelsFor(core.state());
     const r = checkState(core.state());
     core.setLayers(() => r.state.layers || []);                                 // no change when nothing was left out, dropped or clamped
@@ -962,20 +1151,26 @@ const onThisPage = (st) => JSON.parse(withPageToken(JSON.stringify(st), SITE, TO
     }
   }
   let gen = 0;
-  applyHash = async () => {
-    const h = hashWaiting; hashWaiting = null; if (h === null) return;
-    const my = ++gen, p = parseNgHash(hashWithPageToken(h, SITE, TOKEN));     // its volumes: this page's, as ng-token.js does at start (#73)
-    if (p.kind === 'url') { say(`the link now names a state stored at ${p.url.slice(0, 100)}: not loaded (open a link to the app page instead)`); return; }
-    if (p.kind !== 'state') { say(`the changed link was not loaded: ${p.reason}`); return; }
-    if (/virtual\/(?:[0-9a-f]{32}\/)?seg\//.test(JSON.stringify(p.state))) await levelsFor(p.state);   // run boxes: checked against the volume
-    if (my !== gen) return;                                                      // a newer hash came meanwhile
-    const r = checkState(p.state), st = r.state;
-    if (p.merge && !('layers' in p.state)) delete st.layers;                    // `#!+{...}` changes only what it names
-    if (!p.merge) raw.reset();
-    raw.restore(st);
-    say(r.refused.length || r.ask.length ? `the link changed; left out of the new view: ${leftOut(r).join('; ').slice(0, 600)}` : 'the link changed: view restored');
+  /** restore a hash as far as it may load; returns what to tell the person. `opened`: the link this page was opened with, not a changed one */
+  const restoreHash = async (h, opened) => {
+    const my = ++gen;
+    try {
+      const p = parseNgHash(hashWithPageToken(h, SITE, TOKEN));                // its volumes: this page's, as ng-token.js does at start (#73)
+      if (p.kind === 'url') return `the link ${opened ? '' : 'now '}names a state stored at ${p.url.slice(0, 100)}: not loaded (open a link to the app page instead)`;
+      if (p.kind !== 'state') return `the ${opened ? '' : 'changed '}link was not loaded: ${p.reason}`;
+      if (/virtual\/(?:[0-9a-f]{32}\/)?seg\//.test(JSON.stringify(p.state))) await levelsFor(p.state);   // run boxes: checked against the volume
+      if (my !== gen) return '';                                                 // a newer hash came meanwhile
+      const r = checkState(p.state), st = r.state, left = r.refused.length || r.ask.length ? leftOut(r).join('; ').slice(0, 600) : '';
+      if (p.merge && !('layers' in p.state)) delete st.layers;                  // `#!+{...}` changes only what it names
+      if (!p.merge || opened) raw.reset(); raw.restore(st);
+      if (opened) return left && `left out of this view: ${left} (a link opened through the app page asks about other sites and shaders)`;
+      return left ? `the link changed; left out of the new view: ${left}` : 'the link changed: view restored';
+    } catch (e) { return `the link was not loaded completely: ${String((e && e.message) || e).slice(0, 300)}`; }
   };
+  if (HELD && hashGate.opened !== null) openedNote = await restoreHash(hashGate.opened, true);
+  applyHash = async () => { const h = hashWaiting; hashWaiting = null; if (h === null) return; const note = await restoreHash(h, false); if (note) say(note); };
 }
-window.__hwNg.ready = true; say(REG_ERROR || 'ready'); started();
+if (hashGate) hashGate.starts = false;                                        // Neuroglancer has the view, and may write its address
+window.__hwNg.ready = true; say(REG_ERROR || 'ready'); if (openedNote) say(openedNote); started();
 if (!hashGate) say('hash changes are not checked on this page (ng-early.js did not run before Neuroglancer)');
 if (hashWaiting !== null) applyHash();                                       // a hash that changed during start-up

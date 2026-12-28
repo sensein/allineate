@@ -1,0 +1,1620 @@
+{
+ "about": "Copies of one shape (issue #469): hwseg.labels join_same_shapes and packages/annotate/src/same.ts joinSame give `want` for `annotations`, in any order, and again for `want`.",
+ "cases": [
+  {
+   "name": "two copies of a merge: each gets the comments of both and keeps its own history, and the id it had",
+   "annotations": [
+    {
+     "id": "ana/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       },
+       {
+        "id": "hBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-25T10:00:00.000Z",
+        "kind": "shape.outline",
+        "from": {
+         "source": "human",
+         "annotator": "Ana"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "id": "ben/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       },
+       {
+        "id": "cBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Yes.",
+        "to": "cAAAAAAA01"
+       },
+       {
+        "id": "hCCCCCCC01",
+        "shape": "s1",
+        "by": "Cara",
+        "at": "2026-12-26T10:00:00.000Z",
+        "kind": "shape.name"
+       }
+      ]
+     }
+    }
+   ],
+   "want": [
+    {
+     "id": "ana/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       },
+       {
+        "id": "cBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Yes.",
+        "to": "cAAAAAAA01"
+       },
+       {
+        "id": "hBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-25T10:00:00.000Z",
+        "kind": "shape.outline",
+        "from": {
+         "source": "human",
+         "annotator": "Ana"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "id": "ben/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       },
+       {
+        "id": "cBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Yes.",
+        "to": "cAAAAAAA01"
+       },
+       {
+        "id": "hCCCCCCC01",
+        "shape": "s1",
+        "by": "Cara",
+        "at": "2026-12-26T10:00:00.000Z",
+        "kind": "shape.name"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "the writer deleted a comment in one copy: no text of it stays in any",
+   "annotations": [
+    {
+     "id": "ana/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       },
+       {
+        "id": "cBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Yes.",
+        "to": "cAAAAAAA01"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ben/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add"
+       },
+       {
+        "id": "dAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-27T10:00:00.000Z",
+        "kind": "comment.delete",
+        "of": "cAAAAAAA01",
+        "own": true
+       }
+      ]
+     }
+    }
+   ],
+   "want": [
+    {
+     "id": "ana/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add"
+       },
+       {
+        "id": "cBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Yes.",
+        "to": "cAAAAAAA01"
+       },
+       {
+        "id": "dAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-27T10:00:00.000Z",
+        "kind": "comment.delete",
+        "of": "cAAAAAAA01",
+        "own": true
+       }
+      ]
+     }
+    },
+    {
+     "id": "ben/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add"
+       },
+       {
+        "id": "cBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Yes.",
+        "to": "cAAAAAAA01"
+       },
+       {
+        "id": "dAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-27T10:00:00.000Z",
+        "kind": "comment.delete",
+        "of": "cAAAAAAA01",
+        "own": true
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "somebody else deleted a comment in one copy: its text stays in both as an earlier one",
+   "annotations": [
+    {
+     "id": "ana/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       },
+       {
+        "id": "cBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Yes.",
+        "to": "cAAAAAAA01"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ben/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add"
+       },
+       {
+        "id": "dBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-27T10:00:00.000Z",
+        "kind": "comment.delete",
+        "of": "cAAAAAAA01"
+       }
+      ]
+     }
+    }
+   ],
+   "want": [
+    {
+     "id": "ana/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add"
+       },
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.was",
+        "of": "cAAAAAAA01",
+        "text": "Is this the edge?"
+       },
+       {
+        "id": "cBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Yes.",
+        "to": "cAAAAAAA01"
+       },
+       {
+        "id": "dBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-27T10:00:00.000Z",
+        "kind": "comment.delete",
+        "of": "cAAAAAAA01"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ben/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add"
+       },
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.was",
+        "of": "cAAAAAAA01",
+        "text": "Is this the edge?"
+       },
+       {
+        "id": "cBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Yes.",
+        "to": "cAAAAAAA01"
+       },
+       {
+        "id": "dBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-27T10:00:00.000Z",
+        "kind": "comment.delete",
+        "of": "cAAAAAAA01"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "an edit by the writer in one copy: the last text counts in both",
+   "annotations": [
+    {
+     "id": "ana/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ben/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add"
+       },
+       {
+        "id": "eAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "comment.edit",
+        "of": "cAAAAAAA01",
+        "text": "Is this the outer edge?"
+       }
+      ]
+     }
+    }
+   ],
+   "want": [
+    {
+     "id": "ana/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add"
+       },
+       {
+        "id": "eAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "comment.edit",
+        "of": "cAAAAAAA01",
+        "text": "Is this the outer edge?"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ben/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add"
+       },
+       {
+        "id": "eAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "comment.edit",
+        "of": "cAAAAAAA01",
+        "text": "Is this the outer edge?"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "an edit by somebody else in one copy: the last text counts, and the text it replaced stays as an earlier one",
+   "annotations": [
+    {
+     "id": "ana/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ben/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add"
+       },
+       {
+        "id": "eBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "comment.edit",
+        "of": "cAAAAAAA01",
+        "text": "Is this the inner edge?"
+       }
+      ]
+     }
+    }
+   ],
+   "want": [
+    {
+     "id": "ana/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add"
+       },
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.was",
+        "of": "cAAAAAAA01",
+        "text": "Is this the edge?"
+       },
+       {
+        "id": "eBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "comment.edit",
+        "of": "cAAAAAAA01",
+        "text": "Is this the inner edge?"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ben/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add"
+       },
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.was",
+        "of": "cAAAAAAA01",
+        "text": "Is this the edge?"
+       },
+       {
+        "id": "eBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "comment.edit",
+        "of": "cAAAAAAA01",
+        "text": "Is this the inner edge?"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "resolved in one copy and opened again in the other: the later one counts",
+   "annotations": [
+    {
+     "id": "ana/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       },
+       {
+        "id": "rBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-29T10:00:00.000Z",
+        "kind": "thread.resolve",
+        "of": "cAAAAAAA01"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ben/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       },
+       {
+        "id": "oCCCCCCC01",
+        "shape": "s1",
+        "by": "Cara",
+        "at": "2026-12-29T10:00:05.000Z",
+        "kind": "thread.open",
+        "of": "cAAAAAAA01"
+       }
+      ]
+     }
+    }
+   ],
+   "want": [
+    {
+     "id": "ana/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       },
+       {
+        "id": "oCCCCCCC01",
+        "shape": "s1",
+        "by": "Cara",
+        "at": "2026-12-29T10:00:05.000Z",
+        "kind": "thread.open",
+        "of": "cAAAAAAA01"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ben/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       },
+       {
+        "id": "oCCCCCCC01",
+        "shape": "s1",
+        "by": "Cara",
+        "at": "2026-12-29T10:00:05.000Z",
+        "kind": "thread.open",
+        "of": "cAAAAAAA01"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "one comment in both copies, one of them saved without names: the name stays",
+   "annotations": [
+    {
+     "id": "ana/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "anonymous",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ben/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       },
+       {
+        "id": "hCCCCCCC01",
+        "shape": "s1",
+        "by": "Cara",
+        "at": "2026-12-26T10:00:00.000Z",
+        "kind": "shape.name"
+       }
+      ]
+     }
+    }
+   ],
+   "want": [
+    {
+     "id": "ana/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ben/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       },
+       {
+        "id": "hCCCCCCC01",
+        "shape": "s1",
+        "by": "Cara",
+        "at": "2026-12-26T10:00:00.000Z",
+        "kind": "shape.name"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "three copies: all three get the comments, and a record that breaks a rule stays in its copy",
+   "annotations": [
+    {
+     "id": "ana/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       },
+       {
+        "id": "x",
+        "kind": "comment.add"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ben/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Yes.",
+        "to": "cAAAAAAA01"
+       }
+      ]
+     }
+    },
+    {
+     "id": "cara/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cCCCCCCC01",
+        "shape": "s1",
+        "by": "Cara",
+        "at": "2026-12-24T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Check plane 12."
+       },
+       {
+        "id": "hCCCCCCC01",
+        "shape": "s1",
+        "by": "Cara",
+        "at": "2026-12-26T10:00:00.000Z",
+        "kind": "shape.name"
+       }
+      ]
+     }
+    }
+   ],
+   "want": [
+    {
+     "id": "ana/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       },
+       {
+        "id": "cBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Yes.",
+        "to": "cAAAAAAA01"
+       },
+       {
+        "id": "cCCCCCCC01",
+        "shape": "s1",
+        "by": "Cara",
+        "at": "2026-12-24T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Check plane 12."
+       },
+       {
+        "id": "x",
+        "kind": "comment.add"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ben/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       },
+       {
+        "id": "cBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Yes.",
+        "to": "cAAAAAAA01"
+       },
+       {
+        "id": "cCCCCCCC01",
+        "shape": "s1",
+        "by": "Cara",
+        "at": "2026-12-24T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Check plane 12."
+       }
+      ]
+     }
+    },
+    {
+     "id": "cara/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       },
+       {
+        "id": "cBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Yes.",
+        "to": "cAAAAAAA01"
+       },
+       {
+        "id": "cCCCCCCC01",
+        "shape": "s1",
+        "by": "Cara",
+        "at": "2026-12-24T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Check plane 12."
+       },
+       {
+        "id": "hCCCCCCC01",
+        "shape": "s1",
+        "by": "Cara",
+        "at": "2026-12-26T10:00:00.000Z",
+        "kind": "shape.name"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "a model's shape, without an author: its copies are one shape too",
+   "annotations": [
+    {
+     "id": "ana/m1",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "m1",
+      "records": [
+       {
+        "id": "cAAAAAAA02",
+        "shape": "m1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this a cell?"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ben/m1",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "m1",
+      "records": [
+       {
+        "id": "cBBBBBBB02",
+        "shape": "m1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Two cells.",
+        "to": "cAAAAAAA02"
+       },
+       {
+        "id": "hMMMMMMM01",
+        "shape": "m1",
+        "by": "Ben",
+        "at": "2026-12-25T10:00:00.000Z",
+        "kind": "shape.outline",
+        "from": {
+         "source": "pseudo",
+         "tool": "cellpose"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "want": [
+    {
+     "id": "ana/m1",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "m1",
+      "records": [
+       {
+        "id": "cAAAAAAA02",
+        "shape": "m1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this a cell?"
+       },
+       {
+        "id": "cBBBBBBB02",
+        "shape": "m1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Two cells.",
+        "to": "cAAAAAAA02"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ben/m1",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "m1",
+      "records": [
+       {
+        "id": "cAAAAAAA02",
+        "shape": "m1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this a cell?"
+       },
+       {
+        "id": "cBBBBBBB02",
+        "shape": "m1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Two cells.",
+        "to": "cAAAAAAA02"
+       },
+       {
+        "id": "hMMMMMMM01",
+        "shape": "m1",
+        "by": "Ben",
+        "at": "2026-12-25T10:00:00.000Z",
+        "kind": "shape.outline",
+        "from": {
+         "source": "pseudo",
+         "tool": "cellpose"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "another author, another time, or no time: other shapes, which stay as they are",
+   "annotations": [
+    {
+     "id": "ana/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ben/s1",
+     "author": "Ben",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Yes.",
+        "to": "cAAAAAAA01"
+       }
+      ]
+     }
+    },
+    {
+     "id": "cara/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:01.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cCCCCCCC01",
+        "shape": "s1",
+        "by": "Cara",
+        "at": "2026-12-24T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Check plane 12."
+       }
+      ]
+     }
+    },
+    {
+     "id": "dan/s1",
+     "author": "Ana",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "hCCCCCCC01",
+        "shape": "s1",
+        "by": "Cara",
+        "at": "2026-12-26T10:00:00.000Z",
+        "kind": "shape.name"
+       }
+      ]
+     }
+    }
+   ],
+   "want": [
+    {
+     "id": "ana/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ben/s1",
+     "author": "Ben",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Yes.",
+        "to": "cAAAAAAA01"
+       }
+      ]
+     }
+    },
+    {
+     "id": "cara/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:01.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cCCCCCCC01",
+        "shape": "s1",
+        "by": "Cara",
+        "at": "2026-12-24T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Check plane 12."
+       }
+      ]
+     }
+    },
+    {
+     "id": "dan/s1",
+     "author": "Ana",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "hCCCCCCC01",
+        "shape": "s1",
+        "by": "Cara",
+        "at": "2026-12-26T10:00:00.000Z",
+        "kind": "shape.name"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "a copy saved without names is another shape",
+   "annotations": [
+    {
+     "id": "ana/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ben/s1",
+     "author": "anonymous",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Yes.",
+        "to": "cAAAAAAA01"
+       }
+      ]
+     }
+    }
+   ],
+   "want": [
+    {
+     "id": "ana/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ben/s1",
+     "author": "anonymous",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1",
+      "records": [
+       {
+        "id": "cBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Yes.",
+        "to": "cAAAAAAA01"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "copies without records: they get the id they had, and no records",
+   "annotations": [
+    {
+     "id": "ana/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1"
+     }
+    },
+    {
+     "id": "ben/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "name": "edge",
+      "shape": "s1"
+     }
+    }
+   ],
+   "want": [
+    {
+     "id": "ana/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "s1"
+     }
+    },
+    {
+     "id": "ben/s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "name": "edge",
+      "shape": "s1"
+     }
+    }
+   ]
+  },
+  {
+   "name": "in one file, shapes are copies only by their own id: different ids are different shapes",
+   "annotations": [
+    {
+     "id": "s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       }
+      ]
+     }
+    },
+    {
+     "id": "s2",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "records": [
+       {
+        "id": "cBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Yes.",
+        "to": "cAAAAAAA01"
+       }
+      ]
+     }
+    }
+   ],
+   "want": [
+    {
+     "id": "s1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       }
+      ]
+     }
+    },
+    {
+     "id": "s2",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "records": [
+       {
+        "id": "cBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Yes.",
+        "to": "cAAAAAAA01"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "a `shape` of another program, which is not the id nor its end, says nothing: these are three shapes",
+   "annotations": [
+    {
+     "id": "roi1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "circle",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       }
+      ]
+     }
+    },
+    {
+     "id": "roi2",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "circle",
+      "records": [
+       {
+        "id": "cBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Yes.",
+        "to": "cAAAAAAA01"
+       }
+      ]
+     }
+    },
+    {
+     "id": "roi3",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "circle",
+      "records": [
+       {
+        "id": "cCCCCCCC01",
+        "shape": "s1",
+        "by": "Cara",
+        "at": "2026-12-24T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Check plane 12."
+       }
+      ]
+     }
+    }
+   ],
+   "want": [
+    {
+     "id": "roi1",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "circle",
+      "records": [
+       {
+        "id": "cAAAAAAA01",
+        "shape": "s1",
+        "by": "Ana",
+        "at": "2026-12-22T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Is this the edge?"
+       }
+      ]
+     }
+    },
+    {
+     "id": "roi2",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "circle",
+      "records": [
+       {
+        "id": "cBBBBBBB01",
+        "shape": "s1",
+        "by": "Ben",
+        "at": "2026-12-23T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Yes.",
+        "to": "cAAAAAAA01"
+       }
+      ]
+     }
+    },
+    {
+     "id": "roi3",
+     "author": "Ana",
+     "created": "2026-12-21T10:00:00.000Z",
+     "properties": {
+      "shape": "circle",
+      "records": [
+       {
+        "id": "cCCCCCCC01",
+        "shape": "s1",
+        "by": "Cara",
+        "at": "2026-12-24T10:00:00.000Z",
+        "kind": "comment.add",
+        "text": "Check plane 12."
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}
