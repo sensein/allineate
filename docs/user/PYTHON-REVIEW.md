@@ -55,7 +55,7 @@ Then choose:
 | **Close** | Decides nothing; the banner stays. |
 
 For code a project file offers for the Python editor, the panel has **Put in the editor (does not run it)** and
-**Discard**. Putting it in the editor replaces the code there and shows the Python pane. You still run it yourself with
+**Discard**. Putting it in the editor replaces the code there and shows it: in Annotate in the drawer of the **Run** tab, else in the Python pane. You still run it yourself with
 **Run Python on this view**.
 
 While the panel is open, it does not change under your pointer. If more code arrives meanwhile (for example a layer added to

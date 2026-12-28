@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { VolumeInfo } from '@hwseg/core';
 import { bidsProperties, inheritedFrom, ordered, sideFile } from '../src/bids.js';
-import { API, assetOf, blobUrl, DandiCollection, dandisetInfo, openTarget, parseTarget, type Get } from '../src/dandi.js';
-import { knownPixel, readKnown } from '../src/known.js';
+import { API, assetOf, blobUrl, cutPath, DandiCollection, dandisetInfo, openTarget, parseTarget, type Get } from '../src/dandi.js';
+import { inKnownSpace, knownPixel, readKnown } from '../src/known.js';
 import {
   describe as describeImage,
   filesOfSpec,
@@ -50,9 +50,33 @@ describe('what a person pastes', () => {
       path: 'a/s+b+c_X.ome.zarr',
     });
     expect(parseTarget('dandi:001278/a/b+c.ome.zarr/0')).toEqual({ dandiset: '001278', path: 'a/b+c.ome.zarr' });
+    // a percent sign that stands alone is one
+    expect(parseTarget('https://dandiarchive.org/dandiset/000108/draft/files?location=a%2Fb&x=%#%')).toMatchObject({
+      dandiset: '000108',
+      path: 'a/b',
+    });
+    expect(parseTarget('https://dandiarchive.org/dandiset/000108/100%')).toEqual({ dandiset: '000108' });
+    expect(parseTarget('https://dandiarchive.org/100%')).toBeNull();
     expect(parseTarget('001278/draft/a/x.tif')).toEqual({ dandiset: '001278', version: 'draft', path: 'a/x.tif' });
     for (const t of ['', '108', 'hello', 'https://example.org/dandiset/000108', 'javascript:alert(1)', 'file:///x.tif'])
       expect(parseTarget(t)).toBeNull();
+  });
+});
+
+describe('a long text', () => {
+  it('of slashes is read in no time, also with a line end after them', () => {
+    const t0 = performance.now();
+    expect(parseTarget(`000108${'/'.repeat(240_000)}\u2028x`)).toEqual({ dandiset: '000108', path: '\u2028x' });
+    expect(parseTarget(`000108/${'a.zarr/'.repeat(40_000)}\u2028x`)).toEqual({ dandiset: '000108', path: 'a.zarr' });
+    expect(performance.now() - t0).toBeLessThan(2000);
+  });
+  it('that names a path is cut in what is said, and not asked for when no archive would answer', async () => {
+    expect(cutPath('a'.repeat(100))).toBe('a'.repeat(100));
+    expect(cutPath('a'.repeat(5000))).toBe(`${'a'.repeat(99)}…`);
+    let asked = 0;
+    const get: Get = async () => (asked++, {});
+    await expect(openTarget({ dandiset: '000001', path: 'ü'.repeat(1000) }, get)).rejects.toThrow('this path is too long for the archive');
+    expect(asked).toBe(0);
   });
 });
 
@@ -302,8 +326,8 @@ describe('an image in a link or a project', () => {
   it('is described with what the person said, and each plane has a line', () => {
     const d = describeImage(info, { voxel: [100, 2, 2] });
     expect(d.voxel).toEqual([100, 2, 2]);
-    expect(planeText(d, 0)).toBe('Plane 1 of 2: section s1, Nissl, 0 mm');
-    expect(planeText(info, 1)).toBe('Plane 2 of 2: section s2, 0.09 mm');
+    expect(planeText(d, 0)).toBe('Plane 0 (0–1): section s1, Nissl, 0 mm');
+    expect(planeText(info, 1)).toBe('Plane 1 (0–1): section s2, 0.09 mm');
     expect(describeImage({ ...info, planes: undefined }, { planes: [{ contrast: 'BF', section: 'q' }] }).planes).toEqual([
       { contrast: 'BF', section: 'q' },
       { contrast: 'BF', section: 'q' },
@@ -329,7 +353,30 @@ describe('facts beside the archive', () => {
     expect(f.pixels.size).toBeGreaterThan(50);
     expect(f.examples.length).toBeGreaterThan(2);
     for (const e of f.examples) expect(parseTarget(e.open)).not.toBeNull();
-    expect(readKnown('x')).toEqual({ examples: [], pixels: new Map() });
+    expect(readKnown('x')).toEqual({ examples: [], pixels: new Map(), spaces: [] });
+  });
+  it('images that are known to lie in one space are said to, where they stand by their own numbers', () => {
+    const k = readKnown({ spaces: [{ name: 'MRI of this brain', dandiset: '000108', files: ['a', 'b'] }, { name: 7 }] });
+    const f = (path: string, dandiset = '000108') => ({
+      name: path,
+      size: 1,
+      digest: '',
+      dandi: { asset: '', dandiset, version: 'draft', path },
+    });
+    const v = (first: string, ...b: [string, string, string?][]) =>
+      ({ files: [f(first)], beside: b.map(([p, how, d]) => ({ file: f(p, d), how })) }) as unknown as Parameters<typeof inKnownSpace>[1];
+    const how = (x: ReturnType<typeof v>) => inKnownSpace(k, x).beside!.map((b) => [b.how, b.space]);
+    expect(how(v('a', ['b', 'own'], ['c', 'own'], ['b', 'center'], ['b', 'own', '000026']))).toEqual([
+      ['space', 'MRI of this brain'],
+      ['own', undefined],
+      ['center', undefined],
+      ['own', undefined],
+    ]);
+    expect(how(v('c', ['b', 'own']))).toEqual([['own', undefined]]);
+    // together they can have a name, but only when no other image is among them
+    const named = readKnown({ spaces: [{ name: 's', title: 'Slabs on MRI', dandiset: '000108', files: ['a', 'b'] }] });
+    expect(inKnownSpace(named, v('a', ['b', 'own'])).title).toBe('Slabs on MRI');
+    expect(inKnownSpace(named, v('a', ['b', 'own'], ['c', 'own'])).title).toBeUndefined();
   });
 });
 
@@ -487,8 +534,8 @@ it('parts and runs of one section in one stain are told apart in the line about 
   const planes = names.map((name, i) => ({ name, section: i < 2 ? '1' : '2', contrast: 'N' }));
   const v = { size: [3, 9, 9] as [number, number, number], planes, voxel: [null, 1, 1] as [null, number, number], files: [], options: {} };
   expect([0, 1, 2].map((z) => planeText(v, z))).toEqual([
-    'Plane 1 of 3: section 1, N, chunk-01',
-    'Plane 2 of 3: section 1, N, chunk-02',
-    'Plane 3 of 3: section 2, N',
+    'Plane 0 (0–2): section 1, N, chunk-01',
+    'Plane 1 (0–2): section 1, N, chunk-02',
+    'Plane 2 (0–2): section 2, N',
   ]);
 });

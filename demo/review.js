@@ -17,6 +17,9 @@ var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nos
 // packages/core/src/host.ts
 var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
 
+// packages/core/src/autolook.ts
+var GAMMAS = Array.from({ length: 21 }, (_, i) => Math.round(0.4 * 7.5 ** (i / 20) * 100) / 100);
+
 // packages/core/src/chunkvalues.ts
 var VIEW_PIXELS = 512 * 512;
 
@@ -122,7 +125,30 @@ var STEP = 50 * MB;
 var FIRST = Date.UTC(2e3, 0, 1);
 var LAST = Date.UTC(2100, 0, 1) - 1;
 
+// packages/annotate/src/history.ts
+var HISTORY_KINDS = [
+  "shape.outline",
+  "shape.class",
+  "shape.name",
+  "shape.color",
+  "shape.join",
+  "shape.split",
+  "shape.delete"
+];
+var HISTORY_SET = new Set(HISTORY_KINDS);
+
 // packages/annotate/src/comments.ts
+var COMMENT_LIMITS = {
+  /** characters of one text */
+  text: 4e3,
+  /** comments on one shape, replies and deleted ones included */
+  shape: 200,
+  file: 2e4,
+  /** records of other kinds on one shape */
+  others: 1e3
+};
+var NO_CUT = { text: Infinity, shape: Infinity, file: Infinity, others: Infinity };
+var UNCUT = { ...NO_CUT, text: COMMENT_LIMITS.text };
 var NEAR = 24 * 3600 * 1e3;
 
 // packages/annotate/src/zip.ts
@@ -159,6 +185,8 @@ var PROJECT_LIMITS = {
   labelBytes: 256 << 20,
   labelDocs: 16,
   annotationsPerDoc: 2e5,
+  /** records of shapes that are no longer in a label document (its `records`, label schema 1.5.0, #451), as hwseg.labels LIMITS.records */
+  goneRecords: 2e5,
   /** per label document: label sets, stored chunks (all arrays), voxels per chunk (declared shape), provenance records */
   labelSets: 64,
   chunks: 5e4,

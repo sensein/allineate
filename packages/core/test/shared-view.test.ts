@@ -88,7 +88,7 @@ describe('reading a shared view', () => {
       ...{ sub: 'subject', stain: 'stain', sample: 'sample', session: 'acquisition', mode: 'slab or strip', strip: 'strip' },
       ...{ imageId: 'image', name: 'name of the image', local: 'image of this computer', app: 'mode of the page', model: 'model' },
       ...{ exp: 'experimental models', depth: 'depth', diam: 'object diameter', auto: 'run the model again', alpha: 'opacity' },
-      ...{ even: 'even illumination', seams: 'seams', places: 'places of the strips' },
+      ...{ even: 'even illumination', seams: 'seams', places: 'version of the places of the strips', strips: 'places of the strips' },
     };
     const noText = { toString: 1, valueOf: 1 };
     for (const [key, word] of Object.entries(words)) {

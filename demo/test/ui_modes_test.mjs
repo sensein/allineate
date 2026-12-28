@@ -45,12 +45,12 @@ const mode = () => page.evaluate(() => document.body.dataset.hwMode);
 const visible = (sel) => page.evaluate((s) => { const e = document.querySelector(s); return !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'; }, sel);
 
 // ---------------------------------------------------------------- 1. the old flag: harmless, the same page
-await page.goto(`http://localhost:${PORT}/?ui=modes`);
+await page.goto(`http://localhost:${PORT}/?ui=modes&sub=MITU01`);
 if (!(await ready(page))) { check('hook ready (old ?ui=modes flag)', false); await done(); }
 check('the old ?ui=modes flag opens the same modes UI, in Explore', (await mode()) === 'explore' && await page.evaluate(() => !!window.__modes && !!document.getElementById('hw-top')));
 
 // ---------------------------------------------------------------- 2. the page as it opens
-await page.goto(`http://localhost:${PORT}/?app=explore`);
+await page.goto(`http://localhost:${PORT}/?app=explore&sub=MITU01`);
 if (!(await ready(page))) { check('hook ready', false); await done(); }
 check('the modes UI loads without a flag (modes.js and modes.css served)', served.some((u) => /modes\.js/.test(u)) && served.some((u) => /modes\.css/.test(u)));
 let frame = ngFrame(page);
@@ -180,6 +180,9 @@ const inImage = () => page.evaluate(() => document.activeElement?.id === 'ng');
 const typeOver = async (sel) => { await page.click(sel); await page.keyboard.type('a rk'); await overImage(); await page.keyboard.press('Backspace'); await page.waitForTimeout(300); await page.keyboard.type(' du'); await page.waitForTimeout(300); return page.inputValue(sel); };
 const answers = () => page.evaluate(() => { const r = window.__modes.review; return JSON.stringify([r.i, r.items.map((it) => r.records[it.id]?.decision)]); }), wasAnswers = await answers(), note = await typeOver('#hw-note');
 check('Review: a note keeps the keyboard while the mouse moves over the image, and its letters are no answers', note === 'a r du' && (await answers()) === wasAnswers, JSON.stringify([note, wasAnswers, await answers()]));
+// the mouse came while nobody typed, and the viewer asks for the keyboard from its timer once a person is in the box (#561): here both in one moment, so the timer is always late
+const typeLate = async (sel) => { await page.fill(sel, ''); await page.evaluate((to) => { document.activeElement.blur(); const v = document.getElementById('ng').contentWindow; [...v.viewer.display.panels][0].element.dispatchEvent(new v.MouseEvent('mouseenter')); document.querySelector(to).focus(); }, sel); await page.waitForTimeout(300); await page.keyboard.type('r pdu'); await page.keyboard.press('Backspace'); await page.waitForTimeout(300); return page.inputValue(sel); };
+const late = await typeLate('#hw-note'); check('Review: a note keeps the keyboard when the viewer asks for it late, and its letters are no answers', late === 'r pd' && (await answers()) === wasAnswers, JSON.stringify([late, wasAnswers, await answers()]));
 await page.evaluate(() => document.activeElement.blur()); await page.mouse.move(700, 500, { steps: 4 }); await page.waitForTimeout(300);
 check('once nobody types, the mouse on the image gives it the keyboard', await inImage());
 await page.click('#hw-modeswitch button[data-mode="annotate"]'); await page.waitForTimeout(800); await page.click('#hw-rail button[data-tool="edit"]'); await overImage(); check('and so it does after a click on a button', await inImage());
@@ -187,6 +190,7 @@ await page.click('#hw-modeswitch button[data-mode="annotate"]'); await page.wait
 if (await page.$('#hw-label')) { await page.evaluate(() => { const t = window.__shell.hook().trace; t.select(t.shapes()[0].id); }); await page.click('#hw-label'); }
 const shapesNow = () => page.evaluate(() => { const t = window.__shell.hook().trace; return JSON.stringify([t.options().tool, t.shapes()]); }), wasShapes = await shapesNow();
 const labelText = await typeOver('#trace-label-q'); check('Annotate: the search for a label keeps the keyboard too, and Backspace changes no shape', labelText === 'a r du' && (await shapesNow()) === wasShapes, JSON.stringify([labelText, JSON.parse(await shapesNow()).map((x) => (Array.isArray(x) ? x.length : x))]));
+{ const t = await typeLate('#trace-label-q'); check('Annotate: and when the viewer asks late, no letter changes the tool and Backspace changes no shape', t === 'r pd' && (await shapesNow()) === wasShapes, JSON.stringify([t, JSON.parse(await shapesNow()).map((x) => (Array.isArray(x) ? x.length : x))])); }
 await page.fill('#trace-label-q', ''); { const b = await page.$('#ng').then((e) => e.boundingBox()); await page.mouse.click(b.x + 40, b.y + b.height * 0.8); } await page.waitForTimeout(300); check('a press on the image takes the keyboard from the text box', await inImage());
 
 // Workbench

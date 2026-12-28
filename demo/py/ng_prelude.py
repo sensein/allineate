@@ -1,6 +1,7 @@
 """`ng`: Python <-> Neuroglancer bridge, loaded into Pyodide inside the Neuroglancer page.
    v = await ng.read(depth=9)                      # log(I+1) around the current view (numpy, shape (z, y, x))
    await ng.segmentation(labels_uint32, view=v)     # show as a segmentation layer (zyx, same shape as v.data)
+   await ng.progress(0.4, "smoothing")              # how far it is, 0 to 1; lets the page draw (put it in long loops)
    await ng.annotations(points_zyx, view=v)         # ellipsoid annotations at voxel coordinates of v
 
 No data: voxels of the crop that hold no image (outside every strip of a stitched slab, outside the volume, chunks missing
@@ -75,8 +76,14 @@ async def annotations(points, view, radii_um=None, name="python annotations"):
     await js.__hwPy.annotations(to_js(p.ravel()), to_js(r), name)
 
 
+def progress(fraction, text=""):
+    """`await ng.progress(0.4, "smoothing")`: how far the code is, from 0 to 1, shown with the text under the Run button of Annotate.
+    The page can only draw while the code waits, so put this in long loops, with `await`. Calls that follow each other quickly cost little."""
+    return js.__hwPy.progress(float(fraction), str(text))
+
+
 ng = types.ModuleType("ng")
-ng.read, ng.segmentation, ng.annotations, ng.View = read, segmentation, annotations, View
+ng.read, ng.segmentation, ng.annotations, ng.progress, ng.View = read, segmentation, annotations, progress, View
 sys.modules["ng"] = ng
 
 
@@ -373,7 +380,8 @@ class trace:
         return json.dumps(meta), m.reshape(-1)
 
     @staticmethod
-    def document(volume, edits, annotator="anonymous", doc_id=None, base=None, records=None):
+    def document(volume, edits, annotator="anonymous", doc_id=None, base=None, records=None, gone=None, numbers=None,
+                 most=None):
         """Painted edits -> a hwseg.labels LabelDocument. volume: dict for VolumeRef; edits: list of dicts with task, box
         [z0, y0, x0, nz, ny, nx], data (uint8, C order), fill (class id, 0 = erase, None = data values), optional shape
         {id, kind, closed, fill, mode, cls, label, axis, index, vertices, author, created, params} (issue #145; an older
@@ -387,7 +395,10 @@ class trace:
         the edits are applied on top with a new provenance record. An edit with `base_shape` (an annotation id of `base`)
         changes that loaded shape instead (issue #254): its `shape` as it is now, with its voxels, or `removed: true`
         (`_edit_loaded`). Shapes nobody edited are written as they were. records: {annotation id: the comments on it, as
-        they are now} (issue #462), for annotations of `base` whose comments changed.
+        they are now} (issue #462), for annotations of `base` whose comments changed; with the history of the shape (issue
+        #451). gone: the records of shapes that are no longer in the document, joined with those `base` has (`records`,
+        label schema 1.5.0). numbers: {annotation id: its number within its label}, for shapes of `base` that have none (an older
+        file). most: {code of a label: the highest number it ever got} (packages/annotate/src/numbers.ts).
 
         Erase outlines are polygons with properties.mode = "subtract": hwseg.labels.rasterize_annotation erases with
         them instead of painting their class (docs/labels/SCHEMA.md)."""
@@ -405,6 +416,17 @@ class trace:
             a = doc.annotations.get(sid)
             if a is not None:
                 a.properties = {**{k: v for k, v in a.properties.items() if k != "records"}, **({"records": said} if said else {})}
+        for sid, n in (numbers or {}).items():
+            a = doc.annotations.get(sid)
+            if a is not None and trace._number(a.properties) != n:
+                a.properties = {**a.properties, "number": int(n)}
+        if most:
+            doc.numbers = L.join_numbers(doc.numbers, most)
+        if gone:
+            doc.records = L.join_records(doc.records, gone)
+            if len(doc.records) > L.LIMITS["records"]:                   # a reader would refuse the file
+                raise L.SchemaError(f"This file would keep the records of {len(doc.records):,} deleted shapes, more than a label "
+                                    f"file can hold ({L.LIMITS['records']:,}), so it was not saved.")
         now = volume.get("places")
         if base is not None and now and now != (doc.volume.places or "stated"):   # the strips lay elsewhere when the loaded file was made
             doc.volume = dataclasses.replace(doc.volume, places="mixed")
@@ -433,7 +455,7 @@ class trace:
                 continue
             task = e["task"]
             if task not in doc.label_sets:
-                doc.add_label_set(task, task)
+                doc.add_label_set(task, task.split(L.MERGE_SET_SEP)[0])  # regions__ana: a new person's set in a merged file (#453)
             elif doc.label_sets[task].kind != "semantic":
                 raise L.SchemaError(f"label set {task!r} in the loaded document is not semantic; tracing paints semantic sets")
             z0, y0, x0, nz, ny, nx = (int(v) for v in e["box"])
@@ -458,9 +480,10 @@ class trace:
             sid = st.get("id")
             extra = {k: st[k] for k in ("author", "created") if isinstance(st.get(k), str) and st[k]}
             if st.get("label"):
-                extra["label"] = trace._shape_label(L, task, st)
+                extra["label"] = trace._shape_label(L, trace._list(doc, task), st)
             doc.add_annotation(typ, int(st["cls"]), prov_for(e), geom, label_set=task,
                                properties=props, ann_id=sid if sid and sid not in doc.annotations else None, **extra)
+        L.join_same_shapes(doc.annotations.values())                     # a comment on one copy of a shape is in all (#469)
         return doc
 
     @staticmethod
@@ -483,6 +506,8 @@ class trace:
             props["color"] = st["color"].lower()                        # the outline color (regions list, #149)
         if isinstance(st.get("name"), str) and st["name"].strip():
             props["name"] = st["name"].strip()[:256]                    # a name that a person typed for this shape
+        if trace._number(st):
+            props["number"] = st["number"]                               # "Cortex 2": its number within its label
         if st.get("records"):
             props["records"] = st["records"]                             # what people said about it (docs/labels/SCHEMA.md, "Comments")
         if closed:
@@ -514,7 +539,13 @@ class trace:
     SPLIT_RINGS = 3000              # their outlines, holes and pieces (rings): each is filled on its own
     SPLIT_VOXELS = 64_000_000       # voxels in the boxes of their rings, or around all rings of a shape when that is more
     SPLIT_CROSSINGS = 2_000_000     # rows that the edges of their rings cross: the work of the fill
-    _SHAPE_PROPS = ("mode", "tool", "level", "kind", "fill", "params", "color", "name", "edited_by", "edited")
+    _SHAPE_PROPS = ("mode", "tool", "level", "kind", "fill", "params", "color", "name", "number", "edited_by", "edited")
+
+    @staticmethod
+    def _number(d):
+        """The number of a shape within its label (packages/annotate/src/numbers.ts), or None."""
+        n = d.get("number")
+        return n if type(n) is int and 1 <= n <= 1_000_000 else None
 
     @staticmethod
     def _is_shape(a):
@@ -705,10 +736,12 @@ class trace:
         except (ValueError, MemoryError):
             return {"why": f"the filled shapes of label set {name} are too large or too detailed to split into its shapes here"}
         masks = {k: v for k, v in filled.items() if v is not None and k not in cover}
+        if touched is not None and touched != "other":
+            return {"set": ls, "masks": {a.id: masks[a.id] for a in shapes if a.id in masks}, "touched": touched, "cover": cover}
+        if (level := trace._drawn_at(doc, shapes)) is not None:          # a merge of files of different levels
+            return {"why": f"shapes of label set {name} were drawn at level {level} of the image, and this file has level {doc.volume.level}"}
         if touched == "other":
             return {"why": other}
-        if touched is not None:
-            return {"set": ls, "masks": {a.id: masks[a.id] for a in shapes if a.id in masks}, "touched": touched, "cover": cover}
         return {"why": trace._why_not_split(doc, name, shapes, masks)}
 
     @staticmethod
@@ -880,6 +913,18 @@ class trace:
         return lab, prov
 
     @staticmethod
+    def _drawn_at(doc, shapes):
+        """The level of the image that a shape was drawn at, when that is not the level of the file; else None. A merge puts the
+        labels of all levels on the finest one (hwseg.merge.common_grid), where the voxels of a coarser shape are larger blocks
+        than its outline fills there."""
+        for a in shapes:
+            traced = a.properties.get("tool") == "trace"
+            at = a.properties.get("level") if traced else (doc.provenance[int(a.prov)].params or {}).get("level")
+            if isinstance(at, int) and at != doc.volume.level:
+                return at
+        return None
+
+    @staticmethod
     def _why_not_split(doc, name, shapes, masks):
         """Why painting the shapes of label set `name` in order does not give the set back, as far as the file tells."""
         if any(isinstance(a.properties.get("params"), dict) and a.properties["params"].get("custom_fill") for a in shapes):
@@ -893,7 +938,12 @@ class trace:
         return f"the shapes of label set {name} were filled another way than this page fills them (for example by the label library)"
 
     @staticmethod
-    def _view(L, a):
+    def _list(doc, name):
+        """The list of a label set's labels: its task. A merged file has a set for each person, such as regions__alice (#453)."""
+        return doc.label_sets[name].task if name in doc.label_sets else name
+
+    @staticmethod
+    def _view(L, doc, a):
         """What load() gives the page of a shape besides its place: kind, mode, fill, label and, when the file has them, params,
         and the color and name of a traced shape."""
         traced = a.properties.get("tool") == "trace"
@@ -902,7 +952,7 @@ class trace:
             kind = "freehand" if a.type == "polygon" else "line"
         fill = a.properties.get("fill", True)                           # false: an outline alone, as hwseg.labels reads it
         v = {"kind": kind, "mode": a.properties.get("mode", "add"), "fill": (fill if isinstance(fill, bool) else True) and a.type == "polygon",
-             "label": a.label if a.label and not L._validate_label(a.label, "label") else _fallback_label(L, a.label_set, a.cls)}
+             "label": a.label if a.label and not L._validate_label(a.label, "label") else _fallback_label(L, trace._list(doc, a.label_set), a.cls)}
         if a.properties.get("params"):
             v["params"] = a.properties["params"]
         c = a.properties.get("color")
@@ -910,15 +960,25 @@ class trace:
             v["color"] = c.lower()
         if traced and isinstance(a.properties.get("name"), str):
             v["name"] = a.properties["name"]
+        if trace._number(a.properties):
+            v["number"] = a.properties["number"]
         return v
 
     @staticmethod
+    def _kept(doc, a):
+        """Whether a model of the page's Run tab found this shape and a person kept it (issue #450). Such a shape can be corrected,
+        and its record stays that of the model through every edit, so its voxels never count as a person's."""
+        rec, params = doc.provenance.get(int(a.prov)), a.properties.get("params")
+        return bool(rec and rec.source == "pseudo" and rec.tool == "allineate.run" and isinstance(params, dict) and isinstance(params.get("run"), dict))
+
+    @staticmethod
     def _not_a_person(doc, a):
-        """'' when a shape's record is a person's (source human); else why its outline and class stay as loaded. Voxels of a
-        model, a program or a consensus become truth by a review, never by an edit here (docs/labels/SCHEMA.md, "Merging")."""
+        """'' when a shape's record is a person's (source human), or a model found it and a person kept it (`_kept`); else why
+        its outline and class stay as loaded. Voxels of a model, a program or a consensus become truth by a review, never by an
+        edit here (docs/labels/SCHEMA.md, "Merging")."""
         rec = doc.provenance.get(int(a.prov))
         src = rec.source if rec else None
-        if src == "human":
+        if src == "human" or trace._kept(doc, a):
             return ""
         return {"pseudo": "it was made by a model", "program": "it was made by a program",
                 "consensus": "it is a consensus label"}.get(src, "it was not drawn by a person")
@@ -930,9 +990,11 @@ class trace:
         the new color of its label). A label set whose voxels change is rebuilt from its split, chunk by chunk: the rest, then
         its shapes in order, an edited one with its new voxels and this session's provenance record, a removed one left out,
         every other one with its own record. An edited annotation keeps its id, author (from its record when the file has
-        none), created time, place in the document, label set, instance and the properties the page did not change;
-        `properties.edited_by` / `properties.edited` say who edited it and when. Its prov becomes this session's record only
-        when its outline, class or voxels change, which only a person's shape may (`_not_a_person`); a new name or color, or a
+        none), created time, place in the document, label set, instance and the properties the page did not change; who
+        edited it, when and how is in its records (issue #451): `properties.edited_by` / `edited` of an older file stay as
+        they were and are no longer written, but for an edit of a page before #451 that was not saved before the update (it has
+        no record). Its prov becomes this session's record only
+        when its outline, class or voxels change, which only a person's shape may (`_not_a_person`), and one that a model found and a person kept, whose record stays; a new name or color, or a
         label of the same class, keeps its record and its voxels. Shapes nobody edited, and their voxels, stay as they were.
         What the page refuses is refused here too: a change of the voxels of a set that does not split, of a coverage region
         left out of it, or of a shape that is not a person's."""
@@ -1003,7 +1065,7 @@ class trace:
             moved |= {k for s in new for k, _, _ in trace._pieces(ls.labels, new[s][0])}   # chunks where a shape was or is now
             for a in trace._shapes(doc, name):                          # in the order they are painted
                 if a.id in new:
-                    (region, m, v), pid = new[a.id], prov_for(changed[a.id])
+                    (region, m, v), pid = new[a.id], a.prov if trace._kept(doc, a) else prov_for(changed[a.id])
                 elif a.id in old and a.id not in gone:
                     (region, m), v, pid = old[a.id], trace._value(a), a.prov
                 else:
@@ -1027,20 +1089,23 @@ class trace:
                 doc.annotations.pop(sid)
                 continue
             st, (typ, geom, props, same, cls) = e["shape"], info[sid]
-            view = trace._view(L, a)
+            view = trace._view(L, doc, a)
             keep = dict(a.properties)                                    # what the page did not change stays as the file has it
-            for k in ("mode", "kind", "fill", "params", "color", "name"):
+            for k in ("mode", "kind", "fill", "params", "color", "name", "number"):
                 if (k in props) == (k in view) and props.get(k) == view.get(k):
                     continue
                 if k in props:
                     keep[k] = props[k]
                 else:
                     keep.pop(k, None)
-            if e.get("edited"):
-                keep.update(edited_by=str(st.get("edited_by") or annotator or "anonymous")[:200], edited=str(st.get("edited") or L._now())[:40])
+            if isinstance(st.get("edited_by"), str) and 0 < len(st["edited_by"]) <= 200 and st["edited_by"] != a.properties.get("edited_by"):
+                keep["edited_by"] = st["edited_by"]                      # an edit of a page before #451, unsaved through the update:
+                keep.pop("edited", None)                                 # it has no record, and its name stays as an older file says it
+                if isinstance(st.get("edited"), str) and 0 < len(st["edited"]) <= 40:
+                    keep["edited"] = st["edited"]
             author = trace._first_author(doc, a)
-            label = a.label if st.get("label") == view["label"] else trace._shape_label(L, a.label_set, st)
-            pid = prov_for(e) if sid in drawn or not same or cls != a.cls else a.prov
+            label = a.label if st.get("label") == view["label"] else trace._shape_label(L, trace._list(doc, a.label_set), st)
+            pid = prov_for(e) if (sid in drawn or not same or cls != a.cls) and not trace._kept(doc, a) else a.prov
             doc.annotations.pop(sid)
             doc.add_annotation(typ, cls, pid, geom, ann_id=sid, label_set=a.label_set, instance=a.instance,
                                properties=keep, label=label, author=author, created=a.created)
@@ -1049,10 +1114,13 @@ class trace:
 
     @staticmethod
     def document_js(volume_json, edits_json, data, annotator="anonymous", doc_id=None, base_text=None, records_json=None,
-                    omit_name=None):
+                    omit_name=None, gone_json=None, numbers_json=None, most_json=None):
         """Viewer export: edits as JSON (each with `offset` / `length` into the concatenated `data` bytes) and the text of a
         loaded document (or None) -> label JSON text. `omit_name` ("Omit my current name"): who edited a shape is written
-        "anonymous" where it is that name, in shapes edited in an earlier session too (docs/user/SHARING.md)."""
+        "anonymous" where it is that name, in shapes edited in an earlier session too (docs/user/SHARING.md): the `by` of the
+        records of its history (issue #451), and `edited_by` of an older file. `gone_json`: the records of shapes that are no
+        longer in the document (label schema 1.5.0). `numbers_json`: the numbers of the shapes of an older file.
+        `most_json`: the highest number of each label, which the file keeps (None: as the loaded file has it)."""
         import json
         from hwseg import labels as L
         raw = np.frombuffer(bytes(data.to_py() if hasattr(data, "to_py") else data), np.uint8)
@@ -1063,11 +1131,19 @@ class trace:
         if base_text:
             b = json.loads(base_text)
             base = b["labels"] if b.get("schema") == L.PROJECT_SCHEMA else b
-        doc = trace.document(json.loads(volume_json), edits, annotator, doc_id, base, json.loads(records_json or "{}"))
+        doc = trace.document(json.loads(volume_json), edits, annotator, doc_id, base, json.loads(records_json or "{}"),
+                             json.loads(gone_json or "[]"), json.loads(numbers_json or "{}"),
+                             json.loads(most_json or "{}"))
         if omit_name:
+            def unnamed(records):                                        # who edited a shape (#451), not who said what
+                for r in records if isinstance(records, list) else ():
+                    if isinstance(r, dict) and str(r.get("kind", "")).startswith("shape.") and r.get("by") == omit_name:
+                        r["by"] = "anonymous"
             for a in doc.annotations.values():
-                if a.properties.get("edited_by") == omit_name:
+                if a.properties.get("edited_by") == omit_name:           # an older file (#254)
                     a.properties["edited_by"] = "anonymous"
+                unnamed(a.properties.get("records"))
+            unnamed(doc.records)
         out = doc.to_dict()
         if base is not None:                                             # the annotations in the order of the loaded file, new
             pos = {a.get("id"): i for i, a in enumerate(base.get("annotations", ()))}   # ones after them: shapes without a
@@ -1082,7 +1158,8 @@ class trace:
         """Label JSON (a document or a project file) -> (volume dict, blocks, outlines), for display. Blocks: one per (task,
         chunk, provenance id) with class values of semantic sets; outlines: every shape on a plane (polygon annotations,
         and polylines bound to a plane) as {id, task, cls, mode, kind, fill, label, author, created, axis, index,
-        vertices, prov, params}, in the order they were painted. A polygon without kind, label, author or created (one of
+        vertices, prov, params}, in the order they were painted; copies of one shape (#469) also with `same` (the id it had)
+        and `left_out` (records their join left out). A polygon without kind, label, author or created (one of
         another tool) is a filled freehand region labelled with its class from its label set's list. A document older than
         label schema 1.4.0 is refused (hwseg.labels OLDEST_VERSION), with the reason, before anything is shown. Re-export
         starts from the document itself (`document(..., base=d)`), so nothing here needs to be complete.
@@ -1100,6 +1177,7 @@ class trace:
         if errs:
             raise L.SchemaError(errs)
         doc = L.from_project(d)[0] if d.get("schema") == L.PROJECT_SCHEMA else L.LabelDocument.from_dict(d)
+        same = L.join_same_shapes(doc.annotations.values())              # copies of one shape hold the same comments (#469)
         blocks, outlines, shown, splits, costs = [], [], 0, {}, trace._costs(doc)
         for name, ls in sorted(doc.label_sets.items()):
             if ls.kind != "semantic":
@@ -1124,7 +1202,7 @@ class trace:
         for a in sorted((a for a in doc.annotations.values() if trace._is_shape(a)), key=lambda a: a.created or ""):
             ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
             axis, index, vertices = trace._on_grid(doc, a)
-            o = {"id": a.id, "task": a.label_set or "", "cls": a.cls, **trace._view(L, a),
+            o = {"id": a.id, "task": a.label_set or "", "cls": a.cls, **trace._view(L, doc, a),
                  "author": trace._first_author(doc, a) or "", "created": a.created or "",
                  "axis": axis, "index": index, "vertices": vertices, "prov": doc.provenance[a.prov].to_dict()}
             if a.geometry.get("rings_um"):                              # holes and further pieces (schema 1.4.0), on the same grid
@@ -1148,6 +1226,10 @@ class trace:
                 o["mask"] = {"box": [region[0].start, region[1].start, region[2].start, *m.shape], "data": m.astype(np.uint8)}
             if isinstance(a.properties.get("records"), list):
                 o["records"] = a.properties["records"]                   # checked by the page (packages/annotate/src/comments.ts)
+            if isinstance(a.properties.get("shape"), str) and a.properties["shape"]:
+                o["same"] = a.properties["shape"]                        # the id it had before a merge: its copies have it too (#469)
+            if same["left_out"].get(a.id):
+                o["left_out"] = same["left_out"][a.id]                   # records the join of its copies left out: the page counts them
             outlines.append(o)
         return doc.volume.to_dict(), blocks, outlines
 

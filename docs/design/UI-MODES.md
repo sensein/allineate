@@ -135,7 +135,9 @@ label, and one label has one color. A class that is chosen takes the place of a 
 was; shapes drawn after the class was chosen are undone first. A name of its own is stored only when a person types it (`properties.name` in docs/labels/SCHEMA.md).
 The others are named after their label, with a number in the order of drawing (the time stored with each shape), so a shape keeps its number
 when a file is opened. Typed names are free text: the page says so before they go into a project file, a link or a label file.
-Settings for new outlines, the results of software and the seldom used buttons for the selected shape are under •••.
+Each row ends with a trash. It works on a shape that is not selected, and the message has **Undo**; a double click deletes one shape only (#410).
+The tools for the selected shape (Fill, Open or Close, Simplify, Delete point) are in the bar, like the drawing tools: an icon with a word. The bar
+has the trash only while the row is not on the screen. Settings for new shapes and the results of software are under •••.
 
 - **For:** annotators.
 - **Tasks:** trace regions and layers on a plane, move from plane to plane, correct a model result, mark cells, review
@@ -233,6 +235,7 @@ a mode shows what its task needs on every visit, folds what it needs sometimes, 
 | Fit whole slab, regenerate segmentations | show | fold | fold | hide | fold |
 | Copy link, save / open project | top bar | top bar | top bar | top bar | top bar |
 | Even illumination: on or stored (#273) | top bar | top bar | top bar | top bar | top bar |
+| Strips where the files put them (#374) | Display, More | Display, More | Display, More | Display, More | Display, More |
 | Trace: label set, class, stroke, undo/redo, clear | hide | show (palette) | hide | hide | hide |
 | Trace: simplify, smooth, polylines, export/load JSON | hide | fold | hide | hide | hide |
 | Annotator name | hide | show | hide | reviewer name | hide |

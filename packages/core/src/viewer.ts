@@ -186,6 +186,11 @@ export interface ViewerCore {
    * of stains. Call refreshViews() after setting this, or after what it makes has changed.
    */
   viewLayers: ViewLayers | null;
+  /**
+   * A layer of the page itself, above the images (the areas of brain regions, issue #419); null: none. As with the layers of the views,
+   * nobody else sees it. While views are shown it is left out.
+   */
+  setPageLayer(spec: LayerSpec | null): void;
   /** brings the layers for the views up to date: in place where that is possible, else the layer list is built again */
   refreshViews(): void;
   /** the view state as Neuroglancer serializes it */
@@ -207,7 +212,7 @@ export interface ViewerCore {
   /** remove layers by name or predicate; returns how many were removed */
   removeLayer(which: string | ((l: LayerSpec) => boolean)): number;
   /** selected-segment opacity of every segmentation layer; returns how many layers took it */
-  setSelectedAlpha(alpha: number): number;
+  setSelectedAlpha(alpha: number, which?: (layer: string) => boolean): number;
   /**
    * Change display properties of one layer (visibility, opacity, blending, shader and its controls, segment opacity). Applied
    * to the live layer when it has every property the patch names, so its data is not reloaded; otherwise the layer list is
@@ -272,6 +277,7 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
   };
   /** the layers for the views that are in the viewer now */
   let made: LayerSpec[] = [];
+  let page: LayerSpec | null = null;
   /** the person's images, which the views stand in for: whether each is visible without them */
   let own = new Map<string, boolean>();
   const state = () => {
@@ -301,7 +307,7 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
   }
   /** `list` as the viewer gets it: its images hidden, and the layers for the views after them */
   function withViews(list: readonly LayerSpec[]): LayerSpec[] {
-    made = forViews(list);
+    made = [...forViews(list), ...(page && !api.viewLayers && !list.some((l) => l.name === page!.name) ? [page] : [])];
     const hide = toHide(list);
     own = new Map(list.filter((l) => hide.has(l.name)).map((l) => [l.name, l.visible !== false]));
     const at = list.reduce((k, l, i) => (l.type === 'image' ? i + 1 : k), 0);
@@ -348,11 +354,28 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     keepView(Object.keys(st.dimensions ?? {}), st.position, Array.isArray(st.displayDimensions) ? st.displayDimensions : null);
   }
 
+  function setPageLayer(spec: LayerSpec | null): void {
+    const was = page;
+    page = spec;
+    if (JSON.stringify(was) === JSON.stringify(spec)) return;
+    // only its opacity: in place
+    const rest = (l: LayerSpec | null) => l && JSON.stringify({ ...l, selectedAlpha: 0 });
+    const p: LayerPatch = { selectedAlpha: Number(spec?.selectedAlpha ?? 0) };
+    const live = spec && rest(was) === rest(spec) && made.some((l) => l.name === spec.name) ? liveLayer(spec.name, p) : null;
+    if (live) {
+      made = made.map((l) => (l.name === spec!.name ? spec! : l));
+      return patchLive(live, p);
+    }
+    const st = state();
+    if (!st.layers?.length) return; // it comes with the next list
+    restoreLayers(cloneState(st.layers), st);
+  }
+
   function refreshViews(): void {
     const st = state();
     const list = st.layers ?? [];
     const next = forViews(list);
-    const what = (l: LayerSpec) => JSON.stringify([l.name, l.type, l.source]);
+    const what = (l: LayerSpec) => JSON.stringify([l.name, l.type, l.source, l.annotations]);
     const hide = toHide(list);
     const same =
       !!api.viewLayers && next.map(what).join() === made.map(what).join() && list.every((l) => l.type !== 'image' || own.has(l.name));
@@ -568,6 +591,7 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     viewer,
     allLayersInGroups: false,
     viewLayers: null,
+    setPageLayer,
     refreshViews,
     state,
     layers,
@@ -584,12 +608,12 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
       });
       return n;
     },
-    setSelectedAlpha(alpha) {
+    setSelectedAlpha(alpha, which = () => true) {
       const a = Math.max(0, Math.min(1, +alpha));
       let n = 0;
       for (const ml of viewer.layerManager.managedLayers) {
         const sa = ml.layer?.displayState?.selectedAlpha;
-        if (sa) {
+        if (sa && which(ml.name)) {
           sa.value = a;
           n++;
         }

@@ -164,7 +164,7 @@ async function shots(t, name) {
 }
 
 // ---------------------------------------------------------------- A: the app's own state, and one traced outline
-const A = await fresh('A', `${SITE_URL}index.html?app=explore`);
+const A = await fresh('A', `${SITE_URL}index.html?app=explore&sub=MITU01`);
 const fA = await hookOf(A);
 await fA.waitForFunction(() => (window.__hwNg.viewState().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 });
 const base = await A.page.evaluate(() => ({ ui: window.__shell.uiState(), ng: window.__shell.hook().viewState() }));
@@ -474,9 +474,9 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
     await answer(t, asked.map((i) => i.name)).catch((e) => check('E: the panel takes the answer', false, e.message));
     const t0 = Date.now();
     const done = await until(async () => {
-      await probe(f, 'trace: regions', 2000); const s = await f.evaluate(() => window.__hwNg.trace.status); return /redrew \d+ strokes/.test(s) ? s : null;
+      await probe(f, 'trace: regions', 2000); const s = await f.evaluate(() => window.__hwNg.trace.status); return /redrew \d+ shapes/.test(s) ? s : null;
     }, 300000, 3000);
-    const n = done ? +done.match(/redrew (\d+) strokes/)[1] : null;
+    const n = done ? +done.match(/redrew (\d+) shapes/)[1] : null;
     const why = done ? [] : (await events(f)).filter((m) => /^trace: /.test(m)).slice(-3);   // what the tracing module said instead
     check('E: allowed, the 24 outlines are redrawn', asked.length === 1 && asked[0].says.some((s) => /redraws 24 traced outlines/.test(s)) && n === 24,
       `${done || 'no redraw'} (${((Date.now() - t0) / 1000).toFixed(0)} s)${why.length ? ' | ' + why.join(' | ') : ''}`);
@@ -567,7 +567,7 @@ for (const [tag, what, open] of [
   ['G8', 'in a page of another site that has a frame named as the app page names itself',
     (t) => goAround(t, `<iframe name="__shell"></iframe>${frameOf(`${SITE_URL}ng/index.html?embedded=1${tamperedHash}`)}`)],
   ['G9', 'in the app page, where a page of another site around it has put the link', async (t) => {
-    await goAround(t, frameOf(`${SITE_URL}index.html?app=explore`)); await hookOf(t, 90000);
+    await goAround(t, frameOf(`${SITE_URL}index.html?app=explore&sub=MITU01`)); await hookOf(t, 90000);
     await t.page.evaluate((to) => { document.getElementById('v').contentWindow[0].location.href = to; }, `${SITE_URL}ng/index.html?embedded=1&other=1${tamperedHash}`);
     await until(() => t.page.frames().some((f) => /&other=1/.test(f.url())), 20000);
   }],

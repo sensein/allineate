@@ -1,0 +1,140 @@
+{
+  "v": 1,
+  "dataset": "DANDI:000108",
+  "subject": "MITU01",
+  "nifti": {
+    "channel": "flip-2 VFA",
+    "license": "CC-BY-4.0",
+    "source": {
+      "dandiset": "DANDI:000026/draft",
+      "path": "derivatives/EPIC/sub-KC001/ses-MRI/anat/sub-KC001_ses-MRI_flip-2_VFA.nii.gz",
+      "original_subject": "sub-KC001",
+      "license": "CC-BY-4.0"
+    },
+    "sidecar": {
+      "Manufacturer": "Siemens",
+      "ManufacturersModelName": "MAGNETOM Terra",
+      "MagneticFieldStrength": 7,
+      "InstitutionName": "MGH, HST",
+      "PulseSequenceType": "GRE",
+      "RepetitionTime": 0.045,
+      "FlipAngle": 20,
+      "Description": "EPIC flip-2 volume (synthesized, corrected for B0 and B1+) of the brain of MITU01, converted from NIfTI to OME-Zarr without loss. Copied from DANDI:000026, where the same brain is named sub-KC001."
+    }
+  },
+  "slab_fit": {
+    "stains": ["NN", "YO", "LEC"],
+    "held_out": ["155", "156", "157"],
+    "fit": "docs/models/runs/stack/slabs.json",
+    "frames": "docs/models/runs/stack/frames.json",
+    "reference_slab": "33",
+    "grid": {
+      "shape": [1400, 1600, 640],
+      "origin_um": [-94737.14346438646, -72597.5341796875, -33126.39236450195],
+      "voxel_um": 120
+    },
+    "mri": { "times": 10, "dark": 60, "tissue_above": 185, "fluid_below": 180 },
+    "picture_mm": 130,
+    "mean_over_mm": { "slab": 0.72, "mri": 0.96 },
+    "compare_up_to_um": 2600,
+    "neighbors_width_um": 6000
+  },
+  "slab_pieces": {
+    "archive": {
+      "assets": "https://api.dandiarchive.org/api/dandisets/000108/versions/draft/assets/",
+      "zarr": "https://dandiarchive.s3.amazonaws.com/zarr/",
+      "folders": ["sub-MITU01/"]
+    },
+    "level": 5,
+    "joins": "demo/joins.json",
+    "measured_on": "docs/models/runs/stack/measured_on.json",
+    "moves": "docs/models/runs/stack/moves.json",
+    "needs": ["runs", "decisions"],
+    "section_spacing_um": 953
+  },
+  "slab_labels": {
+    "assets": "https://api.dandiarchive.org/api/dandisets/000026/versions/draft/assets/",
+    "dandiset": "DANDI:000026",
+    "license": "CC-BY-4.0",
+    "mri": "derivatives/EPIC/sub-MITU01/ses-MRI/anat/sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr",
+    "names_file": "derivatives/Labels/seg-suprainfra_dseg.tsv",
+    "names": { "1": "White Matter", "2": "Infragranular Layer", "3": "Supragranular Layer" },
+    "white": 1,
+    "gray": [2, 3],
+    "colors": { "1": "#39a0ff", "2": "#ffd400", "3": "#ff4060" },
+    "main": "wholehemi",
+    "sets": {
+      "wholehemi": {
+        "path": "derivatives/Labels/sub-KC001/ses-MRI/anat/sub-KC001_ses-MRI_space-EPIC_label-infrasupra_seg-wholehemi_dseg.nii.gz",
+        "desc": "wholehemiLayers",
+        "what": "White matter and cortical layers of the MRI of this brain (whole hemisphere)",
+        "made": "Not documented. The dataset says how the labels of BA 44/45 were made, and only names the source image of this file. No program, person or accuracy is given."
+      },
+      "ba4445": {
+        "path": "derivatives/Labels/sub-KC001/ses-MRI/anat/sub-KC001_ses-MRI_space-EPIC_label-infrasupra_dseg.nii.gz",
+        "desc": "ba4445Layers",
+        "what": "White matter and cortical layers of the MRI of this brain (BA 44/45 only)",
+        "made": "Drawn by hand on every 10th slice in BA 44/45, filled in by the program SmartInterpol, then touched up by hand (dataset_description.json of derivatives/Labels)."
+      }
+    },
+    "bend_stains": ["NN", "YO"],
+    "held_out": "Held out for testing in the anyzoom project: do not train or tune with these labels, and do not use them to fit or change the place of a slab."
+  },
+  "stack": {
+    "out": "$STACK_OUT",
+    "pieces": "$STACK_PIECES",
+    "grid": {
+      "voxel_um": 120,
+      "first_um_zyx": [
+        -94737.14346438646,
+        -72597.5341796875,
+        -33126.39236450195
+      ],
+      "shape_zyx": [
+        1400,
+        1600,
+        640
+      ]
+    },
+    "levels": 5,
+    "mean_needs": 2,
+    "volumes": {
+      "NN": {
+        "name": "sub-MITU01_sample-hemisphere_stain-NN_space-individual_desc-stacked_SPIM",
+        "piece_files": "*_NN.npz",
+        "channel": {
+          "label": "NN",
+          "color": "FF9900",
+          "window": [
+            250,
+            1900
+          ]
+        }
+      },
+      "YO": {
+        "name": "sub-MITU01_sample-hemisphere_stain-YO_space-individual_desc-stacked_SPIM",
+        "piece_files": "*_YO.npz",
+        "channel": {
+          "label": "YO",
+          "color": "00AAFF",
+          "window": [
+            250,
+            1900
+          ]
+        }
+      },
+      "LEC": {
+        "name": "sub-MITU01_sample-hemisphere_stain-LEC_space-individual_desc-stacked_SPIM",
+        "piece_files": "*_LEC.npz",
+        "channel": {
+          "label": "LEC",
+          "color": "55DD55",
+          "window": [
+            250,
+            1900
+          ]
+        }
+      }
+    }
+  }
+}

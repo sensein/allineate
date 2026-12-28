@@ -15,6 +15,11 @@ def test_the_files_are_up_to_date(tmp_path):
         assert f.read_text() == (ROOT / "demo" / f.name).read_text(), f"run scripts/build_positions.py: demo/{f.name} is out of date"
 
 
+def test_help_writes_nothing(tmp_path):
+    p = subprocess.run([sys.executable, str(ROOT / "scripts" / "build_positions.py"), "--help"], cwd=tmp_path, capture_output=True, text=True, check=False)
+    assert p.returncode == 0 and "usage" in p.stdout and not list(tmp_path.iterdir())
+
+
 def test_directions_are_unit_steps_and_held_out_slabs_are_absent():
     slabs = json.loads((ROOT / "demo" / "slab-frames.json").read_text())["subjects"]["MITU01"]["slabs"]
     assert not {"155", "156", "157"} & set(slabs)
