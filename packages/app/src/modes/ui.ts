@@ -2705,6 +2705,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     } else if (k === 'i' && shell.toggleEven) {
       used = true;
       if (!e.repeat) shell.toggleEven();
+    } else if (k === 'h' && e.shiftKey && shell.toggleFill && !structures.open) {
+      used = true;
+      if (!e.repeat) shell.toggleFill();
     } else if (k === DISPLAY.key.toLowerCase() && !look.hidden) {
       used = true;
       if (e.repeat) return;
@@ -2737,8 +2740,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         setFill(true);
         setStroke(k === 'a' ? 'add' : 'subtract');
         syncTool();
-      } else if (k === 'h' && e.shiftKey) {
-        if (!e.repeat) shell.toggleFill?.();
       } else if (k === 'h' && chosen) t?.setHidden?.(chosen.id, !chosen.hidden);
       else if ((e.key === 'Delete' || e.key === 'Backspace') && !inFrame(e) && t?.selection?.()) t.deleteKey?.(e);
       else if (stepKey(e.key)) used = true;

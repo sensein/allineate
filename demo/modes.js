@@ -11367,6 +11367,9 @@ async function installModes(o) {
     } else if (k === "i" && shell.toggleEven) {
       used = true;
       if (!e.repeat) shell.toggleEven();
+    } else if (k === "h" && e.shiftKey && shell.toggleFill && !structures.open) {
+      used = true;
+      if (!e.repeat) shell.toggleFill();
     } else if (k === DISPLAY.key.toLowerCase() && !look2.hidden) {
       used = true;
       if (e.repeat) return;
@@ -11397,8 +11400,6 @@ async function installModes(o) {
         setFill(true);
         setStroke(k === "a" ? "add" : "subtract");
         syncTool();
-      } else if (k === "h" && e.shiftKey) {
-        if (!e.repeat) shell.toggleFill?.();
       } else if (k === "h" && chosen) t?.setHidden?.(chosen.id, !chosen.hidden);
       else if ((e.key === "Delete" || e.key === "Backspace") && !inFrame(e) && t?.selection?.()) t.deleteKey?.(e);
       else if (stepKey(e.key)) used = true;
