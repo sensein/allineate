@@ -243,7 +243,15 @@ function readTalk(v) {
     ...ids(a?.labels).length ? { labels: [...new Set(ids(a?.labels))] } : {}
   };
   const asset = typeof k.asset === "string" ? k.asset : null, own2 = [...new Set(ids(k.own))];
-  return { asset, of, changed: ids(k.changed), mine: ids(k.mine), ...own2.length ? { own: own2 } : {}, away: noneAway(away2) ? null : away2 };
+  return {
+    asset,
+    ...asset && k.held === true ? { held: true } : {},
+    of,
+    changed: ids(k.changed),
+    mine: ids(k.mine),
+    ...own2.length ? { own: own2 } : {},
+    away: noneAway(away2) ? null : away2
+  };
 }
 var alsoAway = (a, l) => ({
   ...NONE_AWAY,
@@ -273,7 +281,15 @@ function withoutTalk(v) {
   const k = readTalk(v);
   if (!k) return null;
   const away2 = k.of.reduce((a, [, l]) => alsoAway(a, l), k.away);
-  return { asset: k.asset, of: [], changed: [], mine: [], ...k.own ? { own: k.own } : {}, away: noneAway(away2) ? null : away2 };
+  return {
+    asset: k.asset,
+    ...k.held ? { held: true } : {},
+    of: [],
+    changed: [],
+    mine: [],
+    ...k.own ? { own: k.own } : {},
+    away: noneAway(away2) ? null : away2
+  };
 }
 var noneAway = (a) => !a || !(a.comments.length || a.earlier.length || a.sets || a.unknown || a.shapes?.length || a.labels?.length || a.waiting);
 var and = (l) => l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}` : l[0] ?? "";
