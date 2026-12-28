@@ -189,6 +189,8 @@ class Page {
   project!: ProjectUi;
   saved!: SavedShapes<TraceState, { sets: number; same: boolean; id: object }, Hook>;
   asked = '';
+  /** what Save said about other images (#566) */
+  others = '';
   told = '';
   private tab = new Map<string, string>();
   constructor() {
@@ -204,15 +206,19 @@ class Page {
       hook: () => this.hook,
       uiState: () => ({}),
       restore: async () => {},
-      askAway: async (also = '') => {
+      askAway: async (also = '', inFile: (string | null)[] | null = null) => {
         const only = this.hook.trace.notListed.shapes; // outlines whose shapes are not in the list, and that away() does not say (#580)
         this.asked = [also, this.hook.trace.away(true), only && `This view shows ${only} more`].filter(Boolean).join('. ');
+        this.others = this.saved.leftOut(this.image, inFile, (asset) => `the image ${asset}`);
         return true;
       },
       savePoint: () => {
         const t = this.hook.trace;
         const m = t.mark();
-        return () => t.saved(m);
+        return () => {
+          t.saved(m);
+          this.saved.saved(this.image);
+        };
       },
       tell: (text) => void (this.told = text),
       imageName: (asset) => `the image ${asset}`,
@@ -296,7 +302,7 @@ class Page {
   }
   /** Save: the label documents of the file */
   async save() {
-    this.asked = '';
+    this.asked = this.others = '';
     await this.project.save();
     expect(this.project.last?.ok, this.project.last?.msg).toBe(true);
     const p = await readProject(new Uint8Array(await downloads.at(-1)!.arrayBuffer()));
@@ -458,6 +464,22 @@ async function saveElsewhere(p: Page, m: Model, sets: number, known: boolean, na
   if (known && !joined) expect(confirms.pop()).toMatch(/not shown.*Keep them/s);
   expect(+(/(\d+) other label set/.exec(p.asked)?.[1] ?? 0), `label sets that Save names: ${p.asked}`).toBe(named);
   expect(p.asked).not.toMatch(/shape|comment/);
+  // what is not in the file, and in one that was saved before (#566)
+  const n = (k: number, one: string) => (k ? [`${k} ${one}${k === 1 ? '' : 's'}`] : []);
+  const some = [
+    ...n(m.size, 'shape'),
+    ...n(
+      [...m.values()].reduce((k, s) => k + texts(s.records), 0),
+      'comment',
+    ),
+  ].join(' and ');
+  if (known || !m.size) expect(p.others).not.toMatch(/shape|comment/);
+  else
+    expect(p.others.replace(/, (\d+ comments?) and \d+ other label sets?/, ' and $1').replace(/ and \d+ other label sets?/, '')).toBe(
+      `The new file will not have the ${some} on the image LEC`,
+    );
+  await p.save();
+  expect(p.others, 'Save says it once').toBe('');
   await p.open('LEC');
   await check(p, known ? new Map([...m, ...here]) : m, known ? sets : 1);
 }
@@ -521,6 +543,32 @@ describe('the saved file after every order of steps (#539)', () => {
         });
       });
 
+  it('Save on another image after a reload names what is in the file before, once for each saved state (#566)', async () => {
+    const p = await begin('a project with two label sets');
+    await p.reload();
+    const lec = 'The new file will not have the 2 shapes, 1 comment and 1 other label set on the image LEC';
+    await p.open('NN');
+    await draw(p, 30);
+    await p.exportLabels();
+    await p.save();
+    expect(p.others, 'a label file is about its own image').toBe(lec);
+    await p.reload();
+    await p.save();
+    expect(p.others, 'nor again after a reload').toBe('');
+    await p.open('YO');
+    await draw(p, 30);
+    await p.save();
+    expect(p.others).toBe('The new file will not have the 1 shape on the image NN');
+    await p.save();
+    expect(p.others).toBe('');
+    await p.open('NN');
+    await change(p, 'a moved shape', new Map());
+    await p.save();
+    expect(p.others).toBe('The new file will not have the 1 shape on the image YO');
+    await p.open('YO');
+    await p.save();
+    expect(p.others, 'NN was saved again').toBe('The new file will not have the 1 shape on the image NN');
+  });
   it('two projects, each on its own image: each goes with its shapes', async () => {
     const p = await begin('a project with two label sets');
     const lec = onScreen(p);

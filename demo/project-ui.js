@@ -139,7 +139,7 @@ export function installProject({ $, codes = null, sources = () => [], hook, uiSt
   async function save() {
     const viewer = () => { const v = hook(); if (!v || !v.ready || !v.viewState) throw new Error(empty() ? 'no image is open' : 'the viewer is not ready yet'); return v; }; viewer();
     const lost = state.unopened && state.unopened.view === onScreen() ? `The labels of ${shownText(state.unopened.file, 80)} could not be opened, so this view does not have them` : '';
-    if (!(await askAway(lost))) { say('not saved'); return null; }                // at once: the labels need Python, which takes seconds to start
+    if (!(await askAway(lost, state.project ? inFile(state.project).map(assetOf) : []))) { say('not saved'); return null; }                // at once: the labels need Python, which takes seconds to start
     state.unopened = null; const h = viewer();                                    // now: it may have been loaded again while that waited (#568)
     await shapesDone(h, say, 'file');                                            // a shape that is still being filled belongs into the file
     if ($('proj-names').checked && !(await askName(h.trace))) { say('not saved'); return null; }
