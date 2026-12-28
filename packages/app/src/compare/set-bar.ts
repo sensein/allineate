@@ -8,11 +8,13 @@ import {
   ALL,
   defaultSets,
   nextImage,
+  imageRole,
   setName,
   SET_NAMES,
   stainRole,
   noPicture,
   stainsIn,
+  isImage,
   viewText,
   type Has,
   type Role,
@@ -23,10 +25,11 @@ import {
 
 export { mriFor, pieceOf } from './slab-mri.js';
 export { photoFor } from './slab-photo.js';
+export { imageBeside, imagesOf, sameTissue } from './section-images.js';
 export { slabBeside } from './slab-near.js';
 export { installStackChip } from './stack-chip.js';
 export { isResultLayer, isTraceLayer } from '../modes/state.js';
-export { fitTo, inColors, isNear, readViewSet, resultOver, resultsAgain } from './view-set.js';
+export { fitTo, inColors, isNear, onImages, readViewSet, resultOver, resultsAgain } from './view-set.js';
 export { readLooks } from './picture-look.js';
 
 export interface SetBarOptions {
@@ -53,6 +56,10 @@ const TIPS: Record<SetId | '', string> = {
   mri: 'The MRI of the same brain, cut in the plane of the slab, and the photo of the section, beside the stains, with a map of all slabs',
   samples: 'This sample and the next one of the list',
   results: 'What each model found, and your labels, side by side over the same image',
+};
+const IMAGE_TIPS: Partial<Record<SetId | '', string>> = {
+  flip: 'One view: step through the images with F',
+  stains: 'Each of these images in a view',
 };
 const referenceTip = (name: string, piece = 'slab') =>
   `${name}, not of this brain, cut in the plane of the ${piece}, beside the image, with a map of all ${piece}s`;
@@ -95,27 +102,37 @@ export function installSetBar(o: SetBarOptions) {
     ];
   }
   const addRows = (has: Has): MenuRow[] => [
-    ...has.stains.map((s) => ({ text: s, onclick: () => api()?.add([stainRole(s)]) })),
+    ...(has.images ?? has.stains).map((s) => ({ text: s, onclick: () => api()?.add([imageRole(has, s)]) })),
     ...(has.stains.length > 1 ? [{ text: 'All stains combined', onclick: () => api()?.add([ALL]) }] : []),
-    ...(has.others ?? []).map((k) => ({
-      text: k === 'mri' && has.reference ? has.reference : viewText([k]),
-      onclick: () => api()?.add([k]),
-    })),
+    ...(has.others ?? [])
+      .filter((k) => !isImage(k))
+      .map((k) => ({
+        text: k === 'mri' && has.reference ? has.reference : viewText([k]),
+        onclick: () => api()?.add([k]),
+      })),
     ...(has.near ?? []).map((k) => ({ text: viewText([k]).replace(/^./, (c) => c.toUpperCase()), onclick: () => o.near(k) })),
   ];
   const headed = (head: string, rows: MenuRow[]): MenuRow[] => rows.map((r, i) => (i ? r : { ...r, head }));
   /** the images one can step through where one view shows them, and those that are on screen; null: several views, or one stain only */
-  function stains(): { all: string[]; on: string[] } | null {
+  function stains(): { all: string[]; on: string[]; tips?: Record<string, string> } | null {
     const has = o.has();
     const set = api()?.info().set;
     if (!has || (set && set.views.length > 1)) return null;
+    if (has.images) {
+      const show = set?.views[0]!.show ?? [stainRole(has.first)];
+      return {
+        all: [...has.images],
+        on: has.images.filter((s) => show.includes(imageRole(has, s))),
+        ...(has.tips ? { tips: has.tips } : {}),
+      };
+    }
     return { all: [...has.stains], on: set ? stainsIn(set.views[0]!.show, has) : o.shown().filter((s) => has.stains.includes(s)) };
   }
   /** puts one stain on screen, in the one view */
   function showStain(stain: string): void {
     const v = api();
     const has = o.has();
-    if (v) void v.show(v.info().set!.active, [stainRole(stain)]);
+    if (v && has) void v.show(v.info().set!.active, [imageRole(has, stain)]);
     else if (has) o.pick(defaultSets(has, stain).find((s) => s.set === 'flip') ?? null);
   }
   function refresh(): void {
@@ -136,6 +153,7 @@ export function installSetBar(o: SetBarOptions) {
       text,
       wide,
       has?.stains,
+      has?.images,
       has?.others,
       no,
       o.map?.on(),
@@ -152,7 +170,7 @@ export function installSetBar(o: SetBarOptions) {
             const b = button(
               name(id),
               `set-${id || 'channels'}`,
-              id === 'mri' && has?.reference ? referenceTip(has.reference, has.piece) : TIPS[id],
+              id === 'mri' && has?.reference ? referenceTip(has.reference, has.piece) : (has?.images && IMAGE_TIPS[id]) || TIPS[id],
               () => choose(id),
             );
             b.setAttribute('aria-pressed', String(id === now));

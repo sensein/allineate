@@ -25,6 +25,7 @@ import type { Beside } from './slab-mri.js';
 import {
   ALL,
   bestGrid,
+  isImage,
   isNear,
   LABELS,
   nextImage,
@@ -172,7 +173,8 @@ export function installSetViews(o: SetViewsOptions) {
   /** the name over a view: the one of the picture, or the word for its reference */
   const titleOf = (b?: Beside | null) => b?.name ?? b?.called?.replace(/^./, (c) => c.toUpperCase());
   const nameOf = (show: readonly Role[]) => titleOf(besideIn(show)) ?? viewText(show);
-  const theName = (show: readonly Role[]) => (besideIn(show)?.name ? `Slab ${besideIn(show)!.name}` : `The ${nameOf(show)}`);
+  const theName = (show: readonly Role[]) =>
+    isNear(besideIn(show)?.role ?? '') && besideIn(show)?.name ? `Slab ${besideIn(show)!.name}` : `The ${nameOf(show)}`;
   const shortName = (show: readonly Role[]) => {
     const name = besideIn(show) ? nameOf(show) : stainsIn(show, has()).join(' + ');
     return name.charAt(0).toUpperCase() + name.slice(1);
@@ -387,6 +389,8 @@ export function installSetViews(o: SetViewsOptions) {
   }
   /** rows and columns on screen: what the layout was made for */
   let laid = '';
+  /** a picture that lies at an angle to the image, not another image of the same plane */
+  const cutAt = (v: SetView) => !!besideIn(v.show) && !isImage(besideIn(v.show)!.role);
   const layoutKey = () => {
     const g = seen().length > 1 ? grid() : { columns: 1, rows: 1 };
     return JSON.stringify([
@@ -394,7 +398,7 @@ export function installSetViews(o: SetViewsOptions) {
       g.rows,
       seen().length,
       seen().map((i) => !!set?.views[i]?.own),
-      flat() && seen().map((i) => !!besideIn(set!.views[i]!.show)),
+      flat() && seen().map((i) => cutAt(set!.views[i]!)),
     ]);
   };
   function layoutOf(): unknown {
@@ -405,7 +409,7 @@ export function installSetViews(o: SetViewsOptions) {
       layers: g[k],
       layout: 'xy',
       // a picture that lies at an angle to a flat image is cut only where all three axes are on screen
-      ...(besideIn(set!.views[i]!.show) && flat() ? { displayDimensions: { link: 'unlinked', value: ['x', 'y', 'z'] } } : {}),
+      ...(cutAt(set!.views[i]!) && flat() ? { displayDimensions: { link: 'unlinked', value: ['x', 'y', 'z'] } } : {}),
       ...(set!.views[i]!.own ? { position: { link: 'unlinked' }, crossSectionScale: { link: 'unlinked' } } : {}),
     }));
     if (vs.length === 1) return vs[0];
@@ -883,7 +887,9 @@ export function installSetViews(o: SetViewsOptions) {
       h.say.textContent = here
         ? isNear(here.role)
           ? 'Draw in a view of the open sample'
-          : 'Draw in a view of a stain'
+          : isImage(here.role)
+            ? `Draw in a view of ${stains[0]?.stain}, the open image`
+            : 'Draw in a view of a stain'
         : lost ||
           (slow === 'long'
             ? `${theName(set!.views[i]!.show)} has not come yet: ${why()}. The page keeps asking.`

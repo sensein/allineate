@@ -21,9 +21,9 @@ import { CHANNEL_SHADER, channelControls, channelFromLayer, channelKind, CONTROL
 export type PictureKind = 'gray' | 'color' | 'stain';
 /** a setting as the panel has it; only the ones that a person changed */
 export type Look = Partial<Omit<GrayDisplay, 'show'> & Omit<ColorDisplay, 'black' | 'white'>>;
-/** by role (view-set.ts): `mri`, `photo`, and each other slab for itself: `next`, `before`, or one by its name, `slab:MITU01/91/YO` */
+/** by role (view-set.ts): `mri`, `photo`, `image:BF`, and each other slab for itself: `next`, `before`, or one by its name, `slab:MITU01/91/YO` */
 export type Looks = Partial<Record<string, Look>>;
-const LOOK_ROLE = /^(mri|photo|next|before|slab:[\w-]{1,40}\/[\w-]{1,60}\/[\w-]{1,24})$/;
+const LOOK_ROLE = /^(mri|image:[\w-]{1,24}|photo|next|before|slab:[\w-]{1,40}\/[\w-]{1,60}\/[\w-]{1,24})$/;
 /** in a link or a file: the slabs that a person has set */
 const MAX_LOOKS = 64;
 
@@ -92,7 +92,7 @@ export function readLooks(x: unknown): Looks | undefined {
     const look: Record<string, unknown> = {};
     const num = (v: unknown, lo: number, hi: number) =>
       typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : null;
-    const [lo, hi] = key === 'mri' ? [-1e9, 1e9] : key === 'photo' ? [0, 1] : CONTROL_RANGE.hi;
+    const [lo, hi] = key === 'mri' ? [-1e9, 1e9] : key === 'photo' || key.startsWith('image:') ? [0, 1] : CONTROL_RANGE.hi;
     const [black, white] = [num(o.black, lo, hi), num(o.white, lo, hi)];
     if (black !== null && white !== null && black < white) Object.assign(look, { black, white });
     for (const [k, [a, b]] of Object.entries(TONES)) {

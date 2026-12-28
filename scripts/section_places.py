@@ -159,6 +159,12 @@ def cut(v, m, how, limits, out):
     return {"file": Path(out).name, "um": edge}
 
 
+def called(stain):
+    """a short name for one of several images of a section, from its file: FS_run-1_BF -> BF-run-1"""
+    _, *parts = stain.split("_")
+    return "-".join(parts[-1:] + parts[:-1])
+
+
 def one(store, s, r):
     """A section for the table"""
     base = f"{store}/{s['path']}"
@@ -175,9 +181,15 @@ def one(store, s, r):
         back = inverse(m)
         lo, hi = got[0].min(0), got[0].max(0)
         row["box_um"] = [[round(float(lo[0])), round(float(hi[0]))], [round(float(lo[1])), round(float(hi[1]))], [0, 0]]
-    for name, space in sorted(names, key=lambda q: q[1] != "section"):  # the image that the map of points was made on comes first
+    names.sort(key=lambda q: q[1] != "section")  # the image that the map of points was made on comes first
+    first = names[0][1]
+    for name, space in names:
         stain = name.split("_stain-")[1].split(".")[0]
         row["stains"][stain] = {"image": name}
+        if len(names) > 1:
+            row["stains"][stain]["name"] = called(stain)
+        if space != first and first == "section" and space in aff:  # images of the same section: from the first one to this one
+            row["stains"][stain]["from_first_um"] = matrix(aff[space])
         if not got:
             row["stains"][stain]["no"] = no or r["no_place"]
         elif space == "section" or space in aff:

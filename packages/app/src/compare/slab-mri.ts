@@ -34,6 +34,10 @@ interface Placed {
   no?: string;
   /** the name of its image in the archive, where a stain is one image */
   image?: string;
+  /** what it is called where the piece has several images: `BF` */
+  name?: string;
+  /** um in the first image of the piece -> um in this one (section-images.ts) */
+  from_first_um?: Affine;
 }
 /** the slab with its strips at the corrected places: all stains stand where `by` is stated, the whole moved down the page */
 interface Shifted {

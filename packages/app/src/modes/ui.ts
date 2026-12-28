@@ -215,7 +215,7 @@ export interface ShellLike extends ExploreShell {
   /** true while a view set shows the images, whatever is ticked in the list of channels (#306) */
   readonly viewSetOn?: boolean;
   /** the stains of the slab, those on screen, and a stain put on screen in the one view (#306) */
-  stainButtons?(): { all: string[]; on: string[] } | null;
+  stainButtons?(): { all: string[]; on: string[]; tips?: Record<string, string> } | null;
   /** the plane in the middle of a slab at this place, and how far it is; null: no slab with a measured depth */
   middle?(): Promise<number | null>;
   middleText?(): string;
@@ -2116,7 +2116,15 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const held = stainBtns.contains(document.activeElement) ? document.activeElement?.textContent : null;
     stainBtns.replaceChildren(
       ...(s && s.all.length > 1 ? s.all : []).map((n) => {
-        const b = h('button', { type: 'button', title: `Show ${n} (F: next stain)`, onclick: () => shell.showStain?.(n) }, n);
+        const b = h(
+          'button',
+          {
+            type: 'button',
+            title: `Show ${s?.tips?.[n] ? `${n}, ${s.tips[n]}` : n} (F: next ${s?.tips ? 'image' : 'stain'})`,
+            onclick: () => shell.showStain?.(n),
+          },
+          n,
+        );
         b.setAttribute('aria-pressed', String(!!s?.on.includes(n)));
         return b;
       }),

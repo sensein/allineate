@@ -28,6 +28,9 @@ beside a slab. **Map** shows all slabs of MITU01, or all sections, as lines on t
 tracer sections are on one map, each in its color, and the arrows go through both by sample number. The places are approximate, and nobody has
 checked them.
 
+Dark field and bright field of one section are now one section with two images: buttons at the bottom left, F, and side by side, at the same place
+and zoom.
+
 ### Brain regions over all slabs on the MRI
 
 The view of all slabs on their MRI now has **Regions** in **Display**, off at first: outlines and names on the xy, xz and yz views, over the MRI and

@@ -305,6 +305,11 @@ use the arrows and the list. They follow the same order as the list of Explore: 
 their place along the brain. For sections, choose **both**, **Nissl**, or **tracer** to step through one series. Dashed orange lines are those whose
 order, number, or place is in question. The map also names those without a place, and says why. It opens by itself when the window is wide enough.
 
+A section with several images, such as dark field (DF) and bright field (BF), has a button for each at the bottom left, as the stains of a slab do. F goes to
+the next one, and the views **DF and BF** and **Template** show them side by side. Place and zoom stay the same, and the matrices in the files lay one image
+on the other. **Display** is about the image in the chosen view. The two have colors of their own, so they are not added up. You can draw on the image that
+is open: open the other one from the list to draw on that.
+
 The place of a section in the template is approximate: one flat plane. The view says how far that plane is from the stored map of points. How good
 that map is, nobody has checked. After section 40 the numbers of the two series drift apart, so a step by number can jump on the map.
 

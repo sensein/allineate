@@ -99,6 +99,8 @@ export interface ExploreShell {
     facts: readonly Facts[];
     opening?: () => void;
     same?: boolean;
+    /** the person chose this image, not a step along the list */
+    choice?: boolean;
     say?: string;
     /** the view to open them with: that of the card of their dataset */
     view?: unknown;
@@ -1265,7 +1267,15 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       if (e && 'assets' in e.open) {
         if (leavesList) tell(`Opening ${nameOf(s)}…`, true); // else the view says it, and the list may have to say something
         const view = e.open.asCard ? datasets.find((x) => x.id === e.dataset)?.view : undefined;
-        await d.shell.openEntry!({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same, say, view });
+        await d.shell.openEntry!({
+          assets: e.open.assets,
+          facts: e.open.assets.length === 1 ? [e.facts] : [],
+          opening,
+          same,
+          choice,
+          say,
+          view,
+        });
         if (n && n === openings) renderOpened(primary);
         else if (!n && said.textContent === `Opening ${nameOf(s)}…`) tell('');
         return n;
