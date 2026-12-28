@@ -23,7 +23,8 @@ async function open(url) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await stubDandiApi(ctx, (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(r.request().url().includes(`/assets/${SAYS.asset_id}/`) ? SAYS : { count: 0, next: null, results: [] }) }));
   await ctx.route('**/slab-places.json', (r) => r.fulfill({ status: 503, body: '' }));
-  await ctx.addInitScript(() => { try { if (window.top === window) sessionStorage.setItem('hw-annotator', 'Ana'); } catch { /* a frame without storage */ } });
+  await ctx.addInitScript(() => { try { if (window.top === window) sessionStorage.setItem('hw-annotator', 'Ana'); sessionStorage.setItem('hw-thick-planes', '9999'); } catch { /* a frame without storage */ } });
+  // hw-thick-planes: the note about thick planes would lie over the places where this test draws
   const p = await ctx.newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); p.on('dialog', (d) => d.accept()); await p.goto(url); return p;
 }
 const until = (p, f, a, timeout = 90000) => p.waitForFunction(f, a, { timeout, polling: 200 }).then(() => true, () => false);
