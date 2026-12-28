@@ -386,6 +386,10 @@ jobs:
         if: matrix.shard == 9
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/project_images_test.mjs
+      - name: Shapes on an image that stands beside the first one have a label document of their own (issue #461; about a minute)
+        if: matrix.shard == 12
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/beside_labels_test.mjs
       - name: A project whose labels cannot be opened keeps the shapes on screen, or says that its view came without them (issue #526; under a minute)
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

@@ -20,6 +20,7 @@ export interface TraceApi extends SavedTrace<TraceState> {
   set(o: { annotator?: string }): unknown;
   isOf(asset: string | null): Promise<boolean>;
   exportJson(o?: { anonymous?: boolean }): Promise<string>;
+  exportAll(o?: { anonymous?: boolean; names?: boolean }): Promise<{ asset: string | null; role: string | null; text: string }[]>;
   trace(points: number[][], axis: string, spec?: object, o?: object): Promise<unknown>;
   edit(id: string, op: object): Promise<unknown>;
   shapes(): { id: string; vertices: number[][] }[];
