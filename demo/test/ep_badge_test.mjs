@@ -47,7 +47,7 @@ check('no Content Security Policy violations', csp.ok(), csp.summary());
 // choosing another model drops the last one's state
 await report({ ep: 'wasm', epReason: 'x', epFallback: why });
 const pick = (id) => page.evaluate((m) => { const s = document.getElementById('model'); s.value = m; s.dispatchEvent(new Event('change')); return s.value === m; }, id);
-check('another model can be chosen', await pick('synth_det3d'));
+check('another model can be chosen', await pick('synth_det2d'));
 await page.waitForFunction(() => { const e = document.getElementById('epbadge'); return e.hidden || e.dataset.state !== 'fallback'; }, null, { timeout: 5000 }).catch(() => {});
 b = await badge(); check('switching to it clears the amber state (hidden until it runs)', b.hidden || b.state !== 'fallback', JSON.stringify(b)); await shot('model-switch');
 await report({ ep: 'wasm', epReason: 'x', epFallback: why });

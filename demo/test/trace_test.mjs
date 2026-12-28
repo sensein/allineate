@@ -9,7 +9,7 @@ import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import os from 'os'; import path from 'path'; import zlib from 'zlib'; import crypto from 'crypto';
 import { watchCsp } from './csp_watch.mjs';
 import { failedRequests, listProblems } from './failed_requests.mjs';
-import { ctl, fourPanels, inAnnotate, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
+import { ctl, drawing, fourPanels, inAnnotate, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8431), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 let pythonComes = Promise.resolve();                                      // a check can hold Python back
@@ -95,7 +95,7 @@ check('hook ready with the trace API', true);
 let frame = ngFrame(page);
 await frame.waitForFunction(() => [...window.viewer.display.panels].some((p) => p.sliceView && p.element.getBoundingClientRect().width > 100) && (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 });
 await page.evaluate(() => { document.getElementById('tracepanel').open = true; });
-await ctl(page, '#trace-on', true); await ctl(page, '#trace-task', 'regions'); await ctl(page, '#trace-cls', '5'); await ctl(page, '#trace-mode', 'add'); await ctl(page, '#trace-fill', true);
+await drawing(page); await ctl(page, '#trace-task', 'regions'); await ctl(page, '#trace-cls', '5'); await ctl(page, '#trace-mode', 'add'); await ctl(page, '#trace-fill', true);
 await until(page, () => window.__shell.hook().trace.options().on, null, 5000);
 let fb = await page.$('#ng').then((e) => e.boundingBox());
 const pr = (await slicePanels(frame))[0];
@@ -234,7 +234,7 @@ await L2.ctx.close();
   if (f3) {
     await until(f3, () => (window.viewer.state.toJSON().layers || []).some((l) => l.name === 'trace: regions'), null, 60000);
     await fetchBox(f3, allBox(fullBox)); await until(P3, () => window.__shell.hook().trace.busy, null, 60000); await cleared('the outlines of a link', () => true);
-    await P3.evaluate(() => { document.getElementById('tracepanel').open = true; }); await ctl(P3, '#trace-on', true); await ctl(P3, '#trace-fill', true);
+    await P3.evaluate(() => { document.getElementById('tracepanel').open = true; }); await drawing(P3); await ctl(P3, '#trace-fill', true);
     const b3 = await (await P3.$('#ng')).boundingBox(), q3 = (await slicePanels(f3))[0], pts = sq(b3.x + q3.x + q3.w * 0.4, b3.y + q3.y + q3.h * 0.5, 60), m = P3.mouse, one = (x) => x[0] === 0 && x[1] === 1 && x[2] === 1;
     await ctl(P3, '#trace-tool', 'freehand'); await m.move(...pts[0]); await m.down(); for (const x of pts.slice(1)) await m.move(...x, { steps: 6 }); await m.up(); await cleared('a shape drawn freehand', one);
     await ctl(P3, '#trace-tool', 'polygon'); for (const x of pts.slice(0, 4)) await m.click(...x); await m.click(...pts[0]); await cleared('a shape with corners', one);

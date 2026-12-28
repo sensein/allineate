@@ -200,7 +200,7 @@ check('B: one banner for the link\'s three Python layers, no native dialog, the 
   `${JSON.stringify(bar)} | dialogs ${JSON.stringify(B.dialogs)} (${secs(t0)})`);
 check('B: the editor still holds the person\'s own code', (await B.page.inputValue('#pycode')) === OWN);
 const modeB = await B.page.evaluate(() => window.__modes && window.__modes.mode);
-check('B: the page stays in the mode of the link, with the question above the view', modeB === 'explore' && await B.page.isVisible('#rv-bar-review'),
+check('B: the page stays in the mode of the link, with the question above the view', modeB === 'annotate' && await B.page.isVisible('#rv-bar-review'),
   `mode ${modeB}`);
 const before = await probe(fB, 'py: review long');
 check('B: before review the volume answers 403 and nothing ran', before.status === 403 && !(await events(fB)).some((m) => /^python: (segmentation|regenerated)/.test(m)), JSON.stringify(before));
@@ -447,7 +447,7 @@ try {
   const ranP = /LINK-CODE-RAN/.test(await fP.evaluate(() => window.__hwNg.pyOut || '')) || (await events(fP)).some((m) => /starting regeneration|regenerated segmentation/.test(m));
   check('P: a project file\'s Python layers, restored with restore(), wait in the review panel named after the file (403, nothing ran)',
     !!lastP && lastP.ok && barP.shown && barP.state === 'pending' && /^The project file review-probe\.allineate\.zip carries Python for 3 layers\. Nothing has run\.$/.test(barP.text)
-    && itemsP.length === 2 && itemsP.every((i) => i.decision === 'pending') && probeP.status === 403 && !ranP && modeP === 'explore',
+    && itemsP.length === 2 && itemsP.every((i) => i.decision === 'pending') && probeP.status === 403 && !ranP && modeP === 'annotate',
     `${lastP && lastP.msg} | bar ${JSON.stringify(barP)} | ${JSON.stringify(itemsP.map((i) => [i.decision, i.layers.map((l) => l.name)]))} | probe ${JSON.stringify(probeP)} | mode ${modeP} | ran ${ranP}`);
   check('P: no native dialog about the code (only "Load the project file ...?"), no page errors',
     PF.dialogs.length === 1 && LOAD.test(PF.dialogs[0]) && !PF.errs.length, [...PF.dialogs, ...PF.errs].join(' | ').slice(0, 400));

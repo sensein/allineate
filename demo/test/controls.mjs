@@ -56,10 +56,15 @@ export async function openData(page) {
 export const inAnnotate = (url) => (/[?#]/.test(url) ? url : url + '?app=annotate&sub=MITU01');
 /** an open page goes to Annotate */
 export const toAnnotate = (page) => page.evaluate(() => window.__modes.setMode('annotate'));
-/** the four panels of Neuroglancer in Annotate, once Annotate has put its own layout (one plane) into the viewer */
+/** Annotate has put its layout (one plane), its tool, and its chrome into the viewer. What a test sets before that is undone */
+const settled = (page) => page.waitForFunction(() => { const v = document.getElementById('ng')?.contentWindow?.viewer; return document.body.dataset.hwMode === 'annotate' && v && v.showScaleBar.value === false; }, null, { timeout: 60000 });
+/** Freehand draws, in Annotate */
+export async function drawing(page) {
+  await settled(page); await ctl(page, '#trace-on', true); await ctl(page, '#trace-tool', 'freehand');
+}
+/** the four panels of Neuroglancer in Annotate */
 export async function fourPanels(page) {
-  await page.waitForFunction(() => { const v = document.getElementById('ng').contentWindow.viewer; return document.body.dataset.hwMode === 'annotate' && v && v.showScaleBar.value === false; }, null, { timeout: 60000 });
-  await page.evaluate(() => document.getElementById('ng').contentWindow.viewer.layout.restoreState('4panel'));
+  await settled(page); await page.evaluate(() => document.getElementById('ng').contentWindow.viewer.layout.restoreState('4panel'));
 }
 /**
  * a large window: the viewer has room beside the panels, and the whole slab is seen in it

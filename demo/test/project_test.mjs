@@ -344,11 +344,11 @@ const editorSha = await editorItem.getAttribute('data-sha256').catch(() => null)
 await editorItem.locator('button.rv-editor').click().catch(() => null);
 const pycodeB = await B.page.evaluate(() => document.getElementById('pycode').value), modeB = await modeOf(B.page);
 check('B: the editor code is shown in the panel and put in the editor from there (Annotate, Run), not run', pycode0 !== MARK && pycodeB === MARK && P && editorSha === P.manifest.editor_code.sha256
-  && modeB0 === 'explore' && modeB === 'annotate' && !/PROJECT-MARKER/.test(await fB.evaluate(() => window.__hwNg.pyOut || '')), `sha ${editorSha}, mode ${modeB0} -> ${modeB}`);
+  && modeB0 === 'annotate' && modeB === 'annotate' && !/PROJECT-MARKER/.test(await fB.evaluate(() => window.__hwNg.pyOut || '')), `sha ${editorSha}, mode ${modeB0} -> ${modeB}`);
 await B.page.click('#rv-close');
-check('B: the editor shows the code in Annotate, under Run', await B.page.isVisible('#pycode'), `mode ${await modeOf(B.page)}`);
+check('B: the editor shows the code in Annotate, under Run', (await B.page.isVisible('#hw-code-text')) && (await B.page.inputValue('#hw-code-text')) === MARK, `mode ${await modeOf(B.page)}`);
 // the shapes in Annotate's regions list, marked as loaded from a file, and editable (#254)
-await press(B.page, '#hw-modeswitch button[data-mode="annotate"]');
+await press(B.page, '#hw-code-close'); await press(B.page, '#hw-sidetabs [data-side="list"]');
 // the page draws the list in the same turn as it opens Annotate, so no time counts here, however busy the page is with the model (#268)
 const listB = await B.page.waitForFunction(() => document.getElementById('regionspanel').dataset.live === '1', null, { timeout: 180000 }).then(() => true, () => false);
 const rowsB = await B.page.$$eval('#regions-list li[data-id]', (ls) => ls.map((l) => l.textContent));

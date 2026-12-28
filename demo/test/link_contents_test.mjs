@@ -16,7 +16,7 @@ import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
-import { ctl, inAnnotate, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
+import { ctl, drawing, inAnnotate, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 import { watchCsp } from './csp_watch.mjs';
 import { copyOnlyInClick, viewIn } from './link.mjs';
 
@@ -158,7 +158,7 @@ await B.ctx.close();
 
 // ---------------------------------------------------------------- A: export labels, named and without the current name
 await ctl(A.page, '#trace-annotator', 'e2e person');
-await ctl(A.page, '#trace-on', true); await ctl(A.page, '#trace-task', 'regions'); await ctl(A.page, '#trace-cls', '5'); await ctl(A.page, '#trace-mode', 'add');
+await drawing(A.page); await ctl(A.page, '#trace-task', 'regions'); await ctl(A.page, '#trace-cls', '5'); await ctl(A.page, '#trace-mode', 'add');
 await A.page.waitForFunction(() => window.__shell.hook().trace.options().on, null, { timeout: 5000 });
 await fA.waitForFunction(() => [...window.viewer.display.panels].some((p) => p.sliceView && p.element.getBoundingClientRect().width > 100), null, { timeout: 60000 });
 const panel = await fA.evaluate(() => { const p = [...window.viewer.display.panels].find((q) => q.sliceView && q.element.getBoundingClientRect().width > 100), b = p.element.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; });

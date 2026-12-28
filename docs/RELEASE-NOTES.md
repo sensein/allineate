@@ -11,10 +11,11 @@ Models and Python are now in **Annotate**, under **Run**. The page has three mod
 made there, open in Explore and say where the tools are. A model no longer runs again by itself when the view changes, also not from an old link.
 Python code from a link still waits until you allow it.
 
-### Run has the models for nuclei, the Python examples, and results as layers (issue #450)
+### Run has a model for nuclei, the Python examples, and results as layers (issue #450)
 
-**Run** in Annotate now also offers the experimental models for nuclei. They find thousands of small objects, so their result is a layer over the
-image, not a list of shapes. The examples for Python are in the drawer with the code, also the one with level sets. Your own code can propose
+**Run** in Annotate now also offers an experimental model for nuclei. It finds many small objects, so its result is a layer over the
+image, not a list of shapes. Two other models for nuclei are no longer offered: one missed many cells, and one was not checked. A link that names
+one of them opens the image and says so. The examples for Python are in the drawer with the code, also the one with level sets. Your own code can propose
 shapes or add layers: choose under **Result**. A new list, **Results over the image**, has **Run again** and **Remove** for each such layer.
 
 ### The line "Visible" is gone (issue #646)

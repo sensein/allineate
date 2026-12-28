@@ -35,7 +35,8 @@ const retId = 'tiny';
 const cells = reg.find((m) => m.role === 'menu' && m.status === 'experimental' && ['YO', 'NN'].every((s) => m.input.stains.includes(s)) && !m.input.stains.includes('LEC'));
 let r = await load({ model: expId, auto: true });
 check('an older link (no mode in it) opens in Explore, the page\'s default mode (#176)', r.mode === 'explore', String(r.mode));
-{ const w = await load({ app: 'workbench' }); check('so does a link that was made in the Workbench, and the page says where its parts are (#450)', w.mode === 'explore' && /^The Workbench is gone\. Models and Python are now in Annotate, under Run\.$/.test(w.notice), JSON.stringify([w.mode, w.notice])); }
+{ const p = await newPage(); await p.goto(link({ app: 'workbench' })); const said = await p.waitForSelector('.hw-notice', { timeout: 60000 }).then((e) => e.innerText(), () => ''), mode = await p.evaluate(() => document.body.dataset.hwMode); await p.close();
+  check('so does a link that was made in the Workbench, and the page says where its parts are (#450)', mode === 'explore' && said === 'The Workbench is gone. Models and Python are now in Annotate, under Run.', JSON.stringify([mode, said])); }
 check(`experimental link (${expId}) keeps its model; its "run again" of before starts nothing (#450)`, r.model === expId && !r.notice && !r.auto, JSON.stringify(r));
 r = await load({ model: retId, auto: true });
 check(`retired link (${retId}) keeps its model, labelled, with a notice that says why, and no auto re-run`, r.model === retId && /\[retired\]/.test(r.label) && r.notice.includes('uses the retired model') && r.notice.includes(reg.find((m) => m.id === retId).status_reason) && !r.auto, JSON.stringify(r));

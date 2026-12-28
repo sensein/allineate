@@ -1566,7 +1566,7 @@ function applyUi(ui, pick = {}) {
     if (!MODELS.some((m) => m.key === linkModel.id))                        // once, however many links or project files name it
       MODELS.splice(MODELS.length - 1, 0, { key: linkModel.id, label: linkModel.label + ' [retired]', stains: linkModel.input.stains, note: linkModel.status_reason, status: 'retired' });
     if (![...$('model').options].some((o) => o.value === linkModel.id)) $('model').add(new Option(linkModel.label + ' [retired]', linkModel.id), $('model').options.length - 1);
-    notice = `This link or project file uses the retired model "${linkModel.label}" (${linkModel.status_reason}). The menu lists it for this view only. You can run it here.`;
+    notice = `This link or project file uses the retired model "${linkModel.label}" (${linkModel.status_reason}). It is no longer offered, and does not run by itself.`;
   }
   if (ui.model !== undefined && [...$('model').options].some((o) => o.value === ui.model && !o.disabled)) $('model').value = ui.model;
   else if (ui.model) notice ||= linkModel ? `The link's model "${ui.model}" is not available for this stain; showing "${$('model').selectedOptions[0]?.textContent || 'none'}" instead.`
