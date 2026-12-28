@@ -68,11 +68,15 @@ export function folderOfHandle(top: DirHandle): Folder {
     },
   };
 }
-/** the files of `<input type="file" webkitdirectory>`: their paths start with the name of the folder */
+/** stands for the folder of files that the person chose or dropped one by one: the browser does not say where they lie */
+export const CHOSEN = 'chosen files';
+/** a file that a project or its labels are in, not an image */
+export const isProject = (name: string) => /\.(json|zip)$/i.test(name);
+/** the files of `<input type="file" webkitdirectory>`: their paths start with the name of the folder; or files chosen one by one */
 export function folderOfFiles(files: readonly File[]): Folder {
-  const name = files[0]?.webkitRelativePath.split('/')[0] ?? 'folder';
+  const name = files[0]?.webkitRelativePath?.split('/')[0] || CHOSEN;
   const all = files
-    .map((f): FolderFile => ({ path: f.webkitRelativePath.split('/').slice(1).join('/') || f.name, size: f.size, file: async () => f }))
+    .map((f): FolderFile => ({ path: f.webkitRelativePath?.split('/').slice(1).join('/') || f.name, size: f.size, file: async () => f }))
     .filter((f) => !f.path.split('/').some((p) => skipped(p) || isZarr(p)));
   const depth = (f: FolderFile) => f.path.split('/').length;
   all.sort((a, b) => depth(a) - depth(b));

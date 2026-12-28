@@ -41,7 +41,9 @@ import {
 import { inStackOrder, withFacts, type Facts } from './facts.js';
 import { factsEditor } from './facts-ui.js';
 import {
+  CHOSEN,
   FolderCollection,
+  isProject,
   findAgain,
   folderOfFiles,
   folderOfHandle,
@@ -100,6 +102,8 @@ export interface ShownImage {
   beside?: boolean;
 }
 export interface OpenDataOptions {
+  /** opens a project or label file that was chosen or dropped here */
+  project?(file: File): unknown;
   doc: Document;
   /** put the image on screen; resolves once it is there, null when the person stayed with the view before */
   show(image: ShownImage): Promise<unknown>;
@@ -267,9 +271,15 @@ export function installOpenData(o: OpenDataOptions) {
     h(
       'div',
       { className: 'od-row' },
-      h('span', {}, 'Images on this computer: '),
+      h('b', {}, 'Drop images or a folder here'),
+      h('button', { type: 'button', id: 'od-pick-files', className: 'od-primary', onclick: () => pickFiles() }, 'Choose files…'),
       h('button', { type: 'button', id: 'od-pick', onclick: () => void pickFolder(readFolder) }, 'Choose a folder…'),
       kept,
+    ),
+    h(
+      'p',
+      { className: 'od-note' },
+      `TIFF, PNG, and JPEG${o.project ? ', or a project file that you saved' : ''}. OME-Zarr and NIfTI on this computer come later.`,
     ),
     h(
       'p',
@@ -546,6 +556,24 @@ export function installOpenData(o: OpenDataOptions) {
       if ((e as Error).name !== 'AbortError') tell(`The folder cannot be opened: ${(e as Error).message}`, true);
     }
   }
+  // one or several files: no folder has to be chosen for a single image
+  const someInput = h('input', { type: 'file', id: 'od-some-files', hidden: true, multiple: true });
+  dlg.append(someInput);
+  function pickFiles(then: (files: File[]) => void = (f) => void readFiles(f)) {
+    someInput.value = '';
+    someInput.onchange = () => {
+      const f = [...(someInput.files ?? [])];
+      if (f.length) then(f);
+    };
+    someInput.click();
+  }
+  async function readFiles(files: readonly File[]) {
+    if (files.length === 1 && isProject(files[0]!.name) && o.project) {
+      dlg.close();
+      return void o.project(files[0]!);
+    }
+    await readFolder(folderOfFiles(files), null);
+  }
   async function openKept(k: KeptFolder, then: Chosen) {
     try {
       const ok = (await k.handle.queryPermission?.({ mode: 'read' })) ?? 'granted';
@@ -621,15 +649,23 @@ export function installOpenData(o: OpenDataOptions) {
   void showKept(kept, readFolder);
   async function readOn(c: FolderCollection, mine: AbortController) {
     furtherButton.hidden = othersButton.hidden = true;
-    tell(`Reading the names in "${c.title}"…`);
+    const chosen = c.title === CHOSEN;
+    const where = chosen ? 'the chosen files' : `the folder "${c.title}"`;
+    tell(`Reading the names in ${where}…`);
     try {
       if (!(await list(c, mine))) return;
       furtherButton.hidden = !c.more;
       const others = c.othersText();
       const rest = others ? ` ${others}` : '';
       const looked = c.more ? ` The first ${c.seen} files were looked at.` : '';
-      if (items.length) tell(`${imagesText(items.length)} in the folder "${c.title}".${rest}${looked}`);
-      else tell(`The folder "${c.title}" has no TIFF, PNG or JPEG images. OME-Zarr and NIfTI come later.${rest}${looked}`, true);
+      if (items.length) tell(`${imagesText(items.length)} in ${where}.${rest}${looked}`);
+      else tell(`There are no TIFF, PNG or JPEG images in ${where}. OME-Zarr and NIfTI come later.${rest}${looked}`, true);
+      // files chosen one by one are the ones that the person wants
+      if (chosen && items.length) {
+        picked = items.slice(0, PICK);
+        renderRows();
+        if (items.length === 1) await examine(picked);
+      }
     } catch (e) {
       if (!mine.signal.aborted) tell(goneText(e, c.title) ?? `The folder cannot be read: ${(e as Error).message}`, true);
     }
@@ -1469,12 +1505,12 @@ export function installOpenData(o: OpenDataOptions) {
       void showKept(again, then, name);
       listBox.hidden = form.hidden = examples.hidden = folderBox.hidden = true;
       about.replaceChildren(
-        h('h3', {}, `Where is the folder "${name}"?`),
+        h('h3', {}, name === CHOSEN ? 'Where are the images?' : `Where is the folder "${name}"?`),
         h(
           'p',
           {},
-          `The project shows ${imagesText(want.length)} from a folder on a computer, such as ${want[0]!.path}. The images are not in the project file. ` +
-            'Choose the folder, and the page checks that they are the same files.',
+          `The project shows ${imagesText(want.length)} from a computer, such as ${want[0]!.path}. The images are not in the project file. ` +
+            'Choose their folder or the files, and the page checks that they are the same files.',
         ),
         h(
           'div',
@@ -1484,6 +1520,11 @@ export function installOpenData(o: OpenDataOptions) {
             'button',
             { type: 'button', id: 'od-pick-again', className: 'od-primary', onclick: () => void pickFolder(then) },
             'Choose the folder…',
+          ),
+          h(
+            'button',
+            { type: 'button', id: 'od-files-again', onclick: () => pickFiles((f) => void then(folderOfFiles(f), null)) },
+            'Choose the files…',
           ),
         ),
       );
@@ -1496,6 +1537,16 @@ export function installOpenData(o: OpenDataOptions) {
 
   return {
     dialog: dlg,
+    /** images, or one folder, dropped on the page. `folder`: its handle, null when the browser gives none, undefined when no folder was dropped */
+    async drop(files: readonly File[], folder?: Promise<DirHandle | null> | null) {
+      if (!about.hidden) leaveAbout();
+      if (!dlg.open) dlg.showModal();
+      go_('here');
+      if (folder === undefined) return readFiles(files);
+      const d = await folder?.catch(() => null);
+      if (d) await readFolder(folderOfHandle(d), d);
+      else tell('This drop holds a folder that cannot be read. Press "Choose a folder…", or drop only files.', true);
+    },
     /** the dialog, with `text` looked up when given, else at one of its ways in, or as it was */
     open(text = '', way?: Way) {
       if (!about.hidden) leaveAbout();
