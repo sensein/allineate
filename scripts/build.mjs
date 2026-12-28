@@ -2,9 +2,8 @@
 // third-party modules the pages run (npm dependencies) into demo/vendor/*.js. Joins the dataset files (datasets/*.json) into the list
 // the pages read, demo/collections/index.json (scripts/datasets.mjs).
 //   npm run build          write demo/<module>.js, demo/vendor/* and demo/collections/index.json
-//   npm run build:check    fail if a committed output differs from a fresh build (CI runs this)
-// While the migration is incremental the outputs are committed, so demo/ stays servable as-is (python -m http.server,
-// assemble_pages.sh, the Playwright tests) and the deployed site is byte-for-byte what was reviewed.
+// The outputs are not in the repository (.gitignore): scripts/assemble_pages.sh builds them for the site, and the tests that load
+// them need a build first. A file whose text is the same is not written again.
 // Imports of '@legacy/<file>.js' (pilot modules not migrated yet) stay imports of demo/<file>.js, written relative to
 // each output file (./<file>.js for outputs in demo/).
 import { build } from 'esbuild';
@@ -50,9 +49,8 @@ const MODULES = {
 };
 
 // Third-party code the pages run, bundled from npm (issue #70, docs/security/REVIEW.md M4). `npm ci` checks each package
-// against its integrity hash in package-lock.json, and build:check fails unless the committed bundle is what that package builds
-// to, so the site serves exactly the reviewed bytes and never loads these from a CDN. `license` is
-// copied next to it from the package.
+// against its integrity hash in package-lock.json, so the bundle holds exactly the pinned version, and the site never loads these
+// from a CDN. `license` is copied next to it from the package.
 /** generated vendor module -> npm package, the ES module entry that re-exports it, and its license file */
 const VENDOR = {
   'demo/vendor/fzstd.js': { pkg: 'fzstd', entry: "export * from 'fzstd';", license: 'LICENSE' },
@@ -176,22 +174,12 @@ for (const [src, m] of Object.entries(MODULES)) {
 for (const [out, spec] of Object.entries(VENDOR)) outputs.push(...(await vendor(out, spec)));
 outputs.push([LIST, joinDatasets(readDatasets(path.join(ROOT, 'datasets'))), 'datasets/*.json']);
 
-const check = process.argv.includes('--check');
-let stale = 0;
 for (const [out, text, src] of outputs) {
   const dest = path.join(ROOT, out);
   const old = fs.existsSync(dest) ? fs.readFileSync(dest, 'utf8') : null;
-  if (check) {
-    if (old !== text) {
-      stale++;
-      console.error(`${out} is out of date with ${src}: run \`npm run build\` and commit the result`);
-    } else console.log(`${out} up to date`);
-  } else {
-    if (old !== text) {
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.writeFileSync(dest, text);
-    }
-    console.log(`${out} <- ${src}${old === text ? ' (unchanged)' : ''}`);
+  if (old !== text) {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, text);
   }
+  console.log(`${out} <- ${src}${old === text ? ' (unchanged)' : ''}`);
 }
-if (stale) process.exit(1);

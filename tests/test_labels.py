@@ -713,9 +713,7 @@ def test_instance_agreement():
     assert r9["matched"] == 1
 
 
-def test_the_copy_that_the_browser_loads_is_in_sync_and_needs_only_numpy():
-    """demo/py/hwseg/labels.py (what Pyodide loads) must equal src/hwseg/labels.py."""
-    root = Path(__file__).resolve().parents[1]
-    a = (root / "src/hwseg/labels.py").read_text()
-    assert a == (root / "demo/py/hwseg/labels.py").read_text(), "run scripts/sync_browser_py.sh"
+def test_what_the_browser_loads_needs_only_numpy():
+    """Pyodide loads a copy of src/hwseg/labels.py, which scripts/sync_browser_py.sh makes for the site."""
+    a = (Path(__file__).resolve().parents[1] / "src/hwseg/labels.py").read_text()
     assert "import torch" not in a and "scipy" not in a
