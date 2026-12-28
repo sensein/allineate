@@ -32,7 +32,6 @@ const expId = reg.find((m) => m.role === 'menu' && m.status === 'experimental' &
 const retId = 'tiny';
 // what a person can choose in the menu for YO and NN, not for LEC (the reference strips' stains)
 const cells = reg.find((m) => m.role === 'menu' && m.status === 'experimental' && ['YO', 'NN'].every((s) => m.input.stains.includes(s)) && !m.input.stains.includes('LEC'));
-const BY_HAND = ['fable_blobs_v2', 'fable_vessels_v2', 'hier_cells', 'hier_vessels', 'hier_regions'];   // left the menu (#177); links made before name them, with the toggle on
 let r = await load({ model: expId, auto: true });
 check('an older link (no mode in it) opens in Explore, the page\'s default mode (#176)', r.mode === 'explore', String(r.mode));
 { const w = await load({ app: 'workbench' }); check('so does a link that was made in Workbench: nobody lands there without having asked (#450)', w.mode === 'explore', String(w.mode)); }
@@ -47,32 +46,18 @@ check(`retired link (${retId}) keeps its model, labelled, with a notice that say
   await page.close();
   check(`retired model restored three times (link, then two loads): listed once and kept (${retId})`, n.options === 1 && n.model === retId, JSON.stringify(n));
 }
-{   // each program with hand-written weights: a link or a project file keeps it, says why it is retired, does not run it by itself, and offers no other one
-  const page = await newPage(); await page.goto(link({ exp: true })); await page.waitForFunction(() => !!window.__shell, null, { timeout: 60000 });
-  const got = await page.evaluate((all) => all.map(([id, stain]) => {
-    window.__shell.restore({ ui: { sub: 'MITU01', stain, sample: '90', model: id, exp: true, auto: true } });     // applyUi runs before restore's first await
-    const s = document.getElementById('model'), o = s.selectedOptions[0];
-    return { id, stain: document.getElementById('stain').value, model: s.value, label: o ? o.textContent : '', disabled: !!(o && o.disabled), auto: document.getElementById('auto').checked,
-      note: document.getElementById('modelnote').textContent, offered: [...s.options].map((x) => x.value).filter(Boolean) };
-  }), BY_HAND.map((id) => [id, reg.find((m) => m.id === id).input.stains[0]]));
-  await page.close();
-  for (const g of got)
-    check(`a link or project file that names ${g.id}: kept and labelled as retired, with the reason, and not run by itself`, g.model === g.id && /\[retired\]$/.test(g.label) && !g.disabled && !g.auto
-      && /hand-written weights/.test(g.note), JSON.stringify(g));
-  check('... and the menu offers none of the others, also with the toggle on', got.every((g) => g.offered.filter((k) => BY_HAND.includes(k)).join() === g.id && g.offered.some((k) => !BY_HAND.includes(k))), JSON.stringify(got.map((g) => g.offered)));
-}
-for (const gone of ['nd_cellpose', 'no_such_model']) {   // taken out in December 2026 (#646), and never there
+for (const gone of ['hier_cells', 'nd_cellpose', 'no_such_model']) {   // taken out in December 2026 (#646), and never there
   r = await load({ model: gone });
   check(`a model that the page does not have (${gone}): the notice names it, and none is chosen`, r.notice.includes(`"${gone}", which this page does not have`) && !r.model && !r.auto, JSON.stringify(r));
 }
-{ const p = await newPage(); await p.goto(link({ model: 'nd_cellpose' }));
+{ const p = await newPage(); await p.goto(link({ model: 'hier_cells' }));
   const open = await p.waitForFunction(() => window.__shell?.hook()?.core?.layers().some((l) => l.type === 'image'), null, { timeout: 120000 }).then(() => true, () => false);
   check('... and the image of such a link opens', open); await p.close(); }
 r = await load({});
 check('no model is stable: the registry has none', !reg.some((m) => m.role === 'menu' && m.status === 'stable'));
 check('no model in the link: no model selected, toggle off, the menu is just None, with a note pointing to the toggle', r.model === '' && !r.exp && r.options.join() === '' && /show experimental models/.test(r.note), JSON.stringify(r));
 r = await load({ exp: true });
-check('the toggle lists models, and none with hand-written weights (#177)', r.exp && r.model === '' && r.options.length > 0 && !r.options.some((k) => BY_HAND.includes(k)), JSON.stringify(r.options));
+check('the toggle lists models', r.exp && r.model === '' && r.options.length > 0, JSON.stringify(r.options));
 // the shell and the hook agree (#203): a chosen model survives a refill of the menu; when it goes away, auto stops in the hook too
 {
   const page = await newPage(); await page.goto(link({}).replace('#', '?app=workbench#')); await page.waitForFunction(() => !!window.__shell && !!window.__shell.hook(), null, { timeout: 60000 });

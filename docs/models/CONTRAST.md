@@ -66,8 +66,8 @@ gray = u ** gamma                                       gamma 0.2-3 (default 1)
 `contrast.display` computes exactly this. The bank stores `l` (strips stitched and equalized,
 `data.StreamedSlab`), so a setting found in the viewer applies to a bank view unchanged. The only difference is the
 strip equalization: the viewer's stitched-slab mode does not equalize strips (the seam correction box is off by
-default). Gamma below 1 brightens the dim end; gamma above 1 spreads the bright end. When the model runs, the app's
-`exposure` program sets `lo`, `hi` and `gamma` for the field of view. Until then the static defaults apply.
+default). Gamma below 1 brightens the dim end; gamma above 1 spreads the bright end. When this was
+written, the app's `exposure` program set `lo`, `hi` and `gamma` for the field of view when a model ran (taken out in December 2026, #646).
 
 Neuroglancer's own dynamic-range control is the `invlerp` shader control. Its layer panel has **Min-Max**, **1-99%**
 and **5-95%** buttons, computed from the data drawn on screen. The app's shader has no `invlerp` control, so these
@@ -236,7 +236,7 @@ The window must exclude voxels without data: zeros from missing chunks pull Neur
 **No change to the app's static defaults in this branch.** The shader's `lo` and `hi` are fixed uicontrol
 defaults and cannot follow the data. A narrower fixed window (for example 3-7) would suit MITU01 but saturate
 SChmi53 YO, whose 99.5th percentile is near 9. The change that helps everywhere is a data-dependent start. The app
-already computes one: its `exposure` program sets `lo`, `hi` and `gamma` per field of view when a model runs.
+computed one when this was written: its `exposure` program (taken out since, #646) set `lo`, `hi` and `gamma` per field of view when a model ran.
 
 **Recommendation for the modes UI: surface a dynamic-range control.** It would be an **Auto** button that sets
 `lo` and `hi` to the in-view p1-p99.5 of voxels with data, together with a prominent gamma slider and a

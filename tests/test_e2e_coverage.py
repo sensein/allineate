@@ -341,7 +341,7 @@ def test_slurm_scripts_follow_the_group_rules():
     assert "#SBATCH -p mit_normal\n" in e2e and "gres" not in e2e  # a CPU partition
     g = gpu.index('python3 "$GUARD"')  # the allocation guard runs before any GPU work and stops the job if it refuses
     assert gpu[g:].startswith('python3 "$GUARD" || {') and "exit 1; }" in gpu[g : g + 120]
-    assert all(gpu.index(c) > g for c in ("nvidia-smi", "node scripts/model_gates/gpu_time.mjs", "node demo/test/", "scripts/e2e.sh --only"))
+    assert all(gpu.index(c) > g for c in ("nvidia-smi", "scripts/e2e.sh --only"))
 
 
 @needs_bash
@@ -367,7 +367,7 @@ def test_gpu_bench_stops_when_the_guard_refuses(layout, tmp_path):
     env = {**os.environ, "E2E_REPO": str(root), "E2E_LOG_DIR": str(logs), "SLURM_JOB_ID": "77", "HWSEG_ALLOC_GUARD": str(guard)}
     r = subprocess.run(["bash", str(ROOT / "scripts/slurm/gpu_bench.sbatch")], check=False, capture_output=True, text=True, env=env)
     log = _log_text(logs / "gpu-bench-77.log", "nothing was run")
-    assert r.returncode == 1 and "refused this node: nothing was run" in log and "== 1." not in log
+    assert r.returncode == 1 and "refused this node: nothing was run" in log and "== the page" not in log
 
 
 @needs_node
@@ -397,16 +397,3 @@ def test_serve_site_serves_only_files_under_the_site(tmp_path):
     finally:
         p.terminate()
         p.wait(timeout=10)
-
-
-@needs_node
-def test_gpu_time_harness_starts_its_server_before_the_browser(tmp_path):
-    """gpu_time.mjs read the server's port before the server listened (null address); a stub Playwright stops it at launch."""
-    pw = tmp_path / "pw" / "node_modules" / "playwright"
-    pw.mkdir(parents=True)
-    (pw / "index.mjs").write_text("export const chromium = { launch: async () => { console.log('LAUNCH'); process.exit(0); } };\n")
-    r = subprocess.run(
-        ["node", str(ROOT / "scripts/model_gates/gpu_time.mjs"), "swiftshader"],
-        check=False, capture_output=True, text=True, env={**os.environ, "PW_DIR": str(tmp_path / "pw")}, timeout=60,
-    )
-    assert r.returncode == 0 and "LAUNCH" in r.stdout, r.stderr

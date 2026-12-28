@@ -441,19 +441,6 @@ function patchLayerSpec(spec, patch) {
   else if (patch.visible === true) delete out.visible;
   return out;
 }
-function withExposure(layers, rec) {
-  if (!rec) return [...layers];
-  let done = false;
-  return layers.map((l) => {
-    if (done || !isImageLayer(l)) return l;
-    done = true;
-    if (!/uicontrol float lo/.test(String(l.shader ?? ""))) return l;
-    return {
-      ...l,
-      shaderControls: { ...l.shaderControls ?? {}, lo: +rec.lo.toFixed(2), hi: +rec.hi.toFixed(2), gamma: +rec.gamma.toFixed(2) }
-    };
-  });
-}
 function inViewerSpace(spec, dims) {
   if (spec.type !== "annotation" || !dims || Array.isArray(spec.source)) return spec;
   const s = spec.source;
@@ -3357,7 +3344,7 @@ var ZARR_URL2 = (id) => `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${id}
 var BACKGROUND = { crossSectionBackgroundColor: "#000000" };
 var um2 = (v) => v * 1e-6;
 var at2 = (a, i) => a?.[i] ?? 0;
-function ngState(ids, L0, view, exposure = null) {
+function ngState(ids, L0, view) {
   const sp = L0.sp;
   const off = L0.off;
   const name2 = ids.length > 1 ? `slab (${ids.length} strips)` : "strip";
@@ -3383,7 +3370,7 @@ function ngState(ids, L0, view, exposure = null) {
         source: ids.length > 1 ? ids.map(ZARR_URL2) : ZARR_URL2(ids[0] ?? ""),
         tab: "rendering",
         shader: NG_SHADER,
-        shaderControls: exposure ? { lo: +exposure.lo.toFixed(2), hi: +exposure.hi.toFixed(2), gamma: +exposure.gamma.toFixed(2) } : {}
+        shaderControls: {}
       }
     ]
   };
@@ -3614,31 +3601,15 @@ function crossOriginFramed(w) {
 // packages/core/src/runschema.ts
 var RUN_SCHEMA_VERSION = 2;
 var RUN_FIELDS = {
-  cells: ["family", "model", "level", "box", "zA", "zB", "zA2", "zB2", "rec", "src", "tile"],
-  vessels: ["family", "model", "level", "box", "zA", "zB", "zA2", "zB2", "rec", "src", "tile"],
-  regions: ["level", "zl", "box", "rec", "src"],
-  hregions: ["level", "zl", "box", "src"],
   onnx: ["model", "level", "box", "zA", "zB", "zA2", "zB2", "src", "precision", "tile"],
   py: ["name", "code", "view"],
   trace: ["task", "doc", "level", "src", "loaded"]
 };
-var RUN_OPTIONAL = /* @__PURE__ */ new Set([
-  "rec:cells",
-  "rec:vessels",
-  "loaded:trace",
-  "tile:cells",
-  "tile:vessels",
-  "tile:onnx",
-  "precision:onnx"
-]);
+var RUN_OPTIONAL = /* @__PURE__ */ new Set(["loaded:trace", "tile:onnx", "precision:onnx"]);
 var RUN_FIELD_SINCE = { tile: 2, precision: 2 };
 var RUN_KIND_SINCE = { onnx: 2 };
-var PROGRAM_BACKENDS = /* @__PURE__ */ new Set(["webgpu-program", "webgpu-hier"]);
 var ONNX_BACKENDS = /* @__PURE__ */ new Set(["onnx"]);
 var TILE_ALIGNS = ["box", "lattice"];
-var TILE_RULES = {
-  program: { core: [96, 448], halo: 32 }
-};
 function registryMap(models) {
   return new Map((models ?? []).map((m) => [m.id, m]));
 }
@@ -3649,7 +3620,7 @@ function onnxTileRule(e) {
   const core = t?.core;
   const halo = t?.halo;
   if (!Number.isInteger(core) || !Number.isInteger(halo) || core < 1 || halo < 0) return null;
-  return { core: [core, core], halo };
+  return { core, halo };
 }
 function weightsUrl(f, o) {
   try {
@@ -3731,7 +3702,7 @@ var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var STAMP = /^[a-z0-9]{1,32}(?:\.[a-z0-9]{1,16})?$/;
 var DOC_ID = /^[a-z0-9]{1,16}$/;
 var DANDI_HOST = "dandiarchive.s3.amazonaws.com";
-var BUILTIN_KINDS = ["cells", "vessels", "regions", "hregions", "onnx", "py", "trace"];
+var BUILTIN_KINDS = ["onnx", "py", "trace"];
 var LABEL_SET = /^[A-Za-z0-9_-]{1,64}$/;
 var LAYER_TYPES = /* @__PURE__ */ new Set(["image", "segmentation", "annotation"]);
 var FORMATS = /* @__PURE__ */ new Set(["precomputed", "zarr", "zarr2", "zarr3", "n5", "nifti", "deepzoom"]);
@@ -3903,15 +3874,6 @@ function checkZ(e, p, where, keys, L) {
     if (z.zB2 - z.zA2 > RUN_LIMITS.zPlanes) e.push(`${where}zA2..zB2: more than ${RUN_LIMITS.zPlanes} planes`);
   } else if ("zA" in z && "zB" in z && z.zB - z.zA > RUN_LIMITS.zPlanes) e.push(`${where}zA..zB: more than ${RUN_LIMITS.zPlanes} planes`);
 }
-function checkRec(e, v, where) {
-  if (!isObj(v)) {
-    e.push(`${where}: {lo, hi, gamma} required`);
-    return;
-  }
-  num(e, v.lo, `${where}.lo`, -100, 100);
-  num(e, v.hi, `${where}.hi`, -100, 100);
-  num(e, v.gamma, `${where}.gamma`, 1e-3, 100);
-}
 var smallScalar = (v) => v === null || typeof v === "boolean" || isNum(v) || typeof v === "string" && v.length <= 100;
 var PRECISION = /^[a-z0-9]{1,16}$/;
 function checkTile(e, v, rule, what) {
@@ -3925,10 +3887,9 @@ function checkTile(e, v, rule, what) {
     e.push(`tile: ${what} has no tiling to check it against`);
     return;
   }
-  int(e, v.core, `tile.core (${what})`, rule.core[0], rule.core[1]);
+  int(e, v.core, `tile.core (${what})`, rule.core, rule.core);
   if (v.halo !== rule.halo) e.push(`tile.halo (${what}): ${rule.halo} required (got ${short2(json(v.halo) ?? String(v.halo), 40)})`);
 }
-var KIND_TASK = { cells: "cells", vessels: "vessels" };
 function checkRunParams(p, ctx, levels = null) {
   if (!isObj(p) || typeof p.kind !== "string") return ["run parameters: an object with a kind required"];
   const kind = p.kind;
@@ -3979,22 +3940,9 @@ function checkRunParams(p, ctx, levels = null) {
     return e;
   }
   checkBox(e, p.box, "box", L);
-  if (kind === "regions" || kind === "hregions") checkZ(e, p, "", ["zl"], L);
-  else checkZ(e, p, "", ["zA", "zB", "zA2", "zB2"], L);
-  if (kind === "regions") checkRec(e, p.rec, "rec");
-  const reg = ctx.registry;
-  if (kind === "cells" || kind === "vessels") {
-    for (const k of ["family", "model"])
-      if (typeof p[k] !== "string" || !ctx.models.has(p[k])) e.push(`${k}: ${short2(json(p[k]) ?? "", 40)} is not a known model`);
-    const fam = typeof p.family === "string" ? reg?.get(p.family) : void 0;
-    if (fam && !PROGRAM_BACKENDS.has(fam.backend)) e.push(`family: ${fam.id} runs on ${short2(fam.backend, 40)}, not on a WGSL program`);
-    if (fam && fam.task !== void 0 && fam.task !== KIND_TASK[kind])
-      e.push(`family: ${fam.id} is a ${short2(String(fam.task), 40)} model, not ${kind}`);
-    if (p.rec !== void 0) checkRec(e, p.rec, "rec");
-    if (p.tile !== void 0) checkTile(e, p.tile, TILE_RULES.program, "a WGSL program");
-  }
+  checkZ(e, p, "", ["zA", "zB", "zA2", "zB2"], L);
   if (kind === "onnx") {
-    const ent = typeof p.model === "string" ? reg?.get(p.model) : void 0;
+    const ent = typeof p.model === "string" ? ctx.registry?.get(p.model) : void 0;
     if (!ent || !ONNX_BACKENDS.has(ent.backend)) {
       e.push(`model: ${short2(json(p.model) ?? "", 40)} is not an exported network (backend onnx) in this site's model registry`);
       return e;
@@ -4726,7 +4674,6 @@ export {
   ONNX_BACKENDS,
   PAGE_TOKEN,
   PART_OF_VIEW,
-  PROGRAM_BACKENDS,
   PROTOCOL_VERSION,
   REFERRER_POLICY,
   RENDER_LIMITS,
@@ -4748,7 +4695,6 @@ export {
   SegmentationStore,
   StripJoin,
   TILE_ALIGNS,
-  TILE_RULES,
   TRACE_OUTLINE_SHADER,
   UNPACK_MS,
   UUID,
@@ -4964,7 +4910,6 @@ export {
   wholeChunk,
   windowControl,
   withColorDisplay,
-  withExposure,
   withGrayDisplay,
   withGrayOpened,
   withHeaders,

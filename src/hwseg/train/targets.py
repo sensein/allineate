@@ -11,7 +11,7 @@ rules is reported only as consistency with the rule, not as accuracy.
 - ``tissue_target``: the bank's tissue rule (``hwseg.snapshot.tissue_masks``: Otsu on smoothed log intensity) at the
   view's own resolution: tissue where the ``sigma_um``-smoothed view exceeds its acquisition's threshold. Voxels with
   no data (log(I+1) == 0: missing chunks, outside the strip) get weight 0.
-- ``nuclei_target``: an interim rule, modelled on the pilot's bright-blob program ``hwseg.programs.cells``: a
+- ``nuclei_target``: an interim rule, modelled on the pilot's bright-blob program: a
   difference of Gaussians (sigma 3.5 um, ratio 1.6) on the view's display range, thresholded at
   kappa * mean|DoG| + tau0 (kappa 1.0, tau0 0.03), kept inside tissue and where the in-plane Hessian at the same
   scale is blob-like (a step edge gives a DoG ridge that is not a cell), split into instances by a seeded watershed

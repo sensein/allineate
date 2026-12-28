@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { RUN_BUDGET, RunBudget, runWaitText } from '../src/index.js';
 
-const seg = { kind: 'hregions' };
+const seg = { kind: 'onnx' };
 
 describe('RunBudget', () => {
   it('starts the first few runs of a link on their own and asks for the rest', () => {

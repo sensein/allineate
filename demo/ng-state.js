@@ -238,7 +238,7 @@ var ZARR_URL = (id) => `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${id}/
 var BACKGROUND = { crossSectionBackgroundColor: "#000000" };
 var um2 = (v) => v * 1e-6;
 var at = (a, i) => a?.[i] ?? 0;
-function ngState(ids, L0, view, exposure = null) {
+function ngState(ids, L0, view) {
   const sp = L0.sp;
   const off = L0.off;
   const name2 = ids.length > 1 ? `slab (${ids.length} strips)` : "strip";
@@ -264,7 +264,7 @@ function ngState(ids, L0, view, exposure = null) {
         source: ids.length > 1 ? ids.map(ZARR_URL) : ZARR_URL(ids[0] ?? ""),
         tab: "rendering",
         shader: NG_SHADER,
-        shaderControls: exposure ? { lo: +exposure.lo.toFixed(2), hi: +exposure.hi.toFixed(2), gamma: +exposure.gamma.toFixed(2) } : {}
+        shaderControls: {}
       }
     ]
   };

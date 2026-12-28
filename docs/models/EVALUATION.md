@@ -70,10 +70,9 @@ Definitions used throughout:
 - **Objects**: 3-D connected components of an object class (cells, vessel segments), counted when their centroid lies in
   the region. **Density**: objects per mm^3 of data voxels, or per mm^2 for single-plane views.
 - **Gate quantity**: the density of the first object class for cell models, otherwise the foreground fraction
-  (vessels, regions; connected vessel segments merge at coarse levels). This is what `scripts/model_gates/content.py`
-  compares. Set it with `EvalModel(..., gate_quantity="density" | "fg_fraction")`. Pairs where both sides have none of it are counted as
+  (vessels, regions; connected vessel segments merge at coarse levels). This is what the gates compare. Set it with `EvalModel(..., gate_quantity="density" | "fg_fraction")`. Pairs where both sides have none of it are counted as
   `both_empty` and left out of the ratios.
-- **IoU** of two empty masks is 1.0, as in content.py. Such cases are counted.
+- **IoU** of two empty masks is 1.0. Such cases are counted.
 - **log2 ratios** are capped at +-10. A quantity that vanishes (b = 0 < a) counts as -10 and one that appears
   (a = 0 < b) as +10, so these pairs stay in the medians instead of being dropped.
 - **Positives** (accuracy): for cells and vessel segments, the number of truth instances (distinct instance ids, or
@@ -250,7 +249,6 @@ Wrap it with `hwseg.evaluate.models.EvalModel(fn, classes, background=..., objec
 |---|---|
 | `torch-run:RUN_DIR` or `torch-run:CKPT.pt` | a run of `python -m hwseg.train` (config.yaml + newest readable checkpoint; `hwseg.train.model.build`). The input is normalized as in training (p01 -> 0, p99 -> 1 over data voxels, `hwseg.train.augment.normalize`). The spacing input is log2 um, passed when `forward` takes `spacing`. Class names are the bank strata for `data.task: tissue`. `models.torch_model(module, classes, pad_multiple=...)` wraps any module. |
 | `onnx:PATH` | onnxruntime (optional dependency; the adapter raises a clear ImportError without it). Input `x` (1, 1, z, y, x), optional second input spacing (1, 3). Class names come from `--classes` or `PATH.json` (`{"classes": [...]}`). |
-| `program:hier_cells`, `program:hier_vessels`, `program:hier_regions` | the hand-written hierarchical programs, run by the Python executor that the browser engines are tested against. Use them as reference models. The flat programs need the exposure window and are not wrapped. |
 | `builtin:otsu-tissue`, `builtin:log-blobs`, `builtin:voxel-blobs`, `builtin:constant` | baselines and controls. Otsu tissue is a contrast-robust region baseline. log-blobs detects cells at a fixed physical radius (5 um; it finds nothing once sigma is under 0.7 voxels). voxel-blobs uses a fixed voxel scale: it is a negative control that the scale family must flag. constant gives a floor for every metric. |
 | `python:package.module:factory` | any factory that returns an `EvalModel`, for models that need custom code. |
 
@@ -262,7 +260,7 @@ python -m hwseg.evaluate run --model builtin:otsu-tissue --public-sample --out o
 
 # ORCD: held-out splits of the bank (default heldout_subject + heldout_slab), with reference models
 python -m hwseg.evaluate run --model torch-run:$HWSEG_WORK/runs/unet-xxxx \
-    --bank-dir $HWSEG_WORK/snapshot-bank/v1 --reference program:hier_regions --levels 0-6 --out out/unet
+    --bank-dir $HWSEG_WORK/snapshot-bank/v1 --reference builtin:otsu-tissue --levels 0-6 --out out/unet
 
 # once gold-set label documents exist (directories written by hwseg.labels.write_store, snapshot_id = bank view id)
 python -m hwseg.evaluate run --model onnx:unet.onnx --bank-dir ... --truth gold/ --truth-set regions \
@@ -300,7 +298,7 @@ Outputs in `--out`:
 
 `hwseg.evaluate.report.gate_content(report)` maps a report to the per-model format of
 `docs/models/gates/content.json`, which `scripts/model_gates/report.py` already reads. So a trained model is gated by
-the same rules as the programmed ones, with no change to the gate code:
+the rules of the registry, with no change to the gate code:
 
 ```bash
 python -m hwseg.evaluate run --model onnx:unet.onnx --bank-dir ... --out docs/models/eval/unet \
@@ -315,8 +313,8 @@ python scripts/model_gates/report.py --apply   # needs a registry entry with id 
 | intensity | contrast family, transforms in `gates.intensity.transforms` (noise is reported but not gated) | min IoU >= `min_iou` and every ratio in `density_ratio` |
 | levels | scale family, adjacent level pairs within `--levels` | every ratio in `gates.levels.density_ratio` |
 
-Coverage (`coverage.mjs`) and time (`gpu_time.mjs`) measure the browser path and are not produced by the harness. A
-model gated only through the harness therefore stays `experimental`, which is the decision rule of #6.
+Coverage and time measure the browser path and are not produced by the harness; their scripts left with the programs that they measured
+(#646). A model gated only through the harness therefore stays `experimental`, which is the decision rule of #6.
 
 No registry gate uses the accuracy family, including the new detection, boundary and ROC numbers. The registry has
 no accuracy gate, and QA.md sets no pass/fail cutoff on agreement (point 4). They reach the report and the model card,
@@ -325,14 +323,12 @@ not `gate_content`, which is unchanged.
 If `docs/models/eval/<id>/card-section.md` exists, `report.py` appends it to the generated card of model `<id>`. That
 is the only change to `scripts/model_gates/report.py`. No such file exists yet, so the generated cards are unchanged.
 
-How the harness differs from `content.py`:
+What the harness does:
 
-- The harness runs on bank views from several acquisitions and the held-out splits. content.py uses crops of three
-  reference strips.
-- The harness covers every adjacent level pair in the selected range. content.py checks levels 0-1, or 4-5 and 5-6
-  for regions.
-- For 16-plane views, the harness counts objects per mm^3 in 3-D. content.py counts 2-D objects per mm^2 on one plane.
-- The harness keeps the bank's no-data convention: 0 stays 0, and data stays data (raw value at least 1) after an
+- It runs on bank views from several acquisitions and the held-out splits.
+- It covers every adjacent level pair in the selected range.
+- For 16-plane views, it counts objects per mm^3 in 3-D.
+- It keeps the bank's no-data convention: 0 stays 0, and data stays data (raw value at least 1) after an
   intensity map.
 
 ## Tests
@@ -342,7 +338,7 @@ How the harness differs from `content.py`:
 - known-answer synthetic scenes. A scene oracle passes the scale family, the voxel-scale detector fails it, and Otsu
   keeps IoU > 0.95 across levels and monotone intensity maps, where a fixed threshold fails.
 - empty views.
-- reference agreement, including `program:hier_vessels`.
+- reference agreement.
 - strata agreement on the public sample.
 - accuracy from label documents: pseudo labels are refused, the class hierarchy is applied, nested CV folds never
   share groups, tuning-set cutoffs are applied, and fewer than 3 groups gives "not run".
@@ -391,7 +387,7 @@ nothing at IoU >= 0.5, as the argument above says it must; only the below-0.5 te
 
 One run on the bank's held-out splits (Slurm job 33306507, commit 603ae02, CPU, `--n-boot 1000`, CIs over
 acquisitions). Its outputs are not committed. It is a smoke test of the harness on real views, not a model comparison:
-the held-out splits have 6 acquisitions and 2 donors, so the intervals under-cover.
+the held-out splits have 6 acquisitions and 2 donors, so the intervals under-cover. The two `program:` models have since been taken out (#646).
 
 | model | views | wall time | scale: adjacent-level log2 ratio (median) | in [0.5, 2] | worst contrast IoU | worst synthetic empty fg | gates (detects / empty / intensity / levels) |
 |---|---|---|---|---|---|---|---|

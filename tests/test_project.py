@@ -134,7 +134,7 @@ def test_roundtrip_and_neuroglancer_state():
 RUNS = pathlib.Path(__file__).resolve().parents[1] / "packages" / "runtime" / "test" / "fixtures" / "run-params"
 
 
-@pytest.mark.parametrize("name", ["legacy", "tiled", "onnx"])
+@pytest.mark.parametrize("name", ["retired", "onnx"])
 def test_runs_of_the_job_runtime_and_exported_networks_round_trip(name):
     """Run parameters as the #51 and #58 writers produce them (a tile, an ONNX model with precision) are kept byte for byte:
     the volume id, and so the regenerated labels, stay the same after a save and a load (#133)."""

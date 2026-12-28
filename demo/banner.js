@@ -1,4 +1,4 @@
-// Expandable status banner: what the viewer is doing right now (open, scan, stream, exposure, inference, 3D) with progress,
+// Expandable status banner: what the viewer is doing right now (open, scan, stream, inference, 3D) with progress,
 // elapsed time, streaming stats, and a short log. Pure UI: tasks are started/updated/finished by the app.
 const el = (id) => document.getElementById(id);
 const fmtT = (ms) => (ms < 1000 ? `${ms.toFixed(0)} ms` : `${(ms / 1000).toFixed(1)} s`);
@@ -11,7 +11,7 @@ const row = (kind, text, time) => {
 const clock = () => new Date().toLocaleTimeString([], { hour12: false }) + '.' + String(Date.now() % 1000).padStart(3, '0');
 export const banner = (() => {
   const tasks = new Map(), history = []; let seq = 0, pending = null, stream = () => null, timer = null, lastLog = '';
-  const PRI = { infer: 5, exposure: 4, '3d': 4, scan: 3, open: 3, other: 1 };
+  const PRI = { infer: 5, '3d': 4, scan: 3, open: 3, other: 1 };
   // level 'quiet': kept in the log, not said in the line (the page says it elsewhere)
   function log(msg, level = 'info') { if (msg === lastLog) return; lastLog = msg; history.push({ t: clock(), msg, level }); if (history.length > 80) history.shift(); render(); }
   function start(kind, label, total = null) { const id = ++seq; tasks.set(id, { id, kind, label, total, done: 0, detail: '', t0: performance.now() }); log(`start: ${label}`); spin(); return id; }

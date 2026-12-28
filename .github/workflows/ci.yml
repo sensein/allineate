@@ -111,14 +111,10 @@ jobs:
         run: npm run lint
       - name: Unit tests (Vitest)
         run: npm test
-      - name: Hierarchical programs, JS CPU engine vs Python golden
-        run: node demo/test/hier_cpu_test.mjs
       - name: Per-test time limit of the e2e shards (demo/test/watchdog.mjs; child node processes, no browser, seconds)
         run: node demo/test/watchdog_test.mjs
-      - name: Model registry, menu generation and coverage gate (issue #6)
-        run: |
-          for f in scripts/model_gates/*.mjs; do node --check "$f"; done
-          node demo/test/registry_test.mjs
+      - name: Model registry and menu generation (issue #6)
+        run: node demo/test/registry_test.mjs
 
   build:
     # The only job that builds Neuroglancer, i.e. runs third-party code (its build tools and dependencies, installed without
@@ -455,7 +451,7 @@ jobs:
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", WEIGHTS: "${{ runner.temp }}/weights" }
         run: node demo/test/onnx_csp_test.mjs
-      # -- viewer core, page-token routing, UI modes, the Python pane, label sources, hierarchical programs, Annotate
+      # -- viewer core, page-token routing, UI modes, the Python pane, label sources, Annotate
       - name: Labels from a list, an ontology or free text (the ontology service stubbed; CURIEs in the export, reload offline keeps the labels; issue #148)
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -492,9 +488,6 @@ jobs:
         if: matrix.shard == 6
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/sw_routing_test.mjs
-      - name: Hierarchical programs through the viewer path (seg.js on WebGPU vs the Python golden, mock zarr, seconds)
-        if: matrix.shard == 3
-        run: node demo/test/hier_seg_test.mjs
       - name: Python review panel (one banner, full code with markers, Ignore, Run once by content hash and data scope, framed shell refuses; issue #67)
         if: matrix.shard == 5
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -680,7 +673,7 @@ jobs:
       # -- the segmentation runtime test (~6 min, up to 9 on a slow runner, so a hang is stopped after 12)
       - name: Segmentation runtime (registry gate, a pan cancels a run, continuous mode, full-view coverage, output kinds; issue #4)
         if: matrix.shard == 5
-        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", COVER: "hier_regions@66@240x320", E2E_TEST_MINUTES: "12" }
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", E2E_TEST_MINUTES: "12" }
         run: node demo/test/runtime_test.mjs
       # -- the project file test (~2.5 min; model runs regenerated in three fresh profiles on software WebGPU)
       - name: Project file (save, reload in fresh profiles by drop and button, labels, shapes and runs identical, Python gated; issue #22)

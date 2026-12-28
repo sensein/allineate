@@ -1,7 +1,7 @@
 # Hierarchical hand-programmed 3D transformer (`hier1`)
 
-Status: implemented (Python reference `src/hwseg/hier*.py`, JS CPU + WebGPU `demo/hier.js`), evaluated without labels
-(#646: the record of the iterations is no longer in the repository). No gradient descent, no optimizer, no labels: every number is placed by a generator (`hier_programs.py`,
+Status: taken out of the repository in December 2026 (#646), with the files named below (Python `src/hwseg/hier*.py`, browser `demo/hier.js`) and the
+record of the iterations. This text stays as the description of the design. The models were evaluated without labels. No gradient descent, no optimizer, no labels: every number is placed by a generator (`hier_programs.py`,
 `hier_regions.py`) and chosen by reasoning and by looking at outputs.
 
 ## 1. What changed relative to the single-resolution programs
