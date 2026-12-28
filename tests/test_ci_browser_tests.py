@@ -28,6 +28,7 @@ def test_texts_and_python_that_the_site_does_not_use_are_safe(name):
     "docs/models/runs/stack/slabs.json",            # slab_mri_test.mjs reads it
     "docs/dev/page.html", "docs/new.wasm", "docs/README", "docsite/a.md",   # another kind, another place
     "src/hwseg/labels.py",                          # Python on the page
+    "src/hwseg/merge.py",                           # project_edit_test.mjs merges files with it
     "src/other/a.py", "src/hwseg/data.yaml", "tests/fixtures/deploy/2026-12-23.json", "tests/run.sh",
     "LICENSE", "CITATION.cff", "NEWS.md", "pyproject.toml", "uv.lock", "package.json", "package-lock.json", "tsconfig.json",
     "demo/README.md", "demo/py/demos/02_tissue.py", "packages/core/README.md", ".github/README.md", "scripts/README.md",
