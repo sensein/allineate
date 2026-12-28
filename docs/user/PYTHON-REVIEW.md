@@ -8,13 +8,16 @@ security review finding M1).
 ## The banner
 
 When a view carries Python code that has not run, a yellow banner appears under the top bar, above the viewer, and the page
-shows Workbench with the Python pane open beside the viewer (it opens even if you had collapsed it, and stays as you left it
-next time):
+opens the Python pane beside the viewer (even if you had collapsed it; it stays as you left it next time). The banner stays
+when you go on to another mode:
 
 > This link carries Python for 2 layers. Nothing has run. **Review**
 
 A project file's code is named after the file ("The project file x.allineate.zip carries Python ..."), also when you load
 one into a page whose view already had code approved: a loaded project opens a new view, and its code waits for review.
+
+The same banner and panel also ask about layers with data from other sites, custom shaders or a lot to compute
+([SHARING.md](SHARING.md#when-you-open-a-link)). Those are allowed with their own button, not with the one for Python.
 
 It never opens a dialog by itself. Until you decide, those layers stay empty (their volumes answer "waiting for approval"),
 and your editor keeps your own code.
@@ -40,6 +43,8 @@ and your editor keeps your own code.
   - other non-ASCII characters are underlined: a letter that looks like an ASCII one can hide a different name.
 
   The code is always shown in its logical order, left to right, so right-to-left text cannot reorder it.
+- Of very long code, the first 3,000 lines have numbers and the first 3,000 marked characters have markers. What comes after is
+  shown in full too, as plain text with a ▯ for each hidden character, and a note below it says how much that is.
 
 Then choose:
 
@@ -50,7 +55,7 @@ Then choose:
 | **Close** | Decides nothing; the banner stays. |
 
 For code a project file offers for the Python editor, the panel has **Put in the editor (does not run it)** and
-**Discard**. Putting it in the editor replaces the code there and shows the Python pane. You still run it yourself with
+**Discard**. Putting it in the editor replaces the code there and shows it: in Annotate in the drawer of the **Run** tab, else in the Python pane. You still run it yourself with
 **Run Python on this view**.
 
 While the panel is open, it does not change under your pointer. If more code arrives meanwhile (for example a layer added to

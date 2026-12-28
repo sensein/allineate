@@ -6,7 +6,6 @@
 //   painting the same tracing document (a tab that opens a link to an older revision rebuilds it, then paints its own);
 // - a failing volume request shows in the UI and comes back as an error response, never as bytes decoded as labels;
 // - layer changes never reset the view (position, zoom, layout, display dimensions).
-// A control page then bypasses the core (a raw Neuroglancer layer-list restore with the mouse active) to show what it prevents.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT, CONTINUOUS=1 (also run a model in continuous mode while hovering; needs WebGPU).
 import { chromium } from 'playwright';
 import http from 'http';
@@ -33,13 +32,15 @@ const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? '
 const HOVER = /generation|localPositionValid|selectionState/;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function openShell(tag, url = `http://127.0.0.1:${PORT}/index.html?app=explore`) {
+/** a tab with the slab open: its layers and their dimensions are there, however long that takes */
+async function openShell(tag, url = `http://127.0.0.1:${PORT}/index.html?app=explore&sub=MITU01`) {
   const page = await ctx.newPage(), errs = [];
   page.on('pageerror', (e) => errs.push(`[${tag}] pageerror: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') errs.push(`[${tag}] console: ${m.text()}`); });
   await page.goto(url);
   await page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready && h.core; }, null, { timeout: 180000 });
   const frame = page.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
+  await frame.waitForFunction(() => { const s = window.viewer.state.toJSON(); return !!(s.layers?.length && s.dimensions && s.position); }, null, { timeout: 180000 });
   await frame.evaluate(() => {   // errors Neuroglancer swallows into its status messages are collected too
     window.__errs = [];
     addEventListener('error', (e) => window.__errs.push(String(e.message)));
@@ -183,6 +184,18 @@ await A.page.waitForTimeout(500);
 const banner = await A.page.textContent('#bn-log');
 check('... and in the shell banner', /virtual volume request failed/.test(banner), banner.slice(-200));
 
+// ---- parts that the service worker gave up on after 290 s (issue #442): one line for many, none when the page was hidden meanwhile
+const gaveUp = (n, id) => A.frame.evaluate(([n, id]) => {
+  const src = window.__hwNg.core.layerSourceUrls().map((u) => /\/virtual\/([^/]+)\/([a-z]+)\/([^/]+)/.exec(u)).find((m) => m && m[2] === 'slab');
+  for (let i = 0; i < n; i++) navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { source: navigator.serviceWorker.controller, data: { kind: 'hw-volume-error', v: 1, which: 'slab', id: id || src[3], path: `0/${i}`, status: 504, message: 'the page did not answer (no answer in 290 s)', token: src[1] } }));
+}, [n, id]);
+const told = () => A.frame.evaluate(() => window.__hwNg.events.map((e) => e.msg).filter((m) => /no answer in/.test(m)));
+await A.frame.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); });
+await gaveUp(30); await A.frame.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); }); await gaveUp(30); await sleep(3000);
+check('requests that waited while the page was hidden: no line', (await told()).length === 0, (await told()).join(' | '));
+await A.frame.evaluate(() => { const now = window.__now = Date.now; Date.now = () => now() + 300000; }); await gaveUp(30); await gaveUp(5, 'another'); await sleep(3000);   // five minutes later: in sight all the time
+check('... and when it was in sight: one line for all of them', (await told()).join(' | ') === '30 parts of the view got no answer in time; the viewer asks again', (await told()).join(' | '));
+await A.frame.evaluate(() => { Date.now = window.__now; });
 // ---- continuous mode with mouse hover (a real model run per settled view)
 if (process.env.CONTINUOUS) {
   const runs0 = await A.frame.evaluate(() => window.__hwNg.runs);
@@ -210,7 +223,7 @@ const paint = (t, s, dx, dy, cls) => t.frame.evaluate(async ([s, dx, dy, cls]) =
   const tr = window.__hwNg.trace, st = window.__hwNg.core.state(), keys = Object.keys(st.dimensions), pos = st.position;
   const ix = keys.indexOf('x'), iy = keys.indexOf('y'), at = (x, y) => keys.map((k, q) => (q === ix ? x : q === iy ? y : pos[q]));
   const cx = pos[ix] + dx, cy = pos[iy] + dy;
-  const r = await tr.trace([at(cx - s, cy - s), at(cx + s, cy - s), at(cx + s, cy + s), at(cx - s, cy + s)], 'z', { task: 'regions', cls, mode: 'add' });
+  const r = await tr.trace([at(cx - s, cy - s), at(cx + s, cy - s), at(cx + s, cy + s), at(cx - s, cy + s)], 'z', { task: 'regions', cls, mode: 'add' }, { fill: true });
   return { ok: !!r, status: tr.status, doc: tr.info().doc, counts: tr.counts('regions'), bounds: tr.bounds('regions') };
 }, [s, dx, dy, cls]);
 /** the source URL of a tab's painted layer (without precomputed://) */
@@ -240,7 +253,7 @@ try {
   while (Date.now() - tD < 120000 && !/redrew/.test(st = await D.frame.evaluate(() => window.__hwNg.trace.status))) await sleep(500);
   const rebuilt = await D.frame.evaluate(() => ({ doc: window.__hwNg.trace.info().doc, counts: window.__hwNg.trace.counts('regions') }));
   check("a tab opening a link to an older revision rebuilds it (not the newer labels of the tab that painted on)",
-    a1.ok && a2.ok && urlA1 !== urlA2 && /redrew 1 stroke/.test(st) && rebuilt.doc === a1.doc && JSON.stringify(rebuilt.counts) === JSON.stringify(a1.counts),
+    a1.ok && a2.ok && urlA1 !== urlA2 && /redrew 1 shape/.test(st) && rebuilt.doc === a1.doc && JSON.stringify(rebuilt.counts) === JSON.stringify(a1.counts),
     `A ${JSON.stringify(a1.counts)} -> ${JSON.stringify(a2.counts)}; D ${st} ${JSON.stringify(rebuilt.counts)}; docs ${a1.doc} / ${rebuilt.doc}`);
   const d1 = await paint(D, 150, 0, 420, 6), urlD = await traceUrl(D);
   await sleep(1000);
@@ -265,27 +278,6 @@ await B.page.close();
 r = await fetchIn(A, vb.chunk);
 check("after tab B closed, its volume answers 503 (no page owns it) instead of another tab's data",
   r.status === 503 && /no open page/.test(r.text), JSON.stringify(r));
-
-// ---- control: bypass the core (a raw Neuroglancer layer-list restore with the mouse active), as the pilot's fallback did
-const C = await openShell('C');
-await sleep(4000);
-await unpin(C);
-const raw = (t) => t.frame.evaluate(async () => {
-  const v = window.viewer, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), errs = [];
-  for (let i = 0; i < 12; i++) {
-    const layers = JSON.parse(JSON.stringify(v.state.toJSON().layers)).filter((l) => !/^raw /.test(l.name));
-    v.mouseState.setActive(true);
-    try { v.layerSpecification.restoreState([...layers, { type: 'annotation', name: 'raw ' + i, source: { url: 'local://annotations' }, annotations: [] }]); }
-    catch (e) { errs.push(e.message); }
-    await sleep(80);
-  }
-  return errs;
-});
-const [ctl] = await Promise.all([raw(C), hover(C, 2500)]);
-await sleep(1000);
-const ctlErr = [...ctl, ...(await hoverErrors(C))];
-console.log(`INFO  control without the core: ${ctlErr.filter((e) => HOVER.test(e)).length} hover-state errors`
-  + (ctlErr.length ? ' | ' + ctlErr[0].slice(0, 160) : ''));
 
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.close();

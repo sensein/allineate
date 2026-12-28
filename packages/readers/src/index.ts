@@ -7,6 +7,7 @@ import {
   volumeInfoJson,
   type Box3,
   type FileRef,
+  type ValueWindow,
   type VolumeInfo,
   type VolumeLevel,
   type VolumeProvider,
@@ -14,9 +15,11 @@ import {
 import type { OpenedInfo, OpenOptions } from './image.js';
 import type { OpenReply, ReaderCall, ReaderReply, ReaderResults } from './protocol.js';
 import { ReadError, type Input, type Samples } from './types.js';
+export { wholeFile } from './remote.js';
 export { READ_LIMITS, ReadError, type Input, type SizeHint } from './types.js';
 export type { OpenedInfo, OpenOptions } from './image.js';
-export { archiveJson, openOmeZarrs, readOmeZarr, type GetJson, type OpenedZarr } from './omezarr.js';
+export { SlabPictures } from './slab-picture.js';
+export { archiveJson, openOmeZarrs, readOmeZarr, type GetJson, type OpenedZarr, type ScenePlace } from './omezarr.js';
 
 export interface WorkerLike {
   postMessage(m: unknown, transfer?: Transferable[]): void;
@@ -40,7 +43,7 @@ export class ImageHandle {
     return this.reader.call({ op: 'read', image: this.image, level, box });
   }
   /** per channel, where most values of plane `z` lie */
-  window(z: number): Promise<[number, number][]> {
+  window(z: number): Promise<ValueWindow[]> {
     return this.reader.call({ op: 'window', image: this.image, z });
   }
   /** the planes on screen, or soon, in the order they matter: they are decoded first */
@@ -58,6 +61,8 @@ export class Reader {
   private readonly waiting = new Map<number, { res: (v: never) => void; rej: (e: Error) => void }>();
   private watch: ReturnType<typeof setInterval> | null = null;
   private heard = 0;
+  /** a worker has answered: they start in this browser */
+  answered = false;
   /** called when the worker was ended: what was open in it is gone */
   onStop: (() => void) | null = null;
   /**
@@ -80,6 +85,7 @@ export class Reader {
         } else if (Date.now() - this.heard > this.silent)
           this.stop(
             `reading was stopped: the file kept the page working for more than ${Math.round(this.silent / 1000)} s; it is damaged or too large`,
+            false,
           );
         else w.postMessage({ op: 'ping' });
       },
@@ -100,6 +106,7 @@ export class Reader {
     const w = this.start();
     w.onmessage = ({ data }: { data: ReaderReply }) => {
       this.heard = Date.now();
+      this.answered = true;
       if ('pong' in data) return;
       const p = this.waiting.get(data.n);
       this.waiting.delete(data.n);
@@ -107,17 +114,21 @@ export class Reader {
       else
         p?.rej(
           data.name === 'ReadError'
-            ? new ReadError(data.message)
+            ? new ReadError(data.message, data.passing)
             : Object.assign(new Error(data.message), { name: data.name }, data.transient ? { transient: true } : {}),
         );
     };
     w.onerror = (e) => {
       this.stop(`the image reader stopped: ${e.message || 'it could not start'}`);
     };
+    w.postMessage({ op: 'ping' }); // it answers before its first work: one that ends at that work has started
     return w;
   }
-  /** ends the worker; what waits is refused, and the next call starts a new one (images opened before are gone) */
-  stop(why = 'the image reader was closed'): void {
+  get running(): boolean {
+    return !!this.worker;
+  }
+  /** ends the worker; what waits is refused (`passing`: not because of its file), and the next call starts a new one (images opened before are gone) */
+  stop(why = 'the image reader was closed', passing = true): void {
     this.worker?.terminate();
     this.worker = null;
     if (this.watch) clearInterval(this.watch);
@@ -125,7 +136,7 @@ export class Reader {
     const waiting = [...this.waiting.values()];
     this.waiting.clear();
     this.onStop?.();
-    for (const p of waiting) p.rej(new ReadError(why));
+    for (const p of waiting) p.rej(new ReadError(why, passing));
   }
   /** the name, size and digest of a file on the computer (a large file is sampled) */
   fingerprint(file: File): Promise<FileRef> {
@@ -141,6 +152,8 @@ export class Reader {
 export interface OpenImage {
   files: readonly Input[];
   info: VolumeInfo;
+  /** as in OpenOptions */
+  quick?: boolean;
 }
 
 /** The images opened from files that this page can show, by id. The provider opens the files on the first request. */
@@ -169,7 +182,7 @@ export class FileVolumes {
     if (!FILE_VOLUME_ID.test(id) || !o) return Promise.reject(new ReadError('the image is not open in this page'));
     let p = this.open.get(id);
     if (!p) {
-      p = this.reader.open(o.files, { ...o.info.options, known: o.info.files }).then((h) => {
+      p = this.reader.open(o.files, { ...o.info.options, known: o.info.files, ...(o.quick ? { quick: true } : {}) }).then((h) => {
         if (h.info.id !== id) throw new ReadError('the files are not those of the image');
         const z = this.looked.get(id);
         if (z !== undefined) h.look(z);

@@ -72,7 +72,7 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Assemble the site
         run: bash scripts/assemble_pages.sh "$RUNNER_TEMP/site"
-      # not under the name github-pages: no job that deploys may take this site for ours
+      # not under the name site, nor github-pages: no job that deploys may take this site for ours
       - name: Pack the site
         run: mkdir -p "$RUNNER_TEMP/pack" && tar -cf "$RUNNER_TEMP/pack/site.tar" -C "$RUNNER_TEMP/site" .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -83,7 +83,7 @@ jobs:
         with: { name: upstream-build, path: "${{ runner.temp }}/stage", retention-days: 14, if-no-files-found: ignore }
 
   e2e:
-    name: Browser tests ${{ matrix.shard }}/8
+    name: Browser tests ${{ matrix.shard }}/12
     needs: [find, build]
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -91,7 +91,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -150,7 +150,7 @@ jobs:
           AHEAD: ${{ steps.before.outputs.ahead }}
           BUILD: ${{ needs.build.result }}
           E2E: ${{ needs.e2e.result }}
-          SHARDS: "8"
+          SHARDS: "12"
           SKIPPED: ${{ inputs.skip }}
         run: |
           python3 scripts/upstream_report.py text "$RUNNER_TEMP/results" > "$RUNNER_TEMP/issue.md"

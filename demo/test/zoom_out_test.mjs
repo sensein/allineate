@@ -1,5 +1,6 @@
 // Zooming out of a slab: the coarse picture comes at once, and the fine chunks of the view left behind are not read to the end
-// (packages/core/src/router.ts, host.ts; demo/zarr.js LINE). Counts requests, not seconds. Needs the network (DANDI).
+// (packages/core/src/router.ts, host.ts; demo/zarr.js LINE). Counts requests, not seconds. And when the archive stops answering for a while,
+// the reads that get nothing are tried again (READS). Needs the network (DANDI).
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
@@ -55,6 +56,21 @@ for (let i = 0; i < 8; i++) { const t3 = Date.now(); await page.reload(); await 
 const t4 = Date.now(), again = await until(() => ng(page).evaluate(() => window.viewer.layerManager.managedLayers.some((m) => m.visible && (m.layer?.renderLayers ?? []).some((q) => q.layerChunkProgressInfo?.numVisibleChunksAvailable > 0))).catch(() => false), 40000);
 check('reloaded eight times while it loads, the page still gets its picture', again && !refused.length, `${Date.now() - t4} ms, ${refused.length} refused`);
 check('nothing is reported as failed', !/failed|error/i.test(await page.textContent('#bn-line')), await page.textContent('#bn-line'));
+await page.context().close();
+
+// the archive takes requests and says nothing (issue #442): such a read is given up, here after 4 s and not a minute, and tried again, so the image comes once the archive answers
+const still = await open(link), hung = new Set(), again_ = new Set(); let silent = false;
+await until(() => ng(still.page).evaluate(() => window.viewer.isReady()), 60000);
+await still.page.context().route(/\/zarr\/[0-9a-f-]{36}\/\d+\/0\/0\//, (r) => { const u = r.request().url(); if (silent) return void hung.add(u); if (hung.has(u)) again_.add(u); return r.continue(); });
+// the page counts in quarters of the limit, with a timer that runs while anything is read: one that runs now would go on in steps of 15 s
+await ng(still.page).evaluate(async () => { const { READS, Zarr } = await import(new URL('../zarr.js', location.href).href); Zarr.quietLimit = 4000; clearInterval(READS.timer); READS.timer = 0; }); silent = true;
+await ng(still.page).evaluate((z) => { window.viewer.crossSectionScale.value = z; }, seen / 4);
+await until(() => hung.size >= 8, 90000);                                     // on a slow connection, what was on its way comes first
+const held = hung.size; await still.page.waitForTimeout(1500); silent = false;
+const came = await until(async () => again_.size > 0 && (await ng(still.page).evaluate(() => window.viewer.isReady())), 120000);
+await still.page.screenshot({ path: path.join(SHOTS, 'zoom_silent.png') });
+check('the archive says nothing for a while: the reads that waited are tried again, and the image comes', held >= 8 && again_.size > 0 && came, `${held} waited, ${again_.size} tried again, ${came ? 'sharp' : 'not sharp'}`);
+await still.page.context().close();
 check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 console.log(fails ? `\n${fails} FAILED` : '\nall passed'); await browser.close(); srv.kill(); process.exit(fails ? 1 : 0);

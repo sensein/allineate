@@ -1,0 +1,68 @@
+A server error is read again. scripts/build_neuroglancer.sh applies this patch to the Neuroglancer commit it pins and stops
+if it does not apply. Neuroglancer reads again after 429, 503 and 504 only. After one 500 or 502 the block of the image was
+never asked for again, and its place stayed black (issue #445). S3, which holds the archive, asks its clients to try again
+after a 500. With the patch there are 5 tries in all, with a growing pause, 7.5 to 15 seconds together. The page's own site
+is left out: the volumes that our page computes answer 500 or 502 for what would fail again, such as a failed model run.
+diff --git a/src/util/http_request.ts b/src/util/http_request.ts
+--- a/src/util/http_request.ts
++++ b/src/util/http_request.ts
+@@ -76,6 +76,10 @@ const maxAttempts = 32;
+ const minDelayMilliseconds = 500;
+ const maxDelayMilliseconds = 10000;
+ 
++// A server error (500, 502) may pass or may stay, so it gets fewer attempts: the pauses between them
++// take 7.5 to 15 seconds in all.
++const maxServerErrorAttempts = 5;
++
+ export function pickDelay(attemptNumber: number): number {
+   // If `attemptNumber == 0`, delay is a random number of milliseconds between
+   // `[minDelayMilliseconds, minDelayMilliseconds*2]`.  The lower and upper bounds of the interval
+@@ -90,13 +94,38 @@ export function pickDelay(attemptNumber: number): number {
+   );
+ }
+ 
++/**
++ * Issues a `fetch` request, and again after a server error (500, 502) of another site.
++ *
++ * The page's own site is asked once: the volumes it computes answer 500 for what would fail again.
++ */
++async function fetchRetryingServerErrors(
++  input: RequestInfo,
++  init?: RequestInitWithProgress,
++): Promise<Response> {
++  for (let attempt = 1; ; ++attempt) {
++    const response = await fetch(input, init);
++    const { status, url } = response;
++    if (
++      (status !== 500 && status !== 502) ||
++      attempt === maxServerErrorAttempts ||
++      url.startsWith(`${globalThis.location?.origin}/`)
++    ) {
++      return response;
++    }
++    await new Promise((resolve) => setTimeout(resolve, pickDelay(attempt - 1)));
++    init?.signal?.throwIfAborted();
++  }
++}
++
+ /**
+  * Issues a `fetch` request.
+  *
+  * If the request fails due to an HTTP status outside `[200, 300)`, throws an `HttpError`.  If the
+  * request fails due to a network or CORS restriction, throws an `HttpError` with a `status` of `0`.
+  *
+- * If the request fails due to a transient error (429, 503, 504), retry.
++ * If the request fails due to a transient error (429, 503, 504), retry.  After a server error (500,
++ * 502) retry a few times.
+  */
+ export async function fetchOk(
+   input: RequestInfo,
+@@ -106,7 +135,7 @@ export async function fetchOk(
+     init?.signal?.throwIfAborted();
+     let response: Response;
+     try {
+-      response = await fetch(input, init);
++      response = await fetchRetryingServerErrors(input, init);
+     } catch (error) {
+       throw HttpError.fromRequestError(input, error);
+     }

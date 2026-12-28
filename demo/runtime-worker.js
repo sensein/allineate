@@ -66,7 +66,7 @@ var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
 var VOLUME_KINDS = ["slab", "seg", "vol"];
 var KINDS = VOLUME_KINDS.join("|");
 var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
 var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
 var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
@@ -78,6 +78,17 @@ var EVEN_FROM = 0.01;
 var FADE_UM = 800;
 var at = (a, i) => a[i];
 var clip = (t) => Math.min(1, Math.max(0, t));
+function slabWarp(K, y) {
+  let i = 0;
+  while (i + 1 < K.length && K[i + 1][0] <= y) i++;
+  const a = K[i];
+  const b = K[i + 1];
+  if (!b || y <= a[0]) return [a[1], a[2], a[3]];
+  const t = (y - a[0]) / (b[0] - a[0]);
+  const near = clip((t - 0.5) / SPREAD + 0.5);
+  const ty = Math.abs(b[2] - a[2]) > EVEN_FROM * (b[0] - a[0]) ? t : near;
+  return [a[1] + (b[1] - a[1]) * near, a[2] + (b[2] - a[2]) * ty, a[3] + (b[3] - a[3]) * near];
+}
 var StripJoin = class {
   constructor(strips, knots, stain, sp, version = "", org) {
     this.knots = knots;
@@ -119,16 +130,7 @@ var StripJoin = class {
   fade;
   /** What to add to a page place at the page y `y` (um) to get the true one (um; z, y, x). The same for all stains. */
   warp(y) {
-    const K = this.knots;
-    let i = 0;
-    while (i + 1 < K.length && K[i + 1][0] <= y) i++;
-    const a = K[i];
-    const b = K[i + 1];
-    if (!b || y <= a[0]) return [a[1], a[2], a[3]];
-    const t = (y - a[0]) / (b[0] - a[0]);
-    const near = clip((t - 0.5) / SPREAD + 0.5);
-    const ty = Math.abs(b[2] - a[2]) > EVEN_FROM * (b[0] - a[0]) ? t : near;
-    return [a[1] + (b[1] - a[1]) * near, a[2] + (b[2] - a[2]) * ty, a[3] + (b[3] - a[3]) * near];
+    return slabWarp(this.knots, y);
   }
   /** the page y (um) that shows the true y `t` (um) */
   pageY(t) {
@@ -360,6 +362,9 @@ var Joins = class {
 // packages/core/src/host.ts
 var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
 
+// packages/core/src/autolook.ts
+var GAMMAS = Array.from({ length: 21 }, (_, i) => Math.round(0.4 * 7.5 ** (i / 20) * 100) / 100);
+
 // packages/core/src/chunkvalues.ts
 var VIEW_PIXELS = 512 * 512;
 
@@ -375,6 +380,25 @@ var COLOR_DEFAULT = {
   invert: 0
 };
 var KEYS = Object.keys(COLOR_DEFAULT);
+
+// packages/core/src/gray.ts
+var GRAY_RANGE = {
+  brightness: [-0.5, 0.5, 0.01, 0],
+  contrast: [0.2, 4, 0.05, 1],
+  gamma: [0.2, 3, 0.05, 1]
+};
+var TONES = Object.keys(GRAY_RANGE);
+var MOST = 2n ** 64n - 1n;
+var LIMITS = {
+  uint8: [0, 255],
+  int8: [-128, 127],
+  uint16: [0, 65535],
+  int16: [-32768, 32767],
+  uint32: [0, 2 ** 32 - 1],
+  int32: [-(2 ** 31), 2 ** 31 - 1],
+  uint64: [0, 2 ** 64],
+  float32: [0, 1]
+};
 
 // packages/core/src/csp.ts
 var DATA = "https://dandiarchive.s3.amazonaws.com";
@@ -427,6 +451,20 @@ var TRACE_OUTLINE_SHADER = `void main() {
 }`;
 var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
+
+// packages/core/src/memory.ts
+var MB = 1e6;
+var MEMORY_LIMITS = {
+  computer: { app: 100 * MB, viewer: 300 * MB, models: 500 * MB, system: 2e3 * MB, graphics: 1e3 * MB },
+  // the last two are Neuroglancer's own
+  tablet: { app: 50 * MB, viewer: 150 * MB, models: 150 * MB, system: 600 * MB, graphics: 400 * MB }
+};
+var VIEW_LIMITS = {
+  computer: { system: 3e3 * MB, graphics: 2e3 * MB },
+  tablet: { system: 1e3 * MB, graphics: 800 * MB }
+};
+var LEAST = 200 * MB;
+var STEP = 50 * MB;
 
 // packages/runtime/src/cache.ts
 var ByteLru = class {
@@ -1873,6 +1911,7 @@ function transferables(o) {
 }
 
 // packages/runtime/src/worker.ts
+import { CHUNK_CACHE } from "./zarr.js";
 var scope = globalThis;
 var q = new URL(import.meta.url).searchParams;
 var rel = (v) => v ? new URL(v, import.meta.url).href : void 0;
@@ -1882,6 +1921,7 @@ var host = new LocalBackends(new URL("models/", import.meta.url).href, "worker",
   ep: q.get("ortep"),
   ...q.get("threads") ? { threads: Math.max(1, Number(q.get("threads")) || 1) } : {}
 });
+if (Number(q.get("chunks")) > 0) CHUNK_CACHE.max = Number(q.get("chunks"));
 var running = /* @__PURE__ */ new Map();
 var reply = (msg, transfer = []) => scope.postMessage(msg, transfer);
 var gpuChain = Promise.resolve();

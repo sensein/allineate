@@ -1,27 +1,27 @@
-# Multi-channel views
+# Viewing settings and channels
 
 Many samples in [DANDI:000108](https://dandiarchive.org/dandiset/000108) were imaged with two or three stains in one
 acquisition: for example nuclei (YO) and neurons (NeuN, `NN`) of the same slab. These stains share one voxel grid, so the
-viewer can show them on top of each other, each in its own color. This page describes the **Channels** panel that does
-this (issue #18). For the rest of the page, see the [README](../../README.md) and the modes design
+viewer can show them on top of each other, each in its own color. This page describes the **Display** panel, which does
+this (issue #18), and has the viewing settings of every other image too (#374). For the rest of the page, see the [README](../../README.md) and the modes design
 ([`docs/design/UI-MODES.md`](../design/UI-MODES.md)).
 
 The screenshots were taken on 2026-12-16 from branch `issue-18-multichannel` by `demo/test/channels_test.mjs`, in headless
-Chromium with software WebGPU (SwiftShader), a 1440 x 900 window and a device scale factor of 2 (the red-green and fire
-views are scaled to half size). The data are subject MITU01, sample 90, stains YO and NN, streamed from DANDI; the view is
-zoomed into cortex, with **auto** pressed on both channels.
+Chromium with software WebGPU (SwiftShader), a 1440 x 900 window and a device scale factor of 2. The data are subject MITU01, sample 90, stains YO and NN, streamed from DANDI; the view is
+zoomed into cortex, with **auto** pressed on both channels. Pictures of the panel from before 26 December 2026 show an earlier layout of it.
 
-![YO (green) and NN (magenta) of one slab in cortex, blended additively, with the Channels panel](img/channels-composite.jpg)
+![YO (green) and NN (magenta) of one slab in cortex, blended additively, with the panel](img/channels-composite.jpg)
 
 ## Contents
 
 - [Where the panel is](#where-the-panel-is)
 - [Open a multi-channel view](#open-a-multi-channel-view)
-- [The Channels panel](#the-channels-panel)
-- [Presets](#presets)
-- [Solo, mute and blending](#solo-mute-and-blending)
-- [Automatic window](#automatic-window)
-- [Color images](#color-images)
+- [The Display panel](#the-display-panel)
+- [Views side by side](#views-side-by-side)
+- [Colors](#colors)
+- [Show, Only and blending](#show-only-and-blending)
+- [Auto](#auto)
+- [Opened images](#opened-images)
 - [The background](#the-background)
 - [Model results](#model-results)
 - [Models and Python use the first channel](#models-and-python-use-the-first-channel)
@@ -32,24 +32,25 @@ zoomed into cortex, with **auto** pressed on both channels.
 
 ## Where the panel is
 
-The page is laid out in modes. The Channels panel goes where the mode shows the image:
+The panel is called **Display**. Its button, with the sliders icon, is at the lower left of the image in Explore, Annotate and Review,
+for every image. The key **C** opens and closes it too. It opens over the lower left of the image and stays open until you close it.
+The panel never moves by itself. **More** makes it longer below its title, and a long panel scrolls. Drag it by its title to another
+place, with the mouse or a finger. It stays there, in every mode and at your next visit. The small arrow in the title folds the panel down
+to the title and opens it again. The title is always below the top bar and inside the window. Until you move it, it leaves the **Display** button free.
+**Shift+C** presses **Auto**.
 
-- **Explore**: beside the view, below the sample's stain boxes, open. When Explore opens a sample, its other stains are
-  already in the view, hidden; the boxes show or hide them, and the panel colors them (a preset or a color turns a hidden
-  stain into a channel). Opening the sample again keeps one layer per stain.
-- **Annotate**: under **Stains** in the bar at the top.
-- **Workbench**: with the other controls, folded.
-- **Compare** and **Review** do not show it.
+At the top of the panel is **Even illumination**, for images that have a correction. The key **I** switches it.
+For a slab, **More** has **Strips where the files put them**, to check the original data. Even illumination and the regions are off meanwhile.
 
-Each mode keeps the panel open or folded as you last left it there. The screenshots below show it in the controls of an
-earlier sidebar layout; the panel itself is the same.
+When Explore opens a sample, its other stains are already in the view, hidden: tick one to show it. Opening the sample again keeps
+one layer per stain. The other screenshots on this page show the settings in an earlier layout.
 
 ## Open a multi-channel view
 
-Pick a subject, sample and stain as usual (Explore, or the Data section in Workbench), then open **Channels**. The panel
-lists the stains imaged in the same acquisition (same subject, sample and session). The main stain (the Data section's
-stain) is ticked and cannot be unticked: it is the first channel. Tick another stain to add it; untick it to remove it. 165 of the 234 acquisitions in
-the dataset have more than one stain. When an acquisition has only one, the panel says so.
+Pick a subject, sample and stain as usual (in Explore), then open **Display**. The panel
+has a line for each stain imaged in the same acquisition (same subject, sample and session). Tick a stain to show it. When a
+second one comes, each gets a color, and they add up. A stain that you added comes out again when you untick it. The first line is the main stain, the one you opened. 165 of
+the 234 acquisitions in the dataset have more than one stain.
 
 A deep link can ask for the extra stains with `channels=` (comma-separated stain names):
 
@@ -70,113 +71,174 @@ while both are shown; it moves nothing (#251).
 
 In strip mode, each channel is the same strip (chunk) of its stain.
 
-## The Channels panel
+## The Display panel
 
-<img src="img/channels-panel.png" alt="The Channels panel: stains of the acquisition, presets, one row per channel, model results" width="380">
+The panel is the same for a slab, a color slide, an MRI, an X-ray volume and separate channels.
+
+![Slab 98 with the panel as it was, and as it is](../design/mockups/2026-12/display-step2.jpg)
 
 | Control | What it does |
 | --- | --- |
-| stain check boxes | add or remove the stains of this acquisition as channels |
-| **Gray / Fire / Red-green / Composite** | [presets](#presets) |
-| **Add the channels up** | on: the channels add up (composite); off: each channel is drawn over the ones before it |
-| color swatch | the channel's color (any color) |
-| **S** | solo: show only this channel; click again to end the solo |
-| **M** | mute: hide this channel |
-| **LUT** | look-up table: `color` (the channel's color times the intensity) or `fire` (black, red, yellow, white) |
-| **auto** | window and gamma from the image in view ([automatic window](#automatic-window)) |
-| **lo / hi** | the display window, in log(I + 1) units of the 16-bit counts (the same units as the exposure window of the models) |
-| **gamma** | gamma of the windowed intensity |
-| **opacity** | the channel's weight in the blend |
-| **make model input** | make this stain the main stain, so it becomes the first channel ([below](#models-and-python-use-the-first-channel)) |
-| **Model results** | one row per model result: visibility and segment opacity ([below](#model-results)) |
+| check box | shows or hides a channel |
+| color swatch | the color of a gray image or a channel: gray, fire or any color ([Colors](#colors)) |
+| **Only** | shows this channel alone; click again for what was there, or for all of them. With several channels |
+| **Black point / White point** | what is shown as black and as white. The percent is the place on the slider, from the lowest to the highest value; the stored value stands beside it |
+| **Gamma** | darkens or brightens the middle tones |
+| **Saturation, Gray, Invert** | color images only. **Gray** shows red, green, blue or luminance alone: in dark field one color can show a tracer best. **Invert** needs **Gray** |
+| **Auto** | sets black point, white point and gamma from the tissue in view ([Auto](#auto)) |
+| **Reset** | this channel as the image opened: color, range, gamma and all else, and shown |
+| **Distinct colors, Original** | the colors of all channels ([Colors](#colors)) |
 
-Edits go to the open Neuroglancer layers directly: the image is not reloaded, and the view does not move. Adding or removing
-a channel rebuilds the layer list, which reloads the image.
+**More** holds the rest. It stays open once you have opened it.
 
-Each channel is a Neuroglancer image layer named after its stain (`YO slab (10 strips, stitched)`, `NN slab ...`). Its
-controls are the shader controls of that layer, so Neuroglancer's own layer panel (the layer's **Rendering** tab) shows the
-same color, window and gamma; edits made there show up in the panel within a second while it is open, and the other way round.
-
-## Presets
-
-A preset sets colors, look-up tables and visibility in one click. It ends a solo, turns **Add the channels up** on and keeps each
-channel's window, gamma and opacity.
-
-| Preset | What it shows |
+| Control | What it does |
 | --- | --- |
-| **Gray** | the active channel alone, white (the active channel is the soloed one, else the first shown) |
-| **Fire** | the active channel alone, fire look-up table |
-| **Red-green** | the first two channels, red and green; the others muted |
-| **Composite** | every channel, in the palette: green, magenta, cyan, yellow, orange, blue |
+| **Brightness, Contrast** | lighten or darken all of it; more or less difference around the middle |
+| **Opacity** | how much this stain counts, where several lie over each other |
+| **Add the channels up** | on: the colors of the stains add up; off: each stain is drawn over the ones before it |
+| **Results of models** | a line for each: shown or not, and how strong ([below](#model-results)) |
+| **Background** | [the color around the image](#the-background) |
 
-The composite palette starts with green and magenta, which stay distinct for people with red-green color blindness.
+A number can also be typed in. Click the name of a channel to set that channel. A control that has nothing to do for an image is not there.
 
-<img src="img/channels-redgreen.jpg" alt="Red-green preset: YO red, NN green" width="49%">
-<img src="img/channels-fire.jpg" alt="Fire preset: YO alone with the fire look-up table" width="49%">
+The stained slabs have a slider that counts the logarithm of the stored value, since most of their signal is dark: 36.1% is a stored value
+of 54, 81.2% is 8,102.
 
-## Solo, mute and blending
+Changes go to the open Neuroglancer layers directly: the image is not loaded again, and the view does not move. Adding or removing
+a stain rebuilds the layer list, which loads the image again.
 
-**M** hides a channel. **S** shows one channel alone; the others keep their own visibility, which comes back when the solo
-ends (click **S** again, or apply a preset). Muting the soloed channel ends the solo. The panel's title shows the channels
-and `(solo)` while one is soloed.
+Each channel is a Neuroglancer image layer named after its stain (`YO slab (10 strips, stitched)`, `NN slab ...`). The settings
+are the shader controls of that layer, so Neuroglancer's own layer panel shows the same ones, and what is changed there shows up here within
+a second.
 
-With **Add the channels up** (the default) Neuroglancer adds the channels' colors: where YO (green) and NN (magenta) are both
-bright, the image is white. With it off, each channel is drawn over the ones before it with its opacity, as
+## Views side by side
+
+When [views of a slab stand side by side](GUIDE.md#stains-of-a-slab-side-by-side), the panel is about one of them: the one that you click,
+or whose name you press at the top of the panel.
+
+![Slab 33: the panel on the MRI and on the photo, before and after a change](../design/mockups/2026-12/display-step6.jpg)
+
+- **The MRI and another slab** have black and white point, gamma, color, **Auto** and **Reset**, and brightness and contrast under **More**.
+  **The photo** has saturation and gray too, as a color slide. Each setting changes this picture and no other.
+- **The stains**: the check boxes and **Only** say which stains this view shows; one stays at least. A range that you set holds for the
+  stain in every view. Until you set one, a view that combines stains uses a range that the page measured for it.
+- **A stain has the same color in every view**, alone or beside others, and its name on the view has it too. A stain that no one gave a
+  color is gray alone, and has a color beside others. If you then look at it alone, it keeps that color.
+- **Reset** is how the picture opened.
+- The settings of the MRI, the photo and other slabs stay when you open the next slab, choose other views or go to **Channels**. Links and
+  project files keep them. Each other slab has its own settings.
+
+The MRI is brighter toward its edge, because of how it was recorded. The panel sets one range for the whole picture and does not
+correct that.
+
+## Colors
+
+A color never shows or hides anything: the check boxes and **Only** do that.
+
+**One channel.** Press the color in its line. The choice opens below it, and the sliders stay in view. It is the same for every stain, every
+channel, an MRI and an X-ray volume:
+
+| Choice | What it does |
+| --- | --- |
+| **Gray** | gray, also beside others |
+| **Fire** | from black over red and yellow to white |
+| the colors, and the last box with a dropper | any color. Point at a color to read its name. A check mark is on the one in use |
+
+Fire is hard to read when several channels are added up; the panel says so then.
+
+**All channels.** **Distinct colors** gives the channels that are shown colors that can be told apart, also with red-green color
+blindness, and adds them up. With tritanopia, which is rare, teal and sky blue look much alike. The ranges stay. It needs two or more that are shown.
+
+![Slab 33 beside its MRI and its photo: as it opens, one stain as fire, and with distinct colors; then one stain alone, before and now](../design/mockups/2026-12/display-step7.jpg)
+
+A stain that no one gave a color is gray alone. Beside others it gets one: pink, green and blue for the first three stains of the
+dataset. It is the same one in **Channels** and in views side by side, and the stain keeps it when it is alone again.
+
+### The range beside others
+
+A stain that opens alone has a wide range, from 54 to 8,102. Several stains in this range would add up to nearly white. So where several
+are shown, in **Channels** as in views side by side, each one gets the range that the page measured for it, from the whole plane that you
+opened. It stays when you go to another plane, and when the stain is alone again. A range that you set stays as you set it. The home page,
+links and project files keep the ranges that they carry.
+
+![Slabs 33, 88 and 30 in Channels with three stains, before and now](../design/mockups/2026-12/display-step7b.jpg)
+
+Slab 88 has hardly any signal on this plane. The measured range is then very narrow and shows the noise of the camera and the edges of the
+strips. For YO there was too little to measure, so it keeps the wide range.
+
+### Back to the start
+
+**Original** takes back the colors of all channels and **Add the channels up**. What you showed or hid stays, and so does a range, gamma
+or opacity that you set by hand; the panel says so for range and gamma. A range that the page measured goes back with the colors. **Reset** takes those back too, for one channel. It works in the
+same way however the slab was opened: in gray, as a scene of the home page in colors of its own, or with stains that you added. The
+button is marked while the original colors are on screen. A link to a view with changed colors holds the start too, so **Original** also
+works for the person who opens it, and after a reload. For a link made before 27 December 2026, the start is what the link shows.
+
+## Show, Only and blending
+
+The check box hides a channel. **Only** shows one channel alone; the others keep their own check boxes, which come back when you
+click **Only** again. Ticking another channel ends it too.
+
+With views side by side, the check boxes and **Only** are about the view that you clicked ([above](#views-side-by-side)).
+
+With **Add the channels up** (the default) Neuroglancer adds the channels' colors: where one stain is green and
+another one is magenta, a place that is bright in both is white. With it off, each channel is drawn over the ones before it with its opacity, as
 Neuroglancer does for any stack of image layers.
 
-## Automatic window
+## Auto
 
-**auto** sets a channel's window and gamma from the image in view: the displayed plane of that channel over the field of
-view, read at the finest resolution level at which this is at most 512 x 512 voxels. The window runs from the 0.5th to the
-99.8th percentile of log(I + 1) over the voxels inside the data (counts of 10 or more), and gamma brings the mean of the
-windowed intensity to 0.4, the same form as the exposure program of the models. Zoom into the region you care about first,
-then press **auto**. In a stitched view it reads the stitched slab of that stain at the place in view (the strip under the
-field of view), served by the Neuroglancer page of this tab. A new channel starts with the window 4 to 9; it is not set
-automatically yet.
+**Auto** sets black point, white point and gamma so that the tissue in view uses the range from black to white as evenly as possible. It is
+the same rule for every image, and it knows nothing about the dataset or the stain. It runs only when you press it, and **Reset** goes back.
 
-## Color images
+- **It is about what is in view.** After zooming, press it again: the result is another one. Zoom into the region you care about first.
+- **The empty part does not count** where it is clearly apart from the tissue. The line below the buttons says "Set from the tissue in view". Where
+  the two are not clearly apart, all that is in view counts, so that faint tissue is not lost, and the line says that.
+- **At most 3% of the pixels** become quite black or quite white, together.
+- **No tissue in view**: nothing changes, and the line says so.
+- **Several stains together**: each one gets [its range beside others](#the-range-beside-others). With the range that suits it alone, the sum
+  would be white. For one stain press **Only**, then **Auto**.
 
-A color image from **Open data**, such as a slide in bright or dark field, has other controls in the same panel. It opens as
-stored: nothing changes until you move a slider.
+How even the grays are is one number: the range is cut into 16 equal steps, and the number is 1 when each step holds the same share of the
+pixels and 1/16 when all are in one step. **Auto** tries black and white points and gamma from 0.4 to 3 and keeps those with the largest number. It
+reads at most 512 x 512 pixels of what is in view, and the whole plane, coarser, to find where the tissue begins (`packages/core/src/autolook.ts`).
+In a stitched view it reads the stitched slab of that stain at the place in view; counts under 10 are outside the data.
 
-| Control | What it does |
-| --- | --- |
-| **View** | in color, or one color as gray: red, green, blue or luminance. In dark field one color can show a tracer best |
-| **Invert** | turns the gray view into its negative |
-| **Auto** | sets the black and the white point from the part of the image in view. In bright field the glass becomes nearly white, in dark field the background black |
-| **Reset** | shows the image as stored |
-| **Black point / White point** | what is shown as black and as white |
-| **Brightness, Contrast, Gamma, Saturation** | as usual |
+## Opened images
 
-All of them but saturation act the same on red, green and blue, so the hue stays, up to where a color reaches its maximum.
+An image from **Open data** has the same controls whatever it is. Nothing changes until you move a slider.
 
-- **A dark image** has a line at its upper edge: **Brighten it** does what **Auto** does. After it the same place offers **Show as stored**.
-- **A stack** can hold images of several contrasts, such as Nissl, bright field and dark field. What is good for one is wrong for the
+- **How an image opens**: a color image as stored; a gray one with nearly all of its values between black and white.
+- [**Auto**](#auto) works on them as on the stains. In a color image the controls act the same on red, green and blue (but saturation), so the hue
+  stays, up to where a color reaches its maximum. Of several gray channels that are shown together it makes 0.5% of the chosen one black and 0.2% white.
+- **A dark color image** has a line at its upper edge: **Brighten it** does what **Auto** does. After it the same place offers **Show as stored**.
+- **A stack of color images** can hold several contrasts, such as Nissl, bright field and dark field. What is good for one is wrong for the
   other, so each contrast has its own settings. The panel names the contrast it acts on: that of the image on screen. Side by
   side, each OME-Zarr image has the settings of its contrast. Other files share one set side by side. A stack has four
   sets: a fifth contrast shares the last one.
+- **Images that are open together**: the panel is about the first one. **Adjust** in the list **Images** chooses another.
 - **Links and saved views** keep the settings.
 - They change only what you see. Labels, exports and what a model reads keep the stored values.
-- An image whose colors are stored as separate layers does not have these controls. Its brightness is set in the panel of the viewer.
 
-The code is `packages/core/src/color.ts` (the shader and the automatic values) and `demo/color-ui.js` (the panel).
+The code is `packages/core/src/color.ts` (color images), `packages/core/src/gray.ts` (all others) and `demo/color-ui.js` (the panel).
 
 ## The background
 
-The color around the image is black. The row **Background** in the panel changes it for all views, also in 3-D: black, gray, white, or
-a color of your choice. The tab keeps it for the next image. Links and saved views keep it too, and a link shows its own.
+The color around the image is black. The row **Background** changes it for all views, also in 3-D: black, gray, white, or
+a color of your choice. It is behind **More**. The tab keeps it for the next image. Links and saved views keep it
+too, and a link shows its own.
 
 ## Model results
 
-Model results are Neuroglancer segmentation layers. The panel lists them under **Model results**, with a check box for
+Model results are Neuroglancer segmentation layers. The panel lists them behind **More**, under **Results of models**, with a check box for
 visibility and a slider for the opacity of the segments, next to the channels. They are saved in links like the channels.
+Your own shapes have a line of their own, **Annotations**, at the end of the panel ([guide](GUIDE.md#4-draw-and-label-regions-annotate)).
 
 ![The hierarchical regions model on YO, over the YO + NN composite, listed under Model results](img/channels-overlay.jpg)
 
 ## Models and Python use the first channel
 
 Models and Python code run on one stain: the first channel, which is the main stain. The model's exposure window still
-applies to that channel. To run a model on another stain of the view, click **make model input** on its row: that stain
+applies to that channel. To run a model on another stain of the view, choose it under **Stain it reads** in the settings of the model: that stain
 becomes the main stain and the first channel, the previous one becomes a channel after it, and the sample and session
 stay.
 
@@ -184,7 +246,7 @@ stay.
 
 A shared link (**Copy link to this view**) carries the full Neuroglancer state, so every channel's color, window, gamma,
 opacity, blending and visibility come back. It also carries the panel's own state as `ui.ch` (see [Saved state](#saved-state)),
-which Neuroglancer does not know: the soloed channel, each channel's own visibility under a solo, and the last preset. A link
+which Neuroglancer does not know: the channel shown alone, which others were shown before, and which ones you made gray. It has the start as well, so **Original** and **Reset** work there. A link
 of a single-stain view without channel edits has no `ui.ch` and is the same as before.
 
 ## Saved state
@@ -196,7 +258,6 @@ The panel's state has one JSON form, used in links now and meant for the project
   "v": 1,
   "blend": "additive",
   "solo": "NN slab (10 strips, stitched)",
-  "preset": "red-green",
   "channels": [
     { "layer": "YO slab (10 strips, stitched)", "stain": "YO", "kind": "channel", "color": "#ff0000", "lut": "color",
       "lo": 4, "hi": 10, "contrast": 1, "brightness": 0, "gamma": 1, "opacity": 1, "visible": true },
@@ -211,6 +272,7 @@ The panel's state has one JSON form, used in links now and meant for the project
 - `kind` is `channel` (the channel shader: every control applies), `plain` (the single-stain shader: a color or look-up
   table edit turns it into a channel with the same window) or `custom` (a shader someone wrote: only visibility, opacity
   and blending apply).
+- `gray` is there when a person made a channel gray: it stays gray beside others.
 - `visible` is the channel's own visibility; what is shown also depends on `solo`.
 - `lo`, `hi`, `contrast`, `brightness`, `gamma` and `opacity` are numbers rounded to 3 decimals.
 
@@ -218,14 +280,14 @@ Reading the state (`parseChannelState` in `packages/app/src/channels.ts`) reject
 `channels` array, drops entries that are not channels or overlays (or repeat a layer name), clamps numbers to the ranges of
 the panel's sliders, accepts `#rgb` and a few color names, ignores unknown keys, and keeps at most 16 channels and 64
 overlays. `serializeChannelState` writes it. The Neuroglancer layers stay the source of truth: when a link opens, the panel
-reads the layers and takes only solo, the visibility under it and the preset from `ui.ch`.
+reads the layers and takes only solo, the visibility under it, `gray` and `start` (what **Original** goes back to, when something was changed) from `ui.ch`.
 
 ## Design: one layer per channel
 
 There are two ways to show several stains in Neuroglancer: one image layer per stain, or one volume with
 `num_channels > 1` and a shader that mixes the channels. The viewer uses **one layer per stain**:
 
-- **A muted channel costs nothing.** Neuroglancer does not fetch the data of a hidden layer. With one multi-channel volume
+- **A hidden channel costs nothing.** Neuroglancer does not fetch the data of a hidden layer. With one multi-channel volume
   every chunk request would carry every stain, so looking at one stain would stream two or three.
 - **Each stain keeps its own virtual volume.** The stitched slab of a stain (`virtual/<page token>/slab/<ids>`) has its own strips, seam
   correction and cache, and slabs of two stains of one acquisition can start at different strips (re-imaged or missing
@@ -238,16 +300,16 @@ There are two ways to show several stains in Neuroglancer: one image layer per s
   controls, which the panel follows.
 
 The cost: blending happens in Neuroglancer's layer compositing (additive or over), not in one shader, so a mix that needs
-two stains in one expression (for example a ratio) is not possible. None of the presets needs that.
+two stains in one expression (for example a ratio) is not possible. Nothing here needs that.
 
 The code is split as the [architecture notes](../dev/ARCHITECTURE.md) describe: the pure part (channel shader, reading a
-layer list into channels, presets, solo and mute, the layer edits that show a state, the JSON form, the automatic window)
+layer list into channels, their colors, solo and mute, the layer edits that show a state, the JSON form, the automatic window)
 is `packages/app/src/channels.ts` with unit tests; the viewer core applies display edits to the live layers
-(`ViewerCore.patchLayer` in `packages/core`); the panel is `demo/channels-ui.js`.
+(`ViewerCore.patchLayer` in `packages/core`); the panel is `demo/color-ui.js`, and `demo/channels-ui.js` gives it the stains.
 
 ## Not built yet
 
-- The automatic window is not applied when a channel is added (it starts at 4 to 9): press **auto**.
+- **Auto** does not run by itself, also not when a channel is added.
 - Models and Python read one stain (the first channel); no model uses two stains.
 - Look-up tables: a color or fire. No other maps, no inverted look-up tables.
 - Stains of different acquisitions (other sessions or samples) cannot be channels of one view: that needs registration.

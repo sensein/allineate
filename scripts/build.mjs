@@ -1,6 +1,7 @@
 // Build the migrated TypeScript modules (packages/*) into the plain ES modules the demo pages load (demo/*.js), and bundle the
-// third-party modules the pages run (npm dependencies) into demo/vendor/*.js.
-//   npm run build          write demo/<module>.js and demo/vendor/*
+// third-party modules the pages run (npm dependencies) into demo/vendor/*.js. Joins the dataset files (datasets/*.json) into the list
+// the pages read, demo/collections/index.json (scripts/datasets.mjs).
+//   npm run build          write demo/<module>.js, demo/vendor/* and demo/collections/index.json
 //   npm run build:check    fail if a committed output differs from a fresh build (CI runs this)
 // While the migration is incremental the outputs are committed, so demo/ stays servable as-is (python -m http.server,
 // assemble_pages.sh, the Playwright tests) and the deployed site is byte-for-byte what was reviewed.
@@ -10,6 +11,7 @@ import { build } from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { joinDatasets, LIST, readDatasets } from './datasets.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 /** source module -> generated demo module (ES module; `{ out, format: 'iife' }` for a classic script) */
@@ -20,6 +22,9 @@ const MODULES = {
   'packages/runtime/src/worker.ts': 'demo/runtime-worker.js',
   'packages/annotate/src/trace.ts': 'demo/trace.js',
   'packages/annotate/src/labels.ts': 'demo/labels.js',
+  'packages/annotate/src/proposals.ts': 'demo/proposals.js',
+  'packages/annotate/src/python-run.ts': 'demo/python-run.js',
+  'packages/annotate/src/comments.ts': 'demo/comments.js',
   'packages/annotate/src/project.ts': 'demo/project.js',
   'packages/app/src/review-panel.ts': 'demo/review.js',
   'packages/app/src/share-dialog.ts': 'demo/share.js',
@@ -30,6 +35,7 @@ const MODULES = {
   'packages/core/src/csp.ts': 'demo/csp.js',
   'packages/app/src/modes/index.ts': 'demo/modes.js',
   'packages/core/src/page-token.ts': { out: 'demo/ng-token.js', format: 'iife' },
+  'packages/core/src/ng-early.ts': { out: 'demo/ng-early.js', format: 'iife' },
   'packages/app/src/front/start.ts': { out: 'demo/start.js', format: 'iife' },
   'packages/app/src/front/index.ts': 'demo/front.js',
   'packages/app/src/channels.ts': 'demo/channels.js',
@@ -37,6 +43,8 @@ const MODULES = {
   'packages/app/src/image.ts': 'demo/image.js',
   'packages/app/src/open-data.ts': 'demo/open-data.js',
   'packages/readers/src/worker.ts': 'demo/reader-worker.js',
+  'packages/app/src/regions/index.ts': 'demo/regions.js',
+  'packages/app/src/warnings.ts': 'demo/warnings.js',
   'packages/app/src/compare/index.ts': 'demo/views.js',
   'packages/app/src/compare/set-bar.ts': 'demo/view-sets.js',
 };
@@ -180,6 +188,7 @@ for (const [src, m] of Object.entries(MODULES)) {
   outputs.push([out, await bundle(src, out, format), src]);
 }
 for (const [out, spec] of Object.entries(VENDOR)) outputs.push(...(await vendor(out, spec)));
+outputs.push([LIST, joinDatasets(readDatasets(path.join(ROOT, 'datasets'))), 'datasets/*.json']);
 
 const check = process.argv.includes('--check');
 let stale = 0;

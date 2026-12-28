@@ -341,6 +341,7 @@ def render_card(report) -> str:
         L.append("")
         L += _card_shape(acc)
         for name, s in acc["splits"].items():
+            L += [f"- **Warning**, {name}: {w}" for w in s.get("warnings", ())]
             if s.get("ci_note"):
                 L.append(f"- {name}: {s['ci_note']}.")
             st = [v.get("summary", "ok") for v in (s.get("strata") or {}).values()]
@@ -350,8 +351,7 @@ def render_card(report) -> str:
                          "with no positives (false positives only).")
         L.append(f"- Cutoffs: objective `{acc['settings']['objective']}`, chosen by nested group-wise CV "
                  f"({'on a separate tuning set' if acc.get('tuning') else 'within each split, outer-fold numbers only'}).")
-        L.append("- Macro PR-AUC and ROC-AUC: exact estimates; their CIs come from binned scores and can sit slightly off "
-                 "them. ROC-AUC ignores prevalence; the report gives, per class, the partial ROC-AUC up to the FPR at "
+        L.append("- ROC-AUC ignores prevalence; the report gives, per class, the partial ROC-AUC up to the FPR at "
                  "which false positives equal the positives.")
     L += ["", "### Limits of this evaluation", ""] + [f"- {n}" for n in report.get("notes", [])]
     L += ["", "Full report: `report.html` / `report.json` next to this file.", ""]
@@ -684,14 +684,15 @@ def _accuracy_html(acc):
         unit = "no CI" if not s.get("ci_unit") else (f"no CI ({n_u})" if s["ci"].get("ci_withheld") else f"CI over {n_u}")
         out.append(f"<p>{s['n_items']} views, {s['n_voxels']} evaluated voxels, {unit}"
                    f"{'. ' + _e(s['ci_note']) if s.get('ci_note') else ''}. Positives: {_e(_positives_text(s.get('positives')))}.</p>")
+        out += [f"<div class='callout'>Warning. {_e(w)}</div>" for w in s.get("warnings", ())]
         rows = []
         if s.get("summary", "ok") == "ok":
             rows += [["balanced accuracy", ci(c["balanced_accuracy"]), fmt(r["chance_balanced_accuracy"])],
                      ["macro-F1", ci(c["macro_f1"]), "-"], ["MCC", ci(c["mcc"]), "0"]]
             if "macro_pr_auc" in c:
-                rows.append(["macro PR-AUC (CI from binned scores)", ci(c["macro_pr_auc"]), fmt(r.get("macro_pr_auc_floor"))])
+                rows.append(["macro PR-AUC", ci(c["macro_pr_auc"]), fmt(r.get("macro_pr_auc_floor"))])
             if "macro_roc_auc" in c:
-                rows.append(["macro ROC-AUC (CI from binned scores; ignores prevalence, read with PR-AUC)",
+                rows.append(["macro ROC-AUC (ignores prevalence, read with PR-AUC)",
                              ci(c["macro_roc_auc"]), "0.5"])
             rows.append(["accuracy", fmt(r["accuracy"]), fmt(r["majority_accuracy"])])
         else:

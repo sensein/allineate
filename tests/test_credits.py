@@ -148,7 +148,21 @@ def test_every_section_has_entries_or_says_why_not():
     ai = c["ai"]
     assert ai["summary"] and ai["used_for"] and ai["checking"] and ai["models_in_app"] and ai["not_used_for"]
     assert c["people"]["contributors"] and c["people"]["maintainers"]
+    assert c["project"]["summary"]  # About begins with it, as the front page does (#444)
 
+
+def test_funding_lists_each_award_with_its_page_in_nih_reporter_and_the_readme_says_the_same():
+    """The funding of allineate (#444); the funding of each dataset stays with the dataset."""
+    pp = load()["people"]
+    awards = [f["award"] for f in pp["funding"]]
+    assert awards == ["R24MH117295", "UM1MH134812", "UM1NS132358", "U24MH136628"]
+    for f in pp["funding"]:
+        assert f["title"] and re.fullmatch(r"https://reporter\.nih\.gov/project-details/\d+", f["url"]), f
+    note = pp["funding_note"]
+    assert note.startswith("This work was supported by the National Institutes of Health awards ")
+    assert all(a in note for a in awards)
+    readme = " ".join((ROOT / "README.md").read_text().split())
+    assert note in readme
 
 def test_dandi_dataset_is_credited_with_its_licence():
     d = next(e for e in load()["data"] if e["id"] == "dandi-000108")

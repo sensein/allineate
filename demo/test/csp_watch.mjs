@@ -11,8 +11,9 @@
 // the policy refuses (it grants no 'unsafe-eval'), so watchCsp replaces it with one that polls through evaluateHandle: a
 // function given to evaluate reaches the page through the DevTools protocol, which the policy does not govern.
 // Every context also gets the DANDI API stub (dandi_api_stub.mjs): a request that reaches the live API is reported here
-// with the violations, so no test depends on it.
+// with the violations, so no test depends on it. And the archive's lists of files come from a record (archive_lists.mjs, #414).
 //   const csp = watchCsp(browser);  ...  check('no Content Security Policy violations', csp.ok(), csp.summary());
+import { listsOf } from './archive_lists.mjs';
 import { reached, stubDandiApi } from './dandi_api_stub.mjs';
 const RE = /Content Security Policy|^CSP violation:/;
 
@@ -63,6 +64,7 @@ export function watchCsp(browser, { ignore = [] } = {}) {
     if (seen.has(ctx)) return ctx;
     seen.add(ctx);
     await stubDandiApi(ctx);
+    await listsOf(ctx);
     await ctx.addInitScript(listen);
     ctx.on('page', onPage);
     for (const p of ctx.pages()) onPage(p);
@@ -75,7 +77,7 @@ export function watchCsp(browser, { ignore = [] } = {}) {
     page.once('close', () => { ctx.close().catch(() => {}); });
     return page;
   };
-  const all = () => [...violations, ...reached().map((s) => `the live DANDI API was reached (${s.seen} requests, ${s.stubbed} stubbed)`)];
+  const all = () => [...violations, ...reached().map((s) => `the live DANDI API was reached (${s.live.length} of ${s.seen} requests: ${s.live[0]})`)];
   return {
     violations, install,
     ok: () => all().length === 0,

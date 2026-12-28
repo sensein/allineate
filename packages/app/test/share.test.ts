@@ -2,6 +2,7 @@ import { ANONYMIZED_MESSAGE } from '@hwseg/annotate';
 import { encodeParams, type LayerSpec, type ViewState } from '@hwseg/core';
 import { describe, expect, it } from 'vitest';
 import {
+  commentsLine,
   describeKeptNames,
   describeLabelExport,
   describeLink,
@@ -15,6 +16,7 @@ import {
   otherIdentifiers,
   pythonLines,
   runOf,
+  typedNames,
   shownName,
 } from '../src/index.js';
 
@@ -80,6 +82,22 @@ describe('linkContents / describeLink', () => {
     expect(lines).toContain('Python annotation layer "py: centroids": 3 points');
     expect(lines.some((l) => /2 traced outlines/.test(l))).toBe(true);
   });
+  it('says the names that somebody typed for shapes, and takes a damaged description for none', () => {
+    const outline = (d: unknown) => ({ description: typeof d === 'string' ? d : JSON.stringify(d) });
+    const of = (...ds: unknown[]) =>
+      linkContents({ layers: [{ name: 'trace outlines', type: 'annotation', annotations: ds.map(outline) } as LayerSpec] });
+    const c = of(
+      { sid: 'a', name: 'Ann Smith did this' },
+      { sid: 'b' },
+      { sid: 'c', name: 'Left edge' },
+      { sid: 'd', name: 7 },
+      'not json',
+      null,
+    );
+    expect([c.outlines, c.names]).toEqual([6, ['Ann Smith did this', 'Left edge']]);
+    expect(describeLink(c)).toContain('names typed for 2 shapes: free text, as written');
+    expect(describeLink(of({ sid: 'b' })).join()).not.toMatch(/typed/);
+  });
   it('says only the view for an empty view', () => {
     expect(describeLink(linkContents({}))).toHaveLength(1);
     expect(hasPython(linkContents({}))).toBe(false);
@@ -135,6 +153,20 @@ describe('describeLabelExport', () => {
     expect(lines.some((l) => /annotator "e2e person".*export time 2026-12-17T10:00:03Z/.test(l))).toBe(true);
     expect(lines.some((l) => /loaded from a file keep their provenance: "earlier person" \(2026-12-01T09:00:00Z\)/.test(l))).toBe(true);
     expect(lines.some((l) => /version history authors: e2e person/.test(l))).toBe(true);
+  });
+  it('says how many shapes are lines or outlines without an area', () => {
+    const drawn = (fill: boolean) => ({ properties: { tool: 'trace', fill } });
+    const lines = (l: object[]) => describeLabelExport({ ...doc, annotations: l } as never, since, until);
+    expect(lines([drawn(false), drawn(true), drawn(false)])).toContain('2 shapes are not filled: outlines only, no area');
+    expect(lines([drawn(false)])).toContain('1 shape is not filled: outlines only, no area');
+    expect(lines([drawn(true), {}]).join()).not.toMatch(/not filled/);
+  });
+  it('says how many shapes have a name that somebody typed, also in what stays without the current name', () => {
+    const named = { ...doc, annotations: [{ properties: { name: 'Ann Smith did this' } }, { properties: {} }, {}] };
+    expect(typedNames(named)).toEqual(['Ann Smith did this']);
+    expect(describeLabelExport(named, since, until)).toContain('names typed for 1 shape: free text, as written');
+    expect(describeLabelExport(doc, since, until).join()).not.toMatch(/typed/);
+    expect(describeKeptNames(named, 'Bob').lines.join()).toContain('names typed for shapes (1)');
   });
   it("takes a loaded record dated in the future for a loaded one, not for the person's own", () => {
     const future = {
@@ -207,10 +239,27 @@ describe('namesInLabels / describeKeptNames ("Omit my current name", review of #
     ]);
     expect(describeKeptNames({ annotations: [{ author: 'Carol' }] }, 'Bob').lines[0]).toBe('"Carol": annotations[].author');
   });
+  it('lists who edited a loaded shape (properties.edited_by, #254) among the names that stay', () => {
+    const doc = {
+      annotations: [
+        { author: 'Carol', properties: { edited_by: 'Dave' } },
+        { author: 'Dave', properties: { edited_by: 'anonymous' } },
+        { properties: 'x' },
+      ],
+    };
+    expect(namesInLabels(doc)).toEqual([
+      { name: 'Carol', fields: ['annotations[].author'] },
+      { name: 'Dave', fields: ['annotations[].author', 'annotations[].properties.edited_by'] },
+    ]);
+    expect(describeKeptNames({ annotations: [{ author: 'Carol', properties: { edited_by: 'Dave' } }] }, 'Bob').lines.slice(0, 2)).toEqual([
+      '"Carol": annotations[].author',
+      '"Dave": annotations[].properties.edited_by',
+    ]);
+  });
   it('lists what else may identify someone: messages, pseudonymous ids in set names, signing records', () => {
     expect(otherIdentifiers(omitted)).toEqual([
       'version messages (2)',
-      'pseudonymous author ids in label set names (a7)',
+      'pseudonymous author ids in the names of label sets and in shape ids (a7)',
       'signing keys and signatures (1 provenance record)',
     ]);
     expect(otherIdentifiers({ label_sets: { regions: {} }, provenance: [{ params: { level: 3 } }] })).toEqual([]);
@@ -233,7 +282,8 @@ describe('namesInLabels / describeKeptNames ("Omit my current name", review of #
       '"alice.old": provenance[].params.exported_annotator',
       '"Alice A.": history[].author',
       '"Alice Liddell": provenance[].notes (free text)',
-      'also kept as written: version messages (2); pseudonymous author ids in label set names (a7); signing keys and signatures (1 provenance record)',
+      'also kept as written: version messages (2); pseudonymous author ids in the names of label sets and in shape ids (a7); ' +
+        'signing keys and signatures (1 provenance record)',
       'A de-identified export, which would remove every name, is not built yet (issues #121 and #129).',
     ]);
     expect(k.lines.some((l) => l.includes('Bob'))).toBe(false);
@@ -254,5 +304,47 @@ describe('namesInLabels / describeKeptNames ("Omit my current name", review of #
     expect(k.intro).toContain('instead of "B?ob"');
     expect(shownName('a\nb\u2028c\u0007d\ue000e caf\u00e9')).toBe('a?b?c?d?e caf\u00e9');
     expect(shownName('x'.repeat(130))).toBe('x'.repeat(120) + '…');
+  });
+});
+
+describe('comments on shapes (#462)', () => {
+  const rec = (by: string, text: string) => ({
+    id: 'k3J9xQ_w0bTz5LrA',
+    shape: 's1',
+    by,
+    at: '2026-12-25T21:18:13.123Z',
+    kind: 'comment.add',
+    text,
+  });
+  const doc = {
+    annotations: [
+      { id: 's1', properties: { records: [rec('Ana', 'Is this the edge?')] } },
+      { id: 's2', properties: {} },
+    ],
+  };
+  it('a file says that it holds them, and who wrote them', () => {
+    expect(commentsLine([doc, doc])).toBe('2 comments on 2 shapes: free text, as written');
+    expect(commentsLine([{ annotations: [{ id: 's2' }, null] }, {}])).toBe('');
+    expect(describeLabelExport(doc as never, '2026-01-01', '2026-01-02')).toContain('1 comment on 1 shape: free text, as written');
+    expect(namesInLabels(doc)).toEqual([{ name: 'Ana', fields: ['annotations[].properties.records[].by'] }]);
+    expect(otherIdentifiers(doc)).toEqual(['the texts of comments (1)']);
+  });
+  it('the history of a shape names who edited or deleted it, who drew it, and who made what an edit replaced (#451)', () => {
+    const from = { source: 'human', annotator: 'Ana' };
+    const shape = { id: 's1', properties: { records: [{ ...rec('Ben', ''), kind: 'shape.outline', text: undefined, from }] } };
+    const gone = [
+      { id: 'gone0001', shape: 's2', by: 'Cy', at: '2026-12-26T10:00:00.000Z', kind: 'shape.delete', of: 's2', author: 'Dee', from },
+    ];
+    expect(namesInLabels({ annotations: [shape], records: gone })).toEqual([
+      { name: 'Ben', fields: ['annotations[].properties.records[].by'] },
+      { name: 'Ana', fields: ['annotations[].properties.records[].from.annotator', 'records[].from.annotator'] },
+      { name: 'Cy', fields: ['records[].by'] },
+      { name: 'Dee', fields: ['records[].author'] },
+    ]);
+  });
+  it('a list that is no list of comments is none', () => {
+    const odd = { annotations: [{ properties: { records: 'x' } }, { properties: { records: [null, 7, { by: 3 }] } }] };
+    expect(commentsLine([odd])).toBe('');
+    expect(namesInLabels(odd)).toEqual([]);
   });
 });

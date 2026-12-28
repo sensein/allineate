@@ -18,6 +18,7 @@ import fs from 'fs';
 import path from 'path';
 import { ctl, inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 import { watchCsp } from './csp_watch.mjs';
+import { copyOnlyInClick, viewIn } from './link.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8495), T0 = Date.now();
 const ORIGIN = `http://127.0.0.1:${PORT}`;
@@ -43,6 +44,7 @@ async function fresh(tag, url, init = null) {
   const ctx = await browser.newContext({ viewport: VIEW, acceptDownloads: true });
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: ORIGIN });
   if (init) await ctx.addInitScript(init.fn, init.arg);
+  await ctx.addInitScript(copyOnlyInClick);                                       // the button of the notice is the click, too (#466)
   const page = await ctx.newPage(), t = { ctx, page, tag, errs: [], dialogs: [] };
   page.on('pageerror', (e) => t.errs.push(`pageerror: ${e.message.slice(0, 200)}`));
   page.on('dialog', async (d) => { t.dialogs.push(d.message().slice(0, 200)); await d.dismiss(); });
@@ -64,7 +66,7 @@ const events = (f) => f.evaluate(() => window.__hwNg.events.map((e) => e.msg));
 const decodeId = (id) => JSON.parse(Buffer.from(id, 'base64url').toString('utf8'));
 const srcOf = (l) => String((l.source && l.source.url) || l.source);
 /** the layers of a copied link with the run parameters of our segmentation layers */
-const layersOf = (url) => JSON.parse(decodeURIComponent(new URL(url).hash.replace(/^#s=/, ''))).ng.layers.map((l) => {
+const layersOf = (url) => viewIn(url).ng.layers.map((l) => {
   const m = srcOf(l).match(/\/virtual\/(?:[0-9a-f]{32}\/)?seg\/([A-Za-z0-9_-]+)/);   // with or without a page token (#73)
   return { name: l.name, type: l.type, params: m ? decodeId(m[1]) : null, points: (l.annotations || []).length };
 });

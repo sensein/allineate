@@ -32,20 +32,28 @@ import json
 import math
 import os
 import re
+import shutil
 import zlib
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from itertools import product
+from itertools import pairwise, product
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 SCHEMA = "hwseg.labels"
-SCHEMA_VERSION = "1.3.0"
-# The annotation-merge conventions (issue #25; docs/labels/SCHEMA.md, "Conventions added in 1.3.0") apply to documents
-# marked MERGE_RULES or later. An older document keeps its meaning: see _from_1_2 and LabelDocument.from_dict.
-MERGE_RULES = (1, 3, 0)
-LEGACY_1_2 = "legacy_1_2"  # where reading a document older than 1.3.0 moves what 1.3.0 would read differently
+# 1.5.0: the records of shapes that are no longer in the document, `records`, and the history of each shape (issue #451)
+# 1.6.0: a shape may lie on a tilted plane (issue #461)
+SCHEMA_VERSION = "1.6.0"
+# What a document without a shape on a tilted plane is written as: it is the same as before 1.6.0, so older readers open it
+PLAIN_VERSION = "1.5.0"
+# The oldest label format this library opens. 1.4.0 changed what an outline marks (holes and separate pieces, and a
+# polygon without its fill marks nothing), and there is no release before it, so an older document is refused with a
+# message, not read in another way (docs/labels/SCHEMA.md, "Compatibility").
+OLDEST_VERSION = "1.4.0"
+# The author of the version LabelDocument.from_dict records when it rewrites a document whose stored version held (#261)
+REREAD_AUTHOR = SCHEMA
 PROJECT_SCHEMA = "hwseg.project"
 PROJECT_SCHEMA_VERSION = "0.1.0"
 
@@ -79,7 +87,8 @@ LIMITS = {
     "label_bytes": 2 ** 31,         # decoded bytes of all stored chunks, from the declared shapes
     "provenance": 65535,            # provenance records (their ids are uint16 voxel values)
     "annotations": 200000,
-    "outline_points": 10000,        # points of one polygon or polyline (MAX_VERTICES of the page's tracing)
+    "records": 200000,              # the records of shapes that are no longer in the document (issue #451)
+    "outline_points": 10000,        # points of one polygon, all its rings together, or polyline (MAX_VERTICES of the page's tracing)
 }
 _DTYPE_BYTES = {"uint8": 1, "uint16": 2, "uint32": 4}
 
@@ -127,7 +136,7 @@ def limit_errors(d: Any, limits: dict | None = None) -> list[str]:
         return []
     e = []
     for key, cap, what in (("label_sets", "label_sets", "label sets"), ("provenance", "provenance", "records"),
-                           ("annotations", "annotations", "annotations")):
+                           ("annotations", "annotations", "annotations"), ("records", "records", "records")):
         v = d.get(key)
         if isinstance(v, (list, dict)) and len(v) > lim[cap]:
             e.append(f"{key}: {len(v)} {what} (limit {lim[cap]})")
@@ -150,6 +159,11 @@ def limit_errors(d: Any, limits: dict | None = None) -> list[str]:
             pts = g.get(key) if isinstance(g, dict) else None
             if isinstance(pts, list) and len(pts) > lim["outline_points"]:
                 e.append(f"annotations[{i}].geometry.{key}: {len(pts)} points (limit {lim['outline_points']})")
+        rings = g.get("rings_um") if isinstance(g, dict) else None
+        if isinstance(rings, list):
+            n = sum(len(r) for r in [g.get("vertices_um"), *rings] if isinstance(r, list))
+            if max(n, len(rings)) > lim["outline_points"]:
+                e.append(f"annotations[{i}].geometry.rings_um: {n} points in {len(rings) + 1} rings (limit {lim['outline_points']})")
     return e
 
 
@@ -549,14 +563,15 @@ class Annotation:
 
     type = point (``position_um``), polyline (``points_um``, optional ``radius_um``; vessel centrelines),
     polygon (``plane`` = {"axis": "z"|"y"|"x", "position_um": v}, ``vertices_um`` 2-D in the other two axes, in order),
+    since 1.6.0 also ``plane`` = {"point_um", "a", "b"}, a tilted plane (:func:`is_tilted`),
+    since 1.4.0 with ``rings_um``, more rings for holes and further pieces (:func:`polygon_rings`),
     box (``min_um``, ``max_um``). ``label_set`` + ``instance`` optionally link it to a voxel instance.
 
     Since 1.1.0 (vector shapes, issue #145): a polyline may be bound to a plane (``plane``, as a polygon's; every point lies on
     it); ``label`` is a label record (``source``: list | ontology | text, ``text``, and ``list`` / ``class`` / ``term`` ...),
     ``author`` and ``created`` say who drew the annotation and when. Since 1.2.0 (issue #148) a label's ``term`` is a CURIE,
     its ``iri`` an absolute http(s) IRI, and an ontology label names its term, IRI and ``ontology`` (``version``: the
-    release). Keys this version does not know are kept in ``extra`` and written back, so a newer minor version's fields
-    survive a round trip.
+    release). Keys this version does not know are kept in ``extra`` and written back.
     """
 
     id: str
@@ -597,7 +612,323 @@ _ANNOTATION_KEYS = frozenset({"id", "type", "class", "prov", "geometry", "label_
 LABEL_SOURCES = ("list", "ontology", "text")
 SHAPE_KINDS = ("line", "polygon", "freehand")   # properties.kind of the viewer's traced shapes (issue #145)
 _KNOWN_KEYS = frozenset({"schema", "schema_version", "doc_id", "volume", "classes", "provenance", "label_sets",
-                         "annotations", "version", "history", "extra"})
+                         "annotations", "records", "numbers", "version", "history", "extra"})
+_LABEL_CODE = re.compile(r"[0-9a-f]{8}")
+
+
+def join_numbers(*lists) -> dict[str, int]:
+    """The highest number that a shape of each label ever got, over several documents: ``{code of the label: number}``
+    (``numbers``; docs/labels/SCHEMA.md). What is no such entry is left out."""
+    out: dict[str, int] = {}
+    for d in lists:
+        for k, n in d.items() if isinstance(d, dict) else ():
+            if _LABEL_CODE.fullmatch(str(k)) and type(n) is int and 1 <= n <= 1_000_000:
+                out[k] = max(n, out.get(k, 0))
+    return dict(sorted(out.items()))
+
+
+_RECORD_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
+_RECORD_KIND = re.compile(r"[a-z]{1,20}\.[a-z_]{1,30}")
+_RECORD_FIELD = re.compile(r"[a-z][a-z0-9_]{0,39}")
+_RECORD_TIME = re.compile(r"(20\d\d)-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z")
+ANONYMOUS = "anonymous"   # the name on what was written without one, or saved without names (records.ts NO_NAME)
+_NAMED_FIELDS = frozenset({"by", "author", "annotator"})   # a name goes before ANONYMOUS in these
+
+
+def _is_text(v, n: int) -> bool:
+    """1 to ``n`` characters, without half a character (records.ts ``isText``)."""
+    return isinstance(v, str) and 0 < len(v) <= n and not any(0xD800 <= ord(c) <= 0xDFFF for c in v)
+
+
+def _size_of(v, deep: int = 0) -> float:
+    """How much a value of a record holds (records.ts ``sizeOf``): characters and values; infinite for one that a record
+    cannot have. Only texts, whole numbers, true, false, null, and lists and objects of them, four levels deep."""
+    if isinstance(v, str):
+        return math.inf if any(0xD800 <= ord(c) <= 0xDFFF for c in v) else len(v)
+    if v is None or isinstance(v, bool) or (isinstance(v, (int, float)) and abs(v) <= 2 ** 53 - 1 and float(v).is_integer()):
+        return 1
+    if not isinstance(v, (dict, list)) or deep >= 4:
+        return math.inf
+    if isinstance(v, list):
+        return sum(1 + _size_of(x, deep + 1) for x in v)
+    return sum(_size_of(k) + _size_of(x, deep + 1) for k, x in v.items())
+
+
+def _is_time(v) -> bool:
+    if not (isinstance(v, str) and _RECORD_TIME.fullmatch(v)):
+        return False
+    try:
+        _dt.datetime.strptime(v, "%Y-%m-%dT%H:%M:%S.%fZ")
+    except ValueError:
+        return False
+    return True
+
+
+def is_record(r) -> bool:
+    """Whether ``r`` looks like a record of a shape (issues #462, #451; packages/annotate/src/records.ts ``isRec``): an object
+    with an ``id``, a ``kind`` (``word.word``), the ``shape``, who (``by``) and when (``at``, UTC with milliseconds, years
+    2000 to 2099), at most 20 fields with plain names, and at most 10,000 characters and values. Only such objects are read
+    as records; anything else is left where it was."""
+    return (isinstance(r, dict) and len(r) <= 20 and all(isinstance(k, str) and _RECORD_FIELD.fullmatch(k) for k in r)
+            and isinstance(r.get("id"), str) and bool(_RECORD_ID.fullmatch(r["id"]))
+            and isinstance(r.get("kind"), str) and bool(_RECORD_KIND.fullmatch(r["kind"]))
+            and _is_text(r.get("shape"), 300) and _is_text(r.get("by"), 200) and _is_time(r.get("at"))
+            and _size_of(r) <= 10_000)
+
+
+def _text_of(v) -> str:
+    """A value as one text whatever the order of its keys, as records.ts ``textOf`` writes it."""
+    if isinstance(v, list):
+        return "[" + ",".join(_text_of(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{" + ",".join(json.dumps(k, ensure_ascii=False) + ":" + _text_of(v[k]) for k in sorted(v)) + "}"
+    return json.dumps(v, ensure_ascii=False)
+
+
+def _join_fields(a: dict, b: dict) -> dict:
+    out = dict(a)
+    for k, y in b.items():
+        if k not in out:
+            out[k] = y
+            continue
+        x = out[k]
+        if k == "from" and isinstance(x, dict) and isinstance(y, dict):
+            out[k] = _join_fields(x, y)
+        elif k in _NAMED_FIELDS and (x == ANONYMOUS) != (y == ANONYMOUS):
+            out[k] = y if x == ANONYMOUS else x
+        elif (y > x if isinstance(x, str) and isinstance(y, str) else _text_of(y) > _text_of(x)):
+            out[k] = y
+    return out
+
+
+def same_record(a: dict, b: dict) -> dict:
+    """One record from two copies of it (records.ts ``sameRec``): the earlier one whole when their times differ; else, field
+    by field, a value before none, a name before "anonymous" (``by``, ``author``, ``from.annotator``), and else the larger
+    one, so that the order of the copies does not matter."""
+    if a.get("at") != b.get("at"):
+        return a if str(a.get("at")) < str(b.get("at")) else b
+    return _join_fields(a, b)
+
+
+def join_records(*lists) -> list[dict]:
+    """Records of shapes (issues #462, #451) from several copies, each once (by ``kind`` and ``id``, :func:`same_record`), in
+    the order of time (``at``, then ``id``, then ``kind``), as the page joins them. Only what :func:`is_record` takes is read;
+    what a record means is for the reader of its kind. tests/fixtures/history/join.json holds the cases for both."""
+    out: dict = {}
+    for lst in lists:
+        for r in lst or ():
+            if is_record(r):
+                key = (r["kind"], r["id"])
+                out[key] = copy.deepcopy(r) if key not in out else same_record(out[key], copy.deepcopy(r))
+    return sorted(out.values(), key=lambda r: (r["at"], r["id"], r["kind"]))
+
+
+# ---- the records of one shape as the page reads them (packages/annotate/src/comments.ts readRecords, issue #462), and copies
+# of one shape (issue #469). The rules of comments are those of docs/labels/SCHEMA.md, "Comments"
+COMMENT_LIMITS = {"text": 4000, "shape": 200, "others": 1000}   # characters of a text, comments of a shape, records of other kinds
+_COMMENT_KINDS = frozenset({"comment.add", "comment.edit", "comment.delete", "thread.resolve", "thread.open"})
+_WAS = "comment.was"
+
+
+def _is_id(v) -> bool:
+    return isinstance(v, str) and bool(_RECORD_ID.fullmatch(v))
+
+
+def _in_time(r: dict) -> tuple:
+    return r["at"], r["id"], r["kind"]
+
+
+def _known(r: dict, n: int) -> bool:
+    """The rules of each kind of comment record (comments.ts ``isKnown``); a text that no longer stands is missing."""
+    k = r["kind"]
+    if k == _WAS:
+        return _is_id(r.get("of")) and _is_text(r.get("text"), n)
+    if k not in _COMMENT_KINDS:
+        return True
+    if k == "comment.add":
+        return ("text" not in r or _is_text(r["text"], n)) and ("to" not in r or _is_id(r["to"]))
+    if k == "comment.delete" and "own" in r and r["own"] is not True:
+        return False
+    return _is_id(r.get("of")) and (k != "comment.edit" or _is_text(r.get("text"), n))
+
+
+def _by_writer(add: dict, r: dict) -> bool:
+    return r.get("own") is True and (r["by"] == add["by"] or ANONYMOUS in (r["by"], add["by"]))
+
+
+def _by_comment(lst: list[dict]) -> dict[str, dict]:
+    """What stands of each comment: its ``add``, the last ``edit``, the deletion that counts (``gone``) and the last ``state``."""
+    said = {r["id"]: {"add": r} for r in lst if r["kind"] == "comment.add"}
+    for r in lst:
+        k = r["kind"]
+        c = said.get(r["of"]) if k in _COMMENT_KINDS and k != "comment.add" else None
+        if c is None:
+            continue
+        if k == "comment.delete":
+            old = c.get("gone")
+            if old is None or _by_writer(c["add"], old) == _by_writer(c["add"], r):
+                c["gone"] = r if old is None or _in_time(r) < _in_time(old) else old
+            elif _by_writer(c["add"], r):
+                c["gone"] = r
+        else:
+            slot = "edit" if k == "comment.edit" else "state"
+            if slot not in c or _in_time(c[slot]) < _in_time(r):
+                c[slot] = r
+    return said
+
+
+def _once(lst: list[dict]) -> list[dict]:
+    """Each record once (comments.ts ``once``): one about a comment is the same only when it is about the same one, and where
+    the last one counts, of the same time. Without the earlier texts of comments that their writers deleted."""
+    def also(r):
+        k = r["kind"]
+        if k == _WAS:
+            return f"{r['of']} {r['text']}"
+        if k not in _COMMENT_KINDS or k == "comment.add":
+            return ""
+        return f"{r['of']} {'' if k == 'comment.delete' else r['at']}"
+    out: dict = {}
+    for r in lst:
+        key = (r["kind"], r["id"], also(r))
+        out[key] = same_record(out[key], r) if key in out else r
+    lst = sorted(out.values(), key=_in_time)
+    said = _by_comment(lst)
+    wiped = {i for i, c in said.items() if "gone" in c and _by_writer(c["add"], c["gone"])}
+    return [r for r in lst if r["kind"] != _WAS or r["of"] not in wiped]
+
+
+def _standing(lst: list[dict], limits: dict) -> list[dict]:
+    """What is kept (comments.ts ``standing``): what stands, the earliest comments up to the limit, in the order of time."""
+    out = []
+    for c in sorted(_by_comment(lst).values(), key=lambda c: _in_time(c["add"]))[: limits["shape"]]:
+        add = {k: v for k, v in c["add"].items() if k != "text"} if "gone" in c or "edit" in c else c["add"]
+        out += [add, *(c[k] for k in ("edit", "gone", "state") if k in c and not (k == "edit" and "gone" in c))]
+    return sorted(out + [r for r in lst if r["kind"] not in _COMMENT_KINDS][: limits["others"]], key=_in_time)
+
+
+def read_records(v, limits: dict = COMMENT_LIMITS) -> tuple[list[dict], int]:
+    """The records of one shape as the page reads them (comments.ts ``readRecords``): what breaks a rule or is over the limit
+    is left out, and of each comment only what still stands is kept. It looks at this list alone, so lists read this way can
+    be joined in any order. Gives the records and how many were left out, beyond those that no longer stand."""
+    if v is None:
+        return [], 0
+    if not isinstance(v, list):
+        return [], 1
+    good = [copy.deepcopy(r) for r in v if is_record(r) and _known(r, limits["text"])]
+    lst = _once(good)
+    said = _by_comment(lst)
+
+    def stands(r):                                                       # a comment without a text that nothing took away is not one
+        k = r["kind"]
+        if k not in _COMMENT_KINDS:
+            return True
+        c = said.get(r["id"] if k == "comment.add" else r["of"])
+        return c is not None and ("text" in c["add"] or "edit" in c or "gone" in c)
+    fine = [r for r in lst if stands(r)]
+    over = max(0, sum(r["kind"] == "comment.add" for r in fine) - limits["shape"])
+    others = max(0, sum(r["kind"] not in _COMMENT_KINDS for r in fine) - limits["others"])
+    return _standing(fine, limits), len(v) - len(good) + len(lst) - len(fine) + over + others
+
+
+_TALK = _COMMENT_KINDS | {_WAS}                    # what copies of a shape share (#469); the history and other kinds are each copy's own
+_NO_CUT = {"text": COMMENT_LIMITS["text"], "shape": 10 ** 9, "others": 10 ** 9}
+
+
+def _text_now(c: dict):
+    return None if "gone" in c else (c.get("edit") or c["add"]).get("text")
+
+
+def _by_another(c: dict) -> bool:
+    """Whether what took the text of a comment away or replaced it is not by its writer."""
+    add, e = c["add"], c.get("gone") or c.get("edit")
+    if e is None:
+        return False
+    if "gone" in c:
+        return not _by_writer(add, e)
+    return e["by"] != add["by"] and ANONYMOUS not in (e["by"], add["by"])
+
+
+def join_copies(lists, limits: dict = COMMENT_LIMITS) -> tuple[list[list], list[int]] | None:
+    """The records of the copies of one shape (issue #469; comments.ts ``joinTalk``): each keeps its own history, and all get the
+    comments of all, read as one list is read. A text that one copy has and somebody other than its writer took away or replaced
+    in another stays as ``comment.was``, as when comments are added from a file. Records that break a rule stay where they were,
+    at the end of their copy. Gives the new list of each copy, and how many records of each were left out (comments without a
+    text); None when together they would be more than a shape can have: then each copy keeps its own. The order of the lists
+    does not matter, and joining the result again changes nothing."""
+    lists = list(lists)
+    read = [read_records(lst, _NO_CUT) for lst in lists]
+    own = [[r for r in got if r["kind"] not in _TALK] for got, _ in read]
+    talk = read_records([r for got, _ in read for r in got if r["kind"] in _TALK], _NO_CUT)[0]
+    said, was = _by_comment(talk), []
+    for got, _ in read:
+        for i, old in _by_comment(got).items():
+            had, c = _text_now(old), said.get(i)
+            if had is not None and c is not None and _text_now(c) != had and _by_another(c):
+                r = old.get("edit") or old["add"]
+                was.append({"id": r["id"], "shape": r["shape"], "by": r["by"], "at": r["at"], "kind": _WAS, "of": i, "text": had})
+    talk = read_records(talk + was, _NO_CUT)[0]
+    others = sum(r["kind"] not in _COMMENT_KINDS for r in talk)
+    if sum(r["kind"] == "comment.add" for r in talk) > limits["shape"] or any(len(o) + others > limits["others"] for o in own):
+        return None
+    aside = [[copy.deepcopy(r) for r in (lst if isinstance(lst, list) else ()) if not (is_record(r) and _known(r, limits["text"]))]
+             for lst in lists]
+    return ([sorted(o + copy.deepcopy(talk), key=_in_time) + x for o, x in zip(own, aside)],
+            [n - len(x) for (_, n), x in zip(read, aside)])
+
+
+def _field(a, k: str):
+    return a.get(k) if isinstance(a, dict) else getattr(a, k, None)
+
+
+def shape_id(a, had: dict | None = None) -> str | None:
+    """The id that an annotation had in the file it was drawn in (issue #469): ``properties.shape`` when its id is that id or ends
+    with "/" and it (a merge writes ``<person>/<id>``), else ``had[id]`` (hwseg.merge), else its id."""
+    aid, props = _field(a, "id"), _field(a, "properties") or {}
+    same = props.get("shape") if isinstance(props, dict) else None
+    if isinstance(same, str) and same and isinstance(aid, str) and (aid == same or aid.endswith("/" + same)):
+        return same
+    return (had or {}).get(aid) or aid
+
+
+def shape_key(a, had: dict | None = None) -> tuple[str, str, str] | None:
+    """The shape that an annotation (an :class:`Annotation` or its dict) is a copy of (issue #469): the id it had in its file
+    (:func:`shape_id`), who drew it (``author``, none for a model's shape) and when (``created``). Two copies with the same key
+    are one shape. None without an id or a time: such a shape is only itself."""
+    sid, author, created = shape_id(a, had), _field(a, "author") or "", _field(a, "created")
+    return (sid, author, created) if all(isinstance(x, str) for x in (sid, author, created)) and sid and created else None
+
+
+def join_same_shapes(annotations: Iterable, had: dict | None = None) -> dict:
+    """Copies of one shape (issue #469; :func:`shape_key`), as a merge makes them when two files have the shape: each keeps its
+    outline and its history, and each gets ``properties.shape`` (the id it had in its file) and the comments of all copies
+    (:func:`join_copies`). A shape with one copy stays as it is. The order of the annotations does not matter, and a second call
+    changes nothing. ``had``: annotation id -> the id it had in its file (hwseg.merge). Changes the annotations in place. Gives
+    ``joined`` (shapes with more than one copy), ``apart`` (those whose copies together would be more than a shape can have:
+    each keeps its own) and ``left_out`` (annotation id -> records left out). packages/annotate/src/same.ts does the same
+    (tests/fixtures/history/same.json)."""
+    by: dict[tuple, list] = {}
+    for a in annotations:
+        if (key := shape_key(a, had)) is not None:
+            by.setdefault(key, []).append(a)
+    done: dict = {"joined": 0, "apart": 0, "left_out": {}}
+    for key, copies in by.items():
+        if len(copies) < 2:
+            continue
+        got = join_copies([(_field(c, "properties") or {}).get("records") for c in copies])
+        done["joined" if got else "apart"] += 1
+        for i, c in enumerate(copies):
+            props = {**(_field(c, "properties") or {}), "shape": key[0]}
+            if got:
+                props.pop("records", None)
+                if got[0][i]:
+                    props["records"] = got[0][i]
+                if got[1][i]:
+                    done["left_out"][_field(c, "id")] = got[1][i]
+            if isinstance(c, dict):
+                c["properties"] = props
+            else:
+                c.properties = props
+    return done
 
 
 class LabelDocument:
@@ -609,9 +940,17 @@ class LabelDocument:
         self.label_sets: dict[str, LabelSet] = {}
         self.annotations: dict[str, Annotation] = {}
         self.provenance: dict[int, Provenance] = {}
+        # whether the version held in the form the document was read from (verify_stored; issue #261): None when it was
+        # not read, or had no version, or was committed since. verify_version is false while it is False.
+        self.stored_version_held: bool | None = None
         self.version: dict | None = None
         self.history: list[dict] = []
-        self.extra: dict = {}  # unknown keys from newer minor versions, preserved on round trip
+        # the records of shapes that are no longer in the document (label schema 1.5.0, issue #451): each with its
+        # shape.delete, so that the history of a shape stays when it is deleted, joined or split; kept as they are
+        self.records: list[dict] = []
+        # the highest number that a shape of each label ever got, by the code of the label, so that none is given twice
+        self.numbers: dict[str, int] = {}
+        self.extra: dict = {}  # unknown keys, preserved on round trip
 
     # -- provenance
     def add_provenance(self, source: str, *, date: str | None = None, **kw) -> int:
@@ -721,7 +1060,7 @@ class LabelDocument:
             raise SchemaError(f"annotation id {aid} exists")
         a = Annotation(aid, type, class_id(cls), prov, copy.deepcopy(geometry), label_set, instance,
                        dict(properties or {}), copy.deepcopy(label), author, created)
-        errs = _validate_annotation(a.to_dict(), f"annotations[{aid}]", True, self.volume.voxel_size_um)
+        errs = _validate_annotation(a.to_dict(), f"annotations[{aid}]", self.volume.voxel_size_um)
         if errs:
             raise SchemaError(errs)
         self.annotations[aid] = a
@@ -730,8 +1069,11 @@ class LabelDocument:
     def rasterize_annotation(self, ann_id: str, set_name: str, prov: int | None = None) -> int:
         """Burn a polygon or box annotation into a label set (MicroDraw polygons -> label rasters).
         Returns the number of voxels written. Points and polylines are not rasterised here.
+        Nor is a polygon that is not filled (``properties["fill"] = false``, an outline alone); a box always is.
         An erase outline (``properties["mode"] == "subtract"``) erases its voxels (sets 0) instead of painting its class."""
         a = self.annotations[ann_id]
+        if is_outline_only(a):  # an outline without a fill marks no voxels
+            return 0
         mask, region = annotation_mask(a, self.volume)
         if mask is None or not mask.any():
             return 0
@@ -751,10 +1093,15 @@ class LabelDocument:
         return int(mask.sum())
 
     # -- (de)serialisation
+    @property
+    def schema_version(self) -> str:
+        """The label schema this document is written in: the newest one only when it has a shape on a tilted plane."""
+        return SCHEMA_VERSION if any(is_tilted(a.geometry.get("plane")) for a in self.annotations.values()) else PLAIN_VERSION
+
     def to_dict(self, *, include_version: bool = True) -> dict:
         d = {
             "schema": SCHEMA,
-            "schema_version": SCHEMA_VERSION,
+            "schema_version": self.schema_version,
             "doc_id": self.doc_id,
             "volume": self.volume.to_dict(),
             "classes": {str(c.id): c.name for c in CLASSES},
@@ -771,6 +1118,10 @@ class LabelDocument:
                 e["instances"] = {str(k): {"class": CLASS_BY_ID[v["class"]].name, "prov": v["prov"]}
                                   for k, v in sorted(ls.instances.items())}
             d["label_sets"][name] = e
+        if self.records:
+            d["records"] = copy.deepcopy(self.records)
+        if self.numbers:
+            d["numbers"] = dict(self.numbers)
         if self.extra:
             d["extra"] = copy.deepcopy(self.extra)
         if include_version:
@@ -780,13 +1131,16 @@ class LabelDocument:
 
     @classmethod
     def from_dict(cls, d: dict, *, deep: bool = True) -> LabelDocument:
+        """Read a document dict (the JSON form); one older than :data:`OLDEST_VERSION` is refused (:func:`validate`). When
+        its stored version held (:func:`verify_stored`) and the document in this library's form differs from the stored
+        one, a version records the change, so it still verifies (:func:`_record_reread`; issue #261). When it did not
+        hold, the document does not verify until it is committed (``stored_version_held``)."""
         errs = validate(d)
         if errs:
             raise SchemaError(errs)
         doc = cls(VolumeRef.from_dict(d["volume"]), doc_id=d["doc_id"])
-        v = _parse_version(d["schema_version"]) or _parse_version(SCHEMA_VERSION)
         for p in d["provenance"]:
-            doc.provenance[p["id"]] = Provenance.from_dict(_from_1_2_provenance(p) if v < MERGE_RULES else p)
+            doc.provenance[p["id"]] = Provenance.from_dict(p)
         for name, e in d["label_sets"].items():
             labels = SparseLabelArray.from_dict(e["labels"])
             if e["kind"] == "semantic":
@@ -797,53 +1151,132 @@ class LabelDocument:
                 ls = LabelSet(name, e["task"], "instance", labels, None, inst)
             doc.label_sets[name] = ls
         for a in d["annotations"]:
-            if v < (1, 1, 0):
-                a = _from_1_0(a, doc.volume.voxel_size_um)
-            if v < (1, 2, 0):
-                a = _from_1_1(a)
-            if v < MERGE_RULES:
-                a = _from_1_2(a)
             doc.annotations[a["id"]] = Annotation.from_dict(a)
         doc.version = copy.deepcopy(d.get("version"))
         doc.history = copy.deepcopy(d.get("history", []))
         doc.extra = copy.deepcopy(d.get("extra", {}))
-        for k in set(d) - _KNOWN_KEYS:  # keys added by a newer minor version: keep them
+        ours = (_parse_version(d.get("schema_version")) or (0, 0, 0)) >= (1, 5, 0)   # before 1.5.0, `records` is a key of another program
+        for k in set(d) - (_KNOWN_KEYS if ours else _KNOWN_KEYS - {"records"}):  # keys of another program: keep them
             doc.extra[k] = copy.deepcopy(d[k])
-        if v < MERGE_RULES:
-            _legacy_set_names(doc)
+        doc.numbers = join_numbers(d.get("numbers"))
+        if "numbers" in d and doc.numbers != d["numbers"]:   # of another program, or with entries that are none: kept as it was
+            doc.numbers, doc.extra["numbers"] = {}, copy.deepcopy(d["numbers"])
+        # the records of deleted shapes (issue #451); a reader before 1.5.0 kept a document's `records` under `extra`: what looks
+        # like a record comes back from there, and the rest stays as it was
+        older = doc.extra.get("records")
+        if isinstance(older, list) and any(is_record(r) for r in older):
+            rest = [r for r in older if not is_record(r)]
+            doc.extra.pop("records")
+            if rest:
+                doc.extra["records"] = rest
+        else:
+            older = None
+        doc.records = join_records(d.get("records") if ours else None, older)
+        # a record that breaks a rule (of another program, say) is not read: it stays under `extra`, before what is there,
+        # each once, so that opening and saving again does not add it twice
+        refused = [r for r in (d.get("records") or ()) if not is_record(r)] if ours else []
+        if refused:
+            had = doc.extra.get("records", [])
+            had = had if isinstance(had, list) else [had]
+            seen = {_text_of(r) for r in refused}
+            doc.extra["records"] = refused + [r for r in had if _text_of(r) not in seen]
         if deep:
             errs = validate_deep(doc)
             if errs:
                 raise SchemaError(errs)
+        doc.stored_version_held = _record_reread(doc, d)
         return doc
 
     def copy(self) -> LabelDocument:
-        return LabelDocument.from_dict(self.to_dict())
+        out = LabelDocument.from_dict(self.to_dict())
+        out.stored_version_held = self.stored_version_held
+        return out
 
     def content_hash(self) -> str:
-        return hashlib.sha256(canonical_json(self.to_dict(include_version=False)).encode()).hexdigest()
+        """The hash of this document in the form this library writes (its ``schema_version``): what :func:`commit` records
+        and :func:`verify_version` checks. :func:`stored_hash` gives a stored document's own."""
+        return stored_hash(self.to_dict(include_version=False))
 
     def equals(self, other: LabelDocument) -> bool:
         return self.content_hash() == other.content_hash()
 
 
 def canonical_json(obj) -> str:
-    """Deterministic JSON (sorted keys, fixed separators, newline-terminated) so files diff cleanly."""
-    return json.dumps(obj, sort_keys=True, indent=1, separators=(",", ": "), ensure_ascii=False) + "\n"
+    """Deterministic JSON (sorted keys, fixed separators, newline-terminated) so files diff cleanly; see :func:`json_text`."""
+    return json_text(obj, sort_keys=True, indent=1, separators=(",", ": ")) + "\n"
+
+
+_LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def json_text(obj, **kw) -> str:
+    """``json.dumps(obj, ensure_ascii=False, **kw)`` that is always valid UTF-8: half a character (a lone surrogate, which
+    JSON holds as ``"\\ud83d"``) stays that escape, as JavaScript's ``JSON.stringify`` writes it. So the page and this
+    library write and hash the same text, and a text holding one does not stop the hash or the writer (issue #261)."""
+    t = json.dumps(obj, ensure_ascii=False, **kw)
+    try:
+        t.encode()
+    except UnicodeEncodeError:
+        t = t.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "surrogatepass")  # a pair split in two is one
+        t = _LONE_SURROGATE.sub(lambda m: f"\\u{ord(m[0]):04x}", t)
+    return t
 
 
 # --------------------------------------------------------------------------------------------- validation
 
 
+def older_error(version: str) -> str:
+    """What a reader says of a label document older than :data:`OLDEST_VERSION`: it is not opened, and the file stays as it is."""
+    return (f"made with an earlier version of the label format ({version}); this version opens label files of "
+            f"{OLDEST_VERSION} or later only, since {OLDEST_VERSION} changed what an outline marks (holes and separate "
+            "pieces). The file is unchanged.")
+
+
 def _parse_version(v) -> tuple[int, int, int] | None:
-    m = re.match(r"^(\d+)\.(\d+)\.(\d+)$", str(v))
+    # fullmatch: "$" would also match before a final line break, as in "1.4.0\n", which the page refuses; no part of 5000
+    # digits, which int() refuses
+    m = re.fullmatch(r"(\d{1,9})\.(\d{1,9})\.(\d{1,9})", v) if isinstance(v, str) else None
     return tuple(int(x) for x in m.groups()) if m else None
+
+
+def _finite(v) -> bool:
+    try:
+        return math.isfinite(v)
+    except OverflowError:  # an integer too large for a float, such as 10**400
+        return False
 
 
 def _is_num_list(x, n, positive=False) -> bool:
     return (isinstance(x, list) and len(x) == n
-            and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in x)
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) and _finite(v) for v in x)
             and (not positive or all(v > 0 for v in x)))
+
+
+def is_tilted(plane: Any) -> bool:
+    """A plane given by a point and two directions (label schema 1.6.0, issue #461), not one across z, y or x."""
+    return isinstance(plane, dict) and "axis" not in plane and any(k in plane for k in ("point_um", "a", "b"))
+
+
+def _tilted_errors(plane: dict, where: str) -> list[str]:
+    p, a, b = (plane.get(k) for k in ("point_um", "a", "b"))
+    if not all(_is_num_list(x, 3) for x in (p, a, b)):
+        return [f"{where}: {{point_um, a, b}}, each [z, y, x], required for a tilted plane"]
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    if max(abs(a @ a - 1), abs(b @ b - 1), abs(a @ b)) > 1e-6:
+        return [f"{where}: a and b must have length 1 and be at right angles"]
+    return []
+
+
+def plane_frame(plane: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """A tilted plane as (its point, its directions a and b, the direction across it), each ``[z, y, x]``."""
+    p, a, b = (np.asarray(plane[k], float) for k in ("point_um", "a", "b"))
+    return p, a, b, np.cross(a, b)
+
+
+def tilted_reach(plane: dict, voxel_size_um) -> float:
+    """How far (um) the center of a voxel can be from a tilted plane that still passes through the voxel. For a plane
+    across z, y or x that is half a voxel."""
+    return float(np.abs(plane_frame(plane)[3]) @ np.asarray(voxel_size_um, float)) / 2
 
 
 def _plane_tol(axis: str, pos: float, voxel_size_um) -> float:
@@ -854,11 +1287,10 @@ def _plane_tol(axis: str, pos: float, voxel_size_um) -> float:
     return 1e-3 * max(1.0, abs(pos))
 
 
-def _shape_errors(a: dict, where: str, voxel_size_um=None, rules=(1, 2, 0)) -> list[str]:
-    """The 1.1.0 rules (vector shapes, #145). label / author / created and a polyline's plane are checked on every
+def _shape_errors(a: dict, where: str, voxel_size_um=None) -> list[str]:
+    """The rules of vector shapes (1.1.0, #145). label / author / created and a polyline's plane are checked on every
     annotation; properties.kind / fill only on traced shapes (properties.tool == "trace"), since properties stay free-form
-    for every other tool. Documents older than 1.1.0 skip these checks (see validate). ``rules``: the schema version whose
-    label rules apply (1.2.0 checks a label's term, IRI and ontology, #148)."""
+    for every other tool."""
     e = []
     props = a.get("properties", {})
     if isinstance(props, dict) and props.get("tool") == "trace":
@@ -871,15 +1303,24 @@ def _shape_errors(a: dict, where: str, voxel_size_um=None, rules=(1, 2, 0)) -> l
                 e.append(f"{where}.properties.kind: a {props['kind']} is a {want} annotation")
         if "fill" in props and not isinstance(props["fill"], bool):
             e.append(f"{where}.properties.fill: true or false required")
-    e += _validate_label(a.get("label"), f"{where}.label", rules)
+    e += _validate_label(a.get("label"), f"{where}.label")
     for k in ("author", "created"):
         if k in a and not (isinstance(a[k], str) and a[k]):
             e.append(f"{where}.{k}: non-empty string required")
     g = a.get("geometry")
     if a.get("type") == "polyline" and isinstance(g, dict) and "plane" in g:
         pl, pts = g["plane"], g.get("points_um")
-        if not (isinstance(pl, dict) and pl.get("axis") in ("z", "y", "x")
-                and _is_num_list([pl.get("position_um")], 1)):
+        if is_tilted(pl):
+            te = _tilted_errors(pl, f"{where}.geometry.plane")
+            e += te
+            if not te and isinstance(pts, list) and pts and all(_is_num_list(p, 3) for p in pts):
+                known = voxel_size_um is not None and _is_num_list(list(voxel_size_um), 3, positive=True)
+                p0, _, _, n = plane_frame(pl)
+                tol = 0.02 * tilted_reach(pl, voxel_size_um) if known else 1e-3 * max(1.0, float(np.abs(p0).max()))
+                if np.any(np.abs((np.asarray(pts, float) - p0) @ n) > tol):
+                    e.append(f"{where}.geometry.points_um: every point must lie on the plane")
+        elif not (isinstance(pl, dict) and pl.get("axis") in ("z", "y", "x")
+                  and _is_num_list([pl.get("position_um")], 1)):
             e.append(f"{where}.geometry.plane: {{axis: z|y|x, position_um: number}} required")
         elif isinstance(pts, list) and all(_is_num_list(p, 3) for p in pts):
             i, v = "zyx".index(pl["axis"]), pl["position_um"]
@@ -889,91 +1330,7 @@ def _shape_errors(a: dict, where: str, voxel_size_um=None, rules=(1, 2, 0)) -> l
     return e
 
 
-def _from_1_0(a: dict, voxel_size_um=None) -> dict:
-    """Read a 1.0 annotation so that writing it back as 1.1.0 stays valid: in 1.0 the keys label / author / created,
-    a polyline's geometry.plane and a traced shape's properties.kind / fill had no meaning, so any that break the 1.1.0
-    rules are moved, unchanged, to ``extra["legacy_1_0"]`` instead of being dropped."""
-    if not isinstance(a, dict) or not _shape_errors(a, "a", voxel_size_um, (1, 1, 0)):
-        return a
-    a = copy.deepcopy(a)
-    keep = {}
-    for k in ("label", "author", "created"):
-        if k in a and _shape_errors({k: a[k]}, "a", rules=(1, 1, 0)):
-            keep[k] = a.pop(k)
-    props = a.get("properties")
-    if isinstance(props, dict) and props.get("tool") == "trace":
-        for k in ("kind", "fill"):
-            if k in props and _shape_errors({"type": a.get("type"), "properties": {"tool": "trace", k: props[k]}}, "a",
-                                            rules=(1, 1, 0)):
-                keep.setdefault("properties", {})[k] = props.pop(k)
-    g = a.get("geometry")
-    if isinstance(g, dict) and "plane" in g and _shape_errors(a, "a", voxel_size_um, (1, 1, 0)):
-        keep.setdefault("geometry", {})["plane"] = g.pop("plane")
-    if keep:
-        a["legacy_1_0"] = {**a.get("legacy_1_0", {}), **keep} if isinstance(a.get("legacy_1_0"), dict) else keep
-    return a
-
-
-def _from_1_1(a: dict) -> dict:
-    """Read a 1.1 annotation so that writing it back as 1.2.0 stays valid: 1.2.0 checks a label's term (a CURIE), IRI
-    (absolute http(s)) and, for an ontology label, that it names its IRI and ontology (#148). A 1.1 label that breaks these
-    rules is moved, unchanged, to ``extra["legacy_1_1"]["label"]`` (the annotation then has no label; readers derive one
-    from its class) instead of being dropped."""
-    if not isinstance(a, dict) or "label" not in a or not _validate_label(a["label"], "label", (1, 2, 0)):
-        return a
-    a = copy.deepcopy(a)
-    old = a.get("legacy_1_1")
-    a["legacy_1_1"] = {**(old if isinstance(old, dict) else {}), "label": a.pop("label")}
-    return a
-
-
-def _from_1_2_provenance(p: dict) -> dict:
-    """Read a provenance record of a document older than 1.3.0 so that writing it back as 1.3.0 keeps its meaning.
-    Before 1.3.0 every consensus record was truth; since 1.3.0 only one whose ``params.status`` is ``"accepted"`` is
-    (the annotation-merge conventions, #25). So a consensus record gets that status, and ``params["legacy_1_2"]`` holds
-    the status it had, unchanged (``{}`` when it had none; a status meant nothing before 1.3.0). The key also marks the
-    status as set on reading, not given by a reviewer in a merge; the merge's gold gate needs a signed acceptance anyway."""
-    if not isinstance(p, dict) or p.get("source") != "consensus":
-        return p
-    prm = p.get("params") if isinstance(p.get("params"), dict) else {}
-    if prm.get("status") == ACCEPTED:
-        return p
-    old = prm.get(LEGACY_1_2)
-    moved = {**(old if isinstance(old, dict) else {}), **({"status": prm["status"]} if "status" in prm else {})}
-    return {**copy.deepcopy(p), "params": {**copy.deepcopy(prm), "status": ACCEPTED, LEGACY_1_2: moved}}
-
-
-def _from_1_2(a: dict) -> dict:
-    """Read an annotation of a document older than 1.3.0 so that writing it back as 1.3.0 keeps its meaning: since 1.3.0
-    a ``box`` or ``polygon`` of class ``background`` with ``properties.complete = true`` is a coverage region (#25);
-    before, ``properties`` were free-form and that meant nothing. Such a ``complete`` is moved, unchanged, to
-    ``extra["legacy_1_2"]["properties"]``."""
-    props = a.get("properties") if isinstance(a, dict) else None
-    if not (isinstance(props, dict) and props.get("complete") is True and a.get("type") in ("box", "polygon")
-            and a.get("class") == CLASS_BY_ID[BACKGROUND].name):
-        return a
-    a = copy.deepcopy(a)
-    old = a.get(LEGACY_1_2) if isinstance(a.get(LEGACY_1_2), dict) else {}
-    moved = old.get("properties") if isinstance(old.get("properties"), dict) else {}
-    a[LEGACY_1_2] = {**old, "properties": {**moved, "complete": a["properties"].pop("complete")}}
-    return a
-
-
-def _legacy_set_names(doc: LabelDocument) -> None:
-    """Label set names with ``__`` in a document older than 1.3.0, where ``__`` meant nothing, are listed in
-    ``doc.extra["legacy_1_2"]["set_names"]``: :func:`is_merge_set_name` reads them as plain sets, also after the document
-    is written back as 1.3.0."""
-    names = sorted(n for n in doc.label_sets if MERGE_SET_SEP in n)
-    if not names:
-        return
-    if not isinstance(doc.extra, dict):
-        doc.extra = {}
-    old = doc.extra.get(LEGACY_1_2)
-    old = old if isinstance(old, dict) else {}
-    doc.extra[LEGACY_1_2] = {**old, "set_names": sorted(set(old.get("set_names") or []) | set(names))}
-
-
-def _validate_annotation(a: Any, where: str, strict: bool = True, voxel_size_um=None, rules=(1, 2, 0)) -> list[str]:
+def _validate_annotation(a: Any, where: str, voxel_size_um=None) -> list[str]:
     e = []
     if not isinstance(a, dict):
         return [f"{where}: must be an object"]
@@ -992,8 +1349,7 @@ def _validate_annotation(a: Any, where: str, strict: bool = True, voxel_size_um=
     else:
         if "mode" in props and props["mode"] not in ("add", "subtract"):
             e.append(f"{where}.properties.mode: 'add' or 'subtract' required")
-    if strict:
-        e += _shape_errors(a, where, voxel_size_um, rules)
+    e += _shape_errors(a, where, voxel_size_um)
     g = a.get("geometry")
     if not isinstance(g, dict):
         return e + [f"{where}.geometry: object required"]
@@ -1007,12 +1363,19 @@ def _validate_annotation(a: Any, where: str, strict: bool = True, voxel_size_um=
             e.append(f"{where}.geometry.radius_um: positive number required")
     elif t == "polygon":
         pl = g.get("plane")
-        if not (isinstance(pl, dict) and pl.get("axis") in ("z", "y", "x")
-                and _is_num_list([pl.get("position_um")], 1)):
+        if is_tilted(pl):
+            e += _tilted_errors(pl, f"{where}.geometry.plane")
+        elif not (isinstance(pl, dict) and pl.get("axis") in ("z", "y", "x")
+                  and _is_num_list([pl.get("position_um")], 1)):
             e.append(f"{where}.geometry.plane: {{axis: z|y|x, position_um: number}} required")
         vs = g.get("vertices_um")
         if not (isinstance(vs, list) and len(vs) >= 3 and all(_is_num_list(v, 2) for v in vs)):
             e.append(f"{where}.geometry.vertices_um: >= 3 2-D vertices required")
+        if "rings_um" in g:
+            rs = g["rings_um"]
+            if not (isinstance(rs, list) and rs and all(
+                    isinstance(r, list) and len(r) >= 3 and all(_is_num_list(v, 2) for v in r) for r in rs)):
+                e.append(f"{where}.geometry.rings_um: a list of rings, each of >= 3 2-D vertices, required")
     elif t == "box":
         lo, hi = g.get("min_um"), g.get("max_um")
         if not (_is_num_list(lo, 3) and _is_num_list(hi, 3) and all(a_ < b_ for a_, b_ in zip(lo, hi))):
@@ -1052,11 +1415,10 @@ CURIE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9_.~-]{1,192}")  #
 IRI_RE = re.compile(r"https?://[^\s\"'<>]{1,2040}")
 
 
-def _validate_label(lab: Any, where: str, rules=(1, 2, 0)) -> list[str]:
+def _validate_label(lab: Any, where: str) -> list[str]:
     """A label record (1.1.0): {source: list|ontology|text, text, list?, class?, term?, iri?, ontology?, version?}.
     Since 1.2.0 (#148): ``term`` is a CURIE and ``iri`` an absolute http(s) IRI; an ontology label carries ``term``,
-    ``iri`` and ``ontology``; text, list, term, ontology and version are at most 256 characters, iri at most 2048.
-    ``rules``: the schema version whose rules apply (a 1.1 document is checked as 1.1 was)."""
+    ``iri`` and ``ontology``; text, list, term, ontology and version are at most 256 characters, iri at most 2048."""
     if lab is None:
         return []
     if not isinstance(lab, dict):
@@ -1076,18 +1438,17 @@ def _validate_label(lab: Any, where: str, rules=(1, 2, 0)) -> list[str]:
     if "class" in lab and not (isinstance(lab["class"], int) and not isinstance(lab["class"], bool)
                                and lab["class"] in CLASS_BY_ID and lab["class"] != UNLABELED):
         e.append(f"{where}.class: a class id required")
-    if tuple(rules) >= (1, 2, 0):
-        for k in ("text", "list", "term", "ontology", "version", "iri"):
-            if isinstance(lab.get(k), str) and len(lab[k]) > (2048 if k == "iri" else 256):
-                e.append(f"{where}.{k}: at most {2048 if k == 'iri' else 256} characters")
-        if isinstance(lab.get("term"), str) and not CURIE_RE.fullmatch(lab["term"]):
-            e.append(f"{where}.term: a CURIE (PREFIX:LOCAL) required")
-        if isinstance(lab.get("iri"), str) and not IRI_RE.fullmatch(lab["iri"]):
-            e.append(f"{where}.iri: an absolute http(s) IRI required")
-        if lab.get("source") == "ontology":
-            for k in ("iri", "ontology"):
-                if not lab.get(k):
-                    e.append(f"{where}.{k}: required for an ontology label")
+    for k in ("text", "list", "term", "ontology", "version", "iri"):
+        if isinstance(lab.get(k), str) and len(lab[k]) > (2048 if k == "iri" else 256):
+            e.append(f"{where}.{k}: at most {2048 if k == 'iri' else 256} characters")
+    if isinstance(lab.get("term"), str) and not CURIE_RE.fullmatch(lab["term"]):
+        e.append(f"{where}.term: a CURIE (PREFIX:LOCAL) required")
+    if isinstance(lab.get("iri"), str) and not IRI_RE.fullmatch(lab["iri"]):
+        e.append(f"{where}.iri: an absolute http(s) IRI required")
+    if lab.get("source") == "ontology":
+        for k in ("iri", "ontology"):
+            if not lab.get(k):
+                e.append(f"{where}.{k}: required for an ontology label")
     return e
 
 
@@ -1107,7 +1468,9 @@ def validate(d: Any) -> list[str]:
     """Structural validation of a label document dict (the JSON form). Returns a list of errors (empty = valid).
 
     Hand-written (no jsonschema dependency); the rules are the ones in docs/labels/SCHEMA.md.
-    Major-version mismatches are errors; a newer minor/patch version is accepted (unknown keys go to ``extra``)."""
+    A document of another major version, or of a newer minor version, is refused: what it adds could change what is labeled
+    (a hole, say), so it is not guessed at. A newer patch version is accepted. A document older than :data:`OLDEST_VERSION`
+    is refused with a message (:func:`older_error`). Unknown keys go to ``extra``."""
     if not isinstance(d, dict):
         return ["document must be an object"]
     e: list[str] = limit_errors(d)
@@ -1116,14 +1479,18 @@ def validate(d: Any) -> list[str]:
     if d.get("schema") != SCHEMA:
         e.append(f"schema: {SCHEMA!r} required")
     v = _parse_version(d.get("schema_version"))
-    if v is None:
-        e.append("schema_version: MAJOR.MINOR.PATCH required")
-    elif v[0] != _parse_version(SCHEMA_VERSION)[0]:
-        e.append(f"schema_version: major version {v[0]} not supported (this library reads {SCHEMA_VERSION})")
-    strict = v is None or v >= (1, 1, 0)  # the 1.1.0 annotation rules; a 1.0 document is read as it was written
-    rules = v if v is not None and v < _parse_version(SCHEMA_VERSION) else _parse_version(SCHEMA_VERSION)
+    if v is None or v[0] != _parse_version(SCHEMA_VERSION)[0]:      # the same words as the page
+        e.append(f"schema_version: {OLDEST_VERSION} or later in {SCHEMA_VERSION.split('.')[0]}.x required")
+    elif v[:2] > _parse_version(SCHEMA_VERSION)[:2]:
+        return [(f"schema_version: made by a newer version of the label format ({d['schema_version']}); this library reads up to "
+                 f"{SCHEMA_VERSION}: update hwseg")]
+    elif v < _parse_version(OLDEST_VERSION):
+        return [f"schema_version: {older_error(d['schema_version'])}"]
     if not isinstance(d.get("doc_id"), str) or not d.get("doc_id"):
         e.append("doc_id: non-empty string required")
+    gone = d.get("records", [])            # before 1.5.0 a key of another program, kept under `extra`
+    if v is not None and v >= (1, 5, 0) and (not isinstance(gone, list) or not all(isinstance(r, dict) for r in gone)):
+        e.append("records: a list of objects required (the records of shapes that are no longer in the document)")
     vol = d.get("volume")
     vox = vol.get("voxel_size_um") if isinstance(vol, dict) else None
     shape = None
@@ -1218,7 +1585,10 @@ def validate(d: Any) -> list[str]:
     else:
         ids = set()
         for i, a in enumerate(anns):
-            e += _validate_annotation(a, f"annotations[{i}]", strict, vox, rules)
+            e += _validate_annotation(a, f"annotations[{i}]", vox)
+            g = a.get("geometry") if isinstance(a, dict) else None
+            if v is not None and v < (1, 6, 0) and isinstance(g, dict) and is_tilted(g.get("plane")):
+                e.append(f"annotations[{i}].geometry.plane: a tilted plane requires schema_version 1.6.0")
             if isinstance(a, dict):
                 if a.get("id") in ids:
                     e.append(f"annotations[{i}].id: duplicate {a.get('id')!r}")
@@ -1283,20 +1653,82 @@ def commit(doc: LabelDocument, author: str, message: str, date: str | None = Non
     doc.version = {"number": (parent["number"] + 1) if parent else 1, "content_hash": h,
                    "parent": parent["content_hash"] if parent else None, "author": author,
                    "date": date or _now(), "message": message}
+    doc.stored_version_held = None
     return doc.version
 
 
 def verify_version(doc: LabelDocument) -> bool:
-    """True if the current content matches the recorded version hash and the history chain is consistent."""
-    if doc.version is None:
+    """True if the current content matches the recorded version hash and the history chain is consistent. A document read
+    from a file verifies exactly when the file does (:func:`verify_stored`), also one of a newer patch version: reading
+    records the change of form as a version (:func:`_record_reread`; docs/labels/SCHEMA.md, "Versions and diffs"). One whose
+    file did not verify stays unverified until it is committed, even when reading it undid the edit (a class removed from
+    the class table, which this library always writes in full)."""
+    if doc.stored_version_held is False or not isinstance(doc.version, dict) \
+            or doc.content_hash() != doc.version.get("content_hash"):
         return False
-    if doc.content_hash() != doc.version["content_hash"]:
+    return _chain_holds(doc.history, doc.version)
+
+
+def stored_hash(d: dict) -> str:
+    """The content hash of a document dict as it is stored: SHA-256 of its canonical JSON without ``version`` and
+    ``history``, with its own ``schema_version`` (issue #261). A version's ``content_hash`` is this hash of the document as
+    it was written. Equal to :meth:`LabelDocument.content_hash` for a document this library writes, and to
+    ``labelContentHash`` in packages/annotate/src/project.ts for any document."""
+    return hashlib.sha256(canonical_json({k: v for k, v in d.items() if k not in ("version", "history")})
+                          .encode()).hexdigest()
+
+
+def verify_stored(d: Any) -> bool:
+    """:func:`verify_version` for a document dict as it is stored, before a reader rewrites it: its :func:`stored_hash`
+    matches its recorded version and the history chain is consistent. The page's check is the same
+    (``labelVersionHolds`` in packages/annotate/src/project.ts)."""
+    ver, hist = (d.get("version"), d.get("history", [])) if isinstance(d, dict) else (None, None)
+    if not isinstance(ver, dict) or not isinstance(hist, list):
         return False
-    chain = doc.history + [doc.version]
-    for prev, cur in zip(chain, chain[1:]):
-        if cur["parent"] != prev["content_hash"] or cur["number"] != prev["number"] + 1:
+    return stored_hash(d) == ver.get("content_hash") and _chain_holds(hist, ver)
+
+
+def _chain_holds(history: list, version: dict) -> bool:
+    """Each version names the previous one's hash as its parent and numbers one more; the first has no parent."""
+    chain = [*history, version]
+    if not all(isinstance(v, dict) for v in chain):
+        return False
+    for prev, cur in pairwise(chain):
+        if cur.get("parent") != prev.get("content_hash") or not _is_count(prev.get("number")) \
+                or cur.get("number") != prev["number"] + 1:
             return False
-    return chain[0]["parent"] is None
+    return chain[0].get("parent") is None
+
+
+def _is_count(n: Any) -> bool:
+    return isinstance(n, int) and not isinstance(n, bool)
+
+
+def _record_reread(doc: LabelDocument, d: dict) -> bool | None:
+    """Record a version when reading changed the form of a document whose stored version held (issue #261). Returns
+    whether it held (:func:`verify_stored`), or None for a document without a version.
+
+    A version's hash covers the document as it was written, with its own ``schema_version``. This library holds and writes
+    a document in its own form: ``schema_version`` is ``LabelDocument.schema_version`` (a newer patch version is written as this one),
+    unknown top-level keys go to ``extra``, chunks are re-encoded. When that form differs from the stored one, and the stored
+    version held, the change becomes a new version, as a save without names records one (docs/project/SCHEMA.md, "Names"):
+    ``number`` + 1, ``parent`` the stored hash, ``content_hash`` the hash of this form, author ``REREAD_AUTHOR``, the stored
+    version's date (the content dates from then, and reading a file twice gives the same document) and a message naming both
+    schema versions. So the document verifies here, and so does what this library writes of it, also after the next schema
+    bump. A stored version that did not hold is left as it was."""
+    if not isinstance(doc.version, dict):
+        return None
+    if not verify_stored(d):
+        return False
+    old = doc.version
+    h = doc.content_hash()
+    if h != old["content_hash"] and _is_count(old.get("number")):
+        doc.history.append(copy.deepcopy(old))
+        doc.version = {"number": old["number"] + 1, "content_hash": h, "parent": old["content_hash"],
+                       "author": REREAD_AUTHOR, "date": copy.deepcopy(old.get("date")),
+                       "message": f"read as label schema {doc.schema_version} (written as {d.get('schema_version')}); "
+                                  "the version held as written"}
+    return True
 
 
 def diff(a: LabelDocument, b: LabelDocument) -> dict:
@@ -1350,6 +1782,21 @@ def _diff_ids(a: dict, b: dict) -> dict:
 # --------------------------------------------------------------------------------------------- directory store
 
 
+def _empty_array(path: str, arr: SparseLabelArray) -> Path:
+    """Make ``path`` a zarr v2 array without chunks, and return ``path``. ``.zarray`` is written here, not by zarr, so it
+    is the same, byte for byte, whichever version of zarr writes the chunks: what zarr 2.18 wrote.
+
+    A ``Path``, not a text: zarr 3.4 reads a text as an address, and cuts it at a "#" or "?" in a folder's name."""
+    shutil.rmtree(path, ignore_errors=True)
+    os.makedirs(path)
+    meta = {"zarr_format": 2, "shape": list(arr.shape), "chunks": list(arr.chunks), "dtype": arr.dtype.str, "order": "C",
+            "fill_value": 0, "filters": None, "dimension_separator": ".",
+            "compressor": {"id": "blosc", "cname": "lz4", "clevel": 5, "shuffle": 1, "blocksize": 0}}
+    with open(os.path.join(path, ".zarray"), "w") as f:
+        json.dump(meta, f, indent=4, sort_keys=True)
+    return Path(path)
+
+
 def write_store(doc: LabelDocument, path: str | os.PathLike) -> None:
     """Write ``doc`` as a directory: labels.json (manifest + chunk hashes), annotations.json, zarr v2 arrays.
 
@@ -1366,9 +1813,7 @@ def write_store(doc: LabelDocument, path: str | os.PathLike) -> None:
         entry = {"task": ls.task, "kind": ls.kind, "arrays": {}}
         arrays = {"labels": ls.labels} | ({"prov": ls.prov} if ls.kind == "semantic" else {})
         for an, arr in arrays.items():
-            apath = os.path.join(path, "arrays", name, an)
-            z = zarr.open_array(apath, mode="w", shape=arr.shape, chunks=arr.chunks, dtype=arr.dtype,
-                                fill_value=0, write_empty_chunks=False, dimension_separator=".")
+            z = zarr.open_array(_empty_array(os.path.join(path, "arrays", name, an), arr), mode="r+")
             for key, ch in arr.data.items():
                 z[arr.chunk_slices(key)] = ch
             entry["arrays"][an] = {"path": f"arrays/{name}/{an}", "dtype": arr.dtype.name, "shape": list(arr.shape),
@@ -1380,8 +1825,6 @@ def write_store(doc: LabelDocument, path: str | os.PathLike) -> None:
         manifest["label_sets"][name] = entry
     # drop arrays of label sets that no longer exist
     for stale in set(os.listdir(os.path.join(path, "arrays"))) - set(doc.label_sets):
-        import shutil
-
         shutil.rmtree(os.path.join(path, "arrays", stale))
     with open(os.path.join(path, "labels.json"), "w") as f:
         f.write(canonical_json(manifest))
@@ -1405,10 +1848,10 @@ def read_store(path: str | os.PathLike) -> LabelDocument:
         s = {"task": entry["task"], "kind": entry["kind"]}
         for an, meta in entry["arrays"].items():
             arr = SparseLabelArray(meta["shape"], meta["chunks"], meta["dtype"])
-            z = zarr.open_array(os.path.join(path, meta["path"]), mode="r")
+            z = zarr.open_array(Path(path, meta["path"]), mode="r")
             if list(z.shape) != meta["shape"] or list(z.chunks) != meta["chunks"] or z.dtype.name != meta["dtype"]:
                 raise SchemaError(f"{meta['path']}: zarr metadata disagrees with labels.json")
-            stored = {k for k in z.store.keys() if re.match(r"^\d+(\.\d+)*$", k)}
+            stored = {k for k in os.listdir(os.path.join(path, meta["path"])) if re.match(r"^\d+(\.\d+)*$", k)}
             if stored != set(meta["chunk_sha256"]):
                 raise SchemaError(f"{meta['path']}: chunk files {sorted(stored ^ set(meta['chunk_sha256']))[:5]} "
                                   "disagree with labels.json")
@@ -1478,6 +1921,94 @@ def polygon_mask(vertices: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
     return inside
 
 
+def is_outline_only(a: Annotation) -> bool:
+    """A polygon with ``properties.fill = false``: an outline alone, which marks no voxels, is no merge object with an area
+    and no coverage region. ``fill`` means nothing on other types: a box with it is still a box."""
+    return a.type == "polygon" and a.properties.get("fill") is False
+
+
+def polygon_rings(geometry: dict) -> list[np.ndarray]:
+    """The rings of a polygon annotation (rows of um in the two other axes): ``vertices_um``, then those of ``rings_um``.
+    A place is inside when an odd number of rings go around it, so a ring in another one is a hole, and one beside it a piece."""
+    return [np.asarray(r, float) for r in [geometry["vertices_um"], *geometry.get("rings_um", [])]]
+
+
+def in_rings(p: np.ndarray, rings: list[np.ndarray]) -> np.ndarray:
+    """Which points (rows of ``p``, in the plane) an odd number of ``rings`` go around; ties fall as in :func:`polygon_mask`."""
+    order = np.argsort(p[:, 0], kind="stable")                     # so that an edge meets only the points between its two ends
+    x, y = p[order, 0], p[order, 1]
+    inside = np.zeros(len(p), bool)
+    for r in rings:
+        q = np.roll(r, -1, axis=0)
+        first, last = (np.searchsorted(x, f(r[:, 0], q[:, 0])) for f in (np.minimum, np.maximum))
+        for (a0, b0), (a1, b1), i, j in zip(r, q, first, last):
+            if i < j:
+                inside[i:j] ^= y[i:j] < b0 + (x[i:j] - a0) * (b1 - b0) / (a1 - a0)
+    out = np.zeros(len(p), bool)
+    out[order] = inside
+    return out
+
+
+def on_tilted(p: np.ndarray, geometry: dict, reach_um: float) -> np.ndarray:
+    """Which places (rows of ``p``, um) are inside a polygon on a tilted plane and at most ``reach_um`` from the plane."""
+    p0, a, b, n = plane_frame(geometry["plane"])
+    d = p - p0
+    out = np.abs(d @ n) <= reach_um
+    out[out] = in_rings(np.stack([d[out] @ a, d[out] @ b], 1), polygon_rings(geometry))
+    return out
+
+
+def polygon_points(geometry: dict) -> np.ndarray:
+    """The corners of a polygon annotation, all rings together, as rows of ``[z, y, x]`` in um."""
+    v, pl = np.concatenate(polygon_rings(geometry)), geometry["plane"]
+    if is_tilted(pl):
+        p0, a, b, _ = plane_frame(pl)
+        return p0 + v[:, :1] * a + v[:, 1:] * b
+    ax = "zyx".index(pl["axis"])
+    return np.insert(v, ax, pl["position_um"], axis=1)
+
+
+# Voxels in the box around one filled shape on a tilted plane. The box is mostly empty, so such shapes have a limit of their own
+TILTED_BOX_VOXELS = 2 ** 29
+
+
+def _tilted_mask(a: Annotation, vol: VolumeRef) -> tuple[np.ndarray | None, Region | None]:
+    """The voxels of a polygon on a tilted plane: those that the plane passes through, with their center inside the outline
+    as seen from across the plane. So the fill has no holes, and on a plane across z, y or x it is that plane's (issue #461)."""
+    vs, org = np.asarray(vol.voxel_size_um, float), np.asarray(vol.origin_um, float)
+    p0, _, _, n = plane_frame(a.geometry["plane"])
+    reach = tilted_reach(a.geometry["plane"], vs)
+    pts = (polygon_points(a.geometry) - org) / vs
+    more = reach * np.abs(n) / vs
+    lo = np.clip(np.floor(pts.min(0) - more), 0, vol.shape).astype(int)
+    hi = np.clip(np.ceil(pts.max(0) + more) + 1, 0, vol.shape).astype(int)
+    if np.any(hi <= lo):
+        return None, None
+    size = [int(x) for x in hi - lo]
+    if math.prod(size) > TILTED_BOX_VOXELS:
+        raise SchemaError(f"annotation {a.id}: the box around this shape on a tilted plane has {math.prod(size)} voxels "
+                          f"(limit {TILTED_BOX_VOXELS}): use a coarser level")
+    # along the axis that the plane is most across, it passes through at most three voxels of each column
+    ax = int(np.argmax(np.abs(n) * vs))
+    rest = [i for i in range(3) if i != ax]
+    mask = np.zeros(size, bool)
+    block = max(1, 2 ** 18 // size[rest[1]])                       # rows at a time
+    for row in range(0, size[rest[0]], block):
+        rows, cols = np.meshgrid(np.arange(row, min(row + block, size[rest[0]])), np.arange(size[rest[1]]), indexing="ij")
+        idx = np.zeros((rows.size, 3))
+        idx[:, rest[0]], idx[:, rest[1]] = rows.ravel(), cols.ravel()
+        at = org + (idx + lo) * vs                                 # the first voxel of each column
+        step = n[ax] * vs[ax]
+        mid, half = -((at - p0) @ n) / step, reach / abs(step)
+        first = np.ceil(mid - half - 1e-9)
+        for k in range(3):
+            ok = (first + k < mid + half - 1e-9) & (first + k >= 0) & (first + k < size[ax])
+            idx[:, ax] = first + k
+            i = idx[ok].astype(int)
+            mask[tuple(i.T)] = on_tilted(org + (i + lo) * vs, a.geometry, math.inf)
+    return mask, tuple(slice(int(l), int(h)) for l, h in zip(lo, hi))
+
+
 def annotation_mask(a: Annotation, vol: VolumeRef) -> tuple[np.ndarray | None, Region | None]:
     """Voxel mask (and its bounding region) of a polygon or box annotation on the volume grid."""
     vs = np.asarray(vol.voxel_size_um, float)
@@ -1491,18 +2022,23 @@ def annotation_mask(a: Annotation, vol: VolumeRef) -> tuple[np.ndarray | None, R
             return None, None
         region = tuple(slice(int(l), int(h)) for l, h in zip(lo, hi))
         return np.ones([h - l for l, h in zip(lo, hi)], bool), region
+    if a.type == "polygon" and is_tilted(a.geometry["plane"]):
+        return _tilted_mask(a, vol)
     if a.type == "polygon":
         ax = "zyx".index(a.geometry["plane"]["axis"])
         idx = int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax]))
         if not 0 <= idx < shape[ax]:
             return None, None
         others = [i for i in range(3) if i != ax]
-        v = (np.asarray(a.geometry["vertices_um"], float) - org[others]) / vs[others]
+        rings = [(r - org[others]) / vs[others] for r in polygon_rings(a.geometry)]
+        v = np.concatenate(rings)
         lo = np.clip(np.floor(v.min(0)).astype(int), 0, shape[others])
         hi = np.clip(np.ceil(v.max(0)).astype(int) + 1, 0, shape[others])
         if np.any(hi <= lo):
             return None, None
-        m2 = polygon_mask(v - lo, tuple(int(x) for x in hi - lo))
+        m2 = np.zeros(tuple(int(x) for x in hi - lo), bool)
+        for r in rings:
+            m2 ^= polygon_mask(r - lo, m2.shape)
         region = [None, None, None]
         region[ax] = slice(idx, idx + 1)
         for o, l, h in zip(others, lo, hi):
@@ -1521,19 +2057,14 @@ ACCEPTED = "accepted"  # SCHEMA.md 1.3.0: params.status of a consensus record a 
 def is_accepted_consensus(p: Provenance) -> bool:
     """A consensus record that a reviewer accepted: ``params.status == "accepted"`` (SCHEMA.md 1.3.0). The merge's
     candidates (``"candidate"``) and consensus records without a status are not: only a reviewer's acceptance
-    promotes annotations to truth (docs/security/REVIEW.md). Consensus records of a document older than 1.3.0 were all
-    truth, and still are: :meth:`LabelDocument.from_dict` gives them this status when it reads such a document
-    (:func:`_from_1_2_provenance`)."""
+    promotes annotations to truth (docs/security/REVIEW.md)."""
     return p.source == "consensus" and (p.params or {}).get("status") == ACCEPTED
 
 
 def is_merge_set_name(doc: LabelDocument, name: str) -> bool:
     """A merge author or candidate set (``<task>__<author>``, ``<task>__candidate``; SCHEMA.md 1.3.0): a name with
-    ``__``, except one the document already had before 1.3.0, where ``__`` meant nothing (:func:`_legacy_set_names`)."""
-    if MERGE_SET_SEP not in name:
-        return False
-    old = doc.extra.get(LEGACY_1_2) if isinstance(doc.extra, dict) else None
-    return not (isinstance(old, dict) and isinstance(old.get("set_names"), list) and name in old["set_names"])
+    ``__``."""
+    return MERGE_SET_SEP in name
 
 
 def _unaccepted_consensus_ids(doc: LabelDocument) -> list[int]:

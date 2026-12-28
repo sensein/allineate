@@ -7,6 +7,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { failedRequests, listProblems } from './failed_requests.mjs';
 import { ctl, inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8433), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
@@ -18,7 +19,7 @@ const csp = watchCsp(browser);
 const page = await browser.newPage({ viewport: VIEW });
 const problems = [], checks = [];
 page.on('pageerror', (e) => problems.push(`pageerror: ${e.message.slice(0, 200)}`));
-page.on('response', (r) => { if (r.status() >= 400 && !/favicon|\.map$/.test(r.url())) problems.push(`http ${r.status()}: ${r.url().slice(0, 120)}`); });
+failedRequests(page, problems);
 const check = (name, ok, detail = '') => { checks.push({ name, ok }); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const done = async () => { check('no Content Security Policy violations', csp.ok(), csp.summary()); await page.screenshot({ path: path.join(OUT, 'trace_plane.png') }).catch(() => {}); await browser.close(); srv.close();
   const bad = checks.filter((c) => !c.ok).length; console.log(`trace_plane: ${checks.length - bad}/${checks.length} passed in ${((Date.now() - t0) / 1000).toFixed(0)} s`); process.exit(bad ? 1 : 0); };
@@ -43,17 +44,30 @@ check('hook ready with the trace API', ready); if (!ready) await done();
 const frame = ngFrame(page);
 await frame.waitForFunction(() => [...window.viewer.display.panels].some((p) => p.sliceView && p.element.getBoundingClientRect().width > 100) && (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 });
 await page.evaluate(() => { document.getElementById('tracepanel').open = true; });
-await ctl(page, '#trace-on', true); await ctl(page, '#trace-task', 'regions'); await ctl(page, '#trace-cls', '5'); await ctl(page, '#trace-mode', 'add');
+await ctl(page, '#trace-on', true); await ctl(page, '#trace-task', 'regions'); await ctl(page, '#trace-cls', '5'); await ctl(page, '#trace-mode', 'add'); await ctl(page, '#trace-fill', true);
 await until(page, () => window.__shell.hook().trace.options().on, null, 5000);
 const fb = await page.$('#ng').then((e) => e.boundingBox());
 const pr = await frame.evaluate(() => { const p = [...window.viewer.display.panels].find((q) => q.sliceView && q.element.getBoundingClientRect().width > 100), b = p.element.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; });
 const cx = fb.x + pr.x + pr.w * 0.4, cy = fb.y + pr.y + pr.h * 0.5, S = 60;
 
-const settle = () => frame.evaluate(async () => {
-  const frames = (n) => new Promise((res) => { const step = () => (--n <= 0 ? res() : requestAnimationFrame(step)); requestAnimationFrame(step); });
-  for (let i = 0; i < 600 && !window.viewer.isReady(); i++) await frames(2);
-  await frames(3);
-});
+/** the picture is complete. A part of the image that comes between two pictures would count as a difference between them. A slow network is no fault: at the
+ *  second zoom the image is about 175 parts of 1.4 MB. So this asks in short calls, which the guard for hung calls lets through, and gives up when nothing new came for
+ *  5 minutes. The page answers a request after four minutes at the latest, and asks again then (#442) */
+const settle = async () => {
+  for (let best = -1, since = Date.now(), from = since, said = since; ;) {
+    const [whole, here, needed] = await frame.evaluate(async (ms) => {
+      const frames = (n) => new Promise((res) => { const step = () => (--n <= 0 ? res() : requestAnimationFrame(step)); requestAnimationFrame(step); }), start = Date.now();
+      while (!window.viewer.isReady() && Date.now() - start < ms) await frames(2);
+      await frames(3);
+      const parts = window.viewer.layerManager.managedLayers.flatMap((l) => l.layer?.renderLayers ?? []).map((r) => r.layerChunkProgressInfo).filter(Boolean), sum = (k) => parts.reduce((n, q) => n + q[k], 0);
+      return [window.viewer.isReady(), sum('numVisibleChunksAvailable'), sum('numVisibleChunksNeeded')];
+    }, 5000);
+    const now = Date.now(); if (whole) return;
+    if (here > best) { best = here; since = now; }
+    if (now - said > 60000) { said = now; console.log(`  waiting for the image: ${here} of ${needed} parts after ${Math.round((now - from) / 1000)} s`); }
+    if (now - since > 300000) { problems.push(`the picture was not complete: ${here} of ${needed} parts, and nothing new for 5 minutes`); return; }
+  }
+};
 const show = (name, on) => frame.evaluate(([n, v]) => window.viewer.layerManager.getLayerByName(n).setVisible(v), [name, on]);
 const clip = { x: cx - S - 12, y: cy - S - 12, width: 2 * S + 24, height: 2 * S + 24 };   // the panel region around the square, in page pixels
 async function look(p) {                                                     // p: a level-0 plane index (global z of its centre: p + 0.5)
@@ -109,5 +123,5 @@ for (const want of [null, 2]) {
   check(`${tag}: the trace outline carries its plane and half-thickness as annotation properties`, props.length === 1 && Array.isArray(props[0]) && props[0][1] === zOff + (k + 0.5) * f && props[0][2] === f / 2, JSON.stringify(props));
 }
 const real = problems.filter((m) => !/\/(zarr\.json|\.zarray|\.zattrs|\.zgroup)$/.test(m));
-check('no page errors or failed requests', real.length === 0, real.slice(0, 4).join(' ; '));
+check('no page errors or failed requests', real.length === 0, listProblems(real));
 await done();

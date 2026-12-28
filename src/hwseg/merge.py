@@ -22,9 +22,8 @@ must reproduce the same rules.
   refuses every document until a verifier exists; local review uses the accepted set without it.
 * :func:`crop_to_view` copies a document onto a snapshot-bank view's grid (9.1).
 * The label-document conventions it reads and writes (coverage regions, ``<task>__<role>`` set names, ``params.status``
-  and ``params.identity``) are those of label schema 1.3.0 (``docs/labels/SCHEMA.md``). An input written in an older
-  version keeps the meaning it was written with (:meth:`hwseg.labels.LabelDocument.from_dict`): for example, a
-  ``properties.complete`` box in it is not coverage.
+  and ``params.identity``) are those of label schema 1.3.0 (``docs/labels/SCHEMA.md``). Inputs are of label schema
+  1.4.0 or later: :meth:`hwseg.labels.LabelDocument.from_dict` refuses an older document.
 
 Every default (``ignore`` veto, strict majority, two votes minimum, IoU 0.5, point radius) is a field of
 :class:`MergeParams`, because the annotation lead has not confirmed them yet (design section 11). The values used are
@@ -48,15 +47,20 @@ Choices where the design is silent, to confirm with the annotation lead together
 
 Grid convention: voxel ``i`` of a :class:`~hwseg.labels.VolumeRef` covers ``[origin_um + i * voxel_size_um,
 origin_um + (i + 1) * voxel_size_um)``, as in the evaluation harness. A point belongs to the voxel that contains it.
+The page writes the center of the first voxel as ``origin_um``, so two of its files at different levels of one volume have
+different origins although both begin at the same corner: :func:`_same_corner` finds that, and such grids are laid on each
+other by that corner.
 """
 from __future__ import annotations
 
+import collections
 import copy
 import dataclasses
 import datetime as _dt
 import hashlib
 import math
 import re
+import warnings
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -66,10 +70,13 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from hwseg.labels import (
+    _TALK,
     ACCEPTED,
+    ANONYMOUS,
     BACKGROUND,
     CLASS_BY_ID,
     CLASS_BY_NAME,
+    COMMENT_LIMITS,
     IGNORE,
     MERGE_SET_SEP,
     SET_NAME_MAX,
@@ -88,6 +95,19 @@ from hwseg.labels import (
     class_id,
     evaluation_labels,
     is_accepted_consensus,
+    is_outline_only,
+    is_record,
+    is_tilted,
+    join_copies,
+    join_numbers,
+    join_records,
+    join_same_shapes,
+    on_tilted,
+    polygon_points,
+    polygon_rings,
+    shape_id,
+    shape_key,
+    tilted_reach,
     validate,
     validate_deep,
 )
@@ -292,6 +312,14 @@ def same_grid(a: VolumeRef, b: VolumeRef) -> bool:
                 and np.allclose(oa, ob, rtol=0, atol=_TOL))
 
 
+def _same_corner(a: VolumeRef, b: VolumeRef) -> bool:
+    """Whether ``a`` and ``b`` are two levels of one volume, with the center of the first voxel as ``origin_um``, as the
+    page writes it (demo/trace-ui.js, ``volumeDict``): their origins differ by half the difference of their voxel sizes."""
+    oa, va, _ = _vol_arrays(a)
+    ob, vb, _ = _vol_arrays(b)
+    return bool(not np.allclose(va, vb, rtol=0, atol=_TOL) and np.allclose(oa - va / 2, ob - vb / 2, rtol=0, atol=1e-6))
+
+
 def _orientation(vols: Sequence[VolumeRef], origin: np.ndarray, vs: np.ndarray, planes: int) -> tuple[int, ...]:
     """The orientation of each plane of the merged grid, from the inputs that state one; empty if none does."""
     out = [1] * planes
@@ -307,15 +335,29 @@ def common_grid(volumes: Sequence[VolumeRef]) -> VolumeRef:
     """The grid a merge works on: the finest voxel size among the inputs (ties: the lowest level, then the first
     input), anchored on that input's origin, covering the union of the inputs' extents.
 
+    A coarser level of the same volume often ends a little later, because sizes are rounded up to whole voxels. In a slab
+    that happens twice: each strip is rounded up, and then the slab, as its strips do not begin at whole voxels of the
+    coarser level (demo/zarr.js, ``Slab``). Each time it is less than one voxel. So an end that is less than two coarse
+    voxels later does not make the grid larger, and the merged grid is a level that the page opens.
+
     All inputs must refer to the same asset (a ``None`` asset is accepted as "same"). Equal grids give that grid."""
     vols = list(volumes)
     if not vols:
         raise MergeError("common_grid: no volumes")
     _check_same_asset(vols)
     fine = min(vols, key=lambda v: (float(np.prod(v.voxel_size_um)), v.level))
-    org, vs, _ = _vol_arrays(fine)
-    lo = np.min([_vol_arrays(v)[0] for v in vols], axis=0)
-    hi = np.max([_vol_arrays(v)[0] + _vol_arrays(v)[1] * _vol_arrays(v)[2] for v in vols], axis=0)
+    org, vs, shp = _vol_arrays(fine)
+    begins, ends, end = [], [], org + vs * shp
+    for v in vols:
+        o, s, n = _vol_arrays(v)
+        if _same_corner(v, fine):
+            o = org
+        e = o + s * n
+        if np.allclose(o, org, rtol=0, atol=_TOL):               # another level of the same volume: rounded up, not larger
+            e = np.where((e > end) & (e - end < 2 * s - 1e-6) & (s > vs + _TOL), end, e)
+        begins.append(o)
+        ends.append(e)
+    lo, hi = np.min(begins, axis=0), np.max(ends, axis=0)
     start = np.floor((lo - org) / vs + _TOL).astype(int)
     stop = np.ceil((hi - org) / vs - _TOL).astype(int)
     origin = org + start * vs
@@ -334,6 +376,8 @@ def _axis_index(src: VolumeRef, dst: VolumeRef, axis: int) -> np.ndarray:
     """For each voxel of ``dst`` along ``axis``: the index of the ``src`` voxel containing its center, or -1."""
     so, sv, ss = _vol_arrays(src)
     do, dv, ds = _vol_arrays(dst)
+    if _same_corner(src, dst):
+        so = do
     centers = do[axis] + (np.arange(ds[axis]) + 0.5) * dv[axis]
     idx = np.floor((centers - so[axis]) / sv[axis] + _TOL).astype(np.int64)  # boundaries: the upper voxel, always
     idx[(idx < 0) | (idx >= ss[axis])] = -1
@@ -375,6 +419,8 @@ def resample_document(doc: LabelDocument, grid: VolumeRef, *, chunks=None, doc_i
         prov = None if ls.prov is None else resample_array(ls.prov, doc.volume, grid, chunks)
         out.label_sets[name] = LabelSet(name, ls.task, ls.kind, labels, prov, copy.deepcopy(ls.instances))
     out.annotations = {k: copy.deepcopy(v) for k, v in doc.annotations.items()}
+    out.records = copy.deepcopy(doc.records)
+    out.numbers = dict(doc.numbers)
     out.extra = copy.deepcopy(doc.extra)
     return out
 
@@ -566,11 +612,12 @@ def annotation_task(a: Annotation, doc: LabelDocument) -> str | None:
 def is_coverage_annotation(a: Annotation, doc: LabelDocument, task: str | None = None) -> bool:
     """True for the 1.3.0 coverage convention: a ``box`` or ``polygon`` of class ``background`` with
     ``properties.complete = true`` means "every object of this task inside is annotated". Its task comes from
-    :func:`annotation_task`; a coverage box without a task counts for no task. ``task=None``: any task."""
+    :func:`annotation_task`; a coverage box without a task counts for no task. ``task=None``: any task. An erase outline
+    (``mode = "subtract"``) and a polygon that is not filled (``fill = false``) are never coverage regions."""
     if a.type not in ("box", "polygon") or a.cls != BACKGROUND or a.properties.get("complete") is not True:
         return False
-    if a.properties.get("mode") == "subtract":
-        return False
+    if a.properties.get("mode") == "subtract" or is_outline_only(a):
+        return False                                              # an erase outline, or an outline alone, which has no inside
     t = annotation_task(a, doc)
     return t is not None and (task is None or t == task)
 
@@ -635,17 +682,19 @@ def _in_region_um(p: np.ndarray, a: Annotation, vol: VolumeRef) -> np.ndarray:
     if a.type == "box":
         lo, hi = np.asarray(g["min_um"], float), np.asarray(g["max_um"], float)
         return np.all((p >= lo - _TOL) & (p <= hi + _TOL), axis=1)
+    if is_tilted(g["plane"]):
+        return on_tilted(p, g, tilted_reach(g["plane"], vol.voxel_size_um) + _TOL)
     ax = "zyx".index(g["plane"]["axis"])
     others = [i for i in range(3) if i != ax]
     near = np.abs(p[:, ax] - g["plane"]["position_um"]) <= vol.voxel_size_um[ax] / 2.0 + _TOL
-    v = np.asarray(g["vertices_um"], float)
     x, y = p[:, others[0]], p[:, others[1]]
     inside = np.zeros(len(p), bool)
-    for (x0, y0), (x1, y1) in zip(v, np.roll(v, -1, axis=0)):
-        if y0 == y1:
-            continue
-        crosses = (y >= min(y0, y1)) & (y < max(y0, y1))
-        inside ^= crosses & (x < x0 + (y - y0) * (x1 - x0) / (y1 - y0))
+    for v in polygon_rings(g):
+        for (x0, y0), (x1, y1) in zip(v, np.roll(v, -1, axis=0)):
+            if y0 == y1:
+                continue
+            crosses = (y >= min(y0, y1)) & (y < max(y0, y1))
+            inside ^= crosses & (x < x0 + (y - y0) * (x1 - x0) / (y1 - y0))
     return near & inside
 
 
@@ -715,8 +764,8 @@ def objects_from_document(doc: LabelDocument, task: str, author: str, *, set_nam
             continue
         g = a.geometry
         if a.type == "polygon":
-            if a.label_set is not None and a.instance is not None:
-                continue
+            if is_outline_only(a) or (a.label_set is not None and a.instance is not None):
+                continue                                          # an outline that is not filled has no area
             m, region = annotation_mask(a, doc.volume)
             if m is None or not m.any():
                 continue
@@ -1132,7 +1181,8 @@ class AuthorInput:
     """One author layer: ``author`` (pseudonymous user id; part of label set names), the author's ``doc``, an optional
     self-asserted display ``name`` (provenance ``params.identity.display_name``, see :data:`IDENTITY`), ``params`` copied
     into the author's provenance records (for example ``log``, ``head``, ``key``, ``sig``), and ``sets`` (task -> set
-    name) when the document has several label sets of one task."""
+    name, or None for no set of that task) when the document has several label sets of one task. A set ``<task>__candidate``
+    is taken only when it is named here."""
 
     author: str
     doc: LabelDocument
@@ -1187,15 +1237,215 @@ def _task_sets(a: AuthorInput, doc: LabelDocument, tasks: set[str] | None) -> di
             if a.sets[t] == name:
                 out[t] = name
             continue
+        if parse_set_name(name)[1] == CANDIDATE:   # what a merge computed is nobody's labels: taken only when named (#562)
+            continue
         if t in out:
+            merged = SEP in out[t] and SEP in name   # a merged file: one input per person (#562)
             raise MergeError(f"author {a.author!r} has several label sets for task {t} ({out[t]!r}, {name!r}): "
-                             "choose one with AuthorInput.sets")
+                             "choose one with AuthorInput.sets" + (", or give each person of a merged file as an input "
+                                                                   "(hwseg.merge.inputs_of)" if merged else ""))
         out[t] = name
     if a.sets is not None:
         for t, name in a.sets.items():
-            if name not in doc.label_sets or doc.label_sets[name].task != t:
+            if name is not None and (name not in doc.label_sets or doc.label_sets[name].task != t):
                 raise MergeError(f"author {a.author!r}: no label set {name!r} of task {t}")
+    chosen = {n for t, n in out.items() if a.sets is not None and t in a.sets}
+    if len({parse_set_name(n)[1] for n in set(out.values()) - chosen} - {None}) > 1:   # of a merged file (#562)
+        raise MergeError(f"author {a.author!r} would take the label sets of several people ({', '.join(sorted(out.values()))}):"
+                         " give each person of a merged file as an input (hwseg.merge.inputs_of), or choose with "
+                         "AuthorInput.sets")
     return out
+
+
+def inputs_of(doc: LabelDocument) -> list[AuthorInput]:
+    """A merged file as one input per person, so that it can be merged again (#562): each person of the file
+    (:func:`_people`) with their label sets (``<task>__<person>``), and none of the tasks they have no set of. The candidate
+    and accepted sets are nobody's: a merge computes its own."""
+    people: dict[str, dict[str, str | None]] = {p: {} for p in sorted(_people(doc))}
+    if not people:
+        raise MergeError("not a merged file: no label set is named <task>__<person>")
+    for name in sorted(doc.label_sets):
+        if (p := parse_set_name(name)[1]) in people:
+            people[p][doc.label_sets[name].task] = name
+    tasks = sorted({ls.task for ls in doc.label_sets.values()})
+    return [AuthorInput(p, doc, sets={t: sets.get(t) for t in tasks}) for p, sets in people.items()]
+
+
+def _a_person(name) -> bool:
+    return isinstance(name, str) and bool(_NAME_RE.match(name)) and name not in (CANDIDATE, ANONYMOUS)
+
+
+def _names(doc: LabelDocument, ids: set[str]) -> dict[str, str]:
+    """The names of the people of a merged file, as a merge writes them (#129): the person's id is the annotator of their
+    records, and the names these had are in ``params.identity`` (``annotator``, ``display_name``). Gives name -> person id,
+    for each name that names one person."""
+    seen: dict[str, set[str]] = {}
+    for r in doc.provenance.values():
+        if r.source == "human" and r.annotator in ids:
+            ident = r.params.get(IDENTITY) or {}
+            for k in ("annotator", "display_name"):
+                if isinstance(v := ident.get(k), str) and v:
+                    seen.setdefault(v, set()).add(r.annotator)
+    return {v: next(iter(s)) for v, s in seen.items() if len(s) == 1}
+
+
+def _owners(doc: LabelDocument) -> dict[str, str | None]:
+    """Whose each shape in no label set of a merged file is (#562): the person in its id (``<person>/<id>``, as a merge names
+    the shapes it copies), else its author (one drawn in the merged file): a person of the file by their id or a name of
+    theirs (:func:`_names`), else the author as written, who is a new person when it is an id (:func:`check_author_id`).
+    None for a shape of nobody: no author, or "anonymous". Empty for a file that is no merge."""
+    ids = {p for n in doc.label_sets if (p := parse_set_name(n)[1]) not in (None, CANDIDATE)}
+    names = _names(doc, ids) if ids else {}
+    out: dict[str, str | None] = {}
+    for aid, a in doc.annotations.items() if ids else ():
+        if a.label_set in doc.label_sets:
+            continue
+        p, cut, _ = aid.partition("/")
+        if cut and _a_person(p):
+            out[aid] = p
+        elif not isinstance(a.author, str) or a.author in ("", ANONYMOUS):
+            out[aid] = None
+        else:
+            out[aid] = a.author if a.author in ids else names.get(a.author, a.author)
+    return out
+
+
+def _people(doc: LabelDocument) -> set[str]:
+    """The people of a merged file: those its label sets are named after (``<task>__<person>``), and those whose shapes in no
+    set are (:func:`_owners`), such as someone with points but no set; none for other files. An author whose name is no id
+    and names no person of the file is none: their shapes are not taken, and the report names them."""
+    out = {p for n in doc.label_sets if (p := parse_set_name(n)[1]) not in (None, CANDIDATE)}
+    return out | {p for p in _owners(doc).values() if p is not None and _a_person(p)} if out else out
+
+
+def _records_pointed(src: LabelDocument, sets: Mapping[str, str]) -> set[int]:
+    """The provenance records that what an input takes points to (#562): the voxels and instances of its label sets, its
+    shapes (``src.annotations``), and the records these derive from."""
+    out: set[int] = set()
+    for name in sets.values():
+        ls = src.label_sets[name]
+        if ls.prov is not None:
+            for ch in ls.prov.data.values():
+                out.update(np.unique(ch).tolist())
+        out.update(int(r["prov"]) for r in ls.instances.values())
+    out.update(a.prov for a in src.annotations.values())
+    todo = list(out)
+    while todo:
+        r = src.provenance.get(todo.pop())
+        for d in r.derived_from if r is not None else ():
+            if d not in out:
+                out.add(d)
+                todo.append(d)
+    return out & set(src.provenance)
+
+
+def _person_of(a: Annotation) -> str | None:
+    """Whose copy a shape of the merged document is: the person of its set, else the one in its id."""
+    return parse_set_name(a.label_set)[1] if a.label_set else a.id.partition("/")[0]
+
+
+# edits of a shape, and what the report calls them: what they say is true of the copy they are on
+# (packages/annotate/src/history.ts); a deletion is of a copy in another file
+_EDITS = {"shape.outline": "outline", "shape.class": "label", "shape.name": "name", "shape.color": "color",
+          "shape.join": "join", "shape.split": "split"}
+
+
+def _put(c: Annotation, recs: list[dict]) -> bool:
+    """Records that are no comments, joined into those of a copy, each once; False when the copy could not hold them."""
+    if not recs:
+        return True
+    own = c.properties.get("records") or []
+    joined = join_records([r for r in own if is_record(r)], recs) + [r for r in own if not is_record(r)]
+    if sum(r.get("kind") not in _TALK for r in joined) > COMMENT_LIMITS["others"]:
+        return False
+    c.properties = {**c.properties, "records": joined}
+    return True
+
+
+def _join_not_taken(doc: LabelDocument, had: Mapping[str, str], came: Mapping[str, str],
+                    ghosts: list[tuple[str, str, str, Annotation]], files: Mapping[str, set[str]]) -> tuple[dict, dict]:
+    """The records of shapes that a merge does not take, when it takes the same shape from another file: someone's own file
+    in place of their labels in a merged file (#562). Their comments go to every copy, as copies share them (#469), or, when
+    together they would be more than a shape can have, to the copies of the same person. Records of other kinds, such as a
+    deletion in another file that an earlier merge put there, go to the copies of the same person; when there are none (the
+    person's own file under another name), a deletion in another file goes to each copy from another file, as a merge puts
+    it (#451). Edits (outline, label, name, color) stay out: they are of an outline that is only in the merged file, and the
+    person's own file decides about their shape. ``ghosts``: (first input of the file, set name, person, shape); ``files``:
+    first input -> the inputs of its file. Gives, by first input and set name, how many records went nowhere (the shape is
+    not in the merge, or its copies could not hold them), and the edits that stay in the merged file: the shape's id there,
+    who, what and the record."""
+    by: dict[tuple, list[Annotation]] = {}
+    for new_id in had:
+        a = doc.annotations[new_id]
+        if (key := shape_key(a, had)) is not None:
+            by.setdefault(key, []).append(a)
+    lost: dict[str, dict[str, int]] = {}
+    only: dict[str, dict[str, list]] = {}
+    for first, name, person, g in ghosts:
+        raw = g.properties.get("records") or []
+        recs = [r for r in raw if is_record(r)]
+        copies = by.get(shape_key(g), [])
+        mine = [c for c in copies if _person_of(c) == person]
+        talk = [r for r in recs if r["kind"] in _TALK]
+        for group in (copies, mine) if talk else ():
+            got = join_copies([*(c.properties.get("records") for c in group), talk]) if group else None
+            if got:
+                for c, lst in zip(group, got[0]):
+                    c.properties = {k: v for k, v in c.properties.items() if k != "records"} | ({"records": lst} if lst else {})
+                talk = []                                                   # joined: what one replaced is not lost
+                break
+        rest = [r for r in recs if r["kind"] not in _TALK and r["kind"] not in _EDITS]
+        for c in mine:
+            _put(c, rest)
+        if not mine:
+            dels = [r for r in rest if r["kind"] == "shape.delete" and "/" not in str(r.get("of"))]
+            for c in copies if dels else ():
+                if came.get(c.id) not in files[first]:
+                    _put(c, dels)
+        there = {(r.get("kind"), r.get("id")) for c in copies for r in c.properties.get("records") or []}
+        if (n := len(raw) - len(recs) + sum((r["kind"], r["id"]) not in there for r in talk + rest)):
+            lost.setdefault(first, {})
+            lost[first][name] = lost[first].get(name, 0) + n
+        ours = {(r.get("kind"), r.get("id")) for c in mine for r in c.properties.get("records") or []}
+        if edits := [{"shape": g.id, "by": r["by"], "what": _EDITS[r["kind"]], "record": r["id"]}
+                     for r in recs if r["kind"] in _EDITS and (r["kind"], r["id"]) not in ours]:
+            only.setdefault(first, {}).setdefault(name, []).extend(edits)
+    return lost, only
+
+
+def _shapes_taken(src: LabelDocument, sets: Mapping[str, str], tasks: set[str] | None, first: bool,
+                  author: str) -> tuple[list[str], dict[str, tuple[str, str]]]:
+    """The shapes of one input (``author``) that the merge takes (#562): those in the label sets it takes, and those in no
+    set that are no other person's. A shape in no set of a merged file is its person's (:func:`_owners`: the person in its
+    id, else its author): it goes with that person's set of its task (with the person when they have none), one of a name
+    that is no person with no input, and one of nobody with the first input of the file (``first``). In a file that is no merge, every input takes the shapes in no set,
+    as before. Gives the ids taken, and for each other one what it is in: ``("sets", name)``, ``("tasks", task)`` (not
+    merged) or ``("people", person)``."""
+    took = set(sets.values())
+    people, owners = _people(src), _owners(src)
+    mine = {parse_set_name(n)[1] for n in took} | ({author} & people)
+    ids: list[str] = []
+    why: dict[str, tuple[str, str]] = {}
+    for aid in sorted(src.annotations):
+        an = src.annotations[aid]
+        t = annotation_task(an, src) or _object_task_of_class(an.cls)
+        p = owners.get(aid)
+        own = f"{t}{SEP}{p}" if t is not None and f"{t}{SEP}{p}" in src.label_sets else None
+        if tasks is not None and t is not None and t not in tasks:
+            why[aid] = ("tasks", t)
+        elif an.label_set in src.label_sets:
+            if an.label_set in took:
+                ids.append(aid)
+            else:
+                why[aid] = ("sets", an.label_set)
+        elif p is not None:
+            if (own in took) if own else (p in mine):
+                ids.append(aid)
+            else:
+                why[aid] = ("sets", own) if own else ("people", p)
+        elif first or not people:
+            ids.append(aid)
+    return ids, why
 
 
 def _object_tasks(doc: LabelDocument) -> set[str]:
@@ -1253,8 +1503,22 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
     * ``<task>__<author>``: each author's label sets, on the common grid (:func:`common_grid`, or ``grid``), with their
       provenance records copied (human records get ``annotator=<author>`` and ``params.identity`` with the display
       name and the record's own annotator when it differs, :data:`IDENTITY`; every record gets ``params`` from
-      :class:`AuthorInput` plus the input's ``level`` and ``doc_id``; ``notes`` stay the record's own). Annotations
-      are copied with the id ``<author>/<id>``, their own provenance and label set links.
+      :class:`AuthorInput` plus the input's ``level`` and ``doc_id``; ``notes`` stay the record's own). The shapes of
+      the sets it takes, and those in no set that are no other person's (:func:`_shapes_taken`, #562), are copied with
+      the id ``<author>/<id>`` (an id that starts with ``<author>/`` stays), their own provenance and label set links, and
+      the id they had where they were drawn, ``properties.shape`` (#469). The report names the others of each file
+      (``not_taken``, also in the inputs of the candidate records), and the labeled voxels of the sets that no input of the
+      file takes (``not_taken.voxels``; of a candidate set the merge makes again, those a person painted). When some of this
+      is a person's work that is not in the result, a :class:`UserWarning` says so, with counts and names (a candidate is
+      made again; a shape that another input brings is there). A merged file is merged again as one input per person
+      (:func:`inputs_of`): each input copies the provenance records that what it takes points to, and the others come once,
+      with the first input of the file, with the person they had. When a shape comes from someone's own file in place of
+      their labels in a merged file, their comments and deletions there stay (:func:`_join_not_taken`), but its edits, which
+      are of an outline that is only in the merged file, do not; the report names them (``not_taken.edits``: shape, who,
+      what, record) and counts what goes nowhere (``not_taken.records``). A shape that several inputs have (the same id,
+      author and time it was drawn) gets the comments of all copies in each; each keeps its own outline and history
+      (:func:`hwseg.labels.join_same_shapes`). The report says how many (``same_shapes``): ``joined``, ``apart`` (copies
+      that together would have more records than a shape can have, and keep their own) and ``left_out`` (records).
     * ``<task>__candidate`` for semantic tasks: :func:`vote` over the authors' sets (weak-source voxels abstain), with a
       ``consensus`` record (``annotator=merged_by``, ``derived_from`` = the authors' records, ``params`` = status,
       rule, threshold, min_votes, ignore_policy, inputs). Coarser tasks that no author labeled are derived (3.3) and
@@ -1296,19 +1560,49 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
     author_docs: dict[str, LabelDocument] = {}
     pid_maps: dict[str, dict[int, int]] = {}
     report_authors = []
+    had: dict[str, str] = {}  # merged annotation id -> the id it had in its input
+    came: dict[str, str] = {}  # merged annotation id -> the author of its input
+    id_maps: dict[str, dict[str, str]] = {}  # author -> the id a shape had in the input -> its id here
+    files: dict[str, list[str]] = {}  # the inputs of each file (the same content), the first by author (#562)
+    for a in inputs:
+        files.setdefault(hashes[a.author], []).append(a.author)
+    whys: dict[str, dict[str, tuple[str, str]]] = {}
+    whole: dict[str, dict[str, Annotation]] = {}  # every shape of each input, those it does not take too
+    taken: dict[str, set[str]] = {h: set() for h in files}
 
-    # 1. author layers
+    # 1. author layers: first what each input takes (#562): the shapes of its sets, and the records these point to
+    pre: dict[str, tuple] = {}
     for a in inputs:
         src = resample_document(a.doc, grid, chunks=chunks)
         author_docs[a.author] = src
+        sets = _task_sets(a, src, task_filter)
+        # only the shapes of what it takes: those of another person of a merged file stay theirs, and the objects and
+        # coverage of this input are its own
+        ids, whys[a.author] = _shapes_taken(src, sets, task_filter, files[hashes[a.author]][0] == a.author, a.author)
+        taken[hashes[a.author]].update(ids)
+        whole[a.author] = src.annotations
+        src.annotations = {aid: src.annotations[aid] for aid in ids}
+        people = _people(src)
+        pre[a.author] = (sets, ids, people, _records_pointed(src, sets) if people else None)
+    spare: dict[str, set[int]] = {}  # the records of a merged file that no input of it points to: once, with its first input
+    for who in files.values():
+        if pre[who[0]][3] is not None:
+            spare[who[0]] = set(author_docs[who[0]].provenance) - set().union(*(pre[w][3] for w in who))
+    for a in inputs:
+        src = author_docs[a.author]
+        sets, ids, _, pointed = pre[a.author]
         pmap: dict[int, int] = {}
         for old in sorted(src.provenance):
+            mine = pointed is None or old in pointed                     # a record of what this input takes is its person's
+            if not (mine or old in spare.get(a.author, ())):
+                continue
             r = src.provenance[old]
             prm = copy.deepcopy(r.params)
-            prm.update(copy.deepcopy(a.params))
+            if mine:
+                prm.update(copy.deepcopy(a.params))
             prm.update(level=a.doc.volume.level, doc_id=a.doc.doc_id)
             ann = r.annotator
-            if r.source == "human":
+            if r.source == "human" and mine:                            # one that nobody points to keeps its person
                 ident = dict(prm.get(IDENTITY) or {})  # an input that is itself a merge keeps what it recorded
                 if ann not in (None, "", "anonymous", a.author):
                     ident.setdefault("annotator", ann)  # the first name recorded for this record wins
@@ -1321,13 +1615,10 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
                                   annotator=ann, confidence=r.confidence, params=prm, notes=r.notes)
             if r.is_weak:
                 weak_new.add(pmap[old])
-        for old, new in pmap.items():
-            doc.provenance[new].derived_from = [pmap[d] for d in src.provenance[old].derived_from if d in pmap]
         pid_maps[a.author] = pmap
         lut = np.zeros(65536, np.uint32)
         for old, new in pmap.items():
             lut[old] = new
-        sets = _task_sets(a, src, task_filter)
         renamed = {}
         for task, sname in sets.items():
             ls = src.label_sets[sname]
@@ -1337,12 +1628,24 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
             inst = {iid: {"class": r["class"], "prov": pmap[r["prov"]]} for iid, r in ls.instances.items()}
             doc.label_sets[new_name] = LabelSet(new_name, task, ls.kind, ls.labels.copy(), prov, inst)
             author_sets.setdefault(task, {})[a.author] = new_name
-        for aid in sorted(src.annotations):
+        mine = f"{a.author}/"
+        new_ids = id_maps[a.author] = {aid: aid for aid in ids if aid.startswith(mine)}  # merged again, an id stays
+        used = set(new_ids)
+        for aid in ids:
+            if aid not in new_ids:
+                n = mine + aid
+                while n in used:
+                    n = mine + n
+                new_ids[aid] = n
+                used.add(n)
+        for aid in ids:
             an = copy.deepcopy(src.annotations[aid])
-            t = annotation_task(an, src) or _object_task_of_class(an.cls)
-            if task_filter is not None and t is not None and t not in task_filter:
-                continue
-            an.id = f"{a.author}/{aid}"
+            sid = shape_id(an)
+            if an.properties.get("shape") in (None, sid):               # the id it had where it was drawn, on every copy (#469);
+                an.properties = {**an.properties, "shape": sid}          # not over that of another program
+            an.id = new_ids[aid]
+            had[an.id] = sid
+            came[an.id] = a.author
             an.prov = pmap[an.prov]
             if an.label_set is not None:
                 if an.label_set in renamed:
@@ -1354,39 +1657,211 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
                                "doc_id": a.doc.doc_id, "doc_hash": hashes[a.author],
                                "sets": dict(sorted(sets.items())),
                                "params": {k: v for k, v in a.params.items() if k in ("log", "head")}})
-
-    report: dict = {"grid": grid.to_dict(), "merged_by": merged_by, "params": p.to_dict(), "authors": report_authors,
-                    "tasks": {}}
-    result = MergeResult(doc, report, p, names, author_sets)
-    inputs_rec = {a["author"]: {k: a[k] for k in ("author", "level", "doc_id", "doc_hash")} | a["params"]
-                  for a in report_authors}
-
-    # 2. semantic tasks, then the coarser tasks they imply
+    # what a record derives from, also when the input of the file that copied it is another one (#562)
+    for a in inputs:
+        maps = [pid_maps[a.author], *(pid_maps[w] for w in files[hashes[a.author]] if w != a.author)]
+        for old, new in pid_maps[a.author].items():
+            doc.provenance[new].derived_from = [next(m[d] for m in maps if d in m)
+                                                for d in author_docs[a.author].provenance[old].derived_from
+                                                if any(d in m for m in maps)]
+    # the tasks that get a candidate: the semantic ones, the coarser ones they imply, and the object tasks
     present = [t for t in SEMANTIC_TASKS if t in author_sets]
-    for task in present:
-        _vote_task(result, task, task, inputs_rec, merged_by, date, chunks, weak_new)
+    derived: list[tuple[str, str]] = []
     if p.derive_hierarchy:
         done = set(present)
         for fine in reversed(present):
             for coarse in implied_tasks(fine):
                 if coarse in done or (task_filter is not None and coarse not in task_filter):
                     continue
-                _vote_task(result, coarse, fine, inputs_rec, merged_by, date, chunks, weak_new)
+                derived.append((coarse, fine))
                 done.add(coarse)
-
-    # 3. object tasks
     obj_tasks = set()
     for a in inputs:
         obj_tasks |= _object_tasks(author_docs[a.author])
     if task_filter is not None:
         obj_tasks &= task_filter
+    made = {*present, *(c for c, _ in derived), *obj_tasks}
+
+    # what no input of a file takes is named in the report and in the file, with the first input of the file (#562)
+    ghosts = []
+    work: collections.Counter = collections.Counter()   # what of a person is not in the result: a warning says it
+    here = {_in_result(aid, a, had) for aid, a in doc.annotations.items()}   # the shapes in the result (#469)
+    for who in files.values():
+        people = pre[who[0]][2]
+        for aid, (kind, name) in sorted(whys[who[0]].items()):
+            if kind != "tasks" and aid not in taken[hashes[who[0]]]:
+                g = copy.deepcopy(whole[who[0]][aid])
+                if g.properties.get("shape") in (None, shape_id(g)):
+                    g.properties = {**g.properties, "shape": shape_id(g)}
+                person = name if kind == "people" else parse_set_name(name)[1]
+                ghosts.append((who[0], name, person if person in people else who[0], g))
+    for ra in report_authors:
+        who = files[ra["doc_hash"]]
+        if who[0] != ra["author"]:
+            continue
+        left: dict[str, dict[str, int]] = {}
+        src = author_docs[who[0]]
+        for aid, (kind, name) in sorted(whys[ra["author"]].items()):
+            if aid not in taken[ra["doc_hash"]]:
+                left.setdefault(kind, {})
+                left[kind][name] = left[kind].get(name, 0) + 1
+                g = whole[who[0]][aid]   # a person's work: not what a merge makes again, nor what another input brings
+                if kind != "tasks" and parse_set_name(name)[1] != CANDIDATE and _in_result(aid, g) not in here:
+                    work[(kind, name, g.type)] += 1
+        used = {n for w in who for n in pre[w][0].values()}     # and the voxels of the sets it does not take, that are not here
+        for name, ls in sorted(src.label_sets.items()):
+            if name in used:
+                continue
+            if parse_set_name(name)[1] == CANDIDATE:            # what a merge made, it makes again: what a person painted on it
+                own = _voxels_painted(ls, src)
+                n = own if ls.task in made else _voxels_missing(ls, doc.label_sets.get(name))
+            else:
+                own = n = _voxels_missing(ls, doc.label_sets.get(name))
+            if n:
+                left.setdefault("voxels", {})[name] = n
+            if own and (task_filter is None or ls.task in task_filter):   # not what the merge was asked to leave out
+                work[("voxels", name, "")] += own
+        if left:
+            ra["not_taken"] = left
+
+    # a shape that several inputs have (the same id, author and time it was drawn, #469) stays one shape: each copy keeps its
+    # outline and its history, and all get the comments of all copies
+    same = join_same_shapes(doc.annotations.values(), had)
+    # what someone wrote on a shape of a merged file stays when their own file comes in place of their labels there (#562)
+    for kind, by_input in zip(("records", "edits"), _join_not_taken(doc, had, came, ghosts,
+                                                                  {w[0]: set(w) for w in files.values()})):
+        for first, left in by_input.items():
+            next(x for x in report_authors if x["author"] == first).setdefault("not_taken", {})[kind] = left
+            for name, x in left.items():
+                if kind == "records":
+                    work[("records", name, "")] += x
+                for e in x if kind == "edits" else ():
+                    work[("edits", e["by"], e["shape"])] += 1
+    # the records of shapes that are no longer in an input (#451): those of every input, each once. The shapes themselves
+    # keep theirs in their properties, with the id they had (`shape`), under their new id
+    held = {a.author: ({r.get("id") for r in author_docs[a.author].records}, pre[a.author][2]) for a in inputs}
+    doc.records = _keep_deleted_and_kept(doc, had, join_records(*(author_docs[a.author].records for a in inputs)), came, held)
+    doc.numbers = join_numbers(*(author_docs[a.author].numbers for a in inputs))   # no number is given again after the merge
+    report: dict = {"grid": grid.to_dict(), "merged_by": merged_by, "params": p.to_dict(), "authors": report_authors,
+                    "tasks": {}, "same_shapes": {"joined": same["joined"], "apart": same["apart"],
+                                                 "left_out": sum(same["left_out"].values())},
+                    "not_taken": sum(n for ra in report_authors for k, d in ra.get("not_taken", {}).items()
+                                     if k in ("sets", "tasks", "people") for n in d.values())}
+    result = MergeResult(doc, report, p, names, author_sets)
+    inputs_rec = {a["author"]: {k: a[k] for k in ("author", "level", "doc_id", "doc_hash")} | a["params"]
+                  | ({"not_taken": a["not_taken"]} if "not_taken" in a else {}) for a in report_authors}
+
+    # 2. semantic tasks, then the coarser tasks they imply
+    for task in present:
+        _vote_task(result, task, task, inputs_rec, merged_by, date, chunks, weak_new)
+    for coarse, fine in derived:
+        _vote_task(result, coarse, fine, inputs_rec, merged_by, date, chunks, weak_new)
+
+    # 3. object tasks
     for task in sorted(obj_tasks):
-        _merge_objects(result, task, inputs, author_docs, pid_maps, merged_by, date, chunks)
+        _merge_objects(result, task, inputs, author_docs, pid_maps, id_maps, merged_by, date, chunks)
 
     errs = validate(doc.to_dict()) + validate_deep(doc)
     if errs:  # a bug here, not bad input: the inputs were valid documents
         raise SchemaError(errs)
+    if work:  # nothing shows not_taken yet: work of a person that is not in the result is said (#562)
+        warnings.warn(_left_out_text(work), stacklevel=2)
     return result
+
+
+_SHAPE_WORDS = {"point": ("point", "points"), "polyline": ("line", "lines"), "polygon": ("outline", "outlines"),
+                "box": ("box", "boxes")}
+
+
+def _left_out_text(work: Mapping[tuple[str, str, str], int]) -> str:
+    """What of a person a merge left out, in plain words (#562): "Not in the result: 1 point by Ben Smith, 1 outline in the
+    set regions. See not_taken in the report." ``work``: (kind, name, shape type, or the shape of an edit) -> how many."""
+    def n_of(n: int, one: str, many: str) -> str:
+        return f"{n} {one if n == 1 else many}"
+    out, names = [], []
+    order = ("people", "sets", "voxels", "records", "edits")
+    for (kind, name, what), n in sorted(work.items(), key=lambda x: (order.index(x[0][0]), x[0])):
+        if kind in ("sets", "people"):
+            out.append(f"{n_of(n, *_SHAPE_WORDS.get(what, ('shape', 'shapes')))} {'by' if kind == 'people' else 'in the set'} {name}")
+            names += [name] if kind == "people" else []
+        elif kind == "voxels":
+            out.append(f"{n_of(n, 'voxel', 'voxels')} in the set {name}")
+        elif kind == "records":
+            out.append(f"{n_of(n, 'comment or record', 'comments or records')} on shapes in the set {name}")
+        else:
+            out.append(f"{n_of(n, 'edit', 'edits')} by {name} of {what}, which {'stays' if n == 1 else 'stay'} in the merged file")
+    text = "Not in the result: " + ", ".join(out) + ". See not_taken in the report."
+    if names:   # a name that is no id (#562): what to do
+        made = re.sub(r"[^a-z0-9]", "", names[0].lower())
+        text += " Shapes by a name come in when their author is an id" + (f", such as {made} for {names[0]}." if made else ".")
+    return text
+
+
+def _in_result(aid: str, a: Annotation, had: dict | None = None) -> tuple:
+    """What a shape is the same as in the result of a merge (#562): its copies (:func:`hwseg.labels.shape_key`), or, for a
+    shape without an author or a time (a box of what was seen), a shape with its id, type and geometry."""
+    return shape_key(a, had) or (aid, a.type, canonical_json(a.geometry))
+
+
+def _voxels_painted(ls: LabelSet, src: LabelDocument) -> int:
+    """How many labeled voxels of a candidate set a person painted on it: those whose record is not a merge's (#562). All of
+    them when the set says nothing of its records."""
+    made = np.array(sorted(pid for pid, r in src.provenance.items() if r.source == "consensus"), np.int64)
+    n = 0
+    for key, ch in ls.labels.data.items():
+        region = ls.labels.chunk_slices(key)
+        lab = ch[tuple(slice(0, r.stop - r.start) for r in region)] != 0
+        n += int(np.count_nonzero(lab if ls.prov is None else lab & ~np.isin(ls.prov.get(region), made)))
+    return n
+
+
+def _voxels_missing(ls: LabelSet, now: LabelSet | None) -> int:
+    """How many labeled voxels of a set that a merge does not take are not in its result (#562): all of them when the
+    result has no set of that name, else those where that set holds another label."""
+    n = 0
+    for key, ch in ls.labels.data.items():
+        region = ls.labels.chunk_slices(key)
+        mine = ch[tuple(slice(0, r.stop - r.start) for r in region)]
+        n += int(np.count_nonzero((mine != 0) & (mine != (now.labels.get(region) if now is not None else 0))))
+    return n
+
+
+def _keep_deleted_and_kept(doc: LabelDocument, had: Mapping[str, str], gone: list[dict], came: Mapping[str, str] | None = None,
+                           inputs: Mapping[str, tuple[set, set]] | None = None) -> list[dict]:
+    """A shape that one input deleted and another still has (#451): the merge keeps it, with the deletion, and a person
+    decides. The deleted copy is the same shape when its ``shape.delete`` names the same shape, author and time it was drawn
+    (``of``, ``author``, ``created``), by the rule of copies (#469, :func:`hwseg.labels.shape_key`): ``of`` is the id the
+    shape had in its file or ends with "/" and it, and no author is "". An author "anonymous" (a copy saved without names)
+    matches any. The records of the deleted copy then go to each copy that is kept in another file, but for its edits
+    (outline, label, name, color), which are of the deleted copy and stay in the list. ``came``: merged id -> its input;
+    ``inputs``: input -> (the ids of its records, the people of its file). A copy in the file that holds the deletion is one
+    that the person kept; a deletion in a merged file of one person's copy (``of`` = ``<person>/<id>``) is of that copy, and
+    goes only to that person's copies (#562). Gives back the rest of ``gone``."""
+    kept: dict[tuple, list[Annotation]] = {}
+    for new_id in had:
+        a = doc.annotations[new_id]
+        if (key := shape_key(a, had)) is not None:
+            kept.setdefault((key[0], key[2]), []).append(a)
+    came, inputs = came or {}, inputs or {}
+    moved: dict[str, dict[str, Annotation]] = {}
+    for r in gone:
+        of, by = r.get("of"), r.get("author") or ""
+        if r["kind"] != "shape.delete" or not isinstance(of, str):
+            continue
+        holders = {w for w, (ids, _) in inputs.items() if r.get("id") in ids}
+        p, cut, _ = of.partition("/")
+        whose = p if cut and any(p in inputs[w][1] for w in holders) else None
+        for sid in {of, *(of.split("/", i)[-1] for i in range(1, of.count("/") + 1))}:   # of, and each end after a "/"
+            for a in kept.get((sid, r.get("created")), ()):
+                if came.get(a.id) in holders or whose not in (None, came.get(a.id)):
+                    continue                                       # a copy the person kept, or another person's copy
+                if (a.author or "") == by or ANONYMOUS in (a.author, by):
+                    moved.setdefault(r["shape"], {})[a.id] = a
+    for sid, copies in moved.items():
+        took = [r for r in gone if r["shape"] == sid and r.get("kind") not in _EDITS]
+        for a in copies.values():
+            a.properties = {**a.properties, "records": join_records(a.properties.get("records"), took)}
+    return [r for r in gone if r["shape"] not in moved or r.get("kind") in _EDITS]
 
 
 def _vote_task(result: MergeResult, task: str, from_task: str, inputs_rec: dict, merged_by: str, date: str, chunks,
@@ -1438,7 +1913,8 @@ def _vote_task(result: MergeResult, task: str, from_task: str, inputs_rec: dict,
 
 
 def _merge_objects(result: MergeResult, task: str, inputs: list[AuthorInput], author_docs: dict[str, LabelDocument],
-                   pid_maps: dict[str, dict[int, int]], merged_by: str, date: str, chunks) -> None:
+                   pid_maps: dict[str, dict[int, int]], id_maps: dict[str, dict[str, str]], merged_by: str, date: str,
+                   chunks) -> None:
     doc, p = result.doc, result.params
     participants, objects, coverage = [], [], {}
     for a in inputs:
@@ -1454,7 +1930,7 @@ def _merge_objects(result: MergeResult, task: str, inputs: list[AuthorInput], au
         coverage[a.author] = cov
         for o in objs:
             if o.id in src.annotations:
-                o.id = f"{a.author}/{o.id}"
+                o.id = id_maps[a.author][o.id]
             else:
                 o.id = f"{author_set_name(task, a.author)}#{o.id.split('#', 1)[1]}"
             o.prov = pid_maps[a.author][o.prov]
@@ -1933,12 +2409,7 @@ def crop_to_view(doc: LabelDocument, view: VolumeRef, *, doc_id: str | None = No
         elif a.type == "box":
             pts = np.array([g["min_um"], g["max_um"]], float)
         else:
-            ax = "zyx".index(g["plane"]["axis"])
-            others = [i for i in range(3) if i != ax]
-            v = np.asarray(g["vertices_um"], float)
-            pts = np.zeros((len(v), 3))
-            pts[:, others] = v
-            pts[:, ax] = g["plane"]["position_um"]
+            pts = polygon_points(g)
         a_lo, a_hi = pts.min(0), pts.max(0)
         if np.all(a_lo < hi) and np.all(a_hi >= lo):
             keep[aid] = a

@@ -78,45 +78,17 @@ function withHeaders(res, picked) {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
 }
 
-// packages/core/src/protocol.ts
-var PROTOCOL_VERSION = 1;
-var CLAIM = { none: 0, canCompute: 1, inLayers: 2, holds: 3 };
-var isClaimRank = (x) => x === 0 || x === 1 || x === 2 || x === 3;
-function isClaimReply(x) {
-  const r = x;
-  return !!r && r.kind === "hw-claim-reply" && isClaimRank(r.rank);
-}
-function pickOwner(cands, requesterId) {
-  let best = null;
-  const score = (c) => [
-    c.blocked ? 0 : 1,
-    c.rank,
-    c.clientId === requesterId ? 1 : 0,
-    c.visible ? 1 : 0,
-    c.focused ? 1 : 0,
-    -c.order
-  ];
-  for (const c of cands) {
-    if (c.rank <= 0) continue;
-    if (!best) {
-      best = c;
-      continue;
-    }
-    const a = score(c);
-    const b = score(best);
-    for (let i = 0; i < a.length; i++) {
-      if (a[i] === b[i]) continue;
-      if (a[i] > b[i]) best = c;
-      break;
-    }
-  }
-  return best;
+// packages/core/src/nested-site.ts
+var NESTED_SITE = /^(?:pr-\d+|staging)\//;
+function servedPath(href) {
+  const u = new URL(href);
+  u.pathname = u.pathname.replace(/%(?!25|5c)[2-7][0-9a-f]/gi, decodeURIComponent).replace(/\/{2,}/g, "/");
+  return u.pathname;
 }
 
 // packages/core/src/volumes.ts
 var VOLUME_KINDS = ["slab", "seg", "vol"];
 var KINDS = VOLUME_KINDS.join("|");
-var NESTED_SITE = /^pr-\d+\//;
 function scopedPath(url, scope) {
   let u, s;
   try {
@@ -127,7 +99,8 @@ function scopedPath(url, scope) {
   }
   if (u.origin !== s.origin || !u.pathname.startsWith(s.pathname)) return null;
   const rel = u.pathname.slice(s.pathname.length);
-  return NESTED_SITE.test(rel) ? null : rel;
+  const served = servedPath(url).slice(servedPath(scope).length);
+  return NESTED_SITE.test(rel) || NESTED_SITE.test(served) ? null : rel;
 }
 var PAGE_TOKEN = /^[0-9a-f]{32}$/;
 var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
@@ -149,7 +122,7 @@ function virtualRequestOf(url, scope) {
   const m = rel === null ? null : ("/" + rel).match(new RegExp("^" + VIRTUAL_PATH.source));
   return m ? toRequest(m) : null;
 }
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
 var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 var BYTES = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint32: 4, int32: 4, uint64: 8, float32: 4 };
 var bytesPerVoxel = (t) => BYTES[t];
@@ -246,13 +219,88 @@ var Lru = class {
   }
 };
 
+// packages/core/src/dropped.ts
+var REQUEST_NUMBER = "x-request-number";
+var EARLY = 1e3;
+var EARLY_MS = 6e4;
+function droppedNumbers(url, scope) {
+  if (scopedPath(url, scope) !== "virtual/dropped") return null;
+  return [...new URL(url).searchParams].flatMap(([who, numbers]) => numbers.split(",").map((n) => `${who}-${n}`));
+}
+var DroppedRequests = class {
+  here = /* @__PURE__ */ new Map();
+  early = /* @__PURE__ */ new Map();
+  // number -> when it came
+  /** A request was dropped: it ends now, or as soon as it comes. */
+  drop(number) {
+    const request = this.here.get(number);
+    if (request) return request.abort();
+    const now = Date.now();
+    this.early.set(number, now);
+    for (const [n, came] of this.early) {
+      if (this.early.size <= EARLY && now - came < EARLY_MS) break;
+      this.early.delete(n);
+    }
+  }
+  /** Answers a request. The signal that `answer` gets fires when it is dropped, or when the browser itself says so (`own`). */
+  async serve(number, own2, answer) {
+    const request = new AbortController();
+    const stop = () => request.abort();
+    if (own2?.aborted || number !== null && this.early.delete(number)) stop();
+    own2?.addEventListener("abort", stop, { once: true });
+    if (number !== null) this.here.set(number, request);
+    try {
+      return await answer(request.signal);
+    } finally {
+      own2?.removeEventListener("abort", stop);
+      if (number !== null) this.here.delete(number);
+    }
+  }
+};
+
+// packages/core/src/protocol.ts
+var PROTOCOL_VERSION = 1;
+var CLAIM = { none: 0, canCompute: 1, inLayers: 2, holds: 3 };
+var SERVE_TIMEOUT_MS = 29e4;
+var isClaimRank = (x) => x === 0 || x === 1 || x === 2 || x === 3;
+function isClaimReply(x) {
+  const r = x;
+  return !!r && r.kind === "hw-claim-reply" && isClaimRank(r.rank);
+}
+function pickOwner(cands, requesterId) {
+  let best = null;
+  const score = (c) => [
+    c.blocked ? 0 : 1,
+    c.rank,
+    c.clientId === requesterId ? 1 : 0,
+    c.visible ? 1 : 0,
+    c.focused ? 1 : 0,
+    -c.order
+  ];
+  for (const c of cands) {
+    if (c.rank <= 0) continue;
+    if (!best) {
+      best = c;
+      continue;
+    }
+    const a = score(c);
+    const b = score(best);
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] === b[i]) continue;
+      if (a[i] > b[i]) best = c;
+      break;
+    }
+  }
+  return best;
+}
+
 // packages/core/src/router.ts
 var DEFAULT_ROUTER_OPTIONS = {
   claimTimeoutMs: 1e3,
   retryMs: 250,
   waitForOwnerMs: 1e4,
   waitForBusyMs: 6e4,
-  serveTimeoutMs: 29e4,
+  serveTimeoutMs: SERVE_TIMEOUT_MS,
   maxPending: 512,
   scope: ""
 };
@@ -388,6 +436,14 @@ function createRouter(env2, options = {}) {
     const box = s && clipToScale(ch.box, s);
     return box ? expectedBytes(box, info) : null;
   }
+  async function goneTogether(page, asker) {
+    if (page && await env2.get(page)) return false;
+    for (let ms = 100; ms < 3e4; ms *= 2) {
+      if (!await env2.get(asker)) return true;
+      await env2.sleep(ms);
+    }
+    return !await env2.get(asker);
+  }
   async function routeOnce(req, signal) {
     const key = ownerKey(req);
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -435,7 +491,7 @@ function createRouter(env2, options = {}) {
     }
     return errorReply(503, `virtual volume ${req.which} ${short(req.id)}: its page no longer has it`);
   }
-  async function route(req, signal) {
+  async function route(req, signal, asker) {
     const token = req.token;
     if (!token || !PAGE_TOKEN.test(token))
       return errorReply(
@@ -444,13 +500,21 @@ function createRouter(env2, options = {}) {
       );
     if (pending >= o.maxPending) return errorReply(503, `too many virtual volume requests at once (${o.maxPending}); try again`);
     pending++;
+    let r;
     try {
-      return await routeOnce({ ...req, token }, signal);
+      r = await routeOnce({ ...req, token }, signal);
     } finally {
       pending--;
     }
+    return r.status === 504 && asker && await goneTogether(windowOf.get(token), asker) ? givenUp() : r;
   }
-  return { route, register, windowOf: (token) => windowOf.get(token), ownerOf: (req) => owners.get(ownerKey(req))?.id };
+  return {
+    route,
+    register,
+    windowOf: (token) => windowOf.get(token),
+    ownerOf: (req) => owners.get(ownerKey(req))?.id,
+    pending: () => pending
+  };
 }
 
 // packages/core/src/sw.ts
@@ -489,6 +553,8 @@ var env = {
   now: () => Date.now()
 };
 var router = createRouter(env, { scope: sw.registration.scope });
+Object.assign(self, { __pending: router.pending });
+var dropped = new DroppedRequests();
 var reason = (r) => r.status < 400 ? {} : {
   "x-reason": replyText(r).replace(/[^ -~]/g, "?").slice(0, 200)
 };
@@ -500,6 +566,12 @@ sw.addEventListener("activate", (e) => e.waitUntil(sw.clients.claim()));
 sw.addEventListener("message", (e) => e.waitUntil(router.register(e.source, e.data)));
 sw.addEventListener("fetch", (e) => {
   if (own(e.request.url) === null) return;
+  const numbers = droppedNumbers(e.request.url, sw.registration.scope);
+  if (numbers) {
+    numbers.forEach((n) => dropped.drop(n));
+    e.respondWith(Promise.resolve(new Response(null, { status: 204 })));
+    return;
+  }
   const req = virtualRequestOf(e.request.url, sw.registration.scope);
   if (!req) {
     const picked = headersFor(e.request, sw.registration.scope);
@@ -516,7 +588,7 @@ sw.addEventListener("fetch", (e) => {
     return;
   }
   e.respondWith(
-    router.route(req, e.request.signal).then(toResponse).catch(
+    dropped.serve(e.request.headers.get(REQUEST_NUMBER), e.request.signal, (signal) => router.route(req, signal, e.clientId)).then(toResponse).catch(
       (err) => new Response(`virtual volume: ${String(err)}`, {
         status: 500,
         headers: { "content-type": "text/plain", ...RESPONSE_HEADERS }

@@ -20,6 +20,7 @@ import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
 import { headerPolicy, NG, serialize, SHELL, WORKER } from '../csp.js';
 import { checkNgIndex } from '../../scripts/check_ng_index.mjs';
+import { viewIn } from './link.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8441), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
@@ -61,10 +62,10 @@ check("site's ng/index.html: policy and referrer first, early scripts once befor
 const ctx1 = await browser.newContext({ viewport: { width: 1500, height: 900 } }), page = await ctx1.newPage(), log1 = watchPage(page);
 let responses = [];
 page.on('response', (r) => responses.push({ url: r.url(), sw: r.fromServiceWorker(), h: r.headers(), type: r.request().resourceType() }));
-await page.goto(A + '?app=explore');
+await page.goto(A + '?app=explore&sub=MITU01');
 if (!(await hookReady(page))) { check('page loads and the Neuroglancer hook is ready', false, log1.errors.join(' ; ')); await done(); }
 await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 30000 }).catch(() => {});
-const first = responses.find((r) => r.url === A + '?app=explore');
+const first = responses.find((r) => r.url === A + '?app=explore&sub=MITU01');
 check('first visit: the document comes from the network, so only its <meta> policy applies', !!first && !first.sw && !first.h['content-security-policy'], JSON.stringify(first && { sw: first.sw }));
 
 responses = [];
@@ -75,7 +76,7 @@ const py = await page.evaluate((c) => window.__shell.hook().runPython(c), CODE);
 const layers = (p) => ngFrame(p).evaluate(() => (window.viewer.state.toJSON().layers || []).map((l) => l.name));
 check('Python (numpy) runs and adds its layer under the policy', py.ok && (await layers(page)).includes('py: framed'), (py.out || '').slice(-160).replace(/\n/g, ' '));
 const link = await page.evaluate(() => window.__shell.shareUrl());
-const doc = responses.find((r) => r.url === A + '?app=explore'), ngDoc = responses.find((r) => r.url.startsWith(A + 'ng/index.html'));
+const doc = responses.find((r) => r.url === A + '?app=explore&sub=MITU01'), ngDoc = responses.find((r) => r.url.startsWith(A + 'ng/index.html'));
 const hdrs = (r) => r && { sw: r.sw, csp: r.h['content-security-policy'], coop: r.h['cross-origin-opener-policy'], ref: r.h['referrer-policy'], nosniff: r.h['x-content-type-options'] };
 const docOk = (r, policy) => !!r && r.sw && r.h['content-security-policy'] === headerPolicy(policy) && r.h['cross-origin-opener-policy'] === 'same-origin' &&
   r.h['referrer-policy'] === 'strict-origin-when-cross-origin' && r.h['x-content-type-options'] === 'nosniff';
@@ -175,7 +176,7 @@ check('the watcher saw the refusals', /script-src/.test(seen) && /connect-src/.t
 
 // ---- 3. another origin of the same site (it shares the service worker) frames the shell: refused by frame-ancestors
 const sp = await ctx1.newPage(), slog = watchPage(sp);
-await sp.goto(sameSite(A + 'index.html?app=explore')); await sp.waitForTimeout(6000);
+await sp.goto(sameSite(A + 'index.html?app=explore&sub=MITU01')); await sp.waitForTimeout(6000);
 const sf = shellFrame(sp), sameShell = sf ? await sf.evaluate(() => !!window.__shell).catch(() => false) : false;
 check("same site, other origin: the framed shell is refused by frame-ancestors 'self'", !sameShell && slog.console.some((t) => /frame-ancestors/.test(t)),
   slog.console.filter((t) => /frame|Refused/.test(t)).slice(0, 2).join(' ; ') || `shell ran: ${sameShell}`);
@@ -187,7 +188,7 @@ await ctx1.close();
 // that refuses service workers to third-party frames, so the frame loads and the check in script is what stops the code.
 const ctx2 = await browser.newContext({ viewport: { width: 1500, height: 900 } }), p2 = await ctx2.newPage(), log2 = watchPage(p2);
 await ctx2.addInitScript(() => { if (navigator.serviceWorker) navigator.serviceWorker.register = () => Promise.reject(new DOMException('refused in a third-party frame', 'SecurityError')); });
-await p2.goto(crossSite(A + 'index.html?app=explore'));
+await p2.goto(crossSite(A + 'index.html?app=explore&sub=MITU01'));
 let s2 = null;
 for (let i = 0; i < 60 && !(s2 = shellFrame(p2)); i++) await p2.waitForTimeout(500);
 const warned = s2 && await s2.waitForFunction(() => document.documentElement.dataset.framed === 'cross-origin', null, { timeout: 30000 }).then(() => true, () => false);
@@ -230,7 +231,7 @@ await p4.screenshot({ path: path.join(OUT, 'csp_framed_link.png') });
 
 // ---- 6. view-state values a link sets are shown as text: markup in the image layer's shaderControls (the sidebar's info rows)
 {
-  const st = JSON.parse(decodeURIComponent(new URL(link).hash.slice(3))), MARK = '<img src=x data-hostile=1><b>bold</b>';
+  const st = viewIn(link), MARK = '<img src=x data-hostile=1><b>bold</b>';
   const im = (st.ng.layers || []).find((l) => l.type === 'image');
   if (im) im.shaderControls = { ...(im.shaderControls || {}), lo: MARK, hi: MARK, gamma: MARK };
   delete st.ng.hwsegPython; delete st.py;

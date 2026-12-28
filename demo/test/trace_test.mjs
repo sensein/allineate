@@ -8,18 +8,20 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import os from 'os'; import path from 'path'; import zlib from 'zlib'; import crypto from 'crypto';
 import { watchCsp } from './csp_watch.mjs';
+import { failedRequests, listProblems } from './failed_requests.mjs';
 import { ctl, inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8431), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
+let pythonComes = Promise.resolve();                                      // a check can hold Python back
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
   if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
-  r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(PORT);
+  void (/\/pyodide\//.test(q.url) ? pythonComes : Promise.resolve()).then(() => { r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }); }).listen(PORT);
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] });
 const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
 const page = await browser.newPage({ viewport: VIEW });
 const problems = [], checks = [], BUSY = /^too many virtual volume requests/;
 const watch = (p, tag) => { p.on('pageerror', (e) => problems.push(`${tag}pageerror: ${e.message.slice(0, 200)}`));
-  p.on('response', (r) => { if (r.status() >= 400 && !/favicon|\.map$/.test(r.url())) { const why = r.headers()['x-reason'] || ''; if (!BUSY.test(why)) problems.push(`${tag}http ${r.status()}: ${r.url().slice(0, 120)}${why && ` (${why})`}`); } }); };   // the worker takes 512 requests at a time; Neuroglancer asks again for the others
+  failedRequests(p, problems, { tag, skip: (r) => BUSY.test(r.headers()['x-reason']) }); };   // the worker takes 512 requests at a time; Neuroglancer asks again for the others
 watch(page, '');
 // virtual-volume requests of the page in flight (Neuroglancer's chunk requests through the service worker)
 let inflight = 0;
@@ -93,7 +95,7 @@ check('hook ready with the trace API', true);
 let frame = ngFrame(page);
 await frame.waitForFunction(() => [...window.viewer.display.panels].some((p) => p.sliceView && p.element.getBoundingClientRect().width > 100) && (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 });
 await page.evaluate(() => { document.getElementById('tracepanel').open = true; });
-await ctl(page, '#trace-on', true); await ctl(page, '#trace-task', 'regions'); await ctl(page, '#trace-cls', '5'); await ctl(page, '#trace-mode', 'add');
+await ctl(page, '#trace-on', true); await ctl(page, '#trace-task', 'regions'); await ctl(page, '#trace-cls', '5'); await ctl(page, '#trace-mode', 'add'); await ctl(page, '#trace-fill', true);
 await until(page, () => window.__shell.hook().trace.options().on, null, 5000);
 let fb = await page.$('#ng').then((e) => e.boundingBox());
 const pr = (await slicePanels(frame))[0];
@@ -218,6 +220,35 @@ check('a shared link rebuilds the whole painted layer from its outlines', !!r2 &
 if (!checks[checks.length - 1].ok) console.log(outl.join('\n'), JSON.stringify(r2 && r2.t.info.rebuildLog));
 await L2.ctx.close();
 
+// 6b. Clear while something is still being made: nothing of it comes after, and what a person sees of it goes at once (#424). All of it waits for
+// Python, which is held back here until the last Clear
+{ let come; pythonComes = new Promise((r) => { come = r; }); const had = problems.length, file = await page.evaluate(() => window.__shell.hook().trace.exportJson());
+  const L3 = await openLink(), f3 = L3.ok && ngFrame(L3.p), P3 = L3.p, sleep = (ms) => new Promise((r) => setTimeout(r, ms)); P3.on('dialog', (d) => d.accept());
+  // the shapes, the rows of the list, the outlines on the image that are no shape yet, and the message
+  const look = (press) => P3.evaluate((id) => { if (id) document.getElementById(id).click(); const t = window.__shell.hook().trace;
+    return [t.shapes().length, (t.regions() || []).length, document.getElementById('ng').contentDocument.querySelectorAll('[data-trace-draft]').length, t.told.text.split('.')[0]]; }, press || '');
+  const own = (fill = true) => P3.evaluate((on) => { const h = window.__shell.hook(), q = h.core.position(), n = h.core.dimensionNames(), k = 400, at = (x, y) => q.map((v, i) => v + (n[i] === 'x' ? x : n[i] === 'y' ? y : 0)); return void h.trace.trace([at(0, 0), at(k, 0), at(k, k), at(0, k)], 'z', { mode: 'add' }, { kind: 'polygon', fill: on }); }, fill);
+  /** Clear in the middle of it: before, right after, and a second later, when a late message would have come */
+  const cleared = async (name, seen) => { const said = [await look(), await look('trace-clear')]; await sleep(1000); said.push(await look());
+    check(`Clear ends ${name} at once`, seen(said[0]) && said.slice(1).every((x) => x.join() === '0,0,0,Cleared'), JSON.stringify(said)); };
+  if (f3) {
+    await until(f3, () => (window.viewer.state.toJSON().layers || []).some((l) => l.name === 'trace: regions'), null, 60000);
+    await fetchBox(f3, allBox(fullBox)); await until(P3, () => window.__shell.hook().trace.busy, null, 60000); await cleared('the outlines of a link', () => true);
+    await P3.evaluate(() => { document.getElementById('tracepanel').open = true; }); await ctl(P3, '#trace-on', true); await ctl(P3, '#trace-fill', true);
+    const b3 = await (await P3.$('#ng')).boundingBox(), q3 = (await slicePanels(f3))[0], pts = sq(b3.x + q3.x + q3.w * 0.4, b3.y + q3.y + q3.h * 0.5, 60), m = P3.mouse, one = (x) => x[0] === 0 && x[1] === 1 && x[2] === 1;
+    await ctl(P3, '#trace-tool', 'freehand'); await m.move(...pts[0]); await m.down(); for (const x of pts.slice(1)) await m.move(...x, { steps: 6 }); await m.up(); await cleared('a shape drawn freehand', one);
+    await ctl(P3, '#trace-tool', 'polygon'); for (const x of pts.slice(0, 4)) await m.click(...x); await m.click(...pts[0]); await cleared('a shape with corners', one);
+    await own(false); await until(P3, () => window.__shell.hook().trace.shapes().length === 1); await P3.evaluate(() => { const t = window.__shell.hook().trace; void t.edit(t.shapes()[0].id, { op: 'fill', fill: true }).catch(() => {}); }); await cleared('a change of a shape', (x) => x[0] === 1);
+    await P3.evaluate((text) => { window.__late = 'loaded'; window.__shell.hook().trace.loadJson(text).catch((e) => { window.__late = e.message; }); }, file); await cleared('a file that is being read', () => true);
+    await f3.evaluate(() => { const v = window.viewer, st = v.layerManager.getLayerByName('trace outlines').layer.annotationStates.states.find((q) => !q.source.readonly).source, j = v.state.toJSON(), n = Object.keys(j.dimensions), at = (x, y) => Float32Array.from(j.position, (c, i) => c + (n[i] === 'x' ? x : n[i] === 'y' ? y : 0));
+      for (const k of [0, 500]) st.add({ type: 4, id: `late${k}`, description: '', relatedSegments: undefined, properties: st.properties.value.map((x) => x.default), points: [at(k, 0), at(k + 400, 0), at(k + 400, 400), at(k, 400)] }, true).dispose(); });
+    await until(f3, () => (window.viewer.state.toJSON().layers.find((q) => q.name === 'trace outlines').annotations || []).length === 2, null, 10000); await P3.evaluate(() => { void window.__shell.hook().trace.fillPolylines(); }); await cleared('polylines that are being filled', () => true);
+    // now Python comes, and with it a new shape: it is the only one, also when the others have had their turn
+    come(); await own(); await until(P3, () => { const t = window.__shell.hook().trace; return t.shapes().length > 0 && !t.busy && window.__late !== 'loaded'; }); await sleep(3000); const end = await look(), late = await P3.evaluate(() => window.__late);
+    check('... and nothing of it comes after: the next shape is alone', end.slice(0, 3).join() === '1,1,0' && / added to the list$/.test(end[3]) && /cleared/.test(late), JSON.stringify([end, late]));
+  } else check('the link opens a second time', false);
+  come(); await L3.ctx.close(); problems.push(...problems.splice(had).filter((q) => !/not in its layers/.test(q))); }   // Neuroglancer still asked for parts of the layer that Clear took away
+
 // 7. export (label schema JSON), clear, reload; a link made after loading says it cannot carry the loaded labels
 const before = full.counts, text = await page.evaluate(() => window.__shell.hook().trace.exportJson());
 let doc = null; try { doc = JSON.parse(text); } catch (e) { /* checked below */ }
@@ -246,7 +277,7 @@ check('the erase outline is exported as an explicit subtract', polys.filter((a) 
     ['oversized-labels.json', big, /oversized-labels\.json has 65 MiB; JSON files .* limited to 64 MiB/, 5000],
     ['chunk-shape.json', variant('chunk-shape.json', (r) => { r.labels.chunks = [300, 300, 300]; r.prov.chunks = [300, 300, 300]; }), /300 x 300 x 300 is 27000000 voxels per chunk \(limit 16777216\)/, 5000],
     ['zlib-bomb.json', variant('zlib-bomb.json', (r) => { r.labels.data[key].data = zlib.deflateSync(Buffer.alloc(64 << 20)).toString('base64'); }), new RegExp(`does not decode to exactly ${want} bytes`), 30000],
-    ['over-page-cap.json', overCap, /label chunks decode to 285212672 bytes \(limit 268435456\)/, 5000],
+    ['over-page-cap.json', overCap, /the labels in this file take 272 MB of memory, and this page opens up to 256 MB/, 5000],
   ];
   for (const [name, file, re, ms] of cases) {
     const t1 = Date.now(); await page.setInputFiles('#trace-load', file);
@@ -362,5 +393,5 @@ check(`painted voxels sit exactly on the label grid on a strip with a fractional
   `fractional origin (z, y, x) ${frac.map((v) => v.toFixed(3))} label voxels; ${JSON.stringify(probe.out)}`);
 check('the fractional origin is large enough here for the probe to see a shift', Math.max(...frac.map(Math.abs)) > EPS, frac.map((v) => v.toFixed(3)).join(', '));
 const real = problems.filter((m) => !/\/(zarr\.json|\.zarray|\.zattrs|\.zgroup)$/.test(m));                 // zarr v2 / v3 metadata probes answer 404 by design
-check('no page errors or failed requests', real.length === 0, real.slice(0, 4).join(' ; '));
+check('no page errors or failed requests', real.length === 0, listProblems(real));
 await done();

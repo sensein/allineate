@@ -9,7 +9,7 @@ var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
 var VOLUME_KINDS = ["slab", "seg", "vol"];
 var KINDS = VOLUME_KINDS.join("|");
 var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
 function volumeUrl(which, id, base, token = null) {
   return new URL(`virtual/${token ? token + "/" : ""}${which}/${id}`, base).href;
 }
@@ -47,6 +47,9 @@ var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nos
 // packages/core/src/host.ts
 var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
 
+// packages/core/src/autolook.ts
+var GAMMAS = Array.from({ length: 21 }, (_, i) => Math.round(0.4 * 7.5 ** (i / 20) * 100) / 100);
+
 // packages/core/src/chunkvalues.ts
 var VIEW_PIXELS = 512 * 512;
 
@@ -62,6 +65,25 @@ var COLOR_DEFAULT = {
   invert: 0
 };
 var KEYS = Object.keys(COLOR_DEFAULT);
+
+// packages/core/src/gray.ts
+var GRAY_RANGE = {
+  brightness: [-0.5, 0.5, 0.01, 0],
+  contrast: [0.2, 4, 0.05, 1],
+  gamma: [0.2, 3, 0.05, 1]
+};
+var TONES = Object.keys(GRAY_RANGE);
+var MOST = 2n ** 64n - 1n;
+var LIMITS = {
+  uint8: [0, 255],
+  int8: [-128, 127],
+  uint16: [0, 65535],
+  int16: [-32768, 32767],
+  uint32: [0, 2 ** 32 - 1],
+  int32: [-(2 ** 31), 2 ** 31 - 1],
+  uint64: [0, 2 ** 64],
+  float32: [0, 1]
+};
 
 // packages/core/src/csp.ts
 var DATA = "https://dandiarchive.s3.amazonaws.com";
@@ -114,6 +136,242 @@ var TRACE_OUTLINE_SHADER = `void main() {
 }`;
 var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
+
+// packages/core/src/memory.ts
+var MB = 1e6;
+var MEMORY_LIMITS = {
+  computer: { app: 100 * MB, viewer: 300 * MB, models: 500 * MB, system: 2e3 * MB, graphics: 1e3 * MB },
+  // the last two are Neuroglancer's own
+  tablet: { app: 50 * MB, viewer: 150 * MB, models: 150 * MB, system: 600 * MB, graphics: 400 * MB }
+};
+var VIEW_LIMITS = {
+  computer: { system: 3e3 * MB, graphics: 2e3 * MB },
+  tablet: { system: 1e3 * MB, graphics: 800 * MB }
+};
+var LEAST = 200 * MB;
+var STEP = 50 * MB;
+
+// packages/annotate/src/records.ts
+var NO_NAME = "anonymous";
+var ID = /^[A-Za-z0-9_-]{8,64}$/;
+var KIND = /^[a-z]{1,20}\.[a-z_]{1,30}$/;
+var FIELD = /^[a-z][a-z0-9_]{0,39}$/;
+var SIZE2 = 1e4;
+var FIELDS = 20;
+var DEEP = 4;
+var FIRST = Date.UTC(2e3, 0, 1);
+var LAST = Date.UTC(2100, 0, 1) - 1;
+var lengthOf = (s) => s.length - (s.match(/[\ud800-\udbff][\udc00-\udfff]/g)?.length ?? 0);
+var isText = (v, max) => typeof v === "string" && v !== "" && v.length <= 2 * max && lengthOf(v) <= max && !/\p{Cs}/u.test(v);
+var isId = (v) => typeof v === "string" && ID.test(v);
+var isTime = (v) => {
+  if (typeof v !== "string" || v.length !== 24) return false;
+  const t = Date.parse(v);
+  return t >= FIRST && t <= LAST && new Date(t).toISOString() === v;
+};
+var isPlain = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+function sizeOf(v, deep = 0) {
+  if (typeof v === "string") return /\p{Cs}/u.test(v) ? Infinity : lengthOf(v);
+  if (v === null || typeof v === "boolean" || Number.isSafeInteger(v)) return 1;
+  if (typeof v !== "object" || deep >= DEEP) return Infinity;
+  let n = 0;
+  for (const [k, x] of Object.entries(v)) n += (Array.isArray(v) ? 1 : sizeOf(k)) + sizeOf(x, deep + 1);
+  return n;
+}
+function isRec(v) {
+  if (!isPlain(v) || !isId(v.id) || !isText(v.shape, 300) || !isText(v.by, 200) || !isTime(v.at)) return false;
+  const keys = Object.keys(v);
+  return typeof v.kind === "string" && KIND.test(v.kind) && keys.length <= FIELDS && keys.every((k) => FIELD.test(k)) && sizeOf(v) <= SIZE2;
+}
+function cmp(a, b) {
+  const place = (u) => u >= 57344 ? u - 2048 : u >= 55296 ? u + 8192 : u;
+  for (let i = 0; i < a.length && i < b.length; i++) {
+    const [x, y] = [a.charCodeAt(i), b.charCodeAt(i)];
+    if (x !== y) return place(x) - place(y);
+  }
+  return a.length - b.length;
+}
+function textOf(v) {
+  if (Array.isArray(v)) return `[${v.map(textOf).join()}]`;
+  if (!isPlain(v)) return JSON.stringify(v);
+  const keys = Object.keys(v).sort(cmp);
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${textOf(v[k])}`).join()}}`;
+}
+var inTime = (a, b) => cmp(a.at, b.at) || cmp(a.id, b.id) || cmp(a.kind, b.kind);
+var NAMED = /* @__PURE__ */ new Set(["by", "author", "annotator"]);
+function joinFields(a, b) {
+  const out = { ...a };
+  for (const [k, y] of Object.entries(b)) {
+    const x = Object.hasOwn(out, k) ? out[k] : void 0;
+    if (x === void 0) out[k] = y;
+    else if (k === "from" && isPlain(x) && isPlain(y)) out[k] = joinFields(x, y);
+    else if (NAMED.has(k) && x === NO_NAME !== (y === NO_NAME)) out[k] = x === NO_NAME ? y : x;
+    else if ((typeof x === "string" && typeof y === "string" ? cmp(y, x) : cmp(textOf(y), textOf(x))) > 0) out[k] = y;
+  }
+  return out;
+}
+function sameRec(a, b) {
+  if (a.at !== b.at) return cmp(a.at, b.at) < 0 ? a : b;
+  return joinFields(a, b);
+}
+function joinRecs(list, also = () => "") {
+  const all = /* @__PURE__ */ new Map();
+  for (const r of list) {
+    const key = `${r.kind} ${r.id} ${also(r)}`;
+    const old = all.get(key);
+    all.set(key, old ? sameRec(old, r) : r);
+  }
+  return [...all.values()].sort(inTime);
+}
+
+// packages/annotate/src/history.ts
+var HISTORY_KINDS = [
+  "shape.outline",
+  "shape.class",
+  "shape.name",
+  "shape.color",
+  "shape.join",
+  "shape.split",
+  "shape.delete"
+];
+var HISTORY_SET = new Set(HISTORY_KINDS);
+
+// packages/annotate/src/comments.ts
+var COMMENT_LIMITS = {
+  /** characters of one text */
+  text: 4e3,
+  /** comments on one shape, replies and deleted ones included */
+  shape: 200,
+  file: 2e4,
+  /** records of other kinds on one shape */
+  others: 1e3
+};
+var WAS = "comment.was";
+var KINDS2 = /* @__PURE__ */ new Set(["comment.add", "comment.edit", "comment.delete", "thread.resolve", "thread.open"]);
+function isKnown(r, max) {
+  if (r.kind === WAS) return isId(r.of) && isText(r.text, max);
+  if (!KINDS2.has(r.kind)) return true;
+  if (r.kind === "comment.add") return (r.text === void 0 || isText(r.text, max)) && (r.to === void 0 || isId(r.to));
+  if (r.kind === "comment.delete" && r.own !== void 0 && r.own !== true) return false;
+  return isId(r.of) && (r.kind !== "comment.edit" || isText(r.text, max));
+}
+var once = (list) => silent(
+  joinRecs(
+    list,
+    (r) => r.kind === WAS ? `${r.of} ${r.text}` : !KINDS2.has(r.kind) || r.kind === "comment.add" ? "" : `${r.of} ${r.kind === "comment.delete" ? "" : r.at}`
+  )
+);
+var later = (a, b) => !a || inTime(a, b) < 0 ? b : a;
+var byWriter = (add, r) => r.own === true && (r.by === add.by || r.by === NO_NAME || add.by === NO_NAME);
+function deletion(add, a, b) {
+  if (!a) return b;
+  const [x, y] = [byWriter(add, a), byWriter(add, b)];
+  return x === y ? inTime(b, a) < 0 ? b : a : y ? b : a;
+}
+var wiped = (c) => !!c?.gone && byWriter(c.add, c.gone);
+function silent(list) {
+  const said = byComment(list);
+  return list.filter((r) => r.kind !== WAS || !wiped(said.get(r.of)));
+}
+function byComment(list) {
+  const all = /* @__PURE__ */ new Map();
+  for (const add of list) if (add.kind === "comment.add") all.set(add.id, { add });
+  for (const r of list) {
+    const c = KINDS2.has(r.kind) && r.kind !== "comment.add" && all.get(r.of);
+    if (!c) continue;
+    if (r.kind === "comment.edit") c.edit = later(c.edit, r);
+    else if (r.kind === "comment.delete") c.gone = deletion(c.add, c.gone, r);
+    else c.state = later(c.state, r);
+  }
+  return all;
+}
+function standing(list, lim) {
+  const out = [];
+  const said = [...byComment(list).values()].sort((a, b) => inTime(a.add, b.add)).slice(0, lim.shape);
+  for (const { add, edit, gone, state } of said) {
+    if (gone) out.push(without(add, "text"));
+    else if (edit) out.push(without(add, "text"), edit);
+    else out.push(add);
+    if (gone) out.push(gone);
+    if (state) out.push(state);
+  }
+  return [...out, ...list.filter((r) => !KINDS2.has(r.kind)).slice(0, lim.others)].sort(inTime);
+}
+function without(r, key) {
+  const rest = { ...r };
+  delete rest[key];
+  return rest;
+}
+function readRecords(v, lim = COMMENT_LIMITS) {
+  if (v === void 0) return { records: [], leftOut: 0 };
+  if (!Array.isArray(v)) return { records: [], leftOut: 1 };
+  const good = v.filter((r) => isRec(r) && isKnown(r, lim.text));
+  const list = once(good);
+  const said = byComment(list);
+  const fine = list.filter((r) => {
+    const c = r.kind === "comment.add" ? said.get(r.id) : KINDS2.has(r.kind) ? said.get(r.of) : null;
+    return c === null || !!c && (c.add.text !== void 0 || !!c.edit || !!c.gone);
+  });
+  const records = standing(fine, lim);
+  const over = Math.max(0, fine.filter((r) => r.kind === "comment.add").length - lim.shape);
+  const others = Math.max(0, fine.filter((r) => !KINDS2.has(r.kind)).length - lim.others);
+  return { records, leftOut: v.length - good.length + (list.length - fine.length) + over + others };
+}
+var NO_CUT = { text: Infinity, shape: Infinity, file: Infinity, others: Infinity };
+var UNCUT = { ...NO_CUT, text: COMMENT_LIMITS.text };
+function threadsOf(list) {
+  const earlierTexts = /* @__PURE__ */ new Map();
+  for (const r of list)
+    if (r.kind === WAS) {
+      const of = r.of;
+      earlierTexts.set(of, [...earlierTexts.get(of) ?? [], { by: r.by, at: r.at, text: r.text }]);
+    }
+  const said = byComment(list);
+  const all = [...said.values()].sort((a, b) => inTime(a.add, b.add));
+  const heads = /* @__PURE__ */ new Map();
+  const threads = /* @__PURE__ */ new Map();
+  for (const { add, edit, gone, state } of all) {
+    const c = {
+      id: add.id,
+      by: add.by,
+      at: add.at,
+      text: gone ? null : (edit ?? add).text,
+      ...edit && !gone ? { edited: { by: edit.by, at: edit.at } } : {},
+      ...gone ? { gone: { id: gone.id, by: gone.by, at: gone.at } } : {},
+      ...earlierTexts.has(add.id) ? { was: earlierTexts.get(add.id) } : {}
+    };
+    const head = typeof add.to === "string" ? heads.get(add.to) : void 0;
+    heads.set(add.id, head ?? add.id);
+    if (head) threads.get(head).replies.push(c);
+    else threads.set(add.id, { head: c, replies: [], resolved: state?.kind === "thread.resolve" ? { by: state.by, at: state.at } : null });
+  }
+  return [...threads.values()];
+}
+var standingIn = (t) => [t.head, ...t.replies].filter((c) => c.text !== null);
+function countComments(list) {
+  const all = threadsOf(list);
+  return {
+    comments: all.reduce((n, t) => n + standingIn(t).length, 0),
+    open: all.filter((t) => !t.resolved && standingIn(t).length).length
+  };
+}
+function commentsIn(annotations = []) {
+  let [comments, shapes] = [0, 0];
+  for (const a of annotations) {
+    const list = a?.properties?.records;
+    const n = list === void 0 ? 0 : countComments(readRecords(list).records).comments;
+    comments += n;
+    if (n) shapes++;
+  }
+  return { comments, shapes };
+}
+var earlierIn = (annotations = []) => annotations.reduce((n, a) => {
+  const list = a?.properties?.records;
+  return n + (list === void 0 ? 0 : readRecords(list).records.filter((r) => r.kind === WAS).length);
+}, 0);
+var earlierText = (n) => `${n} earlier text${n === 1 ? "" : "s"} of comments`;
+var commentsText = ({ comments, shapes }) => `${comments} comment${comments === 1 ? "" : "s"} on ${shapes} shape${shapes === 1 ? "" : "s"}`;
+var NEAR = 24 * 3600 * 1e3;
 
 // packages/annotate/src/jsontext.ts
 var JsonTextError = class extends Error {
@@ -541,11 +799,41 @@ async function readZip(bytes, limits = DEFAULT_ZIP_LIMITS, inflate = streamInfla
   return out;
 }
 
+// packages/annotate/src/trace.ts
+var LABEL_SOURCES = ["list", "ontology", "text"];
+var LABEL_MAX = 256;
+var IRI_MAX = 2048;
+var CURIE_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9_.~-]{1,192}$/;
+var IRI_RE = /^https?:\/\/[^\s"'<>]{1,2040}$/;
+var isClassId = (c) => typeof c === "number" && Number.isInteger(c) && c > 0 && c < 256;
+function sanitizeLabel(lab, isClass = () => true) {
+  if (!lab || typeof lab !== "object" || Array.isArray(lab)) return null;
+  const l = lab;
+  const str = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max;
+  if (!LABEL_SOURCES.includes(l.source) || !str(l.text, LABEL_MAX)) return null;
+  const out = { source: l.source, text: l.text };
+  for (const k of ["list", "term", "ontology", "version", "iri"]) {
+    if (l[k] === void 0) continue;
+    if (!str(l[k], k === "iri" ? IRI_MAX : LABEL_MAX)) return null;
+    out[k] = l[k];
+  }
+  if (l.class !== void 0) {
+    if (!isClassId(l.class) || !isClass(l.class)) return null;
+    out.class = l.class;
+  }
+  if (out.term !== void 0 && !CURIE_RE.test(out.term)) return null;
+  if (out.iri !== void 0 && !IRI_RE.test(out.iri)) return null;
+  if (out.source === "list" && !out.list) return null;
+  if (out.source === "ontology" && !(out.term && out.iri && out.ontology)) return null;
+  return out;
+}
+
 // packages/annotate/src/project.ts
 var PROJECT_SCHEMA = "hwseg.project";
-var PROJECT_VERSION = "1.0.0";
+var PROJECT_VERSION = "1.1.0";
 var LABELS_SCHEMA = "hwseg.labels";
-var LABELS_MAJOR = 1;
+var LABELS_VERSION = "1.6.0";
+var LABELS_OLDEST = "1.4.0";
 var PROJECT_MANIFEST = "project.json";
 var PROJECT_SUFFIX = ".allineate.zip";
 var PROJECT_LIMITS = {
@@ -569,6 +857,8 @@ var PROJECT_LIMITS = {
   labelBytes: 256 << 20,
   labelDocs: 16,
   annotationsPerDoc: 2e5,
+  /** records of shapes that are no longer in a label document (its `records`, label schema 1.5.0, #451), as hwseg.labels LIMITS.records */
+  goneRecords: 2e5,
   /** per label document: label sets, stored chunks (all arrays), voxels per chunk (declared shape), provenance records */
   labelSets: 64,
   chunks: 5e4,
@@ -582,7 +872,7 @@ var PROJECT_LIMITS = {
   /** annotations in the Neuroglancer state's annotation layers, all together */
   viewAnnotations: 2e5
 };
-var TRACE = { layerPrefix: "trace: ", outlines: "trace outlines", annotationId: /^trace-/ };
+var TRACE = { layerPrefix: "trace: ", outlines: "trace outlines", beside: "trace outlines: ", annotationId: /^trace-/ };
 var ProjectError = class extends Error {
   name = "ProjectError";
   errors;
@@ -592,6 +882,8 @@ var ProjectError = class extends Error {
     this.errors = list;
   }
 };
+var SHAPE_CODE = "shape-code";
+var isShapeCode = (r) => r.layer === null && r.params.kind === SHAPE_CODE && r.code !== null;
 var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var clone = (x) => JSON.parse(JSON.stringify(x));
 var SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
@@ -774,14 +1066,25 @@ function validateLabelDoc(d, docName, form, limits = {}) {
   const caps = [
     ["label_sets", isObj(d.label_sets) ? Object.keys(d.label_sets) : null, L.labelSets, "label sets"],
     ["provenance", d.provenance, L.provenance, "records"],
-    ["annotations", d.annotations, L.annotationsPerDoc, "annotations"]
+    ["annotations", d.annotations, L.annotationsPerDoc, "annotations"],
+    ["records", d.records, L.goneRecords, "records"]
   ];
   const over = caps.filter(([, v2, cap]) => Array.isArray(v2) && v2.length > cap);
   if (over.length) return over.map(([k, v2, cap, what]) => `${where}.${k}: ${v2.length} ${what} (limit ${cap})`);
   const e = [];
   if (d.schema !== LABELS_SCHEMA) e.push(`${where}.schema: ${JSON.stringify(LABELS_SCHEMA)} required`);
   const v = parseVersion(d.schema_version);
-  if (!v || v[0] !== LABELS_MAJOR) e.push(`${where}.schema_version: a ${LABELS_MAJOR}.x version required`);
+  const known = parseVersion(LABELS_VERSION);
+  const oldest = parseVersion(LABELS_OLDEST);
+  if (!v || v[0] !== known[0]) e.push(`${where}.schema_version: ${LABELS_OLDEST} or later in ${known[0]}.x required`);
+  else if (v[1] > known[1])
+    return [
+      `${where}: made by a newer version of the label format (${String(d.schema_version)}); this page reads up to ${LABELS_VERSION}: load the page again to get the newest one`
+    ];
+  else if (v[1] < oldest[1] || v[1] === oldest[1] && v[2] < oldest[2])
+    return [
+      `${where}: made with an earlier version of the label format (${String(d.schema_version)}); this page opens label files of ${LABELS_OLDEST} or later only, since ${LABELS_OLDEST} changed what an outline marks (holes and separate pieces). The file is unchanged.`
+    ];
   if (typeof d.doc_id !== "string" || !d.doc_id) e.push(`${where}.doc_id: a non-empty string required`);
   const vol = d.volume;
   const shape = isObj(vol) && Array.isArray(vol.shape) && vol.shape.length === 3 && vol.shape.every((s) => Number.isInteger(s) && s > 0) ? vol.shape : null;
@@ -795,6 +1098,11 @@ function validateLabelDoc(d, docName, form, limits = {}) {
         const pts = g[k];
         if (Array.isArray(pts) && pts.length > L.outlinePoints)
           e.push(`${where}.annotations[${i}].geometry.${k}: ${pts.length} points (limit ${L.outlinePoints})`);
+      }
+      if (Array.isArray(g.rings_um)) {
+        const n = [g.vertices_um, ...g.rings_um].reduce((s, r) => s + (Array.isArray(r) ? r.length : 0), 0);
+        if (Math.max(n, g.rings_um.length) > L.outlinePoints)
+          e.push(`${where}.annotations[${i}].geometry.rings_um: ${n} points in ${g.rings_um.length + 1} rings (limit ${L.outlinePoints})`);
       }
     });
   if (!isObj(d.label_sets)) return [...e, `${where}.label_sets: an object required`];
@@ -853,6 +1161,10 @@ function labelDocBytes(doc) {
     for (const a of [s.labels, s.prov]) if (a) for (const k of Object.keys(a.data)) n += chunkBytes(a, k);
   return n;
 }
+function tooManyLabels(bytes, cap, docs) {
+  const merged = docs.some((d) => Object.keys(d.label_sets).some((name) => name.includes("__")));
+  return `the labels in this file take ${Math.ceil(bytes / 2 ** 20)} MB of memory, and this page opens up to ${Math.floor(cap / 2 ** 20)} MB` + (merged ? ". The labels of each person add to it, so a file merged from fewer people can be opened" : "");
+}
 function checkLabelFileSize(bytes, name = "the file", limits = {}) {
   const cap = { ...PROJECT_LIMITS, ...limits }.jsonBytes;
   const mib = (n) => (n / 2 ** 20).toFixed(n < 2 ** 20 ? 2 : 0);
@@ -866,7 +1178,7 @@ function checkLabelFile(d, limits = {}) {
   const errs = validateLabelDoc(doc, "file", "inline", L);
   if (errs.length) throw new ProjectError(errs);
   const n = labelDocBytes(doc);
-  if (n > L.labelBytes) throw new ProjectError(`label chunks decode to ${n} bytes (limit ${L.labelBytes})`);
+  if (n > L.labelBytes) throw new ProjectError(tooManyLabels(n, L.labelBytes, [doc]));
   return doc;
 }
 var chunkEntry = (doc, set, array, key) => `labels/${doc}/chunks/${set}/${array}/${key}`;
@@ -876,9 +1188,67 @@ function chunkBytes(a, key) {
   for (let i = 0; i < 3; i++) n *= Math.min(a.chunks[i], a.shape[i] - idx[i] * a.chunks[i]);
   return n;
 }
+var ANNOTATE_CHOICES = {
+  simplify: [0, 0.5, 1, 2],
+  smooth: [0, 1, 2],
+  edit_tol: [0.5, 1, 2, 4],
+  ontologies: ["uberon,cl", "uberon", "cl", ""]
+};
+var SHAPE_ID = /^[A-Za-z0-9_./-]{1,128}$/;
+var SETTING_KEYS = ["task", "cls", "stroke", "blind", "fill", "simplify", "smooth", "edit_tol", "label", "ontologies", "hidden"];
+var ONLY_FILES = ["fill", "simplify", "smooth", "edit_tol", "label", "ontologies"];
+function readAnnotateSettings(x) {
+  const settings = {};
+  const dropped = [];
+  if (x === void 0) return { settings, dropped };
+  if (!isObj(x)) return { settings, dropped: ["view.ui.annotate: an object required"] };
+  const one = (k, ok, v, why) => {
+    if (x[k] === void 0) return;
+    if (ok) settings[k] = v;
+    else dropped.push(`view.ui.annotate.${k}: ${why}`);
+  };
+  const choice = (k) => one(k, ANNOTATE_CHOICES[k].includes(x[k]), x[k], `one of ${JSON.stringify(ANNOTATE_CHOICES[k])}`);
+  one("task", typeof x.task === "string" && x.task.length <= 40, x.task, "a label set name (at most 40 characters)");
+  one("cls", Number.isInteger(x.cls) && x.cls >= 0 && x.cls <= 255, x.cls, "a class id from 0 to 255");
+  one("stroke", x.stroke === "add" || x.stroke === "subtract", x.stroke, "add or subtract");
+  one("blind", typeof x.blind === "boolean", x.blind, "true or false");
+  one("fill", typeof x.fill === "boolean", x.fill, "true or false");
+  choice("simplify");
+  choice("smooth");
+  choice("edit_tol");
+  choice("ontologies");
+  const lab = x.label === null ? null : sanitizeLabel(x.label);
+  one("label", x.label === null || !!lab && lab.source !== "list", lab, "null, or an ontology or free-text label (label schema 1.2)");
+  if (x.hidden !== void 0) {
+    const ids = Array.isArray(x.hidden) ? x.hidden : null;
+    const ok = (ids ?? []).filter((id) => typeof id === "string" && SHAPE_ID.test(id));
+    if (!ids || ids.length > PROJECT_LIMITS.annotationsPerDoc)
+      dropped.push(`view.ui.annotate.hidden: a list of at most ${PROJECT_LIMITS.annotationsPerDoc} shape ids required`);
+    else {
+      settings.hidden = [...new Set(ok)];
+      if (ok.length < ids.length) dropped.push(`view.ui.annotate.hidden: ${ids.length - ok.length} entries that are not shape ids`);
+    }
+  }
+  return { settings, dropped };
+}
+function withAnnotateSettings(ui) {
+  if (ui.annotate === void 0) return { ui, dropped: [] };
+  const { settings, dropped } = readAnnotateSettings(ui.annotate);
+  const rest = isObj(ui.annotate) ? Object.fromEntries(Object.entries(ui.annotate).filter(([k]) => !SETTING_KEYS.includes(k))) : {};
+  return { ui: { ...ui, annotate: { ...rest, ...settings } }, dropped };
+}
 var isTracedShape = (a) => isObj(a) && isObj(a.properties) && a.properties.tool === "trace" && ["line", "polygon", "freehand"].includes(a.properties.kind);
 var annotationsList = (doc) => (doc.annotations ?? []).filter(isObj);
-var shapesText = (n) => n ? `${n} traced shape${n === 1 ? "" : "s"} (lines, polygons, freehand regions)` : "no traced shapes";
+var shapesText = (n) => n ? `${n} shape${n === 1 ? "" : "s"} (lines, polygons, freehand)` : "no shapes";
+function codesOf(doc) {
+  const out = /* @__PURE__ */ new Set();
+  for (const a of annotationsList(doc)) {
+    const props = isObj(a.properties) ? a.properties : {};
+    const run = isObj(props.params) && isObj(props.params.run) ? props.params.run : {};
+    if (run.model === "python" && typeof run.code_sha256 === "string" && /^[0-9a-f]{64}$/.test(run.code_sha256)) out.add(run.code_sha256);
+  }
+  return [...out];
+}
 function summarizeLabels(name, doc) {
   const sets = {};
   for (const [k, s] of Object.entries(doc.label_sets ?? {})) sets[k] = { kind: s.kind, chunks: Object.keys(s.labels?.data ?? {}).length };
@@ -896,12 +1266,31 @@ function summarizeLabels(name, doc) {
     annotations: doc.annotations?.length ?? 0,
     shapes: (doc.annotations ?? []).filter(isTracedShape).length,
     annotators,
-    authors
+    authors,
+    talk: commentsIn(doc.annotations),
+    codes: codesOf(doc)
   };
 }
 async function labelContentHash(tree) {
   if (tree.t !== "obj") throw new ProjectError("a label document must be an object");
   return sha256Hex(canonicalJsonText({ t: "obj", e: tree.e.filter(([k]) => k !== "version" && k !== "history") }));
+}
+var REREAD_AUTHOR = LABELS_SCHEMA;
+var REREAD_MESSAGE = /^read as label schema \d+\.\d+\.\d+ \(written as \d+\.\d+\.\d+\); the version held as written$/;
+async function labelVersionHolds(tree) {
+  const ver = member(tree, "version");
+  const hist = member(tree, "history") ?? { t: "arr", e: [] };
+  if (ver?.t !== "obj" || hist.t !== "arr" || !hist.e.every((v) => v.t === "obj")) return false;
+  if (await labelContentHash(tree) !== strOf(member(ver, "content_hash"))) return false;
+  const value = (n) => n === void 0 || n.t === "lit" && n.v === null ? null : n.t === "str" ? n.v : `\0${canonicalJsonText(n)}`;
+  const count = (v) => {
+    const n = member(v, "number");
+    return n?.t === "num" && /^-?(0|[1-9]\d*)$/.test(n.raw) && Number.isSafeInteger(+n.raw) ? +n.raw : NaN;
+  };
+  const chain = [...hist.e, ver];
+  return value(member(chain[0], "parent")) === null && chain.every(
+    (v, i) => !i || value(member(v, "parent")) === value(member(chain[i - 1], "content_hash")) && count(v) === count(chain[i - 1]) + 1
+  );
 }
 var ANON = "anonymous";
 var ANONYMIZED_MESSAGE = "names removed when the project was saved (annotators and authors: anonymous)";
@@ -916,6 +1305,11 @@ async function anonymize(tree, date) {
     if (!o || v?.t !== "str" || v.v === ANON) return false;
     setMember(o, key, { t: "str", v: ANON });
     return true;
+  };
+  const anonRecord = (r) => {
+    let c = anon(r, "by");
+    c = anon(r, "author") || c;
+    return anon(member(r, "from"), "annotator") || c;
   };
   const ver = member(tree, "version");
   const oldHash = strOf(member(ver, "content_hash"));
@@ -932,9 +1326,15 @@ async function anonymize(tree, date) {
     if (keep.length) prm.e = keep;
     else p.e = p.e.filter(([k]) => k !== "params");
   }
-  for (const a of list(member(tree, "annotations"))) changed = anon(a, "author") || changed;
-  anon(ver, "author");
-  for (const h of list(member(tree, "history"))) anon(h, "author");
+  for (const a of list(member(tree, "annotations"))) {
+    changed = anon(a, "author") || changed;
+    changed = anon(member(a, "properties"), "edited_by") || changed;
+    for (const r of list(member(member(a, "properties"), "records"))) changed = anonRecord(r) || changed;
+  }
+  for (const r of list(member(tree, "records"))) changed = anonRecord(r) || changed;
+  const anonVersion = (v) => strOf(member(v, "author")) === REREAD_AUTHOR || anon(v, "author");
+  anonVersion(ver);
+  for (const h of list(member(tree, "history"))) anonVersion(h);
   const n = Number(number?.t === "num" ? number.raw : NaN);
   if (!held || !changed || !ver || !Number.isSafeInteger(n)) return;
   const history = member(tree, "history");
@@ -945,13 +1345,19 @@ async function anonymize(tree, date) {
 }
 function hasNames(doc) {
   const named = (v) => typeof v === "string" && v !== "" && v !== ANON;
-  return (doc.provenance ?? []).some((p) => named(p.annotator) || NAME_PARAMS.some((k) => isObj(p.params) && k in p.params)) || annotationsList(doc).some((a) => named(a.author)) || named(doc.version?.author) || (doc.history ?? []).some((h) => named(h?.author));
+  const byPerson = (v) => named(v) && v !== REREAD_AUTHOR;
+  const namedRecord = (r) => isObj(r) && (named(r.by) || named(r.author) || isObj(r.from) && named(r.from.annotator));
+  return (doc.provenance ?? []).some((p) => named(p.annotator) || NAME_PARAMS.some((k) => isObj(p.params) && k in p.params)) || annotationsList(doc).some(
+    (a) => named(a.author) || isObj(a.properties) && (named(a.properties.edited_by) || Array.isArray(a.properties.records) && a.properties.records.some(namedRecord))
+  ) || Array.isArray(doc.records) && doc.records.some(namedRecord) || byPerson(doc.version?.author) || (doc.history ?? []).some((h) => byPerson(h?.author));
 }
+var shapeNames = (doc) => annotationsList(doc).filter((a) => isObj(a.properties) && typeof a.properties.name === "string").length;
 function keptIdentifiers(doc) {
   const prov = doc.provenance ?? [];
   const said = (v) => typeof v === "string" && v !== "" && v !== ANONYMIZED_MESSAGE;
   const notes = prov.filter((p) => said(p.notes)).length;
-  const messages = [doc.version, ...doc.history ?? []].filter((v) => said(v?.message)).length;
+  const byLibrary = (v) => v?.author === REREAD_AUTHOR && typeof v.message === "string" && REREAD_MESSAGE.test(v.message);
+  const messages = [doc.version, ...doc.history ?? []].filter((v) => !byLibrary(v) && said(v?.message)).length;
   const typed = annotationsList(doc).filter((a) => isObj(a.label) && a.label.source === "text" && said(a.label.text)).length;
   const ids = new Set(
     Object.keys(doc.label_sets ?? {}).map((k) => k.split(MERGE_SEP).slice(1).join(MERGE_SEP)).filter((id) => id && id !== CANDIDATE_SET)
@@ -962,7 +1368,11 @@ function keptIdentifiers(doc) {
   if (notes) out.push(`free-text notes (${s(notes, "provenance record")})`);
   if (messages) out.push(`version messages (${messages})`);
   if (typed) out.push(`free-text labels (${s(typed, "annotation")})`);
-  if (ids.size) out.push(`pseudonymous author ids (${s(ids.size, "author")}, in label set names)`);
+  if (shapeNames(doc)) out.push(`names typed for ${s(shapeNames(doc), "shape")}`);
+  const talk = commentsIn(doc.annotations);
+  if (talk.comments) out.push(`the texts of ${commentsText(talk)}`);
+  if (earlierIn(doc.annotations)) out.push(earlierText(earlierIn(doc.annotations)));
+  if (ids.size) out.push(`pseudonymous author ids (${s(ids.size, "author")}, in label set names and shape ids)`);
   if (signed) out.push(`signing keys and signatures (${s(signed, "provenance record")})`);
   return out;
 }
@@ -992,7 +1402,7 @@ function viewSources(ng, assets = [], dandiset) {
   for (const l of ng.layers ?? []) {
     if (l.type !== "image") continue;
     const txt = JSON.stringify(l.source ?? "");
-    const joined = new Set([...txt.matchAll(/slab\/([0-9a-f+-]+)~j/g)].flatMap((m) => (m[1] ?? "").split("+")));
+    const joined = new Set([...txt.matchAll(/slab\/([0-9a-f+-]+)~[jp]/g)].flatMap((m) => (m[1] ?? "").split("+")));
     const ids = [
       ...[...txt.matchAll(/virtual\/(?:[0-9a-f]{32}\/)?slab\/([0-9a-f+-]+)/g)].flatMap((m) => (m[1] ?? "").split("+")),
       ...[...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1] ?? "")
@@ -1036,7 +1446,7 @@ async function buildProject(input) {
   const layers = [];
   for (const l of ng.layers ?? []) {
     if (isTraceLayer(l)) continue;
-    if (l.name === TRACE.outlines) {
+    if (l.name === TRACE.outlines || l.name.startsWith(TRACE.beside)) {
       const own2 = annotationsOf(l).filter((a) => !(isObj(a) && typeof a.id === "string" && TRACE.annotationId.test(a.id)));
       if (own2.length) layers.push({ ...l, annotations: own2 });
       continue;
@@ -1066,6 +1476,7 @@ async function buildProject(input) {
   const summaries = [];
   const kept = [];
   let namedDocs = false;
+  let namedShapes = 0;
   for (const item of input.labels ?? []) {
     const name = item.name;
     const text = "text" in item ? item.text : JSON.stringify(item.doc);
@@ -1093,7 +1504,19 @@ async function buildProject(input) {
     const saved = JSON.parse(out);
     summaries.push(summarizeLabels(name, saved));
     namedDocs = namedDocs || hasNames(saved);
+    namedShapes += shapeNames(saved);
     for (const k of keptIdentifiers(saved)) kept.push(`"${name}": ${k}`);
+  }
+  const drafted = [...new Set(summaries.flatMap((x) => x.codes))];
+  const without2 = [];
+  let shapeCodes2 = 0;
+  for (const sha of drafted) {
+    const text = includeCode ? input.codeOf?.(sha) ?? null : null;
+    if (text === null || await sha256Hex(enc.encode(text)) !== sha) without2.push(sha);
+    else {
+      runs.push({ layer: null, params: { kind: SHAPE_CODE, code_sha256: sha }, code: await addCode(text) });
+      shapeCodes2++;
+    }
   }
   const editor = includeCode && input.editorCode && input.editorCode.trim() ? await addCode(input.editorCode, "editor") : null;
   const manifest = {
@@ -1113,18 +1536,27 @@ async function buildProject(input) {
   const errs = validateManifest(manifest);
   if (errs.length) throw new ProjectError(errs);
   entries.unshift({ name: PROJECT_MANIFEST, data: enc.encode(JSON.stringify(manifest, null, 1) + "\n") });
-  const pythonRuns = runs.filter((r) => r.code).length;
+  const pythonRuns = runs.filter((r) => r.code && !isShapeCode(r)).length;
   const names = !!manifest.created_by || namedDocs;
   const own = manifest.sources.filter((s) => s.computer === true).length;
+  const talk = { comments: 0, shapes: 0 };
+  for (const x of summaries) {
+    talk.comments += x.talk.comments;
+    talk.shapes += x.talk.shapes;
+  }
   const contains = [
     "view (position, zoom, layers)",
-    ...runs.length ? [`${runs.length} model run${runs.length > 1 ? "s" : ""} (parameters)`] : [],
+    ...runs.length > shapeCodes2 ? [`${runs.length - shapeCodes2} model run${runs.length - shapeCodes2 > 1 ? "s" : ""} (parameters)`] : [],
     ...summaries.length ? [`painted labels and ${shapesText(summaries.reduce((n, x) => n + x.shapes, 0))}`] : [],
+    ...shapeCodes2 ? [`the Python code that drafted shapes (${shapeCodes2})`] : [],
+    ...without2.length ? [`not the Python code that drafted some shapes (${without2.length}): ${includeCode ? "this browser does not have it" : "left out"}`] : [],
     ...pythonRuns || editor ? [
       `Python code (${[pythonRuns ? `${pythonRuns} layer${pythonRuns > 1 ? "s" : ""}` : "", editor ? "editor" : ""].filter(Boolean).join(", ")})`
     ] : [],
     ...names ? ["names (file author, annotators, display names)"] : summaries.length ? ["no names (file author, annotators, display names)"] : [],
     ...!names && kept.length ? [`kept as written: ${kept.join(", ")}`] : [],
+    ...names && namedShapes ? [`names typed for ${namedShapes} shape${namedShapes === 1 ? "" : "s"}`] : [],
+    ...names && talk.comments ? [commentsText(talk)] : [],
     ...own ? [`names of ${own} image file${own === 1 ? "" : "s"} on this computer and of their folder (not the images)`] : [],
     "times"
   ];
@@ -1243,6 +1675,9 @@ async function readProject(bytes, opts = {}) {
   const m = manifest;
   const used = /* @__PURE__ */ new Set([PROJECT_MANIFEST]);
   const warnings = [];
+  const kept = withAnnotateSettings(m.view.ui);
+  m.view.ui = kept.ui;
+  for (const d of kept.dropped) warnings.push(`a setting was left out (${d})`);
   const code = /* @__PURE__ */ new Map();
   for (const ref of [...m.model_runs.map((r) => r.code), m.editor_code]) {
     if (!ref || code.has(ref.entry)) continue;
@@ -1278,7 +1713,7 @@ async function readProject(bytes, opts = {}) {
     const de = validateLabelDoc(doc, ref.name, "entries", L);
     if (de.length) throw new ProjectError(de);
     labelBytes += labelDocBytes(doc);
-    if (labelBytes > L.labelBytes) throw new ProjectError(`label chunks decode to more than ${L.labelBytes} bytes`);
+    if (labelBytes > L.labelBytes) throw new ProjectError(tooManyLabels(labelBytes, L.labelBytes, [...labels.map((l) => l.doc), doc]));
     for (const [set, an, k, a, rec] of chunkRecords(tree)) {
       const arr = doc.label_sets[set][an];
       const file = strOf(member(rec, "file"));
@@ -1340,6 +1775,19 @@ function shownText(s, max = 80) {
   const cps = [...s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?")];
   return cps.length > max ? cps.slice(0, max).join("") + "..." : cps.join("");
 }
+function shapeCodes(p) {
+  const named = new Set(p.labels.flatMap((l) => codesOf(l.doc)));
+  const runs = p.manifest.model_runs.filter(isShapeCode);
+  const codes = /* @__PURE__ */ new Map();
+  let others = 0;
+  for (const r of runs) {
+    const sha = r.code.sha256;
+    const text = p.code.get(r.code.entry);
+    if (text !== void 0 && r.params.code_sha256 === sha && named.has(sha)) codes.set(sha, text);
+    else others++;
+  }
+  return { codes: [...codes], others };
+}
 function describeProject(p) {
   const m = p.manifest;
   const py = m.model_runs.filter((r) => r.code && r.layer).map((r) => shownText(r.layer));
@@ -1349,27 +1797,39 @@ function describeProject(p) {
     `view: ${(m.view.neuroglancer.layers ?? []).length} layers, ${m.sources.length - mine} DANDI source${m.sources.length - mine === 1 ? "" : "s"}`,
     ...mine ? [`${mine} image file${mine === 1 ? "" : "s"} on a computer: the page asks for the folder`] : []
   ];
-  if (m.model_runs.length)
-    lines.push(
-      `${m.model_runs.length} model run${m.model_runs.length > 1 ? "s" : ""} (segmentations are recomputed from their parameters)`
-    );
+  const { codes, others } = shapeCodes(p);
+  const drafted = codes.length;
+  const computed = m.model_runs.filter((r) => !isShapeCode(r)).length;
+  if (drafted) lines.push(`Python code that drafted shapes (${drafted}): never run on load`);
+  if (others) lines.push(`other Python code that no shape of the file names (${others}): not used`);
+  if (computed) lines.push(`${computed} model run${computed > 1 ? "s" : ""} (segmentations are recomputed from their parameters)`);
   for (const { name, doc } of p.labels) {
     const s = summarizeLabels(name, doc);
     const sets = Object.entries(s.sets).map(([k, v]) => `${k} (${v.chunks} chunk${v.chunks === 1 ? "" : "s"})`);
     const other = s.annotations - s.shapes;
     const more = other ? ` and ${other} other annotation${other === 1 ? "" : "s"}` : "";
-    lines.push(`labels "${name}": ${sets.join(", ") || "no label sets"}, ${shapesText(s.shapes)}${more}, level ${s.level}`);
+    const talk = s.talk.comments ? `, ${commentsText(s.talk)}` : "";
+    lines.push(`labels "${name}": ${sets.join(", ") || "no label sets"}, ${shapesText(s.shapes)}${more}${talk}, level ${s.level}`);
   }
   if (py.length)
     lines.push(`Python code for ${py.length} layer${py.length > 1 ? "s" : ""} (${py.join(", ")}): not run until you approve it`);
   if (m.editor_code) lines.push(`Python editor code (${m.editor_code.bytes} bytes): never run on load`);
+  const an = readAnnotateSettings(m.view.ui.annotate).settings;
+  const hid = an.hidden?.length ?? 0;
+  if (ONLY_FILES.some((k) => an[k] !== void 0) || hid)
+    lines.push(
+      `Annotate settings${an.label ? ` (label "${shownText(an.label.text)}")` : ""}` + (hid ? `, ${hid} shape${hid > 1 ? "s" : ""} hidden in the list of annotations` : "")
+    );
   const strip = m.model_runs.filter((r) => r.code_stripped).length;
   if (strip) lines.push(`${strip} Python run${strip > 1 ? "s" : ""} saved without code (not shown)`);
   return [...lines, ...p.warnings];
 }
 export {
+  ANNOTATE_CHOICES,
   ANONYMIZED_MESSAGE,
+  LABELS_OLDEST,
   LABELS_SCHEMA,
+  LABELS_VERSION,
   NAME_PARAMS,
   PROJECT_LIMITS,
   PROJECT_MANIFEST,
@@ -1377,7 +1837,9 @@ export {
   PROJECT_SUFFIX,
   PROJECT_VERSION,
   ProjectError,
+  REREAD_AUTHOR,
   SET_NAME_MAX,
+  SHAPE_CODE,
   SIGNING_PARAMS,
   TRACE,
   base64Decode,
@@ -1387,17 +1849,21 @@ export {
   checkLabelFileSize,
   describeProject,
   hasNames,
+  isShapeCode,
   isTracedShape,
   keptIdentifiers,
   labelContentHash,
   labelDocBytes,
+  labelVersionHolds,
   listProject,
   migrateProject,
   parseVersion,
+  readAnnotateSettings,
   readProject,
   resolveView,
   runParamsOf,
   sha256Hex,
+  shapeCodes,
   shownText,
   sniffProject,
   summarizeLabels,
@@ -1405,5 +1871,6 @@ export {
   validateManifest,
   viewSources,
   withoutPageToken,
-  writeProject
+  writeProject,
+  writeZip
 };
