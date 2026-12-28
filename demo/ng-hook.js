@@ -15,7 +15,7 @@ import { installTouch } from './touch-ui.js';
 import { fractionalTransform } from './trace.js';
 import { outlinesOf, largest } from './proposals.js';
 import {
-  colorLook, colorSetOf, contrastPerPart, isColorShader, isColorStack, partVolumes, pixelsIn, openedControls, valueWindow, FILE_CHANNELS_MAX,
+  colorLook, colorSetOf, contrastPerPart, grayAuto, isColorShader, isColorStack, isDark, partVolumes, pixelsIn, openedControls, valueWindow, FILE_CHANNELS_MAX,
   applied, inverse, besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
   assembleLabels, memoryLimits, viewLimits, ViewerMemory, MissingParts, segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, PART_OF_VIEW, markPart, CACHE_POLICY, Lru, Behind,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
@@ -993,7 +993,7 @@ window.__hwNg.imageState = () => {
 /** the color around the image; `hex`: another one */
 window.__hwNg.background = (hex) => { if (hex) for (const g of grounds) g.restoreState(hex); return grounds[0].toString(); };
 // ---- how an opened image is shown (packages/core/src/color.ts, gray.ts): the settings are the controls of its layers; a color stack has them per contrast
-const LOOK_PIXELS = 512 * 512;
+const LOOK_PIXELS = 512 * 512, colorMost = (im) => (/16/.test(im.dtype) ? 65535 : 255);
 /** the part of an opened image under the view, in its own pixels, or all of it (`whole`): { im, x, y, z }; null: nothing of it is in view. `beside`: which of those beside the first one, -1: the first */
 function partInView(beside, plane, whole) {
   const info = imageNow(), im = info && beside >= 0 ? info.beside && info.beside[beside] : info; if (!im) return null;
@@ -1021,11 +1021,16 @@ async function pixelsInView(beside, { plane, whole = false, only }) {
 }
 /** what suits plane `plane` of a color image on screen, from its pixels in view (or `whole`); null: nothing of it is in view */
 window.__hwNg.colorLook = async ({ plane = planeZ(), gray = 0, whole = false, beside = -1 } = {}) => {
-  const got = await pixelsInView(beside, { plane, whole }); if (!got || !got.im.rgb || got.im.apart) return null;
-  return colorLook(got.data, got.n, /16/.test(got.im.dtype) ? 65535 : 255, gray);
+  const [got, all] = await Promise.all([whole, true].map((w) => pixelsInView(beside, { plane, whole: w }))); if (!got || !all || !got.im.rgb || got.im.apart) return null;
+  return colorLook(got.data, got.n, colorMost(got.im), gray, all);
 };
-/** black and white point that suit a gray channel, from its pixels in view: [black, white, lowest, highest]; null: nothing of it is in view */
-window.__hwNg.grayLook = async ({ plane = planeZ(), beside = -1, channel = 0 } = {}) => { const got = await pixelsInView(beside, { plane, only: channel }); return got && valueWindow(got.data, 0.005, 0.998); };
+/** whether almost nothing of a plane of a color image can be seen as stored */
+window.__hwNg.darkPlane = async ({ plane, beside = -1 }) => { const got = await pixelsInView(beside, { plane, whole: true }); return !!got && isDark(got.data, got.n, colorMost(got.im)); };
+/** what suits a gray channel, from its pixels in view; null: nothing of it is in view. `alone`: nothing is added to it. Else it does not have the grays to itself, and nearly all of its values go from black to white */
+window.__hwNg.grayLook = async ({ plane = planeZ(), beside = -1, channel = 0, alone = true } = {}) => {
+  const [got, all] = await Promise.all((alone ? [false, true] : [false]).map((whole) => pixelsInView(beside, { plane, whole, only: channel }))); if (!got) return null;
+  if (alone) return all && grayAuto(got.data, all.data); const w = valueWindow(got.data, 0.005, 0.998); return w && { black: w[0], white: w[1], gamma: 1, of: 'view' };
+};
 /** the controls that the layers of an image opened with; undefined: not yet read; null: not known, since a link or a file brought its own: measureOpened() finds out */
 window.__hwNg.openedAs = (beside = -1) => openedAs.get(beside);
 window.__hwNg.measureOpened = async (beside = -1) => {

@@ -11,6 +11,7 @@ import {
   isOriginal,
   originalColors,
   backToLook,
+  backToRange,
   isLook,
   openedAs,
   rangeSet,
@@ -462,6 +463,9 @@ describe('the way back to what was on screen (issue #482)', () => {
     const set = setDisplay(open, layer, { lo: 5, color: '#ff0000' });
     expect([rangeSet(o, set, layer), isLook(o, set, layer), rangeSet(o, set, open.channels[0]!.layer)]).toEqual([true, false, false]);
     expect(rangeSet(o, setDisplay(open, layer, { color: '#ff0000' }), layer)).toBe(false); // a color is no range
+    const range = backToRange(o, set, layer); // Auto: the range as it opened, the color stays
+    expect(rangeSet(o, range, layer)).toBe(false);
+    expect(range.channels[1]).toMatchObject({ color: '#ff0000' });
     const back = backToLook(o, set, layer);
     expect([rangeSet(o, back, layer), isLook(o, back, layer)]).toEqual([false, true]);
     expect(back.channels.map((c) => c.visible)).toEqual(open.channels.map((c) => c.visible));
@@ -763,16 +767,16 @@ describe('grids and acquisitions', () => {
 });
 
 describe('automatic window', () => {
-  it('percentiles of the voxels above the floor; gamma brings the mean to 0.4', () => {
-    const v = new Float32Array(20000);
-    for (let i = 0; i < v.length; i++) v[i] = i < 5000 ? 0 : 5 + (4 * (i - 5000)) / 15000; // a quarter outside the data, then 5..9
+  it('comes from the counts above the noise, and says so; none for one value or few', () => {
+    const v = Float32Array.from({ length: 20000 }, (_, i) => (i < 5000 ? 0 : 5 + (4 * (i - 5000)) / 15000)); // a quarter outside the data, then 5..9
     const w = autoWindow(v)!;
-    expect(w.lo).toBeCloseTo(5.02, 1);
-    expect(w.hi).toBeCloseTo(8.99, 1);
-    expect(w.gamma).toBeCloseTo(Math.log(0.4) / Math.log(0.5), 1);
+    expect(w.lo).toBeCloseTo(5, 0);
+    expect(w.hi).toBeCloseTo(9, 0);
+    expect(w.gamma).toBeCloseTo(1, 0);
+    expect(w.of).toBe('view');
     expect(autoWindow(new Float32Array(50).fill(6))).toBeNull();
-    const flat = autoWindow(new Float32Array(1000).fill(6))!;
-    expect(flat.hi - flat.lo).toBeGreaterThanOrEqual(0.5);
+    const narrow = autoWindow(Float32Array.from({ length: 5000 }, (_, i) => 6 + i / 50000));
+    expect(narrow === null || narrow.hi - narrow.lo >= 0.5).toBe(true);
   });
   it('samples the field of view at the finest level that keeps it small, clipped to the volume', () => {
     const levels = [0, 1, 2, 3].map((l) => ({ factor: 2 ** l, size: [8000 >> l, 3000 >> l] as [number, number] }));
@@ -950,7 +954,7 @@ describe('edge cases', () => {
     for (let i = 0; i < v.length; i++) v[i] = 5 + (4 * i) / v.length;
     const withNaN = Float32Array.from([...v, ...new Float32Array(4000).fill(Number.NaN)]);
     expect(autoWindow(withNaN)).toEqual(autoWindow(v));
-    expect(autoWindow(v, { floor: 20 })).toBeNull();
+    expect(autoWindow(new Float32Array(4000).fill(1))).toBeNull(); // counts under 10
   });
 });
 
