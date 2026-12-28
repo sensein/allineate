@@ -28,7 +28,6 @@ packages/
   app/         the shell: UI modes, channel manager, sidebar, Python workbench
 train/         (Python, runs on ORCD) data loaders, configs, Slurm templates, training, export, evaluation
 data/          manifests for the snapshot bank, label sources and versions (data itself stays on ORCD / DANDI)
-pilot/         archived pilot code kept for reference and for the later hand-written-weights track
 ```
 
 Principles: one source of truth per concern (view state, layer list, jobs), typed boundaries, nothing in global state,

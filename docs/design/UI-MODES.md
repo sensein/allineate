@@ -1,10 +1,11 @@
 # UI modes: Explore, Annotate, Compare, Review and Workbench (design, issue #19)
 
+> The pictures this page speaks of are no longer in the repository (#646, December 2026).
+
 Status: design proposal for review, 2026-12-16. **Implementation (PR #137; the only layout since #176):** the five modes are
 the page; it opens in Explore, or in the mode a link names (older links, and the old `?ui=modes` flag, open in Explore).
 Every control the sidebar had is in one of the modes. What works and what is still planned per
-mode is listed in the PR; screenshots with real data are in [`ui-modes/`](ui-modes/) (taken before main's vector shapes, shape editing, label
-picker and regions list, which now sit in Annotate: its tool rail and panel). **Explore (#150)** is now a browser for
+mode is listed in the PR. **Explore (#150)** is now a browser for
 DANDI 000108 rather than today's sidebar: every sample (slab) with its stains, voxel size, size, region and a thumbnail
 (the coarsest pyramid level, rendered in the page), filters by subject, stain, region and text, and "Open", which loads
 the sample with the other stains of its acquisition as channels and shows a viewing layout. The list is the
@@ -18,19 +19,7 @@ opens at `?app=workbench`, and by itself for Python code that waits for a yes, u
 uses are views in Explore and Annotate (`packages/app/src/compare/view-set.ts`), so what is said about it below is history. The rest of
 this document is the
 proposal as reviewed. The issue asks for wireframes first, feedback from two
-users, then Explore, Annotate and Compare. This document is the wireframe step: it proposes the modes, shows them as
-mockups, and lists what to ask the two users ([section 11](#11-feedback-from-two-users-questionnaire)).
-
-The screenshots of today's page were taken from `main` (commit c9dcdfb) assembled with `scripts/assemble_pages.sh` and the
-pinned Neuroglancer build (547848a), in headless Chromium on an ORCD CPU node with software WebGPU, 1440 x 900 CSS pixels,
-device scale factor 2. The data are subject MITU01, YO stain, sample 90, the stitched slab (10 strips). The layout checks in
-[section 8](#8-neuroglancer-layouts-in-the-pinned-build) were run in the same job (Slurm job 33364351); the zoomed views
-used in the mockups came from a second job (33366990, plane z 1129 at 20 um per pixel). The mockups are static HTML pages
-(`docs/design/mockups/`, HTML and CSS only) rendered to PNG by Playwright at the same size and scale factor (Slurm jobs
-33367937, 33368115 and 33368122), and stored as JPEG where most of the picture is a photograph, to keep the repository
-small; the viewer areas inside them are crops of those screenshots, everything around them is a mock. In the second job the default model ran on
-the view ("tissue 84%, white matter 44%, bands I-VI 40%", 159 s), but its segmentation overlay did not appear in the
-headless screenshots, so the one overlay in the mockups (Review's yellow outline) is drawn on the mockup.
+users, then Explore, Annotate and Compare. This document is the wireframe step: it proposes the modes and lists what to ask the two users ([section 11](#11-feedback-from-two-users-questionnaire)).
 
 ## Contents
 
@@ -71,8 +60,6 @@ headless screenshots, so the one overlay in the mockups (Review's yellow outline
 
 ## 2. Today's page
 
-![Today's page: sidebar on the left, Neuroglancer on the right with its layer panel open on the shader controls](img/today-explore.jpg)
-
 Today the page has one layout: a 320-pixel sidebar and the Neuroglancer frame. Everything is in the sidebar, top to
 bottom: the data source (stain, subject, sample, acquisition, whole slab or one strip, seam correction, a pasted link),
 the model menu and its options (experimental toggle, object diameter, depth, run, re-run when the view settles, opacity),
@@ -108,8 +95,6 @@ project file (#22). The bar replaces today's banner row, so the page loses no he
 
 ### Explore (today's page)
 
-![Explore mockup](img/mode-explore.jpg)
-
 - **For:** visitors and anyone starting a session. The default mode, and the mode of every link that names no mode.
 - **Tasks:** choose data; look; run a stable model on the view; adjust channels and display; copy a link.
 - **Layout:** sidebar with sections **Data**, **Channels** (#52), **Model**, **Display** and **About**; Neuroglancer with
@@ -120,8 +105,6 @@ project file (#22). The bar replaces today's banner row, so the page loses no he
 - **Change from today:** the content is the same; it is grouped, and the long notes move under **About**.
 
 ### Annotate
-
-![Annotate mockup](img/mode-annotate.jpg)
 
 The layout has changed since. The tools stand in one bar, each an icon with a word: Select, Freehand and Polygon. Beside them are the
 label, the options of the tool in use, undo and redo, and the planes with a mark for each plane that has annotations. On the image are what the tool does, the
@@ -163,8 +146,6 @@ has the trash only while the row is not on the screen. Settings for new shapes a
 
 ### Compare
 
-![Compare mockup](img/mode-compare.jpg)
-
 - **For:** model developers, and anyone comparing stains.
 - **Tasks:** show A and B at the same place and zoom: two models, a model and the image, two runs of one model with
   different parameters, two stains of one acquisition, two annotators' labels (adjudication, with Review). Run both models
@@ -184,8 +165,6 @@ has the trash only while the row is not on the screen. Settings for new shapes a
 
 ### Review
 
-![Review mockup](img/mode-review.jpg)
-
 - **For:** curators and QA.
 - **Tasks:** step through a queue of fields of view, look at each result for a few seconds, decide Accept / Reject /
   Unsure with a reason, add a note, move on; send a bad one to Annotate to fix; adjudicate two annotators.
@@ -204,8 +183,6 @@ has the trash only while the row is not on the screen. Settings for new shapes a
 - **Hidden:** everything not needed to decide. Panning and zooming stay possible; "back to the item's view" undoes them.
 
 ### Workbench
-
-![Workbench mockup](img/mode-workbench.jpg)
 
 - **For:** analysts and developers.
 - **Tasks:** write and run Python on the view (`ng.read()`, `ng.segmentation()`, `ng.annotations()`, the demos), look at
@@ -249,8 +226,6 @@ a mode shows what its task needs on every visit, folds what it needs sometimes, 
 | Neuroglancer top bar / layer panel | show / show | show / hide | show / per group | hide / hide | show / show |
 
 ## 6. Switching modes: what state carries over
-
-![What carries over a mode switch](img/mode-state.png)
 
 The page keeps one **session**; a mode is a view of it. A switch changes the shell's CSS grid, Neuroglancer's layout and
 `uiControlVisibility`, and the visibility of some layers. It does not recreate the Neuroglancer frame (today `open()`
@@ -329,8 +304,6 @@ state back (the `FACT` and `CHECK` lines below are from the log of Slurm job 333
 | Unlinking | `position: {"link": "unlinked", "value": [...]}` on a group restores and reads back. The other link types are `linked` and `relative`; zoom, orientation, depth and the 3-D projection have the same switches (`crossSectionScale`, `crossSectionOrientation`, ...). Neuroglancer's own group menu offers the same choices. |
 | Hidden chrome | `uiControlVisibility: {"showTopBar": false, "showLayerPanel": false}` restores and hides the top bar and the layer panel. |
 | Not available | Swipe / curtain between layers; a difference of two layers; per-pane sizes other than `flex` weights. |
-
-![Two layer groups side by side: YO on the left, NN of the same acquisition on the right, linked](img/ng-compare-row.jpg)
 
 The right group's NN window was set by hand for this check (lo 2.5, hi 6.8, gamma 0.6) and is too bright; the point is
 the layout. The Compare mockup uses a later screenshot of the same layout (job 33366990) with lo 3.6, hi 8.2, gamma 1. The model hook (`demo/ng-hook.js`) assumes one cross-section panel in a few places (`probeFov` takes the
@@ -419,7 +392,7 @@ field of view grows.
 ## 11. Feedback from two users: questionnaire
 
 For one **annotator** and one **model developer** (or curator). About 30 minutes each, with the mockups in this document
-(or the HTML mockups in `docs/design/mockups/` opened in a browser) and today's page side by side. Record answers in the
+and today's page side by side. Record answers in the
 issue; do not record names without consent.
 
 **Warm-up**

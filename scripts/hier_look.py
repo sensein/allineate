@@ -2,7 +2,7 @@
 centre plane. Only evaluates; never changes weights.
 usage: hier_look.py PROGRAM(cells|vessels|regions|path.json) OUT.png KEY[:zlo:zhi:ylo:yhi:xlo:xhi] ...
 Keys come from $HWSEG_WORK/fable/slabbank.npz (default), $HWSEG_WORK/fable/bank.npz (prefix 'b:') or
-$HWSEG_WORK/hier/hbank.npz (prefix 'h:'); HWSEG_WORK is your scratch directory (pilot/README.md)."""
+$HWSEG_WORK/hier/hbank.npz (prefix 'h:'); HWSEG_WORK is your scratch directory."""
 import json, os, sys, time
 import numpy as np, torch
 import matplotlib; matplotlib.use("Agg")

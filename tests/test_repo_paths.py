@@ -1,6 +1,5 @@
-"""The pilot archive (issue #7): pilot-only material lives under pilot/, nothing outside it depends on the archive, every
-repository path the live files name still exists after the move, and scripts/export_models.py takes the hand-written
-weight files from their shipped copies in demo/models (their generators moved to pilot/fable/)."""
+"""Every repository path that a file names exists, and scripts/export_models.py takes the hand-written weight files from
+their shipped copies in demo/models."""
 import json
 import os
 import re
@@ -11,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TEXT = {".py", ".md", ".js", ".mjs", ".ts", ".sh", ".yml", ".yaml", ".html", ".toml", ".json"}
-SKIP_DIRS = {".git", "node_modules", "build", "dist", "pilot", "__pycache__", ".venv", ".pytest_cache", ".ruff_cache"}
+SKIP_DIRS = {".git", "node_modules", "build", "dist", "__pycache__", ".venv", ".pytest_cache", ".ruff_cache"}
 # repo-relative paths as written in code, docs and configs: a top-level directory, then path segments, then a file type
 PATH = re.compile(r"(?<![\w./$~-])((?:scripts|weights|docs|demo|src|tests|train|pilot|packages|bank-manifests)/[\w./-]+?"
                   r"\.(?:json|mjs|js|py|sh|md|ts|yaml|yml|html|npz|csv\.gz))(?![\w/])")
@@ -41,7 +40,7 @@ FIXTURES = {
     "tests/test_e2e_coverage.py": {"demo/test/extra_test.mjs"},  # a test written into a temporary copy of the repo
     "tests/test_evaluate_units.py": {"docs/x.md"},               # an example path for rel_path()
     # made-up files, for the rule that says which changes need no browser test
-    "tests/test_ci_browser_tests.py": {"docs/user/new/page.md", "docs/dev/page.html", "docs/dev/note.md", "src/other/a.py", "src/hwseg/data.yaml",
+    "tests/test_ci_browser_tests.py": {"docs/user/new/page.md", "docs/design/mockups/annotate.html", "docs/dev/page.html", "docs/dev/note.md", "src/other/a.py", "src/hwseg/data.yaml",
                                        "tests/run.sh", "tests/test_new.py", "demo/README.md", "demo/note.md", "packages/core/README.md", "scripts/README.md"},
     "tests/test_unet.py": {"train/configs/u.yaml"},              # a command line in a made-up run record
     "demo/test/watchdog_test.mjs": {"demo/test/hang_test.mjs", "demo/test/quick_test.mjs", "demo/test/hang.mjs",
@@ -62,7 +61,7 @@ FABLE = ("fable_blobs", "fable_vessels", "fable_exposure", "fable_blobs_v2", "fa
 
 
 def live_files():
-    """Tracked-looking text files outside pilot/ (walks the tree, so it works without git)."""
+    """Tracked-looking text files (walks the tree, so it works without git)."""
     for d, dirs, files in os.walk(ROOT):
         dirs[:] = [x for x in dirs if x not in SKIP_DIRS and not (Path(d) == ROOT and x.startswith("."))]
         for f in files:
@@ -82,7 +81,7 @@ def test_live_files_name_only_existing_repo_paths():
                 continue
             if not (ROOT / ref).exists() and not (p.parent / ref).exists():
                 missing.setdefault(ref, []).append(rel)
-    assert not missing, f"paths that do not exist (moved to pilot/? update the reference): {missing}"
+    assert not missing, f"paths that do not exist (moved or taken out? update the reference): {missing}"
 
 
 def test_the_exemptions_stay_narrow():
@@ -99,22 +98,11 @@ def test_the_exemptions_stay_narrow():
 
 
 def test_the_path_scan_sees_the_references_it_checks():
-    """Guards the scan itself: a known reference to a moved file is found, and a stale one would be reported."""
-    route = (ROOT / "demo/route.js").read_text()
-    assert "pilot/scripts/regions_levels.py" in PATH.findall(route)
+    """Guards the scan itself: a known reference is found, and a stale one would be reported."""
+    assert "docs/hierarchical/SPEC.md" in PATH.findall((ROOT / "demo/route.js").read_text())
     assert PATH.findall("see scripts/regions_levels.py, weights/fable/make_blobs.py and docs/neurodesk/COMPARE.md.") == [
         "scripts/regions_levels.py", "weights/fable/make_blobs.py", "docs/neurodesk/COMPARE.md"]
     assert not (ROOT / "scripts/regions_levels.py").exists() and not (ROOT / "weights/fable").exists()
-
-
-def test_nothing_outside_the_archive_imports_it():
-    pat = re.compile(r"^\s*(?:from\s+pilot[\s.]|import\s+pilot\b)|(?:import|from)\s*\(?\s*['\"][./]*pilot/|"
-                     r"sys\.path\.[a-z]+\([^)]*pilot|['\"]\.\./pilot/", re.MULTILINE)
-    users = [str(p.relative_to(ROOT)) for p in live_files() if p.suffix in (".py", ".js", ".mjs", ".ts", ".sh", ".html")
-             and p.name != Path(__file__).name and pat.search(p.read_text(errors="replace"))]
-    assert not users, f"live code must not depend on the pilot archive: {users}"
-    site = (ROOT / "scripts/assemble_pages.sh").read_text()
-    assert "pilot" not in site, "the deployed site is built from demo/ only"
 
 
 def test_export_models_indexes_the_shipped_hand_written_weights(tmp_path):

@@ -185,7 +185,7 @@ Rules of #155 (`hwseg.evaluate.protocol`), per label as a binary problem:
 
 One run on ORCD (one A100; features 1 min, all four methods with nested CV about 7 min: 17 fits per method; CNN
 training on a GPU is not bit-for-bit repeatable, so a rerun moves the CNN numbers by about 0.01-0.04). Records:
-`docs/models/runs/fov-visibility/` (`table.md` has every report: the content-only synthetic subset, the whole
+`fov-visibility/` (kept outside the repository, see [runs/README.md](runs/README.md); `table.md` has every report: the content-only synthetic subset, the whole
 synthetic test set, out-of-fold CV on synthetic and on bank views, each held-out split against weak labels and against
 the head pseudo-labels, and the held-out content-only subsets). "w" = withheld (a class under 30 items; per-class F1
 and PR-AUC are in the records).

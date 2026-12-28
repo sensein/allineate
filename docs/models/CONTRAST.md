@@ -1,5 +1,7 @@
 # Contrast, gamma and dynamic range: what the display exposes, and contrast-aware level sets (issue #180)
 
+> The pictures this page speaks of are no longer in the repository (#646, December 2026).
+
 Follow-up to the level-set prototype ([LEVELSETS.md](LEVELSETS.md), #156). Those YO figures rendered every view
 through one fixed log window, which compresses the tissue into the top grays. These are digital images, so the
 window, gamma, brightness and contrast each show different structures, and which ones depends on the zoom level. This
@@ -133,24 +135,8 @@ Read from the captures and the exact bank renderings below. The columns are bank
 Exact renderings of bank views (rows: windows; columns: gamma 0.3-3; bottom row: the app default, NG auto 1-99%,
 `p5-95`, local z-scores, CLAHE):
 
-![grid, YO level 6](figures/contrast/grid-0032-cortex-0-L6.png)
-
-![grid, YO level 3](figures/contrast/grid-0032-cortex-0-L3.png)
-
-![grid, NN level 5](figures/contrast/grid-0031-white_matter-0-L5.png)
-
-![grid, LEC level 4](figures/contrast/grid-0030-vessels-0-L4.png)
-
 Viewer captures (stitched slab; the crosshair marks the box center). The tiles are: app default, NG auto 1-99%,
 `p1-99.5` at gamma 1, 0.44 and 2.15, `upper` at gamma 1 and 2.15, and `lower` at gamma 1:
-
-![viewer, YO sulci level 6](figures/contrast/viewer-0032-sulci-0-L6.png)
-
-![viewer, YO level 4, SChmi53](figures/contrast/viewer-0035-cortex-0-L4.png)
-
-![viewer, NN level 4](figures/contrast/viewer-0031-cortex-0-L4.png)
-
-![viewer, LEC level 3](figures/contrast/viewer-0030-cortex-0-L3.png)
 
 ## Contrast-aware level sets
 
@@ -311,30 +297,12 @@ of each 16-plane box. A and B are the points the #156 arrows point at (`contrast
 - the tissue window at gamma 2.15;
 - the dim-end window `lower`.
 
-![viewer, YO view a](figures/contrast/yo-viewer-a-0032-sulci-0-L6.png)
-
-![viewer, YO view b](figures/contrast/yo-viewer-b-0032-cortex-0-L6.png)
-
-![viewer, YO view c](figures/contrast/yo-viewer-c-0032-cortex-0-L5.png)
-
 **On the bank box.** Each figure has the same view rendered four ways, the in-tissue level sets of three inputs,
 and the log-count profile along the line from A through B to the outside (dotted lines: the in-tissue class
 thresholds):
 
-![bank, YO view a](figures/contrast/yo-ab-a-0032-sulci-0-L6.png)
-
-![bank, YO view b](figures/contrast/yo-ab-b-0032-cortex-0-L6.png)
-
-![bank, YO view c](figures/contrast/yo-ab-c-0032-cortex-0-L5.png)
-
 **At finer levels.** Each figure shows the same plane at levels 3 and 4, read from the slab (strips stitched and
 equalized as in the bank). The marks are A (magenta) and B (cyan). The profile runs along A to B:
-
-![zoom, YO view a](figures/contrast/yo-zoom-a-0032-sulci-0-L6.png)
-
-![zoom, YO view b](figures/contrast/yo-zoom-b-0032-cortex-0-L6.png)
-
-![zoom, YO view c](figures/contrast/yo-zoom-c-0032-cortex-0-L5.png)
 
 What the figures show (measurements):
 
@@ -436,12 +404,6 @@ the figures). What this shows:
 
 Figures (rows: unequalized stitch, as the viewer draws it, and equalized stitch, as in the bank; orange dashes: strip
 edges; red: tissue boundary; cyan and yellow: in-tissue boundaries 1 and 2; plane 8):
-
-![seams, YO view a](figures/contrast/yo-seams-a-0032-sulci-0-L6.png)
-
-![seams, YO view b](figures/contrast/yo-seams-b-0032-cortex-0-L6.png)
-
-![seams, YO view c](figures/contrast/yo-seams-c-0032-cortex-0-L5.png)
 
 ## Limits
 
