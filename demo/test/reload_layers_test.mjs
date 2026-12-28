@@ -25,7 +25,7 @@ const save = async () => {
   let file = null, q = ''; const take = (d) => { file = d; }; p.on('download', take); await p.click('#hw-save-project');
   for (let i = 0; i < 80 && !file; i++) { await sleep(250); const o = await p.evaluate(() => { const d = document.querySelector('dialog[open]'); return d ? { id: d.id, text: d.innerText.replace(/\s+/g, ' ') } : null; }); if (o && o.id === 'away-dialog') { q = o.text; await p.click('#away-dialog-cancel'); break; } if (o && o.id === 'names-dialog') await p.click('#names-dialog-save'); }
   await until(() => !window.__project.busy); await sleep(1000); p.off('download', take);
-  return { q, docs: file ? (await readProject(new Uint8Array(fs.readFileSync(await file.path())))).labels.map((l) => l.doc) : [] };
+  return { q, path: file && (await file.path()), docs: file ? (await readProject(new Uint8Array(fs.readFileSync(await file.path())))).labels.map((l) => l.doc) : [] };
 };
 
 await p.goto(URL1); await ready(); await sleep(1000);
@@ -40,6 +40,11 @@ await swap();
 const moved = await images(); check('the person moves the second stain on top', moved[0] === first[1] && moved[1] === first[0], J(moved));
 const err = await draw(1600); now = await state(); check('a new shape goes with the others, on the image of the first stain', err === '' && now.shapes === 3 && now.asset === lec, J([err, now]));
 const f2 = await save(); check('... and Save writes the three on that image', f2.q === '' && f2.docs.length === 1 && f2.docs[0].annotations.length === 3 && f2.docs[0].volume.asset === lec, J([f2.q, f2.docs.map((d) => [d.volume.asset === lec, d.annotations.length])]));
+
+// ---- the project file: opened in a new page, the shapes are on their stain
+{ const q = await ctx.newPage(); q.on('dialog', (d) => d.accept()); await q.goto(URL1); await q.waitForFunction(() => { const h = window.__project && window.__modes && window.__shell.hook(); return !!(h && h.ready && h.trace); }, null, { timeout: 90000 }); await q.setInputFiles('#proj-load', { name: 'two.allineate.zip', mimeType: 'application/zip', buffer: fs.readFileSync(f2.path) });
+  await q.waitForFunction(() => { const h = window.__shell.hook(); return !!(h && h.trace && h.trace.shapes().length === 3); }, null, { timeout: 60000 }).catch(() => {}); const got = await q.evaluate(() => { const t = window.__shell.hook().trace; return [t.shapes().length, t.asset, window.__shell.hook().core.state().layers.filter((l) => l.type === 'image').map((l) => l.name)]; });
+  check('the project file opens with the three shapes on their stain, and the second stain on top', got[0] === 3 && got[1] === lec && J(got[2]) === J(moved), J(got)); await q.close(); }
 
 // ---- a reload
 await p.reload(); await ready(); const back = await until(() => { const t = window.__shell.hook().trace; return t.shapes().length === 3 && !t.busy; }, null, 60000); await sleep(3000); now = await state(); await p.screenshot({ path: path.join(SHOTS, 'reload_layers.png') });
