@@ -1,6 +1,6 @@
 # Slabs in the MRI of the same brain
 
-Three jobs, used for DANDI:000108: cut each slab into the grid of the MRI (`pieces.py`), find a better place for it (`refit.py` and others), and carry labels of the MRI onto it with a smooth bend (`labels.py`). `scripts/stack_volume.py` then puts the pieces into one volume.
+Three jobs, used for DANDI:000108: cut each slab into the grid of the MRI (`pieces.py`), find a better place for it (`refit.py` and others), and carry labels of the MRI onto it with a smooth bend (`labels.py`). Putting the pieces into one volume is a separate step, `volume` (#637).
 
 ## Pieces of the slabs
 
