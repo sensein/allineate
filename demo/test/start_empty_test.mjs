@@ -5,6 +5,7 @@ import { chromium } from 'playwright';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import jpeg from 'jpeg-js';
 import { stubDandiApi } from './dandi_api_stub.mjs';
+import { freehand } from './controls.mjs';
 import { watchCsp } from './csp_watch.mjs';
 const PORT = +(process.env.PORT || 8473), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
@@ -68,6 +69,11 @@ check('the list shows its small pictures', await p.waitForFunction(() => documen
   const now = { opened: await opened(p), dialog: await dialog(), stains: await stains, at: await p.evaluate(() => { const c = window.__shell.current; return [window.__modes.mode, c.at.sample, c.at.mode].join(' '); }) };
   check('one press opens it, in the same mode, with its stains', now.opened && !now.dialog && now.stains && now.at === 'annotate 33 slab', JSON.stringify(now));
   await p.click('#open-data'); check('"Open" is there again, where the person left it', await p.inputValue('#od-find') === '33'); await photoOf(p.context(), '33'); await p.click('#od-samples .od-apart button >> nth=0'); check('the photo of the slab opens by itself', await p.waitForFunction(() => !document.getElementById('opendata').open && window.__shell.current?.image, null, { timeout: 90000 }).then(() => true, () => false));
+  // Explore's list goes with the image: that of the photo, of a slab, and not when the person stays
+  const listOf = () => p.evaluate(() => window.__modes.session.explore.filter.dataset ?? ''), from = async (d, find) => { await p.click('#open-data'); await p.click('#od-way-data'); if (await p.isVisible('#od-sets-back')) await p.click('#od-sets-back'); await p.click(`#od-sets [data-dataset="${d}"]`); await p.waitForSelector('#od-samples .od-card'); await p.fill('#od-find', find); await p.click('#od-samples .od-card >> nth=0'); }, closed = () => p.waitForFunction(() => !document.getElementById('opendata').open, null, { timeout: 60000 }).then(() => true, () => false);
+  await p.evaluate(() => window.__modes.follow('001762')); await from('000108', '33'); check('a slab from a card brings the list of its dataset', await closed() && await opened(p) && await p.waitForFunction(() => window.__modes.session.explore.filter.dataset === '000108', null, { timeout: 20000 }).then(() => true, () => false), await listOf());
+  await freehand(p); const b = await p.locator('#ng').boundingBox(), [x, y] = [b.x + b.width / 2, b.y + b.height / 2]; await p.mouse.move(x - 40, y - 40); await p.mouse.down(); for (const [a, c] of [[40, -40], [40, 40], [-40, 40], [-40, -36]]) await p.mouse.move(x + a, y + c, { steps: 6 }); await p.mouse.up(); await sleep(1500);
+  await from('001762', 'dark field'); const asked = await p.waitForSelector('#leave[open]', { timeout: 20000 }).then(() => true, () => false); if (asked) await p.click('#leave-stay'); await sleep(1500); check('with "Stay" the slab stays, and so does the list', asked && await p.evaluate(() => window.__shell.current.at.sample === '33') && (await listOf()) === '000108', await listOf()); await p.keyboard.press('Escape');
   await p.click('#open-data'); await p.click('#od-way-here'); check('the other two ways are one press away', await p.isVisible('#od-pick') && !(await p.isVisible('#od-samples')) && (await p.click('#od-way-link'), await p.isVisible('#od-input')) && !(await p.isVisible('#od-pick'))); await p.keyboard.press('Escape'); check('no error', !p.errors.length, p.errors.join(' ; ')); await p.context().close(); }
 for (const a of ['?app=explore&sub=MITU01', '?app=annotate&sub=MITU01&sample=33&stain=YO']) {
   const p = await fresh(a); check(`${a} opens its slab as before`, await opened(p) && !(await state(p)).start, JSON.stringify(await state(p))); await p.context().close();
