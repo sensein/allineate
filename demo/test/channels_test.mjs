@@ -610,6 +610,7 @@ const M = await openShell(ctxM, BASE + 'index.html?sub=MITU01&stain=YO&sample=90
   const mode = async (m) => { await setMode(M, m); return where(); };
   const ready = (n) => M.page.waitForFunction((n) => { const h = window.__shell.hook();
     return h && h.ready && h.core && h.core.layers().filter((l) => l.type === 'image').length === n; }, n, { timeout: 180000 });
+  await M.page.locator('#hw-display').waitFor({ timeout: 5000 }).catch(() => {});   // the page shows it in its next round, every 0.4 s
   const ex = await where();
   check('Explore: the panel waits under its button on the image', ex.mode === 'explore' && ex.button && !ex.open, JSON.stringify(ex));
   await M.page.click('#hw-display'); await sleep(300);
