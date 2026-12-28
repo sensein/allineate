@@ -398,6 +398,10 @@ jobs:
         if: matrix.shard == 6
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/draw_photo_test.mjs
+      - name: Drawing on the MRI beside the stains of a slab, with a link, a reload and a project file (issue #461; under three minutes)
+        if: matrix.shard == 9
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/draw_mri_test.mjs
       - name: A project whose labels cannot be opened keeps the shapes on screen, or says that its view came without them (issue #526; under a minute)
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
