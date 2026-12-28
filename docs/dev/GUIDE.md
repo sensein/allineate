@@ -13,6 +13,7 @@ repeat them.
 | Exported networks in the browser (ONNX Runtime Web) | [ONNX-BROWSER.md](ONNX-BROWSER.md) |
 | The modes UI (Explore, Annotate, Review; Workbench is going away, #450) | [docs/design/UI-MODES.md](../design/UI-MODES.md) |
 | Opening other images: files, links, readers | [docs/design/DATA-SOURCES.md](../design/DATA-SOURCES.md) |
+| Preparing a new dataset: conversion, registration, labels, files for DANDI, and what is still missing | [docs/pipelines/README.md](../pipelines/README.md) |
 | Using the app | [docs/user/GUIDE.md](../user/GUIDE.md) |
 
 ## Contents
