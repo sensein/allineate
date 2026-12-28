@@ -20,7 +20,7 @@
 //              re-import as label-schema JSON (docs/labels/SCHEMA.md; provenance source=human, tool=allineate.trace).
 import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, planeSlab, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds, countLabels,
   isClosedKind, minVertices, endsAtStart, simplifyClosed, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
-  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, holdsVoxelCentre, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeNumber, shapeCentre, besideVolume, BESIDE_ROLES, factorAt, rescaleLabels, mergedSets, MERGED, NEW, peopleNames, personSet } from './trace.js';
+  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, holdsVoxelCentre, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeNumber, shapeCentre, besideVolume, BESIDE_ROLES, planeOfCut, onCut, placesOf, verticesOf, tiltedBox, readPlane, factorAt, rescaleLabels, countTilted, mergedSets, MERGED, NEW, peopleNames, personSet } from './trace.js';
 import { ShapeNumbers, labelKey } from './labels.js';
 import { runOf, runProvenance } from './proposals.js';
 import { COMMENT_LIMITS, act, alsoAway, awayKinds, awayText, bothAway, commentsText, countComments, fileHere, joinAll, limitFile, NO_NAME, noneAway, NONE_AWAY, notBackText, readRecords, readTalk, recordsForView, rename, stillAway, takeIn, withMissing, withRecordsIn } from './comments.js';
@@ -33,10 +33,10 @@ export const TRACE_TASKS = { tissue: [4, 1, 254, 255], regions: [5, 6, 1, 254, 2
 export const CLASS_NAMES = { 1: 'background', 4: 'tissue', 5: 'cortex', 6: 'white_matter', 7: 'layer_1', 8: 'layer_2', 9: 'layer_3', 10: 'layer_4', 11: 'layer_5', 12: 'layer_6', 254: 'unknown', 255: 'ignore' };
 const COLORS = { 1: '#7f7f7f', 4: '#5ac878', 5: '#ffa028', 6: '#3c8cff', 7: '#fde725', 8: '#aadc32', 9: '#5ec962', 10: '#21918c', 11: '#3b528b', 12: '#6e2896', 254: '#c8c8c8', 255: '#ff3c3c' };
 const OUTLINES = 'trace outlines', SIDE = `${OUTLINES}: `;   // SIDE + role: the outlines on an image that stands beside the first one (#461)
-const MAX_BOX = 16e6;                                                            // voxels in one stroke's bounding box
+const MAX_BOX = 16e6, MAX_CUT_BOX = 32e6;                                                            // voxels in one stroke's bounding box
 const COARSE = 8;                                                                // image planes in one label plane, from which the page warns
 const MAX_VERTICES = PROJECT_LIMITS.outlinePoints;                             // vertices in one outline (drawn, linked or loaded): 10,000
-const LINK_MAX_OUTLINES = 500, LINK_MAX_VOXELS = 64e6;                           // a shared link's rebuild: outlines, and their bounding boxes in total
+const LINK_MAX_OUTLINES = 500, LINK_MAX_VOXELS = 64e6, LINK_MAX_BOXES = 192 * 2 ** 20;   // a shared link's rebuild: outlines, their bounding boxes in total, and apart from them the boxes on tilted planes (SPLIT_BOXES in ng_prelude.py)
 // A shape's outline is shown only on its own plane (issues #146, #145). Neuroglancer draws an annotation on every cross-section
 // within its depth range (crossSectionDepth, by default 10 screen pixels deep: tens of planes at the zoom a shape is drawn at), so
 // each outline carries its axis (index among the outline layer's own dimensions, found by name: axisIndices), the centre of its
@@ -189,24 +189,31 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   };
   const named = (l) => (l.source === 'list' ? l.text.replace(/_/g, ' ') : l.text);
   /** the points of a drawing, as addShape takes them: on a picture beside the stains, in its pixels */
-  const pointsOf = (d) => { const b = d.on && besides.get(d.on), g = dimIdx(); return b ? [d.pts.map((p) => { const [y, x] = fromView(b, p[g.x], p[g.y]); return [0.5, y + 0.5, x + 0.5]; }), { on: d.on, idx: { z: 0, y: 1, x: 2 } }] : [d.pts, {}]; };
+  const pointsOf = (d) => { const b = d.on && besides.get(d.on), g = dimIdx(); if (!b) return [d.pts, {}]; const c = cutAt(b, d.pts[0][g.z]); return [d.pts.map((p) => { const [y, x] = fromView(b, p[g.x], p[g.y], c); return [0.5, y + 0.5, x + 0.5]; }), { on: d.on, idx: { z: 0, y: 1, x: 2 }, ...c }]; };
   const NOTHING_THERE = (why) => `nothing can be drawn on this plane, because its image is not there: ${why}`;
 
   // ---- other images that stand beside the first one (#461): each has a label document of its own, on its own grid (its level 0). Their shapes are
   // in the same store, so Undo goes through all images in the order of the work. A shape says its image by `on` (none: the first image); voxels of
   // a file that no shape holds, and the marks of removed shapes, say it themselves. asset -> { role, asset, volume (as a document has it), and the grid }
   const besides = new Map(), onOf = (e) => (e.shape ? e.shape.on : e.on) || null, editsOn = (on = null, list = store.edits) => (besides.size ? list.filter((e) => onOf(e) === on) : on ? [] : list);
-  const gridOf = (s) => (s.on ? besides.get(s.on) : grid);
-  const besideGrid = (role, asset, volume, place = null) => ({ role, asset, volume, place, level: 0, f: 1, off: volume.origin_um.map((o, a) => o / volume.voxel_size_um[a] - 0.5), shape: [...volume.shape], vs: [...volume.voxel_size_um] });
+  // a shape of a file can lie on a straight plane of a picture that the views cut at an angle: it is in the voxels of the picture, and no view shows it
+  const gridOf = (s) => { const b = s.on ? besides.get(s.on) : grid; return s.on && b.cut && !s.plane ? { ...b, cut: false, vs: b.volume.voxel_size_um } : b; };
+  const besideGrid = (role, asset, volume, place = null) => ({ role, asset, volume, place, level: 0, f: 1, shape: [...volume.shape], ...(role === 'mri' ? { cut: true, off: [0, 0, 0], vs: [1, 1, 1] } : { off: volume.origin_um.map((o, a) => o / volume.voxel_size_um[a] - 0.5), vs: [...volume.voxel_size_um] }) });
   // place: { m: [[a, b, c], [d, e, f]], dims, from }: x and y of the view (in its voxels) = m * (column, row, 1), with (0.5, 0.5) in the middle of the first
   // pixel, as Neuroglancer counts; from: what says so. standing: the picture is open in this page, so that it can be drawn on
-  const onIt = (b, [y, x]) => { const [r, s] = b.place.m, [p, q] = [x + 0.5, y + 0.5]; return [r[0] * p + r[1] * q + r[2], s[0] * p + s[1] * q + s[2]]; };   // the middle of a pixel -> x, y of the view
-  const fromView = (b, x, y) => { const [[a, c, e], [d, f, h]] = b.place.m, k = a * f - c * d, [u, v] = [x - e, y - h]; return [(a * v - d * u) / k - 0.5, (f * u - c * v) / k - 0.5]; };
+  // cut: the picture has a depth of its own, and the views cut it at an angle (packages/annotate/src/tilted.ts). Then place is { cut, dims, from }: x, y and z of
+  // the view = cut * (x, y, z in um of the picture, 1). A shape on it has its plane there, and its vertices are um along that plane: a grid of 1 um, whatever the voxels
+  const cuts3 = new WeakMap(), lies = (b, s) => { if (!b.cut) return b.place; const had = cuts3.get(s.plane); if (had && had.cut === b.place.cut) return had.at; const at = onCut(b.place.cut, s.plane, b.volume.voxel_size_um); cuts3.set(s.plane, { cut: b.place.cut, at }); return at; };
+  const depth = () => core.position()[dimIdx().z], cutAt = (b, z = depth()) => (b.cut ? { plane: planeOfCut(b.place.cut, z) } : {});
+  /** how deep the middle of a shape on such a picture lies in the view, and whether plane z of the view still passes through the voxels of its plane */
+  const deepOf = (b, s) => { const { u, v } = boxOf([s.vertices]); return lies(b, s).z([(u[0] + u[1]) / 2, (v[0] + v[1]) / 2]); }, near = (b, s, z = depth()) => !b.cut || (!!s.plane && !!b.place && Math.abs(z - deepOf(b, s)) <= lies(b, s).half);
+  const onIt = (b, [y, x], of) => { const [r, s] = lies(b, of).m, [p, q] = [x + 0.5, y + 0.5]; return [r[0] * p + r[1] * q + r[2], s[0] * p + s[1] * q + s[2]]; };   // the middle of a pixel -> x, y of the view
+  const fromView = (b, x, y, of) => { const [[a, c, e], [d, f, h]] = lies(b, of).m, k = a * f - c * d, [u, v] = [x - e, y - h]; return [(a * v - d * u) / k - 0.5, (f * u - c * v) / k - 0.5]; };
   /** the image beside the first one that a panel shows, when it can be drawn on */
   const sideOf = (panel) => { const id = panel && imageIn(panel.element), b = id && besides.get(id); return b && b.standing ? b : null; };
   const nameOfRole = (role) => (role === 'mri' ? 'MRI' : role), whereOf = (s) => (s.on ? `on the ${nameOfRole(besides.get(s.on).role)}` : `on plane ${s.axis} ${planeOf(s)}`);
   /** how the picture was shown as a shape was drawn on it: a record only (nothing is worked out from it) */
-  const shownAs = (b) => ({ beside: { asset: grid.asset, x_y_from_pixel: b.place ? b.place.m : null, ...(b.place && b.place.from ? { from: b.place.from } : {}) } });
+  const shownAs = (b) => ({ beside: { asset: grid.asset, ...(b.cut ? { x_y_z_from_um: b.place ? b.place.cut : null } : { x_y_from_pixel: b.place ? b.place.m : null }), ...(b.place && b.place.from ? { from: b.place.from } : {}) } });
 
   /** the first image has a grid too, once a shape is on another one: whoever keeps the labels needs it. The first shape on it still decides how fine it is (idle) */
   const firstGrid = async () => { if (!grid) { const src = imageSource(core.state()), g = await makeGrid(levelAt((await openSource(src)).z), src); if (!grid) grid = g; } };
@@ -261,6 +268,14 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     try { const meta = JSON.parse(t.get(0)), m = t.get(1), b = m.getBuffer('u8'); const mask = b.data.slice(); b.release(); m.destroy(); return { ...meta, mask }; }
     finally { t.destroy(); fn.destroy(); }
   });
+  /** the voxels of a filled outline on a tilted plane, by the rule of the label documents (hwseg.labels) */
+  const pyFillCut = (vertices, plane, volume, simplifyUm, smooth) => pyCall(async (py) => {
+    await withLabels(py); const fn = py.pyimport('ng').trace.fill_tilted_js, t = fn(JSON.stringify({ vertices, plane, volume, simplify_um: simplifyUm, smooth }));
+    try { const meta = JSON.parse(t.get(0)), m = t.get(1), b = m.getBuffer('u8'); const mask = b.data.slice(); b.release(); m.destroy(); return { ...meta, mask }; }
+    finally { t.destroy(); fn.destroy(); }
+  });
+  /** the size of a voxel in the units of the vertices: how far Simplify may go is counted in voxels */
+  const grain = (g) => (g.cut ? Math.min(...g.volume.voxel_size_um) : 1);
   let labelsLoaded = false;
   async function withLabels(py) {                                                // hwseg.labels (the #10 schema library) into Pyodide's file system
     if (labelsLoaded) return; const txt = await (await fetch(new URL('py/hwseg/labels.py', here).href)).text();
@@ -305,14 +320,17 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     }
     return out;
   }
-  const sideTransform = (b) => { const d = b.place.dims, px = [1e-6, 'm']; return { outputDimensions: d, inputDimensions: { x: px, y: px }, matrix: b.place.m.map(([p, q, t], i) => { const k = 'xy'[i]; return [p * d[k][0] * 1e6, q * d[k][0] * 1e6, t]; }) }; };
+  const sideTransform = (b) => { const d = b.place.dims, px = [1e-6, 'm']; if (b.cut) return { outputDimensions: d, inputDimensions: { x: px, y: px, z: px }, matrix: b.place.cut.map((r, i) => { const k = d['xyz'[i]][0] * 1e6; return [r[0] * k, r[1] * k, r[2] * k, r[3]]; }) }; return { outputDimensions: d, inputDimensions: { x: px, y: px }, matrix: b.place.m.map(([p, q, t], i) => { const k = 'xy'[i]; return [p * d[k][0] * 1e6, q * d[k][0] * 1e6, t]; }) }; };
   // Neuroglancer draws a line at its depth, and without a z it would be at 0: far from the plane on screen, where nothing of it is seen. A picture holds for all
   // planes, so in the views its outlines have a z, which goes along with the plane (followPlane), in the live layer: its source stays the same
   const ON_VIEW = 'view: shapes on ';
-  const viewTransform = (b) => { const { outputDimensions: o, inputDimensions: i, matrix: [x, y] } = sideTransform(b), z = b.at.outputDimensions.z; return { outputDimensions: { ...o, z }, inputDimensions: { ...i, z }, matrix: [[x[0], x[1], 0, x[2]], [y[0], y[1], 0, y[2]], [0, 0, 1, 0]] }; };
+  const viewTransform = (b) => { if (b.cut) { const d = b.at.outputDimensions; return { outputDimensions: d, inputDimensions: d, matrix: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]] }; } const { outputDimensions: o, inputDimensions: i, matrix: [x, y] } = sideTransform(b), z = b.at.outputDimensions.z; return { outputDimensions: { ...o, z }, inputDimensions: { ...i, z }, matrix: [[x[0], x[1], 0, x[2]], [y[0], y[1], 0, y[2]], [0, 0, 1, 0]] }; };
+  /** the shapes that the plane on screen meets, on pictures with a depth of their own: only these are drawn (sideLayers) */
+  let wasNear = ''; const nearNow = (at) => [...besides.values()].filter((b) => b.cut && b.standing).flatMap((b) => editsOn(b.asset).filter((e) => drawable(e) && near(b, e.shape, at)).map((e) => e.shape.id)).join();
   /** the outlines on pictures go to the plane on screen; false: one of them is not loaded yet */
   function followPlane() {
     const at = core.position()[core.dimensionNames().indexOf('z')]; if (!Number.isFinite(at)) return false; let all = true;
+    { const now = nearNow(at); if (now !== wasNear) { wasNear = now; sidesChanged(); return false; } }   // other shapes of a picture with a depth are to be seen
     for (const m of core.viewer.layerManager.managedLayers) {
       if (!m.name.startsWith(ON_VIEW)) continue; const t = m.layer?.dataSources?.[0]?.loadState?.transform, v = t && t.value; if (!v || v.rank !== 3) { all = false; continue; }
       const k = v.rank * (v.rank + 1) + v.outputSpace.names.indexOf('z'); if (v.transform[k] !== at) { const transform = v.transform.slice(); transform[k] = at; t.value = { ...v, transform }; }
@@ -325,13 +343,14 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   const watchPlane = () => { if (planeWatched) return; planeWatched = true; core.viewer.navigationState.position.changed.add(toPlaneSoon); core.viewer.layerManager.layersChanged.add(toPlaneSoon); };
   function sideAnnotation(e, b, names = ['x', 'y']) {
     const s = e.shape, m = { trace: 1, doc, on: b.asset, level: 0, task: e.task, ...shapeMeta(s), ...(e.loaded ? { loaded: 1 } : {}) };
-    return { type: 'polyline', id: 'trace-' + s.id, points: outlinePoints(s, ['x', 'y'], b.off, b.f, () => 0).map((p) => names.map((k, i) => p[i] ?? 0)), description: JSON.stringify(m), props: [-1, 0, 0, cutShown(s) ? CUT_COLOR : outlineColor(s), hidden.has(s.id) ? 1 : 0] };
+    const all = s.closed ? [...s.vertices, s.vertices[0]] : s.vertices;           // cut: in a link, places in the picture (um); in a view, where they are there
+    return { type: 'polyline', id: 'trace-' + s.id, points: b.cut ? (names.length > 2 ? all.map((v) => [...onIt(b, v, s), 0]) : s.plane ? placesOf(s.plane, all) : all.map((v) => { const at = { [s.axis]: s.index }, { voxel_size_um: vs, origin_um: o } = b.volume; inPlaneAxes(s.axis).forEach((k, i) => { at[k] = v[i]; }); return ['x', 'y', 'z'].map((k) => o[AXIS_INDEX[k]] + at[k] * vs[AXIS_INDEX[k]]); })) : outlinePoints(s, ['x', 'y'], b.off, b.f, () => 0).map((p) => names.map((k, i) => p[i] ?? 0)), description: JSON.stringify(m), props: [-1, 0, 0, cutShown(s) ? CUT_COLOR : outlineColor(s), hidden.has(s.id) ? 1 : 0] };
   }
   /** what a view draws over the picture `asset`: the fill of its shapes and their outlines; null: it cannot be drawn on. Only for the views (viewLayers of the
    *  viewer core), so no link or list has it */
   function sideLayers(asset) {
-    const b = besides.get(asset); if (!b || !b.standing) return null; const edits = editsOn(asset), tasks = new Set(inSets(edits.filter((e) => e.data.length)).map((e) => e.task)), rev = `${nonce}${store.rev}.${hideRev}`;
-    const line = edits.some(drawable) ? [{ type: 'annotation', name: ON_VIEW + b.role, annotationColor: '#ffe14d', shader: LINE_SHADER, annotationProperties: OUTLINE_PROPS, source: { url: 'local://annotations', transform: viewTransform(b) }, annotations: edits.filter(drawable).map((e) => sideAnnotation(e, b, ['x', 'y', 'z'])) }] : [];
+    const b = besides.get(asset); if (!b || !b.standing) return null; const edits = editsOn(asset), z = b.cut && depth(), drawn = edits.filter((e) => drawable(e) && (!b.cut || near(b, e.shape, z))), tasks = new Set(inSets(edits.filter((e) => e.data.length)).map((e) => e.task)), rev = `${nonce}${store.rev}.${hideRev}`;
+    const line = drawn.length ? [{ type: 'annotation', name: ON_VIEW + b.role, annotationColor: '#ffe14d', shader: LINE_SHADER, annotationProperties: OUTLINE_PROPS, source: { url: 'local://annotations', transform: viewTransform(b) }, annotations: drawn.map((e) => sideAnnotation(e, b, ['x', 'y', 'z'])) }] : [];
     return [...[...tasks].filter((t) => TRACE_TASKS[listOf(t)] && !unseen(t, [])).map((t) => ({ type: 'segmentation', name: `view: fill on ${b.role}, ${t}`, source: { url: segUrl({ kind: 'trace', task: t, doc, level: 0, src: b.src }, rev), transform: b.at }, selectedAlpha: fillAlpha(), notSelectedAlpha: 0,
       segmentColors: Object.fromEntries(TRACE_TASKS[listOf(t)].map((c) => [c, colorOfLabel(listLabel(listOf(t), c, className(c))) || COLORS[c]])) })), ...line];
   }
@@ -442,6 +461,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   /** the time of a new shape: now, or just after the last shape when that has a later time (a file from a computer whose clock is ahead): shapes are numbered by it */
   const drawnAt = () => { let t = Date.now(); for (const s of [...store.shapes, ...making]) t = Math.max(t, Date.parse(s.created) + 1 || 0); return new Date(Math.min(t, Date.UTC(9999, 11, 31))).toISOString(); };
   const TOO_SMALL = 'Too small to keep. Zoom in, or draw it larger.';
+  const TOO_WIDE = `This outline is too large to fill on this image: the box around it holds more than ${MAX_CUT_BOX / 1e6} million voxels. Turn “Close and fill” off, or draw it in parts.`;
   const fail = (msg, plain) => { failWhy = msg.replace(/^trace: /, ''); note(msg, plain, 'error'); return null; };
   // The viewer's page was loaded again alone, and the page around is about to put its shapes back (#568): what a person does here waits for them
   const shapesOut = () => { try { return window.parent !== window && !!window.parent.__shapesOut && window.parent.__shapesOut(); } catch (e) { return false; } };
@@ -467,7 +487,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   }
   /** which image is on screen (#273) and where its strips lie (#295, docs/models/STRIPS.md), as a shape's parameters keep it */
   const drawnOnto = () => { const image = imageOnScreen(), places = placesOnScreen(); return { ...(image ? { image } : {}), ...(places ? { places } : {}) }; };
-  async function makeShape(points, axis, spec, { kind = 'freehand', fill = opt.fill, simplify = opt.simplify, smooth = opt.smooth, idx = null, meta = {}, redraw = false, refresh = true, budget = null, quiet = false, into = null, on: asset = null } = {}) {
+  async function makeShape(points, axis, spec, { kind = 'freehand', fill = opt.fill, simplify = opt.simplify, smooth = opt.smooth, idx = null, meta = {}, redraw = false, refresh = true, budget = null, quiet = false, into = null, on: asset = null, plane = null } = {}) {
     failWhy = ''; const at = cleared, gone = () => at !== cleared && !!(failWhy = 'cleared');
     let on = redraw || asset ? {} : drawnOnto();                               // a link's redrawn shapes keep what they say
     if (asset && !besides.has(asset)) throw new Error('that image does not stand beside this one'); if (asset) { await firstGrid(); if (!redraw) on = shownAs(besides.get(asset)); }
@@ -482,26 +502,29 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     const shape2 = [g.shape[AXIS_INDEX[pa]], g.shape[AXIS_INDEX[pb]]], spacing = [g.vs[AXIS_INDEX[pa]], g.vs[AXIS_INDEX[pb]]];
     lastTry = { axis, index, kind, lo: lo.map((v) => +v.toFixed(1)), hi: hi.map((v) => +v.toFixed(1)), shape: shape2, level: g.level, off: g.off };
     const base = { id: meta.id || shapeId(), kind, closed, fill: filled, mode: filled || redraw ? spec.mode : 'add', cls: spec.cls, label: meta.label || labelFor(spec),
-      axis, index, level: g.level, author: meta.author || opt.annotator || 'anonymous', created: meta.created || drawnAt(), ...(shapeName(meta.name) ? { name: shapeName(meta.name) } : {}), ...(shapeNumber(meta.number) ? { number: shapeNumber(meta.number) } : {}), ...(meta.records && meta.records.length ? { records: meta.records } : {}), ...(asset ? { on: asset } : {}) };
+      axis, index, level: g.level, author: meta.author || opt.annotator || 'anonymous', created: meta.created || drawnAt(), ...(shapeName(meta.name) ? { name: shapeName(meta.name) } : {}), ...(shapeNumber(meta.number) ? { number: shapeNumber(meta.number) } : {}), ...(meta.records && meta.records.length ? { records: meta.records } : {}), ...(asset ? { on: asset } : {}), ...(plane ? { plane } : {}) };
     const color = redraw ? shapeColor(meta.color) : shapeColor(meta.color) || colorOfLabel(base.label); if (color) base.color = color;
     if (store.shapes.some((q) => q.id === base.id)) return fail(`trace: a shape with id ${base.id} is already in the view`);
     let e, n = 0, changed = 0, r = null;
     if (filled) {
-      const boxVox = (hi[0] - lo[0] + 2) * (hi[1] - lo[1] + 2);
-      if (budget && boxVox > budget.left) { budget.hit = true; failWhy = 'voxel budget'; return null; }
-      if (budget) budget.left -= boxVox;
-      if (boxVox > MAX_BOX) return fail(`trace: this outline spans more than ${MAX_BOX / 1e6}M voxels at label level ${g.level}; zoom in, or clear and start at a coarser zoom`);
-      const sim = kind === 'polygon' ? 0 : simplify, smo = kind === 'polygon' ? 0 : smooth, simplifyUm = sim * Math.min(...spacing);   // placed vertices are kept as placed
-      r = await pyFill(vertices, shape2, spacing, simplifyUm, smo); if (gone()) return null;
+      const cutBox = plane && tiltedBox(plane, vertices, g.volume), boxVox = plane ? cutBox.box : (hi[0] - lo[0] + 2) * (hi[1] - lo[1] + 2);
+      if (budget) {                                                              // on a tilted plane: what the fill looks at, and apart from it the box, which is mostly empty
+        const work = plane ? cutBox.work : boxVox, room = plane ? boxVox : 0; if (work > budget.left || room > budget.room) { budget.hit = true; failWhy = 'voxel budget'; return null; }
+        budget.left -= work; budget.room -= room;
+      }
+      if (plane && boxVox > MAX_CUT_BOX) return fail(`trace: ${TOO_WIDE}`);
+      if (!plane && boxVox > MAX_BOX) return fail(`trace: this outline spans more than ${MAX_BOX / 1e6}M voxels at label level ${g.level}; zoom in, or clear and start at a coarser zoom`);
+      const sim = kind === 'polygon' ? 0 : simplify, smo = kind === 'polygon' ? 0 : smooth, simplifyUm = sim * grain(g) * Math.min(...spacing);   // placed vertices are kept as placed
+      r = plane ? await pyFillCut(vertices, plane, g.volume, simplifyUm, smo) : await pyFill(vertices, shape2, spacing, simplifyUm, smo); if (gone()) return null;
       for (const v of r.mask) n += v ? 1 : 0;
       // none of the image's voxel centres: too small, or drawn beside the image, where a larger outline would not help either (#365)
-      if (!n) return holdsVoxelCentre(r.vertices) ? fail(`trace: the ${what} is outside the image: it holds no voxel of it`, 'Nothing is kept here: there is no image where it was drawn.')
+      if (!n) return (plane ? !boxVox : holdsVoxelCentre(r.vertices)) ? fail(`trace: the ${what} is outside the image: it holds no voxel of it`, 'Nothing is kept here: there is no image where it was drawn.')
         : fail('trace: the outline encloses no voxel centre', TOO_SMALL);
       e = shapeEdit(store.newId(), spec.task, { ...base, vertices: r.vertices, params: meta.params || { simplify_um: +simplifyUm.toFixed(4), smooth: smo, ...(r.custom_fill ? { custom_fill: true } : {}), ...on } }, r);
       changed = changedVoxels(inSets(editsOn(asset)), inSets([e])[0]);                                   // voxels whose label the shape changes; n: voxels inside the outline
     } else {
       // no fill: the vertices on the same 0.1-voxel grid as a filled outline's; a freehand line is simplified as a freehand outline is
-      const thin = kind !== 'polygon' && simplify > 0, vs = roundVertices(!thin ? vertices : closed ? simplifyClosed(vertices, simplify) : simplifyOpen(vertices, simplify));
+      const thin = kind !== 'polygon' && simplify > 0, vs = roundVertices(!thin ? vertices : closed ? simplifyClosed(vertices, simplify * grain(g)) : simplifyOpen(vertices, simplify * grain(g)));
       if (vs.length < minVertices(kind)) return fail(`trace: ${what} too short`, TOO_SMALL);
       const params = meta.params || { ...(thin ? { simplify_vox: simplify } : {}), ...on };
       e = shapeEdit(store.newId(), spec.task, { ...base, vertices: vs, ...(Object.keys(params).length ? { params } : {}) }, null);
@@ -680,7 +703,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
    *  changed there: it has its own (#461). stained: the panel shows the first image */
   const stained = (panel) => !!panel && !noStain(panel.element), takes = (panel) => stained(panel) || !!sideOf(panel);
   function showsPlane(panel, s) {
-    if (!grid || !panel || panelAxis(panel) !== s.axis) return false; const b = sideOf(panel); if (s.on || b) return !!b && b.asset === s.on;
+    if (!grid || !panel || panelAxis(panel) !== s.axis) return false; const b = sideOf(panel); if (s.on || b) return !!b && b.asset === s.on && near(b, s, panel.position()[dimIdx().z]);
     return inSlab(panel.position()[dimIdx()[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], factorAt(grid.f, s.axis)));
   }
   function clientOf(panel, g) {                                                  // a global point -> client (CSS pixel) coordinates of this frame, the inverse of pointerGlobal
@@ -688,8 +711,8 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     const sx = pp.logicalWidth && el.clientWidth ? pp.logicalWidth / el.clientWidth : 1, sy = pp.logicalHeight && el.clientHeight ? pp.logicalHeight / el.clientHeight : 1;
     const [dx, dy] = displayToViewport(pp.invViewMatrix, [0, 1, 2].map((i) => g[di[i]] ?? 0)); return [r.left + el.clientLeft + el.clientWidth / 2 + dx / sx, r.top + el.clientTop + el.clientHeight / 2 + dy / sy];
   }
-  const toClient = (panel, s, vertices = s.vertices) => (s.on ? vertices.map((v) => { const g = panel.position().slice(), d = dimIdx(); [g[d.x], g[d.y]] = onIt(besides.get(s.on), v); return g; }) : shapeGlobal({ axis: s.axis, vertices }, panel.position(), dimIdx(), grid.off, grid.f)).map((g) => clientOf(panel, g));   // shape vertices
-  const toPlane = (panel, axis, x, y) => { const b = sideOf(panel), g = pointerGlobal(panel, x, y), d = dimIdx(); return b ? fromView(b, g[d.x], g[d.y]) : globalToPlane(g, axis, d, grid.off, grid.f); };
+  const toClient = (panel, s, vertices = s.vertices) => (s.on ? vertices.map((v) => { const g = panel.position().slice(), d = dimIdx(); [g[d.x], g[d.y]] = onIt(besides.get(s.on), v, s); return g; }) : shapeGlobal({ axis: s.axis, vertices }, panel.position(), dimIdx(), grid.off, grid.f)).map((g) => clientOf(panel, g));   // shape vertices
+  const toPlane = (panel, axis, x, y, s = null) => { const b = sideOf(panel), g = pointerGlobal(panel, x, y), d = dimIdx(); return b ? fromView(b, g[d.x], g[d.y], s || cutAt(b, g[d.z])) : globalToPlane(g, axis, d, grid.off, grid.f); };
   function hitShape(panel, s, p) {
     const pts = toClient(panel, s), v = nearestVertex(pts, p);
     if (v.d <= VERTEX_PX * reach) return { part: 'vertex', i: v.i, d: v.d };
@@ -704,9 +727,9 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   const LINE_PX = 5, boxes = new WeakMap(), boxOf = (rings) => { let b = boxes.get(rings[0]); if (!b) { const [u, v] = [0, 1].map((k) => rings.flat().reduce(([lo, hi], p) => [Math.min(lo, p[k]), Math.max(hi, p[k])], [Infinity, -Infinity])); boxes.set(rings[0], (b = { u, v, area: polygonArea(rings[0]) })); } return b; };
   function shapesAt(x, y) {
     if (drawing || drag) return null; const el = document.elementFromPoint(x, y), panel = el && slicePanelAt(el), axis = grid && takes(panel) && panelAxis(panel); if (!axis) return []; const side = sideOf(panel), only = side ? side.asset : null;
-    const p = toPlane(panel, axis, x, y), [q, r] = [toPlane(panel, axis, x + LINE_PX, y), toPlane(panel, axis, x, y + LINE_PX)], far = [0, 1].map((k) => Math.abs(q[k] - p[k]) + Math.abs(r[k] - p[k])), found = [];
+    const here = toPlane(panel, axis, x, y), [q, r] = [toPlane(panel, axis, x + LINE_PX, y), toPlane(panel, axis, x, y + LINE_PX)], far = [0, 1].map((k) => Math.abs(q[k] - here[k]) + Math.abs(r[k] - here[k])), found = [];
     for (const { shape: s, more } of store.edits) {
-      if (!s || (s.on || null) !== only || s.axis !== axis || hidden.has(s.id)) continue; const rings = more ? [s.vertices, ...more] : [s.vertices], b = boxOf(rings);
+      if (!s || (s.on || null) !== only || s.axis !== axis || hidden.has(s.id) || (s.on && !showsPlane(panel, s))) continue; const rings = more ? [s.vertices, ...more] : [s.vertices], b = boxOf(rings), p = s.plane ? toPlane(panel, axis, x, y, s) : here;
       if (p[0] < b.u[0] - far[0] || p[0] > b.u[1] + far[0] || p[1] < b.v[0] - far[1] || p[1] > b.v[1] + far[1]) continue;
       const on = s.closed ? rings.filter((l) => pointInPolygon(l, p)).length % 2 : nearestEdge(toClient(panel, s), false, [x, y]).d <= LINE_PX;   // an odd number of rings: not in a hole
       if (on && showsPlane(panel, s)) found.push({ id: s.id, color: outlineColor(s), label: { text: s.label.text, source: s.label.source }, cut: s.mode === 'subtract', area: s.closed ? b.area : 0 });
@@ -784,10 +807,10 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     if (!h || (h.part === 'inside' && !ev.shiftKey)) { press = { panel, p }; if (!ev.isTrusted) stop(ev); return; }   // a finger's tap is no drag
     stop(ev); sel.panel = panel; const s = store.shapeEdit(sel.id).shape;
     const base = { panel, axis: s.axis, id: s.id, down: p, moved: 0, vertices: s.vertices };
-    if (ev.shiftKey || h.part === 'inside') drag = { ...base, kind: 'move', from: toPlane(panel, s.axis, ...p), draft: s.vertices.slice() };
+    if (ev.shiftKey || h.part === 'inside') drag = { ...base, kind: 'move', from: toPlane(panel, s.axis, ...p, s), draft: s.vertices.slice() };
     else if (h.part === 'vertex') { sel.vertex = h.i; drag = { ...base, kind: 'vertex', i: h.i, draft: s.vertices.slice() }; }
     else {                                                                       // an edge of the selected shape: a new vertex there
-      const draft = s.vertices.slice(); draft.splice(h.i + 1, 0, toPlane(panel, s.axis, ...h.at)); sel.vertex = h.i + 1;
+      const draft = s.vertices.slice(); draft.splice(h.i + 1, 0, toPlane(panel, s.axis, ...h.at, s)); sel.vertex = h.i + 1;
       drag = { ...base, kind: 'insert', i: h.i + 1, draft };
     }
     if (!editRaf) editRaf = requestAnimationFrame(drawSelection);
@@ -796,8 +819,8 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     if (!drag) return; stop(ev);
     if (ev.buttons === 0) { drag = null; return; }                               // released outside the view
     drag.moved = Math.max(drag.moved, Math.hypot(ev.clientX - drag.down[0], ev.clientY - drag.down[1]));
-    { const e = store.shapeEdit(drag.id); if (!e || !showsPlane(drag.panel, e.shape)) return; }   // another plane is shown: the shape is not dragged there
-    const q = toPlane(drag.panel, drag.axis, ev.clientX, ev.clientY);
+    const e = store.shapeEdit(drag.id); if (!e || !showsPlane(drag.panel, e.shape)) return;   // another plane is shown: the shape is not dragged there
+    const q = toPlane(drag.panel, drag.axis, ev.clientX, ev.clientY, e.shape);
     if (drag.kind === 'move') { const d = [q[0] - drag.from[0], q[1] - drag.from[1]]; drag.draft = drag.vertices.map(([a, b]) => [a + d[0], b + d[1]]); }
     else { drag.draft = drag.draft.slice(); drag.draft[drag.i] = q; }
   }, true);
@@ -955,7 +978,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
       last = { op: 'label', sid: id, task: e.task, cls, label }; note(`trace: relabeled the ${s.kind} ${whereOf(s)} (a ${label.source} label, class ${className(cls)})`, `The label is now ${named(label)}.`); return last;
     }
     const h = held(e); if (h && h.keeps.includes('outline')) throw new Error(h.why);
-    const r0 = applyShapeOp(s, op.op === 'close' && op.fill === undefined ? { ...op, fill: opt.fill } : op); if (r0.error) throw new Error(r0.error);
+    const r0 = applyShapeOp(s, op.op === 'close' && op.fill === undefined ? { ...op, fill: opt.fill } : op.op === 'simplify' ? { ...op, tol: op.tol * grain(g) } : op); if (r0.error) throw new Error(r0.error);
     if (r0.vertices.length > MAX_VERTICES) throw new Error(`the shape would have more than ${MAX_VERTICES} points`);
     if (r0.kind === s.kind && r0.closed === s.closed && r0.fill === s.fill && JSON.stringify(r0.vertices) === JSON.stringify(s.vertices)) { if (op.op === 'simplify') note('trace: simplified: no point less', 'It has no point that can go within that distance.'); return last; }   // a move by 0, the same fill: nothing changes
     const [pa, pb] = inPlaneAxes(s.axis), shape2 = [g.shape[AXIS_INDEX[pa]], g.shape[AXIS_INDEX[pb]]], spacing = [g.vs[AXIS_INDEX[pa]], g.vs[AXIS_INDEX[pb]]];
@@ -964,8 +987,8 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     let edit, n = 0, r = null;
     if (next.closed && next.fill) {
       let lo = [Infinity, Infinity], hi = [-Infinity, -Infinity]; for (const v of r0.vertices) { lo = [Math.min(lo[0], v[0]), Math.min(lo[1], v[1])]; hi = [Math.max(hi[0], v[0]), Math.max(hi[1], v[1])]; }
-      if ((hi[0] - lo[0] + 2) * (hi[1] - lo[1] + 2) > MAX_BOX) throw new Error(`the edited outline would span more than ${MAX_BOX / 1e6}M voxels`);
-      r = await pyFill(r0.vertices, shape2, spacing, 0, 0);
+      if (s.plane ? tiltedBox(s.plane, r0.vertices, g.volume).box > MAX_CUT_BOX : (hi[0] - lo[0] + 2) * (hi[1] - lo[1] + 2) > MAX_BOX) throw new Error(s.plane ? TOO_WIDE : `the edited outline would span more than ${MAX_BOX / 1e6}M voxels`);
+      r = await (s.plane ? pyFillCut(r0.vertices, s.plane, g.volume, 0, 0) : pyFill(r0.vertices, shape2, spacing, 0, 0));
       for (const v of r.mask) n += v ? 1 : 0;
       if (!n) throw new Error('the edited outline would enclose no voxel centre: not changed');
       edit = shapeEdit(store.newId(), e.task, { ...next, vertices: r.vertices }, r);
@@ -1066,12 +1089,15 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
       .filter((x) => x && x.m && x.m.trace && !!x.role === (typeof x.m.on === 'string') && /^trace-/.test(x.a.id || '') && (P.any || x.m.doc === P.doc));
     return { items, idx: axisIndices(Object.keys(outlineDims(layer))) || dimIdx() };
   }
+  /** the volume of an image beside the first one: the one here, else as an outline of the link states it */
+  const volumeOn = (on, items) => { const b = besides.get(on), x = !b && items.find((y) => y.m.on === on && y.m.image); return b ? b.volume : x ? besideVolume(x.m.image.volume, on) : null; };
   /** outlines a rebuild would fill and their bounding boxes in label voxels at the label level (for the automatic budget) */
   function estimate({ items, idx }, level) {
     const full = 2 ** Math.max(0, Math.round(+level) || 0); let outlines = 0, voxels = 0;
-    for (const { a, m } of items) {
+    for (const { a, m, role } of items) {
       if (outlineSkipReason(m, TRACE_TASKS) || !Array.isArray(a.points) || a.points.length < 4) continue;
-      const pts = a.points.slice(0, -1), ax = m.on ? 'z' : constantAxis(pts, idx, 0.1); if (!ax) continue; const at = m.on ? { x: 0, y: 1 } : idx, f = m.on ? 1 : full;
+      const pts = a.points.slice(0, -1), flat = m.on && readPlane(m.plane); if (flat) { const v = volumeOn(m.on, items); outlines++; if (v && pts.every((p) => Array.isArray(p) && p.length === 3)) voxels += tiltedBox(flat, verticesOf(flat, pts), v).work; continue; } if (role === 'mri') continue;   // without its plane it is left out
+      const ax = m.on ? 'z' : constantAxis(pts, idx, 0.1); if (!ax) continue; const at = m.on ? { x: 0, y: 1 } : idx, f = m.on ? 1 : full;
       const span = (i) => { let lo = Infinity, hi = -Infinity; for (const p of pts) { lo = Math.min(lo, p[i]); hi = Math.max(hi, p[i]); } return (hi - lo) / f + 2; };
       const [pa, pb] = inPlaneAxes(ax); outlines++; voxels += span(at[pa]) * span(at[pb]);
     }
@@ -1095,14 +1121,15 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
       if (ok.length > LINK_MAX_OUTLINES) { for (const x of ok.slice(LINK_MAX_OUTLINES)) skip(`over the limit of ${LINK_MAX_OUTLINES} outlines per link`, x); ok = ok.slice(0, LINK_MAX_OUTLINES); }
       sidesOf(items); for (const x of ok) coming.set(x.a.id, x);
       if (!more) { store = new TraceStore(); saved = mark(); doc = P.doc; const g = await makeGrid(P.level, P.src); if (at !== cleared) return; grid = g; } started();
-      const budget = { left: LINK_MAX_VOXELS, hit: false }; let n = 0, lastRefresh = Date.now();
+      const budget = { left: LINK_MAX_VOXELS, room: LINK_MAX_BOXES, hit: false }; let n = 0, lastRefresh = Date.now();
       for (let i = 0; i < ok.length; i++) {
         const x = ok[i], { a, m, s } = x; if (store.shapeEdit(s.id)) { coming.delete(a.id); continue; }   // a file brought it meanwhile
         const side = x.role && besides.get(m.on); if (x.role && !side) { skip('on an image that the link does not describe', x); continue; }
-        const drawnAs = s.closed ? a.points.slice(0, -1) : a.points, pts = side ? drawnAs.map((p) => [0.5, p[1], p[0]]) : drawnAs, ax = side ? 'z' : s.axis || constantAxis(pts, idx, 0.1);
+        const plane = side && side.cut ? readPlane(m.plane) : null; if (side && side.cut && !(plane && a.points.every((p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite)))) { skip('without its place in the image', x); continue; }
+        const drawnAs = s.closed ? a.points.slice(0, -1) : a.points, pts = plane ? verticesOf(plane, drawnAs).map(([y, z]) => [0.5, y + 0.5, z + 0.5]) : side ? drawnAs.map((p) => [0.5, p[1], p[0]]) : drawnAs, ax = side ? 'z' : s.axis || constantAxis(pts, idx, 0.1);
         if (!ax) { skip('not on an x-y, x-z or y-z plane', x); continue; }
         const meta = { ...(s.id ? { id: s.id } : {}), label: s.label, author: s.author || 'anonymous', ...(s.created ? { created: s.created } : {}), ...(s.params ? { params: s.params } : {}), ...(s.color ? { color: s.color } : {}), ...(s.name ? { name: s.name } : {}), ...(s.number ? { number: s.number } : {}), ...(left.has(s.id) ? { records: left.get(s.id) } : {}) };
-        const made = await addShape(pts, ax, { task: m.task, cls: s.cls, mode: s.mode }, { kind: s.kind, fill: s.fill, simplify: 0, smooth: 0, idx: side ? { z: 0, y: 1, x: 2 } : idx, ...(side ? { on: side.asset } : {}), meta, redraw: true, refresh: false, budget, quiet: true });
+        const made = await addShape(pts, ax, { task: m.task, cls: s.cls, mode: s.mode }, { kind: s.kind, fill: s.fill, simplify: 0, smooth: 0, idx: side ? { z: 0, y: 1, x: 2 } : idx, ...(side ? { on: side.asset } : {}), ...(plane ? { plane } : {}), meta, redraw: true, refresh: false, budget, quiet: true });
         if (at !== cleared) return;                                              // others are to come now
         if (made) { n++; coming.delete(a.id); if (!without.has(idOf(x))) saved = { ...saved, edits: new Set([...saved.edits, store.edits.at(-1)]) }; }   // saved, whatever the person drew meanwhile; not when the last Save was made without it
         else if (!budget.hit) { skip(failWhy.replace(/[;(].*/, '').trim() || 'not drawn', x); rebuildLog.push({ id: a.id, axis: ax, why: failWhy }); }
@@ -1131,11 +1158,13 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   }
   /** the images beside the first one that the outlines of a link say they are on: not the first one itself. A picture that stands here is known better */
   function sidesOf(items) {
-    for (const { m, role, layer } of items) { const v = BESIDE_ROLES.includes(role) && !besides.has(m.on) && m.on !== imageIds() && m.image ? besideVolume(m.image.volume, m.on) : null; if (v) besides.set(m.on, besideGrid(role, m.on, v, placeIn(layer))); }
+    for (const { m, role, layer } of items) { const at = placeIn(layer), v = BESIDE_ROLES.includes(role) && !besides.has(m.on) && m.on !== imageIds() && m.image ? besideVolume(m.image.volume, m.on) : null; if (v) besides.set(m.on, besideGrid(role, m.on, v, at && !!at.cut === (role === 'mri') ? at : null)); }
   }
   /** the place of a picture that the layer of its outlines states */
   function placeIn(l) {
-    const t = l && l.source && l.source.transform, o = t && t.outputDimensions, m = t && t.matrix; if (!o || !o.x || !o.y || !Array.isArray(m) || m.length !== 2 || !m.every((r) => Array.isArray(r) && r.length === 3 && r.every(Number.isFinite))) return null;
+    const t = l && l.source && l.source.transform, o = t && t.outputDimensions, m = t && t.matrix;
+    if (o && o.x && o.y && o.z && Array.isArray(m) && m.length === 3 && m.every((r) => Array.isArray(r) && r.length === 4 && r.every(Number.isFinite))) return { cut: m.map((r, i) => { const k = o['xyz'[i]][0] * 1e6; return [r[0] / k, r[1] / k, r[2] / k, r[3]]; }), dims: { x: o.x, y: o.y, z: o.z } };
+    if (!o || !o.x || !o.y || !Array.isArray(m) || m.length !== 2 || !m.every((r) => Array.isArray(r) && r.length === 3 && r.every(Number.isFinite))) return null;
     const p = m.map(([a, b, c], i) => { const k = o['xy'[i]][0] * 1e6; return [a / k, b / k, c]; }); return Math.abs(p[0][0] * p[1][1] - p[0][1] * p[1][0]) > 1e-12 ? { m: p, dims: { x: o.x, y: o.y } } : null;
   }
   const giveUp = () => { if (!gaveUp) { gaveUp = true; note(`trace: could not redraw the link's labels in ${MAX_REBUILD_TRIES} attempts; reload the page to try again`); } };
@@ -1210,7 +1239,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     const gone = list.filter((e) => e.gone).reduce((l, e) => joinGone(l, e.gone), []);   // shapes deleted here (#451); document_js adds the file's
     const goneSaid = anonymous ? rename(gone, mine, who, NO_NAME) : gone;
     return pyCall(async (py) => { await withLabels(py); const fn = py.pyimport('ng').trace.document_js;
-      try { return fn(JSON.stringify(beside ? beside.volume : volumeDict()), JSON.stringify(meta), data, anonymous ? 'anonymous' : who, beside ? `${doc}-${beside.role}` : doc, baseId ? bases.get(baseId) : null, JSON.stringify(records), anonymous ? who : null, JSON.stringify(goneSaid), JSON.stringify(given), numbers.given || own.length ? JSON.stringify(numbers.most(numbered())) : null); } finally { fn.destroy(); } })
+      try { return fn(JSON.stringify(beside ? beside.volume : volumeDict()), JSON.stringify(meta), data, anonymous ? 'anonymous' : who, beside ? `${doc}-${beside.role}` : doc, baseId ? bases.get(baseId) : null, JSON.stringify(records), anonymous ? who : null, JSON.stringify(goneSaid), JSON.stringify(given), numbers.given || own.length ? JSON.stringify(numbers.most(numbered())) : null, !!(beside && beside.cut)); } finally { fn.destroy(); } })
       .catch((e) => { throw new Error(pyWhy(e)); });   // what Python refused, in one line (at the cap of records, say)
   }
   /** the label documents, one for each image: the first image, then those beside it that have shapes: [{ asset (null: the first image), role, text }] */
@@ -1262,14 +1291,14 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
       edits.push({ id: store.newId(), task: o.task, ...vox, loaded: bid, ...(o.fixed ? { fixed: plain(o.fixed) } : {}), ...(o.made ? { made: plain(o.made) } : {}), ...(Array.isArray(o.rings) && o.rings.length ? { rings: o.rings.length, more: o.rings } : {}), ...(madeOf(o.prov) ? { was: madeOf(o.prov) } : {}),
         shape: { id: o.id, kind: o.kind, closed: isClosedKind(o.kind), fill: !!o.fill && isClosedKind(o.kind), mode: o.mode, cls: o.cls, label: o.label, axis: o.axis, index: o.index, level,
           vertices: o.vertices, author: o.author || '', created: o.created || '', ...(o.params ? { params: o.params } : {}), ...(shapeColor(o.color) ? { color: shapeColor(o.color) } : {}), ...(shapeName(o.name) ? { name: shapeName(o.name) } : {}), ...(shapeNumber(o.number) ? { number: shapeNumber(o.number) } : {}),
-          ...(o.edited_by ? { edited_by: plain(o.edited_by, 200), edited: plain(o.edited || '', 40) } : {}), ...(o.records.length ? { records: o.records } : {}), ...(typeof o.same === 'string' && o.same ? { same: o.same.slice(0, 300) } : {}), ...own } });
+          ...(o.edited_by ? { edited_by: plain(o.edited_by, 200), edited: plain(o.edited || '', 40) } : {}), ...(o.records.length ? { records: o.records } : {}), ...(typeof o.same === 'string' && o.same ? { same: o.same.slice(0, 300) } : {}), ...(o.plane ? { plane: o.plane } : {}), ...own } });
     }
     for (const e of edits) if (e.shape && e.shape.records) fromFile.set(e.shape.id, e.shape.records);
     if (!edits.length) edits.push({ id: store.newId(), task: Object.keys(TRACE_TASKS)[0], box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid, ...own });   // keeps the file for export
     return { edits, talk, leftOut };
   }
   /** the text of a label document -> what it holds (trace.load of ng_prelude.py): { meta, data } */
-  const readLabels = (text) => pyCall(async (py) => { await withLabels(py); const fn = py.pyimport('ng').trace.load_js, t = fn(text);
+  const readLabels = (text, cut = false) => pyCall(async (py) => { await withLabels(py); const fn = py.pyimport('ng').trace.load_js, t = fn(text, cut);
     try { const meta = JSON.parse(t.get(0)), m = t.get(1), b = m.getBuffer('u8'); const data = b.data.slice(); b.release(); m.destroy(); return { meta, data }; } finally { t.destroy(); fn.destroy(); } })
     .catch((e) => { throw new Error(pyWhy(e)); });
   /** `replace`: the labels take the place of those on screen (a project file), which go only once these are read and checked (#526) */
@@ -1326,18 +1355,21 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     try { refreshLayers(); } catch (e) { store.takeBase(...edits); undo(e); }
     const drawn = edits.filter((e) => e.shape).length, others = r.meta.outlines.length - drawn;
     const change = grid.z.file ? contentChange(vol.content, grid.z.file.content) : 'same', changed = change === 'changed' ? 'The image has changed on DANDI since these labels were made: check that they still fit. ' : change === 'unknown' ? 'This page cannot tell whether the image has changed since these labels were made: DANDI has, or had, no checksum for it. ' : '';
-    const lost = leftOut ? `. ${leftOut} comment record${leftOut === 1 ? ' was' : 's were'} left out: not readable, or over the limit` : '';
+    const tilted = countTilted(lab), lost = `${tilted ? `. ${tilted} shape${tilted === 1 ? ' lies on a tilted plane and is' : 's lie on a tilted plane and are'} not shown here. Saving keeps ${tilted === 1 ? 'it' : 'them'}` : ''}${leftOut ? `. ${leftOut} comment record${leftOut === 1 ? ' was' : 's were'} left out: not readable, or over the limit` : ''}`;
     note(`trace: ${changed}loaded ${r.meta.blocks.length} label blocks and ${drawn} outlines (level ${grid.level})${others ? `, and keeps ${others} that belong to no labels shown here` : ''}${talk.comments ? `, ${commentsText(talk)}` : ''}${madeBy([...r.meta.blocks, ...r.meta.outlines])}; links cannot carry loaded labels, export instead${elsewhere(vol)}${lost}`, ...(merged.people.length ? [`${changed}${ofPeople(edits)}${elsewhere(vol)}${lost}.`, 'read'] : changed || lost ? [`${changed}Loaded: ${r.meta.blocks.length} label blocks and ${drawn} outlines${elsewhere(vol)}${lost}.`] : []));
     return { blocks: r.meta.blocks.length, outlines: drawn, changed: change === 'changed', merged: merged.people.length ? `. ${ofPeople(edits)}` : '' };
   }
 
   /** An image stands beside the first one now: shapes can be on it, in a document of their own (#461). src: as openSource takes it. pixels: its size is not
    *  known, and its voxels of 1 um stand for pixels. transform: the one of its layer (x, y and z of the picture first); without it, it cannot be drawn on. from: what
-   *  says where it lies */
-  async function standBeside({ role, src, transform = null, pixels = false, from = '' }) {
+   *  says where it lies. cut: of a picture that the views cut at an angle, its place and its grid (CutImage of slab-mri.ts) */
+  async function standBeside({ role, src, transform = null, pixels = false, from = '', cut = null }) {
     const asset = src.ids.join('+'), g = await makeGrid(0, src); if (g.asset === imageIds()) throw new Error('this is the first image');
-    const b = besideGrid(role, asset, { ...volumeDict(g), ...(pixels ? { pixel_axes: ['z', 'y', 'x'] } : {}) }); b.src = src;
-    if (transform) {
+    const b = besideGrid(role, asset, cut ? cut.volume : { ...volumeDict(g), ...(pixels ? { pixel_axes: ['z', 'y', 'x'] } : {}) }); b.src = src;
+    if (cut) {
+      const { rows, dims } = cut, corner = b.volume.origin_um.map((o, a) => o - 0.5 * b.volume.voxel_size_um[a]).reverse(); b.place = { cut: rows, dims, ...(from ? { from } : {}) }; b.standing = true; watchPlane();
+      b.at = { outputDimensions: dims, matrix: rows.map((r, i) => { const k = dims['xyz'[i]][0] * 1e6; return [r[0] * k, r[1] * k, r[2] * k, r[0] * corner[0] + r[1] * corner[1] + r[2] * corner[2] + r[3]]; }) };   // of the fill, whose first voxel begins at 0
+    } else if (transform) {
       const rows = ['x', 'y', 'z'].map((k) => transform.matrix[Object.keys(transform.outputDimensions).indexOf(k)]), last = rows[0].length - 1, um = (k) => transform.outputDimensions[k][0] * 1e6;
       b.at = { outputDimensions: Object.fromEntries(['x', 'y', 'z'].map((k) => [k, transform.outputDimensions[k]])), matrix: rows.map((r) => [r[0], r[1], r[2], r[last]]) };
       b.place = { m: [0, 1].map((i) => [rows[i][0] * g.vs[2] / um('xy'[i]), rows[i][1] * g.vs[1] / um('xy'[i]), rows[i][last]]), dims: { x: transform.outputDimensions.x, y: transform.outputDimensions.y }, ...(from ? { from } : {}) }; b.standing = true; watchPlane();
@@ -1349,9 +1381,9 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
    *  Throws, and nothing has changed, when they do not fit, or when the person changed something there meanwhile */
   async function loadBeside(asset, text) {
     const at = cleared, g = besides.get(asset), lab = checkLabelFile(JSON.parse(text)), vol = lab.volume; if (!g || vol.asset !== asset) throw new Error('these labels belong to an image that is not here');
-    if (vol.level !== 0 || String(vol.shape) !== String(g.shape) || vol.voxel_size_um.some((v, a) => Math.abs(v - g.vs[a]) > 1e-6 * g.vs[a])) throw new Error('these labels are on another grid than the image');
+    if (vol.level !== 0 || String(vol.shape) !== String(g.shape) || vol.voxel_size_um.some((v, a) => Math.abs(v - g.volume.voxel_size_um[a]) > 1e-6 * v) || (g.cut && vol.origin_um.some((v, a) => Math.abs(v - g.volume.origin_um[a]) > 1e-3 * vol.voxel_size_um[a]))) throw new Error('these labels are on another grid than the image');
     await shapesBack(); await linkFirst(); await redrawn(120000); await firstGrid();
-    const r = await readLabels(text); if (at !== cleared) throw new Error('the labels were cleared meanwhile');
+    const r = await readLabels(text, !!g.cut); if (at !== cleared) throw new Error('the labels were cleared meanwhile');
     const old = editsOn(asset), there = new Set(old), have = new Set(store.edits.filter((e) => e.shape && !there.has(e)).map((e) => e.shape.id));
     if (old.some((e) => !isSaved(e)) || store.holds((e) => onOf(e) === asset && !there.has(e))) throw new Error('its shapes were changed here');
     if (r.meta.outlines.some((o) => have.has(o.id))) throw new Error('some of these shapes are here already, on another image');
@@ -1594,7 +1626,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
       };
       const seen = new Set([...core.viewer.display.panels].filter((q) => q.sliceView && q.element).map((q) => sideOf(slicePanelAt(q.element))).filter(Boolean).map((b) => b.asset));   // the pictures on screen
       const list = store.edits.filter((e) => e.shape).map((e) => {
-        const s = e.shape, here = s.on ? seen.has(s.on) : !!grid && inSlab(pos[gi[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], factorAt(grid.f, s.axis)));
+        const s = e.shape, here = s.on ? seen.has(s.on) && near(besides.get(s.on), s, pos[gi.z]) : !!grid && inSlab(pos[gi[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], factorAt(grid.f, s.axis)));
         return { id: s.id, kind: s.kind, ...(s.on ? { on: nameOfRole(besides.get(s.on).role) } : {}), axis: s.axis, index: s.index, label: JSON.parse(JSON.stringify(s.label)), author: s.author, created: s.created, task: listOf(e.task), ...(merged.whose.has(e.task) ? { of: merged.whose.get(e.task) === MERGED ? '' : merged.whose.get(e.task) } : {}), cls: s.cls,
           color: outlineColor(s), hidden: hidden.has(s.id), closed: s.closed, fill: !!s.fill, here, plane: planeOf(s), planes: planesOf(s), drawnHere: drawnOn.has(s.id), ...(runOf(s.params) ? { run: true } : {}), saved: isSaved(e), chosen: s.id === chosen, mode: s.mode, ...(s.name ? { name: s.name } : {}), ...(s.number ? { number: s.number } : {}), ...(talkOf(s) || {}), ...sizeOf(s), ...(e.loaded ? { loaded: true } : {}), ...((x) => (x ? { fixed: x.why, keeps: x.keeps } : {}))(held(e)),
           ...(s.edited_by ? { edited_by: s.edited_by, edited: s.edited } : {}), ...historyOf(e) };
@@ -1623,8 +1655,9 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     goTo(id) {                                                                   // move the view to the shape's plane, centred on it
       const e = store.shapeEdit(id); if (!e || !grid) throw new Error(`no shape ${id} in this view`); if (hold()) return null;
       const b = e.shape.on && besides.get(e.shape.on); if (b && !b.place) { note('trace: that image is not on screen', `Show the ${nameOfRole(b.role)} in a view to see this shape.`); return null; }
-      const at = b && shapeCentre(e.shape, b.off, b.f), xy = b && onIt(b, [at.y - 0.5, at.x - 0.5]);
-      const c = b ? { x: xy[0], y: xy[1] } : { ...shapeCentre(e.shape, grid.off, grid.f), [e.shape.axis]: planeOf(e.shape) + 0.5 }; if (!core.moveTo(c)) throw new Error('the view cannot move there yet');
+      if (b && b.cut && !e.shape.plane) { note('trace: that shape is on another plane', `This shape lies on a straight plane of the ${nameOfRole(b.role)}, which is not shown here.`); return null; }
+      const at = b && shapeCentre(e.shape, b.off, b.f), xy = b && onIt(b, [at.y - 0.5, at.x - 0.5], e.shape);
+      const c = b ? { x: xy[0], y: xy[1], ...(b.cut && !near(b, e.shape) ? { z: Math.floor(deepOf(b, e.shape)) + 0.5 } : {}) } : { ...shapeCentre(e.shape, grid.off, grid.f), [e.shape.axis]: planeOf(e.shape) + 0.5 }; if (!core.moveTo(c)) throw new Error('the view cannot move there yet');
       return c;
     },
     /** the shapes of whole planes in pixels of the image (level 0), for drawing them over other images (#280); the same list until something changes */
