@@ -59,7 +59,7 @@ def drafted(history=True, deleted=True):
 def test_the_history_of_a_shape_and_of_a_deleted_one_is_kept_as_it_is():
     d = drafted()
     out = json.loads(L.canonical_json(d.to_dict()))
-    assert out["schema_version"] == L.SCHEMA_VERSION == "1.5.0" and L.validate(out) == []
+    assert out["schema_version"] == L.PLAIN_VERSION == "1.5.0" and L.validate(out) == []
     assert out["records"] == drafted().records and "extra" not in out
     a = next(x for x in out["annotations"] if x["id"] == "s1")
     assert [r["kind"] for r in a["properties"]["records"]] == ["shape.outline", "shape.name", "comment.add"]

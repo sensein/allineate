@@ -832,7 +832,7 @@ function sanitizeLabel(lab, isClass = () => true) {
 var PROJECT_SCHEMA = "hwseg.project";
 var PROJECT_VERSION = "1.1.0";
 var LABELS_SCHEMA = "hwseg.labels";
-var LABELS_VERSION = "1.5.0";
+var LABELS_VERSION = "1.6.0";
 var LABELS_OLDEST = "1.4.0";
 var PROJECT_MANIFEST = "project.json";
 var PROJECT_SUFFIX = ".allineate.zip";

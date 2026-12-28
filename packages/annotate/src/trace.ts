@@ -360,6 +360,8 @@ export interface Shape {
   number?: number;
   /** the image it is on, when that is not the first one but one beside it (#461) */
   on?: string;
+  /** a shape on a picture that is cut at an angle (tilted.ts): its plane there. `axis` is then z and `index` 0, and the vertices are um along a and b */
+  plane?: { point_um: Vec3; a: Vec3; b: Vec3 };
   /** what people said about it (comments.ts); a link does not carry them */
   records?: readonly Rec[];
 }
@@ -473,6 +475,7 @@ export function shapeMeta(s: Shape): Record<string, unknown> {
     ...(s.color ? { color: s.color } : {}),
     ...(s.name ? { name: s.name } : {}),
     ...(s.number ? { number: s.number } : {}),
+    ...(s.plane ? { plane: s.plane } : {}),
   };
 }
 
@@ -572,15 +575,17 @@ export interface PlaneMask {
 }
 
 /** A shape -> an edit: with its fill (mask on the shape's plane) when it is closed with fill on, otherwise an empty box. */
-export function shapeEdit(id: number, task: string, shape: Shape, raster: PlaneMask | null): Edit {
+export function shapeEdit(id: number, task: string, shape: Shape, raster: PlaneMask | { box: Edit['box']; mask: Uint8Array } | null): Edit {
   if (!raster || !shape.closed || !shape.fill) return { id, task, box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, shape };
+  const fill = shape.mode === 'add' ? shape.cls : 0;
+  if ('box' in raster) return { id, task, box: raster.box, data: raster.mask, fill, shape }; // on a tilted plane: a box of voxels
   const { a0, b0, h, w, mask } = raster;
   if (mask.length !== h * w) throw new RangeError(`mask has ${mask.length} values, expected ${h} x ${w}`);
   const index = shape.index;
   // the plane mask is already C order for every axis: (1, h, w) for z, (h, 1, w) for y, (h, w, 1) for x
   const box: Edit['box'] =
     shape.axis === 'z' ? [index, a0, b0, 1, h, w] : shape.axis === 'y' ? [a0, index, b0, h, 1, w] : [a0, b0, index, h, w, 1];
-  return { id, task, box, data: mask, fill: shape.mode === 'add' ? shape.cls : 0, shape };
+  return { id, task, box, data: mask, fill, shape };
 }
 
 /** A filled freehand outline (the first tracing slice's stroke) -> an edit; shapeEdit with defaults for the shape's other fields. */
@@ -1128,6 +1133,33 @@ export class TraceStore {
 const isRing = (r: unknown): r is [number, number][] =>
   Array.isArray(r) && r.every((p) => Array.isArray(p) && p.length === 2 && p.every((v) => typeof v === 'number'));
 
+/** A plane given by a point and two directions, not one across z, y or x (label schema 1.6.0, #461) */
+export const isTilted = (p: unknown): p is { point_um: Vec3; a: Vec3; b: Vec3 } => {
+  const q = p as Record<string, unknown> | null;
+  return !!q && typeof q === 'object' && !('axis' in q) && ['point_um', 'a', 'b'].every((n) => Array.isArray(q[n]) && q[n].length === 3);
+};
+/** how many shapes of a label document lie on a tilted plane: the page keeps them, and cannot show them yet */
+export const countTilted = (doc: { annotations?: unknown }): number =>
+  (Array.isArray(doc.annotations) ? doc.annotations : []).filter((a) => isTilted(a?.geometry?.plane)).length;
+
+/** the outline on a tilted plane when each axis (z, y, x) is `k` times as long: the directions stay of length 1 and at right angles */
+function rescaleTilted(g: Record<string, unknown>, k: Vec3): void {
+  const p = g.plane as { point_um: Vec3; a: Vec3; b: Vec3 };
+  const by = (v: Vec3) => v.map((x, i) => x * k[i]!) as Vec3;
+  const dot = (u: Vec3, v: Vec3) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+  const a = by(p.a);
+  const b = by(p.b);
+  const la = Math.hypot(...a);
+  const ua = a.map((x) => x / la) as Vec3;
+  const lean = dot(b, ua);
+  const rest = b.map((x, i) => x - lean * ua[i]!) as Vec3;
+  const lb = Math.hypot(...rest);
+  g.plane = { ...p, point_um: by(p.point_um), a: ua, b: rest.map((x) => x / lb) };
+  const ring = (r: [number, number][]) => r.map(([s, t]) => [s * la + t * lean, t * lb]);
+  if (isRing(g.vertices_um)) g.vertices_um = ring(g.vertices_um);
+  if (Array.isArray(g.rings_um) && g.rings_um.every(isRing)) g.rings_um = g.rings_um.map(ring);
+}
+
 /**
  * A label document (its text) for the same image with another voxel size: shapes are at places in the image, so every coordinate in um
  * is worked out again from the pixel it names. `from` and `to`: um per voxel of the label grid (z, y, x). `pixelAxes`: axes whose size is
@@ -1156,6 +1188,7 @@ export function rescaleLabels(text: string, from: Vec3, to: Vec3, pixelAxes: rea
       if (isRing(g.vertices_um)) g.vertices_um = ring(g.vertices_um);
       if (Array.isArray(g.rings_um) && g.rings_um.every(isRing)) g.rings_um = g.rings_um.map(ring);
     }
+    if (isTilted(plane)) rescaleTilted(g, k);
     if (Array.isArray(g.points_um)) g.points_um = g.points_um.map(zyx);
     for (const q of ['position_um', 'min_um', 'max_um', 'radii_um']) if (q in g) g[q] = zyx(g[q]);
     if (typeof g.radius_um === 'number') g.radius_um *= k[2];
@@ -1164,3 +1197,6 @@ export function rescaleLabels(text: string, from: Vec3, to: Vec3, pixelAxes: rea
   delete lab.history;
   return JSON.stringify(doc);
 }
+
+// shapes on a picture that is cut at an angle to its own axes (#461)
+export * from './tilted.js';
