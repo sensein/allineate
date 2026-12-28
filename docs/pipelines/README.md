@@ -21,7 +21,7 @@ Commands marked **not run for this guide** are copied from the scripts and their
 
 Stop and ask a person at each of these. No agent, script or passing check can say yes for them.
 
-1. **Held-out data stay closed.** Get the list before you open anything, and check every file pattern against it. Do not look at, fit to or tune on these images. For 000108 they are samples 155 to 157 of MITU01 and the donor SChmi53; other projects can have more.
+1. **Held-out data stay closed.** Get the list before you open anything, and check every file pattern against it. Do not look at, fit to or tune on these images. For 000108 they are samples 155 to 157 of MITU01 and the donor SChmi53. For DANDI:001278 they are Hb1 and Ha1, which anyzoom holds out. Other projects can have more: ask.
 2. **Missing data are recorded, not repaired.** Write down which images are missing and where. Do not fill or stretch tissue over a gap.
 3. **Agreement is not accuracy.** A good match with a template, another stain or another program shows only that they agree. Accuracy needs a known answer (such as a shift you made yourself) or points set by a person who knows the anatomy. Always say which one you have. No anatomist has checked the places or labels of the two examples yet.
 4. **Pictures go to a person before an upload.** Each has a scale bar with its length, names its stain, and shows the whole tissue. For labels, give a full viewer that can zoom, not only crops.
@@ -51,7 +51,7 @@ New image files are OME-Zarr 0.6. Names and side files follow BIDS, with its own
 | **2. Convert** | | | | |
 | 2a JPEG 2000 → OME-Zarr 0.5 | M `convert/slide.py` | JP2 → store, check file | Settings | pixel sizes, loss, `DF` in the name |
 | 2b 0.5 → 0.6 | M `bids/to_v06.py` | study → study | Settings | the subject |
-| 2c Check of 0.6; one file per level | M `bids/check_v06.py`, `repack.py` | study → report; study | General | images below `rawbids/`, chunks of 512 |
+| 2c Check of 0.6; one file per level | M `bids/check_v06.py`, `repack.py` | study → report; study | Settings | `check_v06.py`: the subject, the bright and dark field pairs, the size of a label pixel. `repack.py` has no value of a dataset; it needs images below `rawbids/` and chunks of 512 |
 | 2d NIfTI → 0.6 | A `nifti_to_omezarr.py` | NIfTI → store, side file | Settings | all texts of the side file, the channel name |
 | 2e TIFF, CZI | | | Missing | |
 | 2f OME-Zarr 0.4 → 0.6 | | | Missing | planned for 000108 |
@@ -81,14 +81,14 @@ New image files are OME-Zarr 0.6. Names and side files follow BIDS, with its own
 | 7c Check of the provenance | M `atlas/prov_check.py` | `prov/`, draft schema → report | General | |
 | 7d Dry run and upload | M `bids/upload.py`, `atlas/upload_plan.py` | study → plan, upload | Settings | number of the dandiset, first image |
 | **8. Open in allineate** | | | | |
-| 8a List of images | A `build_entries.py` | OME-Zarr on DANDI → list, small pictures | General | |
+| 8a List of images | A `build_entries.py` | OME-Zarr on DANDI → list, small pictures | Settings | an image without a sample is named "hemisphere" |
 | 8b List of a section stack | A `build_stack_entries.py` | dandiset with `stack.tsv` → list | Settings | stains and BIDS names |
 | 8c The dataset's file | A `datasets/<id>.json` | | General | already one settings file per dataset |
 | 8d Strips, even light and MRI in the viewer | A app code | | Settings | goes by the name of the dataset ([#376](https://github.com/sensein/allineate/issues/376)) |
 
-Of 35 rows, 5 are general, 19 need settings, 9 have only trial versions, and 2 are missing.
+Of 35 rows, 3 are general, 21 need settings, 9 have only trial versions, and 2 are missing.
 
-"General" is not "proven". For this guide, 2c ran on a made-up image, 7c on the macaque labels, and 8a on the example in its own help text. 6b passed its tests. 8c was not run.
+"General" is not "proven". For this guide, 7c ran on the macaque labels, and 6b passed its tests. 8c was not run. Two rows that need settings also ran: 2c on a made-up image, and 8a on the example in its own help text.
 
 Not all scripts know `--help`. `seams/measure.py`, `slab_places.py` and `build_positions.py` do not, and the last one then writes a file with that name. Read the text at the top of a script before you start it.
 
