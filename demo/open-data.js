@@ -416,6 +416,9 @@ function reshaped(b, first, to) {
 }
 var filesIn = (v) => [...v.files, ...(v.beside ?? []).map((b) => b.file)];
 
+// packages/core/src/autolook.ts
+var GAMMAS = Array.from({ length: 21 }, (_, i) => Math.round(0.4 * 7.5 ** (i / 20) * 100) / 100);
+
 // packages/core/src/chunkvalues.ts
 var VIEW_PIXELS = 512 * 512;
 
