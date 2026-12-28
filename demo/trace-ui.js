@@ -468,7 +468,10 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const HOLD = 'finish the shape first (Enter), or cancel it (Esc)';
   const hold = (what = 'plane') => { if (!drawing && !drag) return false; if (what) note(`trace: the ${what} stays while you draw: ${HOLD}`, `The ${what} stays while you draw. Finish the shape first (Enter), or cancel it (Esc).`, 'hint'); return true; };
   const offPlane = () => { if (planeIn(drawing.panel, drawing.axis) === drawing.plane) return false; note(`trace: the shape began on another plane: no point is added here. Go back to it, or cancel the shape (Esc)`); return true; };
-  window.addEventListener('wheel', (ev) => { if ((drawing || drag) && !ev.ctrlKey && !ev.metaKey && slicePanelAt(ev.target)) { stop(ev); hold(); } }, { capture: true, passive: false });
+  // Python runs (#450): the shapes and the plane stay as they are until it ends. busyKeys: which keys wait too
+  let busyKeys = null, waitWhy = '';
+  const busy = () => { if (!busyKeys) return false; note('trace: ' + waitWhy, waitWhy); return true; };
+  window.addEventListener('wheel', (ev) => { if (busyKeys && !ev.ctrlKey && !ev.metaKey && slicePanelAt(ev.target)) { stop(ev); busy(); return; } if ((drawing || drag) && !ev.ctrlKey && !ev.metaKey && slicePanelAt(ev.target)) { stop(ev); hold(); } }, { capture: true, passive: false });
   function addPoint(ev) {
     if (offPlane()) return;
     const xy = local(ev), last = drawing.scr[drawing.scr.length - 1];
@@ -509,7 +512,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     pressed = false; if (lent) { lent = false; return; }
     if (ev.button === 1 && slicePanelAt(ev.target)) { stop(ev); middle = true; lend('mousedown', ev, ev.target); return; }
     if (hand) return;
-    if (!opt.on || onButton(ev) || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.altKey) return; const panel = slicePanelAt(ev.target);
+    if (!opt.on || busyKeys || onButton(ev) || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.altKey) return; const panel = slicePanelAt(ev.target);
     if (drawing && drawing.clicks) {                                             // placing vertices by clicks
       if (!panel) return; stop(ev); pressed = true;
       if (panel.element !== drawing.panel.element) { note('trace: place the points on the panel where the shape began (Enter finishes, Esc cancels)'); return; }
@@ -556,6 +559,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     return true;
   }
   window.addEventListener('keydown', (ev) => {
+    if (busyKeys && busyKeys(ev, typing(ev))) { stop(ev); if (!ev.repeat) busy(); return; }
     if (opt.on && ev.key === ' ' && !typing(ev) && !onButton(ev)) {              // in Neuroglancer, Space changes one panel to four: the next shape would land elsewhere (#285)
       stop(ev); setHand(true); return;
     }
@@ -898,11 +902,11 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     props = list; propRev++; if (!props.some((p) => p.id === chosenProp)) chosenProp = null;
     if (props.length && !propRaf) propRaf = requestAnimationFrame(drawProposals); if (!props.length && propOv) { propOv.remove(); propOv = null; } heard();
   }
-  function drawProposals() {
+  function drawProposals() {   // on every frame, and drawn anew only when the shapes, the view or its size changed (the size follows the box a moment later)
     propRaf = 0; if (!props.length) return; propRaf = requestAnimationFrame(drawProposals);
     if (!propOv) { propOv = document.createElement('div'); propOv.setAttribute('data-trace-proposals', ''); propOv.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:9999;overflow:hidden'; document.body.append(propOv); propKey = ''; }
     const here = props.filter(proposalShown), panels = here.length ? propPanels() : [], boxes = panels.map((q) => q.element.getBoundingClientRect());
-    const key = JSON.stringify([propRev, here.map((p) => p.id), panels.map((q, i) => [boxes[i].left, boxes[i].top, boxes[i].width, boxes[i].height, ...q.projection().invViewMatrix])]); if (key === propKey) return; propKey = key;
+    const key = JSON.stringify([propRev, here.map((p) => p.id), panels.map((q, i) => [boxes[i].left, boxes[i].top, boxes[i].width, boxes[i].height, q.projection().logicalWidth, q.projection().logicalHeight, ...q.projection().invViewMatrix])]); if (key === propKey) return; propKey = key;
     const NS = 'http://www.w3.org/2000/svg';
     propOv.replaceChildren(...panels.map((panel, i) => {
       const svg = document.createElementNS(NS, 'svg'), r = boxes[i]; svg.style.cssText = `position:absolute;inset:0;width:100%;height:100%;clip-path:inset(${r.top}px ${innerWidth - r.right}px ${innerHeight - r.bottom}px ${r.left}px)`;
@@ -1240,13 +1244,15 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     options: () => ({ ...opt }),
     /** true while a shape is drawn or dragged: the page must not go to another plane; the person is told why ('': not told) */
     hold,
+    /** f: Python runs, and these keys wait with the shapes and the plane; null: it ended */
+    wait(f, why = '') { busyKeys = f; waitWhy = why; },
     /** Space is held (pressed in the page around): a drag moves the image */
     hand: setHand, draftPress,
     /** the press that comes now moves the image, whatever the tool: Space, the middle button, or a finger after a pen */
     get moving() { return hand || lent; },
     /** what a finger does at a place of the image (touch-ui.js) */
     set fingers(f) { fingers = f; },
-    touchOn(target, at) { const b = target && target.closest && target.closest('button, input, select, label'); return !fingers() || b || !slicePanelAt(target) ? null : opt.on && opt.tool === 'edit' ? { pan: !at || !onHandle(target, at), taps: false, tap: true, own: true } : { pan: !opt.on, taps: opt.on && (opt.tool === 'polygon' || !!(drawing && drawing.clicks)), own: true }; },
+    touchOn(target, at) { const b = target && target.closest && target.closest('button, input, select, label'); return !fingers() || b || !slicePanelAt(target) ? null : busyKeys ? { pan: true, taps: false, own: true } : opt.on && opt.tool === 'edit' ? { pan: !at || !onHandle(target, at), taps: false, tap: true, own: true } : { pan: !opt.on, taps: opt.on && (opt.tool === 'polygon' || !!(drawing && drawing.clicks)), own: true }; },
     reach(kind) { const was = reach > 1; reach = kind === 'touch' ? 3 : kind === 'pen' ? 1.5 : 1; if (drawing && drawing.clicks && was !== reach > 1) placing(drawing.kind); },
     /** said once: a finger does not draw for a while after a pen */
     afterPen() { if (!penSaid) note(status, 'You use a pen, so a finger moves the image. It draws again a minute after the pen.', 'hint'); penSaid = true; },

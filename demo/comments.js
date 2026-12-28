@@ -139,7 +139,8 @@ var NUMBER_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven",
 var countText = (n, one, many) => `${n < NUMBER_WORDS.length ? NUMBER_WORDS[n] : n} ${n === 1 ? one : many}`;
 var madeToolText = (m, name) => m.tool ? ` (${[m.tool, m.tool_version].filter((t) => !!t).map((t) => name(t)).join(" ")})` : "";
 function madeText(m, name = (s) => s) {
-  if (m.source === "pseudo") return "a model" + madeToolText(m, name);
+  if (m.source === "pseudo")
+    return (m.tool === "allineate.run" && /^python(@|$)/.test(m.tool_version ?? "") ? "Python code" : "a model") + madeToolText(m, name);
   if (m.source === "program") return "a program" + madeToolText(m, name);
   if (m.source === "consensus") return "a consensus";
   if (m.source === "human") return m.annotator && m.annotator !== NO_NAME ? name(m.annotator) : "a person";
@@ -174,7 +175,7 @@ var STEP_WHAT = {
 function historySteps(list, earlier = null, kept) {
   const steps = list.filter(isHistory).map((r) => ({ at: r.at, by: r.by, what: STEP_WHAT[r.kind] }));
   if (earlier) steps.push({ at: earlier.at, by: earlier.by || NO_NAME, what: "edited it" });
-  if (kept) steps.unshift({ at: kept.at, by: kept.by || NO_NAME, what: "kept what the model found" });
+  if (kept) steps.unshift({ at: kept.at, by: kept.by || NO_NAME, what: "kept what was found" });
   return steps.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
 }
 

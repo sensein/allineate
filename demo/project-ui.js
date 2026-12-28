@@ -10,7 +10,7 @@
 // every document of the loaded project under its own name and replaces only the shown one with what the tracing module
 // holds now (byte for byte the same while it is unchanged). Leaving any of them out needs the person's OK (issue #128).
 import { askChoice, newsLines } from './share.js';
-import { checkLabelFileSize, describeProject, PROJECT_LIMITS, PROJECT_SUFFIX, readAnnotateSettings, readProject, resolveView, shownText, sniffProject, writeProject } from './project.js';
+import { checkLabelFileSize, describeProject, PROJECT_LIMITS, PROJECT_SUFFIX, readAnnotateSettings, readProject, resolveView, shapeCodes, shownText, sniffProject, writeProject } from './project.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // While the page starts (shell.js), a project file waits: the start's own view would replace one that came earlier (#387).
@@ -40,7 +40,7 @@ export function modeAfterLoad(savedUi, now = '') {
  * `uiState()` is the `ui` a project file stores, and `applyAnnotate(ui.annotate)` puts back Annotate's settings from one (issue #253): a
  * project file's only, never a link's.
  */
-export function installProject({ $, sources = () => [], hook, uiState, applyAnnotate = () => {}, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, shapesDone = async () => {}, shapesHere = async () => {}, askName = async () => true, askAway = async () => true, sayNames = async () => true, failed = () => {}, banner, assets, offerEditorCode, modes = () => null, marking = () => false, tell = () => {}, imageName = () => null }) {
+export function installProject({ $, codes = null, sources = () => [], hook, uiState, applyAnnotate = () => {}, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, shapesDone = async () => {}, shapesHere = async () => {}, askName = async () => true, askAway = async () => true, sayNames = async () => true, failed = () => {}, banner, assets, offerEditorCode, modes = () => null, marking = () => false, tell = () => {}, imageName = () => null }) {
   const site = () => new URL('.', location.href).href;
   // project: the label documents of the last project loaded ({ file, hook, doc, rev, active, docs: [{ name, text }] }); hook,
   // doc and rev identify the tracing store the shown document `active` went into, so a save can tell whether it changed. After a save the
@@ -147,7 +147,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
     if (!(await sayNames(labels.map((l) => l.text)))) { say('not saved'); return null; }
     const names = $('proj-names').checked, who = $('trace-annotator').value.trim();
     const { bytes, report } = await writeProject({
-      ng: h.viewState(), ui: uiState(), labels, editorCode: $('proj-editor').checked ? $('pycode').value : null,
+      ng: h.viewState(), ui: uiState(), labels, editorCode: $('proj-editor').checked ? $('pycode').value : null, codeOf: (sha) => (codes ? codes.get(sha) : null),
       createdBy: names && who ? who : null, includeCode: $('proj-code').checked, includeNames: names,
       assets, dandiset: '000108', extraSources: sources(), app: { name: 'allineate', url: site() },
     });
@@ -275,6 +275,10 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
     if (!hasView) toMode();
     const ed = p.manifest.editor_code, code = ed ? p.code.get(ed.entry) : null;
     if (code) { offerEditorCode(code, `the project file ${file.name}`); notes.push('code for the Python editor waits for your review (banner above)'); }
+    // the code that drafted its shapes (#450): kept for the next save, and shown as from the file. Nothing starts it
+    const { codes: drafted, others } = shapeCodes(p); if (others) notes.push(`other Python code in it (${others}) was left out: no shape of the file names it`);
+    for (const [sha, text] of drafted) { if (codes) codes.put(sha, text); offerEditorCode(text, `the project file ${file.name}`); }
+    if (drafted.length) notes.push(`the Python code that drafted shapes (${drafted.length}) can be read (banner above)`);
     say(`loaded ${file.name}${notes.length ? ': ' + notes.join('; ') : ''}`);
   }
 
