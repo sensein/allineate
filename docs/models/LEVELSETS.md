@@ -1,5 +1,7 @@
 # Level sets and laminar depth for tissue and layers (issue #156)
 
+> The pictures this page speaks of are no longer in the repository (#646, December 2026).
+
 Part of the modeling plan (#160), evaluated on the use-case benchmark (#155, [USE-CASES.md](USE-CASES.md)). A proof
 of concept: tissue and white-matter probabilities become level sets (pial and white-matter boundaries), and the
 gray matter between them gets a cortical depth (equidistant and equivolume) and discrete layers. The method is scored
@@ -122,10 +124,6 @@ positives, so nothing is withheld; chance balanced accuracy 0.17):
 | thin slab, crown | 0.63 / 0.56 | **0.91 / 0.89** | 0.66 / 0.59 | 0.60 / 0.54 |
 | thin slab, fundus | 0.54 / 0.45 | **0.91 / 0.89** | 0.66 / 0.60 | 0.53 / 0.45 |
 
-![Phantom depth maps](figures/levelsets/phantom_depth.png)
-
-![Depth error along depth](figures/levelsets/phantom_depth_error.png)
-
 What this says, and what it does not:
 
 - **These phantoms are the cases the closed-form model is built for.** Concentric spheres and cylinders are
@@ -211,12 +209,6 @@ What this suggests (consistency, not accuracy):
 Middle plane of three held-out views at level 6, with the pial (red) and white-matter (cyan) zero levels and the
 equivolume depth from the three methods (0 dark at the pial surface, 1 yellow at the white matter; white = no depth).
 
-![YO, level 6, 3-D view](figures/levelsets/bank_vol3d_0032-sulci-0-L6.png)
-
-![NN, level 6, 3-D view](figures/levelsets/bank_vol3d_0031-edge-0-L6.png)
-
-![YO, level 6, single plane (plane2d)](figures/levelsets/bank_plane2d_0032-sulci-0-L6.png)
-
 The pial level set follows the tissue edge, including sulcal walls. The white-matter level set does not follow the
 bright bands inside the gyri of the YO view, which look like white matter (nuclear stains show dense rows of glial
 nuclei there); the bank rule calls the brighter side gray matter. An annotator has since looked at three of these
@@ -246,12 +238,6 @@ maps run from the surface to that strip. The question put to the annotator was: 
 (rule inverted for YO here), or is the rule right? The answer (above): neither; both are cortex. All three views are subject MITU01, sample (slab) 156, stain YO,
 session 20210707h22m03s23, held-out-slab split; the images show plane 8 of the 16-plane box (an x-y plane at fixed
 z), raw intensity on the left.
-
-![YO band, view a](figures/levelsets/yo-band-a-0032-sulci-0-L6.png)
-
-![YO band, view b](figures/levelsets/yo-band-b-0032-cortex-0-L6.png)
-
-![YO band, view c (level 5, same centre as b)](figures/levelsets/yo-band-c-0032-cortex-0-L5.png)
 
 | view | level (voxel z, y, x in um) | box centre, level voxel (z, y, x) | box centre, um (z, y, x) | box centre, level-0 voxel (z, y, x) | strip at the centre |
 |---|---|---|---|---|---|

@@ -1,5 +1,7 @@
 # Where the strips of a slab lie, and how the page joins them
 
+> The pictures this page speaks of are no longer in the repository (#646, December 2026).
+
 A slab of DANDI:000108 is imaged as up to 13 strips that overlap by about 0.8 mm. This page describes where they really lie, how the page shows them (issue #295), and how to convert between the places. Code: `packages/core/src/join.ts`, and `src/hwseg/places.py` for Python. Table: `demo/joins.json`.
 
 ## What is wrong with the stated places
@@ -57,10 +59,6 @@ How far tissue moves on screen against the stated places, in z / y / x:
 
 **Why not the true places?** They look the same at a joint. But they would move tissue in the last strips by about half a millimeter against shapes, links and the MRI, all of which use the stated places. The price is that the slab keeps a slant of about 0.4 degrees against its true shape.
 
-![Joints before and after, and two stains at one joint](figures/strips/seams.jpg)
-
-*Joints in samples 128, 166 and 164; brightest value over about 60 µm of depth. Red marks: the cut.*
-
 At 55 joints, the joined view read 8 % fewer chunks from the archive than the average of both strips at full size, 5 % fewer at level 1 and the same at level 3.
 
 ### Brightness at the joints
@@ -75,10 +73,6 @@ To test them, the tissue was split into blocks like the fields of a chessboard: 
 | Stored values (2,885 joints) | 21 / 74 / 186 % | 3.3 / 12 / 42 % | 0.1 / 0.5 / 1.8 % | 400 / 4 |
 
 With even illumination, 1,894 joints became better by more than 1 % and none worse. With the stored values, 2,249 became better and 6 worse. With even illumination the first numbers were worse than none at 1,574 joints, and 57 had the wrong sign.
-
-![Four joints before and after, with even illumination](figures/strips/light.jpg)
-
-*Slab 33 and the three joints with the largest change, with the same display settings on both sides.*
 
 - **Not measured: 223 of 3,109 joints.** At 114 there is too little tissue: nothing is changed. At 109 the two strips do not show the same tissue, most often because images are missing. There the page changes nothing with even illumination, and uses what the correction says about the light for the stored values. `unlit` in the table lists them.
 - **One number for all depths.** At 26 joints, more than 10 % is left at some depth; with the first numbers it was 366.

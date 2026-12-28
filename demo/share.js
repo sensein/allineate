@@ -256,6 +256,19 @@ var alsoAway = (a, l) => ({
   ],
   earlier: [.../* @__PURE__ */ new Set([...a?.earlier ?? [], ...l.filter(isWas).map(earlierId)])]
 });
+function bothAway(a, b) {
+  if (!a || !b) return a ?? b;
+  const all = (x = [], y = []) => [.../* @__PURE__ */ new Set([...x, ...y])];
+  const [shapes, labels] = [all(a.shapes, b.shapes), all(a.labels, b.labels)];
+  return {
+    comments: all(a.comments, b.comments),
+    earlier: all(a.earlier, b.earlier),
+    sets: Math.max(a.sets, b.sets),
+    ...a.unknown || b.unknown ? { unknown: true } : {},
+    ...shapes.length ? { shapes } : {},
+    ...labels.length ? { labels } : {}
+  };
+}
 function withoutTalk(v) {
   const k = readTalk(v);
   if (!k) return null;
@@ -1247,12 +1260,15 @@ var SavedShapes = class {
   project;
   tab;
   of = /* @__PURE__ */ new Map();
+  /** what is saved on the image on screen, when its view has no room for a reload (#366) */
+  noRoom = null;
   told = /* @__PURE__ */ new Map();
   asked = [];
   note() {
     try {
-      const all = [...this.of].filter(([, k]) => k.away).map(([asset, k]) => [asset, k.away]);
-      if (all.length) this.tab?.setItem(KEY, JSON.stringify(Object.fromEntries(all)));
+      const all = new Map([...this.of].flatMap(([asset, k]) => k.away ? [[asset, k.away]] : []));
+      if (this.noRoom) all.set(this.noRoom.asset, bothAway(all.get(this.noRoom.asset) ?? null, this.noRoom.away));
+      if (all.size) this.tab?.setItem(KEY, JSON.stringify(Object.fromEntries(all)));
       else this.tab?.removeItem(KEY);
       if (this.told.size) this.tab?.setItem(TOLD, JSON.stringify(Object.fromEntries(this.told)));
       else this.tab?.removeItem(TOLD);
@@ -1268,12 +1284,26 @@ var SavedShapes = class {
     this.of.set(talk.asset, { away: away2, state: null, project: null });
     this.note();
   }
+  shown(h) {
+    const k = h.trace.parked();
+    if (!k) return null;
+    const project = this.project().shownIn(h);
+    return { ...k, project, away: { ...k.away, sets: k.away.sets + (project?.sets ?? 0) } };
+  }
+  /** The view on screen was kept for a reload (null), or it has no room (`h`): then the next page finds what was saved on it, as away. Nothing
+   *  changes for this page, which still has the shapes */
+  keep(h) {
+    const k = h && this.shown(h);
+    const had = this.noRoom;
+    this.noRoom = k && !noneAway(k.away) ? { asset: k.asset, away: k.away } : null;
+    if (had || this.noRoom) this.note();
+  }
   /** the view goes */
   park(h) {
-    const k = h.trace.parked();
+    this.noRoom = null;
+    const k = this.shown(h);
     if (!k) return;
-    const project = this.project().shownIn(h);
-    const away2 = { ...k.away, sets: k.away.sets + (project?.sets ?? 0) };
+    const { away: away2, project } = k;
     this.of.delete(k.asset);
     this.of.set(k.asset, { away: noneAway(away2) ? null : away2, state: k.state, project });
     const full = [...this.of.values()].filter((v) => v.state);
@@ -1372,6 +1402,13 @@ function keepStart(start, at = location, store = session2()) {
     return false;
   }
 }
+function keepLost(at = location, store = session2()) {
+  try {
+    store?.setItem(AGAIN_KEY, JSON.stringify({ href: at.href, lost: true }));
+  } catch {
+  }
+}
+var keptHash = (text) => `#s=${text.replace(/[%&+#]/g, encodeURIComponent)}`;
 function withMode(search, mode) {
   const q = search.replace(/^\?/, "").split("&").filter((p) => p && !/^app(=|$)/.test(p));
   return `?${[`app=${mode}`, ...q].join("&")}`;
@@ -1535,7 +1572,9 @@ export {
   hasPython,
   isCodeLayer,
   isPyPointsLayer,
+  keepLost,
   keepStart,
+  keptHash,
   linkContents,
   linkLayers,
   namesInLabels,

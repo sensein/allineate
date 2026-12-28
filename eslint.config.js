@@ -1,7 +1,7 @@
 // ESLint (flat config). Lints the TypeScript packages, their tests and the build tooling with the full rule set. The page
 // sources in demo/ (modules not yet migrated into packages/) get the security rules (issues #107 and #74) and no-undef
 // (issue #256) only, and keep their own style until they move; the generated demo/*.js outputs (linted at their source),
-// vendored bundles, demo/test/ and the archive in pilot/ are not linted.
+// vendored bundles, and demo/test/ are not linted.
 import fs from 'node:fs';
 import path from 'node:path';
 import js from '@eslint/js';
@@ -136,7 +136,6 @@ export default tseslint.config(
       'node_modules/**',
       'src/**',
       'tests/**',
-      'pilot/**',
       'bank-manifests/**',
       'scripts/model_gates/**',
     ],

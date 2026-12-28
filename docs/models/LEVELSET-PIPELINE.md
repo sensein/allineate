@@ -1,5 +1,7 @@
 # A level-set pipeline: normalization, features, region-based evolution (issue #188)
 
+> The pictures this page speaks of are no longer in the repository (#646, December 2026).
+
 Follow-up to [LEVELSETS.md](LEVELSETS.md) (#156) and [CONTRAST.md](CONTRAST.md) (#180, #187). The earlier level
 sets were iso-intensity contours of raw log counts. The gray/white probability was a logistic around an Otsu split
 of smoothed raw intensity, and the evolution moved it only a little. So acquisition artifacts became boundaries:
@@ -257,8 +259,6 @@ minus no normalization -0.01 +- 0.09, better in 5 of 10.
 - **Missing data** inflates the boundary distances of all variants (900-1000 um): the no-data plane and corner add
   boundary that the truth does not have.
 
-![artifact phantoms, seed 1: fixed, held-out and shallow-WM geometry; log counts, normalized, truth, old, new (intensity only), new (feature stack)](figures/levelsets/pipeline-phantom.png)
-
 ### Bank views: stages, edge and seam shares
 
 YO views a-c of LEVELSETS.md (MITU01 slab 156; a and b at level 6, c at level 5 at the same center as b) plus one NN
@@ -315,16 +315,6 @@ The feature-stack variant (the default before the review), evolved stage only:
   steps of -0.55 and +0.27 log at y = 3 and y = 5 in views c and NN were removed; whether they are tile edges is
   unverified.
 - The measured edge falloff extends 0.49-1.2 mm into the tissue, with a deficit of 0.74-1.06 log in the first bin.
-
-![view a](figures/levelsets/pipeline-0032-sulci-0-L6.png)
-
-![view b](figures/levelsets/pipeline-0032-cortex-0-L6.png)
-
-![view c](figures/levelsets/pipeline-0032-cortex-0-L5.png)
-
-![NN view](figures/levelsets/pipeline-0031-white_matter-0-L5.png)
-
-![LEC view](figures/levelsets/pipeline-0030-white_matter-0-L6.png)
 
 ### The A/B check (one annotator's call)
 
@@ -396,8 +386,6 @@ sample, these intervals describe this sample only.
   -0.15; the numbers depend on how the reference is built, which is a further reason to read them as a cross-check.
 - This cross-check is the one place on real data where the feature stack does better than intensity only, which is
   the opposite of the phantoms. One sample and 16 planes cannot settle which default is right.
-
-![cross-check: YO with the new in-tissue boundary (cyan) and the old white-matter boundary (yellow), MBP and SMI312 with their bright split (magenta)](figures/levelsets/pipeline-mbp-crosscheck.png)
 
 ## Limits
 
@@ -475,9 +463,8 @@ scales here (300 um band, 1.5 mm initial depth) were set for views of several mm
 
 ## Audit trail
 
-Every parameter and design change, with the data it was judged on, is in
-[runs/levelset-pipeline/LEDGER.md](runs/levelset-pipeline/LEDGER.md) (a copy sits in the ORCD run directory next to
-the job logs). The held-out geometry phantoms were added after the review and run once with the final settings.
+Every parameter and design change, with the data it was judged on, is in the ledger of the runs, which is kept outside
+the repository ([runs/README.md](runs/README.md)). The held-out geometry phantoms were added after the review and run once with the final settings.
 
 ## Reproduce
 
