@@ -700,14 +700,14 @@ async function detect(ctx) {
 }
 /** what a run found, as a layer over the image: from the view, or from the Run tab */
 function showRun({ P, R, j, d, off, zarr, plan, key, entry, gx0, gy0 }) {
-  const label = P.model, zl = plan.zl, [y0, y1, x0, x1] = P.box;
+  const label = P.model, [y0, y1, x0, x1] = P.box;
   const tile = tileOf(R.prep); if (tile) P.tile = tile;                         // a link regenerates on exactly these tiles
   // what was run, and whether it covers the field of view the person sees (unpadded, level voxels, 64-voxel blocks)
   const f = 2 ** P.level, cov = coverage(R.blocks.map((b) => [b.y0, b.y1, b.x0, b.x1]), boxAt(zarr.levels, P.level, gx0, gy0, off), 64);
   const boxG = [[x0 * f + off[2], x1 * f + off[2]], [y0 * f + off[1], y1 * f + off[1]]];
   const info = { model: label, backend: entry.backend, read: P.src && P.src.seams ? 'seams' : 'stored', where: device && device.where, level: P.level, tiles: R.nUsed, nTiles: R.nTiles, cached: R.cached,
     complete: R.complete, reason: R.reason || null, seconds: R.seconds, tileMs: R.tileMs, tile: P.tile || null, fovG: [gx0, gy0], boxG,
-    zG: zl * f + off[0], umPerPx: plan.umPerPx, covers: R.complete && cov.complete,   // zG, umPerPx: the plane and scale it ran at (the Visible line uses a run only on its own view)
+    covers: R.complete && cov.complete,
     coverage: { complete: cov.complete, blocks: cov.blocks, covered: cov.coveredBlocks, uncovered: cov.uncovered, overlapped: cov.overlapped } };
   // what the tiles ran on (R.variant: weights, provider and precision of the last computed tile, else prepare's; issue #111), which
   // differs from prepare's when WebGPU failed at run time (epFallback; the precision can change with it, fp32 on WebGPU -> fp16 on WASM)
