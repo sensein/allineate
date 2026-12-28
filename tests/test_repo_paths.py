@@ -1,7 +1,10 @@
 """Every repository path that a file names exists."""
 import os
 import re
+import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 TEXT = {".py", ".md", ".js", ".mjs", ".ts", ".sh", ".yml", ".yaml", ".html", ".toml", ".json"}
@@ -47,6 +50,12 @@ FIXTURES = {
 }
 
 
+def built():
+    """What `npm run build` and scripts/sync_browser_py.sh write into demo/. It is not in the repository (issue #646)."""
+    names = re.findall(r"'(demo/[\w./-]+)'", (ROOT / "scripts/build.mjs").read_text())
+    return {n for n in names if n.endswith(".js")} | {"demo/collections/index.json", "demo/py/hwseg/labels.py", "demo/py/hwseg/__init__.py"}
+
+
 def external(ref):
     """A path in another repository. Our root src/ holds only the Python package, and TypeScript lives in packages/<name>/src/,
     so a root-relative src/...ts or src/...js names Neuroglancer's source tree (cited in reviews and designs) or a package-relative file
@@ -65,17 +74,28 @@ def live_files():
 
 
 def test_live_files_name_only_existing_repo_paths():
-    missing = {}
+    missing, made = {}, built()
     for p in live_files():
         if p.name == Path(__file__).name:                    # this file names stale paths on purpose (the scan's own test)
             continue
         rel = p.relative_to(ROOT).as_posix()
         for ref in PATH.findall(p.read_text(errors="replace")):
-            if ref in NOT_FILES or ref in FIXTURES.get(rel, ()) or external(ref):
+            if ref in NOT_FILES or ref in made or ref in FIXTURES.get(rel, ()) or external(ref):
                 continue
             if not (ROOT / ref).exists() and not (p.parent / ref).exists():
                 missing.setdefault(ref, []).append(rel)
     assert not missing, f"paths that do not exist (moved or taken out? update the reference): {missing}"
+
+
+def test_built_files_are_not_in_the_repository():
+    """Each one is on the list of .gitignore, so that a build does not show up as a change, and none is committed."""
+    if not (ROOT / ".git").exists():
+        pytest.skip("not a git checkout")
+    names = sorted(built())
+    assert len(names) > 30
+    ignored = subprocess.run(["git", "check-ignore", "--no-index", *names], cwd=ROOT, capture_output=True, text=True).stdout.split()
+    assert sorted(ignored) == names
+    assert subprocess.run(["git", "ls-files", *names], cwd=ROOT, capture_output=True, text=True).stdout == ""
 
 
 def test_the_exemptions_stay_narrow():
