@@ -20,4 +20,4 @@ export function leaveForFront(): void {
 }
 
 /** the heading of the front page, and its title in the browser's tab */
-export const FRONT_TITLE = 'Allineate: See, Annotate, Train';
+export const FRONT_TITLE = 'Allineate: See, Annotate, Share';

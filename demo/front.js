@@ -552,7 +552,7 @@ function leaveForFront() {
   history.pushState(null, "", "?app=explore");
   location.replace("./");
 }
-var FRONT_TITLE = "Allineate: See, Annotate, Train";
+var FRONT_TITLE = "Allineate: See, Annotate, Share";
 
 // packages/app/src/pasted-link.ts
 var MOST = { text: 2e6, sources: 2e3 };
