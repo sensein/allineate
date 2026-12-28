@@ -1,7 +1,7 @@
 """Hand-programmed hierarchical transformers (hier1 format). numpy only (browser-importable).
 
 Every constant below is a declared design choice in physical units (um), rank units ([0,1]) or log-intensity units, with
-the reasoning in docs/hierarchical/SPEC.md and the iteration record in docs/hierarchical/LOG.md. No optimizer, no labels.
+the reasoning in docs/hierarchical/SPEC.md. No optimizer, no labels.
 """
 from __future__ import annotations
 
