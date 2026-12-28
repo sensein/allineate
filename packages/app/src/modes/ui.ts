@@ -79,6 +79,7 @@ import {
   type ReviewSlab,
   type ReviewState,
 } from './review.js';
+import { busy } from './busy.js';
 import { runPanel, type RunHook } from './run-panel.js';
 import { installStructures, type ReviewShell, type StructuresApi } from '../structures/panel.js';
 import {
@@ -127,6 +128,7 @@ interface TraceLike extends NonNullable<RunHook['trace']> {
   info?(): { drawing?: boolean };
   /** true while a shape is drawn: the plane stays, and the person is told why */
   hold?(): boolean;
+  wait?(keys: ((e: KeyboardEvent, typing: boolean) => boolean) | null, why?: string): void;
   /** Space is held: a drag moves the image */
   hand?(on: boolean): void;
   draftPress?(key: string): boolean;
@@ -198,6 +200,8 @@ export interface ShellLike extends ExploreShell {
   askShape?(): Promise<boolean | null>;
   /** changes that a project file would hold and none does yet */
   readonly unsavedCount?: number;
+  runCodes?: { put(sha256: string, code: string): void };
+  keepNow?(): Promise<boolean>;
   /** switch even illumination on or off (#273) */
   toggleEven?(): void;
   /** images of a stack are side by side (#280): the page places the views itself, in every mode */
@@ -282,6 +286,8 @@ export interface ModesApi {
    * the editor from the review panel (#67) is then on screen even when they had collapsed the pane.
    */
   showPythonPane(): void;
+  /** the editor with the person's own code, in the mode on screen */
+  showCode(): void;
 }
 
 const CLASS_NAMES: Record<number, string> = {
@@ -971,6 +977,31 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   // drawn as Annotate opens: on a page that is busy the timer can come many seconds later (#268)
   new MutationObserver(() => regions.dataset.live === '1' && annots.render()).observe(regions, { attributeFilter: ['data-live'] });
   // the second tab of the column: a model finds shapes (#450)
+  const waiting = busy({
+    // Share, the list beside the image with its two tabs, Display, zoom and Fit stay free
+    parts: () => [
+      top.querySelector<HTMLElement>('.hw-brand'),
+      whole,
+      switcher,
+      dataLine,
+      ...[
+        'hw-save-project',
+        'hw-project',
+        'hw-rail',
+        'regionspanel',
+        'hw-one',
+        'hw-found',
+        'setbar',
+        'rv-bar',
+        'draft',
+        'banner',
+        'hw-more',
+      ].map((id) => byId(id)),
+      stainBtns,
+    ],
+    image: (waits, why) => shell.hook()?.trace?.wait?.(waits, why),
+    tell: (text) => shell.tell?.(text),
+  });
   const runs = runPanel({
     hook: () => shell.hook(),
     labels: () => {
@@ -992,7 +1023,29 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       document.body.dataset.hwSide = tab;
       runBtn.setAttribute('aria-pressed', String(tab === 'run'));
     },
+    code: {
+      get: () => byId<HTMLTextAreaElement>('pycode')?.value ?? '',
+      from: () => byId('pycode')?.dataset.from ?? '',
+      set: (code) => {
+        const e = byId<HTMLTextAreaElement>('pycode');
+        if (!e) return;
+        e.value = code;
+        e.dispatchEvent(new Event('input')); // the shell keeps it in this browser
+      },
+      own: () => !!byId<HTMLTextAreaElement>('pycode')?.value.trim() && !byId('pycode')?.dataset.demo,
+    },
+    keepCode: (sha256, code) => shell.runCodes?.put(sha256, code),
+    keepWork: () => shell.keepNow?.() ?? Promise.resolve(true),
+    busy: (on) => {
+      if (on && !waiting.on) closePop();
+      waiting.set(on);
+    },
+    drawer: (state) => {
+      document.body.dataset.hwCode = state;
+      ngResize();
+    },
   });
+  panel('annotate', 'code', runs.drawer);
   document.body.dataset.hwSide = 'list';
   regions.querySelector('#regions-show')?.after(runs.found);
   /** the button and the key: open the tab with the models; once more: back to the list */
@@ -1616,6 +1669,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (session.mode !== 'workbench') setMode('workbench');
     setPaneOpen(true, false);
   }
+  /** the person's own code: in the drawer of Run in Annotate, elsewhere in the Python pane */
+  function showCode() {
+    if (session.mode !== 'annotate') return showPythonPane();
+    setList(true);
+    runs.showCode();
+  }
   /** set the pane's size (kept within its limits), opening it; drawn at once, stored and sent to Neuroglancer by the caller */
   function sizePane(x: number) {
     if (stacked()) pane.h = clampPane(x, window.innerHeight, PANE_MIN_H);
@@ -1811,10 +1870,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   );
   document.body.append(small);
   let covered = false;
-  /** measured by the room that is left for the image, which is laid out under the message too */
+  /** measured by the room that is left for the image, which is laid out under the message too; what the drawer with the code takes counts as room */
   function checkRoom() {
     const r = document.querySelector('main')!.getBoundingClientRect();
-    const on = session.mode === 'annotate' && (r.width < IMAGE_MIN.w || r.height < IMAGE_MIN.h);
+    const c = runs.drawer.parentElement!.getBoundingClientRect(); // empty while it is closed
+    const under = c.top >= r.bottom;
+    const [w, height] = [r.width + (under ? 0 : c.width), r.height + (under ? c.height : 0)];
+    const on = session.mode === 'annotate' && (w < IMAGE_MIN.w || height < IMAGE_MIN.h);
     if (on) {
       small.style.top = `${app.getBoundingClientRect().top}px`; // under the question about code that came with the view, if there is one
       const t = shell.hook()?.trace;
@@ -2860,6 +2922,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     },
     openFirst: explore.openFirst,
     showPythonPane,
+    showCode,
     linkState: () => encodeModes(session),
     get session() {
       return session;
