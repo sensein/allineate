@@ -358,6 +358,8 @@ export interface Shape {
   name?: string;
   /** its number within its label, given when it was drawn (numbers.ts); absent: not numbered yet */
   number?: number;
+  /** the image it is on, when that is not the first one but one beside it (#461) */
+  on?: string;
   /** what people said about it (comments.ts); a link does not carry them */
   records?: readonly Rec[];
 }
@@ -554,6 +556,8 @@ export interface Edit {
   shape?: Shape;
   /** blocks from a loaded document: the provenance record of their voxels */
   prov?: Record<string, unknown>;
+  /** without a shape: the image it is of, as a shape's `on` says it */
+  on?: string;
   /** edits that came from a loaded label document (the id of that document in the session) */
   loaded?: number;
 }
@@ -1029,6 +1033,10 @@ export class TraceStore {
     if (!this.edits.some((e) => e.id === id)) return false;
     this.commit(this.edits.filter((e) => e.id !== id));
     return true;
+  }
+  /** Whether an edit of this kind is there, or was up to this step or is after it: undo and redo then need what it is drawn on. */
+  holds(f: (e: Edit) => boolean): boolean {
+    return this.history.some((h) => h.some(f));
   }
   /** The edit holding the shape with id `sid`, if any. */
   shapeEdit(sid: string): Edit | undefined {
