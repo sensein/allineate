@@ -34,7 +34,7 @@ const retId = 'tiny';
 const cells = reg.find((m) => m.role === 'menu' && m.status === 'experimental' && ['YO', 'NN'].every((s) => m.input.stains.includes(s)) && !m.input.stains.includes('LEC'));
 let r = await load({ model: expId, auto: true });
 check('an older link (no mode in it) opens in Explore, the page\'s default mode (#176)', r.mode === 'explore', String(r.mode));
-{ const w = await load({ app: 'workbench' }); check('so does a link that was made in Workbench: nobody lands there without having asked (#450)', w.mode === 'explore', String(w.mode)); }
+{ const w = await load({ app: 'workbench' }); check('so does a link that was made in the Workbench, and the page says where its parts are (#450)', w.mode === 'explore' && /^The Workbench is gone\. Models and Python are now in Annotate, under Run\.$/.test(w.notice), JSON.stringify([w.mode, w.notice])); }
 check(`experimental link (${expId}) keeps its model and turns on the toggle`, r.model === expId && r.exp && !r.notice && r.auto, JSON.stringify(r));
 r = await load({ model: retId, auto: true });
 check(`retired link (${retId}) keeps its model, labelled, with a notice that says why, and no auto re-run`, r.model === retId && /\[retired\]/.test(r.label) && r.notice.includes('uses the retired model') && r.notice.includes(reg.find((m) => m.id === retId).status_reason) && !r.auto, JSON.stringify(r));
@@ -136,7 +136,7 @@ check('the toggle lists models', r.exp && r.model === '' && r.options.length > 0
   }
   // the message is seen in every mode, and when no slab opens (#361)
   const cut = '{"v":1,"ui":', lost = 'The link could not be read: it is not complete, or not a link of this page.', at = (rest) => `http://127.0.0.1:${PORT}/index.html${rest}`;
-  for (const mode of ['explore', 'annotate', 'review', 'workbench']) {
+  for (const mode of ['explore', 'annotate', 'review']) {
     const page = await browser.newPage(); await page.goto(at(`?app=${mode}#s=${mode === 'review' ? '' : encodeURIComponent(cut)}`));   // and one with no text at all
     const seen = await page.waitForFunction(() => window.__shell?.current && window.__shell.hook()?.ready, null, { timeout: 60000 }).then(() => noteNow(page), () => 'no slab opened'); await page.screenshot({ path: path.join(SHOTS, `cut_${mode}.png`) });
     await page.click('#imagenote button', { timeout: 5000 }).catch(() => {});

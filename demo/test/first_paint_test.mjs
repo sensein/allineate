@@ -1,5 +1,5 @@
 // The app is drawn in the mode it stays in from its first paint (issue #367): a dataset opened from the front page showed the old
-// sidebar, all the controls as in Workbench, until the modes code was there. Each frame from the click until the viewer is ready is
+// sidebar, all the controls at once, until the modes code was there. Each frame from the click until the viewer is ready is
 // looked at, on a wide and on a narrow window: the mode is the one the page stays in, the sidebar is never there, and the viewer
 // does not move. Also for the front page's "Explore" link, a link that names a mode, a link without one, an old link to Compare, a
 // reload, and "back" then another dataset. What the front page passes on (the dataset, its view) is what opens. A link that cannot be

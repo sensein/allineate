@@ -24,7 +24,7 @@ const state = (p) => p.evaluate(() => {
 const opened = (p) => p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && window.__shell.current && h.ready; }, null, { timeout: 90000 }).then(() => true, () => false);
 const cardsOf = await (await fetch(`http://127.0.0.1:${PORT}/collections/index.json`)).json().then((j) => j.datasets.filter((d) => d.front && !d.front.hidden).map((d) => d.name));
 
-for (const [mode, title] of [['explore', 'Choose what to open'], ['annotate', 'Nothing to annotate yet'], ['review', 'Nothing to review yet'], ['workbench', 'Nothing is open yet']]) {
+for (const [mode, title] of [['explore', 'Choose what to open'], ['annotate', 'Nothing to annotate yet'], ['review', 'Nothing to review yet']]) {
   const p = await fresh(`?app=${mode}`); await p.waitForSelector('#hw-start .f-card', { timeout: 30000 }).catch(() => {}); await sleep(5000);
   const s = await state(p); check(`${mode}: no image is open, and nothing is read from the archive`, !s.current && !p.read.length, p.read.slice(0, 3).join(' '));
   check(`${mode}: the page shows what can be opened`, s.start && s.title === title && s.ways && s.line === 'No image', JSON.stringify(s));

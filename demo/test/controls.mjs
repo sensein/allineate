@@ -2,8 +2,7 @@
 // the shell through its controls, by id. Since #176 the page is the modes UI, which shows a control only in its mode, and stands for
 // several of them with its own (Annotate's tool rail and class palette set #trace-on, #trace-tool, #trace-cls). So these
 // tests set a control the way the modes UI does, whatever the mode shows: its value, then `input` and `change`; a button is
-// clicked in the page (once it exists and is enabled). The tracing tests open the page in Workbench, which keeps the
-// Neuroglancer layout they draw on. The modes UI's own controls (the rail,
+// clicked in the page (once it exists and is enabled). The tracing tests open the page in Annotate. The modes UI's own controls (the rail,
 // the palette, the panels) are tested in ui_modes_test.
 export async function ctl(page, sel, value) {
   await ready(page, sel);
@@ -53,13 +52,12 @@ export async function openData(page) {
   if (!(await page.isVisible('#open-data'))) await page.click('#hw-more');
   await page.click('#open-data');
 }
-/** the page in Workbench: `http://host:port/` -> `http://host:port/?app=annotate&sub=MITU01` (a URL with a query or hash is kept) */
+/** the page in Annotate: `http://host:port/` -> `http://host:port/?app=annotate&sub=MITU01` (a URL with a query or hash is kept) */
 export const inAnnotate = (url) => (/[?#]/.test(url) ? url : url + '?app=annotate&sub=MITU01');
-/** an open page goes to Workbench, which has no button any more (#450) */
+/** an open page goes to Annotate */
 export const toAnnotate = (page) => page.evaluate(() => window.__modes.setMode('annotate'));
 /**
- * a window in which Workbench's viewer is as large as the old page's was at 1500 x 900: the viewer gets 60% of the width
- * less 280 px (the control panel) and 66 px of borders and gaps; the top bar takes 44 px
+ * a large window: the viewer has room beside the panels, and the whole slab is seen in it
  */
 export const VIEW = { width: 2544, height: 944 };
 /**

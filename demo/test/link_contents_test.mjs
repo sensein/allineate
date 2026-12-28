@@ -9,7 +9,7 @@
 // with a merged record (hwseg.merge: a pseudonymous author id, params.identity with the display name and the original annotator;
 // a draft's params.exported_annotator; a display name written into notes), traces as "Bob K." and omits the name: the notice names
 // each name that stays, with its field, and the file holds exactly those names and not "Bob K.".
-// The page is the modes UI (#176): A works in Workbench, whose top bar holds "Copy link"; the controls are set as the modes UI sets
+// The page is the modes UI (#176): A works in Annotate, and copies its link from "Share"; the controls are set as the modes UI sets
 // them (controls.mjs). Everything runs under the site's Content Security Policy, with no violations (#71).
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';

@@ -1,13 +1,12 @@
 // UI modes (issues #19, #176), the page's only layout: the page opens in Explore (also from the old ?ui=modes flag), and the
-// top bar switches through Explore, Annotate and Review (Workbench is going away and has no button, #450) without reloading the Neuroglancer frame, and
+// top bar switches through Explore, Annotate and Review without reloading the Neuroglancer frame, and
 // the view (position, zoom, layers) and the traced labels survive every switch. Also: Annotate's number keys and freehand
-// stroke, Review's keyboard decisions, Workbench's Python panel, and the mode carried
+// stroke, Review's keyboard decisions, and the mode carried
 // by a copied link.
 // Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT; DSF (device scale factor of the screenshots, default 1)
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
-import { toAnnotate } from './controls.mjs';
 import { failedRequests, listProblems } from './failed_requests.mjs';
 import { viewIn } from './link.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8437), DSF = +(process.env.DSF || 1), t0 = Date.now();
@@ -58,7 +57,7 @@ check('Neuroglancer shows the image', await imageUp(frame));
 check('the page opens in Explore with the top bar and three modes', (await mode()) === 'explore'
   && (await page.$$eval('#hw-modeswitch button', (b) => b.map((x) => x.textContent))).join() === 'Explore,Annotate,Review'
   && await visible('#hw-dataline') && await visible('#copy') && !(await visible('aside')));
-check('Explore shows the sample browser (#150); the data, model and display controls are in Workbench', await visible('#hw-explore') && await visible('#hw-ex-filter')
+check('Explore shows the sample browser (#150); no control of the data or of a model is beside it', await visible('#hw-explore') && await visible('#hw-ex-filter')
   && !(await visible('#stain')) && !(await visible('#model')) && !(await visible('#trace-task')) && !(await visible('#pycode')) && !(await visible('#regions-list')));
 check('About is reachable from the top bar', await visible('#bn-about'));
 check('outside Annotate the shell does not refresh the regions list', await page.evaluate(() => document.getElementById('regionspanel').dataset.live === '0'));
@@ -193,18 +192,7 @@ const labelText = await typeOver('#trace-label-q'); check('Annotate: the search 
 { const t = await typeLate('#trace-label-q'); check('Annotate: and when the viewer asks late, no letter changes the tool and Backspace changes no shape', t === 'r pd' && (await shapesNow()) === wasShapes, JSON.stringify([t, JSON.parse(await shapesNow()).map((x) => (Array.isArray(x) ? x.length : x))])); }
 await page.fill('#trace-label-q', ''); { const b = await page.$('#ng').then((e) => e.boundingBox()); await page.mouse.click(b.x + 40, b.y + b.height * 0.8); } await page.waitForTimeout(300); check('a press on the image takes the keyboard from the text box', await inImage());
 
-// Workbench
-await toAnnotate(page); await page.waitForTimeout(800);
-check('Workbench says that it is going away, and the top bar leads on to the other modes', /going away/.test(await page.innerText('#hw-going')) && (await page.$$eval('#hw-modeswitch button', (b) => b.map((x) => x.getAttribute('aria-pressed')))).join() === 'false,false,false');
-{ const ui = await page.evaluate(() => window.__shell.sharedView().ui); check('a link copied here does not name Workbench', !('app' in ui) && !!ui.sample, JSON.stringify(ui.app)); }
-v = await view(frame);
-check('Workbench: all controls (data, model, display) and the Python editor, run and self-test beside Neuroglancer; chrome back', (await mode()) === 'workbench' && await visible('#pycode') && await visible('#pyrun') && await visible('#pyselftest')
-  && await visible('#pydemo') && await visible('#model') && await visible('#stain') && await visible('#run') && v.ui.showTopBar === undefined && v.ui.showLayerPanel === undefined && v.marker === 42, JSON.stringify(v.ui));
-await page.click('.hw-tabs button[data-tab="layers"]');
-check('About is reachable in every mode (Review, Workbench here; Explore, Annotate above)', aboutReview && await visible('#bn-about'));
-check('Workbench: the Layers tab lists the view\'s layers', await until(page, () => document.querySelectorAll('#hw-wb-layers li').length >= 2, null, 5000));
-await page.click('.hw-tabs button[data-tab="console"]');
-await shot('workbench');
+check('About is reachable in Review too', aboutReview);
 
 // back to Explore: the whole tour kept the view, the layers and the labels
 await page.click('#hw-modeswitch button[data-mode="explore"]'); await page.waitForTimeout(800);

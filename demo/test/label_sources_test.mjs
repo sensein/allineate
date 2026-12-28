@@ -147,7 +147,7 @@ await until(page, () => [...document.querySelectorAll('#trace-label-results butt
 await press(page, '#trace-label-results button', 'UBERON:0001950');
 await tool('edit'); await page.mouse.click(cx - 80, cy - 60);
 await until(page, (id) => (window.__shell.hook().trace.selection() || {}).id === id, st.shapes[0].id, 5000);
-await page.evaluate(() => { document.getElementById('regionspanel').dataset.live = '1'; }); await until(page, () => document.querySelector('#regions-list li[data-id][aria-current]'), null, 5000);   // Workbench does not show the list
+await until(page, () => document.querySelector('#regions-list li[data-id][aria-current]'), null, 5000);
 const before = st, r1 = st.rev; await option(page, '#hw-shape-label', 'Neocortex'); await waitRev(r1);
 st = await T();
 check('relabel gives the selected shape the current label (its fill and class unchanged)', st.shapes[0].label.term === 'UBERON:0001950' && st.shapes[0].label.class === 5 && st.shapes[0].cls === 5

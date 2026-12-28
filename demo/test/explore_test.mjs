@@ -1,8 +1,7 @@
 // Explore mode (issue #150), where the page opens: a browser for DANDI 000108. The list shows every sample with its stains and
 // key metadata (listed live from the DANDI API, kept for the session; the snapshot demo/catalog.json when the API fails), each card's sidecar is fetched once and kept for the session, a thumbnail is
 // rendered from the coarsest level, the filters (subject, stain, region, text) narrow the list, and "Open" loads the sample
-// in the viewer with its channels (the other stains of its acquisition) and switches to the viewing layout. The old full
-// panel is in Workbench, which no button opens (#450).
+// in the viewer with its channels (the other stains of its acquisition) and switches to the viewing layout.
 // Hermetic: nothing leaves the machine. The DANDI API listing is stubbed from the page's own tables (every strip 1 byte, so a
 // card's size counts its strips, plus one slab the page cannot open), then made to fail for a second tab. The sidecars (DANDI blobs on S3) are stubbed, and every zarr is a small synthetic
 // OME-Zarr served by Playwright routing (two levels, one memcpy-Blosc chunk each, strips stacked along y with an overlap),
@@ -275,7 +274,7 @@ await page.evaluate(() => document.activeElement.blur()); await page.keyboard.pr
   await page.keyboard.press('t'); await page.keyboard.press('t'); }
 await page.locator('#hw-ex-list li[data-sub="MITU01"][data-sample="90"] .hw-ex-open').click(); await until(() => document.body.dataset.hwExplore === 'view', null, 10000);
 
-// 5. back to the list; the old panel in Workbench
+// 5. back to the list
 { const words = await page.evaluate(() => document.body.innerText); check('beside a sample a button leads on to Annotate, and none to Workbench (#450)', await visible('.hw-ex-next button') && !/workbench|all controls/i.test(words)); }
 await page.click('#hw-ex-back');
 check('"All samples" returns to the list', await until(() => document.body.dataset.hwExplore === 'browse', null, 5000) && await visible('#hw-ex-list'));
@@ -302,9 +301,6 @@ check('"All samples" returns to the list', await until(() => document.body.datas
     await paste(ours); const here = await stripOf(page); check('a link copied from this page, which is packed (#466), opens its strip in "Open data" and in the field of the front page (?data=)', /#s=[\w-]+$/.test(ours) && long.length > 1700 && start === '97 1' && here === '97 1', `${start} from ${long.length} characters; ${here} from ${ours.length}`);
     await paste(ours.slice(0, -9)); check('one that was cut is not opened, and it says why', await until(() => /^The link could not be read: it is not complete/.test(document.getElementById('od-say').textContent), null, 5000)); await page.click('#od-close'); }
   await paste(link([{ source: 'precomputed://gs://x/y' }])); check('a link with nothing of the archive is not opened, and it says why', await until(() => /None of the images in this link/.test(document.getElementById('od-say').textContent), null, 5000)); await page.click('#od-close'); await page.click('#hw-ex-back'); }
-await page.evaluate(() => window.__modes.setMode('annotate'));
-check('Workbench has the old panel, with the data pickers and the models', await until(() => document.body.dataset.hwMode === 'workbench', null, 5000)
-  && await visible('#stain') && await visible('#model') && await visible('#run') && await visible('#pycode'));
 
 // 6. the listing is kept for the session: a reload asks the API nothing
 const hits0 = api.hits;
@@ -336,7 +332,7 @@ check('the API hanging: the snapshot is listed at once (well before the 30 s lim
 await p3.close();
 api.hang = false;
 
-// 9. a page opened in another mode (here Workbench) fetches nothing for Explore until Explore is shown
+// 9. a page opened in another mode (here Annotate) fetches nothing for Explore until Explore is shown
 // (the catalog, the API listing and the sidecars are Explore's alone; the shell itself reads assets.json and the zarrs)
 const p4 = await ctx.newPage(), asked = [];
 p4.on('request', (r) => { if (/\/catalog\.json$|api\.dandiarchive\.org|dandiarchive\.s3\.amazonaws\.com\/blobs\//.test(r.url())) asked.push(r.url().slice(0, 100)); });
@@ -346,6 +342,6 @@ await p4.waitForTimeout(3000);
 const before4 = asked.length, cards4 = await p4.evaluate(() => document.querySelectorAll('#hw-ex-list li').length);
 await p4.click('#hw-modeswitch button[data-mode="explore"]');
 const shown4 = await p4.waitForFunction((n) => document.querySelectorAll('#hw-ex-list li').length === n && document.getElementById('hw-ex-intro').dataset.source === 'live', samples.size, { timeout: 30000 }).then(() => true, () => false);
-check('a page opened in Workbench loads no catalog, listing or sidecar until Explore is shown, then lists it', before4 === 0 && cards4 === 0 && shown4 && asked.length > 0, `before ${before4} (${asked.slice(0, 2).join(' ; ')}), cards ${cards4}, after ${asked.length}`);
+check('a page opened in Annotate loads no catalog, listing or sidecar until Explore is shown, then lists it', before4 === 0 && cards4 === 0 && shown4 && asked.length > 0, `before ${before4} (${asked.slice(0, 2).join(' ; ')}), cards ${cards4}, after ${asked.length}`);
 await p4.close();
 await done();

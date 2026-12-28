@@ -7,7 +7,7 @@
 // (position, zoom, layout, dimensions, layers and their run parameters) comes back; the traced labels and shapes are identical
 // (counts, served voxels, every shape with its kind, plane, vertices, label, author and color, the regions list, re-export);
 // the model's result is recomputed to the same labels, once the person allows it; the Python layer and the editor code wait in the review panel
-// (issue #67: one banner, no native dialog; the page shows Workbench; the volume answers 403, no Python output), the editor
+// (issue #67: one banner, no native dialog; the volume answers 403, no Python output), the editor
 // code is put in the editor from the panel and never run, and the allow button in the panel regenerates the same
 // segmentation; a second save without code and names leaves them out (also who drew each shape). C loads the file rewritten
 // with two label documents (the traced one named "mine", and "second") and saves it again: both come back under their
@@ -343,10 +343,10 @@ const editorItem = B.page.locator('#rv-dialog .rv-item[data-kind="editor"]');
 const editorSha = await editorItem.getAttribute('data-sha256').catch(() => null);
 await editorItem.locator('button.rv-editor').click().catch(() => null);
 const pycodeB = await B.page.evaluate(() => document.getElementById('pycode').value), modeB = await modeOf(B.page);
-check('B: the editor code is shown in the panel and put in the editor from there (Workbench), not run', pycode0 !== MARK && pycodeB === MARK && P && editorSha === P.manifest.editor_code.sha256
-  && modeB0 === 'workbench' && modeB === 'workbench' && !/PROJECT-MARKER/.test(await fB.evaluate(() => window.__hwNg.pyOut || '')), `sha ${editorSha}, mode ${modeB0} -> ${modeB}`);
+check('B: the editor code is shown in the panel and put in the editor from there (Annotate, Run), not run', pycode0 !== MARK && pycodeB === MARK && P && editorSha === P.manifest.editor_code.sha256
+  && modeB0 === 'explore' && modeB === 'annotate' && !/PROJECT-MARKER/.test(await fB.evaluate(() => window.__hwNg.pyOut || '')), `sha ${editorSha}, mode ${modeB0} -> ${modeB}`);
 await B.page.click('#rv-close');
-check('B: the editor shows the code in Workbench', await B.page.isVisible('#pycode'), `mode ${await modeOf(B.page)}`);
+check('B: the editor shows the code in Annotate, under Run', await B.page.isVisible('#pycode'), `mode ${await modeOf(B.page)}`);
 // the shapes in Annotate's regions list, marked as loaded from a file, and editable (#254)
 await press(B.page, '#hw-modeswitch button[data-mode="annotate"]');
 // the page draws the list in the same turn as it opens Annotate, so no time counts here, however busy the page is with the model (#268)
