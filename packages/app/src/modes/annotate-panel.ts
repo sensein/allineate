@@ -119,7 +119,7 @@ export function groupShapes(o: GroupInput): Group[] {
   const q = o.query.trim().toLowerCase();
   const hit = (r: PanelRegion) =>
     (o.filter === 'all' || (o.filter === 'here' ? r.here : o.filter === 'open' ? !!r.open : !r.saved)) &&
-    (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ''} ${r.plane} ${whose(r)}`.toLowerCase().includes(q));
+    (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ''} ${r.on ?? r.plane} ${whose(r)}`.toLowerCase().includes(q));
   // one pass over the shapes: a file can have thousands of them, each with a label of its own
   for (const r of o.regions) {
     const g = group(r.label);
@@ -153,6 +153,7 @@ export const kindText = (r: PanelRegion): string =>
 export const iconOf = (r: PanelRegion): string => (fills(r) ? 'full' : r.closed ? 'shut' : 'open');
 /** plane 1181, or plane x 340 of a cut; with the planes that it fills when it is thick */
 export function planeText(r: PanelRegion): string {
+  if (r.on) return `on the ${r.on}`;
   const [a, b] = r.planes;
   const thick = b - a > 6 || (!r.drawnHere && b > a);
   return `${r.axis === 'z' ? 'plane' : `plane ${r.axis}`} ${r.plane}${thick ? ` (fills ${a} to ${b})` : ''}`;
@@ -174,7 +175,7 @@ export function factLines(r: PanelRegion, stain: string): [string, string] {
           ? `from the labels of ${whose(r)}`
           : 'made by the merge';
   return [
-    [kindText(r), planeText(r), stain, sizeText(r)].filter(Boolean).join(' · '),
+    [kindText(r), r.on ? `drawn on the ${r.on}` : planeText(r), r.on ? '' : stain, sizeText(r)].filter(Boolean).join(' · '),
     [r.label.term && shownText(r.label.term), who, from, r.edited_by ? `edited by ${shownText(r.edited_by)}` : '']
       .filter(Boolean)
       .join(' · '),
@@ -400,7 +401,7 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       go.append(said);
     }
     if (!r.saved) go.append(h('i', { className: 'region-saved', role: 'img', title: 'Not saved yet', 'aria-label': 'Not saved yet' }));
-    const facts = [whose(r), `${r.axis} ${r.plane}`, r.filling ? 'filling …' : stain];
+    const facts = [whose(r), r.on ? `drawn on the ${r.on}` : `${r.axis} ${r.plane}`, r.filling ? 'filling …' : r.on ? '' : stain];
     go.append(h('span', { className: 'region-meta' }, facts.filter(Boolean).join(' · ')));
     const shown = eye(r.hidden, name, 'Hide or show in this view (H). Files keep it', () => d.hide([r.id], !r.hidden));
     const kept = r.keeps?.includes('delete') ? (r.fixed ?? '') : '';

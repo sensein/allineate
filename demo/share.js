@@ -452,7 +452,7 @@ function linkContents(ng, approved = () => true) {
     else if (run2) c.models.push({ name: l.name, kind: String(run2.params.kind) });
     else if (l.type === "annotation") {
       const n = Array.isArray(l.annotations) ? l.annotations.length : 0;
-      if (l.name === "trace outlines") {
+      if (/^trace outlines(: |$)/.test(l.name)) {
         c.outlines += n;
         c.names.push(...(l.annotations ?? []).map(nameOfOutline).filter((x) => x !== null));
       } else if (isPyPointsLayer(l)) c.pyAnnotations.push({ name: l.name, points: n });

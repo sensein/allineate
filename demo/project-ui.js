@@ -66,7 +66,7 @@ export function installProject({ $, codes = null, sources = () => [], hook, uiSt
   /** The label documents of view `h` as they are now, with their names in project `p`. The first image has one also without shapes, so that the file says
    *  what the others stand beside, but not in a project that has documents already. */
   const docsOf = async (h, main, p = null, o = {}) => (await inViewer(h, h.trace.exportAll(o))).filter((d) => d.asset || !p || h.trace.info().own || !p.docs.length).map(({ asset, role, text }) => {
-    const b = asset && p && (p.beside || []).find((x) => x.asset === asset); return { asset, text, name: !asset ? main : b ? b.name : p ? freeName(p, `trace-${role}`) : `trace-${role}` };
+    const b = asset && p && (p.beside || []).find((x) => x.asset === asset); return { asset, role, text, name: !asset ? main : b ? b.name : p ? freeName(p, `trace-${role}`) : `trace-${role}` };
   });
   /** `part`: the file does not have all that changed in the view, so the next save looks again. Call it before a file is made of the labels of view `h`. What it gives back takes, once the file is out, the documents that the project has from now on;
    *  `mine`: those of this view, when the project did not have them; `now`: those of this view, when it did. Without it a save on another image would leave that one out (#587) */
@@ -203,11 +203,17 @@ export function installProject({ $, codes = null, sources = () => [], hook, uiSt
     throw new Error('the viewer is not ready yet');
   }
   /** "Load labels", or a label file dropped: trace-ui checks its size before it reads it (#77); what is wrong is said as for a project file (#357) */
+  /** the shapes of a label file on an image that stands beside the first one come onto that one (#461); null: the file is of another image */
+  async function besideFile(h, file) {
+    const { beside } = h.trace.info(); if (!beside.length) return null;
+    let text, on; try { checkLabelFileSize(file.size, file.name); text = await file.text(); on = assetOf({ text }); } catch (e) { return null; }   // what is wrong with it is said as for every file (loadFile)
+    return on && beside.some((b) => b.asset === on) ? { blocks: 0, outlines: await h.trace.loadBeside(on, text) } : null;
+  }
   async function loadLabels(file) {
     let r = null;
     for (let i = 0; !r; i++) {
       await shapesHere(); const h = await readyHook(), at = onScreen();
-      try { r = await inViewer(h, h.trace.loadFile(file)); } catch (e) { if (!e.gone || i || onScreen() !== at) throw e; }   // once more, when the viewer's page alone was loaded again
+      try { r = await inViewer(h, besideFile(h, file).then((d) => d || h.trace.loadFile(file))); } catch (e) { if (!e.gone || i || onScreen() !== at) throw e; }   // once more, when the viewer's page alone was loaded again
     }
     state.unopened = null;                                                         // labels are here now: Save no longer asks about those of a project (#526)
     say(`loaded labels from ${file.name}: ${r.blocks} label blocks, ${r.outlines} outlines${r.merged || ''}`); wrong.delete(NOT_OPENED);
@@ -286,7 +292,12 @@ export function installProject({ $, codes = null, sources = () => [], hook, uiSt
       const docs = p.labels.map(({ name, text }) => ({ name, text }));
       nowOpen({ file: file.name, hook: h, doc: h.trace.info().doc, rev: h.trace.rev, active: doc.name, beside: [], docs, id: new Set(docs.map((d) => d.name)) }); await openBeside(h);
       const away = []; for (const l of p.labels) if (l !== doc && !(await inViewer(h, h.trace.isOf(assetOf(l))))) away.push(l);
-      if (away.length) { const more = `The file also has ${away.map(elsewhere).join(', and ')}. Open that image to see them. Saving keeps them.`; notes.push(more); tell(more, 15000); }
+      // shapes on a picture that stood beside this image come with that picture (openBeside): it is not opened alone
+      const here = assetOf(doc), drawnBeside = (l) => (l.doc.annotations || []).some((x) => ((((x || {}).properties || {}).params || {}).beside || {}).asset === here), shown = new Set(h.trace.info().beside.map((b) => b.asset));
+      const pictures = away.filter((l) => shown.has(assetOf(l)) || drawnBeside(l)), late = pictures.filter((l) => !shown.has(assetOf(l))).reduce((k, l) => k + l.doc.annotations.length, 0), far = away.filter((l) => !pictures.includes(l));
+      const more = [...(far.length ? [`The file also has ${far.map(elsewhere).join(', and ')}. Open that image to see them. Saving keeps them.`] : []),
+        ...(late ? [`The file also has ${late} shape${late === 1 ? '' : 's'} on a picture beside this image, which ${late === 1 ? 'comes' : 'come'} with that picture. Saving keeps ${late === 1 ? 'it' : 'them'}.`] : [])].join(' ');
+      if (more) { notes.push(more); tell(more, 15000); }
       const rest = p.labels.filter((l) => l !== doc && !away.includes(l)).map((l) => `"${l.name}"`);
       if (rest.length) notes.push(`${rest.length} more label document(s) (${rest.join(', ')}) are not shown (this page shows one); saving keeps them`);
     }
@@ -356,13 +367,17 @@ export function installProject({ $, codes = null, sources = () => [], hook, uiSt
       nowOpen(p.hook === h ? { ...p, beside, ...(same ? { rev: h.trace.rev } : {}) } : { ...p, docs: inFile(p), left: [], hook: h, beside, active: freeName(p), doc: h.trace.unsaved() ? null : h.trace.info().doc, rev: h.trace.rev, ask: false });
     }
   }
-  /** The label file of this view, with the name of the person and without it. `written`: it is out, and from now on a save on another image has the
-   *  labels as they are in it, always with the name: that was left out of this one file only (#556) */
+  /** The label files of this view, with the name of the person and without it: `named` and `omitted` are of the first image, `more` has one for each image
+   *  beside it that has shapes. `written`: they are out, and from now on a save on another image has the labels as they are in them, always with the name:
+   *  that was left out of these files only (#556) */
   async function labelFile(h, anonymous = false) {
-    const f = filePoint(h), named = await inViewer(h, h.trace.exportJson()), omitted = anonymous ? await inViewer(h, h.trace.exportJson({ anonymous: true })) : named;
-    return { named, omitted, written: () => {
-      const p = shows.get(h), k = state.project;
-      if (p) f({ docs: withNow(inFile(p), [{ name: p.active, text: named }]), ask: p.ask, part: !!h.trace.unsaved() }); else if (k) f({ docs: inFile(k), mine: [{ name: freeName(k), text: named }], active: freeName(k), ask: true });   // the next Save there asks about the others
+    const f = filePoint(h), p = shows.get(h), k = p || state.project, main = p ? p.active : k ? freeName(k) : 'trace', first = (l) => l.find((d) => !d.asset);
+    const now = await docsOf(h, main, k), named = (first(now) || { text: await inViewer(h, h.trace.exportJson()) }).text;
+    if (p && !first(now) && inFile(p).some((d) => d.name === main)) now.unshift({ asset: null, name: main, text: named });   // its shapes were cleared, and the file says so
+    const bare = anonymous ? await inViewer(h, h.trace.exportAll({ anonymous: true })) : now, more = now.filter((d) => d.asset).map((d) => ({ ...d, omitted: bare.find((q) => q.asset === d.asset).text }));
+    return { named, omitted: anonymous ? first(bare).text : named, more, written: () => {
+      if (p) f({ docs: withNow(inFile(p), now), now, ask: p.ask, part: (p.beside || []).some((b) => b.text && !now.some((d) => d.asset === b.asset)) });   // one that was cleared is asked about in the next save
+      else if (k) f({ docs: inFile(k).filter((d) => !now.some((n) => n.name === d.name)), mine: now, active: main, ask: true });   // the next Save there asks about the others
     } };
   }
   window.__project = { shownIn, follow, openFor, openBeside, idOf: () => (state.project ? state.project.id : null), labelFile, save: guarded(save, NOT_SAVED), load: guarded(load, NOT_OPENED), loadLabels: guarded(loadLabels, NOT_OPENED), addComments: guarded(addComments, NOT_ADDED), takes, otherSets: (h) => (!state.project ? 0 : h === state.project.hook ? others(state.project).length : inFile(state.project).length), get busy() { return state.busy; }, get last() { return state.last; } };   // also for tests

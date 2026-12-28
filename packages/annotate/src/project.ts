@@ -18,6 +18,8 @@ import { canonicalJsonText, member, parseJsonText, setMember, stringifyJsonText,
 import { listZip, readZip, streamInflate, writeZip, ZipError, type Inflate, type ZipEntryIn } from './zip.js';
 import { sanitizeLabel, type ShapeLabel } from './trace.js';
 
+export { writeZip } from './zip.js';
+
 export const PROJECT_SCHEMA = 'hwseg.project';
 export const PROJECT_VERSION = '1.1.0';
 export const LABELS_SCHEMA = 'hwseg.labels';
@@ -78,8 +80,11 @@ export const PROJECT_LIMITS = {
 /** The caps as numbers (PROJECT_LIMITS holds literal types), for readers that take overrides. */
 export type ProjectLimits = { -readonly [K in keyof typeof PROJECT_LIMITS]: number };
 
-/** The tracing module's layers (demo/trace-ui.js): its painted labels and outlines travel as the label document instead. */
-export const TRACE = { layerPrefix: 'trace: ', outlines: 'trace outlines', annotationId: /^trace-/ } as const;
+/**
+ * The tracing module's layers (demo/trace-ui.js): its painted labels and outlines travel as the label document instead. `beside`: the
+ * outlines on an image that stands beside the first one.
+ */
+export const TRACE = { layerPrefix: 'trace: ', outlines: 'trace outlines', beside: 'trace outlines: ', annotationId: /^trace-/ } as const;
 
 export class ProjectError extends Error {
   override name = 'ProjectError';
@@ -1034,7 +1039,7 @@ export async function buildProject(
   const layers: LayerSpec[] = [];
   for (const l of ng.layers ?? []) {
     if (isTraceLayer(l)) continue;
-    if (l.name === TRACE.outlines) {
+    if (l.name === TRACE.outlines || l.name.startsWith(TRACE.beside)) {
       const own = annotationsOf(l).filter((a) => !(isObj(a) && typeof a.id === 'string' && TRACE.annotationId.test(a.id)));
       if (own.length) layers.push({ ...l, annotations: own } as LayerSpec);
       continue;

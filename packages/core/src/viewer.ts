@@ -375,7 +375,7 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     const st = state();
     const list = st.layers ?? [];
     const next = forViews(list);
-    const what = (l: LayerSpec) => JSON.stringify([l.name, l.type, l.source]);
+    const what = (l: LayerSpec) => JSON.stringify([l.name, l.type, l.source, l.annotations]);
     const hide = toHide(list);
     const same =
       !!api.viewLayers && next.map(what).join() === made.map(what).join() && list.every((l) => l.type !== 'image' || own.has(l.name));
