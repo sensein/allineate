@@ -998,6 +998,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         'draft',
         'banner',
         'hw-more',
+        'hw-stackchip',
       ].map((id) => byId(id)),
       stainBtns,
     ],

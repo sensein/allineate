@@ -6,6 +6,21 @@ import type { Role } from './view-set.js';
 type Row = [number, number, number, number];
 /** a matrix 3 x 4: um in the MRI (x, y, z) -> um as the files of the slab state them */
 export type Affine = [Row, Row, Row];
+export const apply = (m: Affine, p: readonly number[]) => m.map((r) => r[0] * p[0]! + r[1] * p[1]! + r[2] * p[2]! + r[3]);
+export function inverse(m: Affine): Affine {
+  const [a, b, c] = m;
+  const cross = (u: readonly number[], v: readonly number[]) => [
+    u[1]! * v[2]! - u[2]! * v[1]!,
+    u[2]! * v[0]! - u[0]! * v[2]!,
+    u[0]! * v[1]! - u[1]! * v[0]!,
+  ];
+  const [p, q, r] = [cross(b, c), cross(c, a), cross(a, b)];
+  const det = a[0] * p[0]! + a[1] * p[1]! + a[2] * p[2]!;
+  return [0, 1, 2].map((i) => {
+    const l = [p[i]! / det, q[i]! / det, r[i]! / det] as const;
+    return [...l, -(l[0] * a[3] + l[1] * b[3] + l[2] * c[3])];
+  }) as unknown as Affine;
+}
 interface Placed {
   slab_from_mri_um?: Affine;
   off_mm?: number | null;
@@ -150,6 +165,9 @@ export function placeOf(p: SlabPlaces, at: SlabGrid): Affine | null {
   const fit = fitted(p, at);
   return fit && !otherSize(at, p.slabs[`${at.sample} ${at.session}`]!.stains[fit.by]!.voxel_height_um) ? fit.place : null;
 }
+
+/** whether a fit tells where this stain of the slab lies */
+export const isPlaced = (p: SlabPlaces, at: Pick<SlabGrid, 'sample' | 'session' | 'stain' | 'corrected'>): boolean => !!fitted(p, at);
 
 /** The MRI for the slab on screen; or why there is none (`no`, to say when a person asks for it). Null: nothing is known of this slab. */
 export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | null {

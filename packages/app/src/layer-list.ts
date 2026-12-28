@@ -84,7 +84,9 @@ export function shortNames(names: readonly string[]): string[] {
   const words = names.map((n) => n.replace(/\.ome\.zarr\b/, '').split('_'));
   const all = (w: string) => words.every((q) => q.includes(w));
   return words.map((q, i) => {
-    const own = q.filter((w) => !all(w));
+    // what no other name has, if there is something; else all that is not in every name
+    const alone = q.filter((w) => words.filter((o) => o.includes(w)).length === 1);
+    const own = alone.length ? alone : q.filter((w) => !all(w));
     return names.length > 1 && own.length ? own.join('_') : names[i]!;
   });
 }

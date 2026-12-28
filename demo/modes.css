@@ -468,5 +468,10 @@ body[data-hw-list="thumbs"] .hw-ex-card[aria-current] .hw-ex-cap { color:var(--a
 .hw-ex-dl { grid-template-columns:auto 1fr; margin-top:4px; }
 #hw-ex-info > dl { margin-top:2px; } #hw-ex-info .run, #hw-ex-meta:not(:empty) + #hw-ex-info .same { display:none; }
 .hw-ex-next { margin-top:12px; }
+/* over the stack of all slabs: the slab at the cross, and the way to it and back (compare/stack-chip.ts) */
+#hw-stackchip { position:absolute; z-index:6; left:50%; bottom:44px; transform:translateX(-50%); display:flex; align-items:center; gap:10px; max-width:calc(100% - 380px); padding:6px 10px; border-radius:6px; background:#000c; color:#eef0f2; font-size:13px; } #hw-stackchip button { flex:none; width:auto; margin:0; padding:4px 9px; white-space:nowrap; color:#eef0f2; background:#2d3136; border-color:#59616a; }
+#hw-stackchip.one { left:auto; right:72px; bottom:8px; transform:none; padding:0; background:none; }   /* over one slab: beside Fit, not in the way of the image */
+#hw-stackchip[hidden], #hw-stackchip span:empty, body:not([data-hw-mode="explore"]) #hw-stackchip { display:none; }
+@media (max-width:900px) { #hw-stackchip:not(.one) { bottom:60px; max-width:calc(100% - 40px); box-sizing:border-box; } #hw-stackchip button { min-height:44px; } }
 /* Python runs: what waits looks disabled (busy.ts) */
 body.hw-busy [inert], body.hw-busy #hw-stainbtns[inert] > * { opacity:.45; cursor:default; } #hw-run-progress { padding:8px 10px; margin-top:10px; border:1px solid var(--line); border-radius:6px; } #hw-run-progress #hw-run-bar { margin-top:0; } #hw-run-step { flex:1; min-width:0; overflow-wrap:anywhere; } #hw-run-time { flex:none; white-space:nowrap; font-variant-numeric:tabular-nums; }

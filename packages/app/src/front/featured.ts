@@ -87,7 +87,8 @@ async function dataset(x: unknown): Promise<Dataset | null> {
   const view = obj(o.view);
   const license = web({ name: row.license, url: o.license_url });
   const archive = web(o.archive);
-  const short = /^\?app=(explore|annotate)(&\w+=[\w.-]+)+$/.test(text(o.open)) ? `index.html${text(o.open)}` : '';
+  const address = (x: unknown) => (/^\?app=(explore|annotate)(&\w+=[\w.-]+)+$/.test(text(x)) ? `index.html${text(x)}` : '');
+  const short = address(o.open);
   const href = short || (view.v === 1 ? `index.html${(await packedHash(JSON.stringify(view))) ?? ''}` : '');
   const stains = list(o.stains).map(text).filter(Boolean);
   const d = {
@@ -116,7 +117,12 @@ async function dataset(x: unknown): Promise<Dataset | null> {
     license,
     archive,
     ...(text(o.browse)
-      ? { browse: { text: text(o.browse), href: `?explore=${encodeURIComponent(JSON.stringify({ filter: { dataset: d.id } }))}` } }
+      ? {
+          browse: {
+            text: text(o.browse),
+            href: address(o.browse_open) || `?explore=${encodeURIComponent(JSON.stringify({ filter: { dataset: d.id } }))}`,
+          },
+        }
       : {}),
   };
 }

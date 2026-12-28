@@ -215,7 +215,7 @@ are developed in [anyzoom](https://github.com/sensein/anyzoom), not here (#206).
 
 ## Adding a dataset
 
-A dataset is one file, `datasets/<number of the dandiset>.json`, and no code. The build joins the files into
+A dataset is one file, `datasets/<number of the dandiset>.json`, and no code. Where a dandiset has a second entry, a word stands behind the number (`000108-mri`). The build joins the files into
 `demo/collections/index.json`, the list that the front page and Explore read. Only public data with a clear license.
 
 1. **Images.** `entries` names a list of images in `demo/collections/`. `scripts/build_entries.py` and
