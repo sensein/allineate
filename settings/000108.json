@@ -22,6 +22,23 @@
       "Description": "EPIC flip-2 volume (synthesized, corrected for B0 and B1+) of the brain of MITU01, converted from NIfTI to OME-Zarr without loss. Copied from DANDI:000026, where the same brain is named sub-KC001."
     }
   },
+  "slab_fit": {
+    "stains": ["NN", "YO", "LEC"],
+    "held_out": ["155", "156", "157"],
+    "fit": "docs/models/runs/stack/slabs.json",
+    "frames": "docs/models/runs/stack/frames.json",
+    "reference_slab": "33",
+    "grid": {
+      "shape": [1400, 1600, 640],
+      "origin_um": [-94737.14346438646, -72597.5341796875, -33126.39236450195],
+      "voxel_um": 120
+    },
+    "mri": { "times": 10, "dark": 60 },
+    "picture_mm": 130,
+    "mean_over_mm": { "slab": 0.72, "mri": 0.96 },
+    "compare_up_to_um": 2600,
+    "neighbors_width_um": 6000
+  },
   "stack": {
     "out": "$STACK_OUT",
     "pieces": "$STACK_PIECES",
