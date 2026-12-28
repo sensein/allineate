@@ -551,6 +551,10 @@ jobs:
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/annotate_layout_test.mjs
+      - name: The fill of the annotations (on, off and how strong, a view that changes no shape; cut-outs, links of before, reload, touch; about two minutes)
+        if: matrix.shard == 12
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/annotation_fill_test.mjs
       - name: The tools of a shape (trash in its row, Undo, Fill, Open, Simplify and Delete point in the bar; with a mouse and by touch, list open and closed; about a minute)
         if: matrix.shard == 12
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

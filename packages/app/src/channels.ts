@@ -287,7 +287,7 @@ export function channelState(
       };
     });
   const overlays = layers
-    .filter((l) => l.type === 'segmentation')
+    .filter((l) => l.type === 'segmentation' && !l.name.startsWith('trace: ')) // annotations have a line of their own (demo/fill-ui.js)
     .map((l) => ({ layer: l.name, visible: l.visible !== false, opacity: clamp(Number(l.selectedAlpha ?? 0.5), CONTROL_RANGE.opacity) }));
   const first = layers.find((l) => l.type === 'image' && channelKind(l) !== 'plain');
   const blend: BlendMode = first?.blend === 'additive' ? 'additive' : 'default';

@@ -228,6 +228,7 @@ export const KEY_LIST: readonly { title: string; keys: readonly (readonly [strin
       [DISPLAY.key, `${DISPLAY.name}: how the image is shown`],
       [`Shift + ${DISPLAY.key}`, 'Auto: black and white point from the part in view'],
       ['I', 'even illumination on or off'],
+      ['Shift + H', 'show or hide the fill of all annotations'],
     ],
   },
 ];
