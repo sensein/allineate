@@ -85,3 +85,47 @@ def test_the_text_about_held_out_labels_goes_into_every_file(S):
     for k in S.SETS:
         r = S.about(k, src)
         assert "do not train or tune with these labels" in r["held_out"] and r["checked_by_person"] is False and "not checked by a person" in r["Description"]
+
+
+def test_reports_and_pictures_say_held_out_and_the_table_is_a_table(S, tmp_path, monkeypatch):
+    import types
+    e = np.zeros((40, 40, 3))
+    fit = dict(median_mm=.5, p90_mm=1., within_1_mm=.9, labels_moved_8_mm=dict(median_mm=2.))
+    for k, v in dict(mri_at=lambda *q: e[..., 0], used=lambda s: [], agreement=lambda *q: {"NN": fit}, picture=lambda *q: None).items():
+        monkeypatch.setattr(S, k, v)
+    a = types.SimpleNamespace(work=tmp_path)
+    slab = types.SimpleNamespace(key=("1", "s1"), from_plane=lambda q: (q[..., 0], q[..., 1]), imaged=lambda x, y: np.ones(x.shape, bool))
+    B = types.SimpleNamespace(e0=e, at=lambda q: (np.zeros_like(q),), T=np.ones((40, 40), bool), sure=np.ones((40, 40)))
+    assert S.report_slab(a, slab, B, lambda q: np.ones(q.shape[:2], int))["held_out"] == S.CFG["held_out"]
+    S.report(a)
+    lines = (tmp_path / "report/table.md").read_text().splitlines()
+    assert lines[0] == S.CFG["held_out"] and lines[2].startswith("| Slab |") and lines[3].startswith("|---") and lines[4].startswith("| 1 | NN | 0.5 mm |")
+    assert S.CFG["held_out"] in S.footer() and "White Matter" in S.footer()
+
+
+@pytest.mark.parametrize("listed", [False, True])
+def test_strips_with_missing_images_are_named_only_when_asked(S, tmp_path, monkeypatch, listed):
+    import types
+    import zarr
+    key, M = ("1", "s1"), np.eye(3, 4)
+    for d in ("warps", "cache", "stamps", "labels"):
+        (tmp_path / d).mkdir()
+    (tmp_path / "warps/1_s1_facts.json").write_text(json.dumps(dict(matrix=M.tolist(), mm2={}, regions=[])))
+    for k in S.SETS:
+        np.save(tmp_path / f"cache/{k}_grid.npy", np.ones((2, 2, 2), np.uint8))
+    X = np.zeros((4, 4))
+    slab = types.SimpleNamespace(key=key, M=M, to_mri=lambda x, y, r: np.zeros((*np.shape(x), 3)), missing=lambda *q: {"NN": dict(strips_with_missing_images=[77])})
+    bent = types.SimpleNamespace(at=lambda e: (np.zeros(3), np.ones((4, 4), bool), np.ones((4, 4), int)))
+    for k, v in dict(slab_files=lambda *q: {}, Slab=lambda *q: slab, Bend=lambda *q: bent, program=lambda a: dict(files={}), save_bend=lambda *q: "bend", way=lambda *q: {}, linear=lambda V, i: np.ones(i.shape[:-1], np.uint8),
+                     grid=lambda s: (np.zeros(3), X, X, np.zeros(2), np.zeros((2, 4, 4)), np.ones((2, 4, 4), bool)), report_slab=lambda *q: {}, fit_of=lambda r: {}).items():
+        monkeypatch.setattr(S, k, v)
+    src = {k: {q: "" for q in ("dandiset", "version", "path", "asset", "modified", "sha256", "license")} | dict(ids_without_a_name_left_out={}) for k in S.SETS} | dict(colors=dict.fromkeys("123", "#000000"))
+    a = types.SimpleNamespace(work=tmp_path, out=tmp_path / "labels", force=False, list_missing_images=listed)
+    S.slabs(a, src, {}, [key])
+    f = tmp_path / "labels" / (S.slab_name(key, "wholehemi") + ".json")
+    for d in (json.loads(f.read_text()), dict(zarr.open_group(f.with_suffix(".ome.zarr"), mode="r").attrs["allineate"])):
+        assert ("77" in json.dumps(d["missing"]["images_by_stain"])) is listed and "do not train" in d["held_out"]
+    slab.M, a.force = M + 1, True                                                   # the slab moved after its bend was made
+    f.unlink()
+    S.slabs(a, src, {}, [key])
+    assert not f.exists()

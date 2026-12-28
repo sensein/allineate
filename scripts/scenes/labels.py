@@ -29,6 +29,7 @@ HERE = Path(__file__).resolve().parent
 NEEDED = ("assets", "dandiset", "license", "mri", "names_file", "names", "white", "gray", "colors", "main", "sets", "bend_stains", "held_out")
 SAID = "carried over from the MRI by software, not checked by a person"
 VOXEL = (250.0, 200.0, 200.0)                                                          # um (z, y, x) in the slab: fine in the plane, so that outlines are not stepped
+LEFT_OUT = "left out: the table of missing images is not public"                        # see --list-missing-images
 PX = 100.0                                                                             # um, pictures and the check of borders
 
 
@@ -320,7 +321,7 @@ def bends(a, inputs, keys):
         d = bend.images(S, a.work)
         b = bend.bend(d)
         np.savez_compressed(a.work / "warps" / f"{key[0]}_{key[1]}_view.npz", u=b["u"], K=b["K"], T=d["T"], kept=b["kept"], back=b["back"].astype(np.float32), h=b["h"].astype(np.float32), n=d["n"])
-        lib.write(f, dict(sample=key[0], session=key[1], **bend.facts(d, b), program=bend.version(), made_from=now), indent=1)
+        lib.write(f, dict(sample=key[0], session=key[1], matrix=S.M.tolist(), **bend.facts(d, b), program=bend.version(), made_from=now), indent=1)
         print("bend", *key, f"{b['seconds']:.0f} s", flush=True)
 
 
@@ -341,7 +342,7 @@ def save_bend(a, S, B, facts):
                       datasets=[dict(path="0", coordinateTransformations=[dict(type="sequence", input=dict(path="0"), output=dict(name="slab"), transformations=[dict(type="scale", scale=[1., *sp]), dict(type="translation", translation=[0., float(y[0]), float(x[0])])])])])]}
     rec = dict(Description="Bend of the MRI onto one slab, made by software (FireANTs), not checked by a person: um to add to right, front, up of the MRI after the affine.", SpatialReference=f"bids:raw:{MRI}", Sources=[f"bids:raw:{MRI}"], License=CFG["license"],
                space="the slab, um: corrected places of its strips; same bend at all depths. It holds a small tilt and depth of the plane, an affine change in the plane, and the smooth bend, which lies in the plane", affine=xfm_name(S.key), checked_by_person=False, labels_used_for_the_fit=False, settings=facts["made_from"]["settings"], program=facts["program"],
-               facts={k: v for k, v in facts.items() if k not in ("made_from", "program", "sample", "session")}, generated_by=program(a))
+               facts={k: v for k, v in facts.items() if k not in ("made_from", "program", "sample", "session", "matrix")}, generated_by=program(a))
     lib.write(a.out / f"{name}.json", rec, indent=1)
     return name
 
@@ -353,14 +354,18 @@ def slabs(a, src, inputs, keys):
         if not f.exists():
             print(*key, "has no bend, left out: run the step bends")
             continue
-        now = json.loads(json.dumps(dict(images=files, labels={k: src[k]["sha256"] for k in SETS}, bend=sha(f), code=made["files"])))
+        now = json.loads(json.dumps(dict(images=files, labels={k: src[k]["sha256"] for k in SETS}, bend=sha(f), code=made["files"], list_missing_images=a.list_missing_images)))
         stamp = a.work / "stamps" / f"{key[0]}_{key[1]}.json"
         if stamp.exists() and lib.read(stamp) == now and not a.force:
             print(*key, "is up to date")
             continue
         S = Slab(inputs, key, a.work / "cache")
+        facts = lib.read(f)
+        if facts.get("matrix") != S.M.tolist():
+            print(*key, "left out: its place changed after the bend was made. Run the step bends with --force")
+            continue
         first, X, Y, z, r, inside = grid(S)
-        B, facts = Bend(a, S), lib.read(f)
+        B = Bend(a, S)
         T, mid = way(S, X, Y, z, r, inside), S.to_mri(X, Y, np.full(X.shape, .5))
         T["bend"] = save_bend(a, S, B, facts)
         T["order"] = "flat, matrix, then the bend is added"
@@ -375,8 +380,10 @@ def slabs(a, src, inputs, keys):
             v[put] = at(e[put][None])[0]
             if not v.any():                                       # labels of one area do not reach every slab
                 print(*key, k, "no label here")
+                shutil.rmtree(a.out / f"{name}.ome.zarr", ignore_errors=True)      # nothing stays from an earlier run
+                (a.out / f"{name}.json").unlink(missing_ok=True)
                 continue
-            extra = dict(about(k, src), **common, certainty=slab_name(key, "certainty"), missing=dict(rule=rule, images_by_stain=S.missing(X, Y, at(mid + d) > 0), tissue_mm2=facts["mm2"], regions=facts["regions"]))
+            extra = dict(about(k, src), **common, certainty=slab_name(key, "certainty"), missing=dict(rule=rule, images_by_stain=S.missing(X, Y, at(mid + d) > 0) if a.list_missing_images else LEFT_OUT, tissue_mm2=facts["mm2"], regions=facts["regions"]))
             save(a.out / f"{name}.ome.zarr", v, first, VOXEL, "slab", name, extra, {i: q for i, q in extra["labels"].items() if (v == int(i)).any()})
             lib.write(a.out / f"{name}.json", extra, indent=1)
         c, name = np.where(inside & tissue, sure, 0).astype(np.uint8), slab_name(key, "certainty")
@@ -524,7 +531,7 @@ def report_slab(a, S, B, at):
     ims = {st: np.where(here & (I > 0), bend.flat(I, tissue), 0) for st, I in plain.items()}      # brightness evened over 5 mm, for the affine place and the bend alike
     cm2, put = (PX / 1e4) ** 2, tissue & here & (B.sure < 3)
     see = lambda m: np.where(here, np.maximum(m, 1e-3), 0)
-    rep = dict(sample=S.key[0], session=S.key[1], what="agreement of label borders with the visible border of gray and white matter; not accuracy", stains="brightness evened over 5 mm",
+    rep = dict(sample=S.key[0], session=S.key[1], what="agreement of label borders with the visible border of gray and white matter; not accuracy", held_out=CFG["held_out"], stains="brightness evened over 5 mm",
                tissue_cm2=round(float(tissue.sum() * cm2), 1), tissue_without_label=round(float((tissue & (C == 0)).sum() / tissue.sum()), 3),
                less_certain_share_of_tissue=round(float((tissue & (B.sure > 1)).sum() / tissue.sum()), 3), affine=agreement(np.where(put, A_, 0), {**ims, "MRI": see(m0)}, tissue), bend=agreement(np.where(put, C, 0), {**ims, "MRI": see(m1)}, tissue),
                bend_where_certain=agreement(np.where(put & (B.sure == 1), C, 0), ims, tissue))
@@ -543,6 +550,10 @@ def on_view(a, S, k, x, y):
     i = np.rint((np.stack([(top + bot) / 2, y, x], -1) - o) / vx).astype(int)
     ok = ((i >= 0) & (i < F.shape)).all(-1)
     return np.where(ok, F[tuple(np.moveaxis(np.where(ok[..., None], i, 0), -1, 0))], 0)
+
+
+def footer():
+    return f"{', '.join(NAMES.values())}   |   no labels where the slab has no tissue   |   {SAID}\n{CFG['held_out']}"
 
 
 def picture(a, S, ims, mri, A_, L, A_put, x, y):
@@ -567,8 +578,8 @@ def picture(a, S, ims, mri, A_, L, A_put, x, y):
             q.text(20 + n / 2, h - 30, "10 mm", color="w", ha="center", va="bottom", fontsize=9)
             q.set_title(f"slab {S.key[0]}, {st}" + (" at the place of the slab" if st == "MRI" and not r else "") + (t.replace("after", "bent like in").replace("in the bend", "the slab") if st == "MRI" and r == 2 else t), color="w", fontsize=11)
             q.axis("off")
-    f.text(.5, .004, f"{', '.join(NAMES.values())}   |   no labels where the slab has no tissue   |   " + SAID, color="w", ha="center", fontsize=9)
-    f.tight_layout(pad=.5, rect=(0, .014, 1, 1))
+    f.text(.5, .004, footer(), color="w", ha="center", fontsize=9)
+    f.tight_layout(pad=.5, rect=(0, .02, 1, 1))
     f.savefig(a.work / "fig" / f"slab{tag(S)}_labels.png", dpi=100, facecolor="#111")
     plt.close(f)
 
@@ -582,7 +593,7 @@ def report(a):
             q = r["affine"][st]
             if "median_mm" in e and "median_mm" in q:
                 out.append(f"| {r['sample']} | {st} | {q['median_mm']} mm | {q['p90_mm']} mm | {q['within_1_mm']:.0%} | {e['median_mm']} mm | {e['p90_mm']} mm | {e['within_1_mm']:.0%} | {e['labels_moved_8_mm'].get('median_mm')} mm |")
-    lib.write(a.work / "report" / "table.md", "\n".join(out) + "\n")
+    (a.work / "report" / "table.md").write_text("\n".join([CFG["held_out"], "", *out]) + "\n")
     print("\n".join(out))
 
 
@@ -595,6 +606,7 @@ def main():
     p.add_argument("--decisions", type=Path, help="table of what was decided by looking")
     p.add_argument("--slabs", help="only these samples, with commas")
     p.add_argument("--part", default="0/1", help="one share of the slabs, for a cluster")
+    p.add_argument("--list-missing-images", action="store_true", help="write which strips miss images into the label files and side files (not for sharing)")
     p.add_argument("--force", action="store_true", help="make again what is there")
     a = p.parse_args()
     use(a.settings, runs=a.runs, decisions=a.decisions)
