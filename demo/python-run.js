@@ -55,6 +55,15 @@ function pythonValues(code, chosen = {}) {
   }
   return out;
 }
+function withValues(code, values) {
+  return code.split(/(\r?\n)/).map((raw) => {
+    const head = /^#\s*setting:/.exec(raw);
+    const name = head && LINE.exec(raw.slice(head[0].length, 300).trim())?.[1];
+    if (!name || !Object.hasOwn(values, name)) return raw;
+    const v = values[name].toFixed(12).replace(/\.?0+$/, "");
+    return raw.replace(new RegExp(`(\\b${name}\\s+)-?[\\d.]+`), (_, a) => a + v);
+  }).join("");
+}
 var codeLines = (code) => code.replace(/\s+$/, "").split("\n").length;
 var CODES_KEY = "hw-run-codes";
 var RunCodes = class {
@@ -95,5 +104,6 @@ export {
   RunCodes,
   codeLines,
   pythonSettings,
-  pythonValues
+  pythonValues,
+  withValues
 };

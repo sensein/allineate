@@ -5455,6 +5455,7 @@ var pythonModel = (id, code) => ({
     result: { kind: "annotation" }
   }
 });
+var givesLayer = (m) => m.outputs.type === "instance";
 var OWN = {
   tissue: { task: "tissue", cls: 4, label: { source: "list", list: "tissue", text: "tissue", class: 4 } }
 };
@@ -5477,13 +5478,21 @@ function resultLines(r) {
   if (r.error) return [r.error];
   const points = r.points ? [`${s(r.points, "point")} not shown: only ng.segmentation gives shapes here.`] : [];
   const took = r.seconds === void 0 ? "" : ` ${doneText(r.seconds)}`;
+  const part = r.partial ? [`Only part of the view was run: ${r.partial.used} of ${r.partial.tiles} tiles. Zoom in, then run again.`] : [];
+  if (r.layers) {
+    if (!r.layers.length) return [`The code added no layer.${took}`];
+    const where = r.layers.length === 1 ? "It is a layer over the image." : "They are layers over the image.";
+    const n = r.objects?.toLocaleString("en-US");
+    if (n === void 0)
+      return [`${s(r.layers.length, "result")} added.${took}`, `${where} Nobody has checked ${r.layers.length === 1 ? "it" : "them"}.`];
+    return [`${n} object${n === "1" ? "" : "s"} found on ${s(r.planes ?? 1, "plane")}.${took}`, `${where} Nobody has checked it.`, ...part];
+  }
   if (r.unmarked) return [`Nothing found: the code did not call ng.segmentation.${took}`, ...points];
   const out2 = [(r.found ? `${s(r.found, "shape")} found on plane ${r.plane}.` : `Nothing found on plane ${r.plane}.`) + took];
   if (r.more) out2.push(`${r.more} more were left out. These are the largest.`);
   if (r.small) out2.push(`${s(r.small, "smaller piece")} left out.`);
   if (r.holes) out2.push(`An outline cannot have holes: ${s(r.holes, "hole")} not shown.`);
-  if (r.partial) out2.push(`Only part of the view was run: ${r.partial.used} of ${r.partial.tiles} tiles. Zoom in, then run again.`);
-  return [...out2, ...points];
+  return [...out2, ...part, ...points];
 }
 var FORMS = [
   ["shown", "As shown", "the view as it is on the screen"],
@@ -5540,12 +5549,33 @@ function runPanel(d) {
   const settingsBox = h("div", { id: "hw-run-settings" });
   const leaveOut = h("input", { type: "number", id: "hw-run-leave", min: "0", step: "any", value: "1", oninput: () => render() });
   const labelSel = h("select", { id: "hw-run-label" });
+  const labelBox = h("section", {}, h("label", { htmlFor: "hw-run-label", className: "hw-run-head" }, "Label of the outlines"), labelSel);
+  const asSel = h(
+    "select",
+    { id: "hw-run-as", onchange: () => render() },
+    h("option", { value: "shapes" }, "Shapes that you can keep"),
+    h("option", { value: "layers" }, "Layers over the image")
+  );
+  const asBox = h("section", {}, h("label", { htmlFor: "hw-run-as", className: "hw-run-head" }, "Result"), asSel);
+  const layerNote = h(
+    "p",
+    { className: "note", id: "hw-run-aslayer" },
+    "It finds many small objects. They come as a layer over the image, not as annotations."
+  );
   const problem = h("p", { id: "hw-run-problem", className: "hw-warn", role: "status" });
   const go = h("button", { type: "button", id: "hw-run-go", className: "primary", onclick: () => void run2() }, "Run on this view");
   const status = runStatus(() => d.hook()?.stopShapes?.());
   const resultText = h("div", { role: "status" });
   const seeBtn = h("button", { type: "button", id: "hw-run-see", onclick: () => show("list") }, "See them in Annotations");
   const resultBox = h("div", { id: "hw-run-result", hidden: true }, resultText, seeBtn);
+  const leaveRow = h(
+    "div",
+    { className: "hw-run-row" },
+    h("label", { htmlFor: "hw-run-leave" }, "Leave out"),
+    leaveOut,
+    h("span", { className: "note" }, "mm² and smaller")
+  );
+  const settingsAll = h("section", {}, h("h3", {}, "Settings"), settingsBox, leaveRow);
   const controls = h(
     "div",
     {},
@@ -5554,25 +5584,31 @@ function runPanel(d) {
     about,
     codeRow,
     h("section", {}, inputHead, imageSel, formBox, planesRow),
-    h(
-      "section",
-      {},
-      h("h3", {}, "Settings"),
-      settingsBox,
-      h(
-        "div",
-        { className: "hw-run-row" },
-        h("label", { htmlFor: "hw-run-leave" }, "Leave out"),
-        leaveOut,
-        h("span", { className: "note" }, "mm² and smaller")
-      )
-    ),
-    h("section", {}, h("label", { htmlFor: "hw-run-label", className: "hw-run-head" }, "Label of the outlines"), labelSel),
+    asBox,
+    settingsAll,
+    labelBox,
+    layerNote,
     problem,
     go
   );
   const none = h("p", { className: "note", id: "hw-run-none" });
-  const panel = h("section", { id: "hw-run-panel", role: "tabpanel", "aria-label": "Run a model" }, none, controls, status.box, resultBox);
+  const layerRows = h("ul", {});
+  const layerBox = h(
+    "section",
+    { id: "hw-run-layers", hidden: true },
+    h("h3", {}, "Results over the image"),
+    layerRows,
+    h("p", { className: "note" }, "Show, hide, and opacity are in Display. Nobody has checked these results.")
+  );
+  const panel = h(
+    "section",
+    { id: "hw-run-panel", role: "tabpanel", "aria-label": "Run a model" },
+    none,
+    controls,
+    status.box,
+    resultBox,
+    layerBox
+  );
   const text4 = h("textarea", {
     id: "hw-code-text",
     spellcheck: false,
@@ -5611,11 +5647,41 @@ function runPanel(d) {
     { type: "button", id: "hw-code-copy", title: 'Puts it in "Python: your code"', onclick: copy },
     "Change this code"
   );
+  const examplesSel = h(
+    "select",
+    { id: "hw-code-examples", "aria-label": "Examples", onchange: () => void takeExample() },
+    h("option", { value: "" }, "Examples …")
+  );
+  let askedExamples = false;
+  function askExamples() {
+    if (askedExamples) return;
+    askedExamples = true;
+    d.code.examples().then(
+      (list3) => examplesSel.append(...list3.map((e) => h("option", { value: e.file }, e.title))),
+      () => askedExamples = false
+      // asked again when the drawer opens again
+    );
+  }
+  async function takeExample() {
+    const file = examplesSel.value;
+    examplesSel.value = "";
+    if (!file || running2?.py) return;
+    if (d.code.own() && !confirm('This takes the place of the code you have in "Python: your code". Go on?')) return;
+    try {
+      await d.code.example(file);
+    } catch {
+      outBox.textContent = "The example could not be loaded.";
+      return;
+    }
+    asSel.value = "layers";
+    choose(OWN_CODE);
+  }
   const outBox = h("pre", { id: "hw-code-out", tabIndex: 0, "aria-label": "Output" });
   const drawer = h(
     "section",
     { id: "hw-code", "aria-label": "Python code" },
     h("div", { className: "hw-code-bar" }, h("strong", {}, "Python code"), codeGo, larger, closeBtn),
+    examplesSel,
     fromText,
     text4,
     copyBtn,
@@ -5659,6 +5725,8 @@ function runPanel(d) {
     const on = python() && tab === "run" && !d.blind();
     const now = on ? wide : "";
     if (now !== sentWide) d.drawer(sentWide = now);
+    if (now) askExamples();
+    examplesSel.disabled = !!running2?.py;
     if (!python()) return;
     const src = code();
     if (text4.value !== src) text4.value = src;
@@ -5759,6 +5827,33 @@ function runPanel(d) {
       [...rows.children].find((x) => x.dataset.id === held[0])?.querySelector(`.${held[1]}`)?.focus({ preventScroll: true });
     rows.querySelector("li[aria-current]")?.scrollIntoView({ block: "nearest" });
   }
+  let layerSig = "";
+  function renderLayers() {
+    const hook = d.hook();
+    const list3 = d.blind() ? [] : hook?.resultLayers?.() ?? [];
+    layerBox.hidden = !list3.length;
+    layerBox.inert = !!running2;
+    const sig = JSON.stringify(list3);
+    if (sig === layerSig) return;
+    layerSig = sig;
+    layerRows.replaceChildren(
+      ...list3.map((l) => {
+        const name = shownText(l.name, 100).replace(/^(py: |allineate )/, "");
+        const act = (text5, title, f) => h(
+          "button",
+          { type: "button", title, "aria-label": `${text5}: ${name}`, onclick: () => void Promise.resolve(f()).then(render) },
+          text5
+        );
+        return h(
+          "li",
+          {},
+          h("span", { title: name }, name),
+          l.id ? act("Run again", "Computes it again, with the settings that it was made with", () => hook?.approveRuns?.([l.id])) : null,
+          act("Remove", "Takes this result off the image", () => hook?.removeResult?.(l.name))
+        );
+      })
+    );
+  }
   const input = () => model.run.inputs[0];
   function settingRow(q) {
     const id = `hw-run-set-${q.name}`;
@@ -5789,8 +5884,9 @@ function runPanel(d) {
       render();
     }
   }
+  const asLayer = () => python() ? model.id === OWN_CODE && asSel.value === "layers" : !!model && givesLayer(model);
   function drawSettings() {
-    const list3 = model.run.settings ?? [];
+    const list3 = givesLayer(model) ? [] : model.run.settings ?? [];
     settingsBox.replaceChildren(...list3.map(settingRow));
     for (const q of list3) {
       const e = settingsBox.querySelector(`#hw-run-set-${CSS.escape(q.name)}`);
@@ -5859,7 +5955,7 @@ function runPanel(d) {
       ...pythonSettings(code()).problems,
       ...(model.run.settings ?? []).filter((q) => Object.hasOwn(values, q.name) && !settingFits(q, values[q.name])).map((q) => `${q.label}: a number from ${q.range[0]} to ${q.range[1]}.`)
     ] : runProblems(model, choice(), { layers: images.map((i) => i.layer), dims: 0 });
-    if (!(typed(leaveOut) >= 0)) out2.push("Leave out: a number from 0 up.");
+    if (!asLayer() && !(typed(leaveOut) >= 0)) out2.push("Leave out: a number from 0 up.");
     return out2.join(" ");
   }
   async function run2() {
@@ -5895,7 +5991,7 @@ function runPanel(d) {
       const seconds = status.end();
       if (running2 === own) running2 = null;
       const r = result;
-      if (r?.found !== void 0) r.seconds = seconds;
+      if (r?.found !== void 0 || r?.layers) r.seconds = seconds;
       render();
     }
   }
@@ -5912,7 +6008,11 @@ function runPanel(d) {
       });
       if (running2 !== own) return;
     }
-    const job = py ? hook.runShapesPython(src, { layer: imageSel.value, settings: { ...values } }, { spec, leaveOut: typed(leaveOut), onProgress }) : hook.runShapes(choice(), { spec, leaveOut: typed(leaveOut), onProgress });
+    const job = py ? hook.runShapesPython(
+      src,
+      { layer: imageSel.value, settings: { ...values }, result: asLayer() ? "layers" : "shapes" },
+      { spec, leaveOut: typed(leaveOut), onProgress }
+    ) : hook.runShapes(choice(), { spec, leaveOut: typed(leaveOut), onProgress });
     const r = await job.catch((e) => ({ error: String(e?.message ?? e) }));
     if (py && r.code_sha256) d.keepCode(r.code_sha256, src);
     if (running2 !== own) return;
@@ -5983,6 +6083,7 @@ function runPanel(d) {
     renderFound();
     renderCode();
     if (tab !== "run") return;
+    renderLayers();
     if (hook?.ready) askImages(hook);
     const blind = d.blind();
     none.textContent = blind ? BLIND : model ? "" : closed() || "The image is loading …";
@@ -5992,6 +6093,10 @@ function runPanel(d) {
     resultBox.hidden = !result || !!running2 || blind;
     if (!model) return;
     renderLabels();
+    asBox.hidden = model.id !== OWN_CODE;
+    layerNote.hidden = !givesLayer(model);
+    leaveRow.hidden = labelBox.hidden = asLayer();
+    settingsAll.hidden = asLayer() && !settingsBox.children.length;
     for (const b of formBox.children) b.setAttribute("aria-pressed", String(b.dataset.form === form));
     planesRow.hidden = form === "shown" || !input().planes;
     const at = d.plane();
@@ -6012,7 +6117,7 @@ function runPanel(d) {
         resultText.replaceChildren(...lines.map((t, i) => h("p", { className: i ? "note" : "" }, t)));
       }
       resultText.classList.toggle("hw-warn", !!result.error);
-      seeBtn.hidden = !d.hook()?.trace?.proposals?.().length;
+      seeBtn.hidden = !!result.layers || !d.hook()?.trace?.proposals?.().length;
     }
   }
   return {
@@ -9891,7 +9996,19 @@ async function installModes(o) {
         e.value = code;
         e.dispatchEvent(new Event("input"));
       },
-      own: () => !!byId("pycode")?.value.trim() && !byId("pycode")?.dataset.demo
+      own: () => !!byId("pycode")?.value.trim() && !byId("pycode")?.dataset.demo,
+      examples: async () => (await fetch("py/demos/index.json")).json(),
+      example: async (file) => {
+        const r = await fetch(`py/demos/${file}`);
+        const e = byId("pycode");
+        if (!r.ok || !e) throw new Error(`${r.status}`);
+        const code = await r.text();
+        for (const v of ["", code]) {
+          e.value = v;
+          e.dispatchEvent(new Event("input"));
+        }
+        e.dataset.demo = file;
+      }
     },
     keepCode: (sha256, code) => shell.runCodes?.put(sha256, code),
     keepWork: () => shell.keepNow?.() ?? Promise.resolve(true),

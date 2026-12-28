@@ -1045,6 +1045,18 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         e.dispatchEvent(new Event('input')); // the shell keeps it in this browser
       },
       own: () => !!byId<HTMLTextAreaElement>('pycode')?.value.trim() && !byId('pycode')?.dataset.demo,
+      examples: async () => (await fetch('py/demos/index.json')).json() as Promise<{ file: string; title: string }[]>,
+      example: async (file) => {
+        const r = await fetch(`py/demos/${file}`);
+        const e = byId<HTMLTextAreaElement>('pycode');
+        if (!r.ok || !e) throw new Error(`${r.status}`);
+        const code = await r.text();
+        for (const v of ['', code]) {
+          e.value = v; // empty first: what is said about the code before goes with it
+          e.dispatchEvent(new Event('input'));
+        }
+        e.dataset.demo = file; // nobody has changed it: the next one takes its place without a question
+      },
     },
     keepCode: (sha256, code) => shell.runCodes?.put(sha256, code),
     keepWork: () => shell.keepNow?.() ?? Promise.resolve(true),

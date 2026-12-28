@@ -5,6 +5,12 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### Run has the models for nuclei, the Python examples, and results as layers (issue #450)
+
+**Run** in Annotate now also offers the experimental models for nuclei. They find thousands of small objects, so their result is a layer over the
+image, not a list of shapes. The examples for Python are in the drawer with the code, also the one with level sets. Your own code can propose
+shapes or add layers: choose under **Result**. A new list, **Results over the image**, has **Run again** and **Remove** for each such layer.
+
 ### The programs with hand-written weights are gone (issue #646)
 
 `fable_*`, `hier_*`, and the other programs with hand-written weights are no longer part of the page. An old link or project file that names
