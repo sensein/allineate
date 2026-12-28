@@ -1,9 +1,8 @@
-// No data in crops (demo/zarr.js, demo/nd/nd-seg.js): a raw value of 0 is no data (strip padding, a chunk missing from the
+// No data in crops (demo/zarr.js): a raw value of 0 is no data (strip padding, a chunk missing from the
 // store, outside every strip of a slab). Crops report it in their optional `valid` mask, a stitched slab leaves it out of the
 // overlap blend when asked for that mask, failed fetches are retried and then rejected, never read as no data, and fovNorm leaves it out of its window.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LINE, Slab, Zarr, lacking } from '@legacy/zarr.js';
-import { fovNorm } from '@legacy/nd/nd-seg.js';
 
 /** a zarr id of the right form (zarr.js takes DANDI zarr ids only, issue #69): `u('a')` -> 00000000-0000-0000-0000-00000000000a */
 const u = (k: string) => `00000000-0000-0000-0000-${k.padStart(12, '0')}`;
@@ -224,32 +223,6 @@ describe('Zarr.chunk on fetch errors (issue #211)', () => {
       out = await z.crop(0, 0, 1, 0, 8, 0, 8, valid);
     expect(valid.every((v) => v === 1)).toBe(true);
     expect(out[0]).toBeCloseTo(Math.log(6), 5);
-  });
-});
-
-describe('fovNorm', () => {
-  const plane = () => {
-    const v = new Float32Array(1000);
-    for (let i = 0; i < 1000; i++) v[i] = Math.log(1 + 100 + (i % 100));
-    return v;
-  };
-  it('leaves raw-0 voxels out of the window', () => {
-    const v = plane();
-    v.fill(0, 0, 300); // 30% no data
-    const n = fovNorm('nd_cellpose', v)!;
-    expect(n.lo).toBeGreaterThan(99);
-    const all = fovNorm('nd_cellpose', plane())!;
-    expect(n.lo).toBeCloseTo(all.lo, 0);
-  });
-  it('uses the valid mask when given (seam correction can move no data off 0)', () => {
-    const v = plane(),
-      valid = new Uint8Array(1000).fill(1);
-    for (let i = 0; i < 300; i++) {
-      v[i] = -0.2;
-      valid[i] = 0;
-    }
-    const n = fovNorm('nd_cellpose', v, valid)!;
-    expect(n.lo).toBeGreaterThan(99);
   });
 });
 

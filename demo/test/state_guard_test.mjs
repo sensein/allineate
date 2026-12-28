@@ -10,8 +10,8 @@
 //  - a link with one layer on another site and two with a custom shader, one of them with characters that hide or reorder its text
 //    (M): the panel shows each address and shader in full with those characters marked; one layer is allowed and the others are
 //    not; a layer left out can be allowed later; what the person did in the view stays; another view forgets what the link asked.
-//  - A's link with 24 traced outlines (more than the 20 drawn without asking) plus a reference-model layer: D ignores them,
-//    and nothing is downloaded (no weights, no Pyodide); E (24 outlines only) allows them, and the outlines are redrawn. E is
+//  - A's link with 24 traced outlines (more than the 20 drawn without asking) plus a layer of an exported network and one of a model
+//    that this page no longer has: the last is left out with its name, D ignores the others, and nothing is downloaded (no weights, no Pyodide); E (24 outlines only) allows them, and the outlines are redrawn. E is
 //    also a normal link: nothing in it is refused or asked about besides the redraw.
 //  - the tampered state opened directly in Neuroglancer (G, issue #120): the page leaves out what the app page would refuse or ask
 //    about, and nothing in it is asked for or tried before that, also when the first visit reloads. The same link in Neuroglancer's
@@ -216,10 +216,10 @@ const okeys = Object.keys(ol.source.transform.outputDimensions), oix = okeys.ind
 // already drawn is skipped
 ol.annotations = Array.from({ length: 24 }, (_, k) => ({ ...a0, id: `trace-guard${k}`, description: JSON.stringify({ ...JSON.parse(a0.description), sid: `guard${k}` }),
   points: a0.points.map((p) => p.map((v, q) => v + (q === oix ? ((k % 6) - 2.5) * 130 : q === oiy ? (Math.floor(k / 6) - 1.5) * 130 : 0))) }));
-const refP = { kind: 'nd_cellpose', model: 'nd_cellpose', level: lv, box: hreg(0).box, zA: zl, zB: zl + 1, zA2: zl, zB2: zl + 1,
-  diamUm: 10, norm: null, rec: null, src };
+const netP = { kind: 'onnx', model: 'unet3d_tissue', level: lv, box: hreg(0).box, zA: zl, zB: zl + 1, zA2: zl, zB2: zl + 1, src };
+const goneP = { ...netP, kind: 'nd_cellpose', model: 'nd_cellpose', diamUm: 10, norm: null, rec: null };   // a reference model of before (#646)
 const linkTrace = shellLink(ui, traceShared.ng);
-const linkTraceRef = shellLink(ui, { ...traceShared.ng, layers: [...traceShared.ng.layers, seg('reference cells', refP)] });
+const linkTraceNet = shellLink(ui, { ...traceShared.ng, layers: [...traceShared.ng.layers, seg('network tissue', netP), seg('reference cells', goneP)] });
 await A.ctx.close();
 
 // ---------------------------------------------------------------- B (ignores what waits) and C (allows it) on the tampered link
@@ -427,15 +427,19 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
   await t.ctx.close();
 }
 
-// ---------------------------------------------------------------- D: 24 outlines and a reference model, ignored
+// ---------------------------------------------------------------- D: 24 outlines and a network, ignored; a model that is gone
 {
-  const t = await fresh('D', linkTraceRef);
+  const t = await fresh('D', linkTraceNet);
   let f = null;
   try { f = await hookOf(t); } catch (e) { check('D: the hook starts', false, e.message); }
   if (f) {
-    const tr = await probe(f, 'trace: regions'), ref = await probe(f, 'reference cells');
+    const tr = await probe(f, 'trace: regions'), ref = await probe(f, 'network tissue');
+    const left = await t.page.evaluate(() => window.__stateGuard.last), shown = (await layers(f)).map((l) => l.name);
+    check('D: the layer of a model that is gone is left out, with the name of the model, and the image opens',
+      left.refused.length === 1 && left.refused[0].layer === 'reference cells' && /does not have the model that made it \("nd_cellpose"\)/.test(left.refused[0].reason)
+      && !shown.includes('reference cells') && traceShared.ng.layers.every((l) => shown.includes(l.name)), `${JSON.stringify(left.refused)} | ${shown.join(', ')}`);
     const both = await until(async () => {
-      const p = await pending(f); return p.some((x) => x.kind === 'trace') && p.some((x) => x.kind === 'nd_cellpose') ? p : null;
+      const p = await pending(f); return p.some((x) => x.kind === 'trace') && p.some((x) => x.kind === 'onnx') ? p : null;
     }, 20000);
     await until(async () => (await waits(t)).length >= 2, 10000);
     await openPanel(t).catch(() => {});
@@ -446,7 +450,7 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
     const dl = t.requests.filter((u) => /huggingface\.co|\/pyodide\//.test(u)), status = await f.evaluate(() => window.__hwNg.trace.status);
     check('D: 24 outlines and model weights wait for the person (403 with the reason; listed in the panel; ignored)',
       tr.status === 403 && /24 traced outlines/.test(tr.text) && ref.status === 403 && /weights/.test(ref.text) && !!both
-      && said.some((s) => /redraws 24 traced outlines/.test(s)) && said.some((s) => /reference-model weights/.test(s))
+      && said.some((s) => /redraws 24 traced outlines/.test(s)) && said.some((s) => /weights of the exported network unet3d_tissue/.test(s))
       && after.state === 'declined' && t.dialogs.length === 0,
       `trace ${JSON.stringify(tr)} | ref ${JSON.stringify(ref)} | pending ${JSON.stringify(both)} | panel ${JSON.stringify(said)} | banner ${JSON.stringify(after)} | prompts ${t.dialogs.length}`);
     check('D: nothing is downloaded or drawn without consent (no weights, no Pyodide, no redraw)', dl.length === 0 && !/redrew/.test(status),

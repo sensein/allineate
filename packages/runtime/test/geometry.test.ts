@@ -43,7 +43,7 @@ describe('planJob', () => {
       zB2: pr.zB2,
       src,
     });
-    expect(jp.needs).toEqual({ exposure: false, norm: false });
+    expect(jp.needs).toEqual({ exposure: false });
     expect(planJob(entry('hier_cells'), { ...base(4), prog: program('hier_cells') }).params?.kind).toBe('cells');
   });
   it('flat programs need an exposure window; refused views carry the reason', () => {
@@ -63,11 +63,6 @@ describe('planJob', () => {
     const r = planJob(entry('regions'), { ...base(32), prog: parts[1], progs: parts });
     expect(r.params?.kind).toBe('regions');
     expect(r.needs.exposure).toBe(true);
-  });
-  it('reference models: their level, the declared diameter and a normalization window', () => {
-    const jp = planJob(entry('nd_cellpose'), { ...base(1), M: { kind: 'cells', dims: 2 }, diamUm: 12 });
-    expect(jp.params).toMatchObject({ kind: 'nd_cellpose', model: 'nd_cellpose', diamUm: 12, level: 0 });
-    expect(jp.needs).toEqual({ exposure: true, norm: true });
   });
 });
 
@@ -97,13 +92,10 @@ describe('tilingFor', () => {
     expect(capped.core).toBe(tilingFor(job, opts).core);
     expect(tilingFor(job, { ...opts, limits: big, maxBufferBytes: 2 ** 32 }).core).toBeGreaterThan(capped.core!);
   });
-  it('one-pass jobs have no tiles; reference models use their fixed cores', () => {
+  it('one-pass jobs have no tiles; a program run without its program is refused', () => {
     expect(
       tilingFor(describeJob({ kind: 'hregions', level: 3, zl: 2, box: [0, 10, 0, 10] }), { backend: 'webgpu-hier', levels }).core,
     ).toBeNull();
-    const ref = describeJob({ kind: 'nd_stardist', model: 'nd_stardist', level: 0, box: [0, 500, 0, 500], zA: 1, zB: 2, zA2: 1, zB2: 2 });
-    expect(tilingFor(ref, { backend: 'onnxruntime-web', levels, M: { kind: 'cells', dims: 2 } })).toMatchObject({ core: 160, halo: 16 });
-    expect(tilingFor(ref, { backend: 'onnxruntime-web', levels, M: { kind: 'vessels', dims: 3 } })).toMatchObject({ core: 128, halo: 0 });
-    expect(() => tilingFor(ref, { backend: 'webgpu-hier', levels })).toThrow(/program missing/);
+    expect(() => tilingFor(describeJob(P), { backend: 'webgpu-hier', levels })).toThrow(/program missing/);
   });
 });

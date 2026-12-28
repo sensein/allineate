@@ -105,14 +105,14 @@ const pick = async (p, key) => { await p.click(`#about-tab-${key}`); await p.wai
   check('the row stays in sight while the text scrolls', row1.scrolled > 500 && Math.abs(row1.top - row0) < 1 && row1.inside, JSON.stringify([row0, row1]));
 
   // ---- 2. the search, in all categories
-  const q = 'cellpose', want = counts(grouped(credits), words(q));
+  const q = 'u-net', want = counts(grouped(credits), words(q));
   await p.fill('#about-find', q);
   await pick(p, 'models');
   s = await seen(p);
   const marks = await p.evaluate(() => ({ entries: [...document.querySelectorAll('#about-body li.about-entry')].filter((li) => !li.parentElement.closest('li')).map((li) => li.querySelectorAll('mark').length),
     marked: [...document.querySelectorAll('#about-body mark')].map((m) => m.textContent.toLowerCase()) }));
   check('the search shows how many each category has', JSON.stringify(Object.fromEntries(s.tabs.map((t) => [t.key, t.n]))) === JSON.stringify(want)
-    && s.tabs.every((t) => t.none === !want[t.key]) && want.models >= 3 && want.software >= 4 && !want.about && !want.data, JSON.stringify([s.tabs, want]));
+    && s.tabs.every((t) => t.none === !want[t.key]) && want.models >= 3 && want.software >= 2 && !want.about && !want.data, JSON.stringify([s.tabs, want]));
   check('a category shows only its entries that match, each with the word marked', Object.values(s.secs).reduce((a, b) => a + b, 0) === want.models && marks.entries.every((n) => n > 0)
     && marks.marked.every((m) => m === q), JSON.stringify([s.secs, marks]));
   const all = Object.values(want).reduce((a, b) => a + b, 0);

@@ -2688,6 +2688,7 @@ function installSetViews(o) {
     const v = set.views[i];
     if (l.name.startsWith(BESIDE)) return false;
     if (v.show.some(isNear)) return false;
+    if (isTraceLayer(l) && besideIn(v.show)) return false;
     if (!v.over || !isResultLayer(l) && !isTraceLayer(l)) return true;
     if (isTraceLayer(l) && !quick) return true;
     return v.over.includes(isTraceLayer(l) ? LABELS : resultOver(l.name));
@@ -3412,6 +3413,12 @@ function installSetViews(o) {
     /** in the view here no stain is drawn: a picture beside the stains, where shapes are not drawn or changed */
     noStain(target) {
       return !!pictureAt(target);
+    },
+    /** the view here shows shapes: not one of another slab, and in Explore not one without labels */
+    shapesIn(target) {
+      const k = set ? viewAt(target) : -1;
+      const v = k < 0 ? null : set.views[seen()[k]];
+      return !v || !v.show.some(isNear) && (!quick || !v.over || v.over.includes(LABELS));
     },
     /** the picture beside the stains that the view here shows, when a person can draw on it: as the page names it */
     imageIn(target) {

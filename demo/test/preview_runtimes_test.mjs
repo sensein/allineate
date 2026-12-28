@@ -14,14 +14,14 @@ import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 import { failedRequests, listProblems } from './failed_requests.mjs';
 import { placed } from './placed.mjs';
-import { ORT, ORT_ONNX, PYODIDE, runtimeDir } from '../vendor/runtime.js';
+import { ORT_ONNX, PYODIDE, runtimeDir } from '../vendor/runtime.js';
 import { resolveRequest } from '../../scripts/serve_site.mjs';
 import { fetchWeights } from '../../scripts/fetch_weights.mjs';
 import { routeWeights } from '../../scripts/weights_route.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), SITE = path.resolve(process.env.SITE), GOLDEN = path.join(HERE, 'onnx_csp');
 const PORT = +(process.env.PORT || 8431), OUT = process.env.SHOT_DIR || '.';
-const PY = runtimeDir(PYODIDE), ONNX = runtimeDir(ORT_ONNX), REFERENCE = runtimeDir(ORT);
+const PY = runtimeDir(PYODIDE), ONNX = runtimeDir(ORT_ONNX);
 const WEIGHTS = process.env.WEIGHTS || path.resolve(process.env.WEIGHTS_CACHE || path.join(HERE, '../../build/weights-cache'));
 if (!process.env.WEIGHTS) await fetchWeights('unet3d_tissue', 'fp32', WEIGHTS, { log: console.log });
 let bad = 0, n = 0;
@@ -37,7 +37,7 @@ const changePyodide = (dir) => {
   fs.writeFileSync(pins, to);
 };
 const site = placed(SITE, { 1: {}, 2: { edit: changePyodide } });
-const all = [REFERENCE, ONNX, PY].sort();
+const all = [ONNX, PY].sort();
 check('preview 1 has no copy of any runtime', JSON.stringify(site.shared[1]) === JSON.stringify(all), JSON.stringify(site.shared[1]));
 check('preview 2 has its own Pyodide, whole, and shares the rest', JSON.stringify(site.shared[2]) === JSON.stringify(all.filter((d) => d !== PY))
   && Object.keys(PYODIDE.files).every((f) => fs.existsSync(path.join(site.dir, 'pr-2', PY, f))), JSON.stringify(site.shared[2]));
@@ -87,10 +87,6 @@ for (const [pr, pyodideFrom] of [['pr-1/', ''], ['pr-2/', 'pr-2/']]) {
   const r = await network();
   check(`${pr}: a network with real weights runs in the preview's worker and finds the reference's tissue`, !r.error && r.inWorker && r.ep === 'wasm' && r.same > 0.999, JSON.stringify(r));
   check(`${pr}: ONNX Runtime Web came from the live site`, JSON.stringify(from(ONNX)) === '[""]', JSON.stringify(from(ONNX)));
-  const ref = await page.evaluate(async (base) => {   // the reference models' version, where their code looks for it (nd/nd-seg.js)
-    const rt = await import(base + 'vendor/runtime.js'), dir = rt.runtimeUrl(rt.ORT), o = await import(dir + 'ort.webgpu.min.mjs');
-    return { dir, ok: typeof o.InferenceSession?.create === 'function' }; }, LIVE + pr);
-  check(`${pr}: so does the reference models' version`, ref.ok && ref.dir === LIVE + REFERENCE, JSON.stringify(ref));
   const others = requests.filter((u) => /\/(runtime-worker|ng-hook|runtime\.own)\.js/.test(u) && !u.startsWith(LIVE + pr));
   check(`${pr}: the page and its worker are the preview's own`, others.length === 0 && requests.some((u) => u.startsWith(LIVE + pr + 'runtime-worker.js')), others.join(' '));
   await page.screenshot({ path: path.join(OUT, `preview_runtimes_${pr.slice(0, -1)}.png`) });

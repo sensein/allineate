@@ -1079,7 +1079,6 @@ describe('project file: legacy, tiled and ONNX runs (#133)', () => {
       site: base,
       zarrIds: new Set(ASSETS.map((a) => a.zarr)),
       models: new Set(registry.keys()),
-      refKinds: new Set<string>(),
       registry,
     };
     const r = sanitizeState(back, ctx);
@@ -1107,7 +1106,6 @@ describe('project file: sources and sniffing', () => {
     site: 'http://127.0.0.1:8000/',
     zarrIds: ids,
     models: new Set<string>(),
-    refKinds: new Set<string>(),
   };
   const extra = (src: unknown, type = 'image') => ({ name: 'extra', type, source: src }) as LayerSpec;
   it('a loaded view passes the shared-state validator (#69); a tampered layer is refused or asked about', async () => {

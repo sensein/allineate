@@ -26,9 +26,6 @@ REG = ROOT / "demo/models/registry.json"
 _HAND_WRITTEN = "hand-written weights; a trained model is to replace it, issue #177"
 DIRECTIVE_RETIRED = {"regions": "contour-only regions entry (retired by issue #6)",
                      **{k: _HAND_WRITTEN for k in ("fable_blobs_v2", "fable_vessels_v2", "hier_cells", "hier_vessels", "hier_regions")}}
-ND_NOTE = ("The coverage failure follows from the hook's settings for reference models (at most REF_MAXT = 36 tiles, accepted up to ZOOM_LIMIT.ref = 8 um per"
-           " padded pixel), not from the model itself: with ZOOM_LIMIT.ref = 2 (about 1.5 um per screen pixel) and a declared band up to 1 um/px all four reference"
-           " models pass coverage (checked with coverage.mjs).")
 GATE_NAMES = ("coverage", "detects_something", "empty", "intensity", "levels", "time")
 
 
@@ -126,8 +123,6 @@ def card(m, rep):
               ("- Pyramid-level consistency was not run." if lv["status"] == "not run" else
                "- Pyramid-level consistency was checked only between levels " + ("4-5 and 5-6" if m["task"] == "regions" else "0 and 1") + " (other level pairs were not run)."),
               f"- Coverage assumed the reference GPU's storage-buffer limit (2 GiB, H100); with WebGPU default limits (128 MiB) this model's coverage {'passes' if c.get('low_limit_device') == 'pass' else 'fails'}."]
-        if m["id"].startswith("nd_"):
-            L.append("- " + ND_NOTE)
     ev = EVAL / m["id"] / "card-section.md"
     if ev.exists():
         L += ["", ev.read_text().rstrip()]
@@ -151,6 +146,9 @@ def status_md(reg, reps):
         if m["id"] not in reps and m["role"] == "menu" and m["status"] == "retired":
             L.append(f"| `{m['id']}` | {m['status_reason']} |")
     L += ["", "Components (never listed; used inside other models): " + ", ".join(f"`{m['id']}` ({m['status']})" for m in reg["models"] if m["role"] == "component") + ".", ""]
+    L += ["## Taken out", "",
+          "The Neurodesk reference models `nd_cellpose`, `nd_stardist`, `nd_cellfinder`, and `nd_vesselboost` were taken out in December 2026 (issue #646). They failed the",
+          "coverage gate: the page ran at most 36 tiles of a view that needs several hundred. A link that names one opens the image and says that the model is gone.", ""]
     cl = G["coverage"]["limits"]
     L += ["## What the gates measure", "",
           f"- **coverage** (`scripts/model_gates/coverage.mjs`, no GPU): the hook's own planner (`demo/plan.js`) on the real pyramid of the reference strips,"
@@ -175,8 +173,6 @@ def status_md(reg, reps):
           " WebGPU default limits (128 MiB) the coverage plans of the cell and vessel programs fail (`low_limits` in `coverage.json`).",
           "- Coverage assumed the H100's 2 GiB storage-buffer limit. With WebGPU default limits (128 MiB) hier_vessels, hier_cells and the flat cell / vessel programs"
           " fail coverage (only the region models pass).",
-          "- Reference models (Neurodesk ONNX / classical): only coverage was evaluated; their content and time gates need onnxruntime-web in a browser and were not run. "
-          + ND_NOTE,
           "- For region models the levels and intensity densities use the tissue fraction; white matter is in the IoU but not in the density ratio, and the cortical depth"
           " bands are not gated at all. For cells, density is 2-D objects per mm^2 on one plane.",
           "- Stains other than the reference strips (YO / NN / LEC of sub-MITU01) and other subjects were not tested.", ""]

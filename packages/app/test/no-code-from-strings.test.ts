@@ -52,12 +52,10 @@ describe('npm run lint covers the page sources in demo/', () => {
   it('lints every hand-written page source and none of the generated or vendored modules', async () => {
     const built = new Set(generated());
     expect([...built]).toEqual(
-      expect.arrayContaining(['demo/core.js', 'demo/sw.js', 'demo/modes.js', 'demo/vendor/fzstd.js', 'demo/vendor/clipper.js']),
+      expect.arrayContaining(['demo/core.js', 'demo/sw.js', 'demo/modes.js', 'demo/vendor/fzstd.js', 'demo/vendor/geotiff.js']),
     );
     const sources = demoFiles().filter((f) => !built.has(f));
-    expect(sources).toEqual(
-      expect.arrayContaining(['demo/shell.js', 'demo/ng-hook.js', 'demo/zarr.js', 'demo/nd/nd-seg.js', 'demo/vendor/runtime.js']),
-    );
+    expect(sources).toEqual(expect.arrayContaining(['demo/shell.js', 'demo/ng-hook.js', 'demo/zarr.js', 'demo/vendor/runtime.js']));
     for (const f of sources) expect(await eslint.isPathIgnored(f), f).toBe(false);
     for (const f of built) expect(await eslint.isPathIgnored(f), f).toBe(true);
     for (const f of ['demo/test/smoke_test.mjs', 'demo/ng/main.bundle.js']) expect(await eslint.isPathIgnored(f), f).toBe(true);

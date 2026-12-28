@@ -22,6 +22,7 @@ import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, dis
   isClosedKind, minVertices, endsAtStart, simplifyClosed, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
   inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, holdsVoxelCentre, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeNumber, shapeCentre, besideVolume, BESIDE_ROLES, planeOfCut, onCut, placesOf, verticesOf, tiltedBox, readPlane, factorAt, rescaleLabels, countTilted, mergedSets, MERGED, NEW, peopleNames, personSet } from './trace.js';
 import { ShapeNumbers, labelKey } from './labels.js';
+import { placeTags } from './tags.js';
 import { runOf, runProvenance } from './proposals.js';
 import { COMMENT_LIMITS, act, alsoAway, awayKinds, awayText, bothAway, commentsText, countComments, fileHere, joinAll, limitFile, NO_NAME, noneAway, NONE_AWAY, notBackText, readRecords, readTalk, recordsForView, rename, stillAway, takeIn, withMissing, withRecordsIn } from './comments.js';
 import { contentChange, levelFactor, xPerPixel } from './core.js';
@@ -84,7 +85,7 @@ const LINE_SHADER = `void main() {
 
 // linkGate(P, { outlines, voxels }, id): asked before a link's outlines are redrawn (issue #69); throws (a 403) while the person has not
 // agreed, i.e. beyond the automatic budget of the hook's RunBudget. Drawing loads Python (Pyodide) and fills on the main thread.
-export function installTrace({ core, say, openSource, imageSource: firstImage, segUrl, segSource, pyCall, here, fillAlpha, setFillAlpha = () => {}, linkGate = () => {}, imageOnScreen = async () => null, placesOnScreen = () => null, placesFailed = () => '', unreadable = () => null, noStain = () => false, imageIn = () => null, sidesChanged = () => {}, traceLayers = () => [], volumeId = () => '', readable = async () => {} }) {
+export function installTrace({ core, say, openSource, imageSource: firstImage, segUrl, segSource, pyCall, here, fillAlpha, setFillAlpha = () => {}, linkGate = () => {}, imageOnScreen = async () => null, placesOnScreen = () => null, placesFailed = () => '', unreadable = () => null, noStain = () => false, imageIn = () => null, shapesIn = () => true, sidesChanged = () => {}, traceLayers = () => [], volumeId = () => '', readable = async () => {} }) {
   let heard = () => {};                                                          // the page listens: shapes, the choice or the message changed
   const setLayerList = (mutate) => core.setLayers(mutate);                       // only the layer list: view, layout, display dimensions stay
   let store = new TraceStore(), cleared = 0;                                     // cleared: how often. A shape that was on its way then does not come any more (#424)
@@ -211,7 +212,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   const fromView = (b, x, y, of) => { const [[a, c, e], [d, f, h]] = lies(b, of).m, k = a * f - c * d, [u, v] = [x - e, y - h]; return [(a * v - d * u) / k - 0.5, (f * u - c * v) / k - 0.5]; };
   /** the image beside the first one that a panel shows, when it can be drawn on */
   const sideOf = (panel) => { const id = panel && imageIn(panel.element), b = id && besides.get(id); return b && b.standing ? b : null; };
-  const nameOfRole = (role) => (role === 'mri' ? 'MRI' : role), whereOf = (s) => (s.on ? `on the ${nameOfRole(besides.get(s.on).role)}` : `on plane ${s.axis} ${planeOf(s)}`);
+  const nameOfRole = (role) => (role === 'mri' ? 'MRI' : role), whereOf = (s) => (s.on ? `on the ${nameOfRole(besides.get(s.on).role)}` : rangeOnly(s) ? `on planes ${s.axis} ${planesOf(s).join(' to ')}` : `on plane ${s.axis} ${planeOf(s)}`);
   /** how the picture was shown as a shape was drawn on it: a record only (nothing is worked out from it) */
   const shownAs = (b) => ({ beside: { asset: grid.asset, ...(b.cut ? { x_y_z_from_um: b.place ? b.place.cut : null } : { x_y_from_pixel: b.place ? b.place.m : null }), ...(b.place && b.place.from ? { from: b.place.from } : {}) } });
 
@@ -248,7 +249,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     const s = await openSource(src); grid = await makeGrid(levelAt(s.z, j), src); return grid;
   }
   // Planes are named as the plane navigator counts them: planes of the image. A label plane can take in several of them (planesOf); a shape
-  // drawn here is called by the one it was drawn on, any other by the middle one. Files and links keep the index in the label grid.
+  // drawn here is called by the one it was drawn on, any other by those that it fills (rangeOnly). Files and links keep the index in the label grid.
   const drawnOn = new Map();
   const slabOf = (s) => { const g = gridOf(s); return planeSlab(s.index, g.off[AXIS_INDEX[s.axis]], factorAt(g.f, s.axis)); };
   /** the area inside a closed outline (mm² or px²), or the length of a line (mm or px), worked out once for each shape */
@@ -260,7 +261,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     sizes.set(s, r); return r;
   }
   const planeOf = (s) => drawnOn.get(s.id) ?? Math.floor(slabOf(s).plane + 1e-6);
-  const planesOf = (s) => { const { plane, half } = slabOf(s); return [Math.floor(plane - half + 1e-6), Math.ceil(plane + half - 1e-6) - 1]; };
+  const planesOf = (s) => { const { plane, half } = slabOf(s); return [Math.floor(plane - half + 1e-6), Math.ceil(plane + half - 1e-6) - 1]; }, rangeOnly = (s) => { if (drawnOn.has(s.id)) return false; const [a, b] = planesOf(s); return b > a; };
 
   // ---- Python
   const pyFill = (vertices, shape, spacing, simplifyUm, smooth) => pyCall((py) => {
@@ -732,15 +733,80 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   // the units of the shapes, and only a shape whose box holds it is looked at closely: a move of the pointer costs little with many shapes.
   const LINE_PX = 5, boxes = new WeakMap(), boxOf = (rings) => { let b = boxes.get(rings[0]); if (!b) { const [u, v] = [0, 1].map((k) => rings.flat().reduce(([lo, hi], p) => [Math.min(lo, p[k]), Math.max(hi, p[k])], [Infinity, -Infinity])); boxes.set(rings[0], (b = { u, v, area: polygonArea(rings[0]) })); } return b; };
   function shapesAt(x, y) {
-    if (drawing || drag) return null; const el = document.elementFromPoint(x, y), panel = el && slicePanelAt(el), axis = grid && takes(panel) && panelAxis(panel); if (!axis) return []; const side = sideOf(panel), only = side ? side.asset : null;
-    const here = toPlane(panel, axis, x, y), [q, r] = [toPlane(panel, axis, x + LINE_PX, y), toPlane(panel, axis, x, y + LINE_PX)], far = [0, 1].map((k) => Math.abs(q[k] - here[k]) + Math.abs(r[k] - here[k])), found = [];
+    if (drawing || drag) return null; const el = document.elementFromPoint(x, y), panel = el && slicePanelAt(el), dashed = panel ? dashedAt(panel, [x, y], LINE_PX).map(({ s, area }) => ({ id: s.id, color: outlineColor(s), label: { text: s.label.text, source: s.label.source }, cut: s.mode === 'subtract', from: fromWhere(s), area })) : [];
+    return [...ownAt(panel, x, y), ...dashed].sort((a, b) => a.area - b.area);
+  }
+  function ownAt(panel, x, y) {
+    const axis = grid && takes(panel) && panelAxis(panel); if (!axis) return []; const side = sideOf(panel), only = side ? side.asset : null;
+    const here = toPlane(panel, axis, x, y), [q, r] = [toPlane(panel, axis, x + LINE_PX, y), toPlane(panel, axis, x, y + LINE_PX)], far = [0, 1].map((k) => Math.abs(q[k] - here[k]) + Math.abs(r[k] - here[k])), unit = LINE_PX ** 2 / Math.abs((q[0] - here[0]) * (r[1] - here[1]) - (q[1] - here[1]) * (r[0] - here[0])), found = [];   // unit: pixels of the screen in one of the shape's units
     for (const { shape: s, more } of store.edits) {
       if (!s || (s.on || null) !== only || s.axis !== axis || hidden.has(s.id) || (s.on && !showsPlane(panel, s))) continue; const rings = more ? [s.vertices, ...more] : [s.vertices], b = boxOf(rings), p = s.plane ? toPlane(panel, axis, x, y, s) : here;
       if (p[0] < b.u[0] - far[0] || p[0] > b.u[1] + far[0] || p[1] < b.v[0] - far[1] || p[1] > b.v[1] + far[1]) continue;
       const on = s.closed ? rings.filter((l) => pointInPolygon(l, p)).length % 2 : nearestEdge(toClient(panel, s), false, [x, y]).d <= LINE_PX;   // an odd number of rings: not in a hole
-      if (on && showsPlane(panel, s)) found.push({ id: s.id, color: outlineColor(s), label: { text: s.label.text, source: s.label.source }, cut: s.mode === 'subtract', area: s.closed ? b.area : 0 });
+      if (on && showsPlane(panel, s)) found.push({ id: s.id, color: outlineColor(s), label: { text: s.label.text, source: s.label.source }, cut: s.mode === 'subtract', area: s.closed ? b.area * unit : 0 });
     }
-    return found.sort((a, b) => a.area - b.area);
+    return found;
+  }
+  // ---- the shapes of one image on the others (#461): a dashed line about where they lie, never a fill, as no alignment is exact. A layer of the page over each
+  // panel, for this view only: no link and no file has it, and nothing can be changed there. A shape on the photo shows on all planes: its depth is not known.
+  // One on the MRI, or on a stain, shows where the view passes through its own plane
+  const nameOfImage = (s) => (s.on ? nameOfRole(besides.get(s.on).role) : 'stain'), noDepth = (s) => !!s.on && !besides.get(s.on).cut;
+  /** the image as the names on the outlines have it: the stain by its letters */
+  const shortImage = (s) => (s.on ? nameOfImage(s) : (naming && naming.stain()) || 'stain');
+  let naming = null;                                                            // the page's names of the shapes (packages/app/src/modes/ui.ts)
+  const fromWhere = (s) => `${shortImage(s)}, ${noDepth(s) ? 'depth not known' : 'about here'}`;
+  /** the shapes of its own image that a panel shows: no name of a dashed one lies on a smaller one of them */
+  const ownHere = (panel) => { const side = sideOf(panel), only = side ? side.asset : null; return store.edits.filter(({ shape: s }) => s && s.closed && (s.on || null) === only && !hidden.has(s.id) && showsPlane(panel, s)); };
+  const dashes = new WeakMap(), SVG = 'http://www.w3.org/2000/svg'; let dashRaf = 0;   // panel element -> { svg, g, key, of: [{ s, rings }] }: x and y of the view
+  function dashedOn(panel) {
+    if (!grid || !store.shapes.length || panelAxis(panel) !== 'z' || !shapesIn(panel.element)) return []; const side = sideOf(panel), z = panel.position()[dimIdx().z]; if (!side && besides.size === 0 && stained(panel)) return [];
+    const mineHere = (s) => (side ? s.on === side.asset : !s.on && stained(panel)), b = (s) => besides.get(s.on);
+    return store.edits.filter(({ shape: s }) => s && !hidden.has(s.id) && !mineHere(s) && (s.on ? !!b(s).place && near(b(s), s, z) : s.axis === 'z' && inSlab(z, planeSlab(s.index, grid.off[0], factorAt(grid.f, 'z')))));
+  }
+  const FILL_ONLY = 'Labels of the file without an outline show on the stains only.';
+  /** labels of a file that have no outline are not on the photo and the MRI: a line in that view says so */
+  function sayFill(panel) {
+    const el = panel.element, was = el.querySelector(':scope > [data-trace-fillonly]'), want = !!sideOf(panel) && shapesIn(el) && store.edits.some((e) => !e.shape && !e.removed && !onOf(e) && e.data.length); if (want === !!was) return; if (was) { was.remove(); return; }
+    const d = document.createElement('div'); d.setAttribute('data-trace-fillonly', ''); d.textContent = FILL_ONLY; d.style.cssText = 'position:absolute;right:10px;bottom:48px;max-width:60%;padding:2px 8px;border-radius:4px;color:#eee;background:rgba(20,21,26,.86);font:12px/1.5 system-ui,sans-serif;pointer-events:none'; el.append(d);
+  }
+  function drawDashed() {
+    dashRaf = 0; const d = dimIdx(); if (d.x < 0) return;
+    for (const p of core.viewer.display.panels) {
+      const panel = p.sliceView && p.element && slicePanelAt(p.element); if (!panel) continue; const el = panel.element, edits = dashedOn(panel); let o = dashes.get(el); sayFill(panel);
+      if (!edits.length) { if (o) { o.svg.remove(); o.tags.remove(); dashes.delete(el); } continue; }
+      if (!o) { const svg = document.createElementNS(SVG, 'svg'), g = document.createElementNS(SVG, 'g'); svg.setAttribute('data-trace-dashed', ''); svg.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:hidden'; g.setAttribute('fill', 'none'); svg.append(g); const tags = document.createElement('div'); tags.setAttribute('data-trace-tags', ''); tags.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden'; el.append(svg, tags); dashes.set(el, (o = { svg, g, tags, key: '', of: [] })); }
+      const own = ownHere(panel), key = JSON.stringify([doc, store.rev, naming && naming.stain(), edits.map((e) => e.shape.id), own.map((e) => e.shape.id), [...besides.values()].map((b) => b.place && (b.place.cut || b.place.m))]);
+      if (key !== o.key) {
+        o.key = key; const pos = panel.position(), xy = (s, r) => (s.on ? r.map((v) => onIt(besides.get(s.on), v, s)) : shapeGlobal({ axis: 'z', vertices: r }, pos, d, grid.off, grid.f).map((q) => [q[d.x], q[d.y]]));
+        o.of = edits.map(({ shape: s, more }) => ({ s, rings: [s.vertices, ...(more || [])].map((r) => xy(s, r)) }));
+        o.g.replaceChildren(...o.of.flatMap(({ s, rings }) => { const to = rings.map((r) => `M${r.map((q) => q.join(' ')).join('L')}${s.closed ? 'Z' : ''}`).join(''); return [['#000', 4], [outlineColor(s), 2.5]].map(([c, w]) => { const l = document.createElementNS(SVG, 'path'); l.setAttribute('d', to); l.setAttribute('stroke', c); l.setAttribute('stroke-width', w); l.setAttribute('stroke-dasharray', '8 6'); l.setAttribute('vector-effect', 'non-scaling-stroke'); return l; }); })); nameDashed(o); o.own = own.map(({ shape: s }) => ({ rings: [few(xy(s, s.vertices))], closed: true, size: null }));
+      }
+      const pos = panel.position().slice(), box = el.getBoundingClientRect(), at = (x, y) => { pos[d.x] = x; pos[d.y] = y; const c = clientOf(panel, pos); return [c[0] - box.left - el.clientLeft, c[1] - box.top - el.clientTop]; }, [O, X, Y] = [at(0, 0), at(1000, 0), at(0, 1000)];
+      const m = [(X[0] - O[0]) / 1000, (X[1] - O[1]) / 1000, (Y[0] - O[0]) / 1000, (Y[1] - O[1]) / 1000, ...O]; o.g.setAttribute('transform', `matrix(${m.join(' ')})`); putTags(o, el, m);
+    }
+  }
+  // The name of each dashed outline and the image that it was drawn on. Without room for it, the label at the pointer says it (shapesAt)
+  const TAG = 'position:absolute;left:0;top:0;padding:1px 6px;border:1.5px solid;border-radius:4px;color:#fff;background:rgba(20,21,26,.86);font:12px/1.4 system-ui,sans-serif;white-space:nowrap;visibility:hidden';
+  const few = (r) => { const n = Math.ceil(r.length / 200); return n > 1 ? r.filter((_, k) => k % n === 0) : r; };
+  function nameDashed(o) {
+    const names = naming ? naming.names() : new Map(); o.tags.replaceChildren(...o.of.map((q) => {
+      const t = document.createElement('div'); t.dataset.of = q.s.id; t.textContent = `${shownText(names.get(q.s.id) ?? named(q.s.label), 28)} · ${shortImage(q.s)}`; t.style.cssText = TAG; t.style.borderColor = outlineColor(q.s); return t; }));
+    o.of.forEach((q, i) => { const t = o.tags.children[i]; q.size = [t.offsetWidth, t.offsetHeight]; q.few = q.rings.map(few); });
+  }
+  function putTags(o, el, m) {
+    const to = ([x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]], places = placeTags([...o.of.map((q) => ({ rings: q.few, closed: q.s.closed, size: q.size })), ...o.own].map((q) => ({ ...q, rings: q.rings.map((r) => r.map(to)) })), [4, 4, el.clientWidth - 4, el.clientHeight - 4]);
+    places.slice(0, o.of.length).forEach((p, i) => { const t = o.tags.children[i].style; t.visibility = p ? 'visible' : 'hidden'; if (p) t.transform = `translate(${p.map((v) => `${Math.round(v)}px`).join()})`; });
+  }
+  const dashSoon = () => { dashRaf ||= requestAnimationFrame(() => { try { drawDashed(); } catch (e) { dashRaf = 0; /* the views are being rebuilt: the next picture asks again */ } }); };
+  core.viewer.display?.updateFinished?.add(dashSoon);
+  /** the dashed shapes at a point of the window: `line`: its line is near; else the point is inside, and not in a hole. area: in pixels of the screen, 0 for an open line */
+  function dashedAt(panel, p, reach_) {
+    const o = dashes.get(panel.element); if (!o) return []; const d = dimIdx(), far = pointerGlobal(panel, p[0] + reach_, p[1]), low = pointerGlobal(panel, p[0], p[1] + reach_), g = pointerGlobal(panel, ...p), max = Math.hypot(far[d.x] - g[d.x], far[d.y] - g[d.y]), at = [g[d.x], g[d.y]];
+    const unit = reach_ ** 2 / Math.abs((far[d.x] - g[d.x]) * (low[d.y] - g[d.y]) - (far[d.y] - g[d.y]) * (low[d.x] - g[d.x]));   // pixels of the screen in one voxel of the plane, which need not be square
+    return o.of.flatMap(({ s, rings }) => {
+      const b = boxOf(rings); if (at[0] < b.u[0] - max || at[0] > b.u[1] + max || at[1] < b.v[0] - max || at[1] > b.v[1] + max) return [];
+      const near = Math.min(...rings.map((r) => nearestEdge(r, s.closed, at).d)), line = near <= max, inside = s.closed && rings.filter((r) => pointInPolygon(r, at)).length % 2; return line || inside ? [{ s, d: near, line, area: s.closed ? b.area * unit : 0 }] : [];
+    });
   }
   // the shape under a point of a panel: the nearest vertex or edge, else the smallest closed shape around it
   function pickShape(panel, p) {
@@ -803,7 +869,14 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   /** what of the selected shape is at a point of a panel */
   const handleAt = (panel, p) => { const e = sel && grid && store.shapeEdit(sel.id), s = e && !hidden.has(sel.id) && e.shape; return s && takes(panel) && showsPlane(panel, s) ? hitShape(panel, s, p) : null; };
   function clickAt(panel, p) {
-    const hit = pickShape(panel, p), found = hit ? null : proposalAt(panel, p); if (found) { if (sel) select(null); api.chooseProposal(found.id); return; } if (!hit) { if (sel) { select(null); note('trace: nothing selected', 'Nothing is selected.'); } return; }
+    // a line near the point first, of this image before those of others; then the smallest shape of this image around it; then a proposal; then the smallest dashed one
+    const hit = pickShape(panel, p), there_ = hit && hit.h.d < Infinity ? [] : dashedAt(panel, p, EDGE_PX * reach), found = hit ? null : proposalAt(panel, p);
+    const other = there_.filter((q) => q.line).sort((a, b) => a.d - b.d)[0] || (hit || found ? null : there_.sort((a, b) => a.area - b.area)[0]);
+    if (other) {                                                                 // drawn on another image: it is chosen in the view of that image, and changed only there
+      const { s } = other, there = !!panelOf(s); select(s.id); const what = `was drawn on the ${nameOfImage(s)}`;
+      note(`trace: selected a ${s.kind} that ${what}`, `${sentence(named(s.label)).slice(0, -1)} ${what}. ${there ? 'Change it there' : `To change it, show the ${nameOfImage(s)} in a view`}.`); return;
+    }
+    if (found) { if (sel) select(null); api.chooseProposal(found.id); return; } if (!hit) { if (sel) { select(null); note('trace: nothing selected', 'Nothing is selected.'); } return; }
     const s = hit.s; if (sel && sel.id === s.id) return; select(s.id, panel);
     note(`trace: selected a ${s.kind} of ${s.vertices.length} points (${className(s.cls)}) ${whereOf(s)}`, `${sentence(named(s.label)).slice(0, -1)} is selected. Drag a point, or drag the outline to add one.`);
   }
@@ -1619,6 +1692,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     filled() { let shapes = 0, n = 0, loose = 0; for (const e of store.edits) { if (e.shape && e.shape.fill) { shapes++; if (cuts(e.shape)) n++; } else if (heldByNone(e)) loose++; } return { shapes, cuts: n, loose }; },
     setFillShown(on, alpha) { setFillAlpha(on ? alpha : 0); if (besides.size) { hideRev++; sidesChanged(); } if (on === fillShown) return; fillShown = on; if (store.edits.some((e) => e.shape && cuts(e.shape))) refreshLayers(); },
     at: shapesAt,
+    set naming(f) { naming = f; dashSoon(); },
     selection: () => (sel ? { id: sel.id, vertex: sel.vertex } : null),
     edit: (id, op) => (shapesOut() ? shapesBack().then(() => editShape(id, op)) : editShape(id, op)), deleteKey,
     // the regions list (#149): every shape with what the list shows, and whether its plane passes through the current position

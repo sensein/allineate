@@ -40,7 +40,6 @@ const ctx: SanitizeContext = {
   zarrIds: new Set([A, B]),
   stains: new Set(['YO', 'NN']),
   models: new Set(['hier_cells', 'hier_vessels', 'hier_regions', 'cells', 'cells_x2', 'fable_blobs_v2']),
-  refKinds: new Set(['nd_cellpose', 'nd_stardist']),
 };
 const slabSrc = { ids: [A, B], virtual: true, seams: false };
 const stripSrc = { ids: [A], virtual: false, seams: false };
@@ -73,20 +72,6 @@ const P = {
   },
   regions: { kind: 'regions', level: 5, zl: 3, box: [0, 100, 0, 120], rec: { lo: 4, hi: 9, gamma: 1 }, src: stripSrc },
   hregions: { kind: 'hregions', level: 4, zl: 10, box: [5, 90, 7, 400], src: slabSrc },
-  ref: {
-    kind: 'nd_cellpose',
-    model: 'nd_cellpose',
-    level: 0,
-    box: [0, 192, 0, 192],
-    zA: 3,
-    zB: 4,
-    zA2: 3,
-    zB2: 4,
-    diamUm: 10,
-    norm: { lo: 1.2, hi: 7.9 },
-    rec: null,
-    src: stripSrc,
-  },
   py: {
     kind: 'py',
     name: 'blobs',
@@ -153,7 +138,7 @@ describe('sanitizeState: what loads as is', () => {
     expect(r.refused).toEqual([]);
     expect(r.ask).toEqual([]);
     expect(names(r)).toEqual(['slab', 'strip', ...Object.keys(P), 'points', 'trace outlines']);
-    expect(r.runs.map((x) => x.kind)).toEqual(['cells', 'vessels', 'regions', 'hregions', 'nd_cellpose', 'py', 'trace']);
+    expect(r.runs.map((x) => x.kind)).toEqual(['cells', 'vessels', 'regions', 'hregions', 'py', 'trace']);
     expect(r.state.layers![0]).toEqual(image());
     expect(r.state.position).toEqual([10, 20, 30]);
   });
@@ -462,10 +447,18 @@ describe('sanitizeState: malformed or out-of-range run parameters', () => {
     expect(refusedRun(null, ctx, `precomputed://${SITE}virtual/seg/${encodeParams(P.hregions)}.ab1.`)).toMatch(/stamp/);
   });
   it('unknown kinds and models', () => {
-    expect(refusedRun({ ...P.hregions, kind: 'mystery' })).toMatch(/neither a built-in kind nor a reference model/);
+    expect(refusedRun({ ...P.hregions, kind: 'mystery' })).toMatch(/this page does not have the model that made it \("mystery"\)/);
     expect(refusedRun({ ...P.cells, model: 'no_such_model' })).toMatch(/model: "no_such_model" is not a known model/);
     expect(refusedRun({ ...P.cells, family: 'nope' })).toMatch(/family/);
-    expect(refusedRun({ ...P.ref, model: 'hier_cells' })).toMatch(/model: must equal kind/);
+  });
+  it('a link with a layer of a model this page no longer has: that layer is left out with its name, the image stays', () => {
+    // what the page wrote for the Neurodesk reference models until December 2026 (#646)
+    const gone = { ...P.cells, family: undefined, kind: 'nd_cellpose', model: 'nd_cellpose', diamUm: 10, norm: null, rec: null };
+    const r = sanitizeState(state(image(), seg('reference cells', JSON.parse(JSON.stringify(gone)))), ctx);
+    expect(names(r)).toEqual(['slab']);
+    expect(r.refused).toHaveLength(1);
+    expect(r.refused[0]).toMatchObject({ layer: 'reference cells' });
+    expect(r.refused[0]!.reason).toMatch(/this page does not have the model that made it \("nd_cellpose"\)/);
   });
   it('levels, boxes and z ranges', () => {
     expect(refusedRun({ ...P.hregions, level: RUN_LIMITS.levels })).toMatch(/level: an integer from 0 to 15/);
@@ -479,8 +472,6 @@ describe('sanitizeState: malformed or out-of-range run parameters', () => {
     expect(refusedRun({ ...P.cells, zA2: 5 })).toMatch(/margins must enclose/);
     expect(refusedRun({ ...P.cells, zA2: 0, zA: 0, zB: 400, zB2: 400 })).toMatch(/more than 256 planes/);
     expect(refusedRun({ ...P.regions, rec: { lo: 'x', hi: 9, gamma: 1 } })).toMatch(/rec\.lo/);
-    expect(refusedRun({ ...P.ref, diamUm: 0 })).toMatch(/diamUm/);
-    expect(refusedRun({ ...P.ref, norm: [1, 2] })).toMatch(/norm/);
   });
   it('with the volume known: levels, boxes and planes must lie inside it', () => {
     const known: SanitizeContext = { ...ctx, levelsOf: (s) => (s.ids.join('+') === `${A}+${B}` ? pyramid : null) };
@@ -819,7 +810,7 @@ describe('checkRunParams, classifySource and helpers', () => {
   });
   it('run parameters as every earlier version of the page wrote them still pass (older links are not refused, no 422)', () => {
     // Since links first carried runs (commit fc0ee7b, "Shareable views"), each kind has written the keys checkRunParams requires:
-    // cells / vessels with zA2 / zB2 (rec optional since 504d109), regions with zl and rec, reference models (2a3532b), Python
+    // cells / vessels with zA2 / zB2 (rec optional since 504d109), regions with zl and rec, Python
     // (afefa63) with view.zl, hregions (504d109), traced labels (c9dcdfb); boxes and planes were always whole numbers. Model ids are
     // checked against this site's real lists, which still hold every id those versions could write.
     const demo = (f: string) => JSON.parse(fs.readFileSync(new URL(`../../../demo/models/${f}`, import.meta.url), 'utf8')) as unknown;
@@ -828,7 +819,6 @@ describe('checkRunParams, classifySource and helpers', () => {
     const site: SanitizeContext = {
       ...ctx,
       models: new Set([...Object.keys(demo('index.json') as object), ...reg]),
-      refKinds: new Set(reg.filter((id) => id.startsWith('nd_'))),
       registry: registryMap(entries), // their families' backends and tasks are checked too (#133)
     };
     const rec = { lo: 4.1234, hi: 9.0001, gamma: 1.2 };
@@ -870,34 +860,6 @@ describe('checkRunParams, classifySource and helpers', () => {
         zB: 11,
         zA2: 0,
         zB2: 15,
-        rec,
-        src: slabSrc,
-      },
-      {
-        kind: 'nd_cellpose',
-        model: 'nd_cellpose',
-        level: 0,
-        box: [0, 192, 0, 192],
-        zA: 3,
-        zB: 4,
-        zA2: 3,
-        zB2: 4,
-        diamUm: 10,
-        norm: null,
-        rec: null,
-        src: stripSrc,
-      }, // 2a3532b
-      {
-        kind: 'nd_vesselboost',
-        model: 'nd_vesselboost',
-        level: 1,
-        box: [0, 96, 0, 96],
-        zA: 0,
-        zB: 9,
-        zA2: 0,
-        zB2: 13,
-        diamUm: 8,
-        norm: { lo: 1, hi: 8 },
         rec,
         src: slabSrc,
       },

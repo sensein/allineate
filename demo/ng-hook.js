@@ -8,8 +8,7 @@ import { parseHier, isHier } from './hier.js';
 import { loadRegistry, runProblems, runSettings } from './registry.js';
 import { Zarr, Slab, clamp, CHUNK_CACHE, freeChunks, outOfMemory, PARTS } from './zarr.js';
 import { UNPACK } from './unpack.js';
-import { REF, fovNorm } from './nd/nd-seg.js';
-import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, partialText, isCancelled, throwIfCancelled, PROGRAM_BACKENDS, REF_BACKENDS } from './runtime.js';
+import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, partialText, isCancelled, throwIfCancelled, PROGRAM_BACKENDS } from './runtime.js';
 import { installTrace } from './trace-ui.js';
 import { installTouch } from './touch-ui.js';
 import { fractionalTransform } from './trace.js';
@@ -159,7 +158,7 @@ const notForFiles = (src, what) => { if (isFile(src)) throw new Error(`${what} c
 
 // ---- shared state (issue #69, security review #26 F4): what a link may make this page compute. Run parameters are checked against the
 // schema and the volume's own pyramid before anything opens (checkRunParams); a link regenerates at most a few layers without asking,
-// never downloads model weights without asking (reference models, exported networks: runWeights), and redraws traced outlines only in
+// never downloads model weights without asking (exported networks: runWeights), and redraws traced outlines only in
 // small numbers (RunBudget); the rest waits for the person (pendingRuns, asked by the shell; approveRuns). Python layers keep their own
 // review (pendingPy / approvePy).
 let runCtx = null;                                                              // zarr ids (assets.json), models and the registry, loaded before requests are served
@@ -322,8 +321,6 @@ window.__hwNg.registryError = REG_ERROR;
 const needRegistry = () => { if (REG_ERROR) throw new Error(REG_ERROR); };
 // The runtime runs the backends in a module Web Worker (demo/runtime-worker.js; the page stays responsive) or, where a worker
 // cannot run them, on the page. Python code reads the view through the page's Python bridge, so its backend lives here.
-// The execution provider of the reference models can be forced with ?ndep= (nd/nd-seg.js reads it in the worker).
-const ndep = new URLSearchParams(location.search).get('ndep') || globalThis.__hwNdEP;
 // Exported networks (backend 'onnx', issue #15): where weights listed by `name` are fetched from (?weights=<base URL>; entries with a
 // pinned `url`, as the U-Net's Hugging Face files, ignore it; sha256-checked wherever they come from), a forced execution provider
 // (?ortep=webgpu|wasm) and the weights' precision
@@ -332,7 +329,7 @@ const qs = new URLSearchParams(location.search), onnxOpt = { ...(globalThis.__hw
 if (qs.get('weights')) onnxOpt.weightsBase = qs.get('weights');
 if (qs.get('ortep')) onnxOpt.ep = qs.get('ortep');
 if (qs.get('precision')) onnxOpt.precision = qs.get('precision');
-runtime = new SegRuntime({ registry: REG, workerUrl: HERE('runtime-worker.js' + `?chunks=${room.models}` + (ndep ? `&ndep=${encodeURIComponent(ndep)}` : '')), modelsBase: HERE('models/'),
+runtime = new SegRuntime({ registry: REG, workerUrl: HERE('runtime-worker.js' + `?chunks=${room.models}`), modelsBase: HERE('models/'),
   pageBackends: { pyodide: pyBackend() }, onnx: onnxOpt });
 let device = null;
 try { device = await runtime.init(); } catch (e) { say('segmentation runtime unavailable: ' + e.message); }
@@ -370,14 +367,14 @@ function syncRun() { const s_ = document.getElementById('hw-m'), b_ = document.g
 // a registry key that is not in the select (retired, or named by a script) gets a hidden option of its own
 document.getElementById('hw-m').addEventListener('change', () => epForModel(document.getElementById('hw-m').value));
 function ensureOption(key) { const s_ = document.getElementById('hw-m'); if (key && ![...s_.options].some((o) => o.value === key)) { const o = new Option(key, key); o.hidden = true; s_.add(o); } return key; }
-// the run context (issue #69): zarr ids this site lists, program and registry model ids, reference-model kinds, and the checked registry's
+// the run context (issue #69): zarr ids this site lists, program and registry model ids, and the checked registry's
 // entries run parameters are checked against (backend, precision, tiling: runschema.ts, #133). Without assets.json no run is accepted.
 { let zarrIds = new Set(), stains = new Set(); try { const list = await siteAssets(); zarrIds = new Set(list.map((a) => a.zarr)); stains = new Set(list.map((a) => a.stain)); } catch (e) { say('could not load assets.json: segmentations from links are refused'); }
   // where exported networks' weights come from, as the runtime works it out (#58): registry paths against the site, file names against
   // models/weights/ or the page's ?weights= base; the consent prompt names the file's URL
   let weightsBase = HERE('models/weights/');
   try { if (onnxOpt.weightsBase) weightsBase = new URL(onnxOpt.weightsBase, location.href).href; } catch { /* keep the site's */ }
-  runCtx = { origin: 'link', zarrIds, stains, fileIds: fileVolumes, openZarrs: { has: (id) => { const z = ownZarr(); return !!z && zarrsIn(z).includes(id); } }, models: new Set([...Object.keys(index), ...REG.models.map((m) => m.id)]), refKinds: new Set(Object.keys(REF)),
+  runCtx = { origin: 'link', zarrIds, stains, fileIds: fileVolumes, openZarrs: { has: (id) => { const z = ownZarr(); return !!z && zarrsIn(z).includes(id); } }, models: new Set([...Object.keys(index), ...REG.models.map((m) => m.id)]),
     registry: registryMap(REG.models), siteBase: HERE('./'), weightsBase }; }
 const getProgram = async (k) => programs[k] ||= (async () => { const t = await (await fetch(HERE(`models/${index[k].file}`))).text(); return isHier(t) ? parseHier(t) : parseProgram(t); })();
 const sources = {};
@@ -569,7 +566,7 @@ async function standsBeside(b) {
 const sets = window.__hwNg.sets = installSetViews({ core, short: () => memory.lacked, drawing: (look) => !!traceApi && traceApi.hold(look ? '' : 'image'), tool: () => !!traceApi && traceApi.options().on && traceApi.options().tool !== 'edit' && !traceApi.moving,
   opened: (b) => { void standsBeside(b); }, shapesOn: (b) => traceApi && traceApi.sideLayers(b.drawOn.src.ids.join('+')) });   // the views of a slab's stains (#306)
 const align3d = window.__hwNg.align3d = installAlign3d({ core, drawing: () => !!traceApi && traceApi.hold('image') });   // two images that are open together, aligned by hand (#242); before tracing, whose tools wait meanwhile
-{ const t = installTrace({ core, traceLayers: () => core.layers().map((l) => segRun(l)).filter((q) => q && q.P.kind === 'trace'), volumeId: SegmentationStore.idOf, readable: segMeta, noStain: (el) => sets.noStain(el), imageIn: (el) => sets.imageIn(el), sidesChanged: () => sets.on && core.refreshViews(), unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && imageProblem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, placesOnScreen, placesFailed: (ids) => joinFailed.get(slabKey(ids)) || '', here: import.meta.url, fillAlpha: () => fillAlpha, setFillAlpha, segSource,
+{ const t = installTrace({ core, traceLayers: () => core.layers().map((l) => segRun(l)).filter((q) => q && q.P.kind === 'trace'), volumeId: SegmentationStore.idOf, readable: segMeta, noStain: (el) => sets.noStain(el), imageIn: (el) => sets.imageIn(el), shapesIn: (el) => sets.shapesIn(el), sidesChanged: () => sets.on && core.refreshViews(), unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && imageProblem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, placesOnScreen, placesFailed: (ids) => joinFailed.get(slabKey(ids)) || '', here: import.meta.url, fillAlpha: () => fillAlpha, setFillAlpha, segSource,
     segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev),   // under the site root, like every virtual volume URL
     linkGate: (P, est, id) => {                                                    // a link's traced outlines: redrawn without asking only under the budget (issue #69)
       const req = { kind: 'trace', download: pyP ? null : 'pyodide', outlines: est.outlines, voxels: est.voxels }, why = budget.take(id, req);
@@ -688,46 +685,39 @@ function pyBackend() {
 }
 
 // ---- a run from the view: plan the chosen registry model on the field of view (runtime planJob: level, box and z slab as the
-// acceptance gates checked them), add what the plan needs from the data (exposure window, reference-model normalization), run it
+// acceptance gates checked them), add what the plan needs from the data (exposure window), run it
 // (a new run: the backend picks the tiling, stored in the link), then show it by the model's output kind
 const NO_GPU = { maxStorageBufferBindingSize: 0, maxBufferSize: 0 };
 const REGION_COLORS = { 1: '#fde725', 2: '#aadc32', 3: '#5ec962', 4: '#21918c', 5: '#3b528b', 6: '#6e2896', 7: '#d7d7eb', 8: '#5ac878' };
 const LINE_SHADER = 'void main() { setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0); }';   // thin lines, no endpoint markers
-let refInfo = { ep: {} };
 function applyResult(specs, rec) { rebaseView(); applyHwLayers(specs, rec); }   // our own layer write is not a view change
 async function detect(ctx) {
   needRegistry();
   const { signal } = ctx, key = $('hw-m').value, entry = REG.models.find((m) => m.id === key);
   epForModel(key);
   if (!entry) throw new Error(`model '${key}' is not in the model registry`);
-  const ref = REF_BACKENDS.has(entry.backend), gpu = !!(device && device.gpu), onnx = entry.backend === 'onnx';
-  if (!gpu && !ref && !onnx) { say('no WebGPU: only the ONNX models (WASM) can run here'); return; }
+  const gpu = !!(device && device.gpu), onnx = entry.backend === 'onnx';
+  if (!gpu && !onnx) { say('no WebGPU: only the ONNX models (WASM) can run here'); return; }
   window.__hwNg.runs++;
   const j = core.state(), fov = await probeFov(), d = j.dimensions || {};
   if (!(d.x && d.y && d.z)) throw new Error('state has no x/y/z dimensions');
   const srcSpec = imageSource(j); notForFiles(srcSpec, 'models'); const src = await openSource(srcSpec), zarr = src.z, off = src.off, A = axisIdx(d);
   const gx0 = [fov.tl[A.x], fov.br[A.x]].sort((a, b) => a - b), gy0 = [fov.tl[A.y], fov.br[A.y]].sort((a, b) => a - b), gx = padRange(gx0), gy = padRange(gy0);
   if (!(gx[1] - gx[0] > 1 && gy[1] - gy[0] > 1)) throw new Error(`show the x-y plane (displayDimensions x, y, z and layout xy) [dims ${Object.keys(d)} x ${gx} y ${gy} tl ${fov.tl} br ${fov.br}]`);
-  // the programs the planner sizes levels and tiles with (the worker parses its own copy); reference models: their card and diameter
+  // the programs the planner sizes levels and tiles with (the worker parses its own copy)
   const parts = (entry.components || []).filter((c) => c !== 'exposure'), progs = parts.length ? await Promise.all(parts.map(getProgram)) : null;
-  const prog = PROGRAM_BACKENDS.has(entry.backend) ? await getProgram(key) : null, M = ref ? REF[key] : null;
+  const prog = PROGRAM_BACKENDS.has(entry.backend) ? await getProgram(key) : null;
   throwIfCancelled(signal);                                                      // a cancel ends the job at once; stop here too (no stale messages)
   const onnxRun = onnxOpt.precision ? { precision: onnxOpt.precision } : {};        // exported networks: the weights' precision is a run parameter (links keep it)
-  const diamUm = ref ? +window.__hwNg.diamUm || (M.kind === 'vessels' ? 8 : 10) : undefined;
-  const { plan, params, needs } = planJob(entry, { prog, progs, M, levels: zarr.levels, view: { gx: gx0, gy: gy0 }, lz: fov.c[A.z] - off[0], fovW: fov.w, off,
-    limits: runtime.deviceLimits() || NO_GPU, nz: Math.max(1, +$('hw-nz').value || 1), ...(ref ? { diamUm } : {}), ...(onnx ? onnxRun : {}), src: srcSpec });
+  const { plan, params, needs } = planJob(entry, { prog, progs, levels: zarr.levels, view: { gx: gx0, gy: gy0 }, lz: fov.c[A.z] - off[0], fovW: fov.w, off,
+    limits: runtime.deviceLimits() || NO_GPU, nz: Math.max(1, +$('hw-nz').value || 1), ...(onnx ? onnxRun : {}), src: srcSpec });
   if (!params) {
-    say(`zoom in first: ${entry.label} ${ref ? 'runs at full resolution and needs a field of view of about 1-3 mm' : entry.zoom_um_per_px ? `is declared for ${entry.zoom_um_per_px[0]}-${entry.zoom_um_per_px[1]} um/px` : 'needs a field of view of a few mm'} (this view is ${(plan.viewUmPerPx ?? plan.umPerPx).toFixed(0)} um/px)`);
+    say(`zoom in first: ${entry.label} ${entry.zoom_um_per_px ? `is declared for ${entry.zoom_um_per_px[0]}-${entry.zoom_um_per_px[1]} um/px` : 'needs a field of view of a few mm'} (this view is ${(plan.viewUmPerPx ?? plan.umPerPx).toFixed(0)} um/px)`);
     return;
   }
   const P = { ...params }, label = P.model || key, zl = P.zl ?? plan.zl, [y0, y1, x0, x1] = P.box;
   let rec = null;
   if (needs.exposure && gpu) { say(`${label}: streaming exposure window over ${x1 - x0}x${y1 - y0} voxels at level ${P.level}...`); rec = P.rec = await runtime.exposure(srcSpec, P.level, zl, P.box, signal); }
-  if (needs.norm) {                                                              // the model's own percentiles over the displayed plane of the whole field of view
-    say(`${key}: normalization window over the field of view...`);
-    const valid = new Uint8Array((y1 - y0) * (x1 - x0));                       // no data (padding, outside the strips) stays out of the window
-    P.norm = fovNorm(key, await zarr.crop(P.level, zl, zl + 1, y0, y1, x0, x1, valid, signal), valid); throwIfCancelled(signal);
-  }
   const R = await runtime.run(P, { signal, fresh: true, say, onProgress: (p) => {
     ctx.progress(p);
     if (p.ep) window.__hwNg.ep = p.ep;                                           // 'prepared' and each tile: the provider as soon as it is known
@@ -749,7 +739,7 @@ async function detect(ctx) {
     ...(R.info && R.info.epFallback ? { epFallback: R.info.epFallback } : {}) } : null;
   info.variant = R.variant || null;                                   // provenance: the weights, provider and precision the result was made with
   if (onnx) info.onnx = onnxInfo;                                    // execution provider, precision, weights, normalization
-  const c = { P, R, rec, j, d, off, zarr, umPerPx: plan.umPerPx, info, key, ref, M, diamUm, entry };
+  const c = { P, R, rec, j, d, off, zarr, umPerPx: plan.umPerPx, info, key, entry };
   if (P.kind === 'regions') showRegions(c); else if (P.kind === 'hregions') showHRegions(c); else showObjects(c);
   if (!R.complete) say(partialText(R));                                          // the last word: what was found is only a part (issue #421)
 }
@@ -774,9 +764,9 @@ function showHRegions({ P, R, off, zarr, umPerPx, info }) {
   window.__hwNg.last = { ...info, hregions: true, fov: [P.box[3] - P.box[2], P.box[1] - P.box[0]], counts: cnt };
 }
 // cells (one id per linked object, plus a hidden layer of object centres / extents) and vessels (class labels)
-function showObjects({ P, R, rec, j, d, off, zarr, umPerPx, info, key, ref, M, diamUm, entry }) {
+function showObjects({ P, R, rec, j, d, off, zarr, umPerPx, info, key, entry }) {
   const onnx = !!entry && entry.backend === 'onnx', semantic = onnx && entry.outputs.type === 'semantic';   // ONNX networks: a class mask or instances
-  const isVessel = ref ? M.kind === 'vessels' : P.kind === 'vessels' || semantic, f = 2 ** P.level, sL = zarr.levels[P.level].sp, L0 = zarr.levels[0], comps = R.comps;
+  const isVessel = P.kind === 'vessels' || semantic, f = 2 ** P.level, sL = zarr.levels[P.level].sp, L0 = zarr.levels[0], comps = R.comps;
   // voxel (run level, local) -> Neuroglancer global voxel (level 0 + translation); the radii are the measured 3-D extents.
   // Annotation space = the viewer's own dimensions in the same order (t, z, y, x): any other space reorders the global
   // dimensions and resets the view. Dimensions we do not segment (t) take the current position and radius 1.
@@ -785,17 +775,16 @@ function showObjects({ P, R, rec, j, d, off, zarr, umPerPx, info, key, ref, M, d
     const rad = { z: Math.max(1, c.rz * sL[0] / L0.sp[0]), y: Math.max(1, c.ry * sL[1] / L0.sp[1]), x: Math.max(1, c.rx * sL[2] / L0.sp[2]) };
     return { type: 'ellipsoid', id: 'd' + i, center: keys.map((kk, q) => (g[kk] !== undefined ? g[kk] : pos[q] || 0)), radii: keys.map((kk) => rad[kk] || 1) }; });
   // the segmentation (voxel labels) is the result; the object centres / extents are an optional, hidden annotation layer
-  const name = onnx ? `allineate ${entry.outputs.classes[0]} segmentation (${key})` : (isVessel ? 'allineate vessel segmentation' : 'allineate cell segmentation') + (ref ? ` (${key.replace('nd_', '')})` : '');
+  const name = onnx ? `allineate ${entry.outputs.classes[0]} segmentation (${key})` : isVessel ? 'allineate vessel segmentation' : 'allineate cell segmentation';
   const specs = [segLayer(name + (R.complete ? '' : PART_OF_VIEW), segSource(putSeg(P, R.blocks), off, P.level, zarr))]; notePart(P, R, off);
   if (!isVessel) specs.push({ type: 'annotation', name: LAYER, visible: false, annotationColor: '#ff3cc8', source: { url: 'local://annotations', transform: { outputDimensions: dimJSON } }, annotations: ann });
   applyResult(specs, rec);
-  if (ref && R.info) refInfo = R.info;                                           // ONNX Runtime version / execution provider, as reported where it ran
   const nz = P.zB - P.zA, tiles = `${R.nUsed} tile${R.nUsed === 1 ? '' : 's'}${R.cached ? `, ${R.cached} from cache` : ''}`;
-  const oi = info.onnx || {}, how = onnx ? `ONNX Runtime ${oi.ep} ${oi.precision}${oi.epFallback ? ` (${oi.epFallback})` : ''}, ${R.seconds.toFixed(0)} s` : ref ? `object diameter ${diamUm} um, ${R.seconds.toFixed(0)} s, ${JSON.stringify(refInfo.ep)}` : (rec ? `exposure gamma ${rec.gamma.toFixed(2)}` : 'in-model contrast normalisation');
-  say(`segmentation: ${semantic ? entry.outputs.classes[0] + ' mask' : isVessel ? 'vessel mask' : ann.length + (onnx ? ' nuclei' : ' cells')} over ${ref || onnx ? P.zB2 - P.zA2 : nz} planes (${P.model}, level ${P.level}, ${umPerPx.toFixed(1)} um/px, ${how}, ${tiles})`);
+  const oi = info.onnx || {}, how = onnx ? `ONNX Runtime ${oi.ep} ${oi.precision}${oi.epFallback ? ` (${oi.epFallback})` : ''}, ${R.seconds.toFixed(0)} s` : (rec ? `exposure gamma ${rec.gamma.toFixed(2)}` : 'in-model contrast normalisation');
+  say(`segmentation: ${semantic ? entry.outputs.classes[0] + ' mask' : isVessel ? 'vessel mask' : ann.length + (onnx ? ' nuclei' : ' cells')} over ${onnx ? P.zB2 - P.zA2 : nz} planes (${P.model}, level ${P.level}, ${umPerPx.toFixed(1)} um/px, ${how}, ${tiles})`);
   window.__hwNg.last = { ...info, n: ann.length, model: P.model, planes: nz, fov: [P.box[3] - P.box[2], P.box[1] - P.box[0]],
     zspan: ann.length ? [Math.min(...comps.map((c) => c.z)), Math.max(...comps.map((c) => c.z))] : null, meanRz: comps.length ? comps.reduce((a_, c) => a_ + c.rz, 0) / comps.length : 0,
-    edgeZ: comps.filter((c) => c.edgeZ).length, ...(ref ? { ref: { key, diamUm, seconds: R.seconds, nTiles: R.nTiles, ...refInfo } } : {}) };
+    edgeZ: comps.filter((c) => c.edgeZ).length };
 }
 const $ = (id) => document.getElementById(id);
 // A run from the view goes to the runtime's 'view' lane, which holds one job: a newer run (the button, continuous mode) replaces a
@@ -1126,7 +1115,6 @@ const contrastsNow = () => { try { setContrasts(); } catch (e) { /* the layers a
 viewer.navigationState.position.changed.add(contrastsNow); viewer.layerManager.layersChanged.add(contrastsNow); setInterval(contrastsNow, 300);
 window.__hwNg.setSegAlpha = setSegAlpha; window.__hwNg.getSegAlpha = () => segAlpha;
 window.__hwNg.setDepth = (n) => { $('hw-nz').value = String(n); };
-window.__hwNg.diamUm = 10; window.__hwNg.setDiam = (um) => { window.__hwNg.diamUm = +um || 10; };   // declared object diameter for the reference models
 // now = false: continuous mode is on from the next change of the view (a new slab), without a run at once
 window.__hwNg.setAuto = (on, key, now = true) => { if (key) { $('hw-m').value = ensureOption(key); syncRun(); } $('hw-auto').checked = !!on; if (on && now) run(); };
 // Shared state that reaches this page (issue #69) is checked like a link: what the app page would refuse or ask about is left out

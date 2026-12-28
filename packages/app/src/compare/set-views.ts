@@ -329,6 +329,7 @@ export function installSetViews(o: SetViewsOptions) {
     const v = set!.views[i]!;
     if (l.name.startsWith(BESIDE)) return false; // made anew over its picture (shapes)
     if (v.show.some(isNear)) return false;
+    if (isLabel(l) && besideIn(v.show)) return false; // the shapes of the stains are dashed there (demo/trace-ui.js, #461)
     if (!v.over || (!isResultLayer(l) && !isLabel(l))) return true;
     if (isLabel(l) && !quick) return true; // in Annotate one sees what one draws, in every view
     return v.over.includes(isLabel(l) ? LABELS : resultOver(l.name));
@@ -1145,6 +1146,12 @@ export function installSetViews(o: SetViewsOptions) {
     /** in the view here no stain is drawn: a picture beside the stains, where shapes are not drawn or changed */
     noStain(target: EventTarget | null): boolean {
       return !!pictureAt(target);
+    },
+    /** the view here shows shapes: not one of another slab, and in Explore not one without labels */
+    shapesIn(target: EventTarget | null): boolean {
+      const k = set ? viewAt(target) : -1;
+      const v = k < 0 ? null : set!.views[seen()[k]!]!;
+      return !v || (!v.show.some(isNear) && (!quick || !v.over || v.over.includes(LABELS)));
     },
     /** the picture beside the stains that the view here shows, when a person can draw on it: as the page names it */
     imageIn(target: EventTarget | null): string | null {

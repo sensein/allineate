@@ -141,6 +141,8 @@ interface TraceLike extends NonNullable<RunHook['trace']> {
   /** the shapes whose area holds a point of the frame (client pixels), the smallest first; null while the person draws or drags */
   at?(x: number, y: number): ShapeAt[] | null;
   readonly did?: string;
+  /** what the page calls the shapes and the stains, for the names on dashed outlines */
+  naming?: { names(): Map<string, string>; stain(): string };
   /** every shape as the list shows it */
   regions?(): Region[];
   /** how many shapes of the saved file wait for the person's approval of their layer, after a reload (#531) */
@@ -522,7 +524,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const dataSec = section('Data', true);
   adopt(dataSec, ['stain', 'sub', 'sample', 'session', 'mode', 'strip']);
   const modelSec = section('Model', true);
-  adopt(modelSec, ['model', 'modelstain', 'showexp', 'expwarn', 'modelnote', 'diam', 'depth', 'runrow', 'modelreads', 'auto']);
+  adopt(modelSec, ['model', 'modelstain', 'showexp', 'expwarn', 'modelnote', 'depth', 'runrow', 'modelreads', 'auto']);
   const displaySec = section('Display', true);
   adopt(displaySec, ['segalpha', 'fit', 'regen']);
   const aboutSec = section('Info and about', true);
@@ -2840,6 +2842,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       byId<HTMLIFrameElement>('ng')?.contentWindow?.addEventListener('keydown', onKey, true);
       byId<HTMLIFrameElement>('ng')?.contentWindow?.addEventListener('pointerdown', () => closePop(), true);
       const page = byId<HTMLIFrameElement>('ng')?.contentDocument;
+      const trace = shell.hook()?.trace;
+      if (trace) trace.naming = { names: () => annots.names(), stain: () => shell.current?.at?.stain ?? '' };
       if (page)
         labelAtPointer(
           page,

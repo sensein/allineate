@@ -81,10 +81,10 @@ Read "stable" narrowly, once a model passes:
 - **Coverage of the test data is narrow.** Only the reference strips (YO, NN and LEC of one subject) were tested.
 
 Retired models are hidden from the menu: every program with hand-written weights (`fable_blobs_v2`, `fable_vessels_v2`,
-`hier_cells`, `hier_vessels`, `hier_regions` since #177, and earlier ones of the pilot), and the Neurodesk reference models
-(Cellpose, StarDist, cellfinder, VesselBoost), which fail coverage under the hook's tile cap. Their files stay in
+`hier_cells`, `hier_vessels`, `hier_regions` since #177, and earlier ones of the pilot). Their files stay in
 `demo/models/`, so an old link or project file that names one still opens, and its result layers are computed as before. The
-model is labeled "retired" and is not re-run automatically.
+model is labeled "retired" and is not re-run automatically. The Neurodesk reference models (Cellpose, StarDist, cellfinder,
+VesselBoost) are gone (#646): a link that names one opens the image and says so.
 
 ## What is in progress (not yet part of the product)
 
@@ -186,8 +186,7 @@ declare `Apache-2.0`.
 The image data is [DANDI:000108](https://dandiarchive.org/dandiset/000108), read chunk by chunk from the public S3 bucket
 under the license stated on its DANDI page. Only small derived samples are committed (the snapshot bank's public sample
 and figures in `docs/`); the volumes stay on DANDI. Neuroglancer is built from a pinned commit
-and is not committed. The retired reference models fetch their weights at run time from revision-pinned, checksummed
-URLs, under their own licenses (listed in the registry), and ship none here.
+and is not committed.
 
 ## Credits and citation
 

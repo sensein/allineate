@@ -1,11 +1,10 @@
 // Backends that run in this JavaScript context: the runtime's worker (worker.ts), or the page when no worker can be used.
-// They wrap the pilot's engines (demo/engine.js, demo/hier.js through demo/seg.js; demo/nd/nd-seg.js) without changing what
+// They wrap the pilot's engines (demo/engine.js, demo/hier.js through demo/seg.js) without changing what
 // they compute: a tile is the pilot's tile (same crop, same program, same labelling), only the orchestration moved to the
 // runner. Browser-only (WebGPU, fetch, the zarr reader); the pure logic they use is unit-tested in node.
 import { GPUEngine, parseProgram, type Program } from '@legacy/engine.js';
 import { isHier, parseHier, type HierProgram } from '@legacy/hier.js';
 import { components3 } from '@legacy/instances.js';
-import { REF, ndInfo, ndJobStart, refTile } from '@legacy/nd/nd-seg.js';
 import { FAMILIES } from '@legacy/route.js';
 import { adjustLogVol, labelVolume, recommendExposure, segRegion, segVolume, type VolumeLike } from '@legacy/seg.js';
 import { Slab, Zarr } from '@legacy/zarr.js';
@@ -13,7 +12,7 @@ import { Joins, type JoinAsset } from '@hwseg/core';
 import type { Backend, BackendCapabilities, Detection, PreparedJob, TileContext, TileOutput } from '../backend.js';
 import { ByteLru } from '../cache.js';
 import { throwIfCancelled } from '../cancel.js';
-import { ONNX_BACKENDS, PROGRAM_BACKENDS, REF_BACKENDS, tilingFor } from '../geometry.js';
+import { ONNX_BACKENDS, PROGRAM_BACKENDS, tilingFor } from '../geometry.js';
 import type { JobDescription, JobSource } from '../job.js';
 import { chooseProviders, readCapped } from '../onnx.js';
 import { OnnxBackend, type CropVolume, type OrtLike } from './onnx.js';
@@ -206,7 +205,7 @@ export class LocalBackends {
     this.volumes = new Volumes(modelsBase);
   }
 
-  /** create the WebGPU device (once); the reference models run without one */
+  /** create the WebGPU device (once); the exported networks can run without one */
   init(): Promise<DeviceInfo> {
     return (this.info ??= (async (): Promise<DeviceInfo> => {
       const gpu = (globalThis.navigator as { gpu?: { requestAdapter(): Promise<unknown> } } | undefined)?.gpu;
@@ -256,7 +255,6 @@ export class LocalBackends {
     let b = this.backends.get(id);
     if (!b) {
       if (PROGRAM_BACKENDS.has(id) || id === 'composite') b = this.programBackend(id);
-      else if (REF_BACKENDS.has(id)) b = this.refBackend(id);
       else if (ONNX_BACKENDS.has(id)) b = this.onnxBackend();
       else throw new Error(`no backend '${id}' in this context`);
       this.backends.set(id, b);
@@ -421,56 +419,5 @@ export class LocalBackends {
       }
     }
     return { lab, z0: zl, z1: zl + 1, n: 0, extra: { tis, wm } };
-  }
-
-  private refBackend(id: string): Backend {
-    return {
-      id,
-      prepare: async (job: JobDescription): Promise<PreparedJob> => {
-        await this.init();
-        const vol = await this.volumes.open(job.src);
-        const M = REF[job.kind];
-        if (!M) throw new Error(`unknown reference model ${job.kind}`);
-        ndJobStart(job.kind);
-        const t = tilingFor(job, { backend: id, levels: vol.levels, M, viewIndependent: false, fresh: !!job.fresh });
-        // the provider is known once the model's session exists (an earlier job); each tile reports the one it ran on
-        const { ep } = ndInfo(job.kind);
-        return {
-          key: job.key,
-          core: t.core,
-          halo: t.halo,
-          align: t.align,
-          bounds: t.bounds,
-          caps: caps(id, false, false),
-          ...(ep ? { variant: { ep } } : {}),
-        };
-      },
-      runTile: async (prep, job, tile, ctx = {}): Promise<TileOutput> => {
-        const vol = await this.volumes.open(job.src);
-        const P = job.params;
-        const M = REF[job.kind]!;
-        const ves = M.kind === 'vessels';
-        const [Y0, Y1, X0, X1] = tile.read;
-        const { zA2, zB2 } = job.z;
-        const Z = zB2 - zA2;
-        const H = Y1 - Y0;
-        const W = X1 - X0;
-        const data = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1, undefined, ctx.signal);
-        throwIfCancelled(ctx.signal);
-        const say = ctx.say ?? (() => {});
-        const r = await refTile(job.kind, data, [Z, H, W], vol.levels[job.level]!.sp, {
-          diamUm: P.diamUm as number,
-          norm: (P.norm as Rec | null) ?? null,
-          idBase: 0,
-          say,
-          onPlane: (k, n) => say(`${job.kind}: plane ${k}/${n}`),
-        });
-        const full = ves ? r.cls! : r.lab!;
-        const objs = ves ? [] : keepObjects((r.objs ?? []) as unknown as Detection[], tile, job);
-        const info = ndInfo(job.kind) as unknown as Record<string, unknown>;
-        const variant = typeof info.ep === 'string' ? { variant: { ep: info.ep } } : {};
-        return { lab: cropToCore(u32(full), tile.read, tile.core, Z), z0: zA2, z1: zB2, n: ves ? 0 : (r.n ?? 0), objs, info, ...variant };
-      },
-    };
   }
 }
