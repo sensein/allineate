@@ -5,6 +5,11 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### Brain regions over all slabs on the MRI
+
+The view of all slabs on their MRI now has **Regions** in **Display**, off at first: outlines and names on the xy, xz and yz views, over the MRI and
+over the stains, and **Fill** on every cut. The choice stays when you open a slab and come back.
+
 ### The MRI beside a slab shows its own regions
 
 With **Regions** on, the MRI beside a slab has the outlines that were made on it. Until now it had those of the slab, which lie a little off it.
