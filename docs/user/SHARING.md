@@ -112,7 +112,9 @@ the very file **Omit my current name** writes, with its field. The fields are th
 - and, as free text that can hold a name, `provenance[].notes`.
 
 It also says what else is kept as written: version messages (not the one a project saved without names records), the
-pseudonymous author ids in merged label set names (`<task>__<id>`), and signing records.
+pseudonymous author ids of a merged file, and signing records. These ids are in the names of its label sets (`<task>__<id>`) and in
+the ids of its shapes (`<id>/<shape>`), and so also in a link that you copy while the file is open. For a shape that you draw in a
+merged file, the page makes the id from your name, unless you omit it.
 
 For example: you load a file by Alice that holds a merged record, trace as Bob, and omit your name. The file then has
 `anonymous` for your records, and still names Alice, her author id, her display name and her original annotator name. An

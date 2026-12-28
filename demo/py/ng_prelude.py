@@ -455,7 +455,7 @@ class trace:
                 continue
             task = e["task"]
             if task not in doc.label_sets:
-                doc.add_label_set(task, task)
+                doc.add_label_set(task, task.split(L.MERGE_SET_SEP)[0])  # regions__ana: a new person's set in a merged file (#453)
             elif doc.label_sets[task].kind != "semantic":
                 raise L.SchemaError(f"label set {task!r} in the loaded document is not semantic; tracing paints semantic sets")
             z0, y0, x0, nz, ny, nx = (int(v) for v in e["box"])
@@ -480,7 +480,7 @@ class trace:
             sid = st.get("id")
             extra = {k: st[k] for k in ("author", "created") if isinstance(st.get(k), str) and st[k]}
             if st.get("label"):
-                extra["label"] = trace._shape_label(L, task, st)
+                extra["label"] = trace._shape_label(L, trace._list(doc, task), st)
             doc.add_annotation(typ, int(st["cls"]), prov_for(e), geom, label_set=task,
                                properties=props, ann_id=sid if sid and sid not in doc.annotations else None, **extra)
         L.join_same_shapes(doc.annotations.values())                     # a comment on one copy of a shape is in all (#469)
@@ -736,10 +736,12 @@ class trace:
         except (ValueError, MemoryError):
             return {"why": f"the filled shapes of label set {name} are too large or too detailed to split into its shapes here"}
         masks = {k: v for k, v in filled.items() if v is not None and k not in cover}
+        if touched is not None and touched != "other":
+            return {"set": ls, "masks": {a.id: masks[a.id] for a in shapes if a.id in masks}, "touched": touched, "cover": cover}
+        if (level := trace._drawn_at(doc, shapes)) is not None:          # a merge of files of different levels
+            return {"why": f"shapes of label set {name} were drawn at level {level} of the image, and this file has level {doc.volume.level}"}
         if touched == "other":
             return {"why": other}
-        if touched is not None:
-            return {"set": ls, "masks": {a.id: masks[a.id] for a in shapes if a.id in masks}, "touched": touched, "cover": cover}
         return {"why": trace._why_not_split(doc, name, shapes, masks)}
 
     @staticmethod
@@ -911,6 +913,18 @@ class trace:
         return lab, prov
 
     @staticmethod
+    def _drawn_at(doc, shapes):
+        """The level of the image that a shape was drawn at, when that is not the level of the file; else None. A merge puts the
+        labels of all levels on the finest one (hwseg.merge.common_grid), where the voxels of a coarser shape are larger blocks
+        than its outline fills there."""
+        for a in shapes:
+            traced = a.properties.get("tool") == "trace"
+            at = a.properties.get("level") if traced else (doc.provenance[int(a.prov)].params or {}).get("level")
+            if isinstance(at, int) and at != doc.volume.level:
+                return at
+        return None
+
+    @staticmethod
     def _why_not_split(doc, name, shapes, masks):
         """Why painting the shapes of label set `name` in order does not give the set back, as far as the file tells."""
         if any(isinstance(a.properties.get("params"), dict) and a.properties["params"].get("custom_fill") for a in shapes):
@@ -924,7 +938,12 @@ class trace:
         return f"the shapes of label set {name} were filled another way than this page fills them (for example by the label library)"
 
     @staticmethod
-    def _view(L, a):
+    def _list(doc, name):
+        """The list of a label set's labels: its task. A merged file has a set for each person, such as regions__alice (#453)."""
+        return doc.label_sets[name].task if name in doc.label_sets else name
+
+    @staticmethod
+    def _view(L, doc, a):
         """What load() gives the page of a shape besides its place: kind, mode, fill, label and, when the file has them, params,
         and the color and name of a traced shape."""
         traced = a.properties.get("tool") == "trace"
@@ -933,7 +952,7 @@ class trace:
             kind = "freehand" if a.type == "polygon" else "line"
         fill = a.properties.get("fill", True)                           # false: an outline alone, as hwseg.labels reads it
         v = {"kind": kind, "mode": a.properties.get("mode", "add"), "fill": (fill if isinstance(fill, bool) else True) and a.type == "polygon",
-             "label": a.label if a.label and not L._validate_label(a.label, "label") else _fallback_label(L, a.label_set, a.cls)}
+             "label": a.label if a.label and not L._validate_label(a.label, "label") else _fallback_label(L, trace._list(doc, a.label_set), a.cls)}
         if a.properties.get("params"):
             v["params"] = a.properties["params"]
         c = a.properties.get("color")
@@ -1070,7 +1089,7 @@ class trace:
                 doc.annotations.pop(sid)
                 continue
             st, (typ, geom, props, same, cls) = e["shape"], info[sid]
-            view = trace._view(L, a)
+            view = trace._view(L, doc, a)
             keep = dict(a.properties)                                    # what the page did not change stays as the file has it
             for k in ("mode", "kind", "fill", "params", "color", "name", "number"):
                 if (k in props) == (k in view) and props.get(k) == view.get(k):
@@ -1085,7 +1104,7 @@ class trace:
                 if isinstance(st.get("edited"), str) and 0 < len(st["edited"]) <= 40:
                     keep["edited"] = st["edited"]
             author = trace._first_author(doc, a)
-            label = a.label if st.get("label") == view["label"] else trace._shape_label(L, a.label_set, st)
+            label = a.label if st.get("label") == view["label"] else trace._shape_label(L, trace._list(doc, a.label_set), st)
             pid = prov_for(e) if (sid in drawn or not same or cls != a.cls) and not trace._kept(doc, a) else a.prov
             doc.annotations.pop(sid)
             doc.add_annotation(typ, cls, pid, geom, ann_id=sid, label_set=a.label_set, instance=a.instance,
@@ -1183,7 +1202,7 @@ class trace:
         for a in sorted((a for a in doc.annotations.values() if trace._is_shape(a)), key=lambda a: a.created or ""):
             ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
             axis, index, vertices = trace._on_grid(doc, a)
-            o = {"id": a.id, "task": a.label_set or "", "cls": a.cls, **trace._view(L, a),
+            o = {"id": a.id, "task": a.label_set or "", "cls": a.cls, **trace._view(L, doc, a),
                  "author": trace._first_author(doc, a) or "", "created": a.created or "",
                  "axis": axis, "index": index, "vertices": vertices, "prov": doc.provenance[a.prov].to_dict()}
             if a.geometry.get("rings_um"):                              # holes and further pieces (schema 1.4.0), on the same grid

@@ -64,7 +64,7 @@ Saving without names (the page's "include names" off) changes exactly these fiel
 Everything else stays as written, and the save report lists what may still identify someone (`report.kept`, shown as
 "kept as written"): free text (provenance `notes`, version and history messages, the free-text labels of annotations,
 counted as "free-text labels (N annotations)", and the names typed for single shapes, "names typed for N shapes"; the comments on shapes, "the texts of N comments on M shapes", while each `by` becomes `anonymous`), the pseudonymous author ids in the
-label set names of a merged document (`<task>__<id>`), and signing records (provenance `params.key`, `sig`, `log`,
+label set names and shape ids of a merged document (`<task>__<id>`, `<id>/<shape>`), and signing records (provenance `params.key`, `sig`, `log`,
 `head`), which signature checks need. Layer names, the title and code are not label fields and are not changed either.
 `report.names` is true when any field in the table still holds a name.
 
@@ -146,7 +146,7 @@ The tool is not kept: Annotate always opens with Select, whether from a file, a 
 | `simplify`, `smooth`, `edit_tol` | One of the tracing panel's choices: `simplify` 0, 0.5, 1 or 2 voxels; `smooth` 0, 1 or 2 passes; `edit_tol` 0.5, 1, 2 or 4 voxels. |
 | `ontologies` | The ontologies the label search uses: `uberon,cl`, `uberon`, `cl` or `""` (free text only). |
 | `label` | The label picked for new shapes, or `null`: a shape label as in [docs/labels/SCHEMA.md](../labels/SCHEMA.md) with `source` `ontology` or `text`. |
-| `hidden` | Shape ids (`[A-Za-z0-9_.-]{1,64}`, at most 200,000) the list of annotations hid when the file was saved. The page hides those of the loaded label document's shapes. |
+| `hidden` | Shape ids (`[A-Za-z0-9_./-]{1,128}`, at most 200,000; after a merge an id is `<author>/<id>`) the list of annotations hid when the file was saved. The page hides those of the loaded label document's shapes. |
 
 Both readers check each key and leave out one that does not fit, with a warning such as
 `a setting was left out (view.ui.annotate.simplify: one of [0,0.5,1,2])`. The rest of the file still loads. Keys neither

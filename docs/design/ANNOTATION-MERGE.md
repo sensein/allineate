@@ -68,7 +68,8 @@ an acceptance all name the heads they saw, so the result is reproducible and lat
 
 Each author's labels live on the trace grid of their log (`grid.set` in #24: asset, level, offset, shape). Different
 assets cannot be merged. Different levels are merged on the **finest** level among the inputs. Coarser labels are
-upsampled by nearest neighbor (each fine voxel takes the coarse voxel that contains it, in physical micrometers), and
+upsampled by nearest neighbor (each fine voxel takes the coarse voxel that contains it, in physical micrometers). The
+size of a coarser level is rounded up to whole voxels, which does not make the merged grid larger (issue #453), and
 the level of each input is recorded in the provenance `params`. Gold tasks fix the grid to the bank view (section 9),
 so this case arises only for ad hoc rooms.
 

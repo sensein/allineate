@@ -514,8 +514,11 @@ describe('sanitizeState: malformed or out-of-range run parameters', () => {
     delete bare.stains;
     expect(checkRunParams(py('NN'), bare).join()).toMatch(/view\.stain/); // a page without its list accepts none
   });
-  it('traced layers: a known label set and a short document id', () => {
-    expect(refusedRun({ ...P.trace, task: 'everything' })).toMatch(/task: one of tissue, regions, layers/);
+  it('traced layers: the name of a label set (of one person in a merged file, #453) and a short document id', () => {
+    for (const task of ['regions', 'regions__alice', 'tissue__candidate', 'x'.repeat(64)])
+      expect(checkRunParams({ ...P.trace, task }, ctx), task).toEqual([]);
+    for (const task of ['', 'x'.repeat(65), 'regions alice', 'regions/alice', '<b>', 'regions\n', 7, null, ['regions']])
+      expect(refusedRun({ ...P.trace, task }), String(task)).toMatch(/task: the name of a label set/);
     expect(refusedRun({ ...P.trace, doc: 'x'.repeat(40) })).toMatch(/doc: a short id/);
     expect(refusedRun({ ...P.trace, doc: '<b>' })).toMatch(/doc/);
     expect(refusedRun({ ...P.trace, loaded: 2 })).toMatch(/loaded/);
