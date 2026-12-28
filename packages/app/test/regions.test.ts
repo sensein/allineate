@@ -336,6 +336,29 @@ describe('which labels belong to an image', () => {
     expect(seen.join()).not.toContain('..');
     expect(await findLabels(at, { sub: 'M', session: 's2', sample: '3' }, from)).toEqual([]);
   });
+  it('of a whole brain: only the sets that name the image on screen as the one they lie on', async () => {
+    const mri = 'derivatives/x/sub-M/ses-MRI/anat/sub-M_ses-MRI_VFA.ome.zarr';
+    const files: Record<string, unknown> = {
+      '': { allineate: { hemisphere: 'sample-hemisphere', slabs: [], same_for_all_slabs: { regions: { license: 'x' } } } },
+      'sample-hemisphere/labels/': { ome: { labels: ['more', 'layers', 'regions', 'odd', '../up'] } },
+      'sample-hemisphere/labels/regions/': { allineate: { SpatialReference: `bids:raw:${mri}`, status: 'made' } },
+      'sample-hemisphere/labels/layers/': { allineate: { SpatialReference: mri } },
+      'sample-hemisphere/labels/more/': { allineate: { SpatialReference: 'bids:raw:sub-M/other.ome.zarr' } },
+    };
+    const from = async (u: string) => {
+      if (u.includes('/assets/'))
+        return { results: [{ path: 'derivatives/labels/sub-M/micr/sub-M_desc-labels_SPIM.ome.zarr', zarr: id(9), blob: null }] };
+      expect(u).not.toContain('..');
+      return { attributes: files[u.split(`${id(9)}/`)[1]!.replace('zarr.json', '')] ?? {} };
+    };
+    const at = { dandiset: '000108', version: 'draft', store: 'derivatives/*_desc-labels_SPIM.ome.zarr' };
+    const sets = await findLabels(at, imageOf(mri)!, from);
+    expect(sets.map((s) => [s.key, s.group, s.volume])).toEqual(['regions', 'layers'].map((l) => [l, 'sample-hemisphere', true]));
+    expect(sets[0]!.side).toMatchObject({ license: 'x', status: 'made' });
+    expect(await findLabels(at, imageOf('derivatives/x/sub-M/anat/sub-M_T2w.ome.zarr')!, from)).toEqual([]);
+    // one label file for each image: they are found by the sample in the name
+    expect(await findLabels(place, imageOf(mri)!, from)).toEqual([]);
+  });
   describe('of a store that lists its samples with their images', () => {
     const path = 'derivatives/labels/sub-M/micr/sub-M_desc-labels_dseg.ome.zarr';
     const raw = (stain: string) => `rawbids/sub-M/micr/sub-M_sample-c1_stain-${stain}.ome.zarr`;
