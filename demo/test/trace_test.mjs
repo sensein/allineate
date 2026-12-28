@@ -277,7 +277,7 @@ check('the erase outline is exported as an explicit subtract', polys.filter((a) 
     ['oversized-labels.json', big, /oversized-labels\.json has 65 MiB; JSON files .* limited to 64 MiB/, 5000],
     ['chunk-shape.json', variant('chunk-shape.json', (r) => { r.labels.chunks = [300, 300, 300]; r.prov.chunks = [300, 300, 300]; }), /300 x 300 x 300 is 27000000 voxels per chunk \(limit 16777216\)/, 5000],
     ['zlib-bomb.json', variant('zlib-bomb.json', (r) => { r.labels.data[key].data = zlib.deflateSync(Buffer.alloc(64 << 20)).toString('base64'); }), new RegExp(`does not decode to exactly ${want} bytes`), 30000],
-    ['over-page-cap.json', overCap, /label chunks decode to 285212672 bytes \(limit 268435456\)/, 5000],
+    ['over-page-cap.json', overCap, /the labels in this file take 272 MB of memory, and this page opens up to 256 MB/, 5000],
   ];
   for (const [name, file, re, ms] of cases) {
     const t1 = Date.now(); await page.setInputFiles('#trace-load', file);

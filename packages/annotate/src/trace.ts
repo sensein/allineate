@@ -122,6 +122,82 @@ export function fractionalTransform(
 }
 
 /**
+ * What the label sets of a file are, from their names and tasks. A merged file (docs/labels/SCHEMA.md, "Label set names in merged
+ * documents"; issue #453) has one set for each person, `regions__alice`, one that the merge computed, `regions__candidate`, and one that a
+ * reviewer accepted, `regions`. All painted over each other hide the image, so of each list the best one is painted at first: the accepted
+ * one, else the computed one. `quiet` are the others, and what the merge derived for a list that no person labeled. `accepted` names the
+ * sets with an accepted record; a set `regions` without one does not take the place of the computed one.
+ */
+export function mergedSets(
+  sets: ReadonlyMap<string, string>,
+  accepted: ReadonlySet<string> = new Set(),
+): { whose: Map<string, string>; people: string[]; quiet: Set<string>; accepted: ReadonlySet<string> } {
+  const whose = new Map<string, string>();
+  for (const [name, task] of sets)
+    if (name.length > task.length + 2 && name.startsWith(`${task}__`)) whose.set(name, name.slice(task.length + 2));
+  const by = [...whose].filter(([, who]) => who !== MERGED);
+  const labeled = new Set(by.map(([name]) => sets.get(name)));
+  const quiet = [...whose].filter(([name, who]) => {
+    const list = sets.get(name)!;
+    return accepted.has(list) || (who === MERGED ? by.length > 0 && !labeled.has(list) : sets.has(`${list}__${MERGED}`));
+  });
+  return {
+    whose,
+    people: [...new Set(by.map(([, who]) => who))].sort(),
+    quiet: new Set(quiet.map(([name]) => name)),
+    accepted,
+  };
+}
+/** in place of a person's name: the set that a merge computed (hwseg.merge CANDIDATE) */
+export const MERGED = 'candidate';
+/** in place of a person's name: the set of the shapes that were drawn in a merged file under no name that a set can have (personSet) */
+export const NEW = 'new';
+
+/**
+ * Names that the records of a merged file give for its people (`params.identity`, SCHEMA.md "Names in merged documents"): lower-case
+ * name -> id. Left out: a name that two people have, and the names in a set that holds the work of several.
+ */
+export function peopleNames(
+  records: Iterable<{ task: string; prov?: { source?: unknown; params?: { identity?: unknown } | null } | null }>,
+  whose: ReadonlyMap<string, string>,
+): Map<string, string> {
+  const shown = new Map<string, Set<string>>();
+  const noted = new Map<string, Set<string>>();
+  for (const { task, prov } of records) {
+    const id = whose.get(task);
+    const who = prov?.source === 'human' ? (prov.params?.identity as Record<string, unknown> | null | undefined) : null;
+    if (id === undefined || id === MERGED || !who || typeof who !== 'object') continue;
+    for (const [names, name] of [
+      [shown, who.display_name],
+      [noted, who.annotator],
+    ] as const)
+      // prettier-ignore
+      if (typeof name === 'string' && name.trim()) names.set(id, (names.get(id) ?? new Set()).add(name.trim().toLowerCase()));
+  }
+  const out = new Map<string, string | null>();
+  for (const names of [shown, noted])
+    for (const [id, of] of names) if (of.size === 1) for (const n of of) out.set(n, !out.has(n) || out.get(n) === id ? id : null);
+  return new Map([...out].filter((x): x is [string, string] => x[1] !== null));
+}
+
+/**
+ * The label set of a merged file that a new shape of `who` goes into (#453): `regions__<id>`, as hwseg.merge names the sets of its people.
+ * Never `regions` itself: that one holds what a reviewer accepted. The id is the one that the person has in the file (by id, or by a name
+ * of peopleNames), else one made from the name, else `new`. It holds letters, digits, `_` and `-`, and the set's name at most 64 characters.
+ */
+export function personSet(task: string, who: string, people: readonly string[], names: ReadonlyMap<string, string> = new Map()): string {
+  const max = 64 - task.length - 2;
+  const letters = who.normalize('NFKD').replace(/\p{M}+/gu, ''); // without their accents
+  const words = letters.replace(/[^A-Za-z0-9_]+/g, '-').replace(/^[-_]+/, '');
+  const plain = words.slice(0, max).replace(/[-_]+$/, '');
+  const low = plain.toLowerCase();
+  const as = who.trim().toLowerCase();
+  const known = names.get(as) ?? people.find((p) => [as, low].includes(p.toLowerCase()));
+  if (known && known.length <= max) return `${task}__${known}`;
+  return `${task}__${!low || low === MERGED || low === 'anonymous' ? NEW : plain}`;
+}
+
+/**
  * Whether an outline's stored description (from a shared link) may be filled: its task and class must be ones tracing can
  * paint, its mode add or subtract, and it must not come from a loaded label document (those were never rasterized by the
  * viewer; their voxels travel in the exported JSON, not in links). Returns the reason to skip it, or null.
@@ -924,6 +1000,12 @@ export class TraceStore {
   addBase(...edits: Edit[]): void {
     if (!edits.length) return;
     this.history = this.history.map((h) => [...h, ...edits]);
+    this.rev++;
+  }
+  /** Take edits of addBase out again, from every step: a file that could not be shown (#453). */
+  takeBase(...edits: Edit[]): void {
+    const out = new Set(edits);
+    this.history = this.history.map((h) => h.filter((e) => !out.has(e)));
     this.rev++;
   }
   /** Replace edit `id` with `next`, in place (so the drawing order stays): one undo step. False if there is no such edit. */

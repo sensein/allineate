@@ -530,6 +530,7 @@ var CRC_TABLE = (() => {
 })();
 
 // packages/annotate/src/trace.ts
+var NEW = "new";
 var LABEL_SOURCES = ["list", "ontology", "text"];
 var LABEL_MAX = 256;
 var IRI_MAX = 2048;
@@ -1302,12 +1303,13 @@ function nameShapes(regions) {
     if (l.length < 2) continue;
     const people = new Set(l.map(by2)).size > 1;
     for (const r of l) {
-      const whose = people ? by2(r) || "no name" : r.loaded && l.some((q) => !q.loaded) ? "from the file" : "";
-      if (whose) out2.set(r.id, `${name} · ${whose}`);
+      const whose2 = people ? by2(r) || "no name" : r.loaded && l.some((q) => !q.loaded) ? "from the file" : "";
+      if (whose2) out2.set(r.id, `${name} · ${whose2}`);
     }
   }
   return out2;
 }
+var whose = (r) => r.of === NEW ? "after the merge" : r.of ? shownText(r.of) : "";
 function groupShapes(o) {
   const names = nameShapes(o.regions);
   const by2 = /* @__PURE__ */ new Map();
@@ -1322,7 +1324,7 @@ function groupShapes(o) {
     return g;
   };
   const q = o.query.trim().toLowerCase();
-  const hit = (r) => (o.filter === "all" || (o.filter === "here" ? r.here : o.filter === "open" ? !!r.open : !r.saved)) && (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ""} ${r.plane}`.toLowerCase().includes(q));
+  const hit = (r) => (o.filter === "all" || (o.filter === "here" ? r.here : o.filter === "open" ? !!r.open : !r.saved)) && (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ""} ${r.plane} ${whose(r)}`.toLowerCase().includes(q));
   for (const r of o.regions) {
     const g = group(r.label);
     if (!g.ids.length) [g.color, g.hidden] = [r.color, true];
@@ -1357,9 +1359,10 @@ function planeText(r) {
 function factLines(r, stain) {
   const by2 = r.drawnHere ? "by you" : r.author && r.author !== "anonymous" ? `by ${shownText(r.author)}` : "no name given";
   const who = r.run ? `found by a model, ${by2.startsWith("by") ? `kept ${by2}` : by2}` : by2;
+  const from = !r.loaded ? "" : r.of === void 0 ? "from a file" : r.of === NEW ? `drawn ${whose(r)}` : r.of ? `from the labels of ${whose(r)}` : "made by the merge";
   return [
     [kindText(r), planeText(r), stain, sizeText(r)].filter(Boolean).join(" · "),
-    [r.label.term && shownText(r.label.term), who, r.loaded ? "from a file" : "", r.edited_by ? `edited by ${shownText(r.edited_by)}` : ""].filter(Boolean).join(" · ")
+    [r.label.term && shownText(r.label.term), who, from, r.edited_by ? `edited by ${shownText(r.edited_by)}` : ""].filter(Boolean).join(" · ")
   ];
 }
 var talkText = (r) => `${r.comments} comment${r.comments === 1 ? "" : "s"}, ${r.open ? `${r.open} open` : "all resolved"}`;
@@ -1530,8 +1533,8 @@ function annotatePanel(d, addButton) {
       go.append(said);
     }
     if (!r.saved) go.append(h("i", { className: "region-saved", role: "img", title: "Not saved yet", "aria-label": "Not saved yet" }));
-    const at = `${r.axis} ${r.plane}`;
-    go.append(h("span", { className: "region-meta" }, r.filling ? `${at} · filling …` : `${at}${stain ? ` · ${stain}` : ""}`));
+    const facts2 = [whose(r), `${r.axis} ${r.plane}`, r.filling ? "filling …" : stain];
+    go.append(h("span", { className: "region-meta" }, facts2.filter(Boolean).join(" · ")));
     const shown = eye(r.hidden, name, "Hide or show in this view (H). Files keep it", () => d.hide([r.id], !r.hidden));
     const kept2 = r.keeps?.includes("delete") ? r.fixed ?? "" : "";
     const what = `Delete ${shownText(name)}`;
@@ -7382,8 +7385,8 @@ function installStructures(o) {
       const has = Object.keys(answers?.by ?? {}).length > 0;
       let how = "mine";
       if (!samePerson(mine, theirs) && (mine || has)) {
-        const whose = theirs ? `of ${theirs}` : "of somebody who gave no name";
-        how = await ask(`This file holds the answers ${whose}. The answers here are ${mine ? `of ${mine}` : "without a name"}.`, [
+        const whose2 = theirs ? `of ${theirs}` : "of somebody who gave no name";
+        how = await ask(`This file holds the answers ${whose2}. The answers here are ${mine ? `of ${mine}` : "without a name"}.`, [
           ...theirs ? [["theirs", `Go on as ${theirs}`]] : [["mine", "They are mine"]],
           ...has ? [["mix", `Add them here, marked as ${theirs ? `those of ${theirs}` : "not named"}`]] : [],
           ["no", "Do not load them"]
