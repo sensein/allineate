@@ -79,7 +79,7 @@ import {
   type ReviewSlab,
   type ReviewState,
 } from './review.js';
-import { busy } from './busy.js';
+import { busy, COMPARE } from './busy.js';
 import { runPanel, type RunDeps, type RunHook } from './run-panel.js';
 import { installStructures, type ReviewShell, type StructuresApi } from '../structures/panel.js';
 import {
@@ -271,6 +271,8 @@ export interface ModesApi {
   /** the views beside each other came or went: the scale bar of the page follows at once */
   /** the control for the planes and the bar above the image, for what is open now */
   updatePlane(): void;
+  /** before and after an alignment by software are on screen: tools, shapes, and planes wait */
+  compare(on: boolean): void;
   scaleBar(): void;
   /** draw the list of annotations again, while it is on screen */
   panel(): void;
@@ -1007,6 +1009,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     image: (waits, why) => shell.hook()?.trace?.wait?.(waits, why),
     tell: (text) => shell.tell?.(text),
   });
+  let [running, comparing] = [false, false];
+  const hold = () => waiting.set(running || comparing, comparing ? COMPARE : undefined);
   /** the shape or proposal that is picked on the image now, and at the last look */
   const pickedNow = () => {
     const t = shell.hook()?.trace;
@@ -1050,7 +1054,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     keepWork: () => shell.keepNow?.() ?? Promise.resolve(true),
     busy: (on) => {
       if (on && !waiting.on) closePop();
-      waiting.set(on);
+      running = on;
+      hold();
     },
     align: {
       images: () => shell.align?.images() ?? null,
@@ -2924,6 +2929,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const api: ModesApi = {
     startsEmpty,
     updatePlane,
+    compare(on) {
+      if (on && !waiting.on) closePop();
+      comparing = on;
+      hold();
+      placeFeet(); // the bar came or went: what lies on the image is above it at once
+    },
     get mode() {
       return session.mode;
     },

@@ -10,8 +10,8 @@ export interface AutoBarOptions {
   views(): Views | null;
   /** lays the image where the fit puts it */
   apply(beside: number, hand: HandAlign): Promise<void>;
-  /** before and after are on screen: the page hides what does not belong there */
-  busy(on: boolean): void;
+  /** `on`: before and after are on screen, and the page hides what does not belong there; `bar`: the page makes room for the bar */
+  busy(on: boolean, bar: boolean): void;
 }
 export interface AutoJob {
   info: VolumeInfo;
@@ -51,7 +51,7 @@ export function installAutoBar(o: AutoBarOptions) {
     say.textContent = text;
     more.textContent = lines.join(' ');
     more.hidden = !lines.length;
-    o.busy(state === 'found');
+    o.busy(state === 'found', !!state);
   }
   look('');
   function end(): void {

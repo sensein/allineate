@@ -10,8 +10,9 @@ export interface Fitted {
 }
 /**
  * `jump`: part of the diagonal of the first picture; `turn`: degrees; `stretch`: at most this many times longer or shorter. `gain` keeps out
- * fits that found nothing: of 56 fits of slabs that do not belong together none had more than .016, and right ones had .037 and more. Sections of
- * one brain look alike, so two that lie far apart can pass (.022). Whether two sections belong together is for the person to say.
+ * fits that found nothing. It cannot tell a wrong pair from a right one: of 60 pairs of slabs that do not belong together, the four of two slabs
+ * that are neighbors gained .057 to .077 and pass (the others at most .017), and right pairs gained .037 and more. Macaque sections far apart pass,
+ * too (up to .022). Whether two sections belong together is for the person to say.
  */
 export const LIMITS = { jump: 0.25, turn: 25, stretch: 1.3, part: 0.6, gain: 0.018 };
 

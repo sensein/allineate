@@ -383,7 +383,7 @@ const layersFor = (all, i) => { const from = all.findIndex((q) => q.beside === i
 // aligning two of them by software (#654): the button in the list and the tool in Run come to the same bar. The work and its views are in the Neuroglancer page (packages/app/src/compare/auto-views.ts)
 let autoBar = null, autoOn = null;                                               // its promise, and the bar once it is there
 const autoViews = () => { const h = hook(); return (h && h.ready && h.autoAlign) || null; };
-const autoTools = () => (autoBar ||= import('./open-data.js').then((m) => (autoOn = m.installAutoBar({ bar: $('autoalign'), views: autoViews, apply: layAs, busy: (on) => { document.body.classList.toggle('hw-align3d', on); if (window.__modes) window.__modes.updatePlane(); } }))));
+const autoTools = () => (autoBar ||= import('./open-data.js').then((m) => (autoOn = m.installAutoBar({ bar: $('autoalign'), views: autoViews, apply: layAs, busy: (on, bar) => { document.body.classList.toggle('hw-align3d', on); document.body.classList.toggle('hw-autobar', bar); if (window.__modes) { window.__modes.compare(on); window.__modes.updatePlane(); } } }))));
 async function alignAuto(i, told) {
   const bar = await autoTools(), { besideLayers, namesOf } = await import('./open-data.js'), im = current && current.image; if (!im || !im.beside || !im.beside[i]) return { error: 'This image is not open.' };
   if (laying()) return { error: 'Finish aligning by hand first.' };

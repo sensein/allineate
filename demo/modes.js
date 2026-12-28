@@ -4097,11 +4097,11 @@ function buildExplore(d) {
     }
   }
   let cards = [];
-  const COMPARE = { dataset: datasetOrder, subject: subjectOrder, contrast: stainOrder };
+  const COMPARE2 = { dataset: datasetOrder, subject: subjectOrder, contrast: stainOrder };
   function rows() {
     const { slabs: ofSlabs, photos, photoSections } = rowsOf(samples, positions);
     const along = (l) => {
-      const sections = sectionsOf(l, COMPARE);
+      const sections = sectionsOf(l, COMPARE2);
       return {
         gaps: arrangement.order === "position" ? gapsOf(sections) : /* @__PURE__ */ new Map(),
         before: new Map(sections.slice(1).map((x, i) => [x.key, sections[i].key]))
@@ -4147,7 +4147,7 @@ function buildExplore(d) {
         ...inner
       ];
     };
-    return arrange(items, arrangement, COMPARE).flatMap((g) => walk(g, 0));
+    return arrange(items, arrangement, COMPARE2).flatMap((g) => walk(g, 0));
   }
   const LIST_LIMIT_MS = 1e4;
   const PRESSES = 250;
@@ -5174,6 +5174,7 @@ function reviewCsv(s2) {
 
 // packages/app/src/modes/busy.ts
 var BUSY = "Python is running. This waits until it ends.";
+var COMPARE = "Keep or drop the alignment first.";
 var FREE = /* @__PURE__ */ new Set([
   "Tab",
   "Shift",
@@ -5200,6 +5201,7 @@ function keyWaits(e, typing) {
 function busy(d, win = window) {
   let held = [];
   let on = false;
+  let why = BUSY;
   const stop = (e) => {
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -5208,25 +5210,29 @@ function busy(d, win = window) {
     const typing = !!e.target?.matches?.("input, textarea, select");
     if (!keyWaits(e, typing)) return;
     stop(e);
-    if (!e.repeat) d.tell(BUSY);
+    if (!e.repeat) d.tell(why);
   };
   const press = (e) => {
     const t = e.target;
     const over = (r) => e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom;
-    if (held.some((x) => t.contains(x) && [x, ...x.children].some((y) => over(y.getBoundingClientRect())))) d.tell(BUSY);
+    if (held.some((x) => t.contains(x) && [x, ...x.children].some((y) => over(y.getBoundingClientRect())))) d.tell(why);
   };
   const undo = (e) => {
     if (!e.target.closest?.("#told button")) return;
     stop(e);
-    d.tell(BUSY);
+    d.tell(why);
   };
   const file = (e) => {
     stop(e);
-    if (e.type === "drop") d.tell(BUSY);
+    if (e.type === "drop") d.tell(why);
   };
-  function set(next) {
-    if (next === on) return;
+  function set(next, reason = BUSY) {
+    if (next === on && reason === why) return;
+    const was = on;
+    why = reason;
     on = next;
+    d.image(on ? keyWaits : null, why);
+    if (on === was) return;
     const listen = on ? win.addEventListener.bind(win) : win.removeEventListener.bind(win);
     listen("keydown", key, true);
     listen("pointerdown", press, true);
@@ -5241,7 +5247,6 @@ function busy(d, win = window) {
       held = [];
     }
     win.document.body.classList.toggle("hw-busy", on);
-    d.image(on ? keyWaits : null, BUSY);
   }
   return {
     get on() {
@@ -9941,6 +9946,8 @@ async function installModes(o) {
     image: (waits, why) => shell.hook()?.trace?.wait?.(waits, why),
     tell: (text4) => shell.tell?.(text4)
   });
+  let [running2, comparing] = [false, false];
+  const hold = () => waiting.set(running2 || comparing, comparing ? COMPARE : void 0);
   const pickedNow = () => {
     const t = shell.hook()?.trace;
     return t?.selection?.()?.id ?? t?.proposals?.().find((x) => x.chosen)?.id ?? "";
@@ -9983,7 +9990,8 @@ async function installModes(o) {
     keepWork: () => shell.keepNow?.() ?? Promise.resolve(true),
     busy: (on) => {
       if (on && !waiting.on) closePop();
-      waiting.set(on);
+      running2 = on;
+      hold();
     },
     align: {
       images: () => shell.align?.images() ?? null,
@@ -11671,6 +11679,12 @@ async function installModes(o) {
   const api = {
     startsEmpty,
     updatePlane,
+    compare(on) {
+      if (on && !waiting.on) closePop();
+      comparing = on;
+      hold();
+      placeFeet();
+    },
     get mode() {
       return session.mode;
     },

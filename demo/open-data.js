@@ -4684,7 +4684,7 @@ function installAutoBar(o) {
     say.textContent = text5;
     more.textContent = lines.join(" ");
     more.hidden = !lines.length;
-    o.busy(state === "found");
+    o.busy(state === "found", !!state);
   }
   look("");
   function end() {
