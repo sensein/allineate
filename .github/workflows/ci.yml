@@ -103,8 +103,8 @@ jobs:
         with: { node-version: 22, cache: npm }
       - name: Install the TypeScript workspace (pinned by package-lock.json)
         run: npm ci --ignore-scripts   # no install scripts; esbuild / rolldown binaries come as optional platform packages
-      - name: Generated demo modules match their TypeScript sources (npm run build)
-        run: npm run build:check
+      - name: Build the page's modules from packages/ (not in the repository; the checks below read them)
+        run: npm run build
       - name: Typecheck
         run: npm run typecheck
       - name: Lint and format (syntax of the scripts in demo/, ESLint, Prettier)
@@ -216,8 +216,9 @@ jobs:
           test -f "$RUNNER_TEMP/site/ng/index.html" || { echo "the site artifact has no ng/ (Neuroglancer build missing)"; exit 1; }
       # Without --with-deps: the runner image already has Chromium's libraries, and the option only added font packages from the
       # Ubuntu mirror, which took 12 and 22 minutes on two runs of 22 December 2026 (Chromium itself downloads in seconds)
-      - name: Install Playwright and Chromium
-        run: npm ci --ignore-scripts && npx playwright install chromium
+      # the build: some tests load a module of demo/ that packages/ is built into, which is not in the repository
+      - name: Install Playwright and Chromium, and build the page's modules
+        run: npm ci --ignore-scripts && npm run build && npx playwright install chromium
       # The weights of the network onnx_csp_test.mjs runs (issue #109), cached by their SHA-256 as the registry pins it: a run
       # downloads them from the registry's commit-pinned Hugging Face URL only when no cache entry has that key. Whether they come
       # from the cache or the Hub, scripts/fetch_weights.mjs checks their size and SHA-256 (a mismatch is downloaded again,
