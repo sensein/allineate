@@ -291,7 +291,7 @@ export function installProject({ $, codes = null, sources = () => [], hook, uiSt
       if (hid) notes.push(`${hid} shape(s) hidden in the list of annotations, as saved`);
       const docs = p.labels.map(({ name, text }) => ({ name, text }));
       nowOpen({ file: file.name, hook: h, doc: h.trace.info().doc, rev: h.trace.rev, active: doc.name, beside: [], docs, id: new Set(docs.map((d) => d.name)) }); await openBeside(h);
-      const away = []; for (const l of p.labels) if (l !== doc && !(await inViewer(h, h.trace.isOf(assetOf(l))))) away.push(l);
+      const away = []; for (const l of p.labels) if (l !== doc && !(await inViewer(h, h.trace.isOf(assetOf(l), true)))) away.push(l);
       // shapes on a picture that stood beside this image come with that picture (openBeside): it is not opened alone
       const here = assetOf(doc), drawnBeside = (l) => (l.doc.annotations || []).some((x) => ((((x || {}).properties || {}).params || {}).beside || {}).asset === here), shown = new Set(h.trace.info().beside.map((b) => b.asset));
       const pictures = away.filter((l) => shown.has(assetOf(l)) || drawnBeside(l)), late = pictures.filter((l) => !shown.has(assetOf(l))).reduce((k, l) => k + l.doc.annotations.length, 0), far = away.filter((l) => !pictures.includes(l));
