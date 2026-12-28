@@ -128,7 +128,9 @@ const madeToolText = (m: Made, name: (s: string) => string): string =>
     : '';
 /** "a model (cellpose 3.0.10)", "Ana", "a person": who or what a record names. `name` shows a text of a file (a name, a tool) */
 export function madeText(m: Made, name: (s: string) => string = (s) => s): string {
-  if (m.source === 'pseudo') return 'a model' + madeToolText(m, name);
+  // code that a person ran in the Run tab (#450): `runProvenance` names it so
+  if (m.source === 'pseudo')
+    return (m.tool === 'allineate.run' && /^python(@|$)/.test(m.tool_version ?? '') ? 'Python code' : 'a model') + madeToolText(m, name);
   if (m.source === 'program') return 'a program' + madeToolText(m, name);
   if (m.source === 'consensus') return 'a consensus';
   if (m.source === 'human') return m.annotator && m.annotator !== NO_NAME ? name(m.annotator) : 'a person';
@@ -193,6 +195,6 @@ export interface Step {
 export function historySteps(list: readonly Rec[], earlier: Earlier | null = null, kept?: Kept): Step[] {
   const steps = list.filter(isHistory).map((r) => ({ at: r.at, by: r.by, what: STEP_WHAT[r.kind as HistoryKind] }));
   if (earlier) steps.push({ at: earlier.at, by: earlier.by || NO_NAME, what: 'edited it' });
-  if (kept) steps.unshift({ at: kept.at, by: kept.by || NO_NAME, what: 'kept what the model found' });
+  if (kept) steps.unshift({ at: kept.at, by: kept.by || NO_NAME, what: 'kept what was found' });
   return steps.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
 }

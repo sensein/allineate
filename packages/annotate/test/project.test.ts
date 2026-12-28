@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { deflateSync, inflateSync } from 'node:zlib';
 import {
@@ -23,6 +24,8 @@ import {
   checkLabelFileSize,
   labelDocBytes,
   describeProject,
+  shapeCodes,
+  isShapeCode,
   readProject,
   readZip,
   resolveView,
@@ -147,6 +150,51 @@ describe('project file: build', () => {
     expect(entries.filter((e) => e.name.startsWith('labels/trace/chunks/')).length).toBe(17);
     expect(report).toMatchObject({ runs: 2, pythonRuns: 1, strippedLayers: [], editorCode: true, names: true });
     expect(report.contains.join('; ')).toMatch(/Python code \(1 layer, editor\).*names/);
+  });
+
+  it('holds the Python code that drafted shapes once, by its SHA-256, as a run that nothing starts (#450)', async () => {
+    const code = 'print("drafted")\n';
+    const sha = createHash('sha256').update(code).digest('hex');
+    const other = 'f'.repeat(64);
+    const doc = JSON.parse(LABELS_TEXT) as LabelDocJson;
+    const shape = (id: string, run: unknown) => ({ ...structuredClone(doc.annotations![0]!), id, properties: { params: { run } } });
+    const run = { model: 'python', code_sha256: sha };
+    doc.annotations = [
+      shape('a', run),
+      shape('b', run),
+      shape('c', { model: 'python', code_sha256: other }),
+      shape('d', { model: 'x', code_sha256: 'no' }),
+    ];
+    const save = (over: Partial<ProjectInput> = {}) =>
+      writeProject(
+        input({ labels: [{ name: 'trace', doc }], codeOf: (s) => (s === sha ? code : s === other ? 'not that code' : null), ...over }),
+      );
+    const { bytes, manifest: m, report } = await save({ editorCode: null });
+    expect(validateManifest(m)).toEqual([]);
+    expect(schemaErrors(SCHEMA, m)).toEqual([]);
+    const own = m.model_runs.filter(isShapeCode);
+    expect(own.map((r) => [r.layer, r.params.code_sha256, r.code!.sha256])).toEqual([[null, sha, sha]]);
+    expect(report.contains.join('; ')).toMatch(
+      /the Python code that drafted shapes \(1\); not the Python code that drafted some shapes \(1\): this browser does not have it/,
+    );
+    const p = await readProject(bytes);
+    expect(p.code.get(own[0]!.code!.entry)).toBe(code);
+    expect(describeProject(p).join('\n')).toMatch(/drafted shapes \(1\): never run on load[^]*2 model runs/);
+    expect(shapeCodes(p)).toEqual({ codes: [[sha, code]], others: 0 });
+    // other code under the name of the first, and code that no shape names, are not taken for it
+    const runs = p.manifest.model_runs;
+    const mine = runs.find(isShapeCode)!;
+    const text = 'print("other")\n';
+    const sha2 = createHash('sha256').update(text).digest('hex');
+    const swapped = { ...mine, code: { ...mine.code!, entry: 'code/b.py', sha256: sha2 } };
+    const extra = { ...swapped, params: { ...mine.params, code_sha256: sha2 } };
+    const code2 = new Map([...p.code, ['code/b.py', text]]);
+    const changed = { ...p, code: code2, manifest: { ...p.manifest, model_runs: [...runs.filter((r) => r !== mine), swapped, extra] } };
+    expect(shapeCodes(changed)).toEqual({ codes: [], others: 2 });
+    expect(describeProject(changed).join('\n')).toMatch(/other Python code that no shape of the file names \(2\): not used/);
+    const without = await save({ includeCode: false });
+    expect(without.manifest.model_runs.filter(isShapeCode)).toEqual([]);
+    expect(without.report.contains.join('; ')).toMatch(/not the Python code that drafted some shapes \(2\): left out/);
   });
 
   it('leaves code and names out when asked: Python layers dropped, their runs marked, annotators anonymous', async () => {
