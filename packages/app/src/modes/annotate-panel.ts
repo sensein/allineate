@@ -382,12 +382,13 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
     }
     const kind = icon(iconOf(r));
     kind.style.color = r.color;
+    const full = [whose(r), kindText(r), r.on ? `drawn on the ${r.on}` : planeText(r), r.on ? '' : stain];
     const go = h(
       'button',
       {
         type: 'button',
         className: 'region-go',
-        title: `${shownText(name)}: ${kindText(r)}, ${planeText(r)}. Go to it`,
+        title: `${shownText(name)}: ${full.filter(Boolean).join(', ')}. Go to it`,
         onclick: () => d.go(r),
       },
       kind,
@@ -404,8 +405,9 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       go.append(said);
     }
     if (!r.saved) go.append(h('i', { className: 'region-saved', role: 'img', title: 'Not saved yet', 'aria-label': 'Not saved yet' }));
-    const facts = [whose(r), r.on ? `drawn on the ${r.on}` : `${r.axis} ${r.plane}`, r.filling ? 'filling …' : r.on ? '' : stain];
-    go.append(h('span', { className: 'region-meta' }, facts.filter(Boolean).join(' · ')));
+    // short, as the names on the dashed outlines, so that the name has room; the title has it all
+    const facts = [whose(r), r.on || `${r.axis} ${r.plane}`, r.filling ? 'filling …' : r.on ? '' : stain].filter(Boolean).join(' · ');
+    go.append(h('span', { className: 'region-meta' }, facts));
     const shown = eye(r.hidden, name, 'Hide or show in this view (H). Files keep it', () => d.hide([r.id], !r.hidden));
     const kept = r.keeps?.includes('delete') ? (r.fixed ?? '') : '';
     const what = `Delete ${shownText(name)}`;

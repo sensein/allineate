@@ -314,7 +314,7 @@ nothing about the voxels of the stains.
 
 **Draw on the MRI:** this works in the same way. The shape lies on the plane of the slab that you see, and its points are places in the MRI, so it stays
 right when the MRI is placed better later. It fills the MRI voxels that the plane passes through. These are about 0.16 mm thick, so you see the shape on
-the planes of the slab close to it, and a click on it in the list goes there. The list says **drawn on the MRI**, and the size is in mm². An outline whose
+the planes of the slab close to it, and a click on it in the list goes there. The list says **MRI**, and the size is in mm². An outline whose
 box holds more than 32 million MRI voxels cannot be filled: turn **Close and fill** off, or draw it in parts.
 
 **Dashed outlines:** a shape shows in the views of the other images as a dashed line, about where it lies, and never filled. A shape on the photo is dashed on

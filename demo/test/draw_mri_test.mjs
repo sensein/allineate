@@ -1,7 +1,7 @@
 // Drawing on the MRI that stands beside the stains of a slab (issue #461), with a real slab of DANDI 000108 and a made-up MRI, served at the address
 // of the real one, in which every voxel holds its own number. Checked: a shape drawn with the mouse in the view of the MRI lies on the plane on screen,
 // at the places that demo/slab-places.json gives and in the voxels that Neuroglancer shows there; its fill and outline are over the MRI only, dashed over the stains, and only on the
-// planes that pass through the same voxels; it is chosen, changed, deleted and brought back; the list says "drawn on the MRI"; a link, a reload and a
+// planes that pass through the same voxels; it is chosen, changed, deleted and brought back; the list says "MRI"; a link, a reload and a
 // project file bring it back, and the file has the voxels that the label library fills. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
@@ -75,7 +75,7 @@ await p.waitForTimeout(3000);
 const layers = () => ng(p).evaluate(() => window.__hwNg.core.viewer.layerManager.managedLayers.filter((l) => /^view: (fill|shapes) on|^trace outlines/.test(l.name)).map((l) => `${l.name}:${l.visible ? 1 : 0}`).join('; ')), FILL = 'view: fill on mri, regions';
 { const got = [await under(FILL, mx - f0.x, my - f0.y), await under(FILL, mx - 90 - f0.x, my - f0.y)]; check('its fill is over the MRI there, and not beside it', got[0] === '5' && got[1] !== '5', JSON.stringify([got, await layers()])); }
 check('a link has the outlines in a layer of their own, which nobody sees twice', /trace outlines: mri:0/.test(await layers()) && /view: shapes on mri:1/.test(await layers()), await layers());
-await until(p, () => /drawn on the MRI/.test(document.body.textContent), null, 10000); { const row = await p.evaluate(() => [...document.querySelectorAll('.region-meta')].map((e) => e.textContent).join(' | ')); check('the list says "drawn on the MRI", and gives its size in mm²', /drawn on the MRI/.test(row) && /mm²/.test(await p.evaluate(() => document.body.textContent)), row); }
+await until(p, () => /drawn on the MRI/.test(document.body.textContent), null, 10000); { const row = await p.evaluate(() => [...document.querySelectorAll('.region-meta')].map((e) => e.textContent).join(' | ')); check('the names in the list are whole, and it says "MRI", and gives its size in mm²', /(^|· )MRI( |$)/.test(row) && await p.evaluate(() => [...document.querySelectorAll('.region-go')].every((e) => { const n = e.querySelector('.region-label'); return n.scrollWidth <= n.clientWidth && /drawn on the MRI|plane/.test(e.title); })) && /mm²/.test(await p.evaluate(() => document.body.textContent)), row); }
 await p.screenshot({ path: path.join(SHOTS, 'draw_mri.png') });
 { const there = await dashed(p, 1), off = await offBy(p, 1, there[0], at), b = await view(p, 1), a = await view(p, 0), edge = [(at[0][0] + at[1][0]) / 2 + b.x - a.x, at[0][1] + b.y - a.y];
   check('over the stains it is a dashed line at the same place, without a fill', there.length === 1 && off < 3 && there[0].fill === 'none' && !(await dashed(p, 0)).length, JSON.stringify([off, there]));

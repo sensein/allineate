@@ -801,10 +801,11 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   core.viewer.display?.updateFinished?.add(dashSoon);
   /** the dashed shapes at a point of the window: `line`: its line is near; else the point is inside, and not in a hole. area: in pixels of the screen, 0 for an open line */
   function dashedAt(panel, p, reach_) {
-    const o = dashes.get(panel.element); if (!o) return []; const d = dimIdx(), far = pointerGlobal(panel, p[0] + reach_, p[1]), g = pointerGlobal(panel, ...p), max = Math.hypot(far[d.x] - g[d.x], far[d.y] - g[d.y]), at = [g[d.x], g[d.y]];
+    const o = dashes.get(panel.element); if (!o) return []; const d = dimIdx(), far = pointerGlobal(panel, p[0] + reach_, p[1]), low = pointerGlobal(panel, p[0], p[1] + reach_), g = pointerGlobal(panel, ...p), max = Math.hypot(far[d.x] - g[d.x], far[d.y] - g[d.y]), at = [g[d.x], g[d.y]];
+    const unit = reach_ ** 2 / Math.abs((far[d.x] - g[d.x]) * (low[d.y] - g[d.y]) - (far[d.y] - g[d.y]) * (low[d.x] - g[d.x]));   // pixels of the screen in one voxel of the plane, which need not be square
     return o.of.flatMap(({ s, rings }) => {
       const b = boxOf(rings); if (at[0] < b.u[0] - max || at[0] > b.u[1] + max || at[1] < b.v[0] - max || at[1] > b.v[1] + max) return [];
-      const near = Math.min(...rings.map((r) => nearestEdge(r, s.closed, at).d)), line = near <= max, inside = s.closed && rings.filter((r) => pointInPolygon(r, at)).length % 2; return line || inside ? [{ s, d: near, line, area: s.closed ? b.area * (reach_ / max) ** 2 : 0 }] : [];
+      const near = Math.min(...rings.map((r) => nearestEdge(r, s.closed, at).d)), line = near <= max, inside = s.closed && rings.filter((r) => pointInPolygon(r, at)).length % 2; return line || inside ? [{ s, d: near, line, area: s.closed ? b.area * unit : 0 }] : [];
     });
   }
   // the shape under a point of a panel: the nearest vertex or edge, else the smallest closed shape around it
