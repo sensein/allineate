@@ -112,6 +112,7 @@ tracing module (`trace-ui.js`) gets the same core.
 | `dropped.ts` | in the service worker: ends the requests that Neuroglancer dropped (#279) | unit, e2e |
 | `page-token.ts` | `demo/ng-token.js`: this page's token, and the link in the URL hash pointed at it before Neuroglancer starts | unit (`volumes.ts`), e2e |
 | `nested-site.ts` | the sandbox (`staging/`) and the previews (`pr-<n>/`) under the live site: which one a page belongs to, and storage of its own for it (#377; docs/dev/DEPLOY.md) | unit, e2e |
+| `frame-view.ts` | gives the frame of the viewer its view: in its address, or on the frame element when it is too long for one (#366) | unit, e2e |
 | `hash-gate.ts`, `ng-early.ts` | `demo/ng-early.js`: keeps the URL hash from Neuroglancer until the hook has checked it (#69, #120), and the page's address from Neuroglancer's empty start view (#568) | unit, e2e |
 | `url-safe.ts` | Neuroglancer's URL-safe form of JSON as JSON, for `parseNgHash()` (#120) | unit, e2e |
 | `sanitize.ts` | `sanitizeState()`: what of a shared state may load, what needs consent, what is refused; `checkRunParams()`, `checkSlabId()`, `classifySource()`; `sanitizePeerState()` for #24 | unit, e2e |
@@ -338,7 +339,17 @@ browser, plus pan-cancel promptness, continuous mode and main-thread responsiven
 A copied link holds its view packed (issue #466): `#s=` and one word, deflate in base64url (`packages/core/src/pack.ts`).
 `demo/start.js` writes it out before anything else reads the address, so all that follows is the same as for a view that is written
 out, which a link may hold too. Unpacking takes the word in small pieces and stops at `VIEW_BYTES`; Share makes no longer one.
-The limit counts the view as an address, because the viewer's frame gets it there.
+The limit counts the view as an address, because a link that is written out is one, and browsers open no longer ones.
+
+The viewer's frame gets its view in its address, up to `FRAME_HASH` characters. A longer one, as from a large project file, goes onto the
+frame element, and the hook takes it from there as it starts (issue #366, `packages/core/src/frame-view.ts`): Firefox opens no address over
+1,048,576 characters and Chromium none over 2,097,152, and the frame stays empty without a word. The checks below come first either way.
+Neuroglancer writes its address while the view changes; one that the browser refuses for its length is left out (`skipLongAddresses`, in
+`demo/ng-early.js`), because the error would stop Neuroglancer between two layers. The frame's address then holds no view at all. When the
+frame alone is loaded again ("Reload frame" in the browser's menu), its page leaves the view on the element, and the next one checks it like a
+link.
+A reload keeps such a view in the tab's `sessionStorage` (`packages/app/src/again.ts`), which holds about 5 million characters. When there is no
+room, the page says after the reload that the view did not come back.
 
 A link or a project file may also hold something that is no view at all (issue #356). `readLinkedView` and `readableView`
 (`packages/core/src/shared-view.ts`, pure) read it first: a part of the wrong form, an entry of the layer list that is no
@@ -407,7 +418,8 @@ Where it runs:
   the volume the state names. Nothing in the link is contacted before that, and a state stored at a URL is never fetched. If
   the hook cannot start, the page stays empty. The frame of the app page keeps its hash when it is the one the app page gave
   it (`checkedByShell`: the parent is of this origin and has `__shell`, and the frame element's `src` has this hash): that state
-  was checked before the frame was made. A page around the app page can send the frame elsewhere; such a hash is checked too. The full opening address stays in `window.__hwOpenedAt`, where the first visit's reload
+  was checked before the frame was made. A page around the app page can send the frame elsewhere; such a hash is checked too, and counts before a
+  view on the frame element (#366), which only a page of this site can put there. The full opening address stays in `window.__hwOpenedAt`, where the first visit's reload
   for the service worker finds it, and in the history entry until Neuroglancer writes its own state there, so that a reload
   while the page is starting finds the link again. Every other whole-state restore on such a page (Neuroglancer's state
   editor) is checked too. Share app links (`index.html#s=...`), which can ask the person. Tests: `hash-gate.test.ts`.
