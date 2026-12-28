@@ -591,6 +591,29 @@ describe('layer list: keeps a reordered global coordinate space', () => {
     return { f, cs, pos, changed, outlines };
   }
 
+  it('restoreView keeps the order of the axes and the place by name, when the space comes back in the order of the image', () => {
+    const { f, cs, pos } = rebuilding([]);
+    const st = structuredClone(f.st);
+    (f.viewer as unknown as { state: { restoreState: (s: unknown) => void } }).state.restoreState = () => {
+      cs.value = space([]);
+      cs.changed.dispatch();
+      setTimeout(() => {
+        cs.value = space(['y', 'x', 'z']);
+        cs.changed.dispatch();
+      }, 10);
+    };
+    vi.useFakeTimers();
+    try {
+      createViewerCore(f.viewer).restoreView(st);
+      vi.advanceTimersByTime(20);
+      expect(cs.value.names).toEqual(['z', 'x', 'y']);
+      expect(Array.from(pos.value)).toEqual([30, 5000, 4000]);
+      expect(f.st.displayDimensions).toEqual(['x', 'y', 'z']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('setLayers keeps the first pending view when a second one comes with the space half rebuilt', () => {
     const { f, cs, pos, outlines } = rebuilding([
       ['x', 'y'],
