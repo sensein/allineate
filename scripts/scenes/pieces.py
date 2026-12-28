@@ -192,6 +192,8 @@ def cut(o, M, sample, bend=None):
 
 def piece(inputs, key, cache, out, bends=None):
     """One .npz for each stain of a slab (i, v, rim, missing), and what was found about it"""
+    for f in out.glob(f"{key[0]}_{key[1]}_*.npz"):                              # a stain that is left out now must not stay from an earlier run
+        f.unlink()
     stains, M, by = slab(inputs, key, cache)
     bend = Bend(bends, key) if bends and M is not None else None
     rec = dict(sample=key[0], session=key[1], matrix=None if M is None else M.tolist(), first_fit_moved_um=by, bent=bool(bend), stains={})
@@ -216,6 +218,14 @@ def wanted(inputs, samples=None):
     s, pick = lib.TABLES["slabs"], set(samples.split(",")) if samples else None
     keys = [k for k in ST.slabs_of(inputs) if s.get(k[0], {}).get("shown") and (pick is None or k[0] in pick) and any(e.get("session", s[k[0]]["session"]) == k[1] for e in s[k[0]]["stains"].values())]
     return sorted(keys, key=lib.order)
+
+
+def drop_old(inputs, out):
+    """removes the pieces of slabs that are not in question any more, for example because they are held out now"""
+    keep = {f"{k[0]}_{k[1]}" for k in wanted(inputs)}
+    for f in [q for q in out.iterdir() if q.suffix in (".npz", ".json") and not any(q.name.startswith((k + "_", k + ".")) for k in keep)] if keep else []:
+        f.unlink(missing_ok=True)
+        print("removed, its slab is not used any more:", f.name)
 
 
 def changes(old, new):
@@ -255,6 +265,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     files = [*sorted(Path(__file__).parent.glob("*.py")), lib.ROOT / "src/hwseg/illumination.py", a.settings, *filter(None, (a.runs, a.decisions))]
     code = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
+    drop_old(inputs, out)
     i, n = map(int, a.part.split("/"))
     for key in wanted(inputs, a.slabs)[i::n]:
         stamp = out / f"{key[0]}_{key[1]}.from.json"
