@@ -53,6 +53,24 @@ def settings(path, key):
     return filled(out)
 
 
+def fresh(path):
+    """An empty folder beside the result: the old result stays until the new one is complete"""
+    part = path.with_name(path.name + ".part")
+    shutil.rmtree(part, ignore_errors=True)
+    part.mkdir(parents=True)
+    return part
+
+
+def swap(part, path):
+    old = path.with_name(path.name + ".old")
+    if old.exists():
+        raise SystemExit(f"{old.name} is there from a run that was stopped. Look at it first. The new result is in {part.name}.")
+    if path.exists():
+        path.rename(old)
+    part.rename(path)
+    shutil.rmtree(old, ignore_errors=True)
+
+
 def grid_of(s):
     g = s["grid"]
     return float(g["voxel_um"]), np.array(g["first_um_zyx"], float), tuple(g["shape_zyx"])
@@ -154,7 +172,7 @@ def rows_of(s):
     return have, out
 
 
-def piece(s, row):
+def piece(s, row, folder):
     step, first, shape = grid_of(s)
     im, i0, ipx = image(s, row, row["zarr"])
     p0, pum, F = field(s, row)
@@ -167,18 +185,27 @@ def piece(s, row):
     i, inv, n = np.unique(np.ravel_multi_index(tuple(k), shape), return_inverse=True, return_counts=True)
     v = np.bincount(inv.ravel(), v) / n
     v = np.clip(np.rint(v * s["image"]["times"]), 1, 65535).astype(np.uint16)
-    np.savez_compressed(Path(s["pieces"]) / f"{row['value']:04d}_{row['sample']}.npz", i=i, v=v, rim=np.zeros(len(i), bool))
+    np.savez_compressed(folder / f"{row['value']:04d}_{row['sample']}.npz", i=i, v=v, rim=np.zeros(len(i), bool))
     return dict(row, voxels=len(i), edge_um=[round(float(q), 1) for q in P.min(1)] + [round(float(q), 1) for q in P.max(1)])
 
 
 def pieces(s):
     d = Path(s["pieces"])
-    shutil.rmtree(d, ignore_errors=True)
-    d.mkdir(parents=True)
+    if "sections" not in s or "image" not in s:
+        raise SystemExit("the settings name no sections and images: the pieces of this volume come from another program. Nothing was changed.")
+    if d.exists():
+        made = d / "sections.json"
+        own = {"sections.json"} | ({f"{r['value']:04d}_{r['sample']}.npz" for r in json.loads(made.read_text())["sections"]} if made.exists() else set())
+        if any(f.name not in own for f in d.iterdir()):
+            raise SystemExit("the folder for the pieces holds files that this script did not make. Nothing was changed.")
     have, out = rows_of(s)
+    if not have:
+        raise SystemExit("no section has a place and an image. Nothing was changed.")
+    part = fresh(d)
     with ThreadPoolExecutor(s.get("threads", 8)) as e:
-        have = list(e.map(lambda r: piece(s, r), have))
-    (d / "sections.json").write_text(json.dumps(dict(sections=have, left_out=out), indent=1))
+        have = list(e.map(lambda r: piece(s, r, part), have))
+    (part / "sections.json").write_text(json.dumps(dict(sections=have, left_out=out), indent=1))
+    swap(part, d)
     print(len(have), "sections;", "left out:", *(f"{r['sample']} ({r['left_out']})" for r in out))
 
 
@@ -253,12 +280,6 @@ def write(g, v, levels, half, step, first, name, kind, about, lead=True):
     return dict(name=name, type=kind, metadata=dict(description=about, method="scripts/stack_volume.py"), coordinateSystems=[dict(name="physical", axes=axes)], datasets=ds)
 
 
-def new(path):
-    import zarr
-    shutil.rmtree(path, ignore_errors=True)
-    return zarr.open_group(path, mode="w", zarr_format=3)
-
-
 def channel(c, top=65535):
     a, b = c["window"]
     return dict(channels=[dict(label=c["label"], color=c["color"], active=True, window=dict(start=a, end=b, min=0, max=top))])
@@ -271,14 +292,20 @@ def colors(n):
 
 
 def volume(s):
+    import zarr
     step, first, shape = grid_of(s)
     d, out, name = Path(s["pieces"]), Path(s["out"]) / f"{s['name']}.ome.zarr", s["name"]
     files = sorted(d.glob(s.get("piece_files", "*.npz")))
     about = json.loads((d / "sections.json").read_text()) if s.get("sections") else None
     if about and [f.stem[5:] for f in files] != [r["sample"] for r in about["sections"]]:
         raise SystemExit("the pieces are not those of sections.json: run `pieces` again")
+    if not files:
+        raise SystemExit("there are no pieces for this volume in the folder. Nothing was changed.")
     V, W = merge(files, shape, bool(about))
-    g = new(out)
+    if not V.any():
+        raise SystemExit("the pieces hold no data. Nothing was changed.")
+    part = fresh(out)
+    g = zarr.open_group(part, mode="w", zarr_format=3)
     g.attrs["ome"] = dict(version="0.6", multiscales=[write(g, V, s["levels"], lambda v: mean_of_data(v, s["mean_needs"]), step, first, name, "mean of voxels with data",
                                                             f"mean over 2 x 2 x 2 voxels; zeros are left out for the sections or slabs; at least {s['mean_needs']} of 8 voxels must have data")], omero=channel(s["channel"]))
     if about:
@@ -292,6 +319,7 @@ def volume(s):
                           "image-label": {"source": {"image": "../../"}, "properties": named,
                                           "colors": [{"label-value": i + 1, "rgba": c} for i, c in enumerate(colors(len(named)))]}}
         q.attrs["allineate"] = dict(store=s["sections"].get("store_name"), field=s["sections"]["field"])
+    swap(part, out)
     print(name, "voxels with data:", int((V > 0).sum()), "of", V.size, "bytes:", sum(f.stat().st_size for f in out.rglob("*") if f.is_file()))
 
 
@@ -324,13 +352,15 @@ def names_of(path):
 
 
 def base(s):
+    import zarr
     b = s["base"]
     digest = hashlib.sha256(Path(b["nifti"]).read_bytes()).hexdigest()
     if digest != b["sha256"]:
         raise SystemExit(f"sha256 of the NIfTI is {digest}")
     v, first, step = nifti(b["nifti"])
     out = Path(s["out"]) / f"{b['name']}.ome.zarr"
-    g = new(out)
+    part = fresh(out)
+    g = zarr.open_group(part, mode="w", zarr_format=3)
     g.attrs["ome"] = dict(version="0.6", multiscales=[write(g, v.astype(np.float32), b["levels"], mean, step, first, b["name"], "mean", "mean over 2 x 2 x 2 voxels")], omero=channel(b["channel"], float(v.max())))
     g.attrs["allineate"] = dict(b["about"], sha256=digest)
     L = g.create_group("labels")
@@ -347,6 +377,7 @@ def base(s):
                                           "properties": [{"label-value": i, "name": names.get(i, (str(i),))[0]} for i in here]}}
         q.attrs["allineate"] = a["about"]
         print(a["key"], len(here), "regions,", sum(i not in names for i in here), "without a name")
+    swap(part, out)
     print(b["name"], v.shape, "bytes:", sum(f.stat().st_size for f in out.rglob("*") if f.is_file()))
 
 
