@@ -308,5 +308,8 @@ await openOne(A, 'bad_data'); U = await up(A, 'bad_data'); check('damaged data a
   check('   and comes back with it', BLACK.test(await noteIs(BLACK)), await note());
   healed = true; await B.click('#partsnote button'); const [v] = await held(B, [back], 1.05, 0); check('once the server answers, "Try again" brings the part, and the message goes', v && v[0] === old([20, 80, 120]) && !(await noteIs(/^$/)), JSON.stringify([v, await note()])); await shot(B, 'server_error_gone');
   await B.context().close(); }
+{ // two chosen: the person says how to see them (packages/app/src/open-several.ts)
+  const B = await fresh(`${URL0}?app=explore&sub=MITU01`), two = async (how) => { await lookUp(B, '000001'); for (const n of ['s1_stain-Nissl', 's2_stain-Nissl']) await B.click(`#od-rows li:has-text("${n}") input`); if (how === '#od-on') await shot(B, 'two_chosen'); await B.click(how); await size(B); await up(B, 's1_'); return B.evaluate(() => { const v = window.__shell.current.image, w = window.__shell.hook().views; return { shape: v.shape, beside: (v.beside || []).length, views: w && w.on ? w.info().views.map((q) => q.plane).join() : '' }; }); };
+  let g = await two('#od-on'); check('two sections open on each other', g.beside === 1 && g.shape !== 'sections', JSON.stringify(g)); g = await two('#od-beside'); check('and side by side, as a stack in two views', g.shape === 'sections' && !g.beside && g.views === '0,1', JSON.stringify(g)); await shot(B, 'two_beside'); await B.context().close(); }
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);

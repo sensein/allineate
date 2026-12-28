@@ -19,7 +19,7 @@ export { wholeFile } from './remote.js';
 export { READ_LIMITS, ReadError, type Input, type SizeHint } from './types.js';
 export type { OpenedInfo, OpenOptions } from './image.js';
 export { SlabPictures } from './slab-picture.js';
-export { archiveJson, openOmeZarrs, readOmeZarr, type GetJson, type OpenedZarr, type ScenePlace } from './omezarr.js';
+export { archiveJson, openOmeZarrs, readOmeZarr, ZARR_LIMITS, type GetJson, type OpenedZarr, type ScenePlace } from './omezarr.js';
 
 export interface WorkerLike {
   postMessage(m: unknown, transfer?: Transferable[]): void;

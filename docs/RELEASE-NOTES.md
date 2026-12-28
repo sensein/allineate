@@ -10,6 +10,9 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 **Open** is in the top bar in every mode. It shows the datasets as pictures first, then a card for each slab or section. One press opens a slab
 with its stains. A link or a dandiset number, and a folder on your computer, are one press away. The button was called "Open data".
 
+The list of files shows the section and the stain in words, and the small pictures of the site. When you pick several images, the page asks how you want
+to see them: on each other, one after the other, or side by side.
+
 ### The line "Visible" is gone (issue #646)
 
 The information about the open image no longer has the line **Visible**, which guessed from the zoom which structures can be seen. The line

@@ -184,7 +184,7 @@ export function installCards(o: {
       h(
         'button',
         { type: 'button', className: 'od-link', id: 'od-by-name', onclick: () => o.files(dandiset) },
-        `Show the files of dandiset ${dandiset} by name`,
+        'Choose several to open together, or see the files by name',
       ),
     );
     draw();
