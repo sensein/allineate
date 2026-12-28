@@ -500,6 +500,29 @@ You can correct a kept shape like one that you drew, also after you saved and op
 and who changed it.
 Proposals are not saved: keep the good ones before you close the page. No result has been checked by people, so look at every shape.
 
+**Find shapes with Python.** In the **Run** tab, choose **Python: tissue, an example** or **Python: your code**. **Read code** or **Open code** pulls out a
+drawer beside the image. Python runs in this page of your browser: it can read and change what the page can, such as your shapes. It loads the first time, and it cannot be
+stopped while it computes. For a loop without an end, close the tab and open the page again: it offers what you had not saved.
+
+```python
+# setting: smooth 300, 0 to 2000 um
+v = await ng.read(depth=1)                       # the image under the view (section 9)
+await ng.progress(0.2, "Smoothing")              # how far it is, from 0 to 1
+g = ng.util.gaussian(v.data, ng.util.sigma_vox(v, smooth))
+await ng.segmentation(g > 5, view=v)             # what is True here is outlined and proposed
+```
+
+- A line `# setting: name value, least to most unit` makes a box in the tab. The code reads it as a number with that name.
+- Each connected piece becomes one proposed shape with the label that you chose. Points from `ng.annotations` are not shown here.
+- While it runs, the tab shows the time, the step (loading Python, reading the image, computing, making outlines) and what `ng.progress` says. The
+  page can draw only while the code waits, so put `await ng.progress(...)` in long loops.
+- Until it ends, the shapes, the tools, the planes, other images, the code and **Save** wait. You can still move and zoom the image and use **Display**.
+- What the code prints, and any error, is under **Output**.
+- **Change this code** copies the example to your code, which this browser keeps. A project file holds it if you tick that box when you save.
+- A kept shape names the code by its fingerprint (SHA-256), its settings and the image. A project file also holds that code, once, unless you leave
+  Python code out. The file of **Export** and a link do not hold it.
+- Code from a link or a file never runs by itself: you read it first ([PYTHON-REVIEW.md](PYTHON-REVIEW.md)).
+
 **•••** in the top bar holds what you need less often: **Open data**, the results of software in the view with a box for each (`M` hides and shows them),
 **Hide results of software (blind)** for labeling a gold set, how new shapes are smoothed and simplified, **Clear all shapes**, **Viewer controls (Neuroglancer)** and **About**. Esc or a press elsewhere closes a menu.
 If the view has lines that were drawn with Neuroglancer's own tool, **Fill lines drawn in Neuroglancer** is there, too: it makes filled shapes of them.
@@ -663,8 +686,8 @@ a note to check that it is the right one.
 
 ## 9. Models and Python
 
-The tissue model runs in Annotate ([section 4](#4-draw-and-label-regions-annotate)). The other models and Python will move there too
-([#450](https://github.com/sensein/allineate/issues/450)). Until then they run in Workbench, which has no button anymore: open
+The tissue model and Python run in Annotate ([section 4](#4-draw-and-label-regions-annotate)). The other models will move there too
+([#450](https://github.com/sensein/allineate/issues/450)). Until then they, and Python that adds layers, run in Workbench, which has no button anymore: open
 <https://sensein.github.io/allineate/?app=workbench>. Models are on the left, Python is in a pane beside the viewer.
 
 **Models.** No model has passed every acceptance gate yet, so the model menu offers only *None (image only)*. Tick

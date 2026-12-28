@@ -10,6 +10,12 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 **Display** has a line **Annotations** when shapes are filled: **Fill** (`Shift + H`) shows or hides the fill of all of them, and **Opacity** sets how
 strong it is. The shapes do not change. With the fill off, a cut-out has a red outline. The opacity in Workbench is for results of models only now.
 
+### Python in Annotate (issue #450)
+
+The **Run** tab lists Python next to the model: an example that outlines tissue, and your own code. The code is in a drawer beside the image. What it
+marks comes back as proposed shapes, which you keep or remove. A project file holds the code of the shapes you kept.
+While code or a model runs, the tab shows the time and the step. See [the guide](user/GUIDE.md#4-draw-and-label-regions-annotate).
+
 ### Auto uses all the grays for the tissue in view (issue #545)
 
 **Auto** in the **Display** panel now sets black point, white point and gamma so that the tissue in view fills the range from black to white as evenly as
