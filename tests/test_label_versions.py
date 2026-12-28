@@ -48,7 +48,7 @@ def why(version: str) -> str:
 def current() -> dict:
     """legacy-1.3's content as a document of this version, committed: four versions, the last one holds. Its shapes mean
     the same in 1.4.0 (no outline without its fill, no rings)."""
-    doc = read({**stored("1.3"), "schema_version": L.SCHEMA_VERSION})
+    doc = read({**stored("1.3"), "schema_version": L.PLAIN_VERSION})
     assert not L.verify_version(doc)                             # the schema version is content: the old version no longer holds
     L.commit(doc, "annotator-c", "marked 1.4.0", date="2026-12-25")
     return written(doc)
@@ -110,7 +110,7 @@ def test_a_label_file_without_a_1_x_version_is_refused_in_the_words_of_the_page(
 
 def test_the_current_document_verifies_and_written_back_reads_without_a_new_version():
     d = current()
-    assert d["schema_version"] == L.SCHEMA_VERSION and L.verify_stored(d) and [h["number"] for h in d["history"]] == [1, 2, 3]
+    assert d["schema_version"] == L.PLAIN_VERSION and L.verify_stored(d) and [h["number"] for h in d["history"]] == [1, 2, 3]
     doc = read(d)
     assert L.verify_version(doc) and doc.version == d["version"] and doc.history == d["history"]
     L.commit(doc, "annotator-d", "after reading", date="2026-12-26")
@@ -202,6 +202,7 @@ def test_a_future_schema_bump_needs_no_new_fixtures(monkeypatch):
     before = {k: read(d) for k, d in docs.items()}
     assert [k for k, doc in before.items() if not L.verify_version(doc)] == []
     monkeypatch.setattr(L, "SCHEMA_VERSION", NEXT)
+    monkeypatch.setattr(L, "PLAIN_VERSION", NEXT)
     for k, d in docs.items():
         doc = read(d)
         assert L.verify_version(doc), k

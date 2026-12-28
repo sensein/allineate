@@ -323,6 +323,32 @@ def test_reexport_of_a_loaded_document_keeps_it_untouched(ng):
     assert int(back.label_sets["regions"].prov.get()[6].max()) == p1          # the loaded voxels keep their provenance
 
 
+def test_a_shape_on_a_tilted_plane_is_kept_with_its_voxels_and_not_shown(ng):
+    # label schema 1.6.0 (#461): the page cannot show such a shape yet. A file with one opens, and saving keeps it
+    src = L.LabelDocument(L.VolumeRef.from_dict(VOLUME), doc_id="tilted")
+    p = src.add_provenance("human", annotator="a1")
+    src.add_label_set("regions", "regions")
+    c, s = np.cos(0.3), np.sin(0.3)
+    tilted = {"plane": {"point_um": [30.0, 60.0, 75.0], "a": [s, c, 0.0], "b": [0.0, 0.0, 1.0]},
+              "vertices_um": [[-30, -40], [-30, 40], [30, 40], [30, -40]]}
+    src.add_annotation("polygon", "cortex", p, tilted, ann_id="lean", label_set="regions", created="2026-12-28T00:00:00Z")
+    src.add_annotation("polygon", "white_matter", p, {"plane": {"axis": "z", "position_um": 57.0}, "vertices_um": [[3, 3], [3, 30], [30, 30]]},
+                       ann_id="flat", label_set="regions", created="2026-12-28T00:00:01Z")
+    for a in ("lean", "flat"):
+        src.rasterize_annotation(a, "regions")
+    before = json.loads(L.canonical_json(src.to_dict()))
+    vol, blocks, outlines = ng.trace.load(before)
+    assert [o["id"] for o in outlines] == ["flat"] and any((b["data"] == L.class_id("cortex")).any() for b in blocks)
+    new = stroke(ng, "regions", 5, "add", [[20, 20], [20, 30], [30, 30], [30, 20]], index=1)
+    out = json.loads(ng.trace.document_js(json.dumps(vol), json.dumps([{**{k: v for k, v in new.items() if k != "data"}, "offset": 0,
+                                                                          "length": int(new["data"].size)}]), new["data"].tobytes(), "tracer", "ignored", json.dumps(before)))
+    assert out["schema_version"] == "1.6.0" and L.validate(out) == [] and len(out["annotations"]) == 3
+    assert next(a for a in out["annotations"] if a["id"] == "lean") == next(a for a in before["annotations"] if a["id"] == "lean")
+    was, now = (L.LabelDocument.from_dict(d).label_sets["regions"].labels.get() for d in (before, out))
+    was[1, 20:30, 20:30] = now[1, 20:30, 20:30]
+    assert np.array_equal(was, now)
+
+
 def test_a_label_file_older_than_1_4_0_is_refused_before_anything_is_shown(ng):
     # the page does not open label files made before label schema 1.4.0 (#357): Load labels and a project file get the
     # reason, from hwseg.labels, and nothing is loaded or written
@@ -368,7 +394,7 @@ def test_shapes_export_and_load_identically(ng):
              shape(ng, "regions", 6, "polygon", [[1, 1], [1, 6], [6, 6]], index=6, fill=False)]
     doc = ng.trace.document(VOLUME, edits, annotator="tester")
     d = json.loads(L.canonical_json(doc.to_dict()))
-    assert d["schema_version"] == L.SCHEMA_VERSION and L.validate(d) == []
+    assert d["schema_version"] == L.PLAIN_VERSION and L.validate(d) == []
     back = L.LabelDocument.from_dict(d)
     a = {x.id: x for x in back.annotations.values()}
     assert sorted(a) == sorted(e["shape"]["id"] for e in edits)               # the shape ids are the annotation ids
@@ -534,7 +560,7 @@ def test_label_sources_export_with_curies(ng):
     edits[1]["shape"]["label"] = ONTO
     edits[2]["shape"]["label"] = {"source": "text", "text": "odd streak", "class": 6}
     d = json.loads(L.canonical_json(ng.trace.document(VOLUME, edits).to_dict()))
-    assert d["schema_version"] == L.SCHEMA_VERSION and L.validate(d) == []
+    assert d["schema_version"] == L.PLAIN_VERSION and L.validate(d) == []
     labels = [a["label"] for a in d["annotations"]]
     assert [x["source"] for x in labels] == ["list", "ontology", "text"]
     assert labels[1] == ONTO and "UBERON:0000956" in L.canonical_json(d)
