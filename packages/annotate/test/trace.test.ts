@@ -8,7 +8,10 @@ import {
   countLabels,
   displayToGlobal,
   fractionalTransform,
+  mergedSets,
   outlineSkipReason,
+  peopleNames,
+  personSet,
   fromLevelCoord,
   inPlaneAxes,
   inSlab,
@@ -136,6 +139,100 @@ describe('panel geometry', () => {
   });
 });
 
+describe('the label sets of a merged file (#453)', () => {
+  const of = (...names: string[]) => mergedSets(new Map(names.map((n) => [n, n.split('__')[0]!])), new Set(['regions']));
+  const quiet = (...names: string[]) => [...of(...names).quiet];
+  const people = ['regions__alice', 'regions__bob'];
+  it('says whose each set is', () => {
+    const m = of('regions', ...people, 'regions__candidate', 'cells__alice', 'layers__carol__2');
+    expect(m.people).toEqual(['alice', 'bob', 'carol__2']);
+    expect([...m.whose]).toEqual([
+      ['regions__alice', 'alice'],
+      ['regions__bob', 'bob'],
+      ['regions__candidate', 'candidate'],
+      ['cells__alice', 'alice'],
+      ['layers__carol__2', 'carol__2'],
+    ]);
+  });
+  it('paints the accepted set of a list, else the computed one, else those of the persons', () => {
+    expect(quiet('regions', ...people, 'regions__candidate')).toEqual([...people, 'regions__candidate']);
+    const layers = ['layers', 'layers__alice', 'layers__bob'];
+    expect(quiet(...layers, 'layers__candidate')).toEqual(layers.slice(1));
+    expect(quiet(...layers)).toEqual([]);
+    expect(quiet('regions', ...people, 'regions__candidate', ...layers, 'layers__candidate')).toEqual([
+      ...people,
+      'regions__candidate',
+      ...layers.slice(1),
+    ]);
+  });
+  it('a set `regions` without an accepted record does not take the place of the computed one', () => {
+    const names = ['regions', ...people, 'regions__candidate'];
+    expect([...mergedSets(new Map(names.map((n) => [n, 'regions']))).quiet]).toEqual(people);
+  });
+  it('does not paint what the merge derived for a list that nobody labeled, unless there is nothing else', () => {
+    expect(quiet('layers__alice', 'layers__candidate', 'tissue__candidate')).toEqual(['layers__alice', 'tissue__candidate']);
+    expect(quiet('layers__candidate', 'tissue__candidate')).toEqual([]);
+  });
+  it('leaves other files alone: their own sets, and names that only look like it', () => {
+    expect(of('regions', 'tissue')).toMatchObject({ whose: new Map(), people: [], quiet: new Set() });
+    expect(mergedSets(new Map([['first__try', 'regions'], ['regions__', 'regions'], ['__proto__', 'regions']])).whose.size).toBe(0); // prettier-ignore
+  });
+});
+
+describe('the set of a merged file that a new shape goes into (#453)', () => {
+  const people = ['alice', 'lab-2'];
+  it('is the one of who drew it, never the plain one, which means accepted', () => {
+    expect(personSet('regions', 'alice', people)).toBe('regions__alice');
+    expect(personSet('regions', ' Alice ', people)).toBe('regions__alice');
+    expect(personSet('layers', 'Lab 2', people)).toBe('layers__lab-2');
+    expect(personSet('regions', 'Ana', people)).toBe('regions__Ana');
+  });
+  it('has an id that a set name can hold', () => {
+    expect(personSet('regions', 'Zoë Müller-Łoś (MIT)', people)).toBe('regions__Zoe-Muller-os-MIT');
+    expect(personSet('regions', 'ana@lab.org', people)).toBe('regions__ana-lab-org');
+    const long = personSet('regions', 'x'.repeat(54) + ' y'.repeat(40), people);
+    expect(long).toBe('regions__' + 'x'.repeat(54));
+    expect(personSet('regions', 'x'.repeat(300), people)).toHaveLength(64);
+  });
+  it('is a neutral one without a usable name, and never the computed one', () => {
+    for (const who of ['', '  ', 'anonymous', 'Anonymous', '山田', '--', '__', 'candidate', 'Candidate'])
+      expect(personSet('regions', who, people)).toBe('regions__new');
+  });
+  it('finds a person by the name that the file has for the id', () => {
+    const whose = new Map([['regions__a1', 'a1'], ['regions__b2', 'b2'], ['regions__c3', 'c3'], ['regions__candidate', 'candidate']]); // prettier-ignore
+    const by = (task: string, identity: unknown, source = 'human') => ({ task, prov: { source, params: { identity } } });
+    const names = peopleNames(
+      [
+        by('regions__a1', { display_name: 'Ana M.', annotator: 'ana' }),
+        by('regions__a1', { display_name: 'Ana M.', annotator: 'ana' }),
+        by('regions__b2', { annotator: 'bob' }), // bob's labels, with some that eve edited: neither name says whose the set is
+        by('regions__b2', { annotator: 'eve' }),
+        by('regions__c3', { display_name: 'Chris' }),
+        by('regions__c3', 'Dan'),
+        by('regions__c3', { display_name: 7 }),
+        by('regions__candidate', { display_name: 'Mia' }),
+        by('regions', { display_name: 'Rob' }),
+        by('regions__c3', { display_name: 'Net' }, 'pseudo'),
+        { task: 'regions__c3', prov: null },
+      ],
+      whose,
+    );
+    expect([...names]).toEqual([['ana m.', 'a1'], ['chris', 'c3'], ['ana', 'a1']]); // prettier-ignore
+    expect(personSet('regions', 'ANA M.', ['a1', 'b2'], names)).toBe('regions__a1');
+    expect(personSet('regions', 'eve', ['a1', 'b2'], names)).toBe('regions__eve');
+    // a name that several people have is nobody's, also when it is the name of three, or of one of them twice
+    const sam = (...ids: string[]) => peopleNames(ids.map((id) => by(`regions__${id}`, { display_name: 'Sam' })), whose); // prettier-ignore
+    for (const ids of [
+      ['a1', 'b2'],
+      ['a1', 'b2', 'c3'],
+      ['a1', 'b2', 'a1'],
+      ['a1', 'b2', 'c3', 'c3'],
+    ])
+      expect(personSet('regions', 'Sam', ['a1', 'b2', 'c3'], sam(...ids)), ids.join()).toBe('regions__Sam');
+    expect(personSet('regions', 'Sam', ['a1', 'b2', 'c3'], sam('a1', 'a1'))).toBe('regions__a1');
+  });
+});
+
 const square = (n: number) => new Uint8Array(n * n).fill(1);
 
 describe('TraceStore', () => {
@@ -162,6 +259,20 @@ describe('TraceStore', () => {
     expect(s.edits.map((e) => e.task)).toEqual(['file', 'file']);
     expect(s.redo()).toBe(true);
     expect(s.edits.map((e) => e.task)).toEqual(['mine', 'file', 'file']);
+  });
+  it('gives back a file that could not be shown, from every step, and leaves what was drawn (#453)', () => {
+    const s = new TraceStore();
+    const edit = (task: string) => ({ id: s.newId(), task, box: [0, 0, 0, 0, 0, 0] as never, data: new Uint8Array(0), fill: 5 });
+    s.add(edit('one'));
+    s.add(edit('two'));
+    s.undo();
+    const file = [edit('file'), edit('file')];
+    s.addBase(...file);
+    const rev = s.rev;
+    s.takeBase(...file);
+    expect([s.edits.map((e) => e.task), s.depth, s.rev > rev]).toEqual([['one'], 1, true]);
+    s.redo();
+    expect(s.edits.map((e) => e.task)).toEqual(['one', 'two']);
   });
   it('changes several edits in one undo step, and none when nothing changes', () => {
     const s = new TraceStore();
