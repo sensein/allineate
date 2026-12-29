@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { presetShader } from '@hwseg/core';
+import { presetShader } from '@allineate/core';
 import { schemaErrors } from '../../annotate/test/jsonschema-lite.js';
 import { joinDatasets, LIST, readDatasets } from '../../../scripts/datasets.mjs';
 import { parseEntries, parseIndex } from '../src/entries.js';

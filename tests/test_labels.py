@@ -1,4 +1,4 @@
-"""Tests for hwseg.labels: sparse arrays, schema validation, round trips (dict, project file, directory store),
+"""Tests for allineate.labels: sparse arrays, schema validation, round trips (dict, project file, directory store),
 versions and diffs, pseudo-label policy and agreement metrics."""
 import base64
 import copy
@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from hwseg import labels as L
+from allineate import labels as L
 
 
 def make_doc(shape=(10, 40, 50), chunks=(4, 16, 16)):
@@ -22,7 +22,7 @@ def make_doc(shape=(10, 40, 50), chunks=(4, 16, 16)):
     h = doc.add_provenance("human", annotator="annotator-a", date="2026-12-15", confidence=0.9)
     cp = doc.add_provenance("pseudo", tool="cellpose", tool_version="3.0.10", date="2026-12-14T10:00:00Z",
                             confidence=0.6, params={"diameter": 12})
-    pr = doc.add_provenance("program", tool="hwseg.train.targets.nuclei_target", date="2026-12-14")
+    pr = doc.add_provenance("program", tool="allineate.train.targets.nuclei_target", date="2026-12-14")
     doc.add_label_set("regions", "regions", chunks)
     doc.add_label_set("cells", "cells", chunks)
     doc.paint("regions", (slice(0, 10), slice(0, 20), slice(0, 50)), "cortex", h)
@@ -609,7 +609,7 @@ def test_numbers_too_large_are_refused_with_a_reason(where):
     with pytest.raises(L.SchemaError):
         L.LabelDocument.from_dict(d)
     if where == "the schema version":
-        from hwseg import project as P
+        from allineate import project as P
         assert P._label_doc_errors(d, "x", "inline")
 
 
@@ -714,6 +714,6 @@ def test_instance_agreement():
 
 
 def test_what_the_browser_loads_needs_only_numpy():
-    """Pyodide loads a copy of src/hwseg/labels.py, which scripts/sync_browser_py.sh makes for the site."""
-    a = (Path(__file__).resolve().parents[1] / "src/hwseg/labels.py").read_text()
+    """Pyodide loads a copy of src/allineate/labels.py, which scripts/sync_browser_py.sh makes for the site."""
+    a = (Path(__file__).resolve().parents[1] / "src/allineate/labels.py").read_text()
     assert "import torch" not in a and "scipy" not in a

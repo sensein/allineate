@@ -3,12 +3,12 @@ sets (multiphase Chan-Vese, geodesic active contour, edge band, nesting) and the
 import numpy as np
 import pytest
 
-from hwseg.levelsets import core as L
-from hwseg.levelsets import features as FE
-from hwseg.levelsets import normalize as N
-from hwseg.levelsets import phantom as PH
-from hwseg.levelsets import pipeline as PL
-from hwseg.levelsets import regions as R
+from allineate.levelsets import core as L
+from allineate.levelsets import features as FE
+from allineate.levelsets import normalize as N
+from allineate.levelsets import phantom as PH
+from allineate.levelsets import pipeline as PL
+from allineate.levelsets import regions as R
 
 SP = (82.0, 116.0, 82.0)
 

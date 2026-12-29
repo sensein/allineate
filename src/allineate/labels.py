@@ -42,7 +42,7 @@ from typing import Any
 
 import numpy as np
 
-SCHEMA = "hwseg.labels"
+SCHEMA = "allineate.labels"
 # 1.5.0: the records of shapes that are no longer in the document, `records`, and the history of each shape (issue #451)
 # 1.6.0: a shape may lie on a tilted plane (issue #461)
 SCHEMA_VERSION = "1.6.0"
@@ -54,7 +54,7 @@ PLAIN_VERSION = "1.5.0"
 OLDEST_VERSION = "1.4.0"
 # The author of the version LabelDocument.from_dict records when it rewrites a document whose stored version held (#261)
 REREAD_AUTHOR = SCHEMA
-PROJECT_SCHEMA = "hwseg.project"
+PROJECT_SCHEMA = "allineate.project"
 PROJECT_SCHEMA_VERSION = "0.1.0"
 
 UNLABELED = 0
@@ -63,7 +63,7 @@ UNKNOWN = 254
 IGNORE = 255
 
 # Label set names: letters, digits, "_" and "-", 1 to SET_NAME_MAX characters. Project files use set names as path
-# segments with this limit; both project readers (hwseg.project and packages/annotate project.ts) and the merge's
+# segments with this limit; both project readers (allineate.project and packages/annotate project.ts) and the merge's
 # <task>__<author> names share it (issue #130).
 SET_NAME_MAX = 64
 SET_NAME_RE = re.compile(rf"^[A-Za-z0-9_-]{{1,{SET_NAME_MAX}}}$")
@@ -78,7 +78,7 @@ class SchemaError(ValueError):
 
 
 # Caps a reader enforces on a label document before it decodes anything (security review F12, issue #77): label
-# files are exchanged between people, and zlib expands up to about 1000 to 1. The project file readers (hwseg.project,
+# files are exchanged between people, and zlib expands up to about 1000 to 1. The project file readers (allineate.project,
 # and PROJECT_LIMITS in packages/annotate/src/project.ts for the page) use the same numbers (docs/project/SCHEMA.md).
 LIMITS = {
     "label_sets": 64,               # label sets in one document
@@ -503,7 +503,7 @@ class VolumeRef:
     snapshot_id: str | None = None  # snapshot-bank view id (issue #8), if labels belong to a bank view
     orientation: tuple[int, ...] = ()  # EXIF orientation of each z plane's file; places are of the turned image (issue #272)
     pixel_axes: tuple[str, ...] = ()  # axes whose voxel size is not known: their "micrometres" count pixels (issue #269)
-    places: str | None = None  # strips of a slab: "corrected 3.4" (version of the places), "stated" (as in the archive) or "mixed" (issue #295, hwseg.places)
+    places: str | None = None  # strips of a slab: "corrected 3.4" (version of the places), "stated" (as in the archive) or "mixed" (issue #295, allineate.places)
     content: str | None = None  # what an OME-Zarr held when the labels were made: 6 hex digits per file, or "......" (issue #320)
 
     def to_dict(self) -> dict:
@@ -882,7 +882,7 @@ def _field(a, k: str):
 
 def shape_id(a, had: dict | None = None) -> str | None:
     """The id that an annotation had in the file it was drawn in (issue #469): ``properties.shape`` when its id is that id or ends
-    with "/" and it (a merge writes ``<person>/<id>``), else ``had[id]`` (hwseg.merge), else its id."""
+    with "/" and it (a merge writes ``<person>/<id>``), else ``had[id]`` (allineate.merge), else its id."""
     aid, props = _field(a, "id"), _field(a, "properties") or {}
     same = props.get("shape") if isinstance(props, dict) else None
     if isinstance(same, str) and same and isinstance(aid, str) and (aid == same or aid.endswith("/" + same)):
@@ -902,7 +902,7 @@ def join_same_shapes(annotations: Iterable, had: dict | None = None) -> dict:
     """Copies of one shape (issue #469; :func:`shape_key`), as a merge makes them when two files have the shape: each keeps its
     outline and its history, and each gets ``properties.shape`` (the id it had in its file) and the comments of all copies
     (:func:`join_copies`). A shape with one copy stays as it is. The order of the annotations does not matter, and a second call
-    changes nothing. ``had``: annotation id -> the id it had in its file (hwseg.merge). Changes the annotations in place. Gives
+    changes nothing. ``had``: annotation id -> the id it had in its file (allineate.merge). Changes the annotations in place. Gives
     ``joined`` (shapes with more than one copy), ``apart`` (those whose copies together would be more than a shape can have:
     each keeps its own) and ``left_out`` (annotation id -> records left out). packages/annotate/src/same.ts does the same
     (tests/fixtures/history/same.json)."""
@@ -1483,7 +1483,7 @@ def validate(d: Any) -> list[str]:
         e.append(f"schema_version: {OLDEST_VERSION} or later in {SCHEMA_VERSION.split('.')[0]}.x required")
     elif v[:2] > _parse_version(SCHEMA_VERSION)[:2]:
         return [(f"schema_version: made by a newer version of the label format ({d['schema_version']}); this library reads up to "
-                 f"{SCHEMA_VERSION}: update hwseg")]
+                 f"{SCHEMA_VERSION}: update allineate")]
     elif v < _parse_version(OLDEST_VERSION):
         return [f"schema_version: {older_error(d['schema_version'])}"]
     if not isinstance(d.get("doc_id"), str) or not d.get("doc_id"):
@@ -2136,7 +2136,7 @@ def merge_for_training(strong: LabelDocument, weak: LabelDocument, set_name: str
 def evaluation_labels(doc: LabelDocument, set_name: str, region=None, *, strict: bool = False) -> np.ndarray:
     """Class ids usable as evaluation truth: human labels and accepted consensus only. Voxels from pseudo or program
     sources, from consensus records no reviewer accepted (:func:`is_accepted_consensus`), and unknown/ignore voxels
-    become 0 (not evaluated). ``strict=True`` (the gold set, used by ``hwseg.evaluate``) raises instead: for a merge
+    become 0 (not evaluated). ``strict=True`` (the gold set, used by ``allineate.evaluate``) raises instead: for a merge
     author or candidate set (:func:`is_merge_set_name`; SCHEMA.md 1.3.0: only the accepted ``<task>`` set is truth),
     and if any weak-source or unaccepted-consensus voxel is present in the region."""
     if strict and is_merge_set_name(doc, set_name):

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { colorLook, colorShader, grayShader, type LayerSpec } from '@hwseg/core';
+import { colorLook, colorShader, grayShader, type LayerSpec } from '@allineate/core';
 import { CHANNEL_SHADER, channelControls } from '../src/channels.js';
 import { changedLook, photoAuto, pictureKind, pictureLook, pictureTrack, readLooks, withLook } from '../src/compare/picture-look.js';
 

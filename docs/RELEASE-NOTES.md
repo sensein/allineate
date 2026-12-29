@@ -5,6 +5,11 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### One name for everything (issue #646)
+
+The Python package, the npm packages, and the names inside the files are now **allineate**; before, they were `hwseg`. Label files have the format name
+`allineate.labels`, and project files have `allineate.project`. The page does not open files with the old names. No release had them.
+
 ### The Workbench is gone (issue #450)
 
 Models and Python are now in **Annotate**, under **Run**. The page has three modes: Explore, Annotate, and Review. `?app=workbench`, and a link that was
@@ -116,7 +121,7 @@ See [the guide](user/GUIDE.md#3-view-it-well-channels-and-navigation).
 
 When you change a shape that came from a file, the file keeps what the change replaced: who drew it, or which model, and
 when. The box of such a shape says it in one line, such as "Drafted by a model, edited by two people.", then lists each
-edit, oldest first. A deleted shape leaves its record in the file. A merge with `hwseg.merge` keeps every record, and a save
+edit, oldest first. A deleted shape leaves its record in the file. A merge with `allineate.merge` keeps every record, and a save
 without names takes the names out of them, too. The history does not say how much a shape counts. Label files are now
 written as 1.5.0; files of 1.4.0 still open, and their "edited by" is shown as the first edit. See
 [SCHEMA.md](labels/SCHEMA.md#compatibility).
@@ -125,7 +130,7 @@ written as 1.5.0; files of 1.4.0 still open, and their "edited by" is shown as t
 
 An outline can now have holes and separate pieces, and an outline without its fill marks no voxels. **Label files made
 before this (label format older than 1.4.0), and project files that hold one, are not opened.** There was no release
-before, so they are not converted. The page and `hwseg` say why and do not change the file. The page says it on the image
+before, so they are not converted. The page and `allineate` say why and do not change the file. The page says it on the image
 at every way in: Load labels and Load project in each mode, a file dropped on the page (in Review too) and a file opened
 from the front page. Shapes you draw, links and review sets are not affected: no label file is kept in the browser. See [SCHEMA.md](labels/SCHEMA.md#compatibility).
 

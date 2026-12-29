@@ -1,8 +1,8 @@
 """Use-case benchmark (issue #155): load each case's held-out views and, optionally, evaluate a dense model on them.
 
-For every case (``hwseg.cases``) and held-out split (held-out donor, held-out slab) the views are built from the
+For every case (``allineate.cases``) and held-out split (held-out donor, held-out slab) the views are built from the
 snapshot-bank shards with the case recipe applied (``data.case``). With a
-model (a training run, ``hwseg.evaluate.unet``), each view is predicted twice, as the case presents it and as the whole 3-D
+model (a training run, ``allineate.evaluate.unet``), each view is predicted twice, as the case presents it and as the whole 3-D
 view, and three comparisons are made per dense output (tissue, nuclei foreground):
 
 - ``vs_rule``: the case prediction against the rule-made targets on the kept voxels with data. Consistency with a
@@ -16,7 +16,7 @@ No case has known truth on 000108 yet, so every number here is ``consistency_not
 acquisitions (each held-out split has a single donor), with views of one acquisition kept together
 (``protocol.binary_from_counts``).
 
-``python -m hwseg.evaluate.cases_bench --out DIR [--run RUN_DIR] [--cases ...] [--max-views N]``"""
+``python -m allineate.evaluate.cases_bench --out DIR [--run RUN_DIR] [--cases ...] [--max-views N]``"""
 from __future__ import annotations
 
 import argparse
@@ -141,7 +141,7 @@ def run(out_dir, cases=CS.CASES, run_dir=None, max_views=0, overrides=(), layout
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="python -m hwseg.evaluate.cases_bench", description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(prog="python -m allineate.evaluate.cases_bench", description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", required=True)
     ap.add_argument("--run", help="directory of a training run (omit to only load the benchmark)")
     ap.add_argument("--cases", nargs="*", default=list(CS.CASES))

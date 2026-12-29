@@ -397,7 +397,7 @@ function setSegAlpha(a) {                                                      /
   segAlpha = Math.max(0, Math.min(1, +a)); return core.setSelectedAlpha(segAlpha, (name) => !ofTrace(name));
 }
 function setFillAlpha(a) { fillAlpha = Math.max(0, Math.min(1, +a)); return core.setSelectedAlpha(fillAlpha, ofTrace); }   // the fill of the annotations
-// Replace the app's result layers (`allineate ...`, or `hwseg ...` from older links). The viewer core restores only the
+// Replace the app's result layers (`allineate ...`). The viewer core restores only the
 // layer list: view, layout and display dimensions are never reset, and the mouse hover state cannot break on the new layers.
 function applyHwLayers(specs) { core.setLayers((cur) => replaceLayers(cur, (l) => isHwLayer(l.name), specs)); }
 // ---- Python bridge: Pyodide runs inside this page; `ng` (demo/py/ng_prelude.py) reads the current view and writes back layers
@@ -506,7 +506,7 @@ async function withPyModules(py, code) {
   for (const name of PY_MODULES) {
     if (pyLoaded.has(name) || !new RegExp(`\\b${name}\\b`).test(code)) continue;
     const res = await fetch(HERE(`py/${name}.py`)); if (!res.ok) throw new Error(`could not load py/${name}.py (${res.status})`);
-    const txt = await res.text(), D = '/opt/allineate';                          // the directory trace-ui.js uses for hwseg.labels
+    const txt = await res.text(), D = '/opt/allineate';                          // the directory trace-ui.js uses for allineate.labels
     await py.loadPackagesFromImports(txt); py.FS.mkdirTree(D); py.FS.writeFile(`${D}/${name}.py`, txt);
     py.runPython(`import sys, importlib\nif '${D}' not in sys.path: sys.path.insert(0, '${D}')\nimportlib.invalidate_caches()`); pyLoaded.add(name);
   }

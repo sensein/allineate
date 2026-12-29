@@ -172,7 +172,7 @@ await openPanel(A);
 await A.frame().evaluate(() => { window.viewer.showAxisLines.value = false; });   // the red / green axis lines would count as color
 let im = await images(A);
 check('?channels=NN opens two channel layers: YO first (model input), then NN',
-  im.length === 2 && /^YO slab/.test(im[0].name) && /^NN slab/.test(im[1].name) && im.every((l) => /^\/\/ hwseg channel v1/.test(l.shader)),
+  im.length === 2 && /^YO slab/.test(im[0].name) && /^NN slab/.test(im[1].name) && im.every((l) => /^\/\/ allineate channel v1/.test(l.shader)),
   im.map((l) => l.name).join(' | '));
 check('both are additive, opacity 1, each in a color',
   im.every((l) => l.blend === 'additive' && l.opacity === 1) && im[0].shaderControls.color === '#ff5be0' && im[1].shaderControls.color === '#4be06b',
@@ -287,15 +287,15 @@ await A.frame().evaluate(() => {
     for (let i = 0; i < n; i++) { const x = b[0] + (i % w), y = b[2] + Math.floor(i / w) % h; out[i] = ((x >> 6) + (y >> 6)) % 2 ? 1 : 0; }
     return out;
   } });
-  core.addLayer({ type: 'segmentation', name: 'hwseg test overlay', source: 'precomputed://' + url, selectedAlpha: 0.4, notSelectedAlpha: 0,
+  core.addLayer({ type: 'segmentation', name: 'allineate test overlay', source: 'precomputed://' + url, selectedAlpha: 0.4, notSelectedAlpha: 0,
     segmentColors: { 1: '#ffd23c' } });
 });
 await sleep(2500);
-const ovRow = A.page.locator('#ch-ovs .ch-ov[data-layer="hwseg test overlay"]');
+const ovRow = A.page.locator('#ch-ovs .ch-ov[data-layer="allineate test overlay"]');
 check('the segmentation layer appears as an overlay row', (await ovRow.count()) === 1);
 await setValue(ovRow.locator('.ov-op'), 0.8);
 await ovRow.locator('.ov-vis').uncheck();
-let seg = (await layers(A)).find((l) => l.name === 'hwseg test overlay');
+let seg = (await layers(A)).find((l) => l.name === 'allineate test overlay');
 check('overlay visibility and opacity reach Neuroglancer', seg.visible === false && seg.selectedAlpha === 0.8,
   JSON.stringify([seg.visible, seg.selectedAlpha]));
 await ovRow.locator('.ov-vis').check();
@@ -406,7 +406,7 @@ await sleep(2000);
 im = await images(C);
 const urlC = await C.page.evaluate(() => window.__shell.shareUrl());
 check('no channels asked for: one image layer with the single-stain shader, no ui.ch in links',
-  im.length === 1 && !/hwseg channel/.test(im[0].shader) && !viewIn(urlC).ui.ch, im.map((l) => l.name).join(' | '));
+  im.length === 1 && !/allineate channel/.test(im[0].shader) && !viewIn(urlC).ui.ch, im.map((l) => l.name).join(' | '));
 await openPanel(C); await sleep(1200);
 // the way back to the colors it opened with (issue #482), at once and in a page opened from a link with changed colors
 await settle(C);
@@ -453,7 +453,7 @@ await C.page.waitForFunction(() => window.__shell.hook().core.layers().filter((l
   .catch(() => {});
 im = await images(C);
 check('ticking LEC adds it as a channel to the open view (YO becomes a channel too)',
-  im.length === 2 && /^YO/.test(im[0].name) && /^LEC/.test(im[1].name) && /hwseg channel/.test(im[0].shader),
+  im.length === 2 && /^YO/.test(im[0].name) && /^LEC/.test(im[1].name) && /allineate channel/.test(im[0].shader),
   im.map((l) => l.name).join(' | '));
 st = await settle(C, 90000);
 check('... and its slab volume loads', st.length >= 2 && st.every(([, n, e]) => n > 0 && e === 0), JSON.stringify(st));
@@ -630,12 +630,12 @@ const M = await openShell(ctxM, BASE + 'index.html?sub=MITU01&stain=YO&sample=90
     JSON.stringify({ layers: im.map((l) => [l.name, l.visible]), ui1 }));
   await D.show(M.page, 'NN').click();
   await M.page.waitForFunction(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image')
-    .every((l) => l.visible !== false && /hwseg channel/.test(l.shader || '')), null, { timeout: 30000 }).catch(() => {});
+    .every((l) => l.visible !== false && /allineate channel/.test(l.shader || '')), null, { timeout: 30000 }).catch(() => {});
   await sleep(1500);                                                       // the lines follow the viewer
   im = await images(M);
   const boxes = await ticks();
   check('Explore: showing NN gives both stains a color, added up, and its line follows',
-    im.length === 2 && im.every((l) => l.visible !== false && /hwseg channel/.test(l.shader) && l.blend === 'additive')
+    im.length === 2 && im.every((l) => l.visible !== false && /allineate channel/.test(l.shader) && l.blend === 'additive')
       && im[0].shaderControls.color === '#ff5be0' && im[1].shaderControls.color === '#4be06b' && JSON.stringify(boxes) === '[["YO",true],["NN",true],["LEC",false]]',
     JSON.stringify({ layers: im.map((l) => [l.name, l.visible, (l.shaderControls || {}).color, l.blend]), boxes }));
   await M.page.screenshot({ path: shot('channels_explore.png') });

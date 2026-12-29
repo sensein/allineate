@@ -45,7 +45,7 @@ def build():
     inits = [numpy_helper.from_array(w, "W"), numpy_helper.from_array(b, "B"),
              numpy_helper.from_array(np.array([1, 1, 1], np.int64), "split")]
     g = helper.make_graph(nodes, "tiny3d", [x], outs, inits)
-    m = helper.make_model(g, opset_imports=[helper.make_opsetid("", 18)], producer_name="hwseg-tests")
+    m = helper.make_model(g, opset_imports=[helper.make_opsetid("", 18)], producer_name="allineate-tests")
     m.ir_version = 9
     onnx.checker.check_model(m)
     return m
@@ -83,7 +83,7 @@ def cells(slow=0, width=8):
     nodes += [helper.make_node("Sub", [last, const("least", 0.1)], ["over"]), helper.make_node("Mul", ["over", const("steep", 20)], ["s"]),
               helper.make_node("Sigmoid", ["s"], ["nuclei_prob"]), helper.make_node("Sigmoid", ["s"], ["nuclei_dist"])]
     m = helper.make_model(helper.make_graph(nodes, "slow3d" if slow else "cells3d", [x], outs, inits),
-                          opset_imports=[helper.make_opsetid("", 18)], producer_name="hwseg-tests")
+                          opset_imports=[helper.make_opsetid("", 18)], producer_name="allineate-tests")
     m.ir_version = 9
     onnx.checker.check_model(m)
     return m

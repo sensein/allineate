@@ -253,7 +253,7 @@ await L2.ctx.close();
 const before = full.counts, text = await page.evaluate(() => window.__shell.hook().trace.exportJson());
 let doc = null; try { doc = JSON.parse(text); } catch (e) { /* checked below */ }
 const prov = doc && doc.provenance && doc.provenance[0], polys = doc ? doc.annotations.filter((a) => a.type === 'polygon') : [];
-check('export follows the label schema (hwseg.labels 1.x, source=human, tool=allineate.trace)', !!doc && doc.schema === 'hwseg.labels' && /^1\./.test(doc.schema_version) && prov.source === 'human' && prov.tool === 'allineate.trace' && !!prov.annotator
+check('export follows the label schema (allineate.labels 1.x, source=human, tool=allineate.trace)', !!doc && doc.schema === 'allineate.labels' && /^1\./.test(doc.schema_version) && prov.source === 'human' && prov.tool === 'allineate.trace' && !!prov.annotator
   && doc.label_sets.regions.kind === 'semantic' && Object.keys(doc.label_sets.regions.labels.data).length > 0 && polys.length === 5, doc ? `${(text.length / 1024).toFixed(1)} KB, level ${doc.volume.level}` : text.slice(0, 200));
 check('the erase outline is exported as an explicit subtract', polys.filter((a) => a.properties.mode === 'subtract').length === 1 && polys.filter((a) => a.properties.mode === 'add').length === 4);
 // 7b. "Load labels" refuses unsafe label files with a clear message, and the page stays responsive (security review F12, #77): a
@@ -266,7 +266,7 @@ check('the erase outline is exported as an explicit subtract', polys.filter((a) 
   const L0 = doc.label_sets.regions.labels, key = Object.keys(L0.data)[0];
   const want = key.split('.').map(Number).reduce((n, k, i) => n * Math.min(L0.chunks[i], L0.shape[i] - k * L0.chunks[i]), 1);
   const variant = (name, f) => { const d = JSON.parse(text); f(d.label_sets.regions, d); return { name, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(d)) }; };
-  // over the page's cap on decoded bytes (256 MiB; hwseg allows 2 GiB offline): 17 declared 256^3 chunks of uint8 labels in a
+  // over the page's cap on decoded bytes (256 MiB; allineate allows 2 GiB offline): 17 declared 256^3 chunks of uint8 labels in a
   // large declared volume, refused from the declared shapes before the grid is compared or anything is decoded (review of #89)
   const overCap = variant('over-page-cap.json', (r, d) => {
     const big = [256, 2048, 4096]; d.volume.shape = big; d.annotations = [];

@@ -1,7 +1,7 @@
 // A folder on the person's computer as a collection (issue #269). Only names are read at first, up to a limit; a file is opened when its
 // small picture is on screen or when it is chosen. Nothing leaves the computer. Two ways in: a directory handle (Chrome, Edge), which the
 // browser can keep for the next visit, and the files of a folder input (Firefox, Safari).
-import type { Collection, CollectionItem, FileRef, PlaneInfo, ResolvedItems } from '@hwseg/core';
+import type { Collection, CollectionItem, FileRef, PlaneInfo, ResolvedItems } from '@allineate/core';
 import { bidsProperties, IMAGE_PROPERTIES, inheritedFrom } from './bids.js';
 import { guessFacts } from './facts.js';
 import { baseName, folderOf, inParts, ownPixel, SideFiles, together } from './side-files.js';

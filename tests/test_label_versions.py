@@ -1,12 +1,12 @@
 """Label versions (issue #261), and label files older than 1.4.0 (#357).
 
-A version's ``content_hash`` covers the document as it was written, with its own ``schema_version``. When hwseg.labels
+A version's ``content_hash`` covers the document as it was written, with its own ``schema_version``. When allineate.labels
 reads a document whose stored version held and holds it in another form (a newer patch version, a top-level key it does not
 know, a schema bump), it records that change as a version: number + 1, parent the stored hash. So what it writes verifies in
 both readers, and a later bump needs no fixture regenerated.
 
 A label file older than 1.4.0 is not opened: 1.4.0 changed what an outline marks, and there is no release before it
-(docs/labels/SCHEMA.md, "Compatibility"). ``tests/fixtures/labels/legacy-1.{0,1,2}.json`` were written by the hwseg.labels
+(docs/labels/SCHEMA.md, "Compatibility"). ``tests/fixtures/labels/legacy-1.{0,1,2}.json`` were written by the allineate.labels
 of older commits, ``legacy-1.3.json`` is legacy-1.0 read and written back by 1.3.0, and
 ``tests/fixtures/project/ts-anon-legacy-v1.allineate.zip`` is the page's save of the four (#351). They are kept as files that
 both readers refuse, with the reason; never regenerate them.
@@ -19,8 +19,8 @@ import re
 import numpy as np
 import pytest
 
-from hwseg import labels as L
-from hwseg import project as P
+from allineate import labels as L
+from allineate import project as P
 
 FIX = pathlib.Path(__file__).resolve().parent / "fixtures"
 OLDER = ["1.0", "1.1", "1.2", "1.3"]                            # written by older libraries

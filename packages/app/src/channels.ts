@@ -16,12 +16,12 @@ import {
   type LayerPatch,
   type LayerSpec,
   volumeIdOf,
-} from '@hwseg/core';
+} from '@allineate/core';
 
 export { STAIN_NOTES } from './stains.js';
 
 /** First line of the channel shader: marks an image layer as a channel the channel manager may edit. */
-export const CHANNEL_TAG = '// hwseg channel v1';
+export const CHANNEL_TAG = '// allineate channel v1';
 /**
  * The shader of every channel: the app's display pipeline (log(I+1) window lo / hi, contrast, brightness, gamma; the same
  * controls as the single-stain shader, so a window applies to both) plus a color and a fire look-up table.
@@ -746,7 +746,7 @@ export function parseChannelState(x: unknown, inner = false): ChannelState | nul
 // ---- automatic window
 
 /**
- * What Auto sets for a stain that is shown alone (@hwseg/core autolook.ts), from log(I+1) values: `seen` in view, `plane` of the whole plane,
+ * What Auto sets for a stain that is shown alone (@allineate/core autolook.ts), from log(I+1) values: `seen` in view, `plane` of the whole plane,
  * coarser. Counts under 10 are outside the data. null when there is hardly any tissue in view.
  */
 export function autoWindow(

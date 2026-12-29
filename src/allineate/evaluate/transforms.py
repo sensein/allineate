@@ -7,7 +7,7 @@ with no data (0) stay 0 and voxels with data stay data (raw value at least 1), b
 a dimmer exposure makes values small, not missing.
 
 Noise adds white Gaussian noise in log units so that the total noise is ``f`` times the view's own noise (Immerkaer's
-estimate, ``hwseg.zoomstats.noise_sigma``): added std = sigma * sqrt(f^2 - 1).
+estimate, ``allineate.zoomstats.noise_sigma``): added std = sigma * sqrt(f^2 - 1).
 
 Empty views: zeros, flat (the median everywhere), dark (I x 0.002), saturated (min(I, q30)).
 """

@@ -347,7 +347,7 @@ export class Slab {
     this.join = null;      // corrected places of the strips, see joined()
   }
   // The same slab with even illumination (issue #236): `field` is an EvenField (illumination.js) that knows every strip. It shares
-  // this slab's strips and their chunk cache. Values differ as Python's hwseg.illumination.apply says; no data stays no data.
+  // this slab's strips and their chunk cache. Values differ as Python's allineate.illumination.apply says; no data stays no data.
   even(field) { const z = Object.create(this); z.field = field; z.seamOn = false; return z; }
   // The grid also has room for the strips at corrected places. The page calls this for the stated places too, so that labels, runs and links have one grid for both.
   widen(join) { const end = join.end; this.levels = this.levels.map((L, l) => L && { ...L, shape: L.shape.map((n, a) => Math.max(n, Math.ceil(end[a] / 2 ** l))) }); return this; }

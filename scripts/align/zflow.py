@@ -3,7 +3,7 @@ v = in-plane shift of structure per mm of depth, from the structure tensor (Luca
 MRI along the section normal n. Statistic r = weighted correlation of the two shift fields after removing an affine trend; r > 0: z runs along +n."""
 import sys,os,json,re,glob; B=__import__('os').environ['ALIGN_DIR'].rstrip('/')+'/'; sys.path[:0]=[B+'wt-follow/src',B+'wt-follow/scripts']
 import numpy as np; from scipy import ndimage as ndi; import importlib.util
-sp_=importlib.util.spec_from_file_location('sectr',B+'wt-align/src/hwseg/section_transform.py'); ST=importlib.util.module_from_spec(sp_); sys.modules['sectr']=ST; sp_.loader.exec_module(ST)
+sp_=importlib.util.spec_from_file_location('sectr',B+'wt-align/src/allineate/section_transform.py'); ST=importlib.util.module_from_spec(sp_); sys.modules['sectr']=ST; sp_.loader.exec_module(ST)
 PX=.12; S=ST.Sections.load(os.environ.get('TRANSFORMS',B+'wt-align/docs/models/runs/alignment/transforms.json')); AFF=np.array(json.load(open(B+'dandi108/000108/derivatives/EPIC/sub-MITU01/ses-MRI/anat/sub-MITU01_ses-MRI_flip-2_VFA.json'))['Affine']['nifti_voxel_to_scanner_RAS_mm'])
 V=None
 def vol():

@@ -1,6 +1,6 @@
 // What a stack of sections needs to know about each image (issue #269): which section it shows, in which contrast, and where along the
 // cut. Read from names where they say it, from a pattern the person gives, or typed. Pure.
-import type { PlaneInfo } from '@hwseg/core';
+import type { PlaneInfo } from '@allineate/core';
 import { byName, stemOf } from './bids.js';
 
 export interface Facts {

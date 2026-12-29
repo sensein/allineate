@@ -1,5 +1,5 @@
 // What a reader of one format gives (docs/design/DATA-SOURCES.md).
-import type { DataType, Orientation, ReadOptions, VolumeInfo } from '@hwseg/core';
+import type { DataType, Orientation, ReadOptions, VolumeInfo } from '@allineate/core';
 
 export type Samples = Uint8Array | Int8Array | Uint16Array | Int16Array | Uint32Array | Int32Array | Float32Array;
 /** What the readers use of a file: a File, or a file of the archive (remote.ts). */

@@ -4,7 +4,7 @@ import os
 import numpy as np
 import pytest
 
-from hwseg.section_transform import Field, Link, Sections
+from allineate.section_transform import Field, Link, Sections
 
 PATH = os.path.join(os.path.dirname(__file__), "..", "docs", "models", "runs", "alignment", "transforms.json")
 

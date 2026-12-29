@@ -12,8 +12,8 @@ and records an annotator's call on it, and checks which level-set contours come 
 strips. Apart from that one call, nothing here has a ground truth: agreement across settings is consistency, not
 accuracy. Structure names in this note describe what the image looks like ("appears as"), not an identification.
 
-Code: `src/hwseg/levelsets/contrast.py` (transfer function, windows, gamma, local contrast, CLAHE, multi-level Otsu,
-multi-structure level sets, stability, ranges), `src/hwseg/levelsets/contrast_figs.py` (figures),
+Code: `src/allineate/levelsets/contrast.py` (transfer function, windows, gamma, local contrast, CLAHE, multi-level Otsu,
+multi-structure level sets, stability, ranges), `src/allineate/levelsets/contrast_figs.py` (figures),
 `scripts/contrast_sweep.mjs` (the Playwright sweep), tests in `tests/test_levelsets_contrast.py`. CLAHE needs
 scikit-image, the `contrast` extra (`pip install -e '.[contrast]'`); without it the CLAHE channel is skipped with a
 warning.
@@ -248,7 +248,7 @@ This belongs in the modes UI work, not in this branch.
 ## Ranges for training augmentation
 
 [contrast_ranges.json](contrast_ranges.json) has one entry per stain and bank level (YO, NN, LEC at levels 3-6,
-14 held-out views each), written by `python -m hwseg.levelsets contrast-ranges`. Each entry gives:
+14 held-out views each), written by `python -m allineate.levelsets contrast-ranges`. Each entry gives:
 
 - `voxel_um`: the level's voxel size (median over the views of the largest in-plane voxel size), which converts the
   voxel scales below to micrometers: about 28 um at level 3, 55-57 um at level 4, 110-113 um at level 5 and 220-227
@@ -427,18 +427,18 @@ edges; red: tissue boundary; cyan and yellow: in-tissue boundaries 1 and 2; plan
 ## Reproduce
 
 ```bash
-# on ORCD; HWSEG_WORK holds the bank; install with the contrast extra (pip install -e '.[contrast]', scikit-image for
+# on ORCD; ALLINEATE_WORK holds the bank; install with the contrast extra (pip install -e '.[contrast]', scikit-image for
 # CLAHE); node 22 + Playwright Chromium (docs/dev/E2E.md)
-export PYTHONPATH=$PWD/src M=$HWSEG_WORK/<bank manifest.csv.gz> B=$HWSEG_WORK/<bank dir> OUT=$HWSEG_WORK/contrast-run
-python -m hwseg.levelsets contrast-views --manifest $M --bank $B --out $OUT/views.json
+export PYTHONPATH=$PWD/src M=$ALLINEATE_WORK/<bank manifest.csv.gz> B=$ALLINEATE_WORK/<bank dir> OUT=$ALLINEATE_WORK/contrast-run
+python -m allineate.levelsets contrast-views --manifest $M --bank $B --out $OUT/views.json
 bash scripts/assemble_pages.sh $OUT/site                                    # needs the Neuroglancer build (NG_DIST)
 SITE=$OUT/site VIEWS=$OUT/views.json OUT=$OUT/sweep node scripts/contrast_sweep.mjs   # a compute node; streams DANDI
-python -m hwseg.levelsets contrast --manifest $M --bank $B --out $OUT/stability
-python -m hwseg.levelsets contrast-ranges --manifest $M --bank $B --stability $OUT/stability/contrast_stability.json \
+python -m allineate.levelsets contrast --manifest $M --bank $B --out $OUT/stability
+python -m allineate.levelsets contrast-ranges --manifest $M --bank $B --stability $OUT/stability/contrast_stability.json \
   --out docs/models/contrast_ranges.json
-python -m hwseg.levelsets contrast-figures --manifest $M --bank $B --stability-dir $OUT/stability --sweep $OUT/sweep \
+python -m allineate.levelsets contrast-figures --manifest $M --bank $B --stability-dir $OUT/stability --sweep $OUT/sweep \
   --out $OUT/figures                                                        # the YO zoom figures stream DANDI
-python -m hwseg.levelsets contrast-seams --manifest $M --out $OUT/seams      # streams DANDI
+python -m allineate.levelsets contrast-seams --manifest $M --out $OUT/seams      # streams DANDI
 pytest tests/test_levelsets_contrast.py
 ```
 

@@ -74,7 +74,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: py
-        with: { python-version: "3.12" }   # the newest 3.12 patch release, as before (3.12.1 fails the hwseg.train CLI test: argparse)
+        with: { python-version: "3.12" }   # the newest 3.12 patch release, as before (3.12.1 fails the allineate.train CLI test: argparse)
       # uv itself checked by SHA-256. No Actions cache (#104): setup-uv caches by default ("auto"), restoring and saving
       # under a predictable key, and any job of a run on main can write cache entries, so a run that deploys could install
       # whatever an earlier job left there. Every run downloads the locked packages afresh (docs/dev/PINS.md, "Python").
@@ -86,9 +86,9 @@ jobs:
         env: { UV_PYTHON: "${{ steps.py.outputs.python-path }}" }
         run: uv sync --locked --extra dev --group onnx --no-install-project
       - name: pytest (four processes, one for each core)
-        # HWSEG_REQUIRE_ONNX: the ONNX test fails instead of skipping when onnx, onnxruntime or onnxscript is missing
+        # ALLINEATE_REQUIRE_ONNX: the ONNX test fails instead of skipping when onnx, onnxruntime or onnxscript is missing
         # OMP_NUM_THREADS: torch and NumPy would start four threads in each of the four processes
-        env: { PYTHONPATH: "${{ github.workspace }}/src", HWSEG_REQUIRE_ONNX: "1", OMP_NUM_THREADS: "1" }
+        env: { PYTHONPATH: "${{ github.workspace }}/src", ALLINEATE_REQUIRE_ONNX: "1", OMP_NUM_THREADS: "1" }
         run: .venv/bin/python -m pytest -q -n 4 --dist worksteal --durations=10
 
   js:

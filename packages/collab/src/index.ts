@@ -1,4 +1,4 @@
-// @hwseg/collab: peer-to-peer rooms: view sync, presence, per-peer annotation layers, merge.
+// @allineate/collab: peer-to-peer rooms: view sync, presence, per-peer annotation layers, merge.
 // Design: docs/design/P2P-COLLAB.md (issue #24). This is phase P1, the protocol core, with no network code:
 // - transport.ts  the Transport interface every network layer implements;
 // - memory.ts     MemoryTransport, an in-process room with seeded faults (drop, duplicate, reorder, delay, partition);

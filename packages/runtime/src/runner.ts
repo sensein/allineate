@@ -2,7 +2,7 @@
 // after the other with a cancellation check before each, reuse cached tiles (resume), report progress, and assemble the
 // result as label blocks for the segmentation volume (core SegmentationStore). The same function runs a fresh view and a
 // regeneration from a shared link: only the job description differs.
-import type { LabelBlock } from '@hwseg/core';
+import type { LabelBlock } from '@allineate/core';
 import { outputBytes, type Backend, type Detection, type PreparedJob, type TileOutput, type TileVariant } from './backend.js';
 import { ByteLru, canonicalJson } from './cache.js';
 import { raceCancel, throwIfCancelled } from './cancel.js';

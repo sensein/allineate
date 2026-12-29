@@ -2,7 +2,7 @@
 // outline twice, renames the model's line and deletes an outline), saved, opened again by a third person, merged, and exported.
 // The history is the same at each step, in the file and in the panel: one plain line, then each edit, oldest first. The page writes no
 // edited_by any more, and nothing that says how much a shape counts.
-// The merge is hwseg.merge, which the page does not have and the browser jobs of CI have no Python for: tests/test_shape_history.py
+// The merge is allineate.merge, which the page does not have and the browser jobs of CI have no Python for: tests/test_shape_history.py
 // merges the draft and Ben's file as this test saved them once (tests/fixtures/history/, SHOT_DIR has this run's), and this test reads
 // that merge (the page opens a merged file only with #515). Last, a file with two copies of one shape (#469). Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
@@ -104,9 +104,9 @@ if (r1) {
 }
 // at the cap of the records of deleted shapes (here 0), the file is not saved, and the page says why in one line, without Python's traceback
 { const fr = ben.frames().find((f) => /\/ng\/index\.html/.test(f.url())), py = (c) => fr.evaluate((x) => window.__hwNg.runPython(x), c);
-  const set = await py('from hwseg import labels as L\nL._was = L.LIMITS["records"]\nL.LIMITS["records"] = 0');
+  const set = await py('from allineate import labels as L\nL._was = L.LIMITS["records"]\nL.LIMITS["records"] = 0');
   const why = await ben.evaluate(() => window.__shell.hook().trace.exportJson().then(() => 'saved', (e) => e.message));
-  const back = await py('from hwseg import labels as L\nL.LIMITS["records"] = L._was');
+  const back = await py('from allineate import labels as L\nL.LIMITS["records"] = L._was');
   check('more records of deleted shapes than a file can hold: the page says why in one line', set.ok && back.ok
     && why === 'This file would keep the records of 1 deleted shapes, more than a label file can hold (0), so it was not saved.', JSON.stringify([set, back, why])); }
 
@@ -122,7 +122,7 @@ check('Cy exports it: every record of Ben stays, and her color is one more recor
   && Object.entries(r1 ? r1.shapes : {}).every(([id, l]) => JSON.stringify(r2.shapes[id].slice(0, l.length)) === JSON.stringify(l))
   && Object.values(r2.shapes).flat().filter((r) => r.by === 'Cy').map((r) => r.kind).join() === 'shape.color', JSON.stringify(r2));
 
-// ---- merged: hwseg.merge in tests/test_shape_history.py, of the draft and Ben's file as this test saved them once. The page does not open
+// ---- merged: allineate.merge in tests/test_shape_history.py, of the draft and Ben's file as this test saved them once. The page does not open
 // a merged file yet (#515 adds that), so the merged file is read here as the page reads a history (comments.js), and checked against the
 // panel, which shows Ben's file as saved then; then that file is exported again
 const fixed = ['draft.json', 'edited.json', 'merged.json'].map((f) => path.join(FIX, f));

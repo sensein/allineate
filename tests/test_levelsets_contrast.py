@@ -3,7 +3,7 @@ contrast, CLAHE, multi-level Otsu, multi-structure level sets and boundary agree
 import numpy as np
 import pytest
 
-from hwseg.levelsets import contrast as C
+from allineate.levelsets import contrast as C
 
 
 def _view(seed=0, shape=(6, 48, 48)):
@@ -236,7 +236,7 @@ def test_stable_windows_use_same_index_distances():
 
 
 def test_contour_classes_tell_seams_from_edges():
-    from hwseg.levelsets import contrast_figs as F
+    from allineate.levelsets import contrast_figs as F
     sp = (100.0, 100.0, 100.0)
     yy, xx = np.mgrid[:4, :40, :40][1:]
     yy, xx = np.broadcast_to(yy, (4, 40, 40)), np.broadcast_to(xx, (4, 40, 40))
@@ -249,7 +249,7 @@ def test_contour_classes_tell_seams_from_edges():
 
 
 def test_cli_errors(capsys):
-    from hwseg.levelsets.__main__ import _views, main
+    from allineate.levelsets.__main__ import _views, main
     with pytest.raises(SystemExit) as e:
         main(["contrast", "--manifest", "m", "--bank", "b", "--out", "o", "--k", "1"])
     assert e.value.code == 2 and ">= 2" in capsys.readouterr().err

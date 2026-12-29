@@ -17,7 +17,7 @@ def load_ng():
     sys.modules.update({"js": js, "pyodide": pyodide, "pyodide.ffi": ffi})
     if "levelsets_lite" not in sys.modules:                                        # a module the site ships next to the prelude (demo/ng-hook.js
         spec = importlib.util.spec_from_file_location("levelsets_lite", ROOT / "levelsets_lite.py")   # writes it into Pyodide's
-        sys.modules["levelsets_lite"] = importlib.util.module_from_spec(spec)      # file system); not via sys.path, where demo/py/hwseg
+        sys.modules["levelsets_lite"] = importlib.util.module_from_spec(spec)      # file system); not via sys.path, where demo/py/allineate
         spec.loader.exec_module(sys.modules["levelsets_lite"])                     # would shadow the package
     ns = {}
     exec(compile((ROOT / "ng_prelude.py").read_text(), "ng_prelude.py", "exec"), ns)

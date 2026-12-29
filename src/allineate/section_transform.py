@@ -6,7 +6,7 @@ Frames, all in millimeters:
   ``x = (column + 0.5) * mm_per_px[0]``, ``y = (row + 0.5) * mm_per_px[1]`` for the stored 4032 x 3024 photo (``photo_mm``).
   Pixels are meant as stored: most photos carry an EXIF orientation (6, in two of them 8), which viewers apply; do not.
 * **slab** ``(x, y)``: x along the strips, y across them, from the corner of the slab's first voxel (smallest strip origin,
-  ``origin_um``), on the surface halfway between the slab's two faces (``hwseg.illumination.sheet``, depth 0.5). For voxel
+  ``origin_um``), on the surface halfway between the slab's two faces (``allineate.illumination.sheet``, depth 0.5). For voxel
   ``i`` of a strip at any level: ``x_mm = (translation_x - origin_x + (i + 0.5) * scale_x) / 1000``, the same for y
   (``slab_mm``). The translation is the corner of the strip's first voxel: in the files all levels share one translation
   and each is the block mean of the one before. **Depth in the slab is not mapped**; the transform holds for that surface.

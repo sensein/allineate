@@ -1,6 +1,6 @@
 """Annotation-based accuracy (family 5): only human or consensus labels count as truth.
 
-Truth comes from label documents (``hwseg.labels``) attached to snapshot-bank views (``VolumeRef.snapshot_id``) and is
+Truth comes from label documents (``allineate.labels``) attached to snapshot-bank views (``VolumeRef.snapshot_id``) and is
 read with ``evaluation_labels(..., strict=True)``, which raises if a pseudo or program label is present (decision in
 docs/labels/DECISION-pseudo-labels.md). Voxels that are unlabeled, ``unknown`` or ``ignore`` are not evaluated.
 
@@ -11,7 +11,7 @@ them on a background voxel is correct. Classes that do not map are excluded and 
 
 Reported per evaluation split (``gold``, ``heldout_subject``, ...; never pooled):
 
-- the imbalance-aware report of ``hwseg.evaluate.metrics.classification_report`` on argmax labels (prevalence, floors and
+- the imbalance-aware report of ``allineate.evaluate.metrics.classification_report`` on argmax labels (prevalence, floors and
   lift, balanced accuracy, macro-F1, per-class precision / recall / F1 (= Dice) / PR-AUC, multiclass MCC, confusion
   matrix), plus per-class IoU and one-vs-rest MCC. MCC is undefined when the truth or the prediction is constant: it is
   then null in the JSON (NaN in ``binary_metrics``), never 0;
@@ -71,7 +71,7 @@ POINT_LIKE = ("nucleus_soma",)      # classes also matched by centroid distance 
 @dataclass
 class TruthItem:
     view: object                       # views.View
-    truth: np.ndarray                  # (z, y, x) hwseg.labels class ids; 0 = not evaluated
+    truth: np.ndarray                  # (z, y, x) allineate.labels class ids; 0 = not evaluated
     split: str = "gold"
     source: dict = field(default_factory=dict)
     instances: np.ndarray | None = None  # (z, y, x) instance ids for instance label sets (0 = none / not evaluated)
@@ -304,7 +304,7 @@ def _predict(model, items, lut, opts=None):
 
 
 def mcc_or_none(cm):
-    """Gorodkin's R_K (``hwseg.evaluate.metrics.mcc_multiclass``), but None where it is undefined (constant truth or
+    """Gorodkin's R_K (``allineate.evaluate.metrics.mcc_multiclass``), but None where it is undefined (constant truth or
     prediction) instead of 0, matching ``binary_metrics`` (NaN, null in the JSON)."""
     from .metrics import mcc_multiclass
 
@@ -315,7 +315,7 @@ def mcc_or_none(cm):
 
 def cm_metrics(cm) -> dict:
     """Balanced accuracy, macro-F1 and MCC from a confusion matrix, with the definitions of
-    ``hwseg.evaluate.metrics.classification_report`` (means over classes present in the truth; Gorodkin's R_K, None
+    ``allineate.evaluate.metrics.classification_report`` (means over classes present in the truth; Gorodkin's R_K, None
     where undefined)."""
     cm = np.asarray(cm, float)
     sup, pred, tp = cm.sum(1), cm.sum(0), np.diag(cm)
@@ -369,7 +369,7 @@ def pooled_histograms(hists, ix) -> np.ndarray:
 
 def ap_from_histograms(hp, hn):
     """Average precision from the counts per score group (ties per group), as in
-    ``hwseg.evaluate.metrics.average_precision``."""
+    ``allineate.evaluate.metrics.average_precision``."""
     tp, fp = np.cumsum(hp[::-1]), np.cumsum(hn[::-1])
     keep = (hp[::-1] + hn[::-1]) > 0
     if tp[-1] <= 0:

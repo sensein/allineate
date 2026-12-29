@@ -421,7 +421,7 @@ def reference_agreement(runner, refs, views, class_map=None, unit="acquisition",
                         max_views=0, seed=0) -> dict:
     """Agreement with reference models (``refs``: Runners) on the same views: foreground vs background (Dice, IoU,
     Cohen's kappa over data voxels), Dice per mapped class (:func:`class_pairs`), and for object classes one-to-one
-    instance matching of connected components at IoU >= ``iou_threshold`` (``hwseg.labels.instance_agreement``: F1,
+    instance matching of connected components at IoU >= ``iou_threshold`` (``allineate.labels.instance_agreement``: F1,
     count ratio). Agreement between pipelines that share failure modes is not evidence that either is right."""
     from ..labels import instance_agreement
 
@@ -498,7 +498,7 @@ def strata_agreement(runner, views, unit="acquisition", n_boot=1000, seed=0) -> 
     not annotations), for models whose classes include stratum names. View classifiers: the predicted class of the
     view; dense models: the majority label in a ~100 um box at the view center. Strict agreement compares with the
     sampled stratum; lenient accepts any stratum flagged at the center (strata overlap: vessels lie in cortex).
-    Imbalance-aware metrics come from ``hwseg.evaluate.metrics.classification_report``."""
+    Imbalance-aware metrics come from ``allineate.evaluate.metrics.classification_report``."""
     from ..snapshot import TISSUES
     from .metrics import classification_report
 

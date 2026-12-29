@@ -23,13 +23,13 @@ These are the decisions of the first plan (December 2026) that are still in forc
 
 | Package          | Owns                                                                                           | Must not depend on |
 | ---------------- | ---------------------------------------------------------------------------------------------- | ------------------ |
-| `@hwseg/core`    | zarr + pyramid access, virtual volumes (service worker), view state, field of view, layer list | any other package  |
-| `@hwseg/runtime` | segmentation jobs: run planning, tiler, scheduler, cancellation, cache; backends               | annotate, collab, app |
-| `@hwseg/models`  | model registry, cards, acceptance-gate logic; menu rule (only `stable` listed)                 | annotate, collab, app |
-| `@hwseg/readers` | TIFF, PNG and JPEG files in a worker, served as a volume; metadata of OME-Zarr ([design](../design/DATA-SOURCES.md)) | app                |
-| `@hwseg/annotate`| annotation tools, editable label store, project file                                            | collab, app        |
-| `@hwseg/collab`  | peer-to-peer rooms: view sync, presence, per-peer annotation layers, merge                     | app                |
-| `@hwseg/app`     | the shell: UI modes, channel manager, the Run panel                                            | (top of the graph) |
+| `@allineate/core`    | zarr + pyramid access, virtual volumes (service worker), view state, field of view, layer list | any other package  |
+| `@allineate/runtime` | segmentation jobs: run planning, tiler, scheduler, cancellation, cache; backends               | annotate, collab, app |
+| `@allineate/models`  | model registry, cards, acceptance-gate logic; menu rule (only `stable` listed)                 | annotate, collab, app |
+| `@allineate/readers` | TIFF, PNG and JPEG files in a worker, served as a volume; metadata of OME-Zarr ([design](../design/DATA-SOURCES.md)) | app                |
+| `@allineate/annotate`| annotation tools, editable label store, project file                                            | collab, app        |
+| `@allineate/collab`  | peer-to-peer rooms: view sync, presence, per-peer annotation layers, merge                     | app                |
+| `@allineate/app`     | the shell: UI modes, channel manager, the Run panel                                            | (top of the graph) |
 
 Dependencies point down the table: `app` may use everything, `core` nothing. `runtime` and `models` may use `core`.
 Pure logic (no DOM, no network, no GPU) is kept in modules that run in node so it can be unit-tested with Vitest; DOM,
@@ -85,7 +85,7 @@ Moving a module must not change behaviour.
 
 ## Viewer core (issue #3)
 
-`@hwseg/core` is the one API over Neuroglancer internals; no other code calls them (or `viewer.state.restoreState`) to
+`@allineate/core` is the one API over Neuroglancer internals; no other code calls them (or `viewer.state.restoreState`) to
 change layers. `demo/core.js` is built from `packages/core/src/index.ts`; `ng-hook.js` creates one `ViewerCore` over
 `window.viewer` and exposes it to the shell and the tests as `window.__hwNg.core` (and `window.__hwNg.viewState()`); the
 tracing module (`trace-ui.js`) gets the same core.
@@ -223,7 +223,7 @@ export. `zarr.js`, `unpack.js` and `blosc.js` have not moved.
 
 ## Segmentation runtime (issue #4)
 
-`@hwseg/runtime` runs every segmentation job. A run from the view and a regeneration from a shared link are the same job
+`@allineate/runtime` runs every segmentation job. A run from the view and a regeneration from a shared link are the same job
 description (the link's run parameters) run by the same code; the hook has no per-model branches left except how a result
 is shown (by the model's output kind). The page loads `demo/runtime.js` (built from `packages/runtime/src/browser.ts`);
 the backends run in a module Web Worker, `demo/runtime-worker.js` (built from `worker.ts`), so the page's main thread only
@@ -516,7 +516,7 @@ seconds, then its row says that it has none; the others do not wait for it (`pac
 ends at its first picture has answered a ping before, so it is not taken for a browser in which none starts.
 
 Layer names are not checked: the app's result layers are `allineate ...`, and links and project files made before #220
-name them `hwseg ...`; both load alike, since the checks read sources, run parameters and shaders (`sanitize.test.ts`).
+name them `allineate ...`; both load alike, since the checks read sources, run parameters and shaders (`sanitize.test.ts`).
 
 Tests: `packages/core/test/sanitize.test.ts` (also: run parameters as every earlier version of the page wrote them
 still pass), `packages/app/test/consent.test.ts` (one answer per layer, and how an allowed layer joins the view), `budget.test.ts`, `viewer.test.ts` (the restore guard and `ng-early.js`), `packages/annotate/test/project.test.ts` (a
@@ -875,19 +875,19 @@ mkdir -p "$INSTALL/tmp" && cp package.json package-lock.json "$INSTALL/" && ln -
 ln -sfn "$INSTALL/node_modules" node_modules       # then use npm run ... in the checkout; never npm ci / install here
 ```
 
-The `packages` link keeps the workspace links (`node_modules/@hwseg/* -> ../../packages/*`) pointing at the checkout.
+The `packages` link keeps the workspace links (`node_modules/@allineate/* -> ../../packages/*`) pointing at the checkout.
 Run installs, builds and tests in a batch job rather than on a login node. `--ignore-scripts` is what CI uses: no install
 scripts run, and esbuild and the Vitest toolchain find their native binaries in optional platform packages.
 
 Rules for new code: TypeScript with `strict`; no file with lines over 160 characters; no module-level mutable state
 outside `app`; pure logic separate from DOM / GPU code; each package exports through `src/index.ts`.
 
-Keep personal paths and host names out of commits (the repository is public): write `$HWSEG_WORK/...` or a placeholder
+Keep personal paths and host names out of commits (the repository is public): write `$ALLINEATE_WORK/...` or a placeholder
 such as `<scratch>/...` instead of your scratch or home directory, and name the GPU type, not the cluster node.
 `tests/test_no_personal_paths.py` fails CI on cluster or home paths, node names and PI partitions (`pi_<name>`) in tracked
 files, including the text chunks of PNG images and the comment and APPn segments of JPEG images; run the same check
 before you commit with `python scripts/check_no_personal_paths.py` (optionally with the staged file names, from a git
-pre-commit hook). Provenance records `pi_*` in place of a PI partition (`hwseg.slurm.public_partition`; issue #100).
+pre-commit hook). Provenance records `pi_*` in place of a PI partition (`allineate.slurm.public_partition`; issue #100).
 
 User names are not in that check by default: a list of them in this public repository would publish the very names it
 is meant to keep out. Put your own list in `PERSONAL_NAMES` (names separated by commas) or in a file named by

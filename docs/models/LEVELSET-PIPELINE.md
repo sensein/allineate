@@ -18,7 +18,7 @@ This pipeline separates three stages, each visible and testable:
    optional geodesic active contour), initialized from the tissue mask, with a band next to the tissue edge kept out
    of class decisions, and white matter named only by a declared stain rule.
 
-Code: `src/hwseg/levelsets/normalize.py`, `features.py`, `regions.py`, `pipeline.py` (stages, old-pipeline
+Code: `src/allineate/levelsets/normalize.py`, `features.py`, `regions.py`, `pipeline.py` (stages, old-pipeline
 comparison, validation) and `pipeline_figs.py` (bank-view runs, figures, the MBP/SMI312 cross-check); phantoms
 with artifacts in `phantom.py` (`artifact_phantom`); tests in `tests/test_levelsets_pipeline.py`. NumPy and SciPy
 only; nothing here needs scikit-image.
@@ -470,10 +470,10 @@ the repository ([runs/README.md](runs/README.md)). The held-out geometry phantom
 
 ```bash
 # on ORCD, in sbatch; M = bank manifest.csv.gz, B = bank directory
-python -m hwseg.levelsets pipeline-phantom --out $OUT/phantom              # old vs new, all phantom sets (about 40 min)
-python -m hwseg.levelsets pipeline-views --manifest $M --bank $B --out $OUT/views   # YO a-c, NN, LEC; seams streamed
-python -m hwseg.levelsets pipeline-crosscheck --out $OUT/crosscheck       # streams YO / MBP / SMI312 from DANDI
-python -m hwseg.levelsets pipeline-report --phantom $OUT/phantom/pipeline_phantom.json \
+python -m allineate.levelsets pipeline-phantom --out $OUT/phantom              # old vs new, all phantom sets (about 40 min)
+python -m allineate.levelsets pipeline-views --manifest $M --bank $B --out $OUT/views   # YO a-c, NN, LEC; seams streamed
+python -m allineate.levelsets pipeline-crosscheck --out $OUT/crosscheck       # streams YO / MBP / SMI312 from DANDI
+python -m allineate.levelsets pipeline-report --phantom $OUT/phantom/pipeline_phantom.json \
     --views $OUT/views/pipeline_views.json --crosscheck $OUT/crosscheck/mbp_crosscheck.json
 pytest tests/test_levelsets_pipeline.py
 ```

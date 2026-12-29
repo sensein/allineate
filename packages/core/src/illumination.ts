@@ -1,5 +1,5 @@
 /**
- * Even illumination of a stitched slab in the page (issue #236): the fields that src/hwseg/illumination.py estimated, applied
+ * Even illumination of a stitched slab in the page (issue #236): the fields that src/allineate/illumination.py estimated, applied
  * to a strip's counts when they are read. `corrected = m * raw + b * (1 - m)`, with
  *   m = exp(-(a_strip + p(row) + q(row) * (2 f - 1) + d(f) - reference))
  * and f the depth between the slab's two faces. One small JSON per acquisition (demo/illumination/, written by

@@ -1,6 +1,6 @@
 // The label at the pointer: the brain region there (#419), then the shapes of people whose area holds the point. One label for both, in the
 // page of the viewer. Names come from people's files: they are put in as text, and cut.
-import { shownText } from '@hwseg/annotate';
+import { shownText } from '@allineate/annotate';
 import { labelName } from './annotate-bars.js';
 
 /** a shape under the pointer, as `at()` of demo/trace-ui.js gives it, the smallest first */

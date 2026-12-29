@@ -24,7 +24,7 @@ the link less than half as long. It is not secret: anybody who has the link can 
 - traced outlines with their label set, class and mode (the labels are filled again from them), and the **names that somebody typed** for
   single shapes. They are free text: **Share** says so first, once for each name, and you can cancel.
 
-It does not carry your name, the time, labels loaded from a file, or the hidden `hwseg detections` layer.
+It does not carry your name, the time, labels loaded from a file, or the hidden `allineate detections` layer.
 
 When the view has Python layers (code layers, or annotation layers made by Python), **Copy link** first shows what the link
 carries, naming each Python code layer with the number of lines of its code and each Python annotation layer with its number
@@ -102,7 +102,7 @@ the very file **Omit my current name** writes, with its field. The fields are th
 
 - `provenance[].annotator`: who made each loaded record (for a merged record, the author's pseudonymous id);
 - `provenance[].params.identity.display_name` and `.annotator`: the display name and the original annotator that a merge
-  (`hwseg.merge`, issue #63) records;
+  (`allineate.merge`, issue #63) records;
 - `provenance[].params.exported_annotator`: where earlier merge drafts put the original annotator;
 - `version.author` and `history[].author`: the authors of the document's versions;
 - `annotations[].author`: who drew each shape (a loaded file's shapes, and shapes drawn in this tab under another name);

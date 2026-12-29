@@ -441,7 +441,7 @@ describe('demo/joins.json', () => {
   });
 });
 
-describe('Python (hwseg.places) and this module', () => {
+describe('Python (allineate.places) and this module', () => {
   // tests/test_strip_places.py checks the same numbers
   const { slabs } = JSON.parse(fs.readFileSync(new URL('fixtures/strip-places.json', import.meta.url), 'utf8')) as {
     slabs: {

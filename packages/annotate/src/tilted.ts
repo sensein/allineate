@@ -61,7 +61,7 @@ export const verticesOf = (q: TiltedPlane, at: readonly ArrayLike<number>[]): [n
     return [dot(d, q.a), dot(d, q.b)];
   });
 
-/** The box around a filled shape (hwseg.labels `_tilted_mask` takes the same one): `box`, its voxels, 0 when it is outside the picture; `work`, those that
+/** The box around a filled shape (allineate.labels `_tilted_mask` takes the same one): `box`, its voxels, 0 when it is outside the picture; `work`, those that
  *  the fill looks at. The box is mostly empty: along the axis that the plane is most across, it passes through at most three voxels of each column */
 export function tiltedBox(
   q: TiltedPlane,

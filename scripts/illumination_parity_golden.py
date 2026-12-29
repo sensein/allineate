@@ -1,4 +1,4 @@
-"""Reference values for the web app's even illumination (packages/core/test/illumination.test.ts), from hwseg.illumination.
+"""Reference values for the web app's even illumination (packages/core/test/illumination.test.ts), from allineate.illumination.
 
     python scripts/illumination_parity_golden.py [demo/illumination/<file>.json ...]
 
@@ -12,7 +12,7 @@ import sys
 
 import numpy as np
 
-from hwseg import illumination as IL
+from allineate import illumination as IL
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "packages", "core", "test", "fixtures", "illumination.json")

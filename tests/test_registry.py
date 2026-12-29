@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from hwseg.registry import MODELS_DIR, ROOT, check_registry, load_registry, menu_entries, validate
+from allineate.registry import MODELS_DIR, ROOT, check_registry, load_registry, menu_entries, validate
 
 SCHEMA = json.loads((MODELS_DIR / "registry.schema.json").read_text())
 

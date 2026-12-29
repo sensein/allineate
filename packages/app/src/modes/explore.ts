@@ -14,7 +14,7 @@
 // mode then shows the viewing layout (the sample's details and channels beside a large view).
 //
 // DOM is built with createElement / textContent only (dom.ts): sample ids, stains and sidecar text are data.
-import { Reader, SlabPictures } from '@hwseg/readers';
+import { Reader, SlabPictures } from '@allineate/readers';
 import { Slab } from '@legacy/zarr.js';
 import {
   blobUrl,

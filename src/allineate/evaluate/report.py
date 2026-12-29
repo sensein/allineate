@@ -1,4 +1,4 @@
-"""Report assembly and output: ``report.json`` (schema ``hwseg.evaluate.report``), a self-contained ``report.html`` (no
+"""Report assembly and output: ``report.json`` (schema ``allineate.evaluate.report``), a self-contained ``report.html`` (no
 CDN, no scripts: inline CSS and SVG) and ``card-section.md`` (a Markdown section to paste into, or append to, a model
 card), plus :func:`gate_content`, which maps a report to the per-model format of ``docs/models/gates/content.json`` so
 ``scripts/model_gates/report.py`` can gate a trained model with the rules of the registry.
@@ -76,7 +76,7 @@ def provenance() -> dict:
             versions[mod] = getattr(m, "__version__", "?")
     return dict(git_commit=git("rev-parse", "HEAD") or None, git_dirty=bool(git("status", "--porcelain")),
                 time=_dt.datetime.now(_dt.UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
-                command="python -m hwseg.evaluate", slurm_job=os.environ.get("SLURM_JOB_ID"), versions=versions)
+                command="python -m allineate.evaluate", slurm_job=os.environ.get("SLURM_JOB_ID"), versions=versions)
 
 
 # an absolute path inside a string: at the start, or after a space, ':', '=', quote, comma or '(' (so 'p01/p99',
@@ -85,10 +85,10 @@ _ABS_PATH = re.compile(r"(?<![\w.~$/)\]])/(?:[^\s:,;'\"()\[\]{}<>|/]+/)+[^\s:,;'
 
 
 def rel_path(p: str) -> str:
-    """A shareable form of an absolute path: relative to the repository, else ``$HWSEG_WORK/...``, else ``~/...``,
+    """A shareable form of an absolute path: relative to the repository, else ``$ALLINEATE_WORK/...``, else ``~/...``,
     else ``.../`` and its last two components."""
     p = os.path.normpath(p)
-    for base, label in ((ROOT, None), (os.environ.get("HWSEG_WORK"), "$HWSEG_WORK"), (os.path.expanduser("~"), "~")):
+    for base, label in ((ROOT, None), (os.environ.get("ALLINEATE_WORK"), "$ALLINEATE_WORK"), (os.path.expanduser("~"), "~")):
         if base and (p == base or p.startswith(base.rstrip("/") + "/")):
             r = os.path.relpath(p, base)
             return r if label is None else f"{label}/{r}"
@@ -303,7 +303,7 @@ def headline(report) -> list[dict]:
 def render_card(report) -> str:
     d, p, f = report["data"], report["provenance"], report["families"]
     commit = (p.get("git_commit") or "unknown")[:10] + (" (dirty)" if p.get("git_dirty") else "")
-    L = ["## Evaluation (hwseg.evaluate)", "",
+    L = ["## Evaluation (allineate.evaluate)", "",
          f"Harness `{report['schema']}` {report['schema_version']}, commit `{commit}`, {p['time']}. "
          f"Data: {d['source']}; {d['n_views']} views ({', '.join(f'{k} {v}' for k, v in d['splits'].items())}), "
          f"{d['n_stacks']} zoom stacks, {d['n_acquisitions']} acquisitions, {d['n_donors']} donor{'s' if d['n_donors'] != 1 else ''}. "
@@ -836,7 +836,7 @@ def gate_content(report, gates=None) -> dict:
     llo, lhi = gates["levels"]["density_ratio"]
     fin = [d for d in drs if d is not None]
     g = {"detects_something": {"pass": nonempty, "detail": f"{ds['views'] - ds['empty_results']} of {ds['views']} views of the "
-                                                            f"{' / '.join(ds['strata'])} strata have a non-empty result (hwseg.evaluate)"},
+                                                            f"{' / '.join(ds['strata'])} strata have a non-empty result (allineate.evaluate)"},
          "empty": {"pass": e_max is not None and e_max <= gates["empty"]["max_foreground_fraction"], "worst_foreground_fraction": e_max,
                    "threshold": gates["empty"]["max_foreground_fraction"], "views": len(e_rows)},
          "intensity": {"pass": bool(nonempty and ious and min(ious) >= gates["intensity"]["min_iou"]
@@ -848,9 +848,9 @@ def gate_content(report, gates=None) -> dict:
                     "threshold": [llo, lhi], "pairs": [[r["a"], r["b"]] for r in l_rows],
                     "excluded_both_empty": sum(r["adjacent"] and r["both_empty"] for r in sc["rows"])}}
     d = report["data"]
-    return clean({"strip": f"hwseg.evaluate on {d['source']} ({d['n_views']} views, {d['n_acquisitions']} acquisitions)",
+    return clean({"strip": f"allineate.evaluate on {d['source']} ({d['n_views']} views, {d['n_acquisitions']} acquisitions)",
                   "views": [], "gates": g, "cpu_seconds_per_view_python": ov["timing"]["median_seconds"],
-                  "pass": all(x["pass"] for x in g.values()), "source": "hwseg.evaluate",
+                  "pass": all(x["pass"] for x in g.values()), "source": "allineate.evaluate",
                   "report_schema": f"{report['schema']} {report['schema_version']}",
                   "git_commit": report["provenance"].get("git_commit")})
 

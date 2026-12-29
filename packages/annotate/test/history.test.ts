@@ -108,8 +108,8 @@ describe('the history in plain words', () => {
     expect(historyLine([], ANA)).toBe('Drafted by Ana.');
     expect(historyLine([], { source: 'human', annotator: 'anonymous' })).toBe('Drafted by a person.');
     expect(historyLine([], { source: 'consensus', annotator: 'Dee' })).toBe('Drafted by a consensus.');
-    expect(historyLine(step([], 'Ben', 'shape.name', null, T0), { source: 'program', tool: 'hwseg.train.targets.nuclei_target' })).toBe(
-      'Drafted by a program (hwseg.train.targets.nuclei_target), edited by Ben.',
+    expect(historyLine(step([], 'Ben', 'shape.name', null, T0), { source: 'program', tool: 'allineate.train.targets.nuclei_target' })).toBe(
+      'Drafted by a program (allineate.train.targets.nuclei_target), edited by Ben.',
     );
     expect(historyLine(step([], 'anonymous', 'shape.name', null, T0), ANA)).toBe('Drafted by Ana, edited by a person without a name.');
     expect(historyLine([], null)).toBe('It is not known who drafted it.');
@@ -197,12 +197,12 @@ describe('the records of shapes that are gone', () => {
     expect(ab.map((r) => r.shape)).toEqual(['s1', 's2']);
   });
 
-  // tests/fixtures/history/join.json: the same cases as hwseg.labels join_records (tests/test_shape_history.py)
+  // tests/fixtures/history/join.json: the same cases as allineate.labels join_records (tests/test_shape_history.py)
   const JOIN = JSON.parse(readFileSync(new URL('../../../tests/fixtures/history/join.json', import.meta.url), 'utf8')) as {
     cases: { what: string; copies: unknown[][]; joined: Rec[] }[];
   };
   for (const c of JOIN.cases)
-    it(`are joined as hwseg.labels joins them: ${c.what}`, () => {
+    it(`are joined as allineate.labels joins them: ${c.what}`, () => {
       const join = (copies: unknown[][]) => joinRecs(copies.flat().filter(isRec));
       expect(join(c.copies)).toEqual(c.joined);
       expect(join([...c.copies].reverse())).toEqual(c.joined);

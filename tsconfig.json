@@ -16,13 +16,13 @@
     "types": ["node"],
     "paths": {
       "@legacy/*": ["./types/legacy/*"],
-      "@hwseg/core": ["./packages/core/src/index.ts"],
-      "@hwseg/runtime": ["./packages/runtime/src/index.ts"],
-      "@hwseg/models": ["./packages/models/src/index.ts"],
-      "@hwseg/annotate": ["./packages/annotate/src/index.ts"],
-      "@hwseg/collab": ["./packages/collab/src/index.ts"],
-      "@hwseg/app": ["./packages/app/src/index.ts"],
-      "@hwseg/readers": ["./packages/readers/src/index.ts"]
+      "@allineate/core": ["./packages/core/src/index.ts"],
+      "@allineate/runtime": ["./packages/runtime/src/index.ts"],
+      "@allineate/models": ["./packages/models/src/index.ts"],
+      "@allineate/annotate": ["./packages/annotate/src/index.ts"],
+      "@allineate/collab": ["./packages/collab/src/index.ts"],
+      "@allineate/app": ["./packages/app/src/index.ts"],
+      "@allineate/readers": ["./packages/readers/src/index.ts"]
     }
   },
   "include": ["packages/*/src", "packages/*/test", "types", "vitest.config.ts"]

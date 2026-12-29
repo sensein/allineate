@@ -1,5 +1,5 @@
 // Several images chosen under "Open" (#654): in which ways they can be seen, and why one of them cannot
-import { ZARR_LIMITS } from '@hwseg/readers';
+import { ZARR_LIMITS } from '@allineate/readers';
 import { MAX_VIEWS } from './compare/arrangement.js';
 
 export interface Ways {

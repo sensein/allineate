@@ -32,7 +32,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 sys.path[:0] = [os.path.join(ROOT, "src"), os.path.join(ROOT, "scripts")]
 import illumination_eval as EV  # noqa: E402
 
-from hwseg import illumination as IL  # noqa: E402
+from allineate import illumination as IL  # noqa: E402
 
 LEVEL, K = 5, 32
 HELD = {("MITU01", s) for s in ("155", "156", "157")}

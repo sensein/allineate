@@ -8,7 +8,7 @@ nested inside the tissue -> depth maps (equidistant, equivolume; LAYNII and CBS 
 
 Every comparison on 000108 is **consistency, not accuracy** (no truth exists there): the level-set tissue mask
 against the rule targets, the same model's whole-view prediction and the U-Net's own case prediction, with the
-same counting as ``hwseg.evaluate.cases_bench``; the view-centre gray/white call against the bank stratum and the
+same counting as ``allineate.evaluate.cases_bench``; the view-centre gray/white call against the bank stratum and the
 U-Net ``cls`` head. Accuracy is reported only on the phantoms (``phantom_accuracy``), where the layers are known."""
 from __future__ import annotations
 

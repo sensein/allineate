@@ -6,6 +6,6 @@ from source, optional). ``bench``: the pipeline on bank views, the #155 benchmar
 accuracy. ``contrast`` / ``contrast_figs``: the display transfer function, contrast-aware inputs, multi-structure
 level sets and display-setting ranges (issue #180, docs/models/CONTRAST.md). ``normalize`` / ``features`` /
 ``regions`` / ``pipeline`` / ``pipeline_figs``: the issue #188 pipeline (normalization, per-level features,
-region-based level sets, validation; docs/models/LEVELSET-PIPELINE.md). CLI: ``python -m hwseg.levelsets
+region-based level sets, validation; docs/models/LEVELSET-PIPELINE.md). CLI: ``python -m allineate.levelsets
 {phantom,bank,figures,cost,report,contrast-views,contrast,contrast-ranges,contrast-figures,contrast-seams,
 pipeline-phantom,pipeline-views,pipeline-crosscheck,pipeline-report}``; see docs/models/LEVELSETS.md."""

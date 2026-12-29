@@ -1,6 +1,6 @@
 // An alignment that a person made (issue #242), as a file: the transform from the coordinate system of one image to that of the other, written
 // as OME-Zarr 0.6 writes it, and what it was made from. For the person to keep, or to put into the metadata of the image. Pure.
-import { applied, fitByHand, inverse, type Affine, type BesideImage, type FileRef, type VolumeInfo } from '@hwseg/core';
+import { applied, fitByHand, inverse, type Affine, type BesideImage, type FileRef, type VolumeInfo } from '@allineate/core';
 
 type Image = Pick<VolumeInfo, 'name' | 'size' | 'voxel' | 'system'>;
 const flat = (v: Image) => v.size[0] === 1;

@@ -17,7 +17,7 @@ import {
   type ColorLook,
   type GrayDisplay,
   type LayerSpec,
-} from '@hwseg/core';
+} from '@allineate/core';
 import { CHANNEL_SHADER, channelControls, channelFromLayer, channelKind, CONTROL_RANGE, MOST_LOG, normColor } from '../channels.js';
 
 /** `gray`: an MRI; `color`: a photo; `stain`: a stain of another slab, whose black and white point count the logarithm */

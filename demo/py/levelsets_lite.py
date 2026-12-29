@@ -1,6 +1,6 @@
 """The issue #188 level-set pipeline for the browser's Python panel (Pyodide: NumPy and SciPy only), issue #208.
 
-A compact port of ``src/hwseg/levelsets`` (``normalize``, ``features``, ``regions``, ``pipeline.run_view``; see
+A compact port of ``src/allineate/levelsets`` (``normalize``, ``features``, ``regions``, ``pipeline.run_view``; see
 docs/models/LEVELSET-PIPELINE.md). The math is the same, function for function, and tests/test_levelsets_lite.py runs
 both on an artifact phantom and checks that they agree. Differences, all for the browser:
 

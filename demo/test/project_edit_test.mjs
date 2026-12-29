@@ -14,7 +14,7 @@
 // reason; the shape is relabeled, named and colored while hidden, the hole stays empty, undo takes back one step, and the file
 // keeps the hole; the coverage region cannot be deleted (Delete is off, with the reason). A fifth profile (E) opens D's file:
 // the same voxels, and the shape can be edited again; an edit made without a name is signed later. A
-// seventh (G) opens files that hwseg.merge made of A's and B's labels (#453), with and without an accepted set: every person's
+// seventh (G) opens files that allineate.merge made of A's and B's labels (#453), with and without an accepted set: every person's
 // shapes are there and can be edited, the computed ones say why not, a save loses nothing, and a file that cannot be opened leaves
 // the view as it was. All of it under the site's Content Security Policy.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
@@ -367,19 +367,19 @@ check('F: the shape that only took the new color of its label has it, keeps its 
   && f1o.properties.color === '#2a6f3c' && !('edited_by' in f3o.properties) && !('edited' in f3o.properties) && hist(f3o.properties.records, 'comment.add').length === 1 && f3o.prov === t3.prov, JSON.stringify(f3o && { p: f3o.properties, prov: f3o.prov, was: t3.prov }));
 check('F: no page errors', !F.errs.length, F.errs.slice(0, 3).join(' | '));
 // ---------------------------------------------------------------- G: files merged from the work of two people (#453)
-// Made by the library (src/hwseg/merge.py) in the page's Python: B's labels with F's comments as alice's, A's as bob's, and a shape of the
+// Made by the library (src/allineate/merge.py) in the page's Python: B's labels with F's comments as alice's, A's as bob's, and a shape of the
 // consensus; once as merged, once with the set that a reviewer accepted
 const G = await fresh('G', 'editor-g');
 const talkedG = structuredClone(talked); { const a = talkedG.annotations.find((x) => x.id === S1.id); a.properties.records = [...saveB.anns[S1.id].properties.records, ...a.properties.records]; }   // with the history that B's edit left (#451)
-const src = (f) => JSON.stringify(fs.readFileSync(new URL(`../../src/hwseg/${f}`, import.meta.url), 'utf8')), doc = (t) => `json.loads(${JSON.stringify(t)})`;
+const src = (f) => JSON.stringify(fs.readFileSync(new URL(`../../src/allineate/${f}`, import.meta.url), 'utf8')), doc = (t) => `json.loads(${JSON.stringify(t)})`;
 const made = await G.page.evaluate((c) => window.__shell.hook().runPython(c), `import json, os, sys, js
 from scipy import optimize
-os.makedirs('/opt/merging/hwseg')
+os.makedirs('/opt/merging/allineate')
 for name, text in (('__init__', ''), ('labels', ${src('labels.py')}), ('merge', ${src('merge.py')})):
-    with open(f'/opt/merging/hwseg/{name}.py', 'w') as f:
+    with open(f'/opt/merging/allineate/{name}.py', 'w') as f:
         f.write(text)
 sys.path.insert(0, '/opt/merging')
-from hwseg import labels as L, merge as M
+from allineate import labels as L, merge as M
 alice, bob = (L.LabelDocument.from_dict(d) for d in (${doc(JSON.stringify(talkedG))}, ${doc(saveA.text)}))
 m = M.merge_documents({'alice': alice, 'bob': bob}, merged_by='carol', date='2026-12-26')
 a = m.doc.annotations['bob/${S2.id}']

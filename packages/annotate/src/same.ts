@@ -1,6 +1,6 @@
 // One shape in several files (issue #469). When two people have the same shape in their files, because one got it from the other,
 // a merge keeps both outlines, each in its person's set, as `<person>/<id>`. Both are copies of one shape: they hold the same comments,
-// so that the shape has one thread; each keeps its own history. hwseg.labels `join_same_shapes` does the same in Python
+// so that the shape has one thread; each keeps its own history. allineate.labels `join_same_shapes` does the same in Python
 // (tests/fixtures/history/same.json holds the cases for both).
 import { joinCopies } from './comments.js';
 
